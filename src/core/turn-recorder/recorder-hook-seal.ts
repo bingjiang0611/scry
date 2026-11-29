@@ -27,7 +27,8 @@ export async function sealUnreadableTurn(
   try {
     await finalizeOpenTurn(enablement, open, input.payload, fallbackStatus, {
       allowUnstableTranscript: true,
-      transcriptUnavailable: reason
+      transcriptUnavailable: reason,
+      env: input.env ?? process.env
     })
   } catch (sealError) {
     await appendRotatingLog(

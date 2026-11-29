@@ -199,15 +199,17 @@ async function adoptLedger(dataRoot: string, previous: PreviousLedger, fingerpri
   }
 }
 
-export async function loadDeliveryState(dataRoot: string, fingerprint: string, triggerSequence?: number): Promise<CommitHookState> {
+export async function establishDeliveryBaseline(dataRoot: string, fingerprint: string, sequence: number): Promise<void> {
+  if (!await noDeliveryCheckpoint(dataRoot, fingerprint)) return
+  const previous = await mostActivePreviousLedger(dataRoot, fingerprint)
+  const baseline = previous ? previous.ackedThrough : Math.max(0, sequence - 1)
+  if (previous) await adoptLedger(dataRoot, previous, fingerprint, baseline)
+  await saveProgress(dataRoot, { schemaVersion: 1, hookFingerprint: fingerprint, ackedThrough: baseline,
+    processedThrough: baseline, queueVersion: 2 })
+}
+
+export async function loadDeliveryState(dataRoot: string, fingerprint: string): Promise<CommitHookState> {
   const old = await readCommitHookAck(dataRoot, fingerprint)
-  if (old.isolatedAck === null && old.legacyAck === null && triggerSequence !== undefined) {
-    const previous = await mostActivePreviousLedger(dataRoot, fingerprint)
-    const baseline = previous ? previous.ackedThrough : Math.max(0, triggerSequence - 1)
-    if (previous) await adoptLedger(dataRoot, previous, fingerprint, baseline)
-    return { schemaVersion: 1, hookFingerprint: fingerprint, ackedThrough: baseline,
-      processedThrough: baseline, queueVersion: 2 }
-  }
   const state: CommitHookState = { schemaVersion: 1, hookFingerprint: fingerprint, ackedThrough: old.ackedThrough ?? 0,
     processedThrough: old.processedThrough, queueVersion: 2 }
   if (old.queueVersion !== 2) {

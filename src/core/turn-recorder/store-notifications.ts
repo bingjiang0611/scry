@@ -87,7 +87,6 @@ export interface DrainOptions {
   budgetMs?: number
   now?: () => number
   scope?: CommitNotificationScope
-  triggerSequence?: number
 }
 
 export interface DrainResult {
@@ -112,16 +111,14 @@ export async function drainCommitNotifications(
       return { delivered: 0, pending, truncated: false, hookConfigured: false }
     }
     return await withDirectoryLock(join(dataRoot, 'locks', 'commit-notification.lock'), async () => {
-      const noCheckpoint = await noDeliveryCheckpoint(dataRoot, fingerprint)
-      if (options.triggerSequence === undefined && noCheckpoint) {
+      if (await noDeliveryCheckpoint(dataRoot, fingerprint)) {
         return { delivered: 0, pending: await pendingCount().catch(() => null), truncated: false }
       }
       const state = options.scope
         ? await loadScopedDeliveryState(dataRoot, fingerprint)
-        : await loadDeliveryState(dataRoot, fingerprint, options.triggerSequence)
-      const seedPending = noCheckpoint && !options.scope && options.triggerSequence !== undefined
-      let savedAck = seedPending ? -1 : state.ackedThrough
-      let savedProgress = seedPending ? -1 : state.processedThrough
+        : await loadDeliveryState(dataRoot, fingerprint)
+      let savedAck = state.ackedThrough
+      let savedProgress = state.processedThrough
       const persistProgress = async () => {
         if (state.ackedThrough === savedAck && state.processedThrough === savedProgress) return
         await saveProgress(dataRoot, state)

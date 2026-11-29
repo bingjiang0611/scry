@@ -17,7 +17,8 @@ import { recordError, safeKey } from './store.js'
 
 async function applyQueuedCapture(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
-  entry: QueuedCaptureCommand
+  entry: QueuedCaptureCommand,
+  env: NodeJS.ProcessEnv
 ): Promise<void> {
   const context = parseSessionCaptureContext(entry.context, entry.provider)
   if (context.sessionId !== entry.sessionId) {
@@ -36,6 +37,7 @@ async function applyQueuedCapture(
       context,
       payload: entry.payload,
       cli,
+      env,
       sessionLockHeld: true,
       ...(entry.ancestryFromPid ? { ancestryFromPid: entry.ancestryFromPid } : {}),
       ...(entry.hostChain ? { hostChain: entry.hostChain } : {})
@@ -48,6 +50,7 @@ async function applyQueuedCapture(
     sessionId: entry.sessionId,
     dataDir: enablement.dataRoot,
     context,
+    env,
     sessionLockHeld: true
   })
 }
@@ -58,7 +61,8 @@ export async function replayQueuedHooks(
   sessionKey: string,
   includeFailed = false,
   expectedSessionId?: string,
-  qoderStopRecoveryScheduled?: boolean
+  qoderStopRecoveryScheduled?: boolean,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<number> {
   const root = join(enablement.dataRoot, 'runtime', provider, sessionKey)
   if (expectedSessionId !== undefined) {
@@ -99,7 +103,7 @@ export async function replayQueuedHooks(
         if (queued.action !== 'start' && queued.action !== 'stop') {
           throw new Error(`invalid queued capture action: ${entry.name}`)
         }
-        await hookArrival.run(queued.arrivedAt, () => applyQueuedCapture(enablement, queued))
+        await hookArrival.run(queued.arrivedAt, () => applyQueuedCapture(enablement, queued, env))
       } else {
         if (!validQueuedCapture(queued, provider)) {
           throw new Error(`invalid queued recorder hook: ${entry.name}`)
@@ -139,6 +143,7 @@ export async function replayQueuedHooks(
                 payload,
                 managed: queued.managed,
                 qoderStopRecoveryScheduled,
+                env,
                 uploadEnvironment: queued.uploadEnvironment,
                 ...(capture ? { capture } : {}),
                 ...(queuedHostChain ? { hostChain: queuedHostChain } : {})

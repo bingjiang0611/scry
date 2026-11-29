@@ -20,11 +20,11 @@ export function registerSuite21(): void {
 
   async function ackedFixture(turns: number) {
     const root = await workspace()
-    for (let index = 1; index <= turns; index++) await completeTurn(root, `turn-${index}`)
     const dataRoot = join(root, '.scry')
     const hook = await commitHook(root)
     const env = deliveryEnv(hook)
-    await drainCommitNotifications(dataRoot, env, { triggerSequence: 1 })
+    for (let index = 1; index <= turns; index++) await completeTurn(root, `turn-${index}`, undefined, env)
+    await drainCommitNotifications(dataRoot, env)
     await expect(commitNotificationStatus(dataRoot, env)).resolves.toMatchObject({ ackedThrough: turns })
     return { root, dataRoot, hook, env }
   }
@@ -44,10 +44,10 @@ export function registerSuite21(): void {
     const f = await ackedFixture(3)
     await rm(join(f.dataRoot, 'records', await recordNameOf(f.dataRoot, 3)), { force: true })
 
-    await completeTurn(f.root, 'turn-4')
+    await completeTurn(f.root, 'turn-4', undefined, f.env)
 
     expect((await listRecords(f.dataRoot)).map(record => record.sequence)).toEqual([1, 2, 4])
-    await expect(drainCommitNotifications(f.dataRoot, f.env, { triggerSequence: 1 })).resolves.toMatchObject({ delivered: 1, pending: 0 })
+    await expect(drainCommitNotifications(f.dataRoot, f.env)).resolves.toMatchObject({ delivered: 1, pending: 0 })
     await expect(deliveredSequences(f.hook.capture)).resolves.toEqual([1, 2, 3, 4])
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toEqual({ ackedThrough: 4, notifyBacklog: 0 })
   })
@@ -56,10 +56,10 @@ export function registerSuite21(): void {
     const f = await ackedFixture(3)
     await rm(join(f.dataRoot, 'records'), { recursive: true, force: true })
 
-    await completeTurn(f.root, 'turn-4')
+    await completeTurn(f.root, 'turn-4', undefined, f.env)
 
     expect((await listRecords(f.dataRoot)).map(record => record.sequence)).toEqual([4])
-    await expect(drainCommitNotifications(f.dataRoot, f.env, { triggerSequence: 1 })).resolves.toMatchObject({ delivered: 1, pending: 0 })
+    await expect(drainCommitNotifications(f.dataRoot, f.env)).resolves.toMatchObject({ delivered: 1, pending: 0 })
     await expect(deliveredSequences(f.hook.capture)).resolves.toEqual([1, 2, 3, 4])
   })
 
@@ -74,10 +74,10 @@ export function registerSuite21(): void {
     await rm(join(dataRoot, 'sequence-watermark.json'), { force: true })
     await rm(join(dataRoot, 'records'), { recursive: true, force: true })
 
-    await completeTurn(root, 'legacy-4')
+    await completeTurn(root, 'legacy-4', undefined, env)
 
     expect((await listRecords(dataRoot)).map(record => record.sequence)).toEqual([4])
-    await expect(drainCommitNotifications(dataRoot, env, { triggerSequence: 1 })).resolves.toMatchObject({ delivered: 1, pending: 0 })
+    await expect(drainCommitNotifications(dataRoot, env)).resolves.toMatchObject({ delivered: 1, pending: 0 })
     await expect(deliveredSequences(hook.capture)).resolves.toEqual([4])
   })
 

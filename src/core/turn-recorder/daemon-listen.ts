@@ -4,7 +4,6 @@ import { chmod, mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { type ProviderId } from '../../shared/provider.js'
 import { applyHookEnvironment } from './commit-environment.js'
-import { committedDeliveryTrigger } from './recorder-contracts.js'
 import { recorderEnablement, recoverRecorder, handleRecorderHook, drainRecorderDelivery } from './recorder.js'
 import { appendRotatingLog, readJson, withDirectoryLock, writeJsonAtomic, writeTextAtomic } from './io.js'
 import type { RecorderEnablement } from './config.js'
@@ -283,7 +282,7 @@ async function startRecorderDaemon(
       })
       scheduleRecovery(true)
       writeJson(response, 200, { ok: true, status: result.status })
-      const delivery = drainRecorderDelivery(enablement.workspaceRoot, env, committedDeliveryTrigger(result).triggerSequence).catch(() => undefined)
+      const delivery = drainRecorderDelivery(enablement.workspaceRoot, env).catch(() => undefined)
       deliveryInFlight.add(delivery)
       void delivery.finally(() => { deliveryInFlight.delete(delivery) })
     } catch (error) {

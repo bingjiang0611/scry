@@ -50,7 +50,8 @@ export interface ExportPage {
 export async function commitRecord(
   dataRoot: string,
   draft: Omit<AgentTurnRecord, 'sequence'>,
-  uploadEnvironment?: import('./commit-environment.js').UploadEnvironment
+  uploadEnvironment?: import('./commit-environment.js').UploadEnvironment,
+  establishBaseline?: (sequence: number) => Promise<void>
 ): Promise<{ status: 'committed' | 'duplicate'; record: AgentTurnRecord }> {
   if (!/^[a-f0-9]{32,64}$/.test(draft.recordId)) throw new Error('recordId must be a 32-64 character lowercase hex digest')
   return withDirectoryLock(join(dataRoot, 'locks', 'commit.lock'), async () => {
@@ -89,6 +90,7 @@ export async function commitRecord(
     }
     // Reserve the number durably before the record exists: a crash may skip a sequence, never reuse one.
     await reserveSequence(dataRoot, sequence)
+    if (establishBaseline) await establishBaseline(sequence)
     const filename = `${String(sequence).padStart(20, '0')}-${record.recordId}.json`
     if (uploadEnvironment !== undefined) await persistUploadEnvironment(dataRoot, record.recordId, uploadEnvironment)
     await writeJsonAtomic(join(dataRoot, 'records', filename), record)

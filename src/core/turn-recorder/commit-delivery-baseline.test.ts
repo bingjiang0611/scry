@@ -1,9 +1,9 @@
-import { chmod, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { handleRecorderHook, drainRecorderDelivery, recoverRecorder } from './recorder.js'
-import { commitNotificationStatus, drainCommitNotifications, listRecords, redeliverLatestCommitNotification, stableHash } from './store.js'
+import { commitNotificationStatus, drainCommitNotifications, listRecords, redeliverLatestCommitNotification, retryCommitNotifications, stableHash } from './store.js'
 import { saveOutcome } from './commit-delivery-ledger.js'
 import { COMMIT_NOTIFICATION_MAX_FAILURES, commitHookStatePath, publishDeadLetter } from './commit-delivery-state.js'
 
@@ -62,12 +62,12 @@ async function commitTurn(f: Fixture, turn: number, env: NodeJS.ProcessEnv, deli
     await handleRecorderHook({
       workspace: f.root, provider: 'pi', event, env, deferDelivery: !deliver,
       payload: { session_id: 'session', turn_id: `turn-${turn}`, prompt: 'fixture', assistant_response: 'done' }
-    }, env)
+    })
   }
 }
 
-async function pump(f: Fixture, env: NodeJS.ProcessEnv, triggerSequence?: number): Promise<void> {
-  await drainCommitNotifications(f.dataRoot, env, triggerSequence === undefined ? {} : { triggerSequence })
+async function pump(f: Fixture, env: NodeJS.ProcessEnv): Promise<void> {
+  await drainCommitNotifications(f.dataRoot, env)
 }
 
 describe('commit delivery baseline', () => {
@@ -77,6 +77,21 @@ describe('commit delivery baseline', () => {
 
     expect(await f.readCalls()).toEqual([1])
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ ackedThrough: 1, notifyBacklog: 0 })
+  }, 20_000)
+
+  it('writes the baseline before the record is visible, so a crash cannot skip a committed record', async () => {
+    const f = await fixture()
+    await mkdir(join(f.dataRoot, 'records'), { recursive: true })
+    await chmod(join(f.dataRoot, 'records'), 0o500)
+    await expect(commitTurn(f, 1, f.env, true)).rejects.toThrow()
+    await chmod(join(f.dataRoot, 'records'), 0o700)
+
+    expect(await listRecords(f.dataRoot)).toEqual([])
+    await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 0, notifyBacklog: 0 })
+
+    await commitTurn(f, 2, f.env, true)
+    expect(await f.readCalls()).toEqual([2, 3])
+    await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 3, notifyBacklog: 0 })
   }, 20_000)
 
   it('continues a changed fingerprint at the previous confirmed position', async () => {
@@ -144,8 +159,7 @@ describe('commit delivery baseline', () => {
   it('inherits the fingerprint with the most recent delivery activity, not the highest or the lowest', async () => {
     const f = await fixture()
     for (const [turn, fingerprint] of [[1, 'policy-low'], [2, 'policy-mid'], [3, 'policy-high']] as const) {
-      await commitTurn(f, turn, f.noHook, true)
-      await pump(f, f.at(fingerprint), turn)
+      await commitTurn(f, turn, f.at(fingerprint), true)
     }
     expect(await f.readCalls()).toEqual([1, 2, 3])
 
@@ -156,7 +170,7 @@ describe('commit delivery baseline', () => {
     expect(await commitNotificationStatus(f.dataRoot, f.at('policy-next'))).toMatchObject({ ackedThrough: 4 })
   }, 20_000)
 
-  it('does not send existing records when the hook appears for the first time', async () => {
+  it('starts at the first record committed after the hook appears and leaves the history alone', async () => {
     const f = await fixture()
     await commitTurn(f, 1, f.noHook, true)
     await commitTurn(f, 2, f.noHook, true)
@@ -168,9 +182,9 @@ describe('commit delivery baseline', () => {
 
     await commitTurn(f, 3, f.env, true)
     expect(await f.readCalls()).toEqual([3])
-    await pump(f, f.env, 3)
+    await pump(f, f.env)
     expect(await f.readCalls()).toEqual([3])
-    expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ ackedThrough: 3 })
+    expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ ackedThrough: 3, notifyBacklog: 0 })
   }, 20_000)
 
   it('sends nothing without a checkpoint from the daemon startup and from recovery', async () => {
@@ -182,6 +196,26 @@ describe('commit delivery baseline', () => {
 
     expect(await f.readCalls()).toEqual([])
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ ackedThrough: null })
+  }, 20_000)
+
+  it('keeps a dead letter dead across a fingerprint change and still replays it on request', async () => {
+    const f = await fixture()
+    await writeFile(f.blocked, '[1]')
+    await commitTurn(f, 1, f.env, true)
+    const records = await listRecords(f.dataRoot)
+    const failure = { sequence: 1, recordId: records[0].recordId, attempts: COMMIT_NOTIFICATION_MAX_FAILURES,
+      lastFailureAt: new Date().toISOString(), reason: 'exit' as const, exitCode: 1 }
+    await saveOutcome(f.dataRoot, 'policy-v1', { sequence: 1, recordId: records[0].recordId, status: 'dead', failure })
+    await publishDeadLetter(f.dataRoot, 'policy-v1', failure)
+
+    await writeFile(f.blocked, '[]')
+    await commitTurn(f, 2, f.at('policy-v2'), true)
+    expect(await f.readCalls()).toEqual([1, 2])
+    await expect(await commitNotificationStatus(f.dataRoot, f.at('policy-v2'))).toMatchObject({ ackedThrough: 0, deadLetterCount: 1 })
+
+    await expect(retryCommitNotifications(f.dataRoot, f.at('policy-v2'), 1)).resolves.toMatchObject({ requeued: 1, delivered: 1 })
+    expect(await f.readCalls()).toEqual([1, 2, 1])
+    await expect(await commitNotificationStatus(f.dataRoot, f.at('policy-v2'))).toMatchObject({ ackedThrough: 2 })
   }, 20_000)
 
   it('leaves an acknowledged record alone', async () => {

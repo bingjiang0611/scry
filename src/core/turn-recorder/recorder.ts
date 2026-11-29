@@ -6,13 +6,13 @@ import { recordProviderActivity } from './provider-activity.js'
 import { resolveRecorderEnablement } from './config.js'
 import { HOOK_DRAIN_BUDGET_MS, HOOK_DRAIN_MAX_RECORDS, drainCommitNotifications, recordError, safeKey, updateHealth } from './store.js'
 import { HOOK_LOCK_WAIT_MS, withRecorderSessionLock } from './runtime-state.js'
-import { BACKGROUND_WAKE_PROVIDERS, END_EVENTS, START_EVENTS, providerTurnIdOf, sessionIdOf, committedDeliveryTrigger, type RecorderHookInput, type RecorderHookResult, CODEX_SUBAGENT_MARKER } from './recorder-contracts.js'
+import { BACKGROUND_WAKE_PROVIDERS, END_EVENTS, START_EVENTS, providerTurnIdOf, sessionIdOf, type RecorderHookInput, type RecorderHookResult, CODEX_SUBAGENT_MARKER } from './recorder-contracts.js'
 import { applyHookLocked } from './recorder-hook-locked.js'
 import { isLockTimeout } from './recorder-hook-seal.js'
 import { replayQueuedHooks } from './recorder-hook-replay.js'
 import { queueHook } from './recorder-hook-queue.js'
 import { codexSubagentTranscript, isSynthetic, isCodexInternalPrompt, markCodexInternalTurn, trustedManagedIdentityPayload, isTaskNotificationPrompt } from './recorder-hook-support.js'
-import { activatedCommitHookEnv } from './recorder-recovery.js'
+import { activatedCommitHookEnv } from './commit-hook-activate.js'
 import { pendingHealth } from './recorder-recovery-sessions.js'
 import { launchClientOf } from './launch-client.js'
 
@@ -69,7 +69,8 @@ export async function handleRecorderHook(input: RecorderHookInput): Promise<Reco
     try {
       result = await withRecorderSessionLock(enablement.dataRoot, input.provider, sessionId, async () => {
         entered = true
-        await replayQueuedHooks(enablement, input.provider, safeKey(sessionId), false, undefined, input.qoderStopRecoveryScheduled)
+        await replayQueuedHooks(enablement, input.provider, safeKey(sessionId), false, undefined, input.qoderStopRecoveryScheduled,
+          input.env ?? process.env)
         return applyHookLocked(enablement, input, sessionId)
       }, { waitMs: HOOK_LOCK_WAIT_MS })
     } catch (error) {
@@ -94,7 +95,7 @@ export async function handleRecorderHook(input: RecorderHookInput): Promise<Reco
         await drainCommitNotifications(
           enablement.dataRoot,
           await activatedCommitHookEnv(enablement, hookEnv),
-          { maxRecords: HOOK_DRAIN_MAX_RECORDS, budgetMs: HOOK_DRAIN_BUDGET_MS, ...committedDeliveryTrigger(result) }
+          { maxRecords: HOOK_DRAIN_MAX_RECORDS, budgetMs: HOOK_DRAIN_BUDGET_MS }
         )
       }
     } catch (error) {

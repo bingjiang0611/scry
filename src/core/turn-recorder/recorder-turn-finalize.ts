@@ -23,6 +23,7 @@ import { applyCaptureBaselineCaveat, applyDiffExcludeEvidence } from './record-c
 import { transcriptTurnEvidence } from './recorder-transcript-evidence.js'
 import { turnRecordDraft } from './recorder-record-draft.js'
 import { recordLaunchClientSource } from './launch-client.js'
+import { commitDeliveryBaseline } from './commit-hook-activate.js'
 
 export async function finalizeOpenTurn(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
@@ -37,6 +38,7 @@ export async function finalizeOpenTurn(
     /** Already verified from an exact Codex terminal row; do not reparse the capped window. */
     terminalOnlyTranscript?: TranscriptRead
     retainTurnRoot?: boolean
+    env?: NodeJS.ProcessEnv
   } = {}
 ): Promise<RecorderHookResult> {
   const root = sessionRoot(enablement.dataRoot, open.provider, open.sessionId)
@@ -280,7 +282,8 @@ export async function finalizeOpenTurn(
     startedMs, completedMs, recordId, payload, fallbackStatus,
     ...(effectiveProviderTurnId ? { effectiveProviderTurnId } : {})
   })
-  const committed = await commitRecord(enablement.dataRoot, draft, open.uploadEnvironment)
+  const committed = await commitRecord(enablement.dataRoot, draft, open.uploadEnvironment,
+    await commitDeliveryBaseline(enablement, options.env ?? process.env))
   if (open.launchClient) {
     await recordLaunchClientSource(enablement.dataRoot, {
       schemaVersion: 1,

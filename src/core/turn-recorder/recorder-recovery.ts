@@ -2,12 +2,11 @@ import { basename, join } from 'node:path'
 import { staleOpenTurnVerdict } from './recorder-stale-open.js'
 import { managedOrphanVerdict, orphanClosingState, sealExpiredQuarantinedTurns } from './managed-orphan.js'
 import { appendRotatingLog, readJson, writeJsonAtomic } from './io.js'
+import { activatedCommitHookEnv } from './commit-hook-activate.js'
 import { recoverManagedRecorderTurns } from './managed.js'
-import { commitHookEnv, resolveCommitHookActivation } from './commit-hook-grant.js'
 import { resolveRecorderEnablement, type RecorderEnablement } from './config.js'
 import { recorderInboxEntries } from './inbox.js'
 import { HOOK_DRAIN_BUDGET_MS, HOOK_DRAIN_MAX_RECORDS, drainCommitNotifications, updateHealth } from './store.js'
-import { recordFiles } from './store-index.js'
 import { withRecorderSessionLock, withRecorderSessionKeyLock, recorderOpenPath as openPath, releaseStaleAttention, type RecorderOpenTurnState as OpenTurnState, SESSION_LOCK_WAIT_MS } from './runtime-state.js'
 import { clearSessionFailure, noteSessionFailure, sessionFailureKey } from './session-failures.js'
 import { deferQuietSession, recordSessionVisit } from './session-visit.js'
@@ -24,25 +23,6 @@ import { CODEX_TRUNCATED_RECOVERY_REASON, rememberCodexTranscriptMiss, resumeCod
 import { pendingHealth, recoverySessions, type RecorderRecoveryScope } from './recorder-recovery-sessions.js'
 
 export type { RecorderRecoveryScope } from './recorder-recovery-sessions.js'
-
-export async function activatedCommitHookEnv(
-  enablement: Extract<RecorderEnablement, { enabled: true }>,
-  env: NodeJS.ProcessEnv
-): Promise<NodeJS.ProcessEnv> {
-  try {
-    const activation = await resolveCommitHookActivation(enablement.workspaceRoot, enablement.config, env)
-    if (activation.status === 'bundle-invalid') {
-      await appendRotatingLog(
-        join(enablement.dataRoot, 'logs', 'recorder.log'),
-        `${new Date().toISOString()} ERROR commit hook not activated (${activation.status}): ${activation.detail}`
-      ).catch(() => undefined)
-    }
-    return commitHookEnv(activation, env)
-  } catch {
-    return env
-  }
-}
-
 
 function validateRecoveryScope(scope: RecorderRecoveryScope | undefined): void {
   if (!scope) return
@@ -68,7 +48,6 @@ export async function recoverRecorder(
   const enablement = await resolveRecorderEnablement(workspace, env)
   if (!enablement.enabled) return { recovered: 0, pending: 0, expired: 0 }
   const expiryMs = OPEN_TURN_EXPIRY_MS
-  const sequenceBefore = (await recordFiles(enablement.dataRoot)).at(-1)?.sequence ?? 0
   let recovered = 0
   let pending = 0
   let expired = 0
@@ -87,10 +66,10 @@ export async function recoverRecorder(
         if ((await recorderInboxEntries(item.sessionDir)).length) {
           const sessionKey = basename(item.sessionDir)
           await withRecorderSessionKeyLock(enablement.dataRoot, item.provider, sessionKey,
-            () => replayQueuedHooks(enablement, item.provider, sessionKey, true, scope?.sessionId, options.qoderStopRecoveryScheduled), { waitMs: SESSION_LOCK_WAIT_MS })
+            () => replayQueuedHooks(enablement, item.provider, sessionKey, true, scope?.sessionId, options.qoderStopRecoveryScheduled, env), { waitMs: SESSION_LOCK_WAIT_MS })
         }
         const initial = await readJson<OpenTurnState>(openPath(item.sessionDir))
-        const quarantine = await sealExpiredQuarantinedTurns(enablement, item.sessionDir)
+        const quarantine = await sealExpiredQuarantinedTurns(enablement, item.sessionDir, { env })
         if (quarantine.sealed) {
           recovered += quarantine.sealed
           expired += quarantine.sealed
@@ -127,7 +106,8 @@ export async function recoverRecorder(
               forcedExpiry = true
               return finalizeOpenTurn(enablement, closing, { timestamp: orphan.at }, orphan.status, {
                 allowUnstableTranscript: true,
-                forcedReason: orphan.reason
+                forcedReason: orphan.reason,
+                env
               })
             }
             await probe?.(open)
@@ -160,7 +140,8 @@ export async function recoverRecorder(
                 open.endReason = 'provider_terminal'
                 const finalized = await finalizeOpenTurn(enablement, open, { timestamp: capped.completedAt }, capped.terminalStatus, {
                   forcedReason: capped.incompleteReasons?.join('; ') ?? CODEX_TRUNCATED_RECOVERY_REASON,
-                  terminalOnlyTranscript: capped
+                  terminalOnlyTranscript: capped,
+                  env
                 })
                 if (finalized.status === 'committed') {
                   codexTruncatedSealed++
@@ -190,7 +171,8 @@ export async function recoverRecorder(
                 return finalizeOpenTurn(enablement, open, { timestamp: stale.at }, stale.status, {
                   allowUnstableTranscript: true,
                   forcedReason: stale.reason,
-                  ...(capped ? { transcriptUnavailable: [...(capped.incompleteReasons ?? []), stale.reason].join('; ') } : {})
+                  ...(capped ? { transcriptUnavailable: [...(capped.incompleteReasons ?? []), stale.reason].join('; ') } : {}),
+                  env
                 })
               }
             }
@@ -214,7 +196,8 @@ export async function recoverRecorder(
                 forcedExpiry = true
                 return finalizeOpenTurn(enablement, open, {}, 'interrupted', {
                   allowUnstableTranscript: true,
-                  forcedReason: `${CLOSING_TURN_EXPIRED_REASON}; Qoder Stop native turn identity was never confirmed`
+                  forcedReason: `${CLOSING_TURN_EXPIRED_REASON}; Qoder Stop native turn identity was never confirmed`,
+                  env
                 })
               }
               matchedNativeStop = true
@@ -248,7 +231,8 @@ export async function recoverRecorder(
               open.terminalFallbackStatus ?? 'completed',
               {
                 allowUnstableTranscript: true,
-                ...(closingExpired ? { forcedReason: CLOSING_TURN_EXPIRED_REASON } : {})
+                ...(closingExpired ? { forcedReason: CLOSING_TURN_EXPIRED_REASON } : {}),
+                env
               }
             )
             if (finalized.status === 'committed' || finalized.status === 'duplicate') {
@@ -314,25 +298,22 @@ export async function recoverRecorder(
     })
     return { recovered, pending, expired }
   } finally {
-    const committedHere = (await recordFiles(enablement.dataRoot)).at(-1)?.sequence ?? 0
     await drainCommitNotifications(enablement.dataRoot, await activatedCommitHookEnv(enablement, env), {
-      ...(scope ? { scope } : {}),
-      ...(committedHere > sequenceBefore ? { triggerSequence: sequenceBefore + 1 } : {})
+      ...(scope ? { scope } : {})
     })
   }
 }
 
 export async function drainRecorderDelivery(
   workspace: string,
-  env: NodeJS.ProcessEnv = process.env,
-  triggerSequence?: number
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<void> {
   const enablement = await resolveRecorderEnablement(workspace, env)
   if (!enablement.enabled) return
   await drainCommitNotifications(
     enablement.dataRoot,
     await activatedCommitHookEnv(enablement, env),
-    { maxRecords: HOOK_DRAIN_MAX_RECORDS, budgetMs: HOOK_DRAIN_BUDGET_MS, ...(triggerSequence === undefined ? {} : { triggerSequence }) }
+    { maxRecords: HOOK_DRAIN_MAX_RECORDS, budgetMs: HOOK_DRAIN_BUDGET_MS }
   ).catch(async (error) => {
     const message = error instanceof Error ? error.message : String(error)
     await appendRotatingLog(

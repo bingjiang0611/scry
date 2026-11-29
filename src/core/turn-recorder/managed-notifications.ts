@@ -7,14 +7,12 @@ export async function deliverCommitNotifications(
   dataRoot: string,
   env: NodeJS.ProcessEnv | undefined,
   delivery: CommitNotificationDelivery,
-  scope?: CommitNotificationScope,
-  triggerSequence?: number
+  scope?: CommitNotificationScope
 ): Promise<void> {
   const drain = (): Promise<unknown> => drainCommitNotifications(dataRoot, env, {
     maxRecords: HOOK_DRAIN_MAX_RECORDS,
     budgetMs: HOOK_DRAIN_BUDGET_MS,
-    ...(scope ? { scope } : {}),
-    ...(triggerSequence === undefined ? {} : { triggerSequence })
+    ...(scope ? { scope } : {})
   })
   if (delivery === 'detach') {
     void drain().catch(() => undefined)

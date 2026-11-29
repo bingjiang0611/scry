@@ -75,7 +75,7 @@ export interface QuarantineSealResult {
 export async function sealExpiredQuarantinedTurns(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
   sessionDir: string,
-  options: { now?: number; thresholdMs?: number } = {}
+  options: { now?: number; thresholdMs?: number; env?: NodeJS.ProcessEnv } = {}
 ): Promise<QuarantineSealResult> {
   const now = options.now ?? Date.now()
   const threshold = options.thresholdMs ?? MANAGED_QUARANTINE_EXPIRY_MS
@@ -113,7 +113,8 @@ export async function sealExpiredQuarantinedTurns(
       const finalized = await finalizeOpenTurn(enablement, closing, { timestamp: at }, 'interrupted', {
         allowUnstableTranscript: true,
         forcedReason: reason,
-        retainTurnRoot: true
+        retainTurnRoot: true,
+        env: options.env ?? process.env
       })
       if (finalized.status !== 'committed' && finalized.status !== 'duplicate') return 'pending' as const
       await writeJsonAtomic(join(recorderTurnRoot(sessionDir, item.generation), 'pending-open.json'), {

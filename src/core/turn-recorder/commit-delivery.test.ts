@@ -2,7 +2,9 @@ import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { handleRecorderHook, drainRecorderDelivery } from './recorder.js'
+import { handleRecorderHook } from './recorder.js'
+import { drainRecorderDelivery } from './recorder-recovery.js'
+import { establishDeliveryBaseline } from './commit-delivery-ledger.js'
 import { commitNotificationStatus, drainCommitNotifications, redeliverLatestCommitNotification, listRecords, stableHash } from './store.js'
 import { resolveCommitHookActivation, commitHookEnv } from './commit-hook-grant.js'
 import * as io from './io.js'
@@ -43,8 +45,8 @@ const fd = fs.openSync(target, 'r'); fs.fsyncSync(fd); fs.closeSync(fd)
     SCRY_RECORDER_COMMIT_HOOK: hook, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'delivery-fixture-v1' }
   for (let i = 1; i <= 3; i++) {
     for (const event of ['UserPromptSubmit', 'Stop']) {
-      await handleRecorderHook({ workspace: root, provider: 'pi', event, deferDelivery: true,
-        payload: { session_id: 'session', turn_id: `turn-${i}`, prompt: 'fixture', assistant_response: 'done' } }, env)
+      await handleRecorderHook({ workspace: root, provider: 'pi', event, deferDelivery: true, env,
+        payload: { session_id: 'session', turn_id: `turn-${i}`, prompt: 'fixture', assistant_response: 'done' } })
     }
   }
   const records = (await listRecords(dataRoot)).sort((a, b) => a.sequence - b.sequence)
@@ -54,7 +56,7 @@ const fd = fs.openSync(target, 'r'); fs.fsyncSync(fd); fs.closeSync(fd)
   let clock = Date.now()
   vi.spyOn(Date, 'now').mockImplementation(() => clock)
   const drain = (options: Parameters<typeof drainCommitNotifications>[2] = {}) =>
-    drainCommitNotifications(dataRoot, env, { ...options, triggerSequence: records[0].sequence })
+    drainCommitNotifications(dataRoot, env, options)
   return { root, dataRoot, config, hook, env, blocked, records, statePath, readCalls, drain, advance: (milliseconds: number) => { clock += milliseconds } }
 }
 
@@ -122,14 +124,15 @@ describe('persistent commit notification failures', () => {
     await f.drain()
     expect(await f.readCalls()).toEqual([1, 2, 3, 1, 1, 1, 1])
     const other = { ...f.env, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'other-hook' }
-    await expect(drainCommitNotifications(f.dataRoot, other)).resolves.toMatchObject({ delivered: 0 })
+    await expect(drainCommitNotifications(f.dataRoot, other)).resolves.toMatchObject({ delivered: 0, pending: 3 })
     expect(await commitNotificationStatus(f.dataRoot, other)).toMatchObject({ ackedThrough: null, notifyBacklog: 3 })
     await writeFile(f.blocked, '[4]')
     for (const event of ['UserPromptSubmit', 'Stop']) {
-      await handleRecorderHook({ workspace: f.root, provider: 'pi', event, deferDelivery: true,
-        payload: { session_id: 'session', turn_id: 'turn-4', prompt: 'fixture' } }, f.env)
+      await handleRecorderHook({ workspace: f.root, provider: 'pi', event, deferDelivery: true, env: other,
+        payload: { session_id: 'session', turn_id: 'turn-4', prompt: 'fixture' } })
     }
-    await drainCommitNotifications(f.dataRoot, other, { triggerSequence: 4 })
+    expect(await commitNotificationStatus(f.dataRoot, other)).toMatchObject({ ackedThrough: 0, notifyBacklog: 1 })
+    await expect(drainCommitNotifications(f.dataRoot, other)).resolves.toMatchObject({ delivered: 0 })
     expect(await commitNotificationStatus(f.dataRoot, other)).toMatchObject({ failure: { sequence: 4, attempts: 1 } })
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ deadLetterCount: 1, notifyBacklog: 1 })
   }, 15_000)
@@ -224,12 +227,13 @@ describe('persistent commit notification failures', () => {
     const config = { ...f.config, commitHook: { entry: 'receiver.cjs', files: ['receiver.cjs'] } }
     await writeFile(join(f.root, 'scry.config.json'), JSON.stringify(config))
     const baseEnv = { HOME: f.root, SCRY_GRANT_DIR: join(f.root, 'grants') }
-    await drainRecorderDelivery(f.root, baseEnv, f.records[0].sequence)
     const { recorderEnablement } = await import('./recorder.js')
     const enabled = await recorderEnablement(f.root, baseEnv)
     if (!enabled.enabled) throw new Error('fixture not enabled')
     const activation = await resolveCommitHookActivation(f.root, enabled.config, baseEnv)
     const activeEnv = commitHookEnv(activation, baseEnv)
+    await establishDeliveryBaseline(f.dataRoot, activeEnv.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT!, f.records[0].sequence)
+    await drainRecorderDelivery(f.root, baseEnv)
     const before = await commitNotificationStatus(f.dataRoot, activeEnv)
     expect(before).toMatchObject({ failure: { sequence: 1, attempts: 1 } })
     await writeFile(join(f.root, 'scry.config.json'), JSON.stringify({ ...config, commitHook: { entry: '../outside.cjs', files: ['../outside.cjs'] } }))
@@ -305,7 +309,7 @@ describe('persistent commit notification failures', () => {
   it('persists a first cold-start failure and rejects corrupt per-sequence counters without another callback', async () => {
     const f = await fixture()
     await writeFile(f.blocked, '[3]')
-    await drainCommitNotifications(f.dataRoot, f.env, { triggerSequence: 3, maxRecords: 0 })
+    await drainCommitNotifications(f.dataRoot, f.env, { maxRecords: 0 })
     expect(await redeliverLatestCommitNotification(f.dataRoot, f.env)).toMatchObject({ delivered: false })
     await redeliverLatestCommitNotification(f.dataRoot, f.env)
     expect(await f.readCalls()).toEqual([3])

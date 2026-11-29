@@ -37,13 +37,14 @@ const enableRecorder = async (workspace: string, descriptor: { entry: string; fi
   }))
 }
 
-const completeTurn = async (workspace: string, sessionId: string): Promise<void> => {
+const completeTurn = async (workspace: string, sessionId: string, env?: NodeJS.ProcessEnv): Promise<void> => {
+  const scope = env ? { env, deferDelivery: true } : {}
   await handleRecorderHook({
-    provider: 'claude', event: 'UserPromptSubmit', workspace,
+    provider: 'claude', event: 'UserPromptSubmit', workspace, ...scope,
     payload: { session_id: sessionId, prompt: sessionId, timestamp: '2026-08-12T00:00:00.000Z' }
   })
   await handleRecorderHook({
-    provider: 'claude', event: 'Stop', workspace,
+    provider: 'claude', event: 'Stop', workspace, ...scope,
     payload: { session_id: sessionId, timestamp: '2026-08-12T00:00:01.000Z' }
   })
 }
@@ -243,15 +244,16 @@ describe('commit hook bundle trust', () => {
     const capture = join(value.workspace, 'capture.jsonl')
     await writeFile(join(value.workspace, value.descriptor.entry), `#!/bin/sh\ncat >> ${JSON.stringify(capture)}\n`)
     await enableRecorder(value.workspace, value.descriptor)
-    await completeTurn(value.workspace, 'startup-1')
-    await completeTurn(value.workspace, 'startup-2')
     const inspection = await inspectCommitHookBundle(value.workspace, value.descriptor)
     const store = createCommitHookTrustStore(value.userData)
     await store.grant(value.workspace, inspection.fingerprint)
     const capability = await store.materialize(inspection)
-    await drainCommitNotifications(join(value.workspace, '.scry'), { ...process.env, ...capability.env }, { triggerSequence: 1 })
+    const granted = { ...process.env, ...capability.env }
+    await completeTurn(value.workspace, 'startup-1', granted)
+    await completeTurn(value.workspace, 'startup-2', granted)
+    await drainCommitNotifications(join(value.workspace, '.scry'), granted)
     await writeFile(capture, '')
-    await completeTurn(value.workspace, 'startup-3')
+    await completeTurn(value.workspace, 'startup-3', granted)
 
     await expect(redeliverGrantedCommitHooksAtStartup(value.userData)).resolves.toEqual({
       redelivered: 1, skipped: 0, errors: []

@@ -84,7 +84,8 @@ export async function applyHookLocked(
         try {
           const finalized = await finalizeOpenTurn(enablement, closing, input.payload, orphan.status, {
             allowUnstableTranscript: true,
-            forcedReason: orphan.reason
+            forcedReason: orphan.reason,
+            env: input.env ?? process.env
           })
           if (finalized.status === 'pending') return finalized
         } catch (error) {
@@ -119,7 +120,7 @@ export async function applyHookLocked(
         })
         try {
           const finalized = await finalizeOpenTurn(enablement, open, input.payload, fallback, {
-            allowUnstableTranscript: true, superseded: true
+            allowUnstableTranscript: true, superseded: true, env: input.env ?? process.env
           })
           if (finalized.status === 'pending') return finalized
         } catch (error) {
@@ -300,5 +301,5 @@ export async function applyHookLocked(
   ) {
     return { status: 'pending' as const, reason: 'Claude turn awaits continuations or recorder recovery' }
   }
-  return finalizeOpenTurn(enablement, open, input.payload, 'completed', { allowUnstableTranscript: true })
+  return finalizeOpenTurn(enablement, open, input.payload, 'completed', { allowUnstableTranscript: true, env: input.env ?? process.env })
 }

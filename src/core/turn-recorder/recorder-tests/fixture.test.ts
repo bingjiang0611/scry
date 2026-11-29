@@ -132,21 +132,29 @@ export const payload = (sessionId: string, extra: Record<string, unknown> = {}):
   ...extra
 })
 
-export async function completeTurn(root: string, sessionId: string, prompt = 'implement feature'): Promise<void> {
-  await handleRecorderHook({ provider: 'claude', event: 'UserPromptSubmit', workspace: root, payload: payload(sessionId, { prompt }) })
+export async function completeTurn(
+  root: string,
+  sessionId: string,
+  prompt = 'implement feature',
+  commitEnv?: NodeJS.ProcessEnv
+): Promise<void> {
+  const scope = commitEnv ? { env: commitEnv, deferDelivery: true } : {}
+  await handleRecorderHook({ provider: 'claude', event: 'UserPromptSubmit', workspace: root, payload: payload(sessionId, { prompt }), ...scope })
   await handleRecorderHook({
     provider: 'claude',
     event: 'PreToolUse:Bash',
     workspace: root,
-    payload: payload(sessionId, { tool_name: 'Bash', tool_use_id: `${sessionId}-tool`, tool_input: { command: 'printf ok' } })
+    payload: payload(sessionId, { tool_name: 'Bash', tool_use_id: `${sessionId}-tool`, tool_input: { command: 'printf ok' } }),
+    ...scope
   })
   await handleRecorderHook({
     provider: 'claude',
     event: 'PostToolUse:Bash',
     workspace: root,
-    payload: payload(sessionId, { tool_name: 'Bash', tool_use_id: `${sessionId}-tool`, tool_response: 'ok' })
+    payload: payload(sessionId, { tool_name: 'Bash', tool_use_id: `${sessionId}-tool`, tool_response: 'ok' }),
+    ...scope
   })
-  await handleRecorderHook({ provider: 'claude', event: 'Stop', workspace: root, payload: payload(sessionId, { timestamp: '2026-07-19T12:00:01.000Z' }) })
+  await handleRecorderHook({ provider: 'claude', event: 'Stop', workspace: root, payload: payload(sessionId, { timestamp: '2026-07-19T12:00:01.000Z' }), ...scope })
 }
 export function registerEarlyStopCase(): void {
 
