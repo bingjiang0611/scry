@@ -94,6 +94,22 @@ describe('commit delivery baseline', () => {
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 3, notifyBacklog: 0 })
   }, 20_000)
 
+  it('delivers the earlier unacked record when the crash lands between the adopted baseline and the new record', async () => {
+    const f = await fixture()
+    await commitTurn(f, 1, f.env, false)
+    expect(await f.readCalls()).toEqual([])
+    await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 0, notifyBacklog: 1 })
+
+    await chmod(join(f.dataRoot, 'records'), 0o500)
+    await expect(commitTurn(f, 2, f.at('policy-v2'), true)).rejects.toThrow()
+    await chmod(join(f.dataRoot, 'records'), 0o700)
+    await expect(commitNotificationStatus(f.dataRoot, f.at('policy-v2'))).resolves.toMatchObject({ ackedThrough: 0 })
+
+    await pump(f, f.at('policy-v2'))
+    expect(await f.readCalls()).toEqual([1])
+    expect((await commitNotificationStatus(f.dataRoot, f.at('policy-v2'))).ackedThrough).toBeGreaterThanOrEqual(1)
+  }, 20_000)
+
   it('continues a changed fingerprint at the previous confirmed position', async () => {
     const f = await fixture()
     await commitTurn(f, 1, f.env, true)
