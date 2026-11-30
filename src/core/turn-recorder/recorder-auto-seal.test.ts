@@ -30,7 +30,7 @@ import {
 } from './runtime-state'
 import { startSessionCapture } from './session-capture'
 import type { CaptureInboxContract, SessionCaptureContext } from './session-capture-contract'
-import { listRecords, RECORDER_VERSION, stableHash } from './store'
+import { commitRecord, drainCommitNotifications, exportRecords, listRecords, RECORDER_VERSION, stableHash } from './store'
 
 const MINUTE = 60_000
 const DEAD_PID = 999_999
@@ -240,7 +240,8 @@ describe('dead-host auto-sealing', () => {
     expect(sealed.status).toBe('interrupted')
     expect(sealed.completedAt).toBe(toolAt)
     expect(sealed.termination?.quality).toBe('estimated')
-    expect(sealed.termination?.value?.reason).toBe('host_exited')
+    expect(sealed.termination?.value?.reason).toBe('expired')
+    expect(sealed.termination?.value?.cause).toBe('host_exited')
     expect(sealed.termination?.value?.completedAtSource).toBe('last_observed_activity')
     expect(sealed.termination?.value?.observedAt).toBeTruthy()
     expect(Date.parse(sealed.termination!.value!.observedAt!)).toBeGreaterThan(Date.parse(toolAt))
@@ -266,7 +267,7 @@ describe('dead-host auto-sealing', () => {
     expect(daemonLog).toContain('WARN auto-seal test quiet threshold active (600ms')
     const recorderLog = await readFile(join(dataRoot, 'logs', 'recorder.log'), 'utf8')
     expect(recorderLog).toContain('WARN auto-seal test quiet threshold active (600ms')
-    expect(recorderLog).toContain('reason=host_exited')
+    expect(recorderLog).toContain('reason=expired cause=host_exited')
   }, 30_000)
 
   it('does not auto-seal while the host is alive during a long silent tool call and keeps later events in the same turn', async () => {
@@ -383,7 +384,8 @@ describe('dead-host auto-sealing', () => {
     await expect(recoverRecorder(root)).resolves.toEqual({ recovered: 1, pending: 0, expired: 1 })
     const [record] = await listRecords(dataRoot)
     expect(record?.status).toBe('interrupted')
-    expect(record?.termination?.value?.reason).toBe('host_exited')
+    expect(record?.termination?.value?.reason).toBe('expired')
+    expect(record?.termination?.value?.cause).toBe('host_exited')
     expect(record?.termination?.omissionReason).not.toContain('test quiet threshold override')
     expect(validateAgentTurnRecord(record!).ok).toBe(true)
   }, 30_000)
@@ -421,6 +423,7 @@ describe('dead-host auto-sealing', () => {
     const [record] = await listRecords(dataRoot)
     expect(record?.sessionId).toBe(legacySession)
     expect(record?.termination?.value?.reason).toBe('expired')
+    expect(record?.termination?.value?.cause).toBeUndefined()
     expect(await readJson<RecorderOpenTurnState>(recorderOpenPath(recorderSessionRoot(dataRoot, 'qoder', noHostSession)))).not.toBeNull()
   }, 30_000)
 
@@ -507,7 +510,8 @@ describe('dead-host auto-sealing', () => {
     const records = await listRecords(dataRoot)
     const turn2 = records.find(item => item.generation === 2)
     expect(turn2?.status).toBe('interrupted')
-    expect(turn2?.termination?.value?.reason).toBe('host_exited')
+    expect(turn2?.termination?.value?.reason).toBe('expired')
+    expect(turn2?.termination?.value?.cause).toBe('host_exited')
     expect(turn2?.completedAt).toBe(turn2At)
   }, 30_000)
 
@@ -649,5 +653,80 @@ describe('dead-host auto-sealing', () => {
     const finished = records.find(item => item.sessionId === 'finished-reply-session')
     expect(finished?.status).toBe('completed')
     expect(finished?.termination?.value?.reason).toBe('expired')
+    expect(finished?.termination?.value?.cause).toBeUndefined()
+  }, 30_000)
+
+  it('keeps auto-sealed records valid under 0.2.93 termination rules and handles opaque future reasons on read while blocking them on write', async () => {
+    const { root, dataRoot } = await createWorkspace()
+    const deliveredLog = join(root, 'compat-delivered.jsonl')
+    const hookScript = join(root, 'compat-hook.mjs')
+    await writeFile(hookScript, [
+      `#!${process.execPath}`,
+      "import { appendFileSync, readFileSync } from 'node:fs'",
+      "const payload = readFileSync(0, 'utf8').trim()",
+      `appendFileSync(${JSON.stringify(deliveredLog)}, payload + '\\n')`
+    ].join('\n'))
+    await chmod(hookScript, 0o755)
+    const hookEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      SCRY_RECORDER_COMMIT_HOOK: hookScript,
+      SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'compat-hook-v1'
+    }
+
+    const startedAt = new Date(Date.now() - 40 * MINUTE).toISOString()
+    await handleRecorderHook({
+      provider: 'codex',
+      event: 'UserPromptSubmit',
+      workspace: root,
+      env: hookEnv,
+      hostChain: [{ pid: DEAD_PID }],
+      payload: { session_id: 'compat-session', turn_id: 'turn-compat', prompt: 'compat check', timestamp: startedAt }
+    })
+    await backdateSession(root, 'codex', 'compat-session', 35)
+    await expect(recoverRecorder(root, hookEnv)).resolves.toEqual({ recovered: 1, pending: 0, expired: 1 })
+
+    const [sealed] = await listRecords(dataRoot)
+    expect(sealed?.termination?.value).toMatchObject({ reason: 'expired', cause: 'host_exited' })
+
+    const isTurnTermination0293 = (value: unknown): boolean => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+      const raw = value as Record<string, unknown>
+      return ['provider_terminal', 'session_end', 'run_ended', 'superseded_by_next_turn', 'expired'].includes(String(raw.reason)) &&
+        ['provider_transcript', 'provider_terminal_event', 'recorder_observed_terminal', 'last_observed_activity', 'turn_start'].includes(String(raw.completedAtSource)) &&
+        (raw.observedAt === undefined || (typeof raw.observedAt === 'string' && Number.isFinite(Date.parse(raw.observedAt))))
+    }
+    expect(isTurnTermination0293(sealed?.termination?.value)).toBe(true)
+
+    const futureRecord = structuredClone(sealed!)
+    futureRecord.sequence = 2
+    futureRecord.recordId = 'b'.repeat(32)
+    futureRecord.termination = {
+      ...futureRecord.termination!,
+      value: {
+        ...futureRecord.termination!.value!,
+        reason: 'future_reason_v2',
+        cause: 'future_cause_v2'
+      }
+    }
+    const { sequence: _ignored, ...futureDraft } = futureRecord
+    await expect(commitRecord(dataRoot, futureDraft)).rejects.toThrow(
+      'refusing to commit a record with termination values this version must not write: reason:future_reason_v2, cause:future_cause_v2'
+    )
+
+    const futureFilename = `${String(futureRecord.sequence).padStart(20, '0')}-${futureRecord.recordId}.json`
+    await writeFile(join(dataRoot, 'records', futureFilename), `${JSON.stringify(futureRecord)}\n`)
+
+    const listed = await listRecords(dataRoot)
+    expect(listed).toHaveLength(2)
+    expect(listed[1]?.termination?.value).toMatchObject({ reason: 'future_reason_v2', cause: 'future_cause_v2' })
+
+    const exported = await exportRecords(dataRoot, { after: 0, limit: 10 })
+    expect(exported.records).toHaveLength(2)
+    expect(exported.records[1]?.termination?.value).toMatchObject({ reason: 'future_reason_v2', cause: 'future_cause_v2' })
+
+    await drainCommitNotifications(dataRoot, hookEnv)
+    const delivered = (await readFile(deliveredLog, 'utf8')).split('\n').filter(Boolean)
+    expect(delivered.some(line => line.includes(sealed!.recordId))).toBe(true)
+    expect(delivered.some(line => line.includes(futureRecord.recordId))).toBe(true)
   }, 30_000)
 })

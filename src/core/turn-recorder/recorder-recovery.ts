@@ -183,6 +183,8 @@ export async function recoverRecorder(
                 open.status = 'closing'
                 open.closingAt = stale.at
                 open.endReason = stale.endReason
+                if (stale.endCause) open.endCause = stale.endCause
+                else delete open.endCause
                 open.terminalFallbackStatus = stale.status
                 await writeJsonAtomic(openPath(item.sessionDir), open, { sync: false })
                 forcedExpiry = true
@@ -192,12 +194,12 @@ export async function recoverRecorder(
                   ...(capped ? { transcriptUnavailable: [...(capped.incompleteReasons ?? []), stale.reason].join('; ') } : {}),
                   env
                 })
-                if (stale.endReason === 'host_exited' && finalized.status === 'committed') {
+                if (stale.endCause === 'host_exited' && finalized.status === 'committed') {
                   const level = autoSeal.testOverride ? 'WARN' : 'INFO'
                   const overrideTag = autoSeal.testOverride ? ` testQuietOverrideMs=${autoSeal.quietMs}` : ''
                   await appendRotatingLog(
                     join(enablement.dataRoot, 'logs', 'recorder.log'),
-                    `${new Date().toISOString()} ${level} auto-sealed dead-host turn: provider=${open.provider} generation=${open.generation} reason=host_exited${overrideTag}`
+                    `${new Date().toISOString()} ${level} auto-sealed dead-host turn: provider=${open.provider} generation=${open.generation} reason=${stale.endReason} cause=${stale.endCause}${overrideTag}`
                   ).catch(() => undefined)
                 }
                 return finalized

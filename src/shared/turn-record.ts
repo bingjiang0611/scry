@@ -1,7 +1,7 @@
 import type { AgentTurnRecord, Evidence, EvidenceQuality, OmissionCode } from './turn-record-contracts.js'
 
-export { validateAgentTurnRecord, isAgentTurnRecord } from './turn-record-validate.js'
-export { canonicalCostUsd } from './turn-record-contracts.js'
+export { validateAgentTurnRecord, isAgentTurnRecord, unwritableTerminationFields } from './turn-record-validate.js'
+export { canonicalCostUsd, WRITABLE_TURN_END_REASONS, WRITABLE_TURN_END_CAUSES } from './turn-record-contracts.js'
 export type {
   EvidenceQuality,
   EvidenceStatus,
@@ -29,7 +29,10 @@ export type {
   TurnModelSource,
   TurnRoleStatus,
   TurnRole,
+  KnownTurnEndReason,
   TurnEndReason,
+  KnownTurnEndCause,
+  TurnEndCause,
   TurnCompletedAtSource,
   TurnTermination,
   TurnRecordValidationIssue,

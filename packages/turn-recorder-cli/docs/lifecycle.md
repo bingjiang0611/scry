@@ -158,7 +158,7 @@
 | `last_observed_activity` | 无终止事件，取最后一次真实活动（**下限**） | partial/estimated |
 | `turn_start` | 既无终止事件也无活动，结束时间未知 | partial/inferred |
 
-`reason` 区分 `provider_terminal`、`session_end`、`run_ended`（managed 运行边界）、`superseded_by_next_turn`、`expired`、`host_exited`（可靠宿主进程链确认全部退出且静默满 30 分钟后自动封箱）。早于 0.2.38 的记录**没有**这个字段；缺失只代表 legacy，不能当作结束时间可信。
+`reason` 区分 `provider_terminal`、`session_end`、`run_ended`（managed 运行边界）、`superseded_by_next_turn`、`expired`（读端容忍未知的非空字符串以向前兼容，写端仍只写已知取值）。可选字段 `cause` 标注更具体的终止原因，例如 `cause: "host_exited"` 表示可靠宿主进程链确认全部退出且静默满 30 分钟后的自动封箱（此时 `reason` 仍为 `expired`，保证旧版读端忽略 `cause` 后可安全回退读取）。早于 0.2.38 的记录**没有**这个字段；缺失只代表 legacy，不能当作结束时间可信。
 
 - `status !== 'available'` 时，`durationMs` 是下限而不是完整时长；turns summary 的 `wall` 同时给出 `exactEndTurns` / `boundedEndTurns` / `unknownEndEvidenceTurns`。看板的用户等待区间应从 `completedAt` 之后开始。
 - 超出轮次窗口的时间戳（早于 `startedAt`、或超出本地时钟 60s 以上）不被信任，会退到下一个可信来源。
