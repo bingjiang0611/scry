@@ -54,6 +54,11 @@ export async function queueHook(
         }))
       : undefined
   )
+  const hostChainSource = explicitHost
+    ? (input.hostChainSource ?? 'explicit')
+    : hostChain
+      ? 'provider-truncated'
+      : undefined
   const entry: QueuedHook = {
     schemaVersion: 1,
     provider: input.provider,
@@ -65,6 +70,7 @@ export async function queueHook(
     ...(input.capture ? { capture: input.capture } : {}),
     ...(input.captureMode ? { captureMode: true } : {}),
     ...(hostChain ? { hostChain } : {}),
+    ...(hostChain && hostChainSource ? { hostChainSource } : {}),
     arrivedAt
   }
   const root = recorderSessionRoot(enablement.dataRoot, input.provider, sessionId)

@@ -320,6 +320,7 @@ export type TurnEndReason =
   | 'run_ended'
   | 'superseded_by_next_turn'
   | 'expired'
+  | 'host_exited'
 
 export type TurnCompletedAtSource =
   | 'provider_transcript'

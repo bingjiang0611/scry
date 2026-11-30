@@ -18,6 +18,7 @@ import {
 import { ownerPath, type DaemonOwner, processAlive, removeOwnedMarker, pathExists } from './daemon-owner.js'
 import { serveCaptureRequest } from './daemon-capture.js'
 import { SESSION_CAPTURE_PROTOCOL } from './session-capture-contract.js'
+import { resolveAutoSealQuietThreshold, TEST_AUTO_SEAL_MARKER } from './recorder-stale-open.js'
 
 const DEFAULT_IDLE_MS = 30 * 60 * 1_000
 const MAX_IDLE_MS = 24 * 60 * 60 * 1_000
@@ -340,6 +341,13 @@ async function startRecorderDaemon(
     throw error
   }
   await pruneStaleTemps(enablement.dataRoot).catch(() => undefined)
+  const autoSeal = await resolveAutoSealQuietThreshold(enablement.dataRoot, env)
+  if (autoSeal.testOverride) {
+    await appendRotatingLog(
+      daemonLog,
+      `${new Date().toISOString()} WARN auto-seal test quiet threshold active (${autoSeal.quietMs}ms via ${TEST_AUTO_SEAL_MARKER})`
+    ).catch(() => undefined)
+  }
   if (!closing) summaryWarmup = listRecordSummaries(enablement.dataRoot).catch(() => undefined)
   scheduleIdle()
   scheduleRecovery(true)
