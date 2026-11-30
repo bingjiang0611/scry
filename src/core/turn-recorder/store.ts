@@ -2,7 +2,7 @@ import { persistUploadEnvironment } from './commit-environment.js'
 import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { type ToolContentRef } from '../../shared/tool-content.js'
-import { type AgentTurnRecord, validateAgentTurnRecord } from '../../shared/turn-record.js'
+import { type AgentTurnRecord, unwritableTerminationFields, validateAgentTurnRecord } from '../../shared/turn-record.js'
 import { unwritableOmissionCodes } from '../../shared/turn-evidence-validation.js'
 import { invalidRepositoryLocationStatuses } from '../../shared/turn-repository-location.js'
 import { copyRecorderContent } from './content-store.js'
@@ -39,6 +39,7 @@ export interface RecorderHealth {
   codexTruncatedSealed?: number
   recoveredRecords: number
   deliveryBaselineFailures: number
+  deliveryCheckpointFailures: number
 }
 
 export interface ExportPage {
@@ -88,6 +89,10 @@ export async function commitRecord(
     const undefinedStatuses = invalidRepositoryLocationStatuses(record)
     if (undefinedStatuses.length > 0) {
       throw new Error(`refusing to commit a record with undefined repository location statuses: ${undefinedStatuses.join(', ')}`)
+    }
+    const unwritableTermination = unwritableTerminationFields(record)
+    if (unwritableTermination.length > 0) {
+      throw new Error(`refusing to commit a record with termination values this version must not write: ${unwritableTermination.join(', ')}`)
     }
     // Reserve the number durably before the record exists: a crash may skip a sequence, never reuse one.
     await reserveSequence(dataRoot, sequence)
@@ -300,7 +305,8 @@ const EMPTY_HEALTH: RecorderHealth = {
   staleOpenTurns: 0,
   suspendedSessions: 0,
   recoveredRecords: 0,
-  deliveryBaselineFailures: 0
+  deliveryBaselineFailures: 0,
+  deliveryCheckpointFailures: 0
 }
 
 export async function readHealth(dataRoot: string): Promise<RecorderHealth> {
@@ -310,7 +316,7 @@ export async function readHealth(dataRoot: string): Promise<RecorderHealth> {
 export async function updateHealth(
   dataRoot: string,
   update: Partial<Omit<RecorderHealth, 'schemaVersion'>> & {
-    increment?: Partial<Pick<RecorderHealth, 'droppedEvents' | 'orphanEvents' | 'missingStartTerminals' | 'recoveredRecords' | 'deliveryBaselineFailures' | 'oversizedTranscriptAnchorLines' | 'codexTruncatedUnchanged' | 'codexTruncatedSealed'>>
+    increment?: Partial<Pick<RecorderHealth, 'droppedEvents' | 'orphanEvents' | 'missingStartTerminals' | 'recoveredRecords' | 'deliveryBaselineFailures' | 'deliveryCheckpointFailures' | 'oversizedTranscriptAnchorLines' | 'codexTruncatedUnchanged' | 'codexTruncatedSealed'>>
   }
 ): Promise<RecorderHealth> {
   return withDirectoryLock(join(dataRoot, 'locks', 'health.lock'), async () => {
@@ -323,7 +329,8 @@ export async function updateHealth(
       orphanEvents: current.orphanEvents + (update.increment?.orphanEvents ?? 0),
       missingStartTerminals: current.missingStartTerminals + (update.increment?.missingStartTerminals ?? 0),
       recoveredRecords: current.recoveredRecords + (update.increment?.recoveredRecords ?? 0),
-      deliveryBaselineFailures: current.deliveryBaselineFailures + (update.increment?.deliveryBaselineFailures ?? 0)
+      deliveryBaselineFailures: current.deliveryBaselineFailures + (update.increment?.deliveryBaselineFailures ?? 0),
+      deliveryCheckpointFailures: current.deliveryCheckpointFailures + (update.increment?.deliveryCheckpointFailures ?? 0)
     }
     for (const key of ['oversizedTranscriptAnchorLines', 'codexTruncatedUnchanged', 'codexTruncatedSealed'] as const) {
       const delta = update.increment?.[key]

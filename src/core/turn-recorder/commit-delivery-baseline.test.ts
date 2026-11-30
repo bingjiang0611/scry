@@ -174,6 +174,60 @@ describe('commit delivery baseline', () => {
     expect(await readFile(join(f.dataRoot, 'logs', 'recorder.log'), 'utf8')).toMatch(/delivery baseline adoption failed/)
   }, 30_000)
 
+  it('keeps committing with contiguous sequences while the current checkpoint is unreadable', async () => {
+    const f = await fixture()
+    await commitTurn(f, 1, f.env, true)
+    expect(await f.readCalls()).toEqual([1])
+    const fingerprint = f.env.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT!
+    await writeFile(commitHookStatePath(f.dataRoot, fingerprint), '{')
+
+    await commitTurn(f, 2, f.env, false)
+    await commitTurn(f, 3, f.env, false)
+    await commitTurn(f, 4, f.env, false)
+    expect((await listRecords(f.dataRoot)).map(record => record.sequence)).toEqual([1, 2, 3, 4])
+    expect(await f.readCalls()).toEqual([1])
+    await expect(drainCommitNotifications(f.dataRoot, f.env))
+      .resolves.toMatchObject({ delivered: 0, pending: null, checkpointUnreadable: true })
+
+    expect((await readHealth(f.dataRoot)).deliveryCheckpointFailures).toBe(3)
+    const log = await readFile(join(f.dataRoot, 'logs', 'recorder.log'), 'utf8')
+    expect(log.match(/delivery checkpoint is unreadable/g) ?? []).toHaveLength(1)
+    expect(await readFile(commitHookStatePath(f.dataRoot, fingerprint), 'utf8')).toBe('{')
+  }, 30_000)
+
+  it('resumes the stopped backlog after the checkpoint is repaired, without replaying confirmed history', async () => {
+    const f = await fixture()
+    await commitTurn(f, 1, f.env, true)
+    const fingerprint = f.env.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT!
+    await writeFile(commitHookStatePath(f.dataRoot, fingerprint), '{')
+    await commitTurn(f, 2, f.env, false)
+    await commitTurn(f, 3, f.env, false)
+    expect(await f.readCalls()).toEqual([1])
+
+    await writeFile(commitHookStatePath(f.dataRoot, fingerprint), JSON.stringify({
+      schemaVersion: 1, hookFingerprint: fingerprint, ackedThrough: 1, processedThrough: 1, queueVersion: 2
+    }))
+    await expect(drainCommitNotifications(f.dataRoot, f.env)).resolves.toMatchObject({ delivered: 2, pending: 0 })
+    expect(await f.readCalls()).toEqual([1, 2, 3])
+    await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 3 })
+  }, 30_000)
+
+  it('treats a deleted checkpoint as absent, so the stopped backlog is not backfilled', async () => {
+    const f = await fixture()
+    await commitTurn(f, 1, f.env, true)
+    const fingerprint = f.env.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT!
+    await writeFile(commitHookStatePath(f.dataRoot, fingerprint), '{')
+    await commitTurn(f, 2, f.env, false)
+    expect(await f.readCalls()).toEqual([1])
+
+    await rm(commitHookStatePath(f.dataRoot, fingerprint))
+    await expect(drainCommitNotifications(f.dataRoot, f.env))
+      .resolves.toMatchObject({ delivered: 0, pending: 2 })
+    await commitTurn(f, 3, f.env, true)
+    expect(await f.readCalls()).toEqual([1, 3])
+    await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 3 })
+  }, 30_000)
+
   it('continues a changed fingerprint at the previous confirmed position', async () => {
     const f = await fixture()
     await commitTurn(f, 1, f.env, true)

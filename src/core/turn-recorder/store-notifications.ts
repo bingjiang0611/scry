@@ -9,7 +9,8 @@ import { recordFiles, parseRecordFile } from './store-index.js'
 import { readArchiveState } from './store-archive.js'
 import { COMMIT_NOTIFICATION_MAX_FAILURES, type CommitNotificationFailure, recordName, readCommitHookAck, pendingCommitFiles, publishDeadLetter, readDeadLetter, readDeadLetters } from './commit-delivery-state.js'
 
-import { type RetryDiagnostic, UnresolvedDeliveryPrefixError, advanceAck, finishReplay, ledgerStatus, loadDeliveryState, loadScopedDeliveryState, nextRetryAt, noDeliveryCheckpoint, outcomes, readOutcome, requeueDeadLetters, requeueLostOutcome, saveOutcome, saveProgress } from './commit-delivery-ledger.js'
+import { deliveryCheckpointStatus } from './commit-delivery-baseline.js'
+import { type RetryDiagnostic, UnresolvedDeliveryPrefixError, advanceAck, finishReplay, ledgerStatus, loadDeliveryState, loadScopedDeliveryState, nextRetryAt, outcomes, readOutcome, requeueDeadLetters, requeueLostOutcome, saveOutcome, saveProgress } from './commit-delivery-ledger.js'
 
 export interface RecordCommittedNotification {
   schemaVersion: 2
@@ -94,6 +95,7 @@ export interface DrainResult {
   pending: number | null
   truncated: boolean
   hookConfigured?: boolean
+  checkpointUnreadable?: boolean
 }
 
 export async function drainCommitNotifications(
@@ -111,7 +113,11 @@ export async function drainCommitNotifications(
       return { delivered: 0, pending, truncated: false, hookConfigured: false }
     }
     return await withDirectoryLock(join(dataRoot, 'locks', 'commit-notification.lock'), async () => {
-      if (await noDeliveryCheckpoint(dataRoot, fingerprint)) {
+      const checkpoint = await deliveryCheckpointStatus(dataRoot, fingerprint)
+      if (checkpoint === 'unreadable') {
+        return { delivered: 0, pending: null, truncated: false, checkpointUnreadable: true }
+      }
+      if (checkpoint === 'absent') {
         return { delivered: 0, pending: await pendingCount().catch(() => null), truncated: false }
       }
       const state = options.scope

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { evidenceStatusMap, isAgentTurnRecord, validateAgentTurnRecord } from './turn-record'
+import { evidenceStatusMap, isAgentTurnRecord, unwritableTerminationFields, validateAgentTurnRecord } from './turn-record'
 import { creditUsageEvidence } from './credit-usage'
 
 const availableEmpty = () => ({
@@ -313,5 +313,39 @@ describe('AgentTurnRecord model timing compatibility', () => {
     const malformed = structuredClone(valid)
     ;((malformed.modelSegments as { value: Array<{ order: number }> }).value)[0].order = -1
     expect(isAgentTurnRecord(malformed)).toBe(false)
+  })
+
+  it('tolerates opaque termination reasons on read while restricting write-side termination enums', () => {
+    const withCause = record()
+    withCause.termination = {
+      status: 'partial',
+      quality: 'estimated',
+      source: ['lifecycle_hooks'],
+      omissionReason: 'host exited',
+      value: {
+        reason: 'expired',
+        cause: 'host_exited',
+        completedAtSource: 'last_observed_activity',
+        observedAt: '2026-01-01T00:31:00.000Z'
+      }
+    }
+    expect(isAgentTurnRecord(withCause)).toBe(true)
+    expect(unwritableTerminationFields(withCause)).toEqual([])
+
+    const futureOpaque = structuredClone(withCause)
+    ;(futureOpaque.termination as { value: Record<string, unknown> }).value.reason = 'future_reason_v2'
+    ;(futureOpaque.termination as { value: Record<string, unknown> }).value.cause = 'future_cause_v2'
+    expect(isAgentTurnRecord(futureOpaque)).toBe(true)
+    expect(unwritableTerminationFields(futureOpaque)).toEqual(['reason:future_reason_v2', 'cause:future_cause_v2'])
+
+    for (const badToken of ['', '   ', 'line1\nline2', 'x'.repeat(65), 123]) {
+      const badReason = structuredClone(withCause)
+      ;(badReason.termination as { value: Record<string, unknown> }).value.reason = badToken
+      expect(isAgentTurnRecord(badReason)).toBe(false)
+
+      const badCause = structuredClone(withCause)
+      ;(badCause.termination as { value: Record<string, unknown> }).value.cause = badToken
+      expect(isAgentTurnRecord(badCause)).toBe(false)
+    }
   })
 })

@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { AgentTurnRecord, TurnEndReason } from '../../shared/turn-record.js'
+import type { AgentTurnRecord, KnownTurnEndCause, KnownTurnEndReason } from '../../shared/turn-record.js'
 import type { TranscriptRead } from './recorder-contracts.js'
 import { hostProcessState } from './host-process.js'
 import { openTurnQuiet, STALE_OPEN_TURN_QUIET_MS, type RecorderOpenTurnState } from './runtime-state.js'
@@ -43,7 +43,8 @@ export async function resolveAutoSealQuietThreshold(
 export interface StaleOpenTurnVerdict {
   status: Extract<AgentTurnRecord['status'], 'completed' | 'interrupted'>
   at: string
-  endReason: TurnEndReason
+  endReason: KnownTurnEndReason
+  endCause?: KnownTurnEndCause
   reason: string
 }
 
@@ -103,7 +104,8 @@ export async function staleOpenTurnVerdict(args: {
     return {
       status: 'interrupted',
       at,
-      endReason: 'host_exited',
+      endReason: 'expired',
+      endCause: 'host_exited',
       reason: `no terminal event was observed and every process that hosted this turn at start has exited (recorded pids ${open.host!.map((process) => process.pid).join(', ')}); recovery auto-closed the turn after ${silentFor} of silence${overrideNote}`
     }
   }
