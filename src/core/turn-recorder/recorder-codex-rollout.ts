@@ -45,6 +45,7 @@ export function parseCodexRollout(
   }
   let usageObserved = false
   let usageFinished = false
+  let usageTerminalAt: string | undefined
   let lastUsageFilter = new CodexUsageDeltaFilter()
   let turnModels = new Set<string>()
   let contextWindow: number | undefined
@@ -271,7 +272,7 @@ export function parseCodexRollout(
     }
     if (type === 'event_msg' && payload.type === 'task_started') {
       if (current) flushCodexUserInputs(current, runId, userInputState)
-      finishUsage(at)
+      finishUsage(usageTerminalAt ?? at)
       const attribution = nestedRecord(payload, 'turn_attribution')
       current = {
         providerTurnId: stringAt(payload, 'turn_id', 'turnId'),
@@ -300,6 +301,7 @@ export function parseCodexRollout(
       lastUsageFilter = new CodexUsageDeltaFilter()
       usageObserved = false
       usageFinished = false
+      usageTerminalAt = undefined
       turnModels = new Set()
       lastRequestInputTokens = undefined
       lastAssistant = undefined
@@ -401,7 +403,7 @@ export function parseCodexRollout(
       const turnId = stringAt(payload, 'turn_id', 'turnId')
       if (current.providerTurnId && turnId !== current.providerTurnId) continue
       if (current.terminalStatus) continue
-      finishUsage(at)
+      usageTerminalAt = at
       current.completedAt = at
       current.terminalStatus = terminalStatus(payload, payload.error != null ? 'failed' : 'completed')
       const assistant = stringAt(payload, 'last_agent_message', 'lastAgentMessage') ?? lastAssistant
@@ -438,7 +440,7 @@ export function parseCodexRollout(
         continue
       }
       const completedAt = canonicalCompletedAt ?? at
-      finishUsage(completedAt)
+      usageTerminalAt = completedAt
       current.completedAt = completedAt
       if (canonicalStartedAt) current.startedAt = canonicalStartedAt
       if (durationMs != null) current.durationMs = durationMs
@@ -488,7 +490,7 @@ export function parseCodexRollout(
     }
   }
   const injectedSkill = current ? flushCodexUserInputs(current, runId, userInputState) : undefined
-  if (lastAt) finishUsage(lastAt)
+  if (usageTerminalAt || lastAt) finishUsage((usageTerminalAt ?? lastAt)!)
   attachCodexCompactions(turns, compactionMarkers, runId)
   return {
     recognized: sawCodexLine && turns.length > 0,
