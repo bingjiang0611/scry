@@ -96,6 +96,7 @@ export interface TranscriptRead {
   transcriptUnread?: true
   identityMatched?: boolean
   isFirstSessionTurn?: boolean
+  providerVersion?: string
   nativeToolTimestamps?: NativeToolTimestampSummary
   pendingBackgroundTasks?: string[]
   providerTurnId?: string
@@ -292,6 +293,7 @@ export interface CodexRolloutIdentity {
   forkedFromId?: string
   cwd?: string
   agentPath?: string
+  cliVersion?: string
   isSubagent: boolean
 }
 

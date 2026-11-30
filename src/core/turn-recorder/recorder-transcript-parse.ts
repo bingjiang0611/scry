@@ -162,7 +162,7 @@ async function codexTurnWithChildren(
       events.push(...nested.events.flatMap((event): TraceEvent[] => {
         // Child text retains its scope in modelSegments; only root usage is authoritative, and a child
         // usage gap says nothing about the parent turn's own counters.
-        if (event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing')) return []
+        if (event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing' || event.stage === 'provider_model')) return []
         return [{
           ...event,
           agentId: event.agentId ?? child.sessionId,
@@ -260,19 +260,24 @@ export async function parseTranscriptSnapshot(args: {
     }
   }
   if (args.provider === 'codex') {
+    const readCodexHeaderIdentity = async (): Promise<CodexRolloutIdentity | undefined> => {
+      if (snapshot.startOffset <= 0 || !snapshot.identity) return undefined
+      const header = await readTranscriptWindow(args.path, Math.min(snapshot.identity.size, 256 * 1024), 0, snapshot.identity)
+      if (!header.consistent) return undefined
+      const newline = header.content.indexOf('\n')
+      return newline >= 0 ? parseCodexRollout(header.content.slice(0, newline + 1), args.runId).identity : undefined
+    }
     let sessionIdentity: CodexRolloutIdentity | undefined
     const hasChildActivity = snapshot.content.includes('"SubAgentActivity"') || snapshot.content.includes('"sub_agent_activity"')
-    if (hasChildActivity && snapshot.startOffset > 0 && snapshot.identity) {
-      const header = await readTranscriptWindow(args.path, Math.min(snapshot.identity.size, 256 * 1024), 0, snapshot.identity)
-      if (header.consistent) {
-        const newline = header.content.indexOf('\n')
-        if (newline >= 0) sessionIdentity = parseCodexRollout(header.content.slice(0, newline + 1), args.runId).identity
-      }
-    }
+    if (hasChildActivity) sessionIdentity = await readCodexHeaderIdentity()
     const usageBaseline = snapshot.startOffset > 0 && snapshot.identity
       ? await codexUsageBaseline(args.path, snapshot.startOffset, snapshot.identity)
       : undefined
     const parsed = parseCodexRollout(snapshot.content, args.runId, sessionIdentity, usageBaseline)
+    if (!parsed.identity.cliVersion && !sessionIdentity && parsed.recognized) {
+      sessionIdentity = await readCodexHeaderIdentity()
+    }
+    const providerVersion = parsed.identity.cliVersion ?? sessionIdentity?.cliVersion
     const direct = args.providerTurnId ? parsed.turns.find((turn) => turn.providerTurnId === args.providerTurnId) : undefined
     const matching = args.promptHash
       ? [...parsed.turns].reverse().find((turn) => {
@@ -319,6 +324,7 @@ export async function parseTranscriptSnapshot(args: {
       observed: parsed.recognized,
       ...(identityMatched != null ? { identityMatched } : {}),
       isFirstSessionTurn,
+      ...(providerVersion && identityMatched !== false ? { providerVersion } : {}),
       ...(enriched.nativeToolTimestamps ? { nativeToolTimestamps: enriched.nativeToolTimestamps } : {}),
       ...(turn?.providerTurnId ? { providerTurnId: turn.providerTurnId } : {}),
       ...(windowReasons.length ? { incompleteReasons: windowReasons } : {}),
@@ -409,6 +415,7 @@ export async function parseTranscriptSnapshot(args: {
     observed: turns.length > 0,
     ...(identityMatched != null ? { identityMatched } : {}),
     isFirstSessionTurn,
+    ...(turn?.providerVersion && identityMatched !== false ? { providerVersion: turn.providerVersion } : {}),
     ...(nativeToolTimestamps ? { nativeToolTimestamps } : {}),
     ...(turn?.providerTurnId ? { providerTurnId: turn.providerTurnId } : {}),
     ...(BACKGROUND_WAKE_PROVIDERS.has(args.provider) ? { pendingBackgroundTasks: pendingBackgroundTasks(snapshot.content) } : {}),
