@@ -103,6 +103,17 @@ export function parseCodexRollout(
   const finishUsage = (at: string): void => {
     if (!current || usageFinished) return
     usageFinished = true
+    if (turnModels.size > 0) {
+      const modelIds = [...turnModels].sort()
+      current.events.push({
+        id: `codex-model-${stableHash([current.providerTurnId, modelIds]).slice(0, 16)}`,
+        ts: at,
+        runId,
+        kind: 'harness',
+        stage: 'provider_model',
+        runtimeMetadata: { modelIds, complete: true }
+      })
+    }
     if (!usageObserved) return
     if (latestTurnCumulative && !turnBaselineProven) {
       // Cumulative frames exist but nothing proves what the session had already spent before this
