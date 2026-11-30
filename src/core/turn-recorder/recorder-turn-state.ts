@@ -211,7 +211,7 @@ export async function beginOpenTurn(
     }))
     await writeJsonAtomic(openPath(root), open)
     for (let offset = 0; offset < repositories.length; offset += OPEN_TURN_REPOSITORY_CONCURRENCY) {
-      if (capture && await recorderInboxHasCaptureStop(root, capture.captureId, capture.openedAt)) break
+      if (offset > 0 && capture && await recorderInboxHasCaptureStop(root, capture.captureId, capture.openedAt)) break
       const batch = repositories.slice(offset, offset + OPEN_TURN_REPOSITORY_CONCURRENCY)
       const additions = await Promise.all(batch.map(async (repository) => ({
         repository,

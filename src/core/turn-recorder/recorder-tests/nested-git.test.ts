@@ -64,7 +64,10 @@ exec "$SCRY_TEST_REAL_GIT" "$@"
     await ready
     try {
       const open = JSON.parse(await readFile(join(root, '.scry', 'runtime', 'qoder', safeKey('q1'), 'open.json'), 'utf8'))
-      expect(open).toMatchObject({ status: 'open', captures: [] })
+      expect(open).toMatchObject({ status: 'open' })
+      expect(open.captures).toContainEqual(expect.objectContaining({
+        capture: expect.objectContaining({ status: 'unavailable', reason: 'no_baseline' })
+      }))
       expect(settled).toBe(false)
     } finally {
       await writeFile(releasePipe, 'release\n')
