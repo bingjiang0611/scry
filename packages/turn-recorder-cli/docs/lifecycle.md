@@ -174,6 +174,8 @@
 
 此外，即使某轮未带认领 `baselineAt` 且最终 `diff` 为空，只要存在宿主原始工具时间戳且最早一次工具调用严格早于仓库 `baselineCompletedAt`，仍降级为 `partial`（`baseline_after_turn_start`）；若时间不明且 `diff` 为空则保持现有行为。Qoder 与 Codex 已实测适用；Claude Code 共用解析实现，但当前未对真实 Claude Code 会话实测。
 
+已知局限：若一轮中途才首次改到另一个仓库，该仓库的快照完成时间必然晚于本轮最早的工具调用，因此仍不满足去掉 `partial` 的条件，会继续标 `partial`；这是有意保持保守，不是缺陷。
+
 ## 会话结束（SessionEnd）
 
 收到 `SessionEnd`、`session.end`、`session_end`、`session.exited`、`process.exit` 时，当前 open turn 立即定界。通常记录为 `interrupted`（`reason: session_end`），**不会**仅因为会话结束而被当成完成。Qoder 已经持久化的本轮取消 Stop 由 SessionEnd 确认时，保留该 Stop 的 `interrupted` 结论和 `provider_terminal` 边界。
