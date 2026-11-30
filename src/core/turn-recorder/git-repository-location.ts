@@ -3,7 +3,8 @@ import { lstat, open } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { TurnDiffSnapshot } from '../../shared/turn-diff.js'
 import {
-  isRepositoryBranch, isRepositoryCommit, isRepositoryRemote, TURN_REPOSITORY_LOCATION_LIMITS,
+  isRepositoryBranch, isRepositoryCommit, isRepositoryRemote, NOT_SAMPLED_REPOSITORY_LOCATION,
+  TURN_REPOSITORY_LOCATION_LIMITS,
   type RepositoryBranchStatus, type RepositoryCommitStatus, type RepositoryRemoteStatus,
   type TurnRepositoryLocation
 } from '../../shared/turn-repository-location.js'
@@ -302,6 +303,86 @@ export async function retryMissingRepositoryRemotes(
       }
     }
   }))
+  return next
+}
+
+async function readRepositoryLocationIsolated(
+  repoRoot: string,
+  timeoutMs: number
+): Promise<GitRepositoryLocation> {
+  const location: GitRepositoryLocation = {}
+  const deadline = Date.now() + timeoutMs
+  let timer: NodeJS.Timeout | undefined
+  try {
+    await Promise.race([
+      readGitRepositoryLocation(repoRoot, deadline, true, evidence => {
+        Object.assign(location, evidence)
+      }).catch(() => undefined),
+      new Promise<void>((resolvePromise) => {
+        timer = setTimeout(resolvePromise, timeoutMs)
+        timer.unref()
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+  return location
+}
+
+export async function populateChangedRepositoryLocations(
+  snapshots: TurnDiffSnapshot[],
+  startByRepo: ReadonlyMap<string, GitRepositoryStart>,
+  options: {
+    maxRepositories?: number
+    perRepositoryMs?: number
+    pool?: number
+    readLocation?: (repoRoot: string, timeoutMs: number) => Promise<GitRepositoryLocation>
+  } = {}
+): Promise<TurnDiffSnapshot[]> {
+  const limit = options.maxRepositories ?? TURN_REPOSITORY_LOCATION_LIMITS.repositories
+  const perRepoMs = options.perRepositoryMs ?? REPOSITORY_REMOTE_RETRY.perRepositoryMs
+  const poolSize = Math.max(1, options.pool ?? REPOSITORY_REMOTE_RETRY.pool)
+  const readLocation = options.readLocation ?? readRepositoryLocationIsolated
+  const next = [...snapshots]
+  const changedIndices: number[] = []
+  for (let index = 0; index < snapshots.length; index++) {
+    const snapshot = snapshots[index]
+    if (snapshot.status !== 'captured') continue
+    if (snapshot.files.length > 0 && snapshot.repoRoot) {
+      changedIndices.push(index)
+    } else {
+      next[index] = { ...snapshot, repositoryLocation: { ...NOT_SAMPLED_REPOSITORY_LOCATION } }
+    }
+  }
+  const selected = changedIndices.slice(0, limit)
+  for (const index of changedIndices.slice(limit)) {
+    next[index] = { ...snapshots[index], repositoryLocation: { ...NOT_SAMPLED_REPOSITORY_LOCATION } }
+  }
+  if (selected.length === 0) return next
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < selected.length) {
+      const index = selected[cursor++]
+      const snapshot = snapshots[index]
+      const repoRoot = snapshot.repoRoot!
+      const start = startByRepo.get(snapshot.requestedRoot ?? '') ?? startByRepo.get(repoRoot)
+      const observed = await readLocation(repoRoot, perRepoMs).catch(() => ({} as GitRepositoryLocation))
+      const before: GitRepositoryLocation = {
+        ...(observed.remote ? { remote: observed.remote } : {}),
+        ...(observed.remoteStatus ? { remoteStatus: observed.remoteStatus } : {}),
+        ...(start?.branchHead === undefined && observed.branch !== undefined ? { branch: observed.branch } : {}),
+        ...(start?.head === undefined && observed.commit ? { commit: observed.commit } : {})
+      }
+      const after: GitRepositoryHead | undefined = observed.branch !== undefined || observed.commit !== undefined
+        ? {
+            ...(observed.branch !== undefined ? { branch: observed.branch } : {}),
+            ...(observed.commit ? { commit: observed.commit } : {})
+          }
+        : undefined
+      next[index] = withRepositoryLocation(snapshot, before, after, start)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(poolSize, selected.length) }, () => worker()))
   return next
 }
 

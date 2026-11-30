@@ -241,3 +241,88 @@ it('skips post-close warmup and cleans owner and socket when /v1/stop arrives be
     await rm(root, { recursive: true, force: true })
   }
 }, 15_000)
+
+it('yields immediately when /v1/stop arrives during serveRecorderDaemon startup recovery', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'scry-daemon-stop-recovery-')))
+  const socketPath = join(tmpdir(), `${basename(root)}.sock`)
+  const markerPath = ownerPath(socketPath)
+  const enteredFile = join(root, 'recovery-probe-entered')
+  await writeFile(join(root, 'scry.config.json'), JSON.stringify({
+    schemaVersion: 1,
+    enabled: true,
+    workspaceId: 'stop-during-startup-recovery',
+    capture: { diff: false }
+  }))
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: root,
+    XDG_STATE_HOME: join(root, 'state'),
+    SCRY_AUTO_UPDATE: '0',
+    SCRY_NO_UPDATE_CHECK: '1',
+    SCRY_RECORDER_SOCKET: socketPath
+  }
+  const runnerPath = join(root, 'run-daemon-recovery.mjs')
+  await writeFile(runnerPath, [
+    "import { writeFile } from 'node:fs/promises'",
+    `import { serveRecorderDaemon } from ${JSON.stringify(daemonListenEntry)}`,
+    'await serveRecorderDaemon({',
+    `  workspace: ${JSON.stringify(root)},`,
+    `  socketPath: ${JSON.stringify(socketPath)},`,
+    '  env: process.env,',
+    '  startupRecoveryProbe: async () => {',
+    `    await writeFile(${JSON.stringify(enteredFile)}, 'entered\\n')`,
+    '    await new Promise((done) => {',
+    '      const timer = setTimeout(done, 30_000)',
+    '      timer.unref()',
+    '    })',
+    '  }',
+    '})'
+  ].join('\n'))
+
+  let child: ChildProcess | undefined
+  try {
+    child = spawn(process.execPath, [runnerPath], {
+      cwd: root,
+      env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    let stderr = ''
+    child.stderr?.on('data', (chunk) => { stderr += String(chunk) })
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done, reject) => {
+      child!.once('error', reject)
+      child!.once('exit', (code, signal) => done({ code, signal }))
+    })
+
+    await vi.waitFor(async () => {
+      expect(await pathExists(enteredFile)).toBe(true)
+    }, { timeout: 5_000, interval: 10 })
+
+    const forcedStops: Array<{ reason: string; signal: string }> = []
+    const stopStartedAt = Date.now()
+    const stopped = await stopRecorderDaemon(root, childEnv, {
+      drainWaitMs: 2_000,
+      sigtermWaitMs: 500,
+      sigkillWaitMs: 500,
+      onForcedStop: (reason, signal) => {
+        forcedStops.push({ reason, signal })
+      }
+    })
+    const exit = await exited
+    const elapsedMs = Date.now() - stopStartedAt
+
+    expect(stderr).toBe('')
+    expect(stopped).toBe(true)
+    expect(forcedStops).toEqual([])
+    expect(exit).toEqual({ code: 0, signal: null })
+    expect(elapsedMs).toBeLessThan(1_500)
+    expect(await pathExists(markerPath)).toBe(false)
+    expect(await pathExists(socketPath)).toBe(false)
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGKILL') } catch {}
+    }
+    await rm(socketPath, { force: true }).catch(() => undefined)
+    await rm(markerPath, { force: true }).catch(() => undefined)
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15_000)

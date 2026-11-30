@@ -10,12 +10,18 @@ export const TURN_REPOSITORY_LOCATION_LIMITS = {
  * that did not finish; reporting only the absence made a repository without an origin
  * indistinguishable from a read that timed out.
  */
-export const REPOSITORY_REMOTE_STATUSES = ['observed', 'absent', 'unsupported', 'unavailable'] as const
+export const REPOSITORY_REMOTE_STATUSES = ['observed', 'absent', 'unsupported', 'unavailable', 'not_sampled'] as const
 export type RepositoryRemoteStatus = typeof REPOSITORY_REMOTE_STATUSES[number]
-export const REPOSITORY_BRANCH_STATUSES = ['observed', 'detached', 'unavailable'] as const
+export const REPOSITORY_BRANCH_STATUSES = ['observed', 'detached', 'unavailable', 'not_sampled'] as const
 export type RepositoryBranchStatus = typeof REPOSITORY_BRANCH_STATUSES[number]
-export const REPOSITORY_COMMIT_STATUSES = ['observed', 'unavailable'] as const
+export const REPOSITORY_COMMIT_STATUSES = ['observed', 'unavailable', 'not_sampled'] as const
 export type RepositoryCommitStatus = typeof REPOSITORY_COMMIT_STATUSES[number]
+
+export const NOT_SAMPLED_REPOSITORY_LOCATION: TurnRepositoryLocation = {
+  remoteStatus: 'not_sampled',
+  branchStatus: 'not_sampled',
+  commitStatus: 'not_sampled'
+}
 
 export interface TurnRepositoryLocation {
   remote?: string

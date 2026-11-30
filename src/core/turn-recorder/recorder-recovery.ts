@@ -42,9 +42,11 @@ export async function recoverRecorder(
     incremental?: boolean
     qoderStopRecoveryScheduled?: boolean
     expireSessions?: readonly string[]
+    shouldStop?: () => boolean
   } = {}
 ): Promise<{ recovered: number; pending: number; expired: number }> {
   validateRecoveryScope(scope)
+  if (options.shouldStop?.()) return { recovered: 0, pending: 0, expired: 0 }
   const expireOpen = options.expireOpen === true
   const expireSessions = options.expireSessions?.length ? new Set(options.expireSessions) : undefined
   const enablement = await resolveRecorderEnablement(workspace, env)
@@ -70,6 +72,7 @@ export async function recoverRecorder(
   try {
     const { sessions, failures } = await recoverySessions(enablement.dataRoot, scope, options.incremental)
     for (const item of sessions) {
+      if (options.shouldStop?.()) break
       if (options.incremental === true && !scope &&
         await deferQuietSession(enablement.dataRoot, item.provider, item.sessionDir)) continue
       let settled = false
@@ -309,7 +312,7 @@ export async function recoverRecorder(
         }).catch(() => undefined)
       }
     }
-    if (managedPresent) {
+    if (!options.shouldStop?.() && managedPresent) {
       const managed = await recoverManagedRecorderTurns(workspace, env, {
         ...(scope ? { provider: scope.provider, sessionId: scope.sessionId } : {}),
         ...(scope ? { commitNotificationScope: scope } : {})
@@ -317,19 +320,23 @@ export async function recoverRecorder(
       recovered += managed.recovered
       pending += managed.pending
     }
-    await updateHealth(enablement.dataRoot, {
-      ...(await pendingHealth(enablement.dataRoot)),
-      increment: {
-        recoveredRecords: recovered,
-        ...(codexTruncatedUnchanged ? { codexTruncatedUnchanged } : {}),
-        ...(codexTruncatedSealed ? { codexTruncatedSealed } : {})
-      }
-    })
+    if (!options.shouldStop?.()) {
+      await updateHealth(enablement.dataRoot, {
+        ...(await pendingHealth(enablement.dataRoot)),
+        increment: {
+          recoveredRecords: recovered,
+          ...(codexTruncatedUnchanged ? { codexTruncatedUnchanged } : {}),
+          ...(codexTruncatedSealed ? { codexTruncatedSealed } : {})
+        }
+      })
+    }
     return { recovered, pending, expired }
   } finally {
-    await drainCommitNotifications(enablement.dataRoot, await activatedCommitHookEnv(enablement, env), {
-      ...(scope ? { scope } : {})
-    })
+    if (!options.shouldStop?.()) {
+      await drainCommitNotifications(enablement.dataRoot, await activatedCommitHookEnv(enablement, env), {
+        ...(scope ? { scope } : {})
+      })
+    }
   }
 }
 

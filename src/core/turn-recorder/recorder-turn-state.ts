@@ -175,7 +175,7 @@ export async function beginOpenTurn(
     }
     open.captures = await Promise.all(repositories.map(async (repository) => ({
       repository,
-      capture: await beginGitTurnDiff(repository, 5_000, captureDir, [enablement.dataRoot])
+      capture: await beginGitTurnDiff(repository, 5_000, captureDir, [enablement.dataRoot], false, undefined, { skipLocationSample: true })
     })))
   }
   if (capture) {

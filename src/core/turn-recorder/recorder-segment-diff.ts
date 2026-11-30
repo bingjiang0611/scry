@@ -8,7 +8,7 @@ import type { RecorderFrozenDiff, RecorderOpenTurnState, RecorderSessionState } 
 import { beginGitTurnDiff, preserveAfterStorage } from './git-capture.js'
 import { TURN_DIFF_BEGIN_DEADLINE_MS } from './git-command.js'
 import { limitTurnDiffPatchBytes, finishGitTurnDiff } from './git.js'
-import { REPOSITORY_REMOTE_RETRY, retryMissingRepositoryRemotes } from './git-repository-location.js'
+import { populateChangedRepositoryLocations, type GitRepositoryStart } from './git-repository-location.js'
 import { turnChangeHints } from './change-journal.js'
 import { persistTurnDiffContent } from './recorder-turn-state.js'
 import { writeJsonAtomic } from './io.js'
@@ -74,7 +74,19 @@ export async function collectTurnDiffs(args: {
   ) {
     snapshots.push(nonGitWorkspaceSnapshot(enablement.workspaceRoot, open.startedAt))
   }
-  const qualified = await qualifyEmptyRepositoryDiffs(enablement.workspaceRoot, snapshots, [
+  const startByRepo = new Map<string, GitRepositoryStart>()
+  for (const { repository, capture } of open.captures) {
+    const start: GitRepositoryStart = {
+      ...(capture.turnStartHead ? { head: capture.turnStartHead } : {}),
+      ...(capture.branchHead ? { branchHead: capture.branchHead } : {})
+    }
+    if (start.head !== undefined || start.branchHead !== undefined) {
+      startByRepo.set(repository, start)
+      if (capture.repoRoot) startByRepo.set(capture.repoRoot, start)
+    }
+  }
+  const located = await populateChangedRepositoryLocations(snapshots, startByRepo)
+  const qualified = await qualifyEmptyRepositoryDiffs(enablement.workspaceRoot, located, [
     ...args.hookEvents, ...args.mergedEvents
   ])
   const diffs = limitTurnDiffPatchBytes(await persistTurnDiffContent(enablement.dataRoot, qualified))
@@ -111,9 +123,10 @@ async function liveTurnDiffs(
   mergedEvents: TraceEvent[],
   frozen: FrozenDiffCollector | undefined
 ): Promise<TurnDiffSnapshot[]> {
-  const snapshots = await Promise.all(open.captures.map(async ({ repository, capture }) => ({
+  return Promise.all(open.captures.map(async ({ repository, capture }) => ({
     ...await finishGitTurnDiff(capture, undefined, {
       ...turnChangeHints(repository, mergedEvents),
+      deferRepositoryLocation: true,
       skipRemoteRetry: true,
       patchExcludeBasenames: enablement.config.capture.patchExcludeBasenames,
       diffExclude: [...(enablement.config.capture.diffExclude ?? []), ...(open.capture?.diffExclude ?? [])],
@@ -122,7 +135,6 @@ async function liveTurnDiffs(
     }),
     requestedRoot: repository
   })))
-  return retryMissingRepositoryRemotes(snapshots, Date.now() + REPOSITORY_REMOTE_RETRY.turnMs)
 }
 
 export function segmentFreeze(args: {
@@ -202,7 +214,8 @@ export async function continuationCaptures(args: {
       args.captureRoot,
       args.excludedPaths,
       false,
-      { commit: prior.tree, at: prior.at, objectDirs }
+      { commit: prior.tree, at: prior.at, objectDirs },
+      { skipLocationSample: true }
     )
     return { repository, capture }
   }))

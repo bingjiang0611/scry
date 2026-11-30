@@ -93,6 +93,7 @@ export interface GitTurnDiffFinishOptions {
    */
   locationRetryDeadline?: number
   skipRemoteRetry?: boolean
+  deferRepositoryLocation?: boolean
   /**
    * 终态 after-tree 的出口。分段记录用它冻结「本段结束时的状态」，作为下一段的基线；
    * 共享 after 的重算不触发，因为那时树属于另一个 capture。
@@ -197,7 +198,7 @@ export async function beginGitTurnDiff(
   excludedPaths: string[] = [],
   workspaceSnapshot = false,
   baseline?: GitTurnDiffBaseline,
-  options: { excludeScryData?: true } = {}
+  options: { excludeScryData?: true; skipLocationSample?: boolean } = {}
 ): Promise<GitTurnDiffCapture> {
   const started = Date.now()
   const beforeAt = new Date(started).toISOString()
@@ -208,7 +209,8 @@ export async function beginGitTurnDiff(
     const canonicalCwd = await realpath(cwd)
     const readEnv = workspaceSnapshot ? { ...process.env, GIT_NO_LAZY_FETCH: '1' } : undefined
     const dataPathspec = options.excludeScryData ? [SCRY_DATA_EXCLUSION] : []
-    const cwdLocation = workspaceSnapshot ? undefined : sampleGitRepositoryLocation(canonicalCwd, true)
+    const sampleLocation = !workspaceSnapshot && !options.skipLocationSample
+    const cwdLocation = sampleLocation ? sampleGitRepositoryLocation(canonicalCwd, true) : undefined
     const [layoutResult, statusResult] = await Promise.allSettled([
       gitCommand(
         [
@@ -234,7 +236,7 @@ export async function beginGitTurnDiff(
     }
     let location = cwdLocation
     let repoLocationReady: Promise<void> | undefined
-    if (!workspaceSnapshot && repoRoot !== canonicalCwd) {
+    if (sampleLocation && repoRoot !== canonicalCwd) {
       const repoLocation: GitRepositoryLocation = {}
       location = () => ({ ...repoLocation })
       repoLocationReady = readGitRepositoryLocation(repoRoot, Date.now() + 50, true, evidence => {
