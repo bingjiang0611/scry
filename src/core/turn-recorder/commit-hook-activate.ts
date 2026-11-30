@@ -2,9 +2,9 @@ import { join } from 'node:path'
 import type { RecorderEnablement } from './config.js'
 import { commitHookEnv, resolveCommitHookActivation } from './commit-hook-grant.js'
 import { configuredCommitHook, configuredCommitHookFingerprint } from './commit-hook-process.js'
-import { establishDeliveryBaseline } from './commit-delivery-ledger.js'
+import { establishDeliveryBaseline } from './commit-delivery-baseline.js'
 import { appendRotatingLog } from './io.js'
-import { describeErrorForLog, updateHealth } from './store.js'
+import { describeErrorForLog, readHealth, updateHealth } from './store.js'
 
 export async function activatedCommitHookEnv(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
@@ -47,7 +47,20 @@ export async function commitDeliveryBaseline(
     } catch (failure) {
       throw new Error(`delivery baseline could not be written: ${failure instanceof Error ? failure.message : String(failure)}`)
     }
-    const { error } = result
+    const { error, unreadable } = result
+    if (unreadable) {
+      const at = new Date().toISOString()
+      const message = 'delivery checkpoint is unreadable; records keep committing and delivery stays stopped until it is repaired'
+      const previous = (await readHealth(enablement.dataRoot).catch(() => null))?.deliveryCheckpointFailures ?? 0
+      if (previous === 0) {
+        await appendRotatingLog(join(enablement.dataRoot, 'logs', 'recorder.log'), `${at} ERROR ${message}`).catch(() => undefined)
+      }
+      await updateHealth(enablement.dataRoot, {
+        lastError: { at, message },
+        increment: { deliveryCheckpointFailures: 1 }
+      }).catch(() => undefined)
+      return
+    }
     if (!error) return
     const at = new Date().toISOString()
     const message = `delivery baseline adoption failed; continuing at the previous confirmed position: ${describeErrorForLog(error)}`

@@ -39,6 +39,7 @@ export interface RecorderHealth {
   codexTruncatedSealed?: number
   recoveredRecords: number
   deliveryBaselineFailures: number
+  deliveryCheckpointFailures: number
 }
 
 export interface ExportPage {
@@ -304,7 +305,8 @@ const EMPTY_HEALTH: RecorderHealth = {
   staleOpenTurns: 0,
   suspendedSessions: 0,
   recoveredRecords: 0,
-  deliveryBaselineFailures: 0
+  deliveryBaselineFailures: 0,
+  deliveryCheckpointFailures: 0
 }
 
 export async function readHealth(dataRoot: string): Promise<RecorderHealth> {
@@ -314,7 +316,7 @@ export async function readHealth(dataRoot: string): Promise<RecorderHealth> {
 export async function updateHealth(
   dataRoot: string,
   update: Partial<Omit<RecorderHealth, 'schemaVersion'>> & {
-    increment?: Partial<Pick<RecorderHealth, 'droppedEvents' | 'orphanEvents' | 'missingStartTerminals' | 'recoveredRecords' | 'deliveryBaselineFailures' | 'oversizedTranscriptAnchorLines' | 'codexTruncatedUnchanged' | 'codexTruncatedSealed'>>
+    increment?: Partial<Pick<RecorderHealth, 'droppedEvents' | 'orphanEvents' | 'missingStartTerminals' | 'recoveredRecords' | 'deliveryBaselineFailures' | 'deliveryCheckpointFailures' | 'oversizedTranscriptAnchorLines' | 'codexTruncatedUnchanged' | 'codexTruncatedSealed'>>
   }
 ): Promise<RecorderHealth> {
   return withDirectoryLock(join(dataRoot, 'locks', 'health.lock'), async () => {
@@ -327,7 +329,8 @@ export async function updateHealth(
       orphanEvents: current.orphanEvents + (update.increment?.orphanEvents ?? 0),
       missingStartTerminals: current.missingStartTerminals + (update.increment?.missingStartTerminals ?? 0),
       recoveredRecords: current.recoveredRecords + (update.increment?.recoveredRecords ?? 0),
-      deliveryBaselineFailures: current.deliveryBaselineFailures + (update.increment?.deliveryBaselineFailures ?? 0)
+      deliveryBaselineFailures: current.deliveryBaselineFailures + (update.increment?.deliveryBaselineFailures ?? 0),
+      deliveryCheckpointFailures: current.deliveryCheckpointFailures + (update.increment?.deliveryCheckpointFailures ?? 0)
     }
     for (const key of ['oversizedTranscriptAnchorLines', 'codexTruncatedUnchanged', 'codexTruncatedSealed'] as const) {
       const delta = update.increment?.[key]
