@@ -2,7 +2,7 @@ import { persistUploadEnvironment } from './commit-environment.js'
 import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { type ToolContentRef } from '../../shared/tool-content.js'
-import { type AgentTurnRecord, validateAgentTurnRecord } from '../../shared/turn-record.js'
+import { type AgentTurnRecord, unwritableTerminationFields, validateAgentTurnRecord } from '../../shared/turn-record.js'
 import { unwritableOmissionCodes } from '../../shared/turn-evidence-validation.js'
 import { invalidRepositoryLocationStatuses } from '../../shared/turn-repository-location.js'
 import { copyRecorderContent } from './content-store.js'
@@ -89,6 +89,10 @@ export async function commitRecord(
     const undefinedStatuses = invalidRepositoryLocationStatuses(record)
     if (undefinedStatuses.length > 0) {
       throw new Error(`refusing to commit a record with undefined repository location statuses: ${undefinedStatuses.join(', ')}`)
+    }
+    const unwritableTermination = unwritableTerminationFields(record)
+    if (unwritableTermination.length > 0) {
+      throw new Error(`refusing to commit a record with termination values this version must not write: ${unwritableTermination.join(', ')}`)
     }
     // Reserve the number durably before the record exists: a crash may skip a sequence, never reuse one.
     await reserveSequence(dataRoot, sequence)

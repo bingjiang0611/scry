@@ -81,6 +81,7 @@ export interface RecorderOpenTurnState {
   stopObservedAt?: string
   stopObservedAtSource?: 'provider_terminal_event' | 'recorder_observed_terminal'
   endReason?: import('../../shared/turn-record.js').TurnEndReason
+  endCause?: import('../../shared/turn-record.js').TurnEndCause
   prompt?: string
   promptHash?: string
   managedRunId?: string
