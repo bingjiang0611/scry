@@ -296,6 +296,7 @@ export interface ParsedTurn {
   /** Identity selection excludes provider-marked fork/replay/sidechain prompts. */
   identityEligible?: boolean
   identityContradictory?: boolean
+  providerVersion?: string
   nativeToolTimestamps?: {
     totalCalls: number
     missingTimestampCalls: number
@@ -413,6 +414,9 @@ export function appendTranscriptToTurns(content: string, ctx: NormalizeCtx, stat
           lineCtx.lastSkillName = undefined
           lineCtx.skillMarkerByName = undefined
         }
+        const rowVersion = typeof o.version === 'string' && o.version.trim().length > 0 && o.version.trim().length <= 128 && !/[\r\n]/.test(o.version)
+          ? o.version.trim()
+          : undefined
         const userEvents = normalizeSdkMessage(o, lineCtx)
         if (injectedSkill && cur) {
           // Qoder writes the command wrapper before the meta skill line. The wrapper is
@@ -420,6 +424,7 @@ export function appendTranscriptToTurns(content: string, ctx: NormalizeCtx, stat
           // Inherit only missing fields; conflicting identities remain ineligible for
           // exact transcript selection rather than being silently rewritten.
           mergeInjectedTranscriptIdentity(cur, o)
+          if (!cur.providerVersion && rowVersion) cur.providerVersion = rowVersion
           cur.items.push(...userEvents)
         } else if (text) {
           suppressMetaAssistant = false
@@ -431,6 +436,7 @@ export function appendTranscriptToTurns(content: string, ctx: NormalizeCtx, stat
             ...(transcriptRequestSetId(o) ? { requestSetId: transcriptRequestSetId(o) } : {}),
             ...(transcriptIdentityEligible(o) ? {} : { identityEligible: false }),
             ...(transcriptIdentityContradictory(o) ? { identityContradictory: true } : {}),
+            ...(rowVersion ? { providerVersion: rowVersion } : {}),
             nativeToolTimestamps: { totalCalls: 0, missingTimestampCalls: 0 },
             items: []
           }
@@ -441,6 +447,7 @@ export function appendTranscriptToTurns(content: string, ctx: NormalizeCtx, stat
           cur.items.push(...userEvents)
           turns.push(cur)
         } else if (cur) {
+          if (!cur.providerVersion && rowVersion) cur.providerVersion = rowVersion
           cur.items.push(...userEvents)
         }
       } else if (o.type === 'system' || o.type === 'attachment') {
@@ -449,6 +456,10 @@ export function appendTranscriptToTurns(content: string, ctx: NormalizeCtx, stat
         if (cur) cur.items.push(...events)
         else pendingBeforeFirstTurn.push(...events)
       } else if (o.type === 'assistant' && cur && !suppressMetaAssistant) {
+        if (!cur.providerVersion && typeof o.version === 'string') {
+          const trimmed = o.version.trim()
+          if (trimmed.length > 0 && trimmed.length <= 128 && !/[\r\n]/.test(trimmed)) cur.providerVersion = trimmed
+        }
         const msg = o.message as Record<string, unknown> | undefined
         const content = msg?.content
         if (Array.isArray(content)) {

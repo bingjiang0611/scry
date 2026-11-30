@@ -66,6 +66,7 @@ export function turnRecordDraft(args: {
     workspace: { id: enablement.config.workspaceId, root: enablement.workspaceRoot },
     provider: {
       id: open.provider,
+      ...(transcript.providerVersion ? { version: transcript.providerVersion } : {}),
       ...(model ? { model } : {}),
       ...(modelIdentity.modelTier ? { modelTier: modelIdentity.modelTier } : {}),
       modelStatus: modelIdentity.status,
