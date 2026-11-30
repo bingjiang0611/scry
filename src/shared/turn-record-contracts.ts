@@ -314,13 +314,23 @@ export interface TurnRole {
   reviewedSessionId?: string
 }
 
-export type TurnEndReason =
-  | 'provider_terminal'
-  | 'session_end'
-  | 'run_ended'
-  | 'superseded_by_next_turn'
-  | 'expired'
-  | 'host_exited'
+export const WRITABLE_TURN_END_REASONS = [
+  'provider_terminal',
+  'session_end',
+  'run_ended',
+  'superseded_by_next_turn',
+  'expired'
+] as const
+
+export type KnownTurnEndReason = (typeof WRITABLE_TURN_END_REASONS)[number]
+export type TurnEndReason = KnownTurnEndReason | (string & {})
+
+export const WRITABLE_TURN_END_CAUSES = [
+  'host_exited'
+] as const
+
+export type KnownTurnEndCause = (typeof WRITABLE_TURN_END_CAUSES)[number]
+export type TurnEndCause = KnownTurnEndCause | (string & {})
 
 export type TurnCompletedAtSource =
   | 'provider_transcript'
@@ -331,6 +341,7 @@ export type TurnCompletedAtSource =
 
 export interface TurnTermination {
   reason: TurnEndReason
+  cause?: TurnEndCause
   completedAtSource: TurnCompletedAtSource
   observedAt?: string
 }

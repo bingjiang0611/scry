@@ -248,7 +248,7 @@ export async function finalizeOpenTurn(
       requestedRoots: open.captures.map(capture => capture.repository)
     }
   }
-  applyCaptureBaselineCaveat(evidence, open.capture, startedAt)
+  applyCaptureBaselineCaveat(evidence, open.capture, startedAt, { open, transcript })
   applyDiffExcludeEvidence(evidence)
   if ((diffs.length > 0 || evidence.diff.discovery) && !evidence.diff.source.includes('repository_discovery')) {
     evidence.diff.source.push('repository_discovery')

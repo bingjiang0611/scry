@@ -21,12 +21,13 @@ export function resolveTurnEnd(
   const startedMs = Date.parse(startedAt)
   const ceilingMs = Date.now() + TERMINAL_CLOCK_SKEW_MS
   const reason: TurnEndReason = open.endReason ?? forced ?? 'provider_terminal'
+  const cause = open.endCause ? { cause: open.endCause } : {}
   const observedAt = open.closingAt ? { observedAt: open.closingAt } : {}
   const transcriptEnd = credibleAt(transcript.completedAt, startedMs, ceilingMs)
   if (transcriptEnd) {
     return {
       completedAt: transcriptEnd,
-      termination: available({ reason, completedAtSource: 'provider_transcript', ...observedAt }, ['provider_transcript'])
+      termination: available({ reason, ...cause, completedAtSource: 'provider_transcript', ...observedAt }, ['provider_transcript'])
     }
   }
   const lastActivity = events
@@ -44,7 +45,7 @@ export function resolveTurnEnd(
     const completedAtSource = open.stopObservedAtSource ?? 'recorder_observed_terminal'
     return {
       completedAt: stopEnd,
-      termination: available({ reason, completedAtSource, ...observedAt }, ['lifecycle_hooks'])
+      termination: available({ reason, ...cause, completedAtSource, ...observedAt }, ['lifecycle_hooks'])
     }
   }
   const terminalEnd = credibleAt(open.terminalAt, startedMs, ceilingMs)
@@ -53,7 +54,7 @@ export function resolveTurnEnd(
     return {
       completedAt: terminalEnd,
       termination: available(
-        { reason, completedAtSource, ...observedAt },
+        { reason, ...cause, completedAtSource, ...observedAt },
         ['lifecycle_hooks'],
         completedAtSource === 'provider_terminal_event' ? 'exact' : 'estimated'
       )
@@ -63,7 +64,7 @@ export function resolveTurnEnd(
     return {
       completedAt: lastActivity,
       termination: partial(
-        { reason, completedAtSource: 'last_observed_activity', ...observedAt },
+        { reason, ...cause, completedAtSource: 'last_observed_activity', ...observedAt },
         ['lifecycle_hooks'],
         forcedNote
           ? `${forcedNote}; completedAt is the last observed activity and is a lower bound`
@@ -75,7 +76,7 @@ export function resolveTurnEnd(
   return {
     completedAt: startedAt,
     termination: partial(
-      { reason, completedAtSource: 'turn_start', ...observedAt },
+      { reason, ...cause, completedAtSource: 'turn_start', ...observedAt },
       ['recorder_open_turn'],
       forcedNote
         ? `${forcedNote}; no activity was observed either, so this turn has no known end time or duration`

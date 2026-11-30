@@ -71,7 +71,8 @@ export async function beginOpenTurn(
   continuation?: import('./runtime-state.js').RecorderContinuation,
   host?: import('./host-process.js').HostProcess[],
   launchClient?: string,
-  hostSource?: import('./runtime-state.js').HostChainSource
+  hostSource?: import('./runtime-state.js').HostChainSource,
+  openingEvent?: string
 ): Promise<OpenTurnState> {
   const root = sessionRoot(enablement.dataRoot, provider, sessionId)
   const session = await nextSessionState(enablement.dataRoot, root, provider, sessionId)
@@ -104,6 +105,7 @@ export async function beginOpenTurn(
     generation,
     turnIndex,
     status: 'open',
+    openingEvent: openingEvent ?? event,
     ...(capture ? { initialization: 'pending' as const } : {}),
     startedAt: claim?.startedAt ?? timestampOf(payload),
     startFingerprint: capture && !(claim && provider === 'qoder' && event === 'UserPromptSubmit')
@@ -258,6 +260,11 @@ export async function beginCaptureTurn(
     : host?.length
       ? 'provider-truncated' as const
       : undefined
+  const rawOpeningEvent = typeof payload.hook_event_name === 'string' && payload.hook_event_name.trim()
+    ? payload.hook_event_name.trim()
+    : typeof payload.hookEventName === 'string' && payload.hookEventName.trim()
+      ? payload.hookEventName.trim()
+      : undefined
   const event = openingPrompt ? 'UserPromptSubmit' : 'CaptureStart'
   const opened = await beginOpenTurn(enablement, provider, sessionId, event, payload, false, false, undefined, context, {
     ...(transcript?.startedAt ? { startedAt: transcript.startedAt } : {}),
@@ -265,7 +272,7 @@ export async function beginCaptureTurn(
     ...(transcript?.providerTurnId ? { providerTurnId: transcript.providerTurnId } : {}),
     ...(!pendingTranscriptPath || !synchronousClaim ? { baselineAt: new Date().toISOString() } : {}),
     ...(pendingTranscriptPath ? { pendingQoderTranscriptPath: pendingTranscriptPath } : {})
-  }, undefined, host?.length ? host : undefined, undefined, hostSource)
+  }, undefined, host?.length ? host : undefined, undefined, hostSource, rawOpeningEvent ?? event)
   if (openingPrompt) await storeLifecycleEvent(enablement, opened, event, payload)
   return opened
 }

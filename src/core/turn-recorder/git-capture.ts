@@ -39,6 +39,7 @@ export const SCRY_DATA_EXCLUSION = ':(top,exclude,glob)**/.scry/**'
 
 export interface GitTurnDiffCapture {
   beforeAt: string
+  baselineCompletedAt?: string
   captureMs: number
   status: 'ready' | 'unavailable' | 'timeout' | 'failed'
   reason?: TurnDiffReason
@@ -293,6 +294,7 @@ export async function beginGitTurnDiff(
       )).trim()
       return {
         beforeAt: baseline.at,
+        baselineCompletedAt: baseline.at,
         captureMs: Date.now() - started,
         status: 'ready',
         repoRoot,
@@ -323,6 +325,7 @@ export async function beginGitTurnDiff(
     if (baselineClean) {
       return {
         beforeAt,
+        baselineCompletedAt: new Date().toISOString(),
         captureMs: Date.now() - started,
         status: 'ready',
         repoRoot,
@@ -364,6 +367,7 @@ export async function beginGitTurnDiff(
     })
     return {
       beforeAt,
+      baselineCompletedAt: new Date().toISOString(),
       captureMs: Date.now() - started,
       status: 'ready',
       repoRoot,

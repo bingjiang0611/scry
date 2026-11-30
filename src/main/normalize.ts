@@ -296,6 +296,11 @@ export interface ParsedTurn {
   /** Identity selection excludes provider-marked fork/replay/sidechain prompts. */
   identityEligible?: boolean
   identityContradictory?: boolean
+  nativeToolTimestamps?: {
+    totalCalls: number
+    missingTimestampCalls: number
+    earliestCallAt?: string
+  }
   items: TraceEvent[]
 }
 
@@ -426,6 +431,7 @@ export function appendTranscriptToTurns(content: string, ctx: NormalizeCtx, stat
             ...(transcriptRequestSetId(o) ? { requestSetId: transcriptRequestSetId(o) } : {}),
             ...(transcriptIdentityEligible(o) ? {} : { identityEligible: false }),
             ...(transcriptIdentityContradictory(o) ? { identityContradictory: true } : {}),
+            nativeToolTimestamps: { totalCalls: 0, missingTimestampCalls: 0 },
             items: []
           }
           if (pendingBeforeFirstTurn.length) {
@@ -444,6 +450,23 @@ export function appendTranscriptToTurns(content: string, ctx: NormalizeCtx, stat
         else pendingBeforeFirstTurn.push(...events)
       } else if (o.type === 'assistant' && cur && !suppressMetaAssistant) {
         const msg = o.message as Record<string, unknown> | undefined
+        const content = msg?.content
+        if (Array.isArray(content)) {
+          const explicitMs = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN
+          const explicitAt = Number.isFinite(explicitMs) ? new Date(explicitMs).toISOString() : undefined
+          const tracker = (cur.nativeToolTimestamps ??= { totalCalls: 0, missingTimestampCalls: 0 })
+          for (const block of content as Array<Record<string, unknown>>) {
+            if (!block || typeof block !== 'object' || block.type !== 'tool_use') continue
+            tracker.totalCalls++
+            if (explicitAt) {
+              if (!tracker.earliestCallAt || explicitMs < Date.parse(tracker.earliestCallAt)) {
+                tracker.earliestCallAt = explicitAt
+              }
+            } else {
+              tracker.missingTimestampCalls++
+            }
+          }
+        }
         cur.items.push(...normalizeSdkMessage(o, lineCtx))
         // The marker is copied verbatim; deciding what proves completion belongs to
         // the consumers that read native history, not to this parser.

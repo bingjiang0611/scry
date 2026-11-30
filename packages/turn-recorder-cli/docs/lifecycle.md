@@ -158,10 +158,24 @@
 | `last_observed_activity` | 无终止事件，取最后一次真实活动（**下限**） | partial/estimated |
 | `turn_start` | 既无终止事件也无活动，结束时间未知 | partial/inferred |
 
-`reason` 区分 `provider_terminal`、`session_end`、`run_ended`（managed 运行边界）、`superseded_by_next_turn`、`expired`、`host_exited`（可靠宿主进程链确认全部退出且静默满 30 分钟后自动封箱）。早于 0.2.38 的记录**没有**这个字段；缺失只代表 legacy，不能当作结束时间可信。
+`reason` 区分 `provider_terminal`、`session_end`、`run_ended`（managed 运行边界）、`superseded_by_next_turn`、`expired`（读端容忍未知的非空字符串以向前兼容，写端仍只写已知取值）。可选字段 `cause` 标注更具体的终止原因，例如 `cause: "host_exited"` 表示可靠宿主进程链确认全部退出且静默满 30 分钟后的自动封箱（此时 `reason` 仍为 `expired`，保证旧版读端忽略 `cause` 后可安全回退读取）。早于 0.2.38 的记录**没有**这个字段；缺失只代表 legacy，不能当作结束时间可信。
 
 - `status !== 'available'` 时，`durationMs` 是下限而不是完整时长；turns summary 的 `wall` 同时给出 `exactEndTurns` / `boundedEndTurns` / `unknownEndEvidenceTurns`。看板的用户等待区间应从 `completedAt` 之后开始。
 - 超出轮次窗口的时间戳（早于 `startedAt`、或超出本地时钟 60s 以上）不被信任，会退到下一个可信来源。
+
+## 首轮 Diff 的 `partial`（`baseline_after_turn_start`）证据规则
+
+会话认领路径（如 `always-dir` 首问重放）默认会给本轮 `diff` 标上 `partial` + `baseline_after_turn_start`。只有同时满足以下四项证据，收尾时才去掉该 `partial` 标记：
+
+1. **原始开场是 `UserPromptSubmit`**：`open.json` 的 `openingEvent` 为 `UserPromptSubmit`（中途 `CaptureStart` 不适用，也不因为转录已落盘就改写）。
+2. **会话转录的第一轮**：从文件起点无截断解析，本轮之前不存在任何更早的用户轮次。
+3. **每个仓库都有快照完成时间**：`open.captures` 中每个仓库在 Git 基线快照完成后写入 `baselineCompletedAt`，任一仓库缺失则保留 `partial`。
+4. **转录完整且工具时间可证**：本轮转录身份匹配、`complete === true`（含子 agent 侧文件），本轮每一次工具调用都带有宿主写入的原始时间戳（Qoder 取 `assistant` 外层行 `row.timestamp`，Codex 取 `response_item` 外层行 `row.timestamp`；解析缺字段回退的当前时间不采信），且最早一次不早于所有仓库的 `baselineCompletedAt`（本轮无工具调用也算满足）。
+
+此外，即使某轮未带认领 `baselineAt` 且最终 `diff` 为空，只要存在宿主原始工具时间戳且最早一次工具调用严格早于仓库 `baselineCompletedAt`，仍降级为 `partial`（`baseline_after_turn_start`）；若时间不明且 `diff` 为空则保持现有行为。Qoder 与 Codex 已实测适用；Claude Code 共用解析实现，但当前未对真实 Claude Code 会话实测。
+
+已知局限：若一轮中途才首次改到另一个仓库，该仓库的快照完成时间必然晚于本轮最早的工具调用，因此仍不满足去掉 `partial` 的条件，会继续标 `partial`；这是有意保持保守，不是缺陷。
+
 ## 会话结束（SessionEnd）
 
 收到 `SessionEnd`、`session.end`、`session_end`、`session.exited`、`process.exit` 时，当前 open turn 立即定界。通常记录为 `interrupted`（`reason: session_end`），**不会**仅因为会话结束而被当成完成。Qoder 已经持久化的本轮取消 Stop 由 SessionEnd 确认时，保留该 Stop 的 `interrupted` 结论和 `provider_terminal` 边界。
