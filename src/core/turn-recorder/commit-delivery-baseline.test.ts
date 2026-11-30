@@ -1,14 +1,30 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { dirname, join, sep } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleRecorderHook, drainRecorderDelivery, recoverRecorder } from './recorder.js'
-import { commitNotificationStatus, drainCommitNotifications, listRecords, redeliverLatestCommitNotification, retryCommitNotifications, stableHash } from './store.js'
+import { commitNotificationStatus, drainCommitNotifications, listRecords, readHealth, redeliverLatestCommitNotification, retryCommitNotifications, stableHash } from './store.js'
 import { saveOutcome } from './commit-delivery-ledger.js'
 import { COMMIT_NOTIFICATION_MAX_FAILURES, commitHookStatePath, publishDeadLetter } from './commit-delivery-state.js'
 
+const faults = vi.hoisted(() => ({ write: null as null | ((path: string) => boolean) }))
+vi.mock('./io.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('./io.js')>()
+  return {
+    ...actual,
+    writeJsonAtomic: async (path: string, value: unknown, options?: { sync?: boolean }) => {
+      if (faults.write?.(path)) throw new Error(`injected write failure: ${path}`)
+      await actual.writeJsonAtomic(path, value, options)
+    }
+  }
+})
+
+const baselineWrite = (path: string) => path.includes(`${sep}notifications${sep}commit-hooks${sep}`) && path.endsWith('.json')
+const recordWrite = (path: string) => new RegExp(`${sep}records${sep}\\d{20}-[a-f0-9]+\\.json$`).test(path)
+
 const roots: string[] = []
 afterEach(async () => {
+  faults.write = null
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
@@ -81,10 +97,9 @@ describe('commit delivery baseline', () => {
 
   it('writes the baseline before the record is visible, so a crash cannot skip a committed record', async () => {
     const f = await fixture()
-    await mkdir(join(f.dataRoot, 'records'), { recursive: true })
-    await chmod(join(f.dataRoot, 'records'), 0o500)
-    await expect(commitTurn(f, 1, f.env, true)).rejects.toThrow()
-    await chmod(join(f.dataRoot, 'records'), 0o700)
+    faults.write = recordWrite
+    await expect(commitTurn(f, 1, f.env, true)).rejects.toThrow(/injected write failure/)
+    faults.write = null
 
     expect(await listRecords(f.dataRoot)).toEqual([])
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 0, notifyBacklog: 0 })
@@ -100,15 +115,64 @@ describe('commit delivery baseline', () => {
     expect(await f.readCalls()).toEqual([])
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 0, notifyBacklog: 1 })
 
-    await chmod(join(f.dataRoot, 'records'), 0o500)
-    await expect(commitTurn(f, 2, f.at('policy-v2'), true)).rejects.toThrow()
-    await chmod(join(f.dataRoot, 'records'), 0o700)
+    faults.write = recordWrite
+    await expect(commitTurn(f, 2, f.at('policy-v2'), true)).rejects.toThrow(/injected write failure/)
+    faults.write = null
     await expect(commitNotificationStatus(f.dataRoot, f.at('policy-v2'))).resolves.toMatchObject({ ackedThrough: 0 })
 
     await pump(f, f.at('policy-v2'))
     expect(await f.readCalls()).toEqual([1])
     expect((await commitNotificationStatus(f.dataRoot, f.at('policy-v2'))).ackedThrough).toBeGreaterThanOrEqual(1)
   }, 20_000)
+
+  it('reports a failed baseline and still commits the turn on the next recovery', async () => {
+    const f = await fixture()
+    faults.write = baselineWrite
+    await expect(commitTurn(f, 1, f.env, false)).rejects.toThrow(/injected write failure/)
+    faults.write = null
+
+    expect(await listRecords(f.dataRoot)).toEqual([])
+    const failed = await readHealth(f.dataRoot)
+    expect(failed.lastError?.message).toMatch(/injected write failure/)
+    expect(failed.droppedEvents).toBeGreaterThan(0)
+    expect(await readFile(join(f.dataRoot, 'logs', 'recorder.log'), 'utf8')).toMatch(/ERROR .*injected write failure/)
+
+    await recoverRecorder(f.root, f.env)
+    await pump(f, f.env)
+    expect(await f.latest()).toBe(2)
+    expect(await f.readCalls()).toEqual([2])
+    await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 2, notifyBacklog: 0 })
+  }, 30_000)
+
+  it('continues past an unreadable previous ledger and does not adopt its delivery results', async () => {
+    const f = await fixture()
+    await commitTurn(f, 1, f.at('policy-old'), false)
+    const corrupt = join(f.dataRoot, 'notifications', 'delivery-outcomes',
+      stableHash('policy-old'), '00000000000000000099.json')
+    await mkdir(dirname(corrupt), { recursive: true })
+    await writeFile(corrupt, '{')
+
+    await commitTurn(f, 2, f.at('policy-new'), true)
+    expect(await f.readCalls()).toEqual([1, 2])
+    await expect(commitNotificationStatus(f.dataRoot, f.at('policy-new')))
+      .resolves.toMatchObject({ ackedThrough: 2, notifyBacklog: 0 })
+    expect((await readHealth(f.dataRoot)).deliveryBaselineFailures).toBe(1)
+    expect(await readFile(join(f.dataRoot, 'logs', 'recorder.log'), 'utf8')).toMatch(/delivery baseline adoption failed/)
+    expect((await commitNotificationStatus(f.dataRoot, f.at('policy-new'))).deadLetterCount).toBeUndefined()
+  }, 30_000)
+
+  it('falls back to the new sequence minus one when the previous position cannot be read', async () => {
+    const f = await fixture()
+    await commitTurn(f, 1, f.at('policy-old'), false)
+    await writeFile(commitHookStatePath(f.dataRoot, 'policy-old'), '{')
+
+    await commitTurn(f, 2, f.at('policy-new'), true)
+    expect(await f.readCalls()).toEqual([2])
+    await expect(commitNotificationStatus(f.dataRoot, f.at('policy-new')))
+      .resolves.toMatchObject({ ackedThrough: 2, notifyBacklog: 0 })
+    expect((await readHealth(f.dataRoot)).deliveryBaselineFailures).toBe(1)
+    expect(await readFile(join(f.dataRoot, 'logs', 'recorder.log'), 'utf8')).toMatch(/delivery baseline adoption failed/)
+  }, 30_000)
 
   it('continues a changed fingerprint at the previous confirmed position', async () => {
     const f = await fixture()

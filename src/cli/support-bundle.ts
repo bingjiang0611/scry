@@ -25,7 +25,7 @@ export interface SupportBundle {
     | { enabled: false; reason: string }
     | {
         enabled: true
-        health: { droppedEvents: number; orphanEvents: number; pendingCount: number; openTurns: number; staleOpenTurns: number; oldestPendingAgeMs: number; recoveredRecords: number; lastErrorAt: string | null; lastError: string | null }
+        health: { droppedEvents: number; orphanEvents: number; pendingCount: number; openTurns: number; staleOpenTurns: number; oldestPendingAgeMs: number; recoveredRecords: number; deliveryBaselineFailures: number; lastErrorAt: string | null; lastError: string | null }
         store: { ok: boolean; records: number; archivedThrough: number; errors: string[] }
         commitHook: { activation: string; ackedThrough: number | null; notifyBacklog: number | null }
       }
@@ -128,6 +128,7 @@ export async function collectSupportBundle(
         staleOpenTurns: health.staleOpenTurns,
         oldestPendingAgeMs: health.oldestPendingAgeMs,
         recoveredRecords: health.recoveredRecords,
+        deliveryBaselineFailures: health.deliveryBaselineFailures,
         lastErrorAt: health.lastError?.at ?? null,
         lastError: health.lastError ? redact(health.lastError.message) : null
       },

@@ -199,13 +199,36 @@ async function adoptLedger(dataRoot: string, previous: PreviousLedger, fingerpri
   }
 }
 
-export async function establishDeliveryBaseline(dataRoot: string, fingerprint: string, sequence: number): Promise<void> {
-  if (!await noDeliveryCheckpoint(dataRoot, fingerprint)) return
-  const previous = await mostActivePreviousLedger(dataRoot, fingerprint)
+const BASELINE_ADOPTION_ATTEMPTS = 3
+
+async function discardAdoptedDelivery(dataRoot: string, fingerprint: string): Promise<void> {
+  await rm(directory(dataRoot, fingerprint), { recursive: true, force: true })
+  await rm(deadLetterDirectory(dataRoot, fingerprint), { recursive: true, force: true })
+}
+
+export async function establishDeliveryBaseline(
+  dataRoot: string,
+  fingerprint: string,
+  sequence: number
+): Promise<{ adopted: string | null; error?: unknown }> {
+  if (!await noDeliveryCheckpoint(dataRoot, fingerprint)) return { adopted: null }
+  let previous: PreviousLedger | null = null
+  let error: unknown
+  for (let attempt = 0; attempt < BASELINE_ADOPTION_ATTEMPTS; attempt++) {
+    try {
+      previous = await mostActivePreviousLedger(dataRoot, fingerprint)
+      if (previous) await adoptLedger(dataRoot, previous, fingerprint, previous.ackedThrough)
+      error = undefined
+      break
+    } catch (failure) {
+      error = failure
+    }
+  }
+  if (error) await discardAdoptedDelivery(dataRoot, fingerprint)
   const baseline = previous ? previous.ackedThrough : Math.max(0, sequence - 1)
-  if (previous) await adoptLedger(dataRoot, previous, fingerprint, baseline)
   await saveProgress(dataRoot, { schemaVersion: 1, hookFingerprint: fingerprint, ackedThrough: baseline,
     processedThrough: baseline, queueVersion: 2 })
+  return error ? { adopted: null, error } : { adopted: previous?.fingerprint ?? null }
 }
 
 export async function loadDeliveryState(dataRoot: string, fingerprint: string): Promise<CommitHookState> {
