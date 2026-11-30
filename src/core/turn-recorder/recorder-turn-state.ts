@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { realpath, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { ProviderId } from '../../shared/provider.js'
 import type { TraceEvent } from '../../shared/trace.js'
 import { partial, type TurnEvidence } from '../../shared/turn-record.js'
@@ -9,7 +9,7 @@ import { writeRecorderContent } from './content-store.js'
 import { markSessionAttention, withSessionAttentionLock } from './attention.js'
 import { statTranscript } from './recorder-transcript-fs.js'
 import { safeKey } from './store-index.js'
-import { discoverRepositories, type RecorderEnablement } from './config.js'
+import { discoverRepositories, enclosingGitRepository, type RecorderEnablement } from './config.js'
 import { beginGitTurnDiff } from './git.js'
 import { hostProcessChain, validHostChain } from './host-process.js'
 import { continuationCaptures, segmentCaptureDir } from './recorder-segment-diff.js'
@@ -90,6 +90,8 @@ export async function beginOpenTurn(
     : undefined
   const providerTurnId = claim?.providerTurnId ?? providerTurnIdOf(payload, provider)
   const requestSetId = provider === 'qoder' ? stringAt(payload, 'request_set_id', 'requestSetId') : undefined
+  const rawCwd = stringAt(payload, 'cwd')
+  const hostCwd = rawCwd && isAbsolute(rawCwd) ? rawCwd : undefined
   const transcriptPath = claim?.pendingQoderTranscriptPath ? undefined : transcriptPathOf(payload)
   const transcriptOffset = transcriptPath ? await transcriptStartOffsetAt(transcriptPath) : null
   const piTranscriptAnchor = provider === 'pi' ? piTranscriptAnchorOf(payload) : undefined
@@ -132,6 +134,7 @@ export async function beginOpenTurn(
     ...(piTranscriptAnchor ? { piTranscriptAnchor } : {}),
     ...(providerTurnId ? { providerTurnId } : {}),
     ...(requestSetId ? { requestSetId } : {}),
+    ...(hostCwd ? { hostCwd } : {}),
     ...(host?.length ? { host } : {}),
     ...(host?.length && hostSource ? { hostSource } : {}),
     ...(managedByScry ? { managedByScry: true } : {}),
@@ -161,18 +164,24 @@ export async function beginOpenTurn(
       depthLimitedDirectories: discovery.depthLimitedDirectories,
       ...(discovery.worktreeDiscovery ? { worktreeDiscovery: discovery.worktreeDiscovery } : {})
     }
+    const upward = await Promise.all([
+      enclosingGitRepository(enablement.workspaceRoot),
+      ...(hostCwd && hostCwd !== enablement.workspaceRoot ? [enclosingGitRepository(hostCwd)] : [])
+    ])
     const known = session.captureRepositories ?? []
-    const repositories = [...new Set([...discovery.repositories, ...known])]
-    if (capture && enablement.config.capture.sessions === 'opt-in' && known.length) {
-      const unique = new Set<string>()
-      const identities = await Promise.all(repositories.map(path => realpath(path).catch(() => path)))
-      repositories.splice(0, repositories.length, ...repositories.filter((_, index) => {
-        const identity = identities[index]
-        if (unique.has(identity)) return false
-        unique.add(identity)
-        return true
-      }))
-    }
+    const rawRepositories = [
+      ...discovery.repositories,
+      ...known,
+      ...upward.filter((candidate): candidate is string => !!candidate)
+    ]
+    const unique = new Set<string>()
+    const identities = await Promise.all(rawRepositories.map(path => realpath(path).catch(() => path)))
+    const repositories = rawRepositories.filter((_, index) => {
+      const identity = identities[index]
+      if (unique.has(identity)) return false
+      unique.add(identity)
+      return true
+    })
     open.captures = await Promise.all(repositories.map(async (repository) => ({
       repository,
       capture: await beginGitTurnDiff(repository, 5_000, captureDir, [enablement.dataRoot])

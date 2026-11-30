@@ -16,6 +16,7 @@ import { observePendingQoderTranscript } from './pending-qoder-transcript.js'
 import { managedOrphanVerdict, orphanClosingState } from './managed-orphan.js'
 import { sealUnreadableTurn } from './recorder-hook-seal.js'
 import { isTopLevelQoderStop, logQoderStopAttribution, logQoderStopHold, qoderNativeStopAttribution, qoderRequestStopAttribution, readQoderStopTranscript, QODER_STOP_TRANSCRIPT_WAIT_MS, type QoderStopAttribution } from './qoder-stop-evidence.js'
+import { attachWrittenRepositoriesFromHook } from './session-capture-discovery.js'
 
 export async function applyHookLocked(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
@@ -282,6 +283,9 @@ export async function applyHookLocked(
   }
   await storeLifecycleEvent(enablement, open, input.event, input.payload)
   if (!endEvent) {
+    if (enablement.config.capture.diff && (/^PreToolUse(?::|$)/.test(input.event) || input.event === 'tool.execute.before')) {
+      await attachWrittenRepositoriesFromHook(enablement, open, input.payload, root)
+    }
     await refreshSealWindow(root, open)
     return { status: 'recorded' as const }
   }

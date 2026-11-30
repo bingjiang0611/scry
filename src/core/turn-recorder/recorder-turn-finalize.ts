@@ -235,18 +235,42 @@ export async function finalizeOpenTurn(
   )
   if (options.transcriptUnavailable) {
     degradeEvidenceSections(evidence, options.transcriptUnavailable)
-    evidence.diff = unavailable(options.transcriptUnavailable)
+    evidence.diff = unavailable(options.transcriptUnavailable, evidence.diff.source, ['transcript_unavailable'])
   }
   if (initializationIssue && enablement.config.capture.diff) {
     const previous = options.forcedReason || options.transcriptUnavailable || identityUnmatched
       ? evidence.diff.omissionReason : undefined
-    evidence.diff = unavailable([initializationIssue, previous].filter(Boolean).join('; '))
+    const previousCodes = options.forcedReason || options.transcriptUnavailable || identityUnmatched
+      ? evidence.diff.omissionCodes : undefined
+    evidence.diff = unavailable(
+      [initializationIssue, previous].filter(Boolean).join('; '),
+      evidence.diff.source,
+      ['initialization_interrupted', ...(previousCodes ?? [])]
+    )
   }
   if (open.repositoryDiscovery) {
-    evidence.diff.discovery = {
+    const discovery = {
       ...open.repositoryDiscovery,
-      requestedRoots: open.captures.map(capture => capture.repository)
+      requestedRoots: [...new Set(open.captures.map(capture => capture.repository))]
     }
+    if (
+      enablement.config.capture.diff &&
+      evidence.diff.status === 'unavailable' &&
+      !evidence.diff.value?.length &&
+      open.captures.length === 0 &&
+      !options.forcedReason &&
+      !options.transcriptUnavailable &&
+      !identityUnmatched &&
+      !initializationIssue &&
+      open.repositoryDiscovery.depthLimitedDirectories > 0
+    ) {
+      evidence.diff = unavailable(
+        'no Git repository was found within the configured discovery depth',
+        evidence.diff.source,
+        ['discovery_depth_limited']
+      )
+    }
+    evidence.diff.discovery = discovery
   }
   applyCaptureBaselineCaveat(evidence, open.capture, startedAt, { open, transcript })
   applyDiffExcludeEvidence(evidence)

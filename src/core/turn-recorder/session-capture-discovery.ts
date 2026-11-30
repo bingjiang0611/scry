@@ -1,10 +1,52 @@
 import { stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { ProviderId } from '../../shared/provider.js'
+import { fileOpOf, toolInvocation } from '../../shared/trace.js'
 import { appendRotatingLog, readJson } from './io.js'
 import { recorderOpenPath, recorderSessionRoot, type RecorderOpenTurnState } from './runtime-state.js'
+import { stringAt, toolInputOf, toolNameOf } from './recorder-contracts.js'
 import type { RecorderEnablement } from './config.js'
 import { attachCaptureBaseline, updateCaptureRepositories } from './session-capture-repositories.js'
+
+export function writtenPathsFromPayload(payload: Record<string, unknown>, baseCwd?: string): string[] {
+  const toolName = toolNameOf(payload)
+  const rawInput = toolInputOf(payload)
+  const invocation = toolName ? toolInvocation(toolName, rawInput) : undefined
+  const file = invocation ? fileOpOf(invocation.tool, invocation.input) : {}
+  const isWriteTool = file.fileOp === 'write' || file.fileOp === 'edit' ||
+    /^(?:apply_patch|edit|write|multiedit)$/i.test(toolName ?? '')
+  if (!isWriteTool) return []
+  const result: string[] = [...editedAbsolutePaths(payload)]
+  if (file.filePath) {
+    const resolved = isAbsolute(file.filePath)
+      ? resolve(file.filePath)
+      : baseCwd
+        ? resolve(baseCwd, file.filePath)
+        : undefined
+    if (resolved) result.push(resolved)
+  }
+  return [...new Set(result)]
+}
+
+export async function attachWrittenRepositoriesFromHook(
+  enablement: Extract<RecorderEnablement, { enabled: true }>,
+  open: RecorderOpenTurnState,
+  payload: Record<string, unknown>,
+  sessionRoot: string
+): Promise<void> {
+  if (!enablement.config.capture.diff) return
+  const baseCwd = stringAt(payload, 'cwd') ?? open.hostCwd ?? enablement.workspaceRoot
+  const files = writtenPathsFromPayload(payload, baseCwd)
+  if (files.length === 0) return
+  const roots: string[] = []
+  for (const file of files) {
+    const repo = await nearestRepositoryRoot(file)
+    if (repo && !roots.includes(repo)) roots.push(repo)
+  }
+  if (roots.length === 0) return
+  await updateCaptureRepositories(sessionRoot, roots)
+  await attachCaptureBaseline(enablement, open, roots, sessionRoot)
+}
 
 export async function recordCaptureRepositories(
   enablement: Extract<RecorderEnablement, { enabled: true }>,

@@ -25,7 +25,15 @@ export const DIFF_OMISSION_CODES = [
   'patch_git_error',
   'patch_truncated',
   'patch_unavailable',
-  'snapshot_unavailable'
+  'snapshot_unavailable',
+  'diff_disabled',
+  'not_git',
+  'discovery_depth_limited',
+  'snapshot_not_captured',
+  'forced_seal',
+  'transcript_unmatched',
+  'transcript_unavailable',
+  'initialization_interrupted'
 ] as const
 
 /** Why a `usage` section has no value even though the provider did report usage. */

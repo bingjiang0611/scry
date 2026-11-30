@@ -28,13 +28,13 @@ export async function attachCaptureBaseline(
   open: RecorderOpenTurnState,
   repositories: string[],
   sessionRoot: string
-): Promise<void> {
+): Promise<Array<{ repository: string; capture: import('./git-capture.js').GitTurnDiffCapture }>> {
   const known = new Set(open.captures.map(item => item.repository))
   let newRepositories = repositories.filter(repository => !known.has(repository))
-  if (enablement.config.capture.sessions === 'opt-in' && newRepositories.length) {
-    // Keep tool-path spelling in session state, but don't take another baseline for a repo
-    // mounted under an alias. Mounted captures already carry the canonical Git root.
-    const canonical = new Set(open.captures.map(item => item.capture.repoRoot ?? item.repository))
+  if (newRepositories.length) {
+    const canonical = new Set(await Promise.all(
+      open.captures.map(item => realpath(item.capture.repoRoot ?? item.repository).catch(() => item.capture.repoRoot ?? item.repository))
+    ))
     const identities = await Promise.all(newRepositories.map(path => realpath(path).catch(() => path)))
     newRepositories = newRepositories.filter((_, index) => {
       const identity = identities[index]
@@ -48,9 +48,8 @@ export async function attachCaptureBaseline(
     repository,
     capture: await beginGitTurnDiff(repository, TURN_DIFF_BEGIN_DEADLINE_MS, captureDir, [enablement.dataRoot])
   })))
-  if (additions.length === 0) return
-  await writeJsonAtomic(recorderOpenPath(sessionRoot), {
-    ...open,
-    captures: [...open.captures, ...additions]
-  }, { sync: false })
+  if (additions.length === 0) return []
+  open.captures = [...open.captures, ...additions]
+  await writeJsonAtomic(recorderOpenPath(sessionRoot), open, { sync: false })
+  return additions
 }

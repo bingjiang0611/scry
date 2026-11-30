@@ -98,6 +98,7 @@ export interface RecorderOpenTurnState {
   piTranscriptAnchor?: import('./recorder-contracts.js').PiTranscriptAnchor
   providerTurnId?: string
   requestSetId?: string
+  hostCwd?: string
   terminalDiffs?: Array<{ repository: string; snapshot: TurnDiffSnapshot }>
   continuationProviderTurnIds?: string[]
   managedByScry?: boolean

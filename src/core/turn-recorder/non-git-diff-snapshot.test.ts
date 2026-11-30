@@ -107,7 +107,7 @@ describe('non-Git workspace diff placeholder snapshot', () => {
         requestedRoots: []
       }
     })
-    expect(record.diff.omissionCodes).toBeUndefined()
+    expect(record.diff.omissionCodes).toEqual(['not_git'])
     expect(record.diff.value).toHaveLength(1)
     expect(record.diff.value?.[0]).toMatchObject({
       status: 'unavailable',
@@ -121,7 +121,7 @@ describe('non-Git workspace diff placeholder snapshot', () => {
     expect(validateAgentTurnRecord(record).ok).toBe(true)
   })
 
-  it('keeps generic unavailable without not_git when repository discovery was depth-limited', async () => {
+  it('marks depth-limited zero-repository discovery with discovery_depth_limited instead of not_git', async () => {
     const { root, dataRoot } = await createNonGitWorkspace({ maxDepth: 2 })
     await mkdir(join(root, 'a', 'b', 'c'), { recursive: true })
     await runSingleTurn(root, 'depth-limited-non-git')
@@ -129,7 +129,8 @@ describe('non-Git workspace diff placeholder snapshot', () => {
     const [record] = await listRecords(dataRoot)
     expect(record.diff.status).toBe('unavailable')
     expect(record.diff.value).toBeUndefined()
-    expect(record.diff.omissionReason).toBe('turn diff snapshot was not captured')
+    expect(record.diff.omissionReason).toBe('no Git repository was found within the configured discovery depth')
+    expect(record.diff.omissionCodes).toEqual(['discovery_depth_limited'])
     expect(record.diff.discovery).toEqual({
       maxDepth: 2,
       depthLimitedDirectories: 1,

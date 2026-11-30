@@ -67,8 +67,14 @@ export function available<T>(value: T, source: string[], quality: EvidenceQualit
 export const USAGE_BASELINE_MISSING_REASON =
   "the provider reported cumulative usage but nothing proves the session counters before this turn, so this turn's usage is unknown"
 
-export function unavailable<T>(reason: string, source: string[] = []): Evidence<T> {
-  return { status: 'unavailable', quality: 'unavailable', source, omissionReason: reason }
+export function unavailable<T>(reason: string, source: string[] = [], codes: OmissionCode[] = []): Evidence<T> {
+  return {
+    status: 'unavailable',
+    quality: 'unavailable',
+    source,
+    omissionReason: reason,
+    ...(codes.length > 0 ? { omissionCodes: [...new Set(codes)] } : {})
+  }
 }
 
 export function disabled<T>(reason: string): Evidence<T> {
