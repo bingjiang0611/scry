@@ -169,7 +169,7 @@ export async function recoverRecorder(
                 open.status = 'closing'
                 open.closingAt = transcript.completedAt
                 open.endReason ??= 'provider_terminal'
-                if (open.provider === 'codex' && options.qoderStopRecoveryScheduled) {
+                if (open.provider === 'codex' && options.qoderStopRecoveryScheduled && transcript.terminalStatus === 'completed') {
                   open.codexStopUsageDeadlineMs ??= Date.now() + CODEX_STOP_USAGE_WAIT_MS
                 }
                 await writeJsonAtomic(openPath(item.sessionDir), open, { sync: false })

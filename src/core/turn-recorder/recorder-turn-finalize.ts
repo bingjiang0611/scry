@@ -101,6 +101,9 @@ export async function finalizeOpenTurn(
   const hasTranscriptUsage = transcript.events.some((event) =>
     event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing')
   )
+  const hasTranscriptActivity = transcript.events.some((event) =>
+    event.kind === 'model' || event.kind === 'tool' || event.kind === 'skill' || event.kind === 'agent'
+  )
   if (
     open.provider === 'codex' &&
     !options.forcedReason &&
@@ -109,6 +112,9 @@ export async function finalizeOpenTurn(
     open.captureTranscriptEndOffset == null &&
     transcript.observed &&
     transcript.identityMatched !== false &&
+    transcript.terminalStatus !== 'interrupted' &&
+    transcript.terminalStatus !== 'failed' &&
+    hasTranscriptActivity &&
     !hasTranscriptUsage &&
     open.codexStopUsageDeadlineMs != null &&
     !options.superseded &&
