@@ -2,6 +2,8 @@ import { type ParsedArgs, workspaceOf, print } from './command-args.js'
 import { recorderEnablement, refreshRecorderPendingHealth, OPEN_TURN_EXPIRY_MS } from '../core/turn-recorder/recorder.js'
 import { readHookSkips, readUserHookSkips } from '../core/turn-recorder/hook-diagnostics.js'
 import { RECORDER_VERSION, readHealth, verifyStore, lastRecordVersion, recentRecordVersions, commitNotificationStatus } from '../core/turn-recorder/store.js'
+import { deliveryCheckpointStatus, UNREADABLE_CHECKPOINT_REMEDIATION, type DeliveryCheckpointStatus } from '../core/turn-recorder/commit-delivery-baseline.js'
+import { configuredCommitHookFingerprint } from '../core/turn-recorder/commit-hook-process.js'
 import { readSequenceWatermark } from '../core/turn-recorder/sequence-watermark.js'
 import { UnresolvedDeliveryPrefixError } from '../core/turn-recorder/commit-delivery-ledger.js'
 import { recorderStaleOpenTurns } from '../core/turn-recorder/runtime-state.js'
@@ -70,8 +72,11 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
   ])
   let delivery: Awaited<ReturnType<typeof commitNotificationStatus>> | undefined
   let deliveryError = activation.status === 'bundle-invalid' ? activation.detail : undefined
+  let checkpoint: DeliveryCheckpointStatus | undefined
   if (activation.status === 'trusted' || activation.status === 'host-provided') {
-    try { delivery = await commitNotificationStatus(enablement.dataRoot, commitHookEnv(activation, process.env)) } catch (error) {
+    const hookEnv = commitHookEnv(activation, process.env)
+    checkpoint = await deliveryCheckpointStatus(enablement.dataRoot, configuredCommitHookFingerprint(hookEnv))
+    try { delivery = await commitNotificationStatus(enablement.dataRoot, hookEnv) } catch (error) {
       deliveryError = error instanceof UnresolvedDeliveryPrefixError
         ? `sequence ${error.sequence} has a record file but no delivery outcome, so the ACK cannot advance; run \`scry recorder notify-retry --sequence ${error.sequence}\` to re-deliver it (the receiver dedupes by recordId)`
         : 'commit notification state unavailable; inspect notifications/commit-hooks, notifications/delivery-outcomes and notifications/dead-letters'
@@ -87,10 +92,13 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
   const queuedWithoutHook = delivery === undefined && !deliveryError && activation.status !== 'trusted' && activation.status !== 'host-provided'
     ? await commitNotificationStatus(enablement.dataRoot, process.env).then((status) => status.notifyBacklog).catch(() => null)
     : null
+  const unreadableSince = health.deliveryCheckpointUnreadableSince
+  const checkpointUnreadable = checkpoint === 'unreadable'
+  const unreadableDetail = `delivery state is unavailable: the delivery checkpoint is unreadable${unreadableSince ? ` since ${unreadableSince}` : ''}; ${UNREADABLE_CHECKPOINT_REMEDIATION}`
   const deliveryCheck: Check = {
     id: 'commitHook.delivery',
-    status: deliveryError || deadCount > 0 ? 'fail' : retry || (queuedWithoutHook ?? 0) > 0 ? 'warn' : 'pass',
-    detail: deliveryError ?? (deadCount > 0
+    status: checkpointUnreadable || deliveryError || deadCount > 0 ? 'fail' : retry || (queuedWithoutHook ?? 0) > 0 ? 'warn' : 'pass',
+    detail: checkpointUnreadable ? unreadableDetail : deliveryError ?? (deadCount > 0
       ? `${deadCount} recorder dead letter(s); latest ${delivery!.deadLetters!.length}: ` +
         delivery!.deadLetters!.map(item => `sequence ${item.sequence}: ${item.attempts} failed attempts (${item.reason})`).join('; ') +
         (retryDetail ? `; ${retryDetail}` : '')
@@ -99,9 +107,10 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
       : queuedWithoutHook
         ? `${queuedWithoutHook} record(s) are committed but no commit callback is activated (${activation.status}), so nothing will upload them; start the collection host once (Scry App or \`codelens scry capture start\`) or declare a workspace commitHook in scry.config.json`
         : 'commit hook not configured'),
-    ...(deliveryError || deadCount > 0 || retry || (queuedWithoutHook ?? 0) > 0 ? {
-      remediation: 'inspect the callback and sequence diagnostics; repair the cause before `scry recorder notify-retry --sequence N` or `--all-dead`; dead letters are not ACKs'
-    } : {})
+    ...(checkpointUnreadable ? { remediation: UNREADABLE_CHECKPOINT_REMEDIATION }
+      : deliveryError || deadCount > 0 || retry || (queuedWithoutHook ?? 0) > 0 ? {
+        remediation: 'inspect the callback and sequence diagnostics; repair the cause before `scry recorder notify-retry --sequence N` or `--all-dead`; dead letters are not ACKs'
+      } : {})
   }
   let issuedWatermark: number | null = null
   let sequenceError: string | undefined
@@ -113,7 +122,7 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
   const acknowledged = Number.isSafeInteger(delivery?.ackedThrough) ? delivery?.ackedThrough ?? 0 : 0
   const issuedSequence = Math.max(issuedWatermark ?? 0, acknowledged)
   const recordsDeletedOutsideArchive = !sequenceError && issuedSequence > Math.max(store.maxSequence, store.archivedThrough)
-  const degraded = !!health.lastError || health.pendingCount > 0 || staleOpenTurns.length > 0 || hookSkips.recentCount > 0 ||
+  const degraded = checkpointUnreadable || !!unreadableSince || !!health.lastError || health.pendingCount > 0 || staleOpenTurns.length > 0 || hookSkips.recentCount > 0 ||
     !!deliveryError || !!retry || deadCount > 0 || !!sequenceError || recordsDeletedOutsideArchive
   const checks: Check[] = [
     { id: 'recorder.enabled', status: 'pass', detail: 'workspace has a valid recorder config' },

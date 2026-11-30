@@ -40,6 +40,7 @@ export interface RecorderHealth {
   recoveredRecords: number
   deliveryBaselineFailures: number
   deliveryCheckpointFailures: number
+  deliveryCheckpointUnreadableSince?: string
 }
 
 export interface ExportPage {
