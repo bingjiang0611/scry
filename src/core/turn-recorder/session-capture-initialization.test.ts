@@ -1,12 +1,13 @@
-import { appendFile, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as config from './config'
 import * as io from './io'
 import * as hostProcess from './host-process'
+import * as git from './git'
 import { listRecords } from './store'
 import { recoverRecorder } from './recorder'
 import { applySessionCaptureHook, startSessionCapture } from './session-capture'
@@ -57,6 +58,13 @@ async function fixture(withGit = false) {
   }
 }
 
+function fakeReadyCapture(repository: string) {
+  return {
+    beforeAt: '2026-11-17T12:00:00.000Z', captureMs: 1, status: 'ready' as const,
+    requestedRoot: repository, repoRoot: repository, scope: '.', beforeTree: 'fixture-tree'
+  }
+}
+
 it.each(['current', 'legacy', 'legacy-continuation'])('refuses an interrupted %s initialization instead of ACKing a missing baseline', async format => {
   const f = await fixture()
   const discovery = vi.spyOn(config, 'discoverRepositories').mockRejectedValueOnce(new Error('interrupted discovery'))
@@ -79,6 +87,140 @@ it.each(['current', 'legacy', 'legacy-continuation'])('refuses an interrupted %s
   expect(await io.readJson(f.statePath)).toBeNull()
   expect(await io.readJson(f.contextPath)).toBeNull()
   expect(await io.readJson(f.openPath)).toMatchObject({ generation: 1, captures: [] })
+})
+
+it('limits initialization to eight repositories and persists placeholders before each batch', async () => {
+  const f = await fixture()
+  const repositories = Array.from({ length: 17 }, (_, index) => `/repo/${index}`)
+  vi.spyOn(config, 'discoverRepositories').mockResolvedValue({ repositories, maxDepth: 0, depthLimitedDirectories: 0 })
+  const write = io.writeJsonAtomic
+  const snapshots: unknown[] = []
+  vi.spyOn(io, 'writeJsonAtomic').mockImplementation(async (path, value, options) => {
+    if (path === f.openPath) snapshots.push(structuredClone(value))
+    return write(path, value, options)
+  })
+  let active = 0
+  let maximum = 0
+  let calls = 0
+  let releaseFirstBatch!: () => void
+  let reachedEight!: () => void
+  const firstBatch = new Promise<void>(resolve => { releaseFirstBatch = resolve })
+  const eightStarted = new Promise<void>(resolve => { reachedEight = resolve })
+  vi.spyOn(git, 'beginGitTurnDiff').mockImplementation(async repository => {
+    active++
+    maximum = Math.max(maximum, active)
+    calls++
+    if (active === 8) reachedEight()
+    if (calls <= 8) await firstBatch
+    active--
+    return fakeReadyCapture(repository)
+  })
+  const started = startSessionCapture(f.options)
+  await eightStarted
+  expect(maximum).toBe(8)
+  expect(await io.readJson<RecorderOpenTurnState>(f.openPath)).toMatchObject({
+    initialization: 'pending', captures: repositories.map(repository => ({ repository,
+      capture: { status: 'unavailable', reason: 'no_baseline' }
+    }))
+  })
+  releaseFirstBatch()
+  await started
+  expect(calls).toBe(repositories.length)
+  expect(snapshots.some(value => {
+    const open = value as RecorderOpenTurnState
+    const ready = open.captures?.filter(item => item.capture.status === 'ready').length
+    const pending = open.captures?.filter(item => item.capture.reason === 'no_baseline').length
+    return ready === 8 && pending === 9
+  })).toBe(true)
+  expect(await io.readJson<RecorderOpenTurnState>(f.openPath)).toMatchObject({ initialization: 'complete' })
+})
+
+it('isolates one repository baseline failure from the other repositories', async () => {
+  const f = await fixture()
+  const repositories = ['/repo/failed', '/repo/ready-a', '/repo/ready-b']
+  vi.spyOn(config, 'discoverRepositories').mockResolvedValue({ repositories, maxDepth: 0, depthLimitedDirectories: 0 })
+  vi.spyOn(git, 'beginGitTurnDiff').mockImplementation(async repository => {
+    if (repository === repositories[0]) throw new Error('baseline failed')
+    return fakeReadyCapture(repository)
+  })
+  await expect(startSessionCapture(f.options)).resolves.toMatchObject({ status: 'started' })
+  expect(await io.readJson<RecorderOpenTurnState>(f.openPath)).toMatchObject({
+    captures: [
+      { repository: repositories[0], capture: { status: 'failed', reason: 'git_error' } },
+      { repository: repositories[1], capture: { status: 'ready' } },
+      { repository: repositories[2], capture: { status: 'ready' } }
+    ]
+  })
+})
+
+it.each(['capture', 'hook'] as const)(
+  'fences new repository batches after a queued %s stop and seals one partial record',
+  async kind => {
+  const f = await fixture()
+  const repositories = Array.from({ length: 9 }, (_, index) => `/repo/${index}`)
+  vi.spyOn(config, 'discoverRepositories').mockResolvedValue({ repositories, maxDepth: 0, depthLimitedDirectories: 0 })
+  let releaseFirstBatch!: () => void
+  let reachedEight!: () => void
+  const firstBatch = new Promise<void>(resolve => { releaseFirstBatch = resolve })
+  const eightStarted = new Promise<void>(resolve => { reachedEight = resolve })
+  let calls = 0
+  vi.spyOn(git, 'beginGitTurnDiff').mockImplementation(async repository => {
+    calls++
+    if (calls === 8) reachedEight()
+    if (calls <= 8) await firstBatch
+    return fakeReadyCapture(repository)
+  })
+  const started = startSessionCapture(f.options)
+  await eightStarted
+  const inbox = join(dirname(f.openPath), 'inbox')
+  await mkdir(inbox, { recursive: true })
+  await writeFile(join(inbox, '999999999999999-000000001-stop.json'), JSON.stringify(kind === 'capture' ? {
+    schemaVersion: 1, kind, provider: 'codex', sessionId: 'session', action: 'stop',
+    context: f.options.context, payload: f.options.payload, event: 'Stop', arrivedAt: '2026-11-17T12:00:01.000Z'
+  } : {
+    schemaVersion: 1, provider: 'codex', sessionId: 'session', capture: f.options.context,
+    payload: f.options.payload, event: 'Stop', arrivedAt: '2026-11-17T12:00:01.000Z'
+  }))
+  releaseFirstBatch()
+  await started
+  const open = await io.readJson<RecorderOpenTurnState>(f.openPath)
+  expect(open).toMatchObject({ initialization: 'complete' })
+  expect(open?.captures).toHaveLength(9)
+  expect(open?.captures.slice(0, 8).every(item => item.capture.status === 'ready')).toBe(true)
+  expect(open?.captures[8].capture).toMatchObject({ status: 'unavailable', reason: 'no_baseline' })
+  await applySessionCaptureHook({
+    ...f.options, event: 'Stop', payload: { ...f.options.payload, timestamp: '2026-11-17T12:00:02.000Z' }
+  })
+  const records = await listRecords(f.options.dataDir)
+  expect(records).toHaveLength(1)
+  expect(await io.readJson(f.openPath)).toBeNull()
+  expect(records[0].diff.value?.some(snapshot => snapshot.status === 'unavailable' && snapshot.reason === 'no_baseline')).toBe(true)
+})
+
+it('ignores stale and unrelated stop entries while initializing repository baselines', async () => {
+  const f = await fixture()
+  const repositories = Array.from({ length: 9 }, (_, index) => `/repo/${index}`)
+  vi.spyOn(config, 'discoverRepositories').mockResolvedValue({ repositories, maxDepth: 0, depthLimitedDirectories: 0 })
+  const capture = vi.spyOn(git, 'beginGitTurnDiff').mockImplementation(async repository => fakeReadyCapture(repository))
+  const inbox = join(dirname(f.openPath), 'inbox')
+  await mkdir(inbox, { recursive: true })
+  await writeFile(join(inbox, '000000000000001-old-stop.json'), JSON.stringify({
+    schemaVersion: 1, kind: 'hook', provider: 'codex', sessionId: 'session',
+    payload: f.options.payload, event: 'Stop', arrivedAt: '2026-11-17T11:59:59.000Z'
+  }))
+  await writeFile(join(inbox, '999999999999998-other-hook-stop.json'), JSON.stringify({
+    schemaVersion: 1, provider: 'codex', sessionId: 'session',
+    capture: { ...f.options.context, captureId: 'other-capture' }, payload: f.options.payload,
+    event: 'Stop', arrivedAt: '2026-11-17T12:00:01.000Z'
+  }))
+  await writeFile(join(inbox, '999999999999999-other-stop.json'), JSON.stringify({
+    schemaVersion: 1, kind: 'capture', provider: 'codex', sessionId: 'session', action: 'stop',
+    context: { ...f.options.context, captureId: 'other-capture' }, payload: f.options.payload,
+    event: 'Stop', arrivedAt: '2026-11-17T12:00:01.000Z'
+  }))
+  await startSessionCapture(f.options)
+  expect(capture).toHaveBeenCalledTimes(repositories.length)
+  expect(await io.readJson<RecorderOpenTurnState>(f.openPath)).toMatchObject({ initialization: 'complete' })
 })
 
 it('accepts a completed no-repository baseline and reuses its generation on retry', async () => {
@@ -224,9 +366,10 @@ it.each(['Stop', 'recover', 'expire'])('seals an interrupted baseline honestly t
     else expect((await recoverRecorder(f.options.workspace)).recovered).toBe(1)
   }
   const interrupted = (await listRecords(f.options.dataDir)).find(record => record.generation === 2)
-  expect(interrupted?.diff.status).toBe('unavailable')
+  expect(interrupted?.diff.status).toBe(closing === 'expire' ? 'unavailable' : 'partial')
   expect(interrupted?.diff.omissionReason).toContain('baseline initialization was interrupted')
-  expect(interrupted?.diff.value).toBeUndefined()
+  if (closing === 'expire') expect(interrupted?.diff.value).toBeUndefined()
+  else expect(interrupted?.diff.value).toBeDefined()
   expect(await io.readJson(f.openPath)).toBeNull()
 
   await begin(3)
