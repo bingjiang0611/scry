@@ -72,6 +72,7 @@ export interface RecorderOpenTurnState {
   generation: number
   turnIndex: number
   status: 'open' | 'closing'
+  openingEvent?: string
   initialization?: 'pending' | 'complete'
   startedAt: string
   closingAt?: string

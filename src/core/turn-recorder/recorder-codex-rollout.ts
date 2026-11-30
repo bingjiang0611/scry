@@ -1,5 +1,5 @@
 import { type TraceEvent, classifyTool, fileOpOf, toolInvocation } from '../../shared/trace.js'
-import { type CodexRolloutIdentity, type ParsedTranscriptTurn, stringAt, nestedRecord, timestampOf, epochSecondsAt, terminalStatus, inferredSkillEvents, summarize } from './recorder-contracts.js'
+import { type CodexRolloutIdentity, type NativeToolTimestampSummary, type ParsedTranscriptTurn, explicitTimestampOf, stringAt, nestedRecord, timestampOf, epochSecondsAt, terminalStatus, inferredSkillEvents, summarize } from './recorder-contracts.js'
 import { classifyDanger } from '../../main/danger.js'
 import { stableHash } from './store.js'
 import { appendCodexPatchResult, finalizeCodexTurns, callInput, codexHookEvent, indexedToolOutputs, normalizedCodexCalls, outputFailed, outputText, rejectedBeforeExecution, runningCellId, textContent } from './recorder-codex-calls.js'
@@ -52,7 +52,31 @@ export function parseCodexRollout(
   let lastAssistant: string | undefined
   let logicalIdsByOuterCall = new Map<string, string[]>()
   let toolById = new Map<string, string>()
+  let toolNativeTimestampById = new Map<string, string | null>()
   let completedToolOutputs = new Set<string>()
+
+  const syncNativeToolTimestamps = (): void => {
+    if (!current) return
+    let totalCalls = 0
+    let missingTimestampCalls = 0
+    let earliestCallAt: string | undefined
+    for (const nativeAt of toolNativeTimestampById.values()) {
+      totalCalls++
+      if (nativeAt) {
+        if (!earliestCallAt || Date.parse(nativeAt) < Date.parse(earliestCallAt)) {
+          earliestCallAt = nativeAt
+        }
+      } else {
+        missingTimestampCalls++
+      }
+    }
+    const summary: NativeToolTimestampSummary = {
+      totalCalls,
+      missingTimestampCalls,
+      ...(earliestCallAt ? { earliestCallAt } : {})
+    }
+    current.nativeToolTimestamps = summary
+  }
   let completedItems = new Set<string>()
   let userInputState: CodexUserInputState = { seenIds: new Set(), pendingInputs: [] }
   let asyncOuterCallByCell = new Map<string, string>()
@@ -113,7 +137,7 @@ export function parseCodexRollout(
     current.observable.usage = true
   }
 
-  const addToolCall = (payload: Record<string, unknown>, at: string): void => {
+  const addToolCall = (payload: Record<string, unknown>, at: string, explicitAt?: string): void => {
     if (!current) return
     const outerId = stringAt(payload, 'call_id', 'callId', 'id') ?? `call-${stableHash([payload, at]).slice(0, 16)}`
     if (logicalIdsByOuterCall.has(outerId)) return
@@ -151,6 +175,7 @@ export function parseCodexRollout(
       })
       logicalIds.push(toolUseId)
       toolById.set(toolUseId, call.tool)
+      toolNativeTimestampById.set(toolUseId, explicitAt ?? null)
     }
     if (logicalIds.length) {
       logicalIdsByOuterCall.set(outerId, logicalIds)
@@ -159,6 +184,7 @@ export function parseCodexRollout(
       current.observable.mcps = true
       current.observable.errors = true
       if (current.events.some((event) => event.kind === 'skill')) current.observable.skills = true
+      syncNativeToolTimestamps()
     }
   }
 
@@ -183,9 +209,11 @@ export function parseCodexRollout(
       current.events = current.events.filter((event) => !event.toolUseId || !rejected.has(event.toolUseId))
       for (const id of ids) {
         toolById.delete(id)
+        toolNativeTimestampById.delete(id)
       }
       logicalIdsByOuterCall.delete(logicalOuterId)
       current.pendingToolCalls.delete(logicalOuterId)
+      syncNativeToolTimestamps()
       return
     }
     const indexed = indexedToolOutputs(rawOutput, ids.length)
@@ -221,6 +249,7 @@ export function parseCodexRollout(
     }
     const type = stringAt(row, 'type')
     const payload = nestedRecord(row, 'payload') ?? {}
+    const explicitAt = explicitTimestampOf(row)
     const at = timestampOf(row)
     lastAt = at
     if (type === 'session_meta' || type === 'turn_context' || type === 'event_msg' || type === 'response_item') sawCodexLine = true
@@ -249,7 +278,8 @@ export function parseCodexRollout(
           errors: true
         },
         childThreads: [],
-        pendingToolCalls: new Set()
+        pendingToolCalls: new Set(),
+        nativeToolTimestamps: { totalCalls: 0, missingTimestampCalls: 0 }
       }
       turns.push(current)
       turnUsageBaseline = { ...cumulativeUsage }
@@ -264,6 +294,7 @@ export function parseCodexRollout(
       lastAssistant = undefined
       logicalIdsByOuterCall = new Map()
       toolById = new Map()
+      toolNativeTimestampById = new Map()
       completedToolOutputs = new Set()
       completedItems = new Set()
       userInputState = { seenIds: new Set(), pendingInputs: [] }
@@ -436,7 +467,7 @@ export function parseCodexRollout(
 
     const isCall = itemType === 'custom_tool_call' || itemType === 'function_call'
     if (isCall) {
-      addToolCall(payload, at)
+      addToolCall(payload, at, explicitAt)
       continue
     }
 
