@@ -128,6 +128,13 @@ export async function applyHookLocked(
         }
       }
     }
+    const explicitHost = validHostChain(input.hostChain)
+    const host = explicitHost ?? (input.ancestryFromPid ? await hostProcessChain(input.ancestryFromPid, { provider: input.provider }) : undefined)
+    const hostSource = explicitHost
+      ? (input.hostChainSource ?? 'explicit')
+      : host?.length
+        ? 'provider-truncated' as const
+        : undefined
     open = await beginOpenTurn(
       enablement,
       input.provider,
@@ -138,8 +145,9 @@ export async function applyHookLocked(
       protectNextStart,
       input.uploadEnvironment, input.capture,
       undefined, undefined,
-      validHostChain(input.hostChain) ?? (input.ancestryFromPid ? await hostProcessChain(input.ancestryFromPid, { provider: input.provider }) : undefined),
-      input.launchClient
+      host,
+      input.launchClient,
+      hostSource
     )
     if (supersededStart) await rm(supersededStart, { force: true })
     if (!open.managedByScry) await storeLifecycleEvent(enablement, open, input.event, input.payload)
