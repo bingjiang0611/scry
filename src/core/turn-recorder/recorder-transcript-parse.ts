@@ -162,7 +162,7 @@ async function codexTurnWithChildren(
       events.push(...nested.events.flatMap((event): TraceEvent[] => {
         // Child text retains its scope in modelSegments; only root usage is authoritative, and a child
         // usage gap says nothing about the parent turn's own counters.
-        if (event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing')) return []
+        if (event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing' || event.stage === 'provider_model')) return []
         return [{
           ...event,
           agentId: event.agentId ?? child.sessionId,

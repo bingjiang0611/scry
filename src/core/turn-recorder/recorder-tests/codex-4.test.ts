@@ -391,7 +391,7 @@ export function registerSuite12(): void {
     }
 
     const [single, mixed] = await listRecords(join(root, '.scry'))
-    expect(single.provider).toMatchObject({ model: 'gpt-5.5', modelStatus: 'observed', modelSource: 'usage_event' })
+    expect(single.provider).toMatchObject({ model: 'gpt-5.5', modelStatus: 'observed', modelSource: 'provider_model_event' })
     expect(single.usage.value).toMatchObject({
       model: 'gpt-5.5',
       contextTokens: 150,
@@ -401,8 +401,45 @@ export function registerSuite12(): void {
       contextUsageQuality: 'exact'
     })
     expect(mixed.provider.model).toBeUndefined()
+    expect(mixed.provider.modelStatus).toBe('conflict')
     expect(mixed.usage.value).toMatchObject({ inputTokens: 150 })
     expect(mixed.usage.value?.contextTokens).toBeUndefined()
     expect(mixed.usage.value?.model).toBeUndefined()
+  })
+
+  it('records turn_context model independently when a Codex turn has no token_count usage', async () => {
+    const root = await workspace()
+    const rollout = join(root, 'no-usage-model-rollout.jsonl')
+    const lines = [
+      { timestamp: '2026-07-19T12:10:00.000Z', type: 'event_msg', payload: { type: 'task_started', turn_id: 'no-usage-1' } },
+      { timestamp: '2026-07-19T12:10:00.050Z', type: 'turn_context', payload: { turn_id: 'no-usage-1', model: 'gpt-5.4' } },
+      { timestamp: '2026-07-19T12:10:00.100Z', type: 'event_msg', payload: { type: 'user_message', message: 'quick question' } },
+      { timestamp: '2026-07-19T12:10:01.000Z', type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'no-usage-1', reason: 'interrupted' } }
+    ]
+    await writeFile(rollout, `${lines.map((item) => JSON.stringify(item)).join('\n')}\n`)
+
+    await handleRecorderHook({
+      provider: 'codex',
+      event: 'turn.started',
+      workspace: root,
+      payload: payload('c-no-usage', { prompt: 'quick question', turn_id: 'no-usage-1', rollout_path: rollout, timestamp: '2026-07-19T12:10:00.000Z' })
+    })
+    await handleRecorderHook({
+      provider: 'codex',
+      event: 'turn/completed',
+      workspace: root,
+      payload: payload('c-no-usage', { turn_id: 'no-usage-1', rollout_path: rollout, timestamp: '2026-07-19T12:10:01.000Z' })
+    })
+
+    const [record] = await listRecords(join(root, '.scry'))
+    expect(record.status).toBe('interrupted')
+    expect(record.provider).toMatchObject({
+      id: 'codex',
+      model: 'gpt-5.4',
+      modelStatus: 'observed',
+      modelSource: 'provider_model_event'
+    })
+    expect(record.usage.status).toBe('unavailable')
+    expect(record.usage.value).toBeUndefined()
   })
 }
