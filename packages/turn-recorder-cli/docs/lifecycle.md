@@ -176,6 +176,13 @@
 
 已知局限：若一轮中途才首次改到另一个仓库，该仓库的快照完成时间必然晚于本轮最早的工具调用，因此仍不满足去掉 `partial` 的条件，会继续标 `partial`；这是有意保持保守，不是缺陷。
 
+## 宿主版本号（`provider.version`）
+
+recorder 只从已经在读的宿主会话文件提取可选字段 `provider.version`，不为此启动 `--version` 子进程；读不到时省略该字段，不猜测。
+
+- **Codex**：从 rollout 首行 `session_meta` 的 `payload.cli_version` 读取（第 2 轮起 `startOffset > 0` 时做一次有界首行读取）。
+- **Qoder / Claude Code**：从本轮转录外层行（`user` / `assistant`）的 `version` 字段读取。Qoder 已基于真实转录结构核对；Claude Code 共用解析实现，当前未对真实 Claude Code 会话实测。
+
 ## 会话结束（SessionEnd）
 
 收到 `SessionEnd`、`session.end`、`session_end`、`session.exited`、`process.exit` 时，当前 open turn 立即定界。通常记录为 `interrupted`（`reason: session_end`），**不会**仅因为会话结束而被当成完成。Qoder 已经持久化的本轮取消 Stop 由 SessionEnd 确认时，保留该 Stop 的 `interrupted` 结论和 `provider_terminal` 边界。

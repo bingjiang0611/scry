@@ -33,7 +33,7 @@ import {
 } from 'node:os'
 
 import { checkWorkspaceCaptureLimits, WorkspaceReadUnavailable } from './git-workspace-limits.js'
-import { sampleGitRepositoryLocation, type GitRepositoryHead, type GitRepositoryLocation } from './git-repository-location.js'
+import { readGitRepositoryLocation, sampleGitRepositoryLocation, type GitRepositoryHead, type GitRepositoryLocation } from './git-repository-location.js'
 
 export const SCRY_DATA_EXCLUSION = ':(top,exclude,glob)**/.scry/**'
 
@@ -92,6 +92,7 @@ export interface GitTurnDiffFinishOptions {
    * the Stop hook, so the whole turn gets one ceiling instead of one per repository.
    */
   locationRetryDeadline?: number
+  skipRemoteRetry?: boolean
   /**
    * 终态 after-tree 的出口。分段记录用它冻结「本段结束时的状态」，作为下一段的基线；
    * 共享 after 的重算不触发，因为那时树属于另一个 capture。
@@ -231,13 +232,21 @@ export async function beginGitTurnDiff(
     if (inside !== 'true' || !repoRoot || !commonDirRaw || !indexPathRaw || !sparsePathRaw) {
       return { beforeAt, captureMs: Date.now() - started, status: 'unavailable', reason: 'not_git' }
     }
-    const location = repoRoot === canonicalCwd ? cwdLocation
-      : workspaceSnapshot ? undefined : sampleGitRepositoryLocation(repoRoot, true)
+    let location = cwdLocation
+    let repoLocationReady: Promise<void> | undefined
+    if (!workspaceSnapshot && repoRoot !== canonicalCwd) {
+      const repoLocation: GitRepositoryLocation = {}
+      location = () => ({ ...repoLocation })
+      repoLocationReady = readGitRepositoryLocation(repoRoot, Date.now() + 50, true, evidence => {
+        Object.assign(repoLocation, evidence)
+      }).catch(() => undefined)
+    }
     if (statusResult.status === 'rejected') throw statusResult.reason
     const statusRecords = statusResult.value.split('\0').filter(Boolean)
     const headRecord = statusRecords.find((record) => record.startsWith('# branch.oid '))
     const head = headRecord?.slice('# branch.oid '.length).trim() ?? ''
     if (!head || head === '(initial)') {
+      if (repoLocationReady) await repoLocationReady
       return { beforeAt, captureMs: Date.now() - started, status: 'unavailable', reason: 'no_head',
         repoRoot, requestedRoot, repositoryStart: location?.() }
     }
@@ -292,6 +301,7 @@ export async function beginGitTurnDiff(
           deadline
         }
       )).trim()
+      if (repoLocationReady) await repoLocationReady
       return {
         beforeAt: baseline.at,
         baselineCompletedAt: baseline.at,
@@ -323,6 +333,7 @@ export async function beginGitTurnDiff(
       stat(sparsePath).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT')
     ])
     if (baselineClean) {
+      if (repoLocationReady) await repoLocationReady
       return {
         beforeAt,
         baselineCompletedAt: new Date().toISOString(),
@@ -365,6 +376,7 @@ export async function beginGitTurnDiff(
       sourceIndex: indexPath,
       targetIndex: beforeIndex
     })
+    if (repoLocationReady) await repoLocationReady
     return {
       beforeAt,
       baselineCompletedAt: new Date().toISOString(),

@@ -34,7 +34,10 @@ export function turnRecordDraft(args: {
   const taskContext = taskContexts.size === 1 ? [...taskContexts.values()][0] : undefined
   const boundTask = taskContext && taskContext.invalid !== true && typeof taskContext.taskId === 'string' &&
     typeof taskContext.taskGeneration === 'string' ? taskContext : undefined
-  const modelEvents = storedEvents.filter((event) => event.stage === 'provider_model' && event.kind === 'harness')
+  const modelEvents = [
+    ...storedEvents,
+    ...transcript.events.filter((event) => !event.agentId)
+  ].filter((event) => event.stage === 'provider_model' && event.kind === 'harness')
   const models = new Set(modelEvents.flatMap((event) => {
     const ids = event.runtimeMetadata?.modelIds
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
@@ -66,6 +69,7 @@ export function turnRecordDraft(args: {
     workspace: { id: enablement.config.workspaceId, root: enablement.workspaceRoot },
     provider: {
       id: open.provider,
+      ...(transcript.providerVersion ? { version: transcript.providerVersion } : {}),
       ...(model ? { model } : {}),
       ...(modelIdentity.modelTier ? { modelTier: modelIdentity.modelTier } : {}),
       modelStatus: modelIdentity.status,
