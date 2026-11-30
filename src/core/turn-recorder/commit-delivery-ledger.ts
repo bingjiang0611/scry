@@ -1,9 +1,9 @@
-import { opendir, rm, stat } from 'node:fs/promises'
+import { opendir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { syncDirectory, writeJsonAtomic } from './io.js'
 import { parseRecordName, recordFiles, stableHash } from './store-index.js'
 import { readArchiveState } from './store-archive.js'
-import { COMMIT_NOTIFICATION_MAX_FAILURES, type CommitHookState, type CommitNotificationFailure, commitHookStatePath, deadLetterDirectory, publishDeadLetter, readCommitHookAck, readDeadLetter, readNotificationObject, recordName, validFailure } from './commit-delivery-state.js'
+import { COMMIT_NOTIFICATION_MAX_FAILURES, type CommitHookState, type CommitNotificationFailure, commitHookStatePath, deadLetterDirectory, readCommitHookAck, readDeadLetter, readNotificationObject, recordName, validFailure } from './commit-delivery-state.js'
 
 const RETRY_DELAYS_MS = [60_000, 300_000, 900_000, 3_600_000]
 const DETAILS_LIMIT = 20
@@ -21,13 +21,13 @@ export function nextRetryAt(failure: CommitNotificationFailure): string | undefi
   return delay === undefined ? undefined : new Date(Date.parse(failure.lastFailureAt) + delay).toISOString()
 }
 
-function directory(dataRoot: string, fingerprint: string) {
+export function outcomeDirectory(dataRoot: string, fingerprint: string) {
   return join(dataRoot, 'notifications', 'delivery-outcomes', stableHash(fingerprint))
 }
 function outcomePath(dataRoot: string, fingerprint: string, sequence: number) {
-  return join(directory(dataRoot, fingerprint), `${String(sequence).padStart(20, '0')}.json`)
+  return join(outcomeDirectory(dataRoot, fingerprint), `${String(sequence).padStart(20, '0')}.json`)
 }
-function historyPath(dataRoot: string, fingerprint: string, key: string) {
+export function historyPath(dataRoot: string, fingerprint: string, key: string) {
   return join(dataRoot, 'notifications', 'dead-letter-history', stableHash(fingerprint), `${key}.json`)
 }
 
@@ -43,7 +43,7 @@ export interface AbsentSequences {
 const ABSENT_RANGE_LIMIT = 32
 
 function absentPath(dataRoot: string, fingerprint: string) {
-  return join(directory(dataRoot, fingerprint), 'absent-sequences.json')
+  return join(outcomeDirectory(dataRoot, fingerprint), 'absent-sequences.json')
 }
 
 export async function readAbsentSequences(dataRoot: string, fingerprint: string): Promise<AbsentSequences | null> {
@@ -118,7 +118,7 @@ export async function saveOutcome(dataRoot: string, fingerprint: string, outcome
 
 export async function* outcomes(dataRoot: string, fingerprint: string, after = 0): AsyncGenerator<DeliveryOutcome> {
   let entries
-  try { entries = await opendir(directory(dataRoot, fingerprint)) } catch (error) {
+  try { entries = await opendir(outcomeDirectory(dataRoot, fingerprint)) } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
     throw error
   }
@@ -149,86 +149,6 @@ export async function* deadLetters(dataRoot: string, fingerprint: string): Async
 
 export async function saveProgress(dataRoot: string, state: CommitHookState): Promise<void> {
   await writeJsonAtomic(commitHookStatePath(dataRoot, state.hookFingerprint), state)
-}
-
-export async function noDeliveryCheckpoint(dataRoot: string, fingerprint: string): Promise<boolean> {
-  const old = await readCommitHookAck(dataRoot, fingerprint)
-  return old.isolatedAck === null && old.legacyAck === null
-}
-
-interface PreviousLedger {
-  fingerprint: string
-  ackedThrough: number
-}
-
-async function mostActivePreviousLedger(dataRoot: string, fingerprint: string): Promise<PreviousLedger | null> {
-  const own = `${stableHash(fingerprint)}.json`
-  const directory = join(dataRoot, 'notifications', 'commit-hooks')
-  let entries: AsyncIterable<{ name: string; isFile(): boolean }>
-  try { entries = await opendir(directory) } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-  const candidates: Array<PreviousLedger & { activity: number }> = []
-  for await (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name === own) continue
-    const raw = await readNotificationObject<CommitHookState>(join(directory, entry.name))
-    if (!raw || raw.schemaVersion !== 1 || typeof raw.hookFingerprint !== 'string' ||
-      !Number.isSafeInteger(raw.ackedThrough) || raw.ackedThrough < 0) continue
-    if (`${stableHash(raw.hookFingerprint)}.json` !== entry.name) continue
-    const { mtimeMs } = await stat(join(directory, entry.name))
-    candidates.push({ fingerprint: raw.hookFingerprint, ackedThrough: raw.ackedThrough, activity: mtimeMs })
-  }
-  candidates.sort((a, b) => b.activity - a.activity)
-  const [active] = candidates
-  return active ? { fingerprint: active.fingerprint, ackedThrough: active.ackedThrough } : null
-}
-
-async function adoptLedger(dataRoot: string, previous: PreviousLedger, fingerprint: string, after: number): Promise<void> {
-  for await (const outcome of outcomes(dataRoot, previous.fingerprint, after)) {
-    if (outcome.status === 'delivered') {
-      await saveOutcome(dataRoot, fingerprint, outcome)
-      continue
-    }
-    if (outcome.status === 'replay' && outcome.historyKey !== undefined) {
-      const history = await readNotificationObject<CommitNotificationFailure>(historyPath(dataRoot, previous.fingerprint, outcome.historyKey))
-      if (history) await writeJsonAtomic(historyPath(dataRoot, fingerprint, outcome.historyKey), history)
-    }
-    await saveOutcome(dataRoot, fingerprint, outcome)
-    if (outcome.status === 'dead') await publishDeadLetter(dataRoot, fingerprint, outcome.failure)
-  }
-}
-
-const BASELINE_ADOPTION_ATTEMPTS = 3
-
-async function discardAdoptedDelivery(dataRoot: string, fingerprint: string): Promise<void> {
-  await rm(directory(dataRoot, fingerprint), { recursive: true, force: true })
-  await rm(deadLetterDirectory(dataRoot, fingerprint), { recursive: true, force: true })
-}
-
-export async function establishDeliveryBaseline(
-  dataRoot: string,
-  fingerprint: string,
-  sequence: number
-): Promise<{ adopted: string | null; error?: unknown }> {
-  if (!await noDeliveryCheckpoint(dataRoot, fingerprint)) return { adopted: null }
-  let previous: PreviousLedger | null = null
-  let error: unknown
-  for (let attempt = 0; attempt < BASELINE_ADOPTION_ATTEMPTS; attempt++) {
-    try {
-      previous = await mostActivePreviousLedger(dataRoot, fingerprint)
-      if (previous) await adoptLedger(dataRoot, previous, fingerprint, previous.ackedThrough)
-      error = undefined
-      break
-    } catch (failure) {
-      error = failure
-    }
-  }
-  if (error) await discardAdoptedDelivery(dataRoot, fingerprint)
-  const baseline = previous ? previous.ackedThrough : Math.max(0, sequence - 1)
-  await saveProgress(dataRoot, { schemaVersion: 1, hookFingerprint: fingerprint, ackedThrough: baseline,
-    processedThrough: baseline, queueVersion: 2 })
-  return error ? { adopted: null, error } : { adopted: previous?.fingerprint ?? null }
 }
 
 export async function loadDeliveryState(dataRoot: string, fingerprint: string): Promise<CommitHookState> {

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleRecorderHook } from './recorder.js'
 import { drainRecorderDelivery } from './recorder-recovery.js'
-import { establishDeliveryBaseline } from './commit-delivery-ledger.js'
+import { establishDeliveryBaseline } from './commit-delivery-baseline.js'
 import { commitNotificationStatus, drainCommitNotifications, redeliverLatestCommitNotification, listRecords, stableHash } from './store.js'
 import { resolveCommitHookActivation, commitHookEnv } from './commit-hook-grant.js'
 import * as io from './io.js'
@@ -217,8 +217,9 @@ describe('persistent commit notification failures', () => {
     const corrupt = corruption === 'null' ? null : corruption === 'identity' ? { ...state, hookFingerprint: 'wrong-identity' }
       : { ...state, failure: { sequence: 1, recordId: f.records[0].recordId, attempts: 'invalid' } }
     await writeFile(f.statePath, JSON.stringify(corrupt))
-    await expect(f.drain()).rejects.toThrow(/notification.*state/)
+    await expect(f.drain()).resolves.toMatchObject({ delivered: 0, pending: null, checkpointUnreadable: true })
     expect(await f.readCalls()).toEqual([1, 2, 3])
+    await expect(commitNotificationStatus(f.dataRoot, f.env)).rejects.toThrow(/notification.*state/)
     expect(await doctor(f)).toMatchObject({ code: 5, check: { status: 'fail', detail: expect.stringContaining('unavailable') } })
   }, 15_000)
 
