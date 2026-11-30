@@ -38,6 +38,7 @@ export interface RecorderHealth {
   codexTruncatedUnchanged?: number
   codexTruncatedSealed?: number
   recoveredRecords: number
+  deliveryBaselineFailures: number
 }
 
 export interface ExportPage {
@@ -298,7 +299,8 @@ const EMPTY_HEALTH: RecorderHealth = {
   openTurns: 0,
   staleOpenTurns: 0,
   suspendedSessions: 0,
-  recoveredRecords: 0
+  recoveredRecords: 0,
+  deliveryBaselineFailures: 0
 }
 
 export async function readHealth(dataRoot: string): Promise<RecorderHealth> {
@@ -308,7 +310,7 @@ export async function readHealth(dataRoot: string): Promise<RecorderHealth> {
 export async function updateHealth(
   dataRoot: string,
   update: Partial<Omit<RecorderHealth, 'schemaVersion'>> & {
-    increment?: Partial<Pick<RecorderHealth, 'droppedEvents' | 'orphanEvents' | 'missingStartTerminals' | 'recoveredRecords' | 'oversizedTranscriptAnchorLines' | 'codexTruncatedUnchanged' | 'codexTruncatedSealed'>>
+    increment?: Partial<Pick<RecorderHealth, 'droppedEvents' | 'orphanEvents' | 'missingStartTerminals' | 'recoveredRecords' | 'deliveryBaselineFailures' | 'oversizedTranscriptAnchorLines' | 'codexTruncatedUnchanged' | 'codexTruncatedSealed'>>
   }
 ): Promise<RecorderHealth> {
   return withDirectoryLock(join(dataRoot, 'locks', 'health.lock'), async () => {
@@ -320,7 +322,8 @@ export async function updateHealth(
       droppedEvents: current.droppedEvents + (update.increment?.droppedEvents ?? 0),
       orphanEvents: current.orphanEvents + (update.increment?.orphanEvents ?? 0),
       missingStartTerminals: current.missingStartTerminals + (update.increment?.missingStartTerminals ?? 0),
-      recoveredRecords: current.recoveredRecords + (update.increment?.recoveredRecords ?? 0)
+      recoveredRecords: current.recoveredRecords + (update.increment?.recoveredRecords ?? 0),
+      deliveryBaselineFailures: current.deliveryBaselineFailures + (update.increment?.deliveryBaselineFailures ?? 0)
     }
     for (const key of ['oversizedTranscriptAnchorLines', 'codexTruncatedUnchanged', 'codexTruncatedSealed'] as const) {
       const delta = update.increment?.[key]

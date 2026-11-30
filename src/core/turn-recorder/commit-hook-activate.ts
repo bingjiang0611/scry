@@ -4,6 +4,7 @@ import { commitHookEnv, resolveCommitHookActivation } from './commit-hook-grant.
 import { configuredCommitHook, configuredCommitHookFingerprint } from './commit-hook-process.js'
 import { establishDeliveryBaseline } from './commit-delivery-ledger.js'
 import { appendRotatingLog } from './io.js'
+import { describeErrorForLog, updateHealth } from './store.js'
 
 export async function activatedCommitHookEnv(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
@@ -39,5 +40,21 @@ export async function commitDeliveryBaseline(
     return undefined
   }
   const fingerprint = configuredCommitHookFingerprint(hookEnv)
-  return (sequence: number) => establishDeliveryBaseline(enablement.dataRoot, fingerprint, sequence)
+  return async (sequence: number): Promise<void> => {
+    let result: Awaited<ReturnType<typeof establishDeliveryBaseline>>
+    try {
+      result = await establishDeliveryBaseline(enablement.dataRoot, fingerprint, sequence)
+    } catch (failure) {
+      throw new Error(`delivery baseline could not be written: ${failure instanceof Error ? failure.message : String(failure)}`)
+    }
+    const { error } = result
+    if (!error) return
+    const at = new Date().toISOString()
+    const message = `delivery baseline adoption failed; continuing at the previous confirmed position: ${describeErrorForLog(error)}`
+    await appendRotatingLog(join(enablement.dataRoot, 'logs', 'recorder.log'), `${at} ERROR ${message}`).catch(() => undefined)
+    await updateHealth(enablement.dataRoot, {
+      lastError: { at, message },
+      increment: { deliveryBaselineFailures: 1 }
+    }).catch(() => undefined)
+  }
 }
