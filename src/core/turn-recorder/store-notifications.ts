@@ -9,7 +9,7 @@ import { recordFiles, parseRecordFile } from './store-index.js'
 import { readArchiveState } from './store-archive.js'
 import { COMMIT_NOTIFICATION_MAX_FAILURES, type CommitNotificationFailure, recordName, readCommitHookAck, pendingCommitFiles, publishDeadLetter, readDeadLetter, readDeadLetters } from './commit-delivery-state.js'
 
-import { deliveryCheckpointStatus } from './commit-delivery-baseline.js'
+import { deliveryCheckpointStatus, UNREADABLE_CHECKPOINT_REMEDIATION } from './commit-delivery-baseline.js'
 import { type RetryDiagnostic, UnresolvedDeliveryPrefixError, advanceAck, finishReplay, ledgerStatus, loadDeliveryState, loadScopedDeliveryState, nextRetryAt, outcomes, readOutcome, requeueDeadLetters, requeueLostOutcome, saveOutcome, saveProgress } from './commit-delivery-ledger.js'
 
 export interface RecordCommittedNotification {
@@ -96,6 +96,7 @@ export interface DrainResult {
   truncated: boolean
   hookConfigured?: boolean
   checkpointUnreadable?: boolean
+  remediation?: string
 }
 
 export async function drainCommitNotifications(
@@ -115,7 +116,7 @@ export async function drainCommitNotifications(
     return await withDirectoryLock(join(dataRoot, 'locks', 'commit-notification.lock'), async () => {
       const checkpoint = await deliveryCheckpointStatus(dataRoot, fingerprint)
       if (checkpoint === 'unreadable') {
-        return { delivered: 0, pending: null, truncated: false, checkpointUnreadable: true }
+        return { delivered: 0, pending: null, truncated: false, checkpointUnreadable: true, remediation: UNREADABLE_CHECKPOINT_REMEDIATION }
       }
       if (checkpoint === 'absent') {
         return { delivered: 0, pending: await pendingCount().catch(() => null), truncated: false }

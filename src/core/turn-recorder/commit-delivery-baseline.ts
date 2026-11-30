@@ -7,10 +7,13 @@ import { historyPath, outcomeDirectory, outcomes, saveOutcome, saveProgress } fr
 
 export type DeliveryCheckpointStatus = 'absent' | 'present' | 'unreadable'
 
+export const UNREADABLE_CHECKPOINT_REMEDIATION =
+  'repair the checkpoint file with valid JSON (restore a backup or rewrite ackedThrough so it names the last delivered sequence); records committed while it is unreadable stay pending and are delivered once it is readable again'
+
 export interface DeliveryBaseline {
+  status: DeliveryCheckpointStatus
   adopted: string | null
   error?: unknown
-  unreadable?: boolean
 }
 
 export async function deliveryCheckpointStatus(dataRoot: string, fingerprint: string): Promise<DeliveryCheckpointStatus> {
@@ -78,8 +81,8 @@ export async function establishDeliveryBaseline(
   sequence: number
 ): Promise<DeliveryBaseline> {
   const status = await deliveryCheckpointStatus(dataRoot, fingerprint)
-  if (status === 'present') return { adopted: null }
-  if (status === 'unreadable') return { adopted: null, unreadable: true }
+  if (status === 'present') return { status, adopted: null }
+  if (status === 'unreadable') return { status, adopted: null }
   let previous: PreviousLedger | null = null
   let error: unknown
   for (let attempt = 0; attempt < BASELINE_ADOPTION_ATTEMPTS; attempt++) {
@@ -96,5 +99,5 @@ export async function establishDeliveryBaseline(
   const baseline = previous ? previous.ackedThrough : Math.max(0, sequence - 1)
   await saveProgress(dataRoot, { schemaVersion: 1, hookFingerprint: fingerprint, ackedThrough: baseline,
     processedThrough: baseline, queueVersion: 2 })
-  return error ? { adopted: null, error } : { adopted: previous?.fingerprint ?? null }
+  return error ? { status, adopted: null, error } : { status, adopted: previous?.fingerprint ?? null }
 }
