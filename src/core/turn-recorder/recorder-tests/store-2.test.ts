@@ -39,11 +39,11 @@ export function registerSuite14(): void {
 
   it('same-identity legacy progress is merged monotonically, never borrowed by another bundle', async () => {
     const root = await workspace()
-    await completeTurn(root, 'monotonic-a')
-    await completeTurn(root, 'monotonic-b')
     const hook = await commitHook(root)
     const dataRoot = join(root, '.scry')
     const env = { PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: '../opaque/bundle' }
+    await completeTurn(root, 'monotonic-a', undefined, env)
+    await completeTurn(root, 'monotonic-b', undefined, env)
     await drainCommitNotifications(dataRoot, env, { maxRecords: 1 })
     const legacyPath = join(dataRoot, 'notifications', 'commit-hook-state.json')
     const legacy = (ackedThrough: number) => JSON.stringify({ schemaVersion: 1, hookFingerprint: env.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT, ackedThrough })
@@ -56,29 +56,32 @@ export function registerSuite14(): void {
     expect((await readFile(hook.capture, 'utf8')).trim().split('\n')).toHaveLength(1)
   })
 
-  it('concurrent same and different identities do not duplicate or erase acknowledged deliveries', async () => {
+  it('concurrent same and different identities neither duplicate nor replay records an identity missed', async () => {
     const root = await workspace()
-    await completeTurn(root, 'concurrent-a')
-    await completeTurn(root, 'concurrent-b')
     const hook = await commitHook(root)
     const dataRoot = join(root, '.scry')
     const a = { PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'a' }
     const b = { ...a, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'b' }
-    const results = await Promise.all([a, b, a].map(env => drainCommitNotifications(dataRoot, env)))
+    await completeTurn(root, 'concurrent-a', undefined, a)
+    await completeTurn(root, 'concurrent-b', undefined, a)
+    const results = await Promise.all([a, a, a].map(env => drainCommitNotifications(dataRoot, env)))
     if (results.some(result => result.pending > 0)) {
       expect(await readFile(join(dataRoot, 'logs', 'recorder.log'), 'utf8')).toContain('lock timeout:')
     } else {
-      expect(results.map(result => result.delivered).sort()).toEqual([0, 2, 2])
+      expect(results.map(result => result.delivered).sort()).toEqual([0, 0, 2])
     }
-    const recovered = []
-    for (const env of [a, b]) recovered.push(await drainCommitNotifications(dataRoot, env))
-    expect(recovered.every(result => result.pending === 0)).toBe(true)
-    expect([...results, ...recovered].every(result => result.truncated === false)).toBe(true)
-    expect([...results, ...recovered].map(result => result.delivered).sort()).toEqual([0, 0, 0, 2, 2])
-    for (const env of [a, b]) {
-      await expect(commitNotificationStatus(dataRoot, env)).resolves.toEqual({ ackedThrough: 2, notifyBacklog: 0 })
-    }
-    expect((await readFile(hook.capture, 'utf8')).trim().split('\n')).toHaveLength(4)
+    const recovered = await drainCommitNotifications(dataRoot, a)
+    expect(recovered.pending).toBe(0)
+    expect([...results, recovered].every(result => result.truncated === false)).toBe(true)
+    expect([...results, recovered].map(result => result.delivered).sort()).toEqual([0, 0, 0, 2])
+    await expect(drainCommitNotifications(dataRoot, b)).resolves.toEqual({ delivered: 0, pending: 2, truncated: false })
+    await expect(commitNotificationStatus(dataRoot, a)).resolves.toEqual({ ackedThrough: 2, notifyBacklog: 0 })
+    await expect(commitNotificationStatus(dataRoot, b)).resolves.toEqual({ ackedThrough: null, notifyBacklog: 2 })
+    expect((await readFile(hook.capture, 'utf8')).trim().split('\n')).toHaveLength(2)
+    await completeTurn(root, 'concurrent-c', undefined, b)
+    await expect(commitNotificationStatus(dataRoot, b)).resolves.toEqual({ ackedThrough: 2, notifyBacklog: 1 })
+    await expect(drainCommitNotifications(dataRoot, b)).resolves.toMatchObject({ delivered: 1, pending: 0 })
+    expect((await readFile(hook.capture, 'utf8')).trim().split('\n')).toHaveLength(3)
     await expect(access(join(dataRoot, 'notifications', 'commit-hook-state.json'))).rejects.toThrow()
   })
 
@@ -95,10 +98,10 @@ export function registerSuite14(): void {
 
   it('retains pending notifications on a live lock deadline and delivers them once on explicit recovery', async () => {
     const root = await workspace()
-    await completeTurn(root, 'lock-contention')
     const hook = await commitHook(root)
     const dataRoot = join(root, '.scry')
     const env = { PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path }
+    await completeTurn(root, 'lock-contention', undefined, env)
     const lockDir = join(dataRoot, 'locks', 'commit-notification.lock')
     await mkdir(lockDir, { recursive: true })
     await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: Date.now(), token: 'live-test-owner' }))
@@ -107,7 +110,7 @@ export function registerSuite14(): void {
     try {
       await expect(drainCommitNotifications(dataRoot, env)).resolves.toEqual({ delivered: 0, pending: 1, truncated: false })
       expect(await readFile(join(dataRoot, 'logs', 'recorder.log'), 'utf8')).toContain('lock timeout:')
-      await expect(commitNotificationStatus(dataRoot, env)).resolves.toEqual({ ackedThrough: null, notifyBacklog: 1 })
+      await expect(commitNotificationStatus(dataRoot, env)).resolves.toEqual({ ackedThrough: 0, notifyBacklog: 1 })
       await expect(access(hook.capture)).rejects.toThrow()
       expect(JSON.parse(await readFile(join(lockDir, 'owner.json'), 'utf8')).token).toBe('live-test-owner')
     } finally {
@@ -146,25 +149,26 @@ export function registerSuite14(): void {
     { schemaVersion: 1, ackedThrough: 1.5 }
   ])('invalid legacy checkpoints never skip notifications: %j', async invalid => {
     const root = await workspace()
-    await completeTurn(root, 'invalid-checkpoint')
     const hook = await commitHook(root)
     const dataRoot = join(root, '.scry')
+    const env = { PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path }
+    await completeTurn(root, 'invalid-checkpoint', undefined, env)
     await mkdir(join(dataRoot, 'notifications'), { recursive: true })
     await writeFile(join(dataRoot, 'notifications', 'commit-hook-state.json'), JSON.stringify({
       ...invalid, hookFingerprint: 'explicit-environment-v1'
     }))
-    const env = { PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path }
-    await expect(commitNotificationStatus(dataRoot, env)).resolves.toEqual({ ackedThrough: null, notifyBacklog: 1 })
+    await expect(commitNotificationStatus(dataRoot, env)).resolves.toEqual({ ackedThrough: 0, notifyBacklog: 1 })
     await expect(drainCommitNotifications(dataRoot, env)).resolves.toEqual({ delivered: 1, pending: 0, truncated: false })
+    await expect(commitNotificationStatus(dataRoot, env)).resolves.toEqual({ ackedThrough: 1, notifyBacklog: 0 })
   })
 
   it('duplicate commit 只重试既有未 ACK 通知，不创建第二条 sequence', async () => {
     const root = await workspace()
-    await completeTurn(root, 'notify-duplicate')
-    const [record] = await listRecords(join(root, '.scry'))
-    const { sequence: _sequence, ...draft } = record
     const hook = await commitHook(root)
     const env = { ...process.env, SCRY_RECORDER_COMMIT_HOOK: hook.path }
+    await completeTurn(root, 'notify-duplicate', undefined, env)
+    const [record] = await listRecords(join(root, '.scry'))
+    const { sequence: _sequence, ...draft } = record
 
     await expect(commitRecord(join(root, '.scry'), draft)).resolves.toMatchObject({ status: 'duplicate', record: { sequence: 1 } })
     await expect(drainCommitNotifications(join(root, '.scry'), env)).resolves.toEqual({ delivered: 1, pending: 0, truncated: false })
@@ -173,27 +177,33 @@ export function registerSuite14(): void {
     await expect(drainCommitNotifications(join(root, '.scry'), env)).resolves.toEqual({ delivered: 0, pending: 0, truncated: false })
   })
 
-  it('冷启动只重投最新正式 record，不改写已推进的 ACK', async () => {
+  it('已确认的 record 不再补投，未确认的只补投一次且不改写已推进的 ACK', async () => {
     const root = await workspace()
-    await completeTurn(root, 'redeliver-1')
-    await completeTurn(root, 'redeliver-2')
     const hook = await commitHook(root)
     const env = {
       ...process.env,
       SCRY_RECORDER_COMMIT_HOOK: hook.path,
       SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'redelivery-test-v1'
     }
+    await completeTurn(root, 'redeliver-1', undefined, env)
+    await completeTurn(root, 'redeliver-2', undefined, env)
     await expect(drainCommitNotifications(join(root, '.scry'), env)).resolves.toEqual({ delivered: 2, pending: 0, truncated: false })
     const statePath = commitAckPath(root, 'redelivery-test-v1')
     const before = await readFile(statePath, 'utf8')
     await writeFile(hook.capture, '')
 
-    await expect(redeliverLatestCommitNotification(join(root, '.scry'), env)).resolves.toMatchObject({
-      delivered: true,
-      sequence: 2
-    })
+    await expect(redeliverLatestCommitNotification(join(root, '.scry'), env))
+      .resolves.toMatchObject({ delivered: false, sequence: 2, reason: 'already acknowledged; no redelivery' })
+    expect(await readFile(hook.capture, 'utf8')).toBe('')
+    expect(await readFile(statePath, 'utf8')).toBe(before)
+
+    await completeTurn(root, 'redeliver-3', undefined, env)
+    await expect(redeliverLatestCommitNotification(join(root, '.scry'), env)).resolves.toMatchObject({ delivered: true, sequence: 3 })
     const notifications = (await readFile(hook.capture, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
-    expect(notifications).toEqual([expect.objectContaining({ sessionId: 'redeliver-2', sequence: 2 })])
+    expect(notifications).toEqual([expect.objectContaining({ sessionId: 'redeliver-3', sequence: 3 })])
+    await expect(redeliverLatestCommitNotification(join(root, '.scry'), env))
+      .resolves.toMatchObject({ delivered: false, reason: 'already acknowledged; no redelivery' })
+    expect((await readFile(hook.capture, 'utf8')).trim().split('\n')).toHaveLength(1)
     expect(await readFile(statePath, 'utf8')).toBe(before)
   })
 

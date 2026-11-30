@@ -11,7 +11,7 @@ import {
 } from './commit-hook-trust'
 import { redeliverGrantedCommitHooksAtStartup } from './commit-hook-startup'
 import { handleRecorderHook } from '../core/turn-recorder/recorder'
-import { drainCommitNotifications, stableHash } from '../core/turn-recorder/store'
+import { drainCommitNotifications } from '../core/turn-recorder/store'
 
 const roots: string[] = []
 const fixture = async () => {
@@ -37,13 +37,14 @@ const enableRecorder = async (workspace: string, descriptor: { entry: string; fi
   }))
 }
 
-const completeTurn = async (workspace: string, sessionId: string): Promise<void> => {
+const completeTurn = async (workspace: string, sessionId: string, env?: NodeJS.ProcessEnv): Promise<void> => {
+  const scope = env ? { env, deferDelivery: true } : {}
   await handleRecorderHook({
-    provider: 'claude', event: 'UserPromptSubmit', workspace,
+    provider: 'claude', event: 'UserPromptSubmit', workspace, ...scope,
     payload: { session_id: sessionId, prompt: sessionId, timestamp: '2026-08-12T00:00:00.000Z' }
   })
   await handleRecorderHook({
-    provider: 'claude', event: 'Stop', workspace,
+    provider: 'claude', event: 'Stop', workspace, ...scope,
     payload: { session_id: sessionId, timestamp: '2026-08-12T00:00:01.000Z' }
   })
 }
@@ -221,28 +222,44 @@ describe('commit hook bundle trust', () => {
     await expect(access(capture)).rejects.toThrow()
   })
 
-  it('冷启动只对当前指纹匹配的冻结 callback 重投最新 record', async () => {
+  it('冷启动遇到没有检查点的回调：不补投历史，也不报错', async () => {
     const value = await fixture()
     const capture = join(value.workspace, 'capture.jsonl')
     await writeFile(join(value.workspace, value.descriptor.entry), `#!/bin/sh\ncat >> ${JSON.stringify(capture)}\n`)
     await enableRecorder(value.workspace, value.descriptor)
-    await completeTurn(value.workspace, 'startup-1')
-    await completeTurn(value.workspace, 'startup-2')
+    await completeTurn(value.workspace, 'cold-1')
+    const inspection = await inspectCommitHookBundle(value.workspace, value.descriptor)
+    const store = createCommitHookTrustStore(value.userData)
+    await store.grant(value.workspace, inspection.fingerprint)
+    await store.materialize(inspection)
+
+    await expect(redeliverGrantedCommitHooksAtStartup(value.userData)).resolves.toEqual({
+      redelivered: 0, skipped: 1, errors: []
+    })
+    await expect(access(capture)).rejects.toThrow()
+  })
+
+  it('冷启动只对当前指纹匹配的冻结 callback 重投未确认的 record', async () => {
+    const value = await fixture()
+    const capture = join(value.workspace, 'capture.jsonl')
+    await writeFile(join(value.workspace, value.descriptor.entry), `#!/bin/sh\ncat >> ${JSON.stringify(capture)}\n`)
+    await enableRecorder(value.workspace, value.descriptor)
     const inspection = await inspectCommitHookBundle(value.workspace, value.descriptor)
     const store = createCommitHookTrustStore(value.userData)
     await store.grant(value.workspace, inspection.fingerprint)
     const capability = await store.materialize(inspection)
-    await drainCommitNotifications(join(value.workspace, '.scry'), { ...process.env, ...capability.env })
-    const statePath = join(value.workspace, '.scry', 'notifications', 'commit-hooks', `${stableHash(inspection.fingerprint)}.json`)
-    const before = await readFile(statePath, 'utf8')
+    const granted = { ...process.env, ...capability.env }
+    await completeTurn(value.workspace, 'startup-1', granted)
+    await completeTurn(value.workspace, 'startup-2', granted)
+    await drainCommitNotifications(join(value.workspace, '.scry'), granted)
     await writeFile(capture, '')
+    await completeTurn(value.workspace, 'startup-3', granted)
 
     await expect(redeliverGrantedCommitHooksAtStartup(value.userData)).resolves.toEqual({
       redelivered: 1, skipped: 0, errors: []
     })
     const rows = (await readFile(capture, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
-    expect(rows).toEqual([expect.objectContaining({ sessionId: 'startup-2', sequence: 2 })])
-    expect(await readFile(statePath, 'utf8')).toBe(before)
+    expect(rows).toEqual([expect.objectContaining({ sessionId: 'startup-3', sequence: 3 })])
 
     await writeFile(join(value.workspace, 'hooks', 'helper.txt'), 'dependency-v2\n')
     await writeFile(capture, '')

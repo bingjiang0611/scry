@@ -5,7 +5,7 @@ import { afterEach, expect, it } from 'vitest'
 import { applySessionCaptureHook, startSessionCapture, stopSessionCapture } from './session-capture'
 import { CaptureRequestError, type SessionCaptureContext } from './session-capture-contract'
 import { handleRecorderHook } from './recorder'
-import { drainCommitNotifications, listRecords } from './store'
+import { commitNotificationStatus, drainCommitNotifications, listRecords } from './store'
 import { recorderOpenPath, recorderSessionRoot, type RecorderOpenTurnState } from './runtime-state'
 import { readJson } from './io'
 import { readRecorderContent } from './content-store'
@@ -99,7 +99,8 @@ async function sessionHook(
   transcriptPath: string,
   event: string,
   payload: Record<string, unknown>,
-  captureId = 'capture-1'
+  captureId = 'capture-1',
+  env?: NodeJS.ProcessEnv
 ): Promise<Awaited<ReturnType<typeof applySessionCaptureHook>>> {
   return applySessionCaptureHook({
     workspace: root,
@@ -108,7 +109,8 @@ async function sessionHook(
     sessionId: 'sess-1',
     dataDir: join(root, '.scry'),
     context: context(transcriptPath, captureId),
-    payload
+    payload,
+    ...(env ? { env } : {})
   })
 }
 
@@ -147,7 +149,7 @@ it('an opt-in workspace records nothing from ordinary hooks, and the guard claim
   expect(raw).not.toContain(OLDER_TURN.prompt)
 })
 
-it('the capture-start process is the only one that sees the host callback, and it records it', async () => {
+it('the capture host callback delivers the record from the committing process, with no delivery trigger', async () => {
   const root = await workspace()
   const transcriptPath = await transcript(root, [OLDER_TURN, CURRENT_TURN])
   const hook = join(root, 'notify.sh')
@@ -165,13 +167,14 @@ it('the capture-start process is the only one that sees the host callback, and i
     env: { ...process.env, SCRY_RECORDER_COMMIT_HOOK: hook, SCRY_GRANT_DIR: join(root, 'grants') }
   })).resolves.toMatchObject({ status: 'started' })
 
-  const env = { PATH: '/usr/bin:/bin', SCRY_GRANT_DIR: join(root, 'grants') }
-  await sessionHook(root, transcriptPath, 'Stop', stopEvent(transcriptPath))
+  const env = { PATH: '/usr/bin:/bin', SCRY_GRANT_DIR: join(root, 'grants'), SCRY_RECORDER_COMMIT_HOOK: hook }
+  await sessionHook(root, transcriptPath, 'Stop', stopEvent(transcriptPath), 'capture-1', env)
   const records = await listRecords(join(root, '.scry'))
   expect(records).toHaveLength(1)
-  await expect(drainCommitNotifications(join(root, '.scry'), {
-    ...env, SCRY_RECORDER_COMMIT_HOOK: hook, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: undefined
-  })).resolves.toMatchObject({ delivered: 1 })
+  const delivered = (await readFile(received, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { sequence: number })
+  expect(delivered).toEqual([expect.objectContaining({ sequence: 1 })])
+  await expect(drainCommitNotifications(join(root, '.scry'), env)).resolves.toMatchObject({ delivered: 0, pending: 0 })
+  await expect(commitNotificationStatus(join(root, '.scry'), env)).resolves.toMatchObject({ ackedThrough: 1, notifyBacklog: 0 })
 })
 
 it('repeated claims are idempotent per captureId and never open a second generation', async () => {

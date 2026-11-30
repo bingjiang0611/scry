@@ -122,7 +122,7 @@ export async function recoverManagedRecorderTurns(
         }
         const result = await withRecorderSessionLock(
           enablement.dataRoot, provider, item.handoff.record.sessionId,
-          () => commitHandoff(enablement, root, item.handoff),
+          () => commitHandoff(enablement, root, item.handoff, env),
           { waitMs: SESSION_LOCK_WAIT_MS }
         )
         if (result.status === 'committed' || result.status === 'duplicate') recovered++

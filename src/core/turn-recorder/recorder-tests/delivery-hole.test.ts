@@ -64,13 +64,13 @@ if (JSON.parse(fs.readFileSync(${JSON.stringify(reject)}, 'utf8')).includes(noti
 
   it('crosses the sequence reserved before a crash and keeps delivering after the retry succeeds', async () => {
     const f = await fixture()
-    await completeTurn(f.root, 'turn-1')
+    await completeTurn(f.root, 'turn-1', undefined, f.env)
     await f.rejectSequences([1])
     await expect(drainCommitNotifications(f.dataRoot, f.env)).resolves.toMatchObject({ delivered: 0 })
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 0, processedThrough: 1 })
 
     await writeFile(join(f.dataRoot, 'sequence-watermark.json'), JSON.stringify({ schemaVersion: 1, lastIssued: 2 }))
-    await completeTurn(f.root, 'turn-2')
+    await completeTurn(f.root, 'turn-2', undefined, f.env)
     await drainCommitNotifications(f.dataRoot, f.env)
     await expect(f.callSequences()).resolves.toEqual([1, 3])
 
@@ -81,7 +81,7 @@ if (JSON.parse(fs.readFileSync(${JSON.stringify(reject)}, 'utf8')).includes(noti
 
     expect(await absentEvidence(f.dataRoot)).toMatchObject({ count: 1, ranges: [[2, 2]], truncated: false })
 
-    await completeTurn(f.root, 'turn-3')
+    await completeTurn(f.root, 'turn-3', undefined, f.env)
     await expect(drainCommitNotifications(f.dataRoot, f.env)).resolves.toMatchObject({ delivered: 1, pending: 0 })
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 4 })
     await expect(f.callSequences()).resolves.toEqual([1, 3, 1, 4])
@@ -89,14 +89,14 @@ if (JSON.parse(fs.readFileSync(${JSON.stringify(reject)}, 'utf8')).includes(noti
 
   it('crosses a record deleted outside archive while an earlier sequence is retrying', async () => {
     const f = await fixture()
-    await completeTurn(f.root, 'turn-1')
+    await completeTurn(f.root, 'turn-1', undefined, f.env)
     await f.rejectSequences([1])
     await drainCommitNotifications(f.dataRoot, f.env)
-    await completeTurn(f.root, 'turn-2')
+    await completeTurn(f.root, 'turn-2', undefined, f.env)
     const second = (await readdir(join(f.dataRoot, 'records'))).find(name => name.startsWith(String(2).padStart(20, '0')))
     if (!second) throw new Error('record 2 not written')
     await rm(join(f.dataRoot, 'records', second), { force: true })
-    await completeTurn(f.root, 'turn-3')
+    await completeTurn(f.root, 'turn-3', undefined, f.env)
     await drainCommitNotifications(f.dataRoot, f.env)
 
     await f.rejectSequences([])
@@ -105,14 +105,14 @@ if (JSON.parse(fs.readFileSync(${JSON.stringify(reject)}, 'utf8')).includes(noti
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 3 })
     expect(await absentEvidence(f.dataRoot)).toMatchObject({ count: 1, ranges: [[2, 2]] })
 
-    await completeTurn(f.root, 'turn-4')
+    await completeTurn(f.root, 'turn-4', undefined, f.env)
     await expect(drainCommitNotifications(f.dataRoot, f.env)).resolves.toMatchObject({ delivered: 1, pending: 0 })
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 4 })
   })
 
   it('stays fail closed when a record file exists but its delivery outcome is missing', async () => {
     const f = await fixture()
-    for (const name of ['turn-1', 'turn-2', 'turn-3']) await completeTurn(f.root, name)
+    for (const name of ['turn-1', 'turn-2', 'turn-3']) await completeTurn(f.root, name, undefined, f.env)
     await f.rejectSequences([1])
     await drainCommitNotifications(f.dataRoot, f.env)
     await rm(join(outcomesDir(f.dataRoot), pad(2)), { force: true })
@@ -129,9 +129,9 @@ if (JSON.parse(fs.readFileSync(${JSON.stringify(reject)}, 'utf8')).includes(noti
 
   it('keeps corrupt delivery evidence a loud rejection instead of reporting an unknown backlog', async () => {
     const f = await fixture()
-    await completeTurn(f.root, 'turn-1')
+    await completeTurn(f.root, 'turn-1', undefined, f.env)
     await drainCommitNotifications(f.dataRoot, f.env)
-    await completeTurn(f.root, 'turn-2')
+    await completeTurn(f.root, 'turn-2', undefined, f.env)
     await mkdir(outcomesDir(f.dataRoot), { recursive: true })
     await writeFile(join(outcomesDir(f.dataRoot), pad(2)), JSON.stringify({ schemaVersion: 1, hookFingerprint: fingerprint, sequence: 2, recordId: 'a'.repeat(32), status: 'bogus' }))
     await expect(drainCommitNotifications(f.dataRoot, f.env)).rejects.toThrow('invalid delivery outcome')
@@ -161,7 +161,7 @@ if (JSON.parse(fs.readFileSync(${JSON.stringify(reject)}, 'utf8')).includes(noti
 
   it('recovers a lost delivery outcome through an explicit notify-retry of that sequence', async () => {
     const f = await fixture()
-    for (const name of ['turn-1', 'turn-2']) await completeTurn(f.root, name)
+    for (const name of ['turn-1', 'turn-2']) await completeTurn(f.root, name, undefined, f.env)
     await f.rejectSequences([1])
     await drainCommitNotifications(f.dataRoot, f.env)
     await rm(join(outcomesDir(f.dataRoot), pad(1)), { force: true })
@@ -176,23 +176,23 @@ if (JSON.parse(fs.readFileSync(${JSON.stringify(reject)}, 'utf8')).includes(noti
 
     await expect(notifyRetry(f, [['sequence', '1']])).resolves.toBe(0)
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 2 })
-    await completeTurn(f.root, 'turn-3')
+    await completeTurn(f.root, 'turn-3', undefined, f.env)
     await expect(drainCommitNotifications(f.dataRoot, f.env)).resolves.toMatchObject({ delivered: 1 })
     await expect(commitNotificationStatus(f.dataRoot, f.env)).resolves.toMatchObject({ ackedThrough: 3 })
   })
 
   it('doctor shows the absent sequences the ACK crossed', async () => {
     const f = await fixture()
-    await completeTurn(f.root, 'turn-1')
+    await completeTurn(f.root, 'turn-1', undefined, f.env)
     await f.rejectSequences([1])
     await drainCommitNotifications(f.dataRoot, f.env)
     await writeFile(join(f.dataRoot, 'sequence-watermark.json'), JSON.stringify({ schemaVersion: 1, lastIssued: 2 }))
-    await completeTurn(f.root, 'turn-2')
+    await completeTurn(f.root, 'turn-2', undefined, f.env)
     await drainCommitNotifications(f.dataRoot, f.env)
     await f.rejectSequences([])
     f.advance(60_000)
     await drainCommitNotifications(f.dataRoot, f.env)
-    await completeTurn(f.root, 'turn-3')
+    await completeTurn(f.root, 'turn-3', undefined, f.env)
     for (const [key, value] of Object.entries(f.env)) vi.stubEnv(key, value)
     const healthy = await doctor(f.root)
     const delivery = healthy.report.checks.find(check => check.id === 'commitHook.delivery')

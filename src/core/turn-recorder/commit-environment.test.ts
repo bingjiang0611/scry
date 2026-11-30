@@ -75,7 +75,7 @@ it('shell fast path pins the starting session env, including absence, not the da
   const f = await fixture()
   const daemon = await listenRecorderDaemon({ workspace: f.root, env: f.env })
   daemons.push(daemon)
-  const sessionEnv = { PATH: process.env.PATH, HOME: f.root }
+  const sessionEnv = { PATH: process.env.PATH, HOME: f.root, SCRY_RECORDER_COMMIT_HOOK: f.env.SCRY_RECORDER_COMMIT_HOOK }
   await shell(f.script, 'UserPromptSubmit', 'shell', sessionEnv)
   const open = JSON.parse(await readFile(join(f.root, '.scry/runtime/pi', safeKey('shell'), 'open.json'), 'utf8'))
   expect(open.uploadEnvironment).toEqual({})

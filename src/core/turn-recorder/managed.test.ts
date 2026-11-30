@@ -1550,10 +1550,10 @@ describe('提交通知投递位置', () => {
     const startedAt = Date.now()
     await commitOnce(root, 'run-detach', env, 'detach')
     const settleMs = Date.now() - startedAt
-    await expect(ackedThrough(root)).resolves.toBeNull()
+    await expect(ackedThrough(root)).resolves.toBe(0)
     expect(settleMs).toBeLessThan(1_500)
 
-    for (let i = 0; i < 60 && (await ackedThrough(root)) === null; i++) {
+    for (let i = 0; i < 60 && (await ackedThrough(root)) !== 1; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
     await expect(ackedThrough(root)).resolves.toBe(1)
