@@ -61,6 +61,8 @@ export interface RecorderContinuation {
   requestSetId?: string
 }
 
+export type HostChainSource = 'explicit' | 'provider-truncated'
+
 export interface RecorderOpenTurnState {
   uploadEnvironment?: import('./commit-environment.js').UploadEnvironment
   toolContentPolicy?: import('./tool-content.js').ToolContentPolicy
@@ -99,6 +101,7 @@ export interface RecorderOpenTurnState {
   managedByScry?: boolean
   launchClient?: string
   host?: import('./host-process.js').HostProcess[]
+  hostSource?: HostChainSource
   staleTerminalProtection?: boolean
   deferredTerminalAt?: string
   deferredTerminalFirstAt?: string

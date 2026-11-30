@@ -70,7 +70,8 @@ export async function beginOpenTurn(
   claim?: CaptureClaimIdentity,
   continuation?: import('./runtime-state.js').RecorderContinuation,
   host?: import('./host-process.js').HostProcess[],
-  launchClient?: string
+  launchClient?: string,
+  hostSource?: import('./runtime-state.js').HostChainSource
 ): Promise<OpenTurnState> {
   const root = sessionRoot(enablement.dataRoot, provider, sessionId)
   const session = await nextSessionState(enablement.dataRoot, root, provider, sessionId)
@@ -130,6 +131,7 @@ export async function beginOpenTurn(
     ...(providerTurnId ? { providerTurnId } : {}),
     ...(requestSetId ? { requestSetId } : {}),
     ...(host?.length ? { host } : {}),
+    ...(host?.length && hostSource ? { hostSource } : {}),
     ...(managedByScry ? { managedByScry: true } : {}),
     ...(!managedByScry && launchClient ? { launchClient } : {}),
     ...(staleTerminalProtection ? { staleTerminalProtection: true } : {}),
@@ -218,17 +220,21 @@ export async function beginCaptureTurn(
   const open = await readJson<OpenTurnState>(openPath(root))
   if (open) {
     assertCaptureTurnInitialized(open, enablement)
-    if (!open.capture) {
+    if (!open.capture || (!open.host?.length && validHostChain(claimedHostChain))) {
+      const explicitExistingHost = !open.host?.length ? validHostChain(claimedHostChain) : undefined
       await writeJsonAtomic(openPath(root), {
         ...open,
-        capture: {
-          protocol: context.protocol,
-          captureId: context.captureId,
-          source: context.source,
-          task: context.task,
-          openedAt: context.openedAt,
-          ...(context.diffExclude?.length ? { diffExclude: context.diffExclude } : {})
-        }
+        ...(!open.capture ? {
+          capture: {
+            protocol: context.protocol,
+            captureId: context.captureId,
+            source: context.source,
+            task: context.task,
+            openedAt: context.openedAt,
+            ...(context.diffExclude?.length ? { diffExclude: context.diffExclude } : {})
+          }
+        } : {}),
+        ...(explicitExistingHost ? { host: explicitExistingHost, hostSource: 'explicit' as const } : {})
       })
     }
     return readJson<OpenTurnState>(openPath(root)).then((value) => value ?? open)
@@ -247,6 +253,11 @@ export async function beginCaptureTurn(
   ).catch(() => null)
   const explicitHost = validHostChain(claimedHostChain)
   const host = explicitHost ?? (ancestryFromPid ? await hostProcessChain(ancestryFromPid, { provider }) : undefined)
+  const hostSource = explicitHost
+    ? 'explicit' as const
+    : host?.length
+      ? 'provider-truncated' as const
+      : undefined
   const event = openingPrompt ? 'UserPromptSubmit' : 'CaptureStart'
   const opened = await beginOpenTurn(enablement, provider, sessionId, event, payload, false, false, undefined, context, {
     ...(transcript?.startedAt ? { startedAt: transcript.startedAt } : {}),
@@ -254,7 +265,7 @@ export async function beginCaptureTurn(
     ...(transcript?.providerTurnId ? { providerTurnId: transcript.providerTurnId } : {}),
     ...(!pendingTranscriptPath || !synchronousClaim ? { baselineAt: new Date().toISOString() } : {}),
     ...(pendingTranscriptPath ? { pendingQoderTranscriptPath: pendingTranscriptPath } : {})
-  }, undefined, host?.length ? host : undefined)
+  }, undefined, host?.length ? host : undefined, undefined, hostSource)
   if (openingPrompt) await storeLifecycleEvent(enablement, opened, event, payload)
   return opened
 }

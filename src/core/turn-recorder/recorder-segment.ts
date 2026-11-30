@@ -140,6 +140,13 @@ export async function beginContinuationTurn(
   const transcriptPath = transcriptPathOf(payload) ?? previous.transcriptPath
   const requestSetId = stringAt(payload, 'request_set_id', 'requestSetId')
   const providerTurnId = providerTurnIdOf(payload, provider)
+  const explicitHost = validHostChain(input.hostChain)
+  const host = explicitHost ?? (input.ancestryFromPid ? await hostProcessChain(input.ancestryFromPid, { provider }) : undefined)
+  const hostSource = explicitHost
+    ? (input.hostChainSource ?? 'explicit')
+    : host?.length
+      ? 'provider-truncated' as const
+      : undefined
   const open = await beginOpenTurn(
     enablement, provider, sessionId, event, payload,
     false, false, input.uploadEnvironment, input.capture,
@@ -151,7 +158,9 @@ export async function beginContinuationTurn(
       ...(previous.providerTurnId ? { providerTurnId: previous.providerTurnId } : {}),
       ...(requestSetId ? { requestSetId } : {})
     },
-    validHostChain(input.hostChain) ?? (input.ancestryFromPid ? await hostProcessChain(input.ancestryFromPid, { provider }) : undefined)
+    host,
+    input.launchClient,
+    hostSource
   )
   if (transcriptPath && open.transcriptPath !== transcriptPath) {
     open.transcriptPath = transcriptPath

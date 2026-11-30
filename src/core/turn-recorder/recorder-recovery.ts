@@ -1,5 +1,5 @@
 import { basename, join } from 'node:path'
-import { staleOpenTurnVerdict } from './recorder-stale-open.js'
+import { resolveAutoSealQuietThreshold, staleOpenTurnVerdict, TEST_AUTO_SEAL_MARKER } from './recorder-stale-open.js'
 import { managedOrphanVerdict, orphanClosingState, sealExpiredQuarantinedTurns } from './managed-orphan.js'
 import { appendRotatingLog, readJson, writeJsonAtomic } from './io.js'
 import { activatedCommitHookEnv } from './commit-hook-activate.js'
@@ -30,6 +30,8 @@ function validateRecoveryScope(scope: RecorderRecoveryScope | undefined): void {
   if (!scope.sessionId.trim()) throw new Error('scoped recorder recovery requires a non-empty session id')
 }
 
+const testQuietOverrideLogged = new Set<string>()
+
 export async function recoverRecorder(
   workspace: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -47,6 +49,17 @@ export async function recoverRecorder(
   const expireSessions = options.expireSessions?.length ? new Set(options.expireSessions) : undefined
   const enablement = await resolveRecorderEnablement(workspace, env)
   if (!enablement.enabled) return { recovered: 0, pending: 0, expired: 0 }
+  const autoSeal = await resolveAutoSealQuietThreshold(enablement.dataRoot, env)
+  if (autoSeal.testOverride) {
+    const logKey = `${enablement.dataRoot}:${autoSeal.quietMs}`
+    if (!testQuietOverrideLogged.has(logKey)) {
+      testQuietOverrideLogged.add(logKey)
+      await appendRotatingLog(
+        join(enablement.dataRoot, 'logs', 'recorder.log'),
+        `${new Date().toISOString()} WARN auto-seal test quiet threshold active (${autoSeal.quietMs}ms via ${TEST_AUTO_SEAL_MARKER})`
+      ).catch(() => undefined)
+    }
+  }
   const expiryMs = OPEN_TURN_EXPIRY_MS
   let recovered = 0
   let pending = 0
@@ -158,8 +171,13 @@ export async function recoverRecorder(
                 await writeJsonAtomic(openPath(item.sessionDir), open, { sync: false })
               } else {
                 const stale = await staleOpenTurnVerdict({
-                  root: item.sessionDir, open, transcript,
-                  expireOpen: expireOpen && (!expireSessions || expireSessions.has(open.sessionId))
+                  root: item.sessionDir,
+                  open,
+                  transcript,
+                  expireOpen: expireOpen && (!expireSessions || expireSessions.has(open.sessionId)),
+                  autoSealDeadHost: true,
+                  quietMs: autoSeal.quietMs,
+                  testQuietOverride: autoSeal.testOverride
                 })
                 if (!stale) return { status: 'idle' as const }
                 open.status = 'closing'
@@ -168,12 +186,21 @@ export async function recoverRecorder(
                 open.terminalFallbackStatus = stale.status
                 await writeJsonAtomic(openPath(item.sessionDir), open, { sync: false })
                 forcedExpiry = true
-                return finalizeOpenTurn(enablement, open, { timestamp: stale.at }, stale.status, {
+                const finalized = await finalizeOpenTurn(enablement, open, { timestamp: stale.at }, stale.status, {
                   allowUnstableTranscript: true,
                   forcedReason: stale.reason,
                   ...(capped ? { transcriptUnavailable: [...(capped.incompleteReasons ?? []), stale.reason].join('; ') } : {}),
                   env
                 })
+                if (stale.endReason === 'host_exited' && finalized.status === 'committed') {
+                  const level = autoSeal.testOverride ? 'WARN' : 'INFO'
+                  const overrideTag = autoSeal.testOverride ? ` testQuietOverrideMs=${autoSeal.quietMs}` : ''
+                  await appendRotatingLog(
+                    join(enablement.dataRoot, 'logs', 'recorder.log'),
+                    `${new Date().toISOString()} ${level} auto-sealed dead-host turn: provider=${open.provider} generation=${open.generation} reason=host_exited${overrideTag}`
+                  ).catch(() => undefined)
+                }
+                return finalized
               }
             }
             if (open.status !== 'closing') return { status: 'idle' as const }

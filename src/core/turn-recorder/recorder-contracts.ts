@@ -23,6 +23,7 @@ export interface RecorderHookInput {
   ancestryFromPid?: number
   launchClient?: string
   hostChain?: import('./host-process.js').HostProcess[]
+  hostChainSource?: import('./runtime-state.js').HostChainSource
 }
 
 export interface RecorderHookResult {
@@ -314,6 +315,7 @@ export interface QueuedHook {
   capture?: import('./session-capture-contract.js').SessionCaptureContext
   captureMode?: boolean
   hostChain?: import('./host-process.js').HostProcess[]
+  hostChainSource?: import('./runtime-state.js').HostChainSource
   arrivedAt: string
 }
 

@@ -135,6 +135,9 @@ export async function replayQueuedHooks(
               payload = { ...payload, [CODEX_SUBAGENT_MARKER]: true }
             }
             const queuedHostChain = validHostChain(queued.hostChain)
+            const queuedHostSource = queuedHostChain
+              ? (queued.hostChainSource === 'provider-truncated' ? 'provider-truncated' : 'explicit')
+              : undefined
             await hookArrival.run(queued.arrivedAt, async () => {
               await applyHookLocked(enablement, {
                 provider,
@@ -146,7 +149,7 @@ export async function replayQueuedHooks(
                 env,
                 uploadEnvironment: queued.uploadEnvironment,
                 ...(capture ? { capture } : {}),
-                ...(queuedHostChain ? { hostChain: queuedHostChain } : {})
+                ...(queuedHostChain ? { hostChain: queuedHostChain, hostChainSource: queuedHostSource } : {})
               }, queued.sessionId)
               if (queued.captureMode && queued.event === 'PreToolUse' && capture) {
                 await recordCaptureRepositories(enablement, provider, queued.sessionId, payload)

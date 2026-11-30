@@ -17,7 +17,7 @@ import { canonicalCostUsd } from './turn-record-contracts.js'
 function isTurnTermination(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const raw = value as Record<string, unknown>
-  return ['provider_terminal', 'session_end', 'run_ended', 'superseded_by_next_turn', 'expired'].includes(String(raw.reason)) &&
+  return ['provider_terminal', 'session_end', 'run_ended', 'superseded_by_next_turn', 'expired', 'host_exited'].includes(String(raw.reason)) &&
     ['provider_transcript', 'provider_terminal_event', 'recorder_observed_terminal', 'last_observed_activity', 'turn_start'].includes(String(raw.completedAtSource)) &&
     (raw.observedAt === undefined || isDateString(raw.observedAt))
 }
