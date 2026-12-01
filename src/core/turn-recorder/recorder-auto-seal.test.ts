@@ -208,7 +208,8 @@ describe('dead-host auto-sealing', () => {
           'x-scry-client-pid': String(fake.childPid),
           'content-type': 'application/octet-stream'
         },
-        body: encodeHookEnvironment(env, payload)
+        body: encodeHookEnvironment(env, payload),
+        timeoutMs: 5_000
       })
       expect(response.statusCode).toBe(200)
     }
