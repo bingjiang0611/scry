@@ -23,18 +23,22 @@ interface RecordStoreIndex {
 }
 
 const RECORD_INDEX_CACHE_LIMIT = 32
+const INDEX_SCAN_DEADLINE_MS = 20
+const INDEX_SCAN_MAX_BACKOFF_MS = 4
 const recordIndexCache = new Map<string, RecordStoreIndex>()
 let recordIndexHits = 0
 let recordIndexMisses = 0
+let recordIndexUnstable = 0
 
-export function recordStoreIndexStats(): { hits: number; misses: number; entries: number } {
-  return { hits: recordIndexHits, misses: recordIndexMisses, entries: recordIndexCache.size }
+export function recordStoreIndexStats(): { hits: number; misses: number; entries: number; unstable: number } {
+  return { hits: recordIndexHits, misses: recordIndexMisses, entries: recordIndexCache.size, unstable: recordIndexUnstable }
 }
 
 export function resetRecordStoreIndex(): void {
   recordIndexCache.clear()
   recordIndexHits = 0
   recordIndexMisses = 0
+  recordIndexUnstable = 0
 }
 
 export function stableHash(value: unknown): string {
@@ -79,16 +83,21 @@ function sameRecordStamp(left: RecordDirectoryStamp | null, right: RecordDirecto
 
 async function scanRecordFiles(dataRoot: string): Promise<{ entries: RecordFileEntry[]; stamp: RecordDirectoryStamp | null }> {
   const recordsPath = join(dataRoot, 'records')
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const deadline = Date.now() + INDEX_SCAN_DEADLINE_MS
+  let entries: RecordFileEntry[] = []
+  for (let attempt = 1; ; attempt++) {
     const before = await recordDirectoryStamp(recordsPath)
-    const entries = (await listFiles(recordsPath)).flatMap((name) => {
+    entries = (await listFiles(recordsPath)).flatMap((name) => {
       const parsed = parseRecordName(name)
       return parsed ? [{ name, ...parsed }] : []
     }).sort((a, b) => a.sequence - b.sequence || a.name.localeCompare(b.name))
     const after = await recordDirectoryStamp(recordsPath)
     if (sameRecordStamp(before, after)) return { entries, stamp: after }
+    if (Date.now() >= deadline) break
+    await new Promise((resolve) => setTimeout(resolve, Math.min(INDEX_SCAN_MAX_BACKOFF_MS, 1 << (attempt - 1))))
   }
-  throw new Error('record store changed while building derived index')
+  recordIndexUnstable++
+  return { entries, stamp: null }
 }
 
 export async function recordFiles(dataRoot: string, options: { bypassIndex?: boolean } = {}): Promise<RecordFileEntry[]> {
