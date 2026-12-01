@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
-import { disabled, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
+import { disabled, partial, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
 import { aggregateTurnEvidence } from './aggregate.js'
 import { isCodexAppContextInput } from './recorder-codex-user-input.js'
 import { cancelGitTurnDiff } from './git.js'
@@ -98,6 +98,33 @@ export async function finalizeOpenTurn(
   if (lacksFinalQoderReply && !waitEnd) {
     return { status: 'pending', reason: 'Qoder matched Stop is waiting for its final transcript reply' }
   }
+  const hasTranscriptUsage = transcript.events.some((event) =>
+    event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing')
+  )
+  const hasTranscriptActivity = transcript.events.some((event) =>
+    event.kind === 'model' || event.kind === 'tool' || event.kind === 'skill' || event.kind === 'agent'
+  )
+  if (
+    open.provider === 'codex' &&
+    !options.forcedReason &&
+    !options.terminalOnlyTranscript &&
+    !options.transcriptUnavailable &&
+    open.captureTranscriptEndOffset == null &&
+    transcript.observed &&
+    transcript.identityMatched !== false &&
+    transcript.terminalStatus !== 'interrupted' &&
+    transcript.terminalStatus !== 'failed' &&
+    hasTranscriptActivity &&
+    !hasTranscriptUsage &&
+    open.codexStopUsageDeadlineMs != null &&
+    !options.superseded &&
+    Date.now() < open.codexStopUsageDeadlineMs
+  ) {
+    const storedForUsage = await readStoredEvents(join(turnRoot(root, open.generation), 'events'))
+    if (!storedForUsage.some((event) => event.kind === 'harness' && (event.stage === 'result' || event.stage === 'credit_usage'))) {
+      return { status: 'pending', reason: 'Codex Stop is waiting for late token_count usage frame' }
+    }
+  }
   const unreadReason = lacksMatchedQoderTranscript && transcript.transcriptUnread
     ? `Qoder matched Stop: transcript was not readable when ${waitEnd}` : undefined
   const incompleteReplyReason = lacksFinalQoderReply
@@ -137,7 +164,9 @@ export async function finalizeOpenTurn(
   )
   const mergedEvents = mergeTurnTraceEvents(storedEvents, transcriptEvents, transcript.toolStreamComplete === true)
   const initializationIssue = open.capture ? captureTurnInitializationIssue(open, enablement) : undefined
-  const discardDiff = !!options.forcedReason || identityUnmatched || !!initializationIssue
+  const hasCompletedBaseline = open.captures.some(({ capture }) => capture.status === 'ready')
+  const hasUnstartedBaseline = open.captures.some(({ capture }) => capture.reason === 'no_baseline')
+  const discardDiff = !!options.forcedReason || identityUnmatched
   if (discardDiff || open.terminalDiffs) {
     await Promise.all(open.captures.map(async ({ repository, capture }) => {
       try {
@@ -201,6 +230,7 @@ export async function finalizeOpenTurn(
     : transcript.userText ?? open.prompt
   if (open.provider === 'codex' && userText && isCodexAppContextInput(userText)) userText = undefined
   const evidence = aggregateTurnEvidence({
+    provider: open.provider,
     userText,
     events,
     source: transcript.observed ? 'provider_transcript+lifecycle_hooks' : 'lifecycle_hooks',
@@ -237,10 +267,14 @@ export async function finalizeOpenTurn(
     degradeEvidenceSections(evidence, options.transcriptUnavailable)
     evidence.diff = unavailable(options.transcriptUnavailable)
   }
-  if (initializationIssue && enablement.config.capture.diff) {
-    const previous = options.forcedReason || options.transcriptUnavailable || identityUnmatched
-      ? evidence.diff.omissionReason : undefined
-    evidence.diff = unavailable([initializationIssue, previous].filter(Boolean).join('; '))
+  const baselineIssue = initializationIssue ?? (hasUnstartedBaseline
+    ? 'capture baseline initialization stopped before all repositories started'
+    : undefined)
+  if (baselineIssue && enablement.config.capture.diff) {
+    const reason = [baselineIssue, evidence.diff.omissionReason].filter(Boolean).join('; ')
+    evidence.diff = hasCompletedBaseline && evidence.diff.value
+      ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact', evidence.diff.omissionCodes)
+      : { ...evidence.diff, status: 'unavailable', quality: 'unavailable', omissionReason: reason }
   }
   if (open.repositoryDiscovery) {
     evidence.diff.discovery = {
