@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   DIFF_REASON_CODES,
   LEGACY_DIFF_OMISSION_CODES,
+  OMISSION_CODES_READ_LIMIT,
   REASON_CODES,
+  REASON_CODES_READ_LIMIT,
   USAGE_REASON_CODES,
   WRITABLE_OMISSION_CODES,
   WRITABLE_REASON_CODES
@@ -155,7 +157,39 @@ describe('reasonCodes alongside a frozen omissionCodes', () => {
   })
 })
 
+describe('reasonCodes read limit', () => {
+  it('a diff carrying all twenty diff codes passes its own validation; omissionCodes holds only the legacy eleven', () => {
+    expect(DIFF_REASON_CODES).toHaveLength(20)
+    const record = baseRecord()
+    record.diff = partial([snapshot()], ['git'], 'every diff cause at once', 'exact', [...DIFF_REASON_CODES])
+    const diff = record.diff as { omissionCodes?: string[]; reasonCodes?: string[] }
+    expect(diff.reasonCodes).toEqual([...DIFF_REASON_CODES])
+    expect(diff.omissionCodes).toEqual(LEGACY_WHITELIST)
+    expect(isAgentTurnRecord(record)).toBe(true)
+    expect(legacyAccepts(record)).toBe(true)
+  })
+
+  it('omissionCodes keeps its limit of 16 while reasonCodes accepts up to 32 and no more', () => {
+    expect(OMISSION_CODES_READ_LIMIT).toBe(16)
+    const withCodes = (field: string, count: number) => {
+      const record = baseRecord()
+      record.diff = { status: 'unavailable', quality: 'unavailable', source: ['x'], omissionReason: 'x', [field]: Array.from({ length: count }, (_, i) => `code_${i}`) }
+      return record
+    }
+    expect(isAgentTurnRecord(withCodes('omissionCodes', 16))).toBe(true)
+    expect(isAgentTurnRecord(withCodes('omissionCodes', 17))).toBe(false)
+    expect(isAgentTurnRecord(withCodes('reasonCodes', REASON_CODES_READ_LIMIT))).toBe(true)
+    expect(isAgentTurnRecord(withCodes('reasonCodes', REASON_CODES_READ_LIMIT + 1))).toBe(false)
+  })
+})
+
 describe('writable code guard', () => {
+  it('the reason code vocabulary fits under the reasonCodes read limit with headroom', () => {
+    expect(REASON_CODES.length).toBeLessThanOrEqual(REASON_CODES_READ_LIMIT)
+    expect(REASON_CODES_READ_LIMIT).toBeGreaterThan(REASON_CODES.length)
+    expect(DIFF_REASON_CODES.length).toBeLessThanOrEqual(REASON_CODES_READ_LIMIT)
+  })
+
   it('omissionCodes stays frozen to the legacy eleven', () => {
     expect([...LEGACY_DIFF_OMISSION_CODES]).toEqual(LEGACY_WHITELIST)
     expect([...WRITABLE_OMISSION_CODES]).toEqual(LEGACY_WHITELIST)

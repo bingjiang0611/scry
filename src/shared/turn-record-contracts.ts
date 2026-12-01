@@ -59,6 +59,9 @@ export const WRITABLE_OMISSION_CODES = LEGACY_DIFF_OMISSION_CODES
 
 export const WRITABLE_REASON_CODES = REASON_CODES
 
+export const OMISSION_CODES_READ_LIMIT = 16
+export const REASON_CODES_READ_LIMIT = 32
+
 export type LegacyDiffOmissionCode = (typeof LEGACY_DIFF_OMISSION_CODES)[number]
 export type DiffOmissionCode = (typeof DIFF_REASON_CODES)[number]
 export type UsageOmissionCode = (typeof USAGE_REASON_CODES)[number]

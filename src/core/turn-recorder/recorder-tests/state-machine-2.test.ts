@@ -5,6 +5,7 @@ import { handleRecorderHook, resetTranscriptSnapshotCache, recoverRecorder, tran
 import { listRecords, exportRecords, commitRecord } from '../store'
 import { readRecorderContent } from '../content-store'
 import { normalizeTurnRepositoryLocation } from '../../../shared/turn-repository-location'
+import { DIFF_REASON_CODES, LEGACY_DIFF_OMISSION_CODES } from '../../../shared/turn-record-contracts'
 import { workspace, completeTurn, payload } from './fixture.test'
 
 export function registerSuite2(): void {
@@ -179,6 +180,28 @@ export function registerSuite2(): void {
     })
     expect(committed.record.diff.omissionCodes).toEqual(['baseline_after_turn_start'])
     expect(committed.record.diff.reasonCodes).toEqual(['baseline_after_turn_start'])
+  })
+
+  it('差异段带上全部 20 个差异码仍能提交：reasonCodes 放全集，omissionCodes 只有老十一项', async () => {
+    const root = await workspace()
+    const dataRoot = join(root, '.scry')
+    await completeTurn(root, 'code-session')
+    const name = (await readdir(join(dataRoot, 'records')))[0]
+    const stored = JSON.parse(await readFile(join(dataRoot, 'records', name), 'utf8'))
+    const all = [...DIFF_REASON_CODES]
+    const legacy = [...LEGACY_DIFF_OMISSION_CODES]
+    const committed = await commitRecord(dataRoot, {
+      ...stored,
+      recordId: '3'.repeat(32),
+      diff: {
+        status: 'partial', quality: 'exact', source: ['git'], value: [],
+        omissionReason: 'every diff cause at once',
+        omissionCodes: legacy,
+        reasonCodes: all
+      }
+    })
+    expect(committed.record.diff.reasonCodes).toEqual(all)
+    expect(committed.record.diff.omissionCodes).toEqual(legacy)
   })
 
   it('大记录里的码一样会被查到：按证据段定位，没有节点预算可以提前收摊', async () => {
