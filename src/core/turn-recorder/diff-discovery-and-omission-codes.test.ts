@@ -175,7 +175,8 @@ describe('diff discovery candidates and omission codes', () => {
 
     const [record] = await listRecords(dataRoot)
     expect(record.diff.status).toBe('partial')
-    expect(record.diff.omissionCodes).toEqual(['outside_workspace_write'])
+    expect(record.diff.omissionCodes).toBeUndefined()
+    expect(record.diff.reasonCodes).toEqual(['outside_workspace_write'])
     expect(record.diff.omissionReason).toContain('2 file write(s) targeted paths outside the workspace root')
     expect(record.diff.value).toHaveLength(1)
     expect(record.diff.value?.[0]).toMatchObject({ status: 'captured', repoRoot: root })
@@ -348,10 +349,12 @@ describe('diff discovery candidates and omission codes', () => {
 
   it('attaches explicit omissionCodes to every diff unavailable branch and marks pure chat turns with empty available files', async () => {
     const disabledEvidence = aggregateTurnEvidence({ events: [], observable: { diff: false } })
-    expect(disabledEvidence.diff).toMatchObject({ status: 'unavailable', omissionCodes: ['diff_disabled'] })
+    expect(disabledEvidence.diff).toMatchObject({ status: 'unavailable', reasonCodes: ['diff_disabled'] })
+    expect(disabledEvidence.diff.omissionCodes).toBeUndefined()
 
     const noSnapshotEvidence = aggregateTurnEvidence({ events: [], observable: { diff: true, tools: true, files: false } })
-    expect(noSnapshotEvidence.diff).toMatchObject({ status: 'unavailable', omissionCodes: ['snapshot_not_captured'] })
+    expect(noSnapshotEvidence.diff).toMatchObject({ status: 'unavailable', reasonCodes: ['snapshot_not_captured'] })
+    expect(noSnapshotEvidence.diff.omissionCodes).toBeUndefined()
     expect(noSnapshotEvidence.files).toEqual({ status: 'available', quality: 'exact', source: ['trace_events'], value: [] })
 
     const readOnlySearchEvidence = aggregateTurnEvidence({
@@ -404,7 +407,7 @@ describe('diff discovery candidates and omission codes', () => {
     const [chatRecord] = await listRecords(dataRoot)
     expect(chatRecord.diff).toMatchObject({
       status: 'unavailable',
-      omissionCodes: ['discovery_depth_limited'],
+      reasonCodes: ['discovery_depth_limited'],
       discovery: { maxDepth: 2, depthLimitedDirectories: 1, requestedRoots: [] }
     })
     expect(chatRecord.tools).toMatchObject({ status: 'available', value: [] })
@@ -429,7 +432,8 @@ describe('diff discovery candidates and omission codes', () => {
     await utimes(openFile, new Date('2000-01-01'), new Date('2000-01-01'))
     await recoverRecorder(forcedRoot, {})
     const [forcedRecord] = await listRecords(forcedData)
-    expect(forcedRecord.diff).toMatchObject({ status: 'unavailable', omissionCodes: ['forced_seal'] })
+    expect(forcedRecord.diff).toMatchObject({ status: 'unavailable', reasonCodes: ['forced_seal'] })
+    expect(forcedRecord.diff.omissionCodes).toBeUndefined()
   })
 
   it('preserves 0.2.93 external repository capture in opt-in explicit session capture mode', async () => {
@@ -514,7 +518,7 @@ describe('diff discovery candidates and omission codes', () => {
     })
 
     const [turn1] = await listRecords(dataRoot)
-    expect(turn1.diff.omissionCodes ?? []).not.toContain('outside_workspace_write')
+    expect(turn1.diff.reasonCodes ?? []).not.toContain('outside_workspace_write')
     expect(turn1.diff.value).toContainEqual(expect.objectContaining({ status: 'captured', repoRoot: externalRepo }))
     expect(turn1.diff.value?.find(item => item.repoRoot === externalRepo)?.files.map(file => file.path)).toEqual([externalFile])
 
@@ -553,6 +557,7 @@ describe('diff discovery candidates and omission codes', () => {
     expect(records).toHaveLength(2)
     expect(records[1].diff.status).toBe('available')
     expect(records[1].diff.omissionCodes).toBeUndefined()
+    expect(records[1].diff.reasonCodes).toBeUndefined()
     expect(records[1].diff.value?.find(item => item.repoRoot === externalRepo)?.files.map(file => file.path)).toEqual([externalFile])
     expect(validateAgentTurnRecord(records[1]).ok).toBe(true)
   })
@@ -640,7 +645,7 @@ describe('diff discovery candidates and omission codes', () => {
     })
 
     const [record] = await listRecords(dataRoot)
-    expect(record.diff.omissionCodes ?? []).not.toContain('outside_workspace_write')
+    expect(record.diff.reasonCodes ?? []).not.toContain('outside_workspace_write')
     expect(record.diff.value).toHaveLength(1)
     expect(record.diff.value?.[0]).toMatchObject({ status: 'captured', repoRoot: mountedRepo })
     expect(record.diff.value?.[0].files.map(file => file.path)).toEqual([join(mountedRepo, 'tracked.txt')])
@@ -699,6 +704,7 @@ describe('diff discovery candidates and omission codes', () => {
     const [record] = await listRecords(dataRoot)
     expect(record.diff.status).toBe('available')
     expect(record.diff.omissionCodes).toBeUndefined()
+    expect(record.diff.reasonCodes).toBeUndefined()
     expect(record.diff.value).toHaveLength(11)
 
     const top0 = record.diff.value?.find(item => item.repoRoot === topRepos[0])
@@ -820,8 +826,9 @@ describe('diff discovery candidates and omission codes', () => {
 
     const [record] = await listRecords(dataRoot)
     expect(record.diff.status).toBe('partial')
-    expect(record.diff.omissionCodes).toContain('initialization_interrupted')
-    expect(record.diff.omissionCodes).toContain('snapshot_unavailable')
+    expect(record.diff.reasonCodes).toContain('initialization_interrupted')
+    expect(record.diff.reasonCodes).toContain('snapshot_unavailable')
+    expect(record.diff.omissionCodes).toEqual(['snapshot_unavailable'])
     expect(record.diff.value).toHaveLength(10)
 
     const top0 = record.diff.value?.find(item => item.repoRoot === topRepos[0])

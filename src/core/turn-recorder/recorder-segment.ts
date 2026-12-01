@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProviderId } from '../../shared/provider.js'
 import type { TraceEvent } from '../../shared/trace.js'
-import { partial, unavailable, type TurnEvidence, type TurnRole } from '../../shared/turn-record.js'
+import { evidenceReasonCodes, partial, unavailable, type TurnEvidence, type TurnRole } from '../../shared/turn-record.js'
 import { readJson, writeJsonAtomic } from './io.js'
 import {
   recorderOpenPath as openPath, recorderSessionRoot as sessionRoot, recorderStatePath as statePath, recorderTurnRoot as turnRoot,
@@ -216,10 +216,10 @@ export function applyContinuationEvidence(
     const reason = [evidence.diff.omissionReason, `${CONTINUATION_NO_BASELINE_REASON}: ${missing.join(', ')}`]
       .filter(Boolean)
       .join('; ')
+    const codes = [...evidenceReasonCodes(evidence.diff), 'continuation_no_baseline' as const]
     evidence.diff = evidence.diff.status === 'partial' && evidence.diff.value
-      ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact',
-          [...(evidence.diff.omissionCodes ?? []), 'continuation_no_baseline'])
-      : unavailable(reason, evidence.diff.source, [...(evidence.diff.omissionCodes ?? []), 'continuation_no_baseline'])
+      ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact', codes)
+      : unavailable(reason, evidence.diff.source, codes)
   }
   if (!ownsRows) {
     degradeEvidenceSections(

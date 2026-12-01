@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { type ToolContentRef } from '../../shared/tool-content.js'
 import { type AgentTurnRecord, unwritableTerminationFields, validateAgentTurnRecord } from '../../shared/turn-record.js'
-import { unwritableOmissionCodes } from '../../shared/turn-evidence-validation.js'
+import { unwritableOmissionCodes, unwritableReasonCodes } from '../../shared/turn-evidence-validation.js'
 import { invalidRepositoryLocationStatuses } from '../../shared/turn-repository-location.js'
 import { copyRecorderContent } from './content-store.js'
 import { withDirectoryLock, writeJsonAtomic, mkdirDurable, syncDirectory, readJson, appendRotatingLog } from './io.js'
@@ -84,6 +84,10 @@ export async function commitRecord(
     const unwritableCodes = unwritableOmissionCodes(record)
     if (unwritableCodes.length > 0) {
       throw new Error(`refusing to commit a record with codes this version must not write: ${unwritableCodes.join(', ')}`)
+    }
+    const unwritableReasons = unwritableReasonCodes(record)
+    if (unwritableReasons.length > 0) {
+      throw new Error(`refusing to commit a record with reason codes this version must not write: ${unwritableReasons.join(', ')}`)
     }
     // Readers drop a location status they do not know instead of failing the record; the writer still
     // has to stay inside the defined values, so a typo cannot masquerade as a newer status.

@@ -14,6 +14,7 @@ import { usageFrom } from './aggregate-usage.js'
 import {
   USAGE_BASELINE_MISSING_REASON,
   available,
+  evidenceCodeFields,
   partial,
   unavailable,
   type TurnCompaction,
@@ -511,11 +512,13 @@ export function aggregateTurnEvidence(args: {
                   : diffs.every(diff => diff.reason === 'not_git')
                     ? 'workspace is not a Git repository'
                     : 'no repository snapshot was captured',
-                omissionCodes: lateWriteBaseline
-                  ? ['baseline_after_turn_start', 'snapshot_unavailable']
-                  : diffs.every(diff => diff.reason === 'not_git')
-                    ? ['not_git']
-                    : ['snapshot_unavailable']
+                ...evidenceCodeFields(
+                  lateWriteBaseline
+                    ? ['baseline_after_turn_start', 'snapshot_unavailable']
+                    : diffs.every(diff => diff.reason === 'not_git')
+                      ? ['not_git']
+                      : ['snapshot_unavailable']
+                )
               },
     dangerousOperations: !observable.tools
       ? unavailable('tool evidence was unavailable', [source])

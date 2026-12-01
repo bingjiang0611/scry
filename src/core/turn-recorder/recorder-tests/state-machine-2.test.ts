@@ -112,7 +112,7 @@ export function registerSuite2(): void {
     expect(committed.record.diff.value?.[0].repositoryLocation).toEqual({ remoteStatus: 'absent', branchStatus: 'detached', commitStatus: 'unavailable' })
   })
 
-  it('未列入允许写入集合的码会被提交拒绝，usage 与 diff 码照常提交', async () => {
+  it('未列入允许写入集合的码会被提交拒绝，omissionCodes 锁回老 11 项，新码只走 reasonCodes', async () => {
     const root = await workspace()
     const dataRoot = join(root, '.scry')
     await completeTurn(root, 'code-session')
@@ -129,6 +129,28 @@ export function registerSuite2(): void {
         omissionCodes: ['future_unwritable_code']
       }
     })).rejects.toThrow('refusing to commit a record with codes this version must not write: future_unwritable_code')
+    await expect(commitRecord(dataRoot, {
+      ...stored,
+      recordId: '1'.repeat(32),
+      usage: {
+        status: 'unavailable',
+        quality: 'unavailable',
+        source: ['provider_transcript+lifecycle_hooks'],
+        omissionReason: 'usage baseline could not be proven',
+        omissionCodes: ['usage_baseline_missing']
+      }
+    })).rejects.toThrow('refusing to commit a record with codes this version must not write: usage_baseline_missing')
+    await expect(commitRecord(dataRoot, {
+      ...stored,
+      recordId: '2'.repeat(32),
+      usage: {
+        status: 'unavailable',
+        quality: 'unavailable',
+        source: ['provider_transcript+lifecycle_hooks'],
+        omissionReason: 'unlisted reason code',
+        reasonCodes: ['future_unwritable_reason']
+      }
+    })).rejects.toThrow('refusing to commit a record with reason codes this version must not write: future_unwritable_reason')
     const committedUsage = await commitRecord(dataRoot, {
       ...stored,
       recordId: 'a'.repeat(32),
@@ -137,10 +159,11 @@ export function registerSuite2(): void {
         quality: 'unavailable',
         source: ['provider_transcript+lifecycle_hooks'],
         omissionReason: 'usage baseline could not be proven',
-        omissionCodes: ['usage_baseline_missing']
+        reasonCodes: ['usage_baseline_missing']
       }
     })
-    expect(committedUsage.record.usage.omissionCodes).toEqual(['usage_baseline_missing'])
+    expect(committedUsage.record.usage.omissionCodes).toBeUndefined()
+    expect(committedUsage.record.usage.reasonCodes).toEqual(['usage_baseline_missing'])
     const committed = await commitRecord(dataRoot, {
       ...stored,
       recordId: 'c'.repeat(32),
@@ -150,10 +173,12 @@ export function registerSuite2(): void {
         source: ['git'],
         value: [],
         omissionReason: 'session capture started mid-turn',
-        omissionCodes: ['baseline_after_turn_start']
+        omissionCodes: ['baseline_after_turn_start'],
+        reasonCodes: ['baseline_after_turn_start']
       }
     })
     expect(committed.record.diff.omissionCodes).toEqual(['baseline_after_turn_start'])
+    expect(committed.record.diff.reasonCodes).toEqual(['baseline_after_turn_start'])
   })
 
   it('大记录里的码一样会被查到：按证据段定位，没有节点预算可以提前收摊', async () => {
