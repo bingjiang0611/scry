@@ -18,6 +18,9 @@ const step = (id: string) => {
 }
 describe('Node performance formal ABAB workflow', () => {
   it('keeps the formal gate, ratchet and native job context', () => {
+    const install = steps.find(entry => entry.name === "Install each source's dependencies")
+    expect(install?.run).toContain('cd baseline && npm ci --ignore-scripts && npm rebuild better-sqlite3')
+    expect(install?.run).toContain('cd candidate && npm ci --ignore-scripts && npm rebuild better-sqlite3')
     expect(step('node_measurements').run).toContain('performance-abab.mjs')
     expect(step('node_measurements').run).toContain('--batches 20')
     expect(step('node_comparison').if).toBe('always()')
