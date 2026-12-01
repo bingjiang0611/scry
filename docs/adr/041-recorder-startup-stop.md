@@ -1,0 +1,13 @@
+# 041: Honour a stop that arrives before the recorder daemon listens
+
+**Status:** Accepted
+
+A stopping caller has two ways to act on a recorder daemon: `/v1/stop` and the owner marker. During startup it has neither. The child has not published a marker and is not listening, and that window covers all of a directly started `serve` and the Node boot of a `start`. A stop in that window returned `not_running` while the daemon went on to serve for its whole idle window; a stop that arrived seconds later still reported `not_running` even though the process was up.
+
+The stopper now writes `daemon-stop-request.json` next to the socket before it waits for anything. A starting daemon consumes that file at two checkpoints — before it takes the listen lock, and after `listen` succeeds but before it serves an event — and removing the file is the acknowledgement the stopper waits for. An acknowledgement, or the recorded pid disappearing, is what makes a stop report `stopped`; the report waits for the process to be gone, so the output and the process state cannot disagree. The request records the pid when the marker is already known and `null` when it is not; a `null` request is honoured by whichever daemon starts on that socket next, expires after ten seconds, is cleared by the stopper when its window ends, and is cleared by the daemon's own close path. `/v1/stop` stays the normal path, and SIGTERM/SIGKILL remains the last resort behind the acknowledgement window.
+
+Rejected: publishing a provisional marker from the launcher only, because a directly started `serve` has no launcher and the boot window stays unwatched; and letting the stopper retry the socket only, because that has no bound when startup is slow and reports nothing when the daemon never listens.
+
+Consequences: a stop with nothing running pays the acknowledgement window (about one second) instead of returning at once; a stop that overlaps a legitimate start on the same socket stops it, which is the ordering the caller asked for; and `start` reports `started: false` when its child left during startup instead of failing after the ready timeout.
+
+See [daemon-stop-request.ts](../../src/core/turn-recorder/daemon-stop-request.ts), [daemon-listen.ts](../../src/core/turn-recorder/daemon-listen.ts), [daemon.ts](../../src/core/turn-recorder/daemon.ts) and the [startup stop regression](../../src/core/turn-recorder/daemon-startup-stop.test.ts).
