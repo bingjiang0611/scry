@@ -381,11 +381,19 @@ async function turnLastEventAt(sessionDir: string, open: RecorderOpenTurnState):
 
 export async function recorderPendingHealth(
   dataRoot: string
-): Promise<{ pendingCount: number; oldestPendingAgeMs: number; openTurns: number; staleOpenTurns: number; suspendedSessions: number }> {
+): Promise<{
+  pendingCount: number
+  oldestPendingAgeMs: number
+  openTurns: number
+  staleOpenTurns: number
+  suspendedSessions: number
+  quarantinedTurns: Record<string, number>
+}> {
   let pendingCount = 0
   let oldestPendingAgeMs = 0
   let openTurns = 0
   let staleOpenTurns = 0
+  const quarantinedTurns: Record<string, number> = {}
   const now = Date.now()
   const { sessions, suspendedSessions } = await sessionsToVisit(dataRoot)
   for (const session of sessions) {
@@ -399,9 +407,14 @@ export async function recorderPendingHealth(
       const open = await readJson<RecorderOpenTurnState>(
         recorderOpenPath(root)
       )
+      const quarantined = await recorderQuarantinedOpenTurns(root)
+      for (const item of quarantined) {
+        const reason = (item as { reason?: string }).reason ?? 'unknown'
+        quarantinedTurns[reason] = (quarantinedTurns[reason] ?? 0) + 1
+      }
       const pending = [
         ...(open && (open.managedByScry || open.status === 'closing') ? [open] : []),
-        ...(await recorderQuarantinedOpenTurns(root))
+        ...quarantined
       ]
       for (const item of pending) {
         pendingCount++
@@ -422,7 +435,7 @@ export async function recorderPendingHealth(
     }
   }
   // A session suspended during this pass is not in this snapshot. It shows up next pass.
-  return { pendingCount, oldestPendingAgeMs, openTurns, staleOpenTurns, suspendedSessions }
+  return { pendingCount, oldestPendingAgeMs, openTurns, staleOpenTurns, suspendedSessions, quarantinedTurns }
 }
 
 export async function recorderStaleOpenTurns(

@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
-import { disabled, evidenceCodeFields, evidenceReasonCodes, partial, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
+import { disabled, evidenceCodeFields, evidenceReasonCodes, partial, unavailable, type AgentTurnRecord, type ReasonCode } from '../../shared/turn-record.js'
 import { aggregateTurnEvidence } from './aggregate.js'
 import { isCodexAppContextInput } from './recorder-codex-user-input.js'
 import { cancelGitTurnDiff } from './git.js'
@@ -34,6 +34,7 @@ export async function finalizeOpenTurn(
     allowUnstableTranscript?: boolean
     superseded?: boolean
     forcedReason?: string
+    forcedSealCode?: ReasonCode
     transcriptUnavailable?: string
     /** Already verified from an exact Codex terminal row; do not reparse the capped window. */
     terminalOnlyTranscript?: TranscriptRead
@@ -261,7 +262,8 @@ export async function finalizeOpenTurn(
   applyContinuationEvidence(evidence, open, ownsTranscriptRows, enablement.config.capture.diff)
   applyForcedEvidence(
     evidence, options.forcedReason, identityUnmatched, unmatchedReason, retainedWindow,
-    enablement.config.capture.diff && open.captures.some(({ capture }) => capture.status === 'ready')
+    enablement.config.capture.diff && open.captures.some(({ capture }) => capture.status === 'ready'),
+    options.forcedSealCode
   )
   if (options.transcriptUnavailable) {
     degradeEvidenceSections(evidence, options.transcriptUnavailable)

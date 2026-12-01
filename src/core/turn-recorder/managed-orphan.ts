@@ -17,6 +17,14 @@ export const MANAGED_QUARANTINE_EXPIRY_MS = 24 * 60 * 60 * 1_000
 export const MANAGED_ORPHAN_REASON =
   'no supervisor managed this turn any more, so the recorder sealed it with only the evidence it could still observe'
 
+const QUARANTINE_SEALABLE = new Map([
+  ['managed_replaced', 'forced_seal'],
+  ['superseded_seal_failed', 'superseded_seal_failed']
+] as const)
+
+export const SUPERSEDED_SEAL_FAILED_REASON =
+  'a newer start replaced this turn while both its close and its lifecycle-only seal failed, so the recorder kept the turn and sealed it later with only the evidence it could still observe'
+
 export interface ManagedOrphanVerdict {
   status: AgentTurnRecord['status']
   at: string
@@ -85,7 +93,9 @@ export async function sealExpiredQuarantinedTurns(
   let pending = 0
   let pruned = 0
   for (const item of await recorderQuarantinedOpenTurns(sessionDir)) {
-    if ((item as { reason?: string }).reason !== 'managed_replaced') continue
+    const quarantineReason = (item as { reason?: string }).reason
+    const forcedSealCode = QUARANTINE_SEALABLE.get(quarantineReason as 'managed_replaced')
+    if (!forcedSealCode) continue
     if (item.sealedAt) {
       const sealedFor = now - Date.parse(item.sealedAt)
       if (Number.isFinite(sealedFor) && sealedFor >= threshold) {
@@ -105,7 +115,10 @@ export async function sealExpiredQuarantinedTurns(
       continue
     }
     const at = new Date(now).toISOString()
-    const reason = `${MANAGED_ORPHAN_REASON}: this turn was replaced by a managed successor ${Math.round((now - since) / 3_600_000)} hours ago and nothing can still seal it`
+    const hours = Math.round((now - since) / 3_600_000)
+    const reason = quarantineReason === 'superseded_seal_failed'
+      ? `${SUPERSEDED_SEAL_FAILED_REASON}: it stayed unsealed for ${hours} hours`
+      : `${MANAGED_ORPHAN_REASON}: this turn was replaced by a managed successor ${hours} hours ago and nothing can still seal it`
     const result = await withRecorderSessionLock(enablement.dataRoot, item.provider, item.sessionId, async () => {
       if (await readJson(recorderOpenPath(sessionDir))) return 'pending' as const
       const stateBefore = await readJson<RecorderSessionState>(recorderStatePath(sessionDir))
@@ -113,6 +126,7 @@ export async function sealExpiredQuarantinedTurns(
       const finalized = await finalizeOpenTurn(enablement, closing, { timestamp: at }, 'interrupted', {
         allowUnstableTranscript: true,
         forcedReason: reason,
+        forcedSealCode,
         retainTurnRoot: true,
         env: options.env ?? process.env
       })

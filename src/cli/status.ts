@@ -50,6 +50,7 @@ export interface WorkspaceStatusReport {
          * is untouched; this is here because a skipped session would otherwise look like quiet work.
          */
         suspendedSessions: number
+        quarantinedTurns: Record<string, number>
       }
   providers: ProviderStatusRow[]
   trustEvidence: string
@@ -134,7 +135,8 @@ export async function workspaceStatus(
       dataRoot: enablement.dataRoot,
       openTurnsPending: health.pendingCount + health.openTurns,
       staleOpenTurns: health.staleOpenTurns,
-      suspendedSessions: health.suspendedSessions ?? 0
+      suspendedSessions: health.suspendedSessions ?? 0,
+      quarantinedTurns: health.quarantinedTurns ?? {}
     },
     providers,
     trustEvidence: TRUST_UNOBSERVABLE,
