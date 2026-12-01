@@ -186,7 +186,7 @@ export async function finalizeOpenTurn(
     gaveUp: discardDiff
   })
   const collected = discardDiff
-    ? { diffs: [] as TurnDiffSnapshot[], frozen: undefined }
+    ? { diffs: [] as TurnDiffSnapshot[], frozen: undefined, outsideWriteCount: 0, hasLateCapturedBaseline: false }
     : await collectTurnDiffs({ enablement, open, mergedEvents, hookEvents: storedEvents, worktreeDiffs, frozen })
   const diffs = collected.diffs
   const sealedFrozen = collected.frozen
@@ -265,22 +265,71 @@ export async function finalizeOpenTurn(
   )
   if (options.transcriptUnavailable) {
     degradeEvidenceSections(evidence, options.transcriptUnavailable)
-    evidence.diff = unavailable(options.transcriptUnavailable)
+    evidence.diff = unavailable(options.transcriptUnavailable, evidence.diff.source, ['transcript_unavailable'])
   }
   const baselineIssue = initializationIssue ?? (hasUnstartedBaseline
     ? 'capture baseline initialization stopped before all repositories started'
     : undefined)
   if (baselineIssue && enablement.config.capture.diff) {
     const reason = [baselineIssue, evidence.diff.omissionReason].filter(Boolean).join('; ')
+    const codes = [...new Set(['initialization_interrupted' as const, ...(evidence.diff.omissionCodes ?? [])])]
     evidence.diff = hasCompletedBaseline && evidence.diff.value
-      ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact', evidence.diff.omissionCodes)
-      : { ...evidence.diff, status: 'unavailable', quality: 'unavailable', omissionReason: reason }
+      ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact', codes)
+      : { ...evidence.diff, status: 'unavailable', quality: 'unavailable', omissionReason: reason, omissionCodes: codes }
   }
   if (open.repositoryDiscovery) {
-    evidence.diff.discovery = {
+    const discovery = {
       ...open.repositoryDiscovery,
-      requestedRoots: open.captures.map(capture => capture.repository)
+      requestedRoots: [...new Set(open.captures.map(capture => capture.repository))]
     }
+    if (
+      enablement.config.capture.diff &&
+      evidence.diff.status === 'unavailable' &&
+      !evidence.diff.value?.length &&
+      open.captures.length === 0 &&
+      !options.forcedReason &&
+      !options.transcriptUnavailable &&
+      !identityUnmatched &&
+      !initializationIssue &&
+      open.repositoryDiscovery.depthLimitedDirectories > 0
+    ) {
+      evidence.diff = unavailable(
+        'no Git repository was found within the configured discovery depth',
+        evidence.diff.source,
+        ['discovery_depth_limited']
+      )
+    }
+    evidence.diff.discovery = discovery
+  }
+  if (enablement.config.capture.diff && collected.hasLateCapturedBaseline && evidence.diff.status === 'available' && evidence.diff.value) {
+    const discovery = evidence.diff.discovery
+    evidence.diff = partial(
+      evidence.diff.value,
+      evidence.diff.source,
+      'one or more repository baselines were taken after a write targeting that repository had started',
+      evidence.diff.quality,
+      ['baseline_after_turn_start']
+    )
+    if (discovery) evidence.diff.discovery = discovery
+  }
+  const outsideWorkspaceWrites = Math.max(open.outsideWorkspaceWriteCount ?? 0, collected.outsideWriteCount)
+  if (enablement.config.capture.diff && outsideWorkspaceWrites > 0) {
+    const note = `${outsideWorkspaceWrites} file write(s) targeted paths outside the workspace root and were excluded from diff capture`
+    const reason = [evidence.diff.omissionReason, note].filter(Boolean).join('; ')
+    const codes = [...new Set([...(evidence.diff.omissionCodes ?? []), 'outside_workspace_write' as const])]
+    const discovery = evidence.diff.discovery
+    if (evidence.diff.status === 'available' && evidence.diff.value) {
+      evidence.diff = partial(evidence.diff.value, evidence.diff.source, note, evidence.diff.quality, codes)
+    } else if (evidence.diff.status === 'partial' && evidence.diff.value) {
+      evidence.diff = partial(evidence.diff.value, evidence.diff.source, reason, evidence.diff.quality, codes)
+    } else if (evidence.diff.status === 'unavailable') {
+      evidence.diff = {
+        ...evidence.diff,
+        omissionReason: reason,
+        omissionCodes: codes
+      }
+    }
+    if (discovery) evidence.diff.discovery = discovery
   }
   applyCaptureBaselineCaveat(evidence, open.capture, startedAt, { open, transcript })
   applyDiffExcludeEvidence(evidence)

@@ -4,7 +4,7 @@ import { findRecordById, safeKey } from './store.js'
 import { queueHook } from './recorder-hook-queue.js'
 import { recorderOpenPath as openPath, recorderSessionRoot as sessionRoot, recorderStatePath as statePath, type RecorderOpenTurnState as OpenTurnState, type RecorderSessionState as SessionState } from './runtime-state.js'
 import type { RecorderEnablement } from './config.js'
-import { END_EVENTS, SESSION_END_EVENTS, START_EVENTS, type RecorderHookInput, type RecorderHookResult, explicitTimestampOf, providerTurnIdOf, promptOf, stringAt, subagentScopedPayload, timestampOf, startFingerprintOf, STALE_TERMINAL_PROVIDERS, STOP_HOOK_ACTIVE_PROVIDERS, STALE_TERMINAL_WINDOW_MS } from './recorder-contracts.js'
+import { END_EVENTS, SESSION_END_EVENTS, START_EVENTS, hookArrival, type RecorderHookInput, type RecorderHookResult, explicitTimestampOf, providerTurnIdOf, promptOf, stringAt, subagentScopedPayload, timestampOf, startFingerprintOf, STALE_TERMINAL_PROVIDERS, STOP_HOOK_ACTIVE_PROVIDERS, STALE_TERMINAL_WINDOW_MS } from './recorder-contracts.js'
 import { beginOpenTurn, quarantineOpenTurn, storeLifecycleEvent } from './recorder-turn-state.js'
 import { finalizeOpenTurn } from './recorder-turn-finalize.js'
 import { isTaskNotificationPrompt, isCommittedProviderTurn, isContinuationProviderTurn, isLateQoderTerminalDuplicate, recordTaskNotificationWake, storeOrphanEvent, continuationProviderTurnIds, consumeCodexInternalTurn } from './recorder-hook-support.js'
@@ -16,6 +16,7 @@ import { observePendingQoderTranscript } from './pending-qoder-transcript.js'
 import { managedOrphanVerdict, orphanClosingState } from './managed-orphan.js'
 import { sealUnreadableTurn } from './recorder-hook-seal.js'
 import { isTopLevelQoderStop, logQoderStopAttribution, logQoderStopHold, qoderNativeStopAttribution, qoderRequestStopAttribution, readQoderStopTranscript, QODER_STOP_TRANSCRIPT_WAIT_MS, type QoderStopAttribution } from './qoder-stop-evidence.js'
+import { attachWrittenRepositoriesFromHook } from './session-capture-discovery.js'
 import { CODEX_STOP_USAGE_WAIT_MS } from './recorder-codex-usage.js'
 
 export async function applyHookLocked(
@@ -283,6 +284,9 @@ export async function applyHookLocked(
   }
   await storeLifecycleEvent(enablement, open, input.event, input.payload)
   if (!endEvent) {
+    if (enablement.config.capture.diff && (/^PreToolUse(?::|$)/.test(input.event) || input.event === 'tool.execute.before')) {
+      await attachWrittenRepositoriesFromHook(enablement, open, input.payload, root, Boolean(hookArrival.getStore()))
+    }
     await refreshSealWindow(root, open)
     return { status: 'recorded' as const }
   }

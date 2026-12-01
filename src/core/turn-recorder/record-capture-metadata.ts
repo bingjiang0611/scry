@@ -101,6 +101,7 @@ export function applyDiffExcludeEvidence(evidence: TurnEvidence): void {
   const paths = [...new Set(excluded.flatMap((diff) => diff.diffExclude?.paths ?? []))].sort()
   const note = `${files} file(s) were left out of this diff by the integrator's excluded path(s): ${paths.join(', ')}`
   const previous = evidence.diff.status === 'partial' ? evidence.diff.omissionReason : undefined
+  const discovery = evidence.diff.discovery
   evidence.diff = partial(
     diffs,
     evidence.diff.source,
@@ -108,4 +109,5 @@ export function applyDiffExcludeEvidence(evidence: TurnEvidence): void {
     evidence.diff.quality ?? 'exact',
     [...(evidence.diff.omissionCodes ?? []), 'diff_exclude']
   )
+  if (discovery) evidence.diff.discovery = discovery
 }

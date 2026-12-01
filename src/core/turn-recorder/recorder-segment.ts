@@ -219,7 +219,7 @@ export function applyContinuationEvidence(
     evidence.diff = evidence.diff.status === 'partial' && evidence.diff.value
       ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact',
           [...(evidence.diff.omissionCodes ?? []), 'continuation_no_baseline'])
-      : unavailable(reason, evidence.diff.source)
+      : unavailable(reason, evidence.diff.source, [...(evidence.diff.omissionCodes ?? []), 'continuation_no_baseline'])
   }
   if (!ownsRows) {
     degradeEvidenceSections(
@@ -272,12 +272,20 @@ export function applyForcedEvidence(
         ? `${forcedReason}; the transcript no longer contains this turn, so only lifecycle-hook evidence remains`
         : forcedReason
     )
-    evidence.diff = unavailable(`${forcedReason}; the turn diff baseline spans that window and cannot be attributed to this turn`)
+    evidence.diff = unavailable(
+      `${forcedReason}; the turn diff baseline spans that window and cannot be attributed to this turn`,
+      evidence.diff.source,
+      ['forced_seal']
+    )
   }
   if (!identityUnmatched) return
   degradeUnmatchedIdentity(evidence, unmatchedReason!, retainedWindow)
   if (diffCapturesReady) {
-    evidence.diff = unavailable(`${unmatchedReason!}; the Git baseline may include work after the unmatched turn boundary`)
+    evidence.diff = unavailable(
+      `${unmatchedReason!}; the Git baseline may include work after the unmatched turn boundary`,
+      evidence.diff.source,
+      ['transcript_unmatched']
+    )
   }
 }
 

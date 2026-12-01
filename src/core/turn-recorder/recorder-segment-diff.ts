@@ -1,6 +1,6 @@
-import { qualifyEmptyRepositoryDiffs } from './late-repository-baseline.js'
+import { qualifyRepositoryDiffBaselines } from './late-repository-baseline.js'
 import { readdir, rm, rmdir } from 'node:fs/promises'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
 import type { GitAfterTree, GitTurnDiffCapture } from './git-capture.js'
 import type { RecorderEnablement } from './config.js'
@@ -13,6 +13,16 @@ import { turnChangeHints } from './change-journal.js'
 import { persistTurnDiffContent } from './recorder-turn-state.js'
 import { writeJsonAtomic } from './io.js'
 import { recorderOpenPath, recorderSessionRoot } from './runtime-state.js'
+import {
+  canonicalPath,
+  capturedSubtreeRoots,
+  editedAbsolutePaths,
+  isOptInExplicitCapture,
+  isTargetCoveredByCaptures,
+  nearestRepositoryRoot,
+  resolveWorkspaceCaptureRoot
+} from './session-capture-discovery.js'
+import { CAPTURE_REPOSITORY_LIMIT, updateCaptureRepositories } from './session-capture-repositories.js'
 
 export function segmentCaptureDir(sessionRoot: string, generation: number): string {
   return join(sessionRoot, 'segment-captures', String(generation))
@@ -57,7 +67,12 @@ export async function collectTurnDiffs(args: {
   hookEvents: TraceEvent[]
   worktreeDiffs: Promise<TurnDiffSnapshot[]>
   frozen: FrozenDiffCollector | undefined
-}): Promise<{ diffs: TurnDiffSnapshot[]; frozen: RecorderFrozenDiff[] | undefined }> {
+}): Promise<{
+  diffs: TurnDiffSnapshot[]
+  frozen: RecorderFrozenDiff[] | undefined
+  outsideWriteCount: number
+  hasLateCapturedBaseline: boolean
+}> {
   const { enablement, open, frozen } = args
   const snapshots = [
     ...(open.terminalDiffs
@@ -65,6 +80,12 @@ export async function collectTurnDiffs(args: {
       : await liveTurnDiffs(enablement, open, args.mergedEvents, frozen)),
     ...await args.worktreeDiffs
   ]
+  let outsideWriteCount = 0
+  if (enablement.config.capture.diff) {
+    const uncaptured = await uncapturedWrittenRepositorySnapshots(enablement, open, args.mergedEvents, snapshots)
+    snapshots.push(...uncaptured.snapshots)
+    outsideWriteCount = uncaptured.outsideWriteCount
+  }
   if (
     snapshots.length === 0 &&
     enablement.config.capture.diff &&
@@ -86,16 +107,27 @@ export async function collectTurnDiffs(args: {
     }
   }
   const located = await populateChangedRepositoryLocations(snapshots, startByRepo)
-  const qualified = await qualifyEmptyRepositoryDiffs(enablement.workspaceRoot, located, [
+  const lateBaselineRoots = new Set(await Promise.all(
+    open.captures
+      .filter(item => item.capture.lateBaseline === true)
+      .flatMap(item => [item.repository, ...(item.capture.repoRoot && (!item.capture.scope || item.capture.scope === '.') ? [item.capture.repoRoot] : [])])
+      .map(path => canonicalPath(path))
+  ))
+  const qualified = await qualifyRepositoryDiffBaselines(enablement.workspaceRoot, located, [
     ...args.hookEvents, ...args.mergedEvents
-  ])
-  const diffs = limitTurnDiffPatchBytes(await persistTurnDiffContent(enablement.dataRoot, qualified))
+  ], lateBaselineRoots)
+  const diffs = limitTurnDiffPatchBytes(await persistTurnDiffContent(enablement.dataRoot, qualified.diffs))
   const sealed = open.frozenDiffs ?? frozen?.list()
   if (!open.frozenDiffs && sealed?.length) {
     open.frozenDiffs = sealed
     await writeJsonAtomic(recorderOpenPath(recorderSessionRoot(enablement.dataRoot, open.provider, open.sessionId)), open, { sync: false })
   }
-  return { diffs, frozen: sealed }
+  return {
+    diffs,
+    frozen: sealed,
+    outsideWriteCount,
+    hasLateCapturedBaseline: qualified.hasLateCapturedBaseline
+  }
 }
 
 function nonGitWorkspaceSnapshot(workspaceRoot: string, startedAt: string): TurnDiffSnapshot {
@@ -114,6 +146,78 @@ function nonGitWorkspaceSnapshot(workspaceRoot: string, startedAt: string): Turn
     afterAt,
     captureMs: 0,
     cleanup: 'ok'
+  }
+}
+
+async function uncapturedWrittenRepositorySnapshots(
+  enablement: Extract<RecorderEnablement, { enabled: true }>,
+  open: RecorderOpenTurnState,
+  events: TraceEvent[],
+  existing: TurnDiffSnapshot[]
+): Promise<{ snapshots: TurnDiffSnapshot[]; outsideWriteCount: number }> {
+  const baseCwd = open.hostCwd ?? enablement.workspaceRoot
+  const written = new Set<string>()
+  for (const event of events) {
+    if (event.stage === 'tool_result') continue
+    if ((event.fileOp === 'write' || event.fileOp === 'edit') && event.filePath) {
+      written.add(isAbsolute(event.filePath) ? resolve(event.filePath) : resolve(baseCwd, event.filePath))
+    }
+    if (event.kind === 'tool' && /^(?:apply_patch|edit|write|multiedit)$/i.test(event.tool ?? '')) {
+      for (const path of editedAbsolutePaths({ tool_input: event.input })) written.add(resolve(path))
+    }
+  }
+  if (written.size === 0) return { snapshots: [], outsideWriteCount: 0 }
+  const coveredSubtrees = await capturedSubtreeRoots(open, existing)
+  const covered = new Set<string>(coveredSubtrees)
+  const optInCapture = isOptInExplicitCapture(enablement, !!open.capture)
+  const discovered: Array<{ requestedRoot: string; repoRoot: string }> = []
+  let outsideWriteCount = 0
+  for (const file of written) {
+    const canonicalTarget = await canonicalPath(file)
+    if (isTargetCoveredByCaptures(coveredSubtrees, canonicalTarget)) continue
+    const resolved = await resolveWorkspaceCaptureRoot(enablement.workspaceRoot, file, false)
+    if (resolved.kind === 'outside') {
+      if (!optInCapture) {
+        outsideWriteCount++
+        continue
+      }
+      if (discovered.length >= CAPTURE_REPOSITORY_LIMIT) continue
+      const repo = await nearestRepositoryRoot(file)
+      if (!repo) continue
+      const canonical = await canonicalPath(repo)
+      if (covered.has(canonical)) continue
+      covered.add(canonical)
+      discovered.push({ requestedRoot: repo, repoRoot: canonical })
+      continue
+    }
+    if (resolved.kind !== 'inside' || discovered.length >= CAPTURE_REPOSITORY_LIMIT) continue
+    const canonical = await canonicalPath(resolved.captureRoot)
+    if (covered.has(canonical)) continue
+    covered.add(canonical)
+    discovered.push({ requestedRoot: resolved.captureRoot, repoRoot: canonical })
+  }
+  if (discovered.length === 0) return { snapshots: [], outsideWriteCount }
+  const root = recorderSessionRoot(enablement.dataRoot, open.provider, open.sessionId)
+  await updateCaptureRepositories(root, discovered.map(item => item.requestedRoot)).catch(() => undefined)
+  const nowMs = Date.now()
+  const nowIso = new Date(nowMs).toISOString()
+  const startedMs = Date.parse(open.startedAt)
+  const beforeAt = Number.isFinite(startedMs) ? open.startedAt : nowIso
+  const afterAt = Number.isFinite(startedMs) && startedMs > nowMs ? beforeAt : nowIso
+  return {
+    snapshots: discovered.map(({ requestedRoot, repoRoot }) => ({
+      version: 1 as const,
+      status: 'unavailable' as const,
+      reason: 'no_baseline' as const,
+      files: [],
+      repoRoot,
+      requestedRoot,
+      beforeAt,
+      afterAt,
+      captureMs: 0,
+      cleanup: 'ok' as const
+    })),
+    outsideWriteCount
   }
 }
 

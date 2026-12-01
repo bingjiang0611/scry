@@ -93,11 +93,13 @@ export interface RecorderOpenTurnState {
   transcriptPath?: string
   /** Pinned first Qoder transcript path; not readable evidence until a regular file appears. */
   pendingQoderTranscriptPath?: string
+  outsideWorkspaceWriteCount?: number
   /** Byte where this turn's rows begin; `null` when the recorder could not read it. Never a guess. */
   transcriptStartOffset?: number | null
   piTranscriptAnchor?: import('./recorder-contracts.js').PiTranscriptAnchor
   providerTurnId?: string
   requestSetId?: string
+  hostCwd?: string
   terminalDiffs?: Array<{ repository: string; snapshot: TurnDiffSnapshot }>
   continuationProviderTurnIds?: string[]
   managedByScry?: boolean

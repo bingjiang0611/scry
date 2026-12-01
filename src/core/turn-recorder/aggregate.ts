@@ -28,6 +28,34 @@ function hash(text: string | Uint8Array): string {
 
 type TurnFileStatus = 'succeeded' | 'failed' | 'rejected' | 'unknown'
 
+const READ_ONLY_NON_MUTATING_TOOLS = new Set([
+  'read',
+  'read_file',
+  'view_file',
+  'view_file_outline',
+  'view_code_item',
+  'glob',
+  'grep',
+  'grep_search',
+  'find_by_name',
+  'find',
+  'search',
+  'search_files',
+  'ls',
+  'list_dir',
+  'list_files',
+  'dir',
+  'web_search',
+  'websearch',
+  'web_fetch',
+  'webfetch',
+  'fetch',
+  'todo_read',
+  'todoread',
+  'read_resource',
+  'list_resources'
+])
+
 function fileStatusOf(event: TraceEvent, result: TraceEvent | undefined): TurnFileStatus {
   if (result) {
     if (typeof result.runtimeMetadata?.denialResolution === 'string') return 'rejected'
@@ -437,13 +465,18 @@ export function aggregateTurnEvidence(args: {
                 )
         }
       : {}),
-    files: observable.files
+    files: observable.files || (observable.tools && starts.every((event) => {
+      if (event.isMcp || event.kind !== 'tool') return false
+      if (event.fileOp === 'read') return true
+      const name = (event.tool ?? event.name ?? '').toLowerCase()
+      return READ_ONLY_NON_MUTATING_TOOLS.has(name)
+    }))
       ? available([...fileMap.values()], [source])
       : unavailable('provider file events were not observable', [source]),
     diff: !observable.diff
-      ? unavailable('turn diff capture was disabled or unavailable', [source])
+      ? unavailable('turn diff capture was disabled or unavailable', [source], ['diff_disabled'])
       : diffs.length === 0
-        ? unavailable('turn diff snapshot was not captured', [source])
+        ? unavailable('turn diff snapshot was not captured', [source], ['snapshot_not_captured'])
         : capturedDiffs.length === diffs.length && incompletePatchReasons.size === 0
           ? available(diffs, [source])
         : capturedDiffs.length > 0
@@ -460,7 +493,9 @@ export function aggregateTurnEvidence(args: {
                     (policyReason ? `; ${policyReason}` : ''),
                 'exact',
                 capturedDiffs.length < diffs.length
-                  ? ['snapshot_unavailable']
+                  ? lateWriteBaseline
+                    ? ['baseline_after_turn_start', 'snapshot_unavailable']
+                    : ['snapshot_unavailable']
                   : [
                       ...[...incompletePatchReasons].map(patchOmissionCode),
                       ...(policy?.codes ?? [])
@@ -475,7 +510,12 @@ export function aggregateTurnEvidence(args: {
                   ? 'no repository snapshot was captured; a repository baseline was taken after a write targeting it had started'
                   : diffs.every(diff => diff.reason === 'not_git')
                     ? 'workspace is not a Git repository'
-                    : 'no repository snapshot was captured'
+                    : 'no repository snapshot was captured',
+                omissionCodes: lateWriteBaseline
+                  ? ['baseline_after_turn_start', 'snapshot_unavailable']
+                  : diffs.every(diff => diff.reason === 'not_git')
+                    ? ['not_git']
+                    : ['snapshot_unavailable']
               },
     dangerousOperations: !observable.tools
       ? unavailable('tool evidence was unavailable', [source])

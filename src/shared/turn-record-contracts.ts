@@ -25,7 +25,16 @@ export const DIFF_OMISSION_CODES = [
   'patch_git_error',
   'patch_truncated',
   'patch_unavailable',
-  'snapshot_unavailable'
+  'snapshot_unavailable',
+  'diff_disabled',
+  'not_git',
+  'discovery_depth_limited',
+  'snapshot_not_captured',
+  'forced_seal',
+  'transcript_unmatched',
+  'transcript_unavailable',
+  'initialization_interrupted',
+  'outside_workspace_write'
 ] as const
 
 export const USAGE_OMISSION_CODES = [
