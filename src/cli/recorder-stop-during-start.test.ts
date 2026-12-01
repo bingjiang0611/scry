@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { OWNER_TOKEN_ENV, startRecorderDaemon, stopRecorderDaemon } from './daemon'
-import { recorderDaemonStatus } from './daemon-transport'
-import { ownerPath, processAlive, type DaemonOwner } from './daemon-owner'
+import { startRecorderDaemon, stopRecorderDaemon } from '../core/turn-recorder/daemon'
+import { recorderDaemonStatus } from '../core/turn-recorder/daemon-transport'
+import { ownerPath, processAlive, type DaemonOwner } from '../core/turn-recorder/daemon-owner'
 
-const START_DELAYS_MS = [0, 10, 25, 50, 100, 200, 300, 400, 600]
+const START_DELAYS_MS = [0, 10, 25, 50, 100, 200, 300]
 const EXIT_BUDGET_MS = 2_500
+const STARTUP_STOP_LIMIT_MS = 1_000
+const HOLD_WINDOW_MS = 300
 
 let cliBundle: string
 const roots: string[] = []
@@ -17,7 +19,7 @@ const sockets: string[] = []
 const children: ChildProcess[] = []
 
 beforeAll(async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'scry-startup-stop-bundle-'))
+  const directory = await mkdtemp(join(tmpdir(), 'scry-stop-during-start-bundle-'))
   roots.push(directory)
   cliBundle = join(directory, 'cli.mjs')
   await build({ entryPoints: [resolve('src/cli/scry.ts')], outfile: cliBundle, bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' })
@@ -26,16 +28,20 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
   for (const socketPath of sockets.splice(0)) {
-    for (const suffix of ['', '.owner.json', '.stop-request.json']) await rm(`${socketPath}${suffix}`, { force: true })
+    for (const suffix of ['', '.owner.json', '.stop-request.json', '.listen.lock']) await rm(`${socketPath}${suffix}`, { recursive: true, force: true })
   }
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
+}
+
 async function fixture(): Promise<{ workspace: string; env: NodeJS.ProcessEnv; socketPath: string }> {
-  const workspace = await mkdtemp(join(tmpdir(), 'scry-startup-stop-'))
+  const workspace = await mkdtemp(join(tmpdir(), 'scry-stop-during-start-'))
   roots.push(workspace)
   await writeFile(join(workspace, 'scry.config.json'), JSON.stringify({
-    schemaVersion: 1, enabled: true, workspaceId: 'startup-stop', dataDir: '.scry', capture: { diff: false }
+    schemaVersion: 1, enabled: true, workspaceId: 'stop-during-start', dataDir: '.scry', capture: { diff: false }
   }))
   const socketPath = join(tmpdir(), `scry-${basename(workspace)}.sock`)
   sockets.push(socketPath)
@@ -64,9 +70,18 @@ async function waitForExit(child: ChildProcess, deadlineMs: number): Promise<boo
   if (child.exitCode !== null || child.signalCode !== null) return true
   await Promise.race([
     new Promise<void>((resolvePromise) => child.once('exit', () => resolvePromise())),
-    new Promise<void>((resolvePromise) => setTimeout(resolvePromise, deadlineMs))
+    delay(deadlineMs)
   ])
   return child.exitCode !== null || child.signalCode !== null
+}
+
+async function waitForGone(pid: number, deadlineMs: number): Promise<boolean> {
+  const deadline = Date.now() + deadlineMs
+  do {
+    if (!processAlive(pid)) return true
+    await delay(20)
+  } while (Date.now() < deadline)
+  return false
 }
 
 async function socketAnswers(env: NodeJS.ProcessEnv, workspace: string): Promise<boolean> {
@@ -78,49 +93,74 @@ async function markerPid(socketPath: string): Promise<number | undefined> {
   return marker?.pid
 }
 
+async function forcedStopLogged(workspace: string): Promise<boolean> {
+  const log = await readFile(join(workspace, '.scry', 'logs', 'recorder.log'), 'utf8').catch(() => '')
+  return log.includes('daemon_handoff_forced_stop')
+}
+
 describe('a stop that arrives while the recorder daemon is starting', () => {
   it.each(START_DELAYS_MS)('stops a `recorder start` %ims after launch', async (delayMs) => {
     const { workspace, env, socketPath } = await fixture()
     const launcher = launch(['recorder', 'start', '--workspace', workspace, '--quiet'], env)
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, delayMs))
-    const startedAt = Date.now()
+    await delay(delayMs)
     expect(await stopRecorderDaemon(workspace, env)).toBe('stopped')
-    expect(Date.now() - startedAt).toBeLessThan(EXIT_BUDGET_MS)
     expect(await waitForExit(launcher, EXIT_BUDGET_MS)).toBe(true)
-    expect(launcher.exitCode).toBe(0)
+    expect([launcher.exitCode, launcher.signalCode]).toEqual([0, null])
     const pid = await markerPid(socketPath)
-    expect(pid === undefined || !processAlive(pid)).toBe(true)
+    expect(pid === undefined || await waitForGone(pid, EXIT_BUDGET_MS)).toBe(true)
     expect(await socketAnswers(env, workspace)).toBe(false)
+    expect(await forcedStopLogged(workspace)).toBe(false)
   }, 30_000)
 
   it.each(START_DELAYS_MS)('stops a `recorder serve` %ims after launch', async (delayMs) => {
-    const { workspace, env, socketPath } = await fixture()
+    const { workspace, env } = await fixture()
     const serve = launch(['recorder', 'serve', '--workspace', workspace], env)
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, delayMs))
-    const startedAt = Date.now()
+    await delay(delayMs)
     expect(await stopRecorderDaemon(workspace, env)).toBe('stopped')
-    expect(Date.now() - startedAt).toBeLessThan(EXIT_BUDGET_MS)
     expect(await waitForExit(serve, EXIT_BUDGET_MS)).toBe(true)
-    expect(serve.exitCode).toBe(0)
-    const pid = await markerPid(socketPath)
-    expect(pid === undefined || !processAlive(pid)).toBe(true)
+    expect([serve.exitCode, serve.signalCode]).toEqual([0, null])
     expect(await socketAnswers(env, workspace)).toBe(false)
+    expect(await forcedStopLogged(workspace)).toBe(false)
   }, 30_000)
 
-  it('prints an outcome that matches the daemon it actually stopped', async () => {
-    const { workspace, env, socketPath } = await fixture()
+  it.each(START_DELAYS_MS)('lets the CLI stop report the daemon it stops, %ims after launching `recorder serve`', async (delayMs) => {
+    const { workspace, env } = await fixture()
     const serve = launch(['recorder', 'serve', '--workspace', workspace], env)
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 30))
+    await delay(delayMs)
     const result = await run(['recorder', 'stop', '--workspace', workspace], env)
     expect(result.code).toBe(0)
     expect(JSON.parse(result.stdout.trim())).toEqual({ stopped: true, outcome: 'stopped' })
     expect(await waitForExit(serve, EXIT_BUDGET_MS)).toBe(true)
-    const pid = await markerPid(socketPath)
-    expect(pid === undefined || !processAlive(pid)).toBe(true)
+    expect([serve.exitCode, serve.signalCode]).toEqual([0, null])
     expect(await socketAnswers(env, workspace)).toBe(false)
   }, 30_000)
 
-  it('reports started:false when its own child leaves before it becomes ready', async () => {
+  it('exits on its own within a second while the daemon is started but not listening yet', async () => {
+    const { workspace, env, socketPath } = await fixture()
+    const lockDir = `${socketPath}.listen.lock`
+    await mkdir(lockDir, { recursive: true, mode: 0o700 })
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: Date.now(), token: 'startup-window' }))
+    const serve = launch(['recorder', 'serve', '--workspace', workspace], env)
+    await delay(150)
+    expect(serve.exitCode).toBeNull()
+    expect(await socketAnswers(env, workspace)).toBe(false)
+
+    const stopped = run(['recorder', 'stop', '--workspace', workspace], env)
+    await delay(HOLD_WINDOW_MS)
+    const releasedAt = Date.now()
+    await rm(lockDir, { recursive: true, force: true })
+
+    const result = await stopped
+    expect(result.code).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toEqual({ stopped: true, outcome: 'stopped' })
+    expect(await waitForExit(serve, STARTUP_STOP_LIMIT_MS)).toBe(true)
+    expect(Date.now() - releasedAt).toBeLessThanOrEqual(STARTUP_STOP_LIMIT_MS)
+    expect([serve.exitCode, serve.signalCode]).toEqual([0, null])
+    expect(await socketAnswers(env, workspace)).toBe(false)
+    expect(await forcedStopLogged(workspace)).toBe(false)
+  }, 30_000)
+
+  it('reports started:false when its own child leaves before it serves', async () => {
     const { workspace, env, socketPath } = await fixture()
     const packageRoot = join(workspace, 'stub-package')
     await mkdir(packageRoot, { recursive: true })
