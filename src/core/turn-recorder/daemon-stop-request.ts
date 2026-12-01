@@ -3,6 +3,13 @@ import { readJson, writeJsonAtomic } from './io.js'
 
 export const STOP_REQUEST_TTL_MS = 10_000
 export const STOP_REQUEST_CLOCK_MARGIN_MS = 50
+export const STOP_REQUEST_LAUNCHED_AT_ENV = 'SCRY_RECORDER_LAUNCHED_AT'
+
+export function launchReference(env: NodeJS.ProcessEnv = process.env): number {
+  const startedAt = Date.now() - process.uptime() * 1000
+  const hint = Number(env[STOP_REQUEST_LAUNCHED_AT_ENV])
+  return Number.isFinite(hint) && hint > 0 && hint < startedAt ? hint : startedAt
+}
 
 export interface DaemonStopRequest {
   schemaVersion: 1
@@ -36,11 +43,11 @@ export async function claimStopRequest(socketPath: string, sinceMs: number): Pro
   return request.requestedAt + STOP_REQUEST_CLOCK_MARGIN_MS >= sinceMs
 }
 
-export async function consumeStopRequest(socketPath: string, pid: number): Promise<boolean> {
+export async function consumeStopRequest(socketPath: string, pid: number, sinceMs: number): Promise<boolean> {
   const request = await pendingStopRequest(socketPath)
   if (!request) return false
   if (request.pid !== null && request.pid !== pid) return false
-  return claimStopRequest(socketPath, Date.now() - process.uptime() * 1000)
+  return claimStopRequest(socketPath, sinceMs)
 }
 
 export async function clearStopRequest(socketPath: string): Promise<void> {

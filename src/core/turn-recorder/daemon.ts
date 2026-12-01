@@ -12,7 +12,9 @@ import {
   ownerPath, type DaemonOwner, type ForcedStopSignal, processAlive, stopOwner, legacyStartingPath, waitForOwner,
   removeOwnedMarker, waitForProcessExit, pathExists, GRACEFUL_STOP_WAIT_MS, SIGTERM_WAIT_MS, SIGKILL_WAIT_MS
 } from './daemon-owner.js'
-import { claimStopRequest, clearStopRequest, requestDaemonStop, stopRequestPath } from './daemon-stop-request.js'
+import {
+  claimStopRequest, clearStopRequest, launchReference, requestDaemonStop, stopRequestPath, STOP_REQUEST_LAUNCHED_AT_ENV
+} from './daemon-stop-request.js'
 export { PROTOCOL_VERSION, HOOK_EVENT_PATH, RECORDER_VERSION_HEADER, RecorderHookRejected, type RecorderDaemonStatus, recorderSocketPath, recorderDaemonStatus, sendRecorderDaemonHook } from './daemon-transport.js'
 export { listenRecorderDaemon, serveRecorderDaemon, OWNER_TOKEN_ENV, type RecorderDaemonHandle } from './daemon-listen.js'
 
@@ -174,9 +176,11 @@ export async function startRecorderDaemon(args: {
   drainWaitMs?: number
   sigtermWaitMs?: number
   sigkillWaitMs?: number
+  launchedAt?: number
+  onLaunchStep?: (step: 'before_start_lock' | 'before_spawn') => Promise<void> | void
 }): Promise<{ started: boolean; status: RecorderDaemonStatus }> {
   const env = args.env ?? process.env
-  const launchStartedAt = Date.now() - process.uptime() * 1000
+  const launchStartedAt = args.launchedAt ?? launchReference(env)
   const enablement = await recorderEnablement(args.workspace, env)
   if (!enablement.enabled) throw new Error(`recorder is disabled: ${enablement.reason}`)
   const socketPath = recorderSocketPath(enablement.workspaceRoot, env)
@@ -187,7 +191,7 @@ export async function startRecorderDaemon(args: {
       const handoff = spawn(process.execPath, [args.scriptPath, 'recorder', 'start', '--workspace', enablement.workspaceRoot, '--quiet'], {
         cwd: enablement.workspaceRoot,
         detached: true,
-        env: { ...env, SCRY_RECORDER_SOCKET: socketPath },
+        env: { ...env, SCRY_RECORDER_SOCKET: socketPath, [STOP_REQUEST_LAUNCHED_AT_ENV]: String(launchStartedAt) },
         stdio: 'ignore'
       })
       handoff.unref()
@@ -216,6 +220,7 @@ export async function startRecorderDaemon(args: {
   const lockWaitMs = args.waitForReady === false
     ? 500
     : Math.max(3_000, drainWaitMs + sigtermWaitMs + sigkillWaitMs + 2_000)
+  await args.onLaunchStep?.('before_start_lock')
   return withDirectoryLock(lockPath, async () => {
     const existing = await recorderDaemonStatus(enablement.workspaceRoot, env)
     if (existing.running && !shouldReplaceDaemon(existing.recorderVersion, targetVersion)) {
@@ -260,12 +265,13 @@ export async function startRecorderDaemon(args: {
       await rm(socketPath, { force: true })
       return { started: false, status: { running: false, protocol: PROTOCOL_VERSION, socketPath } }
     }
+    await args.onLaunchStep?.('before_spawn')
     await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 })
     const instanceId = randomUUID()
     const child = spawn(process.execPath, [args.scriptPath, 'recorder', 'serve', '--workspace', enablement.workspaceRoot, '--socket', socketPath], {
       cwd: enablement.workspaceRoot,
       detached: true,
-      env: { ...env, SCRY_RECORDER_SOCKET: socketPath, [OWNER_TOKEN_ENV]: instanceId },
+      env: { ...env, SCRY_RECORDER_SOCKET: socketPath, [OWNER_TOKEN_ENV]: instanceId, [STOP_REQUEST_LAUNCHED_AT_ENV]: String(launchStartedAt) },
       stdio: 'ignore'
     })
     const childPid = child.pid
@@ -332,10 +338,7 @@ async function stopStartingDaemon(
 ): Promise<RecorderStopOutcome> {
   const markerPath = ownerPath(socketPath)
   await requestDaemonStop(socketPath, target?.pid ?? null)
-  if (!await waitForStartupEvidence(socketPath, dataRoot, STARTUP_EVIDENCE_WAIT_MS)) {
-    await clearStopRequest(socketPath)
-    return 'not_running'
-  }
+  if (!await waitForStartupEvidence(socketPath, dataRoot, STARTUP_EVIDENCE_WAIT_MS)) return 'not_running'
   const settled = await waitForStartupStop(socketPath, startupStopWaitMs)
   if (!settled.acknowledged) return 'unknown'
   try {

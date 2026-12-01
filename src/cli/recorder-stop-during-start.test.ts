@@ -5,6 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startRecorderDaemon, stopRecorderDaemon } from '../core/turn-recorder/daemon'
+import { stopRequestPath } from '../core/turn-recorder/daemon-stop-request'
 import { recorderDaemonStatus } from '../core/turn-recorder/daemon-transport'
 import { ownerPath, processAlive, type DaemonOwner } from '../core/turn-recorder/daemon-owner'
 
@@ -14,6 +15,7 @@ const STARTUP_STOP_LIMIT_MS = 1_000
 const HOLD_WINDOW_MS = 300
 const NOTHING_RUNNING_LIMIT_MS = 500
 const STALE_REQUEST_AGE_MS = 2_000
+const SEAM_HOLD_MS = 200
 
 let cliBundle: string
 const roots: string[] = []
@@ -201,6 +203,63 @@ describe('a stop that arrives while the recorder daemon is starting', () => {
     expect(await waitForExit(serve, EXIT_BUDGET_MS)).toBe(true)
     expect([serve.exitCode, serve.signalCode]).toEqual([0, null])
   }, 30_000)
+
+  it('returns not_running without withdrawing the request while a launch is still cold-starting', async () => {
+    const { workspace, env, socketPath } = await fixture()
+    const launching = startRecorderDaemon({
+      workspace,
+      scriptPath: cliBundle,
+      env,
+      waitForReady: false,
+      launchedAt: Date.now(),
+      onLaunchStep: async (step) => { if (step === 'before_start_lock') await delay(1_000) }
+    })
+    await delay(50)
+    const stopStartedAt = Date.now()
+    const outcome = await stopRecorderDaemon(workspace, env)
+    expect(outcome).toBe('not_running')
+    expect(Date.now() - stopStartedAt).toBeLessThan(NOTHING_RUNNING_LIMIT_MS)
+    expect(JSON.parse(await readFile(stopRequestPath(socketPath), 'utf8'))).toMatchObject({ pid: null })
+
+    const result = await launching
+    expect(result.started).toBe(false)
+    expect(result.status.running).toBe(false)
+    expect(await readFile(ownerPath(socketPath), 'utf8').catch(() => null)).toBeNull()
+    expect(await socketAnswers(env, workspace)).toBe(false)
+    expect(await readFile(stopRequestPath(socketPath), 'utf8').catch(() => null)).toBeNull()
+  }, 20_000)
+
+  it('stops the daemon when the request lands between claiming the launch and spawning it', async () => {
+    const { workspace, env, socketPath } = await fixture()
+    const lockDir = `${socketPath}.listen.lock`
+    await mkdir(lockDir, { recursive: true, mode: 0o700 })
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: Date.now(), token: 'seam' }))
+    const stopping = (async (): Promise<string> => {
+      await delay(50)
+      return stopRecorderDaemon(workspace, env)
+    })()
+    const launching = startRecorderDaemon({
+      workspace,
+      scriptPath: cliBundle,
+      env,
+      launchedAt: Date.now(),
+      onLaunchStep: async (step) => {
+        if (step !== 'before_spawn') return
+        const deadline = Date.now() + 5_000
+        while (Date.now() < deadline && !await readFile(stopRequestPath(socketPath), 'utf8').catch(() => null)) await delay(10)
+        await delay(SEAM_HOLD_MS)
+      }
+    })
+    const outcome = await stopping
+    await rm(lockDir, { recursive: true, force: true })
+    const launchResult = await launching
+    expect(outcome).toBe('stopped')
+    expect(launchResult.started).toBe(false)
+    await delay(500)
+    expect(await socketAnswers(env, workspace)).toBe(false)
+    expect(await readFile(stopRequestPath(socketPath), 'utf8').catch(() => null)).toBeNull()
+    expect(await readFile(ownerPath(socketPath), 'utf8').catch(() => null)).toBeNull()
+  }, 25_000)
 
   it('reports started:false when its own child leaves before it serves', async () => {
     const { workspace, env, socketPath } = await fixture()

@@ -16,7 +16,7 @@ import {
   PROTOCOL_VERSION, HOOK_EVENT_PATH, RECORDER_VERSION_HEADER, daemonRequest, writeJson, header, readJsonBody, recorderSocketPath
 } from './daemon-transport.js'
 import { ownerPath, type DaemonOwner, processAlive, removeOwnedMarker, pathExists } from './daemon-owner.js'
-import { clearStopRequest, consumeStopRequest } from './daemon-stop-request.js'
+import { clearStopRequest, consumeStopRequest, launchReference } from './daemon-stop-request.js'
 import { serveCaptureRequest } from './daemon-capture.js'
 import { SESSION_CAPTURE_PROTOCOL } from './session-capture-contract.js'
 import { resolveAutoSealQuietThreshold, TEST_AUTO_SEAL_MARKER } from './recorder-stale-open.js'
@@ -71,7 +71,7 @@ export async function listenRecorderDaemon(args: RecorderDaemonListenOptions): P
   const socketPath = recorderSocketPath(enablement.workspaceRoot, args.socketPath
     ? { ...env, SCRY_RECORDER_SOCKET: args.socketPath }
     : env)
-  if (await consumeStopRequest(socketPath, process.pid)) throw new RecorderDaemonStopRequested(socketPath)
+  if (await consumeStopRequest(socketPath, process.pid, launchReference(env))) throw new RecorderDaemonStopRequested(socketPath)
   return withDirectoryLock(`${socketPath}.listen.lock`, () => startRecorderDaemon(args, enablement, socketPath, env))
 }
 
@@ -362,7 +362,7 @@ async function startRecorderDaemon(
       })
     })
     if (!closing) await chmod(socketPath, 0o600)
-    if (!closing && await consumeStopRequest(socketPath, process.pid)) {
+    if (!closing && await consumeStopRequest(socketPath, process.pid, launchReference(env))) {
       await close()
       return handle
     }
