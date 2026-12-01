@@ -429,6 +429,9 @@ fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify({ recordId: n.rec
 
     await vi.waitFor(async () => {
       expect(await readDelivered()).toHaveLength(2)
+      const status = await store.commitNotificationStatus(dataRoot, env)
+      expect(status.notifyBacklog).toBe(0)
+      expect(status.ackedThrough).toBe(2)
     }, { timeout: 5_000, interval: 25 })
 
     const delivered = await readDelivered()
@@ -436,9 +439,6 @@ fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify({ recordId: n.rec
       recordId: committedBeforeRestart[0].recordId,
       sequence: committedBeforeRestart[0].sequence
     })
-    const status = await store.commitNotificationStatus(dataRoot, env)
-    expect(status.notifyBacklog).toBe(0)
-    expect(status.ackedThrough).toBe(2)
 
     expect(await stopRecorderDaemon(root, env, { drainWaitMs: 2_000, sigtermWaitMs: 500, sigkillWaitMs: 500 })).toBe(true)
     expect(await exited).toEqual({ code: 0, signal: null })
