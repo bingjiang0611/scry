@@ -190,9 +190,27 @@ it('concurrent direct listeners have exactly one owner, and the loser cannot rem
 
 it('status probes do not keep an unused daemon alive', async () => {
   const { root, env } = await fixture()
-  const daemon = await listenRecorderDaemon({ workspace: root, env, idleMs: 120 })
+  let idleCloseFired = false
+  let markIdleClose!: () => void
+  const idleCloseEntered = new Promise<void>(resolve => { markIdleClose = resolve })
+  const daemon = await listenRecorderDaemon({
+    workspace: root,
+    env,
+    idleMs: 120,
+    idleCloseProbe: () => {
+      idleCloseFired = true
+      markIdleClose()
+    }
+  })
   try {
-    for (let i = 0; i < 10; i++) { await sleep(30); await recorderDaemonStatus(root, env) }
+    let probes = 0
+    do {
+      await recorderDaemonStatus(root, env)
+      probes++
+      if (!idleCloseFired) await Promise.race([idleCloseEntered, sleep(25)])
+    } while (!idleCloseFired)
+    expect(probes).toBeGreaterThanOrEqual(1)
+    await daemon.closed
     expect(await recorderDaemonStatus(root, env)).toMatchObject({ running: false })
   } finally { await daemon.close() }
 })
@@ -201,15 +219,18 @@ it('a hook arriving while idle update waits keeps its daemon alive', async () =>
   const { root, env } = await fixture()
   let enter!: () => void
   let finish!: () => void
+  let idleUpdateDone!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve })
   const waiting = new Promise<void>(resolve => { finish = resolve })
+  const completed = new Promise<void>(resolve => { idleUpdateDone = resolve })
   const daemon = await listenRecorderDaemon({ workspace: root, env, idleMs: 60,
-    idleUpdate: async () => { enter(); await waiting; return null } })
+    idleUpdate: async () => { enter(); await waiting; queueMicrotask(idleUpdateDone); return null } })
   try {
     await entered
     await sendRecorderDaemonHook({ workspace: root, env, provider: 'pi', event: 'UserPromptSubmit', payload: { session_id: 'new', prompt: 'keep me' } })
     finish()
-    await sleep(100)
+    await completed
+    await new Promise<void>(resolve => setImmediate(resolve))
     expect(await recorderDaemonStatus(root, env)).toMatchObject({ running: true })
   } finally { finish(); await daemon.close() }
 })
