@@ -42,6 +42,7 @@ Record decisions whose rationale would otherwise be lost. Prefer an existing can
 - [038: Keep orchestration decisions, recovery and delivery evidence separate](038-orchestration-decisions-and-delivery.md)
 - [039: Keep login-service ownership separate from daemon liveness](039-daemon-service-lifecycle.md)
 - [040: Keep App archive bodies authoritative when indexing or paging history](040-app-transcript-archive-evidence.md)
+- [041: Honour a stop that arrives before the recorder daemon listens](041-recorder-startup-stop.md)
 
 ## Source comment ratchet
 

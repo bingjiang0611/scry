@@ -16,6 +16,7 @@ import {
   PROTOCOL_VERSION, HOOK_EVENT_PATH, RECORDER_VERSION_HEADER, daemonRequest, writeJson, header, readJsonBody, recorderSocketPath
 } from './daemon-transport.js'
 import { ownerPath, type DaemonOwner, processAlive, removeOwnedMarker, pathExists } from './daemon-owner.js'
+import { clearStopRequest, consumeStopRequest, launchReference } from './daemon-stop-request.js'
 import { serveCaptureRequest } from './daemon-capture.js'
 import { SESSION_CAPTURE_PROTOCOL } from './session-capture-contract.js'
 import { resolveAutoSealQuietThreshold, TEST_AUTO_SEAL_MARKER } from './recorder-stale-open.js'
@@ -56,6 +57,13 @@ interface RecorderDaemonListenOptions {
   idleUpdate?: () => Promise<string | null>
 }
 
+export class RecorderDaemonStopRequested extends Error {
+  constructor(socketPath: string) {
+    super(`recorder daemon stop requested during startup: ${socketPath}`)
+    this.name = 'RecorderDaemonStopRequested'
+  }
+}
+
 export async function listenRecorderDaemon(args: RecorderDaemonListenOptions): Promise<RecorderDaemonHandle> {
   const env = args.env ?? process.env
   const enablement = await recorderEnablement(args.workspace, env)
@@ -63,6 +71,7 @@ export async function listenRecorderDaemon(args: RecorderDaemonListenOptions): P
   const socketPath = recorderSocketPath(enablement.workspaceRoot, args.socketPath
     ? { ...env, SCRY_RECORDER_SOCKET: args.socketPath }
     : env)
+  if (await consumeStopRequest(socketPath, process.pid, launchReference(env))) throw new RecorderDaemonStopRequested(socketPath)
   return withDirectoryLock(`${socketPath}.listen.lock`, () => startRecorderDaemon(args, enablement, socketPath, env))
 }
 
@@ -331,6 +340,7 @@ async function startRecorderDaemon(
       await summaryWarmup
       await Promise.all(deliveryInFlight)
     }).finally(async () => {
+      await clearStopRequest(socketPath)
       const currentOwner = await readJson<DaemonOwner>(markerPath)
       if (currentOwner?.instanceId === instanceId) {
         await rm(socketPath, { force: true })
@@ -352,6 +362,10 @@ async function startRecorderDaemon(
       })
     })
     if (!closing) await chmod(socketPath, 0o600)
+    if (!closing && await consumeStopRequest(socketPath, process.pid, launchReference(env))) {
+      await close()
+      return handle
+    }
     if (!closing) {
       const publish = writeJsonAtomic(markerPath, { ...owner, state: 'running' }, { sync: false })
       startupPublish = publish
@@ -401,7 +415,13 @@ export async function serveRecorderDaemon(args: {
   startupAfterListenProbe?: () => Promise<void> | void
   startupRecoveryProbe?: () => Promise<void> | void
 }): Promise<void> {
-  const handle = await listenRecorderDaemon(args)
+  let handle: RecorderDaemonHandle
+  try {
+    handle = await listenRecorderDaemon(args)
+  } catch (error) {
+    if (error instanceof RecorderDaemonStopRequested) return
+    throw error
+  }
   const isClosing = (): boolean => closingCheckByHandle.get(handle)?.() === true
   const shutdown = (): void => { void handle.close() }
   process.once('SIGTERM', shutdown)

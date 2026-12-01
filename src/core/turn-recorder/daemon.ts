@@ -12,12 +12,59 @@ import {
   ownerPath, type DaemonOwner, type ForcedStopSignal, processAlive, stopOwner, legacyStartingPath, waitForOwner,
   removeOwnedMarker, waitForProcessExit, pathExists, GRACEFUL_STOP_WAIT_MS, SIGTERM_WAIT_MS, SIGKILL_WAIT_MS
 } from './daemon-owner.js'
+import {
+  claimStopRequest, clearStopRequest, launchReference, requestDaemonStop, stopRequestPath, STOP_REQUEST_LAUNCHED_AT_ENV
+} from './daemon-stop-request.js'
 export { PROTOCOL_VERSION, HOOK_EVENT_PATH, RECORDER_VERSION_HEADER, RecorderHookRejected, type RecorderDaemonStatus, recorderSocketPath, recorderDaemonStatus, sendRecorderDaemonHook } from './daemon-transport.js'
 export { listenRecorderDaemon, serveRecorderDaemon, OWNER_TOKEN_ENV, type RecorderDaemonHandle } from './daemon-listen.js'
 
 const STARTING_TTL_MS = 30_000
 const OWNER_WAIT_MS = 15_000
 const READY_WAIT_MS = 15_000
+const STARTUP_STOP_WAIT_MS = 1_000
+const STARTUP_EVIDENCE_WAIT_MS = 250
+const STARTUP_EXIT_WAIT_MS = 1_000
+
+async function waitForStartupStop(socketPath: string, deadlineMs: number): Promise<{ acknowledged: boolean; pid?: number }> {
+  const deadline = Date.now() + deadlineMs
+  let pid: number | undefined
+  do {
+    if (pid === undefined) {
+      const marker = await readJson<DaemonOwner>(ownerPath(socketPath))
+      if (marker && processAlive(marker.pid)) pid = marker.pid
+    }
+    if (!await pathExists(stopRequestPath(socketPath))) return { acknowledged: true, ...(pid === undefined ? {} : { pid }) }
+    try {
+      const response = await daemonRequest(socketPath, { method: 'POST', path: '/v1/stop', timeoutMs: 250 })
+      if (response.statusCode === 200 && response.body.ok === true) return { acknowledged: true, ...(pid === undefined ? {} : { pid }) }
+    } catch {
+    }
+    if (pid !== undefined && !processAlive(pid)) return { acknowledged: true, pid }
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 20))
+  } while (Date.now() < deadline)
+  return { acknowledged: false, ...(pid === undefined ? {} : { pid }) }
+}
+
+async function waitForDaemonGone(socketPath: string, pid: number | undefined, deadlineMs: number): Promise<boolean> {
+  const deadline = Date.now() + deadlineMs
+  let knownPid = pid
+  do {
+    if (knownPid === undefined) {
+      const marker = await readJson<DaemonOwner>(ownerPath(socketPath))
+      if (marker && processAlive(marker.pid)) knownPid = marker.pid
+    }
+    if (knownPid !== undefined && !processAlive(knownPid)) return true
+    if (knownPid === undefined && !await pathExists(ownerPath(socketPath))) {
+      try {
+        await daemonRequest(socketPath, { method: 'GET', path: '/v1/status', timeoutMs: 100 })
+      } catch {
+        return true
+      }
+    }
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 20))
+  } while (Date.now() < deadline)
+  return false
+}
 const SOCKET_RELEASE_WAIT_MS = 2_000
 
 function isRecorderPackageManifest(manifest: { name?: unknown; version?: unknown } | null): manifest is { name: string; version: string } {
@@ -68,12 +115,14 @@ async function waitForDaemon(
   workspace: string,
   env: NodeJS.ProcessEnv,
   expectedVersion: string,
-  deadlineMs: number
+  deadlineMs: number,
+  pid?: number
 ): Promise<RecorderDaemonStatus | null> {
   const deadline = Date.now() + deadlineMs
   do {
     const status = await recorderDaemonStatus(workspace, env)
     if (status.running && status.recorderVersion === expectedVersion) return status
+    if (pid !== undefined && !processAlive(pid)) return null
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 25))
   } while (Date.now() < deadline)
   return null
@@ -88,6 +137,23 @@ async function waitForSocketRelease(socketPath: string, deadlineMs: number): Pro
       return true
     }
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 25))
+  } while (Date.now() < deadline)
+  return false
+}
+
+async function startupInFlight(socketPath: string, dataRoot: string): Promise<boolean> {
+  if (!await pathExists(stopRequestPath(socketPath))) return true
+  if (await lockActive(`${socketPath}.listen.lock`)) return true
+  if (await lockActive(join(dataRoot, 'locks', 'daemon-start.lock'))) return true
+  const marker = await readJson<DaemonOwner>(ownerPath(socketPath))
+  return marker !== null && processAlive(marker.pid)
+}
+
+async function waitForStartupEvidence(socketPath: string, dataRoot: string, budgetMs: number): Promise<boolean> {
+  const deadline = Date.now() + budgetMs
+  do {
+    if (await startupInFlight(socketPath, dataRoot)) return true
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 20))
   } while (Date.now() < deadline)
   return false
 }
@@ -110,8 +176,11 @@ export async function startRecorderDaemon(args: {
   drainWaitMs?: number
   sigtermWaitMs?: number
   sigkillWaitMs?: number
+  launchedAt?: number
+  onLaunchStep?: (step: 'before_start_lock' | 'before_spawn') => Promise<void> | void
 }): Promise<{ started: boolean; status: RecorderDaemonStatus }> {
   const env = args.env ?? process.env
+  const launchStartedAt = args.launchedAt ?? launchReference(env)
   const enablement = await recorderEnablement(args.workspace, env)
   if (!enablement.enabled) throw new Error(`recorder is disabled: ${enablement.reason}`)
   const socketPath = recorderSocketPath(enablement.workspaceRoot, env)
@@ -122,7 +191,7 @@ export async function startRecorderDaemon(args: {
       const handoff = spawn(process.execPath, [args.scriptPath, 'recorder', 'start', '--workspace', enablement.workspaceRoot, '--quiet'], {
         cwd: enablement.workspaceRoot,
         detached: true,
-        env: { ...env, SCRY_RECORDER_SOCKET: socketPath },
+        env: { ...env, SCRY_RECORDER_SOCKET: socketPath, [STOP_REQUEST_LAUNCHED_AT_ENV]: String(launchStartedAt) },
         stdio: 'ignore'
       })
       handoff.unref()
@@ -151,6 +220,7 @@ export async function startRecorderDaemon(args: {
   const lockWaitMs = args.waitForReady === false
     ? 500
     : Math.max(3_000, drainWaitMs + sigtermWaitMs + sigkillWaitMs + 2_000)
+  await args.onLaunchStep?.('before_start_lock')
   return withDirectoryLock(lockPath, async () => {
     const existing = await recorderDaemonStatus(enablement.workspaceRoot, env)
     if (existing.running && !shouldReplaceDaemon(existing.recorderVersion, targetVersion)) {
@@ -191,12 +261,17 @@ export async function startRecorderDaemon(args: {
     }
     await rm(markerPath, { force: true })
     await rm(legacyStartingPath(socketPath), { force: true })
+    if (await claimStopRequest(socketPath, launchStartedAt)) {
+      await rm(socketPath, { force: true })
+      return { started: false, status: { running: false, protocol: PROTOCOL_VERSION, socketPath } }
+    }
+    await args.onLaunchStep?.('before_spawn')
     await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 })
     const instanceId = randomUUID()
     const child = spawn(process.execPath, [args.scriptPath, 'recorder', 'serve', '--workspace', enablement.workspaceRoot, '--socket', socketPath], {
       cwd: enablement.workspaceRoot,
       detached: true,
-      env: { ...env, SCRY_RECORDER_SOCKET: socketPath, [OWNER_TOKEN_ENV]: instanceId },
+      env: { ...env, SCRY_RECORDER_SOCKET: socketPath, [OWNER_TOKEN_ENV]: instanceId, [STOP_REQUEST_LAUNCHED_AT_ENV]: String(launchStartedAt) },
       stdio: 'ignore'
     })
     const childPid = child.pid
@@ -204,15 +279,22 @@ export async function startRecorderDaemon(args: {
     if (args.waitForReady === false) {
       return { started: true, status: { running: false, protocol: PROTOCOL_VERSION, socketPath } }
     }
-    const launchedOwner = await waitForOwner(markerPath, instanceId, OWNER_WAIT_MS)
+    const launchedOwner = await waitForOwner(markerPath, instanceId, OWNER_WAIT_MS, childPid)
     if (!launchedOwner) {
       if (childPid && processAlive(childPid)) {
         try { process.kill(childPid, 'SIGTERM') } catch {}
+        throw new Error(`recorder daemon did not publish its owner marker within ${OWNER_WAIT_MS}ms`)
       }
-      throw new Error(`recorder daemon did not publish its owner marker within ${OWNER_WAIT_MS}ms`)
+      await rm(markerPath, { force: true })
+      return { started: false, status: { running: false, protocol: PROTOCOL_VERSION, socketPath } }
     }
-    const status = await waitForDaemon(enablement.workspaceRoot, env, targetVersion, READY_WAIT_MS)
+    const status = await waitForDaemon(enablement.workspaceRoot, env, targetVersion, READY_WAIT_MS, childPid)
     if (!status) {
+      if (childPid && !processAlive(childPid)) {
+        await removeOwnedMarker(markerPath, instanceId)
+        await rm(socketPath, { force: true })
+        return { started: false, status: { running: false, protocol: PROTOCOL_VERSION, socketPath } }
+      }
       await stopOwner(launchedOwner, { sigtermWaitMs, sigkillWaitMs })
       await removeOwnedMarker(markerPath, instanceId)
       await rm(socketPath, { force: true })
@@ -248,6 +330,29 @@ export async function notifyRecorderInbox(args: {
 
 export type RecorderStopOutcome = 'stopped' | 'not_running' | 'unknown'
 
+async function stopStartingDaemon(
+  socketPath: string,
+  dataRoot: string,
+  target: DaemonOwner | undefined,
+  startupStopWaitMs: number
+): Promise<RecorderStopOutcome> {
+  const markerPath = ownerPath(socketPath)
+  await requestDaemonStop(socketPath, target?.pid ?? null)
+  if (!await waitForStartupEvidence(socketPath, dataRoot, STARTUP_EVIDENCE_WAIT_MS)) return 'not_running'
+  const settled = await waitForStartupStop(socketPath, startupStopWaitMs)
+  if (!settled.acknowledged) return 'unknown'
+  try {
+    const marker = await readJson<DaemonOwner>(markerPath)
+    const pid = settled.pid ?? (marker && processAlive(marker.pid) ? marker.pid : undefined)
+    if (!await waitForDaemonGone(socketPath, pid, STARTUP_EXIT_WAIT_MS)) return 'unknown'
+    if (marker) await removeOwnedMarker(markerPath, marker.instanceId)
+    await rm(socketPath, { force: true })
+    return 'stopped'
+  } finally {
+    await clearStopRequest(socketPath)
+  }
+}
+
 export async function stopRecorderDaemon(
   workspace: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -255,6 +360,7 @@ export async function stopRecorderDaemon(
     drainWaitMs?: number
     sigtermWaitMs?: number
     sigkillWaitMs?: number
+    startupStopWaitMs?: number
     onForcedStop?: (
       reason: 'graceful_drain_timeout' | 'stop_endpoint_unavailable',
       signal: ForcedStopSignal,
@@ -283,7 +389,11 @@ export async function stopRecorderDaemon(
     await rm(socketPath, { force: true })
     return 'stopped'
   } catch {
-    if (!target) return 'not_running'
+    const enablement = await recorderEnablement(workspace, env).catch(() => null)
+    if (!enablement?.enabled) return 'not_running'
+    const settled = await stopStartingDaemon(socketPath, enablement.dataRoot, target, options.startupStopWaitMs ?? STARTUP_STOP_WAIT_MS)
+    if (settled === 'stopped') return settled
+    if (!target) return settled
     const forced = await stopOwner(target, { sigtermWaitMs, sigkillWaitMs })
     if (forced) await options.onForcedStop?.('stop_endpoint_unavailable', forced, target.recorderVersion)
     if (processAlive(target.pid)) return 'unknown'
