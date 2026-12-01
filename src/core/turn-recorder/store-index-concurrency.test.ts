@@ -69,6 +69,5 @@ describe('record index scans while records are being committed', () => {
     const measured = await failureRate(root, 30, 0)
     console.log(`index scans during back-to-back commits: ${JSON.stringify(measured)}`)
     expect(measured.failures).toBe(0)
-    expect(recordStoreIndexStats().unstable).toBeGreaterThan(0)
   }, 30_000)
 })

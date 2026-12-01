@@ -7,13 +7,13 @@ import { unwritableOmissionCodes, unwritableReasonCodes } from '../../shared/tur
 import { invalidRepositoryLocationStatuses } from '../../shared/turn-repository-location.js'
 import { copyRecorderContent } from './content-store.js'
 import { withDirectoryLock, writeJsonAtomic, mkdirDurable, syncDirectory, readJson, appendRotatingLog } from './io.js'
-import { recordFiles, readRecordFile, invalidateRecordIndex, addContentRefs, parseRecordName } from './store-index.js'
+import { recordFiles, readRecordFile, invalidateRecordIndex, addContentRefs, parseRecordName, scanRecords, RecordStoreIndexUnstable } from './store-index.js'
 import { applyRecordContentBudget, recordTransportBytes, RECORDER_TRANSPORT_MAX_BYTES } from './record-content-budget.js'
 import { archiveJournal, readArchiveState, archivePathsOverlap } from './store-archive.js'
 import { nextSequence, reserveSequence } from './sequence-watermark.js'
 import { pruneStaleTemps } from './temp-prune.js'
 import { appendRecordSummary } from './store-summary.js'
-export { recordStoreIndexStats, resetRecordStoreIndex, stableHash, safeKey, findRecordById, recordStoreStamp, readRecordFile, type RecordContentItem, recordContentItems, recordContentItem } from './store-index.js'
+export { recordStoreIndexStats, resetRecordStoreIndex, stableHash, safeKey, findRecordById, recordStoreStamp, readRecordFile, scanRecords, RecordStoreIndexUnstable, type RecordContentItem, recordContentItems, recordContentItem } from './store-index.js'
 export { listRecordSummaries, recordSummaryPath, type RecordSummary } from './store-summary.js'
 export { type RecordCommittedNotification, type CommitNotificationStatus, type CommitNotificationScope, commitNotificationStatus, HOOK_DRAIN_MAX_RECORDS, HOOK_DRAIN_BUDGET_MS, type DrainOptions, type DrainResult, drainCommitNotifications, retryCommitNotifications, redeliverLatestCommitNotification } from './store-notifications.js'
 export { type ArchiveState, readArchiveState, type ArchiveOptions, archiveRecords } from './store-archive.js'
@@ -61,7 +61,9 @@ export async function commitRecord(
     if (await archiveJournal(dataRoot)) {
       throw new Error('pending archive must be resumed before committing another record')
     }
-    const files = await recordFiles(dataRoot, { bypassIndex: true })
+    const scan = await scanRecords(dataRoot, { bypassIndex: true })
+    if (!scan.stable) throw new RecordStoreIndexUnstable('allocating the next sequence for a commit')
+    const files = scan.entries
     const duplicate = files.find((file) => file.recordId === draft.recordId)
     if (duplicate) {
       return { status: 'duplicate' as const, record: await readRecordFile(join(dataRoot, 'records', duplicate.name)) }
@@ -264,8 +266,9 @@ export async function recentRecordVersions(
 export async function verifyStore(
   dataRoot: string,
   onRecord?: (record: AgentTurnRecord) => void
-): Promise<{ ok: boolean; records: number; errors: string[]; archivedThrough: number; maxSequence: number }> {
-  const files = await recordFiles(dataRoot, { bypassIndex: true })
+): Promise<{ ok: boolean; records: number; errors: string[]; archivedThrough: number; maxSequence: number; stable: boolean }> {
+  const scan = await scanRecords(dataRoot, { bypassIndex: true })
+  const files = scan.entries
   const errors: string[] = []
   let archivedThrough = 0
   try {
@@ -296,7 +299,7 @@ export async function verifyStore(
     }
     onRecord?.(record)
   }
-  return { ok: errors.length === 0, records: files.length, errors, archivedThrough, maxSequence: files.at(-1)?.sequence ?? 0 }
+  return { ok: errors.length === 0, records: files.length, errors, archivedThrough, maxSequence: files.at(-1)?.sequence ?? 0, stable: scan.stable }
 }
 
 const EMPTY_HEALTH: RecorderHealth = {

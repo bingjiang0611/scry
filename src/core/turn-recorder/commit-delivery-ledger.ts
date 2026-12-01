@@ -1,7 +1,7 @@
 import { opendir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { syncDirectory, writeJsonAtomic } from './io.js'
-import { parseRecordName, recordFiles, stableHash } from './store-index.js'
+import { parseRecordName, recordFiles, stableHash, scanRecords, RecordStoreIndexUnstable } from './store-index.js'
 import { readArchiveState } from './store-archive.js'
 import { COMMIT_NOTIFICATION_MAX_FAILURES, type CommitHookState, type CommitNotificationFailure, commitHookStatePath, deadLetterDirectory, readCommitHookAck, readDeadLetter, readNotificationObject, recordName, validFailure } from './commit-delivery-state.js'
 
@@ -196,8 +196,14 @@ export class UnresolvedDeliveryPrefixError extends Error {
   }
 }
 
-async function walkAck(dataRoot: string, state: CommitHookState, floor: number, persistHoles: boolean): Promise<void> {
-  let live: Set<number> | undefined
+async function walkAck(
+  dataRoot: string,
+  state: CommitHookState,
+  floor: number,
+  persistHoles: boolean,
+  liveSequences: Set<number> | undefined
+): Promise<void> {
+  let live = liveSequences
   for (let sequence = Math.max(state.ackedThrough, floor) + 1; sequence <= (state.processedThrough ?? state.ackedThrough); sequence++) {
     const outcome = await readOutcome(dataRoot, state.hookFingerprint, sequence)
     if (outcome) {
@@ -205,15 +211,24 @@ async function walkAck(dataRoot: string, state: CommitHookState, floor: number, 
       state.ackedThrough = sequence
       continue
     }
-    live ??= new Set((await recordFiles(dataRoot, { bypassIndex: true })).map(file => file.sequence))
+    if (!live) {
+      const scan = await scanRecords(dataRoot, { bypassIndex: true })
+      if (!scan.stable) throw new RecordStoreIndexUnstable(`deciding whether sequence ${sequence} still has a record`)
+      live = new Set(scan.entries.map(file => file.sequence))
+    }
     if (live.has(sequence)) throw new UnresolvedDeliveryPrefixError(sequence)
     if (persistHoles) await recordAbsent(dataRoot, state.hookFingerprint, sequence)
     state.ackedThrough = sequence
   }
 }
 
-export async function advanceAck(dataRoot: string, state: CommitHookState, floor: number): Promise<void> {
-  await walkAck(dataRoot, state, floor, true)
+export async function advanceAck(
+  dataRoot: string,
+  state: CommitHookState,
+  floor: number,
+  liveSequences?: Set<number>
+): Promise<void> {
+  await walkAck(dataRoot, state, floor, true, liveSequences)
 }
 
 export async function finishReplay(dataRoot: string, fingerprint: string, outcome: DeliveryOutcome): Promise<void> {
@@ -241,7 +256,9 @@ export async function requeueDeadLetters(dataRoot: string, fingerprint: string, 
 }
 
 export async function requeueLostOutcome(dataRoot: string, fingerprint: string, sequence: number): Promise<boolean> {
-  const file = (await recordFiles(dataRoot, { bypassIndex: true })).find(candidate => candidate.sequence === sequence)
+  const scan = await scanRecords(dataRoot, { bypassIndex: true })
+  if (!scan.stable) throw new RecordStoreIndexUnstable(`checking whether sequence ${sequence} still has a record`)
+  const file = scan.entries.find(candidate => candidate.sequence === sequence)
   if (!file) return false
   if (await readOutcome(dataRoot, fingerprint, sequence)) throw new Error(`sequence ${sequence} already has a delivery outcome`)
   await saveOutcome(dataRoot, fingerprint, { sequence, recordId: file.recordId, status: 'replay', requestedAt: new Date(Date.now()).toISOString() })
@@ -296,7 +313,11 @@ export async function ledgerStatus(dataRoot: string, fingerprint: string, state:
   }
   if (state.queueVersion === 2 && state.processedThrough > (state.ackedThrough ?? 0)) {
     const probe: CommitHookState = { schemaVersion: 1, hookFingerprint: fingerprint, ackedThrough: state.ackedThrough ?? 0, processedThrough: state.processedThrough }
-    await walkAck(dataRoot, probe, (await readArchiveState(dataRoot))?.archivedThrough ?? 0, false)
+    try {
+      await walkAck(dataRoot, probe, (await readArchiveState(dataRoot))?.archivedThrough ?? 0, false, undefined)
+    } catch (error) {
+      if (!(error instanceof RecordStoreIndexUnstable)) throw error
+    }
   }
   return { notifyBacklog: fresh.length - knownBeyondProgress + retryCount,
     outcomeCount, retryCount, retries, failure, deadLetterCount, deadLetters: dead, absent: await readAbsentSequences(dataRoot, fingerprint) }
