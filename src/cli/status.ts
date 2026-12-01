@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import type { ProviderId } from '../shared/provider.js'
 import { resolveRecorderEnablement } from '../core/turn-recorder/config.js'
+import { generationContinuity } from '../core/turn-recorder/generation-continuity.js'
 import { resolveCommitHookActivation, type CommitHookActivation } from '../core/turn-recorder/commit-hook-grant.js'
 import { readProviderActivity, type ProviderActivityFile } from '../core/turn-recorder/provider-activity.js'
 import {
@@ -50,6 +51,7 @@ export interface WorkspaceStatusReport {
          * is untouched; this is here because a skipped session would otherwise look like quiet work.
          */
         suspendedSessions: number
+        generationGaps: number
       }
   providers: ProviderStatusRow[]
   trustEvidence: string
@@ -134,7 +136,8 @@ export async function workspaceStatus(
       dataRoot: enablement.dataRoot,
       openTurnsPending: health.pendingCount + health.openTurns,
       staleOpenTurns: health.staleOpenTurns,
-      suspendedSessions: health.suspendedSessions ?? 0
+      suspendedSessions: health.suspendedSessions ?? 0,
+      generationGaps: (await generationContinuity(enablement.dataRoot)).generations
     },
     providers,
     trustEvidence: TRUST_UNOBSERVABLE,

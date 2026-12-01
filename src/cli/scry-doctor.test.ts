@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { RECORDER_VERSION } from '../core/turn-recorder/store'
 import { handleRecorderHook } from '../core/turn-recorder/recorder'
+import { recorderQuarantineIndexPath, recorderSessionRoot, recorderTurnRoot } from '../core/turn-recorder/runtime-state'
 import { runScryCli } from './scry'
 import { initWorkspace, integrationsRepair } from './workspace-init'
 import { roots, workspace, captureStdout, gitWorkspace } from './scry.test-fixture.js'
@@ -17,7 +18,7 @@ describe('scry doctor schema and exit codes', () => {
     const report = JSON.parse(stdout.text()) as Record<string, any>
     expect(report).toMatchObject({ schemaVersion: 1, status: 'healthy', healthy: true, enabled: true })
     expect(report.checks.map((check: any) => check.id)).toEqual([
-      'recorder.enabled', 'repositories.depth', 'hook.skips', 'hook.userBridgeSkips', 'commitHook.delivery', 'store.integrity', 'records.sequence', 'turns.pending', 'hook.script', 'turns.stale', 'recorder.version', 'recorder.lastError'
+      'recorder.enabled', 'repositories.depth', 'hook.skips', 'hook.userBridgeSkips', 'commitHook.delivery', 'store.integrity', 'records.sequence', 'turns.pending', 'hook.script', 'turns.stale', 'turns.generations', 'recorder.version', 'recorder.lastError'
     ])
     expect(report.checks.every((check: any) => check.status === 'pass')).toBe(true)
     expect(report.recorderVersion).toBe(RECORDER_VERSION)
@@ -154,6 +155,43 @@ describe('scry doctor schema and exit codes', () => {
     expect(stale.detail).toContain('termination unconfirmed')
     expect(report.staleOpenTurns).toMatchObject([{ provider: 'claude', sessionId: 'stale-1' }])
     expect(report.health.pendingCount).toBe(0)
+  })
+
+  it('记录的 generation 有缺口时列出缺口和本地成因，并且只读', async () => {
+    const root = await workspace()
+    for (const minute of [0, 2]) {
+      await handleRecorderHook({
+        provider: 'claude',
+        event: 'UserPromptSubmit',
+        workspace: root,
+        payload: { session_id: 'gapped', timestamp: `2026-07-19T12:0${minute}:00.000Z`, prompt: 'x' }
+      })
+      await handleRecorderHook({
+        provider: 'claude',
+        event: 'Stop',
+        workspace: root,
+        payload: { session_id: 'gapped', timestamp: `2026-07-19T12:0${minute}:05.000Z` }
+      })
+    }
+    const dataRoot = join(root, '.scry')
+    const names = (await readdir(join(dataRoot, 'records'))).sort()
+    const second = join(dataRoot, 'records', names[1]!)
+    await writeFile(second, JSON.stringify({ ...JSON.parse(await readFile(second, 'utf8')), generation: 5 }))
+    await rm(join(dataRoot, 'records-summary.json'), { force: true })
+    const sessionDir = recorderSessionRoot(dataRoot, 'claude', 'gapped')
+    await mkdir(join(sessionDir, 'quarantine-index'), { recursive: true })
+    await writeFile(recorderQuarantineIndexPath(sessionDir), JSON.stringify(['00000002']))
+    await mkdir(recorderTurnRoot(sessionDir, 3), { recursive: true })
+
+    const stdout = captureStdout()
+    await expect(runScryCli(['doctor', '--workspace', root])).resolves.toBe(0)
+    const report = JSON.parse(stdout.text()) as Record<string, any>
+    const check = report.checks.find((c: any) => c.id === 'turns.generations')
+    expect(check.status).toBe('warn')
+    expect(check.detail).toContain('2 (quarantined)')
+    expect(check.detail).toContain('3 (turn_state_present)')
+    expect(check.detail).toContain('4 (no_local_trace)')
+    expect(report.generationGaps).toMatchObject({ sessions: 1, generations: 3 })
   })
 
   it('缺少配置退出 3，sentinel 关闭退出 2', async () => {

@@ -163,6 +163,16 @@
 - `status !== 'available'` 时，`durationMs` 是下限而不是完整时长；turns summary 的 `wall` 同时给出 `exactEndTurns` / `boundedEndTurns` / `unknownEndEvidenceTurns`。看板的用户等待区间应从 `completedAt` 之后开始。
 - 超出轮次窗口的时间戳（早于 `startedAt`、或超出本地时钟 60s 以上）不被信任，会退到下一个可信来源。
 
+## generation 连续性诊断（只读）
+
+generation 由本地开始路径发放，所以“某个 session 的已提交记录里缺了哪几个 generation”是本地可确定的事实。`doctor` 的 `turns.generations` 检查和 `status` 的 `recorder.generationGaps`（只给总数）报告它：
+
+- `quarantined`：该 generation 在隔离索引里，状态被保存下来了。
+- `turn_state_present`：该 generation 的运行时目录还在，但没有提交记录——开始了，没走到记录。
+- `no_local_trace`：本地什么都没有。可能是从未开始，也可能是状态已被清理；这一项**不判断**是哪一种。
+
+它只说本地能看见的：不推断上传端或消费端收到了什么，也不因为缺口就声称丢失。每个 session 最多列 10 个缺口、总共最多列 20 个 session，`more` 给出被省略的数量；其余只计数。诊断本身不改状态（不 reconcile 隔离项、不写 health），最多顺带重建派生的 `records-summary.json` 缓存。
+
 ## 首轮 Diff 的 `partial`（`baseline_after_turn_start`）证据规则
 
 会话认领路径（如 `always-dir` 首问重放）默认会给本轮 `diff` 标上 `partial` + `baseline_after_turn_start`。只有同时满足以下四项证据，收尾时才去掉该 `partial` 标记：
