@@ -246,6 +246,8 @@ export async function notifyRecorderInbox(args: {
   }
 }
 
+export type RecorderStopOutcome = 'stopped' | 'not_running' | 'unknown'
+
 export async function stopRecorderDaemon(
   workspace: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -259,36 +261,34 @@ export async function stopRecorderDaemon(
       fromVersion?: string
     ) => Promise<void> | void
   } = {}
-): Promise<boolean> {
+): Promise<RecorderStopOutcome> {
   const socketPath = recorderSocketPath(workspace, env)
+  const markerPath = ownerPath(socketPath)
   const drainWaitMs = options.drainWaitMs ?? GRACEFUL_STOP_WAIT_MS
   const sigtermWaitMs = options.sigtermWaitMs ?? SIGTERM_WAIT_MS
   const sigkillWaitMs = options.sigkillWaitMs ?? SIGKILL_WAIT_MS
+  const recorded = await readJson<DaemonOwner>(markerPath)
+  if (recorded?.pid === process.pid) return 'unknown'
+  const target = recorded && processAlive(recorded.pid) ? recorded : undefined
   try {
     const response = await daemonRequest(socketPath, { method: 'POST', path: '/v1/stop', timeoutMs: 2_000 })
-    if (response.statusCode !== 200 || response.body.ok !== true) return false
-    const markerPath = ownerPath(socketPath)
-    const marker = await readJson<DaemonOwner>(markerPath)
-    if (marker && marker.pid !== process.pid) {
-      if (!await waitForProcessExit(marker.pid, drainWaitMs)) {
-        const forced = await stopOwner(marker, { sigtermWaitMs, sigkillWaitMs })
-        if (forced) await options.onForcedStop?.('graceful_drain_timeout', forced, marker.recorderVersion)
-      }
-      if (!processAlive(marker.pid)) {
-        await removeOwnedMarker(markerPath, marker.instanceId)
-        await rm(socketPath, { force: true })
-      }
+    if (response.statusCode !== 200 || response.body.ok !== true) return target ? 'unknown' : 'not_running'
+    if (!target) return 'unknown'
+    if (!await waitForProcessExit(target.pid, drainWaitMs)) {
+      const forced = await stopOwner(target, { sigtermWaitMs, sigkillWaitMs })
+      if (forced) await options.onForcedStop?.('graceful_drain_timeout', forced, target.recorderVersion)
     }
-    return true
-  } catch {
-    const markerPath = ownerPath(socketPath)
-    const marker = await readJson<DaemonOwner>(markerPath)
-    if (!marker || marker.pid === process.pid || !processAlive(marker.pid)) return false
-    const forced = await stopOwner(marker, { sigtermWaitMs, sigkillWaitMs })
-    if (forced) await options.onForcedStop?.('stop_endpoint_unavailable', forced, marker.recorderVersion)
-    if (processAlive(marker.pid)) return false
-    await removeOwnedMarker(markerPath, marker.instanceId)
+    if (processAlive(target.pid)) return 'unknown'
+    await removeOwnedMarker(markerPath, target.instanceId)
     await rm(socketPath, { force: true })
-    return true
+    return 'stopped'
+  } catch {
+    if (!target) return 'not_running'
+    const forced = await stopOwner(target, { sigtermWaitMs, sigkillWaitMs })
+    if (forced) await options.onForcedStop?.('stop_endpoint_unavailable', forced, target.recorderVersion)
+    if (processAlive(target.pid)) return 'unknown'
+    await removeOwnedMarker(markerPath, target.instanceId)
+    await rm(socketPath, { force: true })
+    return 'stopped'
   }
 }

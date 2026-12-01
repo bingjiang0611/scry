@@ -190,7 +190,7 @@ it('exits naturally without forced stop when /v1/stop arrives during startup fin
     const elapsedAfterReleaseMs = Date.now() - releaseAt
 
     expect(stderr).toBe('')
-    expect(stopped).toBe(true)
+    expect(stopped).toBe('stopped')
     expect(forcedStops).toEqual([])
     expect(exit).toEqual({ code: 0, signal: null })
     expect(elapsedAfterReleaseMs).toBeLessThan(1_500)
@@ -313,7 +313,7 @@ it('yields immediately when /v1/stop arrives during serveRecorderDaemon startup 
     const elapsedMs = Date.now() - stopStartedAt
 
     expect(stderr).toBe('')
-    expect(stopped).toBe(true)
+    expect(stopped).toBe('stopped')
     expect(forcedStops).toEqual([])
     expect(exit).toEqual({ code: 0, signal: null })
     expect(elapsedMs).toBeLessThan(1_500)
@@ -440,7 +440,7 @@ fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify({ recordId: n.rec
       sequence: committedBeforeRestart[0].sequence
     })
 
-    expect(await stopRecorderDaemon(root, env, { drainWaitMs: 2_000, sigtermWaitMs: 500, sigkillWaitMs: 500 })).toBe(true)
+    expect(await stopRecorderDaemon(root, env, { drainWaitMs: 2_000, sigtermWaitMs: 500, sigkillWaitMs: 500 })).toBe('stopped')
     expect(await exited).toEqual({ code: 0, signal: null })
     expect(stderr).toBe('')
   } finally {
