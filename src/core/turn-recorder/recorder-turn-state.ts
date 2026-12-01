@@ -78,7 +78,7 @@ async function beginRepositoryCapture(
   excludedPaths: string[]
 ): Promise<GitTurnDiffCapture> {
   try {
-    return await beginGitTurnDiff(repository, 5_000, captureDir, excludedPaths)
+    return await beginGitTurnDiff(repository, 5_000, captureDir, excludedPaths, false, undefined, { skipLocationSample: true })
   } catch (error) {
     const reason = reasonOf(error)
     return {

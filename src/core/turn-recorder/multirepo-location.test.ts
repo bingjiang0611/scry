@@ -3,8 +3,16 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { TurnDiffSnapshot } from '../../shared/trace.js'
+import { NOT_SAMPLED_REPOSITORY_LOCATION } from '../../shared/turn-repository-location.js'
+import { validateAgentTurnRecord } from '../../shared/turn-record.js'
 import { beginGitTurnDiff, finishGitTurnDiff } from './git.js'
-import { resetGitRepositoryLocationCache, sampleGitRepositoryLocation } from './git-repository-location.js'
+import {
+  populateChangedRepositoryLocations,
+  resetGitRepositoryLocationCache,
+  sampleGitRepositoryLocation,
+  type GitRepositoryStart
+} from './git-repository-location.js'
 import { handleRecorderHook } from './recorder.js'
 import { collectTurnDiffs } from './recorder-segment-diff.js'
 import { listRecords } from './store.js'
@@ -38,8 +46,8 @@ afterEach(() => {
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true })
 })
 
-describe('multi-repository location completeness and post-diff retry budget', () => {
-  it('observes remotes for all 20 repositories even when start sampling drops every repo and only 2 change', async () => {
+describe('changed-repository-only location reading', () => {
+  it('reads location only for changed repos and marks unchanged repos not_sampled without start sampling', async () => {
     const base = mkdtempSync(join(tmpdir(), 'scry-multirepo-20-'))
     tempDirs.push(base)
     const ws = join(base, 'ws')
@@ -58,7 +66,7 @@ describe('multi-repository location completeness and post-diff retry budget', ()
       repoDirs.push(repoDir)
     }
 
-    vi.mocked(sampleGitRepositoryLocation).mockImplementation(() => () => ({}))
+    vi.mocked(sampleGitRepositoryLocation).mockClear()
     await handleRecorderHook({
       workspace: ws,
       provider: 'codex',
@@ -68,7 +76,7 @@ describe('multi-repository location completeness and post-diff retry budget', ()
     })
 
     writeFileSync(join(repoDirs[0], 'file.txt'), 'edited-0\n')
-    writeFileSync(join(repoDirs[1], 'file.txt'), 'edited-1\n')
+    writeFileSync(join(repoDirs[19], 'file.txt'), 'edited-19\n')
 
     await handleRecorderHook({
       workspace: ws,
@@ -78,30 +86,165 @@ describe('multi-repository location completeness and post-diff retry budget', ()
       deferDelivery: true
     })
 
+    expect(vi.mocked(sampleGitRepositoryLocation)).not.toHaveBeenCalled()
+
     const records = await listRecords(join(ws, '.scry'))
     expect(records).toHaveLength(1)
+    expect(validateAgentTurnRecord(records[0]).ok).toBe(true)
     const diffs = records[0].diff.value ?? []
     expect(diffs).toHaveLength(20)
+
     const changed = diffs.filter(d => d.files.length > 0)
+    const unchanged = diffs.filter(d => d.files.length === 0)
     expect(changed).toHaveLength(2)
-    for (const diff of diffs) {
+    expect(unchanged).toHaveLength(18)
+
+    for (const diff of changed) {
       expect(diff.repositoryLocation?.remoteStatus).toBe('observed')
-      expect(diff.repositoryLocation?.remote).toMatch(/^example\.invalid\/group\/repo-\d+$/)
+      expect(diff.repositoryLocation?.remote).toMatch(/^example\.invalid\/group\/repo-(?:0|19)$/)
+      expect(diff.repositoryLocation?.branch).toBe('main')
       expect(diff.repositoryLocation?.branchStatus).toBe('observed')
       expect(diff.repositoryLocation?.commitStatus).toBe('observed')
+      expect(diff.repositoryLocation?.branchAfter).toBe('main')
+      expect(diff.repositoryLocation?.commitAfter).toMatch(/^[0-9a-f]{40}$/)
+    }
+    for (const diff of unchanged) {
+      expect(diff.repositoryLocation).toEqual(NOT_SAMPLED_REPOSITORY_LOCATION)
     }
   })
 
-  it('starts the 500ms remote retry budget after diff computation finishes even when diff takes >500ms', async () => {
+  it('applies the 32-repository cap after filtering to changed repositories in a 40-repo workspace', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'scry-multirepo-40-'))
+    tempDirs.push(base)
+    const ws = join(base, 'ws')
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'scry.config.json'), JSON.stringify({
+      schemaVersion: 1,
+      enabled: true,
+      workspaceId: 'multirepo-40',
+      repositories: { mode: 'discover-nested-git', maxDepth: 2 }
+    }))
+
+    const repoDirs: string[] = []
+    for (let i = 0; i < 40; i++) {
+      const repoDir = join(ws, `repo-${String(i).padStart(2, '0')}`)
+      initRepo(repoDir, `git@example.invalid:group/repo-${i}.git`)
+      repoDirs.push(repoDir)
+    }
+
+    await handleRecorderHook({
+      workspace: ws,
+      provider: 'codex',
+      event: 'UserPromptSubmit',
+      payload: { session_id: 'multi-40-s1', prompt: 'edit repos 5..39', cwd: ws },
+      deferDelivery: true
+    })
+
+    for (let i = 5; i < 40; i++) {
+      writeFileSync(join(repoDirs[i], 'file.txt'), `edited-${i}\n`)
+    }
+
+    await handleRecorderHook({
+      workspace: ws,
+      provider: 'codex',
+      event: 'Stop',
+      payload: { session_id: 'multi-40-s1', cwd: ws },
+      deferDelivery: true
+    })
+
+    const [record] = await listRecords(join(ws, '.scry'))
+    expect(validateAgentTurnRecord(record).ok).toBe(true)
+    const diffs = record.diff.value ?? []
+    expect(diffs).toHaveLength(40)
+    const changed = diffs.filter(d => d.files.length > 0)
+    const unchanged = diffs.filter(d => d.files.length === 0)
+    expect(changed).toHaveLength(35)
+    expect(unchanged).toHaveLength(5)
+    expect(changed.filter(d => d.repositoryLocation?.remoteStatus === 'observed')).toHaveLength(32)
+    expect(changed.filter(d => d.repositoryLocation?.remoteStatus === 'not_sampled')).toHaveLength(3)
+    for (const diff of unchanged) {
+      expect(diff.repositoryLocation).toEqual(NOT_SAMPLED_REPOSITORY_LOCATION)
+    }
+  }, 30_000)
+
+  it('isolates a single slow repository timeout without blocking or degrading other changed repositories', async () => {
+    const now = new Date().toISOString()
+    const makeSnapshot = (root: string, changed: boolean): TurnDiffSnapshot => ({
+      version: 1,
+      status: 'captured',
+      files: changed ? [{ path: 'file.txt', added: 1, deleted: 0, change: 'modified' }] : [],
+      repoRoot: root,
+      requestedRoot: root,
+      beforeAt: now,
+      afterAt: now,
+      captureMs: 1,
+      cleanup: 'ok'
+    })
+    const commit = 'a'.repeat(40)
+    const snapshots = [
+      makeSnapshot('/ws/slow-repo', true),
+      makeSnapshot('/ws/fast-repo', true),
+      makeSnapshot('/ws/unchanged-repo', false)
+    ]
+    const starts = new Map<string, GitRepositoryStart>([
+      ['/ws/slow-repo', { head: commit, branchHead: 'main' }],
+      ['/ws/fast-repo', { head: commit, branchHead: 'main' }],
+      ['/ws/unchanged-repo', { head: commit, branchHead: 'main' }]
+    ])
+
+    const startedAt = Date.now()
+    const located = await populateChangedRepositoryLocations(snapshots, starts, {
+      perRepositoryMs: 60,
+      readLocation: async (repoRoot, timeoutMs) => {
+        if (repoRoot === '/ws/slow-repo') {
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, timeoutMs)
+            timer.unref()
+          })
+          return { remoteStatus: 'unavailable' }
+        }
+        return {
+          remote: 'example.invalid/group/fast-repo',
+          remoteStatus: 'observed',
+          branch: 'main',
+          branchStatus: 'observed',
+          commit,
+          commitStatus: 'observed'
+        }
+      }
+    })
+    const elapsedMs = Date.now() - startedAt
+
+    expect(elapsedMs).toBeLessThan(1_000)
+    expect(located[0].repositoryLocation).toMatchObject({
+      remoteStatus: 'unavailable',
+      branch: 'main',
+      branchStatus: 'observed',
+      commitBefore: commit,
+      commitStatus: 'observed'
+    })
+    expect(located[1].repositoryLocation).toEqual({
+      remote: 'example.invalid/group/fast-repo',
+      remoteStatus: 'observed',
+      branch: 'main',
+      branchStatus: 'observed',
+      commitBefore: commit,
+      commitStatus: 'observed',
+      branchAfter: 'main',
+      commitAfter: commit
+    })
+    expect(located[2].repositoryLocation).toEqual(NOT_SAMPLED_REPOSITORY_LOCATION)
+  })
+
+  it('populates changed repository location after diff computation even when diff takes >500ms', async () => {
     const base = mkdtempSync(join(tmpdir(), 'scry-slow-diff-retry-'))
     tempDirs.push(base)
     const ws = join(base, 'ws')
     initRepo(ws, 'git@example.invalid:group/slow-repo.git')
     mkdirSync(join(ws, '.scry'), { recursive: true })
 
-    vi.mocked(sampleGitRepositoryLocation).mockReturnValueOnce(() => ({}))
-    const capture = await beginGitTurnDiff(ws)
-    expect(capture.repositoryStart?.remote).toBeUndefined()
+    const capture = await beginGitTurnDiff(ws, undefined, undefined, [], false, undefined, { skipLocationSample: true })
+    expect(capture.repositoryStart).toBeUndefined()
 
     writeFileSync(join(ws, 'file.txt'), 'changed-after-start\n')
     const realFinish = (await vi.importActual<typeof import('./git.js')>('./git.js')).finishGitTurnDiff
@@ -156,5 +299,60 @@ describe('multi-repository location completeness and post-diff retry budget', ()
     expect(collected.diffs[0].files).toHaveLength(1)
     expect(collected.diffs[0].repositoryLocation?.remoteStatus).toBe('observed')
     expect(collected.diffs[0].repositoryLocation?.remote).toBe('example.invalid/group/slow-repo')
+  })
+
+  it('marks start branch and commit unavailable instead of substituting end values after a mid-turn branch switch', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'scry-midturn-switch-'))
+    tempDirs.push(base)
+    const ws = join(base, 'ws')
+    initRepo(ws, 'git@example.invalid:group/switch-repo.git')
+    const startCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ws, encoding: 'utf8' }).trim()
+
+    execFileSync('git', ['checkout', '-q', '-b', 'feature/mid-turn'], { cwd: ws })
+    writeFileSync(join(ws, 'file.txt'), 'committed-on-feature\n')
+    execFileSync('git', ['add', 'file.txt'], { cwd: ws })
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'feature'], { cwd: ws })
+    const endCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ws, encoding: 'utf8' }).trim()
+    expect(endCommit).not.toBe(startCommit)
+
+    const now = new Date().toISOString()
+    const snapshot: TurnDiffSnapshot = {
+      version: 1,
+      status: 'captured',
+      files: [{ path: 'file.txt', added: 1, deleted: 1, change: 'modified' }],
+      repoRoot: ws,
+      requestedRoot: ws,
+      beforeAt: now,
+      afterAt: now,
+      captureMs: 1,
+      cleanup: 'ok'
+    }
+
+    const [withoutStart] = await populateChangedRepositoryLocations([snapshot], new Map())
+    expect(withoutStart.repositoryLocation).toEqual({
+      remote: 'example.invalid/group/switch-repo',
+      remoteStatus: 'observed',
+      branchStatus: 'unavailable',
+      commitStatus: 'unavailable',
+      branchAfter: 'feature/mid-turn',
+      commitAfter: endCommit
+    })
+    expect(withoutStart.repositoryLocation?.branch).toBeUndefined()
+    expect(withoutStart.repositoryLocation?.commitBefore).toBeUndefined()
+
+    const [withStart] = await populateChangedRepositoryLocations(
+      [snapshot],
+      new Map([[ws, { head: startCommit, branchHead: 'main' }]])
+    )
+    expect(withStart.repositoryLocation).toEqual({
+      remote: 'example.invalid/group/switch-repo',
+      remoteStatus: 'observed',
+      branch: 'main',
+      branchStatus: 'observed',
+      commitBefore: startCommit,
+      commitStatus: 'observed',
+      branchAfter: 'feature/mid-turn',
+      commitAfter: endCommit
+    })
   })
 })

@@ -56,6 +56,7 @@ export async function holdSeal(
     const started = Date.now()
     try {
       const snapshot = await snapshotSessionNetDiff({ ...capture, opChain: undefined, finishPromise: undefined }, undefined, {
+        deferRepositoryLocation: true,
         patchExcludeBasenames: enablement.config.capture.patchExcludeBasenames,
         diffExclude: [...(enablement.config.capture.diffExclude ?? []), ...(open.capture?.diffExclude ?? [])],
         completePatches: true,
