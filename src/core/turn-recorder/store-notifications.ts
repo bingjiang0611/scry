@@ -2,6 +2,7 @@ import { recordUploadEnvironment } from './commit-environment.js'
 import { createHash } from 'node:crypto'
 import { type CommitHookResult, configuredCommitHook, configuredCommitHookFingerprint, invokeCommitHook } from './commit-hook-process.js'
 import { readFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { isAbsolute, join } from 'node:path'
 import { type AgentTurnRecord } from '../../shared/turn-record.js'
 import { appendRotatingLog, withDirectoryLock } from './io.js'
@@ -76,6 +77,7 @@ export async function commitNotificationStatus(dataRoot: string, env: NodeJS.Pro
 }
 
 export const HOOK_DRAIN_MAX_RECORDS = 8
+export const DRAIN_BUSY_BACKOFF_MS = [5, 15, 45]
 export const HOOK_DRAIN_BUDGET_MS = 1_500
 
 export interface CommitNotificationScope {
@@ -104,6 +106,18 @@ export async function drainCommitNotifications(
   dataRoot: string,
   env: NodeJS.ProcessEnv = process.env,
   options: DrainOptions = {}
+): Promise<DrainResult> {
+  for (let retry = 0; ; retry++) {
+    const result = await drainOnce(dataRoot, env, options)
+    if (!result.recordStoreBusy || retry >= DRAIN_BUSY_BACKOFF_MS.length) return result
+    await sleep(DRAIN_BUSY_BACKOFF_MS[retry])
+  }
+}
+
+async function drainOnce(
+  dataRoot: string,
+  env: NodeJS.ProcessEnv,
+  options: DrainOptions
 ): Promise<DrainResult> {
   const fingerprint = configuredCommitHookFingerprint(env)
   const pendingCount = async () => (await commitNotificationStatus(dataRoot, env)).notifyBacklog
