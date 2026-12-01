@@ -193,6 +193,7 @@ it.each(['capture', 'hook'] as const)(
   })
   const records = await listRecords(f.options.dataDir)
   expect(records).toHaveLength(1)
+  expect(records[0].diff.status).toBe('partial')
   expect(await io.readJson(f.openPath)).toBeNull()
   expect(records[0].diff.value?.some(snapshot => snapshot.status === 'unavailable' && snapshot.reason === 'no_baseline')).toBe(true)
 })
