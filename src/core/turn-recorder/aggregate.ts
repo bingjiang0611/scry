@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { captureToolContent, isFullToolContentPolicy, sanitizeToolEvents, type ToolContentPolicy } from './tool-content.js'
 import { isOverviewToolErrorEvent } from '../../shared/logical-calls.js'
 import { deriveModelTiming } from '../../shared/model-timing.js'
-import { providerDangerCoverage } from '../../shared/provider.js'
+import { providerDangerCoverage, providerUsageCoverage, type ProviderId } from '../../shared/provider.js'
 import { providerUsageResultEvents } from '../../shared/result-timing.js'
 import { HOOK_DELIVERY_STAGE, type TraceEvent } from '../../shared/trace.js'
 import { limitTurnDiffPatchBytes } from './git.js'
@@ -155,6 +155,7 @@ function policyOmissionReason(files: Array<{ path: string; change?: string }>): 
 }
 
 export function aggregateTurnEvidence(args: {
+  provider?: ProviderId
   userText?: string
   events: TraceEvent[]
   source?: string
@@ -177,7 +178,8 @@ export function aggregateTurnEvidence(args: {
     args = { ...args, events: sanitizeToolEvents(args.events, args.toolContentPolicy, source) }
   }
   const providerEvent = args.events.find((event) => event.providerId || event.runtimeProvider)
-  const dangerCoverage = providerDangerCoverage(providerEvent?.providerId, providerEvent?.runtimeProvider)
+  const dangerCoverage = providerDangerCoverage(args.provider ?? providerEvent?.providerId, providerEvent?.runtimeProvider)
+  const usageCoverage = providerUsageCoverage(args.provider ?? providerEvent?.providerId, providerEvent?.runtimeProvider)
   const observable = {
     assistant: true,
     tools: true,
@@ -393,19 +395,19 @@ export function aggregateTurnEvidence(args: {
               'inferred'
             )
           : available(hooks, [source]),
-    // Checked before `observable.usage`: the provider did report cumulative usage, it just cannot be
-    // attributed to this turn, so the generic "not observable" sentence would be wrong here. A
-    // separately reported result event stays authoritative when one exists. Only the fixed sentence
-    // is written: no `omissionCode`, because servers and older readers only accept the diff codes.
     usage: usageBaselineMissing && !usage
-      ? unavailable(USAGE_BASELINE_MISSING_REASON, [source])
+      ? unavailable(USAGE_BASELINE_MISSING_REASON, [source], ['usage_baseline_missing'])
       : !observable.usage
-        ? unavailable('provider usage was not observable', [source])
+        ? usageCoverage === 'unsupported'
+          ? unavailable('provider does not expose usage', [source], ['provider_unsupported'])
+          : unavailable('provider usage was not observable', [source], ['usage_unavailable'])
         : usage
           ? usage.credits || providerUsageResultEvents(args.events).some((event) => event.runtimeMetadata?.usageComplete === false)
             ? partial(usage, [source], 'one or more usage counters have partial coverage; inspect credits and context provenance', usage.contextTokens != null ? usage.contextUsageQuality ?? 'inferred' : 'exact')
             : available(usage, [source], usage.contextTokens != null ? usage.contextUsageQuality ?? 'inferred' : 'exact')
-          : unavailable('no authoritative usage event was captured', [source]),
+          : usageCoverage === 'unsupported'
+            ? unavailable('provider does not expose usage', [source], ['provider_unsupported'])
+            : unavailable('no authoritative usage event was captured', [source], ['usage_unavailable']),
     compactions: available(compactions, [source]),
     ...(modelTiming
       ? {

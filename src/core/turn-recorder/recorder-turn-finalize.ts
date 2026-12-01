@@ -98,6 +98,33 @@ export async function finalizeOpenTurn(
   if (lacksFinalQoderReply && !waitEnd) {
     return { status: 'pending', reason: 'Qoder matched Stop is waiting for its final transcript reply' }
   }
+  const hasTranscriptUsage = transcript.events.some((event) =>
+    event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing')
+  )
+  const hasTranscriptActivity = transcript.events.some((event) =>
+    event.kind === 'model' || event.kind === 'tool' || event.kind === 'skill' || event.kind === 'agent'
+  )
+  if (
+    open.provider === 'codex' &&
+    !options.forcedReason &&
+    !options.terminalOnlyTranscript &&
+    !options.transcriptUnavailable &&
+    open.captureTranscriptEndOffset == null &&
+    transcript.observed &&
+    transcript.identityMatched !== false &&
+    transcript.terminalStatus !== 'interrupted' &&
+    transcript.terminalStatus !== 'failed' &&
+    hasTranscriptActivity &&
+    !hasTranscriptUsage &&
+    open.codexStopUsageDeadlineMs != null &&
+    !options.superseded &&
+    Date.now() < open.codexStopUsageDeadlineMs
+  ) {
+    const storedForUsage = await readStoredEvents(join(turnRoot(root, open.generation), 'events'))
+    if (!storedForUsage.some((event) => event.kind === 'harness' && (event.stage === 'result' || event.stage === 'credit_usage'))) {
+      return { status: 'pending', reason: 'Codex Stop is waiting for late token_count usage frame' }
+    }
+  }
   const unreadReason = lacksMatchedQoderTranscript && transcript.transcriptUnread
     ? `Qoder matched Stop: transcript was not readable when ${waitEnd}` : undefined
   const incompleteReplyReason = lacksFinalQoderReply
@@ -203,6 +230,7 @@ export async function finalizeOpenTurn(
     : transcript.userText ?? open.prompt
   if (open.provider === 'codex' && userText && isCodexAppContextInput(userText)) userText = undefined
   const evidence = aggregateTurnEvidence({
+    provider: open.provider,
     userText,
     events,
     source: transcript.observed ? 'provider_transcript+lifecycle_hooks' : 'lifecycle_hooks',

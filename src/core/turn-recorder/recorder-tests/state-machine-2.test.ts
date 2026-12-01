@@ -112,7 +112,7 @@ export function registerSuite2(): void {
     expect(committed.record.diff.value?.[0].repositoryLocation).toEqual({ remoteStatus: 'absent', branchStatus: 'detached', commitStatus: 'unavailable' })
   })
 
-  it('已认识但本版还禁止写入的码会被提交拒绝，diff 码照常提交', async () => {
+  it('未列入允许写入集合的码会被提交拒绝，usage 与 diff 码照常提交', async () => {
     const root = await workspace()
     const dataRoot = join(root, '.scry')
     await completeTurn(root, 'code-session')
@@ -125,10 +125,22 @@ export function registerSuite2(): void {
         status: 'unavailable',
         quality: 'unavailable',
         source: ['provider_transcript+lifecycle_hooks'],
+        omissionReason: 'unlisted omission code',
+        omissionCodes: ['future_unwritable_code']
+      }
+    })).rejects.toThrow('refusing to commit a record with codes this version must not write: future_unwritable_code')
+    const committedUsage = await commitRecord(dataRoot, {
+      ...stored,
+      recordId: 'a'.repeat(32),
+      usage: {
+        status: 'unavailable',
+        quality: 'unavailable',
+        source: ['provider_transcript+lifecycle_hooks'],
         omissionReason: 'usage baseline could not be proven',
         omissionCodes: ['usage_baseline_missing']
       }
-    })).rejects.toThrow('refusing to commit a record with codes this version must not write: usage_baseline_missing')
+    })
+    expect(committedUsage.record.usage.omissionCodes).toEqual(['usage_baseline_missing'])
     const committed = await commitRecord(dataRoot, {
       ...stored,
       recordId: 'c'.repeat(32),
@@ -150,8 +162,6 @@ export function registerSuite2(): void {
     await completeTurn(root, 'code-session')
     const name = (await readdir(join(dataRoot, 'records')))[0]
     const stored = JSON.parse(await readFile(join(dataRoot, 'records', name), 'utf8'))
-    // Tens of thousands of nodes: a scan with a node or depth budget could stop before the last
-    // section, so this record must be checked by position and not by walking budget.
     const tools = Array.from({ length: 3_000 }, (_, index) => ({
       name: `Bash`, id: `call-${index}`, status: 'success',
       input: { cmd: `printf ${index}` }, outputSummary: 'ok'
@@ -169,8 +179,8 @@ export function registerSuite2(): void {
     }
     await expect(commitRecord(dataRoot, {
       ...large,
-      termination: { ...large.termination, omissionReason: 'x', omissionCodes: ['usage_baseline_missing'] }
-    })).rejects.toThrow('usage_baseline_missing')
+      termination: { ...large.termination, omissionReason: 'x', omissionCodes: ['future_unwritable_code'] }
+    })).rejects.toThrow('future_unwritable_code')
     const committed = await commitRecord(dataRoot, {
       ...large,
       recordId: 'e'.repeat(32),
