@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
-import { disabled, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
+import { disabled, partial, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
 import { aggregateTurnEvidence } from './aggregate.js'
 import { isCodexAppContextInput } from './recorder-codex-user-input.js'
 import { cancelGitTurnDiff } from './git.js'
@@ -164,7 +164,9 @@ export async function finalizeOpenTurn(
   )
   const mergedEvents = mergeTurnTraceEvents(storedEvents, transcriptEvents, transcript.toolStreamComplete === true)
   const initializationIssue = open.capture ? captureTurnInitializationIssue(open, enablement) : undefined
-  const discardDiff = !!options.forcedReason || identityUnmatched || !!initializationIssue
+  const hasCompletedBaseline = open.captures.some(({ capture }) => capture.status === 'ready')
+  const hasUnstartedBaseline = open.captures.some(({ capture }) => capture.reason === 'no_baseline')
+  const discardDiff = !!options.forcedReason || identityUnmatched
   if (discardDiff || open.terminalDiffs) {
     await Promise.all(open.captures.map(async ({ repository, capture }) => {
       try {
@@ -265,10 +267,14 @@ export async function finalizeOpenTurn(
     degradeEvidenceSections(evidence, options.transcriptUnavailable)
     evidence.diff = unavailable(options.transcriptUnavailable)
   }
-  if (initializationIssue && enablement.config.capture.diff) {
-    const previous = options.forcedReason || options.transcriptUnavailable || identityUnmatched
-      ? evidence.diff.omissionReason : undefined
-    evidence.diff = unavailable([initializationIssue, previous].filter(Boolean).join('; '))
+  const baselineIssue = initializationIssue ?? (hasUnstartedBaseline
+    ? 'capture baseline initialization stopped before all repositories started'
+    : undefined)
+  if (baselineIssue && enablement.config.capture.diff) {
+    const reason = [baselineIssue, evidence.diff.omissionReason].filter(Boolean).join('; ')
+    evidence.diff = hasCompletedBaseline && evidence.diff.value
+      ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact', evidence.diff.omissionCodes)
+      : { ...evidence.diff, status: 'unavailable', quality: 'unavailable', omissionReason: reason }
   }
   if (open.repositoryDiscovery) {
     evidence.diff.discovery = {

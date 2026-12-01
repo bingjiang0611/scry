@@ -11,10 +11,13 @@ import { statTranscript } from './recorder-transcript-fs.js'
 import { safeKey } from './store-index.js'
 import { discoverRepositories, type RecorderEnablement } from './config.js'
 import { beginGitTurnDiff } from './git.js'
+import { reasonOf } from './git-command.js'
+import type { GitTurnDiffCapture } from './git-capture.js'
 import { hostProcessChain, validHostChain } from './host-process.js'
 import { continuationCaptures, segmentCaptureDir } from './recorder-segment-diff.js'
 import { rememberQoderRequest } from './qoder-stop-evidence.js'
 import { readJson, writeJsonAtomic } from './io.js'
+import { recorderInboxHasCaptureStop } from './inbox.js'
 import { listRecordSummaries, stableHash, updateHealth } from './store.js'
 import { publishQuarantinedOpenTurn, recorderOpenPath as openPath, recorderSessionRoot as sessionRoot, recorderStatePath as statePath, recorderTurnRoot as turnRoot, type RecorderOpenTurnState as OpenTurnState, type RecorderSessionState as SessionState } from './runtime-state.js'
 import { lifecycleTraceEvents } from './recorder-lifecycle-events.js'
@@ -56,6 +59,35 @@ export async function nextSessionState(dataRoot: string, root: string, provider:
 }
 
 export { resolveTurnEnd } from './recorder-turn-end.js'
+
+const OPEN_TURN_REPOSITORY_CONCURRENCY = 8
+
+function noBaselineCapture(repository: string): GitTurnDiffCapture {
+  return {
+    beforeAt: new Date().toISOString(),
+    captureMs: 0,
+    status: 'unavailable',
+    reason: 'no_baseline',
+    requestedRoot: repository
+  }
+}
+
+async function beginRepositoryCapture(
+  repository: string,
+  captureDir: string,
+  excludedPaths: string[]
+): Promise<GitTurnDiffCapture> {
+  try {
+    return await beginGitTurnDiff(repository, 5_000, captureDir, excludedPaths)
+  } catch (error) {
+    const reason = reasonOf(error)
+    return {
+      ...noBaselineCapture(repository),
+      status: reason === 'deadline' ? 'timeout' : 'failed',
+      reason
+    }
+  }
+}
 
 export async function beginOpenTurn(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
@@ -173,10 +205,25 @@ export async function beginOpenTurn(
         return true
       }))
     }
-    open.captures = await Promise.all(repositories.map(async (repository) => ({
+    open.captures = repositories.map(repository => ({
       repository,
-      capture: await beginGitTurnDiff(repository, 5_000, captureDir, [enablement.dataRoot])
-    })))
+      capture: noBaselineCapture(repository)
+    }))
+    await writeJsonAtomic(openPath(root), open)
+    for (let offset = 0; offset < repositories.length; offset += OPEN_TURN_REPOSITORY_CONCURRENCY) {
+      if (offset > 0 && capture && await recorderInboxHasCaptureStop(root, capture.captureId, capture.openedAt)) break
+      const batch = repositories.slice(offset, offset + OPEN_TURN_REPOSITORY_CONCURRENCY)
+      const additions = await Promise.all(batch.map(async (repository) => ({
+        repository,
+        capture: await beginRepositoryCapture(repository, captureDir, [enablement.dataRoot])
+      })))
+      const captures = new Map(additions.map(item => [item.repository, item.capture]))
+      open.captures = open.captures.map(item => {
+        const capture = captures.get(item.repository)
+        return capture ? { repository: item.repository, capture } : item
+      })
+      await writeJsonAtomic(openPath(root), open)
+    }
   }
   if (capture) {
     open.initialization = 'complete'
