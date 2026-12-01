@@ -2,9 +2,11 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { validateAgentTurnRecord } from '../../shared/turn-record.js'
+import { NOT_SAMPLED_REPOSITORY_LOCATION } from '../../shared/turn-repository-location.js'
 import { aggregateTurnEvidence } from './aggregate.js'
+import * as git from './git.js'
 import { queueHook } from './recorder-hook-queue.js'
 import { handleRecorderHook, recorderEnablement, recoverRecorder } from './recorder.js'
 import { recorderOpenPath, recorderSessionRoot } from './runtime-state.js'
@@ -13,15 +15,17 @@ import { listRecords } from './store.js'
 
 const roots: string[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-function initGitRepo(repoDir: string, fileName = 'tracked.txt', content = 'before\n'): void {
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: repoDir, stdio: 'ignore' })
-  git('init', '-q')
+function initGitRepo(repoDir: string, fileName = 'tracked.txt', content = 'before\n', originUrl?: string): void {
+  const run = (...args: string[]) => execFileSync('git', args, { cwd: repoDir, stdio: 'ignore' })
+  run('init', '-q', '-b', 'main')
+  if (originUrl) run('remote', 'add', 'origin', originUrl)
   execFileSync('sh', ['-c', `printf '%s' "$1" > "$2"` , '--', content, join(repoDir, fileName)])
-  git('add', fileName)
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'init')
+  run('add', fileName)
+  run('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'init')
 }
 
 async function createWorkspace(options: {
@@ -642,4 +646,200 @@ describe('diff discovery candidates and omission codes', () => {
     expect(record.diff.value?.[0].files.map(file => file.path)).toEqual([join(mountedRepo, 'tracked.txt')])
     expect(validateAgentTurnRecord(record).ok).toBe(true)
   })
+
+  it('combines batched multi-repo baselines, changed-only location sampling, and deep written-repo discovery', async () => {
+    const { root, dataRoot } = await createWorkspace({ maxDepth: 2 })
+    const topRepos: string[] = []
+    for (let i = 0; i < 10; i++) {
+      const repoDir = join(root, `repo-${String(i).padStart(2, '0')}`)
+      await mkdir(repoDir, { recursive: true })
+      initGitRepo(repoDir, 'tracked.txt', `seed-${i}\n`, `git@example.invalid:group/repo-${i}.git`)
+      topRepos.push(repoDir)
+    }
+    const deepRepo = join(root, 'nested', 'a', 'b', 'deep-repo')
+    await mkdir(deepRepo, { recursive: true })
+    initGitRepo(deepRepo, 'tracked.txt', 'deep-seed\n', 'git@example.invalid:group/deep-repo.git')
+
+    const sessionId = 'combined-230-231-233'
+    await handleRecorderHook({
+      workspace: root,
+      provider: 'codex',
+      event: 'UserPromptSubmit',
+      payload: { session_id: sessionId, turn_id: 't-combined', prompt: 'edit top and deep repos', cwd: root, timestamp: '2026-12-01T00:00:00.000Z' },
+      deferDelivery: true,
+      env: {}
+    })
+    await handleRecorderHook({
+      workspace: root,
+      provider: 'codex',
+      event: 'PreToolUse',
+      payload: {
+        session_id: sessionId,
+        turn_id: 't-combined',
+        cwd: root,
+        timestamp: '2026-12-01T00:00:01.000Z',
+        tool_name: 'Edit',
+        tool_use_id: 'deep-e1',
+        tool_input: { file_path: join(deepRepo, 'tracked.txt') }
+      },
+      deferDelivery: true,
+      env: {}
+    })
+    await writeFile(join(topRepos[0], 'tracked.txt'), 'top-0-edited\n')
+    await writeFile(join(deepRepo, 'tracked.txt'), 'deep-edited\n')
+    await handleRecorderHook({
+      workspace: root,
+      provider: 'codex',
+      event: 'Stop',
+      payload: { session_id: sessionId, turn_id: 't-combined', cwd: root, timestamp: '2026-12-01T00:00:02.000Z' },
+      deferDelivery: true,
+      env: {}
+    })
+
+    const [record] = await listRecords(dataRoot)
+    expect(record.diff.status).toBe('available')
+    expect(record.diff.omissionCodes).toBeUndefined()
+    expect(record.diff.value).toHaveLength(11)
+
+    const top0 = record.diff.value?.find(item => item.repoRoot === topRepos[0])
+    const deep = record.diff.value?.find(item => item.repoRoot === deepRepo)
+    expect(top0?.files.map(file => file.path)).toEqual([join(topRepos[0], 'tracked.txt')])
+    expect(top0?.repositoryLocation).toMatchObject({
+      branchStatus: 'observed',
+      commitStatus: 'observed',
+      remoteStatus: 'observed',
+      remote: 'example.invalid/group/repo-0'
+    })
+    expect(deep?.files.map(file => file.path)).toEqual([join(deepRepo, 'tracked.txt')])
+    expect(deep?.repositoryLocation).toMatchObject({
+      branchStatus: 'observed',
+      commitStatus: 'observed',
+      remoteStatus: 'observed',
+      remote: 'example.invalid/group/deep-repo'
+    })
+
+    for (const unchangedRoot of topRepos.slice(1)) {
+      const snap = record.diff.value?.find(item => item.repoRoot === unchangedRoot)
+      expect(snap?.files).toEqual([])
+      expect(snap?.repositoryLocation).toEqual(NOT_SAMPLED_REPOSITORY_LOCATION)
+    }
+    expect(validateAgentTurnRecord(record).ok).toBe(true)
+  }, 30_000)
+
+  it('keeps partial diff, changed-repo location, and initialization_interrupted omissionCode when stop fences batched baseline init', async () => {
+    const { root, dataRoot } = await createWorkspace({ maxDepth: 2 })
+    const topRepos: string[] = []
+    for (let i = 0; i < 10; i++) {
+      const repoDir = join(root, `repo-${String(i).padStart(2, '0')}`)
+      await mkdir(repoDir, { recursive: true })
+      initGitRepo(repoDir, 'tracked.txt', `seed-${i}\n`, `git@example.invalid:group/repo-${i}.git`)
+      topRepos.push(repoDir)
+    }
+    const sessionId = 'combined-stop-fenced'
+    const transcript = join(root, 'fenced-rollout.jsonl')
+    const line = (timestamp: string, type: string, payload: Record<string, unknown>) => JSON.stringify({ timestamp, type, payload })
+    await writeFile(transcript, [
+      line('2026-12-01T00:10:00.000Z', 'session_meta', { id: sessionId, cwd: root }),
+      line('2026-12-01T00:10:00.100Z', 'event_msg', { type: 'task_started', turn_id: 't-fenced' }),
+      line('2026-12-01T00:10:00.150Z', 'event_msg', { type: 'user_message', message: 'stop during batched init' }),
+      line('2026-12-01T00:10:02.000Z', 'event_msg', { type: 'task_complete', turn_id: 't-fenced', last_agent_message: 'done' })
+    ].join('\n') + '\n')
+
+    const context = {
+      protocol: 'codelens.session-capture.v1' as const,
+      captureId: 'fenced-cap-1',
+      sessionId,
+      cwd: root,
+      host: 'codex' as const,
+      transcriptPath: transcript,
+      openedAt: '2026-12-01T00:10:00.200Z',
+      source: 'manual' as const,
+      task: 'REQ-3'
+    }
+    const realBegin = git.beginGitTurnDiff
+    let releaseFirstBatch!: () => void
+    let reachedEight!: () => void
+    const firstBatch = new Promise<void>(resolve => { releaseFirstBatch = resolve })
+    const eightStarted = new Promise<void>(resolve => { reachedEight = resolve })
+    let calls = 0
+    vi.spyOn(git, 'beginGitTurnDiff').mockImplementation(async (...args) => {
+      calls++
+      const capture = await realBegin(...args)
+      if (calls === 8) reachedEight()
+      if (calls <= 8) await firstBatch
+      return capture
+    })
+
+    const starting = startSessionCapture({
+      workspace: root,
+      provider: 'codex',
+      sessionId,
+      dataDir: dataRoot,
+      context,
+      cli: {},
+      payload: {
+        session_id: sessionId,
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'codelens scry capture start --task REQ-3' },
+        transcript_path: transcript,
+        timestamp: '2026-12-01T00:10:00.200Z'
+      },
+      env: {}
+    })
+    await eightStarted
+    const inbox = join(recorderSessionRoot(dataRoot, 'codex', sessionId), 'inbox')
+    await mkdir(inbox, { recursive: true })
+    await writeFile(join(inbox, '999999999999999-000000001-stop.json'), JSON.stringify({
+      schemaVersion: 1,
+      kind: 'capture',
+      provider: 'codex',
+      sessionId,
+      action: 'stop',
+      context,
+      payload: { session_id: sessionId, transcript_path: transcript, cwd: root },
+      event: 'Stop',
+      arrivedAt: '2026-12-01T00:10:01.000Z'
+    }))
+    releaseFirstBatch()
+    await starting
+    vi.restoreAllMocks()
+
+    await writeFile(join(topRepos[0], 'tracked.txt'), 'batch-1-edited\n')
+    await applySessionCaptureHook({
+      workspace: root,
+      dataDir: dataRoot,
+      provider: 'codex',
+      sessionId,
+      event: 'Stop',
+      context,
+      payload: { session_id: sessionId, hook_event_name: 'Stop', transcript_path: transcript, cwd: root, timestamp: '2026-12-01T00:10:02.000Z' },
+      deferDelivery: true,
+      env: {}
+    })
+
+    const [record] = await listRecords(dataRoot)
+    expect(record.diff.status).toBe('partial')
+    expect(record.diff.omissionCodes).toContain('initialization_interrupted')
+    expect(record.diff.omissionCodes).toContain('snapshot_unavailable')
+    expect(record.diff.value).toHaveLength(10)
+
+    const top0 = record.diff.value?.find(item => item.repoRoot === topRepos[0])
+    expect(top0?.status).toBe('captured')
+    expect(top0?.files.map(file => file.path)).toEqual([join(topRepos[0], 'tracked.txt')])
+    expect(top0?.repositoryLocation).toMatchObject({
+      branchStatus: 'observed',
+      commitStatus: 'observed',
+      remoteStatus: 'observed',
+      remote: 'example.invalid/group/repo-0'
+    })
+    const unchangedBatch1 = record.diff.value?.filter(item => item.status === 'captured' && item.files.length === 0) ?? []
+    expect(unchangedBatch1).toHaveLength(7)
+    for (const snap of unchangedBatch1) {
+      expect(snap.repositoryLocation).toEqual(NOT_SAMPLED_REPOSITORY_LOCATION)
+    }
+    const unstarted = record.diff.value?.filter(item => item.status === 'unavailable' && item.reason === 'no_baseline') ?? []
+    expect(unstarted).toHaveLength(2)
+    expect(validateAgentTurnRecord(record).ok).toBe(true)
+  }, 30_000)
 })
