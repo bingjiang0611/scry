@@ -13,6 +13,11 @@ Aggregate tool, skill and MCP records into mutually exclusive sections, retainin
 
 In Overview, missing structured Skill evidence is not proof that no Skill was used. A risk observation is not proof that execution was blocked.
 
-Recognizing an omission code on read does not authorize writing it. Before adding a code to the writer allowlist, verify that every reader sharing the store tolerates it, including readers that scan records on the hook path. An older whitelist reader can reject the entire record. This build keeps `usage_baseline_missing` out of the write allowlist and emits the fixed reason without `omissionCodes` for that outcome. The local fixtures establish this writer behavior, not downstream reader readiness.
+Recognizing a reason or omission code on read does not authorize writing it. Older readers (`<= 0.2.84`) enforce a closed 11-item whitelist on `omissionCodes` and reject any record whose `omissionCodes` contains an unknown value, while ignoring unknown keys on evidence envelopes. Therefore:
+
+- **`reasonCodes`** is the primary machine-readable cause field for new writers and readers (`diff` and `usage` sections). It holds the complete deduplicated set of applicable codes for that section (both the 11 legacy diff codes and all newer diff/usage codes), governed by `WRITABLE_REASON_CODES`.
+- **`omissionCodes`** is frozen to the 11 legacy `DIFF_OMISSION_CODES` (`WRITABLE_OMISSION_CODES`) solely for backward compatibility with older readers and will not be expanded. Writers emit into `omissionCodes` only the subset of codes belonging to that legacy 11-item list (omitting `omissionCodes` when no legacy code applies, never substituting approximate legacy values, and never writing new usage codes into `usage.omissionCodes`).
+- **Read limits:** `omissionCodes` accepts at most 16 entries (`OMISSION_CODES_READ_LIMIT`; it never holds more than the legacy eleven). `reasonCodes` accepts at most 32 (`REASON_CODES_READ_LIMIT`), above the 23-code vocabulary. Readers and servers must not truncate `reasonCodes` below 32.
+- **New readers** read `reasonCodes` only, falling back to `omissionCodes` solely when `reasonCodes` is absent. They never need to merge the two fields.
 
 See [turn-record-contracts.ts](../../src/shared/turn-record-contracts.ts), [turn-record.test.ts](../../src/shared/turn-record.test.ts), and the [recorder evidence limits](../../packages/turn-recorder-cli/docs/evidence-limits.md).

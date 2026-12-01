@@ -14,7 +14,7 @@ export type EvidenceStatus = 'available' | 'partial' | 'disabled' | 'unavailable
  * human sentence; a code is what a platform, a test or a dashboard matches on, so it must not be
  * parsed out of text.
  */
-export const DIFF_OMISSION_CODES = [
+export const LEGACY_DIFF_OMISSION_CODES = [
   'baseline_after_turn_start',
   'continuation_no_baseline',
   'diff_exclude',
@@ -25,7 +25,13 @@ export const DIFF_OMISSION_CODES = [
   'patch_git_error',
   'patch_truncated',
   'patch_unavailable',
-  'snapshot_unavailable',
+  'snapshot_unavailable'
+] as const
+
+export const DIFF_OMISSION_CODES = LEGACY_DIFF_OMISSION_CODES
+
+export const DIFF_REASON_CODES = [
+  ...LEGACY_DIFF_OMISSION_CODES,
   'diff_disabled',
   'not_git',
   'discovery_depth_limited',
@@ -43,12 +49,23 @@ export const USAGE_OMISSION_CODES = [
   'usage_unavailable'
 ] as const
 
-export const OMISSION_CODES = [...DIFF_OMISSION_CODES, ...USAGE_OMISSION_CODES] as const
+export const USAGE_REASON_CODES = USAGE_OMISSION_CODES
 
-export const WRITABLE_OMISSION_CODES = OMISSION_CODES
+export const REASON_CODES = [...DIFF_REASON_CODES, ...USAGE_REASON_CODES] as const
 
-export type DiffOmissionCode = (typeof DIFF_OMISSION_CODES)[number]
-export type UsageOmissionCode = (typeof USAGE_OMISSION_CODES)[number]
+export const OMISSION_CODES = REASON_CODES
+
+export const WRITABLE_OMISSION_CODES = LEGACY_DIFF_OMISSION_CODES
+
+export const WRITABLE_REASON_CODES = REASON_CODES
+
+export const OMISSION_CODES_READ_LIMIT = 16
+export const REASON_CODES_READ_LIMIT = 32
+
+export type LegacyDiffOmissionCode = (typeof LEGACY_DIFF_OMISSION_CODES)[number]
+export type DiffOmissionCode = (typeof DIFF_REASON_CODES)[number]
+export type UsageOmissionCode = (typeof USAGE_REASON_CODES)[number]
+export type ReasonCode = (typeof REASON_CODES)[number]
 export type OmissionCode = (typeof OMISSION_CODES)[number]
 
 export interface Evidence<T> {
@@ -62,6 +79,7 @@ export interface Evidence<T> {
    * `usage` write this; other sections still carry the sentence alone.
    */
   omissionCodes?: OmissionCode[]
+  reasonCodes?: ReasonCode[]
 }
 
 export type TurnCallStatus = 'started' | 'success' | 'failed' | 'cancelled' | 'unknown'

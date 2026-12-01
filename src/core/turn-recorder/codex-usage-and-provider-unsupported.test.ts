@@ -223,8 +223,9 @@ describe('Codex late token_count usage and provider_unsupported classification',
     expect(record.usage).toMatchObject({
       status: 'unavailable',
       quality: 'unavailable',
-      omissionCodes: ['usage_unavailable']
+      reasonCodes: ['usage_unavailable']
     })
+    expect(record.usage.omissionCodes).toBeUndefined()
   })
 
   it('seals a pending Codex turn immediately when superseded by the next prompt', async () => {
@@ -257,7 +258,8 @@ describe('Codex late token_count usage and provider_unsupported classification',
     const records = await listRecords(join(root, '.scry'))
     expect(records).toHaveLength(1)
     expect(records[0].providerTurnId).toBe('s-1')
-    expect(records[0].usage.omissionCodes).toEqual(['usage_unavailable'])
+    expect(records[0].usage.omissionCodes).toBeUndefined()
+    expect(records[0].usage.reasonCodes).toEqual(['usage_unavailable'])
   })
 
   it('marks Pi and Qoder turns without usage as provider_unsupported while keeping Claude/Codex missing usage distinct', async () => {
@@ -341,17 +343,20 @@ describe('Codex late token_count usage and provider_unsupported classification',
     expect(bySession.get('pi-no-usage')?.usage).toMatchObject({
       status: 'unavailable',
       quality: 'unavailable',
-      omissionCodes: ['provider_unsupported']
+      reasonCodes: ['provider_unsupported']
     })
+    expect(bySession.get('pi-no-usage')?.usage.omissionCodes).toBeUndefined()
     expect(bySession.get('qoder-hook-only')?.usage).toMatchObject({
       status: 'unavailable',
       quality: 'unavailable',
-      omissionCodes: ['provider_unsupported']
+      reasonCodes: ['provider_unsupported']
     })
+    expect(bySession.get('qoder-hook-only')?.usage.omissionCodes).toBeUndefined()
     expect(bySession.get('claude-missing-usage')?.usage).toMatchObject({
       status: 'unavailable',
       quality: 'unavailable',
-      omissionCodes: ['usage_unavailable']
+      reasonCodes: ['usage_unavailable']
     })
+    expect(bySession.get('claude-missing-usage')?.usage.omissionCodes).toBeUndefined()
   })
 })

@@ -1,4 +1,4 @@
-import { partial, type AgentTurnRecord, type TurnEvidence } from '../../shared/turn-record.js'
+import { evidenceReasonCodes, partial, type AgentTurnRecord, type TurnEvidence } from '../../shared/turn-record.js'
 import type { TranscriptRead } from './recorder-contracts.js'
 import type { RecorderOpenTurnState } from './runtime-state.js'
 
@@ -107,7 +107,7 @@ export function applyDiffExcludeEvidence(evidence: TurnEvidence): void {
     evidence.diff.source,
     previous ? `${previous}; ${note}` : note,
     evidence.diff.quality ?? 'exact',
-    [...(evidence.diff.omissionCodes ?? []), 'diff_exclude']
+    [...evidenceReasonCodes(evidence.diff), 'diff_exclude']
   )
   if (discovery) evidence.diff.discovery = discovery
 }

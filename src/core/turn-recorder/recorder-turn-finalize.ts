@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
-import { disabled, partial, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
+import { disabled, evidenceCodeFields, evidenceReasonCodes, partial, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
 import { aggregateTurnEvidence } from './aggregate.js'
 import { isCodexAppContextInput } from './recorder-codex-user-input.js'
 import { cancelGitTurnDiff } from './git.js'
@@ -272,10 +272,11 @@ export async function finalizeOpenTurn(
     : undefined)
   if (baselineIssue && enablement.config.capture.diff) {
     const reason = [baselineIssue, evidence.diff.omissionReason].filter(Boolean).join('; ')
-    const codes = [...new Set(['initialization_interrupted' as const, ...(evidence.diff.omissionCodes ?? [])])]
+    const codes = ['initialization_interrupted' as const, ...evidenceReasonCodes(evidence.diff)]
+    const { omissionCodes: _omission, reasonCodes: _reason, ...baseDiff } = evidence.diff
     evidence.diff = hasCompletedBaseline && evidence.diff.value
       ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact', codes)
-      : { ...evidence.diff, status: 'unavailable', quality: 'unavailable', omissionReason: reason, omissionCodes: codes }
+      : { ...baseDiff, status: 'unavailable', quality: 'unavailable', omissionReason: reason, ...evidenceCodeFields(codes) }
   }
   if (open.repositoryDiscovery) {
     const discovery = {
@@ -316,17 +317,18 @@ export async function finalizeOpenTurn(
   if (enablement.config.capture.diff && outsideWorkspaceWrites > 0) {
     const note = `${outsideWorkspaceWrites} file write(s) targeted paths outside the workspace root and were excluded from diff capture`
     const reason = [evidence.diff.omissionReason, note].filter(Boolean).join('; ')
-    const codes = [...new Set([...(evidence.diff.omissionCodes ?? []), 'outside_workspace_write' as const])]
+    const codes = [...evidenceReasonCodes(evidence.diff), 'outside_workspace_write' as const]
     const discovery = evidence.diff.discovery
     if (evidence.diff.status === 'available' && evidence.diff.value) {
       evidence.diff = partial(evidence.diff.value, evidence.diff.source, note, evidence.diff.quality, codes)
     } else if (evidence.diff.status === 'partial' && evidence.diff.value) {
       evidence.diff = partial(evidence.diff.value, evidence.diff.source, reason, evidence.diff.quality, codes)
     } else if (evidence.diff.status === 'unavailable') {
+      const { omissionCodes: _omission, reasonCodes: _reason, ...baseDiff } = evidence.diff
       evidence.diff = {
-        ...evidence.diff,
+        ...baseDiff,
         omissionReason: reason,
-        omissionCodes: codes
+        ...evidenceCodeFields(codes)
       }
     }
     if (discovery) evidence.diff.discovery = discovery
