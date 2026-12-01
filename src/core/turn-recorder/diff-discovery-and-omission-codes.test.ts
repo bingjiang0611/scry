@@ -8,6 +8,7 @@ import { aggregateTurnEvidence } from './aggregate.js'
 import { queueHook } from './recorder-hook-queue.js'
 import { handleRecorderHook, recorderEnablement, recoverRecorder } from './recorder.js'
 import { recorderOpenPath, recorderSessionRoot } from './runtime-state.js'
+import { applySessionCaptureHook, startSessionCapture } from './session-capture.js'
 import { listRecords } from './store.js'
 
 const roots: string[] = []
@@ -27,6 +28,7 @@ async function createWorkspace(options: {
   mode?: 'discover-nested-git' | 'workspace-only'
   maxDepth?: number
   diff?: boolean
+  sessions?: 'opt-in'
   dir?: string
 } = {}): Promise<{ root: string; dataRoot: string }> {
   const root = options.dir
@@ -44,6 +46,7 @@ async function createWorkspace(options: {
       maxDepth: options.maxDepth ?? 2
     },
     capture: {
+      ...(options.sessions ? { sessions: options.sessions } : {}),
       prompt: true,
       assistant: true,
       toolOutput: 'full',
@@ -423,5 +426,220 @@ describe('diff discovery candidates and omission codes', () => {
     await recoverRecorder(forcedRoot, {})
     const [forcedRecord] = await listRecords(forcedData)
     expect(forcedRecord.diff).toMatchObject({ status: 'unavailable', omissionCodes: ['forced_seal'] })
+  })
+
+  it('preserves 0.2.93 external repository capture in opt-in explicit session capture mode', async () => {
+    const externalBase = await realpath(await mkdtemp(join(tmpdir(), 'scry-optin-ext-')))
+    roots.push(externalBase)
+    const externalRepo = join(externalBase, 'external-service')
+    await mkdir(externalRepo, { recursive: true })
+    initGitRepo(externalRepo)
+    const externalFile = join(externalRepo, 'tracked.txt')
+
+    const { root, dataRoot } = await createWorkspace({ maxDepth: 2, sessions: 'opt-in' })
+    const sessionId = 'optin-ext-session'
+    const transcript = join(root, 'optin-rollout.jsonl')
+    const line = (timestamp: string, type: string, payload: Record<string, unknown>) => JSON.stringify({ timestamp, type, payload })
+    const turn1Rows = [
+      line('2026-11-30T11:10:00.000Z', 'session_meta', { id: sessionId, cwd: root }),
+      line('2026-11-30T11:10:00.100Z', 'event_msg', { type: 'task_started', turn_id: 't1' }),
+      line('2026-11-30T11:10:00.150Z', 'event_msg', { type: 'user_message', message: 'edit external repo' }),
+      line('2026-11-30T11:10:02.000Z', 'event_msg', { type: 'task_complete', turn_id: 't1', last_agent_message: 'updated external repo' })
+    ]
+    await writeFile(transcript, turn1Rows.join('\n') + '\n')
+
+    const context = {
+      protocol: 'codelens.session-capture.v1' as const,
+      captureId: 'optin-cap-1',
+      sessionId,
+      cwd: root,
+      host: 'codex' as const,
+      transcriptPath: transcript,
+      openedAt: '2026-11-30T11:10:00.200Z',
+      source: 'manual' as const,
+      task: 'REQ-1'
+    }
+    const started = await startSessionCapture({
+      workspace: root,
+      provider: 'codex',
+      sessionId,
+      dataDir: dataRoot,
+      context,
+      cli: {},
+      payload: {
+        session_id: sessionId,
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'codelens scry capture start --task REQ-1' },
+        transcript_path: transcript,
+        timestamp: '2026-11-30T11:10:00.200Z'
+      },
+      env: {}
+    })
+    expect(started.status).toBe('started')
+    await applySessionCaptureHook({
+      workspace: root,
+      dataDir: dataRoot,
+      provider: 'codex',
+      sessionId,
+      event: 'PreToolUse',
+      context,
+      payload: {
+        session_id: sessionId,
+        transcript_path: transcript,
+        cwd: root,
+        timestamp: '2026-11-30T11:10:01.000Z',
+        tool_name: 'Edit',
+        tool_use_id: 'ext-e1',
+        tool_input: { file_path: externalFile }
+      },
+      deferDelivery: true,
+      env: {}
+    })
+    await writeFile(externalFile, 'external-after-turn-1\n')
+    await applySessionCaptureHook({
+      workspace: root,
+      dataDir: dataRoot,
+      provider: 'codex',
+      sessionId,
+      event: 'Stop',
+      context,
+      payload: { session_id: sessionId, hook_event_name: 'Stop', transcript_path: transcript, cwd: root, timestamp: '2026-11-30T11:10:02.000Z' },
+      deferDelivery: true,
+      env: {}
+    })
+
+    const [turn1] = await listRecords(dataRoot)
+    expect(turn1.diff.omissionCodes ?? []).not.toContain('outside_workspace_write')
+    expect(turn1.diff.value).toContainEqual(expect.objectContaining({ status: 'captured', repoRoot: externalRepo }))
+    expect(turn1.diff.value?.find(item => item.repoRoot === externalRepo)?.files.map(file => file.path)).toEqual([externalFile])
+
+    const turn2Rows = [
+      ...turn1Rows,
+      line('2026-11-30T11:11:00.100Z', 'event_msg', { type: 'task_started', turn_id: 't2' }),
+      line('2026-11-30T11:11:00.150Z', 'event_msg', { type: 'user_message', message: 'second edit external repo' }),
+      line('2026-11-30T11:11:02.000Z', 'event_msg', { type: 'task_complete', turn_id: 't2', last_agent_message: 'done 2' })
+    ]
+    await writeFile(transcript, turn2Rows.join('\n') + '\n')
+    await applySessionCaptureHook({
+      workspace: root,
+      dataDir: dataRoot,
+      provider: 'codex',
+      sessionId,
+      event: 'UserPromptSubmit',
+      context,
+      payload: { session_id: sessionId, turn_id: 't2', transcript_path: transcript, cwd: root, prompt: 'second edit external repo', timestamp: '2026-11-30T11:11:00.150Z' },
+      deferDelivery: true,
+      env: {}
+    })
+    await writeFile(externalFile, 'external-after-turn-2\n')
+    await applySessionCaptureHook({
+      workspace: root,
+      dataDir: dataRoot,
+      provider: 'codex',
+      sessionId,
+      event: 'Stop',
+      context,
+      payload: { session_id: sessionId, turn_id: 't2', hook_event_name: 'Stop', transcript_path: transcript, cwd: root, timestamp: '2026-11-30T11:11:02.000Z' },
+      deferDelivery: true,
+      env: {}
+    })
+
+    const records = await listRecords(dataRoot)
+    expect(records).toHaveLength(2)
+    expect(records[1].diff.status).toBe('available')
+    expect(records[1].diff.omissionCodes).toBeUndefined()
+    expect(records[1].diff.value?.find(item => item.repoRoot === externalRepo)?.files.map(file => file.path)).toEqual([externalFile])
+    expect(validateAgentTurnRecord(records[1]).ok).toBe(true)
+  })
+
+  it('does not count writes through a workspace symlink to a mounted external repository as outside_workspace_write', async () => {
+    const externalBase = await realpath(await mkdtemp(join(tmpdir(), 'scry-mounted-ext-')))
+    roots.push(externalBase)
+    const mountedRepo = join(externalBase, 'mounted-repo')
+    await mkdir(mountedRepo, { recursive: true })
+    initGitRepo(mountedRepo)
+
+    const { root, dataRoot } = await createWorkspace({ maxDepth: 2 })
+    await mkdir(join(root, 'repos'), { recursive: true })
+    const mountLink = join(root, 'repos', 'mounted-repo')
+    await symlink(mountedRepo, mountLink)
+    const sessionId = 'mounted-symlink-session'
+    const transcript = join(root, 'mounted-rollout.jsonl')
+    const line = (timestamp: string, type: string, payload: Record<string, unknown>) => JSON.stringify({ timestamp, type, payload })
+    await writeFile(transcript, [
+      line('2026-11-30T11:12:00.000Z', 'session_meta', { id: sessionId, cwd: root }),
+      line('2026-11-30T11:12:00.100Z', 'event_msg', { type: 'task_started', turn_id: 't1' }),
+      line('2026-11-30T11:12:00.150Z', 'event_msg', { type: 'user_message', message: 'edit mounted repo' }),
+      line('2026-11-30T11:12:02.000Z', 'event_msg', { type: 'task_complete', turn_id: 't1', last_agent_message: 'done' })
+    ].join('\n') + '\n')
+
+    const context = {
+      protocol: 'codelens.session-capture.v1' as const,
+      captureId: 'mounted-cap-1',
+      sessionId,
+      cwd: root,
+      host: 'codex' as const,
+      transcriptPath: transcript,
+      openedAt: '2026-11-30T11:12:00.200Z',
+      source: 'manual' as const,
+      task: 'REQ-2'
+    }
+    const started = await startSessionCapture({
+      workspace: root,
+      provider: 'codex',
+      sessionId,
+      dataDir: dataRoot,
+      context,
+      cli: {},
+      payload: {
+        session_id: sessionId,
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'codelens scry capture start --task REQ-2' },
+        transcript_path: transcript,
+        timestamp: '2026-11-30T11:12:00.200Z'
+      },
+      env: {}
+    })
+    expect(started.status).toBe('started')
+    await applySessionCaptureHook({
+      workspace: root,
+      dataDir: dataRoot,
+      provider: 'codex',
+      sessionId,
+      event: 'PreToolUse',
+      context,
+      payload: {
+        session_id: sessionId,
+        transcript_path: transcript,
+        cwd: root,
+        timestamp: '2026-11-30T11:12:01.000Z',
+        tool_name: 'Edit',
+        tool_use_id: 'mount-e1',
+        tool_input: { file_path: join(mountLink, 'tracked.txt') }
+      },
+      deferDelivery: true,
+      env: {}
+    })
+    await writeFile(join(mountLink, 'tracked.txt'), 'mounted-after\n')
+    await applySessionCaptureHook({
+      workspace: root,
+      dataDir: dataRoot,
+      provider: 'codex',
+      sessionId,
+      event: 'Stop',
+      context,
+      payload: { session_id: sessionId, hook_event_name: 'Stop', transcript_path: transcript, cwd: root, timestamp: '2026-11-30T11:12:02.000Z' },
+      deferDelivery: true,
+      env: {}
+    })
+
+    const [record] = await listRecords(dataRoot)
+    expect(record.diff.omissionCodes ?? []).not.toContain('outside_workspace_write')
+    expect(record.diff.value).toHaveLength(1)
+    expect(record.diff.value?.[0]).toMatchObject({ status: 'captured', repoRoot: mountedRepo })
+    expect(record.diff.value?.[0].files.map(file => file.path)).toEqual([join(mountedRepo, 'tracked.txt')])
+    expect(validateAgentTurnRecord(record).ok).toBe(true)
   })
 })

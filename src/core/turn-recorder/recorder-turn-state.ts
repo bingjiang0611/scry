@@ -13,7 +13,7 @@ import { discoverRepositories, type RecorderEnablement } from './config.js'
 import { beginGitTurnDiff } from './git.js'
 import { hostProcessChain, validHostChain } from './host-process.js'
 import { continuationCaptures, segmentCaptureDir } from './recorder-segment-diff.js'
-import { resolveWorkspaceCaptureRoot } from './session-capture-discovery.js'
+import { isOptInExplicitCapture, resolveWorkspaceCaptureRoot } from './session-capture-discovery.js'
 import { rememberQoderRequest } from './qoder-stop-evidence.js'
 import { readJson, writeJsonAtomic } from './io.js'
 import { listRecordSummaries, stableHash, updateHealth } from './store.js'
@@ -165,17 +165,19 @@ export async function beginOpenTurn(
       depthLimitedDirectories: discovery.depthLimitedDirectories,
       ...(discovery.worktreeDiscovery ? { worktreeDiscovery: discovery.worktreeDiscovery } : {})
     }
-    const candidates = [
+    const optInCapture = isOptInExplicitCapture(enablement, !!capture)
+    const boundedCandidates = [
       enablement.workspaceRoot,
       ...(hostCwd && hostCwd !== enablement.workspaceRoot ? [hostCwd] : []),
-      ...(session.captureRepositories ?? [])
+      ...(!optInCapture ? (session.captureRepositories ?? []) : [])
     ]
     const resolvedCandidates = await Promise.all(
-      candidates.map(candidate => resolveWorkspaceCaptureRoot(enablement.workspaceRoot, candidate, true))
+      boundedCandidates.map(candidate => resolveWorkspaceCaptureRoot(enablement.workspaceRoot, candidate, true))
     )
     const scopedCandidates = resolvedCandidates.flatMap(item => item.kind === 'inside' ? [item.captureRoot] : [])
     const rawRepositories = [
       ...discovery.repositories,
+      ...(optInCapture ? (session.captureRepositories ?? []) : []),
       ...scopedCandidates
     ]
     const unique = new Set<string>()

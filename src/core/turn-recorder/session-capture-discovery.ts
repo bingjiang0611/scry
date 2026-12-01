@@ -1,7 +1,7 @@
 import { realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { ProviderId } from '../../shared/provider.js'
-import { fileOpOf, toolInvocation } from '../../shared/trace.js'
+import { fileOpOf, toolInvocation, type TurnDiffSnapshot } from '../../shared/trace.js'
 import { appendRotatingLog, readJson, writeJsonAtomic } from './io.js'
 import { recorderOpenPath, recorderSessionRoot, type RecorderOpenTurnState } from './runtime-state.js'
 import { stringAt, toolInputOf, toolNameOf } from './recorder-contracts.js'
@@ -92,6 +92,41 @@ export function writtenPathsFromPayload(payload: Record<string, unknown>, baseCw
   return [...new Set(result)]
 }
 
+export function isOptInExplicitCapture(
+  enablement: Extract<RecorderEnablement, { enabled: true }>,
+  hasCapture: boolean
+): boolean {
+  return enablement.config.capture.sessions === 'opt-in' && hasCapture
+}
+
+export async function capturedSubtreeRoots(
+  open: RecorderOpenTurnState,
+  existing: readonly TurnDiffSnapshot[] = []
+): Promise<string[]> {
+  const roots = new Set<string>()
+  const add = async (path: string | undefined): Promise<void> => {
+    if (!path) return
+    roots.add(await canonicalPath(path))
+  }
+  for (const item of open.captures) {
+    await add(item.repository)
+    if (item.capture.repoRoot && (!item.capture.scope || item.capture.scope === '.')) {
+      await add(item.capture.repoRoot)
+    }
+  }
+  for (const item of existing) {
+    await add(item.requestedRoot)
+    if (item.repoRoot && (!item.scope || item.scope === '.')) {
+      await add(item.repoRoot)
+    }
+  }
+  return [...roots]
+}
+
+export function isTargetCoveredByCaptures(coveredRoots: readonly string[], canonicalTarget: string): boolean {
+  return coveredRoots.some(root => isWithinCanonicalDirectory(root, canonicalTarget))
+}
+
 export async function attachWrittenRepositoriesFromHook(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
   open: RecorderOpenTurnState,
@@ -103,12 +138,16 @@ export async function attachWrittenRepositoriesFromHook(
   const baseCwd = stringAt(payload, 'cwd') ?? open.hostCwd ?? enablement.workspaceRoot
   const files = writtenPathsFromPayload(payload, baseCwd)
   if (files.length === 0) return
+  const coveredRoots = await capturedSubtreeRoots(open)
+  const optInCapture = isOptInExplicitCapture(enablement, !!open.capture)
   const roots: string[] = []
   let outsideCount = 0
   for (const file of files) {
+    const canonicalTarget = await canonicalPath(file)
+    if (isTargetCoveredByCaptures(coveredRoots, canonicalTarget)) continue
     const resolved = await resolveWorkspaceCaptureRoot(enablement.workspaceRoot, file, false)
     if (resolved.kind === 'outside') {
-      outsideCount++
+      if (!optInCapture) outsideCount++
     } else if (resolved.kind === 'inside' && !roots.includes(resolved.captureRoot)) {
       roots.push(resolved.captureRoot)
     }
@@ -135,11 +174,17 @@ export async function recordCaptureRepositories(
   if (!enablement.config.capture.diff) return
   const files = editedAbsolutePaths(payload)
   if (files.length === 0) return
+  const optIn = enablement.config.capture.sessions === 'opt-in'
   const roots: string[] = []
   for (const file of files) {
-    const resolved = await resolveWorkspaceCaptureRoot(enablement.workspaceRoot, file, false)
-    if (resolved.kind === 'inside' && !roots.includes(resolved.captureRoot)) {
-      roots.push(resolved.captureRoot)
+    if (optIn) {
+      const repo = await nearestRepositoryRoot(file)
+      if (repo && !roots.includes(repo)) roots.push(repo)
+    } else {
+      const resolved = await resolveWorkspaceCaptureRoot(enablement.workspaceRoot, file, false)
+      if (resolved.kind === 'inside' && !roots.includes(resolved.captureRoot)) {
+        roots.push(resolved.captureRoot)
+      }
     }
   }
   if (roots.length === 0) return
@@ -148,7 +193,7 @@ export async function recordCaptureRepositories(
   if (added.length === 0) return
   const open = await readJson<RecorderOpenTurnState>(recorderOpenPath(root))
   if (!open) return
-  await attachCaptureBaseline(enablement, open, added, root, {
+  await attachCaptureBaseline(enablement, open, added, root, optIn ? {} : {
     deadlineMs: HOOK_PREWRITE_BASELINE_DEADLINE_MS,
     maxNewRepositories: MAX_DYNAMIC_REPOSITORIES_PER_TURN
   })

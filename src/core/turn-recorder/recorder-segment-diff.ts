@@ -13,7 +13,15 @@ import { turnChangeHints } from './change-journal.js'
 import { persistTurnDiffContent } from './recorder-turn-state.js'
 import { writeJsonAtomic } from './io.js'
 import { recorderOpenPath, recorderSessionRoot } from './runtime-state.js'
-import { canonicalPath, editedAbsolutePaths, resolveWorkspaceCaptureRoot } from './session-capture-discovery.js'
+import {
+  canonicalPath,
+  capturedSubtreeRoots,
+  editedAbsolutePaths,
+  isOptInExplicitCapture,
+  isTargetCoveredByCaptures,
+  nearestRepositoryRoot,
+  resolveWorkspaceCaptureRoot
+} from './session-capture-discovery.js'
 import { CAPTURE_REPOSITORY_LIMIT, updateCaptureRepositories } from './session-capture-repositories.js'
 
 export function segmentCaptureDir(sessionRoot: string, generation: number): string {
@@ -147,22 +155,27 @@ async function uncapturedWrittenRepositorySnapshots(
     }
   }
   if (written.size === 0) return { snapshots: [], outsideWriteCount: 0 }
-  const covered = new Set<string>(await Promise.all([
-    ...existing.flatMap(item => [
-      ...(item.requestedRoot ? [item.requestedRoot] : []),
-      ...(item.repoRoot && (!item.scope || item.scope === '.') ? [item.repoRoot] : [])
-    ]),
-    ...open.captures.flatMap(item => [
-      item.repository,
-      ...(item.capture.repoRoot && (!item.capture.scope || item.capture.scope === '.') ? [item.capture.repoRoot] : [])
-    ])
-  ].map(path => canonicalPath(path))))
+  const coveredSubtrees = await capturedSubtreeRoots(open, existing)
+  const covered = new Set<string>(coveredSubtrees)
+  const optInCapture = isOptInExplicitCapture(enablement, !!open.capture)
   const discovered: Array<{ requestedRoot: string; repoRoot: string }> = []
   let outsideWriteCount = 0
   for (const file of written) {
+    const canonicalTarget = await canonicalPath(file)
+    if (isTargetCoveredByCaptures(coveredSubtrees, canonicalTarget)) continue
     const resolved = await resolveWorkspaceCaptureRoot(enablement.workspaceRoot, file, false)
     if (resolved.kind === 'outside') {
-      outsideWriteCount++
+      if (!optInCapture) {
+        outsideWriteCount++
+        continue
+      }
+      if (discovered.length >= CAPTURE_REPOSITORY_LIMIT) continue
+      const repo = await nearestRepositoryRoot(file)
+      if (!repo) continue
+      const canonical = await canonicalPath(repo)
+      if (covered.has(canonical)) continue
+      covered.add(canonical)
+      discovered.push({ requestedRoot: repo, repoRoot: canonical })
       continue
     }
     if (resolved.kind !== 'inside' || discovered.length >= CAPTURE_REPOSITORY_LIMIT) continue
