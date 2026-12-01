@@ -1,14 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { stopRecorderDaemon } from './daemon'
+import { OWNER_TOKEN_ENV, startRecorderDaemon, stopRecorderDaemon } from './daemon'
 import { recorderDaemonStatus } from './daemon-transport'
 import { ownerPath, processAlive, type DaemonOwner } from './daemon-owner'
 
-const START_DELAYS_MS = [0, 10, 25, 50, 100, 200, 300]
+const START_DELAYS_MS = [0, 10, 25, 50, 100, 200, 300, 400, 600]
 const EXIT_BUDGET_MS = 2_500
 
 let cliBundle: string
@@ -119,4 +119,24 @@ describe('a stop that arrives while the recorder daemon is starting', () => {
     expect(pid === undefined || !processAlive(pid)).toBe(true)
     expect(await socketAnswers(env, workspace)).toBe(false)
   }, 30_000)
+
+  it('reports started:false when its own child leaves before it becomes ready', async () => {
+    const { workspace, env, socketPath } = await fixture()
+    const packageRoot = join(workspace, 'stub-package')
+    await mkdir(packageRoot, { recursive: true })
+    await writeFile(join(packageRoot, 'package.json'), JSON.stringify({ name: '@ali/scry-turn-recorder', version: '0.2.96' }))
+    const stub = join(packageRoot, 'cli.mjs')
+    await writeFile(stub, [
+      "import { writeFile } from 'node:fs/promises'",
+      `const socketPath = ${JSON.stringify(socketPath)}`,
+      "const marker = { schemaVersion: 1, pid: process.pid, instanceId: process.env.SCRY_RECORDER_OWNER_TOKEN, state: 'running', createdAt: Date.now(), recorderVersion: '0.2.96', socketPath }",
+      `await writeFile(${JSON.stringify(`${socketPath}.owner.json`)}, JSON.stringify(marker))`,
+      "setTimeout(() => process.exit(0), 300)"
+    ].join('\n'))
+
+    const result = await startRecorderDaemon({ workspace, scriptPath: stub, env })
+    expect(result.started).toBe(false)
+    expect(result.status.running).toBe(false)
+    expect(await readFile(`${socketPath}.owner.json`, 'utf8').catch(() => null)).toBeNull()
+  }, 6_000)
 })

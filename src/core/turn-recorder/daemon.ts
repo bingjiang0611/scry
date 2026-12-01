@@ -112,12 +112,14 @@ async function waitForDaemon(
   workspace: string,
   env: NodeJS.ProcessEnv,
   expectedVersion: string,
-  deadlineMs: number
+  deadlineMs: number,
+  pid?: number
 ): Promise<RecorderDaemonStatus | null> {
   const deadline = Date.now() + deadlineMs
   do {
     const status = await recorderDaemonStatus(workspace, env)
     if (status.running && status.recorderVersion === expectedVersion) return status
+    if (pid !== undefined && !processAlive(pid)) return null
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 25))
   } while (Date.now() < deadline)
   return null
@@ -257,8 +259,13 @@ export async function startRecorderDaemon(args: {
       await rm(markerPath, { force: true })
       return { started: false, status: { running: false, protocol: PROTOCOL_VERSION, socketPath } }
     }
-    const status = await waitForDaemon(enablement.workspaceRoot, env, targetVersion, READY_WAIT_MS)
+    const status = await waitForDaemon(enablement.workspaceRoot, env, targetVersion, READY_WAIT_MS, childPid)
     if (!status) {
+      if (childPid && !processAlive(childPid)) {
+        await removeOwnedMarker(markerPath, instanceId)
+        await rm(socketPath, { force: true })
+        return { started: false, status: { running: false, protocol: PROTOCOL_VERSION, socketPath } }
+      }
       await stopOwner(launchedOwner, { sigtermWaitMs, sigkillWaitMs })
       await removeOwnedMarker(markerPath, instanceId)
       await rm(socketPath, { force: true })
