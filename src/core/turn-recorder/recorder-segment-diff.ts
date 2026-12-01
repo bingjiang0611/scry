@@ -65,6 +65,15 @@ export async function collectTurnDiffs(args: {
       : await liveTurnDiffs(enablement, open, args.mergedEvents, frozen)),
     ...await args.worktreeDiffs
   ]
+  if (
+    snapshots.length === 0 &&
+    enablement.config.capture.diff &&
+    open.captures.length === 0 &&
+    open.repositoryDiscovery?.depthLimitedDirectories === 0 &&
+    !open.repositoryDiscovery.worktreeDiscovery?.incomplete
+  ) {
+    snapshots.push(nonGitWorkspaceSnapshot(enablement.workspaceRoot, open.startedAt))
+  }
   const qualified = await qualifyEmptyRepositoryDiffs(enablement.workspaceRoot, snapshots, [
     ...args.hookEvents, ...args.mergedEvents
   ])
@@ -75,6 +84,25 @@ export async function collectTurnDiffs(args: {
     await writeJsonAtomic(recorderOpenPath(recorderSessionRoot(enablement.dataRoot, open.provider, open.sessionId)), open, { sync: false })
   }
   return { diffs, frozen: sealed }
+}
+
+function nonGitWorkspaceSnapshot(workspaceRoot: string, startedAt: string): TurnDiffSnapshot {
+  const nowMs = Date.now()
+  const nowIso = new Date(nowMs).toISOString()
+  const startedMs = Date.parse(startedAt)
+  const beforeAt = Number.isFinite(startedMs) ? startedAt : nowIso
+  const afterAt = Number.isFinite(startedMs) && startedMs > nowMs ? beforeAt : nowIso
+  return {
+    version: 1,
+    status: 'unavailable',
+    reason: 'not_git',
+    files: [],
+    requestedRoot: workspaceRoot,
+    beforeAt,
+    afterAt,
+    captureMs: 0,
+    cleanup: 'ok'
+  }
 }
 
 async function liveTurnDiffs(

@@ -461,7 +461,9 @@ export function aggregateTurnEvidence(args: {
                 value: diffs,
                 omissionReason: lateWriteBaseline
                   ? 'no repository snapshot was captured; a repository baseline was taken after a write targeting it had started'
-                  : 'no repository snapshot was captured'
+                  : diffs.every(diff => diff.reason === 'not_git')
+                    ? 'workspace is not a Git repository'
+                    : 'no repository snapshot was captured'
               },
     dangerousOperations: !observable.tools
       ? unavailable('tool evidence was unavailable', [source])
