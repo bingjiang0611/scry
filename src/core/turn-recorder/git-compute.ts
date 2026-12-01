@@ -119,7 +119,7 @@ export async function computeGitTurnDiff(
 ): Promise<TurnDiffSnapshot> {
   const started = Date.now()
   let afterAt = new Date(started).toISOString()
-  const location = !sharedAfter && !options.workspaceSnapshot && capture.repoRoot
+  const location = !sharedAfter && !options.workspaceSnapshot && !options.deferRepositoryLocation && capture.repoRoot
     ? sampleGitRepositoryLocation(capture.repoRoot, false) : undefined
   let repositoryEnd = sharedAfter?.repositoryEnd
   const readEnd = () => {
@@ -132,11 +132,11 @@ export async function computeGitTurnDiff(
   // location sample no longer costs `commitBefore` or `branch`.
   const start = { ...(capture.turnStartHead ? { head: capture.turnStartHead } : {}), ...(capture.branchHead ? { branchHead: capture.branchHead } : {}) }
   const located = (snapshot: TurnDiffSnapshot, before = capture.repositoryStart): TurnDiffSnapshot =>
-    withRepositoryLocation(snapshot, before, readEnd(), start)
+    options.deferRepositoryLocation ? snapshot : withRepositoryLocation(snapshot, before, readEnd(), start)
   const startRemoteStatus = capture.repositoryStart?.remoteStatus
   const startProvedRemote = !!capture.repositoryStart?.remote || startRemoteStatus === 'absent' || startRemoteStatus === 'unsupported'
   const resolveStartLocation = async (): Promise<typeof capture.repositoryStart> => {
-    if (!consume || options.skipRemoteRetry || startProvedRemote || !capture.repoRoot) return capture.repositoryStart
+    if (!consume || options.deferRepositoryLocation || options.skipRemoteRetry || startProvedRemote || !capture.repoRoot) return capture.repositoryStart
     const retryRemote = await readTurnRepositoryRemote(
       capture.repoRoot,
       options.locationRetryDeadline ?? Date.now() + REPOSITORY_REMOTE_RETRY.turnMs

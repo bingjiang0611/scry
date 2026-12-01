@@ -399,14 +399,26 @@ export async function serveRecorderDaemon(args: {
   env?: NodeJS.ProcessEnv
   idleUpdate?: () => Promise<string | null>
   startupAfterListenProbe?: () => Promise<void> | void
+  startupRecoveryProbe?: () => Promise<void> | void
 }): Promise<void> {
   const handle = await listenRecorderDaemon(args)
+  const isClosing = (): boolean => closingCheckByHandle.get(handle)?.() === true
   const shutdown = (): void => { void handle.close() }
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
   try {
-    if (!closingCheckByHandle.get(handle)?.()) {
-      await recoverRecorder(args.workspace, args.env, undefined, undefined, { qoderStopRecoveryScheduled: true }).catch(() => undefined)
+    if (!isClosing()) {
+      const startupRecovery = Promise.resolve()
+        .then(() => args.startupRecoveryProbe?.())
+        .then(() => {
+          if (isClosing()) return
+          return recoverRecorder(args.workspace, args.env, undefined, undefined, {
+            qoderStopRecoveryScheduled: true,
+            shouldStop: isClosing
+          })
+        })
+        .catch(() => undefined)
+      await Promise.race([startupRecovery, handle.closed])
     }
     await handle.closed
     await handle.close()

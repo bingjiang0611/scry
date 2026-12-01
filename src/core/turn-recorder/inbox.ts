@@ -94,3 +94,35 @@ export async function recorderInboxHasCaptureCommand(root: string): Promise<bool
   }
   return false
 }
+
+export async function recorderInboxHasCaptureStop(
+  root: string,
+  captureId: string,
+  openedAt: string
+): Promise<boolean> {
+  for (const entry of await recorderInboxEntries(root, false)) {
+    try {
+      const queued = await readInboxJson<{
+        kind?: unknown
+        action?: unknown
+        event?: unknown
+        arrivedAt?: unknown
+        context?: { captureId?: unknown }
+        capture?: { captureId?: unknown }
+      }>(entry.path)
+      if (!queued) continue
+      const arrivedAt = typeof queued.arrivedAt === 'string' ? Date.parse(queued.arrivedAt) : Number.NaN
+      const opened = Date.parse(openedAt)
+      if (!Number.isFinite(arrivedAt) || !Number.isFinite(opened) || arrivedAt < opened) continue
+      if (queued.kind === 'capture') {
+        if (queued.action === 'stop' && queued.context?.captureId === captureId) return true
+        continue
+      }
+      const hookCaptureId = queued.capture?.captureId
+      if (queued.event === 'Stop' && (hookCaptureId === undefined || hookCaptureId === captureId)) return true
+    } catch {
+      continue
+    }
+  }
+  return false
+}

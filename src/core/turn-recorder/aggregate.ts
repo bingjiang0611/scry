@@ -269,9 +269,19 @@ export function aggregateTurnEvidence(args: {
     location.branch !== undefined || location.branchAfter !== undefined
   const isFact = (location: TurnRepositoryLocation): boolean =>
     location.remoteStatus === 'absent' || location.remoteStatus === 'unsupported' || location.branchStatus === 'detached'
+  const isNotSampled = (location: TurnRepositoryLocation): boolean =>
+    location.remoteStatus === 'not_sampled' &&
+    location.branchStatus === 'not_sampled' &&
+    location.commitStatus === 'not_sampled' &&
+    !hasValue(location)
+  const notSampledIndices = new Map<number, TurnRepositoryLocation>()
   const candidates = diffSnapshots.flatMap((diff, index) => {
     const { version: _version, repositoryLocation: rawLocation, ...record } = diff
     const repositoryLocation = normalizeTurnRepositoryLocation(rawLocation)
+    if (repositoryLocation && isNotSampled(repositoryLocation)) {
+      notSampledIndices.set(index, repositoryLocation)
+      return []
+    }
     const wanted = !!record.repoRoot && !!repositoryLocation &&
       (record.files.length > 0 || hasValue(repositoryLocation) || isFact(repositoryLocation))
     return wanted ? [{ index, record, repositoryLocation: repositoryLocation! }] : []
@@ -287,7 +297,7 @@ export function aggregateTurnEvidence(args: {
   }
   const diffs = diffSnapshots.map((diff, index) => {
     const { version: _version, repositoryLocation: _raw, ...record } = diff
-    const repositoryLocation = granted.get(index)
+    const repositoryLocation = granted.get(index) ?? notSampledIndices.get(index)
     return repositoryLocation ? { ...record, repositoryLocation } : record
   })
   const capturedDiffs = diffs.filter((diff) => diff.status === 'captured')

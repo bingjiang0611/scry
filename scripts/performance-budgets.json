@@ -95,7 +95,7 @@
       "counters": {
         "resultRows": 240,
         "days": 30,
-        "providers": 5
+        "providers": 6
       },
       "p95Ms": 100,
       "warmups": 1,
