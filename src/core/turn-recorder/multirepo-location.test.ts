@@ -300,4 +300,59 @@ describe('changed-repository-only location reading', () => {
     expect(collected.diffs[0].repositoryLocation?.remoteStatus).toBe('observed')
     expect(collected.diffs[0].repositoryLocation?.remote).toBe('example.invalid/group/slow-repo')
   })
+
+  it('marks start branch and commit unavailable instead of substituting end values after a mid-turn branch switch', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'scry-midturn-switch-'))
+    tempDirs.push(base)
+    const ws = join(base, 'ws')
+    initRepo(ws, 'git@example.invalid:group/switch-repo.git')
+    const startCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ws, encoding: 'utf8' }).trim()
+
+    execFileSync('git', ['checkout', '-q', '-b', 'feature/mid-turn'], { cwd: ws })
+    writeFileSync(join(ws, 'file.txt'), 'committed-on-feature\n')
+    execFileSync('git', ['add', 'file.txt'], { cwd: ws })
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'feature'], { cwd: ws })
+    const endCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ws, encoding: 'utf8' }).trim()
+    expect(endCommit).not.toBe(startCommit)
+
+    const now = new Date().toISOString()
+    const snapshot: TurnDiffSnapshot = {
+      version: 1,
+      status: 'captured',
+      files: [{ path: 'file.txt', added: 1, deleted: 1, change: 'modified' }],
+      repoRoot: ws,
+      requestedRoot: ws,
+      beforeAt: now,
+      afterAt: now,
+      captureMs: 1,
+      cleanup: 'ok'
+    }
+
+    const [withoutStart] = await populateChangedRepositoryLocations([snapshot], new Map())
+    expect(withoutStart.repositoryLocation).toEqual({
+      remote: 'example.invalid/group/switch-repo',
+      remoteStatus: 'observed',
+      branchStatus: 'unavailable',
+      commitStatus: 'unavailable',
+      branchAfter: 'feature/mid-turn',
+      commitAfter: endCommit
+    })
+    expect(withoutStart.repositoryLocation?.branch).toBeUndefined()
+    expect(withoutStart.repositoryLocation?.commitBefore).toBeUndefined()
+
+    const [withStart] = await populateChangedRepositoryLocations(
+      [snapshot],
+      new Map([[ws, { head: startCommit, branchHead: 'main' }]])
+    )
+    expect(withStart.repositoryLocation).toEqual({
+      remote: 'example.invalid/group/switch-repo',
+      remoteStatus: 'observed',
+      branch: 'main',
+      branchStatus: 'observed',
+      commitBefore: startCommit,
+      commitStatus: 'observed',
+      branchAfter: 'feature/mid-turn',
+      commitAfter: endCommit
+    })
+  })
 })

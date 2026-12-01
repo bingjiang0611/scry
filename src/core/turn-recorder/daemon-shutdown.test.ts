@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { establishDeliveryBaseline } from './commit-delivery-baseline'
 import {
   listenRecorderDaemon,
   recorderDaemonStatus,
@@ -12,8 +13,9 @@ import {
 } from './daemon'
 import { ownerPath, pathExists, type DaemonOwner } from './daemon-owner'
 import { daemonRequest } from './daemon-transport'
-import { readJson } from './io'
+import { readJson, writeJsonAtomic } from './io'
 import * as recorder from './recorder'
+import { recorderOpenPath, recorderSessionRoot, type RecorderOpenTurnState } from './runtime-state'
 import * as store from './store'
 
 let bundleDir = ''
@@ -326,3 +328,127 @@ it('yields immediately when /v1/stop arrives during serveRecorderDaemon startup 
     await rm(root, { recursive: true, force: true })
   }
 }, 15_000)
+
+it('redelivers commit notifications on next startup after interrupted startup recovery commits a record', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'scry-daemon-redeliver-')))
+  const dataRoot = join(root, '.scry')
+  const socketPath = join(tmpdir(), `${basename(root)}.sock`)
+  const markerPath = ownerPath(socketPath)
+  const callsPath = join(root, 'commit-calls.jsonl')
+  const hookPath = join(root, 'receiver.cjs')
+  await writeFile(join(root, 'scry.config.json'), JSON.stringify({
+    schemaVersion: 1,
+    enabled: true,
+    workspaceId: 'interrupted-recovery-redeliver',
+    capture: { diff: false }
+  }))
+  await writeFile(hookPath, `#!${process.execPath}
+const fs = require('node:fs')
+const n = JSON.parse(fs.readFileSync(0, 'utf8'))
+fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify({ recordId: n.recordId, sequence: n.sequence }) + '\\n')
+`)
+  await chmod(hookPath, 0o700)
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: root,
+    XDG_STATE_HOME: join(root, 'state'),
+    SCRY_GRANT_DIR: join(root, 'grants'),
+    SCRY_AUTO_UPDATE: '0',
+    SCRY_NO_UPDATE_CHECK: '1',
+    SCRY_RECORDER_SOCKET: socketPath,
+    SCRY_RECORDER_COMMIT_HOOK: hookPath,
+    SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'interrupted-redeliver-v1'
+  }
+  await establishDeliveryBaseline(dataRoot, env.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT!, 1)
+
+  for (const sessionId of ['session-a', 'session-b']) {
+    await recorder.handleRecorderHook({
+      workspace: root,
+      provider: 'pi',
+      event: 'UserPromptSubmit',
+      deferDelivery: true,
+      env,
+      payload: { session_id: sessionId, turn_id: `turn-${sessionId}`, prompt: `prompt-${sessionId}` }
+    })
+    const openFile = recorderOpenPath(recorderSessionRoot(dataRoot, 'pi', sessionId))
+    const open = await readJson<RecorderOpenTurnState>(openFile)
+    expect(open).toBeTruthy()
+    await writeJsonAtomic(openFile, {
+      ...open!,
+      status: 'closing',
+      closingAt: new Date().toISOString(),
+      endReason: 'provider_terminal',
+      terminalFallbackStatus: 'completed'
+    }, { sync: false })
+  }
+
+  let stopped = false
+  const interrupted = await recorder.recoverRecorder(
+    root,
+    env,
+    async () => { stopped = true },
+    undefined,
+    { shouldStop: () => stopped }
+  )
+  expect(interrupted.recovered).toBe(1)
+
+  const committedBeforeRestart = await store.listRecords(dataRoot)
+  expect(committedBeforeRestart).toHaveLength(1)
+  expect(await pathExists(callsPath)).toBe(false)
+  expect((await store.commitNotificationStatus(dataRoot, env)).notifyBacklog).toBe(1)
+
+  const runnerPath = join(root, 'run-daemon-next.mjs')
+  await writeFile(runnerPath, [
+    `import { serveRecorderDaemon } from ${JSON.stringify(daemonListenEntry)}`,
+    'await serveRecorderDaemon({',
+    `  workspace: ${JSON.stringify(root)},`,
+    `  socketPath: ${JSON.stringify(socketPath)},`,
+    '  env: process.env',
+    '})'
+  ].join('\n'))
+
+  let child: ChildProcess | undefined
+  try {
+    child = spawn(process.execPath, [runnerPath], {
+      cwd: root,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    let stderr = ''
+    child.stderr?.on('data', (chunk) => { stderr += String(chunk) })
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done, reject) => {
+      child!.once('error', reject)
+      child!.once('exit', (code, signal) => done({ code, signal }))
+    })
+
+    const readDelivered = async (): Promise<Array<{ recordId: string; sequence: number }>> => {
+      if (!await pathExists(callsPath)) return []
+      const text = (await readFile(callsPath, 'utf8')).trim()
+      return text ? text.split('\n').map(line => JSON.parse(line) as { recordId: string; sequence: number }) : []
+    }
+
+    await vi.waitFor(async () => {
+      expect(await readDelivered()).toHaveLength(2)
+    }, { timeout: 5_000, interval: 25 })
+
+    const delivered = await readDelivered()
+    expect(delivered).toContainEqual({
+      recordId: committedBeforeRestart[0].recordId,
+      sequence: committedBeforeRestart[0].sequence
+    })
+    const status = await store.commitNotificationStatus(dataRoot, env)
+    expect(status.notifyBacklog).toBe(0)
+    expect(status.ackedThrough).toBe(2)
+
+    expect(await stopRecorderDaemon(root, env, { drainWaitMs: 2_000, sigtermWaitMs: 500, sigkillWaitMs: 500 })).toBe(true)
+    expect(await exited).toEqual({ code: 0, signal: null })
+    expect(stderr).toBe('')
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGKILL') } catch {}
+    }
+    await rm(socketPath, { force: true }).catch(() => undefined)
+    await rm(markerPath, { force: true }).catch(() => undefined)
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20_000)

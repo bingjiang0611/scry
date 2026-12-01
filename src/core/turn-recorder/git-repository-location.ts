@@ -369,9 +369,7 @@ export async function populateChangedRepositoryLocations(
       const observed = await readLocation(repoRoot, perRepoMs).catch(() => ({} as GitRepositoryLocation))
       const before: GitRepositoryLocation = {
         ...(observed.remote ? { remote: observed.remote } : {}),
-        ...(observed.remoteStatus ? { remoteStatus: observed.remoteStatus } : {}),
-        ...(start?.branchHead === undefined && observed.branch !== undefined ? { branch: observed.branch } : {}),
-        ...(start?.head === undefined && observed.commit ? { commit: observed.commit } : {})
+        ...(observed.remoteStatus ? { remoteStatus: observed.remoteStatus } : {})
       }
       const after: GitRepositoryHead | undefined = observed.branch !== undefined || observed.commit !== undefined
         ? {
