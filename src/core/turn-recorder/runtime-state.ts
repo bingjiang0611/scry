@@ -115,6 +115,7 @@ export interface RecorderOpenTurnState {
   deferredQoderNativeStopId?: string
   qoderRequestStopConfirmed?: true
   qoderStopTranscriptDeadlineMs?: number
+  codexStopUsageDeadlineMs?: number
   continuation?: RecorderContinuation
   frozenDiffs?: RecorderFrozenDiff[]
   terminalIdentityConfirmedBySessionEnd?: boolean
