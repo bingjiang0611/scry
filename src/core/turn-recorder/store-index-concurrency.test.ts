@@ -21,7 +21,6 @@ function recordName(sequence: number, recordId: number): string {
   return `${String(sequence).padStart(20, '0')}-${recordId.toString(16).padStart(32, '0')}.json`
 }
 
-/** Commits records the way the recorder does: write a temp file, then rename it into `records/`. */
 async function committingWriter(dir: string, stop: { value: boolean }, pauseMs: number): Promise<number> {
   let sequence = 0
   while (!stop.value) {
