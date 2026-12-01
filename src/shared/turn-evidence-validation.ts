@@ -3,12 +3,6 @@ import { isToolContentRef } from './tool-content.js'
 import { OMISSION_CODES_READ_LIMIT, REASON_CODES_READ_LIMIT, WRITABLE_OMISSION_CODES, WRITABLE_REASON_CODES } from './turn-record-contracts.js'
 
 /**
- * Readers accept a bounded list of codes without checking it against this build's enum: a record
- * written by a newer recorder is evidence, not a parse error, and rejecting the whole record throws
- * away every other section with it.
- */
-
-/**
  * Every record position that carries an evidence envelope, in the order `validateAgentTurnRecord`
  * checks them. Codes live only inside these envelopes, so the write guard walks exactly this list
  * instead of the whole record: bounded by construction, with no depth or node budget that could stop
@@ -54,6 +48,12 @@ export function unwritableReasonCodes(record: unknown): string[] {
   return unwritableCodesInField(record, 'reasonCodes', WRITABLE_REASON_CODES)
 }
 
+/**
+ * Readers accept a bounded list of codes without checking it against this build's enum: a record
+ * written by a newer recorder is evidence, not a parse error, and rejecting the whole record throws
+ * away every other section with it. The bound comes from the field: `omissionCodes` never holds more
+ * than the legacy eleven, while `reasonCodes` carries the whole vocabulary.
+ */
 function isValidCodeList(value: unknown, limit: number): boolean {
   return Array.isArray(value) &&
     value.length > 0 && value.length <= limit &&
