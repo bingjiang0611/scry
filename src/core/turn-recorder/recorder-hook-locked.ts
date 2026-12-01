@@ -16,6 +16,7 @@ import { observePendingQoderTranscript } from './pending-qoder-transcript.js'
 import { managedOrphanVerdict, orphanClosingState } from './managed-orphan.js'
 import { sealUnreadableTurn } from './recorder-hook-seal.js'
 import { isTopLevelQoderStop, logQoderStopAttribution, logQoderStopHold, qoderNativeStopAttribution, qoderRequestStopAttribution, readQoderStopTranscript, QODER_STOP_TRANSCRIPT_WAIT_MS, type QoderStopAttribution } from './qoder-stop-evidence.js'
+import { CODEX_STOP_USAGE_WAIT_MS } from './recorder-codex-usage.js'
 
 export async function applyHookLocked(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
@@ -293,6 +294,13 @@ export async function applyHookLocked(
   if (!sessionEndEvent) {
     open.stopObservedAt = terminalAt
     open.stopObservedAtSource = open.terminalAtSource
+    if (input.provider === 'codex') {
+      if (input.qoderStopRecoveryScheduled) {
+        open.codexStopUsageDeadlineMs ??= Date.now() + CODEX_STOP_USAGE_WAIT_MS
+      } else {
+        delete open.codexStopUsageDeadlineMs
+      }
+    }
   }
   if (sessionEndEvent) {
     open.terminalFallbackStatus ??= 'interrupted'

@@ -1,5 +1,7 @@
 import type { TraceEvent } from '../../shared/trace.js'
 
+export const CODEX_STOP_USAGE_WAIT_MS = 5_000
+
 export interface CodexUsageBaseline {
   tokensIn: number
   tokensOut: number

@@ -20,6 +20,7 @@ import { observePendingQoderTranscript } from './pending-qoder-transcript.js'
 import { logQoderStopHold, qoderNativeStopAttribution, readQoderStopTranscript } from './qoder-stop-evidence.js'
 import { revokeSeal } from './recorder-segment.js'
 import { CODEX_TRUNCATED_RECOVERY_REASON, rememberCodexTranscriptMiss, resumeCodexTranscriptMiss } from './recorder-codex-recovery.js'
+import { CODEX_STOP_USAGE_WAIT_MS } from './recorder-codex-usage.js'
 import { pendingHealth, recoverySessions, type RecorderRecoveryScope } from './recorder-recovery-sessions.js'
 
 export type { RecorderRecoveryScope } from './recorder-recovery-sessions.js'
@@ -168,6 +169,9 @@ export async function recoverRecorder(
                 open.status = 'closing'
                 open.closingAt = transcript.completedAt
                 open.endReason ??= 'provider_terminal'
+                if (open.provider === 'codex' && options.qoderStopRecoveryScheduled && transcript.terminalStatus === 'completed') {
+                  open.codexStopUsageDeadlineMs ??= Date.now() + CODEX_STOP_USAGE_WAIT_MS
+                }
                 await writeJsonAtomic(openPath(item.sessionDir), open, { sync: false })
               } else {
                 const stale = await staleOpenTurnVerdict({

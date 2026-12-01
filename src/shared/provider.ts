@@ -19,12 +19,13 @@ export const MCP_CHECK_CANCELLED = '已取消检测；没有取得 MCP 运行状
 export type CapabilityMode = 'manage' | 'read' | 'none'
 export type CapabilityState = 'ready' | 'degraded' | 'unknown' | 'unsupported'
 export type DangerCoverage = 'classified' | 'unsupported'
+export type UsageCoverage = 'supported' | 'unsupported'
 
-export function providerDangerCoverage(
+function resolveProviderId(
   providerId?: ProviderId,
   runtimeProvider?: RuntimeProvider
-): DangerCoverage | undefined {
-  const resolved = providerId ?? (
+): ProviderId | undefined {
+  return providerId ?? (
     runtimeProvider === 'claude_sdk'
       ? 'claude'
       : runtimeProvider === 'codex_cli'
@@ -39,8 +40,24 @@ export function providerDangerCoverage(
                 ? 'antigravity'
                 : undefined
   )
+}
+
+export function providerDangerCoverage(
+  providerId?: ProviderId,
+  runtimeProvider?: RuntimeProvider
+): DangerCoverage | undefined {
+  const resolved = resolveProviderId(providerId, runtimeProvider)
   if (!resolved) return undefined
   return resolved === 'claude' || resolved === 'qoder' ? 'classified' : 'unsupported'
+}
+
+export function providerUsageCoverage(
+  providerId?: ProviderId,
+  runtimeProvider?: RuntimeProvider
+): UsageCoverage | undefined {
+  const resolved = resolveProviderId(providerId, runtimeProvider)
+  if (!resolved) return undefined
+  return resolved === 'claude' || resolved === 'codex' || resolved === 'opencode' ? 'supported' : 'unsupported'
 }
 
 export interface ProviderContext {
