@@ -28,6 +28,34 @@ function hash(text: string | Uint8Array): string {
 
 type TurnFileStatus = 'succeeded' | 'failed' | 'rejected' | 'unknown'
 
+const READ_ONLY_NON_MUTATING_TOOLS = new Set([
+  'read',
+  'read_file',
+  'view_file',
+  'view_file_outline',
+  'view_code_item',
+  'glob',
+  'grep',
+  'grep_search',
+  'find_by_name',
+  'find',
+  'search',
+  'search_files',
+  'ls',
+  'list_dir',
+  'list_files',
+  'dir',
+  'web_search',
+  'websearch',
+  'web_fetch',
+  'webfetch',
+  'fetch',
+  'todo_read',
+  'todoread',
+  'read_resource',
+  'list_resources'
+])
+
 function fileStatusOf(event: TraceEvent, result: TraceEvent | undefined): TurnFileStatus {
   if (result) {
     if (typeof result.runtimeMetadata?.denialResolution === 'string') return 'rejected'
@@ -425,7 +453,12 @@ export function aggregateTurnEvidence(args: {
                 )
         }
       : {}),
-    files: observable.files || (observable.tools && starts.length === 0)
+    files: observable.files || (observable.tools && starts.every((event) => {
+      if (event.isMcp || event.kind !== 'tool') return false
+      if (event.fileOp === 'read') return true
+      const name = (event.tool ?? event.name ?? '').toLowerCase()
+      return READ_ONLY_NON_MUTATING_TOOLS.has(name)
+    }))
       ? available([...fileMap.values()], [source])
       : unavailable('provider file events were not observable', [source]),
     diff: !observable.diff

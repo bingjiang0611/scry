@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
-import { disabled, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
+import { disabled, partial, unavailable, type AgentTurnRecord } from '../../shared/turn-record.js'
 import { aggregateTurnEvidence } from './aggregate.js'
 import { isCodexAppContextInput } from './recorder-codex-user-input.js'
 import { cancelGitTurnDiff } from './git.js'
@@ -157,7 +157,7 @@ export async function finalizeOpenTurn(
     gaveUp: discardDiff
   })
   const collected = discardDiff
-    ? { diffs: [] as TurnDiffSnapshot[], frozen: undefined }
+    ? { diffs: [] as TurnDiffSnapshot[], frozen: undefined, outsideWriteCount: 0, hasLateCapturedBaseline: false }
     : await collectTurnDiffs({ enablement, open, mergedEvents, hookEvents: storedEvents, worktreeDiffs, frozen })
   const diffs = collected.diffs
   const sealedFrozen = collected.frozen
@@ -271,6 +271,36 @@ export async function finalizeOpenTurn(
       )
     }
     evidence.diff.discovery = discovery
+  }
+  if (enablement.config.capture.diff && collected.hasLateCapturedBaseline && evidence.diff.status === 'available' && evidence.diff.value) {
+    const discovery = evidence.diff.discovery
+    evidence.diff = partial(
+      evidence.diff.value,
+      evidence.diff.source,
+      'one or more repository baselines were taken after a write targeting that repository had started',
+      evidence.diff.quality,
+      ['baseline_after_turn_start']
+    )
+    if (discovery) evidence.diff.discovery = discovery
+  }
+  const outsideWorkspaceWrites = Math.max(open.outsideWorkspaceWriteCount ?? 0, collected.outsideWriteCount)
+  if (enablement.config.capture.diff && outsideWorkspaceWrites > 0) {
+    const note = `${outsideWorkspaceWrites} file write(s) targeted paths outside the workspace root and were excluded from diff capture`
+    const reason = [evidence.diff.omissionReason, note].filter(Boolean).join('; ')
+    const codes = [...new Set([...(evidence.diff.omissionCodes ?? []), 'outside_workspace_write' as const])]
+    const discovery = evidence.diff.discovery
+    if (evidence.diff.status === 'available' && evidence.diff.value) {
+      evidence.diff = partial(evidence.diff.value, evidence.diff.source, note, evidence.diff.quality, codes)
+    } else if (evidence.diff.status === 'partial' && evidence.diff.value) {
+      evidence.diff = partial(evidence.diff.value, evidence.diff.source, reason, evidence.diff.quality, codes)
+    } else if (evidence.diff.status === 'unavailable') {
+      evidence.diff = {
+        ...evidence.diff,
+        omissionReason: reason,
+        omissionCodes: codes
+      }
+    }
+    if (discovery) evidence.diff.discovery = discovery
   }
   applyCaptureBaselineCaveat(evidence, open.capture, startedAt, { open, transcript })
   applyDiffExcludeEvidence(evidence)

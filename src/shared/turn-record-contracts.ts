@@ -33,7 +33,8 @@ export const DIFF_OMISSION_CODES = [
   'forced_seal',
   'transcript_unmatched',
   'transcript_unavailable',
-  'initialization_interrupted'
+  'initialization_interrupted',
+  'outside_workspace_write'
 ] as const
 
 /** Why a `usage` section has no value even though the provider did report usage. */

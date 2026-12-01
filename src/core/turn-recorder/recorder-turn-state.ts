@@ -9,10 +9,11 @@ import { writeRecorderContent } from './content-store.js'
 import { markSessionAttention, withSessionAttentionLock } from './attention.js'
 import { statTranscript } from './recorder-transcript-fs.js'
 import { safeKey } from './store-index.js'
-import { discoverRepositories, enclosingGitRepository, type RecorderEnablement } from './config.js'
+import { discoverRepositories, type RecorderEnablement } from './config.js'
 import { beginGitTurnDiff } from './git.js'
 import { hostProcessChain, validHostChain } from './host-process.js'
 import { continuationCaptures, segmentCaptureDir } from './recorder-segment-diff.js'
+import { resolveWorkspaceCaptureRoot } from './session-capture-discovery.js'
 import { rememberQoderRequest } from './qoder-stop-evidence.js'
 import { readJson, writeJsonAtomic } from './io.js'
 import { listRecordSummaries, stableHash, updateHealth } from './store.js'
@@ -164,15 +165,18 @@ export async function beginOpenTurn(
       depthLimitedDirectories: discovery.depthLimitedDirectories,
       ...(discovery.worktreeDiscovery ? { worktreeDiscovery: discovery.worktreeDiscovery } : {})
     }
-    const upward = await Promise.all([
-      enclosingGitRepository(enablement.workspaceRoot),
-      ...(hostCwd && hostCwd !== enablement.workspaceRoot ? [enclosingGitRepository(hostCwd)] : [])
-    ])
-    const known = session.captureRepositories ?? []
+    const candidates = [
+      enablement.workspaceRoot,
+      ...(hostCwd && hostCwd !== enablement.workspaceRoot ? [hostCwd] : []),
+      ...(session.captureRepositories ?? [])
+    ]
+    const resolvedCandidates = await Promise.all(
+      candidates.map(candidate => resolveWorkspaceCaptureRoot(enablement.workspaceRoot, candidate, true))
+    )
+    const scopedCandidates = resolvedCandidates.flatMap(item => item.kind === 'inside' ? [item.captureRoot] : [])
     const rawRepositories = [
       ...discovery.repositories,
-      ...known,
-      ...upward.filter((candidate): candidate is string => !!candidate)
+      ...scopedCandidates
     ]
     const unique = new Set<string>()
     const identities = await Promise.all(rawRepositories.map(path => realpath(path).catch(() => path)))

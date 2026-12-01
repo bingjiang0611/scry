@@ -1,12 +1,76 @@
-import { stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { ProviderId } from '../../shared/provider.js'
 import { fileOpOf, toolInvocation } from '../../shared/trace.js'
-import { appendRotatingLog, readJson } from './io.js'
+import { appendRotatingLog, readJson, writeJsonAtomic } from './io.js'
 import { recorderOpenPath, recorderSessionRoot, type RecorderOpenTurnState } from './runtime-state.js'
 import { stringAt, toolInputOf, toolNameOf } from './recorder-contracts.js'
 import type { RecorderEnablement } from './config.js'
-import { attachCaptureBaseline, updateCaptureRepositories } from './session-capture-repositories.js'
+import {
+  attachCaptureBaseline,
+  HOOK_PREWRITE_BASELINE_DEADLINE_MS,
+  MAX_DYNAMIC_REPOSITORIES_PER_TURN,
+  updateCaptureRepositories
+} from './session-capture-repositories.js'
+
+export type WorkspaceRepositoryResolution =
+  | { kind: 'inside'; captureRoot: string }
+  | { kind: 'outside' }
+  | { kind: 'none' }
+
+export async function canonicalPath(target: string): Promise<string> {
+  const resolved = resolve(target)
+  const suffix: string[] = []
+  let current = resolved
+  for (;;) {
+    try {
+      const real = await realpath(current)
+      return suffix.length ? join(real, ...suffix.reverse()) : real
+    } catch {
+      const parent = dirname(current)
+      if (parent === current) return resolved
+      suffix.push(basename(current))
+      current = parent
+    }
+  }
+}
+
+export function isWithinCanonicalDirectory(canonicalRoot: string, canonicalTarget: string): boolean {
+  const rel = relative(canonicalRoot, canonicalTarget)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+async function nearestRepositoryInOrEnclosing(startDir: string): Promise<string | undefined> {
+  let current = resolve(startDir)
+  for (;;) {
+    if (await stat(join(current, '.git')).then(() => true).catch(() => false)) return current
+    const parent = dirname(current)
+    if (parent === current) return undefined
+    current = parent
+  }
+}
+
+export async function resolveWorkspaceCaptureRoot(
+  workspaceRoot: string,
+  targetPath: string,
+  isDirectory: boolean
+): Promise<WorkspaceRepositoryResolution> {
+  const [canonicalWorkspace, canonicalTarget] = await Promise.all([
+    canonicalPath(workspaceRoot),
+    canonicalPath(targetPath)
+  ])
+  if (!isWithinCanonicalDirectory(canonicalWorkspace, canonicalTarget)) {
+    return { kind: 'outside' }
+  }
+  const searchStart = isDirectory ? canonicalTarget : dirname(canonicalTarget)
+  const repo = await nearestRepositoryInOrEnclosing(searchStart)
+  if (!repo) return { kind: 'none' }
+  const canonicalRepo = await canonicalPath(repo)
+  if (isWithinCanonicalDirectory(canonicalWorkspace, canonicalRepo)) {
+    return { kind: 'inside', captureRoot: canonicalRepo }
+  }
+  return { kind: 'inside', captureRoot: canonicalWorkspace }
+}
 
 export function writtenPathsFromPayload(payload: Record<string, unknown>, baseCwd?: string): string[] {
   const toolName = toolNameOf(payload)
@@ -32,20 +96,34 @@ export async function attachWrittenRepositoriesFromHook(
   enablement: Extract<RecorderEnablement, { enabled: true }>,
   open: RecorderOpenTurnState,
   payload: Record<string, unknown>,
-  sessionRoot: string
+  sessionRoot: string,
+  fromInbox = false
 ): Promise<void> {
   if (!enablement.config.capture.diff) return
   const baseCwd = stringAt(payload, 'cwd') ?? open.hostCwd ?? enablement.workspaceRoot
   const files = writtenPathsFromPayload(payload, baseCwd)
   if (files.length === 0) return
   const roots: string[] = []
+  let outsideCount = 0
   for (const file of files) {
-    const repo = await nearestRepositoryRoot(file)
-    if (repo && !roots.includes(repo)) roots.push(repo)
+    const resolved = await resolveWorkspaceCaptureRoot(enablement.workspaceRoot, file, false)
+    if (resolved.kind === 'outside') {
+      outsideCount++
+    } else if (resolved.kind === 'inside' && !roots.includes(resolved.captureRoot)) {
+      roots.push(resolved.captureRoot)
+    }
+  }
+  if (outsideCount > 0) {
+    open.outsideWorkspaceWriteCount = (open.outsideWorkspaceWriteCount ?? 0) + outsideCount
+    await writeJsonAtomic(recorderOpenPath(sessionRoot), open, { sync: false })
   }
   if (roots.length === 0) return
   await updateCaptureRepositories(sessionRoot, roots)
-  await attachCaptureBaseline(enablement, open, roots, sessionRoot)
+  await attachCaptureBaseline(enablement, open, roots, sessionRoot, {
+    deadlineMs: HOOK_PREWRITE_BASELINE_DEADLINE_MS,
+    maxNewRepositories: MAX_DYNAMIC_REPOSITORIES_PER_TURN,
+    ...(fromInbox ? { lateBaseline: true } : {})
+  })
 }
 
 export async function recordCaptureRepositories(
@@ -59,8 +137,10 @@ export async function recordCaptureRepositories(
   if (files.length === 0) return
   const roots: string[] = []
   for (const file of files) {
-    const root = await nearestRepositoryRoot(file)
-    if (root && !roots.includes(root)) roots.push(root)
+    const resolved = await resolveWorkspaceCaptureRoot(enablement.workspaceRoot, file, false)
+    if (resolved.kind === 'inside' && !roots.includes(resolved.captureRoot)) {
+      roots.push(resolved.captureRoot)
+    }
   }
   if (roots.length === 0) return
   const root = recorderSessionRoot(enablement.dataRoot, provider, sessionId)
@@ -68,7 +148,10 @@ export async function recordCaptureRepositories(
   if (added.length === 0) return
   const open = await readJson<RecorderOpenTurnState>(recorderOpenPath(root))
   if (!open) return
-  await attachCaptureBaseline(enablement, open, added, root)
+  await attachCaptureBaseline(enablement, open, added, root, {
+    deadlineMs: HOOK_PREWRITE_BASELINE_DEADLINE_MS,
+    maxNewRepositories: MAX_DYNAMIC_REPOSITORIES_PER_TURN
+  })
 }
 
 function record(value: unknown): Record<string, unknown> | null {

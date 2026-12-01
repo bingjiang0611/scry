@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { validateAgentTurnRecord } from '../../shared/turn-record.js'
 import { aggregateTurnEvidence } from './aggregate.js'
-import { handleRecorderHook, recoverRecorder } from './recorder.js'
+import { queueHook } from './recorder-hook-queue.js'
+import { handleRecorderHook, recorderEnablement, recoverRecorder } from './recorder.js'
 import { recorderOpenPath, recorderSessionRoot } from './runtime-state.js'
 import { listRecords } from './store.js'
 
@@ -54,9 +55,9 @@ async function createWorkspace(options: {
 }
 
 describe('diff discovery candidates and omission codes', () => {
-  it('discovers a deep Git repository upward from host cwd beyond maxDepth=2', async () => {
+  it('discovers a deep Git repository 5 levels inside workspace from host cwd beyond maxDepth=2', async () => {
     const { root, dataRoot } = await createWorkspace({ maxDepth: 2 })
-    const deepRepo = join(root, 'a', 'b', 'c', 'deep-repo')
+    const deepRepo = join(root, 'l1', 'l2', 'l3', 'l4', 'l5', 'deep-repo')
     const subDir = join(deepRepo, 'src')
     await mkdir(subDir, { recursive: true })
     initGitRepo(deepRepo)
@@ -77,27 +78,111 @@ describe('diff discovery candidates and omission codes', () => {
     expect(validateAgentTurnRecord(record).ok).toBe(true)
   })
 
-  it('discovers an enclosing Git repository when workspace root is a subdirectory of a repo', async () => {
+  it('scopes an enclosing Git repository strictly to the workspace subtree when workspace is a subdirectory', async () => {
     const parent = await realpath(await mkdtemp(join(tmpdir(), 'scry-enclosing-')))
     roots.push(parent)
-    initGitRepo(parent)
     const subWorkspace = join(parent, 'apps', 'chat-sub')
+    await mkdir(subWorkspace, { recursive: true })
+    await writeFile(join(subWorkspace, 'inside.txt'), 'inside-before\n')
+    initGitRepo(parent)
+    execFileSync('git', ['add', 'apps/chat-sub/inside.txt'], { cwd: parent, stdio: 'ignore' })
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'add inside'], { cwd: parent, stdio: 'ignore' })
     const { root, dataRoot } = await createWorkspace({ dir: subWorkspace, maxDepth: 2 })
 
     const base = { session_id: 'enclosing-repo', turn_id: 't1', cwd: root, timestamp: '2026-11-30T11:01:00.000Z' }
-    await handleRecorderHook({ provider: 'pi', workspace: root, event: 'UserPromptSubmit', payload: { ...base, prompt: 'edit enclosing' } })
-    await writeFile(join(parent, 'tracked.txt'), 'after-enclosing\n')
+    await handleRecorderHook({ provider: 'pi', workspace: root, event: 'UserPromptSubmit', payload: { ...base, prompt: 'edit inside' } })
+    await writeFile(join(parent, 'tracked.txt'), 'outside-edit-must-be-ignored\n')
+    await writeFile(join(subWorkspace, 'inside.txt'), 'inside-after\n')
     await handleRecorderHook({ provider: 'pi', workspace: root, event: 'Stop', payload: { ...base, timestamp: '2026-11-30T11:01:02.000Z', assistant_response: 'done' } })
 
     const [record] = await listRecords(dataRoot)
     expect(record.diff.status).toBe('available')
-    expect(record.diff.value?.[0]).toMatchObject({ status: 'captured', repoRoot: parent })
-    expect(record.diff.value?.[0].files.map((file) => file.path)).toEqual([join(parent, 'tracked.txt')])
+    expect(record.diff.value?.[0]).toMatchObject({ status: 'captured', repoRoot: parent, scope: 'apps/chat-sub' })
+    expect(record.diff.value?.[0].files.map((file) => file.path)).toEqual([join(subWorkspace, 'inside.txt')])
+    expect(JSON.stringify(record.diff)).not.toContain('tracked.txt')
+    expect(validateAgentTurnRecord(record).ok).toBe(true)
   })
 
-  it('discovers a deep Git repository from PreToolUse write target and captures its diff on the same turn', async () => {
+  it('captures zero changes outside workspace when a simulated HOME directory is itself a Git repository', async () => {
+    const fakeHome = await realpath(await mkdtemp(join(tmpdir(), 'scry-home-git-')))
+    roots.push(fakeHome)
+    await mkdir(join(fakeHome, 'other-project'), { recursive: true })
+    await writeFile(join(fakeHome, '.zshrc'), 'export PATH=$PATH\n')
+    await writeFile(join(fakeHome, 'other-project', 'private.txt'), 'secret-v1\n')
+    initGitRepo(fakeHome)
+    execFileSync('git', ['add', '.zshrc', 'other-project/private.txt'], { cwd: fakeHome, stdio: 'ignore' })
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'home files'], { cwd: fakeHome, stdio: 'ignore' })
+
+    const chatWorkspace = join(fakeHome, 'projects', 'chat-ws')
+    const { root, dataRoot } = await createWorkspace({ dir: chatWorkspace, maxDepth: 2 })
+    const base = { session_id: 'home-git-s', turn_id: 't1', cwd: root, timestamp: '2026-11-30T11:01:30.000Z' }
+    await handleRecorderHook({ provider: 'pi', workspace: root, event: 'UserPromptSubmit', payload: { ...base, prompt: 'note in chat ws' } })
+    await writeFile(join(fakeHome, '.zshrc'), 'export SECRET_TOKEN=abc\n')
+    await writeFile(join(fakeHome, 'other-project', 'private.txt'), 'secret-v2\n')
+    await writeFile(join(chatWorkspace, 'note.txt'), 'chat note\n')
+    await handleRecorderHook({ provider: 'pi', workspace: root, event: 'Stop', payload: { ...base, timestamp: '2026-11-30T11:01:32.000Z', assistant_response: 'done' } })
+
+    const [record] = await listRecords(dataRoot)
+    expect(record.diff.status).toBe('available')
+    expect(record.diff.value).toHaveLength(1)
+    expect(record.diff.value?.[0].files.map((file) => file.path)).toEqual([join(chatWorkspace, 'note.txt')])
+    const diffJson = JSON.stringify(record.diff)
+    expect(diffJson).not.toContain('.zshrc')
+    expect(diffJson).not.toContain('private.txt')
+    expect(diffJson).not.toContain('SECRET_TOKEN')
+  })
+
+  it('excludes outside-workspace host cwd and written files with count-only omission code and zero leaked paths', async () => {
+    const outsideBase = await realpath(await mkdtemp(join(tmpdir(), 'scry-outside-repo-')))
+    roots.push(outsideBase)
+    const outsideRepo = join(outsideBase, 'external-secret-repo')
+    await mkdir(outsideRepo, { recursive: true })
+    initGitRepo(outsideRepo)
+    const outsideFile = join(outsideRepo, 'tracked.txt')
+    const outsideSecond = join(outsideRepo, 'second-secret.txt')
+
     const { root, dataRoot } = await createWorkspace({ maxDepth: 2 })
-    const deepRepo = join(root, 'a', 'b', 'c', 'written-repo')
+    initGitRepo(root)
+    const escapeLink = join(root, 'escape-link')
+    await symlink(outsideRepo, escapeLink)
+
+    const base = { session_id: 'outside-write', turn_id: 't1', cwd: outsideRepo, timestamp: '2026-11-30T11:01:45.000Z' }
+    await handleRecorderHook({ provider: 'claude', workspace: root, event: 'UserPromptSubmit', payload: { ...base, prompt: 'write outside' } })
+    await handleRecorderHook({
+      provider: 'claude',
+      workspace: root,
+      event: 'PreToolUse',
+      payload: { ...base, timestamp: '2026-11-30T11:01:46.000Z', tool_name: 'Edit', tool_use_id: 'o1', tool_input: { file_path: outsideFile } }
+    })
+    await handleRecorderHook({
+      provider: 'claude',
+      workspace: root,
+      event: 'PreToolUse',
+      payload: { ...base, timestamp: '2026-11-30T11:01:47.000Z', tool_name: 'Write', tool_use_id: 'o2', tool_input: { file_path: join(escapeLink, 'second-secret.txt') } }
+    })
+    await writeFile(outsideFile, 'outside-modified\n')
+    await writeFile(outsideSecond, 'outside-created\n')
+    await writeFile(join(root, 'tracked.txt'), 'inside-modified\n')
+    await handleRecorderHook({ provider: 'claude', workspace: root, event: 'Stop', payload: { ...base, timestamp: '2026-11-30T11:01:48.000Z', assistant_response: 'done' } })
+    await recoverRecorder(root, {})
+
+    const [record] = await listRecords(dataRoot)
+    expect(record.diff.status).toBe('partial')
+    expect(record.diff.omissionCodes).toEqual(['outside_workspace_write'])
+    expect(record.diff.omissionReason).toContain('2 file write(s) targeted paths outside the workspace root')
+    expect(record.diff.value).toHaveLength(1)
+    expect(record.diff.value?.[0]).toMatchObject({ status: 'captured', repoRoot: root })
+    expect(record.diff.value?.[0].files.map((file) => file.path)).toEqual([join(root, 'tracked.txt')])
+    const diffJson = JSON.stringify(record.diff)
+    expect(diffJson).not.toContain('external-secret-repo')
+    expect(diffJson).not.toContain('second-secret.txt')
+    expect(diffJson).not.toContain(outsideBase)
+    expect(validateAgentTurnRecord(record).ok).toBe(true)
+  })
+
+  it('discovers a deep Git repository 5 levels inside workspace from sync PreToolUse and captures its diff', async () => {
+    const { root, dataRoot } = await createWorkspace({ maxDepth: 2 })
+    const deepRepo = join(root, 'a', 'b', 'c', 'd', 'e', 'written-repo')
     await mkdir(deepRepo, { recursive: true })
     initGitRepo(deepRepo)
     const targetFile = join(deepRepo, 'tracked.txt')
@@ -118,6 +203,68 @@ describe('diff discovery candidates and omission codes', () => {
     expect(record.diff.status).toBe('available')
     expect(record.diff.value?.[0]).toMatchObject({ status: 'captured', repoRoot: deepRepo })
     expect(record.diff.value?.[0].files.map((file) => file.path)).toEqual([targetFile])
+  })
+
+  it('degrades honestly when PreToolUse is replayed asynchronously from inbox after the file write already occurred', async () => {
+    const { root, dataRoot } = await createWorkspace({ maxDepth: 2 })
+    const deepRepo = join(root, 'a', 'b', 'c', 'inbox-repo')
+    await mkdir(deepRepo, { recursive: true })
+    initGitRepo(deepRepo)
+    const targetFile = join(deepRepo, 'tracked.txt')
+    const enablement = await recorderEnablement(root, {})
+    expect(enablement.enabled).toBe(true)
+    if (!enablement.enabled) return
+
+    const base = { session_id: 'inbox-late-1', turn_id: 't1', cwd: root, timestamp: '2026-11-30T11:02:10.000Z' }
+    await handleRecorderHook({ provider: 'claude', workspace: root, event: 'UserPromptSubmit', payload: { ...base, prompt: 'inbox write' } })
+    await queueHook(enablement, {
+      provider: 'claude',
+      workspace: root,
+      event: 'PreToolUse',
+      payload: { ...base, timestamp: '2026-11-30T11:02:11.000Z', tool_name: 'Edit', tool_use_id: 'ib1', tool_input: { file_path: targetFile } }
+    }, 'inbox-late-1', '2026-11-30T11:02:11.000Z')
+    await writeFile(targetFile, 'written-before-inbox-replay\n')
+    await queueHook(enablement, {
+      provider: 'claude',
+      workspace: root,
+      event: 'Stop',
+      payload: { ...base, timestamp: '2026-11-30T11:02:12.000Z', assistant_response: 'done' }
+    }, 'inbox-late-1', '2026-11-30T11:02:12.000Z')
+    await recoverRecorder(root, {})
+    await recoverRecorder(root, {})
+
+    const [singleWrite] = await listRecords(dataRoot)
+    expect(singleWrite.diff.status).toBe('unavailable')
+    expect(singleWrite.diff.omissionCodes).toContain('baseline_after_turn_start')
+    expect(singleWrite.diff.value?.[0]).toMatchObject({ status: 'unavailable', reason: 'baseline_after_write', repoRoot: deepRepo })
+
+    const { root: root2, dataRoot: dataRoot2 } = await createWorkspace({ maxDepth: 2 })
+    const deepRepo2 = join(root2, 'a', 'b', 'c', 'inbox-repo-2')
+    await mkdir(deepRepo2, { recursive: true })
+    initGitRepo(deepRepo2)
+    const targetFile2 = join(deepRepo2, 'tracked.txt')
+    const enablement2 = await recorderEnablement(root2, {})
+    expect(enablement2.enabled).toBe(true)
+    if (!enablement2.enabled) return
+
+    const base2 = { session_id: 'inbox-late-2', turn_id: 't1', cwd: root2, timestamp: '2026-11-30T11:02:20.000Z' }
+    await handleRecorderHook({ provider: 'claude', workspace: root2, event: 'UserPromptSubmit', payload: { ...base2, prompt: 'inbox two writes' } })
+    await queueHook(enablement2, {
+      provider: 'claude',
+      workspace: root2,
+      event: 'PreToolUse',
+      payload: { ...base2, timestamp: '2026-11-30T11:02:21.000Z', tool_name: 'Edit', tool_use_id: 'ib2', tool_input: { file_path: targetFile2 } }
+    }, 'inbox-late-2', '2026-11-30T11:02:21.000Z')
+    await writeFile(targetFile2, 'first-write-missed\n')
+    await recoverRecorder(root2, {})
+    await writeFile(targetFile2, 'second-write-after-replay\n')
+    await handleRecorderHook({ provider: 'claude', workspace: root2, event: 'Stop', payload: { ...base2, timestamp: '2026-11-30T11:02:25.000Z', assistant_response: 'done' } })
+    await recoverRecorder(root2, {})
+
+    const [twoWrites] = await listRecords(dataRoot2)
+    expect(twoWrites.diff.status).toBe('partial')
+    expect(twoWrites.diff.omissionCodes).toContain('baseline_after_turn_start')
+    expect(twoWrites.diff.value?.[0]).toMatchObject({ status: 'captured', repoRoot: deepRepo2 })
   })
 
   it('reports no_baseline honestly for transcript-only writes in a deep repo and captures turn 2 after remembering it', async () => {
@@ -200,10 +347,29 @@ describe('diff discovery candidates and omission codes', () => {
     expect(noSnapshotEvidence.diff).toMatchObject({ status: 'unavailable', omissionCodes: ['snapshot_not_captured'] })
     expect(noSnapshotEvidence.files).toEqual({ status: 'available', quality: 'exact', source: ['trace_events'], value: [] })
 
+    const readOnlySearchEvidence = aggregateTurnEvidence({
+      events: [
+        { id: 'r1', ts: '2026-11-30T11:04:50.000Z', runId: 'r', kind: 'tool', stage: 'tool:Grep', tool: 'Grep', toolUseId: 'g1', input: { pattern: 'foo' } },
+        { id: 'r2', ts: '2026-11-30T11:04:51.000Z', runId: 'r', kind: 'tool', stage: 'tool:Glob', tool: 'Glob', toolUseId: 'gl1', input: { pattern: '*.ts' } }
+      ],
+      observable: { diff: true, tools: true, files: false }
+    })
+    expect(readOnlySearchEvidence.tools.status).toBe('available')
+    expect(readOnlySearchEvidence.files).toEqual({ status: 'available', quality: 'exact', source: ['trace_events'], value: [] })
+
+    const readFileEvidence = aggregateTurnEvidence({
+      events: [
+        { id: 'rf1', ts: '2026-11-30T11:04:55.000Z', runId: 'r', kind: 'tool', stage: 'tool:Read', tool: 'Read', toolUseId: 'rd1', fileOp: 'read', filePath: '/ws/README.md', input: { file_path: '/ws/README.md' } }
+      ],
+      observable: { diff: true, tools: true, files: true }
+    })
+    expect(readFileEvidence.files).toMatchObject({ status: 'available', value: [{ path: '/ws/README.md', operation: 'read' }] })
+
     const bashEvidence = aggregateTurnEvidence({
       events: [{ id: 't1', ts: '2026-11-30T11:05:00.000Z', runId: 'r', kind: 'tool', stage: 'tool:Bash', tool: 'Bash', toolUseId: 'b1', input: { command: 'echo hi' } }],
       observable: { diff: true, tools: true, files: false }
     })
+    expect(bashEvidence.tools.status).toBe('available')
     expect(bashEvidence.files.status).toBe('unavailable')
 
     const { root, dataRoot } = await createWorkspace({ maxDepth: 2 })

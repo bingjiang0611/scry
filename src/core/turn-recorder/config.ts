@@ -1,5 +1,5 @@
-import { lstat, opendir, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { lstat, opendir, readFile, readdir, realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { gitCommand, TURN_DIFF_BEGIN_DEADLINE_MS } from './git-command.js'
 import { discoverRepositoryMounts } from './repository-mounts.js'
 
@@ -224,19 +224,6 @@ export async function resolveRecorderEnablement(
 
 async function isGitRepository(path: string): Promise<boolean> {
   return exists(join(path, '.git'))
-}
-
-export async function enclosingGitRepository(dir: string): Promise<string | undefined> {
-  let current = resolve(dir)
-  const info = await stat(current).catch(() => null)
-  if (!info) return undefined
-  if (!info.isDirectory()) current = dirname(current)
-  for (;;) {
-    if (await isGitRepository(current)) return current
-    const parent = dirname(current)
-    if (parent === current) return undefined
-    current = parent
-  }
 }
 
 export function captureExcludedNames(config: RecorderConfig): Set<string> {

@@ -40,6 +40,7 @@ export const SCRY_DATA_EXCLUSION = ':(top,exclude,glob)**/.scry/**'
 export interface GitTurnDiffCapture {
   beforeAt: string
   baselineCompletedAt?: string
+  lateBaseline?: boolean
   captureMs: number
   status: 'ready' | 'unavailable' | 'timeout' | 'failed'
   reason?: TurnDiffReason
