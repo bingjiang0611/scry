@@ -12,6 +12,8 @@ const START_DELAYS_MS = [0, 10, 25, 50, 100, 200, 300]
 const EXIT_BUDGET_MS = 2_500
 const STARTUP_STOP_LIMIT_MS = 1_000
 const HOLD_WINDOW_MS = 300
+const NOTHING_RUNNING_LIMIT_MS = 500
+const STALE_REQUEST_AGE_MS = 2_000
 
 let cliBundle: string
 const roots: string[] = []
@@ -158,6 +160,46 @@ describe('a stop that arrives while the recorder daemon is starting', () => {
     expect([serve.exitCode, serve.signalCode]).toEqual([0, null])
     expect(await socketAnswers(env, workspace)).toBe(false)
     expect(await forcedStopLogged(workspace)).toBe(false)
+  }, 30_000)
+
+  it('returns not_running quickly when nothing is starting', async () => {
+    const { workspace, env } = await fixture()
+    const startedAt = Date.now()
+    const result = await run(['recorder', 'stop', '--workspace', workspace], env)
+    const elapsedMs = Date.now() - startedAt
+    expect(result.code).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toEqual({ stopped: false, outcome: 'not_running' })
+    expect(elapsedMs).toBeLessThan(NOTHING_RUNNING_LIMIT_MS)
+  }, 20_000)
+
+  it('reports unknown, never not_running, when a start outlasts the stop window', async () => {
+    const { workspace, env, socketPath } = await fixture()
+    const lockDir = `${socketPath}.listen.lock`
+    await mkdir(lockDir, { recursive: true, mode: 0o700 })
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: Date.now(), token: 'slow-start' }))
+    const serve = launch(['recorder', 'serve', '--workspace', workspace], env)
+    await delay(150)
+    const result = await run(['recorder', 'stop', '--workspace', workspace], env)
+    expect(result.code).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toEqual({ stopped: false, outcome: 'unknown' })
+    await rm(lockDir, { recursive: true, force: true })
+    expect(await waitForExit(serve, STARTUP_STOP_LIMIT_MS * 2)).toBe(true)
+    expect([serve.exitCode, serve.signalCode]).toEqual([0, null])
+    expect(await socketAnswers(env, workspace)).toBe(false)
+  }, 30_000)
+
+  it('ignores a stop request that predates the daemon process', async () => {
+    const { workspace, env, socketPath } = await fixture()
+    const requestPath = `${socketPath}.stop-request.json`
+    await writeFile(requestPath, JSON.stringify({ schemaVersion: 1, pid: null, requestedAt: Date.now() - STALE_REQUEST_AGE_MS }))
+    const serve = launch(['recorder', 'serve', '--workspace', workspace], env)
+    await delay(800)
+    expect(serve.exitCode).toBeNull()
+    expect(await socketAnswers(env, workspace)).toBe(true)
+    expect(await readFile(requestPath, 'utf8').catch(() => null)).toBeNull()
+    expect(await stopRecorderDaemon(workspace, env)).toBe('stopped')
+    expect(await waitForExit(serve, EXIT_BUDGET_MS)).toBe(true)
+    expect([serve.exitCode, serve.signalCode]).toEqual([0, null])
   }, 30_000)
 
   it('reports started:false when its own child leaves before it serves', async () => {

@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { readJson, writeJsonAtomic } from './io.js'
 
 export const STOP_REQUEST_TTL_MS = 10_000
+export const STOP_REQUEST_CLOCK_MARGIN_MS = 50
 
 export interface DaemonStopRequest {
   schemaVersion: 1
@@ -25,12 +26,21 @@ export async function pendingStopRequest(socketPath: string): Promise<DaemonStop
   return request
 }
 
+export async function claimStopRequest(socketPath: string, sinceMs: number): Promise<boolean> {
+  const request = await pendingStopRequest(socketPath)
+  if (!request) {
+    await rm(stopRequestPath(socketPath), { force: true })
+    return false
+  }
+  await rm(stopRequestPath(socketPath), { force: true })
+  return request.requestedAt + STOP_REQUEST_CLOCK_MARGIN_MS >= sinceMs
+}
+
 export async function consumeStopRequest(socketPath: string, pid: number): Promise<boolean> {
   const request = await pendingStopRequest(socketPath)
   if (!request) return false
   if (request.pid !== null && request.pid !== pid) return false
-  await rm(stopRequestPath(socketPath), { force: true })
-  return true
+  return claimStopRequest(socketPath, Date.now() - process.uptime() * 1000)
 }
 
 export async function clearStopRequest(socketPath: string): Promise<void> {
