@@ -122,7 +122,8 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
   }
   const acknowledged = Number.isSafeInteger(delivery?.ackedThrough) ? delivery?.ackedThrough ?? 0 : 0
   const issuedSequence = Math.max(issuedWatermark ?? 0, acknowledged)
-  const recordsDeletedOutsideArchive = !sequenceError && issuedSequence > Math.max(store.maxSequence, store.archivedThrough)
+  const recordsUnaccountedFor = !sequenceError && issuedSequence > Math.max(store.maxSequence, store.archivedThrough)
+  const recordsDeletedOutsideArchive = recordsUnaccountedFor && store.stable
   const degraded = checkpointUnreadable || !!unreadableSince || !!health.lastError || health.pendingCount > 0 || staleOpenTurns.length > 0 || hookSkips.recentCount > 0 ||
     !!deliveryError || !!retry || deadCount > 0 || !!sequenceError || recordsDeletedOutsideArchive
   const checks: Check[] = [
@@ -152,11 +153,15 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
     },
     {
       id: 'records.sequence',
-      status: sequenceError ? 'fail' : recordsDeletedOutsideArchive ? 'warn' : 'pass',
+      status: sequenceError ? 'fail' : recordsDeletedOutsideArchive ? 'warn' : recordsUnaccountedFor ? 'warn' : 'pass',
       detail: sequenceError ?? (recordsDeletedOutsideArchive
         ? `issued sequence ${issuedSequence} is above live records (max ${store.maxSequence}) and archivedThrough ${store.archivedThrough}: records were deleted outside \`scry turns archive\`, or a commit was interrupted after reserving its number`
-        : `issued through sequence ${issuedSequence}; live records reach ${store.maxSequence}`),
-      ...(sequenceError
+        : recordsUnaccountedFor
+          ? `issued sequence ${issuedSequence} is above the live records this pass could see (max ${store.maxSequence}), but a commit was writing the store during the check: re-run doctor before concluding anything was deleted`
+          : `issued through sequence ${issuedSequence}; live records reach ${store.maxSequence}`),
+      ...(recordsUnaccountedFor && !store.stable
+        ? { remediation: 're-run `scry doctor` once the recorder daemon is idle; this pass deliberately did not treat an unsettled record list as evidence of deletion' }
+        : sequenceError
         ? { remediation: 'inspect .scry/sequence-watermark.json; never hand-edit or delete it — sequence allocation and delivery ordering depend on it' }
         : recordsDeletedOutsideArchive
           ? { remediation: 'restore the deleted record files from a backup or `scry turns export` and re-run doctor; new turns keep allocating above the issued sequence, but deleted turns are never redelivered, and `scry turns archive` is the only supported way to move records out. A reserved-only number can also come from an interrupted commit that wrote no record — confirm with `scry turns list` before assuming data loss' }

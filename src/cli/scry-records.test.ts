@@ -85,7 +85,7 @@ describe('scry records archive and maintenance', () => {
     const root = await workspace()
     const stdout = captureStdout()
     await expect(runScryCli(['turns', 'verify', '--workspace', root])).resolves.toBe(0)
-    expect(JSON.parse(stdout.text())).toEqual({ ok: true, records: 0, errors: [], archivedThrough: 0,
+    expect(JSON.parse(stdout.text())).toEqual({ ok: true, records: 0, errors: [], archivedThrough: 0, stable: true,
       identity: null, openTurnsPending: 0, openTurns: 0, staleOpenTurns: 0, advisories: [] })
   })
 
