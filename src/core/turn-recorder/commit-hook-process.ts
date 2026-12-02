@@ -7,6 +7,7 @@ import type { RecordCommittedNotification } from './store-notifications.js'
 
 const COMMIT_HOOK_TIMEOUT_MS = 10_000
 const COMMIT_HOOK_KILL_GRACE_MS = 1_000
+const COMMIT_HOOK_ABORT_KILL_GRACE_MS = 500
 const COMMIT_HOOK_ENV_KEYS = [
   'HOME', 'PATH', 'SHELL', 'TMPDIR', 'TMP', 'TEMP',
   'LANG', 'LC_ALL', 'LC_CTYPE', 'PYTHONDONTWRITEBYTECODE',
@@ -45,17 +46,34 @@ export type CommitHookResult =
     errorCode?: string
   }
 
+function signalGroup(child: ReturnType<typeof spawn>, signal: NodeJS.Signals): void {
+  const pid = child.pid
+  if (pid === undefined) return
+  try {
+    process.kill(-pid, signal)
+    return
+  } catch {
+  }
+  try { child.kill(signal) } catch {}
+}
+
+export class CommitHookAborted extends Error {
+  constructor() { super('commit hook aborted by shutdown') }
+}
+
 export async function invokeCommitHook(
   path: string,
   notification: RecordCommittedNotification,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal
 ): Promise<CommitHookResult> {
-  return new Promise((resolvePromise) => {
+  return new Promise((resolvePromise, rejectPromise) => {
     const childEnv: NodeJS.ProcessEnv = {}
     for (const key of COMMIT_HOOK_ENV_KEYS) if (env[key] !== undefined) childEnv[key] = env[key]
-    const child = spawn(path, [], { env: childEnv, stdio: ['pipe', 'ignore', 'ignore'] })
+    const child = spawn(path, [], { env: childEnv, stdio: ['pipe', 'ignore', 'ignore'], detached: true })
     let settled = false
     let timedOut = false
+    let aborted = false
     let inputFailed = false
     let inputErrorCode: string | undefined
     let terminationRequested = false
@@ -65,34 +83,42 @@ export async function invokeCommitHook(
       settled = true
       clearTimeout(timer)
       if (killTimer) clearTimeout(killTimer)
-      resolvePromise(result)
+      signal?.removeEventListener('abort', onAbort)
+      if (aborted) rejectPromise(new CommitHookAborted())
+      else resolvePromise(result)
     }
-    const terminate = (): void => {
+    const terminate = (graceMs: number): void => {
       if (settled || terminationRequested) return
       terminationRequested = true
-      child.kill('SIGTERM')
+      signalGroup(child, 'SIGTERM')
       killTimer = setTimeout(() => {
-        if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL')
-      }, COMMIT_HOOK_KILL_GRACE_MS)
+        if (child.exitCode == null && child.signalCode == null) signalGroup(child, 'SIGKILL')
+      }, graceMs)
       killTimer.unref()
+    }
+    function onAbort(): void {
+      aborted = true
+      terminate(COMMIT_HOOK_ABORT_KILL_GRACE_MS)
     }
     const timer = setTimeout(() => {
       timedOut = true
-      terminate()
+      terminate(COMMIT_HOOK_KILL_GRACE_MS)
     }, COMMIT_HOOK_TIMEOUT_MS)
     timer.unref()
+    if (signal?.aborted) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
     child.once('error', (error: NodeJS.ErrnoException) => settle({
       acknowledged: false, reason: 'spawn_error', errorCode: error.code
     }))
-    child.once('exit', (code, signal) => {
-      if (!timedOut && !inputFailed && code === 0) {
+    child.once('exit', (code, exitSignal) => {
+      if (!timedOut && !aborted && !inputFailed && code === 0) {
         settle({ acknowledged: true })
       } else {
         settle({
           acknowledged: false,
-          reason: timedOut ? 'timeout' : inputFailed ? 'stdin_error' : signal ? 'signal' : 'exit',
+          reason: timedOut ? 'timeout' : inputFailed ? 'stdin_error' : exitSignal ? 'signal' : 'exit',
           exitCode: code,
-          signal,
+          signal: exitSignal,
           ...(inputFailed ? { errorCode: inputErrorCode } : {})
         })
       }
@@ -100,7 +126,7 @@ export async function invokeCommitHook(
     child.stdin.on('error', (error: NodeJS.ErrnoException) => {
       inputFailed = true
       inputErrorCode = error.code
-      terminate()
+      terminate(COMMIT_HOOK_KILL_GRACE_MS)
     })
     child.stdin.end(`${JSON.stringify(notification)}\n`)
   })
