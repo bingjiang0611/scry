@@ -31,6 +31,7 @@
     "publish:cli:internal": "node scripts/publish-cli-internal.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "check:staged-file-size": "node scripts/check-staged-file-size.mjs",
+    "check:app-boundary": "node scripts/app-import-boundary.mjs",
     "check:harness-bindings": "node scripts/check-harness-bindings.mjs",
     "check:source-comments": "node scripts/check-source-comments.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
