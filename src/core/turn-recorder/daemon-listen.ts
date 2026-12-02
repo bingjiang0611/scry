@@ -51,7 +51,7 @@ interface RecorderDaemonListenOptions {
   idleMs?: number
   env?: NodeJS.ProcessEnv
   idleCloseProbe?: () => Promise<void> | void
-  recoveryProbe?: () => Promise<void> | void
+  recoveryProbe?: (signal?: AbortSignal) => Promise<void> | void
   startupAfterListenProbe?: () => Promise<void> | void
   startupRecoveryProbe?: () => Promise<void> | void
   shutdownDeadlineMs?: number
@@ -114,7 +114,7 @@ async function startRecorderDaemon(
   const runRecovery = (): Promise<{ recovered: number; pending: number }> => {
     if (recoveryInFlight) return recoveryInFlight
     recoveryInFlight = Promise.resolve()
-      .then(() => args.recoveryProbe?.())
+      .then(() => args.recoveryProbe?.(stopRecovery.signal))
       .then(() => recoverRecorder(enablement.workspaceRoot, env, undefined, undefined, {
         incremental: true, qoderStopRecoveryScheduled: true, signal: stopRecovery.signal
       }))

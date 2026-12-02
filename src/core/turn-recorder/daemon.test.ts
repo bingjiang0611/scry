@@ -118,6 +118,41 @@ describe('turn recorder daemon', () => {
     }
   })
 
+  it('shutdown 开始时立即中止后台恢复，不等满 deadline', async () => {
+    const root = await workspace()
+    const env = isolatedEnv(root, { SCRY_RECORDER_SOCKET: socketPath(root) })
+    const recoveryTimeouts = manualRecoveryTimeouts()
+    let abortSeen = false
+    let probeEntered = false
+    let recoveryRunning: Promise<number> | undefined
+    const daemon = await listenRecorderDaemon({
+      workspace: root,
+      idleMs: 5_000,
+      env,
+      shutdownDeadlineMs: 5_000,
+      scheduleRecoveryTimeout: recoveryTimeouts.schedule,
+      recoveryProbe: (signal) => {
+        probeEntered = true
+        return new Promise<void>((done) => {
+          signal?.addEventListener('abort', () => { abortSeen = true; done() }, { once: true })
+        })
+      }
+    })
+    try {
+      await sendRecorderDaemonHook({ workspace: root, provider: 'pi', event: 'UserPromptSubmit', env,
+        payload: { session_id: 'recovery-abort', prompt: 'keep recovery eligible' } })
+      recoveryRunning = recoveryTimeouts.fireNext()
+      recoveryRunning.catch(() => undefined)
+      await vi.waitFor(() => { expect(probeEntered).toBe(true) }, { timeout: 2_000, interval: 5 })
+      const startedAt = Date.now()
+      await daemon.close()
+      expect(Date.now() - startedAt).toBeLessThan(1_000)
+      expect(abortSeen).toBe(true)
+    } finally {
+      await daemon.close()
+    }
+  })
+
   it('无 open turn 时不运行 recovery poll', async () => {
     const root = await workspace()
     const env = isolatedEnv(root, { SCRY_RECORDER_SOCKET: socketPath(root) })
