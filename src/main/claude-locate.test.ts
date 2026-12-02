@@ -355,6 +355,18 @@ describe('runtime CLI discovery constraints', () => {
     })
   })
 
+  it('drops a stale managed-turn marker inherited from the shell', () => {
+    // S5 removed managed turns from the App. The marker must not survive into a Provider child,
+    // or the recorder's project hook would take the removed managed branch.
+    expect(sanitizeProviderEnv({
+      PATH: '/usr/bin',
+      SCRY_RECORDER_MANAGED: '1',
+      SCRY_MANAGED_RUN_ID: 'run-1',
+      SCRY_MANAGED_PROMPT_HASH: 'hash-1',
+      SCRY_CLI_PATH: '/opt/scry-cli'
+    }, 'claude')).toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
+  })
+
   it('keeps billing-only admin credentials out of provider children', () => {
     expect(sanitizeProviderEnv({
       PATH: '/usr/bin:/bin',

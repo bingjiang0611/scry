@@ -10,6 +10,12 @@ export function sanitizeNestedAgentEnv(input: Record<string, string>): Record<st
       key === 'SCRY_CODEX_SOURCE_HOME' ||
       key === 'CODEX_CI' ||
       key === 'CODEX_THREAD_ID' ||
+      // The App no longer writes managed turns; a stale marker in the user's shell would
+      // otherwise send the Provider's recorder hooks down that removed branch.
+      key === 'SCRY_RECORDER_MANAGED' ||
+      key === 'SCRY_MANAGED_RUN_ID' ||
+      key === 'SCRY_MANAGED_PROMPT_HASH' ||
+      key === 'SCRY_CLI_PATH' ||
       key.startsWith('CLAUDE_CODE_') ||
       key.startsWith('CODEX_INTERNAL_')
     ) delete out[key]

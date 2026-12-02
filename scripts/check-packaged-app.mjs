@@ -203,7 +203,7 @@ console.log(JSON.stringify({
   qoderSdk: true,
   runtimeDependencies,
   nodePty: true,
-  scryCliBundled: true,
-  scryCliVersion: actualCliVersion,
+  scryCliBundled: false,
+  recorderCliAbsent: !existsSync(removedRecorderCli) && !existsSync(removedRecorderCliPackage),
   historyExtensionHash
 }))
