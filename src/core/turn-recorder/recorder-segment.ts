@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProviderId } from '../../shared/provider.js'
 import type { TraceEvent } from '../../shared/trace.js'
-import { evidenceReasonCodes, partial, unavailable, type TurnEvidence, type TurnRole } from '../../shared/turn-record.js'
+import { evidenceReasonCodes, partial, unavailable, type ReasonCode, type TurnEvidence, type TurnRole } from '../../shared/turn-record.js'
 import { readJson, writeJsonAtomic } from './io.js'
 import {
   recorderOpenPath as openPath, recorderSessionRoot as sessionRoot, recorderStatePath as statePath, recorderTurnRoot as turnRoot,
@@ -263,7 +263,8 @@ export function applyForcedEvidence(
   identityUnmatched: boolean,
   unmatchedReason: string | undefined,
   retainedWindow: boolean,
-  diffCapturesReady: boolean
+  diffCapturesReady: boolean,
+  forcedSealCode: ReasonCode = 'forced_seal'
 ): void {
   if (forcedReason) {
     degradeEvidenceSections(
@@ -275,7 +276,7 @@ export function applyForcedEvidence(
     evidence.diff = unavailable(
       `${forcedReason}; the turn diff baseline spans that window and cannot be attributed to this turn`,
       evidence.diff.source,
-      ['forced_seal']
+      [forcedSealCode]
     )
   }
   if (!identityUnmatched) return

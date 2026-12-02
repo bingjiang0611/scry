@@ -70,6 +70,7 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
     discoverRepositories(enablement.workspaceRoot, enablement.config, true),
     resolveCommitHookActivation(enablement.workspaceRoot, enablement.config)
   ])
+  const quarantinedTotal = Object.values(health.quarantinedTurns ?? {}).reduce((sum, count) => sum + count, 0)
   let delivery: Awaited<ReturnType<typeof commitNotificationStatus>> | undefined
   let deliveryError = activation.status === 'bundle-invalid' ? activation.detail : undefined
   let checkpoint: DeliveryCheckpointStatus | undefined
@@ -166,6 +167,21 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
       status: health.pendingCount > 0 ? 'warn' : 'pass',
       detail: `${health.pendingCount} pending item(s): turns or queued hooks; ${health.openTurns} turn(s) still open`,
       ...(health.pendingCount > 0 ? { remediation: 'run `scry recorder recover`; for exhausted or unreadable inbox-failed sidecars see scry-turn-recorder README: Retry quarantined hooks' } : {})
+    },
+    {
+      id: 'turns.quarantined',
+      status: quarantinedTotal > 0 ? 'warn' : 'pass',
+      detail: quarantinedTotal > 0
+        ? `${quarantinedTotal} turn(s) kept aside instead of overwritten: ` +
+          Object.entries(health.quarantinedTurns ?? {})
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([code, count]) => `${code} ${count}`).join(', ')
+        : 'no quarantined turn',
+      ...(quarantinedTotal > 0
+        ? {
+            remediation: '`scry recorder recover` seals them once no other turn is open in that session, after the 24-hour quarantine window; they are not delivery candidates before that, so do not delete `.scry/runtime/*/turns/<generation>/pending-open.json`'
+          }
+        : {})
     },
     {
       id: 'hook.script',

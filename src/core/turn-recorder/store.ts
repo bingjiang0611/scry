@@ -33,6 +33,7 @@ export interface RecorderHealth {
   openTurns: number
   staleOpenTurns: number
   suspendedSessions?: number
+  quarantinedTurns?: Record<string, number>
   /** Oversized lines skipped during anchor scans (repeat visits may count again). */
   oversizedTranscriptAnchorLines?: number
   codexTruncatedUnchanged?: number
