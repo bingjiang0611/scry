@@ -241,7 +241,8 @@ export async function recorderCommand(args: ParsedArgs): Promise<number> {
     return 0
   }
   if (action === 'stop') {
-    print({ stopped: await stopRecorderDaemon(workspaceOf(args)) })
+    const outcome = await stopRecorderDaemon(workspaceOf(args))
+    print({ stopped: outcome === 'stopped', outcome })
     return 0
   }
   if (action === 'start' || action === 'restart') {

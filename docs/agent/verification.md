@@ -184,7 +184,8 @@ npm run publish:cli
 
 # 内网 registry，包名是 @ali/scry-turn-recorder
 npm run publish:cli:internal                  # 默认只 dry run：暂存、列 tarball 内容、停下
-npm run publish:cli:internal -- --publish     # 真发布，并回读版本与 dist-tags
+npm run publish:cli:internal -- --publish --tag next --expected-sha256 <hex>   # 真发布到 next，并回读版本与 dist-tags
+npm run publish:cli:internal -- --promote --expected-sha256 <hex>              # 把已发布版本的 latest 指向它（单独一步）
 ```
 
 内网发布不能直接用 `publish:cli`：它会发成不带作用域的公开名。这段过去靠手工在临时目录
@@ -198,6 +199,11 @@ npm run publish:cli:internal -- --publish     # 真发布，并回读版本与 d
 上尚不存在（`--force` 才允许重发同版本）。默认 `--registry https://registry.anpm.alibaba-inc.com/`，
 可用 `--registry` 覆盖。发布后必须回读 `npm view <包名>@<版本> version` 与 `dist-tags`。
 不要从陈旧 `dist` 手工 `npm publish`。
+
+`--publish` 必须显式写 `--tag next`：省略就直接退出非 0，不会调用 `npm publish`。把 `latest`
+指向某个已发布版本只能走 `--promote`，并且同样要求校验和与已发布 tarball 一致；`--promote`
+与 `--publish` 不能同时出现。0.2.97 那次候选发布就是因为省略 `--tag` 被 npm 默认打成 `latest`，
+十一秒后才改回。
 
 **桌面端自带的命令行至少要是 0.2.87。** `electron-builder.yml` 把仓库里的 `packages/turn-recorder-cli`
 拷成 `Contents/Resources/scry-cli`，所以发布 App 时要确认该提交的 recorder 版本不低于 0.2.87。
