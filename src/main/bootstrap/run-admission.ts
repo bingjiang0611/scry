@@ -175,11 +175,11 @@ export async function prepareRunAdmission(
       control.runState.externalSessionId === nativeIdentity.sessionId &&
       control.getProviderTurnId() === nativeIdentity.providerTurnId))
   }
-  const { managedRecorderEnabled, managedRecorderEnablement, managedCommitHookEnv, recoveredManagedTurns } = await prepareRunRecovery({
+  const { recoveredTurns } = await prepareRunRecovery({
     cwd, providerId, runtimeProvider, resume, isLiveManagedRun
   }, { userDataDir: storageUserDataDir(), startPerf })
   const recordingKey = resume ? scopedSessionKey(resume) : undefined
-  if (recordingKey && recoveredManagedTurns > 0) recordingBlockedSessions.delete(recordingKey)
+  if (recordingKey && recoveredTurns > 0) recordingBlockedSessions.delete(recordingKey)
   const recordingFailure = recordingKey ? recordingBlockedSessions.get(recordingKey) : undefined
   if (recordingFailure) {
     throw new AgentRuntimeError('上一轮精确记录尚未安全落盘，已拒绝继续', {
@@ -189,7 +189,7 @@ export async function prepareRunAdmission(
       nextAction: recordingFailure
     })
   }
-  const canonicalLifecycle = providerId === 'codex' || managedRecorderEnabled
+  const canonicalLifecycle = providerId === 'codex'
   const codexHookTrust = providerId === 'codex' && cwd
     ? await resolveCodexHookTrust(cwd, providerRegistry)
     : []
@@ -242,7 +242,6 @@ export async function prepareRunAdmission(
 
   return {
     contextKey, scopedSessionKey, contextRevision, resume, editSourceSessionId,
-    managedRecorderEnabled, managedRecorderEnablement, managedCommitHookEnv,
     canonicalLifecycle, codexHookTrust, openCodePluginTrust, mcpExecutionSnapshot
   }
 }

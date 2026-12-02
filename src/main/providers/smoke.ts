@@ -8,7 +8,6 @@ import { HistoricalInput } from './historical-input'
 import { smokeHistoryReaderFacet, smokeReaderRead } from './smoke-history-reader'
 import { emitLargeTrace, emitLongStream, emitPacedStream, isLargeTracePrompt, isLongStreamPrompt, isPacedStreamPrompt } from './smoke-paced-stream'
 import { runSmokePostToolScenarios, runSmokePromptScenarios } from './smoke-scenarios'
-import { handleRecorderHook } from '../../core/turn-recorder/recorder'
 
 export type SmokeFixtureProviderId = 'claude' | 'codex' | 'qoder' | 'opencode' | 'pi'
 
@@ -73,10 +72,6 @@ export function createSmokeProviderAdapter(providerId: SmokeFixtureProviderId = 
           if (providerId === 'pi') history.accepted(sessionId, 'pi_persisted_session_entry', `${request.runId}:provider-turn`)
           if (providerId === 'qoder') history.accepted(sessionId, 'qoder_transcript_user_uuid', `${request.runId}:provider-turn`)
           if (providerId === 'opencode') history.accepted(sessionId, 'opencode_prompt_user_message', `${request.runId}:provider-turn`)
-        }
-        if (request.managedRecorder && request.cwd) {
-          await handleRecorderHook({ provider: providerId, event: 'UserPromptSubmit', workspace: request.cwd, managed: true,
-            payload: { session_id: sessionId, turn_id: deferredNativeTurn ? undefined : `${request.runId}:provider-turn`, prompt: request.prompt, timestamp: new Date().toISOString() } })
         }
         await runSmokePromptScenarios({
           providerId,

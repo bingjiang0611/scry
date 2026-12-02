@@ -81,7 +81,7 @@ export async function readQoderMcpSnapshot(
   const prompt = heldPrompt()
   let q: ReturnType<typeof query>
   try {
-    q = query({ prompt: prompt.stream, options: qoderOptions(context.cwd, undefined, undefined, undefined, 'default', false, mcpLaunch.options) as never })
+    q = query({ prompt: prompt.stream, options: qoderOptions(context.cwd, undefined, undefined, undefined, 'default', mcpLaunch.options) as never })
   } catch (error) {
     mcpLaunch.dispose()
     throw error
@@ -150,7 +150,7 @@ export async function reauthenticateQoderMcp(
     q = query({
       prompt: prompt.stream,
       options: {
-        ...qoderOptions(context.cwd, undefined, undefined, undefined, 'default', false, mcpLaunch.options),
+        ...qoderOptions(context.cwd, undefined, undefined, undefined, 'default', mcpLaunch.options),
         persistSession: false
       } as never
     })

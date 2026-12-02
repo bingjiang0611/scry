@@ -7,7 +7,7 @@ import { resolveRuntimeCliBin, runtimeCliEnv } from '../claude-locate'
 import { authorizedMcpServers } from '../mcp-config'
 import { captureProcessIdentity, signalProcessTreeWithIdentity, type ProcessIdentity } from '../process-diagnostics'
 import { writePrivateMcpConfig, type PrivateMcpConfig } from './private-mcp-config'
-import type { AuthorizedMcpExecution, ProviderRunRequest } from './types'
+import type { AuthorizedMcpExecution } from './types'
 
 export function heldPrompt(): { stream: AsyncIterable<never>; release: () => void } {
   let release = (): void => {}
@@ -145,20 +145,13 @@ export function qoderOptions(
   onPid?: (pid: number, identity: Promise<ProcessIdentity | undefined>) => void,
   onExit?: (code: number | null, signal: NodeJS.Signals | null) => void,
   permissionMode: AgentPermissionMode = 'default',
-  managedRecorder = false,
   mcp: QoderMcpLaunch['options'] = { mcpServers: {} },
-  managedIdentity?: ProviderRunRequest['managedRecorderIdentity'],
   stderrTail?: QoderStderrTail
 ): Record<string, unknown> {
   const executable = qoderExecutable()
   if (!executable) throw new Error('Qoder CLI 未找到')
   // Prefer the resolved executable path; fall back to the detected path.
-  const runtimeEnv = runtimeCliEnv(
-    undefined,
-    managedRecorder ? { managedRecorder: true, providerId: 'qoder' } : { providerId: 'qoder' }
-  )
-  delete runtimeEnv.SCRY_MANAGED_RUN_ID
-  delete runtimeEnv.SCRY_MANAGED_PROMPT_HASH
+  const runtimeEnv = runtimeCliEnv(undefined, { providerId: 'qoder' })
   const permissions = permissionMode === 'full_access'
     ? { permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true }
     : {
@@ -173,10 +166,6 @@ export function qoderOptions(
     pathToQoderCLIExecutable: executable,
     env: {
       ...runtimeEnv,
-      ...(managedRecorder && managedIdentity ? {
-        SCRY_MANAGED_RUN_ID: managedIdentity.runId,
-        SCRY_MANAGED_PROMPT_HASH: managedIdentity.promptHash
-      } : {}),
       // Waiting is visible in Scry, with explicit user-controlled cancellation.
       // Silence must not trigger the CLI's destructive background wait ceiling.
       QODERCLI_PRINT_BG_WAIT_CEILING_MS: '0'

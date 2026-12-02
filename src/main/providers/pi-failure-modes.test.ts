@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createPiAdapter, piUserEntryIdAfterBaseline } from './pi'
-import { recoverManagedRecorderTurns } from '../../core/turn-recorder/managed'
 import { withFixture } from './pi-test-fixture'
 
 describe('Pi RPC Provider', () => {
@@ -69,70 +67,6 @@ describe('Pi RPC Provider', () => {
       { type: 'message', id: 'unrelated-branch', parentId: 'leaf-before', message: { role: 'user', content: '/same' } }
     ], true)).toThrow('active branch')
   }, 15_000)
-
-  it('cancels the exact managed provisional lifecycle when Pi rejects prompt preflight', async () => {
-    await withFixture(async (profile, cwd) => {
-      writeFileSync(join(cwd, 'scry.config.json'), JSON.stringify({
-        schemaVersion: 1,
-        enabled: true,
-        workspaceId: 'pi-managed-reject-fixture',
-        dataDir: '.scry',
-        repositories: { mode: 'workspace-only' },
-        capture: { prompt: true, assistant: true, toolOutput: 'summary', diff: true, hooks: true }
-      }))
-      const prompt = 'preflight-reject'
-      const runId = 'run-managed-preflight-reject'
-      const adapter = createPiAdapter({ listProfiles: async () => [profile], resolveProfile: async () => profile })
-      await expect(adapter.run({
-        runId,
-        prompt,
-        cwd,
-        agentProfileId: profile.id,
-        attachments: [],
-        permissionMode: 'full_access',
-        managedRecorder: true,
-        managedRecorderIdentity: {
-          runId,
-          promptHash: createHash('sha256').update(prompt).digest('hex')
-        },
-        emit: vi.fn()
-      }).promise).rejects.toThrow('preflight rejected')
-      await expect(recoverManagedRecorderTurns(cwd, process.env, { provider: 'pi' }))
-        .resolves.toEqual({ recovered: 0, pending: 0 })
-    })
-  }, 15_000)
-
-  it('retains the managed provisional lifecycle when prompt transport outcome is uncertain', async () => {
-    await withFixture(async (profile, cwd) => {
-      writeFileSync(join(cwd, 'scry.config.json'), JSON.stringify({
-        schemaVersion: 1,
-        enabled: true,
-        workspaceId: 'pi-managed-transport-fixture',
-        dataDir: '.scry',
-        repositories: { mode: 'workspace-only' },
-        capture: { prompt: true, assistant: true, toolOutput: 'summary', diff: true, hooks: true }
-      }))
-      const prompt = 'transport-exit'
-      const runId = 'run-managed-transport-exit'
-      const adapter = createPiAdapter({ listProfiles: async () => [profile], resolveProfile: async () => profile })
-      await expect(adapter.run({
-        runId,
-        prompt,
-        cwd,
-        agentProfileId: profile.id,
-        attachments: [],
-        permissionMode: 'full_access',
-        managedRecorder: true,
-        managedRecorderIdentity: {
-          runId,
-          promptHash: createHash('sha256').update(prompt).digest('hex')
-        },
-        emit: vi.fn()
-      }).promise).rejects.toThrow()
-      await expect(recoverManagedRecorderTurns(cwd, process.env, { provider: 'pi' }))
-        .resolves.toEqual({ recovered: 0, pending: 1 })
-    })
-  }, 10_000)
 
   it('fails closed when full access was not explicitly selected', async () => {
     await withFixture(async (profile, cwd) => {

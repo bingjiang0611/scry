@@ -65,7 +65,7 @@ const createState = async (runId = 'run-live-binding') => {
     request: normalizeAgentStartRequest({ prompt: 'task', providerId: 'claude' }),
     cwd: undefined, catalogCwd: '', contextKey: 'context',
     codexHookTrust: [], openCodePluginTrust: undefined,
-    managedRecorderEnabled: false, homeDir: userDataDir,
+    homeDir: userDataDir,
     createRunId: () => runId,
     llmNetworkConfiguration: { read: async () => undefined },
     sessionDiffBaselines: new SessionDiffBaselineRegistry(),

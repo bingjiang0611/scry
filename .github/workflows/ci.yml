@@ -275,16 +275,12 @@ jobs:
           node --input-type=module <<'NODE'
           import { createHash } from 'node:crypto'
           import { readFileSync, writeFileSync } from 'node:fs'
-          import { join } from 'node:path'
-          import { defaultPackagedAppPath, packagedAppLayout } from './scripts/packaged-app-layout.mjs'
           const file = 'Scry.app.zip'
-          const { resources } = packagedAppLayout(defaultPackagedAppPath())
-          const { version } = JSON.parse(readFileSync(join(resources, 'scry-cli/package.json'), 'utf8'))
+          // The App ships no recorder CLI (W23), so its artifact carries no recorder version.
           const sha256 = createHash('sha256').update(readFileSync(join('release-artifacts', file))).digest('hex')
           const provenance = {
             sourceCommit: process.env.GITHUB_SHA,
             arch: process.arch,
-            recorderVersion: version,
             file,
             sha256
           }

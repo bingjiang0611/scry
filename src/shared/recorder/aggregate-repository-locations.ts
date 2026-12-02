@@ -9,14 +9,7 @@ type TurnDiffRecord = Omit<TurnDiffSnapshot, 'version' | 'repositoryLocation'> &
   repositoryLocation?: TurnRepositoryLocation
 }
 
-/**
- * Grants each captured turn diff at most one repository location, highest-evidence first.
- *
- * A repository this turn changed outranks one it merely touched: with 45 repositories and a 32
- * location budget, filling slots in appearance order would drop exactly the locations that matter.
- * Entries below the budget, and unchanged entries that carry neither a value nor a fact ("not read"
- * is not evidence), keep no location at all — that is bytes and a slot returned, not a hidden state.
- */
+
 export function withTurnDiffRepositoryLocations(diffSnapshots: TurnDiffSnapshot[]): TurnDiffRecord[] {
   const hasValue = (location: TurnRepositoryLocation): boolean =>
     !!(location.remote || location.commitBefore || location.commitAfter) ||

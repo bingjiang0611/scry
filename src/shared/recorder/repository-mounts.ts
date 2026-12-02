@@ -8,7 +8,7 @@ function withinRoot(path: string, root: string): boolean {
   return !!rel && !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)
 }
 
-/** Only the immediate links collected from an explicit capture's physical repos/ directory. */
+
 export async function discoverRepositoryMounts(args: {
   links: string[]
   workspaceRoot: string
@@ -25,15 +25,15 @@ export async function discoverRepositoryMounts(args: {
   try {
     await Promise.race([
       (async () => {
-        // macOS also has a shared /tmp even when TMPDIR is a per-user directory. Ownership
-        // is checked on the repository itself; neither temporary root is traversed.
+
+
         const roots = [workspaceRoot, ...(await Promise.all([homedir(), tmpdir(), '/tmp'].map(path =>
           realpath(path).catch(() => undefined)
         ))).filter((path): path is string => !!path)]
         const candidates = new Set<string>()
         for (let offset = 0; offset < links.length && Date.now() < deadline; offset += concurrency) {
           const batch = await Promise.all(links.slice(offset, offset + concurrency).map(async link => {
-            // realpath rejects broken links and cycles. Never descend into the target.
+
             const canonical = await realpath(link).catch(() => undefined)
             if (!canonical || known.has(canonical) || !roots.some(root => withinRoot(canonical, root)) ||
               canonical.split(sep).some(name => excluded.has(name)) || Date.now() >= deadline) return undefined
@@ -52,7 +52,7 @@ export async function discoverRepositoryMounts(args: {
               cwd: path, deadline: Math.min(deadline, Date.now() + 1_000)
             }).catch(() => '')
             const [inside, root] = output.trimEnd().split('\n')
-            // A marker alone does not prove this directory is the Git root.
+
             if (inside === 'true' && root === path) return path
             return undefined
           }))

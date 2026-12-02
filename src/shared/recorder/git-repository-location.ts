@@ -30,19 +30,10 @@ export function gitRepositoryLocationCacheStats(): { hits: number; misses: numbe
   return { hits: originCacheHits, misses: originCacheMisses, size: originCache.size }
 }
 
-/** `git status --branch` reports this literal branch head when HEAD holds a commit. */
+
 export const DETACHED_BRANCH_HEAD = '(detached)'
 
-/**
- * The finish-time retry only runs for repositories this turn changed, and it owns its own pool: the
- * shared `pending` counter exists to keep a turn's start sampling bounded, and reusing it would make
- * the retry inherit exactly the drop that left the location incomplete.
- *
- * `perRepositoryMs` bounds one repository's read. `turnMs` is the one deadline a whole turn shares
- * (`collectTurnDiffs` computes it once), so the host's Stop hook waits a constant at most: `turnMs`
- * plus the reads already inside it, whatever the repository count. The retry runs on the hook's
- * synchronous path, which is why the ceiling cannot be per repository.
- */
+
 export const REPOSITORY_REMOTE_RETRY = { perRepositoryMs: 250, pool: 8, turnMs: 500 } as const
 
 export interface GitRepositoryHead {
@@ -103,14 +94,14 @@ export function normalizeGitOrigin(raw: string): string | undefined {
 function readOrigin(config: string): { remote?: string; status: 'observed' | 'absent' | 'unsupported' } {
   let inOrigin = false
   for (const line of config.split(/\r?\n/)) {
-    if (line.endsWith('\\')) return { status: 'unsupported' } // Git continuations are outside this parser's subset.
+    if (line.endsWith('\\')) return { status: 'unsupported' }
     if (/^\s*\[/.test(line)) {
       const section = /^\s*\[remote(?:\s+"([^"]+)"|\.origin)\]\s*(?:[#;].*)?$/i.exec(line)
       inOrigin = !!section && (section[1] === undefined || section[1] === 'origin')
     } else if (inOrigin && /^\s*url\s*=/i.test(line)) {
       const value = /^\s*url\s*=\s*(?:"([^"\\]*)"\s*(?:[#;].*)?|([^\s"\\]+)(?:\s+[#;].*)?)\s*$/i.exec(line)
       const remote = value ? normalizeGitOrigin(value[1] ?? value[2]) : undefined
-      // A local path or a token-only URL is a configured remote this build cannot name.
+
       return remote ? { remote, status: 'observed' } : { status: 'unsupported' }
     }
   }
@@ -139,7 +130,7 @@ async function readHead(gitDir: string, commonDir: string, deadline: number, pub
   publish(isRepositoryCommit(commit) ? { commit, commitStatus: 'observed' } : { commitStatus: 'unavailable' })
 }
 
-/** Undefined means the path is not a readable Git layout; no further read can be bounded. */
+
 async function gitDirsOf(repoRoot: string, deadline: number): Promise<{ gitDir: string; commonDir: string } | undefined> {
   let gitDir = join(repoRoot, '.git')
   const dotGit = await lstat(gitDir).catch(() => undefined)
@@ -245,7 +236,7 @@ export function sampleGitRepositoryLocation(repoRoot: string, includeOrigin: boo
 let remotePending = 0
 const remoteWaiters: Array<() => void> = []
 
-/** Bounded by the turn ceiling even while queued, so a full pool cannot delay the host's Stop hook. */
+
 async function withRemoteSlot<T>(turnDeadline: number, run: () => Promise<T>): Promise<T | undefined> {
   while (remotePending >= REPOSITORY_REMOTE_RETRY.pool) {
     if (Date.now() >= turnDeadline) return undefined
@@ -260,10 +251,7 @@ async function withRemoteSlot<T>(turnDeadline: number, run: () => Promise<T>): P
   }
 }
 
-/**
- * The origin identity a turn could not read at its start, retried once for a repository this turn
- * changed. Reads the same files as the start sample, with a larger budget and its own pool.
- */
+
 export async function readTurnRepositoryRemote(
   repoRoot: string, turnDeadline: number
 ): Promise<{ remote?: string; remoteStatus: RepositoryRemoteStatus }> {
@@ -384,22 +372,13 @@ export async function populateChangedRepositoryLocations(
   return next
 }
 
-/** The HEAD and branch head this capture's own `git status` read, independent of the location sample. */
+
 export interface GitRepositoryStart {
   head?: string
   branchHead?: string
 }
 
-/**
- * Location a record can defend. Values come from the start sample and the end read; the start HEAD
- * and branch the capture already holds fill what the 50 ms sample lost, and each field keeps a status
- * so "this repository has no origin" never reads the same as "the read did not finish".
- *
- * A status always describes the value this object finally carries, never the sample it came from: the
- * sample publishes `unavailable` before the backfill runs, so deriving a status from that first would
- * report "not read" next to a value that is right there. Value first, sample second, `unavailable`
- * last.
- */
+
 export function withRepositoryLocation(
   snapshot: TurnDiffSnapshot, before?: GitRepositoryLocation, after?: GitRepositoryHead, start?: GitRepositoryStart
 ): TurnDiffSnapshot {

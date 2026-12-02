@@ -26,7 +26,7 @@ import { join } from 'node:path'
 import { connectCdp, createEvaluate, freePort, launch, waitForTarget } from './desktop-remote-host-smoke/harness.mjs'
 import { stopFixtureDaemon } from './b4v/fixture.mjs'
 import { readIdentity, readLockRecord, signalVerified, verifyHolder } from './b4v/process-identity.mjs'
-import { devTarget, parseSmokeArguments, privateCliEvidence, resolvePackagedApp } from './daemon-mode-smoke/packaged.mjs'
+import { devTarget, parseSmokeArguments, recorderCliAbsenceEvidence, resolvePackagedApp } from './daemon-mode-smoke/packaged.mjs'
 import { daemonProcessEvidence, readDaemonTerminalChild } from './daemon-mode-smoke/processes.mjs'
 import { checkPiHistory, seedPiHistory } from './daemon-mode-smoke/history.mjs'
 import { recordingFiles, runOutputFiles, terminalFinishExpression, terminalStartExpression } from './daemon-mode-smoke/workers.mjs'
@@ -213,7 +213,7 @@ try {
     outputHasMarker: finished.outputHasMarker, recording: finished.recording, files
   }
 
-  if (target.packaged) results.steps.privateCli = privateCliEvidence(target, processes.daemonResources, { env: { ...process.env, HOME: home } })
+  if (target.packaged) results.steps.recorderCli = recorderCliAbsenceEvidence(target)
 
   const lock = readLockRecord(join(daemonState, 'daemon.lock'))
   const holder = daemonProcessEvidence(daemonState, target)

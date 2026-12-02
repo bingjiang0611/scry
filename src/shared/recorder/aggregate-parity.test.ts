@@ -3,13 +3,7 @@ import type { TraceEvent } from '../trace'
 import { aggregateTurnEvidence as aggregateFromRecorder } from '../../core/turn-recorder/aggregate'
 import { aggregateTurnEvidence as aggregateFromAppCopy } from './aggregate'
 
-/**
- * W23 S4 copied the recorder's aggregation into the App. The two copies now evolve
- * independently, so this parity check pins the behaviour they must share today: the App's
- * copy of `aggregateTurnEvidence` must produce exactly what the recorder's still produces
- * for the same events. Delete it only when the two copies are meant to differ, and record
- * that in docs/plans/remote-runtime-v2/recorder-split-provenance.md.
- */
+
 
 const TS = '2026-10-11T00:00:00Z'
 

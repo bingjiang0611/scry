@@ -10,7 +10,7 @@
 4. **信任仓库里的命令字符串。** MCP、Hook、plugin 和 executable 必须 canonicalize、snapshot、hash，并在执行前重验。
 5. **复用变更前的授权。** cwd、配置内容、声明顺序、executable inode/size/hash 变化都可能使旧 grant 失效。
 6. **删除启动环境清洗。** 主进程会移除继承的 `CLAUDECODE`、`AI_AGENT`、`CLAUDE_EFFORT`、`CLAUDE_CODE_*`，避免嵌套 Agent 会话污染授权和 runtime；不要随意恢复。
-7. **让 packaged App 回退到 PATH 中的 CLI。** App 私有 recorder CLI 必须通过 Resources 绝对路径驱动；缺失时 fail open 并报告，不要执行未知全局版本。
+7. **让 packaged App 重新捆绑 recorder CLI。** P10 之后 App 不打包 `bin/scry` 或 `scry-cli/`；工作区的 hook 自己解析记录器可执行文件。需要记录器时安装独立 npm CLI 并在工作区执行 `scry init`，不要把全局版本偷偷塞回 App。
 8. **恢复 electron-builder 默认 files。** checkout 中被 Git ignore 的 `.claude`、`.local`、日志或会话元数据可能被打进 App；显式 allowlist 是隐私边界。
 9. **忘记 native/ESM 打包约束。** sandbox preload 必须是单一 CJS；`better-sqlite3`、`node-pty` 和需要真实文件的 SDK 资源必须正确 unpack。
 10. **同时做 auth 与普通 Provider operation。** 遵守 `ProviderOperationGate`；同一 provider/profile 的认证与运行操作不能交叉污染。
@@ -27,7 +27,7 @@
 
 | 边界 | 优先复用 | 检查项 |
 | --- | --- | --- |
-| 打包路径与私有 CLI | `scripts/packaged-app-layout.mjs`、`build/scry-cli` | macOS `.app/Contents` 与 Linux `scry` + `resources/`；不硬编码单端路径、不回退全局 CLI；含空格路径与软链接需保留 |
+| 打包路径与宿主 CLI | `scripts/packaged-app-layout.mjs`、`build/scry-host` | macOS `.app/Contents` 与 Linux `scry` + `resources/`；不硬编码单端路径；App 只带 `bin/scry-host`，不带记录器 CLI；含空格路径与软链接需保留 |
 | Shell / Provider 发现 / 终端 | `src/main/shell.ts`、`src/main/claude-locate.ts` | 保留用户已有 SHELL；无值时使用平台默认；GUI 启动环境与 CLI 启动不同，不假定 zsh 或 macOS 工具存在 |
 | 窗口 / 快捷键 | `src/main/window-chrome.ts`、`src/renderer/platform.ts` | macOS 集成标题栏与 Linux 窗口装饰分开；快捷键行为和提示一致；文案仍集中管理；共同布局断言不能因 Linux 失败而跳过 |
 | 凭据 | `src/main/bootstrap/remote-connections.ts` | Linux `basic_text` 必须拒绝保存；`isEncryptionAvailable()` 为 true 不足以证明安全存储；不影响纯本地项目 |
@@ -116,14 +116,14 @@ Claude 是主要路径；Codex、Qoder、OpenCode、Pi 仍是实验性路径。�
 `src/core/turn-recorder/` 与 `scry-turn-recorder` 必须保持无 Electron、无 SQLite、无 Provider SDK、无原生依赖。CLI 在 macOS/Linux Node 20/22/24 上独立运行，并只写工作区 `.scry/`。
 
 - `.scry/records` 是 recorder 的 canonical 一轮一文件事实源；runtime/state/health 是恢复或观测状态。
-- managed recorder 两阶段提交需要等待 Provider result、hook、diff 等证据收敛，不能悄悄降级为 rollout 近似。
-- Hook 通过明确的 private CLI 绝对路径运行；App 私有 CLI 与全局 npm CLI 是两个分发面。
+- App 与记录器只有一条边界：App 启动 Provider 时设 `SCRY_LAUNCH_CLIENT=scry-app`，其余记录由工作区 hook 自己完成。托管两阶段提交、托管恢复和提交回调重投都已从 App 删除，不要重新引入。
+- 已 `scry init` 的工作区由工作区自己记录 `.scry/cli-path`；App 不再注入 `SCRY_CLI_PATH`，也不读写工作区的记录器配置。
 
 - Core 是否仍可在无 Electron/native module 环境构建？
 - Node 20/22/24、macOS/Linux 是否都在支持范围？
 - open -> closing -> committed fencing、duplicate Stop、recovery、global sequence 和 corrupt record 是否有测试？
 - `.scry` 无配置时 fail closed，不自动初始化/执行仓库 Hook？
-- App 私有 CLI、全局 CLI、Pi integration 和 versioned docs 是否同步？
+- 工作区记录的 `.scry/cli-path`、独立 npm CLI 与 Pi integration 是否版本一致？（App 不再分发 CLI）
 
 从 [0.2.89–0.2.93 会话复盘](../handoff/recorder-session-retrospective.md) 补充的检查项：
 

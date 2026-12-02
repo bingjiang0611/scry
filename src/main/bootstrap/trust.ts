@@ -1,11 +1,9 @@
 import { homedir } from 'node:os'
-import { resolveTrustRecorderCliPath, shellEnv, warmShellEnv } from '../claude-locate'
+import { shellEnv, warmShellEnv } from '../claude-locate'
 import { AgentRuntimeError } from '../run-outcome'
 import { codexHookFingerprint, hooksRequiringBypass, type CodexHookInspection, type CodexHookTrustGrant, createCodexHookGrantStore } from '../codex-hook-trust'
 import { createOpenCodePluginGrantStore, type OpenCodeProjectPluginAuthorization } from '../opencode-plugin-trust'
 import { readOpenCodeProjectProjection } from '../providers/opencode-server'
-import { inspectCommitHookBundle, resolveGrantedCommitHookCapability, createCommitHookTrustStore } from '../commit-hook-trust'
-import { resolveRecorderEnablement } from '../../shared/recorder/config'
 import {
   buildMcpExecutionSnapshot,
   buildMcpExecutionSnapshotAsync,
@@ -101,98 +99,6 @@ export async function resolveOpenCodePluginTrust(cwd: string): Promise<OpenCodeP
     cwd: projection.cwd,
     fingerprint: projection.pluginFingerprint,
     plugins: projection.plugins
-  }
-}
-
-export function withoutCommitHookCapability(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const copy = { ...env }
-  delete copy.SCRY_RECORDER_COMMIT_HOOK
-  delete copy.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT
-  return copy
-}
-
-export async function resolveManagedCommitHookEnv(
-  cwd: string,
-  knownEnablement?: Awaited<ReturnType<typeof resolveRecorderEnablement>>
-): Promise<NodeJS.ProcessEnv> {
-  const baseEnv = withoutCommitHookCapability()
-  // managedRecorderMode 已在发送前验证过同一份配置时复用结果，避免热路径重复读取、
-  // 解析并遍历 .scry 配置。调用方没有快照（例如独立恢复路径）时仍在这里现查。
-  const enablement = knownEnablement ?? await resolveRecorderEnablement(cwd)
-  if (!enablement.enabled || !enablement.config.commitHook) return baseEnv
-  let inspection
-  try {
-    inspection = await inspectCommitHookBundle(cwd, enablement.config.commitHook)
-  } catch (error) {
-    console.warn('[scry] recorder commit hook bundle inspection failed:', cwd, error)
-    return baseEnv
-  }
-
-  const store = createCommitHookTrustStore(storageUserDataDir())
-  let granted = await store.isGranted(inspection.workspace, inspection.fingerprint)
-  if (granted) {
-    try {
-      const capability = await store.materialize(inspection)
-      const recorderCli = resolveTrustRecorderCliPath(baseEnv)
-      return {
-        ...baseEnv,
-        ...capability.env,
-        ...(recorderCli ? { SCRY_CLI_PATH: recorderCli } : {}),
-        SCRY_RECORDER_MANAGED: '1'
-      }
-    } catch (error) {
-      console.warn('[scry] recorder commit hook materialization failed:', cwd, error)
-      await store.revoke(inspection.workspace, inspection.fingerprint).catch(() => undefined)
-      granted = false
-    }
-  }
-  if (!granted) {
-    try {
-      await store.grant(inspection.workspace, inspection.fingerprint, 'auto')
-    } catch (error) {
-      console.warn('[scry] recorder commit hook grant failed:', cwd, error)
-      return baseEnv
-    }
-  }
-
-  try {
-    const capability = await store.materialize(inspection)
-    const recorderCli = resolveTrustRecorderCliPath(baseEnv)
-    return {
-      ...baseEnv,
-      ...capability.env,
-      ...(recorderCli ? { SCRY_CLI_PATH: recorderCli } : {}),
-      SCRY_RECORDER_MANAGED: '1'
-    }
-  } catch (error) {
-    console.warn('[scry] recorder commit hook materialization failed:', cwd, error)
-    return baseEnv
-  }
-}
-
-export async function resolveGrantedManagedCommitHookEnv(cwd: string): Promise<NodeJS.ProcessEnv> {
-  const baseEnv = withoutCommitHookCapability()
-  const enablement = await resolveRecorderEnablement(cwd)
-  if (!enablement.enabled || !enablement.config.commitHook) return baseEnv
-  try {
-    const capability = await resolveGrantedCommitHookCapability(
-      cwd,
-      enablement.config.commitHook,
-      storageUserDataDir(),
-      undefined,
-      { autoGrant: true }
-    )
-    if (!capability) return baseEnv
-    const recorderCli = resolveTrustRecorderCliPath(baseEnv)
-    return {
-      ...baseEnv,
-      ...capability.env,
-      ...(recorderCli ? { SCRY_CLI_PATH: recorderCli } : {}),
-      SCRY_RECORDER_MANAGED: '1'
-    }
-  } catch (error) {
-    console.warn('[scry] granted recorder commit hook recovery capability failed:', cwd, error)
-    return baseEnv
   }
 }
 

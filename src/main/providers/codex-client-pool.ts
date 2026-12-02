@@ -106,7 +106,7 @@ let isolatedSourceHome: string | undefined
 
 const executable = (): string | undefined => process.env.SCRY_CODEX_PATH?.trim() || resolveRuntimeCliBin('codex')
 const runtimeEnvironment = (): Record<string, string> => {
-  const env = runtimeCliEnv(undefined, { managedRecorder: true, providerId: 'codex' })
+  const env = runtimeCliEnv(undefined, { providerId: 'codex' })
   // runtimeCliEnv may be a deliberately minimal test/launcher environment; keep the
   // adapter's configured home explicit so source-home derivation uses the same env key.
   return { ...env, HOME: env.HOME ?? homeDir }

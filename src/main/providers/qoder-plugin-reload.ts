@@ -37,9 +37,7 @@ export function runQoderPluginReload(
             (_pid, identityPromise) => { qoderIdentityPromise = identityPromise },
             undefined,
             request.permissionMode,
-            request.managedRecorder === true,
-            mcpLaunch.options,
-            request.managedRecorderIdentity
+            mcpLaunch.options
           ),
           abortController: controller
         } as never

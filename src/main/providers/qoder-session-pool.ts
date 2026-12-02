@@ -68,8 +68,7 @@ export interface QoderSessionPoolOptions {
 }
 
 export interface QoderSessionPool {
-  /** Single-use sessions have live controls but never enter the idle pool. */
-  acquire(key: string, open: QoderSessionOpener, options?: { singleUse?: boolean }): QoderSessionLease
+  acquire(key: string, open: QoderSessionOpener): QoderSessionLease
   /** Every live key, for a caller that must report what the pool holds. */
   keys(): string[]
   disposeAll(reason?: SessionReleaseReason): Promise<void>
@@ -191,9 +190,8 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
   }
 
   return {
-    acquire(key, open, { singleUse } = {}) {
-      const existing = singleUse ? undefined :
-        reusable(entries.get(key)) ?? reusable([aliasTarget(key)].filter((row): row is Entry => !!row))
+    acquire(key, open) {
+      const existing = reusable(entries.get(key)) ?? reusable([aliasTarget(key)].filter((row): row is Entry => !!row))
       if (existing && existing.idleTimer !== undefined) {
         if (existing.idleTimer) clearTimeout(existing.idleTimer)
         existing.idleTimer = undefined
@@ -223,14 +221,13 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
           send: (message) => prompt.push(message),
           recordNativeSession: (nativeSessionId) => {
             // R3: the alias is how the next turn of this conversation finds this process again.
-            if (!singleUse) nativeAliases.set(nativeSessionId, entry)
+            nativeAliases.set(nativeSessionId, entry)
             options.observer?.onNativeSessionId?.(key, nativeSessionId)
           },
           watchIdle: (listener) => session.watchIdle(listener),
           release: (releaseOptions) => {
             // R12: a session whose process died during the turn cannot serve the next one.
             if (releaseOptions?.dead || entry.exited || session.closed) return closeEntry(key, entry, 'crashed')
-            if (singleUse) return closeEntry(key, entry, 'dispose')
             entry.lastUsed = now()
             startIdle(key, entry)
           },

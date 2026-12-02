@@ -31,13 +31,6 @@ export {
   type ExecFileOutcome
 } from './login-shell-env'
 export { sanitizeNestedAgentEnv, sanitizeProviderEnv } from './provider-environment'
-export {
-  configureRecorderCliRuntime,
-  packagedRecorderCliPath,
-  resolveRecorderCliPath,
-  resolveRuntimeRecorderCliPath,
-  resolveTrustRecorderCliPath
-} from './recorder-cli-runtime'
 
 function executableOnProcessPath(bin: string): string | undefined {
   return resolveCommandOnPath(bin, process.env.PATH ?? '')

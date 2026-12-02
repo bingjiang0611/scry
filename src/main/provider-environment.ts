@@ -91,5 +91,8 @@ export function sanitizeProviderEnv(input: Record<string, string>, providerId?: 
       delete out[key]
     }
   }
+  // P10 §9: a fixed origin marker only. It carries no session, run, user or machine identity, and
+  // the recorder records it locally without uploading it until the server accepts the value.
+  if (providerId) out.SCRY_LAUNCH_CLIENT = 'scry-app'
   return out
 }

@@ -12,7 +12,7 @@ const sdk = vi.hoisted(() => ({
   spawn: vi.fn(),
   getSessionMessages: vi.fn(),
   forkSession: vi.fn(),
-  runtimeCliEnv: vi.fn((_base?: Record<string, string>, _options: { managedRecorder?: boolean } = {}) => ({}))
+  runtimeCliEnv: vi.fn(() => ({}))
 }))
 const diagnostics = vi.hoisted(() => ({ capture: vi.fn(), signal: vi.fn() }))
 
@@ -1884,72 +1884,6 @@ describe('Qoder provider adapter', () => {
     }))
   })
 
-  it('managed Qoder 返回 native promptId、fork message id 与失败状态，并只在显式启用时注入 managed 环境', async () => {
-    sdk.runtimeCliEnv.mockImplementation((_base?: Record<string, string>, options: { managedRecorder?: boolean } = {}) =>
-      options?.managedRecorder ? {
-        SCRY_RECORDER_MANAGED: '1',
-        SCRY_MANAGED_RUN_ID: 'stale-run',
-        SCRY_MANAGED_PROMPT_HASH: 'b'.repeat(64)
-      } : {}
-    )
-    sdk.getSessionMessages.mockResolvedValue([{
-      type: 'user',
-      uuid: 'qoder-user-message',
-      session_id: 'qoder-session',
-      message: { role: 'user', content: 'work' },
-      parent_tool_use_id: null,
-      parent_agent_id: null
-    }])
-    sdk.query.mockReturnValue({
-      async *[Symbol.asyncIterator]() {
-        yield {
-          type: 'assistant',
-          session_id: 'qoder-session',
-          promptId: 'qoder-turn',
-          message: { content: [{ type: 'text', text: 'failed' }] }
-        }
-        yield {
-          type: 'result',
-          subtype: 'error_during_execution',
-          session_id: 'qoder-session',
-          promptId: 'qoder-turn',
-          duration_ms: 10,
-          duration_api_ms: 8,
-          errors: ['failed']
-        }
-      },
-      close: vi.fn().mockResolvedValue(undefined),
-      interrupt: vi.fn().mockResolvedValue(undefined)
-    })
-
-    const handle = createQoderAdapter().run({
-      runId: 'run-managed',
-      prompt: 'work',
-      cwd: '/repo',
-      attachments: [],
-      managedRecorder: true,
-      managedRecorderIdentity: {
-        runId: 'run-managed',
-        promptHash: 'a'.repeat(64)
-      },
-      emit: vi.fn()
-    })
-
-    await expect(handle.promise).resolves.toMatchObject({
-      externalSessionId: 'qoder-session',
-      providerTurnId: 'qoder-turn',
-      forkTurnId: 'qoder-user-message',
-      status: 'failed'
-    })
-    expect(handle.getProviderTurnId?.()).toBe('qoder-turn')
-    expect(handle.getForkTurnId?.()).toBe('qoder-user-message')
-    expect(sdk.query.mock.calls[0][0].options.env).toMatchObject({
-      SCRY_RECORDER_MANAGED: '1',
-      SCRY_MANAGED_RUN_ID: 'run-managed',
-      SCRY_MANAGED_PROMPT_HASH: 'a'.repeat(64)
-    })
-  })
-
   it('通过 Qoder control API 执行 /plugins reload，不把它发送给模型', async () => {
     const reloadPlugins = vi.fn().mockResolvedValue({
       commands: Array.from({ length: 11 }, (_, index) => ({ name: `command-${index}` })),
@@ -2489,7 +2423,7 @@ describe('Qoder provider adapter', () => {
     }))
   })
 
-  it.each([false, true])('后台通知不覆盖 managed native turn ID（stream aborted=%s）', async (aborted) => {
+  it.each([false, true])('后台通知不覆盖日志确认的原生 turn ID（stream aborted=%s）', async (aborted) => {
     const configDir = await mkdtemp(join(tmpdir(), 'scry-qoder-log-test-'))
     const runLogDir = join(configDir, 'logs', 'runs', 'run-p125')
     await mkdir(runLogDir, { recursive: true })
@@ -2501,9 +2435,8 @@ describe('Qoder provider adapter', () => {
       '2026-07-31T16:29:00.002+08:00 INFO  [session=qoder-session turn=notification] turn.started is_subagent=false'
     ].join('\n'))
     const previousConfigDir = process.env.QODER_CONFIG_DIR
-    const previousLogHooks = process.env.SCRY_QODER_LOG_HOOKS
     process.env.QODER_CONFIG_DIR = configDir
-    process.env.SCRY_QODER_LOG_HOOKS = '0'
+    delete process.env.SCRY_QODER_LOG_HOOKS
     try {
       const child = Object.assign(new EventEmitter(), { pid: 125, kill: vi.fn() })
       sdk.spawn.mockReturnValue(child)
@@ -2531,7 +2464,6 @@ describe('Qoder provider adapter', () => {
         prompt: 'work',
         cwd: '/repo',
         attachments: [],
-        managedRecorder: true,
         emit: vi.fn()
       })
 
@@ -2541,8 +2473,6 @@ describe('Qoder provider adapter', () => {
     } finally {
       if (previousConfigDir == null) delete process.env.QODER_CONFIG_DIR
       else process.env.QODER_CONFIG_DIR = previousConfigDir
-      if (previousLogHooks == null) delete process.env.SCRY_QODER_LOG_HOOKS
-      else process.env.SCRY_QODER_LOG_HOOKS = previousLogHooks
       await rm(configDir, { recursive: true, force: true })
     }
   })

@@ -4,7 +4,6 @@
 // layout fails here, before an App is launched: a dev Electron, a renamed binary, a
 // missing file, or an artifact older than the source.
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve, sep } from 'node:path'
 import { listPackage } from '@electron/asar'
 import { electronDevLayout, packagedAppLayout } from '../packaged-app-layout.mjs'
@@ -82,28 +81,15 @@ export function devTarget(root, platform = process.platform) {
 const inside = (child, parent) => child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`)
 
 /**
- * Check the private CLI candidate under the observed daemon resources against the
- * selected package. Verify that it is executable and that `--version` matches the
- * bundled CLI manifest; this does not observe a daemon invocation of the CLI.
+ * P10 §3.4: the packaged App ships no recorder CLI. A packaged artifact that still carries
+ * `bin/scry` or `scry-cli/` would keep the removed private-CLI dependency alive, so the
+ * smoke refuses it. This does not observe a daemon invocation of any CLI.
  */
-export function privateCliEvidence(target, daemonResources, { exec = execFileSync, env = process.env } = {}) {
+export function recorderCliAbsenceEvidence(target) {
   if (!target.packaged) return refused('not_packaged')
-  if (typeof daemonResources !== 'string' || daemonResources.length === 0) return refused('daemon_resources_unavailable')
-  const path = join(resolve(daemonResources), 'bin', 'scry')
-  let real
-  try { real = realpathSync(path) } catch { return refused('private_cli_missing', { path }) }
-  if (!inside(real, target.resources)) return refused('private_cli_outside_resources', { path, real, resources: target.resources })
-  try { accessSync(real, constants.X_OK) } catch { return refused('private_cli_not_executable', { path }) }
-  let expected
-  try { expected = JSON.parse(readFileSync(join(target.resources, 'scry-cli', 'package.json'), 'utf8')).version } catch {
-    return refused('private_cli_package_missing', { path })
-  }
-  let actual
-  try {
-    actual = String(exec(path, ['--version'], { encoding: 'utf8', timeout: 15_000, env })).trim()
-  } catch (error) {
-    return refused('private_cli_failed', { path, detail: String(error?.message ?? error).slice(0, 400) })
-  }
-  if (actual !== expected) return refused('private_cli_version_mismatch', { path, expected, actual })
-  return { ok: true, path, version: actual }
+  const cli = join(target.resources, 'bin', 'scry')
+  const cliPackage = join(target.resources, 'scry-cli')
+  if (existsSync(cli)) return refused('recorder_cli_present', { path: cli })
+  if (existsSync(cliPackage)) return refused('recorder_cli_package_present', { path: cliPackage })
+  return { ok: true, resources: target.resources }
 }

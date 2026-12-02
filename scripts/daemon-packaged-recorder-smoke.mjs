@@ -6,18 +6,19 @@ import { readLaunch } from './b4v/process-identity.mjs'
 import { resolvePackagedApp } from './daemon-mode-smoke/packaged.mjs'
 import { parseRecorderArguments, recorderDaemonLaunch } from './daemon-mode-smoke/recorder.mjs'
 
-// The packaged daemon and its private recorder CLI: started from the packaged binary
-// with the entry inside app.asar (what the packaged App's supervisor starts), it must
-// come up with the App's own CLI and ignore a `scry` on PATH; given resources without
-// that CLI it must refuse to start with exit 4 (daemon_recorder_cli_unavailable).
+// The packaged daemon after P10: it must start from the packaged binary with the entry
+// inside app.asar (what the packaged App's supervisor starts) without any recorder CLI in
+// its resources, and `scry` on PATH must stay irrelevant. The artifact must not carry
+// `bin/scry` or `scry-cli/`.
 //   node scripts/daemon-packaged-recorder-smoke.mjs [--app <packaged executable>]
 
 const parsed = parseRecorderArguments(process.argv.slice(2))
 if (!parsed.ok) throw new Error(parsed.reason)
 const target = resolvePackagedApp(parsed.app)
 if (!target.ok) throw new Error(`packaged_daemon_fixture_missing: ${JSON.stringify(target)}`)
-const privateCli = join(target.resources, 'bin', 'scry')
-if (!existsSync(privateCli)) throw new Error(`packaged_daemon_fixture_missing: ${privateCli}`)
+for (const removed of [join(target.resources, 'bin', 'scry'), join(target.resources, 'scry-cli')]) {
+  if (existsSync(removed)) throw new Error(`packaged_daemon_fixture_still_ships_recorder_cli: ${removed}`)
+}
 
 // A short root, as daemon-mode-smoke uses: the daemon refuses socket paths over 100 bytes
 // (daemon_socket_path_too_long, exit 4), and macOS's os.tmpdir() under /var/folders made
@@ -64,16 +65,9 @@ try {
   if (!ranPackagedEntry) throw new Error(`packaged daemon launch not observed: ${JSON.stringify({ observed, expectedCommand })}`)
   if (liveCode !== 0 || liveSignal !== null) throw new Error(`packaged daemon stop failed: ${liveCode ?? liveSignal}`)
 
-  const missingResources = join(root, 'missing-resources')
-  mkdirSync(missingResources, { recursive: true })
-  const missing = start('missing', missingResources)
-  const [missingCode] = await once(missing.child, 'exit')
-  if (missingCode !== 4 || !missing.stderr().includes('daemon_recorder_cli_unavailable')) {
-    throw new Error(`packaged daemon did not fail closed with exit 4: code=${missingCode}`)
-  }
   console.log(JSON.stringify({
-    executable: target.executable, entry: live.launch.args[0], version: target.version, privateCli,
-    fakePathIgnored: true, ranPackagedEntry, liveCode, missingCode, missingReason: 'daemon_recorder_cli_unavailable'
+    executable: target.executable, entry: live.launch.args[0], version: target.version,
+    privateCliAbsent: true, fakePathIgnored: true, ranPackagedEntry, liveCode
   }))
 } finally {
   // Only the child this script started, through its own handle.

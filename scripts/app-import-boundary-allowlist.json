@@ -1,22 +1,4 @@
 {
   "schema": 1,
-  "violations": [
-    "src/main/bootstrap/archive.ts -> src/core/turn-recorder/managed.ts",
-    "src/main/bootstrap/run-live-state.ts -> src/core/turn-recorder/managed.ts",
-    "src/main/bootstrap/run-recovery.ts -> src/core/turn-recorder/managed.ts",
-    "src/main/commit-hook-startup.ts -> src/core/turn-recorder/store.ts",
-    "src/main/managed-turn-commit.ts -> src/core/turn-recorder/config.ts",
-    "src/main/managed-turn-commit.ts -> src/core/turn-recorder/content-policy.ts",
-    "src/main/managed-turn-commit.ts -> src/core/turn-recorder/content-store.ts",
-    "src/main/managed-turn-commit.ts -> src/core/turn-recorder/io.ts",
-    "src/main/managed-turn-commit.ts -> src/core/turn-recorder/managed.ts",
-    "src/main/managed-turn-commit.ts -> src/core/turn-recorder/runtime-state.ts",
-    "src/main/managed-turn-commit.ts -> src/core/turn-recorder/store.ts",
-    "src/main/managed-turn-commit.ts -> src/core/turn-recorder/tool-content.ts",
-    "src/main/providers/opencode-run.ts -> src/core/turn-recorder/recorder.ts",
-    "src/main/providers/pi-run-success.ts -> src/core/turn-recorder/managed.ts",
-    "src/main/providers/pi-run-success.ts -> src/core/turn-recorder/recorder.ts",
-    "src/main/providers/smoke.ts -> src/core/turn-recorder/recorder.ts",
-    "src/main/recorder-cli-runtime.ts -> src/core/turn-recorder/store.ts"
-  ]
+  "violations": []
 }

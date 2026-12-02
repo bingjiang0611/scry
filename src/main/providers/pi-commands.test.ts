@@ -1,11 +1,8 @@
-import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createPiAdapter } from './pi'
-import { listRecords } from '../../core/turn-recorder/store'
-import { recoverManagedRecorderTurns } from '../../core/turn-recorder/managed'
-import { shouldUseManagedTerminalPersistence } from '../trace-turn-progress'
+import { listRecords } from '../../shared/recorder/records'
 import { withFixture, withCommandFixture } from './pi-test-fixture'
 import type { TraceEvent } from '../../shared/trace'
 
@@ -41,8 +38,7 @@ describe('Pi RPC Provider', () => {
       const questions: string[] = []
       const handle = adapter.run({
         runId: 'menu-run', prompt: '/fixture-menu', cwd, agentProfileId: profile.id,
-        attachments: [], permissionMode: 'full_access', managedRecorder: true,
-        managedRecorderIdentity: { runId: 'menu-run', promptHash: createHash('sha256').update('/fixture-menu').digest('hex') },
+        attachments: [], permissionMode: 'full_access',
         emit: (event) => events.push(event),
         requestUserInput: async (request) => {
           questions.push(request.questionId)
@@ -64,9 +60,8 @@ describe('Pi RPC Provider', () => {
         expect(end).toMatchObject({ providerCommand: { name: 'fixture-menu', source: 'extension', modelTurn: 'unobserved' } })
         expect(end?.tokensIn).toBeUndefined()
         expect(end?.costUsd).toBeUndefined()
-        expect(shouldUseManagedTerminalPersistence(true, { status: 'completed', items: events })).toBe(false)
+        // The App must not write workspace recorder records of its own.
         expect(await listRecords(join(cwd, '.scry'))).toEqual([])
-        expect(await recoverManagedRecorderTurns(cwd, process.env, { provider: 'pi' })).toEqual({ recovered: 0, pending: 0 })
         const next = await adapter.run({
           runId: 'after-menu', prompt: 'next instruction', cwd, resume: result.externalSessionId,
           agentProfileId: profile.id, attachments: [], permissionMode: 'full_access', emit: () => {}

@@ -17,7 +17,7 @@ Scry 是一个 local-first 的 AI coding agent 观测与治理桌面 App。它�
 - **trace event**：归一化后的模型、工具、Hook、usage、错误或 lifecycle 观测事件。
 - **logical call**：聚合 lifecycle 事件后的单次工具/Skill/MCP/agent 调用。
 - **turn record**：带 evidence status/quality/provenance 的版本化轮次记录；后台唤醒可产生关联原轮次的续段记录，记录数不是人工回合数。
-- **managed recorder**：由 App 管理、在证据收敛后提交 canonical turn record 的路径。
+- **workspace recorder**：工作区 hook 启动的独立记录器，负责 `.scry/records`；App 不再管理、封存或恢复托管轮次。
 - **trace archive**：Scry App 为历史 UI 保存的轮次/事件档案，不等于 `.scry` record。
 - **SQLite ledger**：面向分析、用量、账单和聚合的本机数据库；可以降级，不是 Provider transcript。
 - **commit hook bundle**：经自动授权与指纹校验后冻结到 userData、用于轮次记录提交通知的 workspace hook 副本；不是 Git hook，也不是用户手动批准。
@@ -81,7 +81,8 @@ React renderer
 - `src/main/{renderer-security,workspace-authorization}.ts`：renderer 与 workspace 文件信任边界。
 - `src/main/{mcp-execution-trust,commit-hook-trust,codex-hook-trust,opencode-plugin-trust}.ts`：仓库控制执行的指纹授权。
 - `src/main/{db,db-migrations,db-outbox,span-ledger,billing-ledger}.ts`：SQLite、分析与账单。
-- `src/main/{transcript-archive,managed-turn-commit,trace-turn-progress,session-history}.ts`：证据归档、恢复和合并。
+- `src/main/{transcript-archive,trace-turn-progress,session-history}.ts`：证据归档、恢复和合并。
+- `src/shared/recorder/`：从记录器复制进 App 的通用读取/聚合代码（出处见 [出处清单](../plans/remote-runtime-v2/recorder-split-provenance.md)）。
 - `src/core/turn-recorder/`：Electron-free recorder state machine、store、daemon、aggregate、export、health。
 - `src/cli/`：独立 CLI、workspace init、integration、update、MCP guard。
 - `src/preload/index.ts`：Renderer 唯一 privileged API。

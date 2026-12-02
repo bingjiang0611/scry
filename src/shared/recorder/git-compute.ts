@@ -128,8 +128,8 @@ export async function computeGitTurnDiff(
     if (observed?.branch !== undefined || observed?.commit !== undefined) repositoryEnd = observed
     return repositoryEnd
   }
-  // Start HEAD and branch head come from this capture's own `status` read, so an incomplete 50 ms
-  // location sample no longer costs `commitBefore` or `branch`.
+
+
   const start = { ...(capture.turnStartHead ? { head: capture.turnStartHead } : {}), ...(capture.branchHead ? { branchHead: capture.branchHead } : {}) }
   const located = (snapshot: TurnDiffSnapshot, before = capture.repositoryStart): TurnDiffSnapshot =>
     options.deferRepositoryLocation ? snapshot : withRepositoryLocation(snapshot, before, readEnd(), start)

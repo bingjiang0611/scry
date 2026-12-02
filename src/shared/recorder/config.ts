@@ -362,8 +362,8 @@ export async function discoverRepositories(
     repositoryByIdentity.set(identity, candidate)
     discoveredWorktrees++
   }
-  // Mount verification shares the existing discovery deadline and Git slots. Do not use
-  // external mounts as worktree discovery owners or recurse through their contents.
+
+
   for (const mount of await discoverRepositoryMounts({
     links: mountLinks, workspaceRoot, excluded, known: repositoryByIdentity,
     slots: WORKTREE_DISCOVERY_MAX_REPOSITORIES - probed.length,

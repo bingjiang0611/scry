@@ -191,9 +191,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
             currentTurn()?.onExit?.(code, signal)
           },
           request.permissionMode,
-          request.managedRecorder === true,
           mcp.options,
-          request.managedRecorderIdentity,
           stderrTail
         ),
         ...(request.model && !request.effort ? { model: request.model.id } : {}),
@@ -217,13 +215,11 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     })
     let turnChannel: QoderTurnChannel | undefined
     const sessions = deps.qoderSessions
-    // Recorder hooks inherit the launch-time run ID and prompt hash; they cannot rebind per turn.
-    const singleUse = request.managedRecorderIdentity !== undefined
     const lease = sessions
       ? sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
           turnSlot = slot
           return { query: openQuery(promptStream as AsyncIterable<SDKUserMessage>) }
-        }, { singleUse })
+        })
       : undefined
     if (lease) {
       liveLease = lease
@@ -308,7 +304,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
               if (raw.type !== 'result') continue
               // C3: with a kept session the answer ends the turn; its reader reports the child afterwards.
               if (hasPendingBackgroundWork() && lease) {
-                if (!singleUse) watchSettledBackground(lease)
+                watchSettledBackground(lease)
                 releaseProviderPrompt()
                 break
               }
@@ -370,7 +366,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       mcp: statuses ? qoderMcpSnapshot(statuses) : undefined
     }
     // A session-owned MCP config outlives the turn; only a per-turn launch is disposed here.
-  })().finally(() => { if (!deps.qoderSessions || request.managedRecorderIdentity) mcpLaunch?.dispose() })
+  })().finally(() => { if (!deps.qoderSessions) mcpLaunch?.dispose() })
   const interrupt = (): void => {
     stopped = true
     backgroundMonitor.pause()

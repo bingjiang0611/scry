@@ -138,16 +138,12 @@ describe('Claude provider adapter', () => {
     sdk.query.mockReset()
     sdk.getSessionMessages.mockReset()
     sdk.forkSession.mockReset()
-    locate.runtimeCliEnv.mockReset().mockImplementation((_base, options) => ({
+    locate.runtimeCliEnv.mockReset().mockImplementation(() => ({
       PATH: '/runtime/bin',
       ANTHROPIC_API_KEY: 'provider-auth',
       UNAPPROVED_SECRET: 'runtime-secret',
       HTTPS_PROXY: 'http://provider-user:provider-secret@proxy.example.test',
-      SSL_CERT_FILE: '/runtime/provider-ca.pem',
-      ...(options?.managedRecorder ? {
-        SCRY_RECORDER_MANAGED: '1',
-        SCRY_RECORDER_REQUIRED_VERSION: 'test'
-      } : {})
+      SSL_CERT_FILE: '/runtime/provider-ca.pem'
     }))
     delete process.env.SCRY_CLAUDE_SETTING_SOURCES
   })
@@ -514,48 +510,6 @@ describe('Claude provider adapter', () => {
         model: 'claude-test',
         effort: 'high',
         permissionMode: 'default'
-      })
-    )
-  })
-
-  it('enables the managed recorder environment and forwards the root Provider turn id', async () => {
-    const getProviderTurnId = vi.fn(() => 'root-prompt-id')
-    runner.runAgent.mockReturnValue({
-      promise: Promise.resolve({ sessionId: 'session-1', providerTurnId: 'root-prompt-id' }),
-      interrupt: vi.fn(),
-      getSessionId: vi.fn(() => 'session-1'),
-      getProviderTurnId
-    })
-
-    const handle = createClaudeAdapter('/tmp/scry-home').run({
-      runId: 'run-managed',
-      prompt: 'probe',
-      cwd: '/repo',
-      attachments: [],
-      managedRecorder: true,
-      managedRecorderIdentity: { runId: 'run-managed', promptHash: 'prompt-hash' },
-      emit: vi.fn()
-    })
-
-    // SDK query 每轮自己 spawn CLI 子进程：硬杀仅限本 run。
-    expect(handle.forceKillScope).toBe('run_scoped')
-    await expect(handle.promise).resolves.toMatchObject({
-      externalSessionId: 'session-1',
-      providerTurnId: 'root-prompt-id'
-    })
-    expect(handle.getProviderTurnId?.()).toBe('root-prompt-id')
-    expect(locate.runtimeCliEnv).toHaveBeenCalledWith(undefined, { managedRecorder: true, providerId: 'claude' })
-    expect(runner.runAgent).toHaveBeenCalledWith(
-      'probe',
-      'run-managed',
-      expect.any(Function),
-      expect.objectContaining({
-        captureProviderTurnId: true,
-        env: expect.objectContaining({
-          SCRY_RECORDER_MANAGED: '1',
-          SCRY_MANAGED_RUN_ID: 'run-managed',
-          SCRY_MANAGED_PROMPT_HASH: 'prompt-hash'
-        })
       })
     )
   })

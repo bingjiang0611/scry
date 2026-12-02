@@ -76,6 +76,10 @@ W23 S4（设计 §8）。App 侧的通用代码复制进 `src/shared/`，记录�
 
 另外，`git-workspace-limits.ts` 里的上限值是两份代码共同的行为边界：改一份就要同步另一份，否则 App 的 diff 和记录器的 diff 会在同一仓库上给出不同结论。
 
+## 3.1 复制时去掉的注释
+
+`src/shared/` 有「不新增说明性注释」的仓库规则（`npm run check:source-comments`），所以 App 侧的副本删掉了 9 个文件里的 30 条说明性注释（`git-repository-location.ts`、`repository-mounts.ts`、`git-capture.ts`、`git-compute.ts`、`config.ts`、`records.ts`、`aggregate-repository-locations.ts`、`turn-timing.ts`、`aggregate-parity.test.ts`）。代码与导出面不变；第 1 节的哈希是复制当时的原样内容，比较两份实现时忽略注释差异。
+
 ## 4. 之后的登记规则
 
 任何一边改了第 1 节列的文件，都要在这里加一行：
