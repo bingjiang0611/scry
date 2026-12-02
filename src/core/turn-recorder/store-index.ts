@@ -23,18 +23,22 @@ interface RecordStoreIndex {
 }
 
 const RECORD_INDEX_CACHE_LIMIT = 32
+const INDEX_SCAN_DEADLINE_MS = 20
+const INDEX_SCAN_MAX_BACKOFF_MS = 4
 const recordIndexCache = new Map<string, RecordStoreIndex>()
 let recordIndexHits = 0
 let recordIndexMisses = 0
+let recordIndexUnstable = 0
 
-export function recordStoreIndexStats(): { hits: number; misses: number; entries: number } {
-  return { hits: recordIndexHits, misses: recordIndexMisses, entries: recordIndexCache.size }
+export function recordStoreIndexStats(): { hits: number; misses: number; entries: number; unstable: number } {
+  return { hits: recordIndexHits, misses: recordIndexMisses, entries: recordIndexCache.size, unstable: recordIndexUnstable }
 }
 
 export function resetRecordStoreIndex(): void {
   recordIndexCache.clear()
   recordIndexHits = 0
   recordIndexMisses = 0
+  recordIndexUnstable = 0
 }
 
 export function stableHash(value: unknown): string {
@@ -77,21 +81,31 @@ function sameRecordStamp(left: RecordDirectoryStamp | null, right: RecordDirecto
   return left === right || (!!left && !!right && left.dev === right.dev && left.ino === right.ino && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs)
 }
 
-async function scanRecordFiles(dataRoot: string): Promise<{ entries: RecordFileEntry[]; stamp: RecordDirectoryStamp | null }> {
+async function scanRecordFiles(dataRoot: string): Promise<{ entries: RecordFileEntry[]; stamp: RecordDirectoryStamp | null; stable: boolean }> {
   const recordsPath = join(dataRoot, 'records')
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const deadline = Date.now() + INDEX_SCAN_DEADLINE_MS
+  let entries: RecordFileEntry[] = []
+  for (let attempt = 1; ; attempt++) {
     const before = await recordDirectoryStamp(recordsPath)
-    const entries = (await listFiles(recordsPath)).flatMap((name) => {
+    entries = (await listFiles(recordsPath)).flatMap((name) => {
       const parsed = parseRecordName(name)
       return parsed ? [{ name, ...parsed }] : []
     }).sort((a, b) => a.sequence - b.sequence || a.name.localeCompare(b.name))
     const after = await recordDirectoryStamp(recordsPath)
-    if (sameRecordStamp(before, after)) return { entries, stamp: after }
+    if (sameRecordStamp(before, after)) return { entries, stamp: after, stable: true }
+    if (Date.now() >= deadline) break
+    await new Promise((resolve) => setTimeout(resolve, Math.min(INDEX_SCAN_MAX_BACKOFF_MS, 1 << (attempt - 1))))
   }
-  throw new Error('record store changed while building derived index')
+  recordIndexUnstable++
+  return { entries, stamp: null, stable: false }
 }
 
-export async function recordFiles(dataRoot: string, options: { bypassIndex?: boolean } = {}): Promise<RecordFileEntry[]> {
+export interface RecordScan {
+  entries: RecordFileEntry[]
+  stable: boolean
+}
+
+export async function scanRecords(dataRoot: string, options: { bypassIndex?: boolean } = {}): Promise<RecordScan> {
   if (!options.bypassIndex) {
     const stamp = await recordDirectoryStamp(join(dataRoot, 'records'))
     const cached = recordIndexCache.get(dataRoot)
@@ -99,7 +113,7 @@ export async function recordFiles(dataRoot: string, options: { bypassIndex?: boo
       recordIndexCache.delete(dataRoot)
       recordIndexCache.set(dataRoot, cached)
       recordIndexHits++
-      return cached.entries.map((entry) => ({ ...entry }))
+      return { entries: cached.entries.map((entry) => ({ ...entry })), stable: true }
     }
     recordIndexMisses++
   }
@@ -113,7 +127,19 @@ export async function recordFiles(dataRoot: string, options: { bypassIndex?: boo
       recordIndexCache.delete(oldest)
     }
   }
-  return scanned.entries
+  return { entries: scanned.entries, stable: scanned.stable }
+}
+
+export async function recordFiles(dataRoot: string, options: { bypassIndex?: boolean } = {}): Promise<RecordFileEntry[]> {
+  return (await scanRecords(dataRoot, options)).entries
+}
+
+export class RecordStoreIndexUnstable extends Error {
+  readonly code = 'record_store_index_unstable'
+  constructor(detail: string) {
+    super(`record store was being written during the scan, so this step needs a fresh attempt: ${detail}`)
+    this.name = 'RecordStoreIndexUnstable'
+  }
 }
 
 export function invalidateRecordIndex(dataRoot: string): void {

@@ -52,6 +52,7 @@ export interface WorkspaceStatusReport {
          */
         suspendedSessions: number
         generationGaps: number
+        quarantinedTurns: Record<string, number>
       }
   providers: ProviderStatusRow[]
   trustEvidence: string
@@ -137,7 +138,8 @@ export async function workspaceStatus(
       openTurnsPending: health.pendingCount + health.openTurns,
       staleOpenTurns: health.staleOpenTurns,
       suspendedSessions: health.suspendedSessions ?? 0,
-      generationGaps: (await generationContinuity(enablement.dataRoot)).generations
+      generationGaps: (await generationContinuity(enablement.dataRoot)).generations,
+      quarantinedTurns: health.quarantinedTurns ?? {}
     },
     providers,
     trustEvidence: TRUST_UNOBSERVABLE,

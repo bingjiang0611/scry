@@ -173,6 +173,17 @@ generation 由本地开始路径发放，所以“某个 session 的已提交记
 
 它只说本地能看见的：不推断上传端或消费端收到了什么，也不因为缺口就声称丢失。每个 session 最多列 10 个缺口、总共最多列 20 个 session，`more` 给出被省略的数量；其余只计数。诊断本身不改状态（不 reconcile 隔离项、不写 health），最多顺带重建派生的 `records-summary.json` 缓存。
 
+## 被顶替的轮次两次收尾都失败：隔离保存与清理
+
+新一轮开始时，还没收尾的旧轮先按正常路径收尾；读不到证据时退到只用生命周期证据封箱。**两次都失败**时旧轮不能消失：`beginOpenTurn` 随后会覆盖 `open.json`，所以状态在覆盖之前被发布成隔离项。
+
+- 位置与会话事实源一致：`.scry/runtime/<provider>/<session>/turns/<补零 generation>/pending-open.json`，索引在 `.scry/quarantine-index/<provider>/<session>.json`。原因码固定为 `superseded_seal_failed`。
+- 新一轮照常开始。旧轮失败既不阻塞新一轮，也不写入任何记录。
+- **谁再试**：`scry recorder recover` 每轮对每个会话调用同一段清扫逻辑。隔离项满 24 小时（`MANAGED_QUARANTINE_EXPIRY_MS`）、且该会话当前没有其它 open 轮次时，用它自己保留的生命周期证据封箱：`status: interrupted`，`termination.reason: expired`，`diff` 标 `unavailable` 且 `reasonCodes: ["superseded_seal_failed"]`。同会话还有 open 轮次时只记 pending，不抢先封箱。
+- **谁清理**：封箱时写 `sealedAt`；再满 24 小时后由同一段清扫删除该轮次目录（`clearRuntimeTurn`）。清理前不会重跑原来的收尾逻辑——原始证据已经失败过一次，重试的是“用剩下的证据封箱”，不是假装证据回来了。
+- **可见性**：`scry doctor` 的 `turns.quarantined` 检查按原因码列出计数，`scry status` 的 `recorder.quarantinedTurns` 给出同一张表；两者都不依赖日志。隔离项也计入 `pendingCount`，所以 pending 不会把它藏起来。
+- 隔离项不是投递候选，上传器不会取走它；不要手工删 `pending-open.json`，否则这条轮次就真的没有副本了。
+
 ## 首轮 Diff 的 `partial`（`baseline_after_turn_start`）证据规则
 
 会话认领路径（如 `always-dir` 首问重放）默认会给本轮 `diff` 标上 `partial` + `baseline_after_turn_start`。只有同时满足以下四项证据，收尾时才去掉该 `partial` 标记：

@@ -2,10 +2,11 @@ import { recordUploadEnvironment } from './commit-environment.js'
 import { createHash } from 'node:crypto'
 import { type CommitHookResult, CommitHookAborted, configuredCommitHook, configuredCommitHookFingerprint, invokeCommitHook } from './commit-hook-process.js'
 import { readFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { isAbsolute, join } from 'node:path'
 import { type AgentTurnRecord } from '../../shared/turn-record.js'
 import { appendRotatingLog, withDirectoryLock } from './io.js'
-import { recordFiles, parseRecordFile } from './store-index.js'
+import { recordFiles, scanRecords, parseRecordFile } from './store-index.js'
 import { readArchiveState } from './store-archive.js'
 import { COMMIT_NOTIFICATION_MAX_FAILURES, type CommitNotificationFailure, recordName, readCommitHookAck, pendingCommitFiles, publishDeadLetter, readDeadLetter, readDeadLetters } from './commit-delivery-state.js'
 
@@ -76,6 +77,7 @@ export async function commitNotificationStatus(dataRoot: string, env: NodeJS.Pro
 }
 
 export const HOOK_DRAIN_MAX_RECORDS = 8
+export const DRAIN_BUSY_BACKOFF_MS = [5, 15, 45]
 export const HOOK_DRAIN_BUDGET_MS = 1_500
 
 export interface CommitNotificationScope {
@@ -98,12 +100,25 @@ export interface DrainResult {
   hookConfigured?: boolean
   checkpointUnreadable?: boolean
   remediation?: string
+  recordStoreBusy?: boolean
 }
 
 export async function drainCommitNotifications(
   dataRoot: string,
   env: NodeJS.ProcessEnv = process.env,
   options: DrainOptions = {}
+): Promise<DrainResult> {
+  for (let retry = 0; ; retry++) {
+    const result = await drainOnce(dataRoot, env, options)
+    if (!result.recordStoreBusy || retry >= DRAIN_BUSY_BACKOFF_MS.length) return result
+    await sleep(DRAIN_BUSY_BACKOFF_MS[retry])
+  }
+}
+
+async function drainOnce(
+  dataRoot: string,
+  env: NodeJS.ProcessEnv,
+  options: DrainOptions
 ): Promise<DrainResult> {
   const fingerprint = configuredCommitHookFingerprint(env)
   const pendingCount = async () => (await commitNotificationStatus(dataRoot, env)).notifyBacklog
@@ -134,9 +149,14 @@ export async function drainCommitNotifications(
         savedProgress = state.processedThrough
       }
       const archiveFloor = (await readArchiveState(dataRoot))?.archivedThrough ?? 0
-      if (!options.scope) await advanceAck(dataRoot, state, archiveFloor)
+      const scan = await scanRecords(dataRoot)
+      if (!scan.stable) {
+        return { delivered: 0, pending: await pendingCount().catch(() => null), truncated: false, recordStoreBusy: true }
+      }
+      const liveSequences = new Set(scan.entries.map(file => file.sequence))
+      if (!options.scope) await advanceAck(dataRoot, state, archiveFloor, liveSequences)
       const initialProgress = state.processedThrough ?? state.ackedThrough
-      const fresh = (await recordFiles(dataRoot)).filter(file => file.sequence > initialProgress)
+      const fresh = scan.entries.filter(file => file.sequence > initialProgress)
       const now = options.now ?? Date.now
       const deadline = options.budgetMs != null ? now() + options.budgetMs : null
       let attempted = 0
@@ -230,7 +250,7 @@ export async function drainCommitNotifications(
       if (!options.scope) {
         if (!truncated) state.processedThrough = Math.max(state.processedThrough ?? 0, highestVisited)
         try {
-          await advanceAck(dataRoot, state, archiveFloor)
+          await advanceAck(dataRoot, state, archiveFloor, liveSequences)
         } catch (error) {
           await persistProgress()
           throw error

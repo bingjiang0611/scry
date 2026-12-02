@@ -343,7 +343,7 @@ export async function quarantineOpenTurn(
   dataRoot: string,
   root: string,
   open: OpenTurnState,
-  reason: 'managed_replaced' | 'legacy_migration'
+  reason: 'managed_replaced' | 'legacy_migration' | 'superseded_seal_failed'
 ): Promise<void> {
   await publishQuarantinedOpenTurn(root, {
     ...open,

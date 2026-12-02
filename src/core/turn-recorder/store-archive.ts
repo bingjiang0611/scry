@@ -6,7 +6,7 @@ import { type AgentTurnRecord } from '../../shared/turn-record.js'
 import { readRecorderContent, copyRecorderContent } from './content-store.js'
 import { withDirectoryLock, syncDirectory, mkdirDurable, listFiles, writeJsonAtomic, exclusiveWriteTempPath, writeFileAtomicExclusive } from './io.js'
 import { RECORDER_VERSION } from './store.js'
-import { parseRecordName, recordFiles, existingFile, existingPath, readRecordFile, collectContentRefs, invalidateRecordIndex } from './store-index.js'
+import { parseRecordName, scanRecords, RecordStoreIndexUnstable, existingFile, existingPath, readRecordFile, collectContentRefs, invalidateRecordIndex } from './store-index.js'
 
 
 export interface ArchiveState {
@@ -136,7 +136,9 @@ export async function archiveRecords(
     } else {
       const state = await readArchiveState(dataRoot)
       const floor = state?.archivedThrough ?? 0
-      const liveFiles = await recordFiles(dataRoot, { bypassIndex: true })
+      const scan = await scanRecords(dataRoot, { bypassIndex: true })
+      if (!scan.stable) throw new RecordStoreIndexUnstable('preparing the archive sequence gate')
+      const liveFiles = scan.entries
       let expectedSequence = floor + 1
       for (const file of liveFiles) {
         if (file.sequence !== expectedSequence) throw new Error(`cannot archive a store with a sequence gap before ${file.name}`)

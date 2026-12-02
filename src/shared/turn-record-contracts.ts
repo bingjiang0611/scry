@@ -51,7 +51,9 @@ export const USAGE_OMISSION_CODES = [
 
 export const USAGE_REASON_CODES = USAGE_OMISSION_CODES
 
-export const REASON_CODES = [...DIFF_REASON_CODES, ...USAGE_REASON_CODES] as const
+export const SEAL_REASON_CODES = ['superseded_seal_failed'] as const
+
+export const REASON_CODES = [...DIFF_REASON_CODES, ...USAGE_REASON_CODES, ...SEAL_REASON_CODES] as const
 
 export const OMISSION_CODES = REASON_CODES
 
@@ -64,6 +66,7 @@ export const REASON_CODES_READ_LIMIT = 32
 
 export type LegacyDiffOmissionCode = (typeof LEGACY_DIFF_OMISSION_CODES)[number]
 export type DiffOmissionCode = (typeof DIFF_REASON_CODES)[number]
+export type SealReasonCode = (typeof SEAL_REASON_CODES)[number]
 export type UsageOmissionCode = (typeof USAGE_REASON_CODES)[number]
 export type ReasonCode = (typeof REASON_CODES)[number]
 export type OmissionCode = (typeof OMISSION_CODES)[number]

@@ -5,6 +5,7 @@ import {
   OMISSION_CODES_READ_LIMIT,
   REASON_CODES,
   REASON_CODES_READ_LIMIT,
+  SEAL_REASON_CODES,
   USAGE_REASON_CODES,
   WRITABLE_OMISSION_CODES,
   WRITABLE_REASON_CODES
@@ -31,7 +32,8 @@ const KNOWN_REASON_CODES = [
   ...LEGACY_WHITELIST,
   'diff_disabled', 'not_git', 'discovery_depth_limited', 'snapshot_not_captured', 'forced_seal',
   'transcript_unmatched', 'transcript_unavailable', 'initialization_interrupted', 'outside_workspace_write',
-  'usage_baseline_missing', 'provider_unsupported', 'usage_unavailable'
+  'usage_baseline_missing', 'provider_unsupported', 'usage_unavailable',
+  'superseded_seal_failed'
 ]
 
 function legacyIsEvidence(value: unknown): boolean {
@@ -199,7 +201,7 @@ describe('writable code guard', () => {
     expect([...REASON_CODES].sort()).toEqual([...KNOWN_REASON_CODES].sort())
     expect([...WRITABLE_REASON_CODES].sort()).toEqual([...KNOWN_REASON_CODES].sort())
     expect(new Set(REASON_CODES).size).toBe(REASON_CODES.length)
-    expect([...DIFF_REASON_CODES, ...USAGE_REASON_CODES].sort()).toEqual([...KNOWN_REASON_CODES].sort())
+    expect([...DIFF_REASON_CODES, ...USAGE_REASON_CODES, ...SEAL_REASON_CODES].sort()).toEqual([...KNOWN_REASON_CODES].sort())
   })
 
   it('no combination of reason codes can push a code outside the legacy eleven into omissionCodes', () => {
