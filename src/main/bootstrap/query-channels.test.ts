@@ -13,13 +13,13 @@ vi.mock('../db', () => ({
   usageAnalyticsQuery: vi.fn((rangeDays: number) => ({ status: 'ready', rangeDays })),
   usageAnalyticsWithCreditsQuery: vi.fn(async (rangeDays: number) => ({ status: 'ready', rangeDays, credits: true }))
 }))
-vi.mock('../../core/turn-recorder/git.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../core/turn-recorder/git.js')>(),
+vi.mock('../../shared/recorder/git.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../shared/recorder/git.js')>(),
   readWorkspaceNumstat: vi.fn(async () => ({ status: 'captured', files: [] }))
 }))
 
 const db = await import('../db')
-const { readWorkspaceNumstat } = await import('../../core/turn-recorder/git.js')
+const { readWorkspaceNumstat } = await import('../../shared/recorder/git.js')
 const { appendUsage } = await import('../usage-jsonl')
 const { llmPerformanceChannelHandlers, skillChannelHandlers, usageChannelHandlers, workspaceDiffChannelHandlers } = await import('./query-channels')
 const { daemonOwnedChannels } = await import('./daemon-owned-channels')

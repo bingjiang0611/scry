@@ -10,7 +10,7 @@ import type { SessionDiffBaselineRegistry } from '../session-diff'
 import type { GitTurnDiffCapture } from '../git'
 import { createHash } from 'node:crypto'
 import { AgentRuntimeError } from '../run-outcome'
-import { TurnChangeJournal } from '../../core/turn-recorder/change-journal'
+import { TurnChangeJournal } from '../../shared/recorder/change-journal'
 import { LlmPerformanceObserver } from '../llm-performance'
 import { createTurnWallTimer } from '../turn-wall-timing'
 import { LiveTraceIngestion } from '../live-trace-ingestion'
@@ -19,12 +19,12 @@ import { persistTraceToolEvents } from '../trace-tool-content'
 import { appendUsage } from '../usage-jsonl'
 import { recordTurn } from '../db'
 import { prepareRunAttachments, providerAttachmentPrompt } from '../attachment-store'
-import { sanitizeToolEvents } from '../../core/turn-recorder/tool-content'
+import { sanitizeToolEvents } from '../../shared/recorder/tool-content'
 import { attachConfiguredHookCommands } from '../hook-config'
 import { appendCoalescedTrace, replaceTraceById } from '../live-trace'
 import { loadClaudeHookConfig, loadCodexHookConfig } from '../hook-config'
 import { isManagedRecorderProvider } from '../../core/turn-recorder/managed'
-import { resolveRecorderEnablement } from '../../core/turn-recorder/config'
+import { resolveRecorderEnablement } from '../../shared/recorder/config'
 import { beginAppGitTurnDiff, cloneGitTurnDiffCapture } from '../git'
 import type { createAppSessionStore } from '../app-store'
 import type { AppRunStartOptions } from './run-frontdoor'
@@ -62,7 +62,7 @@ export async function createLiveRunState(deps: {
   options: AppRunStartOptions; providerId: ProviderId; runtimeProvider: RuntimeProvider; request: NormalizedAgentStartRequest
   managedConversation?: ManagedConversationStart; cwd: string | undefined; catalogCwd: string; resume?: string; contextKey: string
   agentProfileId?: string; codexHookTrust: unknown[]; openCodePluginTrust: unknown; managedRecorderEnabled: boolean
-  managedRecorderEnablement?: Awaited<ReturnType<typeof import('../../core/turn-recorder/config').resolveRecorderEnablement>>
+  managedRecorderEnablement?: Awaited<ReturnType<typeof import('../../shared/recorder/config').resolveRecorderEnablement>>
   homeDir: string; createRunId: (managed: ManagedConversationStart | undefined, options: AppRunStartOptions) => string
   llmNetworkConfiguration: { read: () => Promise<LlmNetworkConfiguration | undefined> }; sessionDiffBaselines: SessionDiffBaselineRegistry
   appSessionStore: () => ReturnType<typeof createAppSessionStore>; recordingBlockedSessions: Map<string, string>

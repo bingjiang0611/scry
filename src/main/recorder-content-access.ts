@@ -1,8 +1,9 @@
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isToolContentRef, type RecorderContentPage, type RecorderContentPageRequest } from '../shared/tool-content'
-import { readRecorderContentPage } from '../core/turn-recorder/content-store'
-import { listRecords, recordContentItems } from '../core/turn-recorder/store'
+import { readRecorderContentPage } from '../shared/recorder/content-store'
+import { listRecords } from '../shared/recorder/records'
+import { recordContentItems } from '../shared/recorder/store-index'
 
 export const RECORDER_CONTENT_PAGE_MAX_BYTES = 64 * 1024
 const AUTHORIZATION_CACHE_LIMIT = 16

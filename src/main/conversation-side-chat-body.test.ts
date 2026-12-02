@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sendTurn, sideChatFixture, type SideChatFixture } from './conversation-side-chat.fixture'
 import { SIDE_CHAT_BODY_PAGE_BYTES, SIDE_CHAT_BODY_PAGE_ITEMS } from './conversation-side-chat-snapshot'
-import { readRecorderContent, writeRecorderContent } from '../core/turn-recorder/content-store'
+import { readRecorderContent, writeRecorderContent } from '../shared/recorder/content-store'
 import { conversationHistoryRoot } from './conversation-history-content'
 import type { Conversation } from '../shared/conversation'
 
@@ -14,8 +14,8 @@ import type { ConversationSideChatRequest, SideChatSnapshotBodyPage } from '../s
 
 // Counts real recorder body reads: one page must not re-read the sealed body per row.
 const artifactReads = vi.hoisted(() => ({ count: 0 }))
-vi.mock('../core/turn-recorder/content-store', async () => {
-  const actual = await vi.importActual<typeof import('../core/turn-recorder/content-store')>('../core/turn-recorder/content-store')
+vi.mock('../shared/recorder/content-store', async () => {
+  const actual = await vi.importActual<typeof import('../shared/recorder/content-store')>('../shared/recorder/content-store')
   return {
     ...actual,
     readRecorderContentPage: (...args: Parameters<typeof actual.readRecorderContentPage>) => {

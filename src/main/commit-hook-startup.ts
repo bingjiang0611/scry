@@ -1,4 +1,4 @@
-import { resolveRecorderEnablement } from '../core/turn-recorder/config.js'
+import { resolveRecorderEnablement } from '../shared/recorder/config.js'
 import { redeliverLatestCommitNotification } from '../core/turn-recorder/store.js'
 import {
   createCommitHookTrustStore,

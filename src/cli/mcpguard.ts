@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { runCli } from './mcpguard-core.js'
+import { runCli } from '../shared/mcpguard/index.js'
 
 try {
   const result = runCli(process.argv.slice(2), { cwd: process.cwd(), env: process.env })

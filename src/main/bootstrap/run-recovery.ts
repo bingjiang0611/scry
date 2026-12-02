@@ -4,7 +4,7 @@ import { AgentRuntimeError } from '../run-outcome'
 import { PerformanceTrace } from '../performance-timing'
 import { recoverTraceTurnProgress } from '../trace-turn-progress'
 import { isManagedRecorderProvider, managedRecorderMode, recoverManagedRecorderTurns } from '../../core/turn-recorder/managed'
-import { resolveRecorderEnablement } from '../../core/turn-recorder/config'
+import { resolveRecorderEnablement } from '../../shared/recorder/config'
 import { resolveManagedCommitHookEnv } from './trust'
 import { recoverManagedTraceProgress, recoverManagedTraceTurns } from '../managed-turn-commit'
 

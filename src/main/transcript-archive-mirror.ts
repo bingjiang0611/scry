@@ -1,7 +1,7 @@
 import { closeSync, constants, lstatSync, openSync, readSync } from 'node:fs'
 import { copyFile, lstat, open as openFile, rename, unlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { workspaceToolContentPolicy } from '../core/turn-recorder/content-policy.js'
+import { workspaceToolContentPolicy } from '../shared/recorder/content-policy.js'
 import {
   archivedTranscriptPath,
   transcriptPath,

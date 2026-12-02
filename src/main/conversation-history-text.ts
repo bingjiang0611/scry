@@ -1,4 +1,4 @@
-import { modelEventBodies } from '../core/turn-recorder/tool-content'
+import { modelEventBodies } from '../shared/recorder/tool-content'
 import { isToolContent } from '../shared/tool-content'
 import type { Conversation } from '../shared/conversation'
 import type { TraceEvent } from '../shared/trace'

@@ -5,7 +5,7 @@ import { codexHookFingerprint, hooksRequiringBypass, type CodexHookInspection, t
 import { createOpenCodePluginGrantStore, type OpenCodeProjectPluginAuthorization } from '../opencode-plugin-trust'
 import { readOpenCodeProjectProjection } from '../providers/opencode-server'
 import { inspectCommitHookBundle, resolveGrantedCommitHookCapability, createCommitHookTrustStore } from '../commit-hook-trust'
-import { resolveRecorderEnablement } from '../../core/turn-recorder/config'
+import { resolveRecorderEnablement } from '../../shared/recorder/config'
 import {
   buildMcpExecutionSnapshot,
   buildMcpExecutionSnapshotAsync,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scanMcp } from '../cli/mcpguard-core'
+import { scanMcp } from './mcpguard/index'
 import { isMcpGuardReport } from './mcpguard-report'
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T

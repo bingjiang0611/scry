@@ -1,8 +1,8 @@
 import type { TraceEvent } from '../shared/trace'
 import { isToolContentRef, type RecorderContentPageRequest } from '../shared/tool-content'
-import { persistToolEventContent } from '../core/turn-recorder/tool-content'
-import { appTraceContentRoot } from '../core/turn-recorder/app-trace-content'
-import { readRecorderContentPage, writeRecorderContentCopies } from '../core/turn-recorder/content-store'
+import { persistToolEventContent } from '../shared/recorder/tool-content'
+import { appTraceContentRoot } from '../shared/recorder/app-trace-content'
+import { readRecorderContentPage, writeRecorderContentCopies } from '../shared/recorder/content-store'
 
 export { appTraceContentRoot }
 

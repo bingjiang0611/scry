@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { writeJsonAtomic } from '../core/turn-recorder/io.js'
+import { writeJsonAtomic } from '../shared/recorder/io.js'
 import type { ProviderId } from '../shared/provider'
 import {
   isNewerManifest,

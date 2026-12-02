@@ -72,7 +72,7 @@ import type {
   WorkspaceRenameRequest,
   WorkspaceWriteRequest
 } from '../shared/workspace'
-import type { ScanReport } from '../cli/mcpguard-core'
+import type { ScanReport } from '../shared/mcpguard/index'
 import { isMcpGuardReport } from '../shared/mcpguard-report'
 import type {
   TerminalRecordingRequest,

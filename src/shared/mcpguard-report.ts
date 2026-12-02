@@ -5,7 +5,7 @@ import type {
   ScanReport,
   Severity,
   ToolFingerprint
-} from '../cli/mcpguard-core.js'
+} from './mcpguard/index.js'
 
 const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info']
 

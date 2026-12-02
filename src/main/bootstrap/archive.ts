@@ -9,7 +9,7 @@ import { prepareRunAttachments, storeAttachmentReference, deleteRunAttachments }
 import { isDiffPreviewStage, type TraceEvent } from '../../shared/trace'
 import type { AgentInputAttachment, RuntimeProvider } from '../../shared/runtime'
 import type { ProviderId } from '../../shared/provider'
-import { aggregateTurnEvidence } from '../../core/turn-recorder/aggregate'
+import { aggregateTurnEvidence } from '../../shared/recorder/aggregate'
 import { isManagedRecorderProvider, managedRecorderAllowsMissingProviderTurnId, type ManagedTurnTiming } from '../../core/turn-recorder/managed'
 import { persistTraceTurnProgress, persistUnresolvedTraceTurnProgress, isProviderlessTerminalTurn, shouldUseManagedTerminalPersistence } from '../trace-turn-progress'
 import { canonicalOrObservedTurnTiming, commitManagedTraceTurn, persistManagedTraceProgress } from '../managed-turn-commit'

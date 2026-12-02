@@ -1,5 +1,5 @@
 // Shared database row contracts. Kept apart from the modules that produce them so
-import type { ToolContentPolicy } from '../core/turn-recorder/tool-content.js'
+import type { ToolContentPolicy } from '../shared/recorder/tool-content.js'
 import type { BillingProvider } from '../shared/billing'
 import type { ProviderId } from '../shared/provider'
 import type { RuntimeProvider } from '../shared/runtime'

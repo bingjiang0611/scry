@@ -2,11 +2,13 @@ import { mkdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   buildMcpExecutionSnapshot,
+  McpExecutionTrust
+} from './mcp-execution-trust'
+import {
   decideMcpExecutionAuthorization,
-  McpExecutionTrust,
   mcpExecutionAuthorizationDetail,
   mcpExecutionAuthorizationTargetLine
-} from './mcp-execution-trust'
+} from './mcp-execution-authorization'
 import { fixture, join, realpathSync, rmSync, writeFileSync } from './mcp-execution-trust-fixtures'
 
 describe('MCP execution trust', () => {

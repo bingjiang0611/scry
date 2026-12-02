@@ -4,12 +4,12 @@ import { join } from 'node:path'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readWorkspaceNumstat, registerGitDiffIpc } from './git'
-import { readWorkspaceDiffSnapshot } from '../core/turn-recorder/git-workspace-snapshot'
+import { readWorkspaceDiffSnapshot } from '../shared/recorder/git-workspace-snapshot'
 import { registerTrustCheckedListener } from './ipc-trust'
 import { knownProjectDirectory } from './workspace-authorization'
 
-vi.mock('../core/turn-recorder/git.js', () => ({ readWorkspaceNumstat: vi.fn() }))
-vi.mock('../core/turn-recorder/git-workspace-snapshot.js', () => ({ readWorkspaceDiffSnapshot: vi.fn() }))
+vi.mock('../shared/recorder/git.js', () => ({ readWorkspaceNumstat: vi.fn() }))
+vi.mock('../shared/recorder/git-workspace-snapshot.js', () => ({ readWorkspaceDiffSnapshot: vi.fn() }))
 
 const roots: string[] = []
 afterEach(async () => {
