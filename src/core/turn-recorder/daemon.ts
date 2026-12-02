@@ -16,7 +16,7 @@ import {
   claimStopRequest, clearStopRequest, launchReference, requestDaemonStop, stopRequestPath, STOP_REQUEST_LAUNCHED_AT_ENV
 } from './daemon-stop-request.js'
 export { PROTOCOL_VERSION, HOOK_EVENT_PATH, RECORDER_VERSION_HEADER, RecorderHookRejected, type RecorderDaemonStatus, recorderSocketPath, recorderDaemonStatus, sendRecorderDaemonHook } from './daemon-transport.js'
-export { listenRecorderDaemon, serveRecorderDaemon, OWNER_TOKEN_ENV, type RecorderDaemonHandle } from './daemon-listen.js'
+export { listenRecorderDaemon, serveRecorderDaemon, OWNER_TOKEN_ENV, RecorderDaemonStopRequested, type RecorderDaemonHandle } from './daemon-listen.js'
 
 const STARTING_TTL_MS = 30_000
 const OWNER_WAIT_MS = 15_000
@@ -181,6 +181,8 @@ export async function startRecorderDaemon(args: {
 }): Promise<{ started: boolean; status: RecorderDaemonStatus }> {
   const env = args.env ?? process.env
   const launchStartedAt = args.launchedAt ?? launchReference(env)
+  delete process.env[STOP_REQUEST_LAUNCHED_AT_ENV]
+  if (env !== process.env) delete env[STOP_REQUEST_LAUNCHED_AT_ENV]
   const enablement = await recorderEnablement(args.workspace, env)
   if (!enablement.enabled) throw new Error(`recorder is disabled: ${enablement.reason}`)
   const socketPath = recorderSocketPath(enablement.workspaceRoot, env)

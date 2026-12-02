@@ -16,7 +16,7 @@ import {
   PROTOCOL_VERSION, HOOK_EVENT_PATH, RECORDER_VERSION_HEADER, daemonRequest, writeJson, header, readJsonBody, recorderSocketPath
 } from './daemon-transport.js'
 import { ownerPath, type DaemonOwner, processAlive, removeOwnedMarker, pathExists } from './daemon-owner.js'
-import { clearStopRequest, consumeStopRequest, launchReference } from './daemon-stop-request.js'
+import { clearStopRequest, consumeStopRequest, launchReference, STOP_REQUEST_LAUNCHED_AT_ENV } from './daemon-stop-request.js'
 import { serveCaptureRequest } from './daemon-capture.js'
 import { SESSION_CAPTURE_PROTOCOL } from './session-capture-contract.js'
 import { resolveAutoSealQuietThreshold, TEST_AUTO_SEAL_MARKER } from './recorder-stale-open.js'
@@ -66,17 +66,21 @@ export class RecorderDaemonStopRequested extends Error {
 
 export async function listenRecorderDaemon(args: RecorderDaemonListenOptions): Promise<RecorderDaemonHandle> {
   const env = args.env ?? process.env
+  const launchedAt = launchReference(env)
+  delete process.env[STOP_REQUEST_LAUNCHED_AT_ENV]
+  delete env[STOP_REQUEST_LAUNCHED_AT_ENV]
   const enablement = await recorderEnablement(args.workspace, env)
   if (!enablement.enabled) throw new Error(`recorder is disabled: ${enablement.reason}`)
   const socketPath = recorderSocketPath(enablement.workspaceRoot, args.socketPath
     ? { ...env, SCRY_RECORDER_SOCKET: args.socketPath }
     : env)
-  if (await consumeStopRequest(socketPath, process.pid, launchReference(env))) throw new RecorderDaemonStopRequested(socketPath)
-  return withDirectoryLock(`${socketPath}.listen.lock`, () => startRecorderDaemon(args, enablement, socketPath, env))
+  if (await consumeStopRequest(socketPath, process.pid, launchedAt)) throw new RecorderDaemonStopRequested(socketPath)
+  return withDirectoryLock(`${socketPath}.listen.lock`, () => startRecorderDaemon(args, enablement, socketPath, env, launchedAt))
 }
 
 async function startRecorderDaemon(
-  args: RecorderDaemonListenOptions, enablement: Extract<RecorderEnablement, { enabled: true }>, socketPath: string, env: NodeJS.ProcessEnv
+  args: RecorderDaemonListenOptions, enablement: Extract<RecorderEnablement, { enabled: true }>, socketPath: string,
+  env: NodeJS.ProcessEnv, launchedAt: number
 ): Promise<RecorderDaemonHandle> {
   const instanceId = env[OWNER_TOKEN_ENV]?.trim() || randomUUID()
   const markerPath = ownerPath(socketPath)
@@ -362,7 +366,7 @@ async function startRecorderDaemon(
       })
     })
     if (!closing) await chmod(socketPath, 0o600)
-    if (!closing && await consumeStopRequest(socketPath, process.pid, launchReference(env))) {
+    if (!closing && await consumeStopRequest(socketPath, process.pid, launchedAt)) {
       await close()
       return handle
     }
