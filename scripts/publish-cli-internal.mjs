@@ -11,11 +11,14 @@
  *
  *   node scripts/publish-cli-internal.mjs                                           # dry run: stage, pack, print digests
  *   node scripts/publish-cli-internal.mjs --pack-out /path/to/candidate.tgz         # dry run and keep the exact candidate tarball
- *   node scripts/publish-cli-internal.mjs --publish --tarball candidate.tgz \
- *     --expected-sha256 <hex>                                                       # verify exact candidate tarball, publish, read back
- *   node scripts/publish-cli-internal.mjs --publish --verified-receipt receipt.json # verify against structured verification receipt
+ *   node scripts/publish-cli-internal.mjs --publish --tag next --tarball candidate.tgz \
+ *     --expected-sha256 <hex>                                                       # verify exact candidate tarball, publish under next, read back
+ *   node scripts/publish-cli-internal.mjs --promote --tarball candidate.tgz \
+ *     --expected-sha256 <hex>                                                       # move a published version's latest tag to it
  *
- * The dry run is the default because publishing is an external write.
+ * The dry run is the default because publishing is an external write. `--publish` requires an
+ * explicit `--tag next`; promotion to `latest` is a separate `--promote` step, because a
+ * candidate that was never meant to lead installs must not become the default by omission.
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -223,11 +226,15 @@ export function parse(argv) {
     expectedSha256: undefined,
     expectedIntegrity: undefined,
     verifiedReceipt: undefined,
-    allowUnverified: undefined
+    allowUnverified: undefined,
+    tag: undefined,
+    promote: false
   }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--publish') options.publish = true
+    else if (arg === '--promote') options.promote = true
+    else if (arg === '--tag') { options.tag = requireValue(argv, i, arg); i += 1 }
     else if (arg === '--force') options.force = true
     else if (arg === '--skip-verify') options.skipVerify = true
     else if (arg === '--keep') options.keep = true
@@ -250,6 +257,19 @@ export function parse(argv) {
   }
   if (options.tarball && options.packOut) {
     throw new Error('--tarball and --pack-out cannot be combined')
+  }
+  if (options.publish && options.promote) {
+    throw new Error('--publish and --promote cannot be combined')
+  }
+  if (options.publish) {
+    if (options.tag === undefined) {
+      throw new Error('--publish requires an explicit --tag next; promoting a published version to latest is the separate --promote step')
+    }
+    if (options.tag !== 'next') {
+      throw new Error(`--publish only accepts --tag next (got "${options.tag}"); use --promote to move latest`)
+    }
+  } else if (options.promote && options.tag !== undefined) {
+    throw new Error('--promote always targets latest; do not pass --tag')
   }
   return options
 }
@@ -333,7 +353,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (expected) {
       const checked = verifyTarballExpectations({ ...checksums, name: staged.name, version: staged.version }, expected)
       console.log(`verified tarball matches candidate (${checked.join(', ')})`)
-    } else if (options.publish) {
+    } else if (options.publish || options.promote) {
       if (!options.allowUnverified) {
         throw new Error(
           'refusing to publish without verified package checksum (--expected-sha256, --expected-shasum, --expected-integrity, or --verified-receipt); pass --allow-unverified <reason> only for an explicitly approved exception'
@@ -342,17 +362,36 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       console.log(`warning: publishing without verified checksum (--allow-unverified): ${options.allowUnverified}`)
     }
 
-    if (!options.skipVerify) {
+    if (!options.skipVerify && !options.promote) {
       const existing = publishedVersion(staged.name, staged.version, options.registry, runNpm)
       if (existing && !options.force) {
         throw new Error(`${staged.name}@${staged.version} already exists on ${options.registry} (use --force to republish a different build of the same version)`)
       }
     }
+    if (options.promote) {
+      if (!publishedVersion(staged.name, staged.version, options.registry, runNpm)) {
+        throw new Error(`cannot promote ${staged.name}@${staged.version}: it is not published on ${options.registry}`)
+      }
+      const landedDist = publishedDist(staged.name, staged.version, options.registry, runNpm)
+      if (landedDist.shasum !== checksums.sha1) {
+        throw new Error(`refusing to promote ${staged.name}@${staged.version}: registry shasum ${String(landedDist.shasum)} does not match the verified candidate ${checksums.sha1}`)
+      }
+      if (landedDist.integrity && landedDist.integrity !== checksums.integrity) {
+        throw new Error(`refusing to promote ${staged.name}@${staged.version}: registry integrity does not match the verified candidate`)
+      }
+      runNpm(['dist-tag', 'add', `${staged.name}@${staged.version}`, 'latest', '--registry', options.registry], { stdio: 'inherit' })
+      const tags = JSON.parse(runNpm(['view', staged.name, 'dist-tags', '--json', '--registry', options.registry]))
+      if (tags.latest !== staged.version) {
+        throw new Error(`promoted but latest reads back as ${String(tags.latest)}`)
+      }
+      console.log(`promoted ${staged.name}@${staged.version} to latest`)
+      return { published: false, promoted: true, ...staged, target, tarballPath, checksums }
+    }
     if (!options.publish) {
-      console.log('dry run: nothing was published; re-run with --publish and the verified checksum')
+      console.log('dry run: nothing was published; re-run with --publish --tag next and the verified checksum')
       return { published: false, ...staged, target, tarballPath, checksums }
     }
-    runNpm(['publish', tarballPath, '--ignore-scripts', '--registry', options.registry], { stdio: 'inherit' })
+    runNpm(['publish', tarballPath, '--ignore-scripts', '--tag', options.tag, '--registry', options.registry], { stdio: 'inherit' })
     if (!options.skipVerify) {
       const landed = publishedVersion(staged.name, staged.version, options.registry, runNpm)
       if (landed !== staged.version) throw new Error(`published but ${staged.name}@${staged.version} does not read back (got "${landed}")`)
