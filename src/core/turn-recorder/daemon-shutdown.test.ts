@@ -271,6 +271,7 @@ it('bounds the wait for a startup recovery that ignores the shutdown signal', as
     `  workspace: ${JSON.stringify(root)},`,
     `  socketPath: ${JSON.stringify(socketPath)},`,
     '  env: process.env,',
+    '  shutdownDeadlineMs: 500,',
     '  startupRecoveryProbe: async () => {',
     `    await writeFile(${JSON.stringify(enteredFile)}, 'entered\\n')`,
     '    await new Promise((done) => {',
@@ -302,7 +303,7 @@ it('bounds the wait for a startup recovery that ignores the shutdown signal', as
     const forcedStops: Array<{ reason: string; signal: string }> = []
     const stopStartedAt = Date.now()
     const stopped = await stopRecorderDaemon(root, childEnv, {
-      drainWaitMs: 2_000,
+      drainWaitMs: 3_000,
       sigtermWaitMs: 500,
       sigkillWaitMs: 500,
       onForcedStop: (reason, signal) => {
@@ -316,11 +317,11 @@ it('bounds the wait for a startup recovery that ignores the shutdown signal', as
     expect(stopped).toBe('stopped')
     expect(forcedStops).toEqual([])
     expect(exit).toEqual({ code: 0, signal: null })
-    expect(elapsedMs).toBeLessThan(3_000)
+    expect(elapsedMs).toBeLessThan(2_000)
     expect(await pathExists(markerPath)).toBe(false)
     expect(await pathExists(socketPath)).toBe(false)
     const daemonLog = await readFile(join(dirname(socketPath), 'logs', 'daemon.log'), 'utf8')
-    expect(daemonLog).toMatch(/shutdown_deadline_ms=2000 pending=\S*startup_recovery/)
+    expect(daemonLog).toMatch(/shutdown_deadline_ms=500 pending=\S*startup_recovery/)
   } finally {
     if (child && child.exitCode === null && child.signalCode === null) {
       try { child.kill('SIGKILL') } catch {}
