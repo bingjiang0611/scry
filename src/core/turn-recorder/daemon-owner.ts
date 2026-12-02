@@ -54,11 +54,12 @@ export async function waitForProcessExit(pid: number, deadlineMs: number): Promi
   return !processAlive(pid)
 }
 
-export async function waitForOwner(path: string, instanceId: string, deadlineMs: number): Promise<DaemonOwner | null> {
+export async function waitForOwner(path: string, instanceId: string, deadlineMs: number, pid?: number): Promise<DaemonOwner | null> {
   const deadline = Date.now() + deadlineMs
   do {
     const owner = await readJson<DaemonOwner>(path)
     if (owner?.instanceId === instanceId && processAlive(owner.pid)) return owner
+    if (pid !== undefined && !processAlive(pid)) return null
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 10))
   } while (Date.now() < deadline)
   return null

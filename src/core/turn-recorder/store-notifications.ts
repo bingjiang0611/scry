@@ -1,6 +1,6 @@
 import { recordUploadEnvironment } from './commit-environment.js'
 import { createHash } from 'node:crypto'
-import { type CommitHookResult, configuredCommitHook, configuredCommitHookFingerprint, invokeCommitHook } from './commit-hook-process.js'
+import { type CommitHookResult, CommitHookAborted, configuredCommitHook, configuredCommitHookFingerprint, invokeCommitHook } from './commit-hook-process.js'
 import { readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isAbsolute, join } from 'node:path'
@@ -90,6 +90,7 @@ export interface DrainOptions {
   budgetMs?: number
   now?: () => number
   scope?: CommitNotificationScope
+  signal?: AbortSignal
 }
 
 export interface DrainResult {
@@ -160,9 +161,11 @@ async function drainOnce(
       const deadline = options.budgetMs != null ? now() + options.budgetMs : null
       let attempted = 0
       let truncated = false
+      let aborted = false
       let firstUnresolved = Number.POSITIVE_INFINITY
       let highestVisited = initialProgress
-      const overBudget = () => (options.maxRecords != null && attempted >= options.maxRecords) ||
+      const overBudget = () => aborted ||
+        (options.maxRecords != null && attempted >= options.maxRecords) ||
         (deadline != null && attempted > 0 && now() >= deadline)
 
       const processFile = async (candidate: { sequence: number; recordId: string }, freshFile: boolean): Promise<void> => {
@@ -182,7 +185,15 @@ async function drainOnce(
         const deferred = retryAt !== undefined && Date.now() < Date.parse(retryAt)
         if (outcome?.status !== 'delivered' && outcome?.status !== 'dead' && !deferred) {
           await finishReplay(dataRoot, fingerprint, outcome ?? { ...file, status: 'delivered' })
-          const result = await attemptCommitNotification(hook, dataRoot, recordName(file), env)
+          let result: CommitHookResult | { acknowledged: false; reason: 'record_unavailable' | 'environment_unavailable' }
+          try {
+            result = await attemptCommitNotification(hook, dataRoot, recordName(file), env, options.signal)
+          } catch (error) {
+            if (!(error instanceof CommitHookAborted)) throw error
+            aborted = true
+            truncated = true
+            return
+          }
           attempted++
           if (result.acknowledged) {
             delivered++
@@ -249,6 +260,7 @@ async function drainOnce(
       return { delivered, pending: await pendingCount(), truncated }
     })
   } catch (error) {
+    if (error instanceof CommitHookAborted) throw error
     const message = error instanceof Error ? error.message : String(error)
     await appendRotatingLog(join(dataRoot, 'logs', 'recorder.log'), `${new Date().toISOString()} ERROR commit notification: ${message}`).catch(() => undefined)
     if (options.scope && !(error instanceof UnresolvedDeliveryPrefixError)) throw error
@@ -276,7 +288,7 @@ export async function retryCommitNotifications(dataRoot: string, env: NodeJS.Pro
 }
 
 async function attemptCommitNotification(
-  hook: string, dataRoot: string, filename: string, env: NodeJS.ProcessEnv
+  hook: string, dataRoot: string, filename: string, env: NodeJS.ProcessEnv, signal?: AbortSignal
 ): Promise<CommitHookResult | { acknowledged: false; reason: 'record_unavailable' | 'environment_unavailable' }> {
   let notification: RecordCommittedNotification
   try { notification = await commitNotification(dataRoot, filename) } catch {
@@ -286,7 +298,8 @@ async function attemptCommitNotification(
   try { deliveryEnv = await recordUploadEnvironment(dataRoot, notification.recordId, env) } catch {
     return { acknowledged: false, reason: 'environment_unavailable' }
   }
-  try { return await invokeCommitHook(hook, notification, deliveryEnv) } catch (error) {
+  try { return await invokeCommitHook(hook, notification, deliveryEnv, signal) } catch (error) {
+    if (error instanceof CommitHookAborted) throw error
     return { acknowledged: false, reason: 'spawn_error', errorCode: (error as NodeJS.ErrnoException).code }
   }
 }

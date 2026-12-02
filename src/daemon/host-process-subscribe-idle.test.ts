@@ -12,6 +12,10 @@ import { desktopTlsRequest } from '../main/remote/desktop-transport'
 import { createDaemonHostProcess } from './host-process'
 import { cleanupTempDirs, MemoryOutputStore, tempDir } from './host-process.fixtures'
 
+const IDLE_WINDOW_MS = 60_000
+/** Node timers and `performance.now()` disagree by well under a millisecond; this absorbs that gap only. */
+const TIMER_TOLERANCE_MS = 1
+
 it('keeps a connected desktop session idle for 60 seconds with fewer than ten run RPCs', async () => {
   const userDataDir = tempDir()
   const cwd = realpathSync(tempDir())
@@ -53,13 +57,14 @@ it('keeps a connected desktop session idle for 60 seconds with fewer than ten ru
       Array.isArray(frame.views) && frame.views.includes('detail') && frame.known !== undefined)).toBe(true)
     const start = performance.now()
     const first = requests.length
-    await delay(60_000)
+    await delay(IDLE_WINDOW_MS)
     const measured = requests.slice(first)
+    const elapsedMs = performance.now() - start
     console.info('W18 desktop idle RPCs', JSON.stringify({
-      elapsedMs: Math.floor(performance.now() - start),
+      elapsedMs: Math.floor(elapsedMs),
       requests: measured.map(({ op, views }) => ({ op, views }))
     }))
-    expect(performance.now() - start).toBeGreaterThanOrEqual(60_000)
+    expect(elapsedMs).toBeGreaterThanOrEqual(IDLE_WINDOW_MS - TIMER_TOLERANCE_MS)
     expect(measured.length).toBeLessThan(10)
     expect(measured.every(frame => frame.op === 'subscribe')).toBe(true)
     expect(measured.some(frame => Array.isArray(frame.views) && frame.views.includes('detail'))).toBe(true)

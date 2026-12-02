@@ -22,6 +22,9 @@ afterEach(async () => {
 async function workspace(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'scry-daemon-test-'))
   roots.push(root)
+  const socketDir = join(tmpdir(), `${basename(root)}-sock`)
+  socketDirs.push(socketDir)
+  await mkdir(socketDir, { recursive: true })
   await writeFile(join(root, 'scry.config.json'), JSON.stringify({
     schemaVersion: 1,
     enabled: true,
@@ -34,7 +37,7 @@ async function workspace(): Promise<string> {
 }
 
 function socketPath(root: string): string {
-  return join(tmpdir(), `${basename(root)}.sock`)
+  return join(tmpdir(), `${basename(root)}-sock`, 'recorder.sock')
 }
 
 function manualRecoveryTimeouts(): {

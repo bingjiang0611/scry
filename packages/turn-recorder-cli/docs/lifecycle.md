@@ -218,3 +218,5 @@ scry recorder recover --expire-open      # 仅在静默满 30 分钟且已证宿
 `completed` 是诚实的：终态确实观测到了（这才是它进 `closing` 的原因），丢的只是内容，所以降级的是证据而不是生命周期结论。
 
 未收尾的 `open` 轮次、卡住的 `closing` 轮次和 `pending-open.json` 隔离项都会让 `recorderHasOpenTurn` 持续为真，从而挡住 daemon 的 30 分钟空闲退出（`open` 轮次没有 24 小时自动上限，在收尾前会一直保活后台进程）。升级切换不应等待空闲退出，而是通过版本交接优雅排空并替换。
+
+`scry recorder stop` 的返回值是三态，不是布尔：`stopped`（记录里的 pid 已确认退出）、`not_running`（既没有应答的 daemon，也没有存活的 pid）、`unknown`（daemon 应答了停止，但 pid 读不到或仍存活——不能当作已停止）。CLI 打印 `{ stopped: outcome === 'stopped', outcome }`；退出码不变。版本交接不依赖这个返回值，它在停止之后另外等待 socket 释放，仍不释放就报错，所以 `unknown` 不会让交接以为旧 daemon 已经退出。
