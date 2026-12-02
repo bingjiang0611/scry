@@ -11,6 +11,10 @@ export function codexIdentityFromSessionMeta(payload: Record<string, unknown>): 
   const parentThreadId = stringAt(payload, 'parent_thread_id', 'parentThreadId') ?? stringAt(spawn ?? {}, 'parent_thread_id', 'parentThreadId')
   const forkedFromId = stringAt(payload, 'forked_from_id', 'forkedFromId')
   const agentPath = stringAt(payload, 'agent_path', 'agentPath') ?? stringAt(subagent ?? {}, 'agent_path', 'agentPath')
+  const rawCliVersion = stringAt(payload, 'cli_version')
+  const cliVersion = rawCliVersion && rawCliVersion.length <= 128 && !/[\r\n]/.test(rawCliVersion)
+    ? rawCliVersion
+    : undefined
   return {
     sessionId: stringAt(payload, 'id', 'session_id', 'sessionId'),
     ...(parentSessionId ? { parentSessionId } : {}),
@@ -18,6 +22,7 @@ export function codexIdentityFromSessionMeta(payload: Record<string, unknown>): 
     ...(forkedFromId ? { forkedFromId } : {}),
     ...(stringAt(payload, 'cwd') ? { cwd: stringAt(payload, 'cwd') } : {}),
     ...(agentPath ? { agentPath } : {}),
+    ...(cliVersion ? { cliVersion } : {}),
     isSubagent: !!(subagent || parentThreadId || forkedFromId)
   }
 }

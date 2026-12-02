@@ -2,24 +2,24 @@ import { persistUploadEnvironment } from './commit-environment.js'
 import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { type ToolContentRef } from '../../shared/tool-content.js'
-import { type AgentTurnRecord, validateAgentTurnRecord } from '../../shared/turn-record.js'
-import { unwritableOmissionCodes } from '../../shared/turn-evidence-validation.js'
+import { type AgentTurnRecord, unwritableTerminationFields, validateAgentTurnRecord } from '../../shared/turn-record.js'
+import { unwritableOmissionCodes, unwritableReasonCodes } from '../../shared/turn-evidence-validation.js'
 import { invalidRepositoryLocationStatuses } from '../../shared/turn-repository-location.js'
 import { copyRecorderContent } from './content-store.js'
 import { withDirectoryLock, writeJsonAtomic, mkdirDurable, syncDirectory, readJson, appendRotatingLog } from './io.js'
-import { recordFiles, readRecordFile, invalidateRecordIndex, addContentRefs, parseRecordName } from './store-index.js'
+import { recordFiles, readRecordFile, invalidateRecordIndex, addContentRefs, parseRecordName, scanRecords, RecordStoreIndexUnstable } from './store-index.js'
 import { applyRecordContentBudget, recordTransportBytes, RECORDER_TRANSPORT_MAX_BYTES } from './record-content-budget.js'
 import { archiveJournal, readArchiveState, archivePathsOverlap } from './store-archive.js'
 import { nextSequence, reserveSequence } from './sequence-watermark.js'
 import { pruneStaleTemps } from './temp-prune.js'
 import { appendRecordSummary } from './store-summary.js'
-export { recordStoreIndexStats, resetRecordStoreIndex, stableHash, safeKey, findRecordById, recordStoreStamp, readRecordFile, type RecordContentItem, recordContentItems, recordContentItem } from './store-index.js'
+export { recordStoreIndexStats, resetRecordStoreIndex, stableHash, safeKey, findRecordById, recordStoreStamp, readRecordFile, scanRecords, RecordStoreIndexUnstable, type RecordContentItem, recordContentItems, recordContentItem } from './store-index.js'
 export { listRecordSummaries, recordSummaryPath, type RecordSummary } from './store-summary.js'
 export { type RecordCommittedNotification, type CommitNotificationStatus, type CommitNotificationScope, commitNotificationStatus, HOOK_DRAIN_MAX_RECORDS, HOOK_DRAIN_BUDGET_MS, type DrainOptions, type DrainResult, drainCommitNotifications, retryCommitNotifications, redeliverLatestCommitNotification } from './store-notifications.js'
 export { type ArchiveState, readArchiveState, type ArchiveOptions, archiveRecords } from './store-archive.js'
 
 
-export const RECORDER_VERSION = '0.2.93'
+export const RECORDER_VERSION = '0.2.98'
 
 export interface RecorderHealth {
   schemaVersion: 1
@@ -33,11 +33,15 @@ export interface RecorderHealth {
   openTurns: number
   staleOpenTurns: number
   suspendedSessions?: number
+  quarantinedTurns?: Record<string, number>
   /** Oversized lines skipped during anchor scans (repeat visits may count again). */
   oversizedTranscriptAnchorLines?: number
   codexTruncatedUnchanged?: number
   codexTruncatedSealed?: number
   recoveredRecords: number
+  deliveryBaselineFailures: number
+  deliveryCheckpointFailures: number
+  deliveryCheckpointUnreadableSince?: string
 }
 
 export interface ExportPage {
@@ -50,14 +54,17 @@ export interface ExportPage {
 export async function commitRecord(
   dataRoot: string,
   draft: Omit<AgentTurnRecord, 'sequence'>,
-  uploadEnvironment?: import('./commit-environment.js').UploadEnvironment
+  uploadEnvironment?: import('./commit-environment.js').UploadEnvironment,
+  establishBaseline?: (sequence: number) => Promise<void>
 ): Promise<{ status: 'committed' | 'duplicate'; record: AgentTurnRecord }> {
   if (!/^[a-f0-9]{32,64}$/.test(draft.recordId)) throw new Error('recordId must be a 32-64 character lowercase hex digest')
   return withDirectoryLock(join(dataRoot, 'locks', 'commit.lock'), async () => {
     if (await archiveJournal(dataRoot)) {
       throw new Error('pending archive must be resumed before committing another record')
     }
-    const files = await recordFiles(dataRoot, { bypassIndex: true })
+    const scan = await scanRecords(dataRoot, { bypassIndex: true })
+    if (!scan.stable) throw new RecordStoreIndexUnstable('allocating the next sequence for a commit')
+    const files = scan.entries
     const duplicate = files.find((file) => file.recordId === draft.recordId)
     if (duplicate) {
       return { status: 'duplicate' as const, record: await readRecordFile(join(dataRoot, 'records', duplicate.name)) }
@@ -81,14 +88,23 @@ export async function commitRecord(
     if (unwritableCodes.length > 0) {
       throw new Error(`refusing to commit a record with codes this version must not write: ${unwritableCodes.join(', ')}`)
     }
+    const unwritableReasons = unwritableReasonCodes(record)
+    if (unwritableReasons.length > 0) {
+      throw new Error(`refusing to commit a record with reason codes this version must not write: ${unwritableReasons.join(', ')}`)
+    }
     // Readers drop a location status they do not know instead of failing the record; the writer still
     // has to stay inside the defined values, so a typo cannot masquerade as a newer status.
     const undefinedStatuses = invalidRepositoryLocationStatuses(record)
     if (undefinedStatuses.length > 0) {
       throw new Error(`refusing to commit a record with undefined repository location statuses: ${undefinedStatuses.join(', ')}`)
     }
+    const unwritableTermination = unwritableTerminationFields(record)
+    if (unwritableTermination.length > 0) {
+      throw new Error(`refusing to commit a record with termination values this version must not write: ${unwritableTermination.join(', ')}`)
+    }
     // Reserve the number durably before the record exists: a crash may skip a sequence, never reuse one.
     await reserveSequence(dataRoot, sequence)
+    if (establishBaseline) await establishBaseline(sequence)
     const filename = `${String(sequence).padStart(20, '0')}-${record.recordId}.json`
     if (uploadEnvironment !== undefined) await persistUploadEnvironment(dataRoot, record.recordId, uploadEnvironment)
     await writeJsonAtomic(join(dataRoot, 'records', filename), record)
@@ -251,8 +267,9 @@ export async function recentRecordVersions(
 export async function verifyStore(
   dataRoot: string,
   onRecord?: (record: AgentTurnRecord) => void
-): Promise<{ ok: boolean; records: number; errors: string[]; archivedThrough: number; maxSequence: number }> {
-  const files = await recordFiles(dataRoot, { bypassIndex: true })
+): Promise<{ ok: boolean; records: number; errors: string[]; archivedThrough: number; maxSequence: number; stable: boolean }> {
+  const scan = await scanRecords(dataRoot, { bypassIndex: true })
+  const files = scan.entries
   const errors: string[] = []
   let archivedThrough = 0
   try {
@@ -283,7 +300,7 @@ export async function verifyStore(
     }
     onRecord?.(record)
   }
-  return { ok: errors.length === 0, records: files.length, errors, archivedThrough, maxSequence: files.at(-1)?.sequence ?? 0 }
+  return { ok: errors.length === 0, records: files.length, errors, archivedThrough, maxSequence: files.at(-1)?.sequence ?? 0, stable: scan.stable }
 }
 
 const EMPTY_HEALTH: RecorderHealth = {
@@ -296,7 +313,9 @@ const EMPTY_HEALTH: RecorderHealth = {
   openTurns: 0,
   staleOpenTurns: 0,
   suspendedSessions: 0,
-  recoveredRecords: 0
+  recoveredRecords: 0,
+  deliveryBaselineFailures: 0,
+  deliveryCheckpointFailures: 0
 }
 
 export async function readHealth(dataRoot: string): Promise<RecorderHealth> {
@@ -306,7 +325,7 @@ export async function readHealth(dataRoot: string): Promise<RecorderHealth> {
 export async function updateHealth(
   dataRoot: string,
   update: Partial<Omit<RecorderHealth, 'schemaVersion'>> & {
-    increment?: Partial<Pick<RecorderHealth, 'droppedEvents' | 'orphanEvents' | 'missingStartTerminals' | 'recoveredRecords' | 'oversizedTranscriptAnchorLines' | 'codexTruncatedUnchanged' | 'codexTruncatedSealed'>>
+    increment?: Partial<Pick<RecorderHealth, 'droppedEvents' | 'orphanEvents' | 'missingStartTerminals' | 'recoveredRecords' | 'deliveryBaselineFailures' | 'deliveryCheckpointFailures' | 'oversizedTranscriptAnchorLines' | 'codexTruncatedUnchanged' | 'codexTruncatedSealed'>>
   }
 ): Promise<RecorderHealth> {
   return withDirectoryLock(join(dataRoot, 'locks', 'health.lock'), async () => {
@@ -318,7 +337,9 @@ export async function updateHealth(
       droppedEvents: current.droppedEvents + (update.increment?.droppedEvents ?? 0),
       orphanEvents: current.orphanEvents + (update.increment?.orphanEvents ?? 0),
       missingStartTerminals: current.missingStartTerminals + (update.increment?.missingStartTerminals ?? 0),
-      recoveredRecords: current.recoveredRecords + (update.increment?.recoveredRecords ?? 0)
+      recoveredRecords: current.recoveredRecords + (update.increment?.recoveredRecords ?? 0),
+      deliveryBaselineFailures: current.deliveryBaselineFailures + (update.increment?.deliveryBaselineFailures ?? 0),
+      deliveryCheckpointFailures: current.deliveryCheckpointFailures + (update.increment?.deliveryCheckpointFailures ?? 0)
     }
     for (const key of ['oversizedTranscriptAnchorLines', 'codexTruncatedUnchanged', 'codexTruncatedSealed'] as const) {
       const delta = update.increment?.[key]

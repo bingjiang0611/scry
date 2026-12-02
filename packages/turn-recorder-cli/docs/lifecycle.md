@@ -158,10 +158,52 @@
 | `last_observed_activity` | 无终止事件，取最后一次真实活动（**下限**） | partial/estimated |
 | `turn_start` | 既无终止事件也无活动，结束时间未知 | partial/inferred |
 
-`reason` 区分 `provider_terminal`、`session_end`、`run_ended`（managed 运行边界）、`superseded_by_next_turn`、`expired`。早于 0.2.38 的记录**没有**这个字段；缺失只代表 legacy，不能当作结束时间可信。
+`reason` 区分 `provider_terminal`、`session_end`、`run_ended`（managed 运行边界）、`superseded_by_next_turn`、`expired`（读端容忍未知的非空字符串以向前兼容，写端仍只写已知取值）。可选字段 `cause` 标注更具体的终止原因，例如 `cause: "host_exited"` 表示可靠宿主进程链确认全部退出且静默满 30 分钟后的自动封箱（此时 `reason` 仍为 `expired`，保证旧版读端忽略 `cause` 后可安全回退读取）。早于 0.2.38 的记录**没有**这个字段；缺失只代表 legacy，不能当作结束时间可信。
 
 - `status !== 'available'` 时，`durationMs` 是下限而不是完整时长；turns summary 的 `wall` 同时给出 `exactEndTurns` / `boundedEndTurns` / `unknownEndEvidenceTurns`。看板的用户等待区间应从 `completedAt` 之后开始。
 - 超出轮次窗口的时间戳（早于 `startedAt`、或超出本地时钟 60s 以上）不被信任，会退到下一个可信来源。
+
+## generation 连续性诊断（只读）
+
+generation 由本地开始路径发放，所以“某个 session 的已提交记录里缺了哪几个 generation”是本地可确定的事实。`doctor` 的 `turns.generations` 检查和 `status` 的 `recorder.generationGaps`（只给总数）报告它：
+
+- `quarantined`：该 generation 在隔离索引里，状态被保存下来了。
+- `turn_state_present`：该 generation 的运行时目录还在，但没有提交记录——开始了，没走到记录。
+- `no_local_trace`：本地什么都没有。可能是从未开始，也可能是状态已被清理；这一项**不判断**是哪一种。
+
+它只说本地能看见的：不推断上传端或消费端收到了什么，也不因为缺口就声称丢失。每个 session 最多列 10 个缺口、总共最多列 20 个 session，`more` 给出被省略的数量；其余只计数。诊断本身不改状态（不 reconcile 隔离项、不写 health），最多顺带重建派生的 `records-summary.json` 缓存。
+
+## 被顶替的轮次两次收尾都失败：隔离保存与清理
+
+新一轮开始时，还没收尾的旧轮先按正常路径收尾；读不到证据时退到只用生命周期证据封箱。**两次都失败**时旧轮不能消失：`beginOpenTurn` 随后会覆盖 `open.json`，所以状态在覆盖之前被发布成隔离项。
+
+- 位置与会话事实源一致：`.scry/runtime/<provider>/<session>/turns/<补零 generation>/pending-open.json`，索引在 `.scry/quarantine-index/<provider>/<session>.json`。原因码固定为 `superseded_seal_failed`。
+- 新一轮照常开始。旧轮失败既不阻塞新一轮，也不写入任何记录。
+- **谁再试**：`scry recorder recover` 每轮对每个会话调用同一段清扫逻辑。隔离项满 24 小时（`MANAGED_QUARANTINE_EXPIRY_MS`）、且该会话当前没有其它 open 轮次时，用它自己保留的生命周期证据封箱：`status: interrupted`，`termination.reason: expired`，`diff` 标 `unavailable` 且 `reasonCodes: ["superseded_seal_failed"]`。同会话还有 open 轮次时只记 pending，不抢先封箱。
+- **谁清理**：封箱时写 `sealedAt`；再满 24 小时后由同一段清扫删除该轮次目录（`clearRuntimeTurn`）。清理前不会重跑原来的收尾逻辑——原始证据已经失败过一次，重试的是“用剩下的证据封箱”，不是假装证据回来了。
+- **可见性**：`scry doctor` 的 `turns.quarantined` 检查按原因码列出计数，`scry status` 的 `recorder.quarantinedTurns` 给出同一张表；两者都不依赖日志。隔离项也计入 `pendingCount`，所以 pending 不会把它藏起来。
+- 隔离项不是投递候选，上传器不会取走它；不要手工删 `pending-open.json`，否则这条轮次就真的没有副本了。
+
+## 首轮 Diff 的 `partial`（`baseline_after_turn_start`）证据规则
+
+会话认领路径（如 `always-dir` 首问重放）默认会给本轮 `diff` 标上 `partial` + `baseline_after_turn_start`。只有同时满足以下四项证据，收尾时才去掉该 `partial` 标记：
+
+1. **原始开场是 `UserPromptSubmit`**：`open.json` 的 `openingEvent` 为 `UserPromptSubmit`（中途 `CaptureStart` 不适用，也不因为转录已落盘就改写）。
+2. **会话转录的第一轮**：从文件起点无截断解析，本轮之前不存在任何更早的用户轮次。
+3. **每个仓库都有快照完成时间**：`open.captures` 中每个仓库在 Git 基线快照完成后写入 `baselineCompletedAt`，任一仓库缺失则保留 `partial`。
+4. **转录完整且工具时间可证**：本轮转录身份匹配、`complete === true`（含子 agent 侧文件），本轮每一次工具调用都带有宿主写入的原始时间戳（Qoder 取 `assistant` 外层行 `row.timestamp`，Codex 取 `response_item` 外层行 `row.timestamp`；解析缺字段回退的当前时间不采信），且最早一次不早于所有仓库的 `baselineCompletedAt`（本轮无工具调用也算满足）。
+
+此外，即使某轮未带认领 `baselineAt` 且最终 `diff` 为空，只要存在宿主原始工具时间戳且最早一次工具调用严格早于仓库 `baselineCompletedAt`，仍降级为 `partial`（`baseline_after_turn_start`）；若时间不明且 `diff` 为空则保持现有行为。Qoder 与 Codex 已实测适用；Claude Code 共用解析实现，但当前未对真实 Claude Code 会话实测。
+
+已知局限：若一轮中途才首次改到另一个仓库，该仓库的快照完成时间必然晚于本轮最早的工具调用，因此仍不满足去掉 `partial` 的条件，会继续标 `partial`；这是有意保持保守，不是缺陷。
+
+## 宿主版本号（`provider.version`）
+
+recorder 只从已经在读的宿主会话文件提取可选字段 `provider.version`，不为此启动 `--version` 子进程；读不到时省略该字段，不猜测。
+
+- **Codex**：从 rollout 首行 `session_meta` 的 `payload.cli_version` 读取（第 2 轮起 `startOffset > 0` 时做一次有界首行读取）。
+- **Qoder / Claude Code**：从本轮转录外层行（`user` / `assistant`）的 `version` 字段读取。Qoder 已基于真实转录结构核对；Claude Code 共用解析实现，当前未对真实 Claude Code 会话实测。
+
 ## 会话结束（SessionEnd）
 
 收到 `SessionEnd`、`session.end`、`session_end`、`session.exited`、`process.exit` 时，当前 open turn 立即定界。通常记录为 `interrupted`（`reason: session_end`），**不会**仅因为会话结束而被当成完成。Qoder 已经持久化的本轮取消 Stop 由 SessionEnd 确认时，保留该 Stop 的 `interrupted` 结论和 `provider_terminal` 边界。
@@ -174,26 +216,28 @@
 
 > ⚠️ **Connection reset 不会触发 SessionEnd。** 连接断开但会话仍在时，靠的是上一节“不再借用下一次输入时间”；SessionEnd 只能让真正结束的会话更早收口。
 
-**同时满足**「超过 24 小时」与「transcript 已停止增长」的轮次判定为不可能再收敛,由 `scry recorder recover`(daemon 空闲时自动跑)收敛为 `interrupted`。两个判据都必需:只看年龄会把跑了 30 小时的长任务误判为中断,而长任务会持续追加 transcript。
+没有终态事件且回复未结束的 `open` 轮次**不会**因静默满 24 小时而被自动收敛为 `interrupted`：默认 `scry recorder recover` 与后台巡检不会在仅凭静默时长的情况下关闭仍处于 `open` 的轮次；只有当回复已结束且静默满 30 分钟，或执行 `scry recorder recover --expire-open` 并证明记录的宿主进程链全部退出时才会收尾（详见上节“没有终态事件的开放轮次如何收尾”）。`24 小时`（`OPEN_TURN_EXPIRY_MS`）只用于 `scry doctor` 列出超长静默的 `open` 轮次，以及下文 `closing` 轮次的过期窗口。
 
 ```bash
-scry doctor            # 退出 5，turns.stale 报出数量与最久时长
-scry recorder recover  # {"recovered":1,"pending":0,"expired":1}
+scry doctor                              # 退出 5，turns.stale 报出数量、静默时长与宿主状态
+scry recorder recover --expire-open      # 仅在静默满 30 分钟且已证宿主全部退出时收尾
 ```
 
-收敛后的记录:`status` 为 `interrupted`,已观测的证据段降级 `partial` 并说明原因,未观测的段保持 `unavailable`。`diff` 段固定 `unavailable` —— 基线可能是几天前的,发布它等于把之后所有改动(包括别的轮次的工作)算到这一轮头上。
+按 `--expire-open` 收敛后的记录：`status` 为 `interrupted`，已观测的证据段降级 `partial` 并说明原因，未观测的段保持 `unavailable`。`diff` 段固定 `unavailable` —— 基线可能是很久以前的，发布它等于把之后所有改动（包括别的轮次的工作）算到这一轮头上。
 
 ### 结束事件到了却写不出记录
 
-另一种卡法:结束事件**已经到达**(轮次进入 `closing`),但写最终记录时在 transcript 里找不到这一轮 —— Provider 已经把它轮转掉了。这种轮次原本会无限期停在 `closing`,每次 recovery 重试、每次都失败。
+另一种卡法：结束事件**已经到达**（轮次进入 `closing`），但写最终记录时在 transcript 里找不到这一轮 —— Provider 已经把它轮转掉了。这种轮次原本会无限期停在 `closing`，每次 recovery 重试、每次都失败。
 
-超过同一个窗口(以 recorder **最后一次写状态**的时间计,不用 Provider 给的时间戳,避免时钟偏移触发破坏性判定)后不再重试:
+超过 24 小时窗口（`OPEN_TURN_EXPIRY_MS`，以 recorder **最后一次写状态**的时间计，不用 Provider 给的时间戳，避免时钟偏移触发破坏性判定）后不再重试：
 
 | | `status` | 正文 | `diff` |
 |---|---|---|---|
-| 结束事件从未到达 | `interrupted` | `unavailable` | `unavailable` |
-| **结束事件到了但正文已丢** | **`completed`** | `unavailable` | `unavailable` |
+| 结束事件从未到达（`--expire-open` 且已证宿主退出） | `interrupted` | 已有证据 / `unavailable` | `unavailable` |
+| **结束事件到了但正文已丢（`closing` 超 24h）** | **`completed`** | `unavailable` | `unavailable` |
 
-`completed` 是诚实的:终态确实观测到了(这才是它进 `closing` 的原因),丢的只是内容,所以降级的是证据而不是生命周期结论。
+`completed` 是诚实的：终态确实观测到了（这才是它进 `closing` 的原因），丢的只是内容，所以降级的是证据而不是生命周期结论。
 
-两类卡住的轮次都会让 daemon 长期不退出(有活干时不退场),收敛后它才会正常空闲退出 —— 也才轮到 daemon 侧的自动更新。窗口固定 24 小时,不可配置:调小会把仍在工作的轮次误判为中断,并丢弃它的 diff 归因。
+未收尾的 `open` 轮次、卡住的 `closing` 轮次和 `pending-open.json` 隔离项都会让 `recorderHasOpenTurn` 持续为真，从而挡住 daemon 的 30 分钟空闲退出（`open` 轮次没有 24 小时自动上限，在收尾前会一直保活后台进程）。升级切换不应等待空闲退出，而是通过版本交接优雅排空并替换。
+
+`scry recorder stop` 的返回值是三态，不是布尔：`stopped`（记录里的 pid 已确认退出）、`not_running`（既没有应答的 daemon，也没有存活的 pid）、`unknown`（daemon 应答了停止，但 pid 读不到或仍存活——不能当作已停止）。CLI 打印 `{ stopped: outcome === 'stopped', outcome }`；退出码不变。版本交接不依赖这个返回值，它在停止之后另外等待 socket 释放，仍不释放就报错，所以 `unknown` 不会让交接以为旧 daemon 已经退出。

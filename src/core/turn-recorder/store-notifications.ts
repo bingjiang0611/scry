@@ -1,14 +1,16 @@
 import { recordUploadEnvironment } from './commit-environment.js'
 import { createHash } from 'node:crypto'
-import { type CommitHookResult, configuredCommitHook, configuredCommitHookFingerprint, invokeCommitHook } from './commit-hook-process.js'
+import { type CommitHookResult, CommitHookAborted, configuredCommitHook, configuredCommitHookFingerprint, invokeCommitHook } from './commit-hook-process.js'
 import { readFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { isAbsolute, join } from 'node:path'
 import { type AgentTurnRecord } from '../../shared/turn-record.js'
 import { appendRotatingLog, withDirectoryLock } from './io.js'
-import { recordFiles, parseRecordFile } from './store-index.js'
+import { recordFiles, scanRecords, parseRecordFile } from './store-index.js'
 import { readArchiveState } from './store-archive.js'
 import { COMMIT_NOTIFICATION_MAX_FAILURES, type CommitNotificationFailure, recordName, readCommitHookAck, pendingCommitFiles, publishDeadLetter, readDeadLetter, readDeadLetters } from './commit-delivery-state.js'
 
+import { deliveryCheckpointStatus, UNREADABLE_CHECKPOINT_REMEDIATION } from './commit-delivery-baseline.js'
 import { type RetryDiagnostic, UnresolvedDeliveryPrefixError, advanceAck, finishReplay, ledgerStatus, loadDeliveryState, loadScopedDeliveryState, nextRetryAt, outcomes, readOutcome, requeueDeadLetters, requeueLostOutcome, saveOutcome, saveProgress } from './commit-delivery-ledger.js'
 
 export interface RecordCommittedNotification {
@@ -75,6 +77,7 @@ export async function commitNotificationStatus(dataRoot: string, env: NodeJS.Pro
 }
 
 export const HOOK_DRAIN_MAX_RECORDS = 8
+export const DRAIN_BUSY_BACKOFF_MS = [5, 15, 45]
 export const HOOK_DRAIN_BUDGET_MS = 1_500
 
 export interface CommitNotificationScope {
@@ -87,6 +90,7 @@ export interface DrainOptions {
   budgetMs?: number
   now?: () => number
   scope?: CommitNotificationScope
+  signal?: AbortSignal
 }
 
 export interface DrainResult {
@@ -94,12 +98,27 @@ export interface DrainResult {
   pending: number | null
   truncated: boolean
   hookConfigured?: boolean
+  checkpointUnreadable?: boolean
+  remediation?: string
+  recordStoreBusy?: boolean
 }
 
 export async function drainCommitNotifications(
   dataRoot: string,
   env: NodeJS.ProcessEnv = process.env,
   options: DrainOptions = {}
+): Promise<DrainResult> {
+  for (let retry = 0; ; retry++) {
+    const result = await drainOnce(dataRoot, env, options)
+    if (!result.recordStoreBusy || retry >= DRAIN_BUSY_BACKOFF_MS.length) return result
+    await sleep(DRAIN_BUSY_BACKOFF_MS[retry])
+  }
+}
+
+async function drainOnce(
+  dataRoot: string,
+  env: NodeJS.ProcessEnv,
+  options: DrainOptions
 ): Promise<DrainResult> {
   const fingerprint = configuredCommitHookFingerprint(env)
   const pendingCount = async () => (await commitNotificationStatus(dataRoot, env)).notifyBacklog
@@ -111,6 +130,13 @@ export async function drainCommitNotifications(
       return { delivered: 0, pending, truncated: false, hookConfigured: false }
     }
     return await withDirectoryLock(join(dataRoot, 'locks', 'commit-notification.lock'), async () => {
+      const checkpoint = await deliveryCheckpointStatus(dataRoot, fingerprint)
+      if (checkpoint === 'unreadable') {
+        return { delivered: 0, pending: null, truncated: false, checkpointUnreadable: true, remediation: UNREADABLE_CHECKPOINT_REMEDIATION }
+      }
+      if (checkpoint === 'absent') {
+        return { delivered: 0, pending: await pendingCount().catch(() => null), truncated: false }
+      }
       const state = options.scope
         ? await loadScopedDeliveryState(dataRoot, fingerprint)
         : await loadDeliveryState(dataRoot, fingerprint)
@@ -123,16 +149,23 @@ export async function drainCommitNotifications(
         savedProgress = state.processedThrough
       }
       const archiveFloor = (await readArchiveState(dataRoot))?.archivedThrough ?? 0
-      if (!options.scope) await advanceAck(dataRoot, state, archiveFloor)
+      const scan = await scanRecords(dataRoot)
+      if (!scan.stable) {
+        return { delivered: 0, pending: await pendingCount().catch(() => null), truncated: false, recordStoreBusy: true }
+      }
+      const liveSequences = new Set(scan.entries.map(file => file.sequence))
+      if (!options.scope) await advanceAck(dataRoot, state, archiveFloor, liveSequences)
       const initialProgress = state.processedThrough ?? state.ackedThrough
-      const fresh = (await recordFiles(dataRoot)).filter(file => file.sequence > initialProgress)
+      const fresh = scan.entries.filter(file => file.sequence > initialProgress)
       const now = options.now ?? Date.now
       const deadline = options.budgetMs != null ? now() + options.budgetMs : null
       let attempted = 0
       let truncated = false
+      let aborted = false
       let firstUnresolved = Number.POSITIVE_INFINITY
       let highestVisited = initialProgress
-      const overBudget = () => (options.maxRecords != null && attempted >= options.maxRecords) ||
+      const overBudget = () => aborted ||
+        (options.maxRecords != null && attempted >= options.maxRecords) ||
         (deadline != null && attempted > 0 && now() >= deadline)
 
       const processFile = async (candidate: { sequence: number; recordId: string }, freshFile: boolean): Promise<void> => {
@@ -152,7 +185,15 @@ export async function drainCommitNotifications(
         const deferred = retryAt !== undefined && Date.now() < Date.parse(retryAt)
         if (outcome?.status !== 'delivered' && outcome?.status !== 'dead' && !deferred) {
           await finishReplay(dataRoot, fingerprint, outcome ?? { ...file, status: 'delivered' })
-          const result = await attemptCommitNotification(hook, dataRoot, recordName(file), env)
+          let result: CommitHookResult | { acknowledged: false; reason: 'record_unavailable' | 'environment_unavailable' }
+          try {
+            result = await attemptCommitNotification(hook, dataRoot, recordName(file), env, options.signal)
+          } catch (error) {
+            if (!(error instanceof CommitHookAborted)) throw error
+            aborted = true
+            truncated = true
+            return
+          }
           attempted++
           if (result.acknowledged) {
             delivered++
@@ -209,7 +250,7 @@ export async function drainCommitNotifications(
       if (!options.scope) {
         if (!truncated) state.processedThrough = Math.max(state.processedThrough ?? 0, highestVisited)
         try {
-          await advanceAck(dataRoot, state, archiveFloor)
+          await advanceAck(dataRoot, state, archiveFloor, liveSequences)
         } catch (error) {
           await persistProgress()
           throw error
@@ -219,6 +260,7 @@ export async function drainCommitNotifications(
       return { delivered, pending: await pendingCount(), truncated }
     })
   } catch (error) {
+    if (error instanceof CommitHookAborted) throw error
     const message = error instanceof Error ? error.message : String(error)
     await appendRotatingLog(join(dataRoot, 'logs', 'recorder.log'), `${new Date().toISOString()} ERROR commit notification: ${message}`).catch(() => undefined)
     if (options.scope && !(error instanceof UnresolvedDeliveryPrefixError)) throw error
@@ -246,7 +288,7 @@ export async function retryCommitNotifications(dataRoot: string, env: NodeJS.Pro
 }
 
 async function attemptCommitNotification(
-  hook: string, dataRoot: string, filename: string, env: NodeJS.ProcessEnv
+  hook: string, dataRoot: string, filename: string, env: NodeJS.ProcessEnv, signal?: AbortSignal
 ): Promise<CommitHookResult | { acknowledged: false; reason: 'record_unavailable' | 'environment_unavailable' }> {
   let notification: RecordCommittedNotification
   try { notification = await commitNotification(dataRoot, filename) } catch {
@@ -256,7 +298,8 @@ async function attemptCommitNotification(
   try { deliveryEnv = await recordUploadEnvironment(dataRoot, notification.recordId, env) } catch {
     return { acknowledged: false, reason: 'environment_unavailable' }
   }
-  try { return await invokeCommitHook(hook, notification, deliveryEnv) } catch (error) {
+  try { return await invokeCommitHook(hook, notification, deliveryEnv, signal) } catch (error) {
+    if (error instanceof CommitHookAborted) throw error
     return { acknowledged: false, reason: 'spawn_error', errorCode: (error as NodeJS.ErrnoException).code }
   }
 }
@@ -264,7 +307,7 @@ async function attemptCommitNotification(
 export async function redeliverLatestCommitNotification(
   dataRoot: string,
   env: NodeJS.ProcessEnv = process.env
-): Promise<{ delivered: boolean; recordId?: string; sequence?: number; reason?: string }> {
+): Promise<{ delivered: boolean; recordId?: string; sequence?: number; reason?: string; noCheckpoint?: boolean }> {
   let hook: string | null
   try {
     hook = await configuredCommitHook(env)
@@ -280,22 +323,32 @@ export async function redeliverLatestCommitNotification(
       const latest = (await recordFiles(dataRoot)).at(-1)
       if (!latest) return { delivered: false, reason: 'no committed record' }
       const fingerprint = configuredCommitHookFingerprint(env)
-      const checkpoint = await loadDeliveryState(dataRoot, fingerprint)
+      const acknowledged = await readCommitHookAck(dataRoot, fingerprint)
+      if (acknowledged.isolatedAck === null && acknowledged.legacyAck === null) {
+        return { delivered: false, recordId: latest.recordId, sequence: latest.sequence, noCheckpoint: true,
+          reason: 'delivery has no checkpoint for this hook; existing records are treated as acknowledged' }
+      }
+      if (acknowledged.ackedThrough !== null && latest.sequence <= acknowledged.ackedThrough) {
+        return { delivered: false, recordId: latest.recordId, sequence: latest.sequence, reason: 'already acknowledged; no redelivery' }
+      }
+      await loadDeliveryState(dataRoot, fingerprint)
       const outcome = await readOutcome(dataRoot, fingerprint, latest.sequence)
-      if (outcome && outcome.status !== 'delivered') {
+      if (outcome?.status === 'delivered') {
+        return { delivered: false, recordId: latest.recordId, sequence: latest.sequence, reason: 'already acknowledged; no redelivery' }
+      }
+      if (outcome) {
         return { delivered: false, recordId: latest.recordId, sequence: latest.sequence,
           reason: outcome.status === 'dead' || (outcome.status === 'retry' && outcome.failure.attempts === COMMIT_NOTIFICATION_MAX_FAILURES)
             ? 'recorder dead letter; automatic redelivery disabled' : 'scheduled retry; use normal notification drain' }
       }
       const result = await attemptCommitNotification(hook, dataRoot, latest.name, env)
       const delivered = result.acknowledged
+      if (delivered) await saveOutcome(dataRoot, fingerprint, { sequence: latest.sequence, recordId: latest.recordId, status: 'delivered' })
       if (!delivered) {
-        if (latest.sequence > checkpoint.ackedThrough) {
-          const { acknowledged: _ack, ...diagnostic } = result
-          const failure: CommitNotificationFailure = { sequence: latest.sequence, recordId: latest.recordId, attempts: 1,
-            lastFailureAt: new Date(Date.now()).toISOString(), ...diagnostic }
-          await saveOutcome(dataRoot, fingerprint, { sequence: latest.sequence, recordId: latest.recordId, status: 'retry', failure })
-        }
+        const { acknowledged: _ack, ...diagnostic } = result
+        const failure: CommitNotificationFailure = { sequence: latest.sequence, recordId: latest.recordId, attempts: 1,
+          lastFailureAt: new Date(Date.now()).toISOString(), ...diagnostic }
+        await saveOutcome(dataRoot, fingerprint, { sequence: latest.sequence, recordId: latest.recordId, status: 'retry', failure })
         await appendRotatingLog(join(dataRoot, 'logs', 'recorder.log'),
           `${new Date().toISOString()} ERROR latest commit redelivery: commit hook did not ACK sequence ${latest.sequence}; diagnostic=${JSON.stringify({ ...result, recorderPid: process.pid })}`
         ).catch(() => undefined)

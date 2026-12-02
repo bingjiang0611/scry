@@ -119,7 +119,7 @@ export async function computeGitTurnDiff(
 ): Promise<TurnDiffSnapshot> {
   const started = Date.now()
   let afterAt = new Date(started).toISOString()
-  const location = !sharedAfter && !options.workspaceSnapshot && capture.repoRoot
+  const location = !sharedAfter && !options.workspaceSnapshot && !options.deferRepositoryLocation && capture.repoRoot
     ? sampleGitRepositoryLocation(capture.repoRoot, false) : undefined
   let repositoryEnd = sharedAfter?.repositoryEnd
   const readEnd = () => {
@@ -132,7 +132,17 @@ export async function computeGitTurnDiff(
   // location sample no longer costs `commitBefore` or `branch`.
   const start = { ...(capture.turnStartHead ? { head: capture.turnStartHead } : {}), ...(capture.branchHead ? { branchHead: capture.branchHead } : {}) }
   const located = (snapshot: TurnDiffSnapshot, before = capture.repositoryStart): TurnDiffSnapshot =>
-    withRepositoryLocation(snapshot, before, readEnd(), start)
+    options.deferRepositoryLocation ? snapshot : withRepositoryLocation(snapshot, before, readEnd(), start)
+  const startRemoteStatus = capture.repositoryStart?.remoteStatus
+  const startProvedRemote = !!capture.repositoryStart?.remote || startRemoteStatus === 'absent' || startRemoteStatus === 'unsupported'
+  const resolveStartLocation = async (): Promise<typeof capture.repositoryStart> => {
+    if (!consume || options.deferRepositoryLocation || options.skipRemoteRetry || startProvedRemote || !capture.repoRoot) return capture.repositoryStart
+    const retryRemote = await readTurnRepositoryRemote(
+      capture.repoRoot,
+      options.locationRetryDeadline ?? Date.now() + REPOSITORY_REMOTE_RETRY.turnMs
+    )
+    return { ...capture.repositoryStart, ...retryRemote }
+  }
   if (!sharedAfter && capture.status === 'ready' && capture.beforeTree && capture.tempDir && capture.objectDir) {
     const unchanged = await unchangedSinceCleanBaseline(capture, options, started + deadlineMs)
     if (unchanged) {
@@ -157,7 +167,7 @@ export async function computeGitTurnDiff(
         Date.now() - started,
         consume ? await cleanupCapture(capture) : 'ok',
         unchanged
-      ))
+      ), await resolveStartLocation())
     }
   }
   if (capture.status !== 'ready' || !capture.repoRoot || !capture.scope || !capture.beforeTree || !capture.tempDir || !capture.objectDir) {
@@ -401,18 +411,9 @@ export async function computeGitTurnDiff(
   }
   const finishMs = Date.now() - started
   const cleanup = consume ? await cleanupCapture(capture) : 'ok'
-  // Only a repository this turn actually changed earns a second read, and only for the origin the
-  // start sample may have lost. Its own pool and the turn ceiling keep the host's Stop hook bounded.
-  // A start read that named the origin, or proved there is none, is already an answer: only a read
-  // that did not finish earns the second attempt.
-  const startRemoteStatus = capture.repositoryStart?.remoteStatus
-  const startProvedRemote = !!capture.repositoryStart?.remote || startRemoteStatus === 'absent' || startRemoteStatus === 'unsupported'
-  const retryRemote = consume && files.length > 0 && !startProvedRemote && capture.repoRoot
-    ? await readTurnRepositoryRemote(capture.repoRoot, options.locationRetryDeadline ?? Date.now() + REPOSITORY_REMOTE_RETRY.turnMs)
-    : undefined
   const snapshot = located(
     terminalSnapshot(capture, status, reason, files, afterAt, finishMs, cleanup, collection),
-    retryRemote ? { ...capture.repositoryStart, ...retryRemote } : capture.repositoryStart
+    await resolveStartLocation()
   )
   return exclusion ? { ...snapshot, diffExclude: exclusion } : snapshot
 }

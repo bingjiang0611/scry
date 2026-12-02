@@ -10,18 +10,22 @@ import type { RecorderEnablement } from './config.js'
 import { hasSymlinkComponent } from './config.js'
 import { recorderHasOpenTurn } from './runtime-state.js'
 import { RECORDER_VERSION, listRecordSummaries } from './store.js'
+import { isNewerRecorderVersion } from './recorder-version-order.js'
 import { pruneStaleTemps } from './temp-prune.js'
 import {
   PROTOCOL_VERSION, HOOK_EVENT_PATH, RECORDER_VERSION_HEADER, daemonRequest, writeJson, header, readJsonBody, recorderSocketPath
 } from './daemon-transport.js'
 import { ownerPath, type DaemonOwner, processAlive, removeOwnedMarker, pathExists } from './daemon-owner.js'
+import { clearStopRequest, consumeStopRequest, launchReference, STOP_REQUEST_LAUNCHED_AT_ENV } from './daemon-stop-request.js'
 import { serveCaptureRequest } from './daemon-capture.js'
 import { SESSION_CAPTURE_PROTOCOL } from './session-capture-contract.js'
+import { resolveAutoSealQuietThreshold, TEST_AUTO_SEAL_MARKER } from './recorder-stale-open.js'
 
 const DEFAULT_IDLE_MS = 30 * 60 * 1_000
 const MAX_IDLE_MS = 24 * 60 * 60 * 1_000
 const RECOVERY_POLL_MS = 1_000
 const MAX_RECOVERY_POLL_MS = 15_000
+export const SHUTDOWN_DEADLINE_MS = 2_000
 const WAKE_PATH = '/v1/wake'
 const PROVIDERS = new Set<ProviderId>(['claude', 'codex', 'qoder', 'opencode', 'pi'])
 export const OWNER_TOKEN_ENV = 'SCRY_RECORDER_OWNER_TOKEN'
@@ -30,7 +34,10 @@ export interface RecorderDaemonHandle {
   socketPath: string
   closed: Promise<void>
   close(): Promise<void>
+  shutdown: AbortSignal
 }
+
+const closingCheckByHandle = new WeakMap<RecorderDaemonHandle, () => boolean>()
 
 function positiveInt(value: string | undefined, fallback: number, min: number, max: number): number {
   if (!value || !/^\d+$/.test(value)) return fallback
@@ -45,24 +52,39 @@ interface RecorderDaemonListenOptions {
   env?: NodeJS.ProcessEnv
   idleCloseProbe?: () => Promise<void> | void
   recoveryProbe?: () => Promise<void> | void
+  startupAfterListenProbe?: () => Promise<void> | void
+  startupRecoveryProbe?: () => Promise<void> | void
+  shutdownDeadlineMs?: number
   recoveryPollMs?: number
   maxRecoveryPollMs?: number
   scheduleRecoveryTimeout?: (run: () => Promise<void>, delayMs: number) => () => void
   idleUpdate?: () => Promise<string | null>
 }
 
+export class RecorderDaemonStopRequested extends Error {
+  constructor(socketPath: string) {
+    super(`recorder daemon stop requested during startup: ${socketPath}`)
+    this.name = 'RecorderDaemonStopRequested'
+  }
+}
+
 export async function listenRecorderDaemon(args: RecorderDaemonListenOptions): Promise<RecorderDaemonHandle> {
   const env = args.env ?? process.env
+  const launchedAt = launchReference(env)
+  delete process.env[STOP_REQUEST_LAUNCHED_AT_ENV]
+  delete env[STOP_REQUEST_LAUNCHED_AT_ENV]
   const enablement = await recorderEnablement(args.workspace, env)
   if (!enablement.enabled) throw new Error(`recorder is disabled: ${enablement.reason}`)
   const socketPath = recorderSocketPath(enablement.workspaceRoot, args.socketPath
     ? { ...env, SCRY_RECORDER_SOCKET: args.socketPath }
     : env)
-  return withDirectoryLock(`${socketPath}.listen.lock`, () => startRecorderDaemon(args, enablement, socketPath, env))
+  if (await consumeStopRequest(socketPath, process.pid, launchedAt)) throw new RecorderDaemonStopRequested(socketPath)
+  return withDirectoryLock(`${socketPath}.listen.lock`, () => startRecorderDaemon(args, enablement, socketPath, env, launchedAt))
 }
 
 async function startRecorderDaemon(
-  args: RecorderDaemonListenOptions, enablement: Extract<RecorderEnablement, { enabled: true }>, socketPath: string, env: NodeJS.ProcessEnv
+  args: RecorderDaemonListenOptions, enablement: Extract<RecorderEnablement, { enabled: true }>, socketPath: string,
+  env: NodeJS.ProcessEnv, launchedAt: number
 ): Promise<RecorderDaemonHandle> {
   const instanceId = env[OWNER_TOKEN_ENV]?.trim() || randomUUID()
   const markerPath = ownerPath(socketPath)
@@ -81,14 +103,20 @@ async function startRecorderDaemon(
   let recoveryDelayMs = recoveryPollMs
   let recoveryScheduleGeneration = 0
   let closing: Promise<void> | undefined
+  let startupPublish: Promise<unknown> | undefined
+  let startupRecovery: Promise<unknown> | undefined
   let summaryWarmup: Promise<unknown> | undefined
   let activityGeneration = 0
+  const shutdown = new AbortController()
+  const shutdownDeadlineMs = Math.max(1, Math.floor(args.shutdownDeadlineMs ?? SHUTDOWN_DEADLINE_MS))
 
   const runRecovery = (): Promise<{ recovered: number; pending: number }> => {
     if (recoveryInFlight) return recoveryInFlight
     recoveryInFlight = Promise.resolve()
       .then(() => args.recoveryProbe?.())
-      .then(() => recoverRecorder(enablement.workspaceRoot, env, undefined, undefined, { incremental: true, qoderStopRecoveryScheduled: true }))
+      .then(() => recoverRecorder(enablement.workspaceRoot, env, undefined, undefined, {
+        incremental: true, qoderStopRecoveryScheduled: true, signal: shutdown.signal
+      }))
       .catch(async (error) => {
         const message = error instanceof Error ? error.message : String(error)
         await appendRotatingLog(daemonLog, `${new Date().toISOString()} ERROR recovery: ${message}`).catch(() => undefined)
@@ -105,10 +133,13 @@ async function startRecorderDaemon(
     const generation = ++recoveryScheduleGeneration
     const run = async (): Promise<void> => {
       cancelRecoveryTimer = undefined
+      if (closing || generation !== recoveryScheduleGeneration) return
       if (!await recorderHasOpenTurn(enablement.dataRoot)) return
+      if (closing || generation !== recoveryScheduleGeneration) return
       const result = await runRecovery()
       if (closing || generation !== recoveryScheduleGeneration) return
       if (!await recorderHasOpenTurn(enablement.dataRoot)) return
+      if (closing || generation !== recoveryScheduleGeneration) return
       recoveryDelayMs = result.recovered > 0
         ? recoveryPollMs
         : Math.min(maxRecoveryPollMs, recoveryDelayMs * 2)
@@ -125,16 +156,19 @@ async function startRecorderDaemon(
 
   let closeDaemon: () => Promise<void>
   const scheduleIdle = (): void => {
+    if (closing) return
     if (idleTimer) clearTimeout(idleTimer)
     const scheduledGeneration = activityGeneration
     idleTimer = setTimeout(() => {
+      idleTimer = undefined
       void (async () => {
+        if (closing || activityGeneration !== scheduledGeneration) return
         await runRecovery()
         if (closing || activityGeneration !== scheduledGeneration) return
         const hasOpenTurn = await recorderHasOpenTurn(enablement.dataRoot)
         if (closing || activityGeneration !== scheduledGeneration) return
         if (hasOpenTurn) {
-          if (!closing) scheduleIdle()
+          scheduleIdle()
           return
         }
         await args.idleCloseProbe?.()
@@ -150,13 +184,15 @@ async function startRecorderDaemon(
         }
         if (closing || activityGeneration !== scheduledGeneration) return
         if (await recorderHasOpenTurn(enablement.dataRoot)) {
+          if (closing || activityGeneration !== scheduledGeneration) return
           scheduleIdle()
           return
         }
-        if (activityGeneration !== scheduledGeneration) return
+        if (closing || activityGeneration !== scheduledGeneration) return
         await closeDaemon()
       })()
     }, idleMs)
+    idleTimer.unref()
   }
 
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 })
@@ -199,7 +235,10 @@ async function startRecorderDaemon(
       (request.url === HOOK_EVENT_PATH || request.url === '/v1/hook' || request.url === WAKE_PATH)
     if (activity) {
       activityGeneration++
-      if (idleTimer) clearTimeout(idleTimer)
+      if (idleTimer) {
+        clearTimeout(idleTimer)
+        idleTimer = undefined
+      }
     }
     requestCount++
     lastRequestAt = new Date().toISOString()
@@ -209,7 +248,18 @@ async function startRecorderDaemon(
         return
       }
       if (request.method === 'POST' && request.url === WAKE_PATH) {
+        const wakeVersion = header(request, RECORDER_VERSION_HEADER)
+        if (isNewerRecorderVersion(wakeVersion, RECORDER_VERSION)) {
+          writeJson(response, 409, {
+            ok: false,
+            error: 'recorder version mismatch',
+            recorderVersion: RECORDER_VERSION,
+            expected: wakeVersion ?? null
+          })
+          return
+        }
         scheduleRecovery(true)
+        if (!closing && header(request, 'x-scry-wake-drain') === '1') await runRecovery()
         writeJson(response, 200, { ok: true, queued: true })
         return
       }
@@ -226,12 +276,13 @@ async function startRecorderDaemon(
         writeJson(response, 409, { ok: false, error: 'protocol mismatch' })
         return
       }
-      if (request.url === HOOK_EVENT_PATH && header(request, RECORDER_VERSION_HEADER) !== RECORDER_VERSION) {
+      const hookVersion = header(request, RECORDER_VERSION_HEADER)
+      if (isNewerRecorderVersion(hookVersion, RECORDER_VERSION)) {
         writeJson(response, 409, {
           ok: false,
           error: 'recorder version mismatch',
           recorderVersion: RECORDER_VERSION,
-          expected: header(request, RECORDER_VERSION_HEADER) ?? null
+          expected: hookVersion ?? null
         })
         return
       }
@@ -257,7 +308,7 @@ async function startRecorderDaemon(
       if (captureMode === 'session') {
         await serveCaptureRequest({
           enablement, provider, event, payload, env: hookEnv, response,
-          recovery: () => scheduleRecovery(true), deliveries: deliveryInFlight,
+          recovery: () => scheduleRecovery(true), deliveries: deliveryInFlight, signal: shutdown.signal,
           ...(clientPid !== undefined ? { ancestryFromPid: clientPid } : {})
         })
         return
@@ -269,7 +320,7 @@ async function startRecorderDaemon(
       })
       scheduleRecovery(true)
       writeJson(response, 200, { ok: true, status: result.status })
-      const delivery = drainRecorderDelivery(enablement.workspaceRoot, env).catch(() => undefined)
+      const delivery = drainRecorderDelivery(enablement.workspaceRoot, env, { signal: shutdown.signal }).catch(() => undefined)
       deliveryInFlight.add(delivery)
       void delivery.finally(() => { deliveryInFlight.delete(delivery) })
     } catch (error) {
@@ -288,16 +339,44 @@ async function startRecorderDaemon(
   const close = closeDaemon = async (): Promise<void> => {
     if (closing) return closing
     closing = new Promise<void>((resolvePromise) => {
-      if (idleTimer) clearTimeout(idleTimer)
+      if (idleTimer) {
+        clearTimeout(idleTimer)
+        idleTimer = undefined
+      }
       cancelRecoveryTimer?.()
       cancelRecoveryTimer = undefined
       recoveryScheduleGeneration++
       server.close(() => resolvePromise())
     }).then(async () => {
-      await recoveryInFlight
-      await summaryWarmup
-      await Promise.all(deliveryInFlight)
+      const pending = new Set<string>()
+      const track = <T>(name: string, wait: Promise<T> | undefined): Promise<unknown> => {
+        if (!wait) return Promise.resolve()
+        pending.add(name)
+        return wait.catch(() => undefined).finally(() => { pending.delete(name) })
+      }
+      const draining = Promise.all([
+        track('startup_publish', startupPublish),
+        track('startup_recovery', startupRecovery),
+        track('recovery', recoveryInFlight),
+        track('summary_warmup', summaryWarmup),
+        track('delivery', Promise.all(deliveryInFlight))
+      ])
+      let timer: NodeJS.Timeout | undefined
+      const deadline = new Promise<'deadline'>((resolvePromise) => {
+        timer = setTimeout(() => resolvePromise('deadline'), shutdownDeadlineMs)
+      })
+      const settled = await Promise.race([draining.then(() => 'settled' as const), deadline])
+      if (timer) clearTimeout(timer)
+      if (settled === 'deadline') {
+        shutdown.abort()
+        const remaining = [...pending].sort().join(',') || 'none'
+        await appendRotatingLog(
+          daemonLog,
+          `${new Date().toISOString()} WARN shutdown_deadline_ms=${shutdownDeadlineMs} pending=${remaining}; unfinished work resumes on next start`
+        ).catch(() => undefined)
+      }
     }).finally(async () => {
+      await clearStopRequest(socketPath)
       const currentOwner = await readJson<DaemonOwner>(markerPath)
       if (currentOwner?.instanceId === instanceId) {
         await rm(socketPath, { force: true })
@@ -307,6 +386,9 @@ async function startRecorderDaemon(
     return closing
   }
 
+  const handle: RecorderDaemonHandle = { socketPath, closed, close, shutdown: shutdown.signal }
+  closingCheckByHandle.set(handle, () => closing !== undefined)
+
   try {
     await new Promise<void>((resolvePromise, reject) => {
       server.once('error', reject)
@@ -315,22 +397,63 @@ async function startRecorderDaemon(
         resolvePromise()
       })
     })
-    await chmod(socketPath, 0o600)
-    await writeJsonAtomic(markerPath, { ...owner, state: 'running' }, { sync: false })
-    if (await hasSymlinkComponent(enablement.workspaceRoot, '.scry')) {
-      throw new Error('cannot publish recorder socket through a symlinked .scry directory')
+    if (!closing) await chmod(socketPath, 0o600)
+    if (!closing && await consumeStopRequest(socketPath, process.pid, launchedAt)) {
+      await close()
+      return handle
     }
-    await writeTextAtomic(join(enablement.workspaceRoot, '.scry', 'recorder-socket-path'), `${socketPath}\n`)
+    if (!closing) {
+      const publish = writeJsonAtomic(markerPath, { ...owner, state: 'running' }, { sync: false })
+      startupPublish = publish
+      try {
+        await publish
+      } finally {
+        if (startupPublish === publish) startupPublish = undefined
+      }
+    }
+    if (!closing) {
+      if (await hasSymlinkComponent(enablement.workspaceRoot, '.scry')) {
+        throw new Error('cannot publish recorder socket through a symlinked .scry directory')
+      }
+      if (!closing) await writeTextAtomic(join(enablement.workspaceRoot, '.scry', 'recorder-socket-path'), `${socketPath}\n`)
+    }
   } catch (error) {
-    if (server.listening) await close()
+    const stoppedBeforeError = closing !== undefined
+    if (server.listening || stoppedBeforeError) await close()
     await removeOwnedMarker(markerPath, instanceId)
+    if (stoppedBeforeError) return handle
     throw error
   }
+  await args.startupAfterListenProbe?.()
+  if (closing) return handle
   await pruneStaleTemps(enablement.dataRoot).catch(() => undefined)
-  if (!closing) summaryWarmup = listRecordSummaries(enablement.dataRoot).catch(() => undefined)
+  if (closing) return handle
+  const autoSeal = await resolveAutoSealQuietThreshold(enablement.dataRoot, env)
+  if (closing) return handle
+  if (autoSeal.testOverride) {
+    await appendRotatingLog(
+      daemonLog,
+      `${new Date().toISOString()} WARN auto-seal test quiet threshold active (${autoSeal.quietMs}ms via ${TEST_AUTO_SEAL_MARKER})`
+    ).catch(() => undefined)
+  }
+  if (closing) return handle
+  summaryWarmup = listRecordSummaries(enablement.dataRoot).catch(() => undefined)
   scheduleIdle()
   scheduleRecovery(true)
-  return { socketPath, closed, close }
+  if (!closing) {
+    startupRecovery = Promise.resolve()
+      .then(() => args.startupRecoveryProbe?.())
+      .then(() => {
+        if (closing) return
+        return recoverRecorder(enablement.workspaceRoot, env, undefined, undefined, {
+          qoderStopRecoveryScheduled: true,
+          shouldStop: () => closing !== undefined,
+          signal: shutdown.signal
+        })
+      })
+      .catch(() => undefined)
+  }
+  return handle
 }
 
 export async function serveRecorderDaemon(args: {
@@ -338,14 +461,23 @@ export async function serveRecorderDaemon(args: {
   socketPath?: string
   env?: NodeJS.ProcessEnv
   idleUpdate?: () => Promise<string | null>
+  startupAfterListenProbe?: () => Promise<void> | void
+  startupRecoveryProbe?: () => Promise<void> | void
+  shutdownDeadlineMs?: number
 }): Promise<void> {
-  const handle = await listenRecorderDaemon(args)
-  await recoverRecorder(args.workspace, args.env, undefined, undefined, { qoderStopRecoveryScheduled: true }).catch(() => undefined)
+  let handle: RecorderDaemonHandle
+  try {
+    handle = await listenRecorderDaemon(args)
+  } catch (error) {
+    if (error instanceof RecorderDaemonStopRequested) return
+    throw error
+  }
   const shutdown = (): void => { void handle.close() }
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
   try {
     await handle.closed
+    await handle.close()
   } finally {
     process.off('SIGTERM', shutdown)
     process.off('SIGINT', shutdown)

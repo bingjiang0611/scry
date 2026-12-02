@@ -25,7 +25,7 @@ export interface SupportBundle {
     | { enabled: false; reason: string }
     | {
         enabled: true
-        health: { droppedEvents: number; orphanEvents: number; pendingCount: number; openTurns: number; staleOpenTurns: number; oldestPendingAgeMs: number; recoveredRecords: number; lastErrorAt: string | null; lastError: string | null }
+        health: { droppedEvents: number; orphanEvents: number; pendingCount: number; openTurns: number; staleOpenTurns: number; oldestPendingAgeMs: number; recoveredRecords: number; deliveryBaselineFailures: number; deliveryCheckpointFailures: number; deliveryCheckpointUnreadableSince: string | null; lastErrorAt: string | null; lastError: string | null }
         store: { ok: boolean; records: number; archivedThrough: number; errors: string[] }
         commitHook: { activation: string; ackedThrough: number | null; notifyBacklog: number | null }
       }
@@ -111,7 +111,7 @@ export async function collectSupportBundle(
   ])
   const activation = await resolveCommitHookActivation(workspaceRoot, enablement.config, env)
   const activated = activation.status === 'trusted' || activation.status === 'host-provided'
-  const notifications = await commitNotificationStatus(enablement.dataRoot, commitHookEnv(activation, env))
+  const notifications = await commitNotificationStatus(enablement.dataRoot, commitHookEnv(activation, env)).catch(() => null)
   const logTail = await readFile(join(enablement.dataRoot, 'logs', 'recorder.log'), 'utf8')
     .then((text) => text.split('\n').filter(Boolean).slice(-LOG_TAIL_LINES).map(redact))
     .catch(() => [])
@@ -128,6 +128,9 @@ export async function collectSupportBundle(
         staleOpenTurns: health.staleOpenTurns,
         oldestPendingAgeMs: health.oldestPendingAgeMs,
         recoveredRecords: health.recoveredRecords,
+        deliveryBaselineFailures: health.deliveryBaselineFailures,
+        deliveryCheckpointFailures: health.deliveryCheckpointFailures,
+        deliveryCheckpointUnreadableSince: health.deliveryCheckpointUnreadableSince ?? null,
         lastErrorAt: health.lastError?.at ?? null,
         lastError: health.lastError ? redact(health.lastError.message) : null
       },
@@ -139,8 +142,8 @@ export async function collectSupportBundle(
       },
       commitHook: {
         activation: activation.status,
-        ackedThrough: activated ? notifications.ackedThrough : null,
-        notifyBacklog: activated ? notifications.notifyBacklog : null
+        ackedThrough: activated ? notifications?.ackedThrough ?? null : null,
+        notifyBacklog: activated ? notifications?.notifyBacklog ?? null : null
       }
     },
     recorderLogTail: logTail

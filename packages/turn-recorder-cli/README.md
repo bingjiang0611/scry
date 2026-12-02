@@ -8,10 +8,10 @@ Scry 的独立本地轮次记录 CLI。Provider 的生命周期 hook 调用它,�
 
 ## 安装与接入
 
-如果你配置的 npm registry 已发布 `0.2.93`，可用以下命令安装。未发布时，请使用发布方提供的同版本 tarball。
+如果你配置的 npm registry 已发布 `0.2.98`，可用以下命令安装。未发布时，请使用发布方提供的同版本 tarball。
 
 ```bash
-npm install -g scry-turn-recorder@0.2.93
+npm install -g scry-turn-recorder@0.2.98
 
 cd /path/to/project      # 必须是 Git 仓库根目录
 scry init                # 自动检测 claude / codex / qoder / opencode
@@ -120,6 +120,7 @@ scry recorder notify-retry --all-dead --workspace "$PWD"
 - [按会话恢复：隔离范围与历史证据限制](docs/scoped-recovery.md)
 - [工具正文、存储容量、归档与性能](docs/storage-and-performance.md)
 - [Commit hook、managed 模式、更新与环境变量](docs/integrations-and-updates.md)
+- [提交回调的投递账本：检查点、换指纹与冷启动](docs/commit-delivery-ledger.md)
 
 ## 多仓库覆盖与诊断
 

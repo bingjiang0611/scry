@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { captureToolContent, isFullToolContentPolicy, sanitizeToolEvents, type ToolContentPolicy } from './tool-content.js'
 import { isOverviewToolErrorEvent } from '../../shared/logical-calls.js'
 import { deriveModelTiming } from '../../shared/model-timing.js'
-import { providerDangerCoverage } from '../../shared/provider.js'
+import { providerDangerCoverage, providerUsageCoverage, type ProviderId } from '../../shared/provider.js'
 import { providerUsageResultEvents } from '../../shared/result-timing.js'
 import { HOOK_DELIVERY_STAGE, type TraceEvent } from '../../shared/trace.js'
 import { limitTurnDiffPatchBytes } from './git.js'
@@ -14,6 +14,7 @@ import { usageFrom } from './aggregate-usage.js'
 import {
   USAGE_BASELINE_MISSING_REASON,
   available,
+  evidenceCodeFields,
   partial,
   unavailable,
   type TurnCompaction,
@@ -27,6 +28,34 @@ function hash(text: string | Uint8Array): string {
 }
 
 type TurnFileStatus = 'succeeded' | 'failed' | 'rejected' | 'unknown'
+
+const READ_ONLY_NON_MUTATING_TOOLS = new Set([
+  'read',
+  'read_file',
+  'view_file',
+  'view_file_outline',
+  'view_code_item',
+  'glob',
+  'grep',
+  'grep_search',
+  'find_by_name',
+  'find',
+  'search',
+  'search_files',
+  'ls',
+  'list_dir',
+  'list_files',
+  'dir',
+  'web_search',
+  'websearch',
+  'web_fetch',
+  'webfetch',
+  'fetch',
+  'todo_read',
+  'todoread',
+  'read_resource',
+  'list_resources'
+])
 
 function fileStatusOf(event: TraceEvent, result: TraceEvent | undefined): TurnFileStatus {
   if (result) {
@@ -155,6 +184,7 @@ function policyOmissionReason(files: Array<{ path: string; change?: string }>): 
 }
 
 export function aggregateTurnEvidence(args: {
+  provider?: ProviderId
   userText?: string
   events: TraceEvent[]
   source?: string
@@ -177,7 +207,8 @@ export function aggregateTurnEvidence(args: {
     args = { ...args, events: sanitizeToolEvents(args.events, args.toolContentPolicy, source) }
   }
   const providerEvent = args.events.find((event) => event.providerId || event.runtimeProvider)
-  const dangerCoverage = providerDangerCoverage(providerEvent?.providerId, providerEvent?.runtimeProvider)
+  const dangerCoverage = providerDangerCoverage(args.provider ?? providerEvent?.providerId, providerEvent?.runtimeProvider)
+  const usageCoverage = providerUsageCoverage(args.provider ?? providerEvent?.providerId, providerEvent?.runtimeProvider)
   const observable = {
     assistant: true,
     tools: true,
@@ -239,9 +270,19 @@ export function aggregateTurnEvidence(args: {
     location.branch !== undefined || location.branchAfter !== undefined
   const isFact = (location: TurnRepositoryLocation): boolean =>
     location.remoteStatus === 'absent' || location.remoteStatus === 'unsupported' || location.branchStatus === 'detached'
+  const isNotSampled = (location: TurnRepositoryLocation): boolean =>
+    location.remoteStatus === 'not_sampled' &&
+    location.branchStatus === 'not_sampled' &&
+    location.commitStatus === 'not_sampled' &&
+    !hasValue(location)
+  const notSampledIndices = new Map<number, TurnRepositoryLocation>()
   const candidates = diffSnapshots.flatMap((diff, index) => {
     const { version: _version, repositoryLocation: rawLocation, ...record } = diff
     const repositoryLocation = normalizeTurnRepositoryLocation(rawLocation)
+    if (repositoryLocation && isNotSampled(repositoryLocation)) {
+      notSampledIndices.set(index, repositoryLocation)
+      return []
+    }
     const wanted = !!record.repoRoot && !!repositoryLocation &&
       (record.files.length > 0 || hasValue(repositoryLocation) || isFact(repositoryLocation))
     return wanted ? [{ index, record, repositoryLocation: repositoryLocation! }] : []
@@ -257,7 +298,7 @@ export function aggregateTurnEvidence(args: {
   }
   const diffs = diffSnapshots.map((diff, index) => {
     const { version: _version, repositoryLocation: _raw, ...record } = diff
-    const repositoryLocation = granted.get(index)
+    const repositoryLocation = granted.get(index) ?? notSampledIndices.get(index)
     return repositoryLocation ? { ...record, repositoryLocation } : record
   })
   const capturedDiffs = diffs.filter((diff) => diff.status === 'captured')
@@ -393,19 +434,19 @@ export function aggregateTurnEvidence(args: {
               'inferred'
             )
           : available(hooks, [source]),
-    // Checked before `observable.usage`: the provider did report cumulative usage, it just cannot be
-    // attributed to this turn, so the generic "not observable" sentence would be wrong here. A
-    // separately reported result event stays authoritative when one exists. Only the fixed sentence
-    // is written: no `omissionCode`, because servers and older readers only accept the diff codes.
     usage: usageBaselineMissing && !usage
-      ? unavailable(USAGE_BASELINE_MISSING_REASON, [source])
+      ? unavailable(USAGE_BASELINE_MISSING_REASON, [source], ['usage_baseline_missing'])
       : !observable.usage
-        ? unavailable('provider usage was not observable', [source])
+        ? usageCoverage === 'unsupported'
+          ? unavailable('provider does not expose usage', [source], ['provider_unsupported'])
+          : unavailable('provider usage was not observable', [source], ['usage_unavailable'])
         : usage
           ? usage.credits || providerUsageResultEvents(args.events).some((event) => event.runtimeMetadata?.usageComplete === false)
             ? partial(usage, [source], 'one or more usage counters have partial coverage; inspect credits and context provenance', usage.contextTokens != null ? usage.contextUsageQuality ?? 'inferred' : 'exact')
             : available(usage, [source], usage.contextTokens != null ? usage.contextUsageQuality ?? 'inferred' : 'exact')
-          : unavailable('no authoritative usage event was captured', [source]),
+          : usageCoverage === 'unsupported'
+            ? unavailable('provider does not expose usage', [source], ['provider_unsupported'])
+            : unavailable('no authoritative usage event was captured', [source], ['usage_unavailable']),
     compactions: available(compactions, [source]),
     ...(modelTiming
       ? {
@@ -425,13 +466,18 @@ export function aggregateTurnEvidence(args: {
                 )
         }
       : {}),
-    files: observable.files
+    files: observable.files || (observable.tools && starts.every((event) => {
+      if (event.isMcp || event.kind !== 'tool') return false
+      if (event.fileOp === 'read') return true
+      const name = (event.tool ?? event.name ?? '').toLowerCase()
+      return READ_ONLY_NON_MUTATING_TOOLS.has(name)
+    }))
       ? available([...fileMap.values()], [source])
       : unavailable('provider file events were not observable', [source]),
     diff: !observable.diff
-      ? unavailable('turn diff capture was disabled or unavailable', [source])
+      ? unavailable('turn diff capture was disabled or unavailable', [source], ['diff_disabled'])
       : diffs.length === 0
-        ? unavailable('turn diff snapshot was not captured', [source])
+        ? unavailable('turn diff snapshot was not captured', [source], ['snapshot_not_captured'])
         : capturedDiffs.length === diffs.length && incompletePatchReasons.size === 0
           ? available(diffs, [source])
         : capturedDiffs.length > 0
@@ -448,7 +494,9 @@ export function aggregateTurnEvidence(args: {
                     (policyReason ? `; ${policyReason}` : ''),
                 'exact',
                 capturedDiffs.length < diffs.length
-                  ? ['snapshot_unavailable']
+                  ? lateWriteBaseline
+                    ? ['baseline_after_turn_start', 'snapshot_unavailable']
+                    : ['snapshot_unavailable']
                   : [
                       ...[...incompletePatchReasons].map(patchOmissionCode),
                       ...(policy?.codes ?? [])
@@ -461,7 +509,16 @@ export function aggregateTurnEvidence(args: {
                 value: diffs,
                 omissionReason: lateWriteBaseline
                   ? 'no repository snapshot was captured; a repository baseline was taken after a write targeting it had started'
-                  : 'no repository snapshot was captured'
+                  : diffs.every(diff => diff.reason === 'not_git')
+                    ? 'workspace is not a Git repository'
+                    : 'no repository snapshot was captured',
+                ...evidenceCodeFields(
+                  lateWriteBaseline
+                    ? ['baseline_after_turn_start', 'snapshot_unavailable']
+                    : diffs.every(diff => diff.reason === 'not_git')
+                      ? ['not_git']
+                      : ['snapshot_unavailable']
+                )
               },
     dangerousOperations: !observable.tools
       ? unavailable('tool evidence was unavailable', [source])

@@ -21,6 +21,9 @@ export interface RecorderHookInput {
   qoderStopRecoveryScheduled?: boolean
   captureMode?: boolean
   ancestryFromPid?: number
+  launchClient?: string
+  hostChain?: import('./host-process.js').HostProcess[]
+  hostChainSource?: import('./runtime-state.js').HostChainSource
 }
 
 export interface RecorderHookResult {
@@ -57,6 +60,28 @@ export function piTranscriptAnchorOf(payload: Record<string, unknown>): PiTransc
   return { beforeEntryId: before === null ? null : before, ...(typeof after === 'string' ? { afterEntryId: after } : {}) }
 }
 
+export interface NativeToolTimestampSummary {
+  totalCalls: number
+  missingTimestampCalls: number
+  earliestCallAt?: string
+}
+
+export function mergeNativeToolTimestamps(
+  left: NativeToolTimestampSummary | undefined,
+  right: NativeToolTimestampSummary | undefined
+): NativeToolTimestampSummary | undefined {
+  if (!left) return right ? { ...right } : undefined
+  if (!right) return { ...left }
+  const earliest = left.earliestCallAt && right.earliestCallAt
+    ? (Date.parse(left.earliestCallAt) <= Date.parse(right.earliestCallAt) ? left.earliestCallAt : right.earliestCallAt)
+    : left.earliestCallAt ?? right.earliestCallAt
+  return {
+    totalCalls: left.totalCalls + right.totalCalls,
+    missingTimestampCalls: left.missingTimestampCalls + right.missingTimestampCalls,
+    ...(earliest ? { earliestCallAt: earliest } : {})
+  }
+}
+
 export interface TranscriptRead {
   stable: boolean
   source?: {
@@ -70,6 +95,9 @@ export interface TranscriptRead {
   observed: boolean
   transcriptUnread?: true
   identityMatched?: boolean
+  isFirstSessionTurn?: boolean
+  providerVersion?: string
+  nativeToolTimestamps?: NativeToolTimestampSummary
   pendingBackgroundTasks?: string[]
   providerTurnId?: string
   complete?: boolean
@@ -265,6 +293,7 @@ export interface CodexRolloutIdentity {
   forkedFromId?: string
   cwd?: string
   agentPath?: string
+  cliVersion?: string
   isSubagent: boolean
 }
 
@@ -280,6 +309,7 @@ export interface ParsedTranscriptTurn {
   observable: TranscriptRead['observable']
   childThreads: Array<{ sessionId: string; parentToolUseId?: string; parentTurnId?: string; name?: string }>
   pendingToolCalls: Set<string>
+  nativeToolTimestamps?: NativeToolTimestampSummary
 }
 
 export interface NormalizedCodexCall {
@@ -311,6 +341,8 @@ export interface QueuedHook {
   uploadEnvironment?: import('./commit-environment.js').UploadEnvironment
   capture?: import('./session-capture-contract.js').SessionCaptureContext
   captureMode?: boolean
+  hostChain?: import('./host-process.js').HostProcess[]
+  hostChainSource?: import('./runtime-state.js').HostChainSource
   arrivedAt: string
 }
 

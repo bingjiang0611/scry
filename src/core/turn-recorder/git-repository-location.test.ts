@@ -8,8 +8,9 @@ import { normalizeTurnDiffSnapshot } from '../../shared/turn-diff'
 import { aggregateTurnEvidence } from './aggregate'
 import { beginGitTurnDiff, finishGitTurnDiff } from './git'
 import {
-  normalizeGitOrigin, readGitRepositoryLocation, readTurnRepositoryRemote, REPOSITORY_REMOTE_RETRY,
-  sampleGitRepositoryLocation, withRepositoryLocation, type GitRepositoryLocation
+  gitRepositoryLocationCacheStats, normalizeGitOrigin, readGitRepositoryLocation, readTurnRepositoryRemote,
+  REPOSITORY_REMOTE_RETRY, resetGitRepositoryLocationCache, sampleGitRepositoryLocation, withRepositoryLocation,
+  type GitRepositoryLocation
 } from './git-repository-location'
 
 vi.mock('./git-repository-location.js', async (importOriginal) => {
@@ -38,7 +39,10 @@ async function sampleNextBoundary(root: string, includeOrigin: boolean): Promise
 describe('Git repository location from disk', () => {
   let root: string
   let oid: string
-  beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'scry-git-location-')) })
+  beforeEach(async () => {
+    resetGitRepositoryLocationCache()
+    root = await mkdtemp(join(tmpdir(), 'scry-git-location-'))
+  })
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
   async function init(separate?: string): Promise<void> {
@@ -143,7 +147,7 @@ describe('Git repository location from disk', () => {
     })
   })
 
-  it('does not spend a second read on a repository the turn did not change', async () => {
+  it('retries a missing origin on an unchanged repository when the start sample missed it', async () => {
     await init()
     await git(root, 'remote', 'add', 'origin', 'git@example.invalid:group/repo.git')
     vi.mocked(sampleGitRepositoryLocation).mockReturnValueOnce(() => ({}))
@@ -152,9 +156,41 @@ describe('Git repository location from disk', () => {
     const snapshot = await finishGitTurnDiff(capture)
     expect(snapshot.files).toEqual([])
     expect(normalizeTurnDiffSnapshot(snapshot)?.repositoryLocation).toEqual({
-      remoteStatus: 'unavailable', branch: 'feature/first', branchStatus: 'observed',
+      remote: 'example.invalid/group/repo', remoteStatus: 'observed',
+      branch: 'feature/first', branchStatus: 'observed',
       commitBefore: oid, commitStatus: 'observed', branchAfter: 'feature/first', commitAfter: oid
     })
+  })
+
+  it('caches unchanged git config origin by mtime and size and invalidates on change', async () => {
+    await init()
+    await git(root, 'remote', 'add', 'origin', 'git@example.invalid:group/first.git')
+    expect(await read(root)).toMatchObject({ remote: 'example.invalid/group/first', remoteStatus: 'observed' })
+    const afterFirst = gitRepositoryLocationCacheStats()
+    expect(afterFirst.misses).toBe(1)
+    expect(afterFirst.hits).toBe(0)
+    expect(await read(root)).toMatchObject({ remote: 'example.invalid/group/first', remoteStatus: 'observed' })
+    const afterSecond = gitRepositoryLocationCacheStats()
+    expect(afterSecond.misses).toBe(1)
+    expect(afterSecond.hits).toBe(1)
+    await git(root, 'remote', 'set-url', 'origin', 'git@example.invalid:group/second-longer-url.git')
+    expect(await read(root)).toMatchObject({ remote: 'example.invalid/group/second-longer-url', remoteStatus: 'observed' })
+    const afterChange = gitRepositoryLocationCacheStats()
+    expect(afterChange.misses).toBe(2)
+  })
+
+  it('reads repository origin without racing when cwd is a clean subdirectory of repoRoot', async () => {
+    await init()
+    await git(root, 'remote', 'add', 'origin', 'git@example.invalid:group/subrepo.git')
+    const sub = join(root, 'packages', 'sub')
+    await writeFile(join(root, 'seed.txt'), 'ok\n')
+    await git(root, 'add', 'seed.txt')
+    await git(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'seed-file')
+    const { mkdir } = await import('node:fs/promises')
+    await mkdir(sub, { recursive: true })
+    const capture = await beginGitTurnDiff(sub)
+    expect(capture.repositoryStart?.remote).toBe('example.invalid/group/subrepo')
+    expect(capture.repositoryStart?.remoteStatus).toBe('observed')
   })
 
   it('does not retry an origin the start read already proved absent', async () => {

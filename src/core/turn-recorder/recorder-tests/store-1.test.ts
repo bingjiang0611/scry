@@ -71,9 +71,9 @@ export function registerSuite13(): void {
 
   it('records 作为 durable outbox，只向 callback 发送无敏感字段的提交通知', async () => {
     const root = await workspace()
-    await completeTurn(root, 'notify-safe', 'do not leak this prompt')
     const hook = await commitHook(root)
     const env = { ...process.env, SCRY_RECORDER_COMMIT_HOOK: hook.path }
+    await completeTurn(root, 'notify-safe', 'do not leak this prompt', env)
 
     await expect(drainCommitNotifications(join(root, '.scry'), env)).resolves.toEqual({ delivered: 1, pending: 0, truncated: false })
     const notification = JSON.parse((await readFile(hook.capture, 'utf8')).trim()) as Record<string, unknown>
@@ -95,9 +95,9 @@ export function registerSuite13(): void {
 
   it('callback 失败时保留未 ACK sequence，成功重试后推进 ACK', async () => {
     const root = await workspace()
-    await completeTurn(root, 'notify-retry')
     const failed = await commitHook(root, 1)
     const base = { ...process.env, SCRY_RECORDER_COMMIT_HOOK: failed.path }
+    await completeTurn(root, 'notify-retry', undefined, base)
 
     await expect(drainCommitNotifications(join(root, '.scry'), base))
       .resolves.toEqual({ delivered: 0, pending: 1, truncated: false })
@@ -133,10 +133,10 @@ export function registerSuite13(): void {
     }
   ])('callback diagnostics preserve pending work: $name', async ({ source, expected }) => {
     const root = await workspace()
-    await completeTurn(root, 'diagnostic')
     const hook = await commitHook(root)
     await writeFile(hook.path, source)
     const env = { PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path }
+    await completeTurn(root, 'diagnostic', undefined, env)
     const dataRoot = join(root, '.scry')
 
     await expect(drainCommitNotifications(dataRoot, env))
@@ -157,10 +157,10 @@ export function registerSuite13(): void {
 
   it('callback diagnostics distinguish the real deadline from an ordinary signal', async () => {
     const root = await workspace()
-    await completeTurn(root, 'diagnostic-timeout')
     const hook = await commitHook(root)
     await writeFile(hook.path, '#!/bin/sh\ncat >/dev/null\nexec sleep 60\n')
     const dataRoot = join(root, '.scry')
+    await completeTurn(root, 'diagnostic-timeout', undefined, { PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path })
     await expect(drainCommitNotifications(dataRoot, {
       PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path
     })).resolves.toEqual({ delivered: 0, pending: 1, truncated: false })
@@ -175,8 +175,6 @@ export function registerSuite13(): void {
 
   it('通知身份不一致只使 ACK 不适用，不能解释同一身份下 callback 不 ACK', async () => {
     const root = await workspace()
-    await completeTurn(root, 'identity-1')
-    await completeTurn(root, 'identity-2')
     const hook = await commitHook(root)
     const failure = join(root, 'fail-callback')
     const hookSource = `#!/bin/sh\ncat >> ${JSON.stringify(hook.capture)}\n[ ! -f ${JSON.stringify(failure)} ] || exit 7\nexit 0\n`
@@ -191,6 +189,8 @@ export function registerSuite13(): void {
     const env = { PATH: '/usr/bin:/bin', SCRY_GRANT_DIR: join(root, 'grants') }
     const activate = () => resolveCommitHookActivation(root, location.config, env)
     const configured = commitHookEnv(await activate(), env)
+    await completeTurn(root, 'identity-1', undefined, configured)
+    await completeTurn(root, 'identity-2', undefined, configured)
     const dataRoot = join(root, '.scry')
     const statePath = commitAckPath(root, configured.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT)
 
@@ -224,20 +224,23 @@ export function registerSuite13(): void {
     expect(await readFile(statePath, 'utf8')).toBe(failedState)
   })
 
-  it('independent hook identities retain their own ACK across successful alternating deliveries', async () => {
+  it('a hook identity that appears later continues from the earlier ACK and both deliver new records', async () => {
     const root = await workspace()
-    await completeTurn(root, 'identity-a')
-    await completeTurn(root, 'identity-b')
     const hook = await commitHook(root)
     const dataRoot = join(root, '.scry')
     const a = { PATH: '/usr/bin:/bin', SCRY_RECORDER_COMMIT_HOOK: hook.path, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'cli-bundle' }
     const b = { ...a, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'sha256:app-bundle' }
+    await completeTurn(root, 'identity-a', undefined, a)
+    await completeTurn(root, 'identity-b', undefined, a)
     await expect(drainCommitNotifications(dataRoot, a)).resolves.toMatchObject({ delivered: 2, pending: 0 })
-    await expect(drainCommitNotifications(dataRoot, b, { maxRecords: 1 })).resolves.toMatchObject({ delivered: 1, pending: 1 })
     await expect(commitNotificationStatus(dataRoot, a)).resolves.toEqual({ ackedThrough: 2, notifyBacklog: 0 })
-    await expect(commitNotificationStatus(dataRoot, b)).resolves.toEqual({ ackedThrough: 1, notifyBacklog: 1 })
-    await expect(drainCommitNotifications(dataRoot, a)).resolves.toMatchObject({ delivered: 0, pending: 0 })
+    await expect(commitNotificationStatus(dataRoot, b)).resolves.toEqual({ ackedThrough: null, notifyBacklog: 2 })
+    await completeTurn(root, 'identity-c', undefined, b)
+    await expect(commitNotificationStatus(dataRoot, b)).resolves.toEqual({ ackedThrough: 2, notifyBacklog: 1 })
+    await expect(drainCommitNotifications(dataRoot, a, { maxRecords: 1 })).resolves.toMatchObject({ delivered: 1, pending: 0 })
     await expect(drainCommitNotifications(dataRoot, b)).resolves.toMatchObject({ delivered: 1, pending: 0 })
+    await expect(commitNotificationStatus(dataRoot, a)).resolves.toEqual({ ackedThrough: 3, notifyBacklog: 0 })
+    await expect(commitNotificationStatus(dataRoot, b)).resolves.toEqual({ ackedThrough: 3, notifyBacklog: 0 })
     expect((await readFile(hook.capture, 'utf8')).trim().split('\n')).toHaveLength(4)
   })
 }

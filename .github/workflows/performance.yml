@@ -51,8 +51,8 @@ jobs:
           mkdir -p performance-results
           printf '%s\n' 'Dependency installation started; absent measurements are not a pass.' > performance-results/install-status.txt
           cp candidate/.npmrc baseline/.npmrc
-          (cd baseline && npm ci --ignore-scripts) 2>&1 | tee performance-results/baseline-install.log
-          (cd candidate && npm ci --ignore-scripts) 2>&1 | tee performance-results/candidate-install.log
+          (cd baseline && npm ci --ignore-scripts && npm rebuild better-sqlite3) 2>&1 | tee performance-results/baseline-install.log
+          (cd candidate && npm ci --ignore-scripts && npm rebuild better-sqlite3) 2>&1 | tee performance-results/candidate-install.log
       - name: Check coverage map and feedback contracts
         working-directory: candidate
         run: |

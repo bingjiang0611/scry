@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProviderId } from '../../shared/provider.js'
 import type { TraceEvent } from '../../shared/trace.js'
-import { partial, unavailable, type TurnEvidence, type TurnRole } from '../../shared/turn-record.js'
+import { evidenceReasonCodes, partial, unavailable, type ReasonCode, type TurnEvidence, type TurnRole } from '../../shared/turn-record.js'
 import { readJson, writeJsonAtomic } from './io.js'
 import {
   recorderOpenPath as openPath, recorderSessionRoot as sessionRoot, recorderStatePath as statePath, recorderTurnRoot as turnRoot,
@@ -15,7 +15,7 @@ import {
   type RecorderHookInput, type RecorderHookResult, type TranscriptRead
 } from './recorder-contracts.js'
 import { beginOpenTurn, degradeEvidenceSections, storeLifecycleEvent } from './recorder-turn-state.js'
-import { hostProcessChain } from './host-process.js'
+import { hostProcessChain, validHostChain } from './host-process.js'
 import { degradeUnmatchedIdentity, emptyTranscript, retainedWindowTranscript } from './recorder-transcript-background.js'
 import { resumeAfterStorage, snapshotSessionNetDiff } from './git.js'
 import { segmentFreeze } from './recorder-segment-diff.js'
@@ -56,6 +56,7 @@ export async function holdSeal(
     const started = Date.now()
     try {
       const snapshot = await snapshotSessionNetDiff({ ...capture, opChain: undefined, finishPromise: undefined }, undefined, {
+        deferRepositoryLocation: true,
         patchExcludeBasenames: enablement.config.capture.patchExcludeBasenames,
         diffExclude: [...(enablement.config.capture.diffExclude ?? []), ...(open.capture?.diffExclude ?? [])],
         completePatches: true,
@@ -140,6 +141,13 @@ export async function beginContinuationTurn(
   const transcriptPath = transcriptPathOf(payload) ?? previous.transcriptPath
   const requestSetId = stringAt(payload, 'request_set_id', 'requestSetId')
   const providerTurnId = providerTurnIdOf(payload, provider)
+  const explicitHost = validHostChain(input.hostChain)
+  const host = explicitHost ?? (input.ancestryFromPid ? await hostProcessChain(input.ancestryFromPid, { provider }) : undefined)
+  const hostSource = explicitHost
+    ? (input.hostChainSource ?? 'explicit')
+    : host?.length
+      ? 'provider-truncated' as const
+      : undefined
   const open = await beginOpenTurn(
     enablement, provider, sessionId, event, payload,
     false, false, input.uploadEnvironment, input.capture,
@@ -151,7 +159,9 @@ export async function beginContinuationTurn(
       ...(previous.providerTurnId ? { providerTurnId: previous.providerTurnId } : {}),
       ...(requestSetId ? { requestSetId } : {})
     },
-    input.ancestryFromPid ? await hostProcessChain(input.ancestryFromPid) : undefined
+    host,
+    input.launchClient,
+    hostSource
   )
   if (transcriptPath && open.transcriptPath !== transcriptPath) {
     open.transcriptPath = transcriptPath
@@ -206,10 +216,10 @@ export function applyContinuationEvidence(
     const reason = [evidence.diff.omissionReason, `${CONTINUATION_NO_BASELINE_REASON}: ${missing.join(', ')}`]
       .filter(Boolean)
       .join('; ')
+    const codes = [...evidenceReasonCodes(evidence.diff), 'continuation_no_baseline' as const]
     evidence.diff = evidence.diff.status === 'partial' && evidence.diff.value
-      ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact',
-          [...(evidence.diff.omissionCodes ?? []), 'continuation_no_baseline'])
-      : unavailable(reason, evidence.diff.source)
+      ? partial(evidence.diff.value, evidence.diff.source, reason, 'exact', codes)
+      : unavailable(reason, evidence.diff.source, codes)
   }
   if (!ownsRows) {
     degradeEvidenceSections(
@@ -253,7 +263,8 @@ export function applyForcedEvidence(
   identityUnmatched: boolean,
   unmatchedReason: string | undefined,
   retainedWindow: boolean,
-  diffCapturesReady: boolean
+  diffCapturesReady: boolean,
+  forcedSealCode: ReasonCode = 'forced_seal'
 ): void {
   if (forcedReason) {
     degradeEvidenceSections(
@@ -262,12 +273,20 @@ export function applyForcedEvidence(
         ? `${forcedReason}; the transcript no longer contains this turn, so only lifecycle-hook evidence remains`
         : forcedReason
     )
-    evidence.diff = unavailable(`${forcedReason}; the turn diff baseline spans that window and cannot be attributed to this turn`)
+    evidence.diff = unavailable(
+      `${forcedReason}; the turn diff baseline spans that window and cannot be attributed to this turn`,
+      evidence.diff.source,
+      [forcedSealCode]
+    )
   }
   if (!identityUnmatched) return
   degradeUnmatchedIdentity(evidence, unmatchedReason!, retainedWindow)
   if (diffCapturesReady) {
-    evidence.diff = unavailable(`${unmatchedReason!}; the Git baseline may include work after the unmatched turn boundary`)
+    evidence.diff = unavailable(
+      `${unmatchedReason!}; the Git baseline may include work after the unmatched turn boundary`,
+      evidence.diff.source,
+      ['transcript_unmatched']
+    )
   }
 }
 

@@ -14,7 +14,7 @@ export type EvidenceStatus = 'available' | 'partial' | 'disabled' | 'unavailable
  * human sentence; a code is what a platform, a test or a dashboard matches on, so it must not be
  * parsed out of text.
  */
-export const DIFF_OMISSION_CODES = [
+export const LEGACY_DIFF_OMISSION_CODES = [
   'baseline_after_turn_start',
   'continuation_no_baseline',
   'diff_exclude',
@@ -28,27 +28,47 @@ export const DIFF_OMISSION_CODES = [
   'snapshot_unavailable'
 ] as const
 
-/** Why a `usage` section has no value even though the provider did report usage. */
-export const USAGE_OMISSION_CODES = ['usage_baseline_missing'] as const
+export const DIFF_OMISSION_CODES = LEGACY_DIFF_OMISSION_CODES
 
-export const OMISSION_CODES = [...DIFF_OMISSION_CODES, ...USAGE_OMISSION_CODES] as const
+export const DIFF_REASON_CODES = [
+  ...LEGACY_DIFF_OMISSION_CODES,
+  'diff_disabled',
+  'not_git',
+  'discovery_depth_limited',
+  'snapshot_not_captured',
+  'forced_seal',
+  'transcript_unmatched',
+  'transcript_unavailable',
+  'initialization_interrupted',
+  'outside_workspace_write'
+] as const
 
-/**
- * Codes this build is allowed to write into a record. Knowing a code is not permission to write it:
- * every reader that can open the same `.scry/records` has to tolerate it first, because a reader
- * with an older whitelist rejects the whole record and its hook path parses every record.
- *
- * Removing a code from this set needs no coordination. Adding one needs all of these readers on a
- * tolerant build first:
- * - desktop-bundled CLI (`Scry.app/Contents/Resources/scry-cli`) ≥ 0.2.87, ships with the app;
- * - CodeLens runtime recorder/uploader (`@ali/scry-turn-recorder`) ≥ 0.2.87, pinned by CodeLens;
- * - standalone global CLI (`@ali/scry-turn-recorder` / `scry`) ≥ 0.2.87.
- * `usage_baseline_missing` stays out of this set until then; `commitRecord` refuses it.
- */
-export const WRITABLE_OMISSION_CODES = DIFF_OMISSION_CODES
+export const USAGE_OMISSION_CODES = [
+  'usage_baseline_missing',
+  'provider_unsupported',
+  'usage_unavailable'
+] as const
 
-export type DiffOmissionCode = (typeof DIFF_OMISSION_CODES)[number]
-export type UsageOmissionCode = (typeof USAGE_OMISSION_CODES)[number]
+export const USAGE_REASON_CODES = USAGE_OMISSION_CODES
+
+export const SEAL_REASON_CODES = ['superseded_seal_failed'] as const
+
+export const REASON_CODES = [...DIFF_REASON_CODES, ...USAGE_REASON_CODES, ...SEAL_REASON_CODES] as const
+
+export const OMISSION_CODES = REASON_CODES
+
+export const WRITABLE_OMISSION_CODES = LEGACY_DIFF_OMISSION_CODES
+
+export const WRITABLE_REASON_CODES = REASON_CODES
+
+export const OMISSION_CODES_READ_LIMIT = 16
+export const REASON_CODES_READ_LIMIT = 32
+
+export type LegacyDiffOmissionCode = (typeof LEGACY_DIFF_OMISSION_CODES)[number]
+export type DiffOmissionCode = (typeof DIFF_REASON_CODES)[number]
+export type SealReasonCode = (typeof SEAL_REASON_CODES)[number]
+export type UsageOmissionCode = (typeof USAGE_REASON_CODES)[number]
+export type ReasonCode = (typeof REASON_CODES)[number]
 export type OmissionCode = (typeof OMISSION_CODES)[number]
 
 export interface Evidence<T> {
@@ -62,6 +82,7 @@ export interface Evidence<T> {
    * `usage` write this; other sections still carry the sentence alone.
    */
   omissionCodes?: OmissionCode[]
+  reasonCodes?: ReasonCode[]
 }
 
 export type TurnCallStatus = 'started' | 'success' | 'failed' | 'cancelled' | 'unknown'
@@ -314,12 +335,23 @@ export interface TurnRole {
   reviewedSessionId?: string
 }
 
-export type TurnEndReason =
-  | 'provider_terminal'
-  | 'session_end'
-  | 'run_ended'
-  | 'superseded_by_next_turn'
-  | 'expired'
+export const WRITABLE_TURN_END_REASONS = [
+  'provider_terminal',
+  'session_end',
+  'run_ended',
+  'superseded_by_next_turn',
+  'expired'
+] as const
+
+export type KnownTurnEndReason = (typeof WRITABLE_TURN_END_REASONS)[number]
+export type TurnEndReason = KnownTurnEndReason | (string & {})
+
+export const WRITABLE_TURN_END_CAUSES = [
+  'host_exited'
+] as const
+
+export type KnownTurnEndCause = (typeof WRITABLE_TURN_END_CAUSES)[number]
+export type TurnEndCause = KnownTurnEndCause | (string & {})
 
 export type TurnCompletedAtSource =
   | 'provider_transcript'
@@ -330,6 +362,7 @@ export type TurnCompletedAtSource =
 
 export interface TurnTermination {
   reason: TurnEndReason
+  cause?: TurnEndCause
   completedAtSource: TurnCompletedAtSource
   observedAt?: string
 }

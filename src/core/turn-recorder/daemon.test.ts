@@ -22,6 +22,9 @@ afterEach(async () => {
 async function workspace(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'scry-daemon-test-'))
   roots.push(root)
+  const socketDir = join(tmpdir(), `${basename(root)}-sock`)
+  socketDirs.push(socketDir)
+  await mkdir(socketDir, { recursive: true })
   await writeFile(join(root, 'scry.config.json'), JSON.stringify({
     schemaVersion: 1,
     enabled: true,
@@ -34,7 +37,7 @@ async function workspace(): Promise<string> {
 }
 
 function socketPath(root: string): string {
-  return join(tmpdir(), `${basename(root)}.sock`)
+  return join(tmpdir(), `${basename(root)}-sock`, 'recorder.sock')
 }
 
 function manualRecoveryTimeouts(): {
@@ -110,6 +113,9 @@ describe('turn recorder daemon', () => {
       await expect(timeouts.fireNext()).resolves.toBeGreaterThan(0)
       expect(await readFile(join(dir, 'logs', 'daemon.log'), 'utf8')).toContain(`injected ${failure} recovery failure`)
       expect(await recorderDaemonStatus(root, env)).toMatchObject({ running: true })
+      await expect(sendRecorderDaemonHook({ workspace: root, provider: 'pi', event: 'Stop', env,
+        payload: { session_id: 'recovery-error', assistant_response: 'still recording' } })).resolves.toMatchObject({ ok: true })
+      expect(await listRecords(join(root, '.scry'))).toHaveLength(1)
     } finally {
       await daemon.close()
     }

@@ -3,7 +3,7 @@ import { lstat, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { parseTranscriptToTurns } from '../../main/normalize.js'
 import type { TraceEvent } from '../../shared/trace.js'
-import type { TranscriptRead } from './recorder-contracts.js'
+import { mergeNativeToolTimestamps, type NativeToolTimestampSummary, type TranscriptRead } from './recorder-contracts.js'
 import { readTranscriptWindow, transcriptIdentity } from './recorder-transcript-io.js'
 
 const MAX_FILE_BYTES = 256 * 1024
@@ -48,9 +48,11 @@ export async function qoderSidecarEvents(args: {
   complete: boolean
   observable: TranscriptRead['observable']
   truncations: SidecarTruncation[]
+  nativeToolTimestamps?: NativeToolTimestampSummary
 }> {
   const events: TraceEvent[] = []
   const truncations: SidecarTruncation[] = []
+  let nativeToolTimestamps: NativeToolTimestampSummary | undefined
   const observable = { tools: false, skills: false, mcps: false, hooks: false, usage: false, files: false, errors: false }
   if (!args.agentToolUseIds.size) return { events, complete: true, observable, truncations }
   const { sessionId, cwd } = args
@@ -145,6 +147,9 @@ export async function qoderSidecarEvents(args: {
       newId: () => `qoder-sidecar-${randomUUID()}`, now: () => new Date().toISOString()
     })
     if (!turns.length) { complete = false; continue }
+    for (const sideTurn of turns) {
+      nativeToolTimestamps = mergeNativeToolTimestamps(nativeToolTimestamps, sideTurn.nativeToolTimestamps)
+    }
     for (const event of turns.flatMap(turn => turn.items)) {
       if (event.kind === 'harness' && ['result', 'credit_usage'].includes(event.stage)) continue
       if (event.kind === 'agent') complete = false
@@ -172,5 +177,5 @@ export async function qoderSidecarEvents(args: {
       observable.errors ||= event.isError === true
     }
   }
-  return { events, complete, observable, truncations }
+  return { events, complete, observable, truncations, ...(nativeToolTimestamps ? { nativeToolTimestamps } : {}) }
 }

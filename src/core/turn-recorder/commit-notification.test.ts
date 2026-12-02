@@ -18,17 +18,17 @@ it.each(['drain', 'redeliver'] as const)('%s binds schema v2 to exact file bytes
   const env = { HOME: root, PATH: process.env.PATH }
   await writeFile(join(root, 'scry.config.json'), JSON.stringify({ schemaVersion: 1, enabled: true, workspaceId: 'notification-fixture',
     dataDir: '.custom-records', capture: { diff: false } }))
-  for (const event of ['UserPromptSubmit', 'Stop']) await handleRecorderHook({ workspace: root, provider: 'pi', event, env,
+  const capture = join(root, 'notification.json')
+  const hook = join(root, 'capture.cjs')
+  await writeFile(hook, `#!${process.execPath}\nconst fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(capture)}, fs.readFileSync(0))\n`, { mode: 0o700 })
+  const hookEnv = { ...env, SCRY_RECORDER_COMMIT_HOOK: hook }
+  for (const event of ['UserPromptSubmit', 'Stop']) await handleRecorderHook({ workspace: root, provider: 'pi', event, env: hookEnv, deferDelivery: true,
     payload: { session_id: 'notification', prompt: 'private fixture prompt', ...(event === 'Stop' ? { assistant_response: 'done' } : {}) } })
   const [name] = await readdir(join(dataRoot, 'records'))
   const path = join(dataRoot, 'records', name)
   const record = JSON.parse(await readFile(path, 'utf8'))
   const bytes = Buffer.from(JSON.stringify(record, null, 4) + '\n\n')
   await writeFile(path, bytes)
-  const capture = join(root, 'notification.json')
-  const hook = join(root, 'capture.cjs')
-  await writeFile(hook, `#!${process.execPath}\nconst fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(capture)}, fs.readFileSync(0))\n`, { mode: 0o700 })
-  const hookEnv = { ...env, SCRY_RECORDER_COMMIT_HOOK: hook }
   if (mode === 'drain') await expect(drainCommitNotifications(dataRoot, hookEnv)).resolves.toMatchObject({ delivered: 1 })
   else await expect(redeliverLatestCommitNotification(dataRoot, hookEnv)).resolves.toMatchObject({ delivered: true })
   const notification = JSON.parse(await readFile(capture, 'utf8'))
@@ -36,5 +36,5 @@ it.each(['drain', 'redeliver'] as const)('%s binds schema v2 to exact file bytes
     recordId: record.recordId, sequence: 1, recordPath: `records/${name}`, sha256: createHash('sha256').update(bytes).digest('hex') })
   expect(JSON.stringify(notification)).not.toContain('private fixture prompt')
   expect(await readFile(join(dataRoot, notification.recordPath))).toEqual(bytes)
-  expect((await commitNotificationStatus(dataRoot, hookEnv)).ackedThrough).toBe(mode === 'drain' ? 1 : null)
+  expect((await commitNotificationStatus(dataRoot, hookEnv)).ackedThrough).toBe(mode === 'drain' ? 1 : 0)
 }, 15_000)

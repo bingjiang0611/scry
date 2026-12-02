@@ -3,7 +3,8 @@ import { lstat, open } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { TurnDiffSnapshot } from '../../shared/turn-diff.js'
 import {
-  isRepositoryBranch, isRepositoryCommit, isRepositoryRemote, TURN_REPOSITORY_LOCATION_LIMITS,
+  isRepositoryBranch, isRepositoryCommit, isRepositoryRemote, NOT_SAMPLED_REPOSITORY_LOCATION,
+  TURN_REPOSITORY_LOCATION_LIMITS,
   type RepositoryBranchStatus, type RepositoryCommitStatus, type RepositoryRemoteStatus,
   type TurnRepositoryLocation
 } from '../../shared/turn-repository-location.js'
@@ -11,6 +12,23 @@ import {
 const SMALL_FILE_BYTES = 4096
 const CONFIG_BYTES = 64 * 1024
 const PACKED_REFS_BYTES = 256 * 1024
+const ORIGIN_CACHE_MAX = 512
+
+type OriginResult = { remote?: string; remoteStatus: 'observed' | 'absent' | 'unsupported' }
+type CachedOrigin = { mtimeMs: number; size: number; ino: number; result: OriginResult }
+const originCache = new Map<string, CachedOrigin>()
+let originCacheHits = 0
+let originCacheMisses = 0
+
+export function resetGitRepositoryLocationCache(): void {
+  originCache.clear()
+  originCacheHits = 0
+  originCacheMisses = 0
+}
+
+export function gitRepositoryLocationCacheStats(): { hits: number; misses: number; size: number } {
+  return { hits: originCacheHits, misses: originCacheMisses, size: originCache.size }
+}
 
 /** `git status --branch` reports this literal branch head when HEAD holds a commit. */
 export const DETACHED_BRANCH_HEAD = '(detached)'
@@ -137,6 +155,65 @@ async function gitDirsOf(repoRoot: string, deadline: number): Promise<{ gitDir: 
   return { gitDir, commonDir: common === null ? gitDir : resolve(gitDir, common.trim()) }
 }
 
+function storeCachedOrigin(configPath: string, entry: CachedOrigin): void {
+  if (originCache.has(configPath)) originCache.delete(configPath)
+  else if (originCache.size >= ORIGIN_CACHE_MAX) {
+    const oldest = originCache.keys().next().value
+    if (oldest !== undefined) originCache.delete(oldest)
+  }
+  originCache.set(configPath, entry)
+}
+
+async function readConfigOrigin(
+  configPath: string,
+  deadline: number
+): Promise<{ remote?: string; remoteStatus: RepositoryRemoteStatus }> {
+  if (Date.now() >= deadline) return { remoteStatus: 'unavailable' }
+  let statInfo
+  try {
+    statInfo = await lstat(configPath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      originCache.delete(configPath)
+      return { remoteStatus: 'absent' }
+    }
+    return { remoteStatus: 'unavailable' }
+  }
+  if (!statInfo.isFile() || statInfo.size > CONFIG_BYTES || Date.now() >= deadline) {
+    return { remoteStatus: 'unavailable' }
+  }
+  const cached = originCache.get(configPath)
+  if (cached && cached.mtimeMs === statInfo.mtimeMs && cached.size === statInfo.size && cached.ino === statInfo.ino) {
+    originCacheHits++
+    return { ...cached.result }
+  }
+  originCacheMisses++
+  try {
+    const file = await open(configPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const info = await file.stat()
+      if (!info.isFile() || info.size > CONFIG_BYTES || Date.now() >= deadline) return { remoteStatus: 'unavailable' }
+      const buffer = Buffer.alloc(info.size + 1)
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
+      if (bytesRead !== info.size || Date.now() >= deadline) return { remoteStatus: 'unavailable' }
+      const origin = readOrigin(buffer.subarray(0, bytesRead).toString('utf8'))
+      const result: OriginResult = origin.remote
+        ? { remote: origin.remote, remoteStatus: 'observed' }
+        : { remoteStatus: origin.status }
+      storeCachedOrigin(configPath, { mtimeMs: info.mtimeMs, size: info.size, ino: info.ino, result })
+      return { ...result }
+    } finally {
+      await file.close()
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      originCache.delete(configPath)
+      return { remoteStatus: 'absent' }
+    }
+    return { remoteStatus: 'unavailable' }
+  }
+}
+
 export async function readGitRepositoryLocation(
   repoRoot: string, deadline: number, includeOrigin: boolean, publish: (evidence: GitRepositoryLocation) => void
 ): Promise<void> {
@@ -146,11 +223,8 @@ export async function readGitRepositoryLocation(
   const { gitDir, commonDir } = dirs
   await Promise.all([
     readHead(gitDir, commonDir, deadline, publish),
-    includeOrigin ? readSmallFile(join(commonDir, 'config'), CONFIG_BYTES, deadline).then(config => {
-      if (config === undefined) return publish({ remoteStatus: 'unavailable' })
-      if (config === null) return publish({ remoteStatus: 'absent' })
-      const origin = readOrigin(config)
-      publish(origin.remote ? { remote: origin.remote, remoteStatus: 'observed' } : { remoteStatus: origin.status })
+    includeOrigin ? readConfigOrigin(join(commonDir, 'config'), deadline).then(origin => {
+      publish(origin)
     }) : undefined
   ])
 }
@@ -198,13 +272,116 @@ export async function readTurnRepositoryRemote(
     if (Date.now() >= deadline) return { remoteStatus: 'unavailable' as const }
     const dirs = await gitDirsOf(repoRoot, deadline)
     if (!dirs) return { remoteStatus: 'unavailable' as const }
-    const config = await readSmallFile(join(dirs.commonDir, 'config'), CONFIG_BYTES, deadline)
-    if (config === undefined) return { remoteStatus: 'unavailable' as const }
-    if (config === null) return { remoteStatus: 'absent' as const }
-    const origin = readOrigin(config)
-    return origin.remote ? { remote: origin.remote, remoteStatus: 'observed' as const } : { remoteStatus: origin.status }
+    return readConfigOrigin(join(dirs.commonDir, 'config'), deadline)
   })
   return result ?? { remoteStatus: 'unavailable' }
+}
+
+export async function retryMissingRepositoryRemotes(
+  snapshots: TurnDiffSnapshot[],
+  turnDeadline: number
+): Promise<TurnDiffSnapshot[]> {
+  const candidates = snapshots
+    .map((snapshot, index) => ({ snapshot, index }))
+    .filter(({ snapshot }) =>
+      snapshot.status === 'captured' &&
+      !!snapshot.repoRoot &&
+      snapshot.repositoryLocation?.remoteStatus === 'unavailable'
+    )
+    .sort((left, right) => Number(right.snapshot.files.length > 0) - Number(left.snapshot.files.length > 0) || left.index - right.index)
+  if (candidates.length === 0) return snapshots
+  const next = [...snapshots]
+  await Promise.all(candidates.map(async ({ snapshot, index }) => {
+    const retried = await readTurnRepositoryRemote(snapshot.repoRoot!, turnDeadline)
+    if (retried.remoteStatus === 'unavailable' && !retried.remote) return
+    next[index] = {
+      ...snapshot,
+      repositoryLocation: {
+        ...snapshot.repositoryLocation,
+        ...(retried.remote ? { remote: retried.remote } : {}),
+        remoteStatus: retried.remote ? 'observed' : retried.remoteStatus
+      }
+    }
+  }))
+  return next
+}
+
+async function readRepositoryLocationIsolated(
+  repoRoot: string,
+  timeoutMs: number
+): Promise<GitRepositoryLocation> {
+  const location: GitRepositoryLocation = {}
+  const deadline = Date.now() + timeoutMs
+  let timer: NodeJS.Timeout | undefined
+  try {
+    await Promise.race([
+      readGitRepositoryLocation(repoRoot, deadline, true, evidence => {
+        Object.assign(location, evidence)
+      }).catch(() => undefined),
+      new Promise<void>((resolvePromise) => {
+        timer = setTimeout(resolvePromise, timeoutMs)
+        timer.unref()
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+  return location
+}
+
+export async function populateChangedRepositoryLocations(
+  snapshots: TurnDiffSnapshot[],
+  startByRepo: ReadonlyMap<string, GitRepositoryStart>,
+  options: {
+    maxRepositories?: number
+    perRepositoryMs?: number
+    pool?: number
+    readLocation?: (repoRoot: string, timeoutMs: number) => Promise<GitRepositoryLocation>
+  } = {}
+): Promise<TurnDiffSnapshot[]> {
+  const limit = options.maxRepositories ?? TURN_REPOSITORY_LOCATION_LIMITS.repositories
+  const perRepoMs = options.perRepositoryMs ?? REPOSITORY_REMOTE_RETRY.perRepositoryMs
+  const poolSize = Math.max(1, options.pool ?? REPOSITORY_REMOTE_RETRY.pool)
+  const readLocation = options.readLocation ?? readRepositoryLocationIsolated
+  const next = [...snapshots]
+  const changedIndices: number[] = []
+  for (let index = 0; index < snapshots.length; index++) {
+    const snapshot = snapshots[index]
+    if (snapshot.status !== 'captured') continue
+    if (snapshot.files.length > 0 && snapshot.repoRoot) {
+      changedIndices.push(index)
+    } else {
+      next[index] = { ...snapshot, repositoryLocation: { ...NOT_SAMPLED_REPOSITORY_LOCATION } }
+    }
+  }
+  const selected = changedIndices.slice(0, limit)
+  for (const index of changedIndices.slice(limit)) {
+    next[index] = { ...snapshots[index], repositoryLocation: { ...NOT_SAMPLED_REPOSITORY_LOCATION } }
+  }
+  if (selected.length === 0) return next
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < selected.length) {
+      const index = selected[cursor++]
+      const snapshot = snapshots[index]
+      const repoRoot = snapshot.repoRoot!
+      const start = startByRepo.get(snapshot.requestedRoot ?? '') ?? startByRepo.get(repoRoot)
+      const observed = await readLocation(repoRoot, perRepoMs).catch(() => ({} as GitRepositoryLocation))
+      const before: GitRepositoryLocation = {
+        ...(observed.remote ? { remote: observed.remote } : {}),
+        ...(observed.remoteStatus ? { remoteStatus: observed.remoteStatus } : {})
+      }
+      const after: GitRepositoryHead | undefined = observed.branch !== undefined || observed.commit !== undefined
+        ? {
+            ...(observed.branch !== undefined ? { branch: observed.branch } : {}),
+            ...(observed.commit ? { commit: observed.commit } : {})
+          }
+        : undefined
+      next[index] = withRepositoryLocation(snapshot, before, after, start)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(poolSize, selected.length) }, () => worker()))
+  return next
 }
 
 /** The HEAD and branch head this capture's own `git status` read, independent of the location sample. */

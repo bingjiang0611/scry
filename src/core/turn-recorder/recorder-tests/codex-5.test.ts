@@ -107,6 +107,7 @@ export function registerCodexUsageBaselineSuite(): void {
     expect(records[0].usage.quality).toBe('unavailable')
     expect(records[0].usage.value).toBeUndefined()
     expect(records[0].usage.omissionCodes).toBeUndefined()
+    expect(records[0].usage.reasonCodes).toEqual(['usage_baseline_missing'])
     expect(records[0].usage.omissionReason).toBe(USAGE_BASELINE_MISSING_REASON)
     expect(records[1].usage.status).toBe('available')
     expect(records[1].usage.value).toEqual(expect.objectContaining({ inputTokens: 100, outputTokens: 100 }))
@@ -191,6 +192,7 @@ export function registerCodexUsageBaselineSuite(): void {
     expect(records[1].usage.quality).toBe('unavailable')
     expect(records[1].usage.value).toBeUndefined()
     expect(records[1].usage.omissionCodes).toBeUndefined()
+    expect(records[1].usage.reasonCodes).toEqual(['usage_baseline_missing'])
     expect(records[1].usage.omissionReason).toBe(USAGE_BASELINE_MISSING_REASON)
   })
 }

@@ -10,7 +10,7 @@ import { pendingBackgroundTasks } from './recorder-transcript-background.js'
 import { parseCodexRollout } from './recorder-codex-rollout.js'
 import type { CodexUsageBaseline } from './recorder-codex-usage.js'
 import { qoderSidecarEvents } from './recorder-qoder-sidecars.js'
-import { type CodexRolloutIdentity, type ParsedTranscriptTurn, type TranscriptRead, overlapsTurn, BACKGROUND_WAKE_PROVIDERS } from './recorder-contracts.js'
+import { type CodexRolloutIdentity, type NativeToolTimestampSummary, type ParsedTranscriptTurn, type TranscriptRead, mergeNativeToolTimestamps, overlapsTurn, BACKGROUND_WAKE_PROVIDERS } from './recorder-contracts.js'
 import { describeTranscriptTruncation, readTranscriptWindow, transcriptIdentity, type TranscriptSnapshotIdentity } from './recorder-transcript-io.js'
 import { parsePiTranscript } from './recorder-pi-transcript.js'
 
@@ -107,9 +107,15 @@ async function codexTurnWithChildren(
   runId: string,
   parentIdentity: CodexRolloutIdentity,
   budget = { seen: new Set<string>(), remainingBytes: 64 * 1024 * 1024 }
-): Promise<{ events: TraceEvent[]; complete: boolean; observable: TranscriptRead['observable'] }> {
+): Promise<{
+  events: TraceEvent[]
+  complete: boolean
+  observable: TranscriptRead['observable']
+  nativeToolTimestamps?: NativeToolTimestampSummary
+}> {
   const events = [...turn.events]
   const observable = { ...turn.observable }
+  let nativeToolTimestamps = turn.nativeToolTimestamps ? { ...turn.nativeToolTimestamps } : undefined
   let complete = true
   for (const child of turn.childThreads) {
     if (budget.seen.has(child.sessionId)) continue
@@ -147,6 +153,7 @@ async function codexTurnWithChildren(
     for (const childTurn of childTurns) {
       const nested = await codexTurnWithChildren(childTurn, childPath, runId, parsed.identity, budget)
       complete = complete && nested.complete
+      nativeToolTimestamps = mergeNativeToolTimestamps(nativeToolTimestamps, nested.nativeToolTimestamps)
       observable.skills = observable.skills || nested.observable.skills
       observable.mcps = observable.mcps || nested.observable.mcps
       observable.hooks = observable.hooks || nested.observable.hooks
@@ -155,7 +162,7 @@ async function codexTurnWithChildren(
       events.push(...nested.events.flatMap((event): TraceEvent[] => {
         // Child text retains its scope in modelSegments; only root usage is authoritative, and a child
         // usage gap says nothing about the parent turn's own counters.
-        if (event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing')) return []
+        if (event.kind === 'harness' && (event.stage === 'result' || event.stage === 'usage_baseline_missing' || event.stage === 'provider_model')) return []
         return [{
           ...event,
           agentId: event.agentId ?? child.sessionId,
@@ -169,7 +176,37 @@ async function codexTurnWithChildren(
       }))
     }
   }
-  return { events, complete, observable }
+  return { events, complete, observable, ...(nativeToolTimestamps ? { nativeToolTimestamps } : {}) }
+}
+
+const FIRST_TURN_PREFIX_LIMIT_BYTES = 256 * 1024
+
+async function prefixHasEarlierTurn(args: {
+  path: string
+  startOffset: number
+  identity?: TranscriptSnapshotIdentity
+  provider: ProviderId
+  runId: string
+  sessionIdentity?: CodexRolloutIdentity
+}): Promise<boolean | undefined> {
+  if (args.startOffset === 0) return false
+  if (!args.identity || args.startOffset > FIRST_TURN_PREFIX_LIMIT_BYTES) return undefined
+  try {
+    const prefix = await readTranscriptWindow(args.path, args.startOffset, 0, args.identity)
+    if (!prefix.consistent || prefix.truncated) return undefined
+    if (args.provider === 'codex') {
+      return parseCodexRollout(prefix.content, args.runId, args.sessionIdentity).turns.length > 0
+    }
+    const turns = parseTranscriptToTurns(prefix.content, {
+      runId: args.runId,
+      newId: () => `prefix-${randomUUID()}`,
+      now: () => new Date().toISOString(),
+      providerId: args.provider
+    })
+    return turns.length > 0
+  } catch {
+    return undefined
+  }
 }
 
 export async function parseTranscriptSnapshot(args: {
@@ -223,19 +260,24 @@ export async function parseTranscriptSnapshot(args: {
     }
   }
   if (args.provider === 'codex') {
+    const readCodexHeaderIdentity = async (): Promise<CodexRolloutIdentity | undefined> => {
+      if (snapshot.startOffset <= 0 || !snapshot.identity) return undefined
+      const header = await readTranscriptWindow(args.path, Math.min(snapshot.identity.size, 256 * 1024), 0, snapshot.identity)
+      if (!header.consistent) return undefined
+      const newline = header.content.indexOf('\n')
+      return newline >= 0 ? parseCodexRollout(header.content.slice(0, newline + 1), args.runId).identity : undefined
+    }
     let sessionIdentity: CodexRolloutIdentity | undefined
     const hasChildActivity = snapshot.content.includes('"SubAgentActivity"') || snapshot.content.includes('"sub_agent_activity"')
-    if (hasChildActivity && snapshot.startOffset > 0 && snapshot.identity) {
-      const header = await readTranscriptWindow(args.path, Math.min(snapshot.identity.size, 256 * 1024), 0, snapshot.identity)
-      if (header.consistent) {
-        const newline = header.content.indexOf('\n')
-        if (newline >= 0) sessionIdentity = parseCodexRollout(header.content.slice(0, newline + 1), args.runId).identity
-      }
-    }
+    if (hasChildActivity) sessionIdentity = await readCodexHeaderIdentity()
     const usageBaseline = snapshot.startOffset > 0 && snapshot.identity
       ? await codexUsageBaseline(args.path, snapshot.startOffset, snapshot.identity)
       : undefined
     const parsed = parseCodexRollout(snapshot.content, args.runId, sessionIdentity, usageBaseline)
+    if (!parsed.identity.cliVersion && !sessionIdentity && parsed.recognized) {
+      sessionIdentity = await readCodexHeaderIdentity()
+    }
+    const providerVersion = parsed.identity.cliVersion ?? sessionIdentity?.cliVersion
     const direct = args.providerTurnId ? parsed.turns.find((turn) => turn.providerTurnId === args.providerTurnId) : undefined
     const matching = args.promptHash
       ? [...parsed.turns].reverse().find((turn) => {
@@ -249,6 +291,18 @@ export async function parseTranscriptSnapshot(args: {
         ? matching
         : parsed.turns.at(-1)
     const identityMatched = !args.providerTurnId && !args.promptHash ? undefined : !!turn
+    const earlierTurn = !snapshot.truncated && !!turn && identityMatched !== false
+      ? await prefixHasEarlierTurn({
+          path: args.path,
+          startOffset: snapshot.startOffset,
+          identity: snapshot.identity,
+          provider: args.provider,
+          runId: args.runId,
+          sessionIdentity
+        })
+      : undefined
+    const isFirstSessionTurn = !snapshot.truncated && !!turn && identityMatched !== false &&
+      earlierTurn === false && parsed.turns.indexOf(turn) === 0
     const enriched = turn
       ? await codexTurnWithChildren(turn, args.path, args.runId, parsed.identity)
       : {
@@ -269,6 +323,9 @@ export async function parseTranscriptSnapshot(args: {
       ...(source ? { source } : {}),
       observed: parsed.recognized,
       ...(identityMatched != null ? { identityMatched } : {}),
+      isFirstSessionTurn,
+      ...(providerVersion && identityMatched !== false ? { providerVersion } : {}),
+      ...(enriched.nativeToolTimestamps ? { nativeToolTimestamps: enriched.nativeToolTimestamps } : {}),
       ...(turn?.providerTurnId ? { providerTurnId: turn.providerTurnId } : {}),
       ...(windowReasons.length ? { incompleteReasons: windowReasons } : {}),
       complete: stable && !snapshot.truncated && enriched.complete,
@@ -314,7 +371,19 @@ export async function parseTranscriptSnapshot(args: {
       ? matching
       : turns.at(-1)
   const identityMatched = !args.providerTurnId && !args.requestSetId && !args.promptHash ? undefined : !!turn
+  const earlierTurn = !snapshot.truncated && !!turn && identityMatched !== false
+    ? await prefixHasEarlierTurn({
+        path: args.path,
+        startOffset: snapshot.startOffset,
+        identity: snapshot.identity,
+        provider: args.provider,
+        runId: args.runId
+      })
+    : undefined
+  const isFirstSessionTurn = !snapshot.truncated && !!turn && identityMatched !== false &&
+    earlierTurn === false && turns.indexOf(turn) === 0
   const events = [...turn?.items ?? []]
+  let nativeToolTimestamps = turn?.nativeToolTimestamps ? { ...turn.nativeToolTimestamps } : undefined
   let qoderSidecarsComplete = true
   let qoderSidecarObservable: TranscriptRead['observable'] | undefined
   const incompleteReasons: string[] = [...windowReasons]
@@ -331,6 +400,7 @@ export async function parseTranscriptSnapshot(args: {
     const agentToolUseIds = new Set(events.filter((event) => event.kind === 'agent' && event.toolUseId).map(event => event.toolUseId!))
     const sidecars = await qoderSidecarEvents({ transcriptPath: args.path, content: snapshot.content, runId: args.runId, sessionId: args.sessionId, cwd: args.cwd, agentToolUseIds })
     events.push(...sidecars.events)
+    nativeToolTimestamps = mergeNativeToolTimestamps(nativeToolTimestamps, sidecars.nativeToolTimestamps)
     qoderSidecarsComplete = sidecars.complete
     qoderSidecarObservable = sidecars.observable
     for (const truncation of sidecars.truncations) {
@@ -344,6 +414,9 @@ export async function parseTranscriptSnapshot(args: {
     ...(source ? { source } : {}),
     observed: turns.length > 0,
     ...(identityMatched != null ? { identityMatched } : {}),
+    isFirstSessionTurn,
+    ...(turn?.providerVersion && identityMatched !== false ? { providerVersion: turn.providerVersion } : {}),
+    ...(nativeToolTimestamps ? { nativeToolTimestamps } : {}),
     ...(turn?.providerTurnId ? { providerTurnId: turn.providerTurnId } : {}),
     ...(BACKGROUND_WAKE_PROVIDERS.has(args.provider) ? { pendingBackgroundTasks: pendingBackgroundTasks(snapshot.content) } : {}),
     complete: stable && !snapshot.truncated && qoderSidecarsComplete,

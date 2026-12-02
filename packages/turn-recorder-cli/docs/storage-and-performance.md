@@ -54,7 +54,7 @@
 - `diff.discovery.maxDepth` 与 `depthLimitedDirectories`：本轮使用的深度上限、因该上限未继续下探的目录数。后者不是“漏掉的仓库数”。默认深度仍为 2，上限 5；排除目录及目录符号链接仍不下探。只有 `capture.sessions: "opt-in"` 下已显式认领的会话，才把深度范围内真实 `repos/` 目录的直接链接作为仓库挂载候选。
 - `diff.discovery.worktreeDiscovery`：所有者或结果触及上限、Git 查询失败时出现；`incomplete: true` 不代表工作区没有其他 worktree。查询最多 32 个已发现仓库，按排序分批、每批最多 4 个 Git 进程；每个所有者最多接纳 128 条工作区内结果，Git 查询共享 5 秒预算。越界和排除目录不进入采集范围。超过上限时应先将关键仓库作为独立 workspace；扩大预算前须测量完整 turn-start，而不是仅看目录扫描时间。
 - `diff.value[]`：逐项查看 `status`（`captured` / `timeout` / `failed` / `unavailable`）及可用的 `reason`。`requestedRoot` 是已知请求目录；`repoRoot` 只在 Git 解析到它时提供。不同仓库即使同时结束也保留独立结果。
-- 深度边界只作为 `discovery` 元数据保留，不单独改变 diff 的 status/quality 或增加 `omissionReason`。`available` 表示已纳入清单的快照可用，不证明磁盘上所有仓库都已采集。真实缺失证据仍按原规则降级并写原因；恢复时无法可信归因 diff，仍为 `unavailable`，不补造快照、耗时或成功状态。没有 `diff.value` 不等于发现了零个仓库。
+- 深度边界只作为 `discovery` 元数据保留，不单独改变 diff 的 status/quality 或增加 `omissionReason`。`available` 表示已纳入清单的快照可用，不证明磁盘上所有仓库都已采集。当开启 diff 采集且仓库发现干净完成、未发现任何仓库且 `depthLimitedDirectories === 0` 时，recorder 在 `diff.value` 输出一条标准的 `status: "unavailable"`、`reason: "not_git"` 占位快照（`files: []`、`requestedRoot` 为工作区根）；若存在深度截断、或已发现仓库采集失败/超时、或恢复时无法可信归因 diff，仍保持原有 `unavailable` 证据，不归入 `not_git`，也不补造成功状态。没有 `diff.value` 不等于发现了零个仓库。
 
 0.2.91 起，仓库挂载只接纳当前用户拥有的 Git 工作树根。解析后的目标必须位于工作区、用户主目录或系统临时目录之下；不接受排除路径、断链或循环，不递归枚举链接目标，也不通过挂载探查兄弟 worktree。最多考虑 32 个直接链接；Git 根验证用普通 worktree 探查剩余的名额，与它共享 32 个 Git 查询、4 并发和 5 秒截止时间。真实路径去重后建基线，提交、分支和远端来自真实仓库；普通工作区及 `doctor` 不启用此扩展。若宿主需要其他路径布局，应先定义显式挂载范围，而不是扩大默认搜索。
 
@@ -173,7 +173,7 @@ hook 在 Provider 每个生命周期事件上同步执行,所以这条路径的�
 
 - Codex 的 `token_count` 帧是会话累计值，一轮的用量是相邻帧的差。差需要“这一轮开始前的累计”做基线，而按轮解析的窗口从本轮 `task_started` 开始，看不到上一帧。
 - 以前找不到基线就把基线当 0：`没有基线` 和 `会话从 0 开始` 在代码里是同一个值。续写 rollout（`resume`/`fork`、同一会话的第二段文件）的首帧累计本来就已经很大，于是那一轮把整个会话累计写成了本轮用量。
-- 现在按顺序取基线：① 同文件内前序累计帧（原逻辑，`CODEX_USAGE_BASELINE_BYTES` 窗口内最后一帧）；② 窗口首帧自带的 `last_token_usage`：`首帧累计 − 最近一次` 就是首帧之前的累计，前提是该帧同时带两组值且 `最近一次 ≤ 累计`；③ 两者都拿不到时，这一轮用量标 `unavailable`，只写固定句子 `USAGE_BASELINE_MISSING_REASON`，不写数字，**也不写 `omissionCodes`**：旧读取方和服务端的码表只认 diff 的码，一条带新码的记录会被整条拒收。新码在读取方宽容的版本铺开后再写：本机实测桌面端自带 CLI 0.2.84 与 CodeLens 运行时内置 0.2.84 的校验器都会把带该码的记录判成 `invalid turn record`，而它们的 hook 路径用 `listRecords` 全量解析，一条坏记录会让该工作区之后每个 hook 都失败（全局 CLI 0.2.8 的校验器宽松，不是瓶颈）。
+- 现在按顺序取基线：① 同文件内前序累计帧（原逻辑，`CODEX_USAGE_BASELINE_BYTES` 窗口内最后一帧）；② 窗口首帧自带的 `last_token_usage`：`首帧累计 − 最近一次` 就是首帧之前的累计，前提是该帧同时带两组值且 `最近一次 ≤ 累计`；③ 两者都拿不到时，这一轮用量标 `unavailable`，写固定句子 `USAGE_BASELINE_MISSING_REASON`，不写数字；原因码 `usage_baseline_missing` 写进 `usage.reasonCodes`，**`usage.omissionCodes` 不写**。不能写进 `omissionCodes` 的依据是旧读取方的码表只认 diff 的老 11 项，一条带新码的记录会被整条拒收：本机实测桌面端自带 CLI 0.2.84 与 CodeLens 运行时内置 0.2.84 的校验器都会把带该码的记录判成 `invalid turn record`，而它们的 hook 路径用 `listRecords` 全量解析，一条坏记录会让该工作区之后每个 hook 都失败（全局 CLI 0.2.8 的校验器宽松，不是瓶颈）。
 - 真正从 0 开始的新会话（首帧累计等于最近一次）算出的基线就是 0，仍然按本轮算，不会被标未知。
 - 实测（本机 2,223 个 rollout、803 个带累计帧的轮次）：input 合计 20.07b → 3.79b（5.3×），单轮最大 2.51b → 426.2M，值发生变化的只有 14 轮；每个文件都满足“逐轮差值 + 推导基线 = 文件末累计”。三个具体文件：2,514,734,962 → 465,004、550,229,534 → 2,843,638、2,450,973,309 → 23,925,566。
 - 本机 14,801 个 `token_count` 帧全部同时带 `total_token_usage` 与 `last_token_usage`，五个计数齐全，也没有 `最近一次 > 累计` 的情况，所以第 ② 步在真实数据上总能成立；第 ③ 步只兜住残缺或手写的帧。

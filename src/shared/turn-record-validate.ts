@@ -12,14 +12,41 @@ import { isSupportedImageMimeType } from './runtime.js'
 import { isCreditUsageEvidence, creditSourcesMatchProvider } from './credit-usage.js'
 import { normalizeTurnDiffSnapshot } from './trace.js'
 import { isIntervention } from './turn-intervention-validation.js'
-import { canonicalCostUsd } from './turn-record-contracts.js'
+import { canonicalCostUsd, WRITABLE_TURN_END_CAUSES, WRITABLE_TURN_END_REASONS } from './turn-record-contracts.js'
+
+const TERMINATION_TOKEN_MAX_LENGTH = 64
+
+function isTerminationToken(value: unknown): value is string {
+  return typeof value === 'string' &&
+    value.trim().length > 0 &&
+    value.length <= TERMINATION_TOKEN_MAX_LENGTH &&
+    !/[\r\n]/.test(value)
+}
 
 function isTurnTermination(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const raw = value as Record<string, unknown>
-  return ['provider_terminal', 'session_end', 'run_ended', 'superseded_by_next_turn', 'expired'].includes(String(raw.reason)) &&
+  return isTerminationToken(raw.reason) &&
+    (raw.cause === undefined || isTerminationToken(raw.cause)) &&
     ['provider_transcript', 'provider_terminal_event', 'recorder_observed_terminal', 'last_observed_activity', 'turn_start'].includes(String(raw.completedAtSource)) &&
     (raw.observedAt === undefined || isDateString(raw.observedAt))
+}
+
+export function unwritableTerminationFields(record: unknown): string[] {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return []
+  const termination = (record as Record<string, unknown>).termination
+  if (!termination || typeof termination !== 'object' || Array.isArray(termination)) return []
+  const value = (termination as Record<string, unknown>).value
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  const raw = value as Record<string, unknown>
+  const invalid: string[] = []
+  if (typeof raw.reason !== 'string' || !(WRITABLE_TURN_END_REASONS as readonly string[]).includes(raw.reason)) {
+    invalid.push(`reason:${String(raw.reason)}`)
+  }
+  if (raw.cause !== undefined && (typeof raw.cause !== 'string' || !(WRITABLE_TURN_END_CAUSES as readonly string[]).includes(raw.cause))) {
+    invalid.push(`cause:${String(raw.cause)}`)
+  }
+  return invalid
 }
 
 function isEvidencePayload(value: unknown, validate: (payload: unknown) => boolean, allowUnavailableValue = false): boolean {

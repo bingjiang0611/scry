@@ -9,6 +9,7 @@ import { recorderTurnRoot, recorderSessionRoot, withRecorderSessionLock, type Re
 import { clearRuntimeTurn, updateHealth, commitRecord } from './store.js'
 import { type ManagedRecorderProviderId, type ManagedTurnCancellationResult, type ManagedTurnHandoff, type EnabledRecorder, assertStrictCapture, type PrepareManagedTurnInput, type ManagedTurnResult, assertProtectedToolEvidence, applyCapturePolicy, CONTENT_MISSING_REASON, assertExactText, assertOptionalAssistantText, assertTiming, assertDuplicateMatchesInput, managedProvisionalMatches, managedRecorderAllowsMissingProviderTurnId, recordDraft, assertCommittedRecordMatchesHandoff, resolveRecordContentRefs, type ManagedTurnTiming } from './managed-evidence.js'
 import { recordById, recordByProviderTurnId, advanceProviderTurnIndex } from './managed-index.js'
+import { commitDeliveryBaseline } from './commit-hook-activate.js'
 import { applyRecordContentBudget } from './record-content-budget.js'
 import { reserveCanonicalJournalRecovery } from './managed-recovery.js'
 import { type CommitNotificationDelivery, deliverCommitNotifications, recordKeepsToolBodies } from './managed-notifications.js'
@@ -255,7 +256,8 @@ export async function prepareManagedRecorderTurn(input: PrepareManagedTurnInput)
 export async function commitHandoff(
   enablement: EnabledRecorder,
   root: string,
-  handoff: ManagedTurnHandoff
+  handoff: ManagedTurnHandoff,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<Extract<ManagedTurnResult, { status: 'committed' | 'duplicate' }>> {
   if (handoff.phase !== 'archive_committed') throw new Error('managed recorder handoff archive is not committed')
   if (!isAgentTurnRecord({ ...handoff.record, sequence: 1 })) throw new Error('managed recorder handoff contains an invalid record')
@@ -264,7 +266,8 @@ export async function commitHandoff(
   const resolvedHandoff = resolution.restored + resolution.unavailable + (budgeted === record ? 0 : 1) > 0
     ? { ...handoff, record: budgeted }
     : handoff
-  const committed = await commitRecord(enablement.dataRoot, budgeted, handoff.uploadEnvironment)
+  const committed = await commitRecord(enablement.dataRoot, budgeted, handoff.uploadEnvironment,
+    await commitDeliveryBaseline(enablement, env))
   if (committed.status === 'duplicate') {
     assertCommittedRecordMatchesHandoff(committed.record, resolvedHandoff)
   }
@@ -339,7 +342,7 @@ export async function commitManagedRecorderTurn(input: {
     ) throw new Error('managed recorder commit identity differs from prepared handoff')
     const committedHandoff: ManagedTurnHandoff = { ...existing.handoff, phase: 'archive_committed' }
     await writeJsonAtomic(existing.path, committedHandoff)
-    return commitHandoff(enablement, root, committedHandoff)
+    return commitHandoff(enablement, root, committedHandoff, input.env ?? process.env)
   }, { waitMs: SESSION_LOCK_WAIT_MS })
   await deliverCommitNotifications(enablement.dataRoot, input.env, input.commitNotifications ?? 'await')
   return result

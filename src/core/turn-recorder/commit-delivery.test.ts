@@ -2,7 +2,9 @@ import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { handleRecorderHook, drainRecorderDelivery } from './recorder.js'
+import { handleRecorderHook } from './recorder.js'
+import { drainRecorderDelivery } from './recorder-recovery.js'
+import { establishDeliveryBaseline } from './commit-delivery-baseline.js'
 import { commitNotificationStatus, drainCommitNotifications, redeliverLatestCommitNotification, listRecords, stableHash } from './store.js'
 import { resolveCommitHookActivation, commitHookEnv } from './commit-hook-grant.js'
 import * as io from './io.js'
@@ -43,8 +45,8 @@ const fd = fs.openSync(target, 'r'); fs.fsyncSync(fd); fs.closeSync(fd)
     SCRY_RECORDER_COMMIT_HOOK: hook, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'delivery-fixture-v1' }
   for (let i = 1; i <= 3; i++) {
     for (const event of ['UserPromptSubmit', 'Stop']) {
-      await handleRecorderHook({ workspace: root, provider: 'pi', event, deferDelivery: true,
-        payload: { session_id: 'session', turn_id: `turn-${i}`, prompt: 'fixture', assistant_response: 'done' } }, env)
+      await handleRecorderHook({ workspace: root, provider: 'pi', event, deferDelivery: true, env,
+        payload: { session_id: 'session', turn_id: `turn-${i}`, prompt: 'fixture', assistant_response: 'done' } })
     }
   }
   const records = (await listRecords(dataRoot)).sort((a, b) => a.sequence - b.sequence)
@@ -53,7 +55,9 @@ const fd = fs.openSync(target, 'r'); fs.fsyncSync(fd); fs.closeSync(fd)
   const readCalls = async () => (await readFile(calls, 'utf8')).trim().split('\n').map(Number)
   let clock = Date.now()
   vi.spyOn(Date, 'now').mockImplementation(() => clock)
-  return { root, dataRoot, config, hook, env, blocked, records, statePath, readCalls, advance: (milliseconds: number) => { clock += milliseconds } }
+  const drain = (options: Parameters<typeof drainCommitNotifications>[2] = {}) =>
+    drainCommitNotifications(dataRoot, env, options)
+  return { root, dataRoot, config, hook, env, blocked, records, statePath, readCalls, drain, advance: (milliseconds: number) => { clock += milliseconds } }
 }
 
 async function doctor(f: Awaited<ReturnType<typeof fixture>>) {
@@ -69,16 +73,16 @@ async function doctor(f: Awaited<ReturnType<typeof fixture>>) {
 
 const backoffs = [60_000, 300_000, 900_000, 3_600_000]
 async function exhaust(f: Awaited<ReturnType<typeof fixture>>, maxRecords?: number) {
-  await drainCommitNotifications(f.dataRoot, f.env, { maxRecords })
+  await f.drain({ maxRecords })
   for (const delay of backoffs) {
     if (maxRecords === undefined) {
       const before = await commitNotificationStatus(f.dataRoot, f.env)
       f.advance(delay - 1)
-      await drainCommitNotifications(f.dataRoot, f.env)
+      await f.drain()
       expect(await commitNotificationStatus(f.dataRoot, f.env)).toEqual(before)
       f.advance(1)
     } else f.advance(delay)
-    await drainCommitNotifications(f.dataRoot, f.env, { maxRecords })
+    await f.drain({ maxRecords })
   }
 }
 
@@ -92,12 +96,12 @@ async function retry(f: Awaited<ReturnType<typeof fixture>>, flags: Map<string, 
 describe('persistent commit notification failures', () => {
   it('reports the failed sequence, dead-letters at five, and delivers later records without claiming a contiguous ACK', async () => {
     const f = await fixture()
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({
       failure: { sequence: 1, attempts: 1, reason: 'exit', exitCode: 71 }
     })
     expect(await doctor(f)).toMatchObject({ code: 5, check: { status: 'warn', detail: expect.stringMatching(/sequence 1.*1 failed/) } })
-    for (const delay of backoffs) { f.advance(delay); await drainCommitNotifications(f.dataRoot, f.env) }
+    for (const delay of backoffs) { f.advance(delay); await f.drain() }
     expect(await f.readCalls()).toEqual([1, 2, 3, 1, 1, 1, 1])
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({
       ackedThrough: 0, processedThrough: 3, notifyBacklog: 0, deadLetterCount: 1,
@@ -117,19 +121,27 @@ describe('persistent commit notification failures', () => {
     for (const sequence of [2, 3]) {
       expect(JSON.parse(await readFile(join(f.root, `accepted-${sequence}.json`), 'utf8'))).toMatchObject({ sequence })
     }
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     expect(await f.readCalls()).toEqual([1, 2, 3, 1, 1, 1, 1])
-    const other = { ...f.env, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'independent-hook' }
-    await drainCommitNotifications(f.dataRoot, other)
-    expect(await commitNotificationStatus(f.dataRoot, other)).toMatchObject({ failure: { sequence: 1, attempts: 1 } })
-    expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ deadLetterCount: 1, notifyBacklog: 0 })
+    const other = { ...f.env, SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'other-hook' }
+    await expect(drainCommitNotifications(f.dataRoot, other)).resolves.toMatchObject({ delivered: 0, pending: 3 })
+    expect(await commitNotificationStatus(f.dataRoot, other)).toMatchObject({ ackedThrough: null, notifyBacklog: 3 })
+    await writeFile(f.blocked, '[4]')
+    for (const event of ['UserPromptSubmit', 'Stop']) {
+      await handleRecorderHook({ workspace: f.root, provider: 'pi', event, deferDelivery: true, env: other,
+        payload: { session_id: 'session', turn_id: 'turn-4', prompt: 'fixture' } })
+    }
+    expect(await commitNotificationStatus(f.dataRoot, other)).toMatchObject({ ackedThrough: 0, notifyBacklog: 1 })
+    await expect(drainCommitNotifications(f.dataRoot, other)).resolves.toMatchObject({ delivered: 0 })
+    expect(await commitNotificationStatus(f.dataRoot, other)).toMatchObject({ failure: { sequence: 4, attempts: 1 } })
+    expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ deadLetterCount: 1, notifyBacklog: 1 })
   }, 15_000)
 
   it('starts an independent counter for the next failed sequence and reports both dead and blocked work', async () => {
     const f = await fixture()
     await writeFile(f.blocked, '[1,2]')
     await exhaust(f, 1)
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({
       ackedThrough: 0, processedThrough: 3, notifyBacklog: 1, deadLetterCount: 1,
       failure: { sequence: 2, attempts: 1 }
@@ -153,23 +165,23 @@ describe('persistent commit notification failures', () => {
 
   it('clears a failure on successful retry before the threshold', async () => {
     const f = await fixture()
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     f.advance(backoffs[0])
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ failure: { sequence: 1, attempts: 2 } })
     await writeFile(f.blocked, '[]')
     f.advance(backoffs[1])
-    expect(await drainCommitNotifications(f.dataRoot, f.env)).toMatchObject({ delivered: 1, pending: 0 })
+    expect(await f.drain()).toMatchObject({ delivered: 1, pending: 0 })
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toEqual({ ackedThrough: 3, notifyBacklog: 0 })
     expect(await doctor(f)).toMatchObject({ code: 0, check: { status: 'pass' } })
   }, 15_000)
 
   it('retains a known failed sequence when its canonical source disappears, then progresses', async () => {
     const f = await fixture()
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     const filename = (await readdir(join(f.dataRoot, 'records'))).find(name => name.includes(f.records[0].recordId))!
     await rm(join(f.dataRoot, 'records', filename))
-    for (const delay of backoffs) { f.advance(delay); await drainCommitNotifications(f.dataRoot, f.env) }
+    for (const delay of backoffs) { f.advance(delay); await f.drain() }
     expect(await f.readCalls()).toEqual([1, 2, 3])
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({
       processedThrough: 3, notifyBacklog: 0, deadLetterCount: 1,
@@ -179,8 +191,8 @@ describe('persistent commit notification failures', () => {
 
   it('recovers after durable dead-letter publication without a sixth callback', async () => {
     const f = await fixture()
-    await drainCommitNotifications(f.dataRoot, f.env)
-    for (const delay of backoffs.slice(0, 3)) { f.advance(delay); await drainCommitNotifications(f.dataRoot, f.env) }
+    await f.drain()
+    for (const delay of backoffs.slice(0, 3)) { f.advance(delay); await f.drain() }
     const original = io.writeJsonAtomic
     let injected = false
     const writer = vi.spyOn(io, 'writeJsonAtomic').mockImplementation(async (path, value, options) => {
@@ -188,25 +200,26 @@ describe('persistent commit notification failures', () => {
       if (path.includes('/dead-letters/')) { injected = true; throw new Error('fixture crash after dead publication') }
     })
     f.advance(backoffs[3])
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     writer.mockRestore()
     expect(injected).toBe(true)
     const calls = await f.readCalls()
     expect(calls).toEqual([1, 2, 3, 1, 1, 1, 1])
-    await drainCommitNotifications(f.dataRoot, f.env, { maxRecords: 1 })
+    await f.drain({ maxRecords: 1 })
     expect(await f.readCalls()).toEqual(calls)
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ deadLetterCount: 1, notifyBacklog: 0 })
   }, 15_000)
 
   it.each(['counter', 'null', 'identity'])('does not reset corrupt %s state or execute a callback with unavailable state', async corruption => {
     const f = await fixture()
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     const state = JSON.parse(await readFile(f.statePath, 'utf8')) as Record<string, unknown>
     const corrupt = corruption === 'null' ? null : corruption === 'identity' ? { ...state, hookFingerprint: 'wrong-identity' }
       : { ...state, failure: { sequence: 1, recordId: f.records[0].recordId, attempts: 'invalid' } }
     await writeFile(f.statePath, JSON.stringify(corrupt))
-    await expect(drainCommitNotifications(f.dataRoot, f.env)).rejects.toThrow(/notification.*state/)
+    await expect(f.drain()).resolves.toMatchObject({ delivered: 0, pending: null, checkpointUnreadable: true })
     expect(await f.readCalls()).toEqual([1, 2, 3])
+    await expect(commitNotificationStatus(f.dataRoot, f.env)).rejects.toThrow(/notification.*state/)
     expect(await doctor(f)).toMatchObject({ code: 5, check: { status: 'fail', detail: expect.stringContaining('unavailable') } })
   }, 15_000)
 
@@ -215,12 +228,13 @@ describe('persistent commit notification failures', () => {
     const config = { ...f.config, commitHook: { entry: 'receiver.cjs', files: ['receiver.cjs'] } }
     await writeFile(join(f.root, 'scry.config.json'), JSON.stringify(config))
     const baseEnv = { HOME: f.root, SCRY_GRANT_DIR: join(f.root, 'grants') }
-    await drainRecorderDelivery(f.root, baseEnv)
     const { recorderEnablement } = await import('./recorder.js')
     const enabled = await recorderEnablement(f.root, baseEnv)
     if (!enabled.enabled) throw new Error('fixture not enabled')
     const activation = await resolveCommitHookActivation(f.root, enabled.config, baseEnv)
     const activeEnv = commitHookEnv(activation, baseEnv)
+    await establishDeliveryBaseline(f.dataRoot, activeEnv.SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT!, f.records[0].sequence)
+    await drainRecorderDelivery(f.root, baseEnv)
     const before = await commitNotificationStatus(f.dataRoot, activeEnv)
     expect(before).toMatchObject({ failure: { sequence: 1, attempts: 1 } })
     await writeFile(join(f.root, 'scry.config.json'), JSON.stringify({ ...config, commitHook: { entry: '../outside.cjs', files: ['../outside.cjs'] } }))
@@ -231,9 +245,9 @@ describe('persistent commit notification failures', () => {
 
   it('rapid drains and cold-start wakeups respect the retry time while later records continue', async () => {
     const f = await fixture()
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     const nextRetryAt = new Date(Date.now() + backoffs[0]).toISOString()
-    for (let i = 0; i < 5; i++) await drainCommitNotifications(f.dataRoot, f.env)
+    for (let i = 0; i < 5; i++) await f.drain()
     expect(await f.readCalls()).toEqual([1, 2, 3])
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({
       ackedThrough: 0, processedThrough: 3, notifyBacklog: 1,
@@ -241,10 +255,10 @@ describe('persistent commit notification failures', () => {
     })
     expect((await doctor(f)).check?.detail).toContain(nextRetryAt)
     f.advance(backoffs[0] - 1)
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     expect(await f.readCalls()).toEqual([1, 2, 3])
     f.advance(1)
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     expect(await f.readCalls()).toEqual([1, 2, 3, 1])
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ failure: {
       attempts: 2, nextRetryAt: new Date(Date.now() + backoffs[1]).toISOString()
@@ -254,7 +268,7 @@ describe('persistent commit notification failures', () => {
   it('does not bypass a pending latest retry through automatic cold-start redelivery', async () => {
     const f = await fixture()
     await writeFile(f.blocked, '[3]')
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     for (let i = 0; i < 5; i++) expect(await redeliverLatestCommitNotification(f.dataRoot, f.env)).toMatchObject({ delivered: false })
     expect(await f.readCalls()).toEqual([1, 2, 3])
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ failure: { sequence: 3, attempts: 1 } })
@@ -271,7 +285,7 @@ describe('persistent commit notification failures', () => {
     })
     await writeFile(f.blocked, '[]')
     f.advance(backoffs[0])
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toMatchObject({ ackedThrough: 1, deadLetterCount: 1 })
     expect(await retry(f, new Map([['all-dead', true]]))).toBe(0)
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toEqual({ ackedThrough: 3, notifyBacklog: 0 })
@@ -296,6 +310,7 @@ describe('persistent commit notification failures', () => {
   it('persists a first cold-start failure and rejects corrupt per-sequence counters without another callback', async () => {
     const f = await fixture()
     await writeFile(f.blocked, '[3]')
+    await drainCommitNotifications(f.dataRoot, f.env, { maxRecords: 0 })
     expect(await redeliverLatestCommitNotification(f.dataRoot, f.env)).toMatchObject({ delivered: false })
     await redeliverLatestCommitNotification(f.dataRoot, f.env)
     expect(await f.readCalls()).toEqual([3])
@@ -304,7 +319,7 @@ describe('persistent commit notification failures', () => {
     const saved = JSON.parse(await readFile(path, 'utf8'))
     saved.failure.attempts = 999
     await writeFile(path, JSON.stringify(saved))
-    await expect(drainCommitNotifications(f.dataRoot, f.env)).rejects.toThrow('invalid delivery')
+    await expect(f.drain()).rejects.toThrow('invalid delivery')
     expect(await f.readCalls()).toEqual([3])
   }, 15_000)
 
@@ -319,10 +334,10 @@ describe('persistent commit notification failures', () => {
     })
     await expect(retry(f, new Map([['sequence', '1']]))).rejects.toThrow('fixture after replay publication')
     writer.mockRestore()
-    expect(await drainCommitNotifications(f.dataRoot, f.env)).toMatchObject({ delivered: 1, pending: 0 })
+    expect(await f.drain()).toMatchObject({ delivered: 1, pending: 0 })
     expect(await commitNotificationStatus(f.dataRoot, f.env)).toEqual({ ackedThrough: 3, notifyBacklog: 0 })
     const calls = await f.readCalls()
-    await drainCommitNotifications(f.dataRoot, f.env)
+    await f.drain()
     expect(await f.readCalls()).toEqual(calls)
   }, 15_000)
 })

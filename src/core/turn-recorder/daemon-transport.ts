@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, resolve, join } from 'node:path'
 import { type ProviderId } from '../../shared/provider.js'
 import { RECORDER_VERSION } from './store.js'
+import { isNewerRecorderVersion } from './recorder-version-order.js'
 
 
 export const PROTOCOL_VERSION = '2'
@@ -97,6 +98,7 @@ export async function daemonRequest(
       method: options.method,
       path: options.path,
       headers: {
+        connection: 'close',
         ...(options.body ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(options.body)) } : {}),
         ...options.headers
       }
@@ -121,10 +123,14 @@ export async function daemonRequest(
   })
 }
 
-export async function recorderDaemonStatus(workspace: string, env: NodeJS.ProcessEnv = process.env): Promise<RecorderDaemonStatus> {
+export async function recorderDaemonStatus(
+  workspace: string,
+  env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = 500
+): Promise<RecorderDaemonStatus> {
   const socketPath = recorderSocketPath(workspace, env)
   try {
-    const response = await daemonRequest(socketPath, { method: 'GET', path: '/v1/status', timeoutMs: 500 })
+    const response = await daemonRequest(socketPath, { method: 'GET', path: '/v1/status', timeoutMs })
     if (response.statusCode !== 200 || response.body.protocol !== PROTOCOL_VERSION) return { running: false, protocol: PROTOCOL_VERSION, socketPath }
     return { ...response.body, running: true, protocol: PROTOCOL_VERSION, socketPath } as RecorderDaemonStatus
   } catch {
@@ -155,10 +161,11 @@ export async function sendRecorderDaemonHook(args: {
     body: encodeHookEnvironment(args.env ?? process.env, args.payload)
   })
   if (response.statusCode < 200 || response.statusCode >= 300 || response.body.ok !== true) {
+    const daemonVersion = typeof response.body.recorderVersion === 'string' ? response.body.recorderVersion : undefined
     throw new RecorderHookRejected(
       response.statusCode,
       String(response.body.error ?? 'missing ACK'),
-      response.statusCode === 404 || response.statusCode === 409
+      response.statusCode === 404 || (response.statusCode === 409 && !isNewerRecorderVersion(daemonVersion, RECORDER_VERSION))
     )
   }
   return response.body
