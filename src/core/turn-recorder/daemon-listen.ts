@@ -108,6 +108,7 @@ async function startRecorderDaemon(
   let summaryWarmup: Promise<unknown> | undefined
   let activityGeneration = 0
   const shutdown = new AbortController()
+  const stopRecovery = new AbortController()
   const shutdownDeadlineMs = Math.max(1, Math.floor(args.shutdownDeadlineMs ?? SHUTDOWN_DEADLINE_MS))
 
   const runRecovery = (): Promise<{ recovered: number; pending: number }> => {
@@ -115,7 +116,7 @@ async function startRecorderDaemon(
     recoveryInFlight = Promise.resolve()
       .then(() => args.recoveryProbe?.())
       .then(() => recoverRecorder(enablement.workspaceRoot, env, undefined, undefined, {
-        incremental: true, qoderStopRecoveryScheduled: true, signal: shutdown.signal
+        incremental: true, qoderStopRecoveryScheduled: true, signal: stopRecovery.signal
       }))
       .catch(async (error) => {
         const message = error instanceof Error ? error.message : String(error)
@@ -339,6 +340,7 @@ async function startRecorderDaemon(
   const close = closeDaemon = async (): Promise<void> => {
     if (closing) return closing
     closing = new Promise<void>((resolvePromise) => {
+      stopRecovery.abort()
       if (idleTimer) {
         clearTimeout(idleTimer)
         idleTimer = undefined
@@ -448,7 +450,7 @@ async function startRecorderDaemon(
         return recoverRecorder(enablement.workspaceRoot, env, undefined, undefined, {
           qoderStopRecoveryScheduled: true,
           shouldStop: () => closing !== undefined,
-          signal: shutdown.signal
+          signal: stopRecovery.signal
         })
       })
       .catch(() => undefined)
