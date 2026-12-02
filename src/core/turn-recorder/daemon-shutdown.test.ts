@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { build } from 'esbuild'
@@ -110,7 +110,9 @@ it('close waits for background hook delivery before releasing the workspace', as
 
 it('exits naturally without forced stop when /v1/stop arrives during startup finalization', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'scry-daemon-stop-startup-')))
-  const socketPath = join(tmpdir(), `${basename(root)}.sock`)
+  const socketDir = join(tmpdir(), `${basename(root)}-sock`)
+  await mkdir(socketDir, { recursive: true })
+  const socketPath = join(socketDir, 'recorder.sock')
   const markerPath = ownerPath(socketPath)
   const enteredFile = join(root, 'startup-probe-entered')
   const releaseFile = join(root, 'startup-probe-release')
@@ -209,7 +211,9 @@ it('exits naturally without forced stop when /v1/stop arrives during startup fin
 
 it('skips post-close warmup and cleans owner and socket when /v1/stop arrives before startup tail finishes', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'scry-daemon-stop-tail-')))
-  const socketPath = join(tmpdir(), `${basename(root)}.sock`)
+  const socketDir = join(tmpdir(), `${basename(root)}-sock`)
+  await mkdir(socketDir, { recursive: true })
+  const socketPath = join(socketDir, 'recorder.sock')
   const markerPath = ownerPath(socketPath)
   const env = { ...process.env, SCRY_RECORDER_SOCKET: socketPath }
   await writeFile(join(root, 'scry.config.json'), JSON.stringify({
@@ -246,7 +250,9 @@ it('skips post-close warmup and cleans owner and socket when /v1/stop arrives be
 
 it('bounds the wait for a startup recovery that ignores the shutdown signal', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'scry-daemon-stop-recovery-')))
-  const socketPath = join(tmpdir(), `${basename(root)}.sock`)
+  const socketDir = join(tmpdir(), `${basename(root)}-sock`)
+  await mkdir(socketDir, { recursive: true })
+  const socketPath = join(socketDir, 'recorder.sock')
   const markerPath = ownerPath(socketPath)
   const enteredFile = join(root, 'recovery-probe-entered')
   await writeFile(join(root, 'scry.config.json'), JSON.stringify({
@@ -335,7 +341,9 @@ it('bounds the wait for a startup recovery that ignores the shutdown signal', as
 it('redelivers commit notifications on next startup after interrupted startup recovery commits a record', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'scry-daemon-redeliver-')))
   const dataRoot = join(root, '.scry')
-  const socketPath = join(tmpdir(), `${basename(root)}.sock`)
+  const socketDir = join(tmpdir(), `${basename(root)}-sock`)
+  await mkdir(socketDir, { recursive: true })
+  const socketPath = join(socketDir, 'recorder.sock')
   const markerPath = ownerPath(socketPath)
   const callsPath = join(root, 'commit-calls.jsonl')
   const hookPath = join(root, 'receiver.cjs')
@@ -470,7 +478,9 @@ interface ShutdownFixture {
 
 async function shutdownFixture(prefix: string): Promise<ShutdownFixture> {
   const root = await realpath(await mkdtemp(join(tmpdir(), `scry-shutdown-${prefix}-`)))
-  const socketPath = join(tmpdir(), `${basename(root)}.sock`)
+  const socketDir = join(tmpdir(), `${basename(root)}-sock`)
+  await mkdir(socketDir, { recursive: true })
+  const socketPath = join(socketDir, 'recorder.sock')
   await writeFile(join(root, 'scry.config.json'), JSON.stringify({
     schemaVersion: 1, enabled: true, workspaceId: `shutdown-${prefix}`, capture: { diff: false }
   }))
