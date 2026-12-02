@@ -3,6 +3,7 @@ import { resolveAutoSealQuietThreshold, staleOpenTurnVerdict, TEST_AUTO_SEAL_MAR
 import { managedOrphanVerdict, orphanClosingState, sealExpiredQuarantinedTurns } from './managed-orphan.js'
 import { appendRotatingLog, readJson, writeJsonAtomic } from './io.js'
 import { activatedCommitHookEnv } from './commit-hook-activate.js'
+import { CommitHookAborted } from './commit-hook-process.js'
 import { recoverManagedRecorderTurns } from './managed.js'
 import { resolveRecorderEnablement, type RecorderEnablement } from './config.js'
 import { recorderInboxEntries } from './inbox.js'
@@ -44,6 +45,7 @@ export async function recoverRecorder(
     qoderStopRecoveryScheduled?: boolean
     expireSessions?: readonly string[]
     shouldStop?: () => boolean
+    signal?: AbortSignal
   } = {}
 ): Promise<{ recovered: number; pending: number; expired: number }> {
   validateRecoveryScope(scope)
@@ -338,23 +340,26 @@ export async function recoverRecorder(
   } finally {
     if (!options.shouldStop?.()) {
       await drainCommitNotifications(enablement.dataRoot, await activatedCommitHookEnv(enablement, env), {
-        ...(scope ? { scope } : {})
-      })
+        ...(scope ? { scope } : {}),
+        ...(options.signal ? { signal: options.signal } : {})
+      }).catch((error) => { if (!(error instanceof CommitHookAborted)) throw error })
     }
   }
 }
 
 export async function drainRecorderDelivery(
   workspace: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  options: { signal?: AbortSignal } = {}
 ): Promise<void> {
   const enablement = await resolveRecorderEnablement(workspace, env)
   if (!enablement.enabled) return
   await drainCommitNotifications(
     enablement.dataRoot,
     await activatedCommitHookEnv(enablement, env),
-    { maxRecords: HOOK_DRAIN_MAX_RECORDS, budgetMs: HOOK_DRAIN_BUDGET_MS }
+    { maxRecords: HOOK_DRAIN_MAX_RECORDS, budgetMs: HOOK_DRAIN_BUDGET_MS, ...(options.signal ? { signal: options.signal } : {}) }
   ).catch(async (error) => {
+    if (error instanceof CommitHookAborted) return
     const message = error instanceof Error ? error.message : String(error)
     await appendRotatingLog(
       join(enablement.dataRoot, 'logs', 'recorder.log'),
