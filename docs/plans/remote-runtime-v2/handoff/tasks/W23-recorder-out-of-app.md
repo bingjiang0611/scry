@@ -90,7 +90,11 @@
 
 ## B 段：App 侧
 
-开工前：确认 A 段的 PR 已经合入 main，用普通 merge 把 main 合进 `claude/scry-performance-optimization-46ngcf`。
+开工前：
+- **开工条件已满足**（2026-12-02）：A 段及后续的记录器 PR 都已合入 main，记录器 0.2.98 已是 latest，CodeLens 0.2.62 已发布。App 发版说明里写明记录器最低版本 0.2.98。
+- 用普通 merge 把最新 main 合进 `claude/scry-performance-optimization-46ngcf`。
+- 核验方已在最新 main 上复核：App 侧引用 `src/core/turn-recorder` 或 `src/cli` 的非测试文件仍是 S1 盘点时那 39 个，没有新增。开工时再跑一次同样的检查，有出入就先补进报告。
+- A 段之后记录器侧新增了 `SCRY_LAUNCH_CLIENT` 的读取（只记本地）和启动中停止的修复（#251），App 侧不需要为它们做额外适配；S5 里设置 `SCRY_LAUNCH_CLIENT=scry-app` 即可。
 
 **S3 · 静态边界先行**
 
