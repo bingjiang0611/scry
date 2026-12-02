@@ -7,6 +7,7 @@ import { configuredCommitHookFingerprint } from '../core/turn-recorder/commit-ho
 import { readSequenceWatermark } from '../core/turn-recorder/sequence-watermark.js'
 import { UnresolvedDeliveryPrefixError } from '../core/turn-recorder/commit-delivery-ledger.js'
 import { recorderStaleOpenTurns } from '../core/turn-recorder/runtime-state.js'
+import { describeGenerationGaps, generationContinuity } from '../core/turn-recorder/generation-continuity.js'
 import { providerHookScriptState } from './workspace-init.js'
 import { discoverRepositories } from '../core/turn-recorder/config.js'
 import { relative } from 'node:path'
@@ -60,7 +61,7 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
     return missing ? 3 : 2
   }
   await refreshRecorderPendingHealth(enablement.dataRoot)
-  const [health, store, staleOpenTurns, recordingVersion, recentVersions, hookScript, discovery, activation] = await Promise.all([
+  const [health, store, staleOpenTurns, recordingVersion, recentVersions, hookScript, discovery, activation, continuity] = await Promise.all([
     readHealth(enablement.dataRoot),
     verifyStore(enablement.dataRoot),
     recorderStaleOpenTurns(enablement.dataRoot, OPEN_TURN_EXPIRY_MS),
@@ -68,7 +69,8 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
     recentRecordVersions(enablement.dataRoot),
     providerHookScriptState(enablement.workspaceRoot),
     discoverRepositories(enablement.workspaceRoot, enablement.config, true),
-    resolveCommitHookActivation(enablement.workspaceRoot, enablement.config)
+    resolveCommitHookActivation(enablement.workspaceRoot, enablement.config),
+    generationContinuity(enablement.dataRoot)
   ])
   const quarantinedTotal = Object.values(health.quarantinedTurns ?? {}).reduce((sum, count) => sum + count, 0)
   let delivery: Awaited<ReturnType<typeof commitNotificationStatus>> | undefined
@@ -218,6 +220,21 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
         : {})
     },
     {
+      id: 'turns.generations',
+      status: continuity.sessions > 0 ? 'warn' : 'pass',
+      detail: continuity.sessions > 0
+        ? `${continuity.generations} generation(s) never reached a record in ${continuity.sessions} session(s): ` +
+          (continuity.reported.length > 0
+            ? continuity.reported.map(describeGenerationGaps).join('; ')
+            : 'sessions beyond this report are counted only')
+        : 'every session has a record for each generation it handed out',
+      ...(continuity.sessions > 0
+        ? {
+            remediation: 'this is a local, read-only view: `quarantined` means the state is kept aside for recovery, `turn_state_present` means the start left state without a committed record, `no_local_trace` means nothing local explains the number — it may never have started or its state was already cleared. Nothing here says what a consumer received'
+          }
+        : {})
+    },
+    {
       id: 'recorder.version',
       status: recordingVersion && recordingVersion !== RECORDER_VERSION ? 'warn' : recentVersions.length > 0 && recentVersions.some((entry) => entry.version !== RECORDER_VERSION) ? 'warn' : 'pass',
       detail: recordingVersion == null
@@ -255,6 +272,7 @@ export async function doctorCommand(args: ParsedArgs): Promise<number> {
     recorderVersions: { thisCli: RECORDER_VERSION, lastRecord: recordingVersion, recent: recentVersions },
     health,
     store,
+    generationGaps: continuity,
     staleOpenTurns: staleOpenTurns.map((turn) => ({
       provider: turn.provider,
       sessionId: turn.sessionId,
