@@ -1,23 +1,32 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { join, sep } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleRecorderHook } from './recorder'
 import { listRecords } from './store'
 import { resolveRecorderEnablement } from './config'
 import { sealExpiredQuarantinedTurns } from './managed-orphan'
 import { recorderPendingHealth, recorderQuarantineIndexPath, recorderQuarantinedOpenTurns, recorderSessionRoot } from './runtime-state'
 
+const faults = vi.hoisted(() => ({ write: null as null | ((path: string) => boolean) }))
+vi.mock('./io.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('./io.js')>()
+  return {
+    ...actual,
+    writeJsonAtomic: async (path: string, value: unknown, options?: { sync?: boolean }) => {
+      if (faults.write?.(path)) throw new Error(`injected write failure: ${path}`)
+      await actual.writeJsonAtomic(path, value, options)
+    }
+  }
+})
+
+const recordsWrite = (path: string) => path.includes(`${sep}records${sep}`)
+
 const roots: string[] = []
-const READ_ONLY = 0o500
-const WRITABLE = 0o700
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map(async (root) => {
-    const records = join(root, '.scry', 'records')
-    await chmod(records, WRITABLE).catch(() => undefined)
-    await rm(root, { recursive: true, force: true })
-  }))
+  faults.write = null
+  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 const jsonl = (rows: unknown[]) => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
@@ -60,12 +69,12 @@ describe('a superseded turn whose seal also fails', () => {
     } })).toMatchObject({ status: 'started' })
     await writeFile(transcript, jsonl(rows(sessionId, root, 'P1', 'R1', 'first prompt', 'tool-1')))
 
-    await chmod(join(dataRoot, 'records'), READ_ONLY)
+    faults.write = recordsWrite
     const secondStart = await handleRecorderHook({ provider: 'qoder', workspace: root, event: 'UserPromptSubmit', payload: {
       ...base, request_set_id: 'R2', prompt: 'second prompt', timestamp: '2026-11-15T16:31:45.000Z'
     } })
+    faults.write = null
     expect(secondStart).toMatchObject({ status: 'started' })
-    await chmod(join(dataRoot, 'records'), WRITABLE)
 
     const sessionDir = recorderSessionRoot(dataRoot, 'qoder', sessionId)
     expect(await listRecords(dataRoot)).toEqual([])
@@ -92,11 +101,11 @@ describe('a superseded turn whose seal also fails', () => {
       ...base, request_set_id: 'R1', prompt: 'first prompt', timestamp: '2026-11-15T16:20:05.000Z'
     } })
     await writeFile(transcript, jsonl(rows(sessionId, root, 'P1', 'R1', 'first prompt', 'tool-1')))
-    await chmod(join(dataRoot, 'records'), READ_ONLY)
+    faults.write = recordsWrite
     await handleRecorderHook({ provider: 'qoder', workspace: root, event: 'UserPromptSubmit', payload: {
       ...base, request_set_id: 'R2', prompt: 'second prompt', timestamp: '2026-11-15T16:31:45.000Z'
     } })
-    await chmod(join(dataRoot, 'records'), WRITABLE)
+    faults.write = null
 
     await writeFile(transcript, jsonl(rows(sessionId, root, 'P2', 'R2', 'second prompt', 'tool-2')), { flag: 'a' })
     await handleRecorderHook({ provider: 'qoder', workspace: root, event: 'PreToolUse:Read', payload: {
