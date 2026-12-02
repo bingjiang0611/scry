@@ -62,6 +62,15 @@ describe('W23 S3: App must not import src/core/turn-recorder or src/cli', () => 
     })
   })
 
+  it('negative control: flags a side-effect import with no binding', () => {
+    // `import './x'` executes the target without naming anything; it must not slip past the gate.
+    withTempRepo((dir) => {
+      writeFileSync(join(dir, 'src/core/turn-recorder/recorder.ts'), 'export const run = 1\n')
+      writeFileSync(join(dir, 'src/main/boot.ts'), "import '../core/turn-recorder/recorder.js'\nexport const ready = true\n")
+      expect(scanAppImportBoundary(dir, APP_DIRS)).toEqual(['src/main/boot.ts -> src/core/turn-recorder/recorder.ts'])
+    })
+  })
+
   it('ignores test, bench and fixture files', () => {
     withTempRepo((dir) => {
       writeFileSync(join(dir, 'src/core/turn-recorder/io.ts'), 'export const writeJson = 1\n')
