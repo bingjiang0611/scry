@@ -109,16 +109,16 @@ npm run check:cli-release # CLI 单测、构建、npm tarball 干净安装与 bi
 
 GitHub Actions 会在 Node 22 运行 App 的 typecheck、全量测试与构建，在 Node 20/22/24
 运行 CLI 发布检查，并在 macOS Node 22 打包后执行 packaged App 与 Electron security smoke。
-Linux 打包门禁在 ubuntu 上验证产物布局、原生模块、私有 CLI、locale 裁剪及 pacman 元数据/桌面入口；GUI smoke 与 Hyprland 行为不在该门禁覆盖范围内。
+Linux 打包门禁在 ubuntu 上验证产物布局、原生模块、宿主 CLI、locale 裁剪及 pacman 元数据/桌面入口；GUI smoke 与 Hyprland 行为不在该门禁覆盖范围内。
 
 ## 独立轮次记录 CLI
 
 `scry-turn-recorder` 与 Electron App 共用 turn record、Trace 聚合和 Git Diff Core，但不依赖 Electron、SQLite 或 Provider SDK。它只在本地写 `.scry/`：
 
-桌面 App 已自带同源 CLI，并固定通过 App Resources 内的绝对路径驱动 Provider/Hook；安装或更新 App 时会同步更新其私有 CLI，不依赖用户 `PATH` 中的全局版本。下面的 npm 安装仅用于没有桌面 App 的 headless/独立终端环境。
+桌面 App **不再**打包记录器 CLI：产物里只有宿主 CLI `bin/scry-host`。App 只负责启动 Provider 并读记录，轮次记录由工作区自己的记录器写入，所以要单独安装下面的 CLI；已执行过 `scry init` 的工作区在升级 App 后要用独立 CLI 重新执行一次 `scry init`，让 hook 指向新装的 `scry`（`cat .scry/cli-path` 可确认，`scry doctor` 可核对 hook 与 daemon 版本）。
 
 ```bash
-npm install -g scry-turn-recorder@0.2.64
+npm install -g scry-turn-recorder@0.2.98
 scry doctor --workspace /path/to/workspace
 ```
 
@@ -127,12 +127,12 @@ CLI 支持 Node.js 20、22、24，运行平台为 macOS / Linux。Windows 原生
 
 独立 npm 安装默认不执行后台更新；可用 `scry upgrade --check` 检查、`scry upgrade` 明确升级。
 需要后台检查兼容更新时显式设置 `SCRY_AUTO_UPDATE=1`；后台任务只检查、不安装，升级仍需前台运行
-`scry upgrade`。可再用 `SCRY_NO_UPDATE_CHECK=1` 或 `--no-update-check` 临时禁用检查。App 私有 CLI、Hook、daemon 与 CI 不参与自动更新。
+`scry upgrade`。可再用 `SCRY_NO_UPDATE_CHECK=1` 或 `--no-update-check` 临时禁用检查。App 启动的 Hook、daemon 与 CI 不参与自动更新。
 
 若 npm 的系统全局目录不可写，可安装到用户目录，并确保 `~/.local/bin` 在 `PATH`：
 
 ```bash
-npm install -g --prefix "$HOME/.local" scry-turn-recorder@0.2.64
+npm install -g --prefix "$HOME/.local" scry-turn-recorder@0.2.98
 export PATH="$HOME/.local/bin:$PATH"
 ```
 

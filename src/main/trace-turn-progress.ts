@@ -189,35 +189,6 @@ export async function persistTraceTurnProgress(args: TraceProgressRequest): Prom
   } satisfies TraceTurnProgress)
 }
 
-export async function persistUnresolvedTraceTurnProgress(args: {
-  userDataDir: string
-  cwd: string
-  providerId: ProviderId
-  runtimeProvider: RuntimeProvider
-  turn: TraceArchiveTurn
-  reason: 'missing_provider_session_id'
-}): Promise<void> {
-  const path = progressPath(args.userDataDir, args.turn.runId)
-  const existing = await readJson<UnresolvedTraceTurnProgress>(path)
-  const policy = existing?.request.turn.toolContentPolicy
-  args = { ...args, turn: protectToolContent({ ...args.turn, ...(policy ? { toolContentPolicy: policy } : {}) }, args.cwd) }
-  const { userDataDir: _userDataDir, reason, ...request } = args
-  const next: UnresolvedTraceTurnProgress = {
-    schemaVersion: 1,
-    state: 'unresolved',
-    reason,
-    persistedAt: new Date().toISOString(),
-    request
-  }
-  if (existing) {
-    if (!validUnresolvedProgress(existing) || stableHash(existing.request) !== stableHash(request) || existing.reason !== reason) {
-      throw new Error(`trace turn progress collision for ${args.turn.runId}`)
-    }
-    return
-  }
-  await writeJsonAtomic(path, next)
-}
-
 export async function recoverTraceTurnProgress(
   userDataDir: string,
   filter: {

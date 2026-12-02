@@ -71,6 +71,22 @@ describe('W23 S3: App must not import src/core/turn-recorder or src/cli', () => 
     })
   })
 
+  it('negative control: flags template-literal dynamic import and import-equals-require', () => {
+    withTempRepo((dir) => {
+      writeFileSync(join(dir, 'src/core/turn-recorder/recorder.ts'), 'export const run = 1\n')
+      writeFileSync(join(dir, 'src/cli/scry.ts'), 'export const main = 1\n')
+      writeFileSync(
+        join(dir, 'src/main/late.ts'),
+        'export const load = () => import(`../core/turn-recorder/recorder.js`)\n'
+      )
+      writeFileSync(join(dir, 'src/daemon/legacy.ts'), "import legacy = require('../cli/scry.js')\nexport const value = legacy\n")
+      expect(scanAppImportBoundary(dir, APP_DIRS)).toEqual([
+        'src/daemon/legacy.ts -> src/cli/scry.ts',
+        'src/main/late.ts -> src/core/turn-recorder/recorder.ts'
+      ])
+    })
+  })
+
   it('ignores test, bench and fixture files', () => {
     withTempRepo((dir) => {
       writeFileSync(join(dir, 'src/core/turn-recorder/io.ts'), 'export const writeJson = 1\n')

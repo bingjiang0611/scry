@@ -6,12 +6,26 @@ import {
   deleteTraceTurnProgressArtifacts,
   persistTraceTurnProgress,
   persistTraceTurnCheckpoint,
-  persistUnresolvedTraceTurnProgress,
   recoverTraceTurnProgress,
   traceProgressSessionRunIds
 } from './trace-turn-progress'
 import { mergeSessionTurns } from './session-history'
+import { safeKey } from '../shared/recorder/store-index'
 import { readTraceArchive, upsertTraceArchiveTurn } from './transcript-archive'
+
+// A legacy unresolved-progress file is still produced by App versions that ran managed
+// turns. The writer left the App in W23 S5, so tests build the same on-disk shape directly.
+function writeUnresolvedProgress(
+  userDataDir: string,
+  request: { cwd: string; providerId: string; runtimeProvider: string; turn: Record<string, unknown> },
+  reason = 'missing_provider_session_id'
+): void {
+  const dir = join(userDataDir, 'trace-turn-progress')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${safeKey(request.turn.runId as string)}.json`), JSON.stringify({
+    schemaVersion: 1, state: 'unresolved', reason, persistedAt: new Date().toISOString(), request
+  }))
+}
 
 const roots: string[] = []
 const root = (): string => {
@@ -125,8 +139,7 @@ describe('trace turn progress', () => {
 
   it('retains a managed terminal turn without native session id as scoped unresolved evidence', async () => {
     const userDataDir = root()
-    await persistUnresolvedTraceTurnProgress({
-      userDataDir,
+    writeUnresolvedProgress(userDataDir, {
       cwd: '/repo',
       providerId: 'claude',
       runtimeProvider: 'claude_sdk',
@@ -141,7 +154,6 @@ describe('trace turn progress', () => {
         status: 'failed',
         ts: 1
       },
-      reason: 'missing_provider_session_id'
     })
 
     await expect(recoverTraceTurnProgress(userDataDir, { cwd: '/other' }))
@@ -160,8 +172,7 @@ describe('trace turn progress', () => {
     const userDataDir = root()
     // 真实现场：pinned recorder CLI 版本不符在 runtime 阶段报错，Provider 根本没启动，
     // 只留下 harness 的 controls/result。旧行为会把它卡成永久 pending，该工作区再也发不出去。
-    await persistUnresolvedTraceTurnProgress({
-      userDataDir,
+    writeUnresolvedProgress(userDataDir, {
       cwd: '/repo',
       providerId: 'qoder',
       runtimeProvider: 'qoder_cli',
@@ -184,7 +195,6 @@ describe('trace turn progress', () => {
         status: 'failed',
         ts: 1
       },
-      reason: 'missing_provider_session_id'
     })
 
     await expect(recoverTraceTurnProgress(userDataDir, { cwd: '/repo', providerId: 'qoder' }))
@@ -194,8 +204,7 @@ describe('trace turn progress', () => {
 
   it('clears legacy unresolved evidence for a failure before Provider startup', async () => {
     const userDataDir = root()
-    await persistUnresolvedTraceTurnProgress({
-      userDataDir,
+    writeUnresolvedProgress(userDataDir, {
       cwd: '/repo',
       providerId: 'pi',
       runtimeProvider: 'pi_rpc',
@@ -215,7 +224,6 @@ describe('trace turn progress', () => {
         status: 'failed',
         ts: 1
       },
-      reason: 'missing_provider_session_id'
     })
 
     await expect(recoverTraceTurnProgress(userDataDir, { cwd: '/repo', providerId: 'pi' }))

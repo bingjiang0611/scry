@@ -16,7 +16,7 @@ const TEST_FILE = /\.(test|spec|bench)\.[cm]?[jt]sx?$/
 const TEST_DIR = /(^|\/)(__tests__|__mocks__|fixtures|test-utils)(\/|$)/
 
 const IMPORT_RE =
-  /(?:^|[^.\w])(?:import|export)\s[^;'"]*?from\s*['"]([^'"]+)['"]|(?:^|[^.\w])import\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+  /(?:^|[^.\w])(?:import|export)\s[^;'"]*?from\s*['"]([^'"]+)['"]|(?:^|[^.\w])import\s*['"]([^'"]+)['"]|\bimport\s*\(\s*[`'"]([^`'"]+)[`'"]\s*\)|\bimport\s+[\w$]+\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g
 
 function normalize(p) {
   return p.split(sep).join('/')
@@ -84,7 +84,7 @@ export function scanAppImportBoundary(root = repoRoot, appDirs = APP_DIRS) {
       const source = readFileSync(file, 'utf8')
       const seen = new Set()
       for (const match of source.matchAll(IMPORT_RE)) {
-        const specifier = match[1] ?? match[2] ?? match[3] ?? match[4]
+        const specifier = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]
         if (!specifier) continue
         const target = resolveSpecifier(file, specifier)
         if (!target) continue

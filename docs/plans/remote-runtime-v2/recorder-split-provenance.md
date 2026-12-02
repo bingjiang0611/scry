@@ -41,15 +41,16 @@ W23 S4（设计 §8）。App 侧的通用代码复制进 `src/shared/`，记录�
 | `src/core/turn-recorder/store-index.ts` | `src/shared/recorder/store-index.ts` | b2490878b40313fc | c56e7edd149ec357 |
 | `src/core/turn-recorder/tool-content.ts` | `src/shared/recorder/tool-content.ts` | 4f6c6b0303cedfde | e8fd5ad4518e4e48 |
 
-## 2. 不是逐字复制的三处
+## 2. 不是逐字复制的四处
 
 | 新路径 | 处理 | 理由 |
 | --- | --- | --- |
 | `src/shared/recorder/records.ts` | 从 `store.ts` 摘出只读的 `listRecords`（5 行） | App 只读记录；`store.ts` 的其余部分（写入、序列水位、归档、提交回调账本）不属于 App |
+| `src/shared/recorder/aggregate.ts` + `aggregate-file-evidence.ts` + `aggregate-repository-locations.ts` | `aggregate.ts` 拆成三个文件：`modelSegmentsFrom`、`patchOmissionCode` 等文件证据辅助进 `aggregate-file-evidence.ts`，`withTurnDiffRepositoryLocations` 进 `aggregate-repository-locations.ts` | 单文件上限 20,000 字节；只做函数搬迁，导出面不变，`aggregate-parity.test.ts` 对拍新旧聚合输出 |
 | `src/shared/recorder/git.ts` | 去掉了 `git-worktree-baseline.ts` 的三项导出 | App 不用新建 worktree 的基线；`git-worktree-baseline.ts` 只有记录器自己的测试在用，因此没有复制 |
 | `src/shared/mcpguard/*` | `src/cli/mcpguard-core.ts`（72,446 字节）按职责拆成 10 个文件 | 单文件上限是 20,000 字节，移动一个 72KB 文件就是新增一个超限文件；拆分只做声明搬迁，导出面由 `mcpguard/index.ts` 保持原样 |
 
-`src/cli/mcpguard-core.ts` 拆分后的文件（都在 20,000 字节以内）：
+`src/shared/recorder/aggregate*.ts` 与 `src/cli/mcpguard-core.ts` 拆分后的文件（都在 20,000 字节以内）：
 
 | 新路径 | 字节 | 内容 |
 | --- | --- | --- |

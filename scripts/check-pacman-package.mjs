@@ -82,7 +82,7 @@ assert.ok(metadata.desktopName, 'package.json has no desktopName; Electron would
 const desktopName = metadata.desktopName.replace(/\.desktop$/, '')
 const desktopPath = `usr/share/applications/${desktopName}.desktop`
 
-for (const path of ['opt/Scry/scry', 'opt/Scry/resources/bin/scry', desktopPath, '.MTREE', '.INSTALL']) {
+for (const path of ['opt/Scry/scry', 'opt/Scry/resources/bin/scry-host', desktopPath, '.MTREE', '.INSTALL']) {
   assert.ok(entries.includes(path), `package is missing ${path}`)
 }
 

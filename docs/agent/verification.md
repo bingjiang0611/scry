@@ -109,7 +109,7 @@ SCRY_RELEASE_BUILD=1 node scripts/run-electron-builder.mjs
 npm run check:pacman-package
 ```
 
-- pacman 构建/检查需要 `bsdtar`（Ubuntu 包名 `libarchive-tools`，Arch 为 `libarchive`）。`packaged-linux` CI 检查解包 App 与 pacman 元数据，并在 Xvfb + setuid `chrome-sandbox` 下用真实 Electron 跑 `daemon-config-smoke` 与 `daemon-mode-smoke`：先开发布局，再用 `--app dist/linux-unpacked/scry` 驱动打包产物，核对 daemon/supervisor 的可执行文件与 app.asar 入口、终端录制和 run 输出 worker、私有 CLI（凭据为 smoke 专用编码）；不包含 GUI/Hyprland 或真实密钥环验收。macOS 打包产物用同一命令加 `--app <Scry.app>/Contents/MacOS/Scry`。
+- pacman 构建/检查需要 `bsdtar`（Ubuntu 包名 `libarchive-tools`，Arch 为 `libarchive`）。`packaged-linux` CI 检查解包 App 与 pacman 元数据，并在 Xvfb + setuid `chrome-sandbox` 下用真实 Electron 跑 `daemon-config-smoke` 与 `daemon-mode-smoke`：先开发布局，再用 `--app dist/linux-unpacked/scry` 驱动打包产物，核对 daemon/supervisor 的可执行文件与 app.asar 入口、终端录制和 run 输出 worker、宿主 CLI（凭据为 smoke 专用编码）；不包含 GUI/Hyprland 或真实密钥环验收。macOS 打包产物用同一命令加 `--app <Scry.app>/Contents/MacOS/Scry`。
 - 当前 `npm run pack:artifact` / `npm run pack` 会调用整套 `smoke:electron`，其中 `scripts/desktop-remote-host-smoke.mjs` 仍按 macOS 布局取可执行文件；它们不是 Linux 全套可用入口。需要改该 smoke 时适配共享布局并补 Linux 验证，不能静默 skip 或声称整套通过。
 - Linux 显示环境与 Chromium sandbox 可用时，运行 `node scripts/electron-security-smoke.mjs`；无桌面但有 Xvfb 时可用 `xvfb-run -a node scripts/electron-security-smoke.mjs`。不使用 `--no-sandbox` 或默认禁用 GPU；fixture 环境配置不写进产品默认值。
 - Xvfb 下动画可能 pending。布局坐标、视觉动画、原生命中与焦点是不同证据；布局检查不得冒充视觉/交互验收，也不得删除共同布局断言来消除平台失败。
@@ -205,10 +205,9 @@ npm run publish:cli:internal -- --promote --expected-sha256 <hex>              #
 与 `--publish` 不能同时出现。0.2.97 那次候选发布就是因为省略 `--tag` 被 npm 默认打成 `latest`，
 十一秒后才改回。
 
-**桌面端自带的命令行至少要是 0.2.87。** `electron-builder.yml` 把仓库里的 `packages/turn-recorder-cli`
-拷成 `Contents/Resources/scry-cli`，所以发布 App 时要确认该提交的 recorder 版本不低于 0.2.87。
-0.2.84 一类的旧版校验器把带未知 `omissionCodes` 的记录整条判为非法，而钩子路径用 `listRecords`
-全量解析记录：一条新码记录会让该工作区之后每个钩子都失败。发版记录里要写明这个下限，
-不要把更早的 recorder 打进包里。
+**桌面端不再打包记录器 CLI，最低配套版本是 0.2.98。** `electron-builder.yml` 只保留宿主 CLI
+`bin/scry-host`；记录器由独立 npm 包安装，App 启动 Provider 时只设置 `SCRY_LAUNCH_CLIENT=scry-app`。
+发版说明里要写明这个下限，并提醒已执行过 `scry init` 的工作区用独立 CLI 重新 init：
+旧 hook 若仍指向 App 包内的 CLI，会按 skip 退出、不再产生记录。
 
 完成对应验证后，Agent 默认主动执行[本地提交前自查](pr-workflow.md#local-preflight)，检查需求与批准、范围、风险、验证证据以及完整 diff / 暂存区；无需用户再次提醒。处理发现的问题后，在任务分支只提交本任务改动，并在交付中简述自查结论与未验证项。随后按 [PR 工作流](pr-workflow.md) 推送任务分支并开 PR，避免混入已有无关未推送提交；合并须用户明确要求。本地自查不替代正式 PR 分诊或独立评审。
