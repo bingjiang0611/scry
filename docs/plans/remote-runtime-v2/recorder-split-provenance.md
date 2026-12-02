@@ -50,7 +50,7 @@ W23 S4（设计 §8）。App 侧的通用代码复制进 `src/shared/`，记录�
 | `src/shared/recorder/git.ts` | 去掉了 `git-worktree-baseline.ts` 的三项导出 | App 不用新建 worktree 的基线；`git-worktree-baseline.ts` 只有记录器自己的测试在用，因此没有复制 |
 | `src/shared/mcpguard/*` | `src/cli/mcpguard-core.ts`（72,446 字节）按职责拆成 10 个文件 | 单文件上限是 20,000 字节，移动一个 72KB 文件就是新增一个超限文件；拆分只做声明搬迁，导出面由 `mcpguard/index.ts` 保持原样 |
 
-`src/shared/recorder/aggregate*.ts` 与 `src/cli/mcpguard-core.ts` 拆分后的文件（都在 20,000 字节以内）：
+`src/cli/mcpguard-core.ts` 拆分后的文件（都在 20,000 字节以内）：
 
 | 新路径 | 字节 | 内容 |
 | --- | --- | --- |
