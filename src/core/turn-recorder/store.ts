@@ -19,7 +19,7 @@ export { type RecordCommittedNotification, type CommitNotificationStatus, type C
 export { type ArchiveState, readArchiveState, type ArchiveOptions, archiveRecords } from './store-archive.js'
 
 
-export const RECORDER_VERSION = '0.2.97'
+export const RECORDER_VERSION = '0.2.98'
 
 export interface RecorderHealth {
   schemaVersion: 1
