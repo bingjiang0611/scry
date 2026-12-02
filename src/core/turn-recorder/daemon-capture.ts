@@ -15,6 +15,7 @@ export async function serveCaptureRequest(args: {
   response: ServerResponse
   recovery: () => void
   deliveries: Set<Promise<unknown>>
+  signal?: AbortSignal
   ancestryFromPid?: number
 }): Promise<void> {
   let ack: Record<string, unknown>
@@ -36,7 +37,8 @@ export async function serveCaptureRequest(args: {
   }
   args.recovery()
   writeJson(args.response, 200, ack)
-  const delivery = drainRecorderDelivery(args.enablement.workspaceRoot, args.env).catch(() => undefined)
+  const delivery = drainRecorderDelivery(args.enablement.workspaceRoot, args.env,
+    args.signal ? { signal: args.signal } : {}).catch(() => undefined)
   args.deliveries.add(delivery)
   void delivery.finally(() => { args.deliveries.delete(delivery) })
 }
