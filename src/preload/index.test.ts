@@ -188,8 +188,8 @@ describe('preload IPC boundary', () => {
     expect(electron.invoke).toHaveBeenLastCalledWith('terminal:recordingRead', { id: 'terminal-1', offset: 4, limit: 65536 })
 
     const contentRef = { storage: 'recorder-content-v1' as const, sha256: 'a'.repeat(64), bytes: 7, encoding: 'utf8' as const }
-    await api.recorderContentPage({ ref: contentRef, offset: 2, limit: 4 })
-    expect(electron.invoke).toHaveBeenLastCalledWith('agent:recorderContentPage', { ref: contentRef, offset: 2, limit: 4 })
+    await api.recorderContentPage({ source: 'app-trace', ref: contentRef, offset: 2, limit: 4 })
+    expect(electron.invoke).toHaveBeenLastCalledWith('agent:recorderContentPage', { source: 'app-trace', ref: contentRef, offset: 2, limit: 4 })
     await api.terminalRecordingDelete('terminal-1')
     expect(electron.invoke).toHaveBeenLastCalledWith('terminal:recordingDelete', { id: 'terminal-1' })
 

@@ -7,7 +7,7 @@ import { installRecorderContentWindowCwd } from './recorder-content-daemon'
 const REF = { sha256: 'a'.repeat(64), bytes: 4, encoding: 'utf8' }
 type Gated = (event: unknown, ...args: unknown[]) => Promise<unknown>
 
-describe('recorder content in daemon mode', () => {
+describe('trace content in daemon mode', () => {
   const undo: Array<() => void> = []
   afterEach(() => { for (const step of undo.splice(0)) step() })
 
@@ -20,14 +20,14 @@ describe('recorder content in daemon mode', () => {
 
   it('sends the window workspace with the request, and nothing the renderer added', async () => {
     const { forwarded, listener, read } = gated(() => '/projects/app')
-    await expect(read({}, { ref: REF }, '/projects/other', 'more')).resolves.toEqual({ page: true })
-    expect(forwarded).toHaveBeenCalledExactlyOnceWith({ op: 'recorderContent', method: 'recorderContentPage', args: [{ ref: REF }, '/projects/app'], read: true })
+    await expect(read({}, { source: 'app-trace', ref: REF }, '/projects/other', 'more')).resolves.toEqual({ page: true })
+    expect(forwarded).toHaveBeenCalledExactlyOnceWith({ op: 'recorderContent', method: 'recorderContentPage', args: [{ source: 'app-trace', ref: REF }, '/projects/app'], read: true })
     expect(listener).not.toHaveBeenCalled()
   })
 
-  it('refuses a recorder read before sending when the window has no workspace', async () => {
-    const { forwarded, listener, read } = gated(() => undefined)
-    await expect(read({}, { ref: REF }, '/projects/other')).rejects.toThrow('recorder_workspace_unavailable')
+  it('refuses a read of anything but the App trace before sending', async () => {
+    const { forwarded, listener, read } = gated(() => '/projects/app')
+    await expect(read({}, { ref: REF }, '/projects/other')).rejects.toThrow('invalid_content_source')
     expect(forwarded).not.toHaveBeenCalled()
     expect(listener).not.toHaveBeenCalled()
   })
@@ -41,7 +41,7 @@ describe('recorder content in daemon mode', () => {
   it('refuses an answer when the selection changed while the daemon read', async () => {
     let cwd = '/projects/app'
     const { read } = gated(() => cwd, () => { cwd = '/projects/other'; return { page: true } })
-    await expect(read({}, { ref: REF })).rejects.toThrow('recorder_workspace_changed')
+    await expect(read({}, { source: 'app-trace', ref: REF })).rejects.toThrow('recorder_workspace_changed')
   })
 
   it('forwards the command catalog as a local op and keeps an unavailable envelope', async () => {
