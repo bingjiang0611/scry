@@ -1,6 +1,6 @@
 # P11 · 记录器独立成仓库（W24）
 
-状态：设计草案第 2 版（2026-12-03，已按评审修订），§10 的决定待维护者确认。
+状态：第 3 版（2026-12-03）。维护者已确认 §10 的大部分决定；PR A 已实现。
 
 前置：P10（#262）和 W23-C（#264）已经让 App 完全不依赖记录器。本设计处理反方向：记录器仍然依赖 App 的代码。
 
@@ -10,7 +10,7 @@
 
 **非目标**：
 - 不改记录格式、命令行为、hook 协议或上传方式。
-- 不改 App 的行为。`src/main`、`src/shared` 里被复制的文件原样保留；App 侧只有 S0 的 `mcpguard` 搬家和 F1 两处改动。
+- 不改 App 的行为。`src/main`、`src/shared` 里被复制的文件原样保留；App 侧只有 S0 的 `mcpguard` 入口搬家和 F1 两处改动。
 - 不抽 App 和 CLI 共用的包。
 - 本工作不发布 npm 包、不移动 dist-tag；发版由维护者决定。
 
@@ -39,24 +39,24 @@
 
 已知两个：CodeLens（按版本号取包，整包打进自己的运行时）和 trade-telemetry。
 
-trade-telemetry 的用法取自它的评审镜像仓库（2026-11-15 的快照，当时钉在 0.2.72；镜像里包名和命令名被替换过，下面换回真实名字）：
+下表先取自 trade-telemetry 的评审镜像仓库（2026-11-15 的快照，钉在 0.2.72），再由 trade-telemetry 一侧按当前主干（钉在 0.2.98）核对：三条包内路径没有变，没有新增；主干上没有任何地方引用 `dist/shared/*` 或 `dist/main/*`。
 
 | 用法 | 位置 | 经过 Node 包解析吗 |
 | --- | --- | --- |
 | `require.resolve('<包>/package.json')`，再读 `version` | uploader、发布 CI | 是 |
 | 按文件路径执行 `<包目录>/dist/cli/scry.js` | uploader、shell hook、Python hook、打进运行时目录后的自检 | 否 |
 | `import(require.resolve('<包>/dist/core/turn-recorder/commit-environment.js'))`，调用 `recordUploadEnvironment(root, id, env)`，读返回值里的 `SCRY_TURN_UPLOAD_ENABLED` | uploader | 是 |
-| 命令：`scry version`（输出必须等于 `package.json` 的版本号）、`scry init --workspace <dir> --json`，以及其他输出 JSON 的命令；环境变量 `SCRY_CLI_PATH` | uploader | — |
+| 命令：`version`（输出必须等于 `package.json` 的版本号）、`init --workspace <dir> --json`、`status`（退出码 2 或 3 时仍然输出 JSON，CodeLens 依赖这一点）、`turns export`、`recorder stop --workspace`、`recorder hook --capture-mode session --queue-only --event …`、`recorder capture start\|stop --defer`；环境变量 `SCRY_CLI_PATH` | uploader、hook、CodeLens | — |
+| 守护进程的本地接口 `/v1/status`、`/v1/stop`，收件箱文件的格式，`.scry` 数据目录的布局 | CodeLens | — |
 | `dependencies` 里钉死精确版本 | `uploader/package.json` | — |
 
 结论：
 
-1. trade-telemetry 钉死版本，只有它自己升版本时才会看到变化。到目前为止的 #262、#264 没有改包的产物。
+1. trade-telemetry 钉死版本，只有它自己升版本时才会看到变化。到目前为止的 #262、#264 和 PR A 都没有改包的产物。
 2. 它用到的三条路径（`package.json`、`dist/cli/scry.js`、`dist/core/turn-recorder/commit-environment.js`）在 S3 里**不移动**。`commit-environment.ts` 只依赖同目录的 `io.ts` 和 `node:path`，不涉及被复制的文件。
 3. S3 会移动的是 `dist/shared/*`、`dist/main/*`。镜像里没有任何地方引用这两个目录。
-4. 唯一可能弄坏它的改动是给包加 `exports`：一旦加了，没列出来的深层路径（包括 `package.json`）都会解析失败。所以 `exports` 必须带兼容条目，并且由消费方契约测试守住（S2）。
-
-以上是镜像快照的结论。trade-telemetry 当前主干是否多了别的引用，需要维护者确认（§10）。
+4. 唯一可能弄坏它的改动是给包加 `exports`：一旦加了，没列出来的深层路径（包括 `package.json`）都会解析失败。搬仓库并不需要 `exports`，所以它推迟到搬完以后单独做（S2）。
+5. 命令行为、守护进程接口、收件箱格式和 `.scry` 布局都属于「不改」的范围（§1）。W24 只搬文件，这些由记录器现有的测试守着，验收要求这些测试一个不少（§8）。
 
 ## 4. 为什么复制
 
@@ -72,36 +72,32 @@ trade-telemetry 的用法取自它的评审镜像仓库（2026-11-15 的快照�
 
 ### S0 前置清理（不改包的产物）
 
-- `src/cli/mcpguard.ts` 和 4 个测试搬出 `src/cli`（目标目录见 §10），`tsconfig.cli.json`、`tsconfig.node.json` 跟着改。
-- 删除 §2 里够不到的 4 个记录器文件及其测试。删除前后 `build:cli` 的产物文件列表和内容必须一致。
-- W23-C 的 F1：`scripts/concurrent-performance.mjs` 拆成只测 App，删掉 `src/daemon/supervisor.ts` 透传 `SCRY_CLI_PATH` 的那段。必须在 S5 之前完成。
+- `mcpguard` 是 App 自己的 MCP 配置静态检查：库在 `src/shared/mcpguard/`，App 的 MCP 信任面板在用；`src/cli/mcpguard.ts` 只是它的命令行入口（`npm run mcpguard`）。入口搬到 `src/shared/mcpguard/bin.ts`，4 个测试改名为同目录下的 `scan-*.test.ts`，`tsconfig.cli.json` 和 `package.json` 跟着改。（PR A 已做。）
+- 删除 §2 里够不到的 4 个记录器文件和 `content-policy.test.ts`。删除前后 `build:cli` 的产物逐文件一致。（PR A 已做。）
+- W23-C 的 F1：`scripts/concurrent-performance.mjs` 拆成只测 App，删掉 `src/daemon/supervisor.ts` 透传 `SCRY_CLI_PATH` 的那段。它是性能测量脚本，要在 macOS 上验证，所以单独一个 PR，在 S5 之前完成。
 
 ### S1 反向边界脚本
 
 新增 `scripts/recorder-import-boundary.mjs`，规则与 `app-import-boundary.mjs` 对称：
 
-- 扫描 `src/cli/`、`src/core/turn-recorder/` 的全部文件（含测试、夹具、bench）和 CLI 侧脚本。
-- 允许：这两个目录内的相对路径、`node:` 内置模块；测试和夹具另外允许 `vitest`、`esbuild`。
-- 其余算违规：指向 `src/main`、`src/shared`、`src/renderer`、`src/daemon`、`src/preload`、`src/host-runtime`、`src/test-support` 的相对 import，以及其他 npm 包。
-- 白名单从现状开始（40 个文件，加 §2 列出的测试边），只能缩，过期条目算失败；`--strict` 时必须为空。
-- 加进 CI，配测试，负向用例与 App 脚本相同。
+- 扫描 `src/cli/`、`src/core/turn-recorder/` 的全部文件（含测试、夹具、bench）和 CLI 侧脚本（S4 的名单）。
+- 允许：这两个目录和 `packages/turn-recorder-cli/` 内的相对路径、CLI 侧脚本之间互相引用、Node 内置模块；测试和夹具另外允许 `vitest`、`esbuild`。
+- 其余算违规：落在别处的相对 import，以及其他 npm 包。脚本里用字符串拼出来的 `dist/shared/`、`dist/main/` 路径也算（这两个目录在 S3 会换位置）。
+- 白名单 `scripts/recorder-import-boundary-allowlist.json` 从现状开始，只能缩，过期条目算失败；`--strict` 时必须为空。
+- 现状（PR A）：190 条，指向 21 个目标：记录器直接 import 的 18 个 App 文件、`src/test-support/isolated-env.ts`、`src/renderer/format.ts`、一条 `dist/shared/turn-record.js` 路径。其余 22 个 App 文件是被这 18 个间接拉进来的，S3 一起复制。
+- 已加进 CI（`npm run check:recorder-boundary`），测试 `scripts/recorder-import-boundary.test.ts` 的负向用例与 App 脚本对称。
 
 ### S2 消费方契约
 
-- **契约测试**先于任何搬动合入。加在 `scripts/cli-package-smoke.mjs` 里（它已经把包 `npm pack` 后装进临时目录）：在安装目录里按 §3 的写法逐条执行：解析 `package.json` 并读版本；执行 `dist/cli/scry.js version` 并比对版本号；`import` `commit-environment.js` 并断言 `recordUploadEnvironment` 是函数、对空数据目录的返回值不含 `SCRY_TURN_UPLOAD_ENABLED`；`init --workspace --json` 的输出能被 `JSON.parse`。
-- **`exports`**（TODO 第 57 行的要求）：
-
-  ```json
-  "exports": {
-    "./package.json": "./package.json",
-    "./commit-environment": "./dist/core/turn-recorder/commit-environment.js",
-    "./dist/cli/scry.js": "./dist/cli/scry.js",
-    "./dist/core/turn-recorder/commit-environment.js": "./dist/core/turn-recorder/commit-environment.js"
-  }
-  ```
-
-  第 2 条是以后推荐的稳定名字，后两条是现有深层路径的兼容别名。其他 `dist/*` 路径从此不对外。契约测试同时断言：兼容别名能解析，`dist/shared/*` 这类内部路径解析失败。
-- 加 `exports` 对未知的深层引用是破坏性变化，是否现在加由维护者定（§10）。不加也不影响 S3：trade-telemetry 用的路径本来就不动。
+- **契约测试**先于任何搬动合入（PR A 已做）：`scripts/cli-package-consumer-contract.mjs`，由 `smoke:cli-package` 在装好的包上执行。它按 §3 的写法逐条跑：
+  - 用包名解析 `package.json` 并读版本；
+  - 用包名解析并导入 `commit-environment.js`，先对没有存档的记录调用 `recordUploadEnvironment`，再存一条 `SCRY_TURN_UPLOAD_ENABLED=0` 后读回；
+  - 按文件路径执行 `dist/cli/scry.js version`，比对版本号；
+  - `status` 在未初始化的工作区退出码 2、初始化后退出码 3，两次都输出 JSON；
+  - `init --workspace --json`、`turns export` 输出 JSON；`recorder stop --workspace` 在没有守护进程时成功。
+- 负向对照：给包临时加一个不含深层路径的 `exports`，契约测试按预期失败（`ERR_PACKAGE_PATH_NOT_EXPORTED`）。
+- session capture 的命令（`recorder hook --capture-mode session`、`recorder capture start|stop --defer`）和守护进程接口需要完整的会话上下文，由 `src/cli`、`src/core/turn-recorder` 现有的单元测试覆盖，不在契约测试里重复。
+- **`exports` 推迟**：搬完仓库后单独做（TODO 第 57 行的要求仍然有效）。到时候的条目至少包括 `./package.json`、`./dist/cli/scry.js`、`./dist/core/turn-recorder/commit-environment.js`，再加一个推荐的稳定名字 `./commit-environment`；契约测试同时断言兼容路径能解析、`dist` 下其他路径解析失败。上传器是通过 Node 的包解析去找 `package.json` 和 `commit-environment.js` 的，漏列任何一条都会弄坏它。
 
 ### S3 复制
 
@@ -116,7 +112,7 @@ trade-telemetry 的用法取自它的评审镜像仓库（2026-11-15 的快照�
 
 ### S4 CLI 侧脚本
 
-`recorder-*`、`cli-*`、`b4v*`、`git-turn-diff-*`、`workspace-numstat-bench`、`publish-cli-internal*`、`measure-recorder-cold-window.mjs`、`replay-qoder-stop-samples.mjs`：指向 App 代码的 import 改成指向副本，并纳入 S1 的扫描。
+`recorder-*`、`cli-*`、`git-turn-diff-*`、`workspace-numstat-bench`、`publish-cli-internal*`、`measure-recorder-cold-window.mjs`、`replay-qoder-stop-samples.mjs`：指向 App 代码或 `dist/shared`、`dist/main` 的引用改成指向副本。它们已在 S1 的扫描范围内。`b4v*` 是 App 守护进程的验收脚本，不属于 CLI，留在 scry 仓库（W23-C 报告 F3 把它列错了）。
 
 ### S5 搬仓库（S0–S4 合入并稳定后单独做）
 
@@ -127,20 +123,23 @@ trade-telemetry 的用法取自它的评审镜像仓库（2026-11-15 的快照�
 
 ### 不在 W24 里做：剪枝
 
-第 1 版想在复制时顺手删掉副本里用不到的代码（`runtime.ts` 族、`llm-performance` 等）。这会让「副本与原件一致」无法机械核对，所以移出 W24。搬完仓库后在新仓库里单独做，每次剪枝各自用行为对照验证。
+剪枝指的是：复制过去的 40 个文件里，有不少代码 CLI 根本不执行（例如 `runtime.ts` 一族 8 个文件，CLI 只用到其中一个类型；`llm-performance` 的性能统计 CLI 不用）。把这些从 CLI 的副本里删掉，CLI 仓库更小、更好维护，行为不变。它是可选的整理，不是搬仓库的前提。如果在复制的同时删，「副本与原件一致」就没法机械核对，所以移出 W24，搬完仓库后在新仓库里单独做，每次各自用行为对照验证。
 
 ## 6. PR 拆分
 
 | PR | 内容 | 对包的影响 |
 | --- | --- | --- |
-| A | S0 清理 + S1 边界脚本（白名单为现状）+ S2 契约测试 | 无：产物文件列表和内容不变 |
-| B | S2 的 `exports`（如维护者同意） | 只有 `package.json` 多一个字段 |
+| A | S0（`mcpguard` 入口搬家、删 4 个够不到的文件）+ S1 边界脚本（白名单为现状）+ S2 契约测试 | 无：产物 172 个文件与 main 逐个一致 |
+| F1 | `concurrent-performance` 拆成只测 App | 无 |
 | C | S3 + S4：复制、出处清单、`check:cli-runtime` 收窄、白名单清零并切到 `--strict` | `dist/shared`、`dist/main` 换目录；对外路径不变 |
 | D | S5：新仓库首发同版本包，scry 仓库删除 CLI | 发布源变化，包内容不变 |
+| B | `exports`，搬完仓库后在新仓库里做 | 只有 `package.json` 多一个字段 |
+
+顺序：A → F1 → C → D → B。
 
 ## 7. 对 App 的影响
 
-A 只动 `mcpguard` 的位置和 F1；C、D 不动 App 的运行代码。每个 PR 都要求 `app-import-boundary --strict` 为 0、`main-import-boundary` 可达数为 192。
+A 只动 `mcpguard` 入口的位置，F1 只动性能脚本和 `supervisor.ts` 的一处透传；C、D 不动 App 的运行代码。每个 PR 都要求 `app-import-boundary --strict` 为 0、`main-import-boundary` 可达数为 192。
 
 ## 8. 验收
 
@@ -154,17 +153,22 @@ A 只动 `mcpguard` 的位置和 F1；C、D 不动 App 的运行代码。每个 
 
 ## 9. 风险
 
-- **消费方用了镜像里看不到的路径**：契约测试只覆盖已知用法。靠 §10 第 1 项的确认，以及 trade-telemetry 钉死版本、升级时跑它自己的测试来兜底。
+- **消费方用了没列出来的路径或命令**：契约测试只覆盖 §3 的已知用法。trade-telemetry 钉死版本，升级时跑它自己的测试兜底。
 - **`normalize.ts` 拆分引入差异**：靠它的全部测试和行为对照兜底；有差异就改拆法，不改行为。
 - **两边的 Provider 解析逐渐不一样**：预期结果，不算缺陷。出处清单记着来源提交，需要时可以对照。
 - **白名单期间有人往 CLI 里加新的 App 依赖**：PR A 先合入，只能缩的白名单会挡住。
 
 ## 10. 维护者决定
 
-1. trade-telemetry 当前主干对记录器包的引用是否仍是 §3 那几条？（我只能看到 2026-11-15 的镜像。）
-2. 现在加不加 `exports`？建议加，条目如 S2。
-3. 副本目录名：`src/core/turn-recorder/common/`？`mcpguard` 搬到哪里？
-4. 新仓库叫什么；是否用 `git filter-repo` 保留 `src/cli`、`src/core/turn-recorder` 的历史（建议保留）。TODO 写明仓库需要维护者先建。
-5. 搬走以后，App 修 Provider 解析时要不要提醒 CLI 一侧？建议不要求。
-6. PR A 是否可以先单独合入？建议可以，它不改包的产物。
-7. 剪枝移到新仓库里做，是否同意？
+已定：
+
+1. trade-telemetry 的用法：已按它的当前主干核对，结论见 §3。
+2. `exports`：推迟到搬完仓库之后单独做。
+3. 副本目录名 `src/core/turn-recorder/common/`：同意。`mcpguard` 的命令行入口放在 `src/shared/mcpguard/`。
+4. 搬走以后，App 修 Provider 解析不需要提醒 CLI 一侧。
+5. PR A 先单独合入：同意。
+
+待定：
+
+6. 新仓库的名字。建议 `scry-turn-recorder`，与包名一致；用 `git filter-repo` 保留 `src/cli`、`src/core/turn-recorder` 的历史。仓库需要维护者先建（TODO 第 57 行）。
+7. 剪枝移到新仓库里做，是否同意。
