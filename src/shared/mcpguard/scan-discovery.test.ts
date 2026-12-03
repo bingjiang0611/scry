@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { runCli, scanMcp } from '../shared/mcpguard/index'
+import { runCli, scanMcp } from './index'
 describe('mcpguard CLI P1 static scanner', () => {
   it('默认扫描发现 ~/.claude.json user/project mcpServers，并应用项目禁用状态', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcpguard-claude-json-'))
