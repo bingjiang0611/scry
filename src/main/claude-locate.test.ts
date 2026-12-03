@@ -362,9 +362,37 @@ describe('runtime CLI discovery constraints', () => {
       PATH: '/usr/bin',
       SCRY_RECORDER_MANAGED: '1',
       SCRY_MANAGED_RUN_ID: 'run-1',
-      SCRY_MANAGED_PROMPT_HASH: 'hash-1',
-      SCRY_CLI_PATH: '/opt/scry-cli'
+      SCRY_MANAGED_PROMPT_HASH: 'hash-1'
     }, 'claude')).toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
+  })
+
+  it('drops SCRY_CLI_PATH only when it points inside an App bundle', () => {
+    // P10 §3.4: an old App shipped the recorder CLI at `<bundle>/Contents/Resources/bin/scry`.
+    // That wrapper is gone, so keeping the path would make the hook skip recording.
+    for (const bundled of [
+      '/Applications/Scry.app/Contents/Resources/bin/scry',
+      '/Applications/Scry 2.0.app/Contents/Resources/bin/scry',
+      '/opt/Scry/resources/bin/scry',
+      '  /Applications/Scry.app/Contents/Resources/bin/scry  '
+    ]) {
+      expect(sanitizeProviderEnv({ PATH: '/usr/bin', SCRY_CLI_PATH: bundled }, 'claude'))
+        .toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
+    }
+    // A CLI the user installed and pointed at is the same one a terminal session uses; the App
+    // must not make CodeLens fall back to the recorder's built-in path.
+    for (const chosen of [
+      '/Users/me/.local/bin/scry',
+      '/opt/homebrew/bin/scry',
+      '/usr/local/lib/node_modules/scry-turn-recorder/bin/scry.js'
+    ]) {
+      expect(sanitizeProviderEnv({ PATH: '/usr/bin', SCRY_CLI_PATH: chosen }, 'claude'))
+        .toEqual({ PATH: '/usr/bin', SCRY_CLI_PATH: chosen, SCRY_LAUNCH_CLIENT: 'scry-app' })
+    }
+    // Nothing is invented when the shell does not set it.
+    expect(sanitizeProviderEnv({ PATH: '/usr/bin' }, 'claude')).toEqual({
+      PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app'
+    })
+    expect(Object.hasOwn(sanitizeProviderEnv({}, 'claude'), 'SCRY_CLI_PATH')).toBe(false)
   })
 
   it('keeps billing-only admin credentials out of provider children', () => {

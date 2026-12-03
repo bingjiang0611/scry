@@ -15,13 +15,21 @@ export function sanitizeNestedAgentEnv(input: Record<string, string>): Record<st
       key === 'SCRY_RECORDER_MANAGED' ||
       key === 'SCRY_MANAGED_RUN_ID' ||
       key === 'SCRY_MANAGED_PROMPT_HASH' ||
-      key === 'SCRY_CLI_PATH' ||
       key.startsWith('CLAUDE_CODE_') ||
       key.startsWith('CODEX_INTERNAL_')
     ) delete out[key]
   }
+  // P10 §3.4: the App no longer ships a recorder CLI, so a SCRY_CLI_PATH left over from an old
+  // install points at a deleted wrapper and would make the Provider's hooks skip recording. A
+  // path the user chose (an independently installed CLI) is kept, so App-launched sessions and
+  // terminal sessions see the same CodeLens recorder.
+  if (LEGACY_BUNDLED_RECORDER_CLI.test(out.SCRY_CLI_PATH?.trim() ?? '')) delete out.SCRY_CLI_PATH
   return out
 }
+
+// Matches the recorder CLI wrapper shipped inside an App bundle: macOS
+// `<App>.app/Contents/Resources/bin/scry`, Linux `opt/Scry/resources/bin/scry`.
+const LEGACY_BUNDLED_RECORDER_CLI = /[\\/](?:contents[\\/])?resources[\\/](?:scry-cli[\\/])?bin[\\/]scry$/i
 
 const PROVIDER_FORBIDDEN_ENV = new Set([
   'OPENAI_ADMIN_API_KEY',
