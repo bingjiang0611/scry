@@ -54,7 +54,7 @@ export function ConversationDeleteDialog({ id, onChanged, onClose }: {
   return <ModalFrame className="unified-preview unified-delete" labelledBy="conversation-delete-title" initialFocusRef={cancel} closeDisabled={working} onClose={close}>
     <h2 id="conversation-delete-title">{preview?.reclaim ? '重新核对并回收保留副本' : '删除统一对话的 Scry 副本'}</h2>
     <p>清理独占的归档、附件、用量、数据库记录及冻结的交接正文。已开始的删除不能恢复；部分失败保留入口供重新预览和继续清理。</p>
-    <p>保留工作区文件和 .scry、Provider 原生历史、未发送草稿及最小归属记录。不会调用 Provider；只要存在共享引用，本次保留整组原生副本，不做逐轮回收。</p>
+    <p>保留工作区文件、Provider 原生历史、未发送草稿及最小归属记录。不会调用 Provider；只要存在共享引用，本次保留整组原生副本，不做逐轮回收。</p>
     {preview && <details open={!result}><summary>范围 · {preview.targets.length} 个原生或归档标识</summary><ul>
       {preview.targets.map(target => <li key={`${target.providerId}:${target.agentProfileId ?? ''}:${target.externalSessionId}`}>
         {target.providerId} · {target.externalSessionId} · {target.sharedWith.length ? `保留：仍被 ${target.sharedWith.join(', ')} 引用` : '清理独占副本'}

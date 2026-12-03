@@ -9,13 +9,6 @@ function hookStatus(event: TraceEvent): TurnCallStatus {
   return 'unknown'
 }
 
-export function isRecorderHook(event: TraceEvent): boolean {
-  if (event.hookName === 'turn-recorder-v1') return true
-  if (/scry-recorder\.sh|turn-recorder-v1/.test(`${event.hookName ?? ''}\n${event.hookCommand ?? ''}`)) return true
-  const input = event.input as Record<string, unknown> | undefined
-  return input?.handlerId === 'turn-recorder-v1' || input?.SCRY_HANDLER_ID === 'turn-recorder-v1'
-}
-
 function aggregateHookDeliveries(events: TraceEvent[], eventOrder: Map<TraceEvent, number>): TurnHookCall[] {
   const groups = new Map<string, TraceEvent[]>()
   for (const event of events) {
@@ -112,7 +105,7 @@ function collapseHookRuns(runs: HookRun[]): TurnHookCall[] {
 export function aggregateHooks(events: TraceEvent[], eventOrder: Map<TraceEvent, number>): TurnHookCall[] {
   const groups = new Map<string, TraceEvent[]>()
   for (const event of events) {
-    if (event.kind !== 'hook' || event.stage === HOOK_DELIVERY_STAGE || isRecorderHook(event)) continue
+    if (event.kind !== 'hook' || event.stage === HOOK_DELIVERY_STAGE) continue
     const key = event.hookId
       ? `hook:${event.hookId}\u0000${event.hookEvent ?? ''}`
       : `event:${event.id}`

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import * as contentStore from '../core/turn-recorder/content-store'
+import * as contentStore from '../shared/turn-capture/content-store'
 import {
   conversationItemKey, sideChatSnapshotRunId, splitOmittedItems,
   type Conversation, type ConversationItemRef, type DispatchedConversationTurn, type SideChatSnapshotManifest

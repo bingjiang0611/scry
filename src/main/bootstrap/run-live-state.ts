@@ -10,7 +10,7 @@ import type { SessionDiffBaselineRegistry } from '../session-diff'
 import type { GitTurnDiffCapture } from '../git'
 import { createHash } from 'node:crypto'
 import { AgentRuntimeError } from '../run-outcome'
-import { TurnChangeJournal } from '../../shared/recorder/change-journal'
+import { TurnChangeJournal } from '../../shared/turn-capture/change-journal'
 import { LlmPerformanceObserver } from '../llm-performance'
 import { createTurnWallTimer } from '../turn-wall-timing'
 import { LiveTraceIngestion } from '../live-trace-ingestion'
@@ -19,11 +19,10 @@ import { persistTraceToolEvents } from '../trace-tool-content'
 import { appendUsage } from '../usage-jsonl'
 import { recordTurn } from '../db'
 import { prepareRunAttachments, providerAttachmentPrompt } from '../attachment-store'
-import { sanitizeToolEvents } from '../../shared/recorder/tool-content'
+import { sanitizeToolEvents } from '../../shared/turn-capture/tool-content'
 import { attachConfiguredHookCommands } from '../hook-config'
 import { appendCoalescedTrace, replaceTraceById } from '../live-trace'
 import { loadClaudeHookConfig, loadCodexHookConfig } from '../hook-config'
-import { resolveRecorderEnablement } from '../../shared/recorder/config'
 import { beginAppGitTurnDiff, cloneGitTurnDiffCapture } from '../git'
 import type { createAppSessionStore } from '../app-store'
 import type { AppRunStartOptions } from './run-frontdoor'
@@ -51,7 +50,6 @@ export type LiveRunState = {
   persistLlmPerformance: (failed: boolean, sessionId: string) => Promise<void>
   initialDiffCapture: Promise<GitTurnDiffCapture>
   turnDiffCapture: Promise<GitTurnDiffCapture>
-  patchExcludeBasenames: string[]
   sessionBaselineReady: Promise<unknown>
   sessionBaselineOrigin?: TurnDiffBaselineOrigin
   sessionBaselineCapture: Promise<GitTurnDiffCapture> | null
@@ -284,13 +282,6 @@ export async function createLiveRunState(deps: {
   }
   const initialDiffCapture = cwd ? beginAppGitTurnDiff(cwd) : Promise.resolve(unavailableCapture())
   let turnDiffCapture = initialDiffCapture
-  let patchExcludeBasenames: string[] = []
-  if (cwd) {
-    const recorderEnablement = await resolveRecorderEnablement(cwd)
-    if (recorderEnablement?.enabled) {
-      patchExcludeBasenames = recorderEnablement.config.capture.patchExcludeBasenames ?? []
-    }
-  }
   // 会话级 baseline 必须在本轮任何文件改动前就位。ensure() 命中同 revision + 同 session 的既有基线时
   // 复用「会话第一轮开始前」的原始快照（resume/续接不重锚，否则会把前几轮误当成会话前脏改动）；
   // 恢复/选择会话/应用重启后进程内没有基线时当场重锚并标 origin=resumed，照实说明只覆盖「自重锚以来」。
@@ -347,7 +338,6 @@ export async function createLiveRunState(deps: {
     persistLlmPerformance,
     initialDiffCapture,
     turnDiffCapture,
-    patchExcludeBasenames,
     sessionBaselineReady,
     sessionBaselineOrigin,
     sessionBaselineCapture,

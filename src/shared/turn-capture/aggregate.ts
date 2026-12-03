@@ -15,7 +15,7 @@ import { HOOK_DELIVERY_STAGE, type TraceEvent } from '../trace.js'
 import { limitTurnDiffPatchBytes } from './git.js'
 import { withTurnDiffRepositoryLocations } from './aggregate-repository-locations.js'
 import { aggregateCallEvidence, outputSummary } from './aggregate-call-evidence.js'
-import { aggregateHooks, isRecorderHook } from './aggregate-hooks.js'
+import { aggregateHooks } from './aggregate-hooks.js'
 import { captureOmissionReasons, joinOmissionReasons } from './aggregate-capture.js'
 import { usageFrom } from './aggregate-usage.js'
 import { isFullToolContentPolicy, sanitizeToolEvents, type ToolContentPolicy } from './tool-content.js'
@@ -82,7 +82,7 @@ export function aggregateTurnEvidence(args: {
   )
   const hooks = aggregateHooks(args.events, eventOrder)
   const hookRunsObserved = args.events.some((event) =>
-    event.kind === 'hook' && event.stage !== HOOK_DELIVERY_STAGE && !isRecorderHook(event)
+    event.kind === 'hook' && event.stage !== HOOK_DELIVERY_STAGE
   )
   const hookRunTotal = hooks.reduce((sum, hook) => sum + (hook.runs ?? 1), 0)
   const hookRunOutcomeUnknown = hooks.reduce(

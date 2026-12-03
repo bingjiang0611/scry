@@ -17,8 +17,8 @@ Scry 是一个 local-first 的 AI coding agent 观测与治理桌面 App。它�
 - **trace event**：归一化后的模型、工具、Hook、usage、错误或 lifecycle 观测事件。
 - **logical call**：聚合 lifecycle 事件后的单次工具/Skill/MCP/agent 调用。
 - **turn record**：带 evidence status/quality/provenance 的版本化轮次记录；后台唤醒可产生关联原轮次的续段记录，记录数不是人工回合数。
-- **workspace recorder**：工作区 hook 启动的独立记录器，负责 `.scry/records`；App 不再管理、封存或恢复托管轮次。
-- **trace archive**：Scry App 为历史 UI 保存的轮次/事件档案，不等于 `.scry` record。
+- **scry CLI**：独立 npm 包里的工作区记录器，由用户自己安装并 `scry init`，写工作区 `.scry/`。对 App 它是外部工具：App 不读它的配置和数据，不为它设置环境变量，也不在 diff 里特殊对待 `.scry/`（W23-C）。
+- **trace archive**：Scry App 为历史 UI 保存的轮次/事件档案，是 App 唯一的轮次存档。
 - **SQLite ledger**：面向分析、用量、账单和聚合的本机数据库；可以降级，不是 Provider transcript。
 - **commit hook bundle**：经自动授权与指纹校验后冻结到 userData、用于轮次记录提交通知的 workspace hook 副本；不是 Git hook，也不是用户手动批准。
 - **permission mode**：default、auto-review（仅支持的 Provider）或 full access；不是统一 sandbox 等级。
@@ -47,7 +47,7 @@ React renderer
   -> local CLI / SDK / server / JSONL RPC
   -> normalized TraceEvent / logical calls / canonical evidence
   -> live UI
-  -> trace archive + SQLite ledger + optional workspace .scry records
+  -> trace archive + SQLite ledger
 ```
 
 持久面彼此独立：
@@ -56,7 +56,7 @@ React renderer
 - `app-sessions.json`：Scry 自己启动过的项目/会话 catalog；不扫描并收编所有终端会话。
 - `trace-archive-*`、`transcripts/`：App-owned historical evidence/mirror。
 - `db-turn-outbox/`：数据库暂时不可写时的 durable turn replay queue。
-- `<workspace>/.scry/`：独立 recorder 的 canonical records/runtime/health；不是 App DB 的备份。
+- `<workspace>/.scry/`：scry CLI 自己的数据，App 不读不写；在 App 看来就是工作区里的普通文件。
 - Provider 原生 transcript/history：由各 Provider 拥有，删除 Scry 副本不等于删除 Provider 原件。
 
 不要用一个 store 的成功去推断另一个 store 已提交；跨 store 操作需要明确顺序、partial failure 和 retry handle。
@@ -82,7 +82,7 @@ React renderer
 - `src/main/{mcp-execution-trust,commit-hook-trust,codex-hook-trust,opencode-plugin-trust}.ts`：仓库控制执行的指纹授权。
 - `src/main/{db,db-migrations,db-outbox,span-ledger,billing-ledger}.ts`：SQLite、分析与账单。
 - `src/main/{transcript-archive,trace-turn-progress,session-history}.ts`：证据归档、恢复和合并。
-- `src/shared/recorder/`：从记录器复制进 App 的通用读取/聚合代码（出处见 [出处清单](../plans/remote-runtime-v2/recorder-split-provenance.md)）。
+- `src/shared/turn-capture/`：App 自己的回合采集代码（聚合、git diff、正文存档、工具正文）。最初从记录器复制而来，W23-C 起独立演进，出处见 [出处清单](../plans/remote-runtime-v2/recorder-split-provenance.md)。
 - `src/core/turn-recorder/`：Electron-free recorder state machine、store、daemon、aggregate、export、health。
 - `src/cli/`：独立 CLI、workspace init、integration、update、MCP guard。
 - `src/preload/index.ts`：Renderer 唯一 privileged API。

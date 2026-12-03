@@ -13,7 +13,7 @@ import { DesktopRemoteClient } from '../../src/main/remote/desktop-client'
 import { fakeLaneConnector } from '../../src/main/remote/desktop-lane-fixtures'
 import { createDesktopHostReader, parseDesktopHostRead } from '../../src/main/remote/desktop-host-reader'
 import { appendCoalescedTrace } from '../../src/main/live-trace'
-import { sanitizeToolEvents } from '../../src/core/turn-recorder/tool-content'
+import { sanitizeToolEvents } from '../../src/shared/turn-capture/tool-content'
 import type { ActiveRun, TraceEvent } from '../../src/shared/trace'
 
 // Mirrors LIVE_TOOL_CONTENT_POLICY / boundedLiveRun in src/main/index.ts.

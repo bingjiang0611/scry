@@ -2,17 +2,16 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { realpath } from 'node:fs/promises'
 import type { WorkspaceDiffResult } from '../shared/trace'
 import { workspaceDiffCopy } from '../shared/constants/copy'
-import { beginGitTurnDiff, readWorkspaceNumstat } from '../shared/recorder/git.js'
-import { readWorkspaceDiffSnapshot } from '../shared/recorder/git-workspace-snapshot.js'
+import { beginGitTurnDiff, readWorkspaceNumstat } from '../shared/turn-capture/git.js'
+import { readWorkspaceDiffSnapshot } from '../shared/turn-capture/git-workspace-snapshot.js'
 import type { WorkspaceDiffSnapshotResult } from '../shared/workspace-diff'
 import { registerGitDiffHistoryIpc } from './git-diff-history'
 
-// Electron 与 CLI 共用同一套 Git turn snapshot 实现。
-export * from '../shared/recorder/git.js'
+export * from '../shared/turn-capture/git.js'
 
-/** Both App diff lifetimes use the same recorder-data exclusion from the first snapshot. */
+/** The App's turn and session diffs: what git sees in the workspace, nothing special-cased. */
 export function beginAppGitTurnDiff(cwd: string) {
-  return beginGitTurnDiff(cwd, undefined, undefined, undefined, false, undefined, { excludeScryData: true })
+  return beginGitTurnDiff(cwd)
 }
 
 export function registerGitDiffIpc(

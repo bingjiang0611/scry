@@ -1,10 +1,11 @@
 import { StringDecoder } from 'node:string_decoder'
 import type { TraceEvent } from '../trace.js'
 import { isToolContent, type ToolContent, type ToolContentReason, type ToolContentRef } from '../tool-content.js'
-import type { RecorderConfig } from './config.js'
 
-export type ToolContentPolicy = Pick<RecorderConfig['capture'], 'toolContentFieldBytes' | 'toolContentTurnBytes'> & {
-  toolOutput: RecorderConfig['capture']['toolOutput'] | 'full-redacted'
+export interface ToolContentPolicy {
+  toolOutput: 'none' | 'summary' | 'full' | 'full-redacted'
+  toolContentFieldBytes?: number
+  toolContentTurnBytes?: number
 }
 
 export function isFullToolContentPolicy(policy: ToolContentPolicy | undefined): policy is ToolContentPolicy {

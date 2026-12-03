@@ -165,7 +165,7 @@ async function finalizeSettlementFailure(error: unknown, deps: RunSettlementDeps
     runId: deps.runId,
     message: `Scry 处理 Provider 终态失败：${String((error as Error).message)}`,
     category: 'recording',
-    hint: '保留 userData 与 workspace/.scry 后重启 Scry 检查归档'
+    hint: '保留 userData 后重启 Scry 检查归档'
   })
   if (deps.isRemoteRun) state.remoteRecordingFailed = true
   deps.remote.markTerminalAttention(

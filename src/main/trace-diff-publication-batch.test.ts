@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { TraceArchiveTurn } from './transcript-archive'
 import { externalizeTraceDiffPatches, hydrateNewestSessionSnapshots } from './trace-diff-content'
 import { appTraceContentRoot } from './trace-tool-content'
-import { readRecorderContent, writeRecorderContentBatch } from '../core/turn-recorder/content-store'
+import { readRecorderContent, writeRecorderContentBatch } from '../shared/turn-capture/content-store'
 
 const observed = vi.hoisted(() => ({
   syncs: [] as string[],

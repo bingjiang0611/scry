@@ -161,7 +161,7 @@ export const REMOTE_SESSION_COPY = {
   deleting: '正在删除…',
   cancel: '取消',
   deleteTitle: (host: string) => `删除 ${host} 上的会话`,
-  deleteWarning: (label: string) => `将永久删除「${label}」的 Scry 会话副本、附件和用量数据。工作区 .scry 记录与 Provider 原始数据保留。此操作不可撤销。`,
+  deleteWarning: (label: string) => `将永久删除「${label}」的 Scry 会话副本、附件和用量数据。工作区文件与 Provider 原始数据保留。此操作不可撤销。`,
   deleteFailed: (detail: string) => `未能完整删除远端会话：${detail}`,
   operationUnknown: '远端操作结果未确认。请刷新会话列表核对，不要直接重复操作。',
   forkBoundaryMissing: '当前轮次缺少可验证的 Provider 会话边界。',

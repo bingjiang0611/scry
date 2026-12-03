@@ -33,7 +33,7 @@ export async function deleteOwnedSessionData(
     ok: false,
     deleted: [],
     retained: [
-      'workspace .scry/ canonical turn evidence',
+      'workspace files',
       'Provider-native session transcript/history',
       'unattributed provider billing aggregates'
     ],

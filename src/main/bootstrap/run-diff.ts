@@ -5,7 +5,7 @@ import type { GitTurnDiffCapture } from '../git'
 import { cancelGitTurnDiff, finishGitTurnAndSessionDiff, finishGitTurnDiff, snapshotSessionNetDiff } from '../git'
 import { RunDiffPreviewer, SessionDiffBaselineRegistry } from '../session-diff'
 import { upsertTraceById } from '../live-trace'
-import type { TurnChangeJournal } from '../../shared/recorder/change-journal'
+import type { TurnChangeJournal } from '../../shared/turn-capture/change-journal'
 
 type PairedSessionDiff = { capture: GitTurnDiffCapture; snapshot: Promise<TurnDiffSnapshot> }
 export type RunDiffLifecycle = {
@@ -21,7 +21,6 @@ export type RunDiffDependencies = {
   diffPreviewer: RunDiffPreviewer
   turnDiffCapture: Promise<GitTurnDiffCapture>
   turnChangeJournal: TurnChangeJournal | null
-  patchExcludeBasenames: string[]
   cwd: string | undefined
   contextKey: string
   runId: string
@@ -47,7 +46,6 @@ type RunDiffPreviewDependencies = {
   sessionCapture: Promise<GitTurnDiffCapture> | null
   sessionBaselineOrigin: TurnDiffBaselineOrigin | undefined
   turnChangeJournal: TurnChangeJournal | null
-  patchExcludeBasenames: string[]
   runState: ActiveRun
   publishTrace: (event: TraceEvent) => void
 }
@@ -65,7 +63,7 @@ export function createRunDiffPreviewer(deps: RunDiffPreviewDependencies): RunDif
     turnCapture: deps.cwd ? deps.turnCapture : null,
     sessionCapture: deps.sessionCapture,
     ...(deps.sessionBaselineOrigin ? { sessionBaselineOrigin: deps.sessionBaselineOrigin } : {}),
-    hints: () => ({ ...deps.turnChangeJournal?.snapshot(), patchExcludeBasenames: deps.patchExcludeBasenames }),
+    hints: () => ({ ...deps.turnChangeJournal?.snapshot() }),
     emit: ({ stage, id, snapshot }) => {
       const event: TraceEvent = {
         id,
@@ -86,7 +84,7 @@ export function createRunDiffPreviewer(deps: RunDiffPreviewDependencies): RunDif
 
 export function createRunDiffLifecycle(deps: RunDiffDependencies): RunDiffLifecycle {
   let pairedSessionDiff: PairedSessionDiff | undefined
-  const { diffPreviewer, turnDiffCapture, turnChangeJournal, patchExcludeBasenames, cwd, contextKey, runId, providerId, runtimeProvider, runState, sessionDiffBaselines, mainEventId, appendCoalescedTrace, publishTrace } = deps
+  const { diffPreviewer, turnDiffCapture, turnChangeJournal, cwd, contextKey, runId, providerId, runtimeProvider, runState, sessionDiffBaselines, mainEventId, appendCoalescedTrace, publishTrace } = deps
   // A device submitter has no view-demand protocol, so previews stay off. The App
   // itself — in-process or through a local grant — keeps the App's own previews.
   // Missing evidence is not a hidden view: only the App opts out until it subscribes.
@@ -109,7 +107,7 @@ export function createRunDiffLifecycle(deps: RunDiffDependencies): RunDiffLifecy
     turnDiffPromise ??= diffPreviewer.idle()
       .then(() => turnDiffCapture)
       .then(async (capture) => {
-        const options = { ...turnChangeJournal?.snapshot(), patchExcludeBasenames }
+        const options = { ...turnChangeJournal?.snapshot() }
         const entry = cwd && contextKey
           ? sessionDiffBaselines.get(deps.getDiffContextKey(), 0, deps.getObservedSessionId() ?? deps.getResume())
           : undefined
@@ -120,7 +118,7 @@ export function createRunDiffLifecycle(deps: RunDiffDependencies): RunDiffLifecy
           return finishGitTurnDiff(capture, undefined, options)
         }
         if (baseline.status !== 'ready') return finishGitTurnDiff(capture, undefined, options)
-        const pair = finishGitTurnAndSessionDiff(capture, baseline, undefined, options, { patchExcludeBasenames })
+        const pair = finishGitTurnAndSessionDiff(capture, baseline, undefined, options)
         pairedSessionDiff = { capture: baseline, snapshot: pair.session }
         void pair.session.catch(error => console.warn('[scry] paired session diff failed:', runId, error))
         return pair.turn
@@ -246,7 +244,7 @@ export function createRunDiffLifecycle(deps: RunDiffDependencies): RunDiffLifecy
       try {
         snapshot = await (pairedSessionDiff?.capture === baseline
           ? pairedSessionDiff.snapshot
-          : snapshotSessionNetDiff(baseline, undefined, { patchExcludeBasenames }))
+          : snapshotSessionNetDiff(baseline))
       } catch (error) {
         console.warn('[scry] session diff capture failed:', runId, error)
         publishSessionDiff(unavailableSnapshot('git_error'), entry.origin)

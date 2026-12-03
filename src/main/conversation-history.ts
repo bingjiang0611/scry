@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readRecorderContentPage, writeRecorderContent } from '../shared/recorder/content-store'
+import { readRecorderContentPage, writeRecorderContent } from '../shared/turn-capture/content-store'
 import { isToolContentRef, type ContentRef } from '../shared/tool-content'
 import {
   conversationItemKey, omittedItemCount, sideChatSnapshotIndexOf, splitOmittedItems, type Conversation, type ConversationItemRef,

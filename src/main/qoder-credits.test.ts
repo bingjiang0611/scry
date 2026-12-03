@@ -6,7 +6,7 @@ import { readQoderCreditRows, reconcileQoderCreditRows, withQoderCredits, type Q
 import { upsertTraceArchiveTurn } from './transcript-archive'
 import { buildUsageAnalytics } from './span-ledger'
 import { creditUsageEvidence } from '../shared/credit-usage'
-import { aggregateTurnEvidence } from '../core/turn-recorder/aggregate'
+import { aggregateTurnEvidence } from '../shared/turn-capture/aggregate'
 
 const sessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
 const tsStart = new Date(2026, 8, 9, 12).getTime()

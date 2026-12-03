@@ -40,6 +40,13 @@ i=0; until scry status >/dev/null 2>&1; do i=$((i+1)); [ "$i" -ge 30 ] && break;
 
 停止新增记录:创建 `.scry-disabled` 或设置 `SCRY_RECORDER_ENABLED=0`;已有数据仍可只读查询。彻底卸载用 `scry integrations uninstall --yes`。
 
+### 安装注意
+
+- 通过 CodeLens 使用 Scry 的用户不要再全局安装和 `scry init`：CodeLens 运行包已内置 recorder，重复安装会出现两套 Hook。
+- npm 全局目录不可写时，可装到用户目录并确保 `~/.local/bin` 在 `PATH`：`npm install -g --prefix "$HOME/.local" scry-turn-recorder@0.2.98`。
+- 默认不在后台更新：`scry upgrade --check` 检查，`scry upgrade` 升级。设 `SCRY_AUTO_UPDATE=1` 只开启后台检查（仍不自动安装），`SCRY_NO_UPDATE_CHECK=1` 或 `--no-update-check` 临时关闭检查。Hook、daemon 与 CI 不参与自动更新。
+- Scry 桌面 App 不打包、不调用也不读取这个 CLI，两者互不依赖。
+
 ## 日常命令
 
 | 命令 | 用途 |

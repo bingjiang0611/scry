@@ -87,12 +87,15 @@ describe('W23 S3: App must not import src/core/turn-recorder or src/cli', () => 
     })
   })
 
-  it('ignores test, bench and fixture files', () => {
+  it('checks test, bench and fixture files too: App tests exercise the App\'s own code', () => {
     withTempRepo((dir) => {
       writeFileSync(join(dir, 'src/core/turn-recorder/io.ts'), 'export const writeJson = 1\n')
       writeFileSync(join(dir, 'src/main/app.test.ts'), "import { writeJson } from '../core/turn-recorder/io'\nexport const value = writeJson\n")
       writeFileSync(join(dir, 'src/main/app.bench.ts'), "import { writeJson } from '../core/turn-recorder/io'\nexport const value = writeJson\n")
-      expect(scanAppImportBoundary(dir, APP_DIRS)).toEqual([])
+      expect(scanAppImportBoundary(dir, APP_DIRS).sort()).toEqual([
+        'src/main/app.bench.ts -> src/core/turn-recorder/io.ts',
+        'src/main/app.test.ts -> src/core/turn-recorder/io.ts'
+      ])
     })
   })
 
