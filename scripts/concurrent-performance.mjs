@@ -43,34 +43,25 @@ const files = ['scripts/concurrent-performance.mjs', 'scripts/concurrent-perform
   'scripts/owned-daemon-app.mjs', 'scripts/owned-app-processes.mjs',
   'scripts/session-open-bench-daemon.mjs', 'scripts/session-open-bench-mode.mjs', ...daemonSupportFiles]
 const harnessHash = hash(files.map(path => readFileSync(join(root, path))).join('\0'))
-const artifactHash = () => hash(['out', 'packages/turn-recorder-cli/dist'].flatMap(dir =>
+const artifactHash = () => hash(['out'].flatMap(dir =>
   readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry =>
     join(entry.parentPath, entry.name))).sort().map(path => `${path.slice(root.length)}\0${hash(readFileSync(path))}`).join('\n'))
 
 
 try {
   const artifactSha256 = artifactHash()
-  // Exact production hook shell; only the offline adapter is substituted. `.scry/cli-path`
-  // points at a standalone recorder CLI: the App no longer ships one.
-  const contents = join(temp, 'cli/Contents')
-  const resources = join(contents, 'Resources')
-  const bin = join(resources, 'bin')
-  mkdirSync(bin, { recursive: true })
-  mkdirSync(join(contents, 'MacOS'))
-  symlinkSync(electron, join(contents, 'MacOS/Scry'))
-  const cli = join(bin, 'scry')
-  writeFileSync(cli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(root, 'packages/turn-recorder-cli/dist/cli/scry.js'))} "$@"\n`)
-  execFileSync('/bin/chmod', ['+x', cli])
+  const externalCli = process.env.SCRY_CLI_PATH
+  assert.ok(externalCli, 'SCRY_CLI_PATH must point to an external scry-turn-recorder executable (CLI moved to bingjiang0611/scry-turn-recorder)')
+  const cli = realpathSync(externalCli)
   for (const cwd of workspaces) {
     execFileSync('git', ['init', '-q', cwd])
     writeFileSync(join(cwd, '.gitignore'), '.scry/\n')
     writeFileSync(join(cwd, 'seed.txt'), 'Fixed concurrent workload\n')
-    writeFileSync(join(cwd, 'scry.config.json'), JSON.stringify({ schemaVersion: 1, enabled: true,
-      workspaceId: `concurrent-performance-${workspaces.indexOf(cwd)}`, dataDir: '.scry', repositories: { mode: 'workspace-only' } }))
     execFileSync('git', ['-C', cwd, 'add', '.'])
     execFileSync('git', ['-C', cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'])
-    mkdirSync(join(cwd, '.scry'))
-    copyFileSync(join(root, 'out/main/concurrent-provider-hook.sh'), join(cwd, '.scry/provider-hook.sh'))
+    execFileSync(cli, ['init', '--workspace', cwd, '--providers', 'claude'], { env: { ...process.env, HOME: home, SCRY_CLI_PATH: cli } })
+    writeFileSync(join(cwd, 'scry.config.json'), JSON.stringify({ schemaVersion: 1, enabled: true,
+      workspaceId: `concurrent-performance-${workspaces.indexOf(cwd)}`, dataDir: '.scry', repositories: { mode: 'workspace-only' } }))
     writeFileSync(join(cwd, '.scry/cli-path'), `${cli}\n`)
     writeFileSync(join(cwd, '.scry/node-bin-dir'), `${dirname(process.execPath)}\n`)
   }
