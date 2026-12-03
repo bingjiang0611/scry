@@ -5,7 +5,7 @@ import type { GitTurnDiffCapture } from '../git'
 import { cancelGitTurnDiff, finishGitTurnAndSessionDiff, finishGitTurnDiff, snapshotSessionNetDiff } from '../git'
 import { RunDiffPreviewer, SessionDiffBaselineRegistry } from '../session-diff'
 import { upsertTraceById } from '../live-trace'
-import type { TurnChangeJournal } from '../../shared/recorder/change-journal'
+import type { TurnChangeJournal } from '../../shared/turn-capture/change-journal'
 
 type PairedSessionDiff = { capture: GitTurnDiffCapture; snapshot: Promise<TurnDiffSnapshot> }
 export type RunDiffLifecycle = {

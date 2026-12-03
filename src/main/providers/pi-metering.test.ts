@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TraceEvent } from '../../shared/trace'
-import { aggregateTurnEvidence } from '../../shared/recorder/aggregate'
+import { aggregateTurnEvidence } from '../../shared/turn-capture/aggregate'
 import { createPiAdapter } from './pi'
 import { withProbeFixture } from './pi-rpc.fixture'
 

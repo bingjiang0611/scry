@@ -55,7 +55,7 @@ const bodies = Array.from({ length: 4 }, (_, index) => `${index}:` + 'x'.repeat(
 const workload = 'durable-bodies=4;body-bytes=262144;reuse-passes=8;file-and-directory-sync=unchanged'
 const samples: Array<Record<string, number>> = []
 const durationMs: number[] = []
-let writeContent: typeof import('../../src/shared/recorder/content-store').writeRecorderContent
+let writeContent: typeof import('../../src/shared/turn-capture/content-store').writeRecorderContent
 
 function reset(): void {
   meter.counts = { hashes: 0, reads: 0, readBytes: 0, opens: 0, syncs: 0, writes: 0 }
@@ -74,7 +74,7 @@ function counters(): Record<string, number> {
 
 describe('durable recorder content reuse work', () => {
   beforeAll(async () => {
-    writeContent = (await import('../../src/shared/recorder/content-store')).writeRecorderContent
+    writeContent = (await import('../../src/shared/turn-capture/content-store')).writeRecorderContent
   })
 
   it.each(Array.from({ length: defaultRepeats }, (_, index) => index))('keeps complete bodies and durability (sample %i)', async () => {

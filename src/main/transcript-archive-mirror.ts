@@ -1,7 +1,6 @@
 import { closeSync, constants, lstatSync, openSync, readSync } from 'node:fs'
 import { copyFile, lstat, open as openFile, rename, unlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { workspaceToolContentPolicy } from '../shared/recorder/content-policy.js'
 import {
   archivedTranscriptPath,
   transcriptPath,
@@ -142,7 +141,6 @@ export function mirrorTranscript(args: {
   const dest = archivedTranscriptPath(args.userDataDir, args.cwd, args.sessionId)
   const previous = transcriptMirrorTasks.get(dest) ?? Promise.resolve(true)
   const task = previous.then(async () => {
-    try { workspaceToolContentPolicy(args.cwd) } catch { return false }
     if (inspectTranscriptIdentity(source, args.cwd, args.sessionId).status !== 'match') return false
     try {
       await copyToOwnedFileAtomically(args.userDataDir, source, dest)

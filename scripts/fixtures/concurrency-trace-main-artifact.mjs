@@ -36,7 +36,7 @@ export const MEASUREMENT_SOURCES = [
   'src/main/dock-badge.ts',
   'src/renderer/remote-trace.ts',
   'src/renderer/turn-stream-projection.ts',
-  'src/shared/recorder/tool-content.ts'
+  'src/shared/turn-capture/tool-content.ts'
 ]
 
 // Launcher-side helpers that produce the evidence around this process: artifact identity, the report checks,

@@ -116,8 +116,8 @@ Claude 是主要路径；Codex、Qoder、OpenCode、Pi 仍是实验性路径。�
 `src/core/turn-recorder/` 与 `scry-turn-recorder` 必须保持无 Electron、无 SQLite、无 Provider SDK、无原生依赖。CLI 在 macOS/Linux Node 20/22/24 上独立运行，并只写工作区 `.scry/`。
 
 - `.scry/records` 是 recorder 的 canonical 一轮一文件事实源；runtime/state/health 是恢复或观测状态。
-- App 与记录器只有一条边界：App 启动 Provider 时设 `SCRY_LAUNCH_CLIENT=scry-app`，其余记录由工作区 hook 自己完成。托管两阶段提交、托管恢复和提交回调重投都已从 App 删除，不要重新引入。
-- 已 `scry init` 的工作区由工作区自己记录 `.scry/cli-path`；App 不再注入 `SCRY_CLI_PATH`，也不读写工作区的记录器配置。
+- App 和 CLI 没有边界协议（W23-C）：App 不设置任何记录器环境变量，不读 `scry.config.json`、`.scry/` 或 CLI 的正文存档，turn diff 也不排除 `.scry/`。用户在工作区装了 CLI，它的 hook 自己记录；App 不知道也不关心。不要在 App 里重新加入针对 CLI 的特判。
+- 已 `scry init` 的工作区由工作区自己记录 `.scry/cli-path`；`scry init` 把 `.scry/` 写进 `.git/info/exclude`，所以 App 的 diff 里通常看不到它。
 
 - Core 是否仍可在无 Electron/native module 环境构建？
 - Node 20/22/24、macOS/Linux 是否都在支持范围？

@@ -12,7 +12,7 @@
 // reader. The counter collector maps the last three onto its original `other` bucket.
 import { isDeepStrictEqual } from 'node:util'
 import { createTraceRuntime } from '../../src/main/bootstrap/trace-runtime'
-import { sanitizeToolEvents } from '../../src/shared/recorder/tool-content'
+import { sanitizeToolEvents } from '../../src/shared/turn-capture/tool-content'
 import { DockBadgeState } from '../../src/main/dock-badge'
 import { createTraceRevisions } from '../../src/main/remote/desktop-trace-delta'
 import { mergeRemoteTrace, type RemoteTraceView } from '../../src/renderer/remote-trace'

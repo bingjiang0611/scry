@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { creditUsageEvidence, isCreditUsageEvidence, QoderCreditCollector } from './credit-usage'
-import { aggregateTurnEvidence } from '../shared/recorder/aggregate'
+import { aggregateTurnEvidence } from '../shared/turn-capture/aggregate'
 import { qoderCreditRequests } from './qoder-credit-requests'
 import type { TraceEvent } from './trace'
 

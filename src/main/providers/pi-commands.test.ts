@@ -1,8 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createPiAdapter } from './pi'
-import { listRecords } from '../../shared/recorder/records'
 import { withFixture, withCommandFixture } from './pi-test-fixture'
 import type { TraceEvent } from '../../shared/trace'
 
@@ -28,11 +27,6 @@ describe('Pi RPC Provider', () => {
 
   it.each([false, true])('finishes a menu-only command (cancelled=%s), clears its provisional record and accepts the next turn', async (cancelled) => {
     await withCommandFixture(async (profile, cwd) => {
-      writeFileSync(join(cwd, 'scry.config.json'), JSON.stringify({
-        schemaVersion: 1, enabled: true, workspaceId: 'pi-menu-fixture', dataDir: '.scry',
-        repositories: { mode: 'workspace-only' },
-        capture: { prompt: true, assistant: true, toolOutput: 'summary', diff: true, hooks: true }
-      }))
       const adapter = createPiAdapter({ listProfiles: async () => [profile], resolveProfile: async () => profile })
       const events: TraceEvent[] = []
       const questions: string[] = []
@@ -60,8 +54,6 @@ describe('Pi RPC Provider', () => {
         expect(end).toMatchObject({ providerCommand: { name: 'fixture-menu', source: 'extension', modelTurn: 'unobserved' } })
         expect(end?.tokensIn).toBeUndefined()
         expect(end?.costUsd).toBeUndefined()
-        // The App must not write workspace recorder records of its own.
-        expect(await listRecords(join(cwd, '.scry'))).toEqual([])
         const next = await adapter.run({
           runId: 'after-menu', prompt: 'next instruction', cwd, resume: result.externalSessionId,
           agentProfileId: profile.id, attachments: [], permissionMode: 'full_access', emit: () => {}

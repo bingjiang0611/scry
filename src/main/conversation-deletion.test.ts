@@ -9,7 +9,7 @@ import { deleteConversationHistory } from './conversation-history'
 import { planConversationDeletion, resolveConversationDeletionRuns } from './conversation-deletion'
 import { planConversationContinuation } from '../shared/conversation'
 import type { Conversation, ConversationDeletionResult } from '../shared/conversation'
-import * as io from '../shared/recorder/io'
+import * as io from '../shared/turn-capture/io'
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 let directory: string

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readRecorderContent, writeRecorderContent } from '../shared/recorder/content-store'
+import { readRecorderContent, writeRecorderContent } from '../shared/turn-capture/content-store'
 import type { ToolContentRef } from '../shared/tool-content'
 import { sideChatSnapshotRunId } from '../shared/conversation'
 import { Utf8ChunkNormalizer } from './utf8-chunks'

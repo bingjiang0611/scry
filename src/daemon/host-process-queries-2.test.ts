@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanupTempDirs } from './host-process.fixtures'
 import { startTestDaemon, type TestDaemon } from './host-process.harness'
-import { writeRecorderContentCopies } from '../shared/recorder/content-store'
+import { writeRecorderContentCopies } from '../shared/turn-capture/content-store'
 import { appTraceContentRoot } from '../main/trace-tool-content'
 
 afterEach(cleanupTempDirs)

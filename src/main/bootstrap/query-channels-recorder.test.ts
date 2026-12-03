@@ -11,7 +11,7 @@ vi.mock('../db', () => ({
   statsQuery: vi.fn(), usageAnalyticsQuery: vi.fn(), usageAnalyticsWithCreditsQuery: vi.fn()
 }))
 
-const { writeRecorderContentCopies } = await import('../../shared/recorder/content-store')
+const { writeRecorderContentCopies } = await import('../../shared/turn-capture/content-store')
 const { appTraceContentRoot } = await import('../trace-tool-content')
 const { providerCommandChannelHandlers, recorderContentChannelHandlers } = await import('./query-channels')
 const { registerAgentRuntimeHandlers } = await import('./agent-runtime-ipc')
