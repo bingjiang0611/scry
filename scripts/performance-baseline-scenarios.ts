@@ -15,7 +15,7 @@ import { cleanupUsageAtomicTemps, readUsageStats } from '../src/main/usage-jsonl
 import { cleanupTraceTurnProgressTemps } from '../src/main/trace-turn-progress'
 import { cleanupTraceArchiveTemps, readTraceArchivePageAsync, upsertTraceArchiveTurn } from '../src/main/transcript-archive'
 import { listWorkspace, readWorkspaceFile, readWorkspaceFilePage, writeWorkspaceFile } from '../src/main/workspace-files'
-import { readWorkspaceGitDiff } from '../src/shared/turn-capture/git'
+import { readWorkspaceGitDiff } from '../src/main/git'
 import { previewTraceItems } from '../src/main/remote/trace-output'
 import { buildAnalyticsStats } from '../src/main/span-ledger'
 import { readComposerDrafts, updateComposerDraft, writeComposerDrafts } from '../src/renderer/composer-drafts'
