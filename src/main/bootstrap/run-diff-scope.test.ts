@@ -23,7 +23,6 @@ function lifecycle(appSemantics: boolean) {
     diffPreviewer: previewer,
     turnDiffCapture: Promise.resolve({ status: 'unavailable', reason: 'test' }),
     turnChangeJournal: null,
-    patchExcludeBasenames: [],
     cwd: '/w',
     contextKey: 'context',
     runId: 'run-1',

@@ -1,6 +1,6 @@
 import { rm, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
-import { SCRY_DATA_EXCLUSION, type GitTurnDiffCapture } from './git-capture.js'
+import type { GitTurnDiffCapture } from './git-capture.js'
 import { copyIndexWithTimestamps, gitCommand, snapshotGitArgs } from './git-command.js'
 
 export function parsePorcelainPaths(stdout: string, repoRoot: string): string[] {
@@ -24,7 +24,6 @@ export function targetedPathspec(capture: GitTurnDiffCapture, paths: string[]): 
   if (!capture.repoRoot || !capture.scope) return []
   const scopeRoot = capture.scope === '.' ? capture.repoRoot : resolve(capture.repoRoot, capture.scope)
   const exclusions = capture.excludedPaths ?? []
-  const excludeScryData = capture.pathspec?.includes(SCRY_DATA_EXCLUSION)
   const out = new Set<string>()
   for (const candidate of paths) {
     let absolute = isAbsolute(candidate) ? resolve(candidate) : resolve(scopeRoot, candidate)
@@ -39,7 +38,6 @@ export function targetedPathspec(capture: GitTurnDiffCapture, paths: string[]): 
       return fromExcluded === '' || (!fromExcluded.startsWith('..') && !isAbsolute(fromExcluded))
     })) continue
     const fromRoot = relative(capture.repoRoot, absolute).split('\\').join('/')
-    if (excludeScryData && /(?:^|\/)\.scry\//.test(fromRoot)) continue
     if (fromRoot && !fromRoot.startsWith('..')) out.add(`:(top,literal)${fromRoot}`)
   }
   return [...out]

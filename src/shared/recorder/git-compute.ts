@@ -7,7 +7,6 @@ import {
   type GitTurnDiffCapture,
   type GitTurnDiffFinishOptions,
   type GitAfterTree,
-  SCRY_DATA_EXCLUSION,
   terminalSnapshot,
   cleanupCapture
 } from './git-capture.js'
@@ -290,9 +289,7 @@ export async function computeGitTurnDiff(
             afterTree = await writeTargetedSnapshotTree({
               cwd: capture.repoRoot,
               baseTree: capture.beforeTree,
-              pathspec: fullPathspec.includes(SCRY_DATA_EXCLUSION)
-                ? [...targetPathspec, SCRY_DATA_EXCLUSION]
-                : targetPathspec,
+              pathspec: targetPathspec,
               env,
               deadline: preFallbackDeadline,
               filterOverrides,
