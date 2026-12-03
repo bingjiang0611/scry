@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
-import { mcpConfigTargetId, parseTomlDocument } from '../cli/mcpguard-core'
+import { mcpConfigTargetId, parseTomlDocument } from '../shared/mcpguard/index'
 import type { ProviderId } from '../shared/provider'
 import { antigravityMcpConfigPaths } from './providers/antigravity-mcp-paths'
 import type { AuthorizedMcpExecution } from './providers/types'

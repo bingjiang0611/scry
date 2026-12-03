@@ -1,10 +1,12 @@
 import { realpathSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
-  buildMcpExecutionSnapshot,
+  buildMcpExecutionSnapshot
+} from './mcp-execution-trust'
+import {
   mcpExecutionAuthorizationPages,
   mcpExecutionAuthorizationTargetLine
-} from './mcp-execution-trust'
+} from './mcp-execution-authorization'
 import { displayWidth, fixture, join, rmSync, writeFileSync } from './mcp-execution-trust-fixtures'
 
 describe('MCP execution trust', () => {

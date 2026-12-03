@@ -16,19 +16,6 @@ cryptoProvider.set(webcrypto as unknown as Parameters<typeof cryptoProvider.set>
 afterEach(cleanupTempDirs)
 
 describe('daemon host process', () => {
-  it('fails before serving when a packaged daemon has no private recorder CLI', async () => {
-    const root = tempDir()
-    await expect(createDaemonHostProcess({
-      userDataDir: join(root, 'userData'),
-      daemonStateDirectory: join(root, 'state'),
-      appPath: join(root, 'resources', 'app.asar'),
-      resourcesPath: join(root, 'resources'),
-      appVersion: '9.8.7',
-      isPackaged: true
-    })).rejects.toThrow('daemon_recorder_cli_unavailable')
-    expect(existsSync(join(root, 'state', 'local.sock'))).toBe(false)
-  })
-
   it('assembles the run pipeline and host, serves only a unix socket, and disposes it', async () => {
     const root = tempDir()
     const userDataDir = join(root, 'userData')

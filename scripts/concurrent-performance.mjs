@@ -50,17 +50,16 @@ const artifactHash = () => hash(['out', 'packages/turn-recorder-cli/dist'].flatM
 
 try {
   const artifactSha256 = artifactHash()
-  // Exact production hook shell and packaged CLI wrapper; only the offline adapter is substituted.
+  // Exact production hook shell; only the offline adapter is substituted. `.scry/cli-path`
+  // points at a standalone recorder CLI: the App no longer ships one.
   const contents = join(temp, 'cli/Contents')
   const resources = join(contents, 'Resources')
   const bin = join(resources, 'bin')
   mkdirSync(bin, { recursive: true })
   mkdirSync(join(contents, 'MacOS'))
-  mkdirSync(join(resources, 'scry-cli'))
   symlinkSync(electron, join(contents, 'MacOS/Scry'))
-  symlinkSync(join(root, 'packages/turn-recorder-cli/dist'), join(resources, 'scry-cli/dist'))
   const cli = join(bin, 'scry')
-  copyFileSync(join(root, 'build/scry-cli'), cli)
+  writeFileSync(cli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(root, 'packages/turn-recorder-cli/dist/cli/scry.js'))} "$@"\n`)
   execFileSync('/bin/chmod', ['+x', cli])
   for (const cwd of workspaces) {
     execFileSync('git', ['init', '-q', cwd])

@@ -12,7 +12,6 @@ import { deleteTranscriptCopies, traceArchiveRunIds } from '../transcript-archiv
 import { resolveSessionRunIds, deleteSessionData, deleteTurnOutboxSessionRows, turnOutboxSessionRunIds } from '../db'
 import { usageSessionRunIds, deleteUsageSessionRows } from '../usage-jsonl'
 import { attachmentSessionRunIds, deleteRunAttachments } from '../attachment-store'
-import { managedSessionRunIds, deleteManagedTurnArtifacts } from '../managed-turn-commit'
 import { traceProgressSessionRunIds, deleteTraceTurnProgressArtifacts } from '../trace-turn-progress'
 import { deleteOwnedSessionData } from '../session-deletion'
 import type { SideChatCascade } from './conversation-delete'
@@ -200,9 +199,6 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
           cwd,
           sessionId: externalSessionId
         })) initialRunIds.add(runId)
-        for (const runId of managedSessionRunIds(userDataDir, { cwd, sessionId: externalSessionId, providerId })) {
-          initialRunIds.add(runId)
-        }
         for (const runId of traceProgressSessionRunIds(userDataDir, {
           cwd,
           sessionId: externalSessionId,
@@ -226,11 +222,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
             externalSessionId,
             runIds
           }),
-          deleteManaged: async (runIds) => {
-            const traceProgress = deleteTraceTurnProgressArtifacts(userDataDir, runIds)
-            if (traceProgress.failed.length > 0) return traceProgress
-            return deleteManagedTurnArtifacts(userDataDir, runIds)
-          },
+          deleteManaged: async (runIds) => deleteTraceTurnProgressArtifacts(userDataDir, runIds),
           deleteOutbox: (runIds) => deleteTurnOutboxSessionRows(
             userDataDir,
             { providerId, cwd, externalSessionId },

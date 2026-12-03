@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { appendCoalescedTrace, upsertTraceById } from '../live-trace'
 import { DockBadgeState } from '../dock-badge'
-import { sanitizeToolEvents, type ToolContentPolicy } from '../../core/turn-recorder/tool-content'
+import { sanitizeToolEvents, type ToolContentPolicy } from '../../shared/recorder/tool-content'
 import type { TraceEvent } from '../../shared/trace'
 import { createTraceRuntime } from './trace-runtime'
 
@@ -27,8 +27,8 @@ vi.mock('../live-trace', async (importOriginal) => {
   }
 })
 
-vi.mock('../../core/turn-recorder/tool-content', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../core/turn-recorder/tool-content')>()
+vi.mock('../../shared/recorder/tool-content', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../shared/recorder/tool-content')>()
   return {
     ...actual,
     // One-shot damage: the item itself is projected correctly, but the caller is handed the

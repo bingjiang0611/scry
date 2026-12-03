@@ -1,7 +1,5 @@
 import type { OpencodeClient } from '@opencode-ai/sdk/v2'
 import type { ProviderContext } from '../../shared/provider'
-import { handleRecorderHook } from '../../core/turn-recorder/recorder'
-import { runtimeCliEnv } from '../claude-locate'
 import { HistoricalInput } from './historical-input'
 import { emitOpenCodeEvent, emitOpenCodeHookEvents } from './opencode-events'
 import { abortableSseSleep, normalizeOpenCodeRunError, unwrap } from './opencode-errors'
@@ -23,7 +21,6 @@ export function runOpenCode(request: ProviderRunRequest, deps: OpenCodeRunDepend
   const history = new HistoricalInput(request)
   let externalSessionId = request.resume
 let providerTurnId: string | undefined
-let recordingFailure: { message: string } | undefined
 let stopped = false
 let forceKilled = false
 let stopConfirmation: Promise<boolean> | undefined
@@ -101,30 +98,6 @@ const promise: Promise<ProviderRunResult> = (async () => {
       )
       if (aborted !== true) throw new Error('OpenCode did not confirm session abort')
       return { externalSessionId, providerTurnId, stopped, status: 'interrupted' }
-    }
-    if (request.managedRecorder) {
-      if (!request.cwd || !request.managedRecorderIdentity) {
-        throw new Error('OpenCode managed recorder 缺少受信任轮次身份')
-      }
-      const opened = await handleRecorderHook({
-        provider: 'opencode',
-        event: 'chat.message',
-        workspace: request.cwd,
-        managed: true,
-        env: {
-          ...runtimeCliEnv(undefined, { providerId: 'opencode' }),
-          SCRY_MANAGED_RUN_ID: request.managedRecorderIdentity.runId,
-          SCRY_MANAGED_PROMPT_HASH: request.managedRecorderIdentity.promptHash
-        },
-        payload: {
-          session_id: externalSessionId,
-          prompt: request.prompt,
-          timestamp: new Date().toISOString()
-        }
-      })
-      if (opened.status !== 'started' && opened.status !== 'duplicate') {
-        throw new Error(`OpenCode managed recorder 无法建立轮次身份：${opened.reason ?? opened.status}`)
-      }
     }
     const hookTracePath = server.hookTracePath
     const hookTraceOffset = await openCodeHookTraceCursor(hookTracePath)
@@ -220,18 +193,15 @@ const promise: Promise<ProviderRunResult> = (async () => {
       observationError,
       publish: (state) => {
         providerTurnId = state.providerTurnId
-        recordingFailure = state.recordingFailure
       }
     })
     providerTurnId = published.providerTurnId
-    recordingFailure = published.recordingFailure
     deps.pool.recordOk()
     return {
       externalSessionId,
       providerTurnId,
       stopped: published.stopped,
-      status: published.status,
-      recordingFailure
+      status: published.status
     }
   } catch (error) {
     permissionController.abort()
@@ -282,7 +252,6 @@ return {
   exclusiveKillAvailable: () => lease?.isExclusive() === true,
   getExternalSessionId: () => externalSessionId,
   getProviderTurnId: () => providerTurnId,
-  getRecordingFailure: () => recordingFailure,
   getInputReceipt: () => history.snapshot()
   }
 }

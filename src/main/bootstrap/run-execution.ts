@@ -56,12 +56,11 @@ export async function startRun(
         conversationStore, assertLegacyConversationWriteAllowed, recordingBlockedSessions
       })
       const { contextKey, scopedSessionKey, resume, editSourceSessionId,
-        managedRecorderEnabled, managedRecorderEnablement, managedCommitHookEnv,
         canonicalLifecycle, codexHookTrust, openCodePluginTrust, mcpExecutionSnapshot } = admitted
       let { contextRevision } = admitted
       const liveRunState = await createLiveRunState({
         options, providerId, runtimeProvider, request, managedConversation, cwd, catalogCwd, resume, contextKey,
-        agentProfileId, codexHookTrust, openCodePluginTrust, managedRecorderEnabled, managedRecorderEnablement, homeDir,
+        agentProfileId, codexHookTrust, openCodePluginTrust, homeDir,
         createRunId: (managed, runOptions) => managed?.runId ?? runOptions.runId ?? `run-${Date.now().toString(36)}-${nextRunSequence()}`,
         llmNetworkConfiguration, sessionDiffBaselines, appSessionStore, recordingBlockedSessions, renderer, publishTrace,
         rendererCanReceive, mainEventId, LIVE_TOOL_CONTENT_POLICY, recordingRecoveryHint, userDataDir: storageUserDataDir(),
@@ -136,7 +135,6 @@ export async function startRun(
         attachments,
         codexHookTrust,
         openCodePluginTrust,
-        managedRecorderEnabled,
         managedInputTextHash,
         displayPrompt,
         handle,
@@ -224,8 +222,6 @@ export async function startRun(
         displayPrompt,
         attachments,
         runState,
-        managedCommitHookEnv,
-        managedRecorderEnabled,
         canonicalLifecycle,
         isRemoteRun,
         recordingRecoveryHint,

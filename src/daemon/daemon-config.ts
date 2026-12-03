@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 
 export interface DaemonProcessConfig {
   stateDirectory: string
@@ -61,8 +61,4 @@ export function readSupervisorProcessConfig(env: NodeJS.ProcessEnv, bundleVersio
     throw new Error('daemon_config_invalid_scry_daemon_launched_by')
   }
   return { ...common, appVersion: bundleVersion ?? given!, ...(launchedBy ? { launchedBy } : {}) }
-}
-
-export function daemonPrivateCliPath(resourcesPath: string): string {
-  return join(resolve(resourcesPath), 'bin', 'scry')
 }

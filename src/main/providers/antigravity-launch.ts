@@ -87,8 +87,6 @@ export function buildAntigravityLaunchEnv(
   // Do not inject T3 managed-runtime vars or let `agy` open a real browser.
   delete env.PYTHONUNBUFFERED
   delete env.ELECTRON_RUN_AS_NODE
-  delete env.SCRY_MANAGED_RUN_ID
-  delete env.SCRY_MANAGED_PROMPT_HASH
   return {
     ...env,
     ...(extraEnv ?? {}),

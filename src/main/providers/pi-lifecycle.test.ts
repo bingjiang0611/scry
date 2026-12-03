@@ -1,11 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
-import { createHash } from 'node:crypto'
 import { describe, expect, it, onTestFailed, vi } from 'vitest'
-import * as recorder from '../../core/turn-recorder/recorder'
-import { recoverManagedRecorderTurns } from '../../core/turn-recorder/managed'
-import type { ProviderRunHandle } from './types'
 import type { TraceEvent } from '../../shared/trace'
 import type { PiAgentProfile } from '../pi-agent-profiles'
 import { withProbeFixture } from './pi-rpc.fixture'
@@ -242,40 +238,6 @@ describe('Pi startup and probe lifecycle', () => {
       expect(existsSync(join(cwd, 'commands'))).toBe(false)
       expect(existsSync(join(cwd, 'fixture-session.jsonl'))).toBe(false)
       expect(starts()).toHaveLength(1)
-    })
-  })
-
-  it('cancels the exact provisional lifecycle when stopped while opening the recorder', async () => {
-    await withProbeFixture(async (profile, cwd) => {
-      writeFileSync(join(cwd, 'scry.config.json'), JSON.stringify({
-        schemaVersion: 1, enabled: true, workspaceId: 'pi-stop-fixture', dataDir: '.scry',
-        repositories: { mode: 'workspace-only' },
-        capture: { prompt: true, assistant: true, toolOutput: 'summary', diff: true, hooks: true }
-      }))
-      let handle: ProviderRunHandle
-      const original = recorder.handleRecorderHook
-      const hook = vi.spyOn(recorder, 'handleRecorderHook').mockImplementationOnce(async (request) => {
-        const opened = await original(request)
-        expect(opened.status).toBe('started')
-        handle.interrupt()
-        return opened
-      })
-      try {
-        const adapter = createPiAdapter({ listProfiles: async () => [profile], resolveProfile: async () => profile })
-        const prompt = 'must not run'
-        handle = adapter.run({
-          runId: 'stop-after-recorder', prompt, cwd, agentProfileId: profile.id,
-          attachments: [], permissionMode: 'full_access', emit: vi.fn(), managedRecorder: true,
-          managedRecorderIdentity: { runId: 'stop-after-recorder', promptHash: createHash('sha256').update(prompt).digest('hex') }
-        })
-        await expect(handle.promise).resolves.toMatchObject({ stopped: true, status: 'interrupted' })
-        expect(hook).toHaveBeenCalledOnce()
-        expect(readFileSync(join(cwd, 'commands'), 'utf8').split('\n')).not.toContain('prompt')
-        await expect(recoverManagedRecorderTurns(cwd, process.env, { provider: 'pi' }))
-          .resolves.toEqual({ recovered: 0, pending: 0 })
-      } finally {
-        hook.mockRestore()
-      }
     })
   })
 

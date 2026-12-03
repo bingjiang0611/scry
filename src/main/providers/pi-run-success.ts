@@ -4,16 +4,13 @@ import type { TraceEvent } from '../../shared/trace'
 import { classifyRunTermination } from '../../shared/runtime'
 import { piRuntimeCopy } from '../../shared/constants/copy'
 import { AgentRuntimeError } from '../run-outcome'
-import { cancelManagedRecorderTurn } from '../../core/turn-recorder/managed'
-import { handleRecorderHook } from '../../core/turn-recorder/recorder'
-import { sanitizeProviderEnv } from '../claude-locate'
 import type { HistoricalInput } from './historical-input'
 import type { PiRunState } from './pi-types'
 import { PiSessionProof, publishPersistedPiSession } from './pi-session-proof'
 import { number, record } from './pi-shared'
 import { piContinuationKey } from './pi-runtime'
 import { piModelContextWindows } from './pi-catalog'
-import { PiRpcCommandError, PiRecorderError, type PiRpcProcess, piEvent } from './pi-rpc'
+import { type PiRpcProcess, piEvent } from './pi-rpc'
 import { piEntryBaseline, waitForPiUserEntryId } from './pi-entry-proof'
 import type { PiRunDiagnosticPhase } from './pi-run-diagnostics'
 import { proveExplicitPiSkill, piExtensionCommand } from './pi-catalog'
@@ -116,36 +113,6 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
     ctx.extensionCommand = await piExtensionCommand(ctx.rpc, ctx.request.prompt)
     const entryBaseline = await piEntryBaseline(ctx.rpc)
     if (ctx.state.stopped) return { externalSessionId: ctx.state.persistedSessionId, stopped: true, status: 'interrupted' }
-    if (ctx.request.managedRecorder) {
-      if (!ctx.request.cwd || !ctx.state.sessionId || !ctx.request.managedRecorderIdentity) {
-        throw new PiRecorderError('Pi managed recorder 缺少 workspace、session 或受信任轮次身份')
-      }
-      try {
-        const opened = await handleRecorderHook({
-          provider: 'pi',
-          event: 'UserPromptSubmit',
-          workspace: ctx.request.cwd,
-          managed: true,
-          env: {
-            ...sanitizeProviderEnv(process.env as Record<string, string>, 'pi'),
-            SCRY_MANAGED_RUN_ID: ctx.request.managedRecorderIdentity.runId,
-            SCRY_MANAGED_PROMPT_HASH: ctx.request.managedRecorderIdentity.promptHash
-          },
-          payload: {
-            session_id: ctx.state.sessionId,
-            prompt: ctx.request.prompt,
-            timestamp: new Date(ctx.startedAt).toISOString()
-          }
-        })
-        if (opened.status !== 'started' && opened.status !== 'duplicate') {
-          throw new Error(`无法建立轮次身份：${opened.reason ?? opened.status}`)
-        }
-      } catch (error) {
-        throw new PiRecorderError(`Pi managed recorder 启动失败：${String((error as Error).message)}`, {
-          cause: error
-        })
-      }
-    }
     if (explicitSkillEvent) ctx.request.emit(explicitSkillEvent)
     const images = ctx.request.attachments.map((attachment) => ({
       type: 'image',
@@ -155,7 +122,6 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
     const outgoingPrompt = ctx.history.text(ctx.request.prompt)
     const exactHandoff = ctx.history.snapshot() !== undefined || ctx.request.expectedContinuationKey !== undefined
     let persistedProof: PiSessionProof | undefined
-    let promptDispatched = false
     try {
       if (ctx.state.stopped) throw new Error('Pi prompt 发送前已停止')
       // This is intentionally adjacent to the native RPC call. A receipt is an input
@@ -169,34 +135,11 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
       }
       if (ctx.state.stopped) return { stopped: true, status: 'interrupted' }
       ctx.history.attempting(outgoingPrompt)
-      promptDispatched = true
       // Accepted execution stays owned until Pi acknowledges it or the user stops this process.
       ctx.diagnose('prompt_response')
       await ctx.rpc.send({ type: 'prompt', message: outgoingPrompt, ...(images.length > 0 ? { images } : {}) }, null)
       ctx.diagnose('user_entry')
     } catch (error) {
-      const identity = ctx.request.managedRecorderIdentity
-      if (
-        ctx.request.managedRecorder &&
-        ctx.request.cwd &&
-        ctx.state.sessionId &&
-        identity &&
-        (!promptDispatched || (error instanceof PiRpcCommandError && error.command === 'prompt'))
-      ) {
-        try {
-          await cancelManagedRecorderTurn({
-            workspace: ctx.request.cwd,
-            provider: 'pi',
-            sessionId: ctx.state.sessionId,
-            runId: identity.runId,
-            promptHash: identity.promptHash
-          })
-        } catch (cancelError) {
-          throw new PiRecorderError('Pi prompt 未执行，但 provisional recorder lifecycle 撤销失败', {
-            cause: new AggregateError([error, cancelError])
-          })
-        }
-      }
       throw error
     }
     if (ctx.extensionCommand && !ctx.agentStarted && !ctx.state.stopped) {
@@ -217,17 +160,6 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
       if (!ctx.agentStarted && !hasModelEntry && commandState.isStreaming === false &&
         commandState.isCompacting === false && commandState.pendingMessageCount === 0 &&
         commandState.sessionId === ctx.state.sessionId) {
-        if (ctx.request.managedRecorder && ctx.request.cwd && ctx.state.sessionId && ctx.request.managedRecorderIdentity) {
-          try {
-            await cancelManagedRecorderTurn({
-              workspace: ctx.request.cwd, provider: 'pi', sessionId: ctx.state.sessionId,
-              runId: ctx.request.managedRecorderIdentity.runId,
-              promptHash: ctx.request.managedRecorderIdentity.promptHash
-            })
-          } catch (error) {
-            throw new PiRecorderError('Pi 命令已返回，但 provisional recorder lifecycle 撤销失败', { cause: error })
-          }
-        }
         ctx.request.emit(piEvent(ctx.request.runId, {
           kind: 'harness', stage: 'result', providerId: 'pi', runtimeProvider: 'pi_rpc',
           text: ctx.extensionCommandError ?? `/${ctx.extensionCommand} 命令交互已结束；未观测到模型轮次`,

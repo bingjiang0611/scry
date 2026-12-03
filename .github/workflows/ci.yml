@@ -48,6 +48,10 @@ jobs:
       # pipeline, ledger or non-allowlisted child_process (0 violations, no baseline).
       - name: Main import boundary (strict)
         run: node scripts/main-import-boundary.mjs --strict
+      # W23: the App (main, daemon, host-runtime, shared, preload, renderer) must not import
+      # the standalone recorder packages src/core/turn-recorder or src/cli.
+      - name: App import boundary
+        run: npm run check:app-boundary
       - name: Harness binding checks
         run: npm run check:harness-bindings
       - name: Workspace hook shell test
@@ -271,16 +275,12 @@ jobs:
           node --input-type=module <<'NODE'
           import { createHash } from 'node:crypto'
           import { readFileSync, writeFileSync } from 'node:fs'
-          import { join } from 'node:path'
-          import { defaultPackagedAppPath, packagedAppLayout } from './scripts/packaged-app-layout.mjs'
           const file = 'Scry.app.zip'
-          const { resources } = packagedAppLayout(defaultPackagedAppPath())
-          const { version } = JSON.parse(readFileSync(join(resources, 'scry-cli/package.json'), 'utf8'))
+          // The App ships no recorder CLI (W23), so its artifact carries no recorder version.
           const sha256 = createHash('sha256').update(readFileSync(join('release-artifacts', file))).digest('hex')
           const provenance = {
             sourceCommit: process.env.GITHUB_SHA,
             arch: process.arch,
-            recorderVersion: version,
             file,
             sha256
           }

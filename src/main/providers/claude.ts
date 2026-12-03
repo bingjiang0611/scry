@@ -26,7 +26,7 @@ import {
   type ProviderContext
 } from '../../shared/provider'
 import type { AgentRunControlCatalog } from '../../shared/runtime'
-import type { ProviderAdapter, ProviderRunRequest } from './types'
+import type { ProviderAdapter } from './types'
 import { HistoricalInput } from './historical-input'
 import { HISTORY_READER_SERVER, historyReaderEnvironment } from '../conversation-history-reader'
 import { effortOption, permissionOptions } from './run-controls'
@@ -44,28 +44,17 @@ export { claudeMcpLoginArgs, runClaudeMcpLogin }
 
 const CONTROL_TTL_MS = 30_000
 
-function claudeRuntimeEnv(
-  managedRecorder = false,
-  managedIdentity?: ProviderRunRequest['managedRecorderIdentity']
-): Record<string, string> {
+function claudeRuntimeEnv(): Record<string, string> {
   return {
-    ...(managedRecorder
-      ? runtimeCliEnv(undefined, { managedRecorder: true, providerId: 'claude' })
-      : runtimeCliEnv(undefined, { providerId: 'claude' })),
-    ...(managedRecorder && managedIdentity ? {
-      SCRY_MANAGED_RUN_ID: managedIdentity.runId,
-      SCRY_MANAGED_PROMPT_HASH: managedIdentity.promptHash
-    } : {}),
+    ...runtimeCliEnv(undefined, { providerId: 'claude' }),
     CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1'
   }
 }
 
 function claudeRuntimeEnvForExecution(
-  execution: Parameters<ProviderAdapter['run']>[0]['mcpExecution'],
-  managedRecorder = false,
-  managedIdentity?: ProviderRunRequest['managedRecorderIdentity']
+  execution: Parameters<ProviderAdapter['run']>[0]['mcpExecution']
 ): Record<string, string> {
-  const env = claudeRuntimeEnv(managedRecorder, managedIdentity)
+  const env = claudeRuntimeEnv()
   const remoteEnabled = execution?.targets.some((target) => target.enabled && isRemoteMcpConfig(target.config))
   return execution && remoteEnabled ? authorizedMcpRuntimeEnv(env, execution.env) : env
 }
@@ -243,7 +232,7 @@ export function createClaudeAdapter(homeDir = homedir(), login: ClaudeMcpLogin =
       }
     },
     run: (request) => {
-      const env = claudeRuntimeEnvForExecution(request.mcpExecution, request.managedRecorder === true, request.managedRecorderIdentity)
+      const env = claudeRuntimeEnvForExecution(request.mcpExecution)
       const settingSources = settingSourcesFromEnv()
       const claudePath = executable()
       const history = new HistoricalInput(request)

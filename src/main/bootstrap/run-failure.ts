@@ -4,7 +4,6 @@ import type { ProviderRunHandle } from '../providers/types'
 import { AgentRuntimeError, ensureFailedTerminalResult } from '../run-outcome'
 import { classifyError } from '../error-classify'
 import { appendUsage } from '../usage-jsonl'
-import { archiveSessionId } from '../session-id'
 import { providerRecordingPolicy } from '../provider-recording-policy'
 import { updateRunAttachmentOwner } from '../attachment-store'
 import { archiveTraceTurn, persistTerminalProgress, observedTurnTiming } from './archive'
@@ -21,8 +20,7 @@ type RunFailureContext = RunCompletionContext & {
 export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Promise<void> {
   const {
     state, providerId, agentProfileId, runtimeProvider, cwd, catalogCwd, runId,
-    displayPrompt, attachments, runState, managedCommitHookEnv, managedRecorderEnabled,
-    canonicalLifecycle, isRemoteRun, recordingRecoveryHint, recordingBlockedSessions,
+    displayPrompt, attachments, runState, canonicalLifecycle, isRemoteRun, recordingRecoveryHint, recordingBlockedSessions,
     scopedSessionKey, renderer, emit, finishTurnWallTiming, finalizeTurnDiff, finalizeSessionDiff,
     persistLlmPerformance, observedProviderStartedAt, getObservedSessionId, getResume,
     appSessionStore, mirrorSessionTranscript, ingestion, flushTraceSend, persistRunData,
@@ -78,7 +76,7 @@ export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Pr
     providerId,
     runtimeProvider,
     cwd,
-    sessionId: archiveSessionId(managedRecorderEnabled, nativeSessionId, storageSessionId),
+    sessionId: storageSessionId,
     providerTurnId,
     forkTurnId,
     runId,
@@ -88,8 +86,6 @@ export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Pr
     done: true,
     status: stopped ? 'interrupted' : 'failed',
     observedTiming,
-    commitHookEnv: managedCommitHookEnv,
-    managedRecorderEnabled,
     beforePersist: () => ingestion.idle(),
     ...(stopped ? {} : { error: message, errorHint: hint })
   }

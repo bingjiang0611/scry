@@ -1,8 +1,7 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { RECORDER_VERSION } from '../core/turn-recorder/store'
 import {
   appBundleRootForExecutable,
   detectAgentsFast,
@@ -11,7 +10,6 @@ import {
   mergeLoginShellEnv,
   normalizeAgentVersion,
   resolveCommandOnPath,
-  resolveRecorderCliPath,
   probeCliVersion,
   runtimeCliEnv,
   sanitizeNestedAgentEnv,
@@ -258,125 +256,6 @@ describe('runtime CLI discovery constraints', () => {
     }
   })
 
-  it('keeps an explicit SCRY_CLI_PATH authoritative even when another scry is discoverable', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'scry-cli-explicit-'))
-    try {
-      const discovered = join(dir, 'scry')
-      writeFileSync(discovered, '#!/bin/sh\n')
-      chmodSync(discovered, 0o755)
-      expect(runtimeCliEnv({ PATH: dir, SCRY_CLI_PATH: '/missing/explicit/scry' }).SCRY_CLI_PATH)
-        .toBe('/missing/explicit/scry')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('keeps an explicitly empty SCRY_CLI_PATH authoritative instead of falling back', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'scry-cli-disabled-'))
-    try {
-      const discovered = join(dir, 'scry')
-      writeFileSync(discovered, '#!/bin/sh\n')
-      chmodSync(discovered, 0o755)
-      expect(runtimeCliEnv({ PATH: dir, SCRY_CLI_PATH: '' }).SCRY_CLI_PATH).toBe('')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('marks only explicitly managed Provider environments for canonical recording', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'scry-cli-managed-'))
-    try {
-      const scry = join(dir, 'scry')
-      writeFileSync(scry, `#!/bin/sh\nprintf '%s\\n' '${RECORDER_VERSION}'\n`)
-      chmodSync(scry, 0o755)
-      const base = { PATH: `${dir}:/usr/bin:/bin` }
-      expect(runtimeCliEnv(base).SCRY_RECORDER_MANAGED).toBeUndefined()
-      expect(runtimeCliEnv(base, { managedRecorder: true })).toMatchObject({
-        SCRY_RECORDER_MANAGED: '1',
-        SCRY_RECORDER_REQUIRED_VERSION: RECORDER_VERSION,
-        SCRY_RECORDER_VERIFIED_VERSION: RECORDER_VERSION,
-        SCRY_CLI_PATH: scry
-      })
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('does not expose billing admin credentials to the managed-recorder version probe', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'scry-cli-probe-env-'))
-    try {
-      const scry = join(dir, 'scry')
-      writeFileSync(scry, `#!/bin/sh
-for key in OPENAI_ADMIN_API_KEY ANTHROPIC_ADMIN_API_KEY QODER_ADMIN_API_KEY QODER_ORGANIZATION_ID QODER_MEMBER_ID; do
-  env | grep -q "^$key=" && exit 9
-done
-printf '%s\\n' '${RECORDER_VERSION}'
-`)
-      chmodSync(scry, 0o755)
-      expect(runtimeCliEnv({
-        PATH: `${dir}:/usr/bin:/bin`,
-        OPENAI_ADMIN_API_KEY: 'a',
-        ANTHROPIC_ADMIN_API_KEY: 'b',
-        QODER_ADMIN_API_KEY: 'c',
-        QODER_ORGANIZATION_ID: 'd',
-        QODER_MEMBER_ID: 'e'
-      }, { managedRecorder: true })).toMatchObject({ SCRY_CLI_PATH: scry })
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('reuses a managed-recorder version check while the pinned CLI file is unchanged', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'scry-cli-probe-cache-'))
-    try {
-      const scry = join(dir, 'scry')
-      const calls = join(dir, 'calls')
-      writeFileSync(scry, `#!/bin/sh
-printf x >> '${calls}'
-printf '%s\n' '${RECORDER_VERSION}'
-`)
-      chmodSync(scry, 0o755)
-      const base = { PATH: `${dir}:/usr/bin:/bin` }
-      runtimeCliEnv(base, { managedRecorder: true })
-      runtimeCliEnv(base, { managedRecorder: true })
-      expect(readFileSync(calls, 'utf8')).toBe('x')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('keeps provider-only PATH entries out of recorder CLI fallback resolution', () => {
-    const providerDir = mkdtempSync(join(tmpdir(), 'scry-provider-path-'))
-    const fallbackDir = mkdtempSync(join(tmpdir(), 'scry-recorder-fallback-'))
-    try {
-      const providerScry = join(providerDir, 'scry')
-      const fallbackScry = join(fallbackDir, 'scry')
-      for (const path of [providerScry, fallbackScry]) {
-        writeFileSync(path, '#!/bin/sh\n')
-        chmodSync(path, 0o755)
-      }
-      expect(resolveRecorderCliPath({ PATH: providerDir }, '/usr/bin:/bin', fallbackDir)).toBe(fallbackScry)
-    } finally {
-      rmSync(providerDir, { recursive: true, force: true })
-      rmSync(fallbackDir, { recursive: true, force: true })
-    }
-  })
-
-  it('fails closed before Codex starts when the pinned scry CLI version differs', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'scry-cli-stale-'))
-    try {
-      const scry = join(dir, 'scry')
-      writeFileSync(scry, "#!/bin/sh\nprintf '%s\\n' '0.2.5'\n")
-      chmodSync(scry, 0o755)
-      expect(() => runtimeCliEnv(
-        { PATH: `${dir}:/usr/bin:/bin` },
-        { managedRecorder: true }
-      )).toThrow(`requires CLI ${RECORDER_VERSION}`)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
   it('resolves Windows npm command shims through PATHEXT', () => {
     expect(resolveCommandOnPath('scry', 'C:\\Tools;C:\\Node', {
       platform: 'win32',
@@ -442,20 +321,78 @@ printf '%s\n' '${RECORDER_VERSION}'
     expect(sanitizeProviderEnv(input, 'claude')).toEqual({
       PATH: '/usr/bin',
       ANTHROPIC_API_KEY: 'anthropic',
-      AWS_SECRET_ACCESS_KEY: 'aws'
+      AWS_SECRET_ACCESS_KEY: 'aws',
+      SCRY_LAUNCH_CLIENT: 'scry-app'
     })
     expect(sanitizeProviderEnv(input, 'codex')).toEqual({
       PATH: '/usr/bin',
       OPENAI_API_KEY: 'openai',
-      AWS_SECRET_ACCESS_KEY: 'aws'
+      AWS_SECRET_ACCESS_KEY: 'aws',
+      SCRY_LAUNCH_CLIENT: 'scry-app'
     })
-    expect(sanitizeProviderEnv(input, 'pi')).toEqual({ PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'aws' })
-    expect(sanitizeProviderEnv(input, 'opencode')).toEqual({ PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'aws' })
+    expect(sanitizeProviderEnv(input, 'pi')).toEqual({
+      PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'aws', SCRY_LAUNCH_CLIENT: 'scry-app'
+    })
+    expect(sanitizeProviderEnv(input, 'opencode')).toEqual({
+      PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'aws', SCRY_LAUNCH_CLIENT: 'scry-app'
+    })
     expect(sanitizeProviderEnv({
       PATH: '/usr/bin',
       OPENAI_API_KEY: 'secret',
       SCRY_PROVIDER_ENV_ALLOW: 'pi:OPENAI_API_KEY'
-    }, 'claude')).toEqual({ PATH: '/usr/bin' })
+    }, 'claude')).toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
+  })
+
+  it('marks only Provider children with the fixed launch-origin client', () => {
+    // P10 §9: the value is fixed and carries no session, run, user or machine identity.
+    expect(sanitizeProviderEnv({ PATH: '/usr/bin' }, 'qoder')).toEqual({
+      PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app'
+    })
+    // A caller without a Provider identity is not a Provider launch: nothing is added, and a
+    // value inherited from the shell is not passed through as if Scry had chosen it.
+    expect(sanitizeProviderEnv({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'inherited' })).toEqual({
+      PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'inherited'
+    })
+  })
+
+  it('drops a stale managed-turn marker inherited from the shell', () => {
+    // S5 removed managed turns from the App. The marker must not survive into a Provider child,
+    // or the recorder's project hook would take the removed managed branch.
+    expect(sanitizeProviderEnv({
+      PATH: '/usr/bin',
+      SCRY_RECORDER_MANAGED: '1',
+      SCRY_MANAGED_RUN_ID: 'run-1',
+      SCRY_MANAGED_PROMPT_HASH: 'hash-1'
+    }, 'claude')).toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
+  })
+
+  it('drops SCRY_CLI_PATH only when it points inside an App bundle', () => {
+    // P10 §3.4: an old App shipped the recorder CLI at `<bundle>/Contents/Resources/bin/scry`.
+    // That wrapper is gone, so keeping the path would make the hook skip recording.
+    for (const bundled of [
+      '/Applications/Scry.app/Contents/Resources/bin/scry',
+      '/Applications/Scry 2.0.app/Contents/Resources/bin/scry',
+      '/opt/Scry/resources/bin/scry',
+      '  /Applications/Scry.app/Contents/Resources/bin/scry  '
+    ]) {
+      expect(sanitizeProviderEnv({ PATH: '/usr/bin', SCRY_CLI_PATH: bundled }, 'claude'))
+        .toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
+    }
+    // A CLI the user installed and pointed at is the same one a terminal session uses; the App
+    // must not make CodeLens fall back to the recorder's built-in path.
+    for (const chosen of [
+      '/Users/me/.local/bin/scry',
+      '/opt/homebrew/bin/scry',
+      '/usr/local/lib/node_modules/scry-turn-recorder/bin/scry.js'
+    ]) {
+      expect(sanitizeProviderEnv({ PATH: '/usr/bin', SCRY_CLI_PATH: chosen }, 'claude'))
+        .toEqual({ PATH: '/usr/bin', SCRY_CLI_PATH: chosen, SCRY_LAUNCH_CLIENT: 'scry-app' })
+    }
+    // Nothing is invented when the shell does not set it.
+    expect(sanitizeProviderEnv({ PATH: '/usr/bin' }, 'claude')).toEqual({
+      PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app'
+    })
+    expect(Object.hasOwn(sanitizeProviderEnv({}, 'claude'), 'SCRY_CLI_PATH')).toBe(false)
   })
 
   it('keeps billing-only admin credentials out of provider children', () => {

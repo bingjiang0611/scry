@@ -30,7 +30,7 @@ function check(descriptionRecords) {
     '.INSTALL': 'post_install() { chmod 4755 /opt/Scry/chrome-sandbox; }\n',
     '.MTREE': '',
     'opt/Scry/scry': '',
-    'opt/Scry/resources/bin/scry': '',
+    'opt/Scry/resources/bin/scry-host': '',
     'usr/share/applications/scry.desktop': '[Desktop Entry]\nName=Scry\nExec=/opt/Scry/scry %U\nStartupWMClass=scry\n'
   }
   writeFileSync(artifact, 'controlled archive fixture')

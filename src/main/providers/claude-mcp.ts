@@ -11,7 +11,7 @@ import {
   type McpMeta,
   type McpSnapshot
 } from '../../shared/provider'
-import type { AuthorizedMcpExecution, ProviderAdapter, ProviderRunRequest } from './types'
+import type { AuthorizedMcpExecution, ProviderAdapter } from './types'
 import type { McpLiveStatus } from '../../shared/trace'
 import { sanitizeMcpAuthError } from './mcp-auth-security'
 import { writePrivateMcpConfig } from './private-mcp-config'
@@ -90,28 +90,17 @@ export const runClaudeMcpLogin: ClaudeMcpLogin = async (executable, serverName, 
   return result
 }
 
-function claudeRuntimeEnv(
-  managedRecorder = false,
-  managedIdentity?: ProviderRunRequest['managedRecorderIdentity']
-): Record<string, string> {
+function claudeRuntimeEnv(): Record<string, string> {
   return {
-    ...(managedRecorder
-      ? runtimeCliEnv(undefined, { managedRecorder: true, providerId: 'claude' })
-      : runtimeCliEnv(undefined, { providerId: 'claude' })),
-    ...(managedRecorder && managedIdentity ? {
-      SCRY_MANAGED_RUN_ID: managedIdentity.runId,
-      SCRY_MANAGED_PROMPT_HASH: managedIdentity.promptHash
-    } : {}),
+    ...runtimeCliEnv(undefined, { providerId: 'claude' }),
     CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1'
   }
 }
 
 function claudeRuntimeEnvForExecution(
-  execution: Parameters<ProviderAdapter['run']>[0]['mcpExecution'],
-  managedRecorder = false,
-  managedIdentity?: ProviderRunRequest['managedRecorderIdentity']
+  execution: Parameters<ProviderAdapter['run']>[0]['mcpExecution']
 ): Record<string, string> {
-  const env = claudeRuntimeEnv(managedRecorder, managedIdentity)
+  const env = claudeRuntimeEnv()
   const remoteEnabled = execution?.targets.some((target) => target.enabled && isRemoteMcpConfig(target.config))
   return execution && remoteEnabled ? authorizedMcpRuntimeEnv(env, execution.env) : env
 }

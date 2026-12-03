@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { lstat, open as openFile, readdir, rename, unlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import type { ToolContentPolicy } from '../core/turn-recorder/tool-content.js'
+import type { ToolContentPolicy } from '../shared/recorder/tool-content.js'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { TraceEvent } from '../shared/trace'

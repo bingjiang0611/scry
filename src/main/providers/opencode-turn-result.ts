@@ -28,7 +28,7 @@ export interface OpenCodeTurnInput {
   history: HistoricalInput
   observationError: unknown
   /** Publishes turn identity before this call settles so a failure keeps it. */
-  publish: (state: { providerTurnId?: string; recordingFailure?: { message: string } }) => void
+  publish: (state: { providerTurnId?: string }) => void
 }
 
 /**
@@ -40,13 +40,11 @@ export async function publishOpenCodeTurn(input: OpenCodeTurnInput): Promise<{
   providerTurnId?: string
   stopped: boolean
   status: 'completed' | 'failed' | 'interrupted'
-  recordingFailure?: { message: string }
 }> {
   const { request, client, externalSessionId, response, outgoingText, history } = input
   let observationError = input.observationError
   const modelContextPromise = input.modelContext
   let providerTurnId: string | undefined
-  let recordingFailure: { message: string } | undefined
     const info = record(response.info)
     providerTurnId = openCodeMessageParentId(info)
     let messageSnapshotStatus: 'complete' | 'bounded' | 'failed' | 'unavailable' = 'unavailable'
@@ -90,7 +88,6 @@ export async function publishOpenCodeTurn(input: OpenCodeTurnInput): Promise<{
           return openCodeMessageId(candidate) === parentId && openCodeMessageRole(candidate) === 'user'
         })
       : undefined
-    const snapshotHasParentUser = parentUserRow !== undefined
     // The parent user message is bound to the session by this exact id and to this
     // submission by its exact text. A bounded page that still contains that row
     // proves the input; the page limit only bounds which other rows are proven.
@@ -107,25 +104,15 @@ export async function publishOpenCodeTurn(input: OpenCodeTurnInput): Promise<{
             : `OpenCode 权威消息快照不完整：${messageSnapshotStatus}`)
       }
     }
-    if (request.managedRecorder) {
-      if (messageSnapshotStatus !== 'complete') {
-        recordingFailure = { message: `OpenCode managed recorder 无法取得完整权威消息快照：${messageSnapshotStatus}` }
-      } else if (!parentId) {
-        recordingFailure = { message: 'OpenCode managed recorder 缺少权威 user message id' }
-      } else if (!snapshotHasParentUser) {
-        recordingFailure = { message: 'OpenCode managed recorder 权威消息快照缺少父 user message' }
-      }
-    }
     const aggregate = aggregateOpenCodeTurn(info, eventState(request).messages, await modelContextPromise)
-    providerTurnId = request.managedRecorder ? parentId : aggregate.providerTurnId
+    providerTurnId = aggregate.providerTurnId
     emitOpenCodeTurnResponseParts(
       request,
       messageSnapshotStatus === 'complete' ? messageSnapshotRows : undefined,
       info,
       Array.isArray(response.parts) ? response.parts : []
     )
-    const aggregateUnavailable =
-      messageSnapshotStatus === 'bounded' || messageSnapshotStatus === 'failed' || recordingFailure !== undefined
+    const aggregateUnavailable = messageSnapshotStatus === 'bounded' || messageSnapshotStatus === 'failed'
     const timing = aggregateUnavailable ? undefined : aggregate.timing
     const upstream = String(info.providerID ?? '')
     const sourceProvider = billingProviderForUpstream(upstream)
@@ -168,13 +155,11 @@ export async function publishOpenCodeTurn(input: OpenCodeTurnInput): Promise<{
         source: 'opencode_server',
         finish: info.finish,
         aggregatedAssistantMessages: aggregate.messageCount,
-        messageCoverage: recordingFailure
-          ? 'incomplete_snapshot'
-          : messageSnapshotStatus === 'bounded'
-            ? 'bounded_snapshot'
-            : messageSnapshotStatus === 'failed'
-              ? 'failed_snapshot'
-              : aggregate.messageCoverage,
+        messageCoverage: messageSnapshotStatus === 'bounded'
+          ? 'bounded_snapshot'
+          : messageSnapshotStatus === 'failed'
+            ? 'failed_snapshot'
+            : aggregate.messageCoverage,
         timingBoundary: aggregateUnavailable ? 'unavailable' : aggregate.timingBoundary,
         messageSnapshotStatus,
         observationStatus: observationError == null ? 'complete' : 'partial',
@@ -183,12 +168,11 @@ export async function publishOpenCodeTurn(input: OpenCodeTurnInput): Promise<{
         })
       }
     }, timing?.ts))
-    input.publish({ providerTurnId, recordingFailure })
+    input.publish({ providerTurnId })
     if (info.error && !nativeInterrupted) throw new Error(`OpenCode Provider 失败：${errorText(info.error)}`)
     return {
       providerTurnId,
       stopped: nativeInterrupted,
-      status: nativeStatus,
-      recordingFailure
+      status: nativeStatus
     }
 }

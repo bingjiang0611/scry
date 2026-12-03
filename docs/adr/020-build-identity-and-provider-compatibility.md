@@ -4,7 +4,7 @@
 
 App and daemon compatibility is a hard check. A reinstall can leave an old daemon running with the same package version, so compare version and build identity. Inject the source hash and package version once at build time into all main entry points, including daemon and supervisor; do not hash files at runtime. Two unbundled peers compare versions only; a bundled peer and an unbundled peer do not match. For equal-version mismatches show both build IDs.
 
-Packaging checks and smoke launchers use the same [package layout resolver](../../scripts/packaged-app-layout.mjs). This keeps verification and launch pointed at the same executable on macOS and Linux, rather than relying on independently assembled paths. The bundled CLI launcher resolves the corresponding executable from its own installed location; the [wrapper fixture](../../scripts/scry-cli-wrapper.test.mjs) checks that contract. This is a path contract, not proof of build identity.
+Packaging checks and smoke launchers use the same [package layout resolver](../../scripts/packaged-app-layout.mjs). This keeps verification and launch pointed at the same executable on macOS and Linux, rather than relying on independently assembled paths. This is a path contract, not proof of build identity.
 
 Packaging does not authorize publication, even on CI's default branch. The [Electron packaging wrapper](../../scripts/run-electron-builder.mjs) passes `--publish never`; release requires separate explicit authorization. The [wrapper test](../../scripts/run-electron-builder.test.mjs) checks the builder arguments, not a published artifact.
 

@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, unlinkSync } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { protectToolContent } from '../core/turn-recorder/content-policy.js'
+import { protectToolContent } from '../shared/recorder/content-policy.js'
 import { externalizeTraceDiffPatches } from './trace-diff-content'
 import type { AgentInputAttachment, RuntimeProvider } from '../shared/runtime'
 import type { ProviderId } from '../shared/provider'

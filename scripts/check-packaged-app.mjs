@@ -1,5 +1,4 @@
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { join, resolve, relative, posix, sep } from 'node:path'
 import { extractFile, listPackage } from '@electron/asar'
@@ -15,10 +14,11 @@ const qoderRelative = join('node_modules', '@qoder-ai', 'qoder-agent-sdk', 'dist
 const qoderIndexRelative = join('node_modules', '@qoder-ai', 'qoder-agent-sdk', 'dist', 'index.js')
 const ptyRootRelative = join('node_modules', 'node-pty')
 const maxBytes = Number(process.env.SCRY_APP_MAX_BYTES || 330 * 1024 * 1024)
-const scryCli = join(resources, 'bin', 'scry')
+// P10 §3.4: the App no longer ships a recorder CLI. `scry` and `scry-cli/` must be gone;
+// only the P5 host CLI stays.
+const removedRecorderCli = join(resources, 'bin', 'scry')
+const removedRecorderCliPackage = join(resources, 'scry-cli')
 const scryHostCli = join(resources, 'bin', 'scry-host')
-const scryCliPackage = join(resources, 'scry-cli', 'package.json')
-const scryPiIntegration = join(resources, 'scry-cli', 'integrations', 'pi-scry-recorder.mjs')
 const electronResources = layout.locales
 
 function directoryBytes(path) {
@@ -150,12 +150,10 @@ if (process.platform === 'darwin') {
   if (!existsSync(ptyBinding)) throw new Error(`packaged app 缺少 node-pty native binding：${ptyBinding}`)
 }
 
-if (!resolve(scryCli).startsWith(resolve(resources) + sep)) throw new Error('App 私有 CLI 不是 Resources 下的绝对路径')
-accessSync(scryCli, constants.X_OK)
-if (!resolve(scryHostCli).startsWith(resolve(resources) + sep)) throw new Error('App 私有 scry-host CLI 不是 Resources 下的绝对路径')
+if (existsSync(removedRecorderCli)) throw new Error(`packaged app 仍带记录器 CLI：${removedRecorderCli}`)
+if (existsSync(removedRecorderCliPackage)) throw new Error(`packaged app 仍带记录器 CLI 包：${removedRecorderCliPackage}`)
+if (!resolve(scryHostCli).startsWith(resolve(resources) + sep)) throw new Error('scry-host CLI 不是 Resources 下的绝对路径')
 accessSync(scryHostCli, constants.X_OK)
-if (!existsSync(scryCliPackage)) throw new Error('packaged app 缺少 App 私有 Scry CLI package.json')
-if (!existsSync(scryPiIntegration)) throw new Error('packaged app 缺少 Pi recorder integration')
 const historyExtension = join(resources, 'scry-history', 'pi-history-reader.mjs')
 if (!existsSync(historyExtension) || !lstatSync(historyExtension).isFile()) throw new Error('packaged app 缺少普通文件 Pi history reader')
 const historyExtensionHash = createHash('sha256').update(readFileSync(historyExtension)).digest('hex')
@@ -176,19 +174,12 @@ for (const locale of locales.forbidden) {
   const localePath = join(electronResources, locale)
   if (existsSync(localePath)) throw new Error(`packaged app 未裁剪非目标 locale：${localePath}`)
 }
-const expectedCliVersion = JSON.parse(readFileSync(scryCliPackage, 'utf8')).version
-// 首次执行刚签名的 bundle 可能触发 macOS 冷启动校验；仍保持有界，但不要把系统负载误判成 CLI 缺失。
-const actualCliVersion = execFileSync(scryCli, ['--version'], { encoding: 'utf8', timeout: 15_000 }).trim()
-if (actualCliVersion !== expectedCliVersion) {
-  throw new Error(`App 私有 Scry CLI 版本不匹配：expected ${expectedCliVersion}, got ${actualCliVersion || 'unknown'}`)
-}
 
 const bytes = directoryBytes(appPath)
 const sizeBreakdown = {
   ...(process.platform === 'darwin' ? { frameworks: directoryBytes(join(appPath, 'Contents', 'Frameworks')) } : {}),
   asar: directoryBytes(asarPath),
-  unpacked: directoryBytes(unpacked),
-  privateCli: directoryBytes(join(resources, 'scry-cli'))
+  unpacked: directoryBytes(unpacked)
 }
 if (bytes > maxBytes) {
   const largestFiles = readdirSync(appPath, { recursive: true, withFileTypes: true })
@@ -212,7 +203,7 @@ console.log(JSON.stringify({
   qoderSdk: true,
   runtimeDependencies,
   nodePty: true,
-  scryCliBundled: true,
-  scryCliVersion: actualCliVersion,
+  scryCliBundled: false,
+  recorderCliAbsent: !existsSync(removedRecorderCli) && !existsSync(removedRecorderCliPackage),
   historyExtensionHash
 }))

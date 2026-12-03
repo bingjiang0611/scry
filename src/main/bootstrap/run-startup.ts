@@ -32,7 +32,7 @@ export type RunStartupDeps = {
   options: AppRunStartOptions; providerId: ProviderId; runtimeProvider: RuntimeProvider; providerRegistry: ProviderRegistry
   adapter: ReturnType<ProviderRegistry['get']>; request: NormalizedAgentStartRequest; runtimePrompt: string
   managedConversation?: ManagedConversationStart; runId: string; cwd: string | undefined; agentProfileId?: string; resume?: string
-  attachments: PreparedAttachment[]; codexHookTrust: Awaited<ReturnType<typeof import('./trust').resolveCodexHookTrust>>; openCodePluginTrust: Awaited<ReturnType<typeof import('./trust').resolveOpenCodePluginTrust>>; managedRecorderEnabled: boolean
+  attachments: PreparedAttachment[]; codexHookTrust: Awaited<ReturnType<typeof import('./trust').resolveCodexHookTrust>>; openCodePluginTrust: Awaited<ReturnType<typeof import('./trust').resolveOpenCodePluginTrust>>
   managedInputTextHash?: string; displayPrompt: string; handle: StartHandle; steering: RunSteering
   userQuestionBroker: UserQuestionBroker; publishSessionId: (sessionId: string | undefined) => void; emit: (event: TraceEvent) => void
   runState: ActiveRun; ingestion: LiveTraceIngestion; firstTracePerf: PerformanceTrace; firstTextPerf: PerformanceTrace
@@ -90,7 +90,6 @@ export async function startRunProviderAndRegister(deps: RunStartupDeps) {
     attachments,
     codexHookTrust,
     openCodePluginTrust,
-    managedRecorderEnabled,
     managedInputTextHash,
     displayPrompt,
     handle,
@@ -155,7 +154,7 @@ export async function startRunProviderAndRegister(deps: RunStartupDeps) {
   if (options.stopSignal && !options.stopSignal.aborted) options.stopSignal.addEventListener('abort', requestRemoteStop)
   let observedProviderStartedAt: string | undefined
   const runProvider = createRunProvider({
-    providerId, runtimeProvider, providerRegistry, piRunDiagnostics, adapter, request, runtimePrompt, managedConversation, runId, cwd, agentProfileId, resume, attachments, codexHookTrust, openCodePluginTrust, managedRecorderEnabled, managedInputTextHash, displayPrompt, eventLog, handle, steering, interrupted: () => interrupted, requestStop, stopLatch, stopSignal: options.stopSignal, requestUserInput: options.requestUserInput ?? (async (request, signal) => userQuestionBroker.request(request, signal)), ...(sessionPermissionRules ? { sessionPermissionRules } : {}), ...(deps.onBackgroundWake ? { onBackgroundWake: deps.onBackgroundWake } : {}), askWindow: questionsGoToWindow({ appSemantics, windowCanReceive, hasLedgerInput: Boolean(options.requestUserInput) }), publishSessionId, emit, runState, ingestion, firstTracePerf, firstTextPerf, mainEventId, userQuestionBroker, permissionModeOverride: options.permissionModeOverride, mcpExecutionSnapshot, conversationStore: conversationStore(), catalogCwd, assertLegacyConversationWriteAllowed: (scope) => assertLegacyConversationWriteAllowed(scope as NativeSessionScope), authorizeMcpExecution: (snapshot) => authorizedMcpExecution(snapshot as McpExecutionSnapshot | null), publishQuestionOpened, publishQuestionClosed, setProviderStartedAt: (value) => { observedProviderStartedAt = value }
+    providerId, runtimeProvider, providerRegistry, piRunDiagnostics, adapter, request, runtimePrompt, managedConversation, runId, cwd, agentProfileId, resume, attachments, codexHookTrust, openCodePluginTrust, managedInputTextHash, displayPrompt, eventLog, handle, steering, interrupted: () => interrupted, requestStop, stopLatch, stopSignal: options.stopSignal, requestUserInput: options.requestUserInput ?? (async (request, signal) => userQuestionBroker.request(request, signal)), ...(sessionPermissionRules ? { sessionPermissionRules } : {}), ...(deps.onBackgroundWake ? { onBackgroundWake: deps.onBackgroundWake } : {}), askWindow: questionsGoToWindow({ appSemantics, windowCanReceive, hasLedgerInput: Boolean(options.requestUserInput) }), publishSessionId, emit, runState, ingestion, firstTracePerf, firstTextPerf, mainEventId, userQuestionBroker, permissionModeOverride: options.permissionModeOverride, mcpExecutionSnapshot, conversationStore: conversationStore(), catalogCwd, assertLegacyConversationWriteAllowed: (scope) => assertLegacyConversationWriteAllowed(scope as NativeSessionScope), authorizeMcpExecution: (snapshot) => authorizedMcpExecution(snapshot as McpExecutionSnapshot | null), publishQuestionOpened, publishQuestionClosed, setProviderStartedAt: (value) => { observedProviderStartedAt = value }
   })
 
   let resolveSettled: (() => void) | undefined

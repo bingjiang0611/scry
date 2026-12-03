@@ -36,8 +36,7 @@ export interface QoderLogFallbackInput {
  */
 export async function applyQoderLogFallback(input: QoderLogFallbackInput): Promise<boolean> {
   const { request, hookFallback, externalSessionId, stopped } = input
-  const enabled = process.env.SCRY_QODER_LOG_HOOKS?.trim() !== '0'
-  if (!(request.managedRecorder === true || enabled)) return false
+  if (process.env.SCRY_QODER_LOG_HOOKS?.trim() === '0') return false
   if (!input.pid) {
     // Silence here would look like "hooks worked and saw nothing".
     hookFallback.error = 'Qoder log fallback could not identify the current CLI process'
@@ -57,11 +56,9 @@ export async function applyQoderLogFallback(input: QoderLogFallbackInput): Promi
     const missing = subagentTerminals.filter((event) => event.toolUseId && !input.terminalAgentCalls.has(event.toolUseId))
     for (const event of missing) input.emitAgentFallback(event, true)
     if (!stopped && missing.some((event) => observedAgentStatus(event) !== 'completed')) failed = true
-    if (enabled) {
-      const fallback = parseQoderHookLog(request.runId, log, externalSessionId)
-      for (const event of qoderHookFallbackOnly(input.sdkHooks, fallback)) request.emit(event)
-      hookFallback.observed = true
-    }
+    const fallback = parseQoderHookLog(request.runId, log, externalSessionId)
+    for (const event of qoderHookFallbackOnly(input.sdkHooks, fallback)) request.emit(event)
+    hookFallback.observed = true
     hookFallback.error = undefined
   } catch (error) {
     hookFallback.error = String((error as Error).message)

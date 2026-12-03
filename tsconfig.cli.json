@@ -6,7 +6,7 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "noEmit": false,
-    "rootDir": "src/cli",
+    "rootDir": "src",
     "outDir": "out/cli",
     "declaration": false,
     "sourceMap": false

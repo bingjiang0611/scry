@@ -10,7 +10,7 @@ import type { SessionDiffBaselineRegistry } from '../session-diff'
 import type { GitTurnDiffCapture } from '../git'
 import { createHash } from 'node:crypto'
 import { AgentRuntimeError } from '../run-outcome'
-import { TurnChangeJournal } from '../../core/turn-recorder/change-journal'
+import { TurnChangeJournal } from '../../shared/recorder/change-journal'
 import { LlmPerformanceObserver } from '../llm-performance'
 import { createTurnWallTimer } from '../turn-wall-timing'
 import { LiveTraceIngestion } from '../live-trace-ingestion'
@@ -19,12 +19,11 @@ import { persistTraceToolEvents } from '../trace-tool-content'
 import { appendUsage } from '../usage-jsonl'
 import { recordTurn } from '../db'
 import { prepareRunAttachments, providerAttachmentPrompt } from '../attachment-store'
-import { sanitizeToolEvents } from '../../core/turn-recorder/tool-content'
+import { sanitizeToolEvents } from '../../shared/recorder/tool-content'
 import { attachConfiguredHookCommands } from '../hook-config'
 import { appendCoalescedTrace, replaceTraceById } from '../live-trace'
 import { loadClaudeHookConfig, loadCodexHookConfig } from '../hook-config'
-import { isManagedRecorderProvider } from '../../core/turn-recorder/managed'
-import { resolveRecorderEnablement } from '../../core/turn-recorder/config'
+import { resolveRecorderEnablement } from '../../shared/recorder/config'
 import { beginAppGitTurnDiff, cloneGitTurnDiffCapture } from '../git'
 import type { createAppSessionStore } from '../app-store'
 import type { AppRunStartOptions } from './run-frontdoor'
@@ -61,8 +60,7 @@ export type LiveRunState = {
 export async function createLiveRunState(deps: {
   options: AppRunStartOptions; providerId: ProviderId; runtimeProvider: RuntimeProvider; request: NormalizedAgentStartRequest
   managedConversation?: ManagedConversationStart; cwd: string | undefined; catalogCwd: string; resume?: string; contextKey: string
-  agentProfileId?: string; codexHookTrust: unknown[]; openCodePluginTrust: unknown; managedRecorderEnabled: boolean
-  managedRecorderEnablement?: Awaited<ReturnType<typeof import('../../core/turn-recorder/config').resolveRecorderEnablement>>
+  agentProfileId?: string; codexHookTrust: unknown[]; openCodePluginTrust: unknown
   homeDir: string; createRunId: (managed: ManagedConversationStart | undefined, options: AppRunStartOptions) => string
   llmNetworkConfiguration: { read: () => Promise<LlmNetworkConfiguration | undefined> }; sessionDiffBaselines: SessionDiffBaselineRegistry
   appSessionStore: () => ReturnType<typeof createAppSessionStore>; recordingBlockedSessions: Map<string, string>
@@ -72,7 +70,7 @@ export async function createLiveRunState(deps: {
   isRemoteRun: boolean; editSourceSessionId?: string; deleteRunAttachments: (userDataDir: string, runId: string) => void
   sessionBaselineKey: (context: string, sessionId: string) => string
 }) {
-  const { options, providerId, runtimeProvider, request, managedConversation, cwd, catalogCwd, resume, contextKey, agentProfileId, managedRecorderEnabled, managedRecorderEnablement, homeDir, createRunId, llmNetworkConfiguration, sessionDiffBaselines, appSessionStore, renderer, publishTrace, rendererCanReceive, mainEventId, LIVE_TOOL_CONTENT_POLICY, isRemoteRun, editSourceSessionId, deleteRunAttachments, sessionBaselineKey } = deps
+  const { options, providerId, runtimeProvider, request, managedConversation, cwd, catalogCwd, resume, contextKey, agentProfileId, homeDir, createRunId, llmNetworkConfiguration, sessionDiffBaselines, appSessionStore, renderer, publishTrace, rendererCanReceive, mainEventId, LIVE_TOOL_CONTENT_POLICY, isRemoteRun, editSourceSessionId, deleteRunAttachments, sessionBaselineKey } = deps
   const runId = createRunId(managedConversation, options)
   if (managedConversation) {
     if (options.runId !== undefined && options.runId !== managedConversation.runId) {
@@ -163,15 +161,11 @@ export async function createLiveRunState(deps: {
   // A workspace recorder that owns this turn keeps its own copies of the bodies it records: tool
   // input always, tool output only under the full capture policy. A reference whose bytes exist
   // only in the App store would make the committed record and the workspace export unresolvable.
-  const ingestionEnablement = managedRecorderEnablement?.enabled ? managedRecorderEnablement : undefined
-  const ingestionRecorder = managedRecorderEnabled && ingestionEnablement
-    ? { root: ingestionEnablement.dataRoot, toolOutput: ingestionEnablement.config.capture.toolOutput }
-    : undefined
   const ingestion = new LiveTraceIngestion({
     provider: providerId,
     publish: (event) => publishTrace(event),
     persist: async (event) => {
-      const [persisted] = await persistTraceToolEvents(storageUserDataDir(), catalogCwd, [event], ingestionRecorder)
+      const [persisted] = await persistTraceToolEvents(storageUserDataDir(), catalogCwd, [event])
       return persisted
     },
     // Same-id enrichment only; the helper records the write so the live projection refetches.
@@ -282,8 +276,6 @@ export async function createLiveRunState(deps: {
     deleteRunAttachments(storageUserDataDir(), runId)
     throw error
   }
-  // Git 快照与非 managed Provider 的 recorder 配置读取彼此独立；并行启动，避免把
-  // 两段本地预检串到 Provider 启动前。managed 路径直接复用上面已验证的配置快照。
   // 并行工作区观测也在这里开始：窗口起点必须是本轮 diff 基线，而不是模型文字开始/结束。
   let releaseSessionBaseline: (() => void) | undefined
   if (cwd) {
@@ -294,9 +286,7 @@ export async function createLiveRunState(deps: {
   let turnDiffCapture = initialDiffCapture
   let patchExcludeBasenames: string[] = []
   if (cwd) {
-    const recorderEnablement = managedRecorderEnablement ?? (
-      isManagedRecorderProvider(providerId) ? undefined : await resolveRecorderEnablement(cwd)
-    )
+    const recorderEnablement = await resolveRecorderEnablement(cwd)
     if (recorderEnablement?.enabled) {
       patchExcludeBasenames = recorderEnablement.config.capture.patchExcludeBasenames ?? []
     }

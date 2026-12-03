@@ -5,7 +5,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { parseTomlDocument } from '../../cli/mcpguard-core'
+import { parseTomlDocument } from '../../shared/mcpguard/index'
 import { leakedSecrets, secretMcpTargets } from './argv-recorder.fixture'
 import type { AuthorizedMcpExecution } from './types'
 

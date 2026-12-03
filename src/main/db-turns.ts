@@ -1,6 +1,6 @@
 // Writing a turn into SQLite, plus the session-scoped deletes and ownership reads
 // that share its tables. Caches and the connection live in db-connection.ts.
-import { protectToolContent } from '../core/turn-recorder/content-policy.js'
+import { protectToolContent } from '../shared/recorder/content-policy.js'
 import { basename } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { SPAN_COLS, MODEL_USAGE_COLS, DELETE_MODEL_USAGE_FOR_SPAN_SQL, FILE_OP_COLS, HUMAN_INTERVENTION_COLS, USAGE_LEDGER_COLS, UPSERT_SESSION_REF_SQL, sqlInsert, spanRowsFromItems } from './span-ledger'

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { recordRunStage } from '../run-stage-timing'
 import { AgentRuntimeError } from '../run-outcome'
 import type { AgentInputAttachment, AgentQuestionRequest, AgentQuestionResponse, AgentStartRequest, AgentPermissionMode, RuntimeProvider } from '../../shared/runtime'
@@ -34,7 +33,6 @@ export interface RunProviderBootstrapDependencies {
   attachments: AgentInputAttachment[]
   codexHookTrust: CodexHookTrustGrant[]
   openCodePluginTrust?: OpenCodeProjectPluginAuthorization
-  managedRecorderEnabled: boolean
   managedInputTextHash?: string
   displayPrompt: string
   eventLog?: { record: (stream: 'native' | 'canonical', type: string, payload: unknown) => void }
@@ -87,9 +85,7 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
     attachments,
     codexHookTrust,
     openCodePluginTrust,
-    managedRecorderEnabled,
     managedInputTextHash,
-    displayPrompt,
     eventLog,
     handle,
     steering,
@@ -170,13 +166,6 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
       permissionMode: permissionModeOverride ?? request.permissionMode,
       codexHookTrust,
       openCodePluginTrust,
-      managedRecorder: managedRecorderEnabled,
-      ...(managedRecorderEnabled && (providerId === 'claude' || providerId === 'qoder' || providerId === 'opencode' || providerId === 'pi') ? {
-        managedRecorderIdentity: {
-          runId,
-          promptHash: createHash('sha256').update(displayPrompt).digest('hex')
-        }
-      } : {}),
       mcpExecution,
       recordNative: eventLog && ((type, payload) => eventLog.record('native', type, payload)),
       emit: (event) => {

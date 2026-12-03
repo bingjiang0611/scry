@@ -142,8 +142,6 @@ export interface ProviderRunRequest {
   bypassHookTrust?: boolean
   codexHookTrust?: CodexHookTrustGrant[]
   openCodePluginTrust?: OpenCodeProjectPluginAuthorization
-  managedRecorder?: boolean
-  managedRecorderIdentity?: { runId: string; promptHash: string }
   /** Frozen by preview and revalidated at the adapter's actual transport boundary. */
   expectedContinuationKey?: string
   /** Frozen plain-text input contract; reject native rewrites before dispatch. */

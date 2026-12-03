@@ -9,10 +9,9 @@ import { prepareRunAttachments, storeAttachmentReference, deleteRunAttachments }
 import { isDiffPreviewStage, type TraceEvent } from '../../shared/trace'
 import type { AgentInputAttachment, RuntimeProvider } from '../../shared/runtime'
 import type { ProviderId } from '../../shared/provider'
-import { aggregateTurnEvidence } from '../../core/turn-recorder/aggregate'
-import { isManagedRecorderProvider, managedRecorderAllowsMissingProviderTurnId, type ManagedTurnTiming } from '../../core/turn-recorder/managed'
-import { persistTraceTurnProgress, persistUnresolvedTraceTurnProgress, isProviderlessTerminalTurn, shouldUseManagedTerminalPersistence } from '../trace-turn-progress'
-import { canonicalOrObservedTurnTiming, commitManagedTraceTurn, persistManagedTraceProgress } from '../managed-turn-commit'
+import { aggregateTurnEvidence } from '../../shared/recorder/aggregate'
+import { persistTraceTurnProgress, isProviderlessTerminalTurn } from '../trace-turn-progress'
+import { canonicalOrObservedTurnTiming, type TurnTiming } from '../../shared/recorder/turn-timing'
 import { deleteTraceTurnProgress } from '../trace-turn-progress'
 import { storageUserDataDir } from '../storage-paths'
 
@@ -32,9 +31,7 @@ export interface ArchiveTraceTurnArgs {
   status: 'completed' | 'failed' | 'cancelled' | 'interrupted'
   error?: string
   errorHint?: string
-  observedTiming?: ManagedTurnTiming
-  commitHookEnv?: NodeJS.ProcessEnv
-  managedRecorderEnabled: boolean
+  observedTiming?: TurnTiming
   beforePersist?: () => Promise<void>
 }
 
@@ -89,7 +86,7 @@ export async function cloneForkArchiveTurns(args: {
   }
 }
 
-export function observedTurnTiming(startedAt: string | undefined, completedAt: string): ManagedTurnTiming | undefined {
+export function observedTurnTiming(startedAt: string | undefined, completedAt: string): TurnTiming | undefined {
   if (!startedAt) return undefined
   const started = Date.parse(startedAt)
   const completed = Date.parse(completedAt)
@@ -99,7 +96,7 @@ export function observedTurnTiming(startedAt: string | undefined, completedAt: s
 
 export function buildTraceArchiveTurn(args: ArchiveTraceTurnArgs): {
   turn: TraceArchiveTurn
-  timing: ManagedTurnTiming | null
+  timing: TurnTiming | null
 } {
   // 运行中 Diff 预览只服务实时 UI：它是终态同一条 Git capture 的临时重算，
   // 落盘会在 archive 对账里重复计入 diff 证据，也会让重启后回放出过期临时快照。
@@ -140,52 +137,13 @@ export function buildTraceArchiveTurn(args: ArchiveTraceTurnArgs): {
 
 export async function persistTerminalProgress(args: ArchiveTraceTurnArgs): Promise<void> {
   await args.beforePersist?.()
-  const { turn, timing } = buildTraceArchiveTurn(args)
+  const { turn } = buildTraceArchiveTurn(args)
   const archiveCwd = args.cwd ?? ''
-  const managedPolicy = args.managedRecorderEnabled && archiveCwd && isManagedRecorderProvider(args.providerId)
-  if (args.managedRecorderEnabled && !managedPolicy) {
-    throw new Error('managed recorder launch policy has no valid workspace/provider identity')
-  }
   if (!args.sessionId) {
     // Provider 在产出任何内容前就失败时没有原生 session 可恢复；不能把这类失败（参数/权限
     // 校验、CLI 缺失、pinned recorder CLI 版本不符）持久化成永久 pending，否则用户修正环境后
     // 仍无法开始下一轮。
     if (isProviderlessTerminalTurn(turn)) return
-    if (managedPolicy) {
-      await persistUnresolvedTraceTurnProgress({
-        userDataDir: storageUserDataDir(),
-        cwd: archiveCwd,
-        providerId: args.providerId,
-        runtimeProvider: args.runtimeProvider,
-        turn,
-        reason: 'missing_provider_session_id'
-      })
-      throw new Error('managed recorder requires an authoritative Provider session id')
-    }
-    return
-  }
-  // managed Provider 可能在拿到原生 session id 后、真正建立 turn 边界前失败（例如
-  // Pi 的 prompt/recorder preflight）。这种轮次只有 Scry harness 证据，不能伪装成
-  // canonical `.scry` turn；但 session id 已足够作为 Scry 本地 archive key。若仍强制
-  // providerTurnId，会同时丢掉输入与真实启动错误，只在 catalog 留下一个空壳会话。
-  const useManagedPersistence = shouldUseManagedTerminalPersistence(Boolean(managedPolicy), turn)
-  if (useManagedPersistence && isManagedRecorderProvider(args.providerId)) {
-    const permitsMissingProviderTurnId = managedRecorderAllowsMissingProviderTurnId(args.providerId, args.status)
-    if (!args.providerTurnId && !permitsMissingProviderTurnId) {
-      throw new Error('managed recorder requires an authoritative Provider turn id')
-    }
-    if (!timing) throw new Error('managed recorder requires canonical Provider or observed interruption timing')
-    await persistManagedTraceProgress({
-      cwd: archiveCwd,
-      sessionId: args.sessionId,
-      providerTurnId: args.providerTurnId,
-      providerId: args.providerId,
-      runtimeProvider: args.runtimeProvider,
-      userDataDir: storageUserDataDir(),
-      turn,
-      timing,
-      status: args.status
-    })
     return
   }
   await persistTraceTurnProgress({
@@ -201,42 +159,11 @@ export async function persistTerminalProgress(args: ArchiveTraceTurnArgs): Promi
 export async function archiveTraceTurn(args: ArchiveTraceTurnArgs): Promise<void> {
   await args.beforePersist?.()
   const archiveCwd = args.cwd ?? ''
-  const managedPolicy = args.managedRecorderEnabled && archiveCwd && isManagedRecorderProvider(args.providerId)
-  if (args.managedRecorderEnabled && !managedPolicy) {
-    throw new Error('managed recorder launch policy has no valid workspace/provider identity')
-  }
   if (!args.sessionId) {
     if (isProviderlessTerminalTurn(args)) return
-    if (managedPolicy) {
-      throw new Error('managed recorder requires an authoritative Provider session id')
-    }
     return
   }
-  const { turn, timing } = buildTraceArchiveTurn(args)
-  const useManagedPersistence = shouldUseManagedTerminalPersistence(Boolean(managedPolicy), turn)
-  if (useManagedPersistence && isManagedRecorderProvider(args.providerId)) {
-    if (!timing) {
-      throw new Error('managed recorder requires canonical Provider or observed interruption timing')
-    }
-    const permitsMissingProviderTurnId = managedRecorderAllowsMissingProviderTurnId(args.providerId, args.status)
-    if (!args.providerTurnId && !permitsMissingProviderTurnId) {
-      throw new Error('managed recorder requires an authoritative Provider turn id')
-    }
-    if (timing) {
-      await commitManagedTraceTurn({
-        cwd: archiveCwd,
-        sessionId: args.sessionId,
-        providerTurnId: args.providerTurnId,
-        providerId: args.providerId,
-        runtimeProvider: args.runtimeProvider,
-        userDataDir: storageUserDataDir(),
-        turn,
-        timing,
-        status: args.status
-      }, { commitHookEnv: args.commitHookEnv, requireManaged: true })
-      return
-    }
-  }
+  const { turn } = buildTraceArchiveTurn(args)
   const ok = await upsertTraceArchiveTurnAsync({
     cwd: archiveCwd,
     sessionId: args.sessionId,

@@ -4,7 +4,7 @@ import {
   assertSideChatSnapshotDescriptor,
   type SideChatManifestItem, type SideChatSnapshotDescriptor
 } from './conversation-side-chat-manifest'
-import { readRecorderContentPage } from '../core/turn-recorder/content-store'
+import { readRecorderContentPage } from '../shared/recorder/content-store'
 import { isToolContentRef } from '../shared/tool-content'
 import {
   conversationCoverage, conversationItemKey, sideChatSnapshotIndexOf, sideChatSnapshotRunId,

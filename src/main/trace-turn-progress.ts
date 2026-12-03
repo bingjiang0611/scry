@@ -1,11 +1,11 @@
 import { lstatSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { protectToolContent } from '../core/turn-recorder/content-policy.js'
+import { protectToolContent } from '../shared/recorder/content-policy.js'
 import { basename, dirname, join } from 'node:path'
 import type { ProviderId } from '../shared/provider.js'
 import type { RuntimeProvider } from '../shared/runtime.js'
-import { listFiles, readJson, writeJsonAtomic } from '../core/turn-recorder/io.js'
-import { safeKey, stableHash } from '../core/turn-recorder/store.js'
+import { listFiles, readJson, writeJsonAtomic } from '../shared/recorder/io.js'
+import { safeKey, stableHash } from '../shared/recorder/store-index.js'
 import {
   findTraceArchiveTurnMatches,
   upsertTraceArchiveTurnAsync,
@@ -87,23 +87,6 @@ export function isProviderlessTerminalTurn(
   if (turn.status !== 'failed' && turn.status !== 'cancelled' && turn.status !== 'interrupted') return false
   if (turn.providerTurnId || turn.forkTurnId) return false
   return turn.items.every((item) => item.kind === 'harness')
-}
-
-/**
- * A managed Provider failure before its native turn boundary has no canonical turn to commit.
- * Keep that diagnostic turn, or an acknowledged Pi command without a model turn, in Scry's
- * local progress/archive path. Neither is a canonical model turn in `.scry/records`.
- */
-export function shouldUseManagedTerminalPersistence(
-  managedPolicy: boolean,
-  turn: Pick<TraceArchiveTurn, 'status' | 'items' | 'providerTurnId' | 'forkTurnId'>
-): boolean {
-  const commandOnly = !turn.providerTurnId && !turn.forkTurnId &&
-    turn.items.some((item) => item.kind === 'harness' && item.stage === 'result' &&
-      item.providerId === 'pi' && item.runtimeProvider === 'pi_rpc' &&
-      item.providerCommand?.source === 'extension' && item.providerCommand.modelTurn === 'unobserved') &&
-    !turn.items.some((item) => item.kind === 'model' || item.kind === 'agent' || item.kind === 'tool')
-  return managedPolicy && !isProviderlessTerminalTurn(turn) && !commandOnly
 }
 
 function validUnresolvedProgress(value: UnresolvedTraceTurnProgress | null): value is UnresolvedTraceTurnProgress {
@@ -204,35 +187,6 @@ export async function persistTraceTurnProgress(args: TraceProgressRequest): Prom
     persistedAt: new Date().toISOString(),
     request
   } satisfies TraceTurnProgress)
-}
-
-export async function persistUnresolvedTraceTurnProgress(args: {
-  userDataDir: string
-  cwd: string
-  providerId: ProviderId
-  runtimeProvider: RuntimeProvider
-  turn: TraceArchiveTurn
-  reason: 'missing_provider_session_id'
-}): Promise<void> {
-  const path = progressPath(args.userDataDir, args.turn.runId)
-  const existing = await readJson<UnresolvedTraceTurnProgress>(path)
-  const policy = existing?.request.turn.toolContentPolicy
-  args = { ...args, turn: protectToolContent({ ...args.turn, ...(policy ? { toolContentPolicy: policy } : {}) }, args.cwd) }
-  const { userDataDir: _userDataDir, reason, ...request } = args
-  const next: UnresolvedTraceTurnProgress = {
-    schemaVersion: 1,
-    state: 'unresolved',
-    reason,
-    persistedAt: new Date().toISOString(),
-    request
-  }
-  if (existing) {
-    if (!validUnresolvedProgress(existing) || stableHash(existing.request) !== stableHash(request) || existing.reason !== reason) {
-      throw new Error(`trace turn progress collision for ${args.turn.runId}`)
-    }
-    return
-  }
-  await writeJsonAtomic(path, next)
 }
 
 export async function recoverTraceTurnProgress(

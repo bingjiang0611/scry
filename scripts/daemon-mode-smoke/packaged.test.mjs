@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { finished } from 'node:stream/promises'
 import { createPackage } from '@electron/asar'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PACKAGED_MAIN_ENTRIES, parseSmokeArguments, privateCliEvidence, resolvePackagedApp } from './packaged.mjs'
+import { PACKAGED_MAIN_ENTRIES, parseSmokeArguments, recorderCliAbsenceEvidence, resolvePackagedApp } from './packaged.mjs'
 
 // Fake electron-builder Linux layouts in a temp directory: <app>/scry, <app>/resources/app.asar.
 // The platform is passed explicitly, so the same cases run on a macOS or Linux host.
@@ -101,40 +101,27 @@ describe('resolvePackagedApp fails closed on anything but a current packaged lay
   })
 })
 
-describe('privateCliEvidence', () => {
-  async function packagedWithCli(root, script = '#!/bin/sh\necho 0.2.56\n') {
+describe('recorderCliAbsenceEvidence', () => {
+  async function packaged(root) {
     const { executable } = await fakeApp(root)
-    const target = resolvePackagedApp(executable, { platform: 'linux', sourcePackage: sourcePackage(root) })
-    mkdirSync(join(target.resources, 'bin'), { recursive: true })
-    mkdirSync(join(target.resources, 'scry-cli'), { recursive: true })
-    writeFileSync(join(target.resources, 'scry-cli', 'package.json'), JSON.stringify({ version: '0.2.56' }))
-    if (script !== null) {
-      writeFileSync(join(target.resources, 'bin', 'scry'), script)
-      chmodSync(join(target.resources, 'bin', 'scry'), 0o755)
-    }
-    return target
+    return resolvePackagedApp(executable, { platform: 'linux', sourcePackage: sourcePackage(root) })
   }
 
-  it('runs the CLI the daemon resolved and requires the bundled version', async () => {
-    const root = tempDir()
-    const target = await packagedWithCli(root)
-    expect(privateCliEvidence(target, target.resources)).toEqual({ ok: true, path: join(target.resources, 'bin', 'scry'), version: '0.2.56' })
-    writeFileSync(join(target.resources, 'bin', 'scry'), '#!/bin/sh\necho 0.0.1\n')
-    expect(privateCliEvidence(target, target.resources)).toMatchObject({ ok: false, reason: 'private_cli_version_mismatch', actual: '0.0.1' })
+  it('accepts a packaged App that ships no recorder CLI', async () => {
+    const target = await packaged(tempDir())
+    expect(recorderCliAbsenceEvidence(target)).toEqual({ ok: true, resources: target.resources })
   })
 
-  it('refuses a missing CLI, a CLI outside the resources, and a daemon with no resources', async () => {
-    const root = tempDir()
-    const missing = await packagedWithCli(join(root, 'a'), null)
-    expect(privateCliEvidence(missing, missing.resources)).toMatchObject({ ok: false, reason: 'private_cli_missing' })
-    expect(privateCliEvidence(missing, null)).toMatchObject({ ok: false, reason: 'daemon_resources_unavailable' })
-    expect(privateCliEvidence({ ...missing, packaged: false }, missing.resources)).toMatchObject({ ok: false, reason: 'not_packaged' })
+  it('refuses an artifact that still carries bin/scry or scry-cli/', async () => {
+    const withCli = await packaged(join(tempDir(), 'a'))
+    mkdirSync(join(withCli.resources, 'bin'), { recursive: true })
+    writeFileSync(join(withCli.resources, 'bin', 'scry'), '#!/bin/sh\n')
+    expect(recorderCliAbsenceEvidence(withCli)).toMatchObject({ ok: false, reason: 'recorder_cli_present' })
 
-    const escaped = await packagedWithCli(join(root, 'b'), null)
-    const outside = join(root, 'outside-scry')
-    writeFileSync(outside, '#!/bin/sh\necho 0.2.56\n')
-    chmodSync(outside, 0o755)
-    symlinkSync(outside, join(escaped.resources, 'bin', 'scry'))
-    expect(privateCliEvidence(escaped, escaped.resources)).toMatchObject({ ok: false, reason: 'private_cli_outside_resources' })
+    const withPackage = await packaged(join(tempDir(), 'b'))
+    mkdirSync(join(withPackage.resources, 'scry-cli'), { recursive: true })
+    expect(recorderCliAbsenceEvidence(withPackage)).toMatchObject({ ok: false, reason: 'recorder_cli_package_present' })
+
+    expect(recorderCliAbsenceEvidence({ ...withPackage, packaged: false })).toMatchObject({ ok: false, reason: 'not_packaged' })
   })
 })

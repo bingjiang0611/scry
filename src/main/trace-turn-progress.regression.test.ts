@@ -1,24 +1,37 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { TraceEvent } from '../shared/trace'
-import {
-  persistUnresolvedTraceTurnProgress,
-  recoverTraceTurnProgress,
-  shouldUseManagedTerminalPersistence
-} from './trace-turn-progress'
+import type { TraceArchiveTurn } from './transcript-archive-paths'
+import type { ProviderId } from '../shared/provider'
+import type { RuntimeProvider } from '../shared/runtime'
+import { safeKey } from '../shared/recorder/store-index'
+import { recoverTraceTurnProgress } from './trace-turn-progress'
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))) })
+// A legacy unresolved-progress file is still produced by App versions that ran managed
+// turns. The writer left the App in W23 S5, so tests build the same on-disk shape directly.
+async function writeUnresolvedProgress(
+  userDataDir: string,
+  request: { cwd: string; providerId: ProviderId; runtimeProvider: RuntimeProvider; turn: TraceArchiveTurn },
+  reason: 'missing_provider_session_id' = 'missing_provider_session_id'
+): Promise<void> {
+  const dir = join(userDataDir, 'trace-turn-progress')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, `${safeKey(request.turn.runId)}.json`), JSON.stringify({
+    schemaVersion: 1, state: 'unresolved', reason, persistedAt: new Date().toISOString(), request
+  }))
+}
+
 const harness: TraceEvent = { id: 'result', runId: 'run-1', ts: '', kind: 'harness', stage: 'result', isError: true, runtimeFailureStage: 'runtime' }
 
 async function fixture(status: 'failed' | 'cancelled' | 'interrupted' | 'completed', items: TraceEvent[], identity: { providerTurnId?: string; forkTurnId?: string } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'scry-progress-matrix-'))
   roots.push(root)
-  await persistUnresolvedTraceTurnProgress({
-    userDataDir: root, cwd: root, providerId: 'qoder', runtimeProvider: 'qoder_cli',
-    reason: 'missing_provider_session_id',
+  await writeUnresolvedProgress(root, {
+    cwd: root, providerId: 'qoder', runtimeProvider: 'qoder_cli',
     turn: { runId: 'run-1', userText: 'fixture', items, done: true, status, ts: 1, ...identity }
   })
   const path = join(root, 'trace-turn-progress', (await readdir(join(root, 'trace-turn-progress')))[0])
@@ -26,39 +39,6 @@ async function fixture(status: 'failed' | 'cancelled' | 'interrupted' | 'complet
 }
 
 describe('providerless terminal recovery regression matrix', () => {
-  it('routes a managed failure before the Provider turn boundary to the readable local archive path', () => {
-    expect(shouldUseManagedTerminalPersistence(true, {
-      status: 'failed',
-      items: [harness]
-    })).toBe(false)
-    expect(shouldUseManagedTerminalPersistence(true, {
-      status: 'failed',
-      providerTurnId: 'turn-1',
-      items: [harness]
-    })).toBe(true)
-    expect(shouldUseManagedTerminalPersistence(true, {
-      status: 'failed',
-      items: [{ ...harness, kind: 'model', stage: 'text_delta', text: 'partial' }]
-    })).toBe(true)
-  })
-
-  it('keeps acknowledged Pi command interactions local without weakening model-turn identity requirements', () => {
-    const command: TraceEvent = {
-      ...harness, providerId: 'pi', runtimeProvider: 'pi_rpc', isError: false,
-      providerCommand: { name: 'fixture-menu', source: 'extension', modelTurn: 'unobserved' }
-    }
-    const turn = { status: 'completed' as const, items: [command] }
-    expect(shouldUseManagedTerminalPersistence(true, turn)).toBe(false)
-    expect(shouldUseManagedTerminalPersistence(true, { ...turn, providerTurnId: 'native-turn' })).toBe(true)
-    expect(shouldUseManagedTerminalPersistence(true, { ...turn, forkTurnId: 'fork-turn' })).toBe(true)
-    expect(shouldUseManagedTerminalPersistence(true, { ...turn, items: [{ ...command, providerId: 'codex' }] })).toBe(true)
-    expect(shouldUseManagedTerminalPersistence(true, { ...turn, items: [{ ...command, providerCommand: undefined }] })).toBe(true)
-    for (const kind of ['model', 'agent', 'tool'] as const) {
-      expect(shouldUseManagedTerminalPersistence(true, { ...turn, items: [command, { ...harness, kind }] })).toBe(true)
-    }
-    expect(shouldUseManagedTerminalPersistence(true, { ...turn, items: [] })).toBe(true)
-  })
-
   it.each(['failed', 'cancelled', 'interrupted'] as const)('clears %s only in the matching scope, then remains idempotent', async (status) => {
     for (const items of [[], [harness]]) {
       const { root, path, bytes } = await fixture(status, items)

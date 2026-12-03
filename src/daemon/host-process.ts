@@ -9,9 +9,8 @@ import { createPiProfileRuntime } from '../main/bootstrap/pi-profiles'
 import { createDaemonProviderRuntime } from './host-provider-runtime'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { runStartupRecovery } from '../main/bootstrap/startup-recovery'
-import { configureRecorderCliRuntime, warmShellEnv } from '../main/claude-locate'
+import { warmShellEnv } from '../main/claude-locate'
 import { configureRunStageTiming } from '../main/run-stage-timing'
-import { daemonPrivateCliPath } from './daemon-config'
 import { startRun } from '../main/bootstrap/run-execution'
 import { createHostCheckpointService } from './checkpoint-service'
 import { startWorkspaceRun } from '../main/bootstrap/workspace-start'
@@ -50,7 +49,6 @@ export type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process
 
 export async function createDaemonHostProcess(options: DaemonHostProcessOptions): Promise<DaemonHostProcess> {
   const log = options.log ?? ((line: string) => { process.stdout.write(`${line}\n`) })
-  configureRecorderCliRuntime({ resourcesPath: options.resourcesPath, requirePrivateCli: options.isPackaged })
   configureStorage({ userDataDir: options.userDataDir, appPath: options.appPath })
   configureRunStageTiming(options.userDataDir)
   initDb()
@@ -201,7 +199,6 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   // before local.sock opens, or a device starts a run mid-reconcile.
   startupManagedRecovery = runStartupRecovery({
     userDataDir: options.userDataDir,
-    recorderCli: daemonPrivateCliPath(options.resourcesPath),
     startupPerf: { mark: () => undefined, finish: () => null },
     conversationStore: catalog.conversationStore,
     runs: pipeline.runs,

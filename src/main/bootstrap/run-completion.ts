@@ -10,7 +10,6 @@ import type { AgentInputAttachment, NormalizedAgentStartRequest } from '../../sh
 import type { createAppSessionStore } from '../app-store'
 import type { LiveTraceIngestion } from '../live-trace-ingestion'
 import { PerformanceTrace } from '../performance-timing'
-import { archiveSessionId } from '../session-id'
 import { providerRecordingPolicy } from '../provider-recording-policy'
 import { terminalOutcomeLabel } from '../run-outcome'
 import { updateRunAttachmentOwner } from '../attachment-store'
@@ -37,8 +36,6 @@ export type RunCompletionContext = {
   displayPrompt: string
   attachments: AgentInputAttachment[]
   runState: ActiveRun
-  managedCommitHookEnv: NodeJS.ProcessEnv | undefined
-  managedRecorderEnabled: boolean
   canonicalLifecycle: boolean
   isRemoteRun: boolean
   recordingRecoveryHint: string
@@ -78,8 +75,6 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
     displayPrompt,
     attachments,
     runState,
-    managedCommitHookEnv,
-    managedRecorderEnabled,
     canonicalLifecycle,
     isRemoteRun,
     recordingRecoveryHint,
@@ -119,7 +114,7 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
     providerId,
     runtimeProvider,
     cwd,
-    sessionId: archiveSessionId(managedRecorderEnabled, nativeSessionId, storageSessionId),
+    sessionId: storageSessionId,
     providerTurnId: r.providerTurnId,
     forkTurnId: r.forkTurnId ?? r.providerTurnId,
     runId,
@@ -129,8 +124,6 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
     done: true,
     status: completionStatus,
     observedTiming,
-    commitHookEnv: managedCommitHookEnv,
-    managedRecorderEnabled,
     beforePersist: () => ingestion.idle()
   }
   if (cwd) {

@@ -3,7 +3,7 @@ import type { Dirent } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { ContextAdmission } from './context-admission'
 import { conversationLedgerPath, readConversationLedger } from './conversation-ledger-read'
-import { writeFileAtomicExclusive, writeJsonAtomic } from '../core/turn-recorder/io'
+import { writeFileAtomicExclusive, writeJsonAtomic } from '../shared/recorder/io'
 import type { ConversationMetadataChange } from '../shared/conversation-api'
 import { sameConversationTarget, type Conversation, type ConversationBinding,
   type ConversationDelivery, type ConversationArchiveRef, type ConversationItemRef, type ConversationTarget,

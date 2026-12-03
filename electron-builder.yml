@@ -40,21 +40,13 @@ files:
   # The Qoder adapter uses the external qodercli; it does not need the SDK's bundled binary.
   - "!node_modules/@qoder-ai/qoder-agent-sdk/dist/_bundled/**"
 
-# App 私有 recorder CLI：Provider/Hook 固定调用 Resources/bin/scry，随 App 一起升级。
-# wrapper 复用 Electron 的 Node 模式，不再额外捆绑 Node runtime。
+# App 不再捆绑记录器 CLI：记录器由独立 npm 包安装，工作区的 hook 自己解析它。
+# 唯一随 App 分发的 CLI 是 P5 的宿主 CLI scry-host（wrapper 复用 Electron 的 Node 模式）。
 extraResources:
   - from: resources/scry-history
     to: scry-history
     filter:
       - pi-history-reader.mjs
-  - from: packages/turn-recorder-cli
-    to: scry-cli
-    filter:
-      - package.json
-      - dist/**
-      - integrations/**
-  - from: build/scry-cli
-    to: bin/scry
   - from: build/scry-host
     to: bin/scry-host
 
@@ -67,7 +59,7 @@ mac:
     - dir
 
 linux:
-  # electron-builder 的 Linux 可执行文件名不是产品名。App 私有 CLI 启动器（build/scry-cli）
+  # electron-builder 的 Linux 可执行文件名不是产品名。宿主 CLI 启动器（build/scry-host）
   # 与产物检查（scripts/check-packaged-app.mjs）都按这个固定文件名定位，不要改名。
   executableName: scry
   category: Development

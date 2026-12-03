@@ -2,7 +2,9 @@ import { mkdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   McpExecutionTrust,
-  buildMcpExecutionSnapshot,
+  buildMcpExecutionSnapshot
+} from './mcp-execution-trust'
+import {
   confirmMcpExecutionAuthorization,
   mcpExecutionAuthorizationDetail,
   mcpExecutionAuthorizationDialogOptions,
@@ -10,7 +12,7 @@ import {
   mcpExecutionAuthorizationPrompt,
   mcpExecutionBlockingTargetIds,
   mcpExecutionGuardSummary
-} from './mcp-execution-trust'
+} from './mcp-execution-authorization'
 import { displayWidth, fixture, join, chmodSync, rmSync, writeFileSync } from './mcp-execution-trust-fixtures'
 
 describe('MCP execution trust', () => {

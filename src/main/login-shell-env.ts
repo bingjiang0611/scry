@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { ProviderId } from '../shared/provider.js'
 import { sanitizeNestedAgentEnv } from './provider-environment'
-import { buildRuntimeCliEnv } from './recorder-cli-runtime'
+import { buildRuntimeCliEnv } from './runtime-cli-env'
 
 // GUI app 从 Finder/Dock 启动走 launchd，PATH 极简（/usr/bin:/bin），不 source 用户的 .zshrc，
 // nvm/cargo 等版本管理器装的工具全找不到（macOS 经典坑）。正解：spawn 用户的「登录+交互」shell
@@ -216,11 +216,7 @@ export function shellEnv(): Record<string, string> {
 
 export function runtimeCliEnv(
   base?: Record<string, string>,
-  options: { managedRecorder?: boolean; providerId?: ProviderId } = {}
+  options: { providerId?: ProviderId } = {}
 ): Record<string, string> {
-  const runtimeBase = base ?? shellEnv()
-  const originalPath = base
-    ? runtimeBase.PATH ?? process.env.PATH ?? ''
-    : shellPathCache || process.env.PATH || ''
-  return buildRuntimeCliEnv(runtimeBase, originalPath, options)
+  return buildRuntimeCliEnv(base ?? shellEnv(), options.providerId)
 }

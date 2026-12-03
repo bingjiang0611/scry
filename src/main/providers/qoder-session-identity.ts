@@ -33,7 +33,7 @@ function qoderSessionIdentity(request: ProviderRunRequest): string {
 export function qoderSessionKey(request: ProviderRunRequest): string {
   return [
     qoderSessionIdentity(request),
-    JSON.stringify([request.cwd, request.agentProfileId, request.managedRecorder === true, request.managedRecorderIdentity ? request.runId : null]),
+    JSON.stringify([request.cwd, request.agentProfileId]),
     request.permissionMode ?? 'default',
     request.requestUserInput ? 'ask' : 'no_ask',
     request.model?.id ?? 'default',

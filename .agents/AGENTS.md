@@ -23,7 +23,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 
 ## 补充安全边界
 
-- 启动环境清洗、package resource allowlist、sandbox preload CJS/native unpack、私有 CLI 绝对路径是运行/分发边界，不得为开发便利取消。
+- 启动环境清洗、package resource allowlist、sandbox preload CJS/native unpack 是运行/分发边界，不得为开发便利取消。App 不再打包记录器 CLI：`bin/scry`、`scry-cli/` 已删除，只保留宿主 CLI `bin/scry-host`；不要为「能运行」把记录器塞回产物。
 - auth 与同 provider/profile operation 保持互斥；只停止登记且重验 identity 的进程，不用模糊 pkill。
 - 自动化/破坏性测试用临时 workspace/userData，不写真实 `.scry` records、transcript 或 DB。
 - macOS 与 Linux 是共同维护目标：保留 Chromium sandbox，不用 `--no-sandbox`、默认禁用 GPU、改全局 Hyprland 配置或明文凭据后端换「能运行」；缺目标环境标未验证，不以另一端通过代替。
