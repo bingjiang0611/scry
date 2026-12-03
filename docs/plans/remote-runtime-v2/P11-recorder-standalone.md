@@ -1,6 +1,6 @@
 # P11 · 记录器独立成仓库（W24）
 
-状态：第 3 版（2026-12-03）。维护者已确认 §10 的大部分决定；PR A 已实现。
+状态：第 3 版（2026-12-03）。§10 的决定维护者已全部确认；PR A 已实现（#265）。
 
 前置：P10（#262）和 W23-C（#264）已经让 App 完全不依赖记录器。本设计处理反方向：记录器仍然依赖 App 的代码。
 
@@ -168,7 +168,5 @@ A 只动 `mcpguard` 入口的位置，F1 只动性能脚本和 `supervisor.ts` �
 4. 搬走以后，App 修 Provider 解析不需要提醒 CLI 一侧。
 5. PR A 先单独合入：同意。
 
-待定：
-
-6. 新仓库的名字。建议 `scry-turn-recorder`，与包名一致；用 `git filter-repo` 保留 `src/cli`、`src/core/turn-recorder` 的历史。仓库需要维护者先建（TODO 第 57 行）。
-7. 剪枝移到新仓库里做，是否同意。
+6. 新仓库叫 `scry-turn-recorder`，与包名一致，由维护者建；用 `git filter-repo` 保留 `src/cli`、`src/core/turn-recorder` 的历史。
+7. 剪枝移到新仓库里做。
