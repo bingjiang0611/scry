@@ -213,7 +213,7 @@ describe('native comparison scope', () => {
 describe('recorder-only validation', () => {
   it.each([
     'src/core/turn-recorder/managed.ts', 'src/core/turn-recorder/content/tool-content.ts',
-    'src/cli/scry.ts', 'src/cli/mcpguard.ts', 'src/cli/records-command.ts',
+    'src/cli/scry.ts', 'src/cli/records-command.ts',
     'packages/turn-recorder-cli/package.json',
     'packages/turn-recorder-cli/integrations/pi-scry-recorder.mjs'
   ])('validates on Ubuntu but skips the macOS App gates for recorder inputs: %s', path => {

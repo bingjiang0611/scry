@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { renderSarif, runCli, scanMcp } from '../shared/mcpguard/index'
+import { renderSarif, runCli, scanMcp } from './index'
 
 const fixture = (name: string): string => resolve('fixtures/mcpguard', name)
 describe('mcpguard CLI P1 static scanner', () => {

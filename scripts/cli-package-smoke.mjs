@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { assertConsumerContract } from './cli-package-consumer-contract.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageRoot = join(repoRoot, 'packages', 'turn-recorder-cli')
@@ -148,6 +149,8 @@ try {
     run(bin, ['recorder', 'stop', '--workspace', workspace], { cwd: installRoot })
   }
 
+  const consumerContract = assertConsumerContract({ installRoot, installedRoot, packageName: packageJson.name, version, temporaryRoot, recordedWorkspace: workspace })
+
   // Real installed CLI processes share the production lock; a second identity starts at the current record and does not replay the first one's deliveries.
   const callback = join(workspace, 'callback.sh')
   const capture = join(workspace, 'notifications.jsonl')
@@ -201,7 +204,7 @@ try {
     assert.equal(readFileSync(legacyPath, 'utf8'), legacy, 'new CLI must not overwrite the old App cursor')
   }
 
-  process.stdout.write(`${JSON.stringify({ package: packageJson.name, version, bin: 'ok', init: 'idempotent', hook: 'recorded', doctor: 'healthy', concurrentNotifications: 'isolated', legacyCursor: 'preserved' })}\n`)
+  process.stdout.write(`${JSON.stringify({ package: packageJson.name, version, bin: 'ok', init: 'idempotent', hook: 'recorded', doctor: 'healthy', concurrentNotifications: 'isolated', legacyCursor: 'preserved', consumerContract })}\n`)
 } finally {
   rmSync(temporaryRoot, { recursive: true, force: true })
 }

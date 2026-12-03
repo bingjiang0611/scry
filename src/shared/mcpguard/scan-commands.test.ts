@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { runCli, scanMcp } from '../shared/mcpguard/index'
+import { runCli, scanMcp } from './index'
 describe('mcpguard CLI P1 static scanner', () => {
   it('filesystem server 的 args 中 broad root 会触发 MCP-FS-001 并记录 args evidence', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcpguard-filesystem-args-'))
