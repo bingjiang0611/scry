@@ -113,6 +113,8 @@ Linux 打包门禁在 ubuntu 上验证产物布局、原生模块、宿主 CLI�
 
 ## 独立轮次记录 CLI
 
+通过 CodeLens 使用 Scry 的用户不要执行下面的全局安装和 scry init：CodeLens 运行包已内置 recorder，重复安装会出现两套 Hook。
+
 `scry-turn-recorder` 与 Electron App 共用 turn record、Trace 聚合和 Git Diff Core，但不依赖 Electron、SQLite 或 Provider SDK。它只在本地写 `.scry/`：
 
 桌面 App **不再**打包记录器 CLI：产物里只有宿主 CLI `bin/scry-host`。App 只负责启动 Provider 并读记录，轮次记录由工作区自己的记录器写入，所以要单独安装下面的 CLI；已执行过 `scry init` 的工作区在升级 App 后要用独立 CLI 重新执行一次 `scry init`，让 hook 指向新装的 `scry`（`cat .scry/cli-path` 可确认，`scry doctor` 可核对 hook 与 daemon 版本）。
