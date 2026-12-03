@@ -1,6 +1,6 @@
 import { rm, stat } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { sanitizeToolEvents } from '../src/core/turn-recorder/tool-content'
+import { sanitizeToolEvents } from '../src/shared/recorder/tool-content'
 import { mergeRemoteTrace, type RemoteTraceView } from '../src/renderer/remote-trace'
 import type { ActiveRun } from '../src/shared/trace'
 import { createTraceHost, type TraceHost } from './fixtures/concurrency-trace-host'

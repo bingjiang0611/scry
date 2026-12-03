@@ -37,7 +37,7 @@ export function createSessionState({
   const contextAdmission = new ContextAdmission()
   const recordingBlockedSessions = new Map<string, string>()
   const providerOperationGate = new ProviderOperationGate()
-  const recordingRecoveryHint = '不要开始下一轮；保留 userData/trace-turn-progress、trace-archive-turns-v1 与 workspace/.scry 后重试恢复'
+  const recordingRecoveryHint = '不要开始下一轮；保留 userData/trace-turn-progress 与 trace-archive-turns-v1 后重试恢复'
   const deletingSessions = new Set<string>()
   const adoptingSessionKeys = new Set<string>()
   const withProviderOperation = async <T>(

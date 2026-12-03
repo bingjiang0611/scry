@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import type { OpencodeClient } from '@opencode-ai/sdk/v2'
 import type { Dispatcher } from 'undici'
 import type { TraceEvent } from '../../shared/trace'
-import { aggregateTurnEvidence } from '../../core/turn-recorder/aggregate'
+import { aggregateTurnEvidence } from '../../shared/recorder/aggregate'
 import type { ProviderRunRequest } from './types'
 
 vi.mock('../claude-locate', () => ({

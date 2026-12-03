@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DESKTOP_HISTORY_CHUNK_BYTES } from '../../shared/desktop-remote'
 import type { ActiveRun } from '../../shared/trace'
-import { sanitizeToolEvents } from '../../core/turn-recorder/tool-content'
+import { sanitizeToolEvents } from '../../shared/recorder/tool-content'
 import { TRACE_TOOL_CONTENT_POLICY } from '../trace-tool-content'
 import { desktopReaderFixture, removeFixtureRoots } from './desktop-host-reader.fixtures'
 

@@ -219,7 +219,7 @@ export function registerConversationDeletionHandlers(handle: ChannelRegistrar, d
       const { conversation, plan } = keys.length > 0 ? await contextAdmission.runMany(keys, begin) : await begin()
       const result: ConversationDeletionResult = {
         ok: false, deleted: [], retained: [
-          'workspace .scry/ canonical turn evidence', 'Provider-native session transcript/history',
+          'workspace files', 'Provider-native session transcript/history',
           'unattributed provider billing aggregates', 'unsent renderer composer drafts',
           'logical ownership tombstone (IDs, hashes and deletion receipt)'
         ], failed: []

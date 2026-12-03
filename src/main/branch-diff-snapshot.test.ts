@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { readWorkspaceDiffSnapshot } from '../core/turn-recorder/git-workspace-snapshot'
+import { readWorkspaceDiffSnapshot } from '../shared/recorder/git-workspace-snapshot'
 
 const exec = promisify(execFile)
 const roots: string[] = []

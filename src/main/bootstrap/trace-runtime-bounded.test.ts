@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { appendCoalescedTrace, replaceTraceById, upsertTraceById } from '../live-trace'
 import { ensureFailedTerminalResult } from '../run-outcome'
 import { DockBadgeState } from '../dock-badge'
-import { sanitizeToolEvents } from '../../core/turn-recorder/tool-content'
+import { sanitizeToolEvents } from '../../shared/recorder/tool-content'
 import type { ActiveRun, TraceEvent } from '../../shared/trace'
 import { createTraceRuntime } from './trace-runtime'
 

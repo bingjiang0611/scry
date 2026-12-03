@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateTurnEvidence } from '../core/turn-recorder/aggregate'
+import { aggregateTurnEvidence } from '../shared/recorder/aggregate'
 import { parseTranscriptToTurns } from './normalize'
 
 /**

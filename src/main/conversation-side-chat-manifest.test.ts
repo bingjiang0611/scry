@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { readRecorderContent } from '../core/turn-recorder/content-store'
+import { readRecorderContent } from '../shared/recorder/content-store'
 import { sideChatSnapshotRunId } from '../shared/conversation'
 import { MANIFEST_FANOUT, MANIFEST_NODE_BYTES, type ManifestRef } from './content-manifest'
 import {

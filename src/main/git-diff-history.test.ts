@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { readDiffCommits, readDiffCommitSnapshot } from '../core/turn-recorder/git-diff-history'
+import { readDiffCommits, readDiffCommitSnapshot } from '../shared/recorder/git-diff-history'
 
 const exec = promisify(execFile)
 const roots: string[] = []

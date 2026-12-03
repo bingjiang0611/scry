@@ -12,18 +12,12 @@ export const APP_DIRS = ['src/main', 'src/daemon', 'src/host-runtime', 'src/shar
 export const FORBIDDEN_ROOTS = ['src/core/turn-recorder', 'src/cli']
 
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
-const TEST_FILE = /\.(test|spec|bench)\.[cm]?[jt]sx?$/
-const TEST_DIR = /(^|\/)(__tests__|__mocks__|fixtures|test-utils)(\/|$)/
 
 const IMPORT_RE =
   /(?:^|[^.\w])(?:import|export)\s[^;'"]*?from\s*['"]([^'"]+)['"]|(?:^|[^.\w])import\s*['"]([^'"]+)['"]|\bimport\s*\(\s*[`'"]([^`'"]+)[`'"]\s*\)|\bimport\s+[\w$]+\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g
 
 function normalize(p) {
   return p.split(sep).join('/')
-}
-
-function isExempt(relPath) {
-  return TEST_FILE.test(relPath) || TEST_DIR.test(relPath)
 }
 
 function walk(dir, out = []) {
@@ -70,7 +64,7 @@ function forbiddenTarget(target, root) {
 }
 
 /**
- * Every non-test App-side module that imports `src/core/turn-recorder` or `src/cli`.
+ * Every App-side module (tests, benches and fixtures included) that imports `src/core/turn-recorder` or `src/cli`.
  * An entry is `"<app file> -> <recorder file>"`; the gate keeps the list in
  * `scripts/app-import-boundary-allowlist.json` while W23 removes the coupling and
  * fails if the list is not empty under `--strict`.
@@ -80,7 +74,6 @@ export function scanAppImportBoundary(root = repoRoot, appDirs = APP_DIRS) {
   for (const dir of appDirs) {
     for (const file of walk(resolve(root, dir))) {
       const relFile = normalize(relative(root, file))
-      if (isExempt(relFile)) continue
       const source = readFileSync(file, 'utf8')
       const seen = new Set()
       for (const match of source.matchAll(IMPORT_RE)) {

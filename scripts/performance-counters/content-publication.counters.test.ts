@@ -83,7 +83,7 @@ const timing: Record<string, { workload: string; durationMs: number[] }> = Objec
   workload: `new-bodies=4;body-bytes=262144;authorities=${s.endsWith('dual') ? 2 : 1};initial-publication=included;sync=unchanged`,
   durationMs: []
 }]))
-let writeContent: typeof import('../../src/core/turn-recorder/content-store').writeRecorderContent
+let writeContent: typeof import('../../src/shared/recorder/content-store').writeRecorderContent
 let persistTrace: typeof import('../../src/main/trace-tool-content').persistTraceToolEvents
 let control: { operations: PublicationOperation[]; paths: string[] }
 
@@ -127,7 +127,7 @@ async function verifyBody(root: string, ref: ToolContentRef, body: string): Prom
 
 describe('cold and dual-authority durable publication', () => {
   beforeAll(async () => {
-    writeContent = (await import('../../src/core/turn-recorder/content-store')).writeRecorderContent
+    writeContent = (await import('../../src/shared/recorder/content-store')).writeRecorderContent
     persistTrace = (await import('../../src/main/trace-tool-content')).persistTraceToolEvents
   })
 

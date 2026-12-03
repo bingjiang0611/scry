@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import * as captures from '../core/turn-recorder/git-capture'
-import { readWorkspaceDiffSnapshot } from '../core/turn-recorder/git-workspace-snapshot'
+import * as captures from '../shared/recorder/git-capture'
+import { readWorkspaceDiffSnapshot } from '../shared/recorder/git-workspace-snapshot'
 
 const exec = promisify(execFile)
 const git = (cwd: string, args: string[]) => exec('git', args, { cwd })

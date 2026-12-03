@@ -93,7 +93,7 @@ async function gitFixture(): Promise<{ root: string; home: string }> {
 
 async function productionImports() {
   const [{ readWorkspaceGitDiff }, { ScGit }, { ScProcess }] = await Promise.all([
-    import('../../src/core/turn-recorder/git'),
+    import('../../src/shared/recorder/git'),
     import('../../src/main/source-control/git'),
     import('../../src/main/source-control/process')
   ])
@@ -215,7 +215,7 @@ describe('fixed production subprocess work counters', () => {
   }, 120_000)
 
   it('counts paired terminal diffs on 5000 files with distinct dirty anchors and retained user changes', async () => {
-    const { beginGitTurnDiff, cancelGitTurnDiff, finishGitTurnAndSessionDiff } = await import('../../src/core/turn-recorder/git')
+    const { beginGitTurnDiff, cancelGitTurnDiff, finishGitTurnAndSessionDiff } = await import('../../src/shared/recorder/git')
     const { writeFile, rm, realpath, readFile, stat } = await import('node:fs/promises')
     const { join, basename } = await import('node:path')
     const { execFileSync } = await import('node:child_process')
