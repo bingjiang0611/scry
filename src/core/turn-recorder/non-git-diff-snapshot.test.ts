@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { validateAgentTurnRecord } from '../../shared/turn-record.js'
+import { validateAgentTurnRecord } from './common/turn-record.js'
 import { handleRecorderHook } from './recorder.js'
 import { drainCommitNotifications, exportRecords, listRecords } from './store.js'
 

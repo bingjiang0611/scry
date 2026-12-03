@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { type TraceEvent, HOOK_DELIVERY_STAGE } from '../../shared/trace.js'
+import { type TraceEvent, HOOK_DELIVERY_STAGE } from './common/trace.js'
 import { readJson, listFiles } from './io.js'
 import { stableHash } from './store.js'
 import type { StoredLifecycleEvent } from './recorder-contracts.js'

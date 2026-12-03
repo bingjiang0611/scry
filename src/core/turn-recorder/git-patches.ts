@@ -9,7 +9,7 @@ import {
   type TurnDiffReason,
   type TurnDiffSnapshot,
   type DiffFileChange
-} from '../../shared/trace.js'
+} from './common/trace.js'
 import {
   type GitTurnDiffCapture
 } from './git-capture.js'

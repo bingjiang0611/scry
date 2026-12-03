@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
+import type { TraceEvent, TurnDiffSnapshot } from './common/trace.js'
 import { editedAbsolutePaths } from './session-capture-discovery.js'
 
 function contains(root: string, file: string): boolean {

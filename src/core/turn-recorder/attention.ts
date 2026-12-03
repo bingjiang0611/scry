@@ -1,6 +1,6 @@
 import { lstat, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { listFiles, syncDirectory, withDirectoryLock, writeTextAtomic } from './io.js'
 
 export const ATTENTION_PROVIDERS = ['claude', 'codex', 'qoder', 'opencode', 'pi'] as const

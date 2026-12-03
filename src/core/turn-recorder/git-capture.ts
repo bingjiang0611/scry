@@ -3,7 +3,7 @@ import {
   type TurnDiffSnapshot,
   type DiffFile,
   type TurnDiffCollection
-} from '../../shared/trace.js'
+} from './common/trace.js'
 import {
   mkdtemp,
   mkdir,

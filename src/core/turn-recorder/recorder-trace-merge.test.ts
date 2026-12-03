@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { TraceEvent } from '../../shared/trace.js'
+import type { TraceEvent } from './common/trace.js'
 import { dedupeTraceEvents } from './recorder-trace-merge.js'
 
 it('deduplicates a repeated snapshot without collapsing a concurrent snapshot from another repository', () => {

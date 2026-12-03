@@ -6,7 +6,7 @@ import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listenRecorderDaemon, recorderDaemonStatus, sendRecorderDaemonHook } from './daemon'
 import { RECORDER_VERSION, listRecords } from './store'
-import { isolatedEnv } from '../../test-support/isolated-env'
+import { isolatedEnv } from './test-support/isolated-env'
 
 const roots: string[] = []
 const socketDirs: string[] = []

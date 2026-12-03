@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { ToolContentRef } from '../../shared/tool-content'
+import type { ToolContentRef } from './common/tool-content'
 
 type Publisher = {
   child: ReturnType<typeof fork>

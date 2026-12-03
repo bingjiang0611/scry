@@ -8,8 +8,8 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { beginGitTurnDiff } from './git-capture.js'
 import { handleRecorderHook } from './recorder.js'
 import { listRecords } from './store.js'
-import { isAgentTurnRecord } from '../../shared/turn-record.js'
-import { normalizeTurnDiffSnapshot } from '../../shared/trace.js'
+import { isAgentTurnRecord } from './common/turn-record.js'
+import { normalizeTurnDiffSnapshot } from './common/trace.js'
 
 vi.mock('./git.js', async importOriginal => {
   const actual = await importOriginal<typeof import('./git.js')>()

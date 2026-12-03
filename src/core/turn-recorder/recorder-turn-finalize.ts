@@ -1,6 +1,6 @@
 import { join } from 'node:path'
-import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
-import { disabled, evidenceCodeFields, evidenceReasonCodes, partial, unavailable, type AgentTurnRecord, type ReasonCode } from '../../shared/turn-record.js'
+import type { TraceEvent, TurnDiffSnapshot } from './common/trace.js'
+import { disabled, evidenceCodeFields, evidenceReasonCodes, partial, unavailable, type AgentTurnRecord, type ReasonCode } from './common/turn-record.js'
 import { aggregateTurnEvidence } from './aggregate.js'
 import { isCodexAppContextInput } from './recorder-codex-user-input.js'
 import { cancelGitTurnDiff } from './git.js'

@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { type AgentTurnRecord } from '../../shared/turn-record.js'
+import { type AgentTurnRecord } from './common/turn-record.js'
 import { readJson, writeJsonAtomic } from './io.js'
 import { findRecordById, recordStoreStamp, listRecords } from './store.js'
 import { type ManagedRecorderProviderId } from './managed-evidence.js'

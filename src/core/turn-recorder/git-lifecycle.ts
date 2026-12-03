@@ -12,7 +12,7 @@ import {
 } from './git-command.js'
 import {
   type TurnDiffSnapshot
-} from '../../shared/trace.js'
+} from './common/trace.js'
 import {
   computeGitTurnDiff
 } from './git-compute.js'

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ToolContent } from '../../shared/tool-content'
+import type { ToolContent } from './common/tool-content'
 import { readRecorderContent, writeRecorderContent } from './content-store'
 import { repairRecordContent } from './content-repair'
 

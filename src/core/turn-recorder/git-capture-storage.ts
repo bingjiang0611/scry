@@ -1,5 +1,5 @@
 import { rm } from 'node:fs/promises'
-import type { TurnDiffSnapshot } from '../../shared/trace.js'
+import type { TurnDiffSnapshot } from './common/trace.js'
 import type { GitTurnDiffCapture } from './git-capture.js'
 
 

@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve } from 'node:path'
-import type { TraceEvent } from '../../shared/trace.js'
+import type { TraceEvent } from './common/trace.js'
 
 export interface TurnChangeHints {
   structuredPaths: string[]

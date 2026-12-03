@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { TraceEvent } from '../../shared/trace'
+import type { TraceEvent } from './common/trace'
 import { aggregateTurnEvidence } from './aggregate'
 import {
   cancelManagedRecorderTurn,

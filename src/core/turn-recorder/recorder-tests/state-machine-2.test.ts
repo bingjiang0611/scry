@@ -4,8 +4,8 @@ import { it, expect } from 'vitest'
 import { handleRecorderHook, resetTranscriptSnapshotCache, recoverRecorder, transcriptSnapshotCacheStats, readTranscriptWindow } from '../recorder'
 import { listRecords, exportRecords, commitRecord } from '../store'
 import { readRecorderContent } from '../content-store'
-import { normalizeTurnRepositoryLocation } from '../../../shared/turn-repository-location'
-import { DIFF_REASON_CODES, LEGACY_DIFF_OMISSION_CODES } from '../../../shared/turn-record-contracts'
+import { normalizeTurnRepositoryLocation } from '../common/turn-repository-location'
+import { DIFF_REASON_CODES, LEGACY_DIFF_OMISSION_CODES } from '../common/turn-record-contracts'
 import { workspace, completeTurn, payload } from './fixture.test'
 
 export function registerSuite2(): void {

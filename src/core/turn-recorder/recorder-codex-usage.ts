@@ -1,4 +1,4 @@
-import type { TraceEvent } from '../../shared/trace.js'
+import type { TraceEvent } from './common/trace.js'
 
 export const CODEX_STOP_USAGE_WAIT_MS = 5_000
 

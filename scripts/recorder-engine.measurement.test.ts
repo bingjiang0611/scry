@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AgentTurnRecord } from '../src/shared/turn-record'
+import type { AgentTurnRecord } from '../src/core/turn-recorder/common/turn-record'
 
 // Informational measurement, mirroring `recorder-contention.measurement.test.ts`: real filesystem,
 // real locks, real recorder. The only mock is a counting wrapper over node:fs/promises, so the

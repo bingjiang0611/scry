@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { type ServerResponse, type IncomingMessage, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { isAbsolute, resolve, join } from 'node:path'
-import { type ProviderId } from '../../shared/provider.js'
+import { type ProviderId } from './common/provider.js'
 import { RECORDER_VERSION } from './store.js'
 import { isNewerRecorderVersion } from './recorder-version-order.js'
 

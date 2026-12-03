@@ -1,7 +1,7 @@
 import { captureToolContent, limitToolContent, type ToolContentPolicy } from './tool-content.js'
-import { logicalCallEventsForTurn } from '../../shared/logical-calls.js'
-import { mcpCallsForEvent, type McpCallRef, type TraceEvent } from '../../shared/trace.js'
-import { type TurnCall, type TurnCallStatus } from '../../shared/turn-record.js'
+import { logicalCallEventsForTurn } from './common/logical-calls.js'
+import { mcpCallsForEvent, type McpCallRef, type TraceEvent } from './common/trace.js'
+import { type TurnCall, type TurnCallStatus } from './common/turn-record.js'
 
 const TURN_CALL_INPUT_MAX_BYTES = 8 * 1024
 const TURN_CALL_DETAIL_MAX_BYTES = 128 * 1024

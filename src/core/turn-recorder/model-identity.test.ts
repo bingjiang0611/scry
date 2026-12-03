@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { TraceEvent } from '../../shared/trace'
+import type { TraceEvent } from './common/trace'
 import { resolveModelIdentity } from './recorder'
 import { lifecycleTraceEvents } from './recorder-lifecycle-events'
 

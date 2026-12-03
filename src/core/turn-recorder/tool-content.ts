@@ -1,6 +1,6 @@
 import { StringDecoder } from 'node:string_decoder'
-import type { TraceEvent } from '../../shared/trace.js'
-import { isToolContent, type ToolContent, type ToolContentReason, type ToolContentRef } from '../../shared/tool-content.js'
+import type { TraceEvent } from './common/trace.js'
+import { isToolContent, type ToolContent, type ToolContentReason, type ToolContentRef } from './common/tool-content.js'
 import type { RecorderConfig } from './config.js'
 
 export type ToolContentPolicy = Pick<RecorderConfig['capture'], 'toolContentFieldBytes' | 'toolContentTurnBytes'> & {

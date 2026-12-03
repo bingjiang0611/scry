@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { attentionLockPath, attentionMarkerPath } from './attention.js'
 import { UPLOAD_ENV_KEYS } from './commit-environment.js'
 import { readJson } from './io.js'

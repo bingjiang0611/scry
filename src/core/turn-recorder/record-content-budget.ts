@@ -1,5 +1,5 @@
-import { type ToolContent, type ToolContentRef } from '../../shared/tool-content.js'
-import type { AgentTurnRecord, Evidence, TurnCall, TurnDiffSnapshotRecord, TurnModelSegment, TurnTranscriptSource } from '../../shared/turn-record.js'
+import { type ToolContent, type ToolContentRef } from './common/tool-content.js'
+import type { AgentTurnRecord, Evidence, TurnCall, TurnDiffSnapshotRecord, TurnModelSegment, TurnTranscriptSource } from './common/turn-record.js'
 import { degradedSection } from './managed-capture.js'
 import { recordContentItems, RECORD_CONTENT_PRIORITY, type RecordContentPriority } from './store-index.js'
 import { limitToolContent } from './tool-content.js'

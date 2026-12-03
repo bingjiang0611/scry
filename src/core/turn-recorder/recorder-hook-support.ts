@@ -1,6 +1,6 @@
 import { open as openFile, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { captureToolContent, isFullToolContentPolicy } from './tool-content.js'
 import { appendRotatingLog, readJson, writeJsonAtomic } from './io.js'
 import { findRecordById, listRecordSummaries, updateHealth, safeKey, stableHash } from './store.js'

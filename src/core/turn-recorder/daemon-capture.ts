@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import type { RecorderEnablement } from './config.js'
 import { applySessionCaptureHook } from './session-capture.js'
 import { CaptureRequestError } from './session-capture-contract.js'

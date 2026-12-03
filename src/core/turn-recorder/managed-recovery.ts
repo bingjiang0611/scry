@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { readJson, listFiles, writeJsonAtomic } from './io.js'
 import { type RecorderOpenTurnState, type RecorderSessionState, recorderStatePath, recorderOpenPath, recorderTurnRoot, recorderQuarantinedOpenTurns, withRecorderSessionLock, SESSION_LOCK_WAIT_MS } from './runtime-state.js'
 import { listRecordSummaries, stableHash, clearRuntimeTurn, safeKey, type CommitNotificationScope } from './store.js'

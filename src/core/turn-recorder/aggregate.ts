@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import { captureToolContent, isFullToolContentPolicy, sanitizeToolEvents, type ToolContentPolicy } from './tool-content.js'
-import { isOverviewToolErrorEvent } from '../../shared/logical-calls.js'
-import { deriveModelTiming } from '../../shared/model-timing.js'
-import { providerDangerCoverage, providerUsageCoverage, type ProviderId } from '../../shared/provider.js'
-import { providerUsageResultEvents } from '../../shared/result-timing.js'
-import { HOOK_DELIVERY_STAGE, type TraceEvent } from '../../shared/trace.js'
+import { isOverviewToolErrorEvent } from './common/logical-calls.js'
+import { deriveModelTiming } from './common/model-timing.js'
+import { providerDangerCoverage, providerUsageCoverage, type ProviderId } from './common/provider.js'
+import { providerUsageResultEvents } from './common/result-timing.js'
+import { HOOK_DELIVERY_STAGE, type TraceEvent } from './common/trace.js'
 import { limitTurnDiffPatchBytes } from './git.js'
-import { normalizeTurnRepositoryLocation, TURN_REPOSITORY_LOCATION_LIMITS, type TurnRepositoryLocation } from '../../shared/turn-repository-location.js'
+import { normalizeTurnRepositoryLocation, TURN_REPOSITORY_LOCATION_LIMITS, type TurnRepositoryLocation } from './common/turn-repository-location.js'
 import { aggregateCallEvidence, outputSummary } from './aggregate-call-evidence.js'
 import { aggregateHooks, isRecorderHook } from './aggregate-hooks.js'
 import { captureOmissionReasons, joinOmissionReasons } from './aggregate-capture.js'
@@ -20,8 +20,8 @@ import {
   type TurnCompaction,
   type TurnEvidence,
   type TurnModelSegment
-} from '../../shared/turn-record.js'
-import type { DiffOmissionCode } from '../../shared/turn-record-contracts.js'
+} from './common/turn-record.js'
+import type { DiffOmissionCode } from './common/turn-record-contracts.js'
 
 function hash(text: string | Uint8Array): string {
   return `sha256:${createHash('sha256').update(text).digest('hex')}`

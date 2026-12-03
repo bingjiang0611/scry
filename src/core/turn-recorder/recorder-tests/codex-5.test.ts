@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { it, expect } from 'vitest'
-import { USAGE_BASELINE_MISSING_REASON } from '../../../shared/turn-record'
+import { USAGE_BASELINE_MISSING_REASON } from '../common/turn-record'
 import { handleRecorderHook } from '../recorder'
 import { listRecords } from '../store'
 import { workspace, payload } from './fixture.test'

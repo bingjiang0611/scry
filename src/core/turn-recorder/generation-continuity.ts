@@ -2,7 +2,7 @@ import { readJson } from './io.js'
 import { listRecordSummaries } from './store-summary.js'
 import { recorderQuarantineIndexPath, recorderSessionRoot, recorderTurnRoot } from './runtime-state.js'
 import { pathExists } from './daemon-owner.js'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 
 export type GenerationGapEvidence = 'quarantined' | 'turn_state_present' | 'no_local_trace'
 

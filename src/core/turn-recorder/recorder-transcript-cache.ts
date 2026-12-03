@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { basename, join, sep } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { parseTranscriptSnapshot } from './recorder-transcript-parse.js'
 import { piTranscriptOffsets } from './recorder-pi-transcript.js'
 import { nestedRecord, stringAt, type PiTranscriptAnchor, type TranscriptRead } from './recorder-contracts.js'

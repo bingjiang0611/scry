@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { available } from '../../shared/turn-record'
+import { available } from './common/turn-record'
 import { readJson, writeJsonAtomic } from './io'
 import { applyCaptureBaselineCaveat } from './record-capture-metadata'
 import { queueCaptureCommand } from './recorder-hook-queue'

@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { sessionFailureKey } from './session-failures.js'
 
 export const SESSION_REVISIT_MS = 60 * 60 * 1_000

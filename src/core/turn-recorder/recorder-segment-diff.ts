@@ -1,7 +1,7 @@
 import { qualifyRepositoryDiffBaselines } from './late-repository-baseline.js'
 import { readdir, rm, rmdir } from 'node:fs/promises'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
-import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
+import type { TraceEvent, TurnDiffSnapshot } from './common/trace.js'
 import type { GitAfterTree, GitTurnDiffCapture } from './git-capture.js'
 import type { RecorderEnablement } from './config.js'
 import type { RecorderFrozenDiff, RecorderOpenTurnState, RecorderSessionState } from './runtime-state.js'

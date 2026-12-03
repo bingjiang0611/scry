@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { handleRecorderHook } from '../recorder'
 import { listRecords } from '../store'
 import { finishNewWorktreeBaseline, readWorktreeCreation } from '../git-worktree-baseline'
-import type { AgentTurnRecord } from '../../../shared/turn-record'
+import type { AgentTurnRecord } from '../common/turn-record'
 import { workspace, pexecFile, payload, roots } from './fixture.test'
 import { addWorktree, diffAt, endTurn, gitWorkspace, startTurn, summaries, worktreePath } from './worktree-fixture'
 

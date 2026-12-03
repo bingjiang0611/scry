@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import type { AgentTurnRecord } from '../src/shared/turn-record'
+import type { AgentTurnRecord } from '../src/core/turn-recorder/common/turn-record'
 
 const io = vi.hoisted(() => ({ current: null as null | {
   attempts: number; conflicts: number; ownerReads: number; owners: number; peakOwners: number; acquiredAt: number; heldMs: number[]

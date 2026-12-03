@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { toolInvocation, type TraceEvent } from '../../shared/trace'
+import { toolInvocation, type TraceEvent } from './common/trace'
 import { aggregateTurnEvidence } from './aggregate'
 
 describe('aggregateTurnEvidence model, call and diff evidence', () => {

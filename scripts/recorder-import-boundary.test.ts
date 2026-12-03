@@ -6,7 +6,6 @@ import { RECORDER_DIRS, evaluateRecorderImportBoundary, scanRecorderImportBounda
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const ALLOWLIST = join(REPO_ROOT, 'scripts/recorder-import-boundary-allowlist.json')
-const STARTING_ENTRIES = 190
 
 function withTempRepo(run: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'scry-recorder-boundary-test-'))
@@ -23,12 +22,11 @@ function withTempRepo(run: (dir: string) => void): void {
 const scan = (dir: string): string[] => scanRecorderImportBoundary(dir, RECORDER_DIRS)
 
 describe('W24 S1: the recorder must not import App code or npm packages', () => {
-  it('keeps the real recorder tree inside a list that can only shrink', () => {
+  it('finds no import that leaves the recorder, with an empty allowlist', () => {
     const allowlist = JSON.parse(readFileSync(ALLOWLIST, 'utf8')) as { violations: string[] }
-    const violations = scanRecorderImportBoundary(REPO_ROOT, RECORDER_DIRS)
 
-    expect(evaluateRecorderImportBoundary(violations, allowlist)).toEqual({ ok: true, newViolations: [], staleAllowlistEntries: [] })
-    expect(allowlist.violations.length).toBeLessThanOrEqual(STARTING_ENTRIES)
+    expect(scanRecorderImportBoundary(REPO_ROOT, RECORDER_DIRS)).toEqual([])
+    expect(allowlist.violations).toEqual([])
   })
 
   it('negative control: flags a relative import that lands in App code', () => {
@@ -104,6 +102,14 @@ describe('W24 S1: the recorder must not import App code or npm packages', () => 
         'src/core/turn-recorder/store.ts -> npm:vitest',
         'src/core/turn-recorder/store.ts -> npm:zod'
       ])
+    })
+  })
+
+  it('treats the recorder test support directory as test code', () => {
+    withTempRepo((dir) => {
+      mkdirSync(join(dir, 'src/core/turn-recorder/test-support'), { recursive: true })
+      writeFileSync(join(dir, 'src/core/turn-recorder/test-support/home.ts'), "import { afterAll } from 'vitest'\nimport { z } from 'zod'\nexport const value = [afterAll, z]\n")
+      expect(scan(dir)).toEqual(['src/core/turn-recorder/test-support/home.ts -> npm:zod'])
     })
   })
 

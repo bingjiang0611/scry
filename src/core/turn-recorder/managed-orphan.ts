@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { AgentTurnRecord } from '../../shared/turn-record.js'
+import type { AgentTurnRecord } from './common/turn-record.js'
 import type { RecorderEnablement } from './config.js'
 import { hostProcessState } from './host-process.js'
 import { readJson, writeJsonAtomic } from './io.js'

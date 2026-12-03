@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { parseMcp, type TraceEvent } from '../../shared/trace.js'
-import { isToolContent, type ToolContentRef } from '../../shared/tool-content.js'
+import { parseMcp, type TraceEvent } from './common/trace.js'
+import { isToolContent, type ToolContentRef } from './common/tool-content.js'
 import { aggregateTurnEvidence } from './aggregate.js'
 import { captureToolContent, limitToolContent, modelEventBodies, persistModelEventContent, sanitizeToolEvents } from './tool-content.js'
 

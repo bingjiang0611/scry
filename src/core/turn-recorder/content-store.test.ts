@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as io from './io.js'
-import type { TraceEvent } from '../../shared/trace.js'
-import { isToolContent } from '../../shared/tool-content.js'
+import type { TraceEvent } from './common/trace.js'
+import { isToolContent } from './common/tool-content.js'
 import { aggregateTurnEvidence } from './aggregate.js'
 import {
   contentStoreStats, readRecorderContent, readRecorderContentPage, resetContentStoreStats,

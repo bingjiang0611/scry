@@ -1,8 +1,8 @@
 import { access, readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
-import type { AgentTurnRecord } from '../../shared/turn-record.js'
-import type { TurnDiffSnapshot } from '../../shared/trace.js'
+import type { ProviderId } from './common/provider.js'
+import type { AgentTurnRecord } from './common/turn-record.js'
+import type { TurnDiffSnapshot } from './common/trace.js'
 import type { GitTurnDiffCapture } from './git.js'
 import type { RepositoryDiscovery } from './config.js'
 import { readJson, withDirectoryLock } from './io.js'
@@ -81,8 +81,8 @@ export interface RecorderOpenTurnState {
   terminalFallbackStatus?: AgentTurnRecord['status']
   stopObservedAt?: string
   stopObservedAtSource?: 'provider_terminal_event' | 'recorder_observed_terminal'
-  endReason?: import('../../shared/turn-record.js').TurnEndReason
-  endCause?: import('../../shared/turn-record.js').TurnEndCause
+  endReason?: import('./common/turn-record.js').TurnEndReason
+  endCause?: import('./common/turn-record.js').TurnEndCause
   prompt?: string
   promptHash?: string
   managedRunId?: string

@@ -6,7 +6,7 @@ import {
 } from 'node:child_process'
 import {
   type TurnDiffReason
-} from '../../shared/trace.js'
+} from './common/trace.js'
 import {
   stat,
   copyFile,

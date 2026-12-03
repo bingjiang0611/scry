@@ -1,13 +1,13 @@
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { TurnDiffSnapshot } from '../../shared/turn-diff.js'
+import type { TurnDiffSnapshot } from './common/turn-diff.js'
 import {
   isRepositoryBranch, isRepositoryCommit, isRepositoryRemote, NOT_SAMPLED_REPOSITORY_LOCATION,
   TURN_REPOSITORY_LOCATION_LIMITS,
   type RepositoryBranchStatus, type RepositoryCommitStatus, type RepositoryRemoteStatus,
   type TurnRepositoryLocation
-} from '../../shared/turn-repository-location.js'
+} from './common/turn-repository-location.js'
 
 const SMALL_FILE_BYTES = 4096
 const CONFIG_BYTES = 64 * 1024

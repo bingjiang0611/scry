@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentTurnRecord, Evidence } from '../../shared/turn-record'
-import type { AgentIntervention } from '../../shared/runtime'
-import type { TraceEvent } from '../../shared/trace'
-import { logicalCallEventsForTurn } from '../../shared/logical-calls'
-import {
-  aggregateCalls as aggregateUiCalls,
-  aggregateFiles as aggregateUiFiles,
-  aggregateHooks as aggregateUiHooks,
-  aggregateSegments as aggregateUiSegments
-} from '../../renderer/format'
+import type { AgentTurnRecord, Evidence } from './common/turn-record'
+import type { AgentIntervention } from './common/runtime'
+import type { TraceEvent } from './common/trace'
 import { aggregateTurnEvidence } from './aggregate'
 import { compactModelTiming, summarizeTurnRecords, turnTimeline } from './turns-summary'
 
@@ -407,7 +400,7 @@ describe('turn CLI model timing summaries', () => {
     })
   })
 
-  it('stays numerically aligned with the renderer overview oracle', () => {
+  it('reports the numbers the App overview computed for the same events', () => {
     const events: TraceEvent[] = [
       {
         id: 'bash',
@@ -457,25 +450,23 @@ describe('turn CLI model timing summaries', () => {
     ]
     const evidence = aggregateTurnEvidence({ events })
     const summary = summarizeTurnRecords([record(1, undefined, evidence)], 'session-1')
-    const logical = logicalCallEventsForTurn(events)
-    const uiCalls = aggregateUiCalls(logical)
-    const uiHooks = aggregateUiHooks(events)
-    const uiFiles = aggregateUiFiles(events).structured
-    const uiSegments = aggregateUiSegments(logical)
 
     expect(summary.calls).toMatchObject({
-      total: uiCalls.totalCalls,
-      ordinaryTools: { total: uiCalls.ordinaryToolTotal },
-      mcp: { total: uiCalls.mcpTotal },
-      skills: { total: uiCalls.skillTotal },
-      subagents: { total: uiCalls.agentTotal }
+      total: 5,
+      ordinaryTools: { total: 2 },
+      mcp: { total: 1 },
+      skills: { total: 1 },
+      subagents: { total: 1 }
     })
-    expect(summary.hooks).toMatchObject({
-      handlerInstances: uiHooks.logicalRuns,
-      lifecycleEvents: uiHooks.rawEvents
-    })
-    expect(summary.files.rows).toEqual(expect.arrayContaining(uiFiles.map((row) => expect.objectContaining(row))))
-    expect(summary.segments.rows).toEqual(uiSegments)
+    expect(summary.hooks).toMatchObject({ handlerInstances: 1, lifecycleEvents: 2 })
+    expect(summary.files.rows).toEqual([
+      { path: '/repo/src/a.ts', read: 1, inferredRead: 1, write: 0, edit: 0 },
+      { path: '/repo/src/b.ts', read: 0, inferredRead: 0, write: 0, edit: 1 }
+    ])
+    expect(summary.segments.rows).toEqual([
+      { skill: '（无 skill）', tools: 1, agents: 0, reads: 0, writes: 0, errors: 0 },
+      { skill: 'audit', tools: 2, agents: 1, reads: 0, writes: 1, errors: 0 }
+    ])
   })
 })
 

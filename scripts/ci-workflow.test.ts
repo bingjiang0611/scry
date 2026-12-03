@@ -307,8 +307,8 @@ describe('required PR checks', () => {
       expect(scripts['test:renderer:ui:3']).toContain(`npm run ${key}:prebuilt`)
     }
     expect(scripts['check:cli-release']).toBe('npm run typecheck && npm run check:cli-runtime')
-    expect(scripts['check:cli-runtime']).toContain('vitest run src/cli src/core/turn-recorder')
-    expect(scripts['check:cli-runtime']).toContain('&& npm run build:cli && npm run smoke:cli-package')
+    expect(scripts['check:cli-runtime']).toBe('vitest run src/cli src/core/turn-recorder --config vitest.recorder.config.ts && npm run build:cli && npm run smoke:cli-package')
+    expect(scripts['check:recorder-boundary']).toBe('node scripts/recorder-import-boundary.mjs --strict')
     expect(source(workflow('ci.yml').jobs['cli-compat'], 'CLI tests and clean tarball smoke').run).toBe('npm run check:cli-runtime')
   })
 

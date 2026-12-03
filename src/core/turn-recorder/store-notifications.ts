@@ -4,7 +4,7 @@ import { type CommitHookResult, CommitHookAborted, configuredCommitHook, configu
 import { readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isAbsolute, join } from 'node:path'
-import { type AgentTurnRecord } from '../../shared/turn-record.js'
+import { type AgentTurnRecord } from './common/turn-record.js'
 import { appendRotatingLog, withDirectoryLock } from './io.js'
 import { recordFiles, scanRecords, parseRecordFile } from './store-index.js'
 import { readArchiveState } from './store-archive.js'

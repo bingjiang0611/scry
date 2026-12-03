@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { TraceEvent } from '../../shared/trace.js'
+import type { TraceEvent } from './common/trace.js'
 import { TurnChangeJournal, turnChangeHints } from './change-journal.js'
 
 const event = (overrides: Partial<TraceEvent>): TraceEvent => ({

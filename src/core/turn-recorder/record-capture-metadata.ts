@@ -1,4 +1,4 @@
-import { evidenceReasonCodes, partial, type AgentTurnRecord, type TurnEvidence } from '../../shared/turn-record.js'
+import { evidenceReasonCodes, partial, type AgentTurnRecord, type TurnEvidence } from './common/turn-record.js'
 import type { TranscriptRead } from './recorder-contracts.js'
 import type { RecorderOpenTurnState } from './runtime-state.js'
 

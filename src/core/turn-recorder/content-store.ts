@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { isToolContentRef, type ToolContentRef } from '../../shared/tool-content.js'
+import { isToolContentRef, type ToolContentRef } from './common/tool-content.js'
 import { syncDirectory, writeFileAtomicExclusive, writeFileAtomicExclusiveBatch, writeFileAtomicExclusiveCopies } from './io.js'
 
 function contentPath(dataRoot: string, sha256: string): string {

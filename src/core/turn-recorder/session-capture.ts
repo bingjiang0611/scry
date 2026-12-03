@@ -1,7 +1,7 @@
 import { chmod, readFile, realpath, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pendingQoderTranscriptPath } from './pending-qoder-transcript.js'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { readJson, writeJsonAtomic, writeTextAtomic } from './io.js'
 import { RECORDER_VERSION } from './store.js'
 import { handleRecorderHook, recorderEnablement } from './recorder.js'

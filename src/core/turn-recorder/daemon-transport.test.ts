@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listenRecorderDaemon, recorderDaemonStatus, recorderSocketPath, sendRecorderDaemonHook } from './daemon.js'
 import { listRecords } from './store.js'
-import { isolatedEnv } from '../../test-support/isolated-env'
+import { isolatedEnv } from './test-support/isolated-env'
 
 const roots: string[] = []
 afterEach(async () => {

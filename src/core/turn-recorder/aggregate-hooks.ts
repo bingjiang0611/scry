@@ -1,5 +1,5 @@
-import { HOOK_DELIVERY_STAGE, type TraceEvent } from '../../shared/trace.js'
-import { type TurnCallStatus, type TurnHookCall } from '../../shared/turn-record.js'
+import { HOOK_DELIVERY_STAGE, type TraceEvent } from './common/trace.js'
+import { type TurnCallStatus, type TurnHookCall } from './common/turn-record.js'
 
 function hookStatus(event: TraceEvent): TurnCallStatus {
   if (event.hookOutcome === 'cancelled') return 'cancelled'

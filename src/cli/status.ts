@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import type { ProviderId } from '../shared/provider.js'
+import type { ProviderId } from '../core/turn-recorder/common/provider.js'
 import { resolveRecorderEnablement } from '../core/turn-recorder/config.js'
 import { generationContinuity } from '../core/turn-recorder/generation-continuity.js'
 import { resolveCommitHookActivation, type CommitHookActivation } from '../core/turn-recorder/commit-hook-grant.js'

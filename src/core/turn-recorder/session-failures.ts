@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { appendRotatingLog, readJson, withDirectoryLock, writeJsonAtomic } from './io.js'
 
 export const SESSION_FAILURE_SUSPEND_AFTER = 3

@@ -1,7 +1,7 @@
 import {
   type TurnDiffReason,
   type WorkspaceDiffResult
-} from '../../shared/trace.js'
+} from './common/trace.js'
 import {
   beginGitTurnDiff,
   capturePathspec

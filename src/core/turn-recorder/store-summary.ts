@@ -1,6 +1,6 @@
 import { join } from 'node:path'
-import { PROVIDER_LABELS, type ProviderId } from '../../shared/provider.js'
-import type { AgentTurnRecord } from '../../shared/turn-record.js'
+import { PROVIDER_LABELS, type ProviderId } from './common/provider.js'
+import type { AgentTurnRecord } from './common/turn-record.js'
 import { readJson, withDirectoryLock, writeJsonAtomic } from './io.js'
 import { readRecordFile, recordFiles } from './store-index.js'
 

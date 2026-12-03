@@ -1,4 +1,4 @@
-import type { TraceEvent } from '../../shared/trace.js'
+import type { TraceEvent } from './common/trace.js'
 
 type CaptureField = 'assistant_response' | 'tool_input' | 'tool_response' | 'model_segments' | 'error'
 

@@ -1,5 +1,5 @@
-import type { AgentTurnRecord, TurnEvidence } from '../../shared/turn-record.js'
-import type { TraceEvent } from '../../shared/trace.js'
+import type { AgentTurnRecord, TurnEvidence } from './common/turn-record.js'
+import type { TraceEvent } from './common/trace.js'
 import type { RecorderEnablement } from './config.js'
 import { RECORDER_VERSION, stableHash } from './store.js'
 import { resolveModelIdentity, terminalStatus, type TranscriptRead } from './recorder-contracts.js'

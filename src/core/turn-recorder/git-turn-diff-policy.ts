@@ -1,6 +1,6 @@
 import { isAbsolute, relative, sep } from 'node:path'
-import type { TurnDiffExcludeEvidence } from '../../shared/turn-diff.js'
-import type { DiffFile } from '../../shared/trace.js'
+import type { TurnDiffExcludeEvidence } from './common/turn-diff.js'
+import type { DiffFile } from './common/trace.js'
 
 export const UNTRACKED_PATCH_FILE_LIMIT = 50
 

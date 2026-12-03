@@ -20,7 +20,7 @@ export const RECORDER_SCRIPT_RE =
 export const TEST_ONLY_PACKAGES = ['vitest', 'esbuild']
 
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
-const TEST_FILE_RE = /(?:\.(?:test|bench|measure)\.[cm]?[jt]sx?$|\.measurement\.test\.ts$|test-fixture\.ts$|-harness\.ts$|-fixtures?\.[cm]?[jt]s$|\/recorder-tests\/)/
+const TEST_FILE_RE = /(?:\.(?:test|bench|measure)\.[cm]?[jt]sx?$|\.measurement\.test\.ts$|test-fixture\.ts$|-harness\.ts$|-fixtures?\.[cm]?[jt]s$|\/recorder-tests\/|\/test-support\/)/
 
 const IMPORT_RE =
   /(?:^|[^.\w])(?:import|export)\s[^;'"]*?from\s*['"]([^'"]+)['"]|(?:^|[^.\w])import\s*['"]([^'"]+)['"]|\bimport\s*\(\s*[`'"]([^`'"]+)[`'"]\s*\)|\bimport\s+[\w$]+\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g

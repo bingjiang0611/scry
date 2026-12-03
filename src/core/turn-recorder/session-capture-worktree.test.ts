@@ -10,7 +10,7 @@ import { listRecords } from './store'
 import { recorderSessionRoot } from './runtime-state'
 import { readJson } from './io'
 import type { RecorderSessionState } from './runtime-state'
-import type { AgentTurnRecord } from '../../shared/turn-record'
+import type { AgentTurnRecord } from './common/turn-record'
 
 const exec = promisify(execFile)
 const roots: string[] = []

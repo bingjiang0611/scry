@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { stat, readFile, lstat } from 'node:fs/promises'
 import { join, basename } from 'node:path'
-import { type ToolContentRef } from '../../shared/tool-content.js'
-import { type AgentTurnRecord, validateAgentTurnRecord } from '../../shared/turn-record.js'
+import { type ToolContentRef } from './common/tool-content.js'
+import { type AgentTurnRecord, validateAgentTurnRecord } from './common/turn-record.js'
 import { listFiles } from './io.js'
 
 

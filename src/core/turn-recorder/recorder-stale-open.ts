@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { AgentTurnRecord, KnownTurnEndCause, KnownTurnEndReason } from '../../shared/turn-record.js'
+import type { AgentTurnRecord, KnownTurnEndCause, KnownTurnEndReason } from './common/turn-record.js'
 import type { TranscriptRead } from './recorder-contracts.js'
 import { hostProcessState } from './host-process.js'
 import { openTurnQuiet, STALE_OPEN_TURN_QUIET_MS, type RecorderOpenTurnState } from './runtime-state.js'

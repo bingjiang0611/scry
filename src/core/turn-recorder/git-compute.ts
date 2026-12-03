@@ -29,13 +29,13 @@ import {
   type DiffFile,
   type TurnDiffCollection,
   type TurnDiffFallbackReason
-} from '../../shared/trace.js'
+} from './common/trace.js'
 import {
   captureTurnPatches,
   parseRawNumstat
 } from './git-patches.js'
 import { applyTurnDiffFilePolicy } from './git-turn-diff-policy.js'
-import type { TurnDiffExcludeEvidence } from '../../shared/turn-diff.js'
+import type { TurnDiffExcludeEvidence } from './common/turn-diff.js'
 
 import { WORKSPACE_FILE_LIMIT, WORKSPACE_PATCH_BYTES, WorkspaceReadUnavailable } from './git-workspace-limits.js'
 

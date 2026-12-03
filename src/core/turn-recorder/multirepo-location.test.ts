@@ -3,9 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TurnDiffSnapshot } from '../../shared/trace.js'
-import { NOT_SAMPLED_REPOSITORY_LOCATION } from '../../shared/turn-repository-location.js'
-import { validateAgentTurnRecord } from '../../shared/turn-record.js'
+import type { TurnDiffSnapshot } from './common/trace.js'
+import { NOT_SAMPLED_REPOSITORY_LOCATION } from './common/turn-repository-location.js'
+import { validateAgentTurnRecord } from './common/turn-record.js'
 import { beginGitTurnDiff, finishGitTurnDiff } from './git.js'
 import {
   populateChangedRepositoryLocations,

@@ -1,8 +1,8 @@
 import { open as openFile } from 'node:fs/promises'
 import { recordTranscriptAnchorBytes } from './recorder-transcript-io.js'
-import type { TraceEvent } from '../../shared/trace.js'
-import { classifyTool, fileOpOf, toolInvocation } from '../../shared/trace.js'
-import { classifyDanger } from '../../main/danger.js'
+import type { TraceEvent } from './common/trace.js'
+import { classifyTool, fileOpOf, toolInvocation } from './common/trace.js'
+import { classifyDanger } from './common/danger.js'
 import type { PiTranscriptAnchor, TranscriptRead } from './recorder-contracts.js'
 import { stableHash } from './store.js'
 

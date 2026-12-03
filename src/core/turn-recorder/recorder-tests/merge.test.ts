@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { type TraceEvent } from '../../../shared/trace'
+import { type TraceEvent } from '../common/trace'
 import { mergeTurnTraceEvents } from '../recorder'
 
 export function registerSuite8(): void {

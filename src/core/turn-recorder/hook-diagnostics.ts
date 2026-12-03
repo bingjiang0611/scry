@@ -1,6 +1,6 @@
 import { open, rename, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { available, partial, unavailable, type Evidence } from '../../shared/turn-record.js'
+import { available, partial, unavailable, type Evidence } from './common/turn-record.js'
 import { appendRotatingLog, withDirectoryLock } from './io.js'
 import { hasSymlinkComponent } from './config.js'
 

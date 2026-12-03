@@ -1,8 +1,8 @@
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
-import type { TraceEvent } from '../../shared/trace.js'
-import { evidenceReasonCodes, partial, unavailable, type ReasonCode, type TurnEvidence, type TurnRole } from '../../shared/turn-record.js'
+import type { ProviderId } from './common/provider.js'
+import type { TraceEvent } from './common/trace.js'
+import { evidenceReasonCodes, partial, unavailable, type ReasonCode, type TurnEvidence, type TurnRole } from './common/turn-record.js'
 import { readJson, writeJsonAtomic } from './io.js'
 import {
   recorderOpenPath as openPath, recorderSessionRoot as sessionRoot, recorderStatePath as statePath, recorderTurnRoot as turnRoot,

@@ -1,6 +1,6 @@
 import { readRecorderContent, writeRecorderContent } from './content-store.js'
-import { type ToolContent, type ToolContentRef } from '../../shared/tool-content.js'
-import { type Evidence, type EvidenceQuality, type EvidenceStatus, type TurnCall, type TurnEvidence } from '../../shared/turn-record.js'
+import { type ToolContent, type ToolContentRef } from './common/tool-content.js'
+import { type Evidence, type EvidenceQuality, type EvidenceStatus, type TurnCall, type TurnEvidence } from './common/turn-record.js'
 
 export const CONTENT_MISSING_REASON = 'complete body missing from workspace recorder content store'
 

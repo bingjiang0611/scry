@@ -1,4 +1,4 @@
-import { inferredReadPathsFromCommand } from '../../shared/file-evidence.js'
+import { inferredReadPathsFromCommand } from './common/file-evidence.js'
 import {
   canonicalCostUsd,
   type AgentTurnRecord,
@@ -9,10 +9,10 @@ import {
   type TurnCompaction,
   type TurnFile,
   type TurnHookCall
-} from '../../shared/turn-record.js'
-import type { AgentIntervention } from '../../shared/runtime.js'
-import { providerDangerCoverage } from '../../shared/provider.js'
-import { isCreditUsageEvidence } from '../../shared/credit-usage.js'
+} from './common/turn-record.js'
+import type { AgentIntervention } from './common/runtime.js'
+import { providerDangerCoverage } from './common/provider.js'
+import { isCreditUsageEvidence } from './common/credit-usage.js'
 
 export interface CompactModelTiming {
   status: EvidenceStatus

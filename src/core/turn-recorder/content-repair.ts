@@ -1,7 +1,7 @@
 import { isContentCorruptionError, readRecorderContent, writeRecorderContent } from './content-store.js'
 import { findRecordById, listRecordsReport, recordContentItems, type SkippedRecordFile } from './store.js'
-import type { ToolContentRef } from '../../shared/tool-content.js'
-import type { AgentTurnRecord } from '../../shared/turn-record.js'
+import type { ToolContentRef } from './common/tool-content.js'
+import type { AgentTurnRecord } from './common/turn-record.js'
 
 const MISSING_ITEM_LIMIT = 200
 

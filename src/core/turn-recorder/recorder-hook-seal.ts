@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { AgentTurnRecord } from '../../shared/turn-record.js'
+import type { AgentTurnRecord } from './common/turn-record.js'
 import type { RecorderEnablement } from './config.js'
 import { appendRotatingLog } from './io.js'
 import type { RecorderHookInput } from './recorder-contracts.js'

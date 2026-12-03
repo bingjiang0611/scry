@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { realpath, rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
-import type { TraceEvent } from '../../shared/trace.js'
-import { partial, type TurnEvidence } from '../../shared/turn-record.js'
+import type { ProviderId } from './common/provider.js'
+import type { TraceEvent } from './common/trace.js'
+import { partial, type TurnEvidence } from './common/turn-record.js'
 import { captureToolContent, isFullToolContentPolicy, persistModelEventContent, persistToolEventContent, type ToolContentPolicy } from './tool-content.js'
 import { writeRecorderContent } from './content-store.js'
 import { markSessionAttention, withSessionAttentionLock } from './attention.js'
@@ -434,8 +434,8 @@ export async function persistRecorderEventContent(
 
 export async function persistTurnDiffContent(
   dataRoot: string,
-  snapshots: import('../../shared/trace.js').TurnDiffSnapshot[]
-): Promise<import('../../shared/trace.js').TurnDiffSnapshot[]> {
+  snapshots: import('./common/trace.js').TurnDiffSnapshot[]
+): Promise<import('./common/trace.js').TurnDiffSnapshot[]> {
   const prepared = snapshots.map((snapshot) => snapshot.files.map((file) => file.patch
     ? captureToolContent(file.patch, { source: 'git_turn_diff', maxBytes: null, sourceCompleteness: 'complete' })
     : undefined))

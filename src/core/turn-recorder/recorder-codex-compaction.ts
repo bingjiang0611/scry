@@ -1,4 +1,4 @@
-import type { TraceEvent } from '../../shared/trace.js'
+import type { TraceEvent } from './common/trace.js'
 import { nestedRecord, type ParsedTranscriptTurn } from './recorder-contracts.js'
 import { stableHash } from './store.js'
 

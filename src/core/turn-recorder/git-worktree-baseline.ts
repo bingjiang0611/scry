@@ -1,6 +1,6 @@
 import { open, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import type { TraceEvent, TurnDiffSnapshot, WorktreeBaselineReason } from '../../shared/trace.js'
+import type { TraceEvent, TurnDiffSnapshot, WorktreeBaselineReason } from './common/trace.js'
 import { withinCaptureScope } from './config.js'
 import { type GitTurnDiffBaseline, beginGitTurnDiff } from './git-capture.js'
 import { TURN_DIFF_TARGETED_DEADLINE_MS } from './git-command.js'

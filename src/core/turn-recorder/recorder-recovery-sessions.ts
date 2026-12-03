@@ -1,5 +1,5 @@
 import { basename, join } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 import { appendRotatingLog } from './io.js'
 import { recorderPendingHealth, recorderQuarantinedOpenTurns, recorderSessionRoot, reconcileAttentionIndex } from './runtime-state.js'
 import { attentionIndexPresent, markedSessions } from './attention.js'

@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { expect } from 'vitest'
 import { beginGitTurnDiff, cleanupCapture, type GitTurnDiffCapture } from './git-capture.js'
 import { computeGitTurnDiff } from './git-compute.js'
-import type { DiffFile, TurnDiffCollection, TurnDiffSnapshot } from '../../shared/turn-diff.js'
+import type { DiffFile, TurnDiffCollection, TurnDiffSnapshot } from './common/turn-diff.js'
 
 const exec = promisify(execFile)
 

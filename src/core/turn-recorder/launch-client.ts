@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { AgentTurnRecord } from '../../shared/turn-record.js'
+import type { AgentTurnRecord } from './common/turn-record.js'
 import { appendRotatingLog, writeJsonAtomic } from './io.js'
 
 export const LAUNCH_CLIENT_ENV = 'SCRY_LAUNCH_CLIENT'

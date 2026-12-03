@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PROVIDER_LABELS } from '../../shared/provider.js'
+import { PROVIDER_LABELS } from './common/provider.js'
 import { listRecords, listRecordSummaries, recordSummaryPath } from './store.js'
 import { commitRecord } from './store.js'
 

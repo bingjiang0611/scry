@@ -1,7 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { basename } from 'node:path'
-import type { ProviderId } from '../../shared/provider.js'
+import type { ProviderId } from './common/provider.js'
 
 export interface HostProcess {
   pid: number

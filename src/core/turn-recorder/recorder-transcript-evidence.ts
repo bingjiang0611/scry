@@ -1,5 +1,5 @@
-import type { TurnEvidence } from '../../shared/turn-record.js'
-import { available, disabled, partial, unavailable } from '../../shared/turn-record.js'
+import type { TurnEvidence } from './common/turn-record.js'
+import { available, disabled, partial, unavailable } from './common/turn-record.js'
 import type { RecorderEnablement } from './config.js'
 import { writeRecorderContent } from './content-store.js'
 import { PENDING_QODER_TRANSCRIPT_REASON } from './pending-qoder-transcript.js'

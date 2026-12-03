@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { validateAgentTurnRecord } from '../../shared/turn-record.js'
+import { validateAgentTurnRecord } from './common/turn-record.js'
 import { handleRecorderHook } from './recorder.js'
 import { listRecords } from './store.js'
 

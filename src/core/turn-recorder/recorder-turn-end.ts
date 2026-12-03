@@ -1,5 +1,5 @@
-import { available, partial, type Evidence, type TurnEndReason, type TurnTermination } from '../../shared/turn-record.js'
-import type { TraceEvent } from '../../shared/trace.js'
+import { available, partial, type Evidence, type TurnEndReason, type TurnTermination } from './common/turn-record.js'
+import type { TraceEvent } from './common/trace.js'
 import { TERMINAL_CLOCK_SKEW_MS } from './recorder-contracts.js'
 import type { RecorderOpenTurnState as OpenTurnState } from './runtime-state.js'
 

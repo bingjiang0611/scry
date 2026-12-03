@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { realpathSync } from 'node:fs'
-import type { ProviderId } from '../shared/provider.js'
+import type { ProviderId } from '../core/turn-recorder/common/provider.js'
 import { resolveRecorderLocation } from '../core/turn-recorder/config.js'
 
 

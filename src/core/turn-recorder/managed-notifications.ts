@@ -1,4 +1,4 @@
-import type { AgentTurnRecord } from '../../shared/turn-record.js'
+import type { AgentTurnRecord } from './common/turn-record.js'
 import { drainCommitNotifications, HOOK_DRAIN_MAX_RECORDS, HOOK_DRAIN_BUDGET_MS, type CommitNotificationScope } from './store.js'
 
 export type CommitNotificationDelivery = 'await' | 'detach'

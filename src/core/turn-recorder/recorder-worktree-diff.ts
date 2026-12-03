@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { TraceEvent, TurnDiffSnapshot } from '../../shared/trace.js'
+import type { TraceEvent, TurnDiffSnapshot } from './common/trace.js'
 import { captureExcludedNames, type RecorderEnablement } from './config.js'
 import { findNewTurnWorktrees, finishNewWorktreeBaseline } from './git-worktree-baseline.js'
 import { TERMINAL_CLOCK_SKEW_MS } from './recorder-contracts.js'

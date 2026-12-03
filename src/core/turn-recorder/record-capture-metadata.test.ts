@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { available, partial } from '../../shared/turn-record.js'
-import { isEvidence } from '../../shared/turn-evidence-validation.js'
-import type { TurnEvidence } from '../../shared/turn-record.js'
+import { available, partial } from './common/turn-record.js'
+import { isEvidence } from './common/turn-evidence-validation.js'
+import type { TurnEvidence } from './common/turn-record.js'
 import { applyCaptureBaselineCaveat, applyDiffExcludeEvidence } from './record-capture-metadata.js'
 
 const snapshot = {

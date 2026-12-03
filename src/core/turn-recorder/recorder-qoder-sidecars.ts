@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { parseTranscriptToTurns } from '../../main/normalize.js'
-import type { TraceEvent } from '../../shared/trace.js'
+import { parseTranscriptToTurns } from './common/normalize.js'
+import type { TraceEvent } from './common/trace.js'
 import { mergeNativeToolTimestamps, type NativeToolTimestampSummary, type TranscriptRead } from './recorder-contracts.js'
 import { readTranscriptWindow, transcriptIdentity } from './recorder-transcript-io.js'
 

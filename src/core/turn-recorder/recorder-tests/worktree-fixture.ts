@@ -2,8 +2,8 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { handleRecorderHook } from '../recorder'
 import { listRecords } from '../store'
-import type { AgentTurnRecord } from '../../../shared/turn-record'
-import type { TurnDiffSnapshotRecord } from '../../../shared/turn-record-contracts'
+import type { AgentTurnRecord } from '../common/turn-record'
+import type { TurnDiffSnapshotRecord } from '../common/turn-record-contracts'
 import { workspace, pexecFile, payload } from './fixture.test'
 
 export async function gitWorkspace(nested = true, ignore = 'trees/\n'): Promise<string> {

@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { validateAgentTurnRecord } from '../../shared/turn-record'
+import { validateAgentTurnRecord } from './common/turn-record'
 import * as hostProcess from './host-process'
 import { readJson } from './io'
 import { encodeHookEnvironment } from './commit-environment'
