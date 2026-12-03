@@ -1,6 +1,6 @@
 # P11 · 记录器独立成仓库（W24）
 
-状态：第 3 版（2026-12-03）。§10 的决定维护者已全部确认；PR A 已实现（#265）。
+状态：第 3 版（2026-12-03）。§10 的决定维护者已全部确认；PR A 已实现（#265）；PR C 已实现，等 PR A 合入后提交（报告见 `reports/W24-C.md`）。
 
 前置：P10（#262）和 W23-C（#264）已经让 App 完全不依赖记录器。本设计处理反方向：记录器仍然依赖 App 的代码。
 
@@ -104,7 +104,7 @@
 - 目标目录 `src/core/turn-recorder/common/`（名字见 §10），40 个文件平铺，文件名不变。
 - 允许的改动只有三种：相对 import 路径；去掉注释；`normalize.ts` 拆成两个文件，原文件名保留并导出同样的名字。
 - 核对方法：原文件和副本各自用 `tsc`（`removeComments`）编译，把 import 路径归一化后逐文件比对输出。`normalize.ts` 例外，改为比对导出名单，并由它的全部测试和 §8 的行为对照兜底。
-- 测试：把覆盖这 40 个文件的测试都复制过去（§2 的 6 + 至少 12 个）。同时测了 App 独有代码的测试，只复制与这 40 个文件有关的用例。`turns-summary.test.ts` 改成写死的期望值；`isolated-env` 复制一份到记录器的测试支持目录；记录器用自己的 vitest 配置。
+- 测试：把覆盖这 40 个文件的测试都复制过去（§2 的 6 + 至少 12 个；实际 19 个）。同时测了 App 独有代码的测试，只复制与这 40 个文件有关的用例。复制后超过单文件 20,000 字节上限的测试按被测对象拆文件，用例原样搬动。`turns-summary.test.ts` 改成写死的期望值；测试隔离用的文件（临时 HOME、真实 `~/.scry` 守卫、`isolated-env`）复制一份到 `src/core/turn-recorder/test-support/`；记录器用自己的 `vitest.recorder.config.ts`。
 - `check:cli-runtime` 改为只跑 `src/cli`、`src/core/turn-recorder`，去掉 `claude-locate.test.ts`。
 - 包内布局：`dist/shared/*`、`dist/main/*` 变成 `dist/core/turn-recorder/common/*`；`dist/cli/*` 和 `dist/core/turn-recorder/` 下原有文件的路径不变。仓库里按 dist 路径引用这两个目录的脚本同步改。
 - 出处清单 `docs/plans/remote-runtime-v2/recorder-standalone-provenance.md`：原路径、新路径、来源提交、三种改动里用了哪几种、每个测试文件复制前后的用例数。
