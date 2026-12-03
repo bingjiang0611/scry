@@ -35,9 +35,7 @@ export type CliApprovalStatus =
   | { state: 'unavailable'; reason: string }
 
 export function isInsideHostChild(env: NodeJS.ProcessEnv = process.env): boolean {
-  const runId = env.SCRY_MANAGED_RUN_ID?.trim()
-  const child = env[HOST_CHILD_ENV]?.trim()
-  return Boolean(runId || child)
+  return Boolean(env[HOST_CHILD_ENV]?.trim())
 }
 
 const VALID_NOTICE_KINDS: ReadonlySet<string> = new Set<HostAdminNoticeKind>([

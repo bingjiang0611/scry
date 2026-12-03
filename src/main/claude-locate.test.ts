@@ -321,78 +321,34 @@ describe('runtime CLI discovery constraints', () => {
     expect(sanitizeProviderEnv(input, 'claude')).toEqual({
       PATH: '/usr/bin',
       ANTHROPIC_API_KEY: 'anthropic',
-      AWS_SECRET_ACCESS_KEY: 'aws',
-      SCRY_LAUNCH_CLIENT: 'scry-app'
+      AWS_SECRET_ACCESS_KEY: 'aws'
     })
     expect(sanitizeProviderEnv(input, 'codex')).toEqual({
       PATH: '/usr/bin',
       OPENAI_API_KEY: 'openai',
-      AWS_SECRET_ACCESS_KEY: 'aws',
-      SCRY_LAUNCH_CLIENT: 'scry-app'
+      AWS_SECRET_ACCESS_KEY: 'aws'
     })
     expect(sanitizeProviderEnv(input, 'pi')).toEqual({
-      PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'aws', SCRY_LAUNCH_CLIENT: 'scry-app'
+      PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'aws'
     })
     expect(sanitizeProviderEnv(input, 'opencode')).toEqual({
-      PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'aws', SCRY_LAUNCH_CLIENT: 'scry-app'
+      PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'aws'
     })
     expect(sanitizeProviderEnv({
       PATH: '/usr/bin',
       OPENAI_API_KEY: 'secret',
       SCRY_PROVIDER_ENV_ALLOW: 'pi:OPENAI_API_KEY'
-    }, 'claude')).toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
+    }, 'claude')).toEqual({ PATH: '/usr/bin' })
   })
 
-  it('marks only Provider children with the fixed launch-origin client', () => {
-    // P10 §9: the value is fixed and carries no session, run, user or machine identity.
-    expect(sanitizeProviderEnv({ PATH: '/usr/bin' }, 'qoder')).toEqual({
-      PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app'
-    })
-    // A caller without a Provider identity is not a Provider launch: nothing is added, and a
-    // value inherited from the shell is not passed through as if Scry had chosen it.
-    expect(sanitizeProviderEnv({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'inherited' })).toEqual({
-      PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'inherited'
-    })
-  })
-
-  it('drops a stale managed-turn marker inherited from the shell', () => {
-    // S5 removed managed turns from the App. The marker must not survive into a Provider child,
-    // or the recorder's project hook would take the removed managed branch.
-    expect(sanitizeProviderEnv({
-      PATH: '/usr/bin',
-      SCRY_RECORDER_MANAGED: '1',
-      SCRY_MANAGED_RUN_ID: 'run-1',
-      SCRY_MANAGED_PROMPT_HASH: 'hash-1'
-    }, 'claude')).toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
-  })
-
-  it('drops SCRY_CLI_PATH only when it points inside an App bundle', () => {
-    // P10 §3.4: an old App shipped the recorder CLI at `<bundle>/Contents/Resources/bin/scry`.
-    // That wrapper is gone, so keeping the path would make the hook skip recording.
-    for (const bundled of [
-      '/Applications/Scry.app/Contents/Resources/bin/scry',
-      '/Applications/Scry 2.0.app/Contents/Resources/bin/scry',
-      '/opt/Scry/resources/bin/scry',
-      '  /Applications/Scry.app/Contents/Resources/bin/scry  '
-    ]) {
-      expect(sanitizeProviderEnv({ PATH: '/usr/bin', SCRY_CLI_PATH: bundled }, 'claude'))
-        .toEqual({ PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app' })
+  it('adds nothing of its own and passes other tools\' variables through', () => {
+    // The App treats any tool the user installed (a turn recorder included) as external: it neither
+    // marks Provider children for it nor rewrites the variables that tool reads.
+    expect(sanitizeProviderEnv({ PATH: '/usr/bin' }, 'qoder')).toEqual({ PATH: '/usr/bin' })
+    const external = { PATH: '/usr/bin', SOME_TOOL_PATH: '/opt/tool/bin/tool', SOME_TOOL_MODE: 'on' }
+    for (const provider of ['claude', 'codex', 'qoder', 'opencode', 'pi'] as const) {
+      expect(sanitizeProviderEnv(external, provider)).toEqual(external)
     }
-    // A CLI the user installed and pointed at is the same one a terminal session uses; the App
-    // must not make CodeLens fall back to the recorder's built-in path.
-    for (const chosen of [
-      '/Users/me/.local/bin/scry',
-      '/opt/homebrew/bin/scry',
-      '/usr/local/lib/node_modules/scry-turn-recorder/bin/scry.js'
-    ]) {
-      expect(sanitizeProviderEnv({ PATH: '/usr/bin', SCRY_CLI_PATH: chosen }, 'claude'))
-        .toEqual({ PATH: '/usr/bin', SCRY_CLI_PATH: chosen, SCRY_LAUNCH_CLIENT: 'scry-app' })
-    }
-    // Nothing is invented when the shell does not set it.
-    expect(sanitizeProviderEnv({ PATH: '/usr/bin' }, 'claude')).toEqual({
-      PATH: '/usr/bin', SCRY_LAUNCH_CLIENT: 'scry-app'
-    })
-    expect(Object.hasOwn(sanitizeProviderEnv({}, 'claude'), 'SCRY_CLI_PATH')).toBe(false)
   })
 
   it('keeps billing-only admin credentials out of provider children', () => {
@@ -403,8 +359,6 @@ describe('runtime CLI discovery constraints', () => {
       QODER_ADMIN_API_KEY: 'qoder-admin',
       QODER_ORGANIZATION_ID: 'org-1',
       QODER_MEMBER_ID: 'member-1',
-      SCRY_RECORDER_COMMIT_HOOK: '/tmp/untrusted-hook',
-      SCRY_RECORDER_COMMIT_HOOK_FINGERPRINT: 'untrusted',
       OPENAI_API_KEY: 'provider-key',
       ANTHROPIC_API_KEY: 'provider-key-2'
     })).toEqual({
