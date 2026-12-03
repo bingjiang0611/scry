@@ -52,6 +52,10 @@ jobs:
       # the standalone recorder packages src/core/turn-recorder or src/cli.
       - name: App import boundary
         run: npm run check:app-boundary
+      # W24: the recorder (src/core/turn-recorder, src/cli and its scripts) may import only itself
+      # and Node built-ins. The allowlist holds today's coupling to App code and may only shrink.
+      - name: Recorder import boundary
+        run: npm run check:recorder-boundary
       - name: Harness binding checks
         run: npm run check:harness-bindings
       - name: Workspace hook shell test
