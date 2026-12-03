@@ -154,7 +154,8 @@ describe('required PR checks', () => {
     const job = workflow('ci.yml').jobs.node
     expect(job.steps.filter(step => step.run).map(step => step.run)).toEqual([
       'npm ci --ignore-scripts', 'npm run typecheck', 'npm run check:source-comments -- --base HEAD^1',
-      'node scripts/main-import-boundary.mjs --strict', 'npm run check:app-boundary', 'npm run check:harness-bindings',
+      'node scripts/main-import-boundary.mjs --strict', 'npm run check:app-boundary', 'npm run check:recorder-boundary',
+      'npm run check:harness-bindings',
       'npm run test:shell', 'npm run build', 'npm run build:cli',
       source(job, 'Package unpublished recorder with source provenance').run
     ])
