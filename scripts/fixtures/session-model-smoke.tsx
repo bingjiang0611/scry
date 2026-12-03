@@ -77,6 +77,10 @@ Object.defineProperty(window, 'scry', { value: {
     return { ...context, mode: 'read', state: 'unavailable', data: null, reason: 'fixture MCP unavailable' }
   },
   usageStats: async () => null, stats: async () => null,
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   setCwd: async (cwd: string) => cwd,
   focusRun: async (runId: string | null) => { focusedRun = runId; return true },
   adoptActiveRun: async (runId: string) => { focusedRun = runId; return runs.get(runId) },

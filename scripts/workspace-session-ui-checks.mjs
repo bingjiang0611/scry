@@ -12,7 +12,7 @@ import { assertPickerAnchored, assertNewWorktreeDefaults, assertCompactMenus } f
 import { wait, sendWorkspacePrompt } from './workspace-session-ui-run.mjs'
 import { selectDiffScope, exerciseTurnMenu } from './diff-inspector-ui.mjs'
 import { assertHooksIdle, installHookTraps } from './workspace-session-ui-hooks.mjs'
-import { providerInputs, recorderRecord } from './workspace-session-ui-evidence.mjs'
+import { providerInputs, appRunEvidence, assertNoAppRecorderRecords } from './workspace-session-ui-evidence.mjs'
 import { openWorktreeSession } from './workspace-session-ui-open.mjs'
 
 const json = JSON.stringify
@@ -74,7 +74,7 @@ export async function exerciseWorkspaceSessions(context) {
   }
   const send = (prompt, pause = false, expectedReply) =>
     sendWorkspacePrompt({ inputs, type, click, cdp, evaluate, record }, prompt, pause, expectedReply)
-  const record = recorderRecord
+  const { record, archive } = appRunEvidence(userDataDir)
   const openWorktree = cwd => openWorktreeSession({ cwd, evaluate, click, wait })
 
   try {
@@ -170,12 +170,13 @@ export async function exerciseWorkspaceSessions(context) {
     assert.deepEqual(readFileSync(join(workspace, 'remote-first.txt')), sourceDirt)
     assert.deepEqual(readFileSync(join(workspace, '.git/index')), sourceIndex)
     assert.equal(statSync(join(workspace, '.git/index')).mtimeMs, sourceMtime)
-    const firstRecord = await record(target, created.run.runId)
+    assertNoAppRecorderRecords(target)
+    const firstRecord = await archive(target, created.run.runId)
     git(target, 'add', '--', 'remote-first.txt')
     git(target, 'commit', '-m', 'separate workspace from session baseline')
     const second = await send('desktop remote write two')
     assert.equal(second.input.cwd, target)
-    const secondRecord = await record(target, second.run.runId)
+    const secondRecord = await archive(target, second.run.runId)
 
     // Uncommitted excludes the first committed file; Changes includes branch commits and working files.
     await click('[data-pinned-summary-toggle]')
@@ -220,7 +221,8 @@ export async function exerciseWorkspaceSessions(context) {
     const reused = await send('desktop remote write three')
     assert.equal(reused.run.cwd, existingCanonical)
     assert.equal(git(workspace, 'worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 3)
-    const reusedRecord = await record(existingCanonical, reused.run.runId)
+    assertNoAppRecorderRecords(existingCanonical)
+    const reusedRecord = await archive(existingCanonical, reused.run.runId)
     await newDraft(realpathSync(secondWorkspace))
     if (!await evaluate(`Boolean(document.querySelector('button.pinned-summary-row'))`)) await click('[data-pinned-summary-toggle]')
     await click('button.pinned-summary-row', 'Changes')
@@ -239,15 +241,16 @@ export async function exerciseWorkspaceSessions(context) {
     await selectBranch('main')
     await apply()
     const failed = await send('remote provider failure smoke', false, 'fixture_provider_failure')
-    const failedRecord = await record(failed.run.cwd, failed.run.runId)
+    const failedRecord = await archive(failed.run.cwd, failed.run.runId)
     assert.equal(failedRecord.status, 'failed')
+    assertNoAppRecorderRecords(failed.run.cwd, workspace)
     assert.equal(git(failed.run.cwd, 'branch', '--show-current'), failedBranch)
     assert.ok(existsSync(failed.run.cwd), 'Provider failure must not delete the prepared worktree')
     await exerciseWorkspaceDiffBounds({ target, openWorkspace: openWorktree, click, evaluate, key, wait, screenshot, cdp })
     assert.equal(inputs().length, 5, 'three workspace paths, one follow-up and one explicit failure; pressure and reload never launch a Provider')
     writeFileSync(join(evidence, 'result.json'), json({ current, created, second, reused, failed, firstRecord, secondRecord, reusedRecord, failedRecord }))
     console.log(json({ test: 'production workspace first-send and scoped diff UI', current: current.run.cwd,
-      created: target, reused: existingCanonical, providerInvocations: inputs().length, records: 4, providerFailureRetainedWorktree: true,
+      created: target, reused: existingCanonical, providerInvocations: inputs().length, archiveTurns: 4, workspaceRecords: 0, providerFailureRetainedWorktree: true,
       sourceIndexUnchanged: true, readonlySelection: true, scopes: ['branch', 'workspace', 'latest', 'turn'], narrowInert: true, evidence }))
   } catch (error) {
     writeFileSync(join(evidence, 'failure.json'), json({ error: String(error), inputs: inputs(),
