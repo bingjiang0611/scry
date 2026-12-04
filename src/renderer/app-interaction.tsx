@@ -8,8 +8,7 @@ import { useAppComposer } from './app-composer'
 import { useAppRuntimeEffects } from './app-runtime'
 import { useAppView } from './app-view'
 import { useAppQueueActions } from './app-queue-actions'
-import { useHostQueueWrites } from './hooks/useHostQueueWrites'
-import { HOST_QUEUE_COPY } from './constants/host-queue-copy'
+import { useHostQueueActionWiring } from './hooks/useHostQueueActionWiring'
 import { createAppChatProps } from './app-chat-props'
 import { useAppSlashCommands } from './hooks/useAppSlashCommands'
 import { createSessionActions } from './app-session-actions'
@@ -187,37 +186,13 @@ export function useAppInteraction(context: AppInteractionContext) {
   const { steerQueuedPrompt, removeQueuedPrompt, editQueuedPrompt, cancelQueuedPromptEdit, removeDraftAttachment,
     openWorkspaceFile, addWorkspaceReference, stopRun, loadOlderTurns, historyOlderLoading } = queueActions
   const retryHistory = retryHistoryAction(projects, activeSessionId, cwd, activeEvidenceGap?.status)
-  // D1/C4: queue and restart offer are host state; both re-read when the projection moves.
+  // D1/C4: queue and restart offer are host state; both re-read on projection change.
   const [hostQueueRefresh, setHostQueueRefresh] = useState(0)
   const { state: hostQueue, release: hostQueueRelease, restartContinue } = useSessionHostQueueWithRelease({ sessionId: activeSessionId,
     providerId: integrations.selectedId, cwd }, `${session.historyWindow?.projectionKey ?? ''}:${hostQueueRefresh}`)
-  // D1: the queue's actions are host writes. The panel re-reads the host after each one, and an edit
-  // puts the exact text back in the composer so the ordinary send saves it to the same entry.
-  const steerQueuedText = useCallback(async (queuedRunId: string, text: string): Promise<boolean> => {
-    const active = [...session.turns].reverse().find((turn) => !turn.done && !turn.error)
-    const providerId = integrations.selectedProviderId ?? integrations.selectedId
-    if (!active || !providerId || !activeSessionId) return false
-    if (typeof window.scry.steer !== 'function') { setComposerError(HOST_QUEUE_COPY.steerUnsupported); return false }
-    // C2: the live run's own steer decides. Without a native steer the message simply stays queued,
-    // because the host will send it after this turn — the user is told, not silently re-queued.
-    const result = await window.scry.steer({
-      runId: active.runId, providerId, messageId: queuedRunId, prompt: text, attachments: [],
-      expectedExternalSessionId: activeSessionId, ...(cwd ? { cwd } : {})
-    })
-    if (result.status !== 'accepted') {
-      setComposerError(result.message || HOST_QUEUE_COPY.steerKeptQueued)
-      return false
-    }
-    // It reached the live run, so the queue entry would be a second send of the same text.
-    await window.scry.stop(queuedRunId)
-    return true
-  }, [session.turns, integrations.selectedProviderId, integrations.selectedId, activeSessionId, cwd, setComposerError])
-  const hostQueueActions = useHostQueueWrites({
+  const hostQueueActions = useHostQueueActionWiring({
     state: hostQueue, sessionId: activeSessionId, refresh: () => setHostQueueRefresh((n) => n + 1),
-    beginEdit: (text) => { setInput(text); setSlashHidden(true) },
-    steerQueued: steerQueuedText,
-    canSteer: session.busy && steerCapability?.status === 'available' && typeof window.scry.steer === 'function',
-    setError: setComposerError
+    setInput, setSlashHidden, setComposerError, session, integrations, cwd, steerCapability
   })
   const chatProps = createAppChatProps({
     workspaceContext: appView.workspaceContext, workspaceSendLabel: appView.workspaceSendLabel, workspaceBlockedReason: appView.workspaceBlockedReason, workspaceSetup: appView.workspaceSetup,

@@ -197,12 +197,7 @@ export function retryableReject(reason: RetryableRejectionReason): DecisionResul
   return { kind: 'rejected', reason, sticky: false, writeReceipt: false }
 }
 
-/**
- * D1: the panel shows where an entry sits *now*. When the head of the queue leaves — dispatched,
- * cancelled — the rows behind it move up, so the host re-announces their slot. `run.queued` is that
- * announcement: it states "this run sits at slot N" and leaves an already-queued run queued, so
- * renumbering never re-queues anything. Without it a three-entry queue showed 2 and 3 with nobody at 1.
- */
+/** D1: the head left; the host re-announces the slots behind it. */
 export function renumberedQueueEvents(
   cmd: OrchestrationCommand,
   removedRunId: string,
@@ -271,15 +266,13 @@ export function decideRunEffectResult(
     case 'dispatched': {
       if (!canTransitionRun(run.lifecycle, 'dispatched')) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
       events.push(makeEvent(cmd, 0, { ...common, type: 'run.dispatched', payload: { runId: run.runId } }))
-      const renumbered = renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length)
-      events.push(...renumbered)
+      events.push(...renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length))
       return acceptDecision(cmd, events, [], { runId: run.runId, lifecycle: 'dispatched' })
     }
     case 'admitted_and_dispatched': {
       if (!canTransitionRun(run.lifecycle, 'admitted')) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
       events.push(makeEvent(cmd, 0, { ...common, type: 'run.admitted', payload: { runId: run.runId } }))
       events.push(makeEvent(cmd, 1, { ...common, type: 'run.dispatched', payload: { runId: run.runId } }))
-      // D1: the head left the queue for the live slot; the rows behind it move up a place.
       events.push(...renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length))
       return acceptDecision(cmd, events, [], { runId: run.runId, lifecycle: 'dispatched' })
     }
