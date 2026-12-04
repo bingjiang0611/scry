@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { isAbsolute, join, relative } from 'node:path'
 import type Database from 'better-sqlite3'
 import type { EventSink } from './event-sink'
-import type { RecorderTerminalEvidence } from './recovery'
+import type { RunTerminalEvidence } from './recovery'
 
 const require = createRequire(import.meta.url)
 
@@ -35,7 +35,7 @@ function parseArchiveTurnEvidence(
   filePath: string,
   fileName: string,
   runId: string
-): RecorderTerminalEvidence | undefined {
+): RunTerminalEvidence | undefined {
   try {
     const stat = lstatSync(filePath)
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32 * 1024 * 1024) return undefined
@@ -66,12 +66,12 @@ function findInTraceArchive(
   userDataDir: string,
   runId: string,
   hint: { provider: string | null; cwd: string | null }
-): RecorderTerminalEvidence | undefined {
+): RunTerminalEvidence | undefined {
   const root = join(userDataDir, 'trace-archive-turns-v1')
   if (!existsSync(root)) return undefined
   const fileName = turnFileNameForRun(runId)
 
-  const searchCwdDir = (cwdDir: string): RecorderTerminalEvidence | undefined => {
+  const searchCwdDir = (cwdDir: string): RunTerminalEvidence | undefined => {
     try {
       if (!lstatSync(cwdDir).isDirectory()) return undefined
       for (const sidEntry of readdirSync(cwdDir, { withFileTypes: true })) {
@@ -111,7 +111,7 @@ function findInTraceArchive(
   return undefined
 }
 
-function findInScryDbSpans(userDataDir: string, runId: string): RecorderTerminalEvidence | undefined {
+function findInScryDbSpans(userDataDir: string, runId: string): RunTerminalEvidence | undefined {
   const dbPath = join(userDataDir, 'scry.db')
   if (!existsSync(dbPath)) return undefined
   let db: Database.Database | undefined
@@ -140,10 +140,10 @@ function findInScryDbSpans(userDataDir: string, runId: string): RecorderTerminal
   }
 }
 
-export function createRecorderEvidenceFinder(
+export function createRunEvidenceFinder(
   userDataDir: string,
   sink: EventSink
-): (runId: string) => RecorderTerminalEvidence | undefined {
+): (runId: string) => RunTerminalEvidence | undefined {
   return (runId: string) => {
     // The terminal settlement retries this lookup on a timer, so it outlives a shutdown. A closed
     // projection cannot have the run and will never gain evidence: answer "not yet" instead of

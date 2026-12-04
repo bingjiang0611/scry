@@ -1,19 +1,19 @@
 import type { Evidence } from '../shared/turn-record-contracts'
-import { writeBackConversationRun, type RecorderTerminalEvidence } from '../host-runtime/orchestration/recovery'
+import { writeBackConversationRun, type RunTerminalEvidence } from '../host-runtime/orchestration/recovery'
 
 export interface TerminalSettlementWrites {
-  /** `run.provider_settled`: the Provider process ended; recorder evidence may not exist yet. */
+  /** `run.provider_settled`: the Provider process ended; run evidence may not exist yet. */
   providerSettled: () => void
-  /** `run.finalized`: the trace archive is durable; carries the recorder-derived evidence. */
-  finalized: (evidence: RecorderTerminalEvidence) => void
+  /** `run.finalized`: the trace archive is durable; carries the derived evidence. */
+  finalized: (evidence: RunTerminalEvidence) => void
   /** The terminal lifecycle event, written immediately from the Provider exit. */
   terminal: () => void
 }
 
 export interface TerminalSettlementOptions {
   writes: TerminalSettlementWrites
-  /** Recorder evidence lookup; returns undefined until the archive or span is committed. */
-  findEvidence: () => RecorderTerminalEvidence | undefined
+  /** Run evidence lookup; returns undefined until the archive or span is committed. */
+  findEvidence: () => RunTerminalEvidence | undefined
   /** Bounded wait for the archive; the terminal event is written even when it never appears. */
   deadlineMs: number
   intervalMs: number
@@ -26,12 +26,12 @@ export const TERMINAL_EVIDENCE_INTERVAL_MS = 150
 
 /**
  * A3: live runs used to record only a terminal event sourced from `provider`, which left
- * `last_run_outcome` without recorder evidence. The sequence is now
- * `provider_settled` -> terminal (inferred from the Provider exit) -> `finalized` (recorder
+ * `last_run_outcome` without run evidence. The sequence is now
+ * `provider_settled` -> terminal (inferred from the Provider exit) -> `finalized` (run
  * evidence), so the session outcome is upgraded to `exact` once the archive is durable.
  *
  * Settlement stays synchronous: the terminal event is never delayed waiting for the App's
- * archive. `finalized` is written once, at most, when recorder evidence becomes available.
+ * archive. `finalized` is written once, at most, when run evidence becomes available.
  */
 export function settleRunTerminal(options: TerminalSettlementOptions): void {
   const { writes } = options
@@ -84,7 +84,7 @@ export interface AuthorityTerminalHandlerDeps {
   }
   liveRunMeta(runId: string): { admitted?: boolean; scryRunId?: string } | undefined
   resolveCanonical(runId: string): string
-  findRecorderEvidence?: (runId: string) => RecorderTerminalEvidence | undefined
+  findRunEvidence?: (runId: string) => RunTerminalEvidence | undefined
   schedule: (fn: () => void, ms: number) => void
   evidenceFor: (step: TerminalStep) => string[]
   releaseRun: (canonicalRunId: string, dispatchRunId: string) => void
@@ -113,7 +113,7 @@ export function createAuthorityRunTerminalHandler(
     if (step === 'failed') deps.onProviderFailure?.({ runId, detail })
     deps.releaseRun(runId, dispatchRunId)
     settleRunTerminal({
-      findEvidence: () => deps.findRecorderEvidence?.(runId),
+      findEvidence: () => deps.findRunEvidence?.(runId),
       deadlineMs: TERMINAL_EVIDENCE_DEADLINE_MS,
       intervalMs: TERMINAL_EVIDENCE_INTERVAL_MS,
       schedule: deps.schedule,

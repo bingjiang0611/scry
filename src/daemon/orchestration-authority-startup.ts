@@ -13,7 +13,7 @@ import {
   recoverOrchestrationOnStartup,
   type RecoverOrchestrationSummary
 } from '../host-runtime/orchestration/recovery'
-import { createRecorderEvidenceFinder } from '../host-runtime/orchestration/recorder-evidence'
+import { createRunEvidenceFinder } from '../host-runtime/orchestration/run-evidence'
 import { recordSessionLineage } from './orchestration-lineage'
 import { sideChatLineageInput } from './orchestration-side-chat-lineage'
 
@@ -142,7 +142,7 @@ export async function runAuthorityStartupSequence(options: {
   const recovery = recoverOrchestrationOnStartup({
     sink,
     leaseOwner,
-    findRecorderEvidence: createRecorderEvidenceFinder(userDataDir, sink)
+    findRunEvidence: createRunEvidenceFinder(userDataDir, sink)
   })
   const managed = conversationStore()
   await reconcileTwoLedgersOnStartup({ sink, conversationStore: managed })

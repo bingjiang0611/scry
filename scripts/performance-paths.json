@@ -427,7 +427,7 @@
         "src/host-runtime/orchestration/authority-dispatch.ts",
         "src/host-runtime/orchestration/authority-engine.ts",
         "src/host-runtime/orchestration/recovery.ts",
-        "src/host-runtime/orchestration/recorder-evidence.ts",
+        "src/host-runtime/orchestration/run-evidence.ts",
         "src/host-runtime/orchestration/subscribe-engine.ts",
         "src/host-runtime/orchestration/subscribe-hub.ts",
         "src/daemon/orchestration-authority.ts",
