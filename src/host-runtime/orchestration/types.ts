@@ -277,6 +277,8 @@ export interface RunProjectionRow {
   checkpointRef?: string | null
   /** D5: set once the run's worktree content was rolled back. */
   rolledBackAt?: number | null
+  /** A3: why this run's captured content is partial, when the App reported a gap. */
+  contentGapReason?: string | null
 }
 
 export interface InteractionProjectionRow {

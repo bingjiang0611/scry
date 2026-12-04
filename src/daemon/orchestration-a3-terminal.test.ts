@@ -181,3 +181,40 @@ function sha(seed: string): string {
   }
   return out
 }
+
+describe('A3: a run whose output capture failed is not recorded as exact', () => {
+  it('keeps the session outcome inferred and names the gap instead of promoting it to exact', () => {
+    const userData = mkdtempSync(join(tmpdir(), 'scry-a3-gap-'))
+    const sink = EventSink.open({ userDataDir: userData })
+    try {
+      const engine = new AuthorityEngine({ sink, leaseOwner: 'daemon:test' })
+      const runId = insertDispatchedRun(sink)
+      // The App reports that the run's output could not be captured. The gap is a stored fact, not a
+      // log line: `run.content_gap` used to be an empty projection branch, so nothing recorded it.
+      engine.recordProgress({ runId, step: 'content_gap', commandSuffix: 'gap', reason: 'output_capture_failed' })
+      expect(sink.getRun(runId)?.contentGapReason).toBe('output_capture_failed')
+
+      const handler = createAuthorityRunTerminalHandler({
+        engine,
+        liveRunMeta: () => ({ admitted: true, scryRunId: 'app-run-1' }),
+        resolveCanonical: (id) => id,
+        findRecorderEvidence: () => evidence(),
+        schedule: vi.fn(),
+        evidenceFor: (step) => [step === 'cancelled' ? 'host.run_completion' : 'provider'],
+        releaseRun: () => undefined
+      })
+      handler(runId, 'settled')
+
+      // The archive is durable, so the evidence refs are still exact; what changed is the coverage,
+      // and the session outcome must say so instead of claiming `exact`.
+      const outcome = sink.getSession('sess-a3')?.lastRunOutcome
+      expect(outcome?.quality).toBe('inferred')
+      expect(outcome?.omissionReason).toBe('output_capture_failed')
+      expect(sink.getTurnByRunId(runId)?.evidence).toContain('trace-archive:turn-abc.json')
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+})

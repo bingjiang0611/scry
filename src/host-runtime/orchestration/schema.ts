@@ -1,4 +1,4 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 14
+export const ORCHESTRATION_SCHEMA_VERSION = 15
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 export const ORCH_DDL_V1: readonly string[] = [
@@ -402,7 +402,16 @@ const ORCH_DDL_V14: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_orch_outbox_available ON orch_outbox(state, available_at)'
 ]
 
+/**
+ * A3: a run whose output capture failed is a stored fact. The App reports the gap while the run is
+ * live; without a column the projection dropped `run.content_gap` and `run.finalized` then promoted
+ * the session outcome to `exact` for a run whose content is only partial.
+ */
+const ORCH_DDL_V15: readonly string[] = [
+  'ALTER TABLE orch_p_run ADD COLUMN content_gap_reason TEXT'
+]
+
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
-  ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14
+  ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15
 ]

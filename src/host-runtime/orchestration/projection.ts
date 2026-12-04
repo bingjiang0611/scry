@@ -470,8 +470,18 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         if (sessionKey) ensureSessionForRun(db, event, p)
       }
       return
+    case 'run.content_gap': {
+      // A3: the run's content coverage is partial. Recorded here so the reader can tell, and so
+      // `run.finalized` cannot promote a run whose output was never captured to `exact`.
+      const reason = typeof p.reason === 'string' ? p.reason : 'output_capture_failed'
+      db.prepare('UPDATE orch_p_run SET content_gap_reason = ?, rev_seq = ? WHERE run_id = ?').run(
+        reason,
+        event.seq,
+        event.runId
+      )
+      return
+    }
     case 'run.provider_settled':
-    case 'run.content_gap':
     case 'effect.voided':
     case 'host.started':
       return
