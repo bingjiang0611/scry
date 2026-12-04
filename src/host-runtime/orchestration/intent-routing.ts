@@ -6,7 +6,7 @@ import { PROMPT_PREVIEW_MAX_CHARS, USER_TEXT_PREVIEW_MAX_CHARS } from './types'
 
 const PEER_SHA_RE = /^[0-9a-f]{64}$/
 
-export interface ShadowCommitSample {
+export interface LegacyCommitSample {
   runId: string
   ledgerRunId: string
   commitKind: string
@@ -17,7 +17,7 @@ export interface ShadowCommitSample {
   bodyBytes?: number
 }
 
-export interface ShadowMirrorStats {
+export interface LegacyLedgerMirrorStats {
   acceptedCommits: number
   commits: number
   duplicates: number
@@ -52,7 +52,7 @@ export interface ParsedIntentRouting {
   ordinal?: number
 }
 
-export function parseLedgerIntentRouting(ledgerRunId: string, detail: string | undefined): ParsedIntentRouting {
+export function parseIntentRouting(ledgerRunId: string, detail: string | undefined): ParsedIntentRouting {
   let provider = 'unknown'
   let profile: string | null = null
   let cwd = ''

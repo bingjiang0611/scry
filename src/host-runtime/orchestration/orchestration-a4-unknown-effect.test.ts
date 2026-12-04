@@ -14,6 +14,25 @@ describe('A4: an unknown outbox effect kind is failed, not fatal', () => {
     expect(findEffectPolicy('future.unknown_effect')).toBeUndefined()
   })
 
+  // B1: a `legacy.mirror` row left in an old database has the same treatment as any other kind this
+  // build no longer registers: failed by name, never dispatched, and startup still completes.
+  it('fails a leftover legacy.mirror row by name during recovery', () => {
+    const userData = mkdtempSync(join(tmpdir(), 'scry-a4-legacy-mirror-'))
+    const sink = EventSink.open({ userDataDir: userData })
+    try {
+      expect(findEffectPolicy('legacy.mirror')).toBeUndefined()
+      insertOutboxRow(sink, 'effect-legacy-mirror', 'legacy.mirror')
+      const summary = recoverOrchestrationOnStartup({ sink, leaseOwner: 'daemon:a4' })
+      expect(summary.failedUnknownEffects).toBe(1)
+      const row = sink.listOutbox().find((item) => item.effectId === 'effect-legacy-mirror')
+      expect(row).toMatchObject({ state: 'failed' })
+      expect(row?.lastError).toContain('unregistered_effect_kind:legacy.mirror')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
   it('marks the unknown row failed during recovery and still completes startup', () => {
     const userData = mkdtempSync(join(tmpdir(), 'scry-a4-'))
     const sink = EventSink.open({ userDataDir: userData })
