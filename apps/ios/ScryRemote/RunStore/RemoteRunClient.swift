@@ -265,6 +265,19 @@ struct RemoteRunClient {
     try await G0Transport.relayRunHistoryPreview(endpoint: endpoint(), identity: try identity(), providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, agentProfileId: agentProfileId)
   }
 
+  /// D6: the newest page plus the host's cursor for the page before it.
+  func historyFirstPage(providerId: String, cwd: String, externalSessionId: String, agentProfileId: String? = nil) async throws -> (page: G0Transport.RunHistoryTurnsPage, nextCursor: String?)? {
+    try await G0Transport.relayRunHistoryFirstPage(endpoint: endpoint(), identity: try identity(), providerId: providerId,
+                                                   cwd: cwd, externalSessionId: externalSessionId, agentProfileId: agentProfileId)
+  }
+
+  /// D6: an older page by the host's detail cursor, plus the cursor for the page before it.
+  func historyDetailPage(providerId: String, cwd: String, externalSessionId: String, detailCursor: String, agentProfileId: String? = nil) async throws -> (page: G0Transport.RunHistoryTurnsPage, nextCursor: String?)? {
+    try await G0Transport.relayRunHistoryDetailPage(endpoint: endpoint(), identity: try identity(), providerId: providerId,
+                                                    cwd: cwd, externalSessionId: externalSessionId, detailCursor: detailCursor,
+                                                    agentProfileId: agentProfileId)
+  }
+
   func historyTurnsPage(providerId: String, cwd: String, externalSessionId: String, before: Int?, limit: Int = 3, snapshot: String?, agentProfileId: String? = nil) async throws -> G0Transport.RunHistoryTurnsPage {
     try await G0Transport.relayRunHistoryTurnsPage(endpoint: endpoint(), identity: try identity(), providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: before, limit: limit, snapshot: snapshot, agentProfileId: agentProfileId)
   }

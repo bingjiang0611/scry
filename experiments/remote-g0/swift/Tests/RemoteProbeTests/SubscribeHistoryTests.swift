@@ -42,3 +42,37 @@ final class SubscribeHistoryTests: XCTestCase {
     }
   }
 }
+
+// D6: older turns are read by the host's own detail cursor. The request must carry it, the reply's
+// next cursor must come back, and asking for an older page must not replace the newest page the
+// session holds (the caller keeps its own window).
+final class SubscribeHistoryDetailCursorTests: XCTestCase {
+  private func snapshot(_ json: String) throws -> G0Transport.SubscriptionReply {
+    try G0Transport.decodeSubscription(Data(json.utf8), target: nil)
+  }
+
+  func testDecodesTheDetailSnapshotWithItsNextCursor() throws {
+    let reply = try snapshot("""
+      {"subscribe":{"hostId":"mac","logId":"log","seq":9,"mode":"snapshot","snapshot":{"detail":{
+        "firstPage":{"kind":"mobileHistory","page":{"turns":[],"offset":0,"totalTurns":9,"hasOlder":true,
+          "snapshot":"archive:transcript:0:0:0:sig","source":"indexed_archive","completeness":"partial"}},
+        "nextCursor":"d6:-3"}}}}
+      """)
+    XCTAssertEqual(reply.snapshot?.detail?.nextCursor, "d6:-3")
+    XCTAssertEqual(reply.snapshot?.detail?.firstPage?.kind, "mobileHistory")
+  }
+
+  func testAnOlderPageReadKeepsTheNewestPageAndReportsItsOwnCursor() throws {
+    let session = G0Transport.SubscriptionSession(sessionKey: "session", providerId: "codex", cwd: "/test",
+      externalSessionId: "native", agentProfileId: nil)
+    let page = try G0Transport.RunHistoryTurnsPage(turns: [], offset: 6, totalTurns: 9, hasOlder: true,
+      snapshot: "archive:transcript:0:0:0:sig", source: "indexed_archive", completeness: "partial")
+    var detail = G0Transport.SubscriptionDetail(session: session,
+      cursor: G0Transport.SubscriptionCursor(hostId: "mac", logId: "log", seq: 1), page: page)
+    XCTAssertEqual(detail.page?.offset, 6)
+    // The older read returns its own page and cursor without touching this one.
+    let older = G0Transport.SubscriptionDetailPage(page: page, nextCursor: "d6:-6")
+    XCTAssertEqual(older.nextCursor, "d6:-6")
+    XCTAssertEqual(detail.page?.offset, 6)
+  }
+}

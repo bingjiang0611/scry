@@ -47,6 +47,12 @@ extension G0Transport {
     }
   }
 
+  /// D6: one detail page and the cursor that reads the page older than it.
+  struct SubscriptionDetailPage: Sendable, Equatable {
+    public let page: RunHistoryTurnsPage?
+    public let nextCursor: String?
+  }
+
   struct SubscriptionDetail: Sendable {
     let session: SubscriptionSession
     private(set) var cursor: SubscriptionCursor
@@ -225,27 +231,41 @@ extension G0Transport {
 
     func detail(endpoint: RelayEndpoint, identity: G0ProbeIdentity, hostId: String, session: SubscriptionSession,
                 waitMs: Int, latest: Bool) async throws -> RunHistoryTurnsPage? {
-      let known = lastDetail.flatMap { $0.session == session && (!latest || $0.page != nil) ? $0.cursor : nil }
-      let input = SubscriptionRequest(views: ["detail"], waitMs: known == nil ? 0 : min(max(waitMs, 0), 20_000),
+      try await detailPage(endpoint: endpoint, identity: identity, hostId: hostId, session: session,
+                           waitMs: waitMs, latest: latest, detailCursor: nil)?.page
+    }
+
+    /// D6: one older detail page. The host answers the page at `detailCursor` and the cursor that
+    /// reads the page before it; the caller shows the turns and remembers the next cursor.
+    func detailPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, hostId: String, session: SubscriptionSession,
+                    waitMs: Int, latest: Bool, detailCursor: String?) async throws -> SubscriptionDetailPage? {
+      let known = detailCursor == nil
+        ? lastDetail.flatMap { $0.session == session && (!latest || $0.page != nil) ? $0.cursor : nil }
+        : nil
+      var input = SubscriptionRequest(views: ["detail"], waitMs: known == nil ? 0 : min(max(waitMs, 0), 20_000),
                                       known: known, session: session, historyFormat: "turns", historyOnly: true)
+      input.detailCursor = detailCursor
       let reply = try await G0Transport.readSubscription(input, endpoint: endpoint, identity: identity, lane: .watch)
       let next = try reply.cursor(for: hostId)
       if reply.mode == "snapshot", let detail = reply.snapshot?.detail {
         let page = detail.firstPage?.kind == "mobileHistory" ? try detail.firstPage?.page?.validated(before: nil, limit: 3, expectedSnapshot: nil) : nil
-        lastDetail = SubscriptionDetail(session: session, cursor: next, page: page)
-        return page
+        // An older-page read does not replace the newest page the session holds: the caller asked
+        // for a slice and keeps its own window, so only a first-page read updates `lastDetail`.
+        if detailCursor == nil { lastDetail = SubscriptionDetail(session: session, cursor: next, page: page) }
+        return SubscriptionDetailPage(page: page, nextCursor: detail.nextCursor)
       }
       guard let known, reply.knownEvents(since: known, next: next) else {
         lastDetail = nil
         return nil
       }
       // Another caller can switch sessions or advance this cursor while the wire read is in flight.
-      guard lastDetail?.session == session, lastDetail?.cursor == known else { return nil }
+      guard detailCursor == nil, lastDetail?.session == session, lastDetail?.cursor == known else { return nil }
       let invalidated = lastDetail?.advance(with: reply, cursor: next) == true
       if latest && invalidated {
-        return try await detail(endpoint: endpoint, identity: identity, hostId: hostId, session: session, waitMs: 0, latest: true)
+        return try await detailPage(endpoint: endpoint, identity: identity, hostId: hostId, session: session,
+                                    waitMs: 0, latest: true, detailCursor: nil)
       }
-      return lastDetail?.page
+      return lastDetail.map { SubscriptionDetailPage(page: $0.page, nextCursor: nil) }
     }
 
     func historyVersion(endpoint: RelayEndpoint, identity: G0ProbeIdentity, hostId: String,
