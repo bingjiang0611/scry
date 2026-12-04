@@ -29,6 +29,7 @@ import { livePrompt, QoderStderrTail, qoderExecutable, qoderMcpLaunch, qoderOpti
 import { expandQoderProjectCommand, projectCommandMatch } from './qoder-commands'
 import { qoderMcpSnapshot } from './qoder-mcp'
 import { qoderCanUseTool } from './qoder-run-permissions'
+import { permissionAllowEntries } from './session-permission-rules'
 import { applyQoderLogFallback } from './qoder-log-fallback'
 import { settleQoderTurn } from './qoder-turn-settlement'
 import { createQoderAgentTracker } from './qoder-agent-tracker'
@@ -155,7 +156,9 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     // the second turn's permission questions are answered by the finished first turn. Without a pool
     // the run still owns a slot: one process, one turn, the same indirection.
     const bindings: QoderTurnBindings = {
-      canUseTool: request.requestUserInput ? qoderCanUseTool(request, waitForUser) : undefined,
+      canUseTool: request.requestUserInput
+        ? qoderCanUseTool(request, waitForUser, () => externalSessionId)
+        : undefined,
       onExit: (code, signal) => {
         // R12: the pool must not hand this process to the next turn.
         lease?.markExited()
@@ -192,7 +195,10 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
           },
           request.permissionMode,
           mcp.options,
-          stderrTail
+          stderrTail,
+          // A2: the rules the user accepted for this session, re-sent so a recreated process does
+          // not ask again.
+          permissionAllowEntries(request.sessionPermissionRules?.rules(request.resume) ?? [])
         ),
         ...(request.model && !request.effort ? { model: request.model.id } : {}),
         ...(request.model && request.effort
