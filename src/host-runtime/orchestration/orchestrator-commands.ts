@@ -100,6 +100,15 @@ export interface RunQueueReorderPayload {
  * D1: editing a queued message. The content is replaced, not appended: the run has not been
  * dispatched, so the edited prompt is what the Provider will receive.
  */
+export interface RunQueueSteerPayload {
+  /** The queued run that stops being queued. */
+  runId: string
+  /** The live run the text is delivered into. */
+  liveRunId: string
+  messageId: string
+  promptDigest: string
+}
+
 export interface RunQueueEditPayload {
   runId: string
   promptPreview?: string
@@ -274,6 +283,7 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'run.release_queue'; payload: RunReleaseQueuePayload })
   | (BaseCommand & { type: 'run.queue_reorder'; payload: RunQueueReorderPayload })
   | (BaseCommand & { type: 'run.queue_edit'; payload: RunQueueEditPayload })
+  | (BaseCommand & { type: 'run.queue_steer'; payload: RunQueueSteerPayload })
   | (BaseCommand & { type: 'session.stop_subtasks'; payload: SessionStopSubtasksPayload })
   | (BaseCommand & { type: 'run.effect_result'; payload: RunEffectResultPayload })
   | (BaseCommand & { type: 'turn.record_delivery'; payload: TurnRecordDeliveryPayload })

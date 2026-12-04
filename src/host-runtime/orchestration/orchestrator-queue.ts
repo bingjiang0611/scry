@@ -1,4 +1,5 @@
 import type { OrchestrationCommand, RunSubmitPayload } from './orchestrator-commands'
+import { isTerminalRunLifecycle } from './run-transitions'
 import { truncatePreview } from './canonical-json'
 import { PROMPT_PREVIEW_MAX_CHARS, USER_TEXT_PREVIEW_MAX_CHARS } from './types'
 
@@ -143,4 +144,57 @@ export function decideQueueEdit(
       ...(payload.intentDetailSha256 !== undefined ? { intentDetailSha256: payload.intentDetailSha256 } : {})
     }
   })], [], { runId: run.runId })
+}
+
+/**
+ * D1: steering a queued message is one decision, not two writes the caller orders. The queued entry is
+ * cancelled in the same transaction that records the steer, so it can never be dispatched afterwards;
+ * the caller then asks the live run to take the text and reports that answer as the steer's own.
+ */
+export function decideQueueSteer(
+  cmd: OrchestrationCommand,
+  view: OrchestratorReadView
+): DecisionResult {
+  const payload = cmd.payload as { runId: string; liveRunId: string; messageId: string; promptDigest: string }
+  const queued = view.getRun(payload.runId)
+  const live = view.getRun(payload.liveRunId)
+  if (!queued || !live) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+  if (queued.lifecycle !== 'queued') return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
+  if (isTerminalRunLifecycle(live.lifecycle) || live.sessionKey !== queued.sessionKey) {
+    return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
+  }
+  return acceptDecision(cmd, [
+    makeEvent(cmd, 0, {
+      type: 'run.cancelled',
+      stream: `run:${queued.runId}`,
+      sessionKey: queued.sessionKey,
+      runId: queued.runId,
+      cwd: queued.cwd,
+      payload: {
+        runId: queued.runId,
+        reason: 'steered_to_live_run',
+        settledAt: cmd.at,
+        recoveredAt: null,
+        outcome: {
+          status: 'unavailable',
+          quality: 'unavailable',
+          source: ['host.steer'],
+          omissionReason: 'steered_before_dispatch'
+        }
+      }
+    }),
+    makeEvent(cmd, 1, {
+      type: 'run.steer_recorded',
+      stream: `run:${payload.liveRunId}`,
+      sessionKey: queued.sessionKey,
+      runId: payload.liveRunId,
+      cwd: queued.cwd,
+      payload: {
+        runId: payload.liveRunId,
+        queuedRunId: queued.runId,
+        messageId: payload.messageId,
+        promptDigest: payload.promptDigest
+      }
+    })
+  ], [], { runId: queued.runId, liveRunId: payload.liveRunId })
 }

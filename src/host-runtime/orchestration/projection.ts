@@ -500,6 +500,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       return
     }
     case 'run.provider_settled':
+    case 'run.steer_recorded':
     case 'effect.voided':
     case 'host.started':
       return

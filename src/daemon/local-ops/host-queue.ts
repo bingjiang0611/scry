@@ -133,6 +133,29 @@ function executeQueueCommand(
  * than assuming the write landed.
  */
 export const queueEditLocalOps: DaemonLocalOpGroup = (deps) => ({
+  'agent:steerQueuedRun': async (input: unknown) => {
+    const value = (input ?? {}) as {
+      runId?: unknown; liveRunId?: unknown; messageId?: unknown; prompt?: unknown; promptDigest?: unknown
+    }
+    if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) throw new Error('invalid_run_id')
+    if (typeof value.liveRunId !== 'string' || !RUN_ID.test(value.liveRunId)) throw new Error('invalid_live_run_id')
+    if (typeof value.messageId !== 'string' || value.messageId.length === 0 || value.messageId.length > 256) {
+      throw new Error('invalid_message_id')
+    }
+    if (typeof value.prompt !== 'string' || value.prompt.length === 0 || value.prompt.length > 100_000) {
+      throw new Error('invalid_prompt')
+    }
+    const digest = typeof value.promptDigest === 'string' && /^[0-9a-f]{64}$/.test(value.promptDigest)
+      ? value.promptDigest
+      : sha256Hex(Buffer.from(value.prompt, 'utf8'))
+    const recorded = executeQueueCommand(deps, {
+      type: 'run.queue_steer', commandId: `queue-steer:${value.runId}:${Date.now()}`, actor: 'system',
+      scope: 'system', at: Date.now(),
+      payload: { runId: value.runId, liveRunId: value.liveRunId, messageId: value.messageId, promptDigest: digest }
+    })
+    if (!recorded.ok) return recorded
+    return { ok: true }
+  },
   'agent:reorderQueuedRun': async (input: unknown): Promise<QueueWriteResult> => {
     const value = (input ?? {}) as { sessionId?: unknown; order?: unknown }
     if (typeof value.sessionId !== 'string' || value.sessionId.length === 0 || value.sessionId.length > 512) {

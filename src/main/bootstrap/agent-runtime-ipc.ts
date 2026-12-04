@@ -73,6 +73,9 @@ export function registerAgentRuntimeHandlers({
   handleTrusted('agent:reorderQueuedRun', async (_e, request: unknown) => {
     return await daemon.localOp({ op: 'hostQueue', method: 'reorderQueuedRun', args: [request], read: false })
   })
+  handleTrusted('agent:steerQueuedRun', async (_e, request: unknown) => {
+    return await daemon.localOp({ op: 'hostQueue', method: 'steerQueuedRun', args: [request], read: false })
+  })
   handleTrusted('agent:editQueuedRun', async (_e, request: unknown) => {
     return await daemon.localOp({ op: 'hostQueue', method: 'editQueuedRun', args: [request], read: false })
   })

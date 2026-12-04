@@ -50,6 +50,14 @@
       "why": "D1 改队列正文要替换宿主里待派发的载荷，只有宿主能做"
     },
     {
+      "channel": "agent:steerQueuedRun",
+      "route": "new-op",
+      "op": "hostQueue",
+      "method": "steerQueuedRun",
+      "path": "controls",
+      "why": "D1：插话要在宿主同一事务里移出队列并记录插话，条目之后不得再被派发"
+    },
+    {
       "channel": "agent:releaseQueuedRun",
       "route": "new-op",
       "op": "checkpoints",

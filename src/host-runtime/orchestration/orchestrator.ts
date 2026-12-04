@@ -19,7 +19,7 @@ import {
 } from './orchestrator-handlers'
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
 import { decideRunStop } from './orchestrator-stop'
-import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
+import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
 import {
   DEFAULT_PENDING_TTL_MS,
   LOCAL_USER_ACTOR,
@@ -218,6 +218,9 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
 
     case 'run.queue_edit':
       return decideQueueEdit(cmd, view)
+
+    case 'run.queue_steer':
+      return decideQueueSteer(cmd, view)
 
     case 'run.stop':
       return decideRunStop(cmd, view)

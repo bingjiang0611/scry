@@ -98,6 +98,7 @@ export const invokeChannels = {
   handoffCursor: 'agent:handoffCursor',
   reorderQueuedRun: 'agent:reorderQueuedRun',
   editQueuedRun: 'agent:editQueuedRun',
+  steerQueuedRun: 'agent:steerQueuedRun',
   rollbackRun: 'agent:rollbackRun',
   releaseQueuedRun: 'agent:releaseQueuedRun',
   focusedRunSnapshot: 'agent:focusedRunSnapshot',

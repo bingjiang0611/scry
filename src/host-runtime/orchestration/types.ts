@@ -46,6 +46,7 @@ export type OrchestrationEventType =
   | 'run.intent_recorded'
   | 'run.queued'
   | 'run.queue_edited'
+  | 'run.steer_recorded'
   | 'run.queue_released'
   | 'run.queue_held'
   | 'run.admitted'
@@ -88,6 +89,7 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'run.admitted',
   'run.queued',
   'run.queue_edited',
+  'run.steer_recorded',
   'run.queue_held',
   'run.queue_released',
   'run.dispatched',
