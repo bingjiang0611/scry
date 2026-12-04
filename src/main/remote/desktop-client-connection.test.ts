@@ -139,7 +139,7 @@ describe('DesktopRemoteClient connection and receipt lifecycle', () => {
       const receipt = await fixture.client.submit(id, { context: { cwd: '/workspace', providerId: 'claude', externalSessionId: 'native-session' }, prompt: 'sent once' })
       const statePath = join(fixture.directory, 'desktop-client.state')
       const before = JSON.parse(decrypt(await readFile(statePath)))
-      const next = { hostname: '30.7.226.226', username: 'test', port: 2222 }
+      const next = { hostname: '192.0.2.26', username: 'fixture', port: 2222 }
       const tunnelsBefore = fixture.tunnelCount()
       await fixture.client.updateSsh(id, next)
       expect((await fixture.client.list())[0]).toMatchObject({ id, ssh: next, state: 'disconnected' })
