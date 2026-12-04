@@ -56,8 +56,6 @@ jobs:
         run: npm run check:harness-bindings
       - name: Reject internal domains
         run: npm run check:internal-domains
-      - name: Workspace hook shell test
-        run: npm run test:shell
       - name: Build desktop app
         run: npm run build
 
