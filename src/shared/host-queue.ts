@@ -15,8 +15,7 @@ export interface HostQueueRow {
   queueHeld?: boolean
   intentSeq?: number | null
   promptPreview?: string | null
-  /** The full prompt when the host still holds it inline and it is small enough to act on. */
-  promptText?: string | null
+    promptText?: string | null
   origin?: string | null
 }
 
@@ -25,10 +24,6 @@ export interface HostQueueEntry {
   position: number
   held: boolean
   promptPreview: string | null
-  /**
-   * D1: the exact text, when the host still has it inline. Editing and "send as steer" act on this;
-   * a preview is not enough to rewrite or resend a message.
-   */
   promptText: string | null
   origin: string | null
 }

@@ -1,6 +1,6 @@
 import type { Evidence } from '../shared/turn-record-contracts'
 import { writeBackConversationRun, type RecorderTerminalEvidence } from '../host-runtime/orchestration/recovery'
-import { recordProviderSessionSynced } from '../host-runtime/orchestration/provider-session-records'
+import { recordHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 
 export interface TerminalSettlementWrites {
   /** `run.provider_settled`: the Provider process ended; recorder evidence may not exist yet. */
@@ -157,9 +157,9 @@ export function createAuthorityRunTerminalHandler(
  * terminal wiring stays one line and the failure handling lives with the write.
  */
 /**
- * F: a finished run is now part of what its Provider session holds. The cursor moves to the turn's
- * ordinal after the terminal is recorded, so the next handoff for that session sends only what came
- * later. It never moves backwards, and a run without a turn or a native session records nothing.
+ * F: a finished run is now part of what its Provider session holds, so the handoff cursor moves to
+ * that turn's ordinal. The identity comes from the projection, not from a pool row: the run knows its
+ * session key, the session projection carries the Provider's native id.
  */
 export function terminalHandoffCursor(input: {
   sink: () => Parameters<typeof writeBackConversationRun>[0]['sink']
@@ -169,16 +169,14 @@ export function terminalHandoffCursor(input: {
       const sink = input.sink()
       const run = sink.getRun(runId)
       const turn = sink.getTurnByRunId(runId)
-      if (!run?.sessionKey || !turn) return
-      const synced = sink.handle.db.prepare(
-        `SELECT native_session_id AS nativeSessionId FROM orch_provider_session
-         WHERE session_key = ? ORDER BY opened_at DESC LIMIT 1`
-      ).get(run.sessionKey) as { nativeSessionId: string | null } | undefined
-      if (!synced?.nativeSessionId) return
-      recordProviderSessionSynced(sink.handle.db, {
-        nativeSessionId: synced.nativeSessionId,
-        sessionKey: run.sessionKey,
+      if (!run?.sessionKey || !run.provider || !turn) return
+      const session = sink.getSession(run.sessionKey)
+      const nativeSessionId = session?.catalog?.nativeSessionId
+      if (!nativeSessionId) return
+      recordHandoffSynced(sink.handle.db, {
         provider: run.provider,
+        nativeSessionId,
+        sessionKey: run.sessionKey,
         syncedThroughOrdinal: turn.ordinal
       })
     } catch (error) {

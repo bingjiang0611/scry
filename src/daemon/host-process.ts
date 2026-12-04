@@ -5,8 +5,7 @@ import { configureStorage, initDb } from '../main/db'
 import { createSessionState, createMirrorSessionTranscript } from '../main/bootstrap/session-state'
 import { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
 import { createSessionCatalog } from '../main/bootstrap/session-catalog'
-import { findNativeSession } from '../host-runtime/orchestration/native-session-lookup'
-import { readProviderSessionSynced } from '../host-runtime/orchestration/provider-session-records'
+import { readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 import { createPiProfileRuntime } from '../main/bootstrap/pi-profiles'
 import { createDaemonProviderRuntime } from './host-provider-runtime'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
@@ -135,16 +134,9 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     handoffCursor: async (input) => {
       const sink = userDataAuthority
       if (!sink) return null
-      const bound = findNativeSession(sink, {
-        sessionId: input.nativeSessionId ?? input.conversationId,
+      return readHandoffSynced(sink.handle.db, {
         provider: input.providerId,
-        profile: input.agentProfileId ?? null,
-        cwd: input.cwd
-      })
-      return readProviderSessionSynced(sink.handle.db, {
-        sessionKey: bound?.sessionKey ?? null,
-        nativeSessionId: input.nativeSessionId ?? null,
-        provider: input.providerId
+        nativeSessionId: input.nativeSessionId ?? null
       })
     }
   })

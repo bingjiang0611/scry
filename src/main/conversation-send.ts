@@ -108,7 +108,9 @@ async function prepareDispatch(
   // F: a session that already holds part of this conversation only needs the delta. The cursor is a
   // host fact; a reader that cannot answer it is treated as "no cursor", never as "everything sent".
   const boundSessionId = [...conversation.bindings].reverse()
-    .find((candidate) => candidate.retiredReason === undefined && candidate.nativeSessionId !== undefined)?.nativeSessionId
+    .find((candidate) => candidate.retiredReason === undefined && candidate.nativeSessionId !== undefined &&
+      candidate.providerId === request.providerId &&
+      (candidate.agentProfileId ?? null) === (request.agentProfileId ?? null))?.nativeSessionId
   const syncedThroughOrdinal = (await deps.handoffCursor?.({
     conversationId: conversation.id,
     providerId: request.providerId,

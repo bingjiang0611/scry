@@ -1,6 +1,6 @@
 import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
 import { findNativeSession } from '../../host-runtime/orchestration/native-session-lookup'
-import { readProviderSessionSynced } from '../../host-runtime/orchestration/provider-session-records'
+import { readHandoffSynced } from '../../host-runtime/orchestration/provider-session-records'
 import { hostQueueEntries, type HostQueueAnswer, type HostQueueRow } from '../../shared/host-queue'
 import type { DaemonLocalOpGroup } from './deps'
 
@@ -79,31 +79,19 @@ function readRequest(input: unknown): HostQueueRequest {
  */
 export const handoffCursorLocalOps: DaemonLocalOpGroup = (deps) => ({
   'agent:handoffCursor': async (input: unknown) => {
-    const value = (input ?? {}) as { sessionId?: unknown; providerId?: unknown; nativeSessionId?: unknown }
-    if (typeof value.sessionId !== 'string' || value.sessionId.length === 0 || value.sessionId.length > 512) {
-      throw new Error('invalid_session_id')
-    }
-    if (value.providerId !== undefined && typeof value.providerId !== 'string') throw new Error('invalid_provider_id')
-    if (value.nativeSessionId !== undefined && typeof value.nativeSessionId !== 'string') {
+    const value = (input ?? {}) as { providerId?: unknown; nativeSessionId?: unknown }
+    if (typeof value.providerId !== 'string' || value.providerId.length === 0) throw new Error('invalid_provider_id')
+    if (typeof value.nativeSessionId !== 'string' || value.nativeSessionId.length === 0) {
       throw new Error('invalid_native_session_id')
     }
     const reader = deps.orchestrationReader?.()
     if (!reader) throw new Error('orchestration_unavailable')
     const db = (reader as { handle?: { db?: unknown } }).handle?.db
     if (!db) throw new Error('orchestration_unavailable')
-    const bound = findNativeSession(reader as never, {
-      sessionId: value.sessionId, provider: (value.providerId as string | undefined) ?? 'legacy_unknown', profile: null, cwd: undefined
+    const syncedThroughOrdinal = readHandoffSynced(db as never, {
+      provider: value.providerId, nativeSessionId: value.nativeSessionId
     })
-    const own = bound ? undefined : (reader as { getSession?: (key: string) => { sessionKey: string } | undefined }).getSession?.(value.sessionId)
-    const sessionKey = bound?.sessionKey ?? own?.sessionKey ?? null
-    const nativeSessionId = (value.nativeSessionId as string | undefined) ?? null
-    if (nativeSessionId === null && sessionKey === null) return { resolved: false, syncedThroughOrdinal: null }
-    const syncedThroughOrdinal = readProviderSessionSynced(db as never, {
-      sessionKey,
-      nativeSessionId: (value.nativeSessionId as string | undefined) ?? null,
-      provider: (value.providerId as string | undefined) ?? null
-    })
-    return { resolved: sessionKey !== null || syncedThroughOrdinal !== null, syncedThroughOrdinal }
+    return { resolved: syncedThroughOrdinal !== null, syncedThroughOrdinal }
   }
 })
 

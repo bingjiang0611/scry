@@ -42,65 +42,37 @@ export function recordProviderSessionReleased(
 }
 
 /**
- * F: how much of the conversation this Provider session has already been given. Only ever moves
- * forward: a later handoff that carried fewer turns does not un-send what an earlier one delivered.
+ * F: records how far a Provider session already received its conversation. The identity is the one
+ * the production paths can name: the Provider and its native session id. `orch_provider_session.session_key`
+ * is written as NULL, so keying on it would never find the row.
  */
-export function recordProviderSessionSynced(
+export function recordHandoffSynced(
   db: SqliteDb,
-  input: {
-    /** The pool row, when the caller knows it. */
-    key?: string
-    /** Otherwise the conversation the run belongs to and the Provider it ran on. */
-    sessionKey?: string | null
-    nativeSessionId?: string | null
-    provider?: string | null
-    syncedThroughOrdinal: number
-  }
+  input: { provider: string; nativeSessionId: string; sessionKey?: string | null; syncedThroughOrdinal: number; at?: number }
 ): void {
   const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
-  // A write with no identity would touch every row of the Provider: refuse it instead.
-  if (input.key === undefined && !input.sessionKey && !input.nativeSessionId) return
-  if (input.key !== undefined) {
-    db.prepare(
-      `UPDATE orch_provider_session
-       SET synced_through_ordinal = MAX(COALESCE(synced_through_ordinal, 0), ?)
-       WHERE key = ?`
-    ).run(ordinal, input.key)
-    return
-  }
   db.prepare(
-    `UPDATE orch_provider_session
-     SET synced_through_ordinal = MAX(COALESCE(synced_through_ordinal, 0), ?)
-     WHERE (? IS NULL OR session_key = ?) AND (? IS NULL OR native_session_id = ?)
-       AND (? IS NULL OR provider = ?)`
-  ).run(
-    ordinal,
-    input.sessionKey ?? null, input.sessionKey ?? null,
-    input.nativeSessionId ?? null, input.nativeSessionId ?? null,
-    input.provider ?? null, input.provider ?? null
-  )
+    `INSERT INTO orch_handoff_cursor (provider, native_session_id, session_key, synced_through_ordinal, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(provider, native_session_id) DO UPDATE SET
+       synced_through_ordinal = MAX(orch_handoff_cursor.synced_through_ordinal, excluded.synced_through_ordinal),
+       session_key = COALESCE(excluded.session_key, orch_handoff_cursor.session_key),
+       updated_at = excluded.updated_at`
+  ).run(input.provider, input.nativeSessionId, input.sessionKey ?? null, ordinal, input.at ?? Date.now())
 }
 
 /**
- * F: the highest ordinal this session was already given, across every row for the conversation.
- * NULL means no cursor: the handoff hands over the whole visible history, as it did before.
+ * F: the highest ordinal this session was already given. Both halves of the identity are required:
+ * with either missing the query would widen to other conversations of the Provider.
  */
-export function readProviderSessionSynced(
+export function readHandoffSynced(
   db: SqliteDb,
-  input: { sessionKey?: string | null; nativeSessionId?: string | null; provider?: string | null }
+  input: { provider?: string | null; nativeSessionId?: string | null }
 ): number | null {
-  // Without a session identity the query would widen to every row of the Provider, and the answer
-  // would be another conversation's cursor. "No identity" is "no cursor", never the global maximum.
-  if (!input.sessionKey && !input.nativeSessionId) return null
+  if (!input.provider || !input.nativeSessionId) return null
   const row = db.prepare(
-    `SELECT MAX(synced_through_ordinal) AS synced FROM orch_provider_session
-     WHERE (? IS NULL OR session_key = ?) AND (? IS NULL OR native_session_id = ?)
-       AND (? IS NULL OR provider = ?)`
-  ).get(
-    input.sessionKey ?? null, input.sessionKey ?? null,
-    input.nativeSessionId ?? null, input.nativeSessionId ?? null,
-    input.provider ?? null, input.provider ?? null
-  ) as { synced: number | null } | undefined
+    'SELECT synced_through_ordinal AS synced FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?'
+  ).get(input.provider, input.nativeSessionId) as { synced: number | null } | undefined
   const synced = row?.synced
   return typeof synced === 'number' ? synced : null
 }

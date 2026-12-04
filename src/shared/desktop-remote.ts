@@ -219,10 +219,6 @@ export interface DesktopRemoteSubmit {
   effort?: string
   permissionMode?: AgentPermissionMode
   workspace?: WorkspaceStartSelection
-  /**
-   * D2: a device may ask to wait behind the session's live run instead of being refused. Absent
-   * keeps the host's own choice for a plain send.
-   */
   mode?: 'queue'
 }
 export interface DesktopRemoteIntentOrigin {

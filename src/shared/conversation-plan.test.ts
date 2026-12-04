@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { planConversationContinuation, type Conversation } from './conversation'
 
-/** F: a native session that already holds part of the conversation only needs the turns after it. */
 function conversation(): Conversation {
   const turn = (ordinal: number): Conversation['turns'][number] => ({
     ordinal,
@@ -34,5 +33,19 @@ describe('F: a continuation bounded by a synced ordinal', () => {
     const plan = planConversationContinuation(conversation(), { providerId: 'codex', continuationKey: 'k' }, undefined, 9)
     if (plan.kind === 'blocked') throw new Error(plan.reason)
     expect(plan.missingItems).toEqual([])
+  })
+})
+
+describe('F: the continuation only trusts the target Provider', () => {
+  it('a binding for another Provider does not bound the handoff', () => {
+    const base = conversation()
+    const withBinding = {
+      ...base,
+      bindings: [{ id: 'b1', providerId: 'codex', agentProfileId: undefined, cwd: '/w', nativeSessionId: 'native-codex' }]
+    } as unknown as Conversation
+    const plan = planConversationContinuation(withBinding, { providerId: 'qoder', continuationKey: 'k' }, undefined, null)
+    if (plan.kind === 'blocked') throw new Error(plan.reason)
+    expect(plan.kind).toBe('fresh')
+    expect(plan.missingItems).toHaveLength(3)
   })
 })

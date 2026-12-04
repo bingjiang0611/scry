@@ -412,15 +412,20 @@ const ORCH_DDL_V15: readonly string[] = [
 ]
 
 /**
- * F (incremental handoff): how much of the conversation a Provider session has already been given.
- * Without it a Provider switch or a failed native resume had no way to inject only the delta, so the
- * whole history was re-sent or the session could not be continued at all.
+ * F: how much of a conversation a Provider session was already given. Keyed by the identity the
+ * production write path can actually name — Provider plus native session id — because
+ * `orch_provider_session.session_key` is never filled in. A missing row means no cursor: the handoff
+ * hands over the whole visible history, as it did before F.
  */
 const ORCH_DDL_V16: readonly string[] = [
-  'ALTER TABLE orch_provider_session ADD COLUMN synced_through_ordinal INTEGER',
-  // Rows that predate the column keep NULL: unknown, not zero. The handoff planner treats NULL as
-  // "no cursor" and hands over the whole visible history, which is what happened before.
-  'CREATE INDEX IF NOT EXISTS idx_orch_provider_session_synced ON orch_provider_session(session_key, synced_through_ordinal)'
+  `CREATE TABLE IF NOT EXISTS orch_handoff_cursor (
+     provider TEXT NOT NULL,
+     native_session_id TEXT NOT NULL,
+     session_key TEXT,
+     synced_through_ordinal INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (provider, native_session_id)
+   )`
 ]
 
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [

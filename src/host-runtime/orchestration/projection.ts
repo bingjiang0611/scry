@@ -469,6 +469,23 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
           )
         }
         if (sessionKey) ensureSessionForRun(db, event, p)
+        // F: a run that attaches to a native session makes that session's Provider id a stored fact,
+        // so the handoff cursor can later be found by (provider, native id) on the production path.
+        if (sessionKey && p.attachNative === true && typeof p.nativeSessionId === 'string') {
+          db.prepare(
+            `UPDATE orch_p_session
+             SET catalog = json_set(COALESCE(catalog, '{}'), '$.nativeSessionId', ?), rev_seq = ?
+             WHERE session_key = ? AND json_extract(catalog, '$.nativeSessionId') IS NULL`
+          ).run(p.nativeSessionId, event.seq, sessionKey)
+          projectSessionBinding(db, {
+            sessionKey,
+            provider: typeof p.provider === 'string' ? p.provider : null,
+            profile: typeof p.profile === 'string' ? p.profile : null,
+            cwd: event.cwd ?? null,
+            catalog: { nativeSessionId: p.nativeSessionId },
+            at: event.at
+          })
+        }
       }
       return
     case 'run.content_gap': {

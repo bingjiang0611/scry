@@ -46,9 +46,10 @@ export function useRollbackRun(
   useEffect(() => {
     setHostCheckpoint('unknown')
     if (context.hasCheckpoint !== undefined || !runId) return
-    if (typeof window.scry.runCheckpoint !== 'function') return
+    const readCheckpoint = window.scry?.runCheckpoint
+    if (typeof readCheckpoint !== 'function') return
     let live = true
-    void window.scry.runCheckpoint(runId).then(
+    void readCheckpoint(runId).then(
       (answer) => { if (live) setHostCheckpoint(checkpointSupport(answer)) },
       // A failed read proves nothing about the checkpoint; the entry keeps the host's refusal path.
       () => { if (live) setHostCheckpoint('unknown') }

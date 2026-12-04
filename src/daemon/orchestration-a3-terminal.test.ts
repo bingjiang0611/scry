@@ -3,7 +3,7 @@ import { AuthorityEngine } from '../host-runtime/orchestration/authority-engine'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { RecorderTerminalEvidence } from '../host-runtime/orchestration/recovery'
 import { createAuthorityRunTerminalHandler, settleRunTerminal, terminalHandoffCursor } from './orchestration-run-terminal'
-import { readProviderSessionSynced } from '../host-runtime/orchestration/provider-session-records'
+import { readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -221,30 +221,28 @@ describe('A3: a run whose output capture failed is not recorded as exact', () =>
 })
 
 // F: once a run is terminal, its turn is part of what the Provider session holds. The cursor moves
-// to that ordinal so the next handoff sends only what came later.
+// to that ordinal using the identity the App records when it discovers the session — no hand-built row.
 describe('F: a terminal run advances the handoff cursor', () => {
   it('records the turn ordinal on the session that produced the run', () => {
     const userData = mkdtempSync(join(tmpdir(), 'scry-f-cursor-'))
     const sink = EventSink.open({ userDataDir: userData })
     try {
-      const engine = new AuthorityEngine({ sink, leaseOwner: 'daemon:test' })
-      const runId = insertDispatchedRun(sink)
+      const discoverPayload = {
+        sessionKey: 'sess-a3', provider: 'claude', profile: null, cwd: '/tmp/ws',
+        catalog: { nativeSessionId: 'native-f', projectCwd: null, preview: 'A3', runtimeProvider: null }
+      }
       sink.execute({
-        type: 'run.effect_result', commandId: 'f-bind', actor: 'system', scope: 'system', at: 1_700_000_001_500,
-        payload: { runId, step: 'session_bound', nativeSessionId: 'native-f', attachNative: true },
-        payloadSha256: sha('f-bind')
+        type: 'session.discover', commandId: 'f-discover', actor: 'system', scope: 'system', at: 1_700_000_000_500,
+        payload: discoverPayload, payloadSha256: sha('f-discover')
       })
-      sink.handle.db.prepare(
-        `INSERT INTO orch_provider_session (key, provider, session_key, native_session_id, opened_at, last_used_at)
-         VALUES ('pool-f', 'claude', ?, 'native-f', 1, 1)`
-      ).run(sink.getRun(runId)?.sessionKey ?? 'sess-a3')
-      const before = readProviderSessionSynced(sink.handle.db, { nativeSessionId: 'native-f' })
+      const runId = insertDispatchedRun(sink)
+      expect(sink.getSession('sess-a3')?.catalog?.nativeSessionId).toBe('native-f')
+      expect(readHandoffSynced(sink.handle.db, { provider: 'claude', nativeSessionId: 'native-f' })).toBeNull()
       terminalHandoffCursor({ sink: () => sink })(runId)
-      const after = readProviderSessionSynced(sink.handle.db, { nativeSessionId: 'native-f' })
-      expect(before).toBeNull()
-      expect(after).toBe(sink.getTurnByRunId(runId)?.ordinal)
-      expect(after).toBeGreaterThan(0)
-      void engine
+      expect(readHandoffSynced(sink.handle.db, { provider: 'claude', nativeSessionId: 'native-f' }))
+        .toBe(sink.getTurnByRunId(runId)?.ordinal)
+      expect(readHandoffSynced(sink.handle.db, { provider: 'claude', nativeSessionId: 'native-f' })).toBeGreaterThan(0)
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })
