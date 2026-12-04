@@ -1,4 +1,4 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 15
+export const ORCHESTRATION_SCHEMA_VERSION = 16
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 export const ORCH_DDL_V1: readonly string[] = [
@@ -411,7 +411,20 @@ const ORCH_DDL_V15: readonly string[] = [
   'ALTER TABLE orch_p_run ADD COLUMN content_gap_reason TEXT'
 ]
 
+/**
+ * F (incremental handoff): how much of the conversation a Provider session has already been given.
+ * Without it a Provider switch or a failed native resume had no way to inject only the delta, so the
+ * whole history was re-sent or the session could not be continued at all.
+ */
+const ORCH_DDL_V16: readonly string[] = [
+  'ALTER TABLE orch_provider_session ADD COLUMN synced_through_ordinal INTEGER',
+  // Rows that predate the column keep NULL: unknown, not zero. The handoff planner treats NULL as
+  // "no cursor" and hands over the whole visible history, which is what happened before.
+  'CREATE INDEX IF NOT EXISTS idx_orch_provider_session_synced ON orch_provider_session(session_key, synced_through_ordinal)'
+]
+
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
-  ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15
+  ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
+  ORCH_DDL_V16
 ]
