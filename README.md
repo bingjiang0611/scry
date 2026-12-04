@@ -115,7 +115,7 @@ Linux 打包门禁在 ubuntu 上验证产物布局、原生模块、宿主 CLI�
 
 对桌面 App 来说它是外部工具：App 不打包它、不读它的配置或 `.scry/` 数据、不为它设置环境变量，turn diff 里也把 `.scry/` 当普通文件（`scry init` 会把它写进 `.git/info/exclude`）。用不用、怎么用由用户决定。
 
-安装、支持平台、升级和合同见 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)。
+安装、支持平台、升级和合同见 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)。如需运行本仓库的离线并发实验脚本 `scripts/concurrent-performance.mjs`，请先安装 `scry-turn-recorder` 包（或在 `bingjiang0611/scry-turn-recorder` 仓库执行 `npm run build:cli`），再将环境变量 `SCRY_CLI_PATH` 指向对应的 `scry` 可执行文件（例如全局安装后的 `$(command -v scry)`、`node_modules/.bin/scry`，或源码构建产物 `packages/turn-recorder-cli/dist/cli/scry.js`）。
 
 ## 技术栈
 
