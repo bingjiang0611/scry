@@ -49,4 +49,3 @@ echo "$summary"   # pass / failed / timeout
 `length == 6` 是 1 个 `node` + 4 片 `unit` + `unit-coverage`。分片数变了就改这个数——写死是有意的：少一个就说明有 job 没产出结果，此时输出 `pending` 直到超时，不会误报通过。
 
 这三个必需项在任何 PR 上都会产出结果：纯文档 PR 里它们以 `SKIPPED` 出现（`changes` 输出 `required=false`），不会被过滤掉，所以上面的循环不会悬挂；`Check` 汇总仍按“跳过必须是已证明无影响”判定。
-

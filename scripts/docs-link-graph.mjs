@@ -214,11 +214,16 @@ export function formatReport(root, analysis, orphans) {
   return lines.join('\n') + '\n'
 }
 
+/** Design directories from CLI arguments; flags such as --json are never directories. */
+export function designDirectoriesFromArgs(argv) {
+  return argv.filter((argument) => !argument.startsWith('--'))
+}
+
 function main(argv) {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const tracked = gitTracked(root)
   const analysis = analyze(root, tracked)
-  const designDirectories = argv.slice(1)
+  const designDirectories = designDirectoriesFromArgs(argv)
   const orphans = designDirectories.length ? orphanDesignFiles(root, tracked, analysis, designDirectories) : []
   if (argv.includes('--json')) {
     process.stdout.write(JSON.stringify({

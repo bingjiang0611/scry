@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { analyze, markdownTargets, orphanDesignFiles, resolveReference } from './docs-link-graph.mjs'
+import { analyze, designDirectoriesFromArgs, markdownTargets, orphanDesignFiles, resolveReference } from './docs-link-graph.mjs'
 
 let root: string
 
@@ -88,6 +88,12 @@ describe('docs link graph', () => {
     const result = analyze(root, ['.agents/AGENTS.md', 'docs/agent/runbook.md', 'scripts/check.mjs'])
     expect(result.unreachable).toEqual([])
     expect(result.referencedElsewhere.get('docs/agent/runbook.md')).toEqual(['scripts/check.mjs'])
+  })
+
+  it('treats every non-flag argument as a design directory', () => {
+    expect(designDirectoriesFromArgs(['--json', 'docs/handoff', 'docs/design'])).toEqual(['docs/handoff', 'docs/design'])
+    expect(designDirectoriesFromArgs(['docs/design', '--json'])).toEqual(['docs/design'])
+    expect(designDirectoriesFromArgs([])).toEqual([])
   })
 
   it('reports design files that neither the link graph nor a tracked file names', () => {

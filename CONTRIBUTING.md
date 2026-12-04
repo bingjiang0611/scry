@@ -58,7 +58,7 @@ Scry 是 local-first 的 AI coding agent 观测与治理工具，**不是安全�
 
 ## 分支、提交与合并
 
-常规交付使用任务分支和 PR，不直接推送 main。一个 PR 只包含本次授权改动，不混入本地已有的未推送提交。标题使用简短的 conventional commit 格式，例如 `fix(recorder): preserve unavailable usage evidence`。
+常规交付使用任务分支和 PR，不直接推送 main。一个 PR 只包含本次授权改动，不混入本地已有的未推送提交。标题使用简短的 conventional commit 格式，例如 `fix(trace): preserve unavailable usage evidence`。
 
 不以快进合并或直接推送代替评审：没有 PR 记录、没有评审的改动不得直接进入 main，也不得据此发版。绕过 PR 直推 main 的提交在交付时必须单独标出，并补一个事后 PR 留下评审记录与对应的 CI 结果。
 
