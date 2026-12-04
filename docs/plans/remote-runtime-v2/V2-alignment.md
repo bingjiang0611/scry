@@ -12,6 +12,21 @@
 
 `P4-orchestration-design.md`「t3code 对照」表把这些都漏掉了，本文替代那张表里缺的部分。
 
+## 状态（2026-12-04，W25）
+
+逐项状态与证据见 [W25 报告](handoff/reports/W25.md)。一句话版：
+
+| 段 | 状态 |
+|---|---|
+| A1 A3 A4 A5 / B2 B3 B4 / C2 C3(a)(b) / D3 D4 D5 / E | 已完成（W20 与之前） |
+| A2 会话级权限规则 | 完成：Claude 与 Qoder 持久保存；Codex、OpenCode、Pi、Antigravity 在能力表里声明不支持，界面不再提供 |
+| B1 派发只读 outbox | 完成：请求从 outbox 载荷取；台账降为下游镜像；`legacy.mirror` 已删除 |
+| C1 C4 / C5 / Claude 常驻会话、后台任务停止 | 按维护者决定不做 |
+| D1 宿主队列 | 完成：App 发送走宿主队列；调序/改正文/删除/插话都是宿主写入；iPhone 与桌面远程可排队，队列操作为只读展示 |
+| D2 派发模式 | 完成：发送与插话都经 `dispatchMessage`；设备「排队发送」发 `mode: 'queue'` |
+| D6 iPhone 详情分页 | **受阻**：未实现（见报告第 6 项） |
+| F 增量交接 | 部分：游标列、规划器与测试已实现；运行路径未接线（报告第 7 项） |
+
 ## 0. 保留的有意差异（不改）
 
 | 项 | t3 | Scry | 理由 |
@@ -188,3 +203,34 @@
 - data §4.7、§4.8 与 plan §10：凡是声称已实现但实际没有的（数据保留、谱系的 CI 断言），改成指向本文的对应条目。
 - core §2.6：副作用结果的 id 写法以代码为准，或者改代码去符合文档，二者择一并写明。
 - P6 各文档开头标注：「暂停，待 V2 对齐完成后按本文更新依赖再恢复」。在本文基础上需要补进 P6 设计的规则：提问只唤醒父会话一次、同级子任务的结果批量送达，以及 DispatchModeLimit。
+
+## F. 增量交接
+
+> 状态（2026-12-04，[W25 报告](handoff/reports/W25.md)）：设计已写入本节；游标列与纯规划器已实现并测试。
+> **尚未接线**：运行路径不推进游标，切 Provider 与原生续接失败仍按归档成员集合算交接。见报告第 7 项。
+
+**F1 问题的形状**
+- 现状：`prepareConversationHandoff` 的 `missingItems` 由归档与原生会话的成员差算出。Provider 会话一旦消失
+  （换 Provider，或原生续接失败），这份「缺什么」就失去了可靠的基准；要么整段重发，要么无法续接。
+- 要做：给每个 Provider 会话记录「已同步到哪一轮」，让交接以轮次游标为准，而不是以成员集合为准。
+
+**F2 设计**（参照 t3 `ContextHandoffService.ts` 的 `prepareProviderHandoff` / `prepareForkDelta`）
+- 游标落在 `orch_provider_session.synced_through_ordinal`（迁移 V16）。旧行为 NULL：未知不等于 0，
+  读到 NULL 时按「无游标」处理，即整段交接，与今天一致。
+- 交接范围：`ordinal > 游标` 的可见轮次，按 ordinal 升序。
+- 预算：沿用 `handoffBudget` 的记账（不是 tokenizer 输出，也不是账单证据）。**增量必须保序**，所以不再套用
+  t3 的「最近优先」选择：从第一轮装不下的地方截断，其余记为 omitted，并在事件里写清覆盖范围。
+- 覆盖记录：`handoffCoverageRecord` 产出 `fromOrdinal` / `throughOrdinal` / `selectedTurns` / `omittedTurns` /
+  `truncation` / `wholeHistory`，由提交交接的一方写进事件，读者据此区分「整段」与「部分」。
+- 游标推进：交接**提交成功之后**才推进到已投递的最后一轮。它描述的是「原生会话真的拿到了什么」，
+  不是「我们打算发什么」；提交失败时游标不动。
+- 换 Provider、原生续接失败需要新开会话时走同一条路径；无游标即整段。
+
+**F3 测试**
+- 已实现：`src/host-runtime/orchestration/handoff-delta.test.ts`
+  - 切 Provider 只补增量；
+  - 游标推进到最后一条实际携带的轮次；已同步满时不发也不推进；
+  - 超预算截断有记录（`truncation: 'budget'` 与 `omittedTurns`）；
+  - 无游标时整段交接（`wholeHistory: true`）；
+  - 迁移后列存在，旧行读到 NULL。
+- 未实现：游标在真实运行路径上的推进与读取（见报告第 7 项「受阻」）。
