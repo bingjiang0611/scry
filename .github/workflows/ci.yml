@@ -54,6 +54,8 @@ jobs:
         run: npm run check:app-boundary
       - name: Harness binding checks
         run: npm run check:harness-bindings
+      - name: Reject internal domains
+        run: npm run check:internal-domains
       - name: Workspace hook shell test
         run: npm run test:shell
       - name: Build desktop app
@@ -266,6 +268,14 @@ jobs:
               .key as $job | .value.result == (
                 if $out.required == "false" or ($out.desktop == "false" and any($desktop[]; . == $job))
                 then "skipped" else "success" end)))' > /dev/null
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Reject internal domains
+        run: npm run check:internal-domains
 
   # Linux 打包门禁：验证产物布局、原生模块、私有 CLI、locale 裁剪与资源 allowlist，
   # 再在 Xvfb 下用真实 Electron（setuid chrome-sandbox，不关 sandbox）跑 daemon 模式 smoke：

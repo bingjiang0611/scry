@@ -155,9 +155,10 @@ describe('required PR checks', () => {
     expect(job.steps.filter(step => step.run).map(step => step.run)).toEqual([
       'npm ci --ignore-scripts', 'npm run typecheck', 'npm run check:source-comments -- --base HEAD^1',
       'node scripts/main-import-boundary.mjs --strict', 'npm run check:app-boundary',
-      'npm run check:harness-bindings',
+      'npm run check:harness-bindings', 'npm run check:internal-domains',
       'npm run test:shell', 'npm run build'
     ])
+    expect(source(workflow('ci.yml').jobs.check, 'Reject internal domains').run).toBe('npm run check:internal-domains')
     expect(source(job, 'Reject new prose comments').if).toBe("${{ github.event_name == 'pull_request' }}")
     expect(job.steps.find(step => step.uses === 'actions/checkout@v4')?.with?.['fetch-depth']).toBe(2)
     expect(source(workflow('ci.yml').jobs.unit, 'Prepare Electron executable').run).toContain('sudo chmod 4755')
