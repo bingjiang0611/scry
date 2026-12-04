@@ -26,6 +26,7 @@
     "check:staged-file-size": "node scripts/check-staged-file-size.mjs",
     "check:app-boundary": "node scripts/app-import-boundary.mjs --strict",
     "check:harness-bindings": "node scripts/check-harness-bindings.mjs",
+    "check:internal-domains": "node scripts/check-internal-domains.mjs",
     "check:source-comments": "node scripts/check-source-comments.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
