@@ -25,7 +25,15 @@ it('promotes the pending catalog row and keeps identical native IDs in separate 
     expect(rows.find((row) => row.agentProfileId === 'one')).toMatchObject({ sessionId: 'native-id', title: '新的标题', runId: 'run-one' })
     expect(rows.find((row) => row.agentProfileId === 'two')).toMatchObject({ sessionId: 'native-id', title: undefined, runId: 'run-two' })
     const sessions = sink.listEvents().filter((event) => event.type === 'session.discovered')
-    expect(sessions.map((event) => event.sessionKey)).toEqual(['run-one', 'run-one', 'native-id', 'run-one'])
+    // B3: the second Profile's row used to be created under the bare native id, so the App and the
+    // Provider shared one key namespace. A row that carries a native id now gets an App-owned scoped
+    // key; it is resolved later through `catalog.nativeSessionId`, not through the key itself.
+    const keys = sessions.map((event) => event.sessionKey)
+    expect(keys[0]).toBe('run-one')
+    expect(keys[1]).toBe('run-one')
+    expect(keys[3]).toBe('run-one')
+    expect(keys[2]).not.toBe('native-id')
+    expect(keys[2]).toMatch(/^native:[0-9a-f]{64}$/)
     expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
   } finally {
     sink.close()
@@ -54,6 +62,40 @@ it('removes an unbound provisional row without erasing its run or creating a use
     expect(sink.getSession(payload.runId)).toBeUndefined()
     expect(sink.getRun(payload.runId)).toBeDefined()
     expect(sink.listEvents().some(event => event.type === 'session.deleted')).toBe(false)
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
+it('keeps resolving a native-id row under its App-owned key and never lends it to another Provider', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-catalog-key-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  try {
+    const catalog = createOrchestrationCatalogAccess(() => sink)
+    const store = createAppSessionStore(userDataDir, catalog.beforeMirrorWrite)
+    const cwd = '/tmp/key-workspace'
+    const shared = 'shared-native-id'
+    store.record({ providerId: 'codex', runtimeProvider: 'codex_cli', cwd, agentProfileId: 'one', runId: 'run-a', externalSessionId: shared, prompt: '甲' })
+    const created = sink.listEvents().filter((event) => event.type === 'session.discovered')
+    expect(created).toHaveLength(1)
+    const key = created[0]!.sessionKey!
+    expect(key).not.toBe(shared)
+    expect(sink.getSession(key)?.catalog?.nativeSessionId).toBe(shared)
+
+    // A later write for the same row must find that session again instead of creating a second one.
+    expect(store.rename({ providerId: 'codex', agentProfileId: 'one', cwd, externalSessionId: shared }, '改名')).toBe(true)
+    expect(sink.getSession(key)?.title).toBe('改名')
+    expect(sink.handle.db.prepare('SELECT COUNT(*) AS n FROM orch_p_session WHERE catalog IS NOT NULL').get()).toEqual({ n: 1 })
+
+    // The same id string under another Provider is a different session: it may not land on that row.
+    store.record({ providerId: 'pi', runtimeProvider: 'pi_rpc', cwd, agentProfileId: 'one', runId: 'run-b', externalSessionId: shared, prompt: '乙' })
+    const rows = catalog.read()!
+    expect(rows).toHaveLength(2)
+    expect(rows.map((row) => row.providerId).sort()).toEqual(['codex', 'pi'])
+    expect(sink.getSession(key)?.provider).toBe('codex')
+    expect(sink.listEvents().filter((event) => event.type === 'session.discovered').length).toBe(3)
     expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
   } finally {
     sink.close()

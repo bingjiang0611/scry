@@ -316,7 +316,14 @@ it('withdraws an old Pi scan row whose catalog mirror stored an empty preview', 
     store.record({ ...context, externalSessionId: nativeId })
     store.record({ ...context, externalSessionId: appId })
     expect(sink.getSession(sessionKey)?.catalog?.preview).toBe('')
-    expect(sink.getSession(appId)?.catalog?.preview).toBe('')
+    // B3: a catalog row that carries a native id is no longer created under that id, so the row is
+    // resolved through its catalog entry instead of assuming the key is the id.
+    const secondRow = sink.handle.db
+      .prepare("SELECT session_key AS key FROM orch_p_session WHERE json_extract(catalog, '$.nativeSessionId') = ?")
+      .get(appId) as { key: string } | undefined
+    expect(secondRow).toBeDefined()
+    expect(secondRow!.key).not.toBe(appId)
+    expect(sink.getSession(secondRow!.key)?.catalog?.preview).toBe('')
 
     const work = createCatalogScanWork({
       sink, homeDir, userDataDir, workspaces: () => [cwd],
