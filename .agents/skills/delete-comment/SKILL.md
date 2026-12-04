@@ -5,7 +5,7 @@ description: Audit Scry source comments, delete redundant or stale prose, file i
 
 # Delete comments
 
-1. Take a directory or file scope; default to `src/cli/`. Inventory actual JS/TS comments with `npm run --silent check:source-comments -- --inventory <path>` (JSONL on stdout, line counts on stderr). For other languages, use a language-aware parser. Do not treat strings, fixtures containing source text, generated output, or vendored code as first-party prose.
+1. Take a directory or file scope; default to `src/shared/`. Inventory actual JS/TS comments with `npm run --silent check:source-comments -- --inventory <path>` (JSONL on stdout, line counts on stderr). For other languages, use a language-aware parser. Do not treat strings, fixtures containing source text, generated output, or vendored code as first-party prose.
 2. Read each comment alongside its code and tests. Group adjacent lines that make one claim. Keep legal notices and tool directives intact; removing them is not a prose cleanup. Classify the rest:
    - **Tautology:** The code or test already says it. Delete.
    - **Stale:** The current implementation contradicts it or the referenced behavior is gone. Verify, then delete.

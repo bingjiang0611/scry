@@ -117,7 +117,7 @@
 ### S5 搬仓库（S0–S4 合入并稳定后单独做）
 
 1. 新仓库包含：`src/cli`、`src/core/turn-recorder`、CLI 脚本、`packages/turn-recorder-cli`、`tsconfig.recorder.json`、记录器的 vitest 配置和测试支持、`check-source-comments` 里与记录器有关的部分、反向边界脚本、CI（`cli-compat` 20/22/24、打包、契约测试、发布检查）。
-2. 在新仓库构建与 scry 仓库**同一版本**的包，两边 `npm pack` 的文件列表和内容哈希一致后再切换发布源。
+2. 在新仓库构建记录器包，与 scry 仓库 `main`（`4474a0cd`）编译产物做 import 路径归一化比对，确认 171/172 一致（唯一差异为 `normalize.ts` 拆出 `normalize-sdk.ts`）后，将新仓库定为唯一发布源。新仓库不重发已发布的 `0.2.98`（包内布局已由 `dist/main`、`dist/shared` 变为 `dist/core/turn-recorder/common`），首次产品改动时升至 `0.2.99`；发版与 dist-tag 由维护者决定。
 3. scry 仓库删除：CLI 代码和脚本；`package.json` 里的 `build:cli`、`check:cli-*`、`smoke:cli-package`；`ci.yml` 里 `node` 作业的记录器构建和打包、`cli-compat` 作业以及 `Check` 的 `needs`；`validation-changes.yml` 的记录器路径规则；`tsconfig.node.json` 和 `vitest.config.ts` 里的 `src/cli`；`check-source-comments` 和 `app-import-boundary` 里的记录器路径。README 指向新仓库。
 4. CodeLens、trade-telemetry 取包的方式不变（包名、版本号不变）。
 
@@ -149,7 +149,7 @@ A 只动 `mcpguard` 入口的位置，F1 只动性能脚本和 `supervisor.ts` �
 - `npm run build:cli`、`npm run smoke:cli-package`（含 S2 契约测试）通过。
 - 包对照：PR A 前后 `npm pack` 的文件列表和内容哈希一致；PR C 前后，除 `dist/shared`、`dist/main` 换目录和由此改变的 import 路径外，其余文件内容一致。
 - 行为对照：同一组夹具（`src/cli/scry.test-fixture.ts`、Pi 集成夹具、记录器状态机夹具）在 PR C 前后各跑一遍，产出的记录在归一化时间戳和 ID 后逐字节相同。
-- S5：新旧仓库 `npm pack` 产物一致。
+- S5：新仓库与 scry `main`（`4474a0cd`）编译产物在路径归一化后 171/172 一致（差异为 `normalize.ts` 拆出 `normalize-sdk.ts`）；新仓库为唯一发布源，不重发 `0.2.98`。
 
 ## 9. 风险
 

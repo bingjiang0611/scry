@@ -89,7 +89,7 @@ describe('required PR checks', () => {
   // The fourth entry is the changes output that gates the macOS App jobs: CI keys them on desktop,
   // Performance keys native on native_performance, which implies desktop.
   for (const [file, dependencies, desktopJobs, desktopOutput] of [
-    ['ci.yml', ['changes', 'node', 'unit', 'unit-coverage', 'cli-compat', 'daemon-orchestration', 'packaged-electron', 'packaged-linux'], ['packaged-electron'], 'desktop'],
+    ['ci.yml', ['changes', 'node', 'unit', 'unit-coverage', 'daemon-orchestration', 'packaged-electron', 'packaged-linux'], ['packaged-electron'], 'desktop'],
     ['performance.yml', ['changes', 'compare', 'native'], ['native'], 'native_performance']
   ] as const) {
     const changes = (required: string, desktop: string) => ({ result: 'success', outputs: { required, desktop, node_performance: required, native_performance: desktop } })
@@ -154,34 +154,13 @@ describe('required PR checks', () => {
     const job = workflow('ci.yml').jobs.node
     expect(job.steps.filter(step => step.run).map(step => step.run)).toEqual([
       'npm ci --ignore-scripts', 'npm run typecheck', 'npm run check:source-comments -- --base HEAD^1',
-      'node scripts/main-import-boundary.mjs --strict', 'npm run check:app-boundary', 'npm run check:recorder-boundary',
+      'node scripts/main-import-boundary.mjs --strict', 'npm run check:app-boundary',
       'npm run check:harness-bindings',
-      'npm run test:shell', 'npm run build', 'npm run build:cli',
-      source(job, 'Package unpublished recorder with source provenance').run
+      'npm run test:shell', 'npm run build'
     ])
     expect(source(job, 'Reject new prose comments').if).toBe("${{ github.event_name == 'pull_request' }}")
     expect(job.steps.find(step => step.uses === 'actions/checkout@v4')?.with?.['fetch-depth']).toBe(2)
     expect(source(workflow('ci.yml').jobs.unit, 'Prepare Electron executable').run).toContain('sudo chmod 4755')
-  })
-
-  it('retains an unpublished recorder with its exact source commit and archive digest', () => {
-    const job = workflow('ci.yml').jobs.node
-    const pack = source(job, 'Package unpublished recorder with source provenance')
-    expect(pack.if).toBeUndefined()
-    expect(pack['continue-on-error']).toBeUndefined()
-    expect(pack.run).toContain('npm pack ./packages/turn-recorder-cli --ignore-scripts --json --pack-destination "$ARTIFACT_DIR"')
-    expect(pack.run).toContain("['rev-parse', 'HEAD']")
-    expect(pack.run).toContain("createHash('sha256')")
-    expect(pack.run).toContain('JSON.stringify({ commit, filename, sha256 }')
-    expect(pack.run).not.toMatch(/npm (publish|install|ci|rebuild)\b|electron-builder|chmod 4755/)
-    const upload = source(job, 'Retain recorder for exact-commit validation without publishing')
-    expect(upload.uses).toBe('actions/upload-artifact@v4')
-    expect(upload.with).toEqual({
-      name: 'recorder-cli-${{ github.sha }}',
-      path: '${{ runner.temp }}/recorder-artifact/',
-      'if-no-files-found': 'error',
-      'retention-days': 7
-    })
   })
 
   it('does not set the retired SCRY_HOST_DAEMON switch on any job or step (S3)', () => {
@@ -306,10 +285,7 @@ describe('required PR checks', () => {
       expect(scripts[`${key}:prebuilt`]).not.toContain('npm run build')
       expect(scripts['test:renderer:ui:3']).toContain(`npm run ${key}:prebuilt`)
     }
-    expect(scripts['check:cli-release']).toBe('npm run typecheck && npm run check:cli-runtime')
-    expect(scripts['check:cli-runtime']).toContain('vitest run src/cli src/core/turn-recorder')
-    expect(scripts['check:cli-runtime']).toContain('&& npm run build:cli && npm run smoke:cli-package')
-    expect(source(workflow('ci.yml').jobs['cli-compat'], 'CLI tests and clean tarball smoke').run).toBe('npm run check:cli-runtime')
+    expect(workflow('ci.yml').jobs['cli-compat']).toBeUndefined()
   })
 
   it('has no in-process escape-hatch job, and gates the App main import graph strictly (S3)', () => {

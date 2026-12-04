@@ -69,8 +69,7 @@
       "src/shared/turn-capture/git-compute.ts",
       "src/shared/turn-capture/git-patches.ts",
       "src/shared/turn-capture/git-command.ts",
-      "src/shared/turn-capture/git-lifecycle.ts",
-      "scripts/git-turn-diff-bench.mjs"
+      "src/shared/turn-capture/git-lifecycle.ts"
     ],
     "benchmarks": [
       "source-control.diff"
