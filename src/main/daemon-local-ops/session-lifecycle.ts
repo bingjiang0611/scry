@@ -22,6 +22,8 @@ export const SESSION_LIFECYCLE_FORWARDS: DaemonForwardTable = {}
 export const HOST_AUTHORITY_LOCAL_OPS: DaemonLocalOpTable = {
   'agent:hostQueue': { op: 'hostQueue', method: 'hostQueue', read: true },
   'agent:releaseQueuedRun': { op: 'checkpoints', method: 'releaseQueuedRun', read: false },
+  // D5: the host's answer about a run's checkpoint, read before the App offers the rollback.
+  'agent:runCheckpoint': { op: 'checkpoints', method: 'runCheckpoint', read: true },
   'agent:rollbackRun': { op: 'checkpoints', method: 'rollbackRun', read: false },
   'agent:restartNote': { op: 'restartNote', method: 'restartNote', read: true },
   'agent:continueAfterRestart': { op: 'restartNote', method: 'continueAfterRestart', read: false }

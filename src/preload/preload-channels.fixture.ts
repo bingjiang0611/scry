@@ -94,6 +94,7 @@ export const invokeChannels = {
   hostQueue: 'agent:hostQueue',
   restartNote: 'agent:restartNote',
   continueAfterRestart: 'agent:continueAfterRestart',
+  runCheckpoint: 'agent:runCheckpoint',
   rollbackRun: 'agent:rollbackRun',
   releaseQueuedRun: 'agent:releaseQueuedRun',
   focusedRunSnapshot: 'agent:focusedRunSnapshot',

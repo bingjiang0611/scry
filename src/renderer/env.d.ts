@@ -52,6 +52,8 @@ type OptionalBridgeMethod =
   | 'viewSessions'
   | 'watchSessionDetail'
   | 'onUnreadSessions'
+  // D5: added after the first D5 release, so a stale dev preload stays explicit in the UI.
+  | 'runCheckpoint'
 type RendererScryApi = Omit<ScryApi, OptionalBridgeMethod> & Partial<Pick<ScryApi, OptionalBridgeMethod>> & {
   /** Added by the native Steer bridge; optional keeps stale dev preload failures explicit in the UI. */
   steer?: (request: AgentSteerRequest) => Promise<AgentSteerResult>

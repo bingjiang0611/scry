@@ -48,6 +48,12 @@ export function registerAgentRuntimeHandlers({
   handleTrusted('agent:hostQueue', async (_e, request: unknown) => {
     return await daemon.localOp({ op: 'hostQueue', method: 'hostQueue', args: [hostQueueRequest(request)], read: true })
   })
+  // D5: whether this run still has a checkpoint. A read, so the App neither guesses nor offers a
+  // rollback the host will refuse; the rollback op still re-checks before rewriting anything.
+  handleTrusted('agent:runCheckpoint', async (_e, runId: unknown) => {
+    if (typeof runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) throw new Error('invalid_run_id')
+    return await daemon.localOp({ op: 'checkpoints', method: 'runCheckpoint', args: [{ runId }], read: true })
+  })
   // D5: rolling back rewrites the run's worktree, so the run id is validated here and the decision
   // about which worktrees may be reset stays with the host's checkpoint service.
   handleTrusted('agent:rollbackRun', async (_e, request: unknown) => {

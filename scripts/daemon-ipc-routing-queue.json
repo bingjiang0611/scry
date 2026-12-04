@@ -10,6 +10,14 @@
       "path": "navigation"
     },
     {
+      "channel": "agent:runCheckpoint",
+      "route": "new-op",
+      "op": "checkpoints",
+      "method": "runCheckpoint",
+      "path": "controls",
+      "why": "D5 有没有可倒回的检查点由宿主回答；App 不能再靠猜，宿主拒绝时才给原因"
+    },
+    {
       "channel": "agent:rollbackRun",
       "route": "new-op",
       "op": "checkpoints",

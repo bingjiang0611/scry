@@ -188,6 +188,9 @@ const api = {
     ipcRenderer.invoke('agent:setCwd', ...(clearIfMissing ? [dir, true] : [dir])),
   // D1: the host's queue for one session, in the order it will dispatch them.
   hostQueue: (request: HostQueueRequest): Promise<HostQueueAnswer> => ipcRenderer.invoke('agent:hostQueue', request),
+  // D5: whether the host can still roll this run back, with its own reason when it cannot.
+  runCheckpoint: (runId: string): Promise<{ available: boolean; reason?: string }> =>
+    ipcRenderer.invoke('agent:runCheckpoint', runId),
   // D5: rewrite a run's worktree back to its checkpoint. The host decides what may be reset.
   rollbackRun: (runId: string): Promise<unknown> => ipcRenderer.invoke('agent:rollbackRun', { runId }),
   // C4: whether a restart left background work to continue, and the press that continues it once.

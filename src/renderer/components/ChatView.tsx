@@ -69,7 +69,7 @@ export function ChatView(props: ChatViewProps) {
   const transcriptLoading = sessionLoading || (transcriptPending && displayedTurns.length === 0)
   const liveRunId = ownerReady && busy ? turns.find(turn => !turn.done && !turn.error)?.runId ?? null : null
   // D5: the entry acts on the selected turn, or on the run that is live right now.
-  const rollback = useRollbackRun({ runId: focusedTurnRunId ?? liveRunId, hasCheckpoint: 'unknown', available: true, busy: Boolean(busy) })
+  const rollback = useRollbackRun({ runId: focusedTurnRunId ?? liveRunId, available: true, busy: Boolean(busy) })
   const lastLive = useRef<{ scope: string | undefined; runId: string | null }>({ scope: composerScopeKey, runId: null })
   const completedLiveRunId = ownerReady && lastLive.current.scope === composerScopeKey ? lastLive.current.runId : null
   const liveArrivalResetKey = useMemo(() => ({ scope: composerScopeKey, ready: ownerReady }), [composerScopeKey, ownerReady])
