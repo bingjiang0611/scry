@@ -25,19 +25,22 @@ describe('D2: dispatch modes', () => {
 
   it('immediate submits with the immediate claim', async () => {
     const d = deps()
-    await expect(dispatchMessage('immediate', d)).resolves.toEqual({ status: 'submitted', runId: 'run-new', mode: 'immediate' })
+    await expect(dispatchMessage('immediate', d)).resolves.toMatchObject({ status: 'submitted', runId: 'run-new', mode: 'immediate' })
     expect(d.submit).toHaveBeenCalledWith('immediate')
   })
 
   it('queue submits behind the live run', async () => {
     const d = deps()
-    await expect(dispatchMessage('queue', d)).resolves.toEqual({ status: 'submitted', runId: 'run-new', mode: 'queue' })
+    await expect(dispatchMessage('queue', d)).resolves.toMatchObject({ status: 'submitted', runId: 'run-new', mode: 'queue' })
     expect(d.submit).toHaveBeenCalledWith('queued')
   })
 
   it('steer delivers into the live run and reports its evidence', async () => {
     const d = deps()
-    await expect(dispatchMessage('steer', d)).resolves.toEqual({ status: 'steered' })
+    const result = await dispatchMessage('steer', d)
+    expect(result).toMatchObject({ status: 'steered' })
+    // The run's own steer result is passed through, so the caller can show what the Provider said.
+    expect(result).toMatchObject({ steer: { status: 'accepted' } })
     expect(d.steer).toHaveBeenCalledWith('run-live')
     expect(d.submit).not.toHaveBeenCalled()
   })
@@ -54,7 +57,7 @@ describe('D2: dispatch modes', () => {
       stop: vi.fn((runId: string) => { order.push(`stop:${runId}`); return true }),
       submit: vi.fn(async (claimMode: string) => { order.push(`submit:${claimMode}`); return { runId: 'run-new' } })
     })
-    await expect(dispatchMessage('restart', d)).resolves.toEqual({ status: 'stopped_and_queued', runId: 'run-new', stoppedRunId: 'run-live' })
+    await expect(dispatchMessage('restart', d)).resolves.toMatchObject({ status: 'stopped_and_queued', runId: 'run-new', stoppedRunId: 'run-live' })
     expect(order).toEqual(['stop:run-live', 'submit:queued'])
   })
 

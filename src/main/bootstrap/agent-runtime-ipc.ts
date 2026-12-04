@@ -63,6 +63,14 @@ export function registerAgentRuntimeHandlers({
     const args = [{ runId: value.runId, ...(typeof value.reason === 'string' && value.reason ? { reason: value.reason } : {}) }]
     return await daemon.localOp({ op: 'checkpoints', method: 'rollbackRun', args, read: false })
   })
+  // D1: reordering and editing the user's queue are host writes. The App sends the exact ids it saw
+  // and re-reads the queue afterwards; the handler only bounds the input.
+  handleTrusted('agent:reorderQueuedRun', async (_e, request: unknown) => {
+    return await daemon.localOp({ op: 'hostQueue', method: 'reorderQueuedRun', args: [request], read: false })
+  })
+  handleTrusted('agent:editQueuedRun', async (_e, request: unknown) => {
+    return await daemon.localOp({ op: 'hostQueue', method: 'editQueuedRun', args: [request], read: false })
+  })
   // D1: a held queue entry only moves when the user says so; the run id is the only input.
   handleTrusted('agent:releaseQueuedRun', async (_e, runId: unknown) => {
     if (typeof runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) throw new Error('invalid_run_id')

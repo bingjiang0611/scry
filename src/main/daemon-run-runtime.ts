@@ -24,6 +24,8 @@ export interface DaemonStartInput {
   detail: string
   context: DesktopRemoteContext
   userText?: string
+  /** D2: the App's choice of how the message reaches the session; absent means immediate. */
+  dispatchMode?: 'immediate' | 'queue'
 }
 
 export interface DaemonStartReceipt {
@@ -114,7 +116,9 @@ export class DaemonRunRuntime {
     let receipt: DaemonSubmitResult
     let recovered = false
     try {
-      receipt = await this.#deps.transport.submit({ intentId, detail })
+      receipt = await this.#deps.transport.submit({
+        intentId, detail, ...(input.dispatchMode ? { mode: input.dispatchMode } : {})
+      })
     } catch (error) {
       if (!(error instanceof DaemonRunError) || error.reason !== 'daemon_outcome_unknown') throw error
       // The submit may have been recorded. Read its receipt; never dispatch it again.

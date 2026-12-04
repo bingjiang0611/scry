@@ -1,6 +1,9 @@
 // 排队消息块的全部用户可见文案。Steer 的状态文案与证据语义绑定：
 // pending/unknown 不是「稍后再试」，而是「已经交出去，不能撤销」。
 export const QUEUE_COPY = {
+  // D1: the queue is the host's, so a refused write is a host answer, not a local undo.
+  hostWriteRefused: (reason: string) => `宿主拒绝了这次队列修改：${reason}`,
+  hostQueueUnavailable: '当前 Scry preload 不支持修改宿主队列，请重启到当前版本',
   title: '等待运行',
   hint: '当前任务结束后依次发送',
   listLabel: (count: number) => `排队中的消息，共 ${count} 条`,

@@ -18,9 +18,14 @@ export function isDispatchMode(value: unknown): value is DispatchMode {
   return typeof value === 'string' && DISPATCH_MODES.has(value as DispatchMode)
 }
 
-export interface DispatchDeps {
-  /** Submits with the D1 claim mode; returns the run id the host recorded. */
-  submit: (claimMode: 'immediate' | 'queued') => Promise<{ runId: string }>
+/** The receipt a submit returns; `runId` is the only field every caller has. */
+export interface DispatchSubmitReceipt {
+  runId: string
+}
+
+export interface DispatchDeps<T extends DispatchSubmitReceipt = DispatchSubmitReceipt> {
+  /** Submits with the D1 claim mode; returns the receipt the host recorded. */
+  submit: (claimMode: 'immediate' | 'queued') => Promise<T>
   /** The live run this message is aimed at, when the caller named one. */
   liveRunId: () => string | undefined
   steer: (runId: string) => Promise<AgentSteerResult>
@@ -28,20 +33,25 @@ export interface DispatchDeps {
   stop: (runId: string) => boolean
 }
 
-export type DispatchResult =
-  | { status: 'submitted'; runId: string; mode: DispatchMode }
-  | { status: 'steered' }
+export type DispatchResult<T extends DispatchSubmitReceipt = DispatchSubmitReceipt> =
+  /** `receipt` is the submit's own answer, so the caller keeps its status, seq and binding. */
+  | { status: 'submitted'; runId: string; mode: DispatchMode; receipt: T }
+  /** The live run's own steer evidence travels back unchanged; the caller reports it verbatim. */
+  | { status: 'steered'; steer: AgentSteerResult }
   | { status: 'stopped_and_queued'; runId: string; stoppedRunId: string }
   | { status: 'rejected'; reason: string; message: string }
 
-export async function dispatchMessage(mode: DispatchMode, deps: DispatchDeps): Promise<DispatchResult> {
+export async function dispatchMessage<T extends DispatchSubmitReceipt>(
+  mode: DispatchMode,
+  deps: DispatchDeps<T>
+): Promise<DispatchResult<T>> {
   if (mode === 'immediate') {
-    const run = await deps.submit('immediate')
-    return { status: 'submitted', runId: run.runId, mode }
+    const receipt = await deps.submit('immediate')
+    return { status: 'submitted', runId: receipt.runId, mode, receipt }
   }
   if (mode === 'queue') {
-    const run = await deps.submit('queued')
-    return { status: 'submitted', runId: run.runId, mode }
+    const receipt = await deps.submit('queued')
+    return { status: 'submitted', runId: receipt.runId, mode, receipt }
   }
   if (mode === 'steer') {
     const runId = deps.liveRunId()
@@ -49,7 +59,7 @@ export async function dispatchMessage(mode: DispatchMode, deps: DispatchDeps): P
     const result = await deps.steer(runId)
     // C2: the steer's own evidence decides. A rejection never silently becomes a new run.
     return result.status === 'accepted'
-      ? { status: 'steered' }
+      ? { status: 'steered', steer: result }
       : { status: 'rejected', reason: `steer_${result.status}`, message: result.message }
   }
   const stoppedRunId = deps.liveRunId()
@@ -57,6 +67,6 @@ export async function dispatchMessage(mode: DispatchMode, deps: DispatchDeps): P
   if (!deps.stop(stoppedRunId)) return { status: 'rejected', reason: 'stop_rejected', message: '停止请求被拒绝，未重启' }
   // The queued submit is released by the terminal transition, so the message cannot overtake
   // the run it replaces.
-  const run = await deps.submit('queued')
-  return { status: 'stopped_and_queued', runId: run.runId, stoppedRunId }
+  const receipt = await deps.submit('queued')
+  return { status: 'stopped_and_queued', runId: receipt.runId, stoppedRunId }
 }

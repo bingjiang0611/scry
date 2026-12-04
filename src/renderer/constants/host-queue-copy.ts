@@ -18,5 +18,28 @@ export const HOST_QUEUE_COPY = {
   unknownHint: '这不代表没有排队；宿主确认后会显示真实顺序',
   noPrompt: '（这条没有提示词预览）',
   rowLabel: (position: number, held: boolean) =>
-    held ? `宿主队列第 ${position} 位，已挂起` : `宿主队列第 ${position} 位`
+    held ? `宿主队列第 ${position} 位，已挂起` : `宿主队列第 ${position} 位`,
+  // D1: the queue keeps the actions it had when it lived only in this window. Each one states the
+  // reason it cannot act instead of hiding, so a missing button never looks like a missing feature.
+  moveUp: '上移',
+  moveDown: '下移',
+  moveUpLabel: (position: number) => `把宿主队列第 ${position} 位移到更前`,
+  moveDownLabel: (position: number) => `把宿主队列第 ${position} 位移到更后`,
+  edit: '编辑',
+  editLabel: (position: number) => `编辑宿主队列第 ${position} 位`,
+  steerUnsupported: '当前 Scry preload 不支持插话，请重启到当前版本',
+  steerKeptQueued: '当前运行不能插话；这条仍在宿主队列，本轮结束后会发出',
+  editNeedsBody: '宿主只保留了预览，无法在别处编辑这条',
+  editDraftBusy: '请先清空输入框再编辑队列消息',
+  steer: '插话',
+  steerLabel: (position: number) => `把宿主队列第 ${position} 位作为插话发给当前运行`,
+  steerNeedsBody: '宿主只保留了预览，无法把这条作为插话发送',
+  remove: '删除',
+  removeLabel: (position: number) => `删除宿主队列第 ${position} 位`,
+  removing: '正在删除',
+  saving: '正在保存',
+  writeRefused: (reason: string) => `宿主拒绝了这次队列修改：${reason}`,
+  stalePreload: '当前 Scry preload 不支持队列修改，请重启到当前版本',
+  editOpened: '已把该条正文放到输入框；发送即保存为新的队列内容',
+  moved: '已调整顺序'
 } as const

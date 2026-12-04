@@ -10,13 +10,14 @@ import type { createComposerDraftStore } from './composer-drafts'
 import type { useChatNavigation } from './hooks/useChatNavigation'
 import { runtimeProviderForAgentId } from '@shared/runtime'
 import { useAppSlashCommands } from './hooks/useAppSlashCommands'
-import { nextDrainableQueuedPrompt, dequeueStartedPromptFromSessions, enqueuePrompt, editedPromptToTail, shouldQueuePrompt, commitDraftOnDispatch, inputAfterSuccessfulSubmit, inputAfterFailedSubmit, attachmentsAfterFailedSubmit } from './app-model'
+import { nextDrainableQueuedPrompt, dequeueStartedPromptFromSessions, shouldQueuePrompt, commitDraftOnDispatch, inputAfterSuccessfulSubmit, inputAfterFailedSubmit, attachmentsAfterFailedSubmit } from './app-model'
 import { isSteerDrainBlocked, steerStateForMessage } from './steer'
 import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToBottomIfNeeded } from './chat-scroll'
 import { attachmentsAfterSuccessfulSubmit, fileToDraftAttachment, clipboardAttachmentToDraft, inputAttachments } from './composer-drafts'
 import { requestDockBadgePermission } from './dock-badge-permission'
 import { useAppPromptStart } from './hooks/useAppPromptStart'
 import { ipcErrorMessage } from './constants/ipc-error-copy'
+import { QUEUE_COPY } from './constants/queue-copy'
 import { isWorkspaceStartCancelledError } from '@shared/workspace-selection'
 
 export interface AppComposerContext {
@@ -85,7 +86,7 @@ export function useAppComposer(context: AppComposerContext) {
     clearDraftAttachments, draftStartPendingRef, activeSessionIdRef, cwdRef,
     shouldStickToBottomRef, openingSessionBottomRef,
     queuedStartPendingRef, queuedStartInFlightRef, queuedDrainGenerationRef, queueKeyRef, pausedQueuedPromptsRef,
-    steerInFlightRef, queuedPrompts, setQueuedPrompts, setSessionPromptQueues, editingQueuedPromptId,
+    steerInFlightRef, queuedPrompts, setSessionPromptQueues, editingQueuedPromptId,
     setEditingQueuedPromptId, setMovedQueuedPromptId, steerEvidenceByMessageId
   } = context
 
@@ -252,24 +253,31 @@ export function useAppComposer(context: AppComposerContext) {
     void requestDockBadgePermission()
     if (shouldQueuePrompt(session.busy, queuedPrompts.length, queuedStartPendingRef.current)) {
       const request = currentRunRequest()
-      if (editingQueuedPromptId) {
-        const editingId = editingQueuedPromptId
-        const moved = editedPromptToTail(queuedPrompts, editingId, text, attachments)
-        if (moved.next) {
-          setQueuedPrompts(moved.queue)
-          setMovedQueuedPromptId(moved.next.messageId)
-        } else {
-          setQueuedPrompts((queue) => enqueuePrompt(queue, text, attachments, request))
-        }
-        pausedQueuedPromptsRef.current.delete(editingId)
-        setEditingQueuedPromptId(null)
-      } else {
-        setQueuedPrompts((queue) => enqueuePrompt(queue, text, attachments, request))
-      }
+      setComposerError(null)
+      // D1: the queue is the host's. A message sent while the session is busy is submitted with the
+      // queue claim, so it survives a refresh, a daemon restart and is visible to every client. The
+      // window no longer keeps its own copy — the panel reads the host's answer.
       setInput('')
       clearDraftAttachments()
       setSlashHidden(true)
-      setComposerError(null)
+      if (editingQueuedPromptId) {
+        // An edit of a host queue entry saves the new text to that same entry instead of appending.
+        const editedRunId = editingQueuedPromptId
+        setEditingQueuedPromptId(null)
+        if (typeof window.scry.editQueuedRun === 'function') {
+          void window.scry.editQueuedRun({ runId: editedRunId, prompt: text }).then(
+            (answer) => { if (!answer.ok) setComposerError(QUEUE_COPY.hostWriteRefused(answer.reason ?? '')) },
+            (error: unknown) => setComposerError(ipcErrorMessage(error))
+          )
+          return
+        }
+        setComposerError(QUEUE_COPY.hostQueueUnavailable)
+        return
+      }
+      void startPrompt(text, attachments, { ...request, dispatchMode: 'queue' }).catch((error) => {
+        setComposerError(ipcErrorMessage(error))
+        setInput((current) => (current ? current : text))
+      })
       return
     }
     const originalInput = input

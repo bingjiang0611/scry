@@ -177,6 +177,12 @@ export interface AgentStartRequest {
   model?: AgentModelRef
   effort?: string
   permissionMode?: AgentPermissionMode
+  /**
+   * D2: how this message reaches the session. `immediate` tries to dispatch now (the host requeues
+   * when the session is busy); `queue` waits behind the live run. Steer and restart are host-local
+   * because they need the live run's control object, so they never arrive here.
+   */
+  dispatchMode?: 'immediate' | 'queue'
 }
 export type AgentSteerCapability =
   | { status: 'available'; attachments: boolean }

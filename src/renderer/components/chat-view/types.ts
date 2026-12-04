@@ -1,5 +1,6 @@
 import type { ReactNode, RefObject } from 'react'
 import type { HostQueueState } from '../../hooks/useHostQueue'
+import type { HostQueueActions } from './HostQueuePanel'
 import type { TraceEvent, SlashCmd, TurnDiffSnapshot } from '@shared/trace'
 import type {
   AgentModelRef,
@@ -62,6 +63,7 @@ export interface ChatViewProps {
   hostQueue?: HostQueueState
   /** D1: the release action for a held entry; absent means the panel stays read-only. */
   hostQueueRelease?: { releasingRunId: string | null; releaseError: string | null; release: (runId: string) => void }
+  hostQueueActions?: HostQueueActions
   /** C4: the restart offer for this session and the press that continues it once. */
   restartContinue?: import('../../hooks/useHostQueue').RestartContinueState
   sessionEvidenceGap?: { status: 'unavailable' | 'empty' | 'error'; detail: string; title?: string; retry?: () => void; retrying?: boolean } | null

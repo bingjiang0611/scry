@@ -26,6 +26,22 @@
       "why": "D5 倒回会改工作树，只能由持有 git 与检查点的宿主执行"
     },
     {
+      "channel": "agent:reorderQueuedRun",
+      "route": "new-op",
+      "op": "hostQueue",
+      "method": "reorderQueuedRun",
+      "path": "controls",
+      "why": "D1 队列在宿主：调序是一次带 receipt 的宿主写入，App 不能只改本地列表"
+    },
+    {
+      "channel": "agent:editQueuedRun",
+      "route": "new-op",
+      "op": "hostQueue",
+      "method": "editQueuedRun",
+      "path": "controls",
+      "why": "D1 改队列正文要替换宿主里待派发的载荷，只有宿主能做"
+    },
+    {
       "channel": "agent:releaseQueuedRun",
       "route": "new-op",
       "op": "checkpoints",

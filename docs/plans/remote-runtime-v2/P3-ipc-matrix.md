@@ -2,8 +2,8 @@
 
 本文件由 `node scripts/daemon-ipc-matrix.mjs --write` 从源码生成，`scripts/daemon-ipc-matrix.test.ts` 在漂移时失败。不要手工编辑；改 `scripts/daemon-ipc-routing.json` 后重新生成。
 
-- 生产特权 IPC channel：193 个（`src/main/**` 经 `handleTrusted` 注册，不含测试；含 `handle(` 参数名与 `sourceControl:${method}` 这类按表展开的注册）
-- 留在 main：69，一半 main 一半 daemon（`split`）：8，转发到现有 op：23，需要新增 op：93
+- 生产特权 IPC channel：195 个（`src/main/**` 经 `handleTrusted` 注册，不含测试；含 `handle(` 参数名与 `sourceControl:${method}` 这类按表展开的注册）
+- 留在 main：69，一半 main 一半 daemon（`split`）：8，转发到现有 op：23，需要新增 op：95
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 18 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 33 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
@@ -41,6 +41,7 @@
 | `agent:deleteSession` | new-op | `sessionLifecycle:deleteSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:detect` | new-op | `providerCatalog:detect` | providers | — | 本机要安装路径、版本与兼容判定；远程设备的 providers 元数据不变 |
 | `agent:detectFast` | new-op | `providerCatalog:detectFast` | providers | — | 快探测只给本机 |
+| `agent:editQueuedRun` | new-op | `hostQueue:editQueuedRun` | controls | — | D1 改队列正文要替换宿主里待派发的载荷，只有宿主能做 |
 | `agent:focusedRunSnapshot` | main | `—` | — | — | 按窗口焦点读取 main 持有的 daemon 订阅投影 |
 | `agent:focusRun` | main | `—` | — | — | 窗口级焦点书签 |
 | `agent:forkSession` | new-op | `sessionLifecycle:forkSession` | navigation | — | App 语义：没有 cwd 时用窗口当前工作区，空 cwd 会话照旧；设备的 sessionFork 要求非空 cwd，不复用 |
@@ -73,6 +74,7 @@
 | `agent:removeRecentFolder` | split | `projectStore:removeRecentFolder` | navigation | main: 窗口只发请求；删除由 daemon 执行并回新的最近目录列表 | 授权输入单一写者 |
 | `agent:renameProject` | new-op | `projectStore:renameProject` | navigation | — | 设备也读项目目录，必须单一写者 |
 | `agent:renameSession` | new-op | `sessionLifecycle:renameSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
+| `agent:reorderQueuedRun` | new-op | `hostQueue:reorderQueuedRun` | controls | — | D1 队列在宿主：调序是一次带 receipt 的宿主写入，App 不能只改本地列表 |
 | `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | C4 重启提示存在宿主：App 只问有没有待续做的后台任务 |
 | `agent:revealProject` | main | `—` | — | — | 原生 showItemInFolder |
 | `agent:rollbackRun` | new-op | `checkpoints:rollbackRun` | controls | — | D5 倒回会改工作树，只能由持有 git 与检查点的宿主执行 |

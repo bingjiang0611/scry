@@ -84,6 +84,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'run.queued':
+    case 'run.queue_edited':
     case 'run.queue_held':
     case 'run.queue_released': {
       applyQueueEvent(db, event)

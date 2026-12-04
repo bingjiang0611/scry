@@ -21,7 +21,7 @@ export function Composer({
   runControls, runControlCatalog, runControlsLoading = false, runControlsReason = null, input, composerScopeKey,
   sendBlockedReason = null, showSendBlockedReason = false, composerError = null, detectionIssue = null, detectionRetrying = false, onRetryDetection,
   submitting = false, sessionLoading = false, sessionCacheVisible = false, sessionEvidenceGap = null, busy,
-  queueWhileBusy = true, hostQueue, hostQueueRelease, restartContinue, draftAttachments, queuedPrompts, steerCapability = null, steerEvidenceByMessageId = new Map(),
+  queueWhileBusy = true, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, draftAttachments, queuedPrompts, steerCapability = null, steerEvidenceByMessageId = new Map(),
   steerInFlightMessageIds = new Set(), onSteerQueuedPrompt, editingQueuedId = null, movedQueuedId = null,
   onEditQueuedPrompt, onCancelQueuedPromptEdit, slashOpen: slashRequested, slashLoading, slashCmds, slashReason = null,
   slashSel, pendingQuestions = [], stopStates = {}, stopRequest, traceHealth,
@@ -155,7 +155,8 @@ export function Composer({
         {restartContinue !== undefined && <RestartNoteRow state={restartContinue} />}
         {hostQueue !== undefined && (
           <HostQueuePanel state={hostQueue} onRelease={hostQueueRelease?.release}
-            releasingRunId={hostQueueRelease?.releasingRunId} releaseError={hostQueueRelease?.releaseError} />
+            releasingRunId={hostQueueRelease?.releasingRunId} releaseError={hostQueueRelease?.releaseError}
+            actions={hostQueueActions} />
         )}
         <ComposerQueue
           queuedPrompts={queuedPrompts} steerEvidenceByMessageId={steerEvidenceByMessageId}

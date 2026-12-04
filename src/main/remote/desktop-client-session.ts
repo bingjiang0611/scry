@@ -152,7 +152,11 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
     const detail = canonicalJson({ cwd: input.context.cwd, providerId: input.context.providerId, ...(input.context.agentProfileId ? { agentProfileId: input.context.agentProfileId } : {}), prompt: input.prompt,
       ...(input.modelId ? { modelId: input.modelId } : {}), ...(input.modelProviderId ? { modelProviderId: input.modelProviderId } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}), ...(input.context.externalSessionId ? { resume: input.context.externalSessionId } : {}), ...(input.workspace ? { workspace: input.workspace } : {}), ...(attachmentEntries.length > 0 ? { attachments: attachmentEntries } : {}) })
     let response: unknown
-    try { response = await this.write(connectionIdValue, { op: 'submit', intentId: intent.intentId, detail }) }
+    try {
+      response = await this.write(connectionIdValue, {
+        op: 'submit', intentId: intent.intentId, detail, ...(input.mode === 'queue' ? { mode: 'queue' } : {})
+      })
+    }
     catch (error) {
       if (!isPreDispatchRejection(error)) {
         intent.failure = submitFailure(error)

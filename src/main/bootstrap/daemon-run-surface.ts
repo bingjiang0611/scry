@@ -189,7 +189,13 @@ export function createDaemonRunSurface(deps: DaemonRunSurfaceDeps): DaemonRunSur
       // A lost submit reply is reconciled inside runtime.start from the recorded receipt,
       // then bound and admitted like any other start; it is never submitted again.
       const prepared = await prepareSubmit(deps.transport, payload, context.cwd, payload.commandId?.trim() || intentId || randomUUID())
-      const receipt = await runtime.start({ ...prepared, context, userText: payload.prompt })
+      // D2: the mode travels to the daemon, which owns the dispatch decision. The App states the
+      // intent; the queue hold and the outbox decide what actually happens.
+      const receipt = await runtime.start({
+        ...prepared, context, userText: payload.prompt,
+        ...(payload.dispatchMode ? { dispatchMode: payload.dispatchMode } : {})
+      })
+
       // `bound: false` means the trace will not carry this id yet. Say so instead
       // of handing the view an id it cannot match.
       if (!receipt.bound) throw new Error('daemon_run_not_bound')

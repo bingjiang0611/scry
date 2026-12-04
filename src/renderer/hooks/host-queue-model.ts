@@ -7,6 +7,8 @@ export interface HostQueueItem {
   position: number
   positionLabel: string
   text: string
+  /** D1: the exact text when the host still holds it inline; edit and steer need it. */
+  promptText: string | null
   /** Why this entry is not moving on its own, or who queued it; null when neither applies. */
   note: string | null
 }
@@ -26,6 +28,7 @@ export function hostQueueItems(entries: readonly HostQueueEntry[]): HostQueueIte
       position: entry.position,
       positionLabel: HOST_QUEUE_COPY.position(entry.position),
       text: entry.promptPreview ?? HOST_QUEUE_COPY.noPrompt,
+      promptText: entry.promptText ?? null,
       note: notes.length > 0 ? notes.join(' · ') : null
     }
   })

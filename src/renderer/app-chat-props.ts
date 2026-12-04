@@ -40,6 +40,7 @@ export interface AppChatPropsContext {
   /** D1: what the host is holding for this session; undefined never mounts the panel. */
   hostQueue?: HostQueueState
   hostQueueRelease?: { releasingRunId: string | null; releaseError: string | null; release: (runId: string) => void }
+  hostQueueActions?: import('./components/chat-view/HostQueuePanel').HostQueueActions
   restartContinue?: import('./hooks/useHostQueue').RestartContinueState
   activeEvidenceGap: SessionEvidenceGap | null
   retryHistory?: () => void
@@ -89,7 +90,7 @@ export interface AppChatPropsContext {
 export function createAppChatProps(context: AppChatPropsContext): ComponentProps<typeof SessionChatView> {
   const { workspaceContext, workspaceSendLabel, workspaceBlockedReason, workspaceSetup, draftStore, draftKey, session, scrollRef, taRef, cwd, workspaceRoots, recent, integrations, switchingAgent,
     composerSubmitting, sessionLoading, activeSessionId, sendBlockedReason, sessionWorkspaceMissing, composerError, providerSendBlockedReason,
-    providerCompatibilityIssue, sessionCacheVisible, hostQueue, hostQueueRelease, restartContinue, activeEvidenceGap, retryHistory, draftAttachments, queuedPrompts, steerCapability,
+    providerCompatibilityIssue, sessionCacheVisible, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, activeEvidenceGap, retryHistory, draftAttachments, queuedPrompts, steerCapability,
     steerEvidenceByMessageId, editingQueuedPromptId, movedQueuedPromptId, slashOpen, slashLoading,
     slashCmds, slashReason, slashSel, focusedTurnRunId, chatNavigation, addPastedImages, addClipboardImage, pickSlash, send,
     stopRun, loadOlderTurns, historyOlderLoading, openTurnDiffReview, forkConversationTurn, openWorkspaceFile, selectChatAgent,
@@ -127,6 +128,7 @@ export function createAppChatProps(context: AppChatPropsContext): ComponentProps
     sessionCacheVisible,
     ...(hostQueue === undefined ? {} : { hostQueue }),
     ...(hostQueueRelease === undefined ? {} : { hostQueueRelease }),
+    ...(hostQueueActions === undefined ? {} : { hostQueueActions }),
     ...(restartContinue === undefined ? {} : { restartContinue }),
     sessionEvidenceGap: activeEvidenceGap ? { ...activeEvidenceGap, retry: retryHistory,
       retrying: activeEvidenceGap.status === 'error' && sessionLoading } : null,

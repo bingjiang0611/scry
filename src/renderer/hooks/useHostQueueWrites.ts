@@ -1,0 +1,107 @@
+import { useCallback, useMemo, useState } from 'react'
+import type { HostQueueActions } from '../components/chat-view/HostQueuePanel'
+import type { HostQueueState } from './useHostQueue'
+import { HOST_QUEUE_COPY } from '../constants/host-queue-copy'
+
+/**
+ * D1: the queue's own writes. Every one of them is a host call that answers with a receipt; the hook
+ * asks for a re-read afterwards instead of moving a local list, so the panel only ever shows what the
+ * host said. An entry whose text the host no longer holds inline says so instead of acting on a
+ * preview — editing a preview would silently truncate the user's message.
+ */
+export function useHostQueueWrites(input: {
+  state: HostQueueState
+  sessionId: string | null
+  /** Bumps the queue read after a write; the host is the source of the new order. */
+  refresh: () => void
+  /** Puts a queued entry's exact text in the composer so the normal send saves it back. */
+  beginEdit: (text: string) => void
+  /** Sends a queued entry's text into the live run; the queue entry is removed only after it lands. */
+  steerQueued: (runId: string, text: string) => Promise<boolean>
+  canSteer: boolean
+  setError: (message: string | null) => void
+}): HostQueueActions & { error: string | null } {
+  const { state, sessionId, refresh, beginEdit, steerQueued, canSteer, setError } = input
+  const [busyRunId, setBusyRunId] = useState<string | null>(null)
+  const [error, setLocalError] = useState<string | null>(null)
+
+  const fail = useCallback((message: string) => {
+    setLocalError(message)
+    setError(message)
+  }, [setError])
+
+  const entryText = useCallback((runId: string): string | null => {
+    if (state.status !== 'ready') return null
+    return state.items.find((item) => item.runId === runId)?.promptText ?? null
+  }, [state])
+
+  const order = useMemo(() => (state.status === 'ready' ? state.items.map((item) => item.runId) : []), [state])
+
+  const move = useCallback((runId: string, direction: -1 | 1) => {
+    if (!sessionId || order.length < 2) return
+    const from = order.indexOf(runId)
+    const to = from + direction
+    if (from < 0 || to < 0 || to >= order.length) return
+    const next = [...order]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved!)
+    const reorder = window.scry.reorderQueuedRun
+    if (typeof reorder !== 'function') { fail(HOST_QUEUE_COPY.stalePreload); return }
+    setLocalError(null)
+    setBusyRunId(runId)
+    void reorder({ sessionId, order: next }).then(
+      (answer) => {
+        setBusyRunId(null)
+        if (!answer.ok) { fail(HOST_QUEUE_COPY.writeRefused(answer.reason ?? '')); return }
+        setError(null)
+        refresh()
+      },
+      (reason: unknown) => { setBusyRunId(null); fail(HOST_QUEUE_COPY.writeRefused(reasonText(reason))) }
+    )
+  }, [sessionId, order, refresh, fail, setError])
+
+  const edit = useCallback((runId: string) => {
+    const text = entryText(runId)
+    if (text === null) { fail(HOST_QUEUE_COPY.editNeedsBody); return }
+    setLocalError(null)
+    setError(null)
+    beginEdit(text)
+  }, [entryText, beginEdit, fail, setError])
+
+  const steer = useCallback((runId: string) => {
+    const text = entryText(runId)
+    if (text === null) { fail(HOST_QUEUE_COPY.steerNeedsBody); return }
+    if (!canSteer) { fail(HOST_QUEUE_COPY.steerNeedsBody); return }
+    setLocalError(null)
+    setBusyRunId(runId)
+    void steerQueued(runId, text).then(
+      (landed) => {
+        setBusyRunId(null)
+        if (landed) refresh()
+      },
+      (reason: unknown) => { setBusyRunId(null); fail(reasonText(reason)) }
+    )
+  }, [entryText, canSteer, steerQueued, refresh, fail])
+
+  const remove = useCallback((runId: string) => {
+    setLocalError(null)
+    setBusyRunId(runId)
+    // R11: a queued entry has no process to stop, so the stop path cancels it and nothing else.
+    void window.scry.stop(runId).then(
+      (stopped) => {
+        setBusyRunId(null)
+        if (stopped === false) { fail(HOST_QUEUE_COPY.writeRefused('stop_rejected')); return }
+        setError(null)
+        refresh()
+      },
+      (reason: unknown) => { setBusyRunId(null); fail(reasonText(reason)) }
+    )
+  }, [refresh, fail, setError])
+
+  return { busyRunId, entryText, canSteer, move, edit, steer, remove, error }
+}
+
+function reasonText(reason: unknown): string {
+  if (reason instanceof Error) return reason.message
+  return typeof reason === 'string' ? reason : '未知原因'
+}

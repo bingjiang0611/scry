@@ -87,6 +87,27 @@ export interface RunReleaseQueuePayload {
   reason?: string
 }
 
+/**
+ * D1: the user reorders their own queue. The payload carries the whole order so the decision is a
+ * single comparison — either it names exactly the session's queued runs, or it is refused.
+ */
+export interface RunQueueReorderPayload {
+  sessionKey: string
+  order: string[]
+}
+
+/**
+ * D1: editing a queued message. The content is replaced, not appended: the run has not been
+ * dispatched, so the edited prompt is what the Provider will receive.
+ */
+export interface RunQueueEditPayload {
+  runId: string
+  promptPreview?: string
+  userTextPreview?: string
+  body?: PreparedBody
+  intentDetailSha256?: string
+}
+
 /** D5: a user asked to put the worktree back to a captured checkpoint. */
 export interface RunRollbackPayload {
   runId: string
@@ -251,6 +272,8 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'run.checkpoint_forgotten'; payload: RunCheckpointForgottenPayload })
   | (BaseCommand & { type: 'run.rollback'; payload: RunRollbackPayload })
   | (BaseCommand & { type: 'run.release_queue'; payload: RunReleaseQueuePayload })
+  | (BaseCommand & { type: 'run.queue_reorder'; payload: RunQueueReorderPayload })
+  | (BaseCommand & { type: 'run.queue_edit'; payload: RunQueueEditPayload })
   | (BaseCommand & { type: 'session.stop_subtasks'; payload: SessionStopSubtasksPayload })
   | (BaseCommand & { type: 'run.effect_result'; payload: RunEffectResultPayload })
   | (BaseCommand & { type: 'turn.record_delivery'; payload: TurnRecordDeliveryPayload })

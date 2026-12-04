@@ -19,7 +19,7 @@ import {
 } from './orchestrator-handlers'
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
 import { decideRunStop } from './orchestrator-stop'
-import { decideQueueRelease, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
+import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
 import {
   DEFAULT_PENDING_TTL_MS,
   LOCAL_USER_ACTOR,
@@ -210,6 +210,14 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
 
     case 'run.release_queue':
       return decideQueueRelease(cmd, view)
+
+    // D1: the queue is the user's, and it lives here. Reordering and editing are decisions with
+    // receipts, so two clients cannot disagree about what the queue holds.
+    case 'run.queue_reorder':
+      return decideQueueReorder(cmd, view)
+
+    case 'run.queue_edit':
+      return decideQueueEdit(cmd, view)
 
     case 'run.stop':
       return decideRunStop(cmd, view)

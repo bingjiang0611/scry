@@ -25,6 +25,8 @@ export const HOST_AUTHORITY_LOCAL_OPS: DaemonLocalOpTable = {
   // D5: the host's answer about a run's checkpoint, read before the App offers the rollback.
   'agent:runCheckpoint': { op: 'checkpoints', method: 'runCheckpoint', read: true },
   'agent:rollbackRun': { op: 'checkpoints', method: 'rollbackRun', read: false },
+  'agent:reorderQueuedRun': { op: 'hostQueue', method: 'reorderQueuedRun', read: false },
+  'agent:editQueuedRun': { op: 'hostQueue', method: 'editQueuedRun', read: false },
   'agent:restartNote': { op: 'restartNote', method: 'restartNote', read: true },
   'agent:continueAfterRestart': { op: 'restartNote', method: 'continueAfterRestart', read: false }
 }

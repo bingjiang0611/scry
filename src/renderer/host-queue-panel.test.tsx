@@ -8,7 +8,8 @@ import { HOST_QUEUE_COPY } from './constants/host-queue-copy'
 describe('HostQueuePanel', () => {
   it('renders the host order with position, text and the held note', () => {
     const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
-      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', note: HOST_QUEUE_COPY.held }
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, note: HOST_QUEUE_COPY.held }
     ] }} />)
     expect(html).toContain('第一条')
     expect(html).toContain(HOST_QUEUE_COPY.position(1))
@@ -35,8 +36,10 @@ describe('HostQueuePanel', () => {
 describe('host queue panel: releasing a held entry', () => {
   it('offers the action only for a held entry and calls back with its run id', () => {
     const held = { status: 'ready' as const, items: [
-      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', note: HOST_QUEUE_COPY.held },
-      { runId: 'b', position: 2, positionLabel: HOST_QUEUE_COPY.position(2), text: '第二条', note: null }
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, note: HOST_QUEUE_COPY.held },
+      { runId: 'b', position: 2, positionLabel: HOST_QUEUE_COPY.position(2), text: '第二条',
+        promptText: null, note: null }
     ] }
     const html = renderToStaticMarkup(<HostQueuePanel state={held} onRelease={() => {}} />)
     expect(html).toContain(HOST_QUEUE_COPY.releaseLabel(1))
@@ -51,10 +54,48 @@ describe('host queue panel: releasing a held entry', () => {
 
   it('shows the in-flight state and stays read-only with no handler', () => {
     const held = { status: 'ready' as const, items: [
-      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', note: HOST_QUEUE_COPY.held }
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, note: HOST_QUEUE_COPY.held }
     ] }
     expect(renderToStaticMarkup(<HostQueuePanel state={held} onRelease={() => {}} releasingRunId="a" />))
       .toContain(HOST_QUEUE_COPY.releasing)
     expect(renderToStaticMarkup(<HostQueuePanel state={held} />)).not.toContain(HOST_QUEUE_COPY.release)
+  })
+})
+
+// D1: the queue keeps the actions it had when it lived only in this window. They are host writes, so
+// they come from the caller; the panel never invents one.
+describe('HostQueuePanel actions', () => {
+  const actions = {
+    busyRunId: null,
+    entryText: (runId: string) => (runId === 'a' ? '第一条' : null),
+    canSteer: true,
+    move: () => undefined, edit: () => undefined, steer: () => undefined, remove: () => undefined
+  }
+
+  it('offers move, edit, steer and remove on every row when the host can act', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', promptText: '第一条', note: null }
+    ] }} actions={actions} />)
+    for (const label of [HOST_QUEUE_COPY.moveUp, HOST_QUEUE_COPY.moveDown, HOST_QUEUE_COPY.edit,
+      HOST_QUEUE_COPY.steer, HOST_QUEUE_COPY.remove]) {
+      expect(html).toContain(label)
+    }
+  })
+
+  it('keeps the first row from moving up and the last from moving down', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', promptText: '第一条', note: null }
+    ] }} actions={actions} />)
+    const up = html.slice(html.indexOf(HOST_QUEUE_COPY.moveUp) - 400, html.indexOf(HOST_QUEUE_COPY.moveUp))
+    expect(up).toContain('disabled')
+  })
+
+  it('says why a preview-only entry cannot be edited instead of hiding the action', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
+      { runId: 'b', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '预览', promptText: null, note: null }
+    ] }} actions={actions} />)
+    expect(html).toContain(HOST_QUEUE_COPY.editNeedsBody)
+    expect(html).toContain(HOST_QUEUE_COPY.edit)
   })
 })

@@ -38,12 +38,19 @@ export const hostQueueLocalOps: DaemonLocalOpGroup = (deps) => ({
     if (!sessionKey) return { resolved: false, entries: [] }
     const rows = reader.handle.db.prepare(
       `SELECT run_id AS runId, session_key AS sessionKey, lifecycle, queue_position AS queuePosition,
-              queue_held AS queueHeld, origin, intent_seq AS intentSeq, prompt_preview AS promptPreview
+              queue_held AS queueHeld, origin, intent_seq AS intentSeq, prompt_preview AS promptPreview,
+              body
          FROM orch_p_run
         WHERE session_key = ? AND lifecycle = 'queued'`
-    ).all(sessionKey) as (Omit<HostQueueRow, 'queueHeld'> & { queueHeld: number | null })[]
+    ).all(sessionKey) as (Omit<HostQueueRow, 'queueHeld' | 'promptText'> & { queueHeld: number | null; body: string | null })[]
     // The shared ordering decides the order, so the App and a device cannot disagree.
-    return { resolved: true, entries: hostQueueEntries(rows.map((row) => ({ ...row, queueHeld: row.queueHeld === 1 })), sessionKey) }
+    return {
+      resolved: true,
+      entries: hostQueueEntries(
+        rows.map((row) => ({ ...row, queueHeld: row.queueHeld === 1, promptText: inlinePromptText(row.body) })),
+        sessionKey
+      )
+    }
   }
 })
 
@@ -66,6 +73,82 @@ function readRequest(input: unknown): HostQueueRequest {
 }
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+/** Bound on the exact text handed back for editing: larger prompts stay preview-only. */
+const MAX_INLINE_PROMPT_TEXT = 16_384
+
+/** D1: the exact queued text when the host still holds it inline; anything else is not editable. */
+function inlinePromptText(body: unknown): string | null {
+  if (typeof body !== 'string') return null
+  try {
+    const parsed = JSON.parse(body) as { storage?: unknown; inline?: unknown }
+    if (parsed.storage !== 'inline' || typeof parsed.inline !== 'string') return null
+    return parsed.inline.length > 0 && parsed.inline.length <= MAX_INLINE_PROMPT_TEXT ? parsed.inline : null
+  } catch { return null }
+}
+
+/** D1: the shared shape both queue-edit and queue-reorder answer with. */
+type QueueWriteResult = { ok: true } | { ok: false; reason: string }
+
+function executeQueueCommand(
+  deps: { orchestrationReader?: () => unknown },
+  command: { type: string; commandId: string; actor: string; scope: string; at: number; payload: Record<string, unknown> }
+): QueueWriteResult {
+  const sink = deps.orchestrationReader?.()
+  if (!sink || typeof sink !== 'object' || !('execute' in sink)) {
+    return { ok: false, reason: 'orchestration_unavailable' }
+  }
+  const payload = command.payload
+  const result = (sink as unknown as { execute: (input: unknown) => { kind: string; reason?: string } }).execute({
+    ...command, payload, payloadSha256: sha256Hex(canonicalJson(payload))
+  })
+  return result.kind === 'rejected' ? { ok: false, reason: result.reason ?? 'queue_write_rejected' } : { ok: true }
+}
+
+/**
+ * D1: reordering and editing the user's queue are host writes, not renderer state. Both carry the
+ * exact run ids they act on and answer with a receipt; the App re-reads the queue afterwards rather
+ * than assuming the write landed.
+ */
+export const queueEditLocalOps: DaemonLocalOpGroup = (deps) => ({
+  'agent:reorderQueuedRun': async (input: unknown): Promise<QueueWriteResult> => {
+    const value = (input ?? {}) as { sessionId?: unknown; order?: unknown }
+    if (typeof value.sessionId !== 'string' || value.sessionId.length === 0 || value.sessionId.length > 512) {
+      throw new Error('invalid_session_id')
+    }
+    if (!Array.isArray(value.order) || value.order.length > 200 ||
+        value.order.some((runId) => typeof runId !== 'string' || !RUN_ID.test(runId))) {
+      throw new Error('invalid_order')
+    }
+    const reader = deps.orchestrationReader?.()
+    if (!reader) throw new Error('orchestration_unavailable')
+    const bound = findNativeSession(reader as never, { sessionId: value.sessionId, provider: 'legacy_unknown', profile: null, cwd: undefined })
+    const own = bound ? undefined : (reader as { getSession?: (key: string) => { sessionKey: string } | undefined }).getSession?.(value.sessionId)
+    const sessionKey = bound?.sessionKey ?? own?.sessionKey
+    if (!sessionKey) return { ok: false, reason: 'unknown_session' }
+    return executeQueueCommand(deps, {
+      type: 'run.queue_reorder', commandId: `reorder:${sessionKey}:${Date.now()}`, actor: 'system', scope: 'system',
+      at: Date.now(), payload: { sessionKey, order: value.order as string[] }
+    })
+  },
+  'agent:editQueuedRun': async (input: unknown): Promise<QueueWriteResult> => {
+    const value = (input ?? {}) as { runId?: unknown; prompt?: unknown }
+    if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) throw new Error('invalid_run_id')
+    if (typeof value.prompt !== 'string' || value.prompt.length === 0 || value.prompt.length > 100_000) {
+      throw new Error('invalid_prompt')
+    }
+    const bytes = Buffer.byteLength(value.prompt, 'utf8')
+    return executeQueueCommand(deps, {
+      type: 'run.queue_edit', commandId: `queue-edit:${value.runId}:${Date.now()}`, actor: 'system', scope: 'system',
+      at: Date.now(),
+      payload: {
+        runId: value.runId,
+        promptPreview: value.prompt,
+        userTextPreview: value.prompt,
+        body: { storage: 'inline', sha256: sha256Hex(Buffer.from(value.prompt, 'utf8')), bytes, inline: value.prompt }
+      }
+    })
+  }
+})
 
 /**
  * D1: a stop holds the queue, so the queue needs an explicit "go" to resume. The op carries only a run

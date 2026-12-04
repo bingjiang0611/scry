@@ -293,3 +293,74 @@ it('R11: stopping a queued run cancels that run and leaves its siblings queued',
     rmSync(userData, { recursive: true, force: true })
   }
 })
+
+// D1: the queue panel's writes are host decisions with receipts. Reordering names the whole list, so
+// a stale client cannot drop or invent an entry; editing replaces the text the Provider will receive.
+it('D1: reordering writes the whole order and refuses a stale list', () => {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-d1-reorder-'))
+  try {
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
+    try {
+      expect(sink.execute(submit({ commandId: 'o1', runId: 'run-live', claimMode: 'immediate' })).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'o2', runId: 'run-a', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'o3', runId: 'run-b', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.getRun('run-a')).toMatchObject({ queuePosition: 1 })
+      expect(sink.getRun('run-b')).toMatchObject({ queuePosition: 2 })
+
+      const reorder = (commandId: string, order: string[]) => {
+        const payload = { sessionKey: 'sess-d1', order }
+        return sink.execute({
+          type: 'run.queue_reorder', commandId, actor: PEER_A, scope: 'local', at: 1_700_000_000_100,
+          payload, payloadSha256: sha256Hex(canonicalJson(payload))
+        })
+      }
+      expect(reorder('r1', ['run-b', 'run-a']).kind).toBe('accepted')
+      expect(sink.getRun('run-b')).toMatchObject({ queuePosition: 1 })
+      expect(sink.getRun('run-a')).toMatchObject({ queuePosition: 2 })
+      // A list that is not exactly the queued set is refused, not partially applied.
+      expect(reorder('r2', ['run-b']).kind).toBe('rejected')
+      expect(reorder('r3', ['run-b', 'run-a', 'run-ghost']).kind).toBe('rejected')
+      expect(sink.getRun('run-b')).toMatchObject({ queuePosition: 1 })
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+    } finally {
+      sink.close()
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+it('D1: editing a queued run replaces the prompt the worker will dispatch', () => {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-d1-edit-'))
+  try {
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
+    try {
+      expect(sink.execute(submit({ commandId: 'e1', runId: 'run-live', claimMode: 'immediate' })).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'e2', runId: 'run-edit', claimMode: 'queued' })).kind).toBe('accepted')
+      const prompt = '改过的正文'
+      const body = { storage: 'inline' as const, sha256: sha256Hex(Buffer.from(prompt, 'utf8')), bytes: Buffer.byteLength(prompt), inline: prompt }
+      const payload = { runId: 'run-edit', promptPreview: prompt, userTextPreview: prompt, body }
+      expect(sink.execute({
+        type: 'run.queue_edit', commandId: 'e3', actor: PEER_A, scope: 'local', at: 1_700_000_000_100,
+        payload, payloadSha256: sha256Hex(canonicalJson(payload))
+      }).kind).toBe('accepted')
+      expect(sink.getRun('run-edit')?.promptPreview).toBe(prompt)
+      // The outbox payload is what the worker hands to the Provider; a stale copy would send the
+      // text the user replaced.
+      const row = sink.handle.db.prepare("SELECT payload FROM orch_outbox WHERE run_id = 'run-edit'").get() as { payload: string }
+      expect(JSON.parse(row.payload)).toMatchObject({ body: { storage: 'inline', inline: prompt } })
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+
+      // A dispatched run is not editable: its prompt was already sent.
+      expect(sink.execute(effect('e-dispatch', 'run-edit', 'dispatched', 1_700_000_000_200)).kind).toBe('accepted')
+      expect(sink.execute({
+        type: 'run.queue_edit', commandId: 'e4', actor: PEER_A, scope: 'local', at: 1_700_000_000_300,
+        payload, payloadSha256: sha256Hex(canonicalJson(payload))
+      }).kind).toBe('rejected')
+    } finally {
+      sink.close()
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true })
+  }
+})

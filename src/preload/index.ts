@@ -188,6 +188,11 @@ const api = {
     ipcRenderer.invoke('agent:setCwd', ...(clearIfMissing ? [dir, true] : [dir])),
   // D1: the host's queue for one session, in the order it will dispatch them.
   hostQueue: (request: HostQueueRequest): Promise<HostQueueAnswer> => ipcRenderer.invoke('agent:hostQueue', request),
+  // D1: the user's queue is the host's. Reorder sends the whole order; edit replaces the queued text.
+  reorderQueuedRun: (request: { sessionId: string; order: string[] }): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke('agent:reorderQueuedRun', request),
+  editQueuedRun: (request: { runId: string; prompt: string }): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke('agent:editQueuedRun', request),
   // D5: whether the host can still roll this run back, with its own reason when it cannot.
   runCheckpoint: (runId: string): Promise<{ available: boolean; reason?: string }> =>
     ipcRenderer.invoke('agent:runCheckpoint', runId),
