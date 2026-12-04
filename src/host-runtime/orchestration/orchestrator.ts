@@ -153,6 +153,11 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
         events.push(makeEvent(cmd, events.length, { ...dispatchFields, type: 'run.dispatched' }))
       }
       const boundedPendingTtlMs = Math.min(Math.max(1, p.pendingTtlMs ?? DEFAULT_PENDING_TTL_MS), DEFAULT_PENDING_TTL_MS)
+      // D1: a session's user queue is not a dispatch with a deadline. The claim mode says so, not the
+      // branch the submit happened to take: a `queued` claim that arrived while the session was idle
+      // went down the immediate path and still got the 60 second deadline, which voided the entry.
+      // A claim without a session has no queue to wait in, so the pending TTL still applies to it.
+      const isUserQueueEntry = p.claimMode === 'queued' && Boolean(p.sessionKey)
       const effect = makeEffect(cmd, 0, {
         kind: 'provider.run.start',
         runId: p.runId,
@@ -163,7 +168,7 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
         state: p.shadowOnly || p.historicalBackfill ? 'done' : 'pending',
         // D1: a queued turn is the user's queue, not a pending dispatch. The TTL exists to void a
         // dispatch nobody will claim; the queue may legitimately wait minutes, so it has no deadline.
-        expiresAt: p.shadowOnly || p.historicalBackfill || isImmediate || queueDecision === 'queued'
+        expiresAt: p.shadowOnly || p.historicalBackfill || isImmediate || isUserQueueEntry
           ? null
           : cmd.at + boundedPendingTtlMs,
         leaseOwner: p.shadowOnly ? 'shadow:no-dispatch' : p.historicalBackfill ? 'historical:no-dispatch' : null,

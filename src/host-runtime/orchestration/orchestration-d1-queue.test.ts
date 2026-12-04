@@ -173,6 +173,56 @@ it('D1: two waiting entries do not block each other — the head dispatches, the
   }
 })
 
+// D1: the slot the panel shows is "where this entry sits in the queue now". The head leaving for a
+// dispatch did not renumber the rows behind it, so a three-entry queue showed 2 and 3 with nobody at 1.
+it('D1: dispatching the head renumbers the entries behind it', () => {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-d1-renumber-'))
+  try {
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
+    try {
+      expect(sink.execute(submit({ commandId: 'n1', runId: 'run-live', claimMode: 'immediate' })).kind).toBe('accepted')
+      expect(sink.execute(effect('n-dispatch', 'run-live', 'dispatched', 1_700_000_000_010)).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'n2', runId: 'run-first', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'n3', runId: 'run-second', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.getRun('run-first')).toMatchObject({ queuePosition: 1 })
+      expect(sink.getRun('run-second')).toMatchObject({ queuePosition: 2 })
+
+      // The head takes the live slot; the queue now starts at 1 again.
+      expect(sink.execute(effect('n-dispatch-first', 'run-first', 'dispatched', 1_700_000_000_020)).kind).toBe('accepted')
+      expect(sink.getRun('run-first')?.lifecycle).toBe('dispatched')
+      expect(sink.getRun('run-second')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
+    } finally {
+      sink.close()
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+// D1: "用户排的队在重启后保留（不受 pending 的 60 秒 TTL 约束）". A `queued` claim that arrived while the
+// session was idle took the immediate branch and still got the 60 second deadline, so a queue entry
+// created on an idle session was voided a minute later.
+it('D1: a queued submit on an idle session carries no pending deadline', () => {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-d1-idle-ttl-'))
+  try {
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
+    try {
+      expect(sink.execute(submit({ commandId: 'i1', runId: 'run-idle-queued', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.getRun('run-idle-queued')?.lifecycle).not.toBe('queued')
+      const row = sink.handle.db
+        .prepare("SELECT expires_at FROM orch_outbox WHERE run_id = 'run-idle-queued'")
+        .get() as { expires_at: number | null } | undefined
+      expect(row?.expires_at ?? null).toBeNull()
+      // And it is not voided an hour later either.
+      expect(voidExpiredEffects(sink.handle.db, 1_700_000_000_000 + 3_600_000).map((r) => r.runId)).not.toContain('run-idle-queued')
+    } finally {
+      sink.close()
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
 it('R11: cancelling a held head makes its released sibling the next start', () => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'scry-r11-held-head-'))
   const sink = EventSink.open({ userDataDir, authorizedActors: [PEER_A] })
@@ -225,8 +275,10 @@ it('R11: stopping a queued run cancels that run and leaves its siblings queued',
       })
       expect(stopped).toMatchObject({ kind: 'accepted' })
       expect(sink.getRun('run-first')?.lifecycle).toBe('cancelled')
-      // The sibling keeps its place and is not held: the stop only ever named one run.
-      expect(sink.getRun('run-second')).toMatchObject({ lifecycle: 'queued', queuePosition: 2 })
+      // The sibling keeps its place in line (it is now the head) and is not held: the stop only ever
+      // named one run. The slot moves up because D1 states the queue as it stands now, not as it was
+      // when each entry arrived — this assertion previously pinned the un-renumbered slot 2.
+      expect(sink.getRun('run-second')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
       expect(sink.getRun('run-second')?.queueHeld ?? false).toBe(false)
       // Nothing left to stop for a run that never started, so no stop effect is queued for it.
       const stopEffects = sink.handle.db

@@ -197,6 +197,39 @@ export function retryableReject(reason: RetryableRejectionReason): DecisionResul
   return { kind: 'rejected', reason, sticky: false, writeReceipt: false }
 }
 
+/**
+ * D1: the panel shows where an entry sits *now*. When the head of the queue leaves — dispatched,
+ * cancelled — the rows behind it move up, so the host re-announces their slot. `run.queued` is that
+ * announcement: it states "this run sits at slot N" and leaves an already-queued run queued, so
+ * renumbering never re-queues anything. Without it a three-entry queue showed 2 and 3 with nobody at 1.
+ */
+export function renumberedQueueEvents(
+  cmd: OrchestrationCommand,
+  removedRunId: string,
+  sessionKey: string | null,
+  view: OrchestratorReadView,
+  startIndex = 0
+): PendingOrchestrationEvent[] {
+  if (!sessionKey) return []
+  const remaining = (view.listQueuedRuns?.(sessionKey) ?? []).filter((run) => run.runId !== removedRunId)
+  const events: PendingOrchestrationEvent[] = []
+  remaining.forEach((run, index) => {
+    const position = index + 1
+    if (run.queuePosition === position) return
+    events.push(
+      makeEvent(cmd, startIndex + events.length, {
+        type: 'run.queued',
+        stream: `run:${run.runId}`,
+        sessionKey: run.sessionKey,
+        runId: run.runId,
+        cwd: run.cwd,
+        payload: { runId: run.runId, queuePosition: position, renumbered: true }
+      })
+    )
+  })
+  return events
+}
+
 export function decideRunEffectResult(
   cmd: Extract<OrchestrationCommand, { type: 'run.effect_result' }>,
   view: OrchestratorReadView
@@ -238,12 +271,16 @@ export function decideRunEffectResult(
     case 'dispatched': {
       if (!canTransitionRun(run.lifecycle, 'dispatched')) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
       events.push(makeEvent(cmd, 0, { ...common, type: 'run.dispatched', payload: { runId: run.runId } }))
+      const renumbered = renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length)
+      events.push(...renumbered)
       return acceptDecision(cmd, events, [], { runId: run.runId, lifecycle: 'dispatched' })
     }
     case 'admitted_and_dispatched': {
       if (!canTransitionRun(run.lifecycle, 'admitted')) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
       events.push(makeEvent(cmd, 0, { ...common, type: 'run.admitted', payload: { runId: run.runId } }))
       events.push(makeEvent(cmd, 1, { ...common, type: 'run.dispatched', payload: { runId: run.runId } }))
+      // D1: the head left the queue for the live slot; the rows behind it move up a place.
+      events.push(...renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length))
       return acceptDecision(cmd, events, [], { runId: run.runId, lifecycle: 'dispatched' })
     }
     case 'session_bound': {
