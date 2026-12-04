@@ -58,6 +58,8 @@ export function recordProviderSessionSynced(
   }
 ): void {
   const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
+  // A write with no identity would touch every row of the Provider: refuse it instead.
+  if (input.key === undefined && !input.sessionKey && !input.nativeSessionId) return
   if (input.key !== undefined) {
     db.prepare(
       `UPDATE orch_provider_session
@@ -87,6 +89,9 @@ export function readProviderSessionSynced(
   db: SqliteDb,
   input: { sessionKey?: string | null; nativeSessionId?: string | null; provider?: string | null }
 ): number | null {
+  // Without a session identity the query would widen to every row of the Provider, and the answer
+  // would be another conversation's cursor. "No identity" is "no cursor", never the global maximum.
+  if (!input.sessionKey && !input.nativeSessionId) return null
   const row = db.prepare(
     `SELECT MAX(synced_through_ordinal) AS synced FROM orch_provider_session
      WHERE (? IS NULL OR session_key = ?) AND (? IS NULL OR native_session_id = ?)

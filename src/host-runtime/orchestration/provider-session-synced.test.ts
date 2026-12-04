@@ -35,6 +35,20 @@ describe('F: the Provider session handoff cursor', () => {
     }
   })
 
+  it('refuses a write with no identity instead of touching every row', () => {
+    const { sink, userData } = open()
+    try {
+      recordProviderSessionSynced(sink.handle.db, {
+        sessionKey: 'native:abc', nativeSessionId: 'native-1', provider: 'qoder', syncedThroughOrdinal: 4
+      })
+      recordProviderSessionSynced(sink.handle.db, { provider: 'qoder', syncedThroughOrdinal: 99 })
+      expect(readProviderSessionSynced(sink.handle.db, { nativeSessionId: 'native-1' })).toBe(4)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
   it('can address the row by conversation and native session when the pool key is unknown', () => {
     const { sink, userData } = open()
     try {
@@ -44,6 +58,12 @@ describe('F: the Provider session handoff cursor', () => {
       expect(readProviderSessionSynced(sink.handle.db, { nativeSessionId: 'native-1', provider: 'qoder' })).toBe(7)
       // The same native id under another Provider is a different session: nothing recorded there.
       expect(readProviderSessionSynced(sink.handle.db, { nativeSessionId: 'native-1', provider: 'codex' })).toBeNull()
+      // No identity at all must not widen to the Provider's other conversations.
+      recordProviderSessionSynced(sink.handle.db, {
+        sessionKey: 'native:other', nativeSessionId: 'other-1', provider: 'qoder', syncedThroughOrdinal: 12
+      })
+      expect(readProviderSessionSynced(sink.handle.db, { sessionKey: null, nativeSessionId: null, provider: 'qoder' }))
+        .toBeNull()
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

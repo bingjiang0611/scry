@@ -96,6 +96,8 @@ export const handoffCursorLocalOps: DaemonLocalOpGroup = (deps) => ({
     })
     const own = bound ? undefined : (reader as { getSession?: (key: string) => { sessionKey: string } | undefined }).getSession?.(value.sessionId)
     const sessionKey = bound?.sessionKey ?? own?.sessionKey ?? null
+    const nativeSessionId = (value.nativeSessionId as string | undefined) ?? null
+    if (nativeSessionId === null && sessionKey === null) return { resolved: false, syncedThroughOrdinal: null }
     const syncedThroughOrdinal = readProviderSessionSynced(db as never, {
       sessionKey,
       nativeSessionId: (value.nativeSessionId as string | undefined) ?? null,
