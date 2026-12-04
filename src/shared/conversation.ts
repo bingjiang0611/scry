@@ -267,7 +267,13 @@ export function conversationCoverage(conversation: Pick<Conversation, 'turns' | 
 export function planConversationContinuation(
   conversation: Conversation,
   target: ConversationTarget,
-  snapshotRefs?: readonly ConversationItemRef[]
+  snapshotRefs?: readonly ConversationItemRef[],
+  /**
+   * F: a native session that already holds this conversation through `syncedThroughOrdinal` only
+   * needs the turns after it. Membership cannot express that — a replaced session keeps no record of
+   * what it was given — so the ordinal bound is the authority when it is supplied.
+   */
+  syncedThroughOrdinal?: number | null
 ): ConversationContinuation {
   if (conversation.deletion) return { kind: 'blocked', reason: '统一对话正在删除或已删除，不能恢复执行' }
   if (conversation.fork && conversation.fork.status !== 'accepted') return { kind: 'blocked', reason: conversation.fork.reason ?? '原生分支尚未确认，不能发送或重试创建' }
@@ -281,7 +287,12 @@ export function planConversationContinuation(
     candidate.nativeSessionId !== undefined && candidate.retiredReason === undefined &&
     sameConversationTarget(candidate, target))
   const covered = new Set(binding ? conversationCoverage(conversation, binding.id).map(conversationItemKey) : [])
-  const missingItems = conversationContextItems(conversation, snapshotRefs)
+  // The bound is applied to turns, not to item keys: two structurally identical messages can hash to
+  // the same key, so key filtering cannot say which turn an item came from.
+  const scoped = syncedThroughOrdinal === null || syncedThroughOrdinal === undefined
+    ? conversation
+    : { ...conversation, turns: conversation.turns.filter((turn) => turn.ordinal > syncedThroughOrdinal) }
+  const missingItems = conversationContextItems(scoped, snapshotRefs)
     .filter((item) => !covered.has(conversationItemKey(item)))
   return binding?.nativeSessionId !== undefined
     ? { kind: 'resume', bindingId: binding.id, nativeSessionId: binding.nativeSessionId, missingItems }

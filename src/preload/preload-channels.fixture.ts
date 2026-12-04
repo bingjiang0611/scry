@@ -95,6 +95,7 @@ export const invokeChannels = {
   restartNote: 'agent:restartNote',
   continueAfterRestart: 'agent:continueAfterRestart',
   runCheckpoint: 'agent:runCheckpoint',
+  handoffCursor: 'agent:handoffCursor',
   reorderQueuedRun: 'agent:reorderQueuedRun',
   editQueuedRun: 'agent:editQueuedRun',
   rollbackRun: 'agent:rollbackRun',

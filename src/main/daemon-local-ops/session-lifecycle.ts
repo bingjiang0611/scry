@@ -21,6 +21,7 @@ export const SESSION_LIFECYCLE_FORWARDS: DaemonForwardTable = {}
 // `unsupported_op` to a channel main had already forwarded.
 export const HOST_AUTHORITY_LOCAL_OPS: DaemonLocalOpTable = {
   'agent:hostQueue': { op: 'hostQueue', method: 'hostQueue', read: true },
+  'agent:handoffCursor': { op: 'handoffCursor', method: 'handoffCursor', read: true },
   'agent:releaseQueuedRun': { op: 'checkpoints', method: 'releaseQueuedRun', read: false },
   // D5: the host's answer about a run's checkpoint, read before the App offers the rollback.
   'agent:runCheckpoint': { op: 'checkpoints', method: 'runCheckpoint', read: true },

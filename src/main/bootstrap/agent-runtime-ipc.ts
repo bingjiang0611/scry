@@ -48,6 +48,11 @@ export function registerAgentRuntimeHandlers({
   handleTrusted('agent:hostQueue', async (_e, request: unknown) => {
     return await daemon.localOp({ op: 'hostQueue', method: 'hostQueue', args: [hostQueueRequest(request)], read: true })
   })
+  // F: how much of the conversation this session was already given. A read; the handoff uses it to
+  // send only the delta after a Provider switch or a failed native resume.
+  handleTrusted('agent:handoffCursor', async (_e, request: unknown) => {
+    return await daemon.localOp({ op: 'handoffCursor', method: 'handoffCursor', args: [request], read: true })
+  })
   // D5: whether this run still has a checkpoint. A read, so the App neither guesses nor offers a
   // rollback the host will refuse; the rollback op still re-checks before rewriting anything.
   handleTrusted('agent:runCheckpoint', async (_e, runId: unknown) => {

@@ -15,7 +15,7 @@ import { billingLocalOps } from './local-ops/billing'
 import { pairingLocalOps } from './local-ops/pairing'
 import { backgroundServiceLocalOps } from './local-ops/background-service'
 import { checkpointLocalOps } from './local-ops/checkpoints'
-import { hostQueueLocalOps, queueEditLocalOps, queueReleaseLocalOps } from './local-ops/host-queue'
+import { handoffCursorLocalOps, hostQueueLocalOps, queueEditLocalOps, queueReleaseLocalOps } from './local-ops/host-queue'
 import { restartNoteLocalOps } from './local-ops/restart-note'
 import { hostMetricsLocalOps } from './local-ops/host-metrics'
 
@@ -73,6 +73,7 @@ export function daemonLocalEndpoint(endpointDeps: DaemonLocalEndpointDeps): Loca
       ...hostQueueLocalOps(deps),
       ...queueReleaseLocalOps(deps),
       ...queueEditLocalOps(deps),
+      ...handoffCursorLocalOps(deps),
       ...restartNoteLocalOps(deps),
       ...hostMetricsLocalOps(deps),
       ...deps.terminal.localOps

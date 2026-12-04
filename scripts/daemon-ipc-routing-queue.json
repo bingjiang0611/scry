@@ -10,6 +10,14 @@
       "path": "navigation"
     },
     {
+      "channel": "agent:handoffCursor",
+      "route": "new-op",
+      "op": "handoffCursor",
+      "method": "handoffCursor",
+      "path": "navigation",
+      "why": "F 增量交接：已同步到的轮次在宿主，App 只在换 Provider 时读它"
+    },
+    {
       "channel": "agent:runCheckpoint",
       "route": "new-op",
       "op": "checkpoints",

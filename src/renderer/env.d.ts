@@ -56,6 +56,7 @@ type OptionalBridgeMethod =
   | 'runCheckpoint'
   // D1: added with the host-authoritative queue writes.
   | 'reorderQueuedRun'
+  | 'handoffCursor'
   | 'editQueuedRun'
 type RendererScryApi = Omit<ScryApi, OptionalBridgeMethod> & Partial<Pick<ScryApi, OptionalBridgeMethod>> & {
   /** Added by the native Steer bridge; optional keeps stale dev preload failures explicit in the UI. */

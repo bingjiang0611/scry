@@ -281,6 +281,16 @@
         "local"
       ]
     },
+    "handoffCursor": {
+      "path": "navigation",
+      "request": "{ op:'handoffCursor', method:'handoffCursor', args:[{ sessionId, providerId?, nativeSessionId? }] }",
+      "response": "该会话已交接到的最高轮次（syncedThroughOrdinal），没有游标时为 null；resolved 表示宿主是否认识这个会话",
+      "authorize": "本机 grant；只读，不授权任何写",
+      "why": "F 增量交接：游标在宿主，App 换 Provider 或原生续接失败时只补增量",
+      "scopes": [
+        "local"
+      ]
+    },
     "hostQueue": {
       "path": "hostQueue",
       "request": "{ op:'hostQueue', method:'hostQueue', args:[{ sessionId, providerId?, agentProfileId?, cwd? }] }",

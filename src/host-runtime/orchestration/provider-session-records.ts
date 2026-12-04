@@ -41,6 +41,42 @@ export function recordProviderSessionReleased(
   ).run(at, reason, at, key)
 }
 
+/**
+ * F: how much of the conversation this Provider session has already been given. Only ever moves
+ * forward: a later handoff that carried fewer turns does not un-send what an earlier one delivered.
+ */
+export function recordProviderSessionSynced(
+  db: SqliteDb,
+  input: { key: string; syncedThroughOrdinal: number }
+): void {
+  db.prepare(
+    `UPDATE orch_provider_session
+     SET synced_through_ordinal = MAX(COALESCE(synced_through_ordinal, 0), ?)
+     WHERE key = ?`
+  ).run(Math.max(0, Math.trunc(input.syncedThroughOrdinal)), input.key)
+}
+
+/**
+ * F: the highest ordinal this session was already given, across every row for the conversation.
+ * NULL means no cursor: the handoff hands over the whole visible history, as it did before.
+ */
+export function readProviderSessionSynced(
+  db: SqliteDb,
+  input: { sessionKey?: string | null; nativeSessionId?: string | null; provider?: string | null }
+): number | null {
+  const row = db.prepare(
+    `SELECT MAX(synced_through_ordinal) AS synced FROM orch_provider_session
+     WHERE (? IS NULL OR session_key = ?) AND (? IS NULL OR native_session_id = ?)
+       AND (? IS NULL OR provider = ?)`
+  ).get(
+    input.sessionKey ?? null, input.sessionKey ?? null,
+    input.nativeSessionId ?? null, input.nativeSessionId ?? null,
+    input.provider ?? null, input.provider ?? null
+  ) as { synced: number | null } | undefined
+  const synced = row?.synced
+  return typeof synced === 'number' ? synced : null
+}
+
 export interface ProviderSessionRow {
   key: string
   provider: string
