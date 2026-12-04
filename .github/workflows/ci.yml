@@ -49,8 +49,8 @@ jobs:
       - name: Main import boundary (strict)
         run: node scripts/main-import-boundary.mjs --strict
       # The App (main, daemon, host-runtime, shared, preload, renderer) must not import the
-      # recorder paths src/core/turn-recorder or src/cli. Both left for
-      # bingjiang0611/scry-turn-recorder, so this stays as a regression guard.
+      # deleted recorder trees `src/core/turn-recorder` and `src/cli`. The standalone recorder
+      # CLI now lives in bingjiang0611/scry-turn-recorder, so this stays as a regression guard.
       - name: App import boundary
         run: npm run check:app-boundary
       - name: Harness binding checks

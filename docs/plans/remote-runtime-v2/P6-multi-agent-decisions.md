@@ -28,7 +28,7 @@
 | D14 | 术语 | 委派任务、子会话、发起者（actor）、代表的用户（principal）；实现提交里补进 GLOSSARY，本草案不改 | — |
 | D15 | Agent 发起 run 的仓库配置（B2） | 子 run 的仓库配置指纹（MCP、Hook、plugin、Provider 项目设置）必须等于同一 Provider、同一 canonical cwd 上最近一次**用户发起**的 run 授权的指纹；没有或不同即 `trust_gate_rejected`，fail closed。只收紧 Agent 发起的 run；用户 run 的 2026-09-21 自动授权不变（`mcp-execution-trust.ts:813-824`、`bootstrap/trust.ts:216-226`）。工作树不算新的首次授权。`scry init` 改 Hook 配置后，Agent 子任务被拒，直到用户运行一次 | security §S3 |
 | D16 | 凭据（B3） | 从不进 argv 与环境变量。做不到的 Provider unavailable，不退回。绑定 run，run 结束即撤销，不设空闲过期 | security §S4 |
-| D17 | 子会话首轮的统计（E2） | 不改 recorder 合同，Recorder Core 不动；「用户轮次」统计按编排 `author` 关联排除 | evidence §E |
+| D17 | 子会话首轮的统计（E2） | 不改 turn record 合同；「用户轮次」统计按编排 `author` 关联排除 | evidence §E |
 | D18 | 停止（B5） | `stop_requested` 在决策与复核中都算 `caller_not_active`；会话级「停止全部子任务」，只接受 peer；级联靠子 run 的 `parent_run_id`，不读可能已裁剪的父 run 行 | tools §6.3 |
 | D19 | 等待（B6） | 等待按状态版本边沿触发（cursor）；读工具限速；子任务等用户超过上限即 `unavailable(interaction_timeout)` | tools §5.1 |
 | D20 | 幂等（L1、L3） | 委派必须带 `clientRequestId`；命令 id 的哈希含 `actor_run_id`。理由见 tools §5.1 | tools §5.1 |
@@ -38,7 +38,7 @@
 | D24 | 证据（评审 E1、E3、S7） | 摘要继承归档的质量，最后一条消息为空即 `unavailable`；用量各质量并列，不合成；同一工作区并行写时文件足迹与提交归属标 `partial`/`inferred` | evidence §E |
 | D25 | 编排连接失败（评审 S8） | 工具显示 unavailable，run 继续 | 草案 §3.2 |
 | D26 | 工期 | 第一切片 9–11 周，在 P4（及 P4 要求的 S3）之后 | plan §W |
-| D27 | scry 命令行与记录格式 | 维护者决定暂不做「第 1 步」（App 发起的 run 由 daemon 直接写记录、绕过 Hook 与命令行）。P4–P6 不改 scry 命令行、其命令与记录格式 | 草案 §1 |
+| D27 | 记录格式 | 维护者决定暂不做「第 1 步」（App 发起的 run 由 daemon 直接写记录、绕过 Hook 与命令行），独立记录器 CLI 已迁到 `bingjiang0611/scry-turn-recorder`。P4–P6 不改 turn record 合同的字段与记录格式 | 草案 §1 |
 
 ### 9.2 维护者同意（AGENTS §3，2026-11-19）
 

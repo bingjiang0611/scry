@@ -82,7 +82,7 @@ P4 的工期不变：预留改动（删 R6、加 R12 与复核行）仍在约 +1
 | 只读子会话 | 决策器拒绝对 `delegated` 会话的 peer 发送，旧客户端同样被拒 | CI |
 | 降级 | 编排服务连接失败：父 run 继续，工具与界面显示 unavailable | CI |
 | 证据与用量 | 摘要继承归档标记；空的最后消息 → `unavailable`；用量按质量并列、单位不合计、缺失为 `partial`；子会话首轮不计入用户轮次；同一工作区并行写 → 归属 `partial`/`inferred` | CI |
-| 独立与不变 | `src/core/turn-recorder` 不导入编排模块；scry 命令行的命令表与记录格式的契约测试不变（D27） | CI |
+| 独立与不变 | `src/shared/turn-capture` 与编排模块互不导入；turn record 的记录格式契约测试不变（D27） | CI |
 | 性能 | 未启用委派时满足 P4 门禁；启用时分 Provider 记录，计时锁下串行，记录负载 | 计时脚本 |
 | 控制实验 | 去掉档位检查、确认、Agent 基线、`Origin` 校验、级联，各自让对应测试失败 | CI |
 | 真机 | Codex、Qoder：委派与确认、取消、父 run 停止级联、会话级停止、SIGKILL 后的结局；中文系统语言 + 中文工作区路径；记录 OS、locale、Provider 版本、是否正式包 | **L3** |

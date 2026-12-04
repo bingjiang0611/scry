@@ -53,7 +53,7 @@
 | `pending`，已过期，或时钟回拨（现在早于 intent 时刻） | `run.cancelled(pending_expired)`；会话 run 的 turn 记 `not_sent` | 可证明未发送 |
 | `pending` 的会话 run（交接在内存，H6） | `run.cancelled(conversation_start_unavailable)`；turn `not_sent` | 同 [P3-conversation-send](P3-conversation-send.md) |
 | 已领取，没有 `run.dispatched`（两步路径） | `effect.voided` + `run.cancelled(host_restarted_before_dispatch)`；turn `not_sent` | Provider 从未被调用，可证明 |
-| 已派发，没有终态（含合并提交后、Provider 启动前崩溃） | 先查 recorder 证据（§2.6）；能证明就按证据收尾，否则 `run.interrupted`，结局 `unavailable(host_restarted)`，turn 送达 `unknown` | 不是 `failed`，不静默重发 |
+| 已派发，没有终态（含合并提交后、Provider 启动前崩溃） | 先查 App trace archive 与 `scry.db` 里的运行证据（§2.6）；能证明就按证据收尾，否则 `run.interrupted`，结局 `unavailable(host_restarted)`，turn 送达 `unknown` | 不是 `failed`，不静默重发 |
 | 开着的提问 | 同一事务 `run.question_closed(host_restarted)` | |
 
 **为什么改。** 今天重启后会把「已记录、未派发」的 intent 派发一次（`host-controller-surface.ts:107-117`）。P5 的登录时启动与无人值守重启会让重启更频繁，旧规则可能在几小时后派发旧提示，且可能带 `full_access`。新规则让已领取的进程绑定副作用一律作废（与 t3code 一致），只给排队中的 pending 留一个有界、经复核的例外。
@@ -71,7 +71,7 @@
 - worker 的结果（Provider 已结束、trace 已归档、记录已写）不直接改表，作为系统命令回到 Orchestrator，保持单写者。
 - 结果命令的 id 是确定的，**以代码为准**：`effect:p4-<runId>:<step>[:<suffix>]`（`step` 如 `admitted`、`dispatched`、`provider_settled`、`finalized`；`suffix` 区分同一 step 的多个来源，见 `authority-commands.ts:162`、`:220`、`authority-engine.ts:282`）。早期稿写的 `effect:<effectId>:<step>` 没有落地，也不该再改：回执按 commandId 去重，已发出的回执必须保持原样才能重放一致。重复投递得到同一回执，不重复产生事件。
 - `run.admitted` 是 effect 的结果，不是决策。准入的权威仍在 `RunRegistry` 与闸门（`admitRun`，`context-admission.ts:77`）。
-- **副作用已完成、结果未提交就崩溃**：重启恢复先查 recorder 提交日志与归档（`runStartupRecovery`，`bootstrap/startup-recovery.ts:18-76`，由 `host-process.ts:218-226` 等待）。能证明的提交 `run.provider_settled` / `run.finalized`，证据引用与质量标记原样；不能证明的记 `unavailable`。
+- **副作用已完成、结果未提交就崩溃**：重启恢复先查 App 的托管提交日志与 trace 归档（`runStartupRecovery`，`bootstrap/startup-recovery.ts:18-76`，由 `host-process.ts:218-226` 等待）。能证明的提交 `run.provider_settled` / `run.finalized`，证据引用与质量标记原样；不能证明的记 `unavailable`。
 
 ## 2.7 一个 run 一个 id
 

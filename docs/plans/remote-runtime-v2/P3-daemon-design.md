@@ -67,7 +67,7 @@ P3 把这些能力搬到一个常驻 Node 进程，Electron main 退化为本机
 ## 5. 打包与私有 CLI 绝对路径
 
 - daemon 与 App 同一次打包（同一个 `electron-builder` 产物里作为额外资源），但**独立可执行**：`Contents/Resources/daemon/scry-daemon`（macOS）、`/opt/scry/scry-daemon` 或 AppImage 解包路径（Linux）。
-- 私有 CLI（`scry-turn-recorder`）继续通过 `process.resourcesPath` 解析出的绝对路径调用，daemon 中不得用 `PATH` 查找；与现有 hook 调用的绝对路径规则一致。
+- 独立记录器 CLI（`bingjiang0611/scry-turn-recorder`）不在 App 产物里，daemon 也不调用它；App 与它互不依赖，只有工作区自己的 hook 用绝对路径调用。
 - 启动环境清洗（现有 `env` allowlist 逻辑）在 daemon 入口再次执行：daemon 是长期进程，环境漂移（用户重登、`launchctl setenv`）必须被清理而不是继承。
 - `package resource allowlist`（现有 sanitiser）扩展到 daemon 资源；新增任何 daemon 侧可执行文件都要进 allowlist，否则打包校验失败。
 - sandbox preload 的 CJS/native unpack 规则不变；daemon 不加载 renderer 资源。
@@ -127,7 +127,7 @@ Linux 目标机是 Arch/Omarchy x86_64 + Hyprland/Wayland；容器与 headless �
 2. **Provider 差异显式存在**：adapter 全部在 daemon 内，capability 探测与降级逻辑（Pi 无 MCP API 等）一字不改地跟着迁移；本机 UI 不因「本机」获得额外能力断言。
 3. **权限与 trust 不是一回事**：`full_access` 语义不变；仓库控制的 MCP/Hook/plugin 仍在 daemon 内每次重验 canonical cwd + 指纹，fail closed；本机 grant 不等于绕过 trust gate。维护者 2026-09-21/2026-10-15 的决定继续生效，本设计不改其任何一条。
 4. **renderer 不可信且无特权**：sandbox/CSP/typed preload 全部不变；新增的本机通道是 main↔daemon，renderer 无法触及；main 仍校验 sender/frame/origin 与 payload。
-5. **Recorder Core 独立**：daemon 不把 SQLite 或编排逻辑塞进 `src/core/turn-recorder/`；私有 CLI 仍用绝对路径、独立于 daemon 版本运行。
+5. **运行证据来源固定**：编排证据只来自 App 自己的 trace archive、`scry.db` 与 Provider 原生 transcript；daemon 不引入独立记录器，也不读工作区 `.scry/records`。
 
 补充：本文不放宽任何现有安全边界，也不引入新端口或新的持久化格式（除 §7 的进程登记表与 §4 的锁文件，两者都是运行状态，不是事实源）。
 

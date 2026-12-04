@@ -14,17 +14,17 @@
  │ 每请求按证书指纹鉴权   串行处理命令     事件/projection/回执      │
  │ 快照 + cursor 长轮询   只决定事件不做 I/O  与 outbox 同一事务提交 │
  │                                          │ 提交后取 outbox      │
- │ Recorder Core          Provider 热池  ◄── Effect worker         │
- │ 独立运行，无 SQLite     按 provider/      执行副作用并写回事件     │
- │ 只写 .scry/records     profile/cwd 常驻   进程丢失则作废不重放    │
+ │ Provider 热池                  ◄── Effect worker                │
+ │ 按 provider/profile/cwd 常驻    执行副作用并写回事件            │
+ │ 进程丢失则作废，不重放                                          │
  └──────┬──────────────────────┬───────────────────────────────────┘
         ▼                      ▼
-   原始证据（长期保留）：transcript、Provider result、.scry/records；事件只引用，不替代
+   原始证据（长期保留）：App trace archive、scry.db、Provider 原生 transcript；事件只引用，不替代
 ```
 
 ## 设计原则与不变量
 
-1. **证据不被替代。** 原始 transcript、Provider result、hook 生命周期、`.scry/records` 继续长期保留；编排事件只引用它们（路径 + 偏移/哈希、record id），并原样携带 exact / estimated / partial / unavailable 等质量标记。
+1. **证据不被替代。** 编排的运行证据来自 App 自己的 trace archive、`scry.db` 与 Provider 原生 transcript，它们继续长期保留；编排事件只引用它们（路径 + 偏移/哈希、turn id），并原样携带 exact / estimated / partial / unavailable 等质量标记。独立记录器 CLI 已迁出本仓库。
 2. **鉴权每次重做。** 长连接、长轮询和订阅每次请求、每次唤醒都按对端证书指纹重新授权并检查证书有效期；撤销设备时主动关闭该指纹的所有连接。
 3. **trust gate fail closed。** 预热仓库相关能力前必须先通过 canonical cwd + 内容/executable fingerprint 校验；热进程不绕过 trust。
 4. **写操作绝不自动重放。** 字节未写出可以重发；已写出但未收到回执即为 unknown，只按 intent id 核对。宿主侧丢失进程的副作用作废，不重放。
@@ -62,7 +62,7 @@
 - Effect worker 在提交后执行副作用并把结果作为新事件写回；Provider 进程丢失时未完成的副作用作废，不重放。
 - Projection：会话列表（侧栏）、会话详情（按顺序的 turn 列表）、活跃 run、待处理提问/审批。客户端不自己拼顺序。
 - 订阅 = 快照 + cursor：先返回序号 N 的快照，再只推 N 之后的事件；重连直接拿新快照。由长轮询承载，取代剩下的 catalog/runState/trace 轮询。
-- 事件日志属于 App/daemon，不进入 `src/core/turn-recorder`；Recorder Core 继续无 SQLite、独立运行。
+- 事件日志属于 App/daemon；运行证据来自 App 自己的 trace archive、`scry.db` 与 Provider 原生 transcript。独立记录器 CLI 与它的 `.scry/records` 已迁到 `bingjiang0611/scry-turn-recorder`，本仓库不读不写。
 
 ## 分阶段计划
 
