@@ -54,10 +54,10 @@ V2 对齐（W20）完成后，恢复本草案前需要补进设计的规则：
 
 **非目标**
 
-- 不替换 Provider 原生子 Agent（Claude 的 Task、Codex 的协作、Qoder 与 Pi 的子 Agent），它们照旧按轨迹观测（`recorder-lifecycle-events.ts:235`）。
+- 不替换 Provider 原生子 Agent（Claude 的 Task、Codex 的协作、Qoder 与 Pi 的子 Agent），它们照旧按 Provider 原生 transcript 观测。
 - 不是安全沙箱。子 run 与父 run 一样以本机用户权限运行（AGENTS 开头）。
 - Agent 不能配对设备、建立连接、改设置（含两个开关）、回答审批或确认。
-- 不改 scry 命令行、其命令与记录格式；Recorder Core 不动（D27、D17）。
+- 不改 turn record 合同与记录格式（D27、D17）；独立记录器 CLI 已迁到 `bingjiang0611/scry-turn-recorder`。
 - 第一切片不跨 Provider，不把父会话历史交给子任务。
 
 ## 2. 场景

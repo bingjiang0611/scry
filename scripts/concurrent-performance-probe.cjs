@@ -1,4 +1,4 @@
-// Measurement-only instrumentation, loaded before production modules in the isolated App/CLI.
+// Measurement-only instrumentation, loaded before production modules in the isolated App.
 const fs = require('node:fs')
 const { syncBuiltinESMExports } = require('node:module')
 const childProcess = require('node:child_process')
@@ -8,7 +8,6 @@ const { basename } = require('node:path')
 const role = process.env.SCRY_CONCURRENT_ROLE || 'main'
 const counters = { fsync: 0, git: 0, children: 0, activeRunsCalls: 0, activeRunsJsonBytes: 0 }
 const ipc = []
-const hookTrees = []
 const gitCalls = []
 const fileCalls = []
 let fileCallsTruncated = false
@@ -85,17 +84,7 @@ ChildProcess.prototype.spawn = function (options) {
     counters.git++
     recordGit(options.args, options.cwd)
   }
-  const timedHook = role === 'main' && options.file === '/bin/sh' && options.args[1]?.endsWith('/.scry/provider-hook.sh')
-  const argv = options.args
-  if (timedHook) options = { ...options, file: '/usr/bin/time', args: ['/usr/bin/time', '-p', ...argv],
-    envPairs: [...options.envPairs.filter(value => !value.startsWith('LC_ALL=')), 'LC_ALL=C'] }
-  const result = spawn.call(this, options)
-  if (timedHook) {
-    let stderr = ''
-    this.stderr.on('data', chunk => { stderr += String(chunk) })
-    this.once('close', code => hookTrees.push({ argv, code, stderr }))
-  }
-  return result
+  return spawn.call(this, options)
 }
 for (const method of ['spawnSync', 'execFileSync']) {
   const original = childProcess[method]
@@ -156,7 +145,7 @@ const flush = () => {
   delay.disable()
   fs.appendFileSync(process.env.SCRY_CONCURRENT_LOG, JSON.stringify({ role, pid: process.pid, at: Date.now(),
     argv: process.argv.slice(2), cpu: process.cpuUsage(), usage: process.resourceUsage(), uptimeSeconds: process.uptime(),
-    counters, samples, ipc, hookTrees, gitCalls, gitCallsTruncated, fileCalls, fileCallsTruncated,
+    counters, samples, ipc, gitCalls, gitCallsTruncated, fileCalls, fileCallsTruncated,
     ...(role === 'main' ? { scopedTrace, scopedTraceTruncated } : {}) }) + '\n')
 }
 process.on('exit', flush)

@@ -5,10 +5,14 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** App-side directories that must never reach into the standalone recorder packages. */
+/** App-side directories that must stay clear of the recorder source. */
 export const APP_DIRS = ['src/main', 'src/daemon', 'src/host-runtime', 'src/shared', 'src/preload', 'src/renderer']
 
-/** Recorder-owned roots: `src/core/turn-recorder` (daemon core) and `src/cli` (CLI command surface). */
+/**
+ * Recorder-owned roots: `src/core/turn-recorder` (recorder core) and `src/cli` (CLI command
+ * surface). Both moved to bingjiang0611/scry-turn-recorder, so no App import may name them
+ * again; this list is the regression guard. The packaged-app smoke checks the artifact too.
+ */
 export const FORBIDDEN_ROOTS = ['src/core/turn-recorder', 'src/cli']
 
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']

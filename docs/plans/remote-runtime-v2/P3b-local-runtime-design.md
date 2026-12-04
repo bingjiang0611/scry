@@ -23,7 +23,7 @@
 - `src/main/bootstrap/run-*.ts`（execution / provider / admission / completion / recovery / live-state）、`conversation.ts`、`app-agent.ts`、`agent-runner.ts`。
 - `src/main/app-store.ts`、`src/main/db.ts`（SQLite 与 turn outbox）、`src/main/run-registry.ts`、`src/main/user-question.ts`。
 - `src/main/remote/*` 全部（宿主、lane、ledger、pairing、workbench、provider discovery）。
-- `src/core/turn-recorder/*` 的调用侧（`src/core/turn-recorder` 本身保持不变：无 Electron / SQLite / Provider SDK）。
+- `src/shared/turn-capture/*` 与 `src/host-runtime/orchestration/*`：App 自己的回合采集与编排证据；运行证据来自 App 的 trace archive、`scry.db` 与 Provider 原生 transcript，不依赖独立记录器。
 
 **留在 Electron main（只做 UI 与 IPC）**
 
@@ -46,9 +46,9 @@
 - 权威证据仍在 daemon：`.scry` records、ledger、trace archive。App 只持有可丢的 projection。
 - 断线语义：App 重连后按 cursor 续读，缺口如实上报（现有 `traceDelta`/`reset` 已实现），不静默补零。
 
-## 5. managed recorder 两阶段提交
+## 5. managed run 两阶段提交
 
-- recorder 的执行仍在 daemon（run 在 daemon 里跑），两阶段提交的等待条件不变：Provider result、hook 生命周期、diff 收敛。
+- 执行仍在 daemon（run 在 daemon 里跑），两阶段提交的等待条件不变：Provider result、hook 生命周期、diff 收敛。
 - commit callback 的 trust 判定必须在 daemon 内独立完成（canonical cwd + 内容/可执行指纹），不能因为「同一个用户」而跳过。这与 CLAUDE.md 第 3 条一致：`full_access` 不替代仓库 trust。
 - hook 的 private CLI 仍用 `process.resourcesPath` 下的绝对路径；daemon 打包后该路径由 daemon 自己的 resources 决定，必须显式注入而不是从 `app` 推导。
 
@@ -112,7 +112,7 @@ Batch 4 的细化：第 4 步按 channel 矩阵推进（[P3 §13.1](P3-daemon-de
 | 无 TCP | 断言 daemon 进程只有 unix socket（`lsof`/`netstat` 或进程内 `server.address()`） |
 | 关闭 App 后 run 继续 | 独立 test 实例 + `SCRY_HOST_DAEMON=1`，关闭 App 后远程设备仍能长轮询到同一 run |
 | daemon 被 SIGKILL | 重启后 `dispatched` 的 run 变 `failed(host_restarted)`，未确认的写为 unknown 且不重放 |
-| 证据收敛 | recorder 两阶段提交在 daemon 内仍等 Provider result / hook / diff；不因进程拆分提前提交 |
+| 证据收敛 | 两阶段提交在 daemon 内仍等 Provider result / hook / diff；不因进程拆分提前提交 |
 | renderer 能力不变 | 现有 `scripts/electron-security-smoke.mjs` + `test:desktop-remote` |
 
 ## 10. 与 CLAUDE.md 五条的关系
@@ -121,7 +121,7 @@ Batch 4 的细化：第 4 步按 channel 矩阵推进（[P3 §13.1](P3-daemon-de
 2. **Provider 差异显式存在**：adapter 能力随 daemon 走，App 只展示 daemon 给出的能力 envelope。
 3. **权限与 trust 分离**：`full_access` 仍只是「以本机权限运行」；仓库 trust 与 fingerprint 在 daemon 内每次重验。
 4. **renderer 不可信且无特权**：本机通道是新入口，App 的 renderer 仍只能经 typed preload 调用 main handler，main 再经 daemon-client 调 daemon；renderer 不直接连 socket。
-5. **Recorder Core 独立**：`src/core/turn-recorder` 不因迁移引入 Electron/SQLite/Provider SDK 依赖。
+5. **证据来源不变**：运行证据继续来自 App 的 trace archive、`scry.db` 与 Provider 原生 transcript，不引入独立记录器，也不读工作区 `.scry/records`。
 
 ## 11. 需要维护者决定
 

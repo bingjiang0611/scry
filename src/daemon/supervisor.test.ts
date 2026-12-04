@@ -207,7 +207,7 @@ describe('daemon supervisor', () => {
     const fixture = {
       SCRY_ELECTRON_SMOKE_CONVERSATIONS: '1', SCRY_ELECTRON_SMOKE_SIDE_CHAT: '1', SCRY_ELECTRON_SMOKE_INPUTS: '/t/inputs',
       SCRY_ELECTRON_SMOKE_CALLS: '/t/calls', SCRY_ELECTRON_SMOKE_IDENTITY: 'id', SCRY_ELECTRON_SMOKE_READER: '1', SCRY_ELECTRON_SMOKE_READS: '/t/reads',
-      SCRY_CONCURRENT_PROBE: '/t/probe.cjs', SCRY_CONCURRENT_LOG: '/t/probe.jsonl', SCRY_CONCURRENT_ROLE: 'main', SCRY_CLI_PATH: '/t/scry'
+      SCRY_CONCURRENT_PROBE: '/t/probe.cjs', SCRY_CONCURRENT_LOG: '/t/probe.jsonl', SCRY_CONCURRENT_ROLE: 'main'
     }
     const keys = Object.keys(fixture)
     for (const source of [{ ...fixture }, { ...fixture, SCRY_TEST_APP: '1' }, { ...fixture, SCRY_DAEMON_SMOKE_PROVIDER: '1' }]) {

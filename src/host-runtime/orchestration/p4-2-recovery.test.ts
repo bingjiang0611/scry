@@ -18,7 +18,7 @@ async function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
 }
 
 describe('P4-2 startup recovery and two-ledger reconciliation', () => {
-  it('reconciles every core §2.4 restart state, closes open questions in same tx, and uses recorder evidence when present', async () => {
+  it('reconciles every core §2.4 restart state, closes open questions in same tx, and uses run evidence when present', async () => {
     await withTempDir(async (userData) => {
       const ws = join(userData, 'ws')
       mkdirSync(ws, { recursive: true })
@@ -95,7 +95,7 @@ describe('P4-2 startup recovery and two-ledger reconciliation', () => {
           sink,
           leaseOwner: 'daemon:restarted',
           now: t0 + 5_000,
-          findRecorderEvidence: (runId) =>
+          findRunEvidence: (runId) =>
             runId === 'r-disp-proven'
               ? {
                   outcome: 'settled',

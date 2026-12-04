@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AuthorityEngine } from '../host-runtime/orchestration/authority-engine'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
-import type { RecorderTerminalEvidence } from '../host-runtime/orchestration/recovery'
+import type { RunTerminalEvidence } from '../host-runtime/orchestration/recovery'
 import { createAuthorityRunTerminalHandler, settleRunTerminal } from './orchestration-run-terminal'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-function evidence(overrides: Partial<RecorderTerminalEvidence> = {}): RecorderTerminalEvidence {
+function evidence(overrides: Partial<RunTerminalEvidence> = {}): RunTerminalEvidence {
   return {
     outcome: 'settled',
     settledAt: 1_700_000_002_000,
@@ -20,8 +20,8 @@ function evidence(overrides: Partial<RecorderTerminalEvidence> = {}): RecorderTe
 function collect(order: string[]): {
   writes: {
     providerSettled: () => void
-    finalized: (e: RecorderTerminalEvidence) => void
-    terminal: (e?: RecorderTerminalEvidence) => void
+    finalized: (e: RunTerminalEvidence) => void
+    terminal: (e?: RunTerminalEvidence) => void
   }
 } {
   return {
@@ -33,7 +33,7 @@ function collect(order: string[]): {
   }
 }
 
-describe('A3: live runs settle with ordered recorder evidence', () => {
+describe('A3: live runs settle with ordered run evidence', () => {
   it('writes provider_settled, terminal, then finalized when the archive is already durable', () => {
     const order: string[] = []
     settleRunTerminal({
@@ -101,7 +101,7 @@ describe('A3: daemon hook records the live-run sequence against the orchestratio
         engine,
         liveRunMeta: () => ({ admitted: true, scryRunId: 'app-run-1' }),
         resolveCanonical: (runId) => runId,
-        findRecorderEvidence: () => evidence(),
+        findRunEvidence: () => evidence(),
         schedule: vi.fn(),
         evidenceFor: (step) => [step === 'cancelled' ? 'host.run_completion' : 'provider'],
         releaseRun: () => undefined

@@ -41,7 +41,7 @@ import {
 } from '../host-runtime/orchestration/mode'
 import type { RecoverOrchestrationSummary } from '../host-runtime/orchestration/recovery'
 import { parseLedgerIntentRouting } from '../host-runtime/orchestration/shadow-routing'
-import { createRecorderEvidenceFinder } from '../host-runtime/orchestration/recorder-evidence'
+import { createRunEvidenceFinder } from '../host-runtime/orchestration/run-evidence'
 import { ledgerLifecycleFor } from './orchestration-intent-status'
 import { TERMINAL_RUN_LIFECYCLES } from '../host-runtime/orchestration/run-transitions'
 import { sessionQueueBlocksDispatch } from './orchestration-dispatch-queue'
@@ -167,8 +167,8 @@ function buildAuthorityRuntime<
   const { options, fullfsync, checkpointFullfsync, pendingTtlMs, leaseOwner, resolveTurnOrdinal, sink, recovery } = ctx
   let deferredPlan = ctx.deferredPlan
   const { importComplete, resolveImportComplete } = ctx
-  // A3: live-run outcomes read the same committed recorder evidence as startup recovery.
-  const findRecorderEvidence = createRecorderEvidenceFinder(options.userDataDir, sink)
+  // A3: live-run outcomes read the same committed run evidence as startup recovery.
+  const findRunEvidence = createRunEvidenceFinder(options.userDataDir, sink)
   const db = sink.handle.db
 
   const engine = new AuthorityEngine({
@@ -371,7 +371,7 @@ function buildAuthorityRuntime<
       onProviderFailure: createQuotaFailureHook(() => sink, () => options.usageLimits),
       liveRunMeta: (runId) => subscribeHub.liveRunMeta(runId),
       resolveCanonical,
-      findRecorderEvidence,
+      findRunEvidence,
       schedule: (fn, ms) => {
         const timer = setTimeout(fn, ms)
         timer.unref?.()

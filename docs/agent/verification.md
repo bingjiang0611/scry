@@ -20,7 +20,7 @@
 - Provider 发现链路同时覆盖 fast/full 两阶段探测、版本探测超时收敛和已保存的自定义 Profile；扫描中不展示中间卡片，完整结果一次展示。
 - trust、permission、path、IPC 和 deletion 逻辑同时测试 allow 与 deny/mismatch/stale 路径。
 - evidence 测试要覆盖真实空值、不可观测、partial、重复和乱序，不只测完整 happy path。
-- Recorder 测试覆盖 crash fence、原子写、lock recovery、duplicate event/Stop、cursor 与 corrupt record。
+- 编排恢复测试覆盖 crash fence、原子写、lock recovery、重复事件/Stop、cursor 与损坏记录。
 - 不用固定 sleep 掩盖竞态；等待 receipt、事件、进程退出、文件原子出现或 queue drain。
 - 自动化 Electron 测试默认不显示窗口、不激活 App、不抢系统焦点。
   - 完整 App fixture 设置 `SCRY_TEST_APP=1`，renderer ready、启动兜底和 second-instance 均不得显示窗口。独立 fixture 在 macOS ready 前设置 `app.setActivationPolicy('prohibited')`，窗口全程保持 `show: false`；需要后台动画帧时仅为测试关闭 `backgroundThrottling`。`showInactive()` 仍会显示窗口，不能用于默认自动测试。
@@ -46,7 +46,7 @@ npm run build
 - `--coverage.reportsDirectory=<独立目录>` 会清理原报告目录；禁止指向源码或基线备份。默认 `coverage/` 已忽略。
 - Git fixture 隔离宿主 config、hooks、模板和仓库定位环境，但保留临时仓库本地 config，以便真实验证恶意 filter/hook 的防护。Pi lifecycle fixture 固定测试 Node/HOME，只有专门的 Node 探测测试才控制探测边界；RPC 和进程退出仍走真实子进程。
 - 覆盖率只用于寻找缺口，不等于验收成功。尤其不得把 malformed wire、未确认退出、丢失快照或超时改成成功空结果来提分。
-- 每个 Vitest 文件经 `src/test-support/user-home-isolation.ts` 拿到自己的临时 `HOME` 与 `SCRY_GRANT_DIR`：recorder grant、CLI 更新状态和 Provider 配置发现都从 `HOME` 推导路径，继承真实环境会把测试写进开发者的 `~/.scry/grants`。同一文件还快照真实 `~/.scry`，规则按环境分开：`CI` 下任何新增、修改、删除都让该文件失败；本地只有能归因到测试（授权文件里的工作区在本轮临时根目录或系统临时目录下）才失败，归因不到的真实会话、其他 checkout 与并发写入只在整次运行结束时汇总告警一次。删除的条目读不出工作区，按归因不到处理。成本每文件约 10ms（两次快照加一个临时目录，全量约 10s）。`~/.pi` 会话文件太多不计入，只靠 `HOME` 隔离；`SCRY_TEST_GUARD_DIR` 可把被监视目录换成 fixture，供守卫自身用例使用。需要断言落点的 fixture 仍显式传 env，用 `src/test-support/isolated-env.ts` 把 fixture 根目录当 `HOME`。
+- 每个 Vitest 文件经 `src/test-support/user-home-isolation.ts` 拿到自己的临时 `HOME` 与 `SCRY_GRANT_DIR`：项目 authority 授权、Provider 配置发现都从 `HOME` 推导路径，继承真实环境会把测试写进开发者的 `~/.scry/grants`。同一文件还快照真实 `~/.scry`，规则按环境分开：`CI` 下任何新增、修改、删除都让该文件失败；本地只有能归因到测试（授权文件里的工作区在本轮临时根目录或系统临时目录下）才失败，归因不到的真实会话、其他 checkout 与并发写入只在整次运行结束时汇总告警一次。删除的条目读不出工作区，按归因不到处理。成本每文件约 10ms（两次快照加一个临时目录，全量约 10s）。`~/.pi` 会话文件太多不计入，只靠 `HOME` 隔离；`SCRY_TEST_GUARD_DIR` 可把被监视目录换成 fixture，供守卫自身用例使用。需要断言落点的 fixture 仍显式传 env，用 `src/test-support/isolated-env.ts` 把 fixture 根目录当 `HOME`。
 - Vitest 的全局 setup 先创建一个运行根目录，子进程继承它；每个测试文件再分配自己的 HOME，全局 teardown 汇总告警后清理根目录。临时路径用 `realpath` 统一 macOS 的目录别名。守卫不跟随符号链接，也不把子项变动导致的目录 mtime 当作第二处泄漏；本地归因检查同时比较原始规范化路径和可解析的真实路径。一次文件检查可能同时报告无法归因的告警和已归因的失败。
 
 - ABAB 和 counter 基线使用候选提交的冻结 Vitest 配置，也会复制其 `src/test-support/`，让尚无这些文件的基线能启动。这些文件不在性能 harness 哈希中；变更隔离方式时须重新核对对照条件，不能只凭哈希相同就认定测量等价。
@@ -62,17 +62,17 @@ npm run build
 - **提前检查约束**：先确认实际仓库、分支、工作区、路径、package scripts 和文件大小；读回当前状态，不沿用旧会话结论。单文件超过 20KB 时 pre-commit 只提醒、不拦提交；新代码仍优先按职责拆分，不压缩代码凑大小。
 - **先按影响选择验证范围**：以本次实际改动为准，不因仓库已有并行 WIP 扩大验证。说明文档、设计方案和 Agent 指导文件属于纯文档；可执行脚本、构建/运行配置及参与产物生成的内容按代码处理，不只看文件扩展名。混合改动按受影响的代码路径验证。
 
-默认选择能证明本次改动的最小验证，不把完整发布门禁作为每次小改动的前置条件。仅当用户要求预览、改动涉及 UI/交互或需要真实 App 验证时，启动包含当前改动的开发版本；CLI、脚本和非界面逻辑改动不默认启动。用户明确要求不启动时遵循请求。供用户检查时使用正常用户数据和工作区；自动化测试、破坏性验证或用户明确要求隔离时才使用临时数据。
+默认选择能证明本次改动的最小验证，不把完整发布门禁作为每次小改动的前置条件。仅当用户要求预览、改动涉及 UI/交互或需要真实 App 验证时，启动包含当前改动的开发版本；脚本和非界面逻辑改动不默认启动。用户明确要求不启动时遵循请求。供用户检查时使用正常用户数据和工作区；自动化测试、破坏性验证或用户明确要求隔离时才使用临时数据。
 
 ### 纯文档或 Agent 配置
 
-- **纯文档/Agent 指导文件**：仅对本次改动运行 `git diff --check`，核对涉及的引用路径、命令、合同与边界；默认不跑 unit、typecheck、覆盖率、性能或发布 gate，不构建、打包、安装 App/CLI，不升版本。用户明确要求额外验证或产物时才执行相应流程。
+- **纯文档/Agent 指导文件**：仅对本次改动运行 `git diff --check`，核对涉及的引用路径、命令、合同与边界；默认不跑 unit、typecheck、覆盖率、性能或发布 gate，不构建、打包、安装 App，不升版本。用户明确要求额外验证或产物时才执行相应流程。
 
 ```bash
 git diff --check
 ```
 
-同时核对 Markdown、引用路径、命令、Provider/安全边界与版本示例。纯文档不构建 App/CLI、不升版本。
+同时核对 Markdown、引用路径、命令、Provider/安全边界与版本示例。纯文档不构建 App、不升版本。
 
 ### 普通代码改动
 
@@ -88,8 +88,8 @@ git diff --check
 ```
 
 - 修改 conversation 原生归属、启动恢复或旧入口阻断时追加 `npm run test:conversation:ipc`：隐藏的隔离 Electron 通过生产 preload/main IPC 验证，使用测试 Provider 入口收据与正对照，不访问真实账号；该检查也纳入 macOS `test:renderer:ui`。
-- 修改 workspace Hook 时追加 `npm run test:shell`。
-- recorder Core、CLI、integration 或 npm 包的普通改动先运行受影响合同测试及必要的 `npm run build:cli`；跨公开合同的高风险改动或准备 CLI 分发时才运行 `npm run check:cli-release`。
+- 修改 workspace Hook 时追加受影响的 hook 集成测试；本仓库不再包含 workspace 初始化脚本。
+- 编排证据、恢复或 trace 归属的改动先运行受影响合同测试；运行证据来自 App 自己的 trace archive、`scry.db` 与 Provider 原生 transcript，仓库内没有独立 recorder CLI，也没有 `build:cli` / `check:cli-release` 入口。
 - 修改 packaging、preload、native dependency、resource allowlist 或 Electron security 时，macOS 追加 `npm run pack:artifact`；Linux 按下节运行对应产物检查与 focused smoke，不把 macOS 通过当作 Linux 通过。
 - 本机 ignored 的 `.claude/`、`.agents/` 等 Agent 目录可能污染 Vitest 自动发现；应限定到项目自有 `src/`、`scripts/` 测试或在 clean checkout 运行，不要删除用户配置来让测试通过。
 
@@ -101,7 +101,7 @@ Linux 产物检查流程（仓库根、已安装依赖的 Linux 环境）：
 
 ```bash
 ./node_modules/.bin/electron-builder install-app-deps
-npm run build && npm run build:cli
+npm run build
 node scripts/run-electron-builder.mjs
 npm run check:packaged-app
 # 涉及 pacman、桌面入口或准备 Linux 分发时：
@@ -131,28 +131,25 @@ npm run check:pacman-package
 
 - 跨核心安全/持久化边界、高风险合入或发布：读取验证参考中的扩大/完整 gate 与发布小节；真实外部操作、成本和设备授权不可由本地测试替代。
 
-以下情况才运行完整套件：用户明确要求；改动跨越 Provider/trust/persistence/recorder/IPC/packaging 多个核心边界；准备高风险合入；或构建可安装/正式发布版本。
+以下情况才运行完整套件：用户明确要求；改动跨越 Provider/trust/persistence/orchestration/IPC/packaging 多个核心边界；准备高风险合入；或构建可安装/正式发布版本。
 
 ```bash
 npm run typecheck
 npm test
 npm run build
-npm run check:cli-release
 npm run pack:artifact
 git diff --check
 ```
 
-完整 gate 对应 Node 22 App、Node 20/22/24 CLI compatibility 和 macOS packaged Electron security smoke。涉及真实 Provider、OAuth、账号、MCP server 或平台行为时另做 L3，并明确哪些未执行。
+完整 gate 对应 Node 22 App 与 macOS packaged Electron security smoke。涉及真实 Provider、OAuth、账号、MCP server 或平台行为时另做 L3，并明确哪些未执行。
 
 ## 版本、打包、安装与发布
 
-App 与独立 CLI **分别版本化**；不要默认每次 App 修改都升 CLI，也不要漏升实际改变的分发面。
+App 单一面分发，只有一套版本；不要为纯文档改动升版本。
 
-- 纯文档/Agent 配置不产生新 App/CLI 产物，不为此单独升版本。
-- 普通 App 源码提交不自动升版本；准备新的可安装版本或正式发布时，源码冻结后才升一次根 `package.json` version，并重新跑完整验证与打包。
-- 普通 CLI 源码提交不自动升版本；准备分发包含 CLI 合同、命令、integration 或 npm 包内容变化的新版本时，源码冻结后统一升一次 `packages/turn-recorder-cli/package.json` version，同步 README/安装示例并执行 `check:cli-release`。
-- 如果同一改动同时影响两个分发面，分别判断并分别升版本；两者无需强行相同。
-- README 中的 CLI 安装版本必须与 CLI package 当前版本一致，避免复制陈旧命令。
+- 纯文档/Agent 配置不产生新产物，不为此单独升版本。
+- 普通源码提交不自动升版本；准备新的可安装版本或正式发布时，源码冻结后才升一次根 `package.json` version，并重新跑完整验证与打包。
+- 独立记录器 CLI 不属于本仓库产物，它的版本、安装示例与发布只在 `bingjiang0611/scry-turn-recorder` 维护。
 
 开发目录包：
 
@@ -174,40 +171,12 @@ npm run install:mac:dev
 npm run install:mac
 ```
 
-正式路径要求 Developer ID Application/`CSC_LINK`、Team ID 与 Apple notarization credentials；安装器会验证 bundle id、App/CLI version、签名、Gatekeeper、staple 和 Team ID 后再原子替换 `/Applications/Scry.app`。不要手工覆盖 App。
+正式路径要求 Developer ID Application/`CSC_LINK`、Team ID 与 Apple notarization credentials；安装器会验证 bundle id、App version、签名、Gatekeeper、staple 和 Team ID 后再原子替换 `/Applications/Scry.app`。不要手工覆盖 App。
 
-独立 CLI 有两条发布路径，包名与 registry 都不同，不要混用：
-
-```bash
-# 公开 registry，包名是仓库清单里的 scry-turn-recorder
-npm run publish:cli
-
-# 内网 registry，包名是 @ali/scry-turn-recorder
-npm run publish:cli:internal                  # 默认只 dry run：暂存、列 tarball 内容、停下
-npm run publish:cli:internal -- --publish --tag next --expected-sha256 <hex>   # 真发布到 next，并回读版本与 dist-tags
-npm run publish:cli:internal -- --promote --expected-sha256 <hex>              # 把已发布版本的 latest 指向它（单独一步）
-```
-
-内网发布不能直接用 `publish:cli`：它会发成不带作用域的公开名。这段过去靠手工在临时目录
-改 `package.json` 的 `name`、README 安装行与 `publishConfig` 再 `npm publish`，漏一步就会发错包。
-`scripts/publish-cli-internal.mjs` 固定了这一步：复制 `dist` / `integrations` / `docs` / `README.md`
-到临时目录，`name` 改成 `@ali/scry-turn-recorder`，写入 `publishConfig.registry`，把 README 安装行
-指向 scoped 名，去掉在临时目录里会失效的 `prepublishOnly`，再 `npm publish --ignore-scripts`。
-
-前置条件：`npm run build:cli` 已经跑过（`dist` 缺失或陈旧时脚本拒绝发布），`check:cli-release`
-已在 CI 与本地各跑一次（脚本用 `--ignore-scripts`，不会再跑生命周期门禁），目标版本在 registry
-上尚不存在（`--force` 才允许重发同版本）。通过环境变量 `SCRY_INTERNAL_REGISTRY` 指定内部 npm 源，
-可用 `--registry` 覆盖。发布后必须回读 `npm view <包名>@<版本> version` 与 `dist-tags`。
-不要从陈旧 `dist` 手工 `npm publish`。
-
-`--publish` 必须显式写 `--tag next`：省略就直接退出非 0，不会调用 `npm publish`。把 `latest`
-指向某个已发布版本只能走 `--promote`，并且同样要求校验和与已发布 tarball 一致；`--promote`
-与 `--publish` 不能同时出现。0.2.97 那次候选发布就是因为省略 `--tag` 被 npm 默认打成 `latest`，
-十一秒后才改回。
-
-**桌面端不再打包记录器 CLI，最低配套版本是 0.2.98。** `electron-builder.yml` 只保留宿主 CLI
+**桌面端不打包记录器 CLI，最低配套版本是 0.2.98。** `electron-builder.yml` 只保留宿主 CLI
 `bin/scry-host`；记录器由独立 npm 包安装，App 启动 Provider 时只设置 `SCRY_LAUNCH_CLIENT=scry-app`。
 发版说明里要写明这个下限，并提醒已执行过 `scry init` 的工作区用独立 CLI 重新 init：
 旧 hook 若仍指向 App 包内的 CLI，会按 skip 退出、不再产生记录。
+记录器 CLI 的构建、`check:cli-release`、公开与内网 npm 发布都已迁到 `bingjiang0611/scry-turn-recorder`；本仓库没有 `build:cli`、`publish:cli` 或 `publish:cli:internal`。
 
 完成对应验证后，Agent 默认主动执行[本地提交前自查](pr-workflow.md#local-preflight)，检查需求与批准、范围、风险、验证证据以及完整 diff / 暂存区；无需用户再次提醒。处理发现的问题后，在任务分支只提交本任务改动，并在交付中简述自查结论与未验证项。随后按 [PR 工作流](pr-workflow.md) 推送任务分支并开 PR，避免混入已有无关未推送提交；合并须用户明确要求。本地自查不替代正式 PR 分诊或独立评审。

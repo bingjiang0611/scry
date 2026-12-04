@@ -48,7 +48,7 @@ Scry 不只是聊天外壳，也不是安全沙箱。它把本机 Agent 的运�
 
 - Scry 不是安全沙箱。Provider 与获批工具仍以本机用户权限执行；文件足迹不是完整审计日志。
 - `full_access` 是用户明确选择的 Provider-specific 运行模式，不是更强隔离，也不能绕过仓库配置的独立 trust/fingerprint 校验。
-- 项目 MCP、Hook、plugin 与 recorder commit callback 按现有政策自动授权，但执行前仍校验 canonical cwd、内容和 executable 指纹；校验失败拒绝执行。自动授权不能显示成用户批准。打开不可信仓库可能执行本机代码。
+- 项目 MCP、Hook、plugin 与提交钩子（commit callback）按现有政策自动授权，但执行前仍校验 canonical cwd、内容和 executable 指纹；校验失败拒绝执行。自动授权不能显示成用户批准。打开不可信仓库可能执行本机代码。
 - Renderer 无特权。后续设计不得通过放宽 IPC、路径授权、导航限制或 sandbox 来换取便利。
 - 采集的对话与工具输出默认保留原文，可能含敏感信息。本机备份、导出和已授权远程设备可能接触这些内容；不得承诺自动脱敏或绝对隐私。
 - 远程目录与文件操作必须遵守对应端点的宿主授权边界。浏览不等于授权，桌面专用目录选择能力也不能用于放宽手机原有项目根范围。

@@ -102,7 +102,7 @@ Linux 的分发包不关闭 Chromium sandbox，也不自动修改 Hyprland 配�
 
 ```bash
 npm run typecheck
-npm test                 # Vitest 单测/合同测试 + workspace Hook shell 测试
+npm test                 # Vitest 单测/合同测试
 npm run build
 ```
 
@@ -115,7 +115,9 @@ Linux 打包门禁在 ubuntu 上验证产物布局、原生模块、宿主 CLI�
 
 对桌面 App 来说它是外部工具：App 不打包它、不读它的配置或 `.scry/` 数据、不为它设置环境变量，turn diff 里也把 `.scry/` 当普通文件（`scry init` 会把它写进 `.git/info/exclude`）。用不用、怎么用由用户决定。
 
-安装、支持平台、升级和合同见 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)。如需运行本仓库的离线并发实验脚本 `scripts/concurrent-performance.mjs`，请先安装 `scry-turn-recorder` 包（或在 `bingjiang0611/scry-turn-recorder` 仓库执行 `npm run build:cli`），再将环境变量 `SCRY_CLI_PATH` 指向对应的 `scry` 可执行文件（例如全局安装后的 `$(command -v scry)`、`node_modules/.bin/scry`，或源码构建产物 `packages/turn-recorder-cli/dist/cli/scry.js`）。
+安装、支持平台、升级和合同见 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)。
+
+本仓库的离线并发实验脚本 `scripts/concurrent-performance.mjs` 只测量 App：先 `npm run build`，然后直接运行 `node scripts/concurrent-performance.mjs <1|3|5>`。它不需要外部 CLI、工作区 hook 或 `.scry/` 数据，只读 App 自己的 trace 存档和进程指标。
 
 ## 技术栈
 

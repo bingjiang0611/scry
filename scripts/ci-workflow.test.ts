@@ -156,7 +156,7 @@ describe('required PR checks', () => {
       'npm ci --ignore-scripts', 'npm run typecheck', 'npm run check:source-comments -- --base HEAD^1',
       'node scripts/main-import-boundary.mjs --strict', 'npm run check:app-boundary',
       'npm run check:harness-bindings', 'npm run check:internal-domains',
-      'npm run test:shell', 'npm run build'
+      'npm run build'
     ])
     expect(source(workflow('ci.yml').jobs.check, 'Reject internal domains').run).toBe('npm run check:internal-domains')
     expect(source(job, 'Reject new prose comments').if).toBe("${{ github.event_name == 'pull_request' }}")

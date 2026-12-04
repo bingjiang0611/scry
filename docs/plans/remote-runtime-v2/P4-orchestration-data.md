@@ -10,7 +10,7 @@
 
 | 引用 | 形式 | 来源与校验 |
 |---|---|---|
-| recorder 记录 | `scry-record:<workspaceId>/<recordId>#sha256=<hex>` | 托管提交日志里的 `recordId`（`managed-turn-commit.ts:58`、`:105-106`，`archive_committed` 之后才有）；按 id 读一个文件（`store-index.ts:129-132`） |
+| App trace 归档 | `trace-turn:<sessionId>/<turnId>` | App 自己的归档与 `scry.db`；`managed-turn-commit.ts` 的托管提交日志给出已提交 turn |
 | trace 归档 | `trace-archive:<provider>/<cwdKey>/<sessionStem>/<turn>#sha256=<hex>` | `transcript-archive.ts:385` 的每轮目录 |
 | 原生 transcript | `transcript:<provider>:<nativeSessionId>#bytes=<start>-<end>,sha256=<hex of [start,end)>` | 每轮只哈希本轮新增的区间，不再每次从 0 哈希整份文件。只用于有文件的 Provider（Claude、Pi 的 JSONL）；没有文件的写 `unavailable` + 原因 |
 | Provider 结果 | `provider-result:<runId>` → 解析为 trace 归档中 `harness/result` 项的位置 | 不单独存一份 |
@@ -29,7 +29,7 @@
 
 规则：
 
-1. 事件里任何「结论」字段都是 `Evidence<T>` 形状（`turn-record-contracts.ts:11-17`）：`{ status, quality, source[], value?, omissionReason? }`。从 recorder 记录或 trace 来的值，两个标记原样复制，不升不降。
+1. 事件里任何「结论」字段都是 `Evidence<T>` 形状（`turn-record-contracts.ts:11-17`）：`{ status, quality, source[], value?, omissionReason? }`。从 trace 或 `scry.db` 来的值，两个标记原样复制，不升不降。
 2. 缺证据写 `status: 'unavailable'` + `omissionReason`，`value` 省略。投影列可空，空不是 0；排序与汇总遇到空值显示为未知。
 3. 宿主推断出的结论标 `quality: 'inferred'`，`source` 写推断依据。
 4. `run-output` 的截断标记（`truncated`）与 `output_capture_failed` 映射为 `status: 'partial'`，不把部分输出当完整。
@@ -43,10 +43,10 @@
 
 `run.provider_settled` 只带 `isError` 与 `provider-result` 引用，**不带** tokens、费用、Credits。用量的权威仍是轮次记录与统计库（H11），事件只引用。理由：今天 H2 的 `result` 标记带数字却没有质量与来源（`remote-run-binding.ts:196`），搬进事件就多了一个无标记的用量来源，还可能与统计库重复计数。P4-6 删除该标记里的数字，并改正 `run-output-log.ts:7-9` 的注释（它称该标记是 exact 用量的权威）。
 
-### 3.4 Recorder Core 不变
+### 3.4 运行证据来源不变
 
-- `src/core/turn-recorder/` 不导入 `better-sqlite3`，也不知道事件日志；现在就成立。P4-0 加一条导入测试守住它，写法同 `src/daemon/daemon-imports.test.ts`。
-- 事件日志只读 recorder 的产物（记录文件、提交日志），不改 recorder 的提交流程与 commit callback 的 trust 语义。
+- 运行证据来自 App 自己的 trace archive、`scry.db` 与 Provider 原生 transcript；事件日志只读这些产物（归档文件、trace 行、托管提交日志），不改 Provider 的提交流程与 commit hook 的 trust 语义。
+- 独立记录器 CLI 已迁到 `bingjiang0611/scry-turn-recorder`，它只写工作区 `.scry/records`；本仓库的事件日志不读它。
 
 ## 4. 库、表与事件
 

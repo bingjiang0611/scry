@@ -66,7 +66,7 @@
 | 任务在等确认 | 确认随父 run 关闭；任务 `cancelled(caller_run_gone)` |
 | Agent 发起的子 run 仍在 `pending` | `run.cancelled(caller_run_gone)`，不看 TTL；任务 `cancelled`；turn `not_sent` |
 | 子 run 已领取、未派发 | 同 P4：`not_sent`，Provider 从未调用 |
-| 子 run 已派发 | 同 P4：先查 recorder 证据，否则 `unavailable(host_restarted)`；任务 `unavailable` |
+| 子 run 已派发 | 同 P4：先查 App trace archive 与 `scry.db` 的运行证据，否则 `unavailable(host_restarted)`；任务 `unavailable` |
 | 父 run | 同 P4；编排服务与凭据随进程消失；Agent 基线清空（security §S3） |
 | 子任务开着的审批或提问 | 同 P4：`run.question_closed(host_restarted)` |
 

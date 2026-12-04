@@ -9,19 +9,15 @@ import { fileURLToPath } from 'node:url'
 import electron from 'electron'
 import { nativeUiPointer } from './native-ui-pointer.mjs'
 import { connectConcurrentApp } from './concurrent-performance-cdp.mjs'
-import { readDaemonHookTrees, assertScopedDelivery } from './concurrent-performance-summary.mjs'
+import { assertScopedDelivery } from './concurrent-performance-summary.mjs'
 import { exerciseConcurrentDiffDemand } from './concurrent-diff-demand-ui.mjs'
 import { writeConcurrentAppEntry } from './concurrent-performance-launch.mjs'
-import { requireHookTreeTimer } from './concurrent-performance-timer.mjs'
 import { stopOwnedDaemonApp } from './owned-daemon-app.mjs'
 import { daemonServingEvidence, daemonSupportFiles } from './session-open-bench-daemon.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const count = Number(process.argv[2] ?? 1)
 assert.ok([1, 3, 5].includes(count), 'Expected N=1/3/5')
-const expectedHookStartsPerSession = Number(process.argv[3] ?? 42)
-assert.ok([2, 42].includes(expectedHookStartsPerSession), 'Expected 2 lifecycle-only or 42 full CLI receipts/session')
-await requireHookTreeTimer()
 const temp = realpathSync(mkdtempSync(`/tmp/scry-concurrent-n${count}-`))
 const home = join(temp, 'home')
 const userData = join(temp, 'userData')
@@ -39,7 +35,7 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 const files = ['scripts/concurrent-performance.mjs', 'scripts/concurrent-performance-probe.cjs',
   'scripts/concurrent-performance.config.ts', 'scripts/fixtures/concurrent-performance-provider.ts', 'scripts/native-ui-pointer.mjs',
   'scripts/concurrent-performance-cdp.mjs', 'scripts/concurrent-performance-summary.mjs', 'scripts/concurrent-diff-demand-ui.mjs',
-  'scripts/concurrent-performance-launch.mjs', 'scripts/concurrent-performance-timer.mjs', 'scripts/smoke-app-entries.mjs',
+  'scripts/concurrent-performance-launch.mjs', 'scripts/smoke-app-entries.mjs',
   'scripts/owned-daemon-app.mjs', 'scripts/owned-app-processes.mjs',
   'scripts/session-open-bench-daemon.mjs', 'scripts/session-open-bench-mode.mjs', ...daemonSupportFiles]
 const harnessHash = hash(files.map(path => readFileSync(join(root, path))).join('\0'))
@@ -50,20 +46,11 @@ const artifactHash = () => hash(['out'].flatMap(dir =>
 
 try {
   const artifactSha256 = artifactHash()
-  const externalCli = process.env.SCRY_CLI_PATH
-  assert.ok(externalCli, 'SCRY_CLI_PATH must point to an external scry-turn-recorder executable (CLI moved to bingjiang0611/scry-turn-recorder)')
-  const cli = realpathSync(externalCli)
   for (const cwd of workspaces) {
     execFileSync('git', ['init', '-q', cwd])
-    writeFileSync(join(cwd, '.gitignore'), '.scry/\n')
     writeFileSync(join(cwd, 'seed.txt'), 'Fixed concurrent workload\n')
     execFileSync('git', ['-C', cwd, 'add', '.'])
     execFileSync('git', ['-C', cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'])
-    execFileSync(cli, ['init', '--workspace', cwd, '--providers', 'claude'], { env: { ...process.env, HOME: home, SCRY_CLI_PATH: cli } })
-    writeFileSync(join(cwd, 'scry.config.json'), JSON.stringify({ schemaVersion: 1, enabled: true,
-      workspaceId: `concurrent-performance-${workspaces.indexOf(cwd)}`, dataDir: '.scry', repositories: { mode: 'workspace-only' } }))
-    writeFileSync(join(cwd, '.scry/cli-path'), `${cli}\n`)
-    writeFileSync(join(cwd, '.scry/node-bin-dir'), `${dirname(process.execPath)}\n`)
   }
   // Seed only the temporary App's existing project authority, as other native fixtures do.
   writeFileSync(join(userData, 'recent-folders.json'), JSON.stringify(workspaces))
@@ -75,7 +62,7 @@ try {
   await new Promise(ready => server.close(ready))
   const env = { ...process.env, HOME: home, SCRY_DAEMON_SMOKE_PROVIDER: '1', SCRY_DAEMON_CREDENTIAL_PLAINTEXT: '1', SCRY_TEST_APP: '1', SCRY_PERF_LOG: '1', ELECTRON_ENABLE_LOGGING: '1',
     SCRY_ELECTRON_SMOKE_PROVIDER: '1', SCRY_ELECTRON_SMOKE_CONVERSATIONS: '1', SCRY_DISABLED_PROVIDERS: 'codex,qoder,opencode,pi', SCRY_REMOTE_HOST: '0',
-    SCRY_CLI_PATH: cli, SCRY_CONCURRENT_PROBE: probe, SCRY_CONCURRENT_LOG: probeLog, SCRY_CONCURRENT_ROLE: 'main' }
+    SCRY_CONCURRENT_PROBE: probe, SCRY_CONCURRENT_LOG: probeLog, SCRY_CONCURRENT_ROLE: 'main' }
   delete env.NODE_OPTIONS
   child = spawn(electron, [bootstrap, `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`,
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--no-first-run'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -195,23 +182,6 @@ try {
   const main = probes.find(p => p.role === 'main')
   assert.ok(main, 'Missing main probe shutdown receipt')
   assertScopedDelivery(main, result.runs[0].runId, startedAt, settledAt)
-  const daemonHookTrees = readDaemonHookTrees(probes, daemon.pid, result.runs.map(run => run.runId))
-  const hooks = probes.filter(p => p.role === 'hook')
-  assert.equal(hooks.length, count * expectedHookStartsPerSession, 'Missing or extra Hook CLI receipts')
-  assert.ok(hooks.every(p => p.argv.includes('--managed')), 'Hooks must use managed CLI')
-  for (const cwd of workspaces) {
-    const delivered = hooks.filter(p => p.argv[p.argv.indexOf('--workspace') + 1] === cwd)
-    const events = delivered.map(p => p.argv[p.argv.indexOf('--event') + 1])
-    assert.equal(events.filter(event => event === 'UserPromptSubmit').length, 1, 'Each run needs its actual start Hook')
-    assert.equal(events.filter(event => event === 'Stop').length, 1, 'Each run needs its actual terminal Hook')
-    for (const event of ['PreToolUse', 'PostToolUse']) {
-      assert.equal(events.filter(value => value === event).length, expectedHookStartsPerSession === 42 ? 20 : 0)
-    }
-  }
-  for (const cwd of workspaces) {
-    const skips = join(cwd, '.scry/logs/hook-skip.log')
-    try { assert.equal(readFileSync(skips, 'utf8').trim(), '', 'Hook shell silently failed') } catch(error) { if(error.code!=='ENOENT') throw error }
-  }
   const archiveRoot = join(userData, 'trace-archive-turns-v1')
   const turns = readdirSync(archiveRoot, { recursive: true }).filter(p=>p.endsWith('.json')).flatMap(p=>{
     const archive=JSON.parse(readFileSync(join(archiveRoot,p),'utf8')); return archive.version===3?archive.turns??[]:[]
@@ -220,19 +190,7 @@ try {
     const turn=turns.find(t=>t.runId===run.runId)
     assert.ok(turn?.done && turn.items.some(e=>e.text==='CONCURRENT_FIXTURE_COMPLETE'), 'Output must survive App exit')
     assert.equal(turn.items.filter(e=>e.kind==='tool'&&e.stage==='tool_result').length,20,'No lost tool results')
-  }
-  const records = workspaces.flatMap(cwd => {
-    const recordRoot = join(cwd, '.scry/records')
-    return readdirSync(recordRoot, { recursive: true }).filter(p => p.endsWith('.json')).map(p => JSON.parse(readFileSync(join(recordRoot, p), 'utf8')))
-  })
-  assert.equal(records.length,count,'Canonical recorder must converge once per run')
-  for (const run of result.runs) {
-    const record = records.find(record => record.providerTurnId === `${run.runId}:provider-turn`)
-    assert.equal(record?.status, 'completed', 'Each run needs its own completed canonical record')
-    assert.equal(record.tools.status, 'available')
-    assert.equal(record.tools.value.length, 20, 'Canonical record must retain all tool calls')
-    assert.equal(record.assistant.status, 'available')
-    assert.equal((record.assistant.value.text.match(/Step \d+, delta \d+\./g) ?? []).length, 400, 'No lost stream deltas')
+    assert.equal(turn.items.filter(e=>e.kind==='model'&&e.stage==='text_delta').length,400,'No lost stream deltas')
     for (let step = 0; step < 20; step++) {
       assert.ok(readFileSync(join(run.cwd, `fixture-${run.runId}-${step}.txt`), 'utf8').startsWith(`${run.runId} step ${step}\n`))
     }
@@ -243,16 +201,16 @@ try {
   const a=metrics(beforeMetrics), b=metrics(afterMetrics)
   const report={schema:1,count,harnessHash,artifactSha256,lockfileSha256:hash(readFileSync(join(root,'package-lock.json'))),platform:`${process.platform}/${process.arch}`,sourceRevision:process.env.SCRY_MEASURE_REVISION??'unknown',temp,cwd,workspaces,initialLoad,finalLoad:loadavg(),cores:cpus().length,
     node:process.version,electron:JSON.parse(readFileSync(join(root,'node_modules/electron/package.json'))).version,
-    idleBeforeAt,startedAt,terminalAt,settledAt,finishedAt:Date.now(),workload:{toolsPerSession:20,deltasPerSession:400,hookStarts:hooks.length,expectedHookStartsPerSession,sharedRepository:false,sidebar:'activity',activation:'settled-native-pointer'},
-    result,cleanup,canonicalRecords:records.length,archiveVerified:true,trace:paintTrace,
+    idleBeforeAt,startedAt,terminalAt,settledAt,finishedAt:Date.now(),workload:{toolsPerSession:20,deltasPerSession:400,sharedRepository:false,sidebar:'activity',activation:'settled-native-pointer'},
+    result,cleanup,archiveVerified:true,trace:paintTrace,
     rendererMetrics:Object.fromEntries(['TaskDuration','ScriptDuration','LayoutDuration','RecalcStyleDuration','LayoutCount','RecalcStyleCount'].map(k=>[k,b[k]-a[k]])),
-    main,hooks,daemon,daemonHookTrees,
+    main,daemon,
     limitations:['Isolated hidden window with GPU enabled and backgroundThrottling=false; not visible-window or visual-equivalence acceptance.',
-      'CPU/memory of real Provider/MCP excluded by offline adapter.', 'fsync/git counts cover instrumented main and Hook Node processes, not workers or shell internals.',
+      'CPU/memory of real Provider/MCP excluded by offline adapter.', 'fsync/git counts cover the instrumented main process, not workers or shell internals.',
       'activeRuns bytes are JSON size, not Electron wire bytes; observer serializes each actual response once.',
       'No forced GC; post-run memory is not proof of a leak.']}
   writeFileSync(join(temp,'result.json'),JSON.stringify(report,null,2))
-  console.log(JSON.stringify({status:'measured',count,temp,result:join(temp,'result.json'),hookStarts:hooks.length,canonicalRecords:records.length,elapsedMs:settledAt-startedAt}))
+  console.log(JSON.stringify({status:'measured',count,temp,result:join(temp,'result.json'),elapsedMs:settledAt-startedAt}))
 } catch(error) {
   writeFileSync(appLog,output.join(''))
   const diagnostics = cdp ? await Promise.allSettled([cdp.send('Runtime.evaluate', { returnByValue: true,
