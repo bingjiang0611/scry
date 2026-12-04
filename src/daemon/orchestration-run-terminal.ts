@@ -1,5 +1,6 @@
 import type { Evidence } from '../shared/turn-record-contracts'
 import { writeBackConversationRun, type RecorderTerminalEvidence } from '../host-runtime/orchestration/recovery'
+import { recordProviderSessionSynced } from '../host-runtime/orchestration/provider-session-records'
 
 export interface TerminalSettlementWrites {
   /** `run.provider_settled`: the Provider process ended; recorder evidence may not exist yet. */
@@ -155,6 +156,38 @@ export function createAuthorityRunTerminalHandler(
  * D4/B1: concluding the conversation turn of a finished run. Exported as a factory so the authority's
  * terminal wiring stays one line and the failure handling lives with the write.
  */
+/**
+ * F: a finished run is now part of what its Provider session holds. The cursor moves to the turn's
+ * ordinal after the terminal is recorded, so the next handoff for that session sends only what came
+ * later. It never moves backwards, and a run without a turn or a native session records nothing.
+ */
+export function terminalHandoffCursor(input: {
+  sink: () => Parameters<typeof writeBackConversationRun>[0]['sink']
+}): (runId: string) => void {
+  return (runId) => {
+    try {
+      const sink = input.sink()
+      const run = sink.getRun(runId)
+      const turn = sink.getTurnByRunId(runId)
+      if (!run?.sessionKey || !turn) return
+      const synced = sink.handle.db.prepare(
+        `SELECT native_session_id AS nativeSessionId FROM orch_provider_session
+         WHERE session_key = ? ORDER BY opened_at DESC LIMIT 1`
+      ).get(run.sessionKey) as { nativeSessionId: string | null } | undefined
+      if (!synced?.nativeSessionId) return
+      recordProviderSessionSynced(sink.handle.db, {
+        nativeSessionId: synced.nativeSessionId,
+        sessionKey: run.sessionKey,
+        provider: run.provider,
+        syncedThroughOrdinal: turn.ordinal
+      })
+    } catch (error) {
+      // A cursor that did not move costs a larger handoff; it must never fail a terminal write.
+      console.warn('[scry] handoff cursor update failed:', error)
+    }
+  }
+}
+
 export function terminalConversationWriteback(input: {
   sink: () => Parameters<typeof writeBackConversationRun>[0]['sink']
   conversationStore: () => Parameters<typeof writeBackConversationRun>[0]['conversationStore']

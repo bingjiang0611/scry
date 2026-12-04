@@ -47,13 +47,36 @@ export function recordProviderSessionReleased(
  */
 export function recordProviderSessionSynced(
   db: SqliteDb,
-  input: { key: string; syncedThroughOrdinal: number }
+  input: {
+    /** The pool row, when the caller knows it. */
+    key?: string
+    /** Otherwise the conversation the run belongs to and the Provider it ran on. */
+    sessionKey?: string | null
+    nativeSessionId?: string | null
+    provider?: string | null
+    syncedThroughOrdinal: number
+  }
 ): void {
+  const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
+  if (input.key !== undefined) {
+    db.prepare(
+      `UPDATE orch_provider_session
+       SET synced_through_ordinal = MAX(COALESCE(synced_through_ordinal, 0), ?)
+       WHERE key = ?`
+    ).run(ordinal, input.key)
+    return
+  }
   db.prepare(
     `UPDATE orch_provider_session
      SET synced_through_ordinal = MAX(COALESCE(synced_through_ordinal, 0), ?)
-     WHERE key = ?`
-  ).run(Math.max(0, Math.trunc(input.syncedThroughOrdinal)), input.key)
+     WHERE (? IS NULL OR session_key = ?) AND (? IS NULL OR native_session_id = ?)
+       AND (? IS NULL OR provider = ?)`
+  ).run(
+    ordinal,
+    input.sessionKey ?? null, input.sessionKey ?? null,
+    input.nativeSessionId ?? null, input.nativeSessionId ?? null,
+    input.provider ?? null, input.provider ?? null
+  )
 }
 
 /**

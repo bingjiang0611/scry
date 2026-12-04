@@ -28,7 +28,7 @@ import {
 } from './orchestration-authority-subscribe'
 import { AuthorityMcpTrustGate } from './orchestration-trust-gate'
 import { createRunTranscriptWrites, observeNativeRunTranscript } from './orchestration-run-transcript'
-import { createAuthorityRunTerminalHandler, terminalConversationWriteback } from './orchestration-run-terminal'
+import { createAuthorityRunTerminalHandler, terminalConversationWriteback, terminalHandoffCursor } from './orchestration-run-terminal'
 import { createQuotaFailureHook } from './usage-limit-capture'
 import { takeRestartNoteForRun } from './restart-background-note'
 import type { UsageLimitScheduler } from './usage-limit-scheduler'
@@ -378,7 +378,11 @@ function buildAuthorityRuntime<
       },
       evidenceFor: (step) => [step === 'cancelled' ? 'host.run_completion' : 'provider'],
       // B1/D4: conclude this run's conversation turn now, not at the next restart.
-      onTerminalRecorded: terminalConversationWriteback({ sink: () => sink, conversationStore: options.conversationStore }),
+      onTerminalRecorded: (runId) => {
+        terminalConversationWriteback({ sink: () => sink, conversationStore: options.conversationStore })(runId)
+        // F: the run is now part of what this Provider session holds, so the handoff cursor moves.
+        terminalHandoffCursor({ sink: () => sink })(runId)
+      },
       releaseRun: (canonicalRunId, dispatchRunId) => {
         const transcript = pendingTranscripts.get(canonicalRunId)
         pendingTranscripts.delete(canonicalRunId)
