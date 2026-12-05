@@ -122,6 +122,16 @@ export const handoffCursorLocalOps: DaemonLocalOpGroup = (deps) => ({
 })
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+/**
+ * The daemon gate forwards the renderer's own arguments, so a channel that takes one run id delivers
+ * that id as the argument itself. Callers inside the host pass `{ runId }`; both arrive here.
+ */
+function readRunIdArgument(input: unknown): string {
+  const value = typeof input === 'string' ? input : (input as { runId?: unknown } | null)?.runId
+  if (typeof value !== 'string' || !RUN_ID.test(value)) throw new Error('invalid_run_id')
+  return value
+}
 /** Bound on the exact text handed back for editing: larger prompts stay preview-only. */
 const MAX_INLINE_PROMPT_TEXT = 16_384
 
@@ -248,13 +258,13 @@ export const queueEditLocalOps: DaemonLocalOpGroup = (deps) => ({
  */
 export const queueReleaseLocalOps: DaemonLocalOpGroup = (deps) => ({
   'agent:releaseQueuedRun': async (input: unknown) => {
-    const value = (input ?? {}) as { runId?: unknown; reason?: unknown }
-    if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) throw new Error('invalid_run_id')
+    const runId = readRunIdArgument(input)
+    const value = (input ?? {}) as { reason?: unknown }
     const sink = deps.orchestrationReader?.()
     if (!sink || !('execute' in sink)) throw new Error('orchestration_unavailable')
     const reason = typeof value.reason === 'string' && value.reason ? value.reason : undefined
-    const payload = { runId: value.runId, ...(reason ? { reason } : {}) }
-    const commandId = `release:${value.runId}:${Date.now()}`
+    const payload = { runId, ...(reason ? { reason } : {}) }
+    const commandId = `release:${runId}:${Date.now()}`
     // P4 has no `user` actor: a host-initiated command is `system`, exactly like the rollback write.
     // The human intent is the trusted IPC call this handler serves, not a forged actor string.
     const result = (sink as unknown as { execute: (command: unknown) => { kind: string; reason?: string } }).execute({
@@ -276,14 +286,13 @@ export const queueReleaseLocalOps: DaemonLocalOpGroup = (deps) => ({
    * ledger runs, and its missing-entry answer would look like a refusal).
    */
   'agent:removeQueuedRun': async (input: unknown) => {
-    const value = (input ?? {}) as { runId?: unknown }
-    if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) throw new Error('invalid_run_id')
+    const runId = readRunIdArgument(input)
     const sink = deps.orchestrationReader?.()
     if (!sink || !('execute' in sink)) throw new Error('orchestration_unavailable')
-    const payload = { runId: value.runId, reason: 'removed_from_queue' }
+    const payload = { runId, reason: 'removed_from_queue' }
     const result = (sink as unknown as { execute: (command: unknown) => { kind: string; reason?: string } }).execute({
       type: 'run.stop',
-      commandId: `queue-remove:${value.runId}:${Date.now()}`,
+      commandId: `queue-remove:${runId}:${Date.now()}`,
       actor: 'system',
       scope: 'system',
       at: Date.now(),

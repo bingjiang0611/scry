@@ -179,6 +179,16 @@ describe('agent:releaseQueuedRun against the real authority', () => {
     expect(await release({ runId: 'run-held' })).toEqual({ ok: false, reason: 'invalid_target' })
     sink.close()
   })
+
+  it('releases from the bare run id the App actually sends', async () => {
+    const { sink, release } = releaseOp()
+    insertSession(sink, { sessionKey: 's-1' })
+    insertRun(sink, { runId: 'run-held', sessionKey: 's-1', lifecycle: 'queued', position: 1, held: 1, seq: 1 })
+
+    expect(await release('run-held')).toEqual({ ok: true })
+    expect(sink.getRun('run-held')?.queueHeld ?? false).toBe(false)
+    sink.close()
+  })
 })
 
 // D1: the panel's delete is the host's write, not the device stop path. That path only knows ledger
@@ -211,6 +221,18 @@ describe('agent:removeQueuedRun against the real authority', () => {
   it('refuses an id it cannot have issued', async () => {
     const { sink, remove } = removeOp()
     await expect(remove({ runId: 'bad id' })).rejects.toThrow('invalid_run_id')
+    sink.close()
+  })
+
+  // The daemon gate forwards the renderer's own arguments, so the App's delete arrives as the id
+  // itself. Reading only `{ runId }` answered `invalid_run_id` and the entry stayed in the queue.
+  it('accepts the bare run id the App actually sends', async () => {
+    const { sink, remove } = removeOp()
+    insertSession(sink, { sessionKey: 's-1' })
+    insertRun(sink, { runId: 'run-bare', sessionKey: 's-1', lifecycle: 'queued', position: 1, held: 1, seq: 1 })
+
+    expect(await remove('run-bare')).toEqual({ ok: true })
+    expect(sink.getRun('run-bare')?.lifecycle).toBe('cancelled')
     sink.close()
   })
 })

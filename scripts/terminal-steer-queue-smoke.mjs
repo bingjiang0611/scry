@@ -42,7 +42,10 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
   // already treats the session as busy instead of racing the first trace batch.
   await wait("document.querySelector('button.send')?.textContent.includes('加入队列')")
   await send('steer-unknown')
-  await wait("document.querySelector('.queue-steer:not(:disabled)')")
+  // The row arrives with the host's answer, which is one round-trip behind the accepted submit; the
+  // steer control only exists once that row is rendered and nobody owns it.
+  await wait("document.querySelector('.queue-item')", 30000)
+  await wait("document.querySelector('.queue-steer:not(:disabled)')", 30000)
   await click('.queue-steer')
   // The host gives a silent steer QUEUED_STEER_TIMEOUT_MS (20s) before it records an unknown
   // receipt, so this wait has to outlast that deadline rather than the default 10s.
@@ -71,10 +74,13 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
     }
     throw new Error('the dispatched entry never reached the Provider')
   }
-  await waitForInput((item) => item.prompt === 'after-terminal-steer')
-  assert.equal(inputs().filter(item => item.prompt === 'after-terminal-steer').length, 0, 'unknown head still blocks automatic dispatch')
+  // The head is unresolved, so nothing behind it may reach the Provider yet.
+  assert.equal(inputs().filter(item => !item.operation && item.prompt === 'after-terminal-steer').length, 0,
+    'unknown head still blocks automatic dispatch')
   await click('.queue-remove')
   await wait("document.querySelectorAll('.queue-item').length === 0 && !document.querySelector('button.run-status-stop')")
+  // Deleting the head is what lets the entry behind it dispatch, and that is where the record appears.
+  await waitForInput((item) => item.prompt === 'after-terminal-steer')
   const receiptSelector = `.steer-evidence[data-steer-message-id="${messageId}"]`
   await wait(`document.querySelector(${JSON.stringify(receiptSelector)})?.textContent.includes('结果未知')`)
   const recordedInputs = inputs()
