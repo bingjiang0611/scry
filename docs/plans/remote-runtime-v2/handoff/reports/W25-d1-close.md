@@ -12,10 +12,13 @@
 | `f3fc7dae` | 隐藏 UI fixture 补 `hostQueue`/`restartNote` 桥并扮演宿主派发；`session-model` 的忙时发送断言改成 `dispatchMode: 'queue'`，被丢弃的 entry 永不变成 run |
 | `47e3643b` | 队列身份：`queueBehindRunId` 透传、宿主分配的 session key 不再被改写成 provider key、`queued` claim 不写 `active_run_id`、steer 由宿主对齐两种 run id、未知回执按“挂起”上报 |
 | `86520cea` | 托管会话（workspace run）也保留 App 声明的 claim mode；未知回执行同时保留状态词与 Provider 自己的说明 |
-| `a398bbe4` | iOS：只有宿主真绑定过在飞运行时才 `mode: queue` |
-| `86520cea` | 托管会话保留 App 声明的 claim mode；未知回执行同时保留状态词与 Provider 说明 |
+| `a398bbe4` | iOS：只有宿主真绑定过在飞运行时才 `mode: queue`；宿主侧断言 `mode:queue` → `claimMode:'queued'` |
 | `ef082d15` | 排队提交在同一个 tick 清草稿（否则文字会回到输入框）、`bound: false` 是排队 claim 的正常回执、运行终止时唤醒队列 |
 | `0791782f` | `agent:removeQueuedRun`：删除队列条目是宿主的写，不是设备 stop |
+| `f5396840` | 两个队列 op 接受裸 run id：daemon 网关转发的是窗口自己的参数，只认 `{ runId }` 时永远 `invalid_run_id` |
+| `a9eda1e9` | 样式：去掉 `src/shared` 里新增的说明性注释，`check:source-comments` 干净 |
+| `86cd17d3` | 文档：本报告与总报告状态改待核验，补验收数据 |
+| `bf50d958` | 独立评审的三个阻塞项：`routingDetail` 漏传 `queueBehindRunId`、iPhone 的 `mode: queue` 走不到、agent 排队的挂起行放行不了 |
 
 ## D1 语义
 
@@ -30,14 +33,32 @@
 | 用例 | 覆盖 |
 |---|---|
 | `orchestration-d1-queue-steer.test.ts`（8） | 停止运行保留未知条目；用户删除成功且面板不禁用；队头挂起时后续条目不越过（FIFO “队列是一个顺序”） |
-| `host-queue.test.ts`（9） | `steerEvidence` 写入/释放/编辑后清除，512 上限 |
-| `host-queue-panel.test.tsx`（12） | 四态（无/排队/发送中/未知）文案；`pending` 之外删除可用 |
-| `p4-2-engine.test.ts`（新增 D1 用例） | 排队 claim 加入在飞运行的会话；queued run 不是 active run |
+| `host-queue.test.ts`（13） | `steerEvidence` 写入/释放/编辑后清除，512 上限；两个队列 op 接受裸 id |
+| `host-queue-panel.test.tsx`（13） | 四态文案；`pending` 之外删除可用；agent 排队的挂起行仍能放行 |
+| `p4-2-engine.test.ts`（7） | 排队 claim 加入在飞运行的会话（含用 App 的 `app_run_id` 指定）；queued run 不是 active run |
+| `daemon-workspace-start.test.ts`（5） | `routingDetail` 真的带出 `queueBehindRunId`，未排队时不带 |
 | `queued-steer-daemon.test.ts` | `outcome: accepted/rejected/unknown/refused` |
 | `inner-mtls-dispatch-mode.test.ts` | 设备提交 `mode: queue` 以 `claimMode: 'queued'` 入队 |
 
-负向对照：把 `steerEvidence` 的清除条件改回“停止即清”，`orchestration-d1-queue-steer.test.ts` 两条变红；
-把面板删除条件改回 `busy || pending`，`host-queue-panel.test.tsx` 的未知态删除用例变红。
+负向对照（都实际跑过，都不靠说明）：
+
+- 把 `steerEvidence` 的清除条件改回“停止即清”，`orchestration-d1-queue-steer.test.ts` 两条变红。
+- 把面板删除条件改回 `busy || pending`，`host-queue-panel.test.tsx` 的未知态删除用例变红。
+- 把 `authority-engine` 的 run 查询改回只认 `run_id`，`p4-2-engine.test.ts` 新用例变红
+  （`expected 'app-session-key' to be 'sess-live'`）。
+- 把面板放行条件改回 `item.note === HOST_QUEUE_COPY.held`，新增的 agent 挂起行用例变红。
+
+## 独立评审后的修复（`bf50d958`）
+
+只读评审在 `86cd17d3` 上对照 `origin/main`（`3230fcd9`）查出三个阻塞项，都属实现缺陷，已修并补对照：
+
+1. **`queueBehindRunId` 从未离开 App**：`routingDetail` 是显式字段列表，把它漏了，宿主只看到 `resume`，
+   仍可能把同一个会话写成第二份。现在它随 detail 出网，宿主按投影 `run_id` 或 App 的 `app_run_id` 两边查。
+2. **iPhone 的 `mode: queue` 走不到**：两个输入框在运行中禁用发送，`resetRun()` 又在判定前清掉
+   `liveHostRunId`，标志永远是假。现在同一会话里宿主已绑定的运行时，发送就是排队 claim；claim 落在持久化的
+   `routing.queueBehindRunId` 上（重启重试不会改主意），`sendQueued` 不动用户正在看的那一轮。
+3. **agent 排队的挂起行放不了行**：面板比较的是拼接后的备注字符串，只有备注“只说挂起”时才相等。
+   投影现在带 `held` 布尔值，面板读它；未知回执文案不再声称占队首（中途条目并不占）。
 
 ## 验收
 
@@ -49,7 +70,7 @@
 | `session-capability-ui-smoke`（`f3fc7dae`） | 通过 | `sessionModels.queuedContinuation/archive.*` 全 true |
 | 开发第二分片 `test:renderer:ui:2`（`a398bbe4`） | 通过 | steer-ui、remote-queue-ui 全 true |
 | 开发第一分片 `test:renderer:ui:1` | 部分 | `desktop-remote --conversation-navigation-only` 与 `session-capability` 两条红；在 `d48d3a4e` 建临时 worktree 对照，同错同数值（`promptTop 91.66 / chatTop 103.59`、`window.scry.hostQueue is not a function`），判为既有问题 |
-| `--dev-steer-only` | **未通过** | 见下 |
+| `--dev-steer-only` | 通过（连跑两次） | 见下 |
 
 ## `--dev-steer-only` 通过（连跑两次）
 
@@ -87,4 +108,9 @@
 | `design:audit` | 通过 | no findings |
 | `scripts/daemon-ipc-matrix.test.ts` | 通过 | 14/14，198 通道 |
 | `check-staged-file-size` | 通过 | 每个提交 |
-| `swift test` / `xcodebuild`（`a398bbe4`，Swift 侧此后未改） | 通过 | 117/117；BUILD SUCCEEDED |
+| `swift test` | 通过 | 117/117（`bf50d958` 上重跑） |
+| `xcodebuild -scheme ScryRemote -sdk iphonesimulator build` | 通过 | `BUILD SUCCEEDED`（`bf50d958` 上重跑） |
+
+iOS 的宿主 store 自检（`delivery.*`）只在 `apps/ios/Checks/catalog-refresh.py` 里执行；该脚本仍按旧的
+`RemoteRunStore.swift` 单文件布局编译，当前分支在 `origin/main` 上就已经编译不过，且本机安全代理会杀掉它
+生成的临时签名二进制。所以那几条自检在 `bf50d958` 上是**编译通过、未在本机执行**，报告不把它们算作证据。
