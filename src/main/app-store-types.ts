@@ -14,7 +14,7 @@ export interface AppSession {
   /** Sidebar grouping root. Execution and Provider evidence still use cwd. */
   projectCwd?: string
   preview: string
-  /** User-authored local label; record() may update preview, never this field. */
+  /** User-authored local label; record() may update preview and carry a merged row's title, never write a new one. */
   title?: string
   ts: number
   pinnedAt?: number

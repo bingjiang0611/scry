@@ -211,6 +211,43 @@ describe('app-store', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('carries the merged row project root onto the survivor', () => {
+    const dir = tempDir()
+    try {
+      const store = createAppSessionStore(dir)
+      store.record({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-1', externalSessionId: 'native-7', prompt: 'task' })
+      // A resumed run opened a fresh pending row that knew the worktree root; the canonical row does not.
+      store.recordPending({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-7', prompt: 'task', projectCwd: '/worktrees/seven' })
+      expect(store.load()).toHaveLength(2)
+      store.record({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-7', externalSessionId: 'native-7', prompt: 'task' })
+      expect(store.load()).toHaveLength(1)
+      expect(store.load()[0].projectCwd).toBe('/worktrees/seven')
+      expect(store.load()[0].runId).toBe('run-7')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('does not let an unprofiled report take over another Agent row that shares the native id', () => {
+    const dir = tempDir()
+    try {
+      const store = createAppSessionStore(dir)
+      store.record({ providerId: 'pi', agentProfileId: 'pi:aaaaaaaaaaaaaaaa', runtimeProvider: 'pi_rpc',
+        externalSessionId: 'native-shared', cwd: '/repo', runId: 'run-a', prompt: 'agent a' })
+      store.record({ providerId: 'pi', agentProfileId: 'pi:bbbbbbbbbbbbbbbb', runtimeProvider: 'pi_rpc',
+        externalSessionId: 'native-shared', cwd: '/repo', runId: 'run-b', prompt: 'agent b' })
+      // Recovery names no profile: with two owners it must not mutate either Agent's row.
+      store.record({ providerId: 'pi', runtimeProvider: 'pi_rpc', externalSessionId: 'native-shared',
+        cwd: '/repo', runId: 'run-recovered', prompt: 'recovered' })
+      const rows = store.load()
+      expect(rows.map((row) => [row.agentProfileId, row.runId])).toEqual([
+        ['pi:aaaaaaaaaaaaaaaa', 'run-a'],
+        ['pi:bbbbbbbbbbbbbbbb', 'run-b']
+      ])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('app sessions 只按 app 自己记录的 cwd 分组', () => {
     const dir = tempDir()
     try {

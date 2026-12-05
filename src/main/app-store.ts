@@ -237,10 +237,19 @@ export function createAppSessionStore(
     // Native discovery finds the Provider's own session and cannot know which Agent profile ran it,
     // so a profile-less row claims that session instead of starting a second one. Two rows that both
     // name a profile stay separate: those are two Agents' sessions sharing a native id.
-    const nativeMatch = args.agentProfileId === undefined
-      ? list.find((session) => session.providerId === args.providerId &&
+    // Without a profile the caller cannot say which Agent owns a shared native id, so it only takes
+    // the unprofiled row, or the single row when nothing else claims that session.
+    const sameNative = args.agentProfileId === undefined
+      ? list.filter((session) => session.providerId === args.providerId &&
         session.cwd === args.cwd && session.externalSessionId === args.externalSessionId)
+      : []
+    const nativeMatch = args.agentProfileId === undefined
+      ? (sameNative.find((session) => session.agentProfileId === undefined) ??
+        (sameNative.length === 1 ? sameNative[0] : undefined))
       : profileless
+    // Two Agents share this native id and the report names neither: it belongs to no single row,
+    // and a third unattributed row is the duplicate the merge exists to remove.
+    if (args.agentProfileId === undefined && sameNative.length > 1 && !nativeMatch) return
     // A resumed remote run used to create a fresh pending row even though it
     // already had an external session id. If both identities are present, keep
     // the canonical external-session row (and its title/pin/archive metadata)
@@ -254,6 +263,7 @@ export function createAppSessionStore(
       ex.title = ex.title ?? stale.title
       ex.pinnedAt = ex.pinnedAt ?? stale.pinnedAt
       ex.archivedAt = ex.archivedAt ?? stale.archivedAt
+      ex.projectCwd = ex.projectCwd ?? stale.projectCwd
       const duplicateIndex = list.indexOf(stale)
       if (duplicateIndex >= 0) list.splice(duplicateIndex, 1)
     }
