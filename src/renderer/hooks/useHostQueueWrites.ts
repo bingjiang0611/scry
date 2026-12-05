@@ -106,11 +106,13 @@ export function useHostQueueWrites(input: {
   const remove = useCallback((runId: string) => {
     setLocalError(null)
     setBusyRunId(runId)
-    // R11: a queued entry has no process to stop, so the stop path cancels it and nothing else.
-    void window.scry.stop(runId).then(
-      (stopped) => {
+    // D1: deleting is the host's own queue write. The device stop only knows ledger runs, so a queued
+    // entry whose receipt is unknown came back as "not running" — the panel kept it, and the queue
+    // behind it never moved.
+    void window.scry.removeQueuedRun(runId).then(
+      (answer) => {
         setBusyRunId(null)
-        if (stopped === false) { fail(HOST_QUEUE_COPY.writeRefused('stop_rejected')); return }
+        if (!answer.ok) { fail(HOST_QUEUE_COPY.writeRefused(answer.reason ?? 'remove_rejected')); return }
         setError(null)
         refresh()
       },

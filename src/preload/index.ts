@@ -211,6 +211,7 @@ const api = {
     ipcRenderer.invoke('agent:continueAfterRestart', request),
   // D1: say "go" for one held queue entry; the host decides whether it may move.
   releaseQueuedRun: (runId: string): Promise<{ ok: boolean; reason?: string }> => ipcRenderer.invoke('agent:releaseQueuedRun', runId),
+  removeQueuedRun: (runId: string): Promise<{ ok: boolean; reason?: string }> => ipcRenderer.invoke('agent:removeQueuedRun', runId),
   newSession: (context: ProviderContext): Promise<boolean> => ipcRenderer.invoke('agent:newSession', context),
   forkSession: (request: AgentForkSessionRequest): Promise<AgentForkSessionResult> => ipcRenderer.invoke('agent:forkSession', request),
   invalidateProviderContext: (context: ProviderContext): Promise<true> => ipcRenderer.invoke('agent:invalidateProviderContext', context),

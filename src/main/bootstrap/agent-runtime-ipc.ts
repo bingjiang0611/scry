@@ -84,6 +84,12 @@ export function registerAgentRuntimeHandlers({
     if (typeof runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) throw new Error('invalid_run_id')
     return await daemon.localOp({ op: 'checkpoints', method: 'releaseQueuedRun', args: [{ runId }], read: false })
   })
+  // D1: the user's delete of a queue entry. A queued run has no process, and an entry whose receipt is
+  // unknown is a state the user is allowed to leave, so this is the host's own stop decision.
+  handleTrusted('agent:removeQueuedRun', async (_e, runId: unknown) => {
+    if (typeof runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) throw new Error('invalid_run_id')
+    return await daemon.localOp({ op: 'hostQueue', method: 'removeQueuedRun', args: [{ runId }], read: false })
+  })
   // C4: the restart offer is a host fact; the press is a host write that submits one agent turn.
   handleTrusted('agent:restartNote', async (_e, request: unknown) => {
     return await daemon.localOp({ op: 'restartNote', method: 'restartNote', args: [hostQueueRequest(request)], read: true })

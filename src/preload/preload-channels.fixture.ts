@@ -101,6 +101,7 @@ export const invokeChannels = {
   steerQueuedRun: 'agent:steerQueuedRun',
   rollbackRun: 'agent:rollbackRun',
   releaseQueuedRun: 'agent:releaseQueuedRun',
+  removeQueuedRun: 'agent:removeQueuedRun',
   focusedRunSnapshot: 'agent:focusedRunSnapshot',
   focusRun: 'agent:focusRun',
   setLegacyDiffPreviewDemand: 'runTraces:setLegacyDemand',

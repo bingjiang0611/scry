@@ -268,5 +268,28 @@ export const queueReleaseLocalOps: DaemonLocalOpGroup = (deps) => ({
     })
     // The release is a write with a receipt: the caller must see whether the authority accepted it.
     return result.kind === 'rejected' ? { ok: false, reason: result.reason ?? 'release_rejected' } : { ok: true }
+  },
+  /**
+   * D1: deleting an entry the user asked to delete. A queued run has no process, so the authority's
+   * own stop decision cancels it and nothing else happens; a held or "receipt unknown" entry is a state
+   * the user is allowed to leave, which is why this is not the device `stop` path (that one only knows
+   * ledger runs, and its missing-entry answer would look like a refusal).
+   */
+  'agent:removeQueuedRun': async (input: unknown) => {
+    const value = (input ?? {}) as { runId?: unknown }
+    if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) throw new Error('invalid_run_id')
+    const sink = deps.orchestrationReader?.()
+    if (!sink || !('execute' in sink)) throw new Error('orchestration_unavailable')
+    const payload = { runId: value.runId, reason: 'removed_from_queue' }
+    const result = (sink as unknown as { execute: (command: unknown) => { kind: string; reason?: string } }).execute({
+      type: 'run.stop',
+      commandId: `queue-remove:${value.runId}:${Date.now()}`,
+      actor: 'system',
+      scope: 'system',
+      at: Date.now(),
+      payload,
+      payloadSha256: sha256Hex(canonicalJson(payload))
+    })
+    return result.kind === 'rejected' ? { ok: false, reason: result.reason ?? 'remove_rejected' } : { ok: true }
   }
 })

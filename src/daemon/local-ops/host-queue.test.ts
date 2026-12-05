@@ -180,3 +180,37 @@ describe('agent:releaseQueuedRun against the real authority', () => {
     sink.close()
   })
 })
+
+// D1: the panel's delete is the host's write, not the device stop path. That path only knows ledger
+// runs, so a queued entry came back as "not running" and stayed in the queue with everything behind it.
+describe('agent:removeQueuedRun against the real authority', () => {
+  function removeOp() {
+    const userData = mkdtempSync(join(tmpdir(), 'scry-queue-remove-'))
+    dirs.push(userData)
+    const sink = EventSink.open({ userDataDir: userData })
+    const ops = queueReleaseLocalOps({ orchestrationReader: () => sink } as never) as Record<
+      string,
+      (input: unknown) => Promise<{ ok: boolean; reason?: string }>
+    >
+    return { sink, remove: ops['agent:removeQueuedRun'] }
+  }
+
+  it('cancels an entry whose receipt is unknown, which is exactly what the user asked to delete', async () => {
+    const { sink, remove } = removeOp()
+    insertSession(sink, { sessionKey: 's-1' })
+    insertRun(sink, { runId: 'run-head', sessionKey: 's-1', lifecycle: 'cancelled', position: null, seq: 1 })
+    insertRun(sink, { runId: 'run-unknown', sessionKey: 's-1', lifecycle: 'queued', position: 1, held: 1, seq: 2, steerState: 'unknown' })
+
+    expect(await remove({ runId: 'run-unknown' })).toEqual({ ok: true })
+    expect(sink.getRun('run-unknown')?.lifecycle).toBe('cancelled')
+    // A second delete has nothing to cancel and says so instead of pretending.
+    expect(await remove({ runId: 'run-unknown' })).toEqual({ ok: false, reason: 'illegal_transition' })
+    sink.close()
+  })
+
+  it('refuses an id it cannot have issued', async () => {
+    const { sink, remove } = removeOp()
+    await expect(remove({ runId: 'bad id' })).rejects.toThrow('invalid_run_id')
+    sink.close()
+  })
+})

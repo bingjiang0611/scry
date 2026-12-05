@@ -66,6 +66,14 @@
       "why": "D1 挂起的队列只能由宿主放行；是否可放行由权威判定"
     },
     {
+      "channel": "agent:removeQueuedRun",
+      "route": "new-op",
+      "op": "hostQueue",
+      "method": "removeQueuedRun",
+      "path": "controls",
+      "why": "D1 删除队列条目是宿主的写：设备 stop 只认台账里的 run，排队条目会被当成没在跑"
+    },
+    {
       "channel": "agent:restartNote",
       "route": "new-op",
       "op": "restartNote",
