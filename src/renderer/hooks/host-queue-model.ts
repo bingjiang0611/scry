@@ -1,4 +1,4 @@
-import type { HostQueueEntry, HostQueueRequest } from '../../shared/host-queue'
+import type { HostQueueEntry, HostQueueRequest, HostSteerEvidence } from '../../shared/host-queue'
 import { isAgentQueueEntry } from '../../shared/host-queue'
 import { HOST_QUEUE_COPY } from '../constants/host-queue-copy'
 
@@ -13,9 +13,11 @@ export interface HostQueueItem {
   note: string | null
   /** D1: `pending` / `unknown` while this entry is being steered. */
   steerState: 'pending' | 'unknown' | null
+  /** D1: the host's receipt for this entry's last steer attempt, exactly as it recorded it. */
+  steerEvidence: HostSteerEvidence | null
+  /** Why the host last refused this entry's steer; showing it is what makes a retry a real choice. */
+  steerReason: string | null
   attachmentCount: number
-  /** Why a steer is refused for this row, or null when it can be steered. */
-  steerBlocked: string | null
   /** The unknown-receipt row is the head: everything behind it waits for the user. */
   blocksLaterEntries: boolean
 }
@@ -40,8 +42,9 @@ export function hostQueueItems(entries: readonly HostQueueEntry[]): HostQueueIte
       promptText: entry.promptText ?? null,
       note: notes.length > 0 ? notes.join(' · ') : null,
       steerState,
+      steerEvidence: entry.steerEvidence ?? null,
+      steerReason: entry.steerEvidence?.status === 'rejected' ? entry.steerEvidence.message ?? null : null,
       attachmentCount,
-      steerBlocked: attachmentCount > 0 ? HOST_QUEUE_COPY.steerNeedsBody : null,
       blocksLaterEntries: false
     }
   }).map((item, _index, all) => ({

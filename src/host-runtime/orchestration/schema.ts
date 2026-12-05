@@ -1,4 +1,4 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 17
+export const ORCHESTRATION_SCHEMA_VERSION = 18
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 export const ORCH_DDL_V1: readonly string[] = [
@@ -436,8 +436,17 @@ const ORCH_DDL_V17: readonly string[] = [
   'ALTER TABLE orch_p_run ADD COLUMN queue_steer_state TEXT'
 ]
 
+/**
+ * D1: the state says whether the entry may dispatch; the evidence says what the Provider answered
+ * and why. Keeping the receipt here is what lets the panel show the host's own reason instead of
+ * remembering one in the window.
+ */
+const ORCH_DDL_V18: readonly string[] = [
+  'ALTER TABLE orch_p_run ADD COLUMN queue_steer_evidence TEXT'
+]
+
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
   ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
-  ORCH_DDL_V16, ORCH_DDL_V17
+  ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18
 ]

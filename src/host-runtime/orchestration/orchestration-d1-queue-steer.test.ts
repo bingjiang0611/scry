@@ -54,8 +54,17 @@ const steer = (sink: EventSink, commandId = 'steer-1') => sink.execute(command({
   type: 'run.queue_steer', commandId,
   payload: { runId: 'run-queued', liveRunId: 'run-live', messageId: 'msg-1', promptDigest: 'a'.repeat(64) }
 }))
-const result = (sink: EventSink, outcome: 'accepted' | 'rejected' | 'unknown', commandId = `res-${outcome}`) =>
-  sink.execute(command({ type: 'run.queue_steer_result', commandId, payload: { runId: 'run-queued', messageId: 'msg-1', outcome } }))
+const result = (sink: EventSink, outcome: 'accepted' | 'rejected' | 'unknown', commandId = `res-${outcome}`, reason?: string) =>
+  sink.execute(command({
+    type: 'run.queue_steer_result',
+    commandId,
+    payload: { runId: 'run-queued', messageId: 'msg-1', outcome, ...(reason ? { reason } : {}) }
+  }))
+
+const stop = (sink: EventSink, runId: string, commandId = `stop-${runId}`) => sink.execute({
+  type: 'run.stop', commandId, actor: PEER_A, scope: 'local', at: 1_700_000_000_150,
+  payload: { runId }, payloadSha256: sha256Hex(canonicalJson({ runId }))
+} as unknown as OrchestrationCommand)
 
 /**
  * D1: steering a queued message is two host decisions, not one. Step 1 only holds the entry (and
@@ -82,9 +91,11 @@ it('D1: a refused steer puts the entry back in its original place and lets it ru
     expect(sink.execute(submit({ commandId: 'q2', runId: 'run-other', claimMode: 'queued' })).kind).toBe('accepted')
     expect(steer(sink).kind).toBe('accepted')
     expect(sink.getRun('run-queued')).toMatchObject({ queueSteerState: 'pending', queuePosition: 1 })
-    expect(result(sink, 'rejected').kind).toBe('accepted')
+    expect(result(sink, 'rejected', 'res-rejected', 'steer_unsupported').kind).toBe('accepted')
     expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
     expect(sink.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
+    // Rejected is a receipt, not a state: the entry is dispatchable again and says why it was refused.
+    expect(sink.getRun('run-queued')?.queueSteerEvidence).toEqual({ status: 'rejected', messageId: 'msg-1', message: 'steer_unsupported' })
     expect(sink.getRun('run-queued')?.queueHeld ?? false).toBe(false)
     // It is dispatchable again: nothing was cancelled and nothing was lost.
     expect(sessionQueueBlocksDispatch(sink, 'run-queued')).toBe(true)
@@ -97,8 +108,11 @@ it('D1: an unknown receipt keeps the entry held and it is never dispatched', () 
     liveQueue(sink)
     expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
     expect(steer(sink).kind).toBe('accepted')
-    expect(result(sink, 'unknown').kind).toBe('accepted')
+    expect(sink.getRun('run-queued')?.queueSteerEvidence).toMatchObject({ status: 'pending', messageId: 'msg-1' })
+    expect(result(sink, 'unknown', 'res-unknown', 'steer_timeout').kind).toBe('accepted')
     expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queueSteerState: 'unknown', queueHeld: true })
+    // The receipt is the host's: the panel repeats its reason instead of keeping one of its own.
+    expect(sink.getRun('run-queued')?.queueSteerEvidence).toEqual({ status: 'unknown', messageId: 'msg-1', message: 'steer_timeout' })
     expect(sessionQueueBlocksDispatch(sink, 'run-queued')).toBe(true)
     expect(sink.getRun('run-queued')?.lifecycle).not.toBe('dispatched')
     // Only the user can move it: releasing it with clearSteer puts it back in the queue.
@@ -139,5 +153,40 @@ it('D1: a steer for a run that is not queued changes nothing', () => {
     expect(rejected.kind).toBe('rejected')
     expect(sink.getRun('run-queued')?.lifecycle).toBe('dispatched')
     expect(sink.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
+  })
+})
+/**
+ * D1: stopping the session is not the user deleting a message. The live run's stop holds the queue,
+ * and an unresolved receipt keeps both its payload and the host's reason. Only a stop that names
+ * that entry is the user's own delete — that one must be allowed, or the row would be a dead end.
+ */
+it('D1: stopping the live run keeps the unknown-receipt entry and its evidence', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(steer(sink).kind).toBe('accepted')
+    expect(result(sink, 'unknown', 'res-unknown', 'steer_timeout').kind).toBe('accepted')
+    expect(stop(sink, 'run-live').kind).toBe('accepted')
+    const row = sink.getRun('run-queued')
+    expect(row).toMatchObject({ lifecycle: 'queued', queueSteerState: 'unknown', queueHeld: true })
+    expect(row?.queueSteerEvidence).toEqual({ status: 'unknown', messageId: 'msg-1', message: 'steer_timeout' })
+    // Nothing was dispatched behind the stop, and the entry is still there to be dealt with.
+    expect(sessionQueueBlocksDispatch(sink, 'run-queued')).toBe(true)
+    expect(sink.listEvents().filter((event) => event.type === 'run.cancelled' && event.runId === 'run-queued')).toHaveLength(0)
+  })
+})
+
+it('D1: the user deleting that same entry is allowed', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(steer(sink).kind).toBe('accepted')
+    expect(result(sink, 'unknown', 'res-unknown', 'steer_timeout').kind).toBe('accepted')
+    // The panel's delete is the existing stop command scoped to that queued entry (R11).
+    expect(stop(sink, 'run-queued').kind).toBe('accepted')
+    expect(sink.getRun('run-queued')?.lifecycle).toBe('cancelled')
+    const cancelled = sink.listEvents().find((event) => event.type === 'run.cancelled' && event.runId === 'run-queued')
+    expect(cancelled?.payload).toMatchObject({ reason: 'stop_requested' })
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
   })
 })

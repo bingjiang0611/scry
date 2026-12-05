@@ -1,5 +1,6 @@
 import type { Evidence } from '../../shared/turn-record-contracts'
 import type { SessionCatalogMetadata } from '../../shared/orchestration-subscribe'
+import type { HostSteerEvidence } from '../../shared/host-queue'
 
 export const MAX_PAYLOAD_BYTES = 16 * 1024
 export const INLINE_BODY_MAX_BYTES = 16 * 1024
@@ -289,6 +290,8 @@ export interface RunProjectionRow {
   contentGapReason?: string | null
   /** D1: `pending` / `unknown` while a queued entry is being steered; absent when it is a plain queue entry. */
   queueSteerState?: 'pending' | 'unknown' | null
+  /** D1: the host's receipt for this entry's last steer attempt; absent when it has none. */
+  queueSteerEvidence?: HostSteerEvidence | null
 }
 
 export interface InteractionProjectionRow {

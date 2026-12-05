@@ -38,11 +38,11 @@ describe('host queue', () => {
 
   it('keeps a held entry in the queue and marks it held', () => {
     const entries = hostQueueEntries([row({ runId: 'held', queueHeld: true })])
-    expect(entries).toEqual([{ runId: 'held', position: 1, held: true, promptPreview: null, promptText: null, attachmentCount: 0, steerState: null, origin: null }])
+    expect(entries).toEqual([{ runId: 'held', position: 1, held: true, promptPreview: null, promptText: null, attachmentCount: 0, steerState: null, steerEvidence: null, origin: null }])
   })
 
   it('tells an agent wake apart from the user own message', () => {
-    expect(isAgentQueueEntry({ runId: 'x', position: 1, held: false, promptPreview: null, promptText: null, attachmentCount: 0, steerState: null, origin: 'agent' })).toBe(true)
-    expect(isAgentQueueEntry({ runId: 'x', position: 1, held: false, promptPreview: null, promptText: null, attachmentCount: 0, steerState: null, origin: 'user' })).toBe(false)
+    expect(isAgentQueueEntry({ runId: 'x', position: 1, held: false, promptPreview: null, promptText: null, attachmentCount: 0, steerState: null, steerEvidence: null, origin: 'agent' })).toBe(true)
+    expect(isAgentQueueEntry({ runId: 'x', position: 1, held: false, promptPreview: null, promptText: null, attachmentCount: 0, steerState: null, steerEvidence: null, origin: 'user' })).toBe(false)
   })
 })

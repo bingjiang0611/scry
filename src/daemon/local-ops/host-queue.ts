@@ -1,7 +1,7 @@
 import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
 import { findNativeSession } from '../../host-runtime/orchestration/native-session-lookup'
 import { readHandoffSynced } from '../../host-runtime/orchestration/provider-session-records'
-import { hostQueueEntries, type HostQueueAnswer, type HostQueueRow } from '../../shared/host-queue'
+import { hostQueueEntries, type HostQueueAnswer, type HostQueueRow, type HostSteerEvidence } from '../../shared/host-queue'
 import type { DaemonLocalOpGroup } from './deps'
 
 interface HostQueueRequest {
@@ -40,13 +40,14 @@ export const hostQueueLocalOps: DaemonLocalOpGroup = (deps) => ({
     const rows = reader.handle.db.prepare(
       `SELECT run_id AS runId, session_key AS sessionKey, lifecycle, queue_position AS queuePosition,
               queue_held AS queueHeld, origin, intent_seq AS intentSeq, prompt_preview AS promptPreview,
-              queue_steer_state AS steerState, body
+              queue_steer_state AS steerState, queue_steer_evidence AS steerEvidence, body
          FROM orch_p_run
         WHERE session_key = ? AND lifecycle = 'queued'`
-    ).all(sessionKey) as Array<Omit<HostQueueRow, 'queueHeld' | 'promptText' | 'attachmentCount' | 'steerState'> & {
+    ).all(sessionKey) as Array<Omit<HostQueueRow, 'queueHeld' | 'promptText' | 'attachmentCount' | 'steerState' | 'steerEvidence'> & {
       queueHeld: number | null
       body: string | null
       steerState: string | null
+      steerEvidence: string | null
     }>
     // The shared ordering decides the order, so the App and a device cannot disagree.
     return {
@@ -59,7 +60,8 @@ export const hostQueueLocalOps: DaemonLocalOpGroup = (deps) => ({
             queueHeld: row.queueHeld === 1,
             promptText: text?.prompt ?? null,
             attachmentCount: text?.attachments ?? 0,
-            steerState: row.steerState === 'pending' || row.steerState === 'unknown' ? row.steerState : null
+            steerState: row.steerState === 'pending' || row.steerState === 'unknown' ? row.steerState : null,
+            steerEvidence: readSteerEvidence(row.steerEvidence)
           }
         }),
         sessionKey
@@ -67,6 +69,17 @@ export const hostQueueLocalOps: DaemonLocalOpGroup = (deps) => ({
     }
   }
 })
+
+/** The projection stores the receipt as JSON; a row written by an older host simply has none. */
+function readSteerEvidence(raw: string | null): HostSteerEvidence | null {
+  if (!raw) return null
+  try {
+    const value = JSON.parse(raw) as HostSteerEvidence
+    return value && typeof value === 'object' ? value : null
+  } catch {
+    return null
+  }
+}
 
 function readRequest(input: unknown): HostQueueRequest {
   const value = (input ?? {}) as Record<string, unknown>

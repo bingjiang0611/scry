@@ -18,7 +18,19 @@ export interface HostQueueRow {
   promptText?: string | null
   attachmentCount?: number | null
   steerState?: 'pending' | 'unknown' | null
+  steerEvidence?: HostSteerEvidence | null
   origin?: string | null
+}
+
+/**
+ * D1: the host's own receipt for a queue entry's last steer attempt. It comes from the queue's steer
+ * events, so the panel repeats what the host recorded instead of keeping a copy that can drift.
+ * `rejected` is evidence only: the entry went back into the queue and may dispatch normally.
+ */
+export interface HostSteerEvidence {
+  status: 'pending' | 'unknown' | 'rejected'
+  messageId?: string | null
+  message?: string | null
 }
 
 export interface HostQueueEntry {
@@ -29,6 +41,7 @@ export interface HostQueueEntry {
   promptText: string | null
   attachmentCount: number
   steerState: 'pending' | 'unknown' | null
+  steerEvidence: HostSteerEvidence | null
   origin: string | null
 }
 
@@ -52,8 +65,23 @@ export function hostQueueEntries(rows: readonly HostQueueRow[], sessionKey?: str
     promptText: row.promptText ?? null,
     attachmentCount: row.attachmentCount ?? 0,
     steerState: row.steerState ?? null,
+    steerEvidence: steerEvidenceOf(row.steerEvidence),
     origin: row.origin ?? null
   }))
+}
+
+/**
+ * Only the three statuses the queue itself can record survive a read; anything else is no receipt,
+ * which is different from a receipt that says nothing.
+ */
+function steerEvidenceOf(value: HostSteerEvidence | null | undefined): HostSteerEvidence | null {
+  if (!value || typeof value !== 'object') return null
+  if (value.status !== 'pending' && value.status !== 'unknown' && value.status !== 'rejected') return null
+  return {
+    status: value.status,
+    ...(typeof value.messageId === 'string' && value.messageId.length > 0 ? { messageId: value.messageId } : {}),
+    ...(typeof value.message === 'string' && value.message.length > 0 ? { message: value.message } : {})
+  }
 }
 
 /** Whether a queue entry came from the agent rather than the user, so the UI can say whose turn it is. */

@@ -26,12 +26,25 @@ function insertSession(sink: EventSink, input: { sessionKey: string; nativeSessi
     input.nativeSessionId === undefined ? null : JSON.stringify({ nativeSessionId: input.nativeSessionId }))
 }
 
-function insertRun(sink: EventSink, input: { runId: string; sessionKey: string; lifecycle: string; position: number | null; held?: number; seq: number; prompt?: string; origin?: string }) {
+function insertRun(sink: EventSink, input: {
+  runId: string
+  sessionKey: string
+  lifecycle: string
+  position: number | null
+  held?: number
+  seq: number
+  prompt?: string
+  origin?: string
+  steerState?: string
+  steerEvidence?: string
+}) {
   sink.handle.db.prepare(
     `INSERT INTO orch_p_run (run_id, session_key, owner_actor, scope, provider, profile, cwd, origin,
-       prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body, rev_seq, queue_position, queue_held)
-     VALUES (?, ?, 'system', 'system', 'codex', NULL, '/w', ?, ?, ?, NULL, NULL, ?, '{}', ?, ?, ?)`
-  ).run(input.runId, input.sessionKey, input.origin ?? 'user', input.prompt ?? null, input.lifecycle, input.seq, input.seq, input.position, input.held ?? 0)
+       prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body, rev_seq, queue_position, queue_held,
+       queue_steer_state, queue_steer_evidence)
+     VALUES (?, ?, 'system', 'system', 'codex', NULL, '/w', ?, ?, ?, NULL, NULL, ?, '{}', ?, ?, ?, ?, ?)`
+  ).run(input.runId, input.sessionKey, input.origin ?? 'user', input.prompt ?? null, input.lifecycle, input.seq, input.seq,
+    input.position, input.held ?? 0, input.steerState ?? null, input.steerEvidence ?? null)
 }
 
 // D1: the App knows a session by its native id, provider and cwd; the projection keys rows by
@@ -50,6 +63,26 @@ describe('agent:hostQueue', () => {
       expect(entries.map((entry) => entry.runId)).toEqual(['first', 'second'])
       expect(entries[0]).toMatchObject({ position: 1, held: true, promptPreview: '第一条' })
       expect(entries[1].held).toBe(false)
+    } finally {
+      sink.close()
+    }
+  })
+
+  it('repeats the host steer receipt for an entry, and stays quiet about a malformed one', async () => {
+    const { sink, channel } = op()
+    try {
+      insertSession(sink, { sessionKey: 'native:abc', nativeSessionId: 'sess-1', cwd: '/w' })
+      insertRun(sink, { runId: 'unknown', sessionKey: 'native:abc', lifecycle: 'queued', position: 1, seq: 1,
+        steerState: 'unknown', held: 1,
+        steerEvidence: JSON.stringify({ status: 'unknown', messageId: 'unknown', message: 'steer_timeout' }) })
+      insertRun(sink, { runId: 'broken', sessionKey: 'native:abc', lifecycle: 'queued', position: 2, seq: 2,
+        steerEvidence: 'not json' })
+      const answer = await channel({ sessionId: 'sess-1', providerId: 'codex', cwd: '/w' }) as {
+        entries: { runId: string; steerState: string | null; steerEvidence: unknown }[]
+      }
+      expect(answer.entries[0]).toMatchObject({ runId: 'unknown', steerState: 'unknown' })
+      expect(answer.entries[0].steerEvidence).toEqual({ status: 'unknown', messageId: 'unknown', message: 'steer_timeout' })
+      expect(answer.entries[1]).toMatchObject({ runId: 'broken', steerEvidence: null })
     } finally {
       sink.close()
     }

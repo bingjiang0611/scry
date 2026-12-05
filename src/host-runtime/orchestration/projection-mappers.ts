@@ -1,5 +1,6 @@
 import type { Evidence } from '../../shared/turn-record-contracts'
 import type { SessionCatalogMetadata } from '../../shared/orchestration-subscribe'
+import type { HostSteerEvidence } from '../../shared/host-queue'
 import type {
   BodyDescriptor,
   CommandReceiptRow,
@@ -94,7 +95,8 @@ export function mapRunRow(row: Record<string, unknown>): RunProjectionRow {
     checkpointRef: (row.checkpoint_ref as string | null) ?? null,
     rolledBackAt: row.rolled_back_at === null || row.rolled_back_at === undefined ? null : Number(row.rolled_back_at),
     contentGapReason: (row.content_gap_reason as string | null) ?? null,
-    queueSteerState: (row.queue_steer_state as 'pending' | 'unknown' | null) ?? null
+    queueSteerState: (row.queue_steer_state as 'pending' | 'unknown' | null) ?? null,
+    queueSteerEvidence: parseJson<HostSteerEvidence>(row.queue_steer_evidence as string | null)
   }
 }
 
