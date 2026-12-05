@@ -70,11 +70,12 @@
 | `session-capability-ui-smoke`（`f3fc7dae`） | 通过 | `sessionModels.queuedContinuation/archive.*` 全 true |
 | 开发第二分片 `test:renderer:ui:2`（`a398bbe4`） | 通过 | steer-ui、remote-queue-ui 全 true |
 | 开发第一分片 `test:renderer:ui:1` | 部分 | `desktop-remote --conversation-navigation-only` 与 `session-capability` 两条红；在 `d48d3a4e` 建临时 worktree 对照，同错同数值（`promptTop 91.66 / chatTop 103.59`、`window.scry.hostQueue is not a function`），判为既有问题 |
-| `--dev-steer-only` | 通过（连跑两次） | 见下 |
+| `--dev-steer-only` | 通过（`86cd17d3` 两次；`bf50d958` 上 `npm run build` 后三次） | 见下 |
 
 ## `--dev-steer-only` 通过（连跑两次）
 
-该门在本轮逐个暴露并修掉了 6 个真实缺陷，每个都有单测或副本库证据：
+该门在 `86cd17d3` 上连跑两次通过；`bf50d958` 改完渲染层与宿主后重新 `npm run build` 又连跑三次通过
+（旧构建会因面板未进 bundle 而超时，所以每次改完必须重新 build）。它在本轮逐个暴露并修掉了 6 个真实缺陷：
 
 1. 队列提交被写成第二个会话（`native:<digest>`），宿主于是认为该会话空闲、立刻派发；现在按 `queueBehindRunId` 归属。
 2. `queued` run 被写成 `orch_p_session.active_run_id`，steer 于是把自己当目标；现在 queued claim 不写 active。

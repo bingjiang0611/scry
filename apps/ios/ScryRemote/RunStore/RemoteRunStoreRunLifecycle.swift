@@ -45,6 +45,7 @@ extension RemoteRunStore {
     resultSummary = nil
     submitError = nil
     queuedSendNotice = nil
+    queuedSendNoticeIdentity = nil
     liveExternalSessionId = nil
     liveHostRunId = nil
     observationInterrupted = false

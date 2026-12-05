@@ -111,6 +111,7 @@ extension RemoteRunStore {
     guard persistOutbox(outbox + [pending]) else { return false }
     outbox.append(pending)
     queuedSendNotice = ConversationCopy.queuedForHost
+    queuedSendNoticeIdentity = identity
     startDelivery(pending)
     return true
   }
@@ -227,6 +228,7 @@ extension RemoteRunStore {
         // Nobody is looking at this message; keep it visible on the home list.
         remaining[index].failure = code
       }
+      if pending.routing.queueBehindRunId != nil { queuedSendNotice = nil; queuedSendNoticeIdentity = nil }
     }
     // A stale file only causes a deduped resend after relaunch; keep going.
     _ = persistOutbox(remaining)

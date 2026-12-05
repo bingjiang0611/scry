@@ -304,7 +304,7 @@ struct SessionTranscriptView: View {
 
   private var footer: some View {
     VStack(alignment: .leading, spacing: 5) {
-      if let queued = run.queuedSendNotice {
+      if run.queuedSendNoticeIdentity == sessionIdentity, let queued = run.queuedSendNotice {
         Text(queued).font(.footnote).foregroundStyle(Palette.dim)
       }
       MessageComposer(text: composer.text, attachments: composer.attachments,

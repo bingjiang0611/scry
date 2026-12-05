@@ -164,7 +164,7 @@ struct ChatView: View {
 
   private var footer: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if let queued = run.queuedSendNotice {
+      if run.queuedSendNoticeIdentity == run.activeSessionIdentity, let queued = run.queuedSendNotice {
         Text(queued).font(.footnote).foregroundStyle(Palette.dim)
       }
       MessageComposer(text: composer.text, attachments: composer.attachments,
