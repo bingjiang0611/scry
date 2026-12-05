@@ -87,6 +87,7 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
   }
   const getKey = (provider: string, cwd: string, nativeSessionId: string): string => {
     // A profile-owned session already owns this native transcript; a second key would publish it twice.
+    // The unprofiled row still wins when both exist, so a scan keeps writing to the key it created.
     const selected = sink.handle.db.prepare(
       `SELECT session_key AS key FROM orch_p_session
        WHERE provider = ? AND cwd = ? AND conversation_id IS NULL
