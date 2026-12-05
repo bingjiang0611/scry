@@ -22,11 +22,6 @@ export interface HostQueueRow {
   origin?: string | null
 }
 
-/**
- * D1: the host's own receipt for a queue entry's last steer attempt. It comes from the queue's steer
- * events, so the panel repeats what the host recorded instead of keeping a copy that can drift.
- * `rejected` is evidence only: the entry went back into the queue and may dispatch normally.
- */
 export interface HostSteerEvidence {
   status: 'pending' | 'unknown' | 'rejected'
   messageId?: string | null
@@ -70,10 +65,6 @@ export function hostQueueEntries(rows: readonly HostQueueRow[], sessionKey?: str
   }))
 }
 
-/**
- * Only the three statuses the queue itself can record survive a read; anything else is no receipt,
- * which is different from a receipt that says nothing.
- */
 function steerEvidenceOf(value: HostSteerEvidence | null | undefined): HostSteerEvidence | null {
   if (!value || typeof value !== 'object') return null
   if (value.status !== 'pending' && value.status !== 'unknown' && value.status !== 'rejected') return null
