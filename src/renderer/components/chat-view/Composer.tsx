@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatViewProps } from './types'
+import type { RemoteQueuedPrompt } from '../../remote-prompt-queue'
 import { Icon } from '../primitives/Icon'
 import { EmptyState } from '../primitives/EmptyState'
-import { ComposerQueue } from './ComposerQueue'
+import { QueueList } from './QueueList'
 import { HostQueuePanel } from './HostQueuePanel'
 import { RestartNoteRow } from './RestartNoteRow'
 import { ComposerInput } from './ComposerInput'
@@ -14,6 +15,10 @@ import { SLASH_COMMAND_COPY } from '../../constants/copy'
 import { workspaceCopy } from '../../constants/workspace-copy'
 import { filterSlashCommands, composerPromptHistory } from './composer-utils'
 import { modelPickerOptions } from '../model-picker-options'
+import { HOST_QUEUE_COPY } from '../../constants/host-queue-copy'
+import { QUEUE_COPY } from '../../constants/queue-copy'
+
+const EMPTY_QUEUE: readonly RemoteQueuedPrompt[] = []
 
 export function Composer({
   turns, textareaRef, cwd, recent, agents, selectedAgentId, agentLocked = false,
@@ -21,8 +26,8 @@ export function Composer({
   runControls, runControlCatalog, runControlsLoading = false, runControlsReason = null, input, composerScopeKey,
   sendBlockedReason = null, showSendBlockedReason = false, composerError = null, detectionIssue = null, detectionRetrying = false, onRetryDetection,
   submitting = false, sessionLoading = false, sessionCacheVisible = false, sessionEvidenceGap = null, busy,
-  queueWhileBusy = true, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, draftAttachments, queuedPrompts, steerCapability = null, steerEvidenceByMessageId = new Map(),
-  steerInFlightMessageIds = new Set(), onSteerQueuedPrompt, editingQueuedId = null, movedQueuedId = null,
+  queueWhileBusy = true, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, draftAttachments, queuedPrompts = EMPTY_QUEUE,
+  editingQueuedRunId = null, editingQueuedId = null, movedQueuedId = null, onCancelQueuedRunEdit, steerBlockedReason = null,
   onEditQueuedPrompt, onCancelQueuedPromptEdit, slashOpen: slashRequested, slashLoading, slashCmds, slashReason = null,
   slashSel, pendingQuestions = [], stopStates = {}, stopRequest, traceHealth,
   onInput, onChooseFolder, onUnbindProject = () => {}, onPickRecent, onRemoveRecent, onRetrySlash, onPickSlash,
@@ -40,13 +45,22 @@ export function Composer({
   const slashMenuRef = useRef<HTMLDivElement>(null)
   const [composerMenu, setComposerMenu] = useState<'workdir' | 'agent' | 'modelEffort' | null>(null)
   const promptHistory = useMemo(() => composerPromptHistory(turns, queuedPrompts), [turns, queuedPrompts])
-  const nextQueuedMessageId = useMemo(
-    () => queuedPrompts.find((prompt) => prompt.messageId !== editingQueuedId)?.messageId ?? null,
-    [queuedPrompts, editingQueuedId]
-  )
-  const editingQueuedIndex = editingQueuedId == null
-    ? -1
-    : queuedPrompts.findIndex((prompt) => prompt.messageId === editingQueuedId)
+  // D1: the Mac App edits an entry of the host's queue; the desktop-remote surface edits its own
+  // outbox entry. Only one of the two exists on a given surface, so the hint names the right one.
+  const hostQueueEditing = hostQueue !== undefined
+  const editingQueuedIndex = hostQueueEditing
+    ? (hostQueue.status === 'ready' && editingQueuedRunId !== null
+      ? hostQueue.items.findIndex((item) => item.runId === editingQueuedRunId)
+      : -1)
+    : (editingQueuedId == null ? -1 : queuedPrompts.findIndex((prompt) => prompt.messageId === editingQueuedId))
+  const editBlockedReason = hostQueueEditing && (input.trim().length > 0 || draftAttachments.length > 0)
+    ? QUEUE_COPY.editTitleDraft
+    : null
+  const editingHint = editingQueuedIndex < 0
+    ? null
+    : (hostQueueEditing
+      ? HOST_QUEUE_COPY.editingHint(editingQueuedIndex + 1)
+      : QUEUE_COPY.editingHint(editingQueuedIndex + 1))
   const promptHistoryRef = useRef<{ scopeKey?: string; history: string[]; position: number } | null>(null)
   const historyNavigation = promptHistoryRef.current?.scopeKey === composerScopeKey &&
     promptHistoryRef.current?.history[promptHistoryRef.current.position] === input
@@ -156,30 +170,25 @@ export function Composer({
         {hostQueue !== undefined && (
           <HostQueuePanel state={hostQueue} onRelease={hostQueueRelease?.release}
             releasingRunId={hostQueueRelease?.releasingRunId} releaseError={hostQueueRelease?.releaseError}
-            actions={hostQueueActions} />
+            actions={hostQueueActions} editingRunId={editingQueuedRunId} onCancelEdit={onCancelQueuedRunEdit}
+            steerBlockedReason={steerBlockedReason} editBlockedReason={editBlockedReason} />
         )}
-        <ComposerQueue
-          queuedPrompts={queuedPrompts} steerEvidenceByMessageId={steerEvidenceByMessageId}
-          steerInFlightMessageIds={steerInFlightMessageIds} steerCapability={steerCapability}
-          editingQueuedId={editingQueuedId} movedQueuedId={movedQueuedId}
-          onSteerQueuedPrompt={onSteerQueuedPrompt} onEditQueuedPrompt={onEditQueuedPrompt}
-          onCancelQueuedPromptEdit={onCancelQueuedPromptEdit} onRemoveQueuedPrompt={onRemoveQueuedPrompt}
-          input={input} draftAttachments={draftAttachments} nextQueuedMessageId={nextQueuedMessageId} busy={busy}
-        />
+        <QueueList prompts={queuedPrompts} editingMessageId={editingQueuedId} movedMessageId={movedQueuedId}
+          onEdit={onEditQueuedPrompt} onCancelEdit={onCancelQueuedPromptEdit} onRemove={onRemoveQueuedPrompt} />
         <ComposerInput
           textareaRef={textareaRef} composerMenu={composerMenu} setComposerMenu={setComposerMenu}
           input={input} draftAttachments={draftAttachments} cwd={cwd} recent={recent}
           onChooseFolder={onChooseFolder} onUnbindProject={onUnbindProject} onPickRecent={onPickRecent}
           onRemoveRecent={onRemoveRecent} renderLocationPicker={renderLocationPicker}
           composerNotice={composerNotice} busy={busy} traceHealth={traceHealth} onStop={onStop}
-          onCancelQueuedPromptEdit={onCancelQueuedPromptEdit} onInput={onInput}
+          onCancelQueuedPromptEdit={onCancelQueuedRunEdit ?? onCancelQueuedPromptEdit} onInput={onInput}
           onPasteImages={onPasteImages} onPasteClipboardImage={onPasteClipboardImage}
           onRemoveDraftAttachment={onRemoveDraftAttachment} onRetryDetection={onRetryDetection}
           detectionRetrying={detectionRetrying} showWorkdirPicker={showWorkdirPicker}
           sendBlockedReason={sendBlockedReason} composerStatus={composerStatus} composerError={composerError}
           detectionIssue={detectionIssue} sessionLoading={sessionOwnerLoading}
           stopStatus={stopStatus} backgroundStatus={backgroundStatus}
-          runStartedAt={runStartedAt} editingQueuedIndex={editingQueuedIndex}
+          runStartedAt={runStartedAt} editingQueuedIndex={editingQueuedIndex} editingHint={editingHint}
           resetPromptHistory={resetPromptHistory} onSend={onSend} slashOpen={slashOpen}
           slashMatches={slashMatches} slashSel={slashSel} promptHistory={promptHistory}
           historyNavigation={historyNavigation} promptHistoryRef={promptHistoryRef}

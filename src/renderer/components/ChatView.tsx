@@ -15,13 +15,16 @@ import { HISTORY_WINDOW_COPY, LOADING_COPY, SESSION_EMPTY_COPY } from '../consta
 import { useHistoryAutoload } from '../hooks/useHistoryAutoload'
 import { useRollbackRun } from '../hooks/useRollbackRun'
 import { RollbackRunRow } from './RollbackRunRow'
+import type { RemoteQueuedPrompt } from '../remote-prompt-queue'
 
 const NO_PENDING_QUESTIONS: AgentQuestionRequest[] = []
 const NO_TURNS: ChatViewProps['turns'] = []
+const EMPTY_QUEUE: readonly RemoteQueuedPrompt[] = []
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 export type { ChatViewProps } from './chat-view/types'
 export { ChatTranscriptTurns } from './chat-view/transcript'
+
 export { imageFilesFromClipboardData, filterSlashCommands, formatElapsedMs, composerPromptHistory, navigateComposerHistory, composerEnterConfirmsIme } from './chat-view/composer-utils'
 
 export function SessionChatView({ draftStore, draftKey, ...props }: SessionChatViewProps) {
@@ -45,7 +48,7 @@ export function ChatView(props: ChatViewProps) {
     sessionEvidenceGap = null,
     emptyState = null,
     busy,
-    queuedPrompts,
+    queuedPrompts = EMPTY_QUEUE,
     pendingQuestions = NO_PENDING_QUESTIONS,
     historyWindow = null,
     historyOlderLoading = false,

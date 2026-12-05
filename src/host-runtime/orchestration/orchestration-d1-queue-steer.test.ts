@@ -190,3 +190,17 @@ it('D1: the user deleting that same entry is allowed', () => {
     expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
   })
 })
+
+it('D1: an entry behind a held one waits for it instead of dispatching past it', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(sink.execute(submit({ commandId: 'q2', runId: 'run-behind', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(steer(sink).kind).toBe('accepted')
+    expect(result(sink, 'unknown', 'res-unknown', 'steer_timeout').kind).toBe('accepted')
+    expect(stop(sink, 'run-live').kind).toBe('accepted')
+    // The queue is one order: the entry behind an unresolved receipt keeps waiting with it.
+    expect(sessionQueueBlocksDispatch(sink, 'run-behind')).toBe(true)
+    expect(sink.getRun('run-behind')?.lifecycle).toBe('queued')
+  })
+})

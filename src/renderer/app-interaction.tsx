@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { SessionSaveState } from './session-save-state'
 import { AppShell } from './app-shell'
 import type { RemoteTarget } from './app-types'
@@ -17,9 +17,9 @@ import { useRemoteWorkbench } from './hooks/useRemoteWorkbench'
 import type { SessionRef } from './env'
 import type { SettingsTab } from './components/Modals'
 import { APP_PANE_LIMITS, useAppPanes, useSessionDetailWatch } from './hooks/useAppPanes'
-import { applyProviderCatalogRefresh, resetQueuedPromptControl, updateSessionPromptQueue, type DraftAttachment } from './app-model'
+import { applyProviderCatalogRefresh, type DraftAttachment } from './app-model'
+import { focusComposerUnlessFocusMoved } from './composer-focus'
 import { useChatBottom } from './hooks/use-chat-bottom'
-import { retainProtectedSteerPrompts } from './steer'
 import { useAppSidebarActions } from './app-sidebar-actions'
 import { useAppSessionRuntime } from './app-session-runtime'
 import { useAppDraftPersistence } from './app-draft-persistence'
@@ -41,14 +41,13 @@ export function useAppInteraction(context: AppInteractionContext) {
     switchingAgentRef, viewRef, integrations, selectedProviderSessionId, draftStore, setSessionDrafts, draftKey, rightSurfaces,
     currentSurface, dispatchRightSurface, migrateRightSurface, rightSurface, terminalOpen, hasSurfaceContext, setScopeDirty, setWorkspaceDirty, workspaceRefreshKey, setWorkspaceRefreshKey, workspaceOpenRequests,
     setWorkspaceOpenRequests, workspaceOpenSequenceRef, confirmWorkspaceTransition, draftContextRef, draftAttachments,
-    sessionPromptQueues, setSessionPromptQueues, queuedPrompts, setQueuedPrompts, editingQueuedPromptId, setEditingQueuedPromptId,
-    movedQueuedPromptId, setMovedQueuedPromptId, releaseDraft, setInput, setDraftAttachments, providerSendBlockedReason,
+    editingQueuedRunId, setEditingQueuedRunId, releaseDraft, setInput, setDraftAttachments, providerSendBlockedReason,
     sendBlockedReason, sessionWorkspaceMissing, setMissingWorkspaceSessionId, providerCompatibilityIssue } = state
   const sessionRuntime = useAppSessionRuntime({
-    activeSessionIdRef, localDraftOwnersRef, integrations, setSessionDrafts, setSessionPromptQueues, migrateRightSurface,
+    activeSessionIdRef, localDraftOwnersRef, integrations, setSessionDrafts, migrateRightSurface,
     markRunFinished, setWorkspaceRefreshKey, selectSessionId, loadProjects, sessionLoading, activeSessionId, draftKey
   })
-  const { session, steerEvidenceByMessageId, steerCapability } = sessionRuntime
+  const { session, steerCapability } = sessionRuntime
   useSessionDetailWatch(view === 'chat' && session.historyWindow?.sessionId === activeSessionId
     ? session.historyWindow?.projectionKey : undefined)
   const { sidebarPane, surfacePane } = useAppPanes()
@@ -68,36 +67,6 @@ export function useAppInteraction(context: AppInteractionContext) {
   const { focusedTurnRunId } = chatNavigation
   const { shouldStickToBottomRef, openingSessionBottomRef, requestChatBottom } =
     useChatBottom(scrollRef, chatNavigation.cancel)
-  const queuedStartPendingRef = useRef(false)
-  const queuedStartInFlightRef = useRef(false)
-  const queuedDrainGenerationRef = useRef(0)
-  const queueKeyRef = useRef(draftKey)
-  queueKeyRef.current = draftKey
-  const pausedQueuedPromptsRef = useRef(new Set<string>())
-  // React state is intentionally not the double-click guard: two clicks can happen before
-  // the pending row repaint. This ref is the synchronous admission barrier.
-  const steerInFlightRef = useRef(new Set<string>())
-  const resetPromptQueueControl = useCallback((): void => {
-    // 切换上下文只重置当前启动控制；队列本身按会话保存，不能被跨会话切换误删。
-    const reset = resetQueuedPromptControl(queuedDrainGenerationRef.current)
-    queuedDrainGenerationRef.current = reset.generation
-    queuedStartPendingRef.current = reset.pending
-    queuedStartInFlightRef.current = reset.inFlight
-  }, [])
-  const clearSessionPromptQueue = useCallback((key = queueKeyRef.current): void => {
-    if (key === queueKeyRef.current) resetPromptQueueControl()
-    setSessionPromptQueues((current) => updateSessionPromptQueue(current, key, (queue) => {
-      const retained = retainProtectedSteerPrompts(queue, steerEvidenceByMessageId, steerInFlightRef.current)
-      const retainedIds = new Set(retained.map(prompt => prompt.messageId))
-      for (const prompt of queue) {
-        // An explicit stop must not discard uncertain inputs, or start them as an ordinary
-        // turn if their outstanding admission later returns a definite rejection.
-        if (retainedIds.has(prompt.messageId)) pausedQueuedPromptsRef.current.add(prompt.messageId)
-        else pausedQueuedPromptsRef.current.delete(prompt.messageId)
-      }
-      return retained
-    }))
-  }, [resetPromptQueueControl, steerEvidenceByMessageId])
   const sessionSelectionSeqRef = useRef(0)
   // Provider selection changes this callback's identity. Runtime subscriptions/bootstrap must
   // not restart with it, or the previous focused run can overwrite an in-flight session choice.
@@ -116,7 +85,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     retrySlash
   })
 
-  const clearDraftAttachments = useAppDraftPersistence({ draftStore, setComposerError, archiveUndo, setArchiveUndo, setDraftAttachments })
+  useAppDraftPersistence({ draftStore, setComposerError, archiveUndo, setArchiveUndo })
 
 
   // 崩溃重载后的会话恢复必须复用 canonical pickSession（它会重读会话与运行证据），而它由下面的
@@ -127,23 +96,45 @@ export function useAppInteraction(context: AppInteractionContext) {
     workspace, activeRunHydrated, setActiveRunHydrated, sessionSelectionSeqRef, sessionNavigationSeqRef, draftStartPendingRef, localRunIdsRef,
     localStartsRef, localDraftOwnersRef, terminalRunIdsRef, requestChatBottom, markRunStarted, setComposerError,
     setSessionLoading, session, selectAgentRef, setSessionCacheVisible, setCwd, selectSessionId, setView,
-    activeSessionIdRef, cwdRef, draftContextRef, migrateRightSurface, integrations, setSessionDrafts, setSessionPromptQueues,
+    activeSessionIdRef, cwdRef, draftContextRef, migrateRightSurface, integrations, setSessionDrafts,
     loadProjects, setRunningRunIds, setWaitingQuestionRunIds, setQuestionKindsByRun,
     restoreStoredSelection: restoreStoredSelectionRef
   })
 
+  // D1: the host queue for this session. It is read before the composer so a send can join the
+  // host's queue instead of jumping ahead of it.
+  const [hostQueueRefresh, setHostQueueRefresh] = useState(0)
+  const { state: hostQueue, release: hostQueueRelease, restartContinue } = useSessionHostQueueWithRelease({ sessionId: activeSessionId,
+    providerId: integrations.selectedId, cwd }, `${session.historyWindow?.projectionKey ?? ''}:${hostQueueRefresh}`)
+  const hostQueueActions = useHostQueueActionWiring({
+    state: hostQueue, sessionId: activeSessionId, refresh: () => setHostQueueRefresh((n) => n + 1),
+    setInput, setSlashHidden, setComposerError, session,
+    beginEditRun: (runId, text) => {
+      setEditingQueuedRunId(runId)
+      setInput(text)
+      setSlashHidden(true)
+      focusComposerUnlessFocusMoved(taRef, document.activeElement)
+    },
+    cancelEditRun: () => {
+      setEditingQueuedRunId(null)
+      setInput('')
+      setSlashHidden(true)
+      focusComposerUnlessFocusMoved(taRef, document.activeElement)
+    }
+  })
+  const hostQueueDepth = hostQueue.status === 'ready' ? hostQueue.items.length : 0
+  const steerBlockedReason = steerCapability?.status === 'unavailable' ? steerCapability.reason : null
+
   const composer = useAppComposer({
     openWorkspaceRun: (target, sessionId, runId) => openWorkspaceRun(target, sessionId, runId),
-    view, cwd, setCwd, loadProjects, sessionSelectionSeqRef, viewRef, setView, switchingAgentRef, movedQueuedPromptId, EMPTY_DRAFT_ATTACHMENTS,
+    view, cwd, setCwd, loadProjects, sessionSelectionSeqRef, viewRef, setView, switchingAgentRef, EMPTY_DRAFT_ATTACHMENTS,
     draftStore, draftKey, session, integrations, chatNavigation, scrollRef, taRef,
     selectedProviderSessionId, sessionLoading, sendBlockedReason, sessionWorkspaceMissing, setComposerError, setComposerSubmitting,
-    setInput, setDraftAttachments, clearDraftAttachments, setSlashHidden, setSlashSel,
+    setInput, setDraftAttachments, setSlashHidden, setSlashSel,
     slash: { slashCmds, slashReason, slashLoading, slashSel, setSlashSel, slashHidden, setSlashHidden, slashToken, slashOpen, retrySlash, refreshSlashCatalog },
     draftStartPendingRef, activeSessionIdRef, cwdRef, draftContextRef, localDraftOwnersRef, localRunIdsRef, localStartsRef,
-    selectSessionId, migrateRightSurface, shouldStickToBottomRef, openingSessionBottomRef, queuedStartPendingRef,
-    queuedStartInFlightRef, queuedDrainGenerationRef, queueKeyRef, pausedQueuedPromptsRef, steerInFlightRef, queuedPrompts,
-    setQueuedPrompts, setSessionPromptQueues, sessionPromptQueues, editingQueuedPromptId, setEditingQueuedPromptId,
-    setMovedQueuedPromptId, steerEvidenceByMessageId
+    selectSessionId, migrateRightSurface, shouldStickToBottomRef, openingSessionBottomRef,
+    editingQueuedRunId, setEditingQueuedRunId, hostQueueDepth, refreshHostQueue: () => setHostQueueRefresh((n) => n + 1)
   })
   const { pickSlash, addPastedImages, addClipboardImage, send, openTurnInChat } = composer
   // 选一个工作目录 = 只重新绑定，停在新会话空态。
@@ -153,18 +144,18 @@ export function useAppInteraction(context: AppInteractionContext) {
     togglePinSession, renameSession, archiveSession, undoArchive, restoreLastSelection
   } = createSessionActions({
     workspace, session, integrations, setSessionLoading, sessionSelectionSeqRef, sessionNavigationSeqRef,
-    resetPromptQueueControl, shouldStickToBottomRef, selectSessionId, setView, taRef,
-    draftContextRef, setSessionEvidenceGap, setMissingWorkspaceSessionId, setSessionPromptQueues, setComposerError,
+    shouldStickToBottomRef, selectSessionId, setView, taRef,
+    setSessionEvidenceGap, setMissingWorkspaceSessionId, setComposerError,
     confirmWorkspaceTransition, cwdRef, activeSessionIdRef, sessionLoading, sessionSnapshots,
-    setSessionCacheVisible, requestChatBottom, selectedProviderSessionId, clearSessionPromptQueue,
-    queueKeyRef, setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves
+    setSessionCacheVisible, requestChatBottom, selectedProviderSessionId,
+    setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves
   })
   restoreStoredSelectionRef.current = restoreLastSelection
   const appView = useAppView({
     openWorkspaceRun, sessionNavigationSeqRef,
     theme, setTheme, setShowSkills, setShowMcp, refreshProviderCatalogs,
     view, setView, cwd, setCwd, activeSessionId, selectSessionId, session, integrations, sessionLoading, composerSubmitting,
-    switchingAgentRef, setSwitchingAgent, setComposerError, draftAttachments, queuedPrompts, draftKey, draftStore, setInput,
+    switchingAgentRef, setSwitchingAgent, setComposerError, draftAttachments, queuedCount: hostQueueDepth, draftKey, draftStore, setInput,
     releaseDraft, selectedProviderSessionId, sessionSelectionSeqRef, activeSessionIdRef, cwdRef, setSessionDrafts, migrateRightSurface,
     loadProjects, projects, recent, chooseFolder, removeRecentFolder, confirmWorkspaceTransition, logicalConversation, setConversationError, setConversationAgent, setLogicalConversation,
     remoteWorkspaceDirty, setRemoteWorkspaceDirty, remoteTarget, setRemoteTarget, setRemoteAdoptedSession,
@@ -177,38 +168,29 @@ export function useAppInteraction(context: AppInteractionContext) {
     selectChatAgent, openRemoteLocation, startNewConversation, renderLocationPicker, openMetaPrompts, openTurnDiffReview,
     pinnedSummary, activeEvidenceGap } = appView
   const queueActions = useAppQueueActions({
-    session, integrations, cwd, selectedProviderSessionId, activeSessionIdRef, sessionPromptQueues, setSessionPromptQueues,
-    steerEvidenceByMessageId, steerInFlightRef, queuedStartInFlightRef, queuedStartPendingRef, pausedQueuedPromptsRef, queuedPrompts,
-    setComposerError, setInput, setSlashHidden, setDraftAttachments, setEditingQueuedPromptId, setMovedQueuedPromptId,
-    EMPTY_DRAFT_ATTACHMENTS, draftStore, draftKey, taRef, clearSessionPromptQueue, setWorkspaceOpenRequests, workspaceOpenSequenceRef,
-    currentSurface, surfacePane, dispatchRightSurface
+    session, integrations, cwd, selectedProviderSessionId,
+    setComposerError, setInput, setSlashHidden, setDraftAttachments,
+    draftStore, draftKey, taRef, setWorkspaceOpenRequests, workspaceOpenSequenceRef,
+    currentSurface, surfacePane, dispatchRightSurface, refreshHostQueue: () => setHostQueueRefresh((n) => n + 1)
   })
-  const { steerQueuedPrompt, removeQueuedPrompt, editQueuedPrompt, cancelQueuedPromptEdit, removeDraftAttachment,
+  const { removeDraftAttachment,
     openWorkspaceFile, addWorkspaceReference, stopRun, loadOlderTurns, historyOlderLoading } = queueActions
   const retryHistory = retryHistoryAction(projects, activeSessionId, cwd, activeEvidenceGap?.status)
-  // D1/C4: queue and restart offer are host state; both re-read on projection change.
-  const [hostQueueRefresh, setHostQueueRefresh] = useState(0)
-  const { state: hostQueue, release: hostQueueRelease, restartContinue } = useSessionHostQueueWithRelease({ sessionId: activeSessionId,
-    providerId: integrations.selectedId, cwd }, `${session.historyWindow?.projectionKey ?? ''}:${hostQueueRefresh}`)
-  const hostQueueActions = useHostQueueActionWiring({
-    state: hostQueue, sessionId: activeSessionId, refresh: () => setHostQueueRefresh((n) => n + 1),
-    setInput, setSlashHidden, setComposerError, session
-  })
   const chatProps = createAppChatProps({
     workspaceContext: appView.workspaceContext, workspaceSendLabel: appView.workspaceSendLabel, workspaceBlockedReason: appView.workspaceBlockedReason, workspaceSetup: appView.workspaceSetup,
     draftStore, draftKey, session, scrollRef, taRef, cwd, workspaceRoots, recent, integrations, switchingAgent, composerSubmitting,
     sessionLoading, activeSessionId, sendBlockedReason, sessionWorkspaceMissing, composerError, providerSendBlockedReason, providerCompatibilityIssue,
-    sessionCacheVisible, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, activeEvidenceGap, draftAttachments, queuedPrompts, steerCapability, steerEvidenceByMessageId,
+    sessionCacheVisible, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, activeEvidenceGap, draftAttachments,
+    steerBlockedReason, editingQueuedRunId, onCancelQueuedRunEdit: () => hostQueueActions.cancelEdit(),
     retryHistory: retryHistory ? () => {
       const { row } = retryHistory
       void pickSession(retryHistory.cwd, row.sessionId, row.providerId, row.externalSessionId, row.runId, row.agentProfileId)
     } : undefined,
-    steerInFlightRef: steerInFlightRef.current, editingQueuedPromptId, movedQueuedPromptId, slashOpen, slashLoading,
+    slashOpen, slashLoading,
     slashCmds, slashReason, slashSel, focusedTurnRunId, chatNavigation, addPastedImages, addClipboardImage, pickSlash, send,
     stopRun, loadOlderTurns, historyOlderLoading, openTurnDiffReview, forkConversationTurn, openWorkspaceFile, selectChatAgent,
     setInput, setComposerError, setSlashHidden, setSlashSel, chooseFolder, unbindProject, pickRecent, removeRecentFolder,
-    renderLocationPicker, retrySlash, steerQueuedPrompt, editQueuedPrompt, cancelQueuedPromptEdit, removeDraftAttachment,
-    removeQueuedPrompt, slashHidden
+    renderLocationPicker, retrySlash, removeDraftAttachment, slashHidden
   })
 
   const sidebarActions = useAppSidebarActions({

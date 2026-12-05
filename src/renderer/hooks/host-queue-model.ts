@@ -28,8 +28,10 @@ export interface HostQueueItem {
  */
 export function hostQueueItems(entries: readonly HostQueueEntry[]): HostQueueItem[] {
   return entries.map((entry) => {
+    // Two different facts, kept apart: why the entry is not moving on its own, and who queued it.
+    // The steer receipt is neither — it is rendered from `steerEvidence` below.
     const notes = [
-      ...(entry.held ? [entry.steerState === 'unknown' ? HOST_QUEUE_COPY.steerUnknown : HOST_QUEUE_COPY.held] : []),
+      ...(entry.held ? [HOST_QUEUE_COPY.held] : []),
       ...(isAgentQueueEntry(entry) ? [HOST_QUEUE_COPY.fromAgent] : [])
     ]
     const steerState = entry.steerState ?? null

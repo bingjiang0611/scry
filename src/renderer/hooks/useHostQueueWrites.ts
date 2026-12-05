@@ -15,7 +15,7 @@ export function useHostQueueWrites(input: {
   /** Bumps the queue read after a write; the host is the source of the new order. */
   refresh: () => void
   /** Puts a queued entry's exact text in the composer so the normal send saves it back. */
-  beginEdit: (text: string) => void
+  beginEdit: (runId: string, text: string) => void
   /** D1: the host holds the entry, asks the live run, then applies its answer. */
   steerQueued: (runId: string, liveRunId: string, messageId: string) => Promise<{ ok: boolean; reason?: string }>
   /** D1: an unknown receipt goes back to the queue on the user's word. */
@@ -68,7 +68,7 @@ export function useHostQueueWrites(input: {
     if (text === null) { fail(HOST_QUEUE_COPY.editNeedsBody); return }
     setLocalError(null)
     setError(null)
-    beginEdit(text)
+    beginEdit(runId, text)
   }, [entryText, beginEdit, fail, setError])
 
   const steer = useCallback((runId: string) => {

@@ -42,11 +42,16 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
   await wait("document.querySelector('.queue-steer:not(:disabled)')")
   await click('.queue-steer')
   await wait("document.querySelector('.queue-item.is-steer-unknown')")
-  assert.equal(await evaluate("document.querySelector('.queue-remove').disabled"), true, 'an active unknown dispatch cannot be dismissed')
   const messageId = await evaluate("document.querySelector('.queue-item').dataset.motionKey")
   assert.ok(messageId)
+  // D1: the host has recorded the outcome, so the user may delete the entry. Deleting refuses to
+  // retract or resend it, and the button says so — that is the guard, not a disabled control.
+  assert.equal(await evaluate("document.querySelector('.queue-remove:not(:disabled)') !== null"), true, 'a settled unknown receipt stays deletable')
+  assert.match(await evaluate("document.querySelector('.queue-remove').title"), /不会撤回或重发/)
   await click('button.run-status-stop')
-  await wait("!document.querySelector('button.run-status-stop') && document.querySelector('.queue-remove:not(:disabled)')")
+  await wait("!document.querySelector('button.run-status-stop')")
+  assert.equal(await evaluate("document.querySelectorAll('.queue-item').length"), 1, 'stopping the run must keep the unresolved entry')
+  assert.match(await evaluate("document.querySelector('.queue-item').textContent"), /回执未知/)
   assert.match(await evaluate("document.querySelector('.queue-remove').title"), /不会撤回或重发/)
   await send('after-terminal-steer')
   await wait("document.querySelectorAll('.queue-item').length === 2")

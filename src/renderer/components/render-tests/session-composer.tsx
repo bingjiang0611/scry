@@ -1,6 +1,28 @@
 import * as shared from './shared'
-const { describe, it, expect, renderToStaticMarkup, createRef, enqueuePrompt, resetQueuedPromptControl, sessionComposerDraftKey, updateSessionPromptQueue, dequeueStartedPromptFromSessions, ChatView, filterSlashCommands, turn, RUN_CONTROL_PROPS, renderWelcome } = shared
-type QueuedPrompt = shared.QueuedPrompt
+import { HOST_QUEUE_COPY } from '../../constants/host-queue-copy'
+import { QUEUE_COPY } from '../../constants/queue-copy'
+import type { HostQueueActions } from '../chat-view/HostQueuePanel'
+import type { HostQueueItem } from '../../hooks/host-queue-model'
+const { describe, it, expect, renderToStaticMarkup, createRef, ChatView, filterSlashCommands, turn, RUN_CONTROL_PROPS, renderWelcome } = shared
+
+const queueActions: HostQueueActions = {
+  busyRunId: null,
+  entryText: () => '继续检查',
+  move: () => {},
+  edit: () => {},
+  steer: () => {},
+  remove: () => {},
+  requeue: () => {}
+}
+
+/** D1: the host owns the queue, so this row is host state, not a renderer payload. */
+function hostQueueRow(over: Partial<HostQueueItem> = {}): HostQueueItem {
+  return {
+    runId: 'queued-render-1', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '继续检查',
+    promptText: '继续检查', note: null, steerState: null, steerEvidence: null, steerReason: null,
+    attachmentCount: 1, blocksLaterEntries: false, ...over
+  }
+}
 
 describe('AssistantTurn 渲染：trace 树 / footer / 文件足迹', () => {
   it('ChatView 能把待跳转轮次标记成滚动目标', () => {
@@ -242,7 +264,7 @@ it('ChatView 不在空态展示 Provider 探测和健康状态', () => {
     expect(html).not.toContain('重新扫描 PATH')
     expect(html).not.toContain('/usr/local/bin/claude')
   })
-it('ChatView 渲染运行中输入队列和图片附件', () => {
+it('ChatView 渲染宿主队列和图片附件', () => {
     const chatHtml = renderToStaticMarkup(
       <ChatView
         turns={[{ ...turn, attachments: [{ kind: 'image', name: 'sent.png', mimeType: 'image/png', dataBase64: 'aQ==' }] }]}
@@ -260,14 +282,11 @@ it('ChatView 渲染运行中输入队列和图片附件', () => {
         draftAttachments={[
           { id: 'draft-1', kind: 'image', name: 'draft.png', mimeType: 'image/png', dataBase64: 'aQ==', previewUrl: 'data:image/png;base64,aQ==' }
         ]}
-        queuedPrompts={[{
-          messageId: 'queued-render',
-          text: '继续检查',
-          attachments: [{ kind: 'image', name: 'queued.png', mimeType: 'image/png', dataBase64: 'aQ==' }],
-          request: { providerId: 'claude', permissionMode: 'default' }
-        }]}
-        steerCapability={{ status: 'available', attachments: true }}
-        onSteerQueuedPrompt={() => {}}
+        hostQueue={{ status: 'ready', items: [hostQueueRow()] }}
+        hostQueueActions={queueActions}
+        steerBlockedReason={null}
+        editingQueuedRunId={null}
+        onCancelQueuedRunEdit={() => {}}
         slashOpen={false}
         slashLoading={false}
         slashCmds={[]}
@@ -291,12 +310,13 @@ it('ChatView 渲染运行中输入队列和图片附件', () => {
         onRescan={() => {}}
       />
     )
-    expect(chatHtml).toContain('等待运行')
-    expect(chatHtml).toContain('当前任务结束后依次发送')
+    expect(chatHtml).toContain('运行中')
+    expect(chatHtml).toContain(HOST_QUEUE_COPY.title)
+    expect(chatHtml).toContain(HOST_QUEUE_COPY.hint)
     expect(chatHtml).toContain('queue-count">1')
-    expect(chatHtml).toContain('aria-label="移除队列第 1 条消息"')
-    expect(chatHtml).toContain('↳')
-    expect(chatHtml).toContain('不中断模型，将这条消息补充给当前任务')
+    expect(chatHtml).toContain(`aria-label="${HOST_QUEUE_COPY.removeLabel(1)}"`)
+    expect(chatHtml).toContain('class="queue-item is-next"')
+    expect(chatHtml).toContain(`aria-label="${HOST_QUEUE_COPY.steerLabel(1)}"`)
     expect(chatHtml).toContain('title="当前状态暂不能切换 Agent"')
     expect(chatHtml).toMatch(/class="clibtn"[^>]*disabled=""/)
     expect(chatHtml).toMatch(/aria-label="选择 Model 与 Effort"(?![^>]*disabled)/)
@@ -307,55 +327,41 @@ it('ChatView 渲染运行中输入队列和图片附件', () => {
     expect(chatHtml).not.toContain('<figcaption>sent.png</figcaption>')
     expect(chatHtml).toContain('class="user-attachment"')
     expect(chatHtml.match(/<img[^>]*loading="lazy"[^>]*decoding="async"/g)?.length).toBe(2)
-    expect(chatHtml).toContain('排队')
+    expect(chatHtml).toContain('加入队列')
   })
-it('编辑队列消息时行内动作让位给取消编辑，并说明会自动跳过这条', () => {
-    const queuedPrompts: QueuedPrompt[] = [
-      { messageId: 'q1', text: '第一条', attachments: [], request: { providerId: 'claude' } },
-      { messageId: 'q2', text: '第二条', attachments: [], request: { providerId: 'claude' } }
+it('编辑宿主队列时行内动作让位给取消编辑，并说明会自动跳过这条', () => {
+    const items = [
+      hostQueueRow({ runId: 'queued-1', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', promptText: '第一条', attachmentCount: 0 }),
+      hostQueueRow({ runId: 'queued-2', position: 2, positionLabel: HOST_QUEUE_COPY.position(2), text: '第二条', promptText: '第二条', attachmentCount: 0 })
     ]
     const editing = renderWelcome({
       busy: true,
-      queuedPrompts,
-      editingQueuedId: 'q1',
+      hostQueue: { status: 'ready', items },
+      hostQueueActions: queueActions,
+      editingQueuedRunId: 'queued-1',
       input: '第一条',
-      onEditQueuedPrompt: () => {},
-      onCancelQueuedPromptEdit: () => {}
+      onCancelQueuedRunEdit: () => {}
     })
     expect(editing).toContain('class="queue-item is-editing"')
-    expect(editing).toContain('编辑队列第 1 条 · 发送后移到队尾 · 自动发送会先跳过这条')
-    expect(editing).toContain('取消编辑')
-    expect(editing).not.toContain('aria-label="编辑队列第 1 条消息"')
-    expect(editing).toContain('aria-label="编辑队列第 2 条消息"')
+    expect(editing).toContain(HOST_QUEUE_COPY.editingHint(1))
+    expect(editing).toContain(HOST_QUEUE_COPY.cancelEdit)
+    expect(editing).not.toContain(`aria-label="${HOST_QUEUE_COPY.editLabel(1)}"`)
+    expect(editing).toContain(`aria-label="${HOST_QUEUE_COPY.editLabel(2)}"`)
     expect(editing).toContain('class="queue-item is-next"')
     expect(editing.indexOf('is-next')).toBeGreaterThan(editing.indexOf('is-editing'))
 
+    // A filled composer is not silently replaced: the edit action explains why it is refused.
     const blocked = renderWelcome({
       busy: true,
-      queuedPrompts,
+      hostQueue: { status: 'ready', items },
+      hostQueueActions: queueActions,
+      editingQueuedRunId: null,
       input: '正在输入',
-      movedQueuedId: 'q2',
-      onEditQueuedPrompt: () => {}
+      onCancelQueuedRunEdit: () => {}
     })
-    expect(blocked).toContain('输入框里已有内容：先发送或清空，再编辑队列消息')
-    expect(blocked).toMatch(/class="queue-edit"[^>]*disabled/)
-    expect(blocked).toContain('编辑后已移到队尾')
-    expect(blocked).toContain('aria-label="编辑队列第 1 条消息"')
+    const editButton = blocked.match(/<button[^>]*queue-edit[^>]*>/)?.[0] ?? ''
+    expect(editButton).toContain('disabled')
+    expect(blocked).toContain(QUEUE_COPY.editTitleDraft)
+    expect(blocked).toContain(`aria-label="${HOST_QUEUE_COPY.editLabel(1)}"`)
   })
-it('切换会话只重置启动控制，不清除按会话隔离的队列', () => {
-    expect(resetQueuedPromptControl(7)).toEqual({ generation: 8, pending: false, inFlight: false })
-
-    const aKey = sessionComposerDraftKey({ providerId: 'pi', cwd: '/repo', sessionId: 'a' })
-    const bKey = sessionComposerDraftKey({ providerId: 'pi', cwd: '/repo', sessionId: 'b' })
-    const aPrompt = enqueuePrompt([], 'A 会话后续任务', [], { providerId: 'pi' })[0]
-    const bPrompt = enqueuePrompt([], 'B 会话后续任务', [], { providerId: 'pi' })[0]
-    let queues = updateSessionPromptQueue(new Map(), aKey, () => [aPrompt])
-    queues = updateSessionPromptQueue(queues, bKey, () => [bPrompt])
-
-    expect(queues.get(aKey)?.map((prompt) => prompt.text)).toEqual(['A 会话后续任务'])
-    expect(queues.get(bKey)?.map((prompt) => prompt.text)).toEqual(['B 会话后续任务'])
-    expect(dequeueStartedPromptFromSessions(queues, aPrompt).get(bKey)?.[0]).toBe(bPrompt)
-  })
-
-
 })

@@ -13,7 +13,7 @@ import { useSessionRightSurfaces } from './hooks/useSessionRightSurfaces'
 import { useWorkspaceState } from './hooks/useWorkspaceState'
 import { useIntegrations } from './hooks/useIntegrations'
 import { createComposerDraftStore, composerDraftKey, readComposerDrafts } from './composer-drafts'
-import { addRunningRunId, updateSessionComposerDraft, updateSessionPromptQueue, sessionComposerDraftKey, shouldReloadProjectsForDataUpdate, MAX_SESSION_COMPOSER_DRAFTS, type DraftAttachment, type QueuedPrompt, type SessionComposerDraft, type SessionEvidenceGap, type SessionPromptQueues } from './app-model'
+import { addRunningRunId, updateSessionComposerDraft, sessionComposerDraftKey, shouldReloadProjectsForDataUpdate, MAX_SESSION_COMPOSER_DRAFTS, type DraftAttachment, type SessionComposerDraft, type SessionEvidenceGap } from './app-model'
 import { providerCompatibilityNotice, runControlSendBlockedReason } from './hooks/useIntegrations'
 import { COMPOSER_BLOCKED_COPY } from './constants/copy'
 import { useBackgroundWork } from './hooks/useBackgroundWork'
@@ -230,17 +230,8 @@ export function useAppState() {
     return attachments?.length ? attachments : EMPTY_DRAFT_ATTACHMENTS
   }
   const draftAttachments = useSyncExternalStore(draftStore.subscribe, readDraftAttachments, readDraftAttachments)
-  const [sessionPromptQueues, setSessionPromptQueues] = useState<SessionPromptQueues>(() => new Map())
-  const queuedPrompts = sessionPromptQueues.get(draftKey) ?? []
-  const setQueuedPrompts: Dispatch<SetStateAction<QueuedPrompt[]>> = useCallback((update) => {
-    setSessionPromptQueues((current) => updateSessionPromptQueue(current, draftKey, (currentQueue) =>
-      typeof update === 'function' ? update(currentQueue) : update
-    ))
-  }, [draftKey])
-  // 正在输入框里改写的队列条目；编辑期间它不参与自动出队。
-  const [editingQueuedPromptId, setEditingQueuedPromptId] = useState<string | null>(null)
-  // 编辑后重新排队的那条，短暂标出「已移到队尾」，让位置变化可验证而不是只靠记忆。
-  const [movedQueuedPromptId, setMovedQueuedPromptId] = useState<string | null>(null)
+  // D1: 正在输入框里改写的条目是宿主队列里的 run；窗口只记住「在改哪一条」，不持有队列本身。
+  const [editingQueuedRunId, setEditingQueuedRunId] = useState<string | null>(null)
   const releaseDraft = useCallback((discarded: SessionComposerDraft): void => {
     for (const attachment of discarded.attachments) {
       if (attachment.previewUrl.startsWith('blob:')) URL.revokeObjectURL(attachment.previewUrl)
@@ -372,14 +363,8 @@ export function useAppState() {
     confirmWorkspaceTransition,
     draftContextRef,
     draftAttachments,
-    sessionPromptQueues,
-    setSessionPromptQueues,
-    queuedPrompts,
-    setQueuedPrompts,
-    editingQueuedPromptId,
-    setEditingQueuedPromptId,
-    movedQueuedPromptId,
-    setMovedQueuedPromptId,
+    editingQueuedRunId,
+    setEditingQueuedRunId,
     releaseDraft,
     setInput,
     setDraftAttachments,

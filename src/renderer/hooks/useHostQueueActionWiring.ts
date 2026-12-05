@@ -15,13 +15,16 @@ export function useHostQueueActionWiring(input: {
   setSlashHidden: (value: boolean) => void
   setComposerError: (message: string | null) => void
   session: ReturnType<typeof useAgentSession>
-}): HostQueueActions {
-  const { state, sessionId, refresh, setInput, setSlashHidden, setComposerError, session } = input
+  /** D1: editing opens in the composer; the panel only names the entry. */
+  beginEditRun: (runId: string, text: string) => void
+  cancelEditRun: () => void
+}): HostQueueActions & { cancelEdit: () => void } {
+  const { state, sessionId, refresh, setComposerError, session, beginEditRun, cancelEditRun } = input
   const liveRunId = (): string | null =>
     [...session.turns].reverse().find((turn) => !turn.done && !turn.error)?.runId ?? null
-  return useHostQueueWrites({
+  const writes = useHostQueueWrites({
     state, sessionId, refresh,
-    beginEdit: (text: string) => { setInput(text); setSlashHidden(true) },
+    beginEdit: beginEditRun,
     steerQueued: async (runId: string, live: string) => {
       const steerQueuedRun = window.scry.steerQueuedRun
       if (typeof steerQueuedRun !== 'function') return { ok: false, reason: 'stale_preload' }
@@ -31,4 +34,5 @@ export function useHostQueueActionWiring(input: {
     liveRunId,
     setError: setComposerError
   })
+  return { ...writes, cancelEdit: cancelEditRun }
 }

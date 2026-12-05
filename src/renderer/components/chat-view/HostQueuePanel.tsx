@@ -21,7 +21,7 @@ export interface HostQueueActions {
   requeue: (runId: string) => void
 }
 
-export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError, actions, editingRunId, onCancelEdit, steerBlockedReason }: {
+export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError, actions, editingRunId, onCancelEdit, steerBlockedReason, editBlockedReason = null }: {
   state: HostQueueState
   onRelease?: (runId: string) => void
   releasingRunId?: string | null
@@ -32,6 +32,8 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
   onCancelEdit?: () => void
   /** The live run's own answer about steering, when it cannot steer at all. */
   steerBlockedReason?: string | null
+  /** Why editing is refused right now — a filled composer would be silently replaced. */
+  editBlockedReason?: string | null
 }) {
   const items = state.items
   // "unknown" and "unavailable" are not empty: saying nothing there would look like "nothing queued".
@@ -71,14 +73,15 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
           <QueueRow key={item.runId} item={item} total={items.length} actions={actions}
             onRelease={onRelease} releasingRunId={releasingRunId}
             editing={item.runId === editingRunId} onCancelEdit={onCancelEdit}
-            next={item.runId === nextRunId} steerBlockedReason={steerBlockedReason ?? null} />
+            next={item.runId === nextRunId} steerBlockedReason={steerBlockedReason ?? null}
+            editBlockedReason={editBlockedReason} />
         ))}
       </div>
     </div>
   )
 }
 
-function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, onCancelEdit, next, steerBlockedReason }: {
+function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, onCancelEdit, next, steerBlockedReason, editBlockedReason }: {
   item: HostQueueItem
   total: number
   actions?: HostQueueActions
@@ -88,6 +91,7 @@ function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, on
   onCancelEdit?: () => void
   next: boolean
   steerBlockedReason: string | null
+  editBlockedReason: string | null
 }) {
   const unknown = item.steerState === 'unknown'
   const pending = item.steerState === 'pending'
@@ -98,86 +102,90 @@ function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, on
   const removeDisabled = busy || pending
   const steerReason = steerBlockedReason ?? (item.attachmentCount > 0 ? HOST_QUEUE_COPY.steerAttachmentsUnsupported : null)
   const steerDisabled = busy || pending || steerReason !== null || editing
-  const note = unknown
+  // The receipt and the hold are separate lines: an entry can be both held and unanswered, and
+  // showing one of them would hide the other.
+  const receipt = unknown
     ? (item.steerEvidence?.message ?? HOST_QUEUE_COPY.steerUnknown)
     : rejected
       ? HOST_QUEUE_COPY.steerRejected(item.steerEvidence?.message ?? '')
-      : item.note
+      : null
   const classes = [
     'queue-item',
     unknown ? 'is-steer-unknown' : '',
     pending ? 'is-steer-pending' : '',
     rejected ? 'is-steer-rejected' : '',
     editing ? 'is-editing' : '',
-    next && !unknown && !pending ? 'is-next' : ''
+    next ? 'is-next' : ''
   ].filter(Boolean).join(' ')
   return (
-    <div className={classes} role="listitem" aria-label={item.positionLabel} data-motion-key={item.runId}
-      style={{ display: 'contents' }}>
+    <div className={classes} role="listitem" aria-label={item.positionLabel} data-motion-key={item.runId}>
       <span className="queue-index" aria-hidden="true">{item.position}</span>
-      <span className="queue-text" title={item.promptText ?? item.text}>{item.text}</span>
+      <span className="queue-text" title={item.promptText ?? item.text}>
+        {item.text || HOST_QUEUE_COPY.imagesOnly(item.attachmentCount)}
+        {pending && <small className="queue-steer-reason">{HOST_QUEUE_COPY.steerPending}</small>}
+        {receipt !== null && <small className="queue-steer-reason">{receipt}</small>}
+        {item.note !== null && <small className="queue-steer-reason">{item.note}</small>}
+      </span>
       {item.attachmentCount > 0 && (
         <span className="queue-attach" title={HOST_QUEUE_COPY.attachmentsTitle(item.attachmentCount)}>
           {HOST_QUEUE_COPY.imagesOnly(item.attachmentCount)}
         </span>
       )}
-      {pending && <small className="queue-steer-reason">{HOST_QUEUE_COPY.steerPending}</small>}
-      {note !== null && <small className="queue-steer-reason">{note}</small>}
-      {editing && (
-        <Button size="sm" variant="quiet" className="queue-edit-cancel" onClick={onCancelEdit}>
-          {HOST_QUEUE_COPY.cancelEdit}
-        </Button>
-      )}
-      {!editing && (
-        <>
-          {onRelease && item.note === HOST_QUEUE_COPY.held && (
-            <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.releaseLabel(item.position)}
-              disabled={releasingRunId === item.runId} onClick={() => onRelease(item.runId)}>
-              {releasingRunId === item.runId ? HOST_QUEUE_COPY.releasing : HOST_QUEUE_COPY.release}
+      <span className="queue-actions">
+        {editing && (
+          <Button size="sm" variant="quiet" className="queue-edit-cancel" onClick={onCancelEdit}>
+            {HOST_QUEUE_COPY.cancelEdit}
+          </Button>
+        )}
+        {!editing && onRelease && item.note === HOST_QUEUE_COPY.held && (
+          <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.releaseLabel(item.position)}
+            disabled={releasingRunId === item.runId} onClick={() => onRelease(item.runId)}>
+            {releasingRunId === item.runId ? HOST_QUEUE_COPY.releasing : HOST_QUEUE_COPY.release}
+          </Button>
+        )}
+        {!editing && unknown && actions && (
+          <Button size="sm" variant="quiet" className="queue-requeue"
+            aria-label={HOST_QUEUE_COPY.requeueLabel(item.position)}
+            disabled={busy} onClick={() => actions.requeue(item.runId)}>
+            {HOST_QUEUE_COPY.requeue}
+          </Button>
+        )}
+        {!editing && !unknown && actions && (
+          <>
+            <Button size="sm" variant="quiet" className="queue-move-up"
+              aria-label={HOST_QUEUE_COPY.moveUpLabel(item.position)}
+              disabled={busy || item.position <= 1} onClick={() => actions.move(item.runId, -1)}>
+              {HOST_QUEUE_COPY.moveUp}
             </Button>
-          )}
-          {unknown && actions && (
-            <Button size="sm" variant="quiet" className="queue-requeue"
-              aria-label={HOST_QUEUE_COPY.requeueLabel(item.position)}
-              disabled={busy} onClick={() => actions.requeue(item.runId)}>
-              {HOST_QUEUE_COPY.requeue}
+            <Button size="sm" variant="quiet" className="queue-move-down"
+              aria-label={HOST_QUEUE_COPY.moveDownLabel(item.position)}
+              disabled={busy || item.position >= total} onClick={() => actions.move(item.runId, 1)}>
+              {HOST_QUEUE_COPY.moveDown}
             </Button>
-          )}
-          {!unknown && actions && (
-            <>
-              <Button size="sm" variant="quiet" className="queue-move-up"
-                aria-label={HOST_QUEUE_COPY.moveUpLabel(item.position)}
-                disabled={busy || item.position <= 1} onClick={() => actions.move(item.runId, -1)}>
-                {HOST_QUEUE_COPY.moveUp}
-              </Button>
-              <Button size="sm" variant="quiet" className="queue-move-down"
-                aria-label={HOST_QUEUE_COPY.moveDownLabel(item.position)}
-                disabled={busy || item.position >= total} onClick={() => actions.move(item.runId, 1)}>
-                {HOST_QUEUE_COPY.moveDown}
-              </Button>
-              <Button size="sm" variant="quiet" className="queue-edit"
-                aria-label={HOST_QUEUE_COPY.editLabel(item.position)}
-                disabled={busy || pending}
-                title={actions.entryText(item.runId) === null ? HOST_QUEUE_COPY.editNeedsBody : undefined}
-                onClick={() => actions.edit(item.runId)}>{HOST_QUEUE_COPY.edit}</Button>
-              <Button size="sm" variant="quiet" className="queue-steer"
-                aria-label={HOST_QUEUE_COPY.steerLabel(item.position)}
-                disabled={steerDisabled || !actions}
-                title={steerReason ?? undefined}
-                onClick={() => actions.steer(item.runId)}>{HOST_QUEUE_COPY.steerLabelShort}</Button>
-            </>
-          )}
-          {actions && (
-            <Button size="sm" variant="quiet" className="queue-remove"
-              aria-label={unknown ? HOST_QUEUE_COPY.removeUnknownLabel(item.position) : HOST_QUEUE_COPY.removeLabel(item.position)}
-              disabled={removeDisabled}
-              title={unknown ? HOST_QUEUE_COPY.removeUnknown : pending ? HOST_QUEUE_COPY.removePending : undefined}
-              onClick={() => actions.remove(item.runId)}>
-              {busy ? HOST_QUEUE_COPY.removing : HOST_QUEUE_COPY.remove}
-            </Button>
-          )}
-        </>
-      )}
+            <Button size="sm" variant="quiet" className="queue-edit"
+              aria-label={HOST_QUEUE_COPY.editLabel(item.position)}
+              disabled={busy || pending || editBlockedReason !== null}
+              title={pending
+                ? HOST_QUEUE_COPY.editPending
+                : editBlockedReason ?? (actions.entryText(item.runId) === null ? HOST_QUEUE_COPY.editNeedsBody : undefined)}
+              onClick={() => actions.edit(item.runId)}>{HOST_QUEUE_COPY.edit}</Button>
+            <Button size="sm" variant="quiet" className="queue-steer"
+              aria-label={HOST_QUEUE_COPY.steerLabel(item.position)}
+              disabled={steerDisabled}
+              title={steerReason ?? undefined}
+              onClick={() => actions.steer(item.runId)}>{HOST_QUEUE_COPY.steerLabelShort}</Button>
+          </>
+        )}
+        {!editing && actions && (
+          <Button size="sm" variant="quiet" className="queue-remove"
+            aria-label={unknown ? HOST_QUEUE_COPY.removeUnknownLabel(item.position) : HOST_QUEUE_COPY.removeLabel(item.position)}
+            disabled={removeDisabled}
+            title={unknown ? HOST_QUEUE_COPY.removeUnknown : pending ? HOST_QUEUE_COPY.removePending : undefined}
+            onClick={() => actions.remove(item.runId)}>
+            {busy ? HOST_QUEUE_COPY.removing : HOST_QUEUE_COPY.remove}
+          </Button>
+        )}
+      </span>
     </div>
   )
 }
