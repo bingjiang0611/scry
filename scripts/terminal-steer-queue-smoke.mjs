@@ -61,6 +61,17 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
   await send('after-terminal-steer')
   await wait("document.querySelectorAll('.queue-item').length === 2")
   const inputs = () => readFileSync(conversationInputs, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
+  // The Provider writes its input when the host dispatches the entry, which happens after the queue
+  // view empties. Waiting for the record keeps the exact counts below instead of racing the dispatch.
+  const waitForInput = async (matches, deadlineMs = 20000) => {
+    const deadline = Date.now() + deadlineMs
+    while (Date.now() < deadline) {
+      if (inputs().some(matches)) return
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    throw new Error('the dispatched entry never reached the Provider')
+  }
+  await waitForInput((item) => item.prompt === 'after-terminal-steer')
   assert.equal(inputs().filter(item => item.prompt === 'after-terminal-steer').length, 0, 'unknown head still blocks automatic dispatch')
   await click('.queue-remove')
   await wait("document.querySelectorAll('.queue-item').length === 0 && !document.querySelector('button.run-status-stop')")

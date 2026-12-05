@@ -238,20 +238,25 @@ export function useAppComposer(context: AppComposerContext) {
       // is submitted directly and the transcript learns about it when the host dispatches it.
       const queuedRequest = buildAgentStartRequest(text, { ...request, attachments, dispatchMode: 'queue' })
       if (!queuedRequest) return
-      void window.scry.start(queuedRequest).then(
-        () => {
-          refreshHostQueue()
-          setInput((current) => inputAfterSuccessfulSubmit(current, queuedInput))
-          setDraftAttachments((current) => attachmentsAfterSuccessfulSubmit(current, queuedIds))
-          for (const attachment of queuedAttachments) {
-            if (attachment.previewUrl.startsWith('blob:')) URL.revokeObjectURL(attachment.previewUrl)
-          }
-        },
-        (error: unknown) => {
-          // Nothing was queued, so the message and its attachments stay in the composer.
-          setComposerError(ipcErrorMessage(error))
+      const commitQueued = (): void => {
+        refreshHostQueue()
+        setInput((current) => inputAfterSuccessfulSubmit(current, queuedInput))
+        setDraftAttachments((current) => attachmentsAfterSuccessfulSubmit(current, queuedIds))
+        for (const attachment of queuedAttachments) {
+          if (attachment.previewUrl.startsWith('blob:')) URL.revokeObjectURL(attachment.previewUrl)
         }
-      )
+      }
+      try {
+        // The clear happens in this tick, like the immediate path: `setInput` writes through the draft
+        // key of this render, so clearing in a later callback could land on the next session's draft
+        // and leave this one holding the text the queue already accepted.
+        await commitDraftOnDispatch(async () => { await window.scry.start(queuedRequest) }, commitQueued)
+      } catch (error) {
+        // Nothing was queued, so the message and its attachments go back to the composer.
+        setInput((current) => inputAfterFailedSubmit(current, queuedInput))
+        setDraftAttachments((current) => attachmentsAfterFailedSubmit(current, queuedAttachments))
+        setComposerError(ipcErrorMessage(error))
+      }
       return
     }
     const originalInput = input

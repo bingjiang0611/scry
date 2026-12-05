@@ -101,6 +101,43 @@ export interface AuthorityTerminalHandlerDeps {
   onTerminalRecorded?: (runId: string) => void
 }
 
+/**
+ * D1: a session's queued entries wait for the head. When the head ends there is no other event that
+ * drains them — a stop pumps before its own terminal is recorded — so the dispatcher is woken here.
+ * The query is the projection's, so a session with nothing waiting costs one indexed read.
+ */
+export function pumpQueueAfterTerminal(
+  sink: { getRun(runId: string): { sessionKey: string | null } | undefined; handle: { db: { prepare(sql: string): { get(...params: unknown[]): unknown } } } },
+  runId: string,
+  pump?: () => void
+): boolean {
+  const sessionKey = sink.getRun(runId)?.sessionKey
+  const waiting = sessionKey
+    ? sink.handle.db.prepare("SELECT 1 AS one FROM orch_p_run WHERE session_key = ? AND lifecycle = 'queued' LIMIT 1").get(sessionKey)
+    : undefined
+  if (!waiting) return false
+  pump?.()
+  return true
+}
+
+/**
+ * The writes a recorded terminal owes: the conversation turn is concluded, the handoff cursor moves to
+ * what the Provider session now holds, and a queue that was waiting behind the ended run is woken.
+ */
+export function terminalRecordedSequence(input: {
+  sink: Parameters<typeof terminalHandoffCursor>[0]['sink']
+  conversationStore: Parameters<typeof terminalConversationWriteback>[0]['conversationStore']
+  pumpDispatcher?: () => void
+}): (runId: string) => void {
+  const writeback = terminalConversationWriteback({ sink: input.sink, conversationStore: input.conversationStore })
+  const cursor = terminalHandoffCursor({ sink: input.sink })
+  return (runId) => {
+    writeback(runId)
+    cursor(runId)
+    pumpQueueAfterTerminal(input.sink(), runId, input.pumpDispatcher)
+  }
+}
+
 /** Wires the live-run terminal sequence for the daemon authority hooks. */
 export function createAuthorityRunTerminalHandler(
   deps: AuthorityTerminalHandlerDeps

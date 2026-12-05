@@ -197,8 +197,9 @@ export function createDaemonRunSurface(deps: DaemonRunSurfaceDeps): DaemonRunSur
       })
 
       // `bound: false` means the trace will not carry this id yet. Say so instead
-      // of handing the view an id it cannot match.
-      if (!receipt.bound) throw new Error('daemon_run_not_bound')
+      // of handing the view an id it cannot match. A queue claim is the exception: it waits behind a
+      // live run by design, so it has no trace to bind until the host dispatches it.
+      if (!receipt.bound && payload.dispatchMode !== 'queue') throw new Error('daemon_run_not_bound')
       const workspace = payload.workspace ? await registeredWorkspace(deps.transport.localOp.bind(deps.transport), payload, receipt.runId) : undefined
       focusedRunId = receipt.runId
       announceFocusedRun(receipt.runId, workspace ? { ...context, cwd: workspace.cwd } : context, payload.prompt)
