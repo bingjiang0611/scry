@@ -28,6 +28,10 @@ const agents = [{ id: 'pi:rotom', name: 'Pi · Rotom', path: '/fixture/pi', bin:
 const noopSubscribe = () => () => {}
 Object.defineProperty(window, 'scry', { value: {
   setLegacyDiffPreviewDemand: async () => true,
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   workspaceSelection: unavailableWorkspaceSelection,
   activeRun: async () => null, activeRuns: async () => [],
   onTrace: noopSubscribe, onTurnDone: noopSubscribe, onError: noopSubscribe,

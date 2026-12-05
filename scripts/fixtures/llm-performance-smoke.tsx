@@ -93,6 +93,10 @@ const noopSubscribe = () => () => {}
 const agents = [{ id: 'claude', name: 'Claude Code', path: '/fixture/claude', bin: 'claude', health: { state: 'ready', transport: 'sdk' } }]
 Object.defineProperty(window, 'scry', { value: {
   setLegacyDiffPreviewDemand: async () => true,
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   usageAnalytics: async (rangeDays: 1 | 7 | 30 | 90) => ({ ...emptyAnalytics, rangeDays, fromDay: days[0], toDay: days.at(-1)! }),
   usageCredits: async (rangeDays: 1 | 7 | 30 | 90) => ({ ...emptyAnalytics, rangeDays, fromDay: days[0], toDay: days.at(-1)! }),
   workspaceSelection: unavailableWorkspaceSelection,

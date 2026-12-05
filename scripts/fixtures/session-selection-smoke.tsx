@@ -57,6 +57,10 @@ const update = () => {
 }
 const bridge = {
   setLegacyDiffPreviewDemand: async () => true,
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   workspaceSelection: unavailableWorkspaceSelection,
   activeRun: () => {
     activeReads += 1
