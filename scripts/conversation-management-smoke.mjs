@@ -51,7 +51,7 @@ export async function exerciseConversationManagement({ cdp, evaluate, fixture, i
   const sourcePreview = await wait(() => evaluate(`window.scry.conversations.previewAdoption(${json(source)}).catch(error=>{
     const text = String(error);
     // Same late row: the run leaves the live list before its observed session id is recorded.
-    if (text.includes('源 Provider 仍在执行、保存证据或删除') || text.includes('迁移源不属于已登记的 App 会话')) return false;
+    if (text.includes('源 Provider 仍在执行、保存证据或删除') || text.includes('迁移源不属于已登记的 App 会话') || text.includes('源会话正在删除')) return false;
     throw error;
   })`), 'legacy archive and runtime settlement, not just terminal UI')
   const path = conversationFixtureArchivePath(fixture.userData, fixture.workspace, receipt.sessionId, `${started.runId}:provider-turn`)

@@ -17,7 +17,7 @@ export async function exercisePiAgentSwitch({ cdp, evaluate, fixture, click, wai
   // A just-finished run can report its native session id after it leaves the live list; the catalog
   // row lands on that notification. Both answers mean "not yet", and the next line still requires a
   // real preview, so a source that never registers fails there instead of being tolerated here.
-  await wait(() => evaluate(`window.scry.conversations.previewAdoption(${json(source)}).catch(error=>{const text=String(error);if(text.includes('源 Provider 仍在执行')||text.includes('迁移源不属于已登记的 App 会话'))return false;throw error})`), 'Pi source archive settles')
+  await wait(() => evaluate(`window.scry.conversations.previewAdoption(${json(source)}).catch(error=>{const text=String(error);if(text.includes('源 Provider 仍在执行')||text.includes('迁移源不属于已登记的 App 会话')||text.includes('源会话正在删除'))return false;throw error})`), 'Pi source archive settles')
   const preflightSnapshot = () => evaluate(`(async () => ({ preview: await window.scry.conversations.previewAdoption(${json(source)}),
     conversations: (await window.scry.conversations.list(${json(fixture.workspace)})).map(item => item.id) }))()`)
   const before = await preflightSnapshot()

@@ -66,9 +66,6 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
         (session.externalSessionId === source.externalSessionId || session.sessionId === source.externalSessionId))
       if (!catalog) {
         // The App list and this lookup disagreed; the searched scope is the only way to tell later
-        // which reader was ahead. The daemon's own stderr is not part of a smoke log, so the audit
-        // file carries it when a test asks for one.
-        // The App list and this lookup disagreed; the searched scope is the only way to tell later
         // which reader was ahead.
         console.warn('[scry] adoption source missing from the App catalog:', JSON.stringify({
           providerId: source.providerId, agentProfileId: source.agentProfileId ?? null,

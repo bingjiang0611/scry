@@ -163,7 +163,8 @@ export function createAppSessionStore(
   // The App and the daemon both own this file. Each write is read → mutate → write back, and the
   // mirror hook in between is slow enough for the other process to land a row first, so the file key
   // is compared again before writing: when it moved, the mutation runs on the newer rows instead of
-  // overwriting them. A row that disappears from a write nobody meant as a deletion is reported.
+  // overwriting them. The window is narrowed, not closed: an explicit removal and the final attempt
+  // still write without that comparison.
   const applyMutation = (mutate: (list: AppSession[]) => void, attempts = 4): void => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const key = primaryKey()
@@ -374,6 +375,7 @@ export function createAppSessionStore(
   const patchSession = (ref: AppSessionRef, patch: (session: AppSession) => void): boolean => {
     let found = false
     applyMutation((list) => {
+      found = false
       const target = list.find((session) => matchesRef(session, ref))
       if (!target) return
       found = true
