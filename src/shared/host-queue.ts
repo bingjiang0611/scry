@@ -15,7 +15,9 @@ export interface HostQueueRow {
   queueHeld?: boolean
   intentSeq?: number | null
   promptPreview?: string | null
-    promptText?: string | null
+  promptText?: string | null
+  attachmentCount?: number | null
+  steerState?: 'pending' | 'unknown' | null
   origin?: string | null
 }
 
@@ -25,6 +27,8 @@ export interface HostQueueEntry {
   held: boolean
   promptPreview: string | null
   promptText: string | null
+  attachmentCount: number
+  steerState: 'pending' | 'unknown' | null
   origin: string | null
 }
 
@@ -46,6 +50,8 @@ export function hostQueueEntries(rows: readonly HostQueueRow[], sessionKey?: str
     held: row.queueHeld === true,
     promptPreview: row.promptPreview ?? null,
     promptText: row.promptText ?? null,
+    attachmentCount: row.attachmentCount ?? 0,
+    steerState: row.steerState ?? null,
     origin: row.origin ?? null
   }))
 }

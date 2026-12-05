@@ -40,15 +40,28 @@ export const hostQueueLocalOps: DaemonLocalOpGroup = (deps) => ({
     const rows = reader.handle.db.prepare(
       `SELECT run_id AS runId, session_key AS sessionKey, lifecycle, queue_position AS queuePosition,
               queue_held AS queueHeld, origin, intent_seq AS intentSeq, prompt_preview AS promptPreview,
-              body
+              queue_steer_state AS steerState, body
          FROM orch_p_run
         WHERE session_key = ? AND lifecycle = 'queued'`
-    ).all(sessionKey) as (Omit<HostQueueRow, 'queueHeld' | 'promptText'> & { queueHeld: number | null; body: string | null })[]
+    ).all(sessionKey) as Array<Omit<HostQueueRow, 'queueHeld' | 'promptText' | 'attachmentCount' | 'steerState'> & {
+      queueHeld: number | null
+      body: string | null
+      steerState: string | null
+    }>
     // The shared ordering decides the order, so the App and a device cannot disagree.
     return {
       resolved: true,
       entries: hostQueueEntries(
-        rows.map((row) => ({ ...row, queueHeld: row.queueHeld === 1, promptText: inlinePromptText(row.body) })),
+        rows.map((row) => {
+          const text = inlinePromptText(row.body)
+          return {
+            ...row,
+            queueHeld: row.queueHeld === 1,
+            promptText: text?.prompt ?? null,
+            attachmentCount: text?.attachments ?? 0,
+            steerState: row.steerState === 'pending' || row.steerState === 'unknown' ? row.steerState : null
+          }
+        }),
         sessionKey
       )
     }
@@ -100,12 +113,24 @@ const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const MAX_INLINE_PROMPT_TEXT = 16_384
 
 /** D1: the exact queued text when the host still holds it inline; anything else is not editable. */
-function inlinePromptText(body: unknown): string | null {
+function inlinePromptText(body: unknown): { prompt: string; attachments: number } | null {
   if (typeof body !== 'string') return null
   try {
     const parsed = JSON.parse(body) as { storage?: unknown; inline?: unknown }
     if (parsed.storage !== 'inline' || typeof parsed.inline !== 'string') return null
-    return parsed.inline.length > 0 && parsed.inline.length <= MAX_INLINE_PROMPT_TEXT ? parsed.inline : null
+    const inline = parsed.inline
+    if (inline.length === 0 || inline.length > MAX_INLINE_PROMPT_TEXT) return null
+    let attachments = 0
+    try {
+      const detail = JSON.parse(inline) as { attachments?: unknown }
+      attachments = Array.isArray(detail.attachments) ? detail.attachments.length : 0
+    } catch { attachments = 0 }
+    let prompt = inline
+    try {
+      const detail = JSON.parse(inline) as { prompt?: unknown }
+      if (typeof detail.prompt === 'string') prompt = detail.prompt
+    } catch { /* raw text */ }
+    return { prompt, attachments }
   } catch { return null }
 }
 
