@@ -13,6 +13,9 @@
 | `47e3643b` | 队列身份：`queueBehindRunId` 透传、宿主分配的 session key 不再被改写成 provider key、`queued` claim 不写 `active_run_id`、steer 由宿主对齐两种 run id、未知回执按“挂起”上报 |
 | `86520cea` | 托管会话（workspace run）也保留 App 声明的 claim mode；未知回执行同时保留状态词与 Provider 自己的说明 |
 | `a398bbe4` | iOS：只有宿主真绑定过在飞运行时才 `mode: queue` |
+| `86520cea` | 托管会话保留 App 声明的 claim mode；未知回执行同时保留状态词与 Provider 说明 |
+| `ef082d15` | 排队提交在同一个 tick 清草稿（否则文字会回到输入框）、`bound: false` 是排队 claim 的正常回执、运行终止时唤醒队列 |
+| `0791782f` | `agent:removeQueuedRun`：删除队列条目是宿主的写，不是设备 stop |
 
 ## D1 语义
 
@@ -57,9 +60,11 @@
 3. steer 用 App 的 trace run id 去查投影的 run（`no_live_run`）；现在宿主自己把两种 id 对齐。
 4. 托管会话提交走 `submitIntent`，`mode` 被丢掉 → `session_run_active`；现在 claim mode 一路带到 authority。
 
-剩下一条：会话队头是“回执未知”的挂起条目时，App 的下一条发送仍走**立即**路径（`hostQueue` 正在刷新，深度按 0 算），
-宿主把它记成 dispatched，但队列挡住派发，于是永不 bind，`agent:start` 报 `daemon_run_not_bound`，输入框保留草稿，
-冒烟等不到清空。DB 证据：该轮 `orch_p_run` 只有 1 条 `dispatched`，`orch_p_queue` 里仍是一条 `unknown` 的队头。
+当前症状（最新一轮，`0791782f`）：冒烟走到最后一步——点删除“回执未知”的队头——UI 里队列清空了，但副本库里队头仍是
+`queued / queue_held=1 / queue_steer_state=unknown`，队列里的第二条因此一直不派发，冒烟报
+`the dispatched entry never reached the Provider`。`orch_command` 里没有任何 `queue-remove:` 命令，说明这次删除**没有到达宿主**；
+渲染层与 preload 的构建产物里都有 `removeQueuedRun`，宿主侧单测（`host-queue.test.ts` 的两条新用例）与 IPC 矩阵都通过，
+所以断点落在 App 到 daemon 的这一跳（或面板拿到的 `runId` 与投影的键不是同一个）。
 
-下一步（未做）：把“队头未决则挡住派发”提前到**记录时**——立即声明遇到被挡的队头应落成 `queued`（排在队尾），
-而不是先记 dispatched 再卡住；配一条 authority 级用例后重跑该门。
+下一步（未做）：在真实 App 里确认这次点击是否真的走到 `agent:removeQueuedRun`（面板行的 `runId` 与 `orch_p_run.run_id`
+是否同一个键），修好后再复跑该门。四态断言没有放宽，本轮只是把门停在这一步。
