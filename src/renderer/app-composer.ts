@@ -10,8 +10,7 @@ import type { createComposerDraftStore } from './composer-drafts'
 import type { useChatNavigation } from './hooks/useChatNavigation'
 import { runtimeProviderForAgentId } from '@shared/runtime'
 import { useAppSlashCommands } from './hooks/useAppSlashCommands'
-import { nextDrainableQueuedPrompt, dequeueStartedPromptFromSessions, shouldQueuePrompt, commitDraftOnDispatch, inputAfterSuccessfulSubmit, inputAfterFailedSubmit, attachmentsAfterFailedSubmit } from './app-model'
-import { isSteerDrainBlocked, steerStateForMessage } from './steer'
+import { shouldQueuePrompt, commitDraftOnDispatch, inputAfterSuccessfulSubmit, inputAfterFailedSubmit, attachmentsAfterFailedSubmit } from './app-model'
 import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToBottomIfNeeded } from './chat-scroll'
 import { attachmentsAfterSuccessfulSubmit, fileToDraftAttachment, clipboardAttachmentToDraft, inputAttachments } from './composer-drafts'
 import { requestDockBadgePermission } from './dock-badge-permission'
@@ -81,13 +80,11 @@ export interface AppComposerContext {
 export function useAppComposer(context: AppComposerContext) {
   const { slashCmds, slashReason, slashLoading, slashSel, setSlashSel, slashHidden, setSlashHidden, slashToken, slashOpen, retrySlash, refreshSlashCatalog } = context.slash
 
-  const { view, cwd, viewRef, setView, switchingAgentRef, movedQueuedPromptId, EMPTY_DRAFT_ATTACHMENTS, draftStore, draftKey, session, integrations, chatNavigation, scrollRef, taRef, selectedProviderSessionId,
-    sessionLoading, sendBlockedReason, sessionWorkspaceMissing, setComposerError, setComposerSubmitting, setInput, setDraftAttachments,
+  const { view, cwd, viewRef, setView, switchingAgentRef, EMPTY_DRAFT_ATTACHMENTS, draftStore, draftKey, session, integrations, chatNavigation, scrollRef, taRef, selectedProviderSessionId,
+    sessionLoading, sendBlockedReason, setComposerError, setComposerSubmitting, setInput, setDraftAttachments,
     clearDraftAttachments, draftStartPendingRef, activeSessionIdRef, cwdRef,
     shouldStickToBottomRef, openingSessionBottomRef,
-    queuedStartPendingRef, queuedStartInFlightRef, queuedDrainGenerationRef, queueKeyRef, pausedQueuedPromptsRef,
-    steerInFlightRef, queuedPrompts, setSessionPromptQueues, editingQueuedPromptId,
-    setEditingQueuedPromptId, setMovedQueuedPromptId, steerEvidenceByMessageId
+    queuedStartPendingRef, queuedPrompts, editingQueuedPromptId, setEditingQueuedPromptId
   } = context
 
   const pickSlash = (cmd: SlashCmd): void => {
@@ -170,52 +167,6 @@ export function useAppComposer(context: AppComposerContext) {
   )
 
   const startPrompt = useAppPromptStart(context, currentRunRequest)
-
-  useEffect(() => {
-    if (sessionLoading || session.busy || sessionWorkspaceMissing) return
-    const queueKey = draftKey
-    if (queuedStartPendingRef.current) return
-    const queued = nextDrainableQueuedPrompt(queuedPrompts, editingQueuedPromptId)
-    if (!queued) return
-    if (pausedQueuedPromptsRef.current.has(queued.messageId) || steerInFlightRef.current.has(queued.messageId) ||
-      isSteerDrainBlocked(steerStateForMessage(queued.steer, steerEvidenceByMessageId.get(queued.messageId)))) return
-    const queuedAgentId = queued.request.agentId ?? queued.request.providerId
-    if (!queuedAgentId || !integrations.agents.some((agent) => agent.id === queuedAgentId)) {
-      setComposerError(`队列中的 ${queuedAgentId ?? '未知'} Provider 当前不可用；消息仍保留在队列`)
-      return
-    }
-    const next = queued
-    queuedStartPendingRef.current = true
-    queuedStartInFlightRef.current = true
-    const queueGeneration = queuedDrainGenerationRef.current
-    void startPrompt(next.text, next.attachments, next.request, queueKey)
-      .then(() => {
-        setSessionPromptQueues((current) => dequeueStartedPromptFromSessions(current, next))
-        pausedQueuedPromptsRef.current.delete(next.messageId)
-        if (queueGeneration !== queuedDrainGenerationRef.current || queueKeyRef.current !== queueKey) return
-        queuedStartInFlightRef.current = false
-        queuedStartPendingRef.current = false
-      })
-      .catch((error) => {
-        pausedQueuedPromptsRef.current.add(next.messageId)
-        if (queueGeneration !== queuedDrainGenerationRef.current || queueKeyRef.current !== queueKey) return
-        queuedStartInFlightRef.current = false
-        queuedStartPendingRef.current = true
-        setComposerError(`${ipcErrorMessage(error)}；这条消息仍保留在队列，队列已暂停`)
-      })
-  }, [draftKey, editingQueuedPromptId, integrations.agents, queuedPrompts, session.busy, sessionLoading, sessionWorkspaceMissing, startPrompt, steerEvidenceByMessageId])
-
-  useEffect(() => {
-    if (!editingQueuedPromptId) return
-    if (queuedPrompts.some((prompt) => prompt.messageId === editingQueuedPromptId)) return
-    setEditingQueuedPromptId(null)
-  }, [editingQueuedPromptId, queuedPrompts])
-
-  useEffect(() => {
-    if (!movedQueuedPromptId) return
-    const timer = window.setTimeout(() => setMovedQueuedPromptId(null), 2500)
-    return () => window.clearTimeout(timer)
-  }, [movedQueuedPromptId])
 
   useEffect(refreshSlashCatalog, [refreshSlashCatalog])
 
