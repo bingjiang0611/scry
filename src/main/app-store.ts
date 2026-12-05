@@ -179,7 +179,10 @@ export function createAppSessionStore(
       // process may have written in between, and that row is exactly what must not vanish.
       auditDroppedRows(current, load(), list)
       writeJsonRecoverable(file, list, isAppSessionArray, lastHealth.status === 'ready' ? current : undefined)
-      cached = { sessions: normalize(list), primaryKey: primaryKey() }
+      // Caching the list under the key read *after* the write would pin this snapshot to a file the
+      // other process just changed, and every later load would serve rows that file no longer has.
+      // Dropping the cache costs one small parse and keeps reads equal to what is on disk.
+      cached = undefined
       lastHealth = { status: 'ready', source: 'primary' }
       return
     }
@@ -432,7 +435,7 @@ export function createAppSessionStore(
     // Write the deletion tombstone to fallback first. If primary then fails, its old entry remains retryable.
     writeAtomic(`${file}.bak`, next)
     writeAtomic(file, next)
-    cached = { sessions: normalize(next), primaryKey: primaryKey() }
+    cached = undefined
     lastHealth = { status: 'ready', source: 'primary' }
   }
 

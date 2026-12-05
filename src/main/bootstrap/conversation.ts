@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import type { AgentDataUpdated } from '../../shared/runtime'
 import type { DeleteSessionResult, ProviderContext } from '../../shared/provider'
@@ -66,11 +68,18 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
         (session.externalSessionId === source.externalSessionId || session.sessionId === source.externalSessionId))
       if (!catalog) {
         // The App list and this lookup disagreed; the searched scope is the only way to tell later
-        // which reader was ahead.
-        console.warn('[scry] adoption source missing from the App catalog:', JSON.stringify({
-          providerId: source.providerId, agentProfileId: source.agentProfileId ?? null,
-          cwd: source.cwd, externalSessionId: source.externalSessionId
-        }))
+        // which reader was ahead. The daemon's own stderr is not part of a smoke log, so the audit
+        // file carries it when a test asks for one.
+        const searched = { providerId: source.providerId, agentProfileId: source.agentProfileId ?? null,
+          cwd: source.cwd, externalSessionId: source.externalSessionId }
+        console.warn('[scry] adoption source missing from the App catalog:', JSON.stringify(searched))
+        const audit = process.env.SCRY_CATALOG_WRITE_AUDIT
+        if (audit) {
+          try {
+            appendFileSync(audit === '1' ? join(appUserDataDir, 'catalog-write-audit.log') : audit,
+              `${JSON.stringify({ at: Date.now(), pid: process.pid, adoptionMiss: searched })}\n`)
+          } catch { /* diagnostics must not change the answer */ }
+        }
         throw new Error('迁移源不属于已登记的 App 会话')
       }
       source.externalSessionId = catalog.externalSessionId ?? catalog.sessionId
