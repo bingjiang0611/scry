@@ -56,11 +56,10 @@ export async function dispatchMessage<T extends DispatchSubmitReceipt>(
   if (mode === 'steer') {
     const runId = deps.liveRunId()
     if (!runId) return { status: 'rejected', reason: 'no_live_run', message: '当前没有可插话的运行' }
-    const result = await deps.steer(runId)
-    // C2: the steer's own evidence decides. A rejection never silently becomes a new run.
-    return result.status === 'accepted'
-      ? { status: 'steered', steer: result }
-      : { status: 'rejected', reason: `steer_${result.status}`, message: result.message }
+    // C2/D2: the live run's own answer travels back unchanged. Dispatch only refuses when there is no
+    // run to steer: `restarted` still waits for the next turn, and `unknown` may already have been
+    // delivered, so neither may be reported as a rejection that invites a resend.
+    return { status: 'steered', steer: await deps.steer(runId) }
   }
   const stoppedRunId = deps.liveRunId()
   if (!stoppedRunId) return { status: 'rejected', reason: 'no_live_run', message: '当前没有可重启的运行' }
