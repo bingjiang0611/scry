@@ -192,7 +192,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     providerId: integrations.selectedId, cwd }, `${session.historyWindow?.projectionKey ?? ''}:${hostQueueRefresh}`)
   const hostQueueActions = useHostQueueActionWiring({
     state: hostQueue, sessionId: activeSessionId, refresh: () => setHostQueueRefresh((n) => n + 1),
-    setInput, setSlashHidden, setComposerError, session, integrations, cwd, steerCapability
+    setInput, setSlashHidden, setComposerError, session
   })
   const chatProps = createAppChatProps({
     workspaceContext: appView.workspaceContext, workspaceSendLabel: appView.workspaceSendLabel, workspaceBlockedReason: appView.workspaceBlockedReason, workspaceSetup: appView.workspaceSetup,

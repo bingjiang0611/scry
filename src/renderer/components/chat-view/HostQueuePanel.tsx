@@ -1,35 +1,31 @@
 import type { HostQueueState } from '../../hooks/useHostQueue'
-
-/**
- * D1: the actions the queue panel can take. Every one of them is a host write; the panel re-reads
- * the queue afterwards instead of moving a local list, so two windows never disagree.
- */
-export interface HostQueueActions {
-  /** Which entry has a write in flight; the row's buttons wait on it. */
-  busyRunId: string | null
-  /** The exact text when the host still holds it inline, so edit and steer can act on it. */
-  entryText: (runId: string) => string | null
-  /** Steer needs the live run to accept input; absent means the action is explained, not hidden. */
-  canSteer?: boolean
-  move: (runId: string, direction: -1 | 1) => void
-  edit: (runId: string) => void
-  steer: (runId: string) => void
-  remove: (runId: string) => void
-}
+import type { HostQueueItem } from '../../hooks/host-queue-model'
 import { HOST_QUEUE_COPY } from '../../constants/host-queue-copy'
 import { Button } from '../primitives/Button'
 
 /**
- * D1: what the host is actually holding for this session. It reuses the composer queue's own
- * classes on purpose — same block, same tokens, so the two never look like different features.
+ * D1: what the host is actually holding for this session. The panel has no list of its own: every
+ * row, slot and state below is the host's answer, and every action is a host write that is followed
+ * by a re-read.
  */
+export interface HostQueueActions {
+  /** Which entry has a write in flight; that row's buttons wait on it. */
+  busyRunId: string | null
+  /** The exact text when the host still holds it inline, so edit can act on it. */
+  entryText: (runId: string) => string | null
+  move: (runId: string, direction: -1 | 1) => void
+  edit: (runId: string) => void
+  steer: (runId: string) => void
+  remove: (runId: string) => void
+  /** D1: an unknown receipt may go back to the queue on the user's word. */
+  requeue: (runId: string) => void
+}
+
 export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError, actions }: {
   state: HostQueueState
-  /** D1: a held entry only moves when the user says so; without this the hold would be a dead end. */
   onRelease?: (runId: string) => void
   releasingRunId?: string | null
   releaseError?: string | null
-  /** D1: the queue's own actions, all resolved against the host rather than a local list. */
   actions?: HostQueueActions
 }) {
   const items = state.items
@@ -57,44 +53,101 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
         <span className="queue-hint">{HOST_QUEUE_COPY.hint}</span>
       </div>
       {releaseError !== null && releaseError !== undefined && <div className="queue-hint" role="alert">{releaseError}</div>}
+      {items.some((item) => item.blocksLaterEntries) && (
+        <div className="queue-hint queue-steer-capability" role="status">{HOST_QUEUE_COPY.steerUnknownBlocks}</div>
+      )}
       <div className="queue-list" role="list">
         {items.map((item) => (
-          <div className="queue-row" role="listitem" key={item.runId} aria-label={HOST_QUEUE_COPY.rowLabel(item.position, item.note === HOST_QUEUE_COPY.held)}>
-            <span className="queue-index" aria-hidden="true">{item.position}</span>
-            <span className="queue-text" title={item.text}>{item.text}</span>
-            {item.note !== null && <small className="queue-steer-reason">{item.note}</small>}
-            {onRelease && item.note === HOST_QUEUE_COPY.held && (
-              <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.releaseLabel(item.position)}
-                disabled={releasingRunId === item.runId} onClick={() => onRelease(item.runId)}>
-                {releasingRunId === item.runId ? HOST_QUEUE_COPY.releasing : HOST_QUEUE_COPY.release}
-              </Button>
-            )}
-            {actions !== undefined && (
-              <span className="queue-row-actions">
-                <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.moveUpLabel(item.position)}
-                  disabled={actions.busyRunId !== null || item.position <= 1}
-                  onClick={() => actions.move(item.runId, -1)}>{HOST_QUEUE_COPY.moveUp}</Button>
-                <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.moveDownLabel(item.position)}
-                  disabled={actions.busyRunId !== null || item.position >= items.length}
-                  onClick={() => actions.move(item.runId, 1)}>{HOST_QUEUE_COPY.moveDown}</Button>
-                <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.editLabel(item.position)}
-                  disabled={actions.busyRunId !== null}
-                  title={actions.entryText(item.runId) === null ? HOST_QUEUE_COPY.editNeedsBody : undefined}
-                  onClick={() => actions.edit(item.runId)}>{HOST_QUEUE_COPY.edit}</Button>
-                <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.steerLabel(item.position)}
-                  disabled={actions.busyRunId !== null || actions.canSteer !== true}
-                  title={actions.canSteer !== true ? HOST_QUEUE_COPY.steerNeedsBody : undefined}
-                  onClick={() => actions.steer(item.runId)}>{HOST_QUEUE_COPY.steer}</Button>
-                <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.removeLabel(item.position)}
-                  disabled={actions.busyRunId !== null}
-                  onClick={() => actions.remove(item.runId)}>
-                  {actions.busyRunId === item.runId ? HOST_QUEUE_COPY.removing : HOST_QUEUE_COPY.remove}
-                </Button>
-              </span>
-            )}
-          </div>
+          <QueueRow key={item.runId} item={item} total={items.length} actions={actions}
+            onRelease={onRelease} releasingRunId={releasingRunId} />
         ))}
       </div>
+    </div>
+  )
+}
+
+function QueueRow({ item, total, actions, onRelease, releasingRunId }: {
+  item: HostQueueItem
+  total: number
+  actions?: HostQueueActions
+  onRelease?: (runId: string) => void
+  releasingRunId?: string | null
+}) {
+  const unknown = item.steerState === 'unknown'
+  const pending = item.steerState === 'pending'
+  const attachmentsUnsupported = item.attachmentCount > 0
+  const busy = actions?.busyRunId === item.runId
+  // An unresolved steer keeps its payload: nothing here may remove it until the user says so.
+  const removeDisabled = busy || pending
+  const classes = [
+    'queue-item',
+    unknown ? 'is-steer-unknown' : '',
+    pending ? 'is-steer-pending' : '',
+    !unknown && !pending && item.position === 1 ? 'is-next' : ''
+  ].filter(Boolean).join(' ')
+  return (
+    <div className={classes} role="listitem" aria-label={item.positionLabel} style={{ display: 'contents' }}>
+      <span className="queue-index" aria-hidden="true">{item.position}</span>
+      <span className="queue-text" title={item.promptText ?? item.text}>{item.text}</span>
+      {item.attachmentCount > 0 && (
+        <span className="queue-attach" title={HOST_QUEUE_COPY.attachmentsTitle(item.attachmentCount)}>
+          {HOST_QUEUE_COPY.imagesOnly(item.attachmentCount)}
+        </span>
+      )}
+      {pending && <small className="queue-steer-reason">{HOST_QUEUE_COPY.steerPending}</small>}
+      {item.note !== null && <small className="queue-steer-reason">{item.note}</small>}
+      {attachmentsUnsupported && (
+        <span className="queue-steer-capability">{HOST_QUEUE_COPY.steerAttachmentsUnsupported}</span>
+      )}
+      {onRelease && item.note === HOST_QUEUE_COPY.held && (
+        <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.releaseLabel(item.position)}
+          disabled={releasingRunId === item.runId} onClick={() => onRelease(item.runId)}>
+          {releasingRunId === item.runId ? HOST_QUEUE_COPY.releasing : HOST_QUEUE_COPY.release}
+        </Button>
+      )}
+      {unknown && actions && (
+        <>
+          <Button size="sm" variant="quiet" className="queue-requeue"
+            aria-label={HOST_QUEUE_COPY.requeueLabel(item.position)}
+            disabled={busy} onClick={() => actions.requeue(item.runId)}>
+            {HOST_QUEUE_COPY.requeue}
+          </Button>
+          <Button size="sm" variant="quiet" className="queue-remove"
+            aria-label={HOST_QUEUE_COPY.removeLabel(item.position)}
+            disabled={removeDisabled} onClick={() => actions.remove(item.runId)}>
+            {busy ? HOST_QUEUE_COPY.removing : HOST_QUEUE_COPY.remove}
+          </Button>
+        </>
+      )}
+      {!unknown && actions && (
+        <>
+          <Button size="sm" variant="quiet" className="queue-move-up"
+            aria-label={HOST_QUEUE_COPY.moveUpLabel(item.position)}
+            disabled={busy || item.position <= 1} onClick={() => actions.move(item.runId, -1)}>
+            {HOST_QUEUE_COPY.moveUp}
+          </Button>
+          <Button size="sm" variant="quiet" className="queue-move-down"
+            aria-label={HOST_QUEUE_COPY.moveDownLabel(item.position)}
+            disabled={busy || item.position >= total} onClick={() => actions.move(item.runId, 1)}>
+            {HOST_QUEUE_COPY.moveDown}
+          </Button>
+          <Button size="sm" variant="quiet" className="queue-edit"
+            aria-label={HOST_QUEUE_COPY.editLabel(item.position)}
+            disabled={busy || pending}
+            title={actions.entryText(item.runId) === null ? HOST_QUEUE_COPY.editNeedsBody : undefined}
+            onClick={() => actions.edit(item.runId)}>{HOST_QUEUE_COPY.edit}</Button>
+          <Button size="sm" variant="quiet" className="queue-steer"
+            aria-label={HOST_QUEUE_COPY.steerLabel(item.position)}
+            disabled={busy || pending || attachmentsUnsupported}
+            title={attachmentsUnsupported ? HOST_QUEUE_COPY.steerAttachmentsUnsupported : undefined}
+            onClick={() => actions.steer(item.runId)}>{HOST_QUEUE_COPY.steer}</Button>
+          <Button size="sm" variant="quiet" className="queue-remove"
+            aria-label={HOST_QUEUE_COPY.removeLabel(item.position)}
+            disabled={removeDisabled} onClick={() => actions.remove(item.runId)}>
+            {busy ? HOST_QUEUE_COPY.removing : HOST_QUEUE_COPY.remove}
+          </Button>
+        </>
+      )}
     </div>
   )
 }

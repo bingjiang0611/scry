@@ -16,12 +16,15 @@ export function useHostQueueWrites(input: {
   refresh: () => void
   /** Puts a queued entry's exact text in the composer so the normal send saves it back. */
   beginEdit: (text: string) => void
-  /** Sends a queued entry's text into the live run; the queue entry is removed only after it lands. */
-  steerQueued: (runId: string, text: string) => Promise<boolean>
-  canSteer: boolean
+  /** D1: the host holds the entry, asks the live run, then applies its answer. */
+  steerQueued: (runId: string, liveRunId: string, messageId: string) => Promise<{ ok: boolean; reason?: string }>
+  /** D1: an unknown receipt goes back to the queue on the user's word. */
+  requeueQueued: (runId: string) => Promise<{ ok: boolean; reason?: string }>
   setError: (message: string | null) => void
+  /** The live run a steer is aimed at; absent means the host will refuse with `no_live_run`. */
+  liveRunId: () => string | null
 }): HostQueueActions & { error: string | null } {
-  const { state, sessionId, refresh, beginEdit, steerQueued, canSteer, setError } = input
+  const { state, sessionId, refresh, beginEdit, steerQueued, requeueQueued, setError, liveRunId } = input
   const [busyRunId, setBusyRunId] = useState<string | null>(null)
   const [error, setLocalError] = useState<string | null>(null)
 
@@ -69,19 +72,32 @@ export function useHostQueueWrites(input: {
   }, [entryText, beginEdit, fail, setError])
 
   const steer = useCallback((runId: string) => {
-    const text = entryText(runId)
-    if (text === null) { fail(HOST_QUEUE_COPY.steerNeedsBody); return }
-    if (!canSteer) { fail(HOST_QUEUE_COPY.steerNeedsBody); return }
     setLocalError(null)
     setBusyRunId(runId)
-    void steerQueued(runId, text).then(
-      (landed) => {
+    void steerQueued(runId, liveRunId() ?? '', runId).then(
+      (answer) => {
         setBusyRunId(null)
-        if (landed) refresh()
+        if (!answer.ok) { fail(HOST_QUEUE_COPY.steerRejected(answer.reason ?? '')); return }
+        setError(null)
+        refresh()
       },
       (reason: unknown) => { setBusyRunId(null); fail(reasonText(reason)) }
     )
-  }, [entryText, canSteer, steerQueued, refresh, fail])
+  }, [steerQueued, liveRunId, refresh, fail, setError])
+
+  const requeue = useCallback((runId: string) => {
+    setLocalError(null)
+    setBusyRunId(runId)
+    void requeueQueued(runId).then(
+      (answer) => {
+        setBusyRunId(null)
+        if (!answer.ok) { fail(HOST_QUEUE_COPY.writeRefused(answer.reason ?? '')); return }
+        setError(null)
+        refresh()
+      },
+      (reason: unknown) => { setBusyRunId(null); fail(reasonText(reason)) }
+    )
+  }, [requeueQueued, refresh, fail, setError])
 
   const remove = useCallback((runId: string) => {
     setLocalError(null)
@@ -98,7 +114,7 @@ export function useHostQueueWrites(input: {
     )
   }, [refresh, fail, setError])
 
-  return { busyRunId, entryText, canSteer, move, edit, steer, remove, error }
+  return { busyRunId, entryText, move, edit, steer, requeue, remove, error }
 }
 
 function reasonText(reason: unknown): string {
