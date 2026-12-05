@@ -79,6 +79,21 @@ export async function startRun(
       notifyDiffChangeRef.current = () => void diffPreviewer.notifyChange()
       const diffLifecycle = createRunDiffLifecycle({ appSemantics, diffPreviewer, turnDiffCapture, turnChangeJournal, cwd, contextKey, runId, providerId, runtimeProvider, runState, sessionDiffBaselines, getDiffContextKey: () => diffContextKey, getObservedSessionId: () => liveRunState.observedSessionId, getResume: () => resume, getContextRevision: () => contextRevision, mainEventId, appendCoalescedTrace, publishTrace })
       const { setDiffPreviewDemand, finalizeTurnDiff, cancelTurnDiff, finalizeSessionDiff } = diffLifecycle
+      // The catalog row is the only record a migrated or suspended session leaves behind, so it
+      // must exist before this run stops being unsettled: otherwise an observer that waits for the
+      // run to converge reads "not a registered App session" for a session that just ran.
+      const recordCatalogRow = (): void => {
+        const sessionId = liveRunState.observedSessionId
+        if (!sessionId) return
+        try {
+          appSessionStore().record({
+            providerId, agentProfileId, runtimeProvider, runId,
+            externalSessionId: sessionId, cwd: catalogCwd, prompt: displayPrompt
+          })
+        } catch (error) {
+          console.warn('[scry] native session catalog update deferred:', runId, error)
+        }
+      }
       const publishSessionId = createSessionPublisher({
         runState,
         providerId,
@@ -270,6 +285,7 @@ export async function startRun(
         scopedSessionKey,
         recordingRecoveryHint,
         getObservedSessionId: () => liveRunState.observedSessionId,
+        recordCatalogRow,
         resume,
         piRunDiagnostics: host.piRunDiagnostics,
         lifecycle: {
