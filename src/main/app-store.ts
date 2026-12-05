@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync } from 'node:fs'
+import { appendFileSync, closeSync, openSync, readSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { CatalogHealth, ProviderId, SessionProviderId } from '../shared/provider'
 import type { RuntimeProvider } from '../shared/runtime'
@@ -160,16 +160,47 @@ export function createAppSessionStore(
     cached = read.health.source === 'primary' ? { sessions, primaryKey: key } : undefined
     return clone(sessions)
   }
-  const save = (list: AppSession[]): void => {
-    const current = load()
-    // Keep activity timestamps meaningful. Only exact normalized content is a
-    // no-op; later notifications with a different timestamp still persist.
-    if (lastHealth.source === 'primary' && JSON.stringify(normalize(list)) === JSON.stringify(current)) return
-    beforeMirrorWrite?.(current, normalize(list))
-    writeJsonRecoverable(file, list, isAppSessionArray, lastHealth.status === 'ready' ? current : undefined)
-    cached = { sessions: normalize(list), primaryKey: primaryKey() }
-    lastHealth = { status: 'ready', source: 'primary' }
+  // The App and the daemon both own this file. Each write is read → mutate → write back, and the
+  // mirror hook in between is slow enough for the other process to land a row first, so the file key
+  // is compared again before writing: when it moved, the mutation runs on the newer rows instead of
+  // overwriting them. A row that disappears from a write nobody meant as a deletion is reported.
+  const applyMutation = (mutate: (list: AppSession[]) => void, attempts = 4): void => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const key = primaryKey()
+      const current = load()
+      const list = clone(current)
+      mutate(list)
+      // Keep activity timestamps meaningful. Only exact normalized content is a
+      // no-op; later notifications with a different timestamp still persist.
+      if (lastHealth.source === 'primary' && JSON.stringify(normalize(list)) === JSON.stringify(current)) return
+      beforeMirrorWrite?.(current, normalize(list))
+      if (primaryKey() !== key && attempt < attempts - 1) continue
+      // Compare against the file as it is now, not as this attempt first read it: the other
+      // process may have written in between, and that row is exactly what must not vanish.
+      auditDroppedRows(current, load(), list)
+      writeJsonRecoverable(file, list, isAppSessionArray, lastHealth.status === 'ready' ? current : undefined)
+      cached = { sessions: normalize(list), primaryKey: primaryKey() }
+      lastHealth = { status: 'ready', source: 'primary' }
+      return
+    }
   }
+  const save = (list: AppSession[]): void => applyMutation((rows) => { rows.splice(0, rows.length, ...clone(list)) })
+  // Only rows this mutation never saw count: an intended delete was in the snapshot it started from.
+  const auditDroppedRows = (base: readonly AppSession[], onDisk: readonly AppSession[], next: readonly AppSession[]): void => {
+    const target = process.env.SCRY_CATALOG_WRITE_AUDIT
+    if (!target) return
+    const known = new Set(base.map(rowKey))
+    const kept = new Set(next.map(rowKey))
+    const dropped = onDisk.filter((row) => !known.has(rowKey(row)) && !kept.has(rowKey(row)))
+    if (dropped.length === 0) return
+    try {
+      appendFileSync(target === '1' ? join(userDataDir, 'catalog-write-audit.log') : target, `${JSON.stringify({
+        at: Date.now(), pid: process.pid, dropped: dropped.map(rowKey), stack: new Error().stack?.split('\n').slice(1, 6)
+      })}\n`)
+    } catch { /* the audit must never break a write */ }
+  }
+  const rowKey = (row: AppSession): string =>
+    [row.providerId, row.cwd, row.agentProfileId ?? '', row.externalSessionId ?? row.sessionId, row.runId ?? ''].join('\u0000')
   const health = (): CatalogHealth => {
     try { load() } catch { /* return the captured unavailable state */ }
     return lastHealth
@@ -185,7 +216,7 @@ export function createAppSessionStore(
     prompt: string
   }): void => {
     if (!args.runId) return
-    const list = load()
+    applyMutation((list) => {
     const now = Date.now()
     const ex = list.find(
       (session) =>
@@ -209,7 +240,7 @@ export function createAppSessionStore(
         preview: args.prompt.slice(0, 80),
         ts: now
       })
-    save(list)
+    })
   }
 
   const record = (args: {
@@ -224,7 +255,7 @@ export function createAppSessionStore(
     prompt: string
   }): void => {
     if (!args.externalSessionId) return
-    const list = load()
+    applyMutation((list) => {
     const sameScope = (session: AppSession): boolean =>
       session.providerId === args.providerId &&
       session.agentProfileId === args.agentProfileId &&
@@ -294,7 +325,7 @@ export function createAppSessionStore(
         preview: args.prompt.slice(0, 80),
         ts: now
       })
-    save(list)
+    })
   }
 
   const toSessionMeta = (session: AppSession): SessionMeta => ({
@@ -357,12 +388,14 @@ export function createAppSessionStore(
     (session.sessionId === ref.externalSessionId || session.externalSessionId === ref.externalSessionId)
 
   const patchSession = (ref: AppSessionRef, patch: (session: AppSession) => void): boolean => {
-    const list = load()
-    const target = list.find((session) => matchesRef(session, ref))
-    if (!target) return false
-    patch(target)
-    save(list)
-    return true
+    let found = false
+    applyMutation((list) => {
+      const target = list.find((session) => matchesRef(session, ref))
+      if (!target) return
+      found = true
+      patch(target)
+    })
+    return found
   }
 
   const rename = (ref: AppSessionRef, value: unknown): boolean => {

@@ -248,6 +248,30 @@ describe('app-store', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('keeps a row another store instance wrote between this instance read and wrote back', () => {
+    const dir = tempDir()
+    try {
+      const app = createAppSessionStore(dir)
+      app.record({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-app', externalSessionId: 'native-app', prompt: 'app row' })
+      // Two processes own the same file: the daemon mirrors while the App records.
+      let interleaved = false
+      const daemon = createAppSessionStore(dir, () => {
+        if (interleaved) return
+        interleaved = true
+        // The App's write lands after this instance read the file and before it writes back.
+        app.record({ providerId: 'pi', agentProfileId: 'pi:0123456789abcdef', runtimeProvider: 'pi_rpc',
+          cwd: '/repo', runId: 'run-app-2', externalSessionId: 'native-app-2', prompt: 'app row two' })
+      })
+      daemon.record({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-daemon', externalSessionId: 'native-daemon', prompt: 'daemon row' })
+      expect(interleaved).toBe(true)
+      const ids = createAppSessionStore(dir).load().map((row) => row.externalSessionId).sort()
+      // A write from one instance must not erase the row the other instance just wrote.
+      expect(ids).toEqual(['native-app', 'native-app-2', 'native-daemon'])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('app sessions 只按 app 自己记录的 cwd 分组', () => {
     const dir = tempDir()
     try {
