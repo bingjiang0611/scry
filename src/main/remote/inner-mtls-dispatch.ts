@@ -4,7 +4,7 @@ import type { HostController } from './host-controller'
 import { executionTargetError, type ExecutionTargetRouter } from './execution-targets'
 import { dispatchHistoryRequest } from './inner-mtls-history-dispatch'
 import { protocolMismatch } from './remote-protocol'
-import { dispatchMessage } from '../../host-runtime/orchestration/dispatch-mode'
+import { claimModeOf, dispatchMessage } from '../../host-runtime/orchestration/dispatch-mode'
 import type { LanAdvertisement } from './remote-lan-listener'
 import { HOST_TRANSPORT_CAPABILITIES, INNER_IDLE_TIMEOUT_MS } from './inner-mtls-protocol'
 
@@ -128,10 +128,7 @@ export async function dispatchRemoteRequest(
       }
       // D2: a device may pick the queue mode; steer and restart stay host-local because they
       // need the live run's control object, which the network endpoint does not own.
-      const claimMode = request.mode === undefined ? undefined
-        : request.mode === 'queue' ? 'queued'
-          : request.mode === 'immediate' ? 'immediate'
-            : 'invalid'
+      const claimMode = claimModeOf(request.mode)
       if (claimMode === 'invalid') return { error: 'invalid_request' }
       if (request.op === 'submit' || request.op === 'submitAtLog') {
         // D2: the device states how its message reaches the session and one decision function turns

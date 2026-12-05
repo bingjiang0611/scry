@@ -103,7 +103,7 @@ export class HostController {
     return await commitAttachment(this.#deps(), peer, input)
   }
 
-  submitIntent(peerCertSHA256: string, input: { intentId: string; detail?: string }): SubmitResult {
+  submitIntent(peerCertSHA256: string, input: { intentId: string; detail?: string; mode?: 'immediate' | 'queue' }): SubmitResult {
     return submitIntent(this.#deps(), peerCertSHA256, input)
   }
 

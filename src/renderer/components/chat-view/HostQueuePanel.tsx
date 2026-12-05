@@ -104,8 +104,10 @@ function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, on
   const steerDisabled = busy || pending || steerReason !== null || editing
   // The receipt and the hold are separate lines: an entry can be both held and unanswered, and
   // showing one of them would hide the other.
+  // The state, not the Provider's wording, is what tells the user the entry is held; the host's own
+  // message travels beside it instead of replacing it.
   const receipt = unknown
-    ? (item.steerEvidence?.message ?? HOST_QUEUE_COPY.steerUnknown)
+    ? [HOST_QUEUE_COPY.steerUnknown, item.steerEvidence?.message].filter(Boolean).join(' · ')
     : rejected
       ? HOST_QUEUE_COPY.steerRejected(item.steerEvidence?.message ?? '')
       : null

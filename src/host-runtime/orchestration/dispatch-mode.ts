@@ -14,6 +14,17 @@ export type DispatchMode = 'immediate' | 'queue' | 'steer' | 'restart'
 
 export const DISPATCH_MODES: ReadonlySet<DispatchMode> = new Set(['immediate', 'queue', 'steer', 'restart'])
 
+export type ClaimMode = 'immediate' | 'queued'
+
+/**
+ * D2: the claim mode a send states. `undefined` keeps the caller's default, and an unknown value is
+ * `invalid` rather than a guess: a queue claim is a promise about dispatch order.
+ */
+export function claimModeOf(mode: unknown): ClaimMode | 'invalid' | undefined {
+  if (mode === undefined) return undefined
+  return mode === 'queue' ? 'queued' : mode === 'immediate' ? 'immediate' : 'invalid'
+}
+
 export function isDispatchMode(value: unknown): value is DispatchMode {
   return typeof value === 'string' && DISPATCH_MODES.has(value as DispatchMode)
 }
