@@ -74,7 +74,9 @@ export function useChatNavigation(scrollRef: RefObject<HTMLDivElement>, enabled:
     // Preserve the highlight lifetime, but finish observed layout changes before
     // releasing the anchor. A delayed frame must not be discarded by expiry.
     const timer = window.setTimeout(() => {
-      if (active.current && frame !== null) {
+      // A user cancel already released this request; re-arming it would scroll back to that turn.
+      if (!active.current) return
+      if (frame !== null) {
         cancelAnimationFrame(frame)
         align()
       }
