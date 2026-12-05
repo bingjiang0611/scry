@@ -17,13 +17,17 @@ root = Path(__file__).resolve().parents[3]
 package = root / 'experiments/remote-g0/swift'
 subprocess.run(['swift', 'build', '--package-path', str(package), '--product', 'scry-remote-probe', '-j', '4'], check=True)
 build = Path(subprocess.check_output(['swift', 'build', '--package-path', str(package), '--show-bin-path'], text=True).strip())
-def link_file_list(build_root: Path, product: str) -> Path:
+def link_file_list(build_root: Path, build: Path, product: str) -> Path:
     # Classic SwiftPM writes <product>.product/Objects.LinkFileList; the XCBuild layout that
     # current toolchains use writes <product>.LinkFileList under Intermediates.noindex.
     for pattern in (f'{product}.LinkFileList', f'{product}.product/Objects.LinkFileList'):
-        # A build root can hold several configurations and architectures; the newest list is the
-        # one this run just wrote, so a stale Debug/Release sibling cannot be picked instead.
         found = sorted(build_root.glob(f'**/{pattern}'), key=lambda path: path.stat().st_mtime, reverse=True)
+        # The configuration and architecture this build selected own the list; a sibling under
+        # another build directory is a different product, not a newer one.
+        selected = build.resolve()
+        for path in found:
+            if str(path.resolve()).startswith(str(selected) + os.sep):
+                return path
         if found:
             return found[0]
     raise SystemExit(f'no link file list for {product} under {build_root}')
@@ -33,7 +37,7 @@ def defines_main(object_file: str) -> bool:
     symbols = subprocess.run(['nm', '-g', '-j', object_file], capture_output=True, text=True, check=True).stdout
     return '_main' in symbols.split()
 
-link_files = shlex.split(link_file_list(package / '.build', 'scry-remote-probe').read_text())
+link_files = shlex.split(link_file_list(package / '.build', build, 'scry-remote-probe').read_text())
 # The check supplies its own entry point; keep the package's libraries and drop the probe's main.
 objects = [file for file in link_files if not defines_main(file)]
 module_maps = list(build.glob('*.build/module.modulemap'))
