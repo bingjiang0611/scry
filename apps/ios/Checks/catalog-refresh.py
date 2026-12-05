@@ -17,9 +17,26 @@ root = Path(__file__).resolve().parents[3]
 package = root / 'experiments/remote-g0/swift'
 subprocess.run(['swift', 'build', '--package-path', str(package), '--product', 'scry-remote-probe', '-j', '4'], check=True)
 build = Path(subprocess.check_output(['swift', 'build', '--package-path', str(package), '--show-bin-path'], text=True).strip())
-link_files = shlex.split((build / 'scry-remote-probe.product/Objects.LinkFileList').read_text())
-objects = [file for file in link_files if '/RemoteProbe.build/' not in file and not file.endswith('/RemoteProbe.o')]
+def link_file_list(build_root: Path, product: str) -> Path:
+    # Classic SwiftPM writes <product>.product/Objects.LinkFileList; the XCBuild layout that
+    # current toolchains use writes <product>.LinkFileList under Intermediates.noindex.
+    for pattern in (f'{product}.LinkFileList', f'{product}.product/Objects.LinkFileList'):
+        found = sorted(build_root.glob(f'**/{pattern}'))
+        if found:
+            return found[0]
+    raise SystemExit(f'no link file list for {product} under {build_root}')
+
+
+def defines_main(object_file: str) -> bool:
+    symbols = subprocess.run(['nm', '-g', '-j', object_file], capture_output=True, text=True, check=True).stdout
+    return '_main' in symbols.split()
+
+link_files = shlex.split(link_file_list(package / '.build', 'scry-remote-probe').read_text())
+# The check supplies its own entry point; keep the package's libraries and drop the probe's main.
+objects = [file for file in link_files if not defines_main(file)]
 module_maps = list(build.glob('*.build/module.modulemap'))
+# XCBuild writes each Clang target's map into GeneratedModuleMaps instead.
+module_maps += [path for generated in (package / '.build').glob('**/GeneratedModuleMaps') for path in sorted(generated.glob('*.modulemap'))]
 for path in [
     'swift-nio/Sources/CNIOWindows/include/module.modulemap',
     'swift-nio-ssl/Sources/CNIOBoringSSL/include/module.modulemap',
@@ -29,13 +46,19 @@ for path in [
     'swift-atomics/Sources/_AtomicsShims/include/module.modulemap',
 ]:
     module_maps.append(package / '.build/checkouts' / path)
-sources = ['RemoteRunStore', 'RemoteRunClient', 'RemoteSessionRegistry', 'RemoteHistoryCache', 'RemoteConnection',
+app = root / 'apps/ios/ScryRemote'
+sources = [app / (name + '.swift') for name in ('RemoteSessionRegistry', 'RemoteHistoryCache', 'RemoteConnection',
            'RemoteKeychain', 'RemotePairingClient', 'PairingCode', 'AppModel', 'ConnectionCopy',
-           'ExecutionTargetCoordinator', 'ExecutionTargetErrorPolicy', 'ConversationCopy']
+           'ExecutionTargetCoordinator', 'ExecutionTargetErrorPolicy', 'ConversationCopy')]
+# The run store is one type split across RunStore/. RemoteSelfTest* builds screenshot fixtures
+# with UIKit, which a macOS command-line check cannot import; nothing here calls them.
+sources += sorted(path for path in (app / 'RunStore').glob('*.swift') if not path.name.startswith('RemoteSelfTest'))
 with tempfile.TemporaryDirectory(prefix='scry-catalog-binary-') as temporary:
     executable = Path(temporary) / 'catalog-refresh-checks'
-    command = ['xcrun', 'swiftc', '-D', 'DEBUG', '-swift-version', '5', '-parse-as-library',
-               '-I', str(build / 'Modules')]
+    # Classic SwiftPM keeps .swiftmodule files in Modules/; the XCBuild layout keeps them next to
+    # the product. Pass whichever directory exists.
+    command = ['xcrun', 'swiftc', '-D', 'DEBUG', '-swift-version', '5', '-parse-as-library']
+    command += [arg for directory in (build / 'Modules', build) if directory.is_dir() for arg in ('-I', str(directory))]
     if args.require_isolation:
         command += ['-D', 'REQUIRE_ISOLATION']
     for module_map in module_maps:
@@ -53,20 +76,8 @@ with tempfile.TemporaryDirectory(prefix='scry-catalog-binary-') as temporary:
     details_snapshot.write_text('import Foundation\n' +
         home[home.index('struct CatalogRefreshDetailsSnapshot:'):home.index('struct CatalogRefreshBanner:')])
     command += [str(details_snapshot)]
-    for source in sources:
-        source_path = root / 'apps/ios/ScryRemote' / (source + '.swift')
-        if check == 'observation' and source == 'RemoteRunStore':
-            store_source = source_path.read_text()
-            fixture = Path(temporary) / 'ObservationStore.swift'
-            fixture.write_text(store_source + '\n' + Path(__file__).with_name('observation.swift').read_text())
-            command += [str(fixture)]
-            if 'class RemoteRunStore: ObservableObject' in store_source:
-                command += ['-D', 'LEGACY_OBSERVATION']
-        else:
-            command += [str(source_path)]
-    command += [str(root / 'apps/ios/ScryRemote/Theme.swift'), str(view_models)]
-    if check == 'catalog-refresh':
-        command += [str(Path(__file__).with_suffix('.swift'))]
+    command += [str(source) for source in sources]
+    command += [str(app / 'Theme.swift'), str(view_models), str(Path(__file__).with_name(f'{check}.swift'))]
     command += [*objects, '-o', str(executable)]
     compiled = subprocess.run(command, cwd=root)
     if compiled.returncode:
