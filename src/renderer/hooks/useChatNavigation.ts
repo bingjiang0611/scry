@@ -11,11 +11,13 @@ export function useChatNavigation(scrollRef: RefObject<HTMLDivElement>, enabled:
   const released = useRef<{ runId: string; eventId?: string } | null>(null)
   const navigate = useCallback((runId: string, eventId?: string): void => {
     active.current = true
+    released.current = null
     setRequest({ runId, eventId })
   }, [])
 
   const cancel = useCallback((): void => {
     active.current = false
+    released.current = null
     setRequest(null)
   }, [])
   useEffect(cancel, [scope, cancel])
@@ -76,8 +78,9 @@ export function useChatNavigation(scrollRef: RefObject<HTMLDivElement>, enabled:
         cancelAnimationFrame(frame)
         align()
       }
-      released.current = request
+      // Cancel first: a user cancel drops the held anchor, this expiry has to keep it.
       clear()
+      released.current = request
     }, 2200)
     return () => {
       resize.disconnect()

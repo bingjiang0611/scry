@@ -21,7 +21,9 @@ def link_file_list(build_root: Path, product: str) -> Path:
     # Classic SwiftPM writes <product>.product/Objects.LinkFileList; the XCBuild layout that
     # current toolchains use writes <product>.LinkFileList under Intermediates.noindex.
     for pattern in (f'{product}.LinkFileList', f'{product}.product/Objects.LinkFileList'):
-        found = sorted(build_root.glob(f'**/{pattern}'))
+        # A build root can hold several configurations and architectures; the newest list is the
+        # one this run just wrote, so a stale Debug/Release sibling cannot be picked instead.
+        found = sorted(build_root.glob(f'**/{pattern}'), key=lambda path: path.stat().st_mtime, reverse=True)
         if found:
             return found[0]
     raise SystemExit(f'no link file list for {product} under {build_root}')

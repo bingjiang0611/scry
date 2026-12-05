@@ -249,7 +249,12 @@ export function createAppSessionStore(
     // The same session reported twice must leave one row: drop the pending row and the unattributed
     // row once the surviving row owns them.
     for (const stale of [runMatch, profileless]) {
-      const duplicateIndex = stale && stale !== ex ? list.indexOf(stale) : -1
+      if (!ex || !stale || stale === ex) continue
+      // The row that goes away may still be the only one holding a user's title, pin or archive.
+      ex.title = ex.title ?? stale.title
+      ex.pinnedAt = ex.pinnedAt ?? stale.pinnedAt
+      ex.archivedAt = ex.archivedAt ?? stale.archivedAt
+      const duplicateIndex = list.indexOf(stale)
       if (duplicateIndex >= 0) list.splice(duplicateIndex, 1)
     }
     const now = Date.now()
