@@ -66,7 +66,7 @@ export interface DaemonLocalEndpointDeps {
   pumpOrchestration?: () => void
   /** D1: hold a queued entry, ask the live run, then apply its answer — two host transactions. */
   steerQueuedRun?: (input: {
-    runId: string; liveRunId: string; messageId: string; prompt: string
+    runId: string; liveRunId: string; messageId: string
   }) => Promise<{ ok: true } | { ok: false; reason: string }>
   /** D5: checkpoint capture and rollback; the host owns the git side. */
   checkpoints?: import('../checkpoint-service').CheckpointService
