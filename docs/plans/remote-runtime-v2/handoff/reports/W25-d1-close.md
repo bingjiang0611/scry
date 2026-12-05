@@ -51,20 +51,40 @@
 | 开发第一分片 `test:renderer:ui:1` | 部分 | `desktop-remote --conversation-navigation-only` 与 `session-capability` 两条红；在 `d48d3a4e` 建临时 worktree 对照，同错同数值（`promptTop 91.66 / chatTop 103.59`、`window.scry.hostQueue is not a function`），判为既有问题 |
 | `--dev-steer-only` | **未通过** | 见下 |
 
-## `--dev-steer-only` 仍未通过（阻塞项）
+## `--dev-steer-only` 通过（连跑两次）
 
-该门在本轮逐个暴露并修掉了 4 个真实缺陷（都在上表提交里，单测与 DB 证据可查）：
+该门在本轮逐个暴露并修掉了 6 个真实缺陷，每个都有单测或副本库证据：
 
 1. 队列提交被写成第二个会话（`native:<digest>`），宿主于是认为该会话空闲、立刻派发；现在按 `queueBehindRunId` 归属。
 2. `queued` run 被写成 `orch_p_session.active_run_id`，steer 于是把自己当目标；现在 queued claim 不写 active。
 3. steer 用 App 的 trace run id 去查投影的 run（`no_live_run`）；现在宿主自己把两种 id 对齐。
 4. 托管会话提交走 `submitIntent`，`mode` 被丢掉 → `session_run_active`；现在 claim mode 一路带到 authority。
+5. 排队提交的草稿在异步回调里清，清除可能落到下一个会话的草稿上（文字回到输入框）；现在与立即路径同一个 tick，
+   失败再还原。排队 claim 的 `bound: false` 也按正常回执处理。
+6. 删除队列条目走的是设备 stop（只认台账里的 run → “没在跑”），而且 daemon 网关转发的是**裸 run id**，
+   两个 op 只读 `{ runId }`，于是 `invalid_run_id`：队头永远删不掉，队列也不再前进。现在
+   `agent:removeQueuedRun` 由宿主自己判定，两个 op 都接受裸 id（`f5396840`）。
 
-当前症状（最新一轮，`0791782f`）：冒烟走到最后一步——点删除“回执未知”的队头——UI 里队列清空了，但副本库里队头仍是
-`queued / queue_held=1 / queue_steer_state=unknown`，队列里的第二条因此一直不派发，冒烟报
-`the dispatched entry never reached the Provider`。`orch_command` 里没有任何 `queue-remove:` 命令，说明这次删除**没有到达宿主**；
-渲染层与 preload 的构建产物里都有 `removeQueuedRun`，宿主侧单测（`host-queue.test.ts` 的两条新用例）与 IPC 矩阵都通过，
-所以断点落在 App 到 daemon 的这一跳（或面板拿到的 `runId` 与投影的键不是同一个）。
+另外补了两条：运行终止后若该会话仍有排队项，宿主唤醒派发器（`pumpQueueAfterTerminal`）；队头删除后队列能自然前进。
 
-下一步（未做）：在真实 App 里确认这次点击是否真的走到 `agent:removeQueuedRun`（面板行的 `runId` 与 `orch_p_run.run_id`
-是否同一个键），修好后再复跑该门。四态断言没有放宽，本轮只是把门停在这一步。
+结果：`node scripts/electron-security-smoke.mjs --dev-steer-only` 连续两次 `exit=0`，
+`{"productionApp":true,"activeUnknownProtected":true,"terminalDismissal":true,"unknownNotReplayed":true,
+"subsequentPromptDispatchedOnce":true,"unknownReceiptPersisted":true}`。四态断言未放宽。
+
+## 全量验收（`a9eda1e9`）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| `npm run typecheck` | 通过 | 两个工程无输出 |
+| `npx vitest run`（`npm rebuild` 后 Node ABI） | 通过 | 7030 passed / 0 failed / 6 skipped，exit 0 |
+| `npm run test:renderer:ui:1` | 两条既有失败 | WebAssembly CSP `CompileError`、`logical conversation does not resume old bottom-follow intent`；两者在 `origin/main` 的临时 worktree 上同样复现（`/tmp/w25-main`，同一条超时与同一组几何值） |
+| `npm run test:renderer:ui:2` | 通过 | exit 0（含 `test:steer-ui`、`test:remote-queue-ui`） |
+| `npm run test:renderer:ui:3` | 偶发失败 | `--dev-unified-conversation-only` 里的 Pi profile 检测超时；同一命令对在 `origin/main` 上也失败（先过后失败），判为环境/负载下的偶发，记录不处理 |
+| `npm run smoke:electron` | 打包段失败 | 前两步通过，`electron-security-smoke.mjs`（打包版）`等待 Electron CDP target 超时；targets=[]；child SIGKILL`，与 `3230fcd9` 同错，记录不处理 |
+| `node scripts/session-capability-ui-smoke.mjs` | 通过 | `sessionModels.*` 与 `sessionTerminals.*` 全 true |
+| `main-import-boundary --strict` | 通过 | reachable=192（未增加） |
+| `check:source-comments --base origin/main` | 通过 | `No new prose comments` |
+| `design:audit` | 通过 | no findings |
+| `scripts/daemon-ipc-matrix.test.ts` | 通过 | 14/14，198 通道 |
+| `check-staged-file-size` | 通过 | 每个提交 |
+| `swift test` / `xcodebuild`（`a398bbe4`，Swift 侧此后未改） | 通过 | 117/117；BUILD SUCCEEDED |
