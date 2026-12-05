@@ -188,6 +188,29 @@ describe('app-store', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('keeps one catalog row per native session when discovery arrives without its Agent profile', () => {
+    const dir = tempDir()
+    try {
+      const store = createAppSessionStore(dir)
+      store.record({ providerId: 'pi', agentProfileId: 'pi:0123456789abcdef', runtimeProvider: 'pi_rpc',
+        externalSessionId: 'native-pi', cwd: '/repo', runId: 'run-1', prompt: 'task' })
+      // The daemon's native catalog scan sees the Provider session, never the Agent profile.
+      store.record({ providerId: 'pi', runtimeProvider: 'pi_rpc', externalSessionId: 'native-pi', cwd: '/repo', prompt: 'task' })
+      expect(store.load()).toHaveLength(1)
+      expect(store.load()[0].agentProfileId).toBe('pi:0123456789abcdef')
+      expect(store.listSessions('/repo', 'pi', 'pi:0123456789abcdef')).toHaveLength(1)
+
+      // A discovered session that no App run has claimed yet still gets one row, and a later
+      // profiled run upgrades that row instead of adding a second one.
+      store.record({ providerId: 'codex', runtimeProvider: 'codex_cli', externalSessionId: 'native-codex', cwd: '/repo', prompt: 'discovered' })
+      expect(store.load().filter((session) => session.externalSessionId === 'native-codex')).toHaveLength(1)
+      store.record({ providerId: 'codex', agentProfileId: 'codex:abc', runtimeProvider: 'codex_cli',
+        externalSessionId: 'native-codex', cwd: '/repo', runId: 'run-2', prompt: 'task' })
+      expect(store.load().filter((session) => session.externalSessionId === 'native-codex')).toHaveLength(1)
+      expect(store.load().find((session) => session.externalSessionId === 'native-codex')?.agentProfileId).toBe('codex:abc')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('app sessions 只按 app 自己记录的 cwd 分组', () => {
     const dir = tempDir()
     try {

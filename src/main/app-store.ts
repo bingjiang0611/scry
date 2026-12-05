@@ -231,11 +231,16 @@ export function createAppSessionStore(
       session.cwd === args.cwd
     const runMatch = args.runId ? list.find((session) => sameScope(session) && session.runId === args.runId) : undefined
     const externalMatch = list.find((session) => sameScope(session) && session.externalSessionId === args.externalSessionId)
+    // Native discovery finds the Provider's own session and cannot know which Agent profile ran it.
+    // One native session is one catalog row: a profile-less report merges into the row that already
+    // owns that session instead of adding a second row that has lost the profile.
+    const nativeMatch = list.find((session) => session.providerId === args.providerId &&
+      session.cwd === args.cwd && session.externalSessionId === args.externalSessionId)
     // A resumed remote run used to create a fresh pending row even though it
     // already had an external session id. If both identities are present, keep
     // the canonical external-session row (and its title/pin/archive metadata)
     // and remove the orphan pending duplicate while linking the latest run.
-    const ex = externalMatch ?? runMatch
+    const ex = externalMatch ?? runMatch ?? nativeMatch
     if (runMatch && externalMatch && runMatch !== externalMatch) {
       const duplicateIndex = list.indexOf(runMatch)
       if (duplicateIndex >= 0) list.splice(duplicateIndex, 1)
@@ -248,7 +253,7 @@ export function createAppSessionStore(
       ex.lastRunOutcome = args.lastRunOutcome ?? (args.runId && args.runId !== ex.runId ? undefined : ex.lastRunOutcome)
       ex.runId = args.runId ?? ex.runId
       ex.runtimeProvider = args.runtimeProvider
-      ex.agentProfileId = args.agentProfileId
+      ex.agentProfileId = args.agentProfileId ?? ex.agentProfileId
       if (args.projectCwd) ex.projectCwd = args.projectCwd
       // Keep the first input as the default title; later turns only refresh activity.
       ex.ts = now

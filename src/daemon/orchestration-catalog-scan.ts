@@ -290,8 +290,9 @@ export function createDaemonCatalogScans(
       if (!catalog?.nativeSessionId || !catalog.runtimeProvider ||
           !isSessionProviderId(provider) || provider === 'legacy_unknown') return
       const externalSessionId = catalog.nativeSessionId
+      // A row that already owns this native session is enough, whichever Agent profile it names.
       if (!store().load().some((row) => row.providerId === provider && row.cwd === cwd &&
-          row.agentProfileId === undefined && row.externalSessionId === externalSessionId)) {
+          row.externalSessionId === externalSessionId)) {
         // This catalog is still the source served by the existing history readers.
         store().record({
           providerId: provider,
