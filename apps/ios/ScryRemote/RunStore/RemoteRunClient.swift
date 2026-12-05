@@ -122,11 +122,14 @@ struct RemoteRunClient {
   // newly recorded or a duplicate of a prior intentId (idempotent submit).
   // intentId defaults to a fresh lowercase v4 UUID — the host ledger requires the
   // canonical lowercase form (Foundation's uuidString is uppercase).
-  func submit(routing: Routing, intentId: String = UUID().uuidString.lowercased()) async throws -> G0Transport.RunSubmitOutcome {
+  /// `queue: true` states that the session already has a run in flight, so the host must wait instead
+  /// of refusing the send — the same contract the desktop remote uses (`mode: "queue"`).
+  func submit(routing: Routing, intentId: String = UUID().uuidString.lowercased(), queue: Bool = false) async throws -> G0Transport.RunSubmitOutcome {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     let detail = String(decoding: try encoder.encode(routing), as: UTF8.self)
-    return try await G0Transport.relayRunSubmit(endpoint: endpoint(), identity: try identity(), intentId: intentId, detail: detail)
+    return try await G0Transport.relayRunSubmit(endpoint: endpoint(), identity: try identity(), intentId: intentId,
+                                               detail: detail, mode: queue ? "queue" : nil)
   }
 
   // nil: the host never recorded this intent (safe to resend). Non-nil: it did,

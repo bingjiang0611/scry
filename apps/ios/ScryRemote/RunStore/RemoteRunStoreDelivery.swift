@@ -72,9 +72,12 @@ extension RemoteRunStore {
           attempted.uncertainty == nil else { return }
     let requestGeneration = dataGeneration
     let targeted = targetScope?.isLocal == false
+    // D2: the session already has a run in flight, so the host must queue this message instead of
+    // refusing it. Same contract as the desktop remote's `mode: "queue"`.
+    let queueBehindLiveRun = activeSessionIdentity != nil && (liveHostRunId != nil || prompt != nil)
     deliveryTasks[pending.intentId] = Task { [weak self] in
       let result = await Self.deliver(
-        submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId) },
+        submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId, queue: queueBehindLiveRun) },
         status: { try await client.intentStatus(intentId: attempted.intentId) },
         transportFailed: { error in
           guard let self, self.dataGeneration == requestGeneration else { return }
