@@ -298,7 +298,12 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       orchestrationReader: () => userDataAuthority,
       steerQueuedRun: createQueuedSteer({
         sink: () => userDataAuthority,
-        run: (runId) => pipeline.runs.get(runId)
+        // The projection keys runs by the id in the intent; this process's live registry keys them
+        // by the canonical id the trace carries. A steer has to find the live run through both.
+        run: (runId) => pipeline.runs.get(runId) ?? (() => {
+          const appRunId = userDataAuthority?.getRun?.(runId)?.appRunId
+          return appRunId ? pipeline.runs.get(appRunId) : undefined
+        })()
       }),
       pumpOrchestration: () => remoteHostService?.controller.pump(),
       executionTargetBridge: targetBridge.localHandlers,

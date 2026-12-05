@@ -19,7 +19,7 @@ export function createQueuedSteer(deps: {
   timeoutMs?: number
   warn?: (message: string, detail?: unknown) => void
 }): (input: { runId: string; liveRunId: string; messageId: string }) => Promise<
-  { ok: true } | { ok: false; reason: string }
+  { ok: true; outcome: 'accepted' } | { ok: false; reason: string; outcome: 'rejected' | 'unknown' | 'refused' }
 > {
   const warn = deps.warn ?? ((message, detail) => console.warn(`[scry] ${message}`, detail ?? ''))
   const record = (sink: EventSink, payload: Record<string, unknown>, tag: string) => {
@@ -38,23 +38,23 @@ export function createQueuedSteer(deps: {
 
   return async ({ runId, liveRunId, messageId }) => {
     const sink = deps.sink()
-    if (!sink) return { ok: false as const, reason: 'orchestration_unavailable' }
+    if (!sink) return { ok: false as const, reason: 'orchestration_unavailable', outcome: 'refused' as const }
     const queued = sink.getRun(runId)
-    if (!queued) return { ok: false as const, reason: 'unknown_queued_run' }
+    if (!queued) return { ok: false as const, reason: 'unknown_queued_run', outcome: 'refused' as const }
     // The projection keeps only the body descriptor; the text the worker would send lives on the
     // outbox row, so that is what a steer must carry.
     const row = sink.handle.db
       .prepare("SELECT payload FROM orch_outbox WHERE run_id = ? AND kind = 'provider.run.start'")
       .get(runId) as { payload: string } | undefined
     const text = queuedText(sink, row?.payload, queued.body)
-    if (text === undefined) return { ok: false as const, reason: 'queued_text_unavailable' }
-    if (text.attachments > 0) return { ok: false as const, reason: 'steer_attachments_unsupported' }
+    if (text === undefined) return { ok: false as const, reason: 'queued_text_unavailable', outcome: 'refused' as const }
+    if (text.attachments > 0) return { ok: false as const, reason: 'steer_attachments_unsupported', outcome: 'refused' as const }
     const live = deps.run(liveRunId)
-    if (!live) return { ok: false as const, reason: 'no_live_run' }
+    if (!live) return { ok: false as const, reason: 'no_live_run', outcome: 'refused' as const }
     const declared = [...live.state.items].reverse()
       .map((item) => (item as { steerCapability?: { status: string } }).steerCapability)
       .find(Boolean)
-    if (declared && declared.status !== 'available') return { ok: false as const, reason: 'steer_unsupported' }
+    if (declared && declared.status !== 'available') return { ok: false as const, reason: 'steer_unsupported', outcome: 'refused' as const }
     const holdPayload = { runId, liveRunId, messageId, promptDigest: sha256Hex(Buffer.from(text.prompt, 'utf8')) }
     const hold = sink.execute({
       type: 'run.queue_steer',
@@ -62,7 +62,7 @@ export function createQueuedSteer(deps: {
       actor: 'system', scope: 'system', at: Date.now(),
       payload: holdPayload, payloadSha256: sha256Hex(canonicalJson(holdPayload))
     })
-    if (hold.kind === 'rejected') return { ok: false as const, reason: hold.reason }
+    if (hold.kind === 'rejected') return { ok: false as const, reason: hold.reason, outcome: 'refused' as const }
     let outcome: 'accepted' | 'rejected' | 'unknown' = 'unknown'
     let message: string | undefined
     try {
@@ -79,10 +79,11 @@ export function createQueuedSteer(deps: {
     }
     const settled = { runId, messageId, outcome, ...(message ? { reason: message } : {}) }
     const written = record(sink, settled, 'result')
-    if (outcome === 'accepted') return { ok: true as const }
+    if (outcome === 'accepted') return { ok: true as const, outcome: 'accepted' as const }
     if (written === undefined) warn('queued steer result was not accepted', settled)
     if (written?.kind === 'rejected') warn('queued steer result rejected', written.reason)
-    return { ok: false as const, reason: message ?? outcome }
+    // The caller has to know which receipt the host recorded: an unanswered steer is held, not refused.
+    return { ok: false as const, reason: message ?? outcome, outcome }
   }
 }
 

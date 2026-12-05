@@ -5,10 +5,10 @@ import { basename, join } from 'node:path'
 // Production App/composer/IPC/trace persistence with only the Provider replaced.
 // Never uses real credentials or dispatches a real Provider request.
 export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversationInputs, userDataDir }) {
-  const wait = expression => evaluate(`new Promise((resolve, reject) => {
+  const wait = (expression, deadlineMs = 10000) => evaluate(`new Promise((resolve, reject) => {
     const check = () => { if (${expression}) { clearTimeout(timer); observer.disconnect(); resolve(true) } }
     const observer = new MutationObserver(check)
-    const timer = setTimeout(() => { observer.disconnect(); reject(new Error(${JSON.stringify(`Steer App condition timed out: ${expression}`)})) }, 10000)
+    const timer = setTimeout(() => { observer.disconnect(); reject(new Error(${JSON.stringify(`Steer App condition timed out: ${expression}`)})) }, ${deadlineMs})
     observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
     check()
   })`)
@@ -38,10 +38,15 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
     return run
   })()`)
   await wait("document.querySelector('button.run-status-stop:not(:disabled)')")
+  // The composer states the queue mode on its own send button, so waiting for it proves the App
+  // already treats the session as busy instead of racing the first trace batch.
+  await wait("document.querySelector('button.send')?.textContent.includes('加入队列')")
   await send('steer-unknown')
   await wait("document.querySelector('.queue-steer:not(:disabled)')")
   await click('.queue-steer')
-  await wait("document.querySelector('.queue-item.is-steer-unknown')")
+  // The host gives a silent steer QUEUED_STEER_TIMEOUT_MS (20s) before it records an unknown
+  // receipt, so this wait has to outlast that deadline rather than the default 10s.
+  await wait("document.querySelector('.queue-item.is-steer-unknown')", 30000)
   const messageId = await evaluate("document.querySelector('.queue-item').dataset.motionKey")
   assert.ok(messageId)
   // D1: the host has recorded the outcome, so the user may delete the entry. Deleting refuses to

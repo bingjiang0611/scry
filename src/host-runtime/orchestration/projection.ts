@@ -6,6 +6,7 @@ import { projectSessionBinding } from './native-session-bindings'
 import { upsertSessionRow } from './projection-session-create'
 import type { OrchestrationEventRow } from './types'
 import { applyQueueEvent } from './projection-queue'
+import { ensureSessionForRun } from './projection-session-run'
 
 export {
   mapInteractionRow,
@@ -14,40 +15,6 @@ export {
   mapSessionRow,
   mapTurnRow
 } from './projection-mappers'
-
-function ensureSessionForRun(db: Database.Database, event: OrchestrationEventRow, p: Record<string, unknown>): void {
-  if (!event.sessionKey) return
-  const isHistorical = p.historicalBackfill === true
-  const histFlag = isHistorical ? 1 : 0
-  db.prepare(
-    `INSERT INTO orch_p_session (
-      session_key, provider, profile, cwd, ts, last_run_id, active_run_id, rev_seq, created_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(session_key) DO UPDATE SET
-      provider = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.provider, excluded.provider) ELSE COALESCE(excluded.provider, orch_p_session.provider) END,
-      profile = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.profile, excluded.profile) ELSE COALESCE(excluded.profile, orch_p_session.profile) END,
-      cwd = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.cwd, excluded.cwd) ELSE COALESCE(excluded.cwd, orch_p_session.cwd) END,
-      ts = MAX(orch_p_session.ts, excluded.ts),
-      last_run_id = CASE WHEN ? = 1 AND orch_p_session.last_run_id IS NOT NULL AND excluded.ts <= orch_p_session.ts THEN orch_p_session.last_run_id ELSE excluded.last_run_id END,
-      active_run_id = CASE WHEN ? = 1 THEN orch_p_session.active_run_id ELSE excluded.active_run_id END,
-      rev_seq = excluded.rev_seq`
-  ).run(
-    event.sessionKey,
-    (p.provider as string | null) ?? null,
-    (p.profile as string | null) ?? null,
-    event.cwd,
-    event.at,
-    event.runId,
-    isHistorical ? null : event.runId,
-    event.seq,
-    event.actor,
-    histFlag,
-    histFlag,
-    histFlag,
-    histFlag,
-    histFlag
-  )
-}
 
 export function applyEventToProjection(db: Database.Database, event: OrchestrationEventRow): void {
   const p = event.payload

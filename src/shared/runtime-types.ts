@@ -178,6 +178,9 @@ export interface AgentStartRequest {
   effort?: string
   permissionMode?: AgentPermissionMode
   dispatchMode?: 'immediate' | 'queue'
+  /** D1: the live run this message queues behind. The host resolves the session from the run, so a
+   *  queue claim cannot land in a second copy of the session the App is looking at. */
+  queueBehindRunId?: string
 }
 export type AgentSteerCapability =
   | { status: 'available'; attachments: boolean }

@@ -14,6 +14,7 @@ import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToB
 import { attachmentsAfterSuccessfulSubmit, fileToDraftAttachment, clipboardAttachmentToDraft, inputAttachments } from './composer-drafts'
 import { requestDockBadgePermission } from './dock-badge-permission'
 import { useAppPromptStart } from './hooks/useAppPromptStart'
+import { buildAgentStartRequest } from './hooks/useAgentSession-helpers'
 import { ipcErrorMessage } from './constants/ipc-error-copy'
 import { QUEUE_COPY } from './constants/queue-copy'
 import { isWorkspaceStartCancelledError } from '@shared/workspace-selection'
@@ -63,6 +64,11 @@ export interface AppComposerContext {
   refreshHostQueue: () => void
   editingQueuedRunId: string | null
   setEditingQueuedRunId: Dispatch<SetStateAction<string | null>>
+}
+
+/** D1: a queued message names the live run it waits behind, so the host queues it in that run's session. */
+export function queueBehind(runId: string | null): { queueBehindRunId?: string } {
+  return runId ? { queueBehindRunId: runId } : {}
 }
 
 export function useAppComposer(context: AppComposerContext) {
@@ -191,7 +197,7 @@ export function useAppComposer(context: AppComposerContext) {
     }
     void requestDockBadgePermission()
     if (shouldQueuePrompt(session.busy, hostQueueDepth)) {
-      const request = currentRunRequest()
+      const request = { ...currentRunRequest(), ...queueBehind(session.currentRunId) }
       setComposerError(null)
       // D1: the queue is the host's. A message sent while the session is busy is submitted with the
       // queue claim, so it survives a refresh, a daemon restart and is visible to every client. The
@@ -228,7 +234,11 @@ export function useAppComposer(context: AppComposerContext) {
       const queuedAttachments = draftAttachments
       const queuedIds = new Set(queuedAttachments.map((attachment) => attachment.id))
       setSlashHidden(true)
-      void startPrompt(text, attachments, { ...request, dispatchMode: 'queue' }).then(
+      // D1: a queued message is an entry in the host's queue, not a turn this window started, so it
+      // is submitted directly and the transcript learns about it when the host dispatches it.
+      const queuedRequest = buildAgentStartRequest(text, { ...request, attachments, dispatchMode: 'queue' })
+      if (!queuedRequest) return
+      void window.scry.start(queuedRequest).then(
         () => {
           refreshHostQueue()
           setInput((current) => inputAfterSuccessfulSubmit(current, queuedInput))

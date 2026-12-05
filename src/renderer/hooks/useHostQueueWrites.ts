@@ -17,7 +17,8 @@ export function useHostQueueWrites(input: {
   /** Puts a queued entry's exact text in the composer so the normal send saves it back. */
   beginEdit: (runId: string, text: string) => void
   /** D1: the host holds the entry, asks the live run, then applies its answer. */
-  steerQueued: (runId: string, liveRunId: string, messageId: string) => Promise<{ ok: boolean; reason?: string }>
+  steerQueued: (runId: string, liveRunId: string, messageId: string) =>
+    Promise<{ ok: boolean; reason?: string; outcome?: 'accepted' | 'rejected' | 'unknown' | 'refused' }>
   /** D1: an unknown receipt goes back to the queue on the user's word. */
   requeueQueued: (runId: string) => Promise<{ ok: boolean; reason?: string }>
   setError: (message: string | null) => void
@@ -77,9 +78,12 @@ export function useHostQueueWrites(input: {
     void steerQueued(runId, liveRunId() ?? '', runId).then(
       (answer) => {
         setBusyRunId(null)
-        if (!answer.ok) { fail(HOST_QUEUE_COPY.steerRejected(answer.reason ?? '')); return }
-        setError(null)
+        // The host recorded a receipt either way, so the panel is re-read even when the steer was not
+        // accepted: an unanswered steer leaves the entry held, which is a state, not an error.
         refresh()
+        if (answer.ok) { setError(null); return }
+        if (answer.outcome === 'unknown') { fail(HOST_QUEUE_COPY.steerUnknown); return }
+        fail(HOST_QUEUE_COPY.steerRejected(answer.reason ?? ''))
       },
       (reason: unknown) => { setBusyRunId(null); fail(reasonText(reason)) }
     )

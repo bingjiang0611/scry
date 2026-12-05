@@ -185,7 +185,22 @@ export const queueEditLocalOps: DaemonLocalOpGroup = (deps) => ({
     }
     const steer = deps.steerQueuedRun
     if (!steer) throw new Error('steer_unavailable')
-    return await steer({ runId: value.runId, liveRunId: value.liveRunId, messageId: value.messageId })
+    const reader = deps.orchestrationReader?.()
+    if (!reader) throw new Error('orchestration_unavailable')
+    // The App knows the run by the id its trace carries, which is not the id the projection keys
+    // runs by. The host owns both ids, so it resolves the live run itself: the run this session is
+    // actually running, and the caller's id only when the projection agrees with it.
+    const db = reader.handle.db
+    const known = db.prepare('SELECT 1 FROM orch_p_run WHERE run_id = ?').get(value.liveRunId) !== undefined
+    const queuedSession = db.prepare('SELECT session_key AS key FROM orch_p_run WHERE run_id = ?')
+      .get(value.runId) as { key: string | null } | undefined
+    const active = queuedSession?.key
+      ? db.prepare('SELECT active_run_id AS id FROM orch_p_session WHERE session_key = ?')
+        .get(queuedSession.key) as { id: string | null } | undefined
+      : undefined
+    const liveRunId = known ? value.liveRunId as string : active?.id ?? null
+    if (!liveRunId) return { ok: false, reason: 'no_live_run' }
+    return await steer({ runId: value.runId, liveRunId, messageId: value.messageId })
   },
   'agent:reorderQueuedRun': async (input: unknown): Promise<QueueWriteResult> => {
     const value = (input ?? {}) as { sessionId?: unknown; order?: unknown }

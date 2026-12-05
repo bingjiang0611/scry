@@ -116,6 +116,9 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
             ...(promptPreview !== null ? { promptPreview } : {}),
             ...(p.intentDetailSha256 ? { intentDetailSha256: p.intentDetailSha256 } : {}),
             ...(bodyDescriptor ? { body: bodyDescriptor } : {}),
+            // D1: a queued claim is not the session's active run, so the projection has to know how
+            // the message arrived before it decides which run is running.
+            claimMode: p.claimMode,
             ...(p.isConversationRun ? { isConversationRun: true } : {}),
             ...(p.historicalBackfill ? { historicalBackfill: true } : {})
           }

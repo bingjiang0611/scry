@@ -49,6 +49,8 @@ export interface ParsedIntentRouting {
   sessionKey: string | null
   canonicalRunId: string
   isConversationRun: boolean
+  /** D1: a queue claim names the live run it waits behind, and the run owns the session. */
+  queueBehindRunId?: string
   ordinal?: number
 }
 
@@ -62,6 +64,7 @@ export function parseIntentRouting(ledgerRunId: string, detail: string | undefin
   let canonicalRunId = ledgerRunId
   let isConversationRun = false
   let ordinal: number | undefined
+  let queueBehindRunId: string | undefined
 
   if (detail) {
     try {
@@ -90,12 +93,16 @@ export function parseIntentRouting(ledgerRunId: string, detail: string | undefin
       } else if (typeof parsed.resume === 'string' && parsed.resume.length > 0) {
         sessionKey = parsed.resume
       }
+      if (typeof parsed.queueBehindRunId === 'string' && parsed.queueBehindRunId.length > 0) {
+        queueBehindRunId = parsed.queueBehindRunId
+      }
     } catch {
       // Malformed routing detail is still recorded with defaults so shadow parity never throws.
     }
   }
 
-  return { provider, profile, cwd, promptPreview, userTextPreview, sessionKey, canonicalRunId, isConversationRun, ordinal }
+  return { provider, profile, cwd, promptPreview, userTextPreview, sessionKey, canonicalRunId, isConversationRun, ordinal,
+    ...(queueBehindRunId ? { queueBehindRunId } : {}) }
 }
 
 export interface ProgressCommandBuild {

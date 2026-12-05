@@ -87,7 +87,8 @@ describe('D1: a pending steer always has an exit', () => {
         run: () => ({ state: { items: [] } as never, control: { steer: () => new Promise(() => undefined) } }),
         timeoutMs: 20
       }, { runId: 'run-queued', liveRunId: 'run-live', messageId: 'm1' })
-      expect(result).toEqual({ ok: false, reason: 'steer_timeout' })
+      // An unanswered steer is held, not refused: the receipt says so and the entry stays put.
+      expect(result).toEqual({ ok: false, reason: 'steer_timeout', outcome: 'unknown' })
       expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queueSteerState: 'unknown' })
     } finally {
       sink.close()
@@ -108,7 +109,7 @@ describe('D1: a pending steer always has an exit', () => {
           control: { steer: async (input: { prompt: string }) => { seen.push(input.prompt); return { status: 'accepted' } } }
         })
       }, { runId: 'run-queued', liveRunId: 'run-live', messageId: 'm1' })
-      expect(result).toEqual({ ok: true })
+      expect(result).toEqual({ ok: true, outcome: 'accepted' })
       expect(seen).toEqual(['排队时的原文'])
     } finally {
       sink.close()
@@ -131,7 +132,7 @@ describe('D1: a pending steer always has an exit', () => {
         sink: () => sink,
         run: () => ({ state: { items: [] } as never, control: { steer: async () => ({ status: 'accepted' }) } })
       }, { runId: 'run-att', liveRunId: 'run-live', messageId: 'm1' })
-      expect(result).toEqual({ ok: false, reason: 'steer_attachments_unsupported' })
+      expect(result).toEqual({ ok: false, reason: 'steer_attachments_unsupported', outcome: 'refused' })
       // Nothing changed: the entry is still a plain queue entry.
       expect(sink.getRun('run-att')?.queueSteerState ?? null).toBeNull()
       expect(sink.getRun('run-att')?.lifecycle).toBe('queued')

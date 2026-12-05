@@ -20,8 +20,10 @@ export function useHostQueueActionWiring(input: {
   cancelEditRun: () => void
 }): HostQueueActions & { cancelEdit: () => void } {
   const { state, sessionId, refresh, setComposerError, session, beginEditRun, cancelEditRun } = input
+  // The run a steer is aimed at is the one this window is showing, whether its turn has arrived in
+  // the transcript yet or not. Reading only turns would answer null while the run is still starting.
   const liveRunId = (): string | null =>
-    [...session.turns].reverse().find((turn) => !turn.done && !turn.error)?.runId ?? null
+    session.currentRunId ?? [...session.turns].reverse().find((turn) => !turn.done && !turn.error)?.runId ?? null
   const writes = useHostQueueWrites({
     state, sessionId, refresh,
     beginEdit: beginEditRun,

@@ -197,7 +197,8 @@ const api = {
   editQueuedRun: (request: { runId: string; prompt: string }): Promise<{ ok: boolean; reason?: string }> =>
     ipcRenderer.invoke('agent:editQueuedRun', request),
   steerQueuedRun: (request: { runId: string; liveRunId: string; messageId: string }):
-    Promise<{ ok: boolean; reason?: string }> => ipcRenderer.invoke('agent:steerQueuedRun', request),
+    Promise<{ ok: boolean; reason?: string; outcome?: 'accepted' | 'rejected' | 'unknown' | 'refused' }> =>
+    ipcRenderer.invoke('agent:steerQueuedRun', request),
   // D5: whether the host can still roll this run back, with its own reason when it cannot.
   runCheckpoint: (runId: string): Promise<{ available: boolean; reason?: string }> =>
     ipcRenderer.invoke('agent:runCheckpoint', runId),
