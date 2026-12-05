@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, openSync, readSync } from 'node:fs'
+import { closeSync, openSync, readSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { CatalogHealth, ProviderId, SessionProviderId } from '../shared/provider'
 import type { RuntimeProvider } from '../shared/runtime'
@@ -175,9 +175,6 @@ export function createAppSessionStore(
       if (lastHealth.source === 'primary' && JSON.stringify(normalize(list)) === JSON.stringify(current)) return
       beforeMirrorWrite?.(current, normalize(list))
       if (primaryKey() !== key && attempt < attempts - 1) continue
-      // Compare against the file as it is now, not as this attempt first read it: the other
-      // process may have written in between, and that row is exactly what must not vanish.
-      auditDroppedRows(current, load(), list)
       writeJsonRecoverable(file, list, isAppSessionArray, lastHealth.status === 'ready' ? current : undefined)
       // Caching the list under the key read *after* the write would pin this snapshot to a file the
       // other process just changed, and every later load would serve rows that file no longer has.
@@ -188,22 +185,6 @@ export function createAppSessionStore(
     }
   }
   const save = (list: AppSession[]): void => applyMutation((rows) => { rows.splice(0, rows.length, ...clone(list)) })
-  // Only rows this mutation never saw count: an intended delete was in the snapshot it started from.
-  const auditDroppedRows = (base: readonly AppSession[], onDisk: readonly AppSession[], next: readonly AppSession[]): void => {
-    const target = process.env.SCRY_CATALOG_WRITE_AUDIT
-    if (!target) return
-    const known = new Set(base.map(rowKey))
-    const kept = new Set(next.map(rowKey))
-    const dropped = onDisk.filter((row) => !known.has(rowKey(row)) && !kept.has(rowKey(row)))
-    if (dropped.length === 0) return
-    try {
-      appendFileSync(target === '1' ? join(userDataDir, 'catalog-write-audit.log') : target, `${JSON.stringify({
-        at: Date.now(), pid: process.pid, dropped: dropped.map(rowKey), stack: new Error().stack?.split('\n').slice(1, 6)
-      })}\n`)
-    } catch { /* the audit must never break a write */ }
-  }
-  const rowKey = (row: AppSession): string =>
-    [row.providerId, row.cwd, row.agentProfileId ?? '', row.externalSessionId ?? row.sessionId, row.runId ?? ''].join('\u0000')
   const health = (): CatalogHealth => {
     try { load() } catch { /* return the captured unavailable state */ }
     return lastHealth

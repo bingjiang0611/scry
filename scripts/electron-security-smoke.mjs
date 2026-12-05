@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { freePort, waitForTarget, connectCdp, rendererEvaluator } from './electron-security-cdp.mjs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -45,7 +45,6 @@ if (!dev) assertArtifactMatchesSource(appPath)
 let executable = dev ? resolve(dev.executable) : packagedAppLayout(appPath).executable
 // Keep unix socket paths under macOS's 104-byte sun_path limit in default daemon mode.
 const temp = realpathSync(mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'scry-es-')))
-const catalogAudit = join(temp, 'catalog-write-audit.log')
 let child
 let stderr = ''
 let smokeIdentity = 'default'
@@ -175,10 +174,7 @@ async function main() {
         ...(sideChatMode ? sideChatMode.env : {}),
         // Only explicit smoke adapters may run. Never discover/start real Provider services.
         SCRY_DISABLED_PROVIDERS: unifiedConversationOnly ? 'qoder,opencode' : (sideChatOnly || largeHistoryOnly) ? '' : 'claude,qoder,opencode,pi',
-        SCRY_REMOTE_HOST: '0',
-        // A catalog write that silently dropped another process's row is unrecoverable evidence:
-        // record it in the fixture so a failing smoke can print who overwrote whom.
-        SCRY_CATALOG_WRITE_AUDIT: catalogAudit
+        SCRY_REMOTE_HOST: '0'
       },
       stdio: ['ignore', 'pipe', 'pipe']
     })
@@ -298,11 +294,6 @@ try {
   failed = true
   // Keep the primary assertion and App logs visible even if cleanup independently fails.
   console.error('[scry] smoke failure:', error, stderr.slice(-8000))
-  try {
-    if (existsSync(catalogAudit)) console.error('[scry] catalog rows dropped by a write:', readFileSync(catalogAudit, 'utf8'))
-    const catalogFile = join(temp, 'userData', 'app-sessions.json')
-    if (existsSync(catalogFile)) console.error('[scry] App catalog at failure:', readFileSync(catalogFile, 'utf8').slice(0, 6000))
-  } catch { /* the dump is diagnostic only */ }
   throw error
 } finally {
   try { await stopOwnedDaemonApp(child, join(temp, 'userData')) } catch (error) {

@@ -50,7 +50,6 @@ export async function exerciseSideChatAdoption({ cdp, evaluate, check, ipcCounts
 
   // The explicit user action: choose another Agent in the parent composer. Adoption and the
   // move of the workbench scope are the App's own behaviour, not something this test calls.
-  console.log('[scry] side-chat adoption parent', parentNativeSession, json(source))
   const switchCounts = counts()
   await selectProvider('claude', '#main-pane')
   const adopted = await evaluate(`(async () => {
