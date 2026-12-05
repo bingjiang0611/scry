@@ -64,7 +64,14 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
       const catalog = appSessionStore().load().find(session => session.providerId === source.providerId &&
         session.agentProfileId === source.agentProfileId && session.cwd === source.cwd &&
         (session.externalSessionId === source.externalSessionId || session.sessionId === source.externalSessionId))
-      if (!catalog) throw new Error('迁移源不属于已登记的 App 会话')
+      if (!catalog) {
+        const rows = appSessionStore().load()
+        console.warn('[scry] W26DIAG adopt miss', JSON.stringify({
+          source,
+          rows: rows.map((row) => [row.providerId, row.cwd, row.agentProfileId ?? '<absent>', row.externalSessionId ?? row.sessionId, row.runId])
+        }))
+        throw new Error('迁移源不属于已登记的 App 会话')
+      }
       source.externalSessionId = catalog.externalSessionId ?? catalog.sessionId
       const reservations = [source.externalSessionId, catalog.sessionId, catalog.runId].filter((id): id is string => Boolean(id))
         .map(id => providerSessionKey(source.providerId, source.cwd, id))
