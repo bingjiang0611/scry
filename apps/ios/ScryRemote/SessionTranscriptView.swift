@@ -41,6 +41,8 @@ struct SessionTranscriptView: View {
   // This conversation's message that is still sending after the user left it.
   private var backgroundSend: RemoteRunStore.PendingSubmission? { readOnly ? nil : run.backgroundSend(for: sessionIdentity) }
   private var runBusy: Bool { run.isBusy || otherLive != nil || backgroundSend != nil }
+  // D2: sending while this conversation's own run is live is a queue claim, not a conflict.
+  private var queueable: Bool { run.canQueueBehindLiveRun && otherLive == nil && backgroundSend == nil }
   // Show the detached run's streamed output unless history already holds its
   // turn (a Provider transcript written live); never show both.
   var detachedLive: G0Transport.LiveRun? {
@@ -302,11 +304,14 @@ struct SessionTranscriptView: View {
 
   private var footer: some View {
     VStack(alignment: .leading, spacing: 5) {
+      if let queued = run.queuedSendNotice {
+        Text(queued).font(.footnote).foregroundStyle(Palette.dim)
+      }
       MessageComposer(text: composer.text, attachments: composer.attachments,
                       placeholder: !run.hasConnection ? ConversationCopy.connectedInput : runBusy ? ConversationCopy.busyInput : ConversationCopy.followUpInput,
                       disabled: !run.hasConnection,
-                      sendDisabled: runBusy || !run.controlsReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      sendBlockReason: runBusy || run.controlsReady ? nil : (run.providerControlsNotice ?? ConnectionCopy.providerControlsUnavailable),
+                      sendDisabled: (runBusy && !queueable) || !run.controlsReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      sendBlockReason: (runBusy && !queueable) || run.controlsReady ? nil : (run.providerControlsNotice ?? ConnectionCopy.providerControlsUnavailable),
                       contextLocked: true,
                       modelOptions: run.modelOptions, selectedModelId: run.chosenModelId,
                       modelSelectionIssue: run.modelSelectionIssue,

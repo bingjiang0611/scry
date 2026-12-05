@@ -11,6 +11,8 @@ export interface HostQueueItem {
   promptText: string | null
   /** Why this entry is not moving on its own, or who queued it; null when neither applies. */
   note: string | null
+  /** D1: the host holds this entry. Read as a flag, not inferred from `note`, which also carries who queued it. */
+  held: boolean
   /** D1: `pending` / `unknown` while this entry is being steered. */
   steerState: 'pending' | 'unknown' | null
   /** D1: the host's receipt for this entry's last steer attempt, exactly as it recorded it. */
@@ -43,6 +45,7 @@ export function hostQueueItems(entries: readonly HostQueueEntry[]): HostQueueIte
       text: entry.promptPreview ?? HOST_QUEUE_COPY.noPrompt,
       promptText: entry.promptText ?? null,
       note: notes.length > 0 ? notes.join(' · ') : null,
+      held: entry.held === true,
       steerState,
       steerEvidence: entry.steerEvidence ?? null,
       steerReason: entry.steerEvidence?.status === 'rejected' ? entry.steerEvidence.message ?? null : null,

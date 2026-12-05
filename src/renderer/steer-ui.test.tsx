@@ -18,7 +18,7 @@ const actions: HostQueueActions = {
 function queueItem(over: Partial<HostQueueItem> = {}): HostQueueItem {
   return {
     runId: 'unknown', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: 'follow up',
-    promptText: 'follow up', note: null, steerState: null, steerEvidence: null, steerReason: null,
+    promptText: 'follow up', note: null, held: false, steerState: null, steerEvidence: null, steerReason: null,
     attachmentCount: 0, blocksLaterEntries: false, ...over
   }
 }

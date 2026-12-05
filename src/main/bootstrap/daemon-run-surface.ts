@@ -56,6 +56,7 @@ export function routingDetail(payload: AgentStartRequest, currentCwd: string | u
     ...(payload.effort ? { effort: payload.effort } : {}),
     ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
     ...(payload.expectedExternalSessionId ? { resume: payload.expectedExternalSessionId } : {}),
+    ...(payload.queueBehindRunId ? { queueBehindRunId: payload.queueBehindRunId } : {}),
     ...(attachments?.length ? { attachments } : {}),
     ...(payload.workspace ? { workspace: payload.workspace } : {})
   })

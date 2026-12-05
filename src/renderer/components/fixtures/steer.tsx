@@ -27,6 +27,7 @@ function item(over: Partial<HostQueueItem> & { runId: string; position: number }
     text: '',
     promptText: null,
     note: null,
+    held: false,
     steerState: null,
     steerEvidence: null,
     steerReason: null,
@@ -40,7 +41,7 @@ const initialItems: HostQueueItem[] = [
   item({ runId: 'head', position: 1, text: '队首消息保持不变', promptText: '队首消息保持不变' }),
   item({ runId: 'target', position: 2, text: '对当前任务补充：请检查第二条消息', promptText: '对当前任务补充：请检查第二条消息' }),
   item({ runId: 'unknown', position: 3, text: '结果未知的消息仍然保留', promptText: '结果未知的消息仍然保留',
-    note: HOST_QUEUE_COPY.held, steerState: 'unknown', blocksLaterEntries: true,
+    note: HOST_QUEUE_COPY.held, held: true, steerState: 'unknown', blocksLaterEntries: true,
     steerEvidence: { status: 'unknown', messageId: 'unknown', message: 'Provider 回执未知（fixture）' } }),
   item({ runId: 'attachment', position: 4, text: longText, promptText: longText, attachmentCount: 1 })
 ]
@@ -126,7 +127,7 @@ function Fixture() {
         }} onStop={() => {
           // D1: stopping the run holds the host's queue. Nothing is dropped — the entry the Provider
           // never answered keeps its payload and its receipt until the user deals with it.
-          setItems((current) => current.map((row) => ({ ...row, note: HOST_QUEUE_COPY.held })))
+          setItems((current) => current.map((row) => ({ ...row, note: HOST_QUEUE_COPY.held, held: true })))
           setBusy(false)
         }} onPasteImages={() => {}} onPasteClipboardImage={() => {}}
         onRemoveDraftAttachment={() => {}}

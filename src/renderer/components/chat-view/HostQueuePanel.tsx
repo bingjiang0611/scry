@@ -139,7 +139,7 @@ function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, on
             {HOST_QUEUE_COPY.cancelEdit}
           </Button>
         )}
-        {!editing && onRelease && item.note === HOST_QUEUE_COPY.held && (
+        {!editing && onRelease && item.held && (
           <Button size="sm" variant="quiet" aria-label={HOST_QUEUE_COPY.releaseLabel(item.position)}
             disabled={releasingRunId === item.runId} onClick={() => onRelease(item.runId)}>
             {releasingRunId === item.runId ? HOST_QUEUE_COPY.releasing : HOST_QUEUE_COPY.release}

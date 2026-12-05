@@ -44,6 +44,7 @@ extension RemoteRunStore {
     truncated = false
     resultSummary = nil
     submitError = nil
+    queuedSendNotice = nil
     liveExternalSessionId = nil
     liveHostRunId = nil
     observationInterrupted = false
@@ -80,10 +81,6 @@ extension RemoteRunStore {
     guard !historyOnly else { return false }
     let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return false }
-    guard !hasUnresolvedRun else {
-      submitError = "当前任务仍在发送或运行中，请先返回该任务"
-      return false
-    }
     guard !resume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       submitError = "缺少原会话标识，已阻止切换会话继续"
       return false
@@ -114,18 +111,32 @@ extension RemoteRunStore {
       return false
     }
     // One turn per conversation: a follow-up must not race its own earlier message.
-    guard backgroundSend(for: identity) == nil else { return false }
+    guard backgroundSend(for: identity) == nil else {
+      submitError = "已有一条消息在等 Mac 排队，等它发出后再发"
+      return false
+    }
     let modelId = chosenModel?.id
     let modelProviderId = chosenModel?.providerId
     let effort = chosenEffort
     let permission = permissionMode
-    guard resetRun() else { return false }
-    liveExternalSessionId = resumeId
+    // D2: the same conversation's run is live on the host, so this message becomes a queue claim
+    // behind it. An undelivered message or another session's run is not that: it waits for its own
+    // receipt, because queueing behind a run the user cannot see would reorder their own list.
+    let queueBehind = Self.queueClaimFor(hasUnresolvedRun: hasUnresolvedRun,
+                                        canQueueBehindLiveRun: canQueueBehindLiveRun, liveHostRunId: liveHostRunId)
+    if hasUnresolvedRun, queueBehind == nil {
+      submitError = "当前任务仍在发送或运行中，请先返回该任务"
+      return false
+    }
     let routing = RemoteRunClient.Routing(cwd: cwd, providerId: providerId,
                                           agentProfileId: matchingProvider.agentProfileId, prompt: trimmed,
                                           modelId: modelId, modelProviderId: modelProviderId,
                                           effort: effort, permissionMode: permission,
-                                          resume: resumeId, attachments: attachments)
+                                          resume: resumeId, queueBehindRunId: queueBehind,
+                                          attachments: attachments)
+    if queueBehind != nil { return sendQueued(routing: routing, identity: identity) }
+    guard resetRun() else { return false }
+    liveExternalSessionId = resumeId
     return sendFocused(PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity),
                        attachments: attachments)
   }

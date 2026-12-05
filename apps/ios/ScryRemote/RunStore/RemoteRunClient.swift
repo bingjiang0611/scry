@@ -64,6 +64,9 @@ struct RemoteRunClient {
     // The Provider session id to CONTINUE (resume) instead of starting fresh.
     // nil for a new session; set when sending a follow-up into an opened session.
     var resume: String? = nil
+    // D2: the hash-free host run this message queues behind. The host resolves the session from it,
+    // so a queued claim cannot land in a second copy of the same conversation.
+    var queueBehindRunId: String? = nil
     var attachments: [Attachment] = []
   }
 

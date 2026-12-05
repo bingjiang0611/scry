@@ -109,7 +109,10 @@ export function useHostQueueWrites(input: {
     // D1: deleting is the host's own queue write. The device stop only knows ledger runs, so a queued
     // entry whose receipt is unknown came back as "not running" — the panel kept it, and the queue
     // behind it never moved.
-    void window.scry.removeQueuedRun(runId).then(
+    const removeQueuedRun = window.scry.removeQueuedRun
+    // An older preload has no such call; saying so beats leaving the row stuck on "正在删除".
+    if (typeof removeQueuedRun !== 'function') { setBusyRunId(null); fail(HOST_QUEUE_COPY.stalePreload); return }
+    void removeQueuedRun(runId).then(
       (answer) => {
         setBusyRunId(null)
         if (!answer.ok) { fail(HOST_QUEUE_COPY.writeRefused(answer.reason ?? 'remove_rejected')); return }

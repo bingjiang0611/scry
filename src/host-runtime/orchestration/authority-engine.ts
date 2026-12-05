@@ -171,9 +171,11 @@ export class AuthorityEngine {
       // D1: a queue claim waits behind one live run, so that run owns the session. Resolving the
       // named external id here would let the same conversation exist twice, and the entry would
       // dispatch past the run the user actually queued behind.
+      // The App names the run by the id its trace carries (`app_run_id`); the projection keys rows by
+      // its own id. Both columns are the same run, so both are asked.
       const target = this.sink.handle.db.prepare(
-        'SELECT session_key AS key FROM orch_p_run WHERE run_id = ?'
-      ).get(preview.queueBehindRunId) as { key: string | null } | undefined
+        'SELECT session_key AS key FROM orch_p_run WHERE run_id = ? OR app_run_id = ?'
+      ).get(preview.queueBehindRunId, preview.queueBehindRunId) as { key: string | null } | undefined
       if (target?.key) sessionKey = target.key
     } else if (sessionKey && !preview.isConversationRun) {
       const identity = {

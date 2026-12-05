@@ -72,10 +72,10 @@ extension RemoteRunStore {
           attempted.uncertainty == nil else { return }
     let requestGeneration = dataGeneration
     let targeted = targetScope?.isLocal == false
-    // D2: the session already has a run in flight, so the host must queue this message instead of
-    // refusing it. Same contract as the desktop remote's `mode: "queue"`. Only a run the host has
-    // actually bound counts: `prompt` is this very message, so it can never be the evidence.
-    let queueBehindLiveRun = Self.queuesBehindLiveRun(activeSessionIdentity: activeSessionIdentity, liveHostRunId: liveHostRunId)
+    // D2: the claim was decided when the user sent the message and lives in the outbox with it. A
+    // retry after a relaunch therefore keeps the same claim instead of re-deciding against a run
+    // that may have ended; the host dedupes by intentId, so the two can never disagree.
+    let queueBehindLiveRun = attempted.routing.queueBehindRunId != nil
     deliveryTasks[pending.intentId] = Task { [weak self] in
       let result = await Self.deliver(
         submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId, queue: queueBehindLiveRun) },
@@ -94,10 +94,25 @@ extension RemoteRunStore {
     }
   }
 
-  /// Whether this submit must ask the host to hold it behind a live run. A session identity alone
-  /// is not a live run, and the message being sent is not one either.
-  static func queuesBehindLiveRun(activeSessionIdentity: SessionIdentity?, liveHostRunId: String?) -> Bool {
-    activeSessionIdentity != nil && liveHostRunId != nil
+  /// Whether this send must join the host queue, and behind which run. A message whose own receipt
+  /// is still unknown is not a queue claim: it waits behind itself. Only a bound live run in the
+  /// same conversation qualifies, because queueing behind anything else would reorder the user's
+  /// own list against a run they cannot see.
+  static func queueClaimFor(hasUnresolvedRun: Bool, canQueueBehindLiveRun: Bool, liveHostRunId: String?) -> String? {
+    guard hasUnresolvedRun, canQueueBehindLiveRun else { return nil }
+    return liveHostRunId
+  }
+
+  /// Persist a message the host must hold behind the conversation's live run. It does not take
+  /// over the focused run: the user keeps watching the run they are waiting on, and the host owns
+  /// the order for this one.
+  func sendQueued(routing: RemoteRunClient.Routing, identity: SessionIdentity) -> Bool {
+    let pending = PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity)
+    guard persistOutbox(outbox + [pending]) else { return false }
+    outbox.append(pending)
+    queuedSendNotice = ConversationCopy.queuedForHost
+    startDelivery(pending)
+    return true
   }
 
   func markDeliveryAttempted(_ pending: PendingSubmission) -> Bool {

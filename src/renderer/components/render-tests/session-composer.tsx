@@ -19,7 +19,7 @@ const queueActions: HostQueueActions = {
 function hostQueueRow(over: Partial<HostQueueItem> = {}): HostQueueItem {
   return {
     runId: 'queued-render-1', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '继续检查',
-    promptText: '继续检查', note: null, steerState: null, steerEvidence: null, steerReason: null,
+    promptText: '继续检查', note: null, held: false, steerState: null, steerEvidence: null, steerReason: null,
     attachmentCount: 1, blocksLaterEntries: false, ...over
   }
 }

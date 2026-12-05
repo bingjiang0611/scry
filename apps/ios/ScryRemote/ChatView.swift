@@ -164,11 +164,14 @@ struct ChatView: View {
 
   private var footer: some View {
     VStack(alignment: .leading, spacing: 6) {
+      if let queued = run.queuedSendNotice {
+        Text(queued).font(.footnote).foregroundStyle(Palette.dim)
+      }
       MessageComposer(text: composer.text, attachments: composer.attachments,
                       placeholder: !paired ? ConversationCopy.connectedInput : runBusy ? ConversationCopy.busyInput : ConversationCopy.followUpInput,
                       disabled: !paired,
-                      sendDisabled: runBusy || run.chosen == nil || !run.controlsReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      sendBlockReason: runBusy || run.chosen == nil || run.controlsReady ? nil : (run.providerControlsNotice ?? ConnectionCopy.providerControlsUnavailable),
+                      sendDisabled: (runBusy && !run.canQueueBehindLiveRun) || run.chosen == nil || !run.controlsReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      sendBlockReason: (runBusy && !run.canQueueBehindLiveRun) || run.chosen == nil || run.controlsReady ? nil : (run.providerControlsNotice ?? ConnectionCopy.providerControlsUnavailable),
                       contextLocked: true,
                       modelOptions: run.modelOptions, selectedModelId: run.chosenModelId,
                       modelSelectionIssue: run.modelSelectionIssue,

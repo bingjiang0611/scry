@@ -188,6 +188,9 @@ final class RemoteRunStore {
   var sentAttachments: [SentAttachment] = []
   var runId: String?
   var submitError: String?
+  // D2: this phone handed a message to the host queue while the conversation's run was live.
+  // Said out loud because the message is not in this transcript yet: the Mac sends it later.
+  var queuedSendNotice: String?
   var truncated = false
   // Provider-canonical result evidence, surfaced verbatim from the ledger
   // `result` marker only. nil until the host reports it; never a fabricated 0.

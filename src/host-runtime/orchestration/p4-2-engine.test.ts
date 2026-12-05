@@ -430,6 +430,17 @@ describe('D1: a queue claim belongs to the run it waits behind', () => {
         // The queued entry waits behind the head; it is not the session's running run. Marking it
         // active made the host aim a steer at the queue entry itself.
         expect(sink.getSession('sess-live')?.activeRunId).toBe(head.runId)
+
+        // The App names the run by the id its trace carries, which the projection keeps beside its own.
+        sink.handle.db.prepare('UPDATE orch_p_run SET app_run_id = ? WHERE run_id = ?').run('app-run-1', head.runId)
+        const byAppId = await engine.submitAsync({
+          peerCertSHA256: PEER_A, grantScope: 'remote', commandId: 'd1-app-id',
+          claimMode: 'queued',
+          detail: detail('fourth message', { resume: 'app-session-key', queueBehindRunId: 'app-run-1' })
+        })
+        expect(byAppId).toMatchObject({ kind: 'accepted' })
+        if (byAppId.kind !== 'accepted') return
+        expect(sink.getRun(byAppId.runId)?.sessionKey).toBe('sess-live')
       } finally {
         sink.close()
       }

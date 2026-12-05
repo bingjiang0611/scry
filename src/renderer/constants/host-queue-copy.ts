@@ -30,7 +30,7 @@ export const HOST_QUEUE_COPY = {
   editLabel: (position: number) => `编辑宿主队列第 ${position} 位`,
   steerPending: '插话中：这一条暂不派发',
   steerUnknown: '回执未知：这一条被挂起，不会自动发送；请改回排队或删除',
-  steerUnknownBlocks: '它排在同会话队首，后面的消息会一起等；处理这一条才会继续',
+  steerUnknownBlocks: '它后面的消息会一起等；处理这一条才会继续',
   steerRejected: (reason: string) => `插话被拒绝：${reason}；已放回原位`,
   requeue: '改回排队',
   requeueLabel: (position: number) => `把宿主队列第 ${position} 位改回排队`,
