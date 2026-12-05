@@ -300,7 +300,9 @@ try {
   console.error('[scry] smoke failure:', error, stderr.slice(-8000))
   try {
     if (existsSync(catalogAudit)) console.error('[scry] catalog rows dropped by a write:', readFileSync(catalogAudit, 'utf8'))
-  } catch { /* the audit is diagnostic only */ }
+    const catalogFile = join(temp, 'userData', 'app-sessions.json')
+    if (existsSync(catalogFile)) console.error('[scry] App catalog at failure:', readFileSync(catalogFile, 'utf8').slice(0, 6000))
+  } catch { /* the dump is diagnostic only */ }
   throw error
 } finally {
   try { await stopOwnedDaemonApp(child, join(temp, 'userData')) } catch (error) {

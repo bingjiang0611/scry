@@ -64,7 +64,15 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
       const catalog = appSessionStore().load().find(session => session.providerId === source.providerId &&
         session.agentProfileId === source.agentProfileId && session.cwd === source.cwd &&
         (session.externalSessionId === source.externalSessionId || session.sessionId === source.externalSessionId))
-      if (!catalog) throw new Error('迁移源不属于已登记的 App 会话')
+      if (!catalog) {
+        // The App list and this lookup disagreed; the searched scope is the only way to tell later
+        // which reader was ahead.
+        console.warn('[scry] adoption source missing from the App catalog:', JSON.stringify({
+          providerId: source.providerId, agentProfileId: source.agentProfileId ?? null,
+          cwd: source.cwd, externalSessionId: source.externalSessionId
+        }))
+        throw new Error('迁移源不属于已登记的 App 会话')
+      }
       source.externalSessionId = catalog.externalSessionId ?? catalog.sessionId
       const reservations = [source.externalSessionId, catalog.sessionId, catalog.runId].filter((id): id is string => Boolean(id))
         .map(id => providerSessionKey(source.providerId, source.cwd, id))
