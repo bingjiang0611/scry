@@ -73,8 +73,9 @@ extension RemoteRunStore {
     let requestGeneration = dataGeneration
     let targeted = targetScope?.isLocal == false
     // D2: the session already has a run in flight, so the host must queue this message instead of
-    // refusing it. Same contract as the desktop remote's `mode: "queue"`.
-    let queueBehindLiveRun = activeSessionIdentity != nil && (liveHostRunId != nil || prompt != nil)
+    // refusing it. Same contract as the desktop remote's `mode: "queue"`. Only a run the host has
+    // actually bound counts: `prompt` is this very message, so it can never be the evidence.
+    let queueBehindLiveRun = Self.queuesBehindLiveRun(activeSessionIdentity: activeSessionIdentity, liveHostRunId: liveHostRunId)
     deliveryTasks[pending.intentId] = Task { [weak self] in
       let result = await Self.deliver(
         submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId, queue: queueBehindLiveRun) },
@@ -91,6 +92,12 @@ extension RemoteRunStore {
       guard !Task.isCancelled, let self, self.dataGeneration == requestGeneration, let result else { return }
       self.deliveryFinished(attempted, result: result, client: client)
     }
+  }
+
+  /// Whether this submit must ask the host to hold it behind a live run. A session identity alone
+  /// is not a live run, and the message being sent is not one either.
+  static func queuesBehindLiveRun(activeSessionIdentity: SessionIdentity?, liveHostRunId: String?) -> Bool {
+    activeSessionIdentity != nil && liveHostRunId != nil
   }
 
   func markDeliveryAttempted(_ pending: PendingSubmission) -> Bool {

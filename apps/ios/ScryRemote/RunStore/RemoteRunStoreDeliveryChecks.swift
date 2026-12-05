@@ -7,6 +7,13 @@ extension RemoteRunStore {
                                        disk: RemoteHistoryCache, scope a: ExecutionTargetScope,
                                        routing: RemoteRunClient.Routing, identity: SessionIdentity,
                                        checks: inout [(String, Bool)]) async throws {
+    // D2: only a run the host bound makes the next submit a queued one. A fresh session, or a
+    // session whose run already ended, must send a plain submit — the host would dispatch it
+    // immediately anyway, but claiming "queue" there would be a lie about what the phone saw.
+    checks.append(("delivery.queueOnlyBehindHostBoundRun",
+      !RemoteRunStore.queuesBehindLiveRun(activeSessionIdentity: nil, liveHostRunId: nil)
+        && !RemoteRunStore.queuesBehindLiveRun(activeSessionIdentity: identity, liveHostRunId: nil)
+        && RemoteRunStore.queuesBehindLiveRun(activeSessionIdentity: identity, liveHostRunId: "run-live")))
     let firstAttemptDirectory = directory.appendingPathComponent("delivery-first-attempt-failure")
     try Data("not-a-directory".utf8).write(to: firstAttemptDirectory)
     let firstAttempt = RemoteRunStore(connections: connections, historyDisk: disk,
