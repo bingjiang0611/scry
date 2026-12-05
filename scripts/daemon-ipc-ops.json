@@ -281,6 +281,16 @@
         "local"
       ]
     },
+    "handoffCursor": {
+      "path": "navigation",
+      "request": "{ op:'handoffCursor', method:'handoffCursor', args:[{ sessionId, providerId?, nativeSessionId? }] }",
+      "response": "该会话已交接到的最高轮次（syncedThroughOrdinal），没有游标时为 null；resolved 表示宿主是否认识这个会话",
+      "authorize": "本机 grant；只读，不授权任何写",
+      "why": "F 增量交接：游标在宿主，App 换 Provider 或原生续接失败时只补增量",
+      "scopes": [
+        "local"
+      ]
+    },
     "hostQueue": {
       "path": "hostQueue",
       "request": "{ op:'hostQueue', method:'hostQueue', args:[{ sessionId, providerId?, agentProfileId?, cwd? }] }",
@@ -293,8 +303,8 @@
     },
     "checkpoints": {
       "path": "controls",
-      "request": "{ op:'checkpoints', method:'rollbackRun', args:[{ runId, reason? }] } | { op:'checkpoints', method:'releaseQueuedRun', args:[{ runId }] }",
-      "response": "rollbackRun：倒回结果——恢复到的检查点、重置了哪些工作树，或拒绝原因；releaseQueuedRun：解除挂起的结果",
+      "request": "{ op:'checkpoints', method:'rollbackRun', args:[{ runId, reason? }] } | { op:'checkpoints', method:'releaseQueuedRun', args:[{ runId }] } | { op:'checkpoints', method:'runCheckpoint', args:[{ runId }] }",
+      "response": "rollbackRun：倒回结果——恢复到的检查点、重置了哪些工作树，或拒绝原因；releaseQueuedRun：解除挂起的结果；runCheckpoint：该轮是否还有可倒回的检查点，没有时带宿主原因",
       "authorize": "本机 grant；只接受纯 run id，工作树是否可重置由检查点服务判定",
       "why": "D5 检查点与 git ref 在宿主，工作树也在宿主",
       "scopes": [

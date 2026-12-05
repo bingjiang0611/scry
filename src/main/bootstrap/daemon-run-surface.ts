@@ -56,6 +56,7 @@ export function routingDetail(payload: AgentStartRequest, currentCwd: string | u
     ...(payload.effort ? { effort: payload.effort } : {}),
     ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
     ...(payload.expectedExternalSessionId ? { resume: payload.expectedExternalSessionId } : {}),
+    ...(payload.queueBehindRunId ? { queueBehindRunId: payload.queueBehindRunId } : {}),
     ...(attachments?.length ? { attachments } : {}),
     ...(payload.workspace ? { workspace: payload.workspace } : {})
   })
@@ -189,10 +190,17 @@ export function createDaemonRunSurface(deps: DaemonRunSurfaceDeps): DaemonRunSur
       // A lost submit reply is reconciled inside runtime.start from the recorded receipt,
       // then bound and admitted like any other start; it is never submitted again.
       const prepared = await prepareSubmit(deps.transport, payload, context.cwd, payload.commandId?.trim() || intentId || randomUUID())
-      const receipt = await runtime.start({ ...prepared, context, userText: payload.prompt })
+      // D2: the mode travels to the daemon, which owns the dispatch decision. The App states the
+      // intent; the queue hold and the outbox decide what actually happens.
+      const receipt = await runtime.start({
+        ...prepared, context, userText: payload.prompt,
+        ...(payload.dispatchMode ? { dispatchMode: payload.dispatchMode } : {})
+      })
+
       // `bound: false` means the trace will not carry this id yet. Say so instead
-      // of handing the view an id it cannot match.
-      if (!receipt.bound) throw new Error('daemon_run_not_bound')
+      // of handing the view an id it cannot match. A queue claim is the exception: it waits behind a
+      // live run by design, so it has no trace to bind until the host dispatches it.
+      if (!receipt.bound && payload.dispatchMode !== 'queue') throw new Error('daemon_run_not_bound')
       const workspace = payload.workspace ? await registeredWorkspace(deps.transport.localOp.bind(deps.transport), payload, receipt.runId) : undefined
       focusedRunId = receipt.runId
       announceFocusedRun(receipt.runId, workspace ? { ...context, cwd: workspace.cwd } : context, payload.prompt)

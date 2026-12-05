@@ -1,22 +1,22 @@
 import type { AppView } from './app-types'
 import { useCallback, useEffect, useLayoutEffect, type MutableRefObject, type RefObject, type Dispatch, type SetStateAction } from 'react'
 import type { SlashCmd, TraceEvent } from '@shared/trace'
-import type { RendererSteerEvidence } from './steer'
 import type { AgentStartRequest } from '@shared/runtime'
 import type { useAgentSession } from './hooks/useAgentSession'
 import type { useIntegrations } from './hooks/useIntegrations'
-import type { QueuedPrompt, DraftAttachment, SessionPromptQueues } from './app-model'
+import type { DraftAttachment } from './app-model'
 import type { createComposerDraftStore } from './composer-drafts'
 import type { useChatNavigation } from './hooks/useChatNavigation'
 import { runtimeProviderForAgentId } from '@shared/runtime'
 import { useAppSlashCommands } from './hooks/useAppSlashCommands'
-import { nextDrainableQueuedPrompt, dequeueStartedPromptFromSessions, enqueuePrompt, editedPromptToTail, shouldQueuePrompt, commitDraftOnDispatch, inputAfterSuccessfulSubmit, inputAfterFailedSubmit, attachmentsAfterFailedSubmit } from './app-model'
-import { isSteerDrainBlocked, steerStateForMessage } from './steer'
+import { shouldQueuePrompt, commitDraftOnDispatch, inputAfterSuccessfulSubmit, inputAfterFailedSubmit, attachmentsAfterFailedSubmit } from './app-model'
 import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToBottomIfNeeded } from './chat-scroll'
 import { attachmentsAfterSuccessfulSubmit, fileToDraftAttachment, clipboardAttachmentToDraft, inputAttachments } from './composer-drafts'
 import { requestDockBadgePermission } from './dock-badge-permission'
 import { useAppPromptStart } from './hooks/useAppPromptStart'
+import { buildAgentStartRequest } from './hooks/useAgentSession-helpers'
 import { ipcErrorMessage } from './constants/ipc-error-copy'
+import { QUEUE_COPY } from './constants/queue-copy'
 import { isWorkspaceStartCancelledError } from '@shared/workspace-selection'
 
 export interface AppComposerContext {
@@ -29,7 +29,6 @@ export interface AppComposerContext {
   viewRef: MutableRefObject<AppView>
   setView: Dispatch<SetStateAction<AppView>>
   switchingAgentRef: MutableRefObject<string | undefined>
-  movedQueuedPromptId: string | null
   EMPTY_DRAFT_ATTACHMENTS: DraftAttachment[]
   draftStore: ReturnType<typeof createComposerDraftStore>
   draftKey: string
@@ -46,7 +45,6 @@ export interface AppComposerContext {
   setComposerSubmitting: Dispatch<SetStateAction<boolean>>
   setInput: Dispatch<SetStateAction<string>>
   setDraftAttachments: Dispatch<SetStateAction<DraftAttachment[]>>
-  clearDraftAttachments: () => void
   setSlashHidden: Dispatch<SetStateAction<boolean>>
   setSlashSel: Dispatch<SetStateAction<number>>
   slash: ReturnType<typeof useAppSlashCommands>
@@ -61,32 +59,26 @@ export interface AppComposerContext {
   migrateRightSurface: (from: string, to: string) => void
   shouldStickToBottomRef: MutableRefObject<boolean>
   openingSessionBottomRef: MutableRefObject<boolean>
-  queuedStartPendingRef: MutableRefObject<boolean>
-  queuedStartInFlightRef: MutableRefObject<boolean>
-  queuedDrainGenerationRef: MutableRefObject<number>
-  queueKeyRef: MutableRefObject<string>
-  pausedQueuedPromptsRef: MutableRefObject<Set<string>>
-  steerInFlightRef: MutableRefObject<Set<string>>
-  queuedPrompts: QueuedPrompt[]
-  setQueuedPrompts: Dispatch<SetStateAction<QueuedPrompt[]>>
-  setSessionPromptQueues: Dispatch<SetStateAction<SessionPromptQueues>>
-  sessionPromptQueues: SessionPromptQueues
-  editingQueuedPromptId: string | null
-  setEditingQueuedPromptId: Dispatch<SetStateAction<string | null>>
-  setMovedQueuedPromptId: Dispatch<SetStateAction<string | null>>
-  steerEvidenceByMessageId: ReadonlyMap<string, RendererSteerEvidence>
+  hostQueueDepth: number
+  /** D1: a host queue write only becomes visible after the panel reads the host again. */
+  refreshHostQueue: () => void
+  editingQueuedRunId: string | null
+  setEditingQueuedRunId: Dispatch<SetStateAction<string | null>>
+}
+
+/** D1: a queued message names the live run it waits behind, so the host queues it in that run's session. */
+export function queueBehind(runId: string | null): { queueBehindRunId?: string } {
+  return runId ? { queueBehindRunId: runId } : {}
 }
 
 export function useAppComposer(context: AppComposerContext) {
   const { slashCmds, slashReason, slashLoading, slashSel, setSlashSel, slashHidden, setSlashHidden, slashToken, slashOpen, retrySlash, refreshSlashCatalog } = context.slash
 
-  const { view, cwd, viewRef, setView, switchingAgentRef, movedQueuedPromptId, EMPTY_DRAFT_ATTACHMENTS, draftStore, draftKey, session, integrations, chatNavigation, scrollRef, taRef, selectedProviderSessionId,
-    sessionLoading, sendBlockedReason, sessionWorkspaceMissing, setComposerError, setComposerSubmitting, setInput, setDraftAttachments,
-    clearDraftAttachments, draftStartPendingRef, activeSessionIdRef, cwdRef,
+  const { view, cwd, viewRef, setView, switchingAgentRef, EMPTY_DRAFT_ATTACHMENTS, draftStore, draftKey, session, integrations, chatNavigation, scrollRef, taRef, selectedProviderSessionId,
+    sessionLoading, sendBlockedReason, setComposerError, setComposerSubmitting, setInput, setDraftAttachments,
+    draftStartPendingRef, activeSessionIdRef, cwdRef,
     shouldStickToBottomRef, openingSessionBottomRef,
-    queuedStartPendingRef, queuedStartInFlightRef, queuedDrainGenerationRef, queueKeyRef, pausedQueuedPromptsRef,
-    steerInFlightRef, queuedPrompts, setQueuedPrompts, setSessionPromptQueues, editingQueuedPromptId,
-    setEditingQueuedPromptId, setMovedQueuedPromptId, steerEvidenceByMessageId
+    hostQueueDepth, refreshHostQueue, editingQueuedRunId, setEditingQueuedRunId
   } = context
 
   const pickSlash = (cmd: SlashCmd): void => {
@@ -170,52 +162,6 @@ export function useAppComposer(context: AppComposerContext) {
 
   const startPrompt = useAppPromptStart(context, currentRunRequest)
 
-  useEffect(() => {
-    if (sessionLoading || session.busy || sessionWorkspaceMissing) return
-    const queueKey = draftKey
-    if (queuedStartPendingRef.current) return
-    const queued = nextDrainableQueuedPrompt(queuedPrompts, editingQueuedPromptId)
-    if (!queued) return
-    if (pausedQueuedPromptsRef.current.has(queued.messageId) || steerInFlightRef.current.has(queued.messageId) ||
-      isSteerDrainBlocked(steerStateForMessage(queued.steer, steerEvidenceByMessageId.get(queued.messageId)))) return
-    const queuedAgentId = queued.request.agentId ?? queued.request.providerId
-    if (!queuedAgentId || !integrations.agents.some((agent) => agent.id === queuedAgentId)) {
-      setComposerError(`队列中的 ${queuedAgentId ?? '未知'} Provider 当前不可用；消息仍保留在队列`)
-      return
-    }
-    const next = queued
-    queuedStartPendingRef.current = true
-    queuedStartInFlightRef.current = true
-    const queueGeneration = queuedDrainGenerationRef.current
-    void startPrompt(next.text, next.attachments, next.request, queueKey)
-      .then(() => {
-        setSessionPromptQueues((current) => dequeueStartedPromptFromSessions(current, next))
-        pausedQueuedPromptsRef.current.delete(next.messageId)
-        if (queueGeneration !== queuedDrainGenerationRef.current || queueKeyRef.current !== queueKey) return
-        queuedStartInFlightRef.current = false
-        queuedStartPendingRef.current = false
-      })
-      .catch((error) => {
-        pausedQueuedPromptsRef.current.add(next.messageId)
-        if (queueGeneration !== queuedDrainGenerationRef.current || queueKeyRef.current !== queueKey) return
-        queuedStartInFlightRef.current = false
-        queuedStartPendingRef.current = true
-        setComposerError(`${ipcErrorMessage(error)}；这条消息仍保留在队列，队列已暂停`)
-      })
-  }, [draftKey, editingQueuedPromptId, integrations.agents, queuedPrompts, session.busy, sessionLoading, sessionWorkspaceMissing, startPrompt, steerEvidenceByMessageId])
-
-  useEffect(() => {
-    if (!editingQueuedPromptId) return
-    if (queuedPrompts.some((prompt) => prompt.messageId === editingQueuedPromptId)) return
-    setEditingQueuedPromptId(null)
-  }, [editingQueuedPromptId, queuedPrompts])
-
-  useEffect(() => {
-    if (!movedQueuedPromptId) return
-    const timer = window.setTimeout(() => setMovedQueuedPromptId(null), 2500)
-    return () => window.clearTimeout(timer)
-  }, [movedQueuedPromptId])
-
   useEffect(refreshSlashCatalog, [refreshSlashCatalog])
 
   useEffect(() => {
@@ -250,26 +196,67 @@ export function useAppComposer(context: AppComposerContext) {
       return
     }
     void requestDockBadgePermission()
-    if (shouldQueuePrompt(session.busy, queuedPrompts.length, queuedStartPendingRef.current)) {
-      const request = currentRunRequest()
-      if (editingQueuedPromptId) {
-        const editingId = editingQueuedPromptId
-        const moved = editedPromptToTail(queuedPrompts, editingId, text, attachments)
-        if (moved.next) {
-          setQueuedPrompts(moved.queue)
-          setMovedQueuedPromptId(moved.next.messageId)
-        } else {
-          setQueuedPrompts((queue) => enqueuePrompt(queue, text, attachments, request))
-        }
-        pausedQueuedPromptsRef.current.delete(editingId)
-        setEditingQueuedPromptId(null)
-      } else {
-        setQueuedPrompts((queue) => enqueuePrompt(queue, text, attachments, request))
-      }
-      setInput('')
-      clearDraftAttachments()
-      setSlashHidden(true)
+    if (shouldQueuePrompt(session.busy, hostQueueDepth)) {
+      const request = { ...currentRunRequest(), ...queueBehind(session.currentRunId) }
       setComposerError(null)
+      // D1: the queue is the host's. A message sent while the session is busy is submitted with the
+      // queue claim, so it survives a refresh, a daemon restart and is visible to every client. The
+      // window keeps no copy of its own: it clears the draft only once the host accepted the entry,
+      // and asks the host again to show the queue it now holds.
+      if (editingQueuedRunId) {
+        // An edit of a host queue entry saves the new text to that same entry instead of appending.
+        const editedRunId = editingQueuedRunId
+        if (typeof window.scry.editQueuedRun !== 'function') {
+          setComposerError(QUEUE_COPY.hostQueueUnavailable)
+          return
+        }
+        setEditingQueuedRunId(null)
+        setInput('')
+        setSlashHidden(true)
+        void window.scry.editQueuedRun({ runId: editedRunId, prompt: text }).then(
+          (answer) => {
+            if (answer.ok) { refreshHostQueue(); return }
+            // The host refused, so the entry still holds the old text: give the edit back rather
+            // than leave the composer empty and the change lost.
+            setComposerError(QUEUE_COPY.hostWriteRefused(answer.reason ?? ''))
+            setEditingQueuedRunId(editedRunId)
+            setInput(text)
+          },
+          (error: unknown) => {
+            setComposerError(ipcErrorMessage(error))
+            setEditingQueuedRunId(editedRunId)
+            setInput(text)
+          }
+        )
+        return
+      }
+      const queuedInput = input
+      const queuedAttachments = draftAttachments
+      const queuedIds = new Set(queuedAttachments.map((attachment) => attachment.id))
+      setSlashHidden(true)
+      // D1: a queued message is an entry in the host's queue, not a turn this window started, so it
+      // is submitted directly and the transcript learns about it when the host dispatches it.
+      const queuedRequest = buildAgentStartRequest(text, { ...request, attachments, dispatchMode: 'queue' })
+      if (!queuedRequest) return
+      const commitQueued = (): void => {
+        refreshHostQueue()
+        setInput((current) => inputAfterSuccessfulSubmit(current, queuedInput))
+        setDraftAttachments((current) => attachmentsAfterSuccessfulSubmit(current, queuedIds))
+        for (const attachment of queuedAttachments) {
+          if (attachment.previewUrl.startsWith('blob:')) URL.revokeObjectURL(attachment.previewUrl)
+        }
+      }
+      try {
+        // The clear happens in this tick, like the immediate path: `setInput` writes through the draft
+        // key of this render, so clearing in a later callback could land on the next session's draft
+        // and leave this one holding the text the queue already accepted.
+        await commitDraftOnDispatch(async () => { await window.scry.start(queuedRequest) }, commitQueued)
+      } catch (error) {
+        // Nothing was queued, so the message and its attachments go back to the composer.
+        setInput((current) => inputAfterFailedSubmit(current, queuedInput))
+        setDraftAttachments((current) => attachmentsAfterFailedSubmit(current, queuedAttachments))
+        setComposerError(ipcErrorMessage(error))
+      }
       return
     }
     const originalInput = input

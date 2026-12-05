@@ -17,11 +17,14 @@ extension G0Transport {
     let intentId: String
     let detail: String
     let knownLogId: String?
-    init(intentId: String, detail: String, knownLogId: String? = nil) {
+    /// D2: absent for a plain send; `queue` waits behind the session's live run.
+    let mode: String?
+    init(intentId: String, detail: String, knownLogId: String? = nil, mode: String? = nil) {
       op = knownLogId == nil ? "submit" : "submitAtLog"
       self.intentId = intentId
       self.detail = detail
       self.knownLogId = knownLogId
+      self.mode = mode
     }
   }
   struct RunIntentStatusRequest: Encodable {

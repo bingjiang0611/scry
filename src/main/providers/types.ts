@@ -253,6 +253,12 @@ export interface ProviderSessionCapabilities {
   onlineModelSwitch: boolean
   /** The permission mode is a launch flag, so a change requires a new process. */
   permissionModeInLaunchFlags: boolean
+  /**
+   * A2: an accepted "本次会话允许" rule survives the Provider process. True only where the Provider
+   * takes a settings allow list Scry can send again on the next launch; a Provider that keeps the rule
+   * in its own memory alone loses it when the process is recreated, so the App must not offer it.
+   */
+  sessionPermissionRules: boolean
 }
 
 export interface ProviderAdapter {

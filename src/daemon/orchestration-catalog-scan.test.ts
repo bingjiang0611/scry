@@ -210,6 +210,10 @@ it.each(['new projection', 'v5 upgrade', 'v5 pruned'])('counts after recorded tr
         ALTER TABLE orch_p_run DROP COLUMN queue_held;
         ALTER TABLE orch_p_run DROP COLUMN checkpoint_ref;
         ALTER TABLE orch_p_run DROP COLUMN rolled_back_at;
+        ALTER TABLE orch_p_run DROP COLUMN content_gap_reason;
+        ALTER TABLE orch_p_run DROP COLUMN queue_steer_state;
+        ALTER TABLE orch_p_run DROP COLUMN queue_steer_evidence;
+        DROP TABLE IF EXISTS orch_handoff_cursor;
         DROP INDEX IF EXISTS idx_orch_outbox_fifo;
         DROP INDEX IF EXISTS idx_orch_outbox_available;
         ALTER TABLE orch_p_run DROP COLUMN intent_command_id;
@@ -315,7 +319,14 @@ it('withdraws an old Pi scan row whose catalog mirror stored an empty preview', 
     store.record({ ...context, externalSessionId: nativeId })
     store.record({ ...context, externalSessionId: appId })
     expect(sink.getSession(sessionKey)?.catalog?.preview).toBe('')
-    expect(sink.getSession(appId)?.catalog?.preview).toBe('')
+    // B3: a catalog row that carries a native id is no longer created under that id, so the row is
+    // resolved through its catalog entry instead of assuming the key is the id.
+    const secondRow = sink.handle.db
+      .prepare("SELECT session_key AS key FROM orch_p_session WHERE json_extract(catalog, '$.nativeSessionId') = ?")
+      .get(appId) as { key: string } | undefined
+    expect(secondRow).toBeDefined()
+    expect(secondRow!.key).not.toBe(appId)
+    expect(sink.getSession(secondRow!.key)?.catalog?.preview).toBe('')
 
     const work = createCatalogScanWork({
       sink, homeDir, userDataDir, workspaces: () => [cwd],

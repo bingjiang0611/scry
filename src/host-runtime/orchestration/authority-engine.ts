@@ -19,7 +19,7 @@ import { canonicalJson, sha256Hex } from './canonical-json'
 import type { EventSink } from './event-sink'
 import type { Evidence } from '../../shared/turn-record-contracts'
 import { findNativeSession, scopedNativeSessionKey } from './native-session-lookup'
-import { parseLedgerIntentRouting, type ShadowCommitSample } from './shadow-routing'
+import { parseIntentRouting, type LegacyCommitSample } from './intent-routing'
 import {
   DEFAULT_PENDING_TTL_MS,
   INLINE_BODY_MAX_BYTES,
@@ -38,7 +38,7 @@ export interface AuthorityEngineOptions {
   pendingTtlMs?: number
   clock?: () => number
   resolveTurnOrdinal?: (sessionKey: string, runId: string) => number | undefined
-  onCommitTiming?: (sample: ShadowCommitSample) => void
+  onCommitTiming?: (sample: LegacyCommitSample) => void
 }
 
 export type AuthoritySubmitResult =
@@ -57,7 +57,7 @@ export class AuthorityEngine {
   readonly #pendingTtlMs: number
   readonly #clock: () => number
   readonly #resolveTurnOrdinal?: (sessionKey: string, runId: string) => number | undefined
-  readonly #onCommitTiming?: (sample: ShadowCommitSample) => void
+  readonly #onCommitTiming?: (sample: LegacyCommitSample) => void
   readonly #preparedRealCwdByRun = new Map<string, string>()
   readonly #preDispatchedRuns = new Set<string>()
 
@@ -165,15 +165,30 @@ export class AuthorityEngine {
       }
       return { early: { kind: 'duplicate', runId: legacyDup.runId, seq: legacyDup.seq } }
     }
-    const preview = parseLedgerIntentRouting(input.runId ?? 'probe', input.detail)
+    const preview = parseIntentRouting(input.runId ?? 'probe', input.detail)
     let sessionKey = preview.sessionKey
-    if (sessionKey && !preview.isConversationRun) {
+    if (preview.queueBehindRunId) {
+      // D1: a queue claim waits behind one live run, so that run owns the session. Resolving the
+      // named external id here would let the same conversation exist twice, and the entry would
+      // dispatch past the run the user actually queued behind.
+      // The App names the run by the id its trace carries (`app_run_id`); the projection keys rows by
+      // its own id. Both columns are the same run, so both are asked.
+      const target = this.sink.handle.db.prepare(
+        'SELECT session_key AS key FROM orch_p_run WHERE run_id = ? OR app_run_id = ?'
+      ).get(preview.queueBehindRunId, preview.queueBehindRunId) as { key: string | null } | undefined
+      if (target?.key) sessionKey = target.key
+    } else if (sessionKey && !preview.isConversationRun) {
       const identity = {
         sessionId: sessionKey, provider: preview.provider, profile: preview.profile,
         cwd: tryRealpath(preview.cwd) ?? preview.cwd
       }
       const session = findNativeSession(this.sink, identity)
-      sessionKey = session?.sessionKey ?? (this.sink.getSession(sessionKey) ? scopedNativeSessionKey(identity) : sessionKey)
+      // A row the host itself allocated for this conversation carries the App's session key and the
+      // provider's native id in its catalog. Re-scoping that key would record a second copy of the
+      // conversation, and a queued message would then dispatch past the run it waited behind.
+      const own = session ? undefined : this.sink.getSession(sessionKey)
+      const hostAllocated = own?.catalog?.nativeSessionId != null && own.catalog.nativeSessionId !== sessionKey
+      sessionKey = session?.sessionKey ?? (own && !hostAllocated ? scopedNativeSessionKey(identity) : sessionKey)
     }
     const epochBeforePrepare = sessionKey ? this.sink.getSessionDeleteEpoch(sessionKey) : undefined
     return { actor, hookStarted, sessionKey, epochBeforePrepare }

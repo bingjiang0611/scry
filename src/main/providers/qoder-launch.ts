@@ -133,6 +133,20 @@ export function qoderMcpLaunch(execution?: AuthorizedMcpExecution): QoderMcpLaun
     : { options: { mcpServers: {} }, dispose: () => {} }
 }
 
+/**
+ * Qoder SDK mode disables the cross-agent compatibility directory by default. Enable discovery only;
+ * Qoder's native folder trust still gates project skills.
+ *
+ * A2: an accepted "本次会话允许" rule rides the same allow list Claude uses, so a recreated process
+ * starts with the rules the user already granted instead of asking again.
+ */
+export function qoderSettings(sessionAllowRules: readonly string[] = []): Record<string, unknown> {
+  return {
+    skills: { loadFromAgentsDirectory: true },
+    ...(sessionAllowRules.length > 0 ? { permissions: { allow: [...sessionAllowRules] } } : {})
+  }
+}
+
 /** The exact CLI entry the SDK launches; identity checks must hash this same path. */
 export function qoderExecutable(): string | undefined {
   const detected = process.env.SCRY_QODERCLI_PATH?.trim() || resolveRuntimeCliBin('qoder')
@@ -146,7 +160,9 @@ export function qoderOptions(
   onExit?: (code: number | null, signal: NodeJS.Signals | null) => void,
   permissionMode: AgentPermissionMode = 'default',
   mcp: QoderMcpLaunch['options'] = { mcpServers: {} },
-  stderrTail?: QoderStderrTail
+  stderrTail?: QoderStderrTail,
+  /** A2: rules the user accepted for this session earlier; re-sent with the launch. */
+  sessionAllowRules: readonly string[] = []
 ): Record<string, unknown> {
   const executable = qoderExecutable()
   if (!executable) throw new Error('Qoder CLI 未找到')
@@ -174,9 +190,7 @@ export function qoderOptions(
     includePartialMessages: true,
     includeHookEvents: true,
     settingSources: ['user', 'project', 'local'],
-    // Qoder SDK mode disables the cross-agent compatibility directory by default.
-    // Enable discovery only; Qoder's native folder trust still gates project skills.
-    settings: { skills: { loadFromAgentsDirectory: true } },
+    settings: qoderSettings(sessionAllowRules),
     // Qoder must never discover MCP implicitly. Scry injects only the exact
     // fingerprinted configs that passed Scry's Guard and execution checks.
     strictMcpConfig: true,

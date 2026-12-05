@@ -41,6 +41,42 @@ export function recordProviderSessionReleased(
   ).run(at, reason, at, key)
 }
 
+/**
+ * F: records how far a Provider session already received its conversation. The identity is the one
+ * the production paths can name: the Provider and its native session id. `orch_provider_session.session_key`
+ * is written as NULL, so keying on it would never find the row.
+ */
+export function recordHandoffSynced(
+  db: SqliteDb,
+  input: { provider: string; nativeSessionId: string; sessionKey?: string | null; syncedThroughOrdinal: number; at?: number }
+): void {
+  const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
+  db.prepare(
+    `INSERT INTO orch_handoff_cursor (provider, native_session_id, session_key, synced_through_ordinal, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(provider, native_session_id) DO UPDATE SET
+       synced_through_ordinal = MAX(orch_handoff_cursor.synced_through_ordinal, excluded.synced_through_ordinal),
+       session_key = COALESCE(excluded.session_key, orch_handoff_cursor.session_key),
+       updated_at = excluded.updated_at`
+  ).run(input.provider, input.nativeSessionId, input.sessionKey ?? null, ordinal, input.at ?? Date.now())
+}
+
+/**
+ * F: the highest ordinal this session was already given. Both halves of the identity are required:
+ * with either missing the query would widen to other conversations of the Provider.
+ */
+export function readHandoffSynced(
+  db: SqliteDb,
+  input: { provider?: string | null; nativeSessionId?: string | null }
+): number | null {
+  if (!input.provider || !input.nativeSessionId) return null
+  const row = db.prepare(
+    'SELECT synced_through_ordinal AS synced FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?'
+  ).get(input.provider, input.nativeSessionId) as { synced: number | null } | undefined
+  const synced = row?.synced
+  return typeof synced === 'number' ? synced : null
+}
+
 export interface ProviderSessionRow {
   key: string
   provider: string

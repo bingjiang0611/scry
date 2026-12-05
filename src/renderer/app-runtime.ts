@@ -3,8 +3,8 @@ import type { ProviderId } from '@shared/provider'
 import type { useAgentSession } from './hooks/useAgentSession'
 import type { useIntegrations } from './hooks/useIntegrations'
 import type { useWorkspaceState } from './hooks/useWorkspaceState'
-import type { SessionComposerDraft, SessionPromptQueues } from './app-model'
-import { focusedRunNeedsLoading, restoreFocusedRunSelection, applySessionCapturedEffects, adoptLocalStartSessionId, migrateSessionComposerDraft, migrateSessionPromptQueue, sessionComposerDraftKey } from './app-model'
+import type { SessionComposerDraft } from './app-model'
+import { focusedRunNeedsLoading, restoreFocusedRunSelection, applySessionCapturedEffects, adoptLocalStartSessionId, migrateSessionComposerDraft, sessionComposerDraftKey } from './app-model'
 
 export interface AppRuntimeContext {
   workspace: ReturnType<typeof useWorkspaceState>
@@ -33,7 +33,6 @@ export interface AppRuntimeContext {
   migrateRightSurface: (from: string, to: string) => void
   integrations: ReturnType<typeof useIntegrations>
   setSessionDrafts: (update: (drafts: ReadonlyMap<string, SessionComposerDraft>) => ReadonlyMap<string, SessionComposerDraft>) => void
-  setSessionPromptQueues: Dispatch<SetStateAction<SessionPromptQueues>>
   loadProjects: () => void | Promise<void>
   setRunningRunIds: Dispatch<SetStateAction<ReadonlySet<string>>>
   setWaitingQuestionRunIds: Dispatch<SetStateAction<ReadonlySet<string>>>
@@ -46,7 +45,7 @@ export function useAppRuntimeEffects(context: AppRuntimeContext): void {
   const { workspace, activeRunHydrated, setActiveRunHydrated, sessionSelectionSeqRef, sessionNavigationSeqRef, draftStartPendingRef, localRunIdsRef,
     localStartsRef, localDraftOwnersRef, terminalRunIdsRef, requestChatBottom, markRunStarted, setComposerError,
     setSessionLoading, session, selectAgentRef, setSessionCacheVisible, setCwd, selectSessionId, setView, activeSessionIdRef,
-    draftContextRef, cwdRef, migrateRightSurface, integrations, setSessionDrafts, setSessionPromptQueues, loadProjects,
+    draftContextRef, cwdRef, migrateRightSurface, integrations, setSessionDrafts, loadProjects,
     setRunningRunIds, setWaitingQuestionRunIds, setQuestionKindsByRun, restoreStoredSelection } = context
 
   useEffect(() => {
@@ -106,7 +105,6 @@ export function useAppRuntimeEffects(context: AppRuntimeContext): void {
             migrateRightSurface(previousKey, capturedKey)
             integrations.migrateSessionModel(previousKey, capturedKey)
             setSessionDrafts((current) => migrateSessionComposerDraft(current, previousKey, capturedKey))
-            setSessionPromptQueues((current) => migrateSessionPromptQueue(current, previousKey, capturedKey, { runId: event.runId, externalSessionId: capturedSessionId }))
             if (draftOwner) localDraftOwnersRef.current.set(event.runId, { ...draftOwner, key: capturedKey })
           }
           if (adopted) selectSessionId(adopted)

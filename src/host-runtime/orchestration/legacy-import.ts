@@ -9,7 +9,7 @@ import {
   type LegacyRunState
 } from './legacy-ledger-reader'
 import { importSingleRun } from './legacy-import-run'
-import { parseLedgerIntentRouting } from './shadow-routing'
+import { parseIntentRouting } from './intent-routing'
 import { DEFAULT_PENDING_TTL_MS } from './types'
 import { WalCheckpointWorker } from './wal-checkpoint-worker'
 
@@ -70,7 +70,7 @@ export function importLegacyStateIncrementally(options: LegacyImportOptions): Le
       const extra: LegacyRunState[] = []
       for (const run of plan.unimportedRuns) {
         if (included.has(run.ledgerRunId)) continue
-        const routing = parseLedgerIntentRouting(run.ledgerRunId, run.detail)
+        const routing = parseIntentRouting(run.ledgerRunId, run.detail)
         if (options.extraRunIds.has(run.ledgerRunId) || options.extraRunIds.has(routing.canonicalRunId)) {
           extra.push(run)
           included.add(run.ledgerRunId)

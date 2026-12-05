@@ -197,6 +197,34 @@ export function retryableReject(reason: RetryableRejectionReason): DecisionResul
   return { kind: 'rejected', reason, sticky: false, writeReceipt: false }
 }
 
+/** D1: the head left; the host re-announces the slots behind it. */
+export function renumberedQueueEvents(
+  cmd: OrchestrationCommand,
+  removedRunId: string,
+  sessionKey: string | null,
+  view: OrchestratorReadView,
+  startIndex = 0
+): PendingOrchestrationEvent[] {
+  if (!sessionKey) return []
+  const remaining = (view.listQueuedRuns?.(sessionKey) ?? []).filter((run) => run.runId !== removedRunId)
+  const events: PendingOrchestrationEvent[] = []
+  remaining.forEach((run, index) => {
+    const position = index + 1
+    if (run.queuePosition === position) return
+    events.push(
+      makeEvent(cmd, startIndex + events.length, {
+        type: 'run.queued',
+        stream: `run:${run.runId}`,
+        sessionKey: run.sessionKey,
+        runId: run.runId,
+        cwd: run.cwd,
+        payload: { runId: run.runId, queuePosition: position, renumbered: true }
+      })
+    )
+  })
+  return events
+}
+
 export function decideRunEffectResult(
   cmd: Extract<OrchestrationCommand, { type: 'run.effect_result' }>,
   view: OrchestratorReadView
@@ -238,12 +266,14 @@ export function decideRunEffectResult(
     case 'dispatched': {
       if (!canTransitionRun(run.lifecycle, 'dispatched')) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
       events.push(makeEvent(cmd, 0, { ...common, type: 'run.dispatched', payload: { runId: run.runId } }))
+      events.push(...renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length))
       return acceptDecision(cmd, events, [], { runId: run.runId, lifecycle: 'dispatched' })
     }
     case 'admitted_and_dispatched': {
       if (!canTransitionRun(run.lifecycle, 'admitted')) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
       events.push(makeEvent(cmd, 0, { ...common, type: 'run.admitted', payload: { runId: run.runId } }))
       events.push(makeEvent(cmd, 1, { ...common, type: 'run.dispatched', payload: { runId: run.runId } }))
+      events.push(...renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length))
       return acceptDecision(cmd, events, [], { runId: run.runId, lifecycle: 'dispatched' })
     }
     case 'session_bound': {

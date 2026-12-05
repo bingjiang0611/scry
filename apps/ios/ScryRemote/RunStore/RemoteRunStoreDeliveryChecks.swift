@@ -7,6 +7,21 @@ extension RemoteRunStore {
                                        disk: RemoteHistoryCache, scope a: ExecutionTargetScope,
                                        routing: RemoteRunClient.Routing, identity: SessionIdentity,
                                        checks: inout [(String, Bool)]) async throws {
+    // D2: only a run the host bound makes the next send a queue claim, and the claim must survive
+    // the send becoming focused (the store clears the live run there) and a relaunch (the outbox is
+    // reloaded). Both are decided by the persisted routing, not by store state read afterwards.
+    let claim = RemoteRunStore.queueClaimFor
+    checks.append(("delivery.queueClaimNeedsBoundLiveRun",
+      claim(false, true, "run-live") == nil && claim(true, false, "run-live") == nil
+        && claim(true, true, nil) == nil && claim(true, true, "run-live") == "run-live"))
+    let claimPending = PendingSubmission(intentId: "queued-claim",
+      routing: RemoteRunClient.Routing(cwd: "/repo", providerId: "pi", agentProfileId: nil,
+                                       prompt: "queued", queueBehindRunId: "run-live"),
+      identity: identity)
+    let restoredClaim = try JSONDecoder().decode(PendingSubmission.self,
+      from: JSONEncoder().encode(claimPending))
+    checks.append(("delivery.queueClaimSurvivesOutboxRestore",
+      restoredClaim.routing.queueBehindRunId == "run-live"))
     let firstAttemptDirectory = directory.appendingPathComponent("delivery-first-attempt-failure")
     try Data("not-a-directory".utf8).write(to: firstAttemptDirectory)
     let firstAttempt = RemoteRunStore(connections: connections, historyDisk: disk,

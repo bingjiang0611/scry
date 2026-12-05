@@ -35,6 +35,15 @@ describe('daemon workspace start', () => {
     expect(JSON.parse(routingDetail({ prompt: 'go', providerId: 'claude', cwd: '/w' }, '/w')).workspace).toBeUndefined()
   })
 
+  // D1: the host resolves the session a queue claim waits behind from this detail, so the run id the
+  // App named has to travel with it. Leaving it out sent every claim back to `resume`, and the entry
+  // could land in a second copy of the conversation.
+  it('carries the run a queue claim waits behind', () => {
+    expect(JSON.parse(routingDetail({ ...request('/w'), dispatchMode: 'queue', queueBehindRunId: 'run-7' }, '/w')).queueBehindRunId)
+      .toBe('run-7')
+    expect(JSON.parse(routingDetail({ ...request('/w'), dispatchMode: 'queue' }, '/w')).queueBehindRunId).toBeUndefined()
+  })
+
   it('answers the registered workspace from the daemon journal and follows the run there', async () => {
     const { source } = project()
     const prepared = { operationId: selection.operationId, repositoryId: 'a'.repeat(64), cwd: '/managed/worktree',

@@ -44,6 +44,10 @@ export function page(sessionId: string): SessionHistoryPage {
 }
 Object.defineProperty(window, 'scry', { value: {
   setLegacyDiffPreviewDemand: async () => true,
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   workspaceSelection: unavailableWorkspaceSelection,
   activeRun: async () => null, activeRuns: async () => [],
   focusedRunSnapshot: async () => { recoveryReads++; update(); return null },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rollbackDecision, rollbackOutcome } from './rollback-action'
+import { checkpointSupport, rollbackDecision, rollbackOutcome } from './rollback-action'
 import { ROLLBACK_COPY } from './constants/rollback-copy'
 
 // D5: rollback overwrites a worktree, so the entry refuses with a reason instead of guessing, and a
@@ -33,5 +33,27 @@ describe('rollbackOutcome', () => {
     expect(rollbackOutcome({ error: 'econnreset' }).status).toBe('unknown')
     expect(rollbackOutcome(null).status).toBe('unknown')
     expect(rollbackOutcome({ status: 'restored!' }).status).toBe('unknown')
+  })
+})
+
+describe('D5: the host answer about a run checkpoint', () => {
+  it('reads only this run\'s own reasons as "no checkpoint"', () => {
+    expect(checkpointSupport({ available: true })).toBe(true)
+    expect(checkpointSupport({ available: false, reason: 'checkpoint_missing' })).toBe(false)
+    expect(checkpointSupport({ available: false, reason: 'checkpoint_already_rolled_back' })).toBe(false)
+  })
+
+  it('keeps an unrelated refusal or a broken answer unknown so the host still decides', () => {
+    expect(checkpointSupport({ available: false, reason: 'checkpoint_unmanaged_worktree' })).toBe('unknown')
+    expect(checkpointSupport({ available: false, reason: 'orchestration_unavailable' })).toBe('unknown')
+    expect(checkpointSupport(undefined)).toBe('unknown')
+    expect(checkpointSupport({ available: 'yes' })).toBe('unknown')
+  })
+
+  it('a run whose checkpoint the host reports missing is refused with the checkpoint reason', () => {
+    expect(rollbackDecision({ runId: 'r1', hasCheckpoint: checkpointSupport({ available: false, reason: 'checkpoint_missing' }), available: true, busy: false }))
+      .toEqual({ allowed: false, reason: ROLLBACK_COPY.noCheckpoint })
+    expect(rollbackDecision({ runId: 'r1', hasCheckpoint: checkpointSupport({ available: true }), available: true, busy: false }))
+      .toEqual({ allowed: true })
   })
 })
