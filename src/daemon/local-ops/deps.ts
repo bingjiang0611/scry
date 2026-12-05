@@ -64,6 +64,10 @@ export interface DaemonLocalEndpointDeps {
   orchestrationReader?: () => import('../../host-runtime/orchestration/native-session-lookup').SessionReader | undefined
   /** C4: the explicit "继续" is an outbox write, so its handler needs the dispatcher's pump. */
   pumpOrchestration?: () => void
+  /** D1: hold a queued entry, ask the live run, then apply its answer — two host transactions. */
+  steerQueuedRun?: (input: {
+    runId: string; liveRunId: string; messageId: string; prompt: string
+  }) => Promise<{ ok: true } | { ok: false; reason: string }>
   /** D5: checkpoint capture and rollback; the host owns the git side. */
   checkpoints?: import('../checkpoint-service').CheckpointService
   log?: (line: string) => void

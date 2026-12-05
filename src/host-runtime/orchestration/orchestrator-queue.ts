@@ -67,18 +67,19 @@ export function decideQueueRelease(
   cmd: OrchestrationCommand,
   view: OrchestratorReadView
 ): DecisionResult {
-  const payload = cmd.payload as { runId: string; reason?: string }
+  const payload = cmd.payload as { runId: string; reason?: string; clearSteer?: boolean }
   const run = view.getRun(payload.runId)
   if (!run) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
   if (run.lifecycle !== 'queued') return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
-  if (run.queueHeld !== true) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+  const steerUnknown = run.queueSteerState === 'unknown' && (cmd.payload as { clearSteer?: boolean }).clearSteer === true
+  if (run.queueHeld !== true && !steerUnknown) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
   return acceptDecision(cmd, [makeEvent(cmd, 0, {
     type: 'run.queue_released',
     stream: `run:${run.runId}`,
     sessionKey: run.sessionKey,
     runId: run.runId,
     cwd: run.cwd,
-    payload: { runId: run.runId, ...(payload.reason ? { reason: payload.reason } : {}) }
+    payload: { runId: run.runId, ...(payload.reason ? { reason: payload.reason } : {}), ...(payload.clearSteer ? { clearSteer: true } : {}) }
   })], [], null)
 }
 
@@ -147,9 +148,9 @@ export function decideQueueEdit(
 }
 
 /**
- * D1: steering a queued message is one decision, not two writes the caller orders. The queued entry is
- * cancelled in the same transaction that records the steer, so it can never be dispatched afterwards;
- * the caller then asks the live run to take the text and reports that answer as the steer's own.
+ * D1 step 1: a queued entry that is being steered is held, not cancelled. The hold keeps the
+ * dispatcher away from it while the live run decides, so a steer the Provider rejects leaves the
+ * message where it was instead of losing it.
  */
 export function decideQueueSteer(
   cmd: OrchestrationCommand,
@@ -160,41 +161,64 @@ export function decideQueueSteer(
   const live = view.getRun(payload.liveRunId)
   if (!queued || !live) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
   if (queued.lifecycle !== 'queued') return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
-  if (isTerminalRunLifecycle(live.lifecycle) || live.sessionKey !== queued.sessionKey) {
+  if (isTerminalRunLifecycle(live.lifecycle) || !live.sessionKey || live.sessionKey !== queued.sessionKey) {
     return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
   }
   return acceptDecision(cmd, [
     makeEvent(cmd, 0, {
-      type: 'run.cancelled',
+      type: 'run.queue_steering',
       stream: `run:${queued.runId}`,
       sessionKey: queued.sessionKey,
       runId: queued.runId,
       cwd: queued.cwd,
       payload: {
         runId: queued.runId,
-        reason: 'steered_to_live_run',
-        settledAt: cmd.at,
-        recoveredAt: null,
-        outcome: {
-          status: 'unavailable',
-          quality: 'unavailable',
-          source: ['host.steer'],
-          omissionReason: 'steered_before_dispatch'
-        }
-      }
-    }),
-    makeEvent(cmd, 1, {
-      type: 'run.steer_recorded',
-      stream: `run:${payload.liveRunId}`,
-      sessionKey: queued.sessionKey,
-      runId: payload.liveRunId,
-      cwd: queued.cwd,
-      payload: {
-        runId: payload.liveRunId,
-        queuedRunId: queued.runId,
+        liveRunId: payload.liveRunId,
         messageId: payload.messageId,
         promptDigest: payload.promptDigest
       }
     })
-  ], [], { runId: queued.runId, liveRunId: payload.liveRunId })
+  ], [], { runId: queued.runId, liveRunId: payload.liveRunId, state: 'pending' })
+}
+
+/**
+ * D1 step 2: the live run's own answer decides. `accepted` cancels the entry for good; `rejected`
+ * puts it back exactly where it was; `unknown` keeps it held so nothing is dispatched by accident —
+ * only the user may retry, requeue or delete it.
+ */
+export function decideQueueSteerResult(
+  cmd: OrchestrationCommand,
+  view: OrchestratorReadView
+): DecisionResult {
+  const payload = cmd.payload as { runId: string; messageId: string; outcome: 'accepted' | 'rejected' | 'unknown'; reason?: string }
+  const queued = view.getRun(payload.runId)
+  if (!queued) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+  if (queued.lifecycle !== 'queued' || !queued.queueSteerState) {
+    return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
+  }
+  const base = { stream: `run:${queued.runId}`, sessionKey: queued.sessionKey, runId: queued.runId, cwd: queued.cwd }
+  if (payload.outcome === 'accepted') {
+    return acceptDecision(cmd, [makeEvent(cmd, 0, {
+      ...base,
+      type: 'run.cancelled',
+      payload: {
+        runId: queued.runId,
+        reason: 'steered_to_live_run',
+        messageId: payload.messageId,
+        settledAt: cmd.at,
+        recoveredAt: null,
+        outcome: { status: 'unavailable', quality: 'unavailable', source: ['host.steer'], omissionReason: 'steered_before_dispatch' }
+      }
+    })], [], { runId: queued.runId, state: 'cancelled' })
+  }
+  const type = payload.outcome === 'rejected' ? 'run.queue_steer_restored' : 'run.queue_steer_unknown'
+  return acceptDecision(cmd, [makeEvent(cmd, 0, {
+    ...base,
+    type,
+    payload: {
+      runId: queued.runId,
+      messageId: payload.messageId,
+      ...(payload.reason ? { reason: payload.reason } : {})
+    }
+  })], [], { runId: queued.runId, state: payload.outcome === 'rejected' ? 'queued' : 'unknown' })
 }

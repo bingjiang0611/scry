@@ -85,6 +85,8 @@ export interface RunCheckpointForgottenPayload {
 export interface RunReleaseQueuePayload {
   runId: string
   reason?: string
+  /** D1: releasing an entry whose steer receipt was unknown also clears that state. */
+  clearSteer?: boolean
 }
 
 /**
@@ -107,6 +109,13 @@ export interface RunQueueSteerPayload {
   liveRunId: string
   messageId: string
   promptDigest: string
+}
+
+export interface RunQueueSteerResultPayload {
+  runId: string
+  messageId: string
+  outcome: 'accepted' | 'rejected' | 'unknown'
+  reason?: string
 }
 
 export interface RunQueueEditPayload {
@@ -284,6 +293,7 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'run.queue_reorder'; payload: RunQueueReorderPayload })
   | (BaseCommand & { type: 'run.queue_edit'; payload: RunQueueEditPayload })
   | (BaseCommand & { type: 'run.queue_steer'; payload: RunQueueSteerPayload })
+  | (BaseCommand & { type: 'run.queue_steer_result'; payload: RunQueueSteerResultPayload })
   | (BaseCommand & { type: 'session.stop_subtasks'; payload: SessionStopSubtasksPayload })
   | (BaseCommand & { type: 'run.effect_result'; payload: RunEffectResultPayload })
   | (BaseCommand & { type: 'turn.record_delivery'; payload: TurnRecordDeliveryPayload })

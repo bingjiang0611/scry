@@ -5,20 +5,15 @@ import { join } from 'node:path'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import { EventSink } from './event-sink'
 import { claimNextEffect } from './effect-outbox'
+import { sessionQueueBlocksDispatch } from '../../daemon/orchestration-dispatch-queue'
 import type { OrchestrationCommand } from './orchestrator-commands'
 
 const PEER_A = `peer:${'a'.repeat(64)}`
 
 function submit(input: { commandId: string; runId: string; claimMode: 'immediate' | 'queued' }): OrchestrationCommand {
   const payload = {
-    runId: input.runId,
-    sessionKey: 'sess-d1',
-    provider: 'claude' as const,
-    profile: 'default',
-    cwd: '/tmp/ws',
-    promptPreview: 'queued turn',
-    claimMode: input.claimMode,
-    leaseOwner: 'daemon-1'
+    runId: input.runId, sessionKey: 'sess-d1', provider: 'claude' as const, profile: 'default', cwd: '/tmp/ws',
+    promptPreview: 'queued turn', claimMode: input.claimMode, leaseOwner: 'daemon-1'
   }
   return {
     type: 'run.submit', commandId: input.commandId, actor: PEER_A, scope: 'local', at: 1_700_000_000_000,
@@ -34,44 +29,115 @@ function effect(commandId: string, runId: string, step: 'settled' | 'dispatched'
   }
 }
 
-// D1: steering a queued message is one decision. The entry leaves the queue in the same transaction
-// that records the steer, so it can never be dispatched afterwards — that is the difference between
-// moving a message and sending it twice.
-it('D1: a steered queued entry is cancelled with the steer and never dispatched', () => {
+function command(input: { type: 'run.queue_steer' | 'run.queue_steer_result' | 'run.release_queue'; commandId: string; payload: Record<string, unknown>; at?: number }): OrchestrationCommand {
+  return {
+    type: input.type, commandId: input.commandId, actor: PEER_A, scope: 'local', at: input.at ?? 1_700_000_000_100,
+    payload: input.payload, payloadSha256: sha256Hex(canonicalJson(input.payload))
+  } as unknown as OrchestrationCommand
+}
+
+function liveQueue(sink: EventSink): void {
+  expect(sink.execute(submit({ commandId: `live-${Math.random()}`, runId: 'run-live', claimMode: 'immediate' })).kind).toBe('accepted')
+}
+
+function withSink(body: (sink: EventSink) => void): void {
   const userData = mkdtempSync(join(tmpdir(), 'scry-d1-steer-'))
   try {
     const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
-    try {
-      expect(sink.execute(submit({ commandId: 's1', runId: 'run-live', claimMode: 'immediate' })).kind).toBe('accepted')
-      expect(sink.execute(effect('s-dispatch', 'run-live', 'dispatched', 1_700_000_000_010)).kind).toBe('accepted')
-      expect(sink.execute(submit({ commandId: 's2', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
-      const payload = { runId: 'run-queued', liveRunId: 'run-live', messageId: 'msg-1', promptDigest: 'a'.repeat(64) }
-      const steered = sink.execute({
-        type: 'run.queue_steer', commandId: 's3', actor: PEER_A, scope: 'local', at: 1_700_000_000_100,
-        payload, payloadSha256: sha256Hex(canonicalJson(payload))
-      })
-      expect(steered.kind).toBe('accepted')
-      expect(sink.getRun('run-queued')?.lifecycle).toBe('cancelled')
-      const events = sink.listEvents().filter((event) => event.runId === 'run-queued').map((event) => event.type)
-      expect(events).toContain('run.cancelled')
-      expect(events).not.toContain('run.dispatched')
-      // The start effect can never come back and dispatch a run that was steered instead: the row is
-      // no longer pending, so no claim can pick it up.
-      const row = sink.handle.db
-        .prepare("SELECT state, last_error AS reason FROM orch_outbox WHERE run_id = 'run-queued'")
-        .get() as { state: string; reason: string | null }
-      expect(row.state).not.toBe('pending')
-      const cancelled = sink.listEvents().find((event) => event.type === 'run.cancelled' && event.runId === 'run-queued')
-      expect(cancelled?.payload).toMatchObject({ reason: 'steered_to_live_run' })
-      const claimed = claimNextEffect({ db: sink.handle.db, owner: 'daemon-1', now: 1_700_000_000_300 })
-      expect(claimed.effect?.runId).not.toBe('run-queued')
-      // The steer itself is recorded against the live run, with the message it carried.
-      expect(sink.listEvents().some((event) => event.type === 'run.steer_recorded' && event.runId === 'run-live')).toBe(true)
-      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
-    } finally {
-      sink.close()
-    }
+    try { body(sink) } finally { sink.close() }
   } finally {
     rmSync(userData, { recursive: true, force: true })
   }
+}
+
+const steer = (sink: EventSink, commandId = 'steer-1') => sink.execute(command({
+  type: 'run.queue_steer', commandId,
+  payload: { runId: 'run-queued', liveRunId: 'run-live', messageId: 'msg-1', promptDigest: 'a'.repeat(64) }
+}))
+const result = (sink: EventSink, outcome: 'accepted' | 'rejected' | 'unknown', commandId = `res-${outcome}`) =>
+  sink.execute(command({ type: 'run.queue_steer_result', commandId, payload: { runId: 'run-queued', messageId: 'msg-1', outcome } }))
+
+/**
+ * D1: steering a queued message is two host decisions, not one. Step 1 only holds the entry (and
+ * refuses when the Provider cannot steer); step 2 applies the live run's own answer. A steer that is
+ * refused must leave the message exactly where it was, and an unknown receipt must never dispatch it.
+ */
+it('D1: the first step only holds the entry and keeps it out of dispatch', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
+    expect(steer(sink).kind).toBe('accepted')
+    expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queueSteerState: 'pending', queueHeld: true })
+    // Held means the dispatcher defers it rather than running it behind the live run.
+    expect(sessionQueueBlocksDispatch(sink, 'run-queued')).toBe(true)
+    expect(sink.getRun('run-queued')?.queuePosition).toBe(1)
+  })
+})
+
+it('D1: a refused steer puts the entry back in its original place and lets it run again', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(sink.execute(submit({ commandId: 'q2', runId: 'run-other', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(steer(sink).kind).toBe('accepted')
+    expect(sink.getRun('run-queued')).toMatchObject({ queueSteerState: 'pending', queuePosition: 1 })
+    expect(result(sink, 'rejected').kind).toBe('accepted')
+    expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
+    expect(sink.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
+    expect(sink.getRun('run-queued')?.queueHeld ?? false).toBe(false)
+    // It is dispatchable again: nothing was cancelled and nothing was lost.
+    expect(sessionQueueBlocksDispatch(sink, 'run-queued')).toBe(true)
+    expect(sink.getRun('run-queued')?.lifecycle).toBe('queued')
+  })
+})
+
+it('D1: an unknown receipt keeps the entry held and it is never dispatched', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(steer(sink).kind).toBe('accepted')
+    expect(result(sink, 'unknown').kind).toBe('accepted')
+    expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queueSteerState: 'unknown', queueHeld: true })
+    expect(sessionQueueBlocksDispatch(sink, 'run-queued')).toBe(true)
+    expect(sink.getRun('run-queued')?.lifecycle).not.toBe('dispatched')
+    // Only the user can move it: releasing it with clearSteer puts it back in the queue.
+    expect(sink.execute(command({
+      type: 'run.release_queue', commandId: 'release-1', payload: { runId: 'run-queued', clearSteer: true }
+    })).kind).toBe('accepted')
+    expect(sink.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
+    expect(sink.getRun('run-queued')?.lifecycle).toBe('queued')
+  })
+})
+
+it('D1: an accepted steer cancels the entry and it is never dispatched a second time', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(steer(sink).kind).toBe('accepted')
+    expect(result(sink, 'accepted').kind).toBe('accepted')
+    expect(sink.getRun('run-queued')?.lifecycle).toBe('cancelled')
+    const cancelled = sink.listEvents().find((event) => event.type === 'run.cancelled' && event.runId === 'run-queued')
+    expect(cancelled?.payload).toMatchObject({ reason: 'steered_to_live_run' })
+    const row = sink.handle.db
+      .prepare("SELECT state FROM orch_outbox WHERE run_id = 'run-queued'")
+      .get() as { state: string }
+    expect(row.state).not.toBe('pending')
+    expect(claimNextEffect({ db: sink.handle.db, owner: 'daemon-1', now: 1_700_000_000_300 }).effect?.runId)
+      .not.toBe('run-queued')
+    expect(sink.listEvents().filter((event) => event.type === 'run.cancelled' && event.runId === 'run-queued')).toHaveLength(1)
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  })
+})
+
+it('D1: a steer for a run that is not queued changes nothing', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(sink.execute(effect('dispatch-queued', 'run-queued', 'dispatched', 1_700_000_000_200)).kind).toBe('accepted')
+    const rejected = steer(sink, 'steer-late')
+    expect(rejected.kind).toBe('rejected')
+    expect(sink.getRun('run-queued')?.lifecycle).toBe('dispatched')
+    expect(sink.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
+  })
 })

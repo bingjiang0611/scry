@@ -4,6 +4,7 @@ import type { AgentDataUpdated } from '../shared/runtime'
 import { configureStorage, initDb } from '../main/db'
 import { createSessionState, createMirrorSessionTranscript } from '../main/bootstrap/session-state'
 import { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
+import { createQueuedSteer } from './queued-steer'
 import { createSessionCatalog } from '../main/bootstrap/session-catalog'
 import { readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 import { createPiProfileRuntime } from '../main/bootstrap/pi-profiles'
@@ -295,6 +296,10 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       isPackaged: options.isPackaged,
       sourceControl, checkpoints, providerDiscovery,
       orchestrationReader: () => userDataAuthority,
+      steerQueuedRun: createQueuedSteer({
+        sink: () => userDataAuthority,
+        run: (runId) => pipeline.runs.get(runId)
+      }),
       pumpOrchestration: () => remoteHostService?.controller.pump(),
       executionTargetBridge: targetBridge.localHandlers,
       hostAdmin,

@@ -49,6 +49,24 @@ export function applyQueueEvent(db: Database.Database, event: OrchestrationEvent
     }
     return true
   }
+  if (event.type === 'run.queue_steering') {
+    // D1: the entry stays queued but is held, so the dispatcher cannot take it while the live run
+    // decides. Its slot is kept: a rejected steer puts it back where the user saw it.
+    db.prepare("UPDATE orch_p_run SET queue_steer_state = 'pending', queue_held = 1, rev_seq = ? WHERE run_id = ?")
+      .run(event.seq, event.runId)
+    return true
+  }
+  if (event.type === 'run.queue_steer_restored') {
+    db.prepare('UPDATE orch_p_run SET queue_steer_state = NULL, queue_held = 0, rev_seq = ? WHERE run_id = ?')
+      .run(event.seq, event.runId)
+    return true
+  }
+  if (event.type === 'run.queue_steer_unknown') {
+    // Unknown is not success and not failure: the entry stays held so nothing dispatches it.
+    db.prepare("UPDATE orch_p_run SET queue_steer_state = 'unknown', queue_held = 1, rev_seq = ? WHERE run_id = ?")
+      .run(event.seq, event.runId)
+    return true
+  }
   if (event.type === 'run.queue_held') {
     db.prepare('UPDATE orch_p_run SET queue_held = 1, rev_seq = ? WHERE run_id = ?').run(event.seq, event.runId)
     return true
@@ -56,7 +74,8 @@ export function applyQueueEvent(db: Database.Database, event: OrchestrationEvent
   if (event.type === 'run.queue_released') {
     // Releasing clears the hold only: the entry keeps its slot, because it has not moved in the queue —
     // the user just allowed it to go. Clearing the position would send it to the back of the panel.
-    db.prepare('UPDATE orch_p_run SET queue_held = 0, rev_seq = ? WHERE run_id = ?').run(event.seq, event.runId)
+    db.prepare('UPDATE orch_p_run SET queue_held = 0, queue_steer_state = NULL, rev_seq = ? WHERE run_id = ?')
+      .run(event.seq, event.runId)
     return true
   }
   return false

@@ -46,7 +46,9 @@ export type OrchestrationEventType =
   | 'run.intent_recorded'
   | 'run.queued'
   | 'run.queue_edited'
-  | 'run.steer_recorded'
+  | 'run.queue_steering'
+  | 'run.queue_steer_restored'
+  | 'run.queue_steer_unknown'
   | 'run.queue_released'
   | 'run.queue_held'
   | 'run.admitted'
@@ -89,7 +91,9 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'run.admitted',
   'run.queued',
   'run.queue_edited',
-  'run.steer_recorded',
+  'run.queue_steering',
+  'run.queue_steer_restored',
+  'run.queue_steer_unknown',
   'run.queue_held',
   'run.queue_released',
   'run.dispatched',
@@ -283,6 +287,8 @@ export interface RunProjectionRow {
   rolledBackAt?: number | null
   /** A3: why this run's captured content is partial, when the App reported a gap. */
   contentGapReason?: string | null
+  /** D1: `pending` / `unknown` while a queued entry is being steered; absent when it is a plain queue entry. */
+  queueSteerState?: 'pending' | 'unknown' | null
 }
 
 export interface InteractionProjectionRow {

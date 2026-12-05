@@ -93,7 +93,8 @@ export function mapRunRow(row: Record<string, unknown>): RunProjectionRow {
     ...(row.queue_held ? { queueHeld: true } : {}),
     checkpointRef: (row.checkpoint_ref as string | null) ?? null,
     rolledBackAt: row.rolled_back_at === null || row.rolled_back_at === undefined ? null : Number(row.rolled_back_at),
-    contentGapReason: (row.content_gap_reason as string | null) ?? null
+    contentGapReason: (row.content_gap_reason as string | null) ?? null,
+    queueSteerState: (row.queue_steer_state as 'pending' | 'unknown' | null) ?? null
   }
 }
 

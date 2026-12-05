@@ -211,6 +211,8 @@ it.each(['new projection', 'v5 upgrade', 'v5 pruned'])('counts after recorded tr
         ALTER TABLE orch_p_run DROP COLUMN checkpoint_ref;
         ALTER TABLE orch_p_run DROP COLUMN rolled_back_at;
         ALTER TABLE orch_p_run DROP COLUMN content_gap_reason;
+        ALTER TABLE orch_p_run DROP COLUMN queue_steer_state;
+        DROP TABLE IF EXISTS orch_handoff_cursor;
         DROP INDEX IF EXISTS idx_orch_outbox_fifo;
         DROP INDEX IF EXISTS idx_orch_outbox_available;
         ALTER TABLE orch_p_run DROP COLUMN intent_command_id;
