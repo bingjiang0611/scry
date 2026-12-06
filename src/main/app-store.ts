@@ -18,6 +18,7 @@ import {
   writeAtomic,
   writeJsonRecoverable
 } from './recoverable-json-store'
+import { withFileLock } from './catalog-file-lock'
 
 export function readHead(fp: string, bytes = 65536): string {
   try {
@@ -160,31 +161,24 @@ export function createAppSessionStore(
     cached = read.health.source === 'primary' ? { sessions, primaryKey: key } : undefined
     return clone(sessions)
   }
-  // The App and the daemon both own this file. Each write is read → mutate → write back, and the
-  // mirror hook in between is slow enough for the other process to land a row first, so the file key
-  // is compared again before writing: when it moved, the mutation runs on the newer rows instead of
-  // overwriting them. The window is narrowed, not closed: an explicit removal and the final attempt
-  // still write without that comparison.
-  const applyMutation = (mutate: (list: AppSession[]) => void, attempts = 4): void => {
+  // Other processes wait on the file lock; a write nested inside the mirror hook of this process
+  // re-enters it, so a moved file key means the mutation is redone on the newer rows.
+  const applyMutation = (mutate: (list: AppSession[]) => void, attempts = 8): void => withFileLock(file, () => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const key = primaryKey()
       const current = load()
       const list = clone(current)
       mutate(list)
-      // Keep activity timestamps meaningful. Only exact normalized content is a
-      // no-op; later notifications with a different timestamp still persist.
       if (lastHealth.source === 'primary' && JSON.stringify(normalize(list)) === JSON.stringify(current)) return
       beforeMirrorWrite?.(current, normalize(list))
-      if (primaryKey() !== key && attempt < attempts - 1) continue
+      if (primaryKey() !== key) continue
       writeJsonRecoverable(file, list, isAppSessionArray, lastHealth.status === 'ready' ? current : undefined)
-      // Caching the list under the key read *after* the write would pin this snapshot to a file the
-      // other process just changed, and every later load would serve rows that file no longer has.
-      // Dropping the cache costs one small parse and keeps reads equal to what is on disk.
       cached = undefined
       lastHealth = { status: 'ready', source: 'primary' }
       return
     }
-  }
+    throw new Error('catalog_write_contended')
+  })
   const save = (list: AppSession[]): void => applyMutation((rows) => { rows.splice(0, rows.length, ...clone(list)) })
   const health = (): CatalogHealth => {
     try { load() } catch { /* return the captured unavailable state */ }
@@ -411,16 +405,22 @@ export function createAppSessionStore(
     ))
   )
 
-  const remove = (args: AppSessionRef): void => {
-    const previous = load()
-    const next = previous.filter((session) => !matchesRef(session, args))
-    beforeMirrorWrite?.(previous, next)
-    // Write the deletion tombstone to fallback first. If primary then fails, its old entry remains retryable.
-    writeAtomic(`${file}.bak`, next)
-    writeAtomic(file, next)
-    cached = undefined
-    lastHealth = { status: 'ready', source: 'primary' }
-  }
+  const remove = (args: AppSessionRef, attempts = 8): void => withFileLock(file, () => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const key = primaryKey()
+      const previous = load()
+      const next = previous.filter((session) => !matchesRef(session, args))
+      beforeMirrorWrite?.(previous, next)
+      if (primaryKey() !== key) continue
+      // Write the deletion tombstone to fallback first. If primary then fails, its old entry remains retryable.
+      writeAtomic(`${file}.bak`, next)
+      writeAtomic(file, next)
+      cached = undefined
+      lastHealth = { status: 'ready', source: 'primary' }
+      return
+    }
+    throw new Error('catalog_write_contended')
+  })
 
   return {
     load,
