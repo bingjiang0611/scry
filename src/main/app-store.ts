@@ -177,7 +177,7 @@ export function createAppSessionStore(
       lastHealth = { status: 'ready', source: 'primary' }
       return
     }
-    throw new Error('catalog_write_contended')
+    throw new Error(`catalog_write_contended: file changed during each of ${attempts} mirror writes`)
   })
   const save = (list: AppSession[]): void => applyMutation((rows) => { rows.splice(0, rows.length, ...clone(list)) })
   const health = (): CatalogHealth => {
@@ -419,7 +419,7 @@ export function createAppSessionStore(
       lastHealth = { status: 'ready', source: 'primary' }
       return
     }
-    throw new Error('catalog_write_contended')
+    throw new Error(`catalog_write_contended: file changed during each of ${attempts} mirror removals`)
   })
 
   return {

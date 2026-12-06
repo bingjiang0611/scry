@@ -86,9 +86,11 @@ export function withFileLock<T>(file: string, run: () => T, options: FileLockOpt
   const deadline = now() + timeoutMs
   let pause = 1
   while (!tryCreate(lockPath, token)) {
-    if (now() >= deadline) throw new Error(`catalog_lock_timeout: ${lockPath}`)
     const owner = readOwner(lockPath)
     const age = lockAge(lockPath, now())
+    if (now() >= deadline) {
+      throw new Error(`catalog_lock_timeout: ${lockPath} owner=${owner?.pid ?? 'unreadable'} age=${age === undefined ? 'gone' : Math.round(age)}ms`)
+    }
     const abandoned = owner?.pid !== undefined
       ? owner.pid === process.pid || !ownerAlive(owner.pid)
       : age !== undefined && age > UNREADABLE_GRACE_MS
