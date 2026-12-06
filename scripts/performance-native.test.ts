@@ -117,6 +117,23 @@ describe('same-artifact diagnostic identity', () => {
     }])
   })
 
+  it('compares the twelve history samples by median and holds their maximum to the absolute cap', () => {
+    const baseline = report()
+    const candidate = structuredClone(baseline)
+    const regressed = () => compareNative(baseline, candidate).rows.filter(row => row.status === 'regressed')
+    const samples = candidate.results.short.samples
+    // Five stalled samples of twelve leave the median at the fixture's 40 ms.
+    for (const sample of samples.slice(0, 5)) sample.nativeOpenMs = 480
+    expect(regressed()).toEqual([])
+    samples[4].nativeOpenMs = 501
+    expect(regressed()).toEqual([{ scenario: 'short', metric: 'nativeOpenMs.fixtureMax', baseline: 40, candidate: 501, ceiling: 500, status: 'regressed' }])
+    // With a 40 ms baseline the median ceiling is 40 + max(50, 20) = 90 ms.
+    for (const sample of samples) sample.nativeOpenMs = 90
+    expect(regressed()).toEqual([])
+    for (const sample of samples) sample.nativeOpenMs = 91
+    expect(regressed()).toEqual([{ scenario: 'short', metric: 'nativeOpenMs.fixtureMedian', baseline: 40, candidate: 91, ceiling: 90, status: 'regressed' }])
+  })
+
   it('rejects a different revision, environment, harness, driver or compiled artifact', () => {
     const changes: Array<(value: ReturnType<typeof report>) => void> = [
       value => { value.revision = 'other' },
