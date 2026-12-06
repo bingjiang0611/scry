@@ -27,6 +27,10 @@ document.addEventListener('keyup', (event) => {
 const agents = [{ id: 'pi:rotom', name: 'Pi · Rotom', path: '/fixture/pi', bin: 'pi', health: { state: 'ready', transport: 'rpc' } }]
 const noopSubscribe = () => () => {}
 Object.defineProperty(window, 'scry', { value: {
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   setLegacyDiffPreviewDemand: async () => true,
   hostQueue: async () => ({ resolved: true, entries: [] }),
   restartNote: async () => ({ resolved: true, pending: false }),

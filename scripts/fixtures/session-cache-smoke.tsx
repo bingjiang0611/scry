@@ -43,6 +43,10 @@ export function page(sessionId: string): SessionHistoryPage {
     offset: 0, totalTurns: 1, hasOlder: false, completeness: 'complete' }
 }
 Object.defineProperty(window, 'scry', { value: {
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   setLegacyDiffPreviewDemand: async () => true,
   hostQueue: async () => ({ resolved: true, entries: [] }),
   restartNote: async () => ({ resolved: true, pending: false }),

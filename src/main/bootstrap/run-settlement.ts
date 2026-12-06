@@ -85,6 +85,8 @@ export type RunSettlementDeps = {
   scopedSessionKey: (sessionId: string) => string
   recordingRecoveryHint: string
   getObservedSessionId: () => string | undefined
+  /** Publish this run's catalog row; idempotent, and called before the run stops being unsettled. */
+  recordCatalogRow: () => void
   resume: string | undefined
   piRunDiagnostics: PiRunDiagnostics
   lifecycle: {
@@ -190,6 +192,7 @@ async function finalizeSettledRun(deps: RunSettlementDeps): Promise<void> {
     if (!runState.providerSettled) deps.onProviderSettled()
     deps.firstTracePerf.finish(undefined, interrupted ? 'cancelled' : 'unavailable')
     deps.firstTextPerf.finish(undefined, interrupted ? 'cancelled' : 'unavailable')
+    deps.recordCatalogRow()
     lifecycle.runStopLifecycle.settle(deps.runId)
     lifecycle.userQuestionBroker.cancelRun(deps.runId)
     lifecycle.clearDiffPreviewDemand()

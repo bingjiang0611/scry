@@ -92,6 +92,10 @@ const subscribe = <T,>(listeners: Set<T>) => (callback: T) => { listeners.add(ca
 const noopSubscribe = () => () => {}
 const agents = [{ id: 'claude', name: 'Claude Code', path: '/fixture/claude', bin: 'claude', health: { state: 'ready', transport: 'sdk' } }]
 Object.defineProperty(window, 'scry', { value: {
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   setLegacyDiffPreviewDemand: async () => true,
   hostQueue: async () => ({ resolved: true, entries: [] }),
   restartNote: async () => ({ resolved: true, pending: false }),

@@ -47,6 +47,10 @@ const projects = [
 ]
 const noopSubscribe = () => () => {}
 Object.defineProperty(window, 'scry', { value: {
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   setLegacyDiffPreviewDemand: async () => true,
   hostQueue: async () => ({ resolved: true, entries: [] }),
   restartNote: async () => ({ resolved: true, pending: false }),

@@ -169,7 +169,6 @@ export interface RunEffectResultPayload {
   evidence?: string[]
   outcome?: Evidence<string>
   delivery?: Exclude<TurnDeliveryState, 'pending'>
-  gapReason?: 'output_capture_failed' | 'history_capture_failed'
   settledAt?: number | null
   recoveredAt?: number | null
   historicalBackfill?: boolean

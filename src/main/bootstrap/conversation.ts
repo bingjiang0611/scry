@@ -55,10 +55,24 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
     source.cwd = resolveKnownProjectDirectory(source.cwd)
     return contextAdmission.run(providerContextKey(source.providerId, source.cwd, source.agentProfileId), async () => {
       await getStartupManagedRecovery()
+      // A run that is still executing owns the session and its evidence, whether or not the App
+      // has published the catalog row for it yet: report that state first so a caller retries on
+      // convergence instead of reading "not a registered App session" for a session it just ran.
+      if (getRuns().unsettledStates().some(run => run.providerId === source.providerId && run.agentProfileId === source.agentProfileId && run.cwd === source.cwd)) {
+        throw new Error('源 Provider 仍在执行、保存证据或删除；请等待收敛后迁移')
+      }
       const catalog = appSessionStore().load().find(session => session.providerId === source.providerId &&
         session.agentProfileId === source.agentProfileId && session.cwd === source.cwd &&
         (session.externalSessionId === source.externalSessionId || session.sessionId === source.externalSessionId))
-      if (!catalog) throw new Error('迁移源不属于已登记的 App 会话')
+      if (!catalog) {
+        // The App list and this lookup disagreed; the searched scope is the only way to tell later
+        // which reader was ahead.
+        console.warn('[scry] adoption source missing from the App catalog:', JSON.stringify({
+          providerId: source.providerId, agentProfileId: source.agentProfileId ?? null,
+          cwd: source.cwd, externalSessionId: source.externalSessionId
+        }))
+        throw new Error('迁移源不属于已登记的 App 会话')
+      }
       source.externalSessionId = catalog.externalSessionId ?? catalog.sessionId
       const reservations = [source.externalSessionId, catalog.sessionId, catalog.runId].filter((id): id is string => Boolean(id))
         .map(id => providerSessionKey(source.providerId, source.cwd, id))
@@ -81,9 +95,8 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
           return adopted
         }
         await assertLegacyConversationWriteAllowed({ ...source, nativeSessionId: source.externalSessionId })
-        if (getRuns().unsettledStates().some(run => run.providerId === source.providerId && run.agentProfileId === source.agentProfileId && run.cwd === source.cwd) ||
-          [source.externalSessionId, catalog.sessionId, catalog.runId].some(id => id && deletingSessions.has(providerSessionKey(source.providerId, source.cwd, id)))) {
-          throw new Error('源 Provider 仍在执行、保存证据或删除；请等待收敛后迁移')
+        if ([source.externalSessionId, catalog.sessionId, catalog.runId].some(id => id && deletingSessions.has(providerSessionKey(source.providerId, source.cwd, id)))) {
+          throw new Error('源会话正在删除；请等待收敛后迁移')
         }
         const prepared = await prepareConversationAdoption(appUserDataDir, source, catalog, requireHandoff)
         if (fingerprint === undefined) return prepared.preview
