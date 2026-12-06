@@ -51,6 +51,59 @@ export function observeComposer(prompt, mode) {
     state.terminalAt = performance.now()
   })
   const offError = window.scry.onError(event => state.errors.push(event.message))
+  // Failure diagnostics, reported only through a timeout error: a visibleReadyAt timeout says the
+  // reply never reached the viewport but not why. While the reply is not yet visible, capture the
+  // transcript when the run is done and 200/500/1000/3000 ms after the composer settles, so a run
+  // that ends on a half-rebuilt transcript shows whether it converged. Samples never carry this.
+  const settledOffsets = [200, 500, 1000, 3000]
+  const box = rect => rect && ({ top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right), height: Math.round(rect.height) })
+  const diagnose = (turn, expected) => {
+    const chat = document.querySelector('.chat-transcript')
+    const all = [...document.querySelectorAll('.transcript-turn')]
+    const models = turn ? [...turn.querySelectorAll('.model-text')] : []
+    let foundNode = false
+    let inViewport = false
+    let textRect = null
+    let hit = null
+    for (const element of models) {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      let node
+      while ((node = walker.nextNode())) {
+        const index = node.textContent.indexOf(expected)
+        if (index < 0) continue
+        foundNode = true
+        const range = document.createRange()
+        range.setStart(node, index); range.setEnd(node, index + expected.length)
+        const rects = [...range.getClientRects()]
+        textRect ??= box(rects[0])
+        for (const rect of rects) {
+          const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right)
+          const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom)
+          if (right > left && bottom > top) inViewport = true
+        }
+        const rect = rects[0]
+        if (rect) {
+          const point = document.elementFromPoint((Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2, (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2)
+          hit = point && { tag: point.tagName, className: String(point.className).slice(0, 80), insideModelText: element.contains(point) }
+        }
+        break
+      }
+    }
+    return {
+      prompt, innerWidth, innerHeight,
+      chat: chat && { scrollTop: Math.round(chat.scrollTop), scrollHeight: chat.scrollHeight, clientHeight: chat.clientHeight,
+        bottomDistance: Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight),
+        rect: box(chat.getBoundingClientRect()), ariaBusy: chat.getAttribute('aria-busy') },
+      turns: all.length, turnFound: Boolean(turn), turnVirtualized: turn?.dataset.virtualized ?? null,
+      turnChildren: turn ? turn.children.length : 0, turnRect: box(turn?.getBoundingClientRect()),
+      lastTurnId: all.at(-1)?.dataset.runId ?? null, lastTurnLabel: all.at(-1)?.getAttribute('aria-label') ?? null,
+      modelTexts: models.length, foundNode, inViewport, textRect, hit,
+      bodyHasText: document.body.innerText.includes(expected),
+      historyBanner: document.querySelector('.history-window-range')?.textContent ?? null,
+      textareaDisabled: Boolean(document.querySelector('textarea')?.disabled),
+      stopButton: Boolean(document.querySelector('button.run-status-stop')), at: Math.round(performance.now() - state.sendAt)
+    }
+  }
   let frame
   const inspect = () => {
     const turn = [...document.querySelectorAll('.transcript-turn')].find(element => element.dataset.runId === state.runId)
@@ -75,6 +128,11 @@ export function observeComposer(prompt, mode) {
     state.visibleFrames = visible ? state.visibleFrames + 1 : 0
     if (visible) state.firstVisibleAt ??= performance.now()
     if (state.visibleFrames >= 2) state.visibleReadyAt ??= performance.now()
+    if (state.done && !state.visibleReadyAt) {
+      state.diag ??= { done: diagnose(turn, expected), afterSettled: [] }
+      const due = state.settledVisibleAt === undefined ? undefined : settledOffsets[state.diag.afterSettled.length]
+      if (due !== undefined && performance.now() - state.settledVisibleAt >= due) state.diag.afterSettled.push({ offsetMs: due, ...diagnose(turn, expected) })
+    }
     const stop = document.querySelector('button.run-status-stop')
     if (stop && !stop.disabled && (mode === 'stop-visible' ? state.visibleReadyAt : state.nativeTurnPending)) state.stopReadyAt ??= performance.now()
     const settled = state.done && !document.querySelector('button.run-status-stop') && !document.querySelector('textarea').disabled
