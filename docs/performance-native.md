@@ -108,3 +108,17 @@ CI 的 baseline/candidate 均经同一冻结版本的 `timing-run.mjs` 及其 `t
 Node 侧的同日证据相同：`startup.recovery` 七批中六批为 1.2–1.35ms、一批 5.4ms，工作量计数始终是 4 个文件；同产物重测没有这一尖峰。原先固定余量只有 2ms，单次调度或缺页尖峰就会让 p95 判错。经同一维护者批准，固定余量提高为 10ms（仍受每场景绝对上限约束，且只在基线低于 10ms 时起作用）；11.4ms 上限与 12ms 失败由单元测试固定。计数器仍是主门禁。
 
 2026-10-30 的 [CI 41045559281](https://github.com/bingjiang0611/scry/actions/runs/41045559281) 有 29 个相关计时行超出比较门槛；其中 paged 首次 complete 的 start receipt 为 428ms、terminal 为 688ms。与上一轮相比，同一 baseline 产物的 short-heavy startup 也从约 1064ms 变为 3843ms。这证明存在明显波动，但没有证明宿主争用、GC 或排除 App 瓶颈；不能把下一次绿灯当作本次问题已修复。新增的是归因证据，不是性能修复，门禁算法与固定负载不变。
+
+### 托管 runner 上的 native 结果改为参考（2026-12）
+
+托管的 3 核 macOS runner 在整个测量期间负载持续 12–21（每个分片都标 `highLoad: true`）。#278 那次 CI 只改了测量脚本，候选与基线是同一份 App 代码，仍有 3 行超限：两行 `fixtureMax` 单次卡顿撞上绝对上限（525.6 > 500、359.9 > 300），一行六次中位数翻倍（248.4 → 502.1，上限 498.4）。换统计量能减少误报，但不能让这台机器给出可信的结论。
+
+经维护者决定：`Performance Check` 仍要求 `native` 跑完，并把成功或失败如实报告到 PR 评论和产物；但 `native` 的失败不再阻塞合并。被取消、被跳过或没跑都不算通过，这样“没测”不会被当成“通过”。门限、统计量、样本数、工作量和绝对上限一律不变。
+
+native 验收改在专用 Mac（mac2）上手动执行，比较器、阈值与托管 job 完全相同：
+
+```bash
+scripts/performance-native-local.sh <baseline-ref> [candidate-ref] [output-dir]
+```
+
+脚本建立两个临时 worktree，把候选的冻结 harness 复制进 baseline，按场景交替测量，再 combine 和 compare。报告写到 `output-dir/report.md`，退出码与比较结果一致。测量前保持机器空闲；`revisions.txt` 和每个分片的 `*-timing.log` 记录了版本与机器负载，随验收结论一起保留。改动 native harness、App 启动、历史打开或发送/停止路径的 PR，合并前附上这份本地报告。托管 job 的结果只作参考，不能替代本地报告。
