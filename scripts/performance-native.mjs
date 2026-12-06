@@ -68,7 +68,10 @@ const p95 = values => [...values].sort((a, b) => a - b)[Math.ceil(values.length 
 
 export function validateNative(report) {
   assert.equal(report.schema, 1)
-  assert.equal(report.errors.length, 0, 'failed native lanes cannot pass')
+  // Name each failed lane: the bench exits 0 and keeps the error only in its JSON, so without this
+  // the job log says that a lane failed but not which one or why.
+  assert.equal(report.errors.length, 0, `failed native lanes cannot pass: ${JSON.stringify(report.errors.map(({ scenario, message }) =>
+    ({ scenario, message: String(message).slice(0, 2000) })))}`)
   assert.deepEqual(Object.keys(report.results).sort(), Object.keys(nativeWorkloads).sort(), 'native lane coverage differs')
   for (const [name, result] of Object.entries(report.results)) {
     // Version 8: S3 removed the in-process App, so the bench measures the App with its

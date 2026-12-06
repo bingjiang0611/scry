@@ -182,7 +182,7 @@ describe('interleaved scenario shards', () => {
     expect(() => combineNativeShards(missing)).toThrow('native lane coverage differs')
     const failed = shards()
     failed[1].errors.push({ scenario: 'short', message: 'boom' })
-    expect(() => combineNativeShards(failed)).toThrow('failed native lanes cannot pass')
+    expect(() => combineNativeShards(failed)).toThrow('failed native lanes cannot pass: [{"scenario":"short","message":"boom"}]')
   })
 
   it('reports failed execution when all native shards lack results', () => {
