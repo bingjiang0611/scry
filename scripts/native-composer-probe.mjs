@@ -51,6 +51,57 @@ export function observeComposer(prompt, mode) {
     state.terminalAt = performance.now()
   })
   const offError = window.scry.onError(event => state.errors.push(event.message))
+  // W27 diagnostic: a visibleReadyAt timeout says the reply never reached the viewport but not
+  // why. Capture the transcript state once when the run settles so the timeout reports whether
+  // the turn is missing, unmounted by transcript windowing, scrolled out, or covered.
+  const box = rect => rect && ({ top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right), height: Math.round(rect.height) })
+  const diagnose = (turn, expected) => {
+    const chat = document.querySelector('.chat-transcript')
+    const all = [...document.querySelectorAll('.transcript-turn')]
+    const models = turn ? [...turn.querySelectorAll('.model-text')] : []
+    let foundNode = false
+    let inViewport = false
+    let textRect = null
+    let hit = null
+    for (const element of models) {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      let node
+      while ((node = walker.nextNode())) {
+        const index = node.textContent.indexOf(expected)
+        if (index < 0) continue
+        foundNode = true
+        const range = document.createRange()
+        range.setStart(node, index); range.setEnd(node, index + expected.length)
+        const rects = [...range.getClientRects()]
+        textRect ??= box(rects[0])
+        for (const rect of rects) {
+          const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right)
+          const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom)
+          if (right > left && bottom > top) inViewport = true
+        }
+        const rect = rects[0]
+        if (rect) {
+          const point = document.elementFromPoint((Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2, (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2)
+          hit = point && { tag: point.tagName, className: String(point.className).slice(0, 80), insideModelText: element.contains(point) }
+        }
+        break
+      }
+    }
+    return {
+      prompt, innerWidth, innerHeight,
+      chat: chat && { scrollTop: Math.round(chat.scrollTop), scrollHeight: chat.scrollHeight, clientHeight: chat.clientHeight,
+        bottomDistance: Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight),
+        rect: box(chat.getBoundingClientRect()), ariaBusy: chat.getAttribute('aria-busy') },
+      turns: all.length, turnFound: Boolean(turn), turnVirtualized: turn?.dataset.virtualized ?? null,
+      turnChildren: turn ? turn.children.length : 0, turnRect: box(turn?.getBoundingClientRect()),
+      lastTurnId: all.at(-1)?.dataset.runId ?? null, lastTurnLabel: all.at(-1)?.getAttribute('aria-label') ?? null,
+      modelTexts: models.length, foundNode, inViewport, textRect, hit,
+      bodyHasText: document.body.innerText.includes(expected),
+      historyBanner: document.querySelector('.history-window-range')?.textContent ?? null,
+      textareaDisabled: Boolean(document.querySelector('textarea')?.disabled),
+      stopButton: Boolean(document.querySelector('button.run-status-stop')), at: Math.round(performance.now() - state.sendAt)
+    }
+  }
   let frame
   const inspect = () => {
     const turn = [...document.querySelectorAll('.transcript-turn')].find(element => element.dataset.runId === state.runId)
@@ -74,12 +125,14 @@ export function observeComposer(prompt, mode) {
     }
     state.visibleFrames = visible ? state.visibleFrames + 1 : 0
     if (visible) state.firstVisibleAt ??= performance.now()
+    if (state.done && !state.diag) state.diag = diagnose(turn, expected)
     if (state.visibleFrames >= 2) state.visibleReadyAt ??= performance.now()
     const stop = document.querySelector('button.run-status-stop')
     if (stop && !stop.disabled && (mode === 'stop-visible' ? state.visibleReadyAt : state.nativeTurnPending)) state.stopReadyAt ??= performance.now()
     const settled = state.done && !document.querySelector('button.run-status-stop') && !document.querySelector('textarea').disabled
     state.settledFrames = settled ? state.settledFrames + 1 : 0
     if (state.settledFrames >= 2) state.settledVisibleAt ??= performance.now()
+    if (state.settledVisibleAt && !state.diagLate && performance.now() - state.settledVisibleAt > 1000) state.diagLate = diagnose(turn, expected)
     for (const check of waiters) check()
     frame = requestAnimationFrame(inspect)
   }
@@ -132,7 +185,7 @@ export async function probeNativeComposer({ evaluate, wait, click, send, beginCo
       if (mode !== 'complete') assert.equal(state.stopTrusted, true)
       if (mode === 'stop-immediate') assert.equal(state.firstOutputReceiptAt, undefined)
       assert.equal(await evaluate(`window.scry.activeRuns().then(runs => runs.some(run => run.runId === ${JSON.stringify(state.runId)}))`), false)
-      samples.push({ mode, prompt, runId: state.runId, inputTrusted: state.inputTrusted, sendTrusted: state.sendTrusted, stopTrusted: state.stopTrusted,
+      samples.push({ diag: state.diag ?? null, diagLate: state.diagLate ?? null, mode, prompt, runId: state.runId, inputTrusted: state.inputTrusted, sendTrusted: state.sendTrusted, stopTrusted: state.stopTrusted,
         terminalConfirmed: true, stopped: Boolean(state.done.stopped), sendToTerminalMs: state.terminalAt - state.sendAt,
         sendToSettledVisibleMs: state.settledVisibleAt - state.sendAt, sendWorkCounters,
         ...(mode !== 'stop-immediate' ? { sendToOutputReceiptMs: state.firstOutputReceiptAt - state.sendAt, sendToFirstVisibleMs: state.firstVisibleAt - state.sendAt, sendToVisibleReadyMs: state.visibleReadyAt - state.sendAt,
