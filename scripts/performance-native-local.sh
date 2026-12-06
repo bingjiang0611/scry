@@ -9,6 +9,8 @@
 # Run it from a clean checkout of this repository on an otherwise idle Mac. The bench creates its
 # own temporary HOME, userData and workspaces; it never reads the real ~/.scry.
 set -euo pipefail
+# Same job-level env as CI's native job.
+export QODER_SKIP_DOWNLOAD=1
 
 if [ "$(uname -s)" != Darwin ]; then
   echo "performance-native-local: the native comparison is defined on macOS only" >&2
@@ -36,6 +38,11 @@ cd "$work"
 cp candidate/.npmrc baseline/.npmrc
 (cd baseline && npm ci) > "$results/baseline-install.log" 2>&1
 (cd candidate && npm ci) > "$results/candidate-install.log" 2>&1
+# As in CI's "Prepare Electron executables": fetch the Electron binary now, so its download
+# progress never reaches a bench's stdout (the bench prints its JSON result there).
+for side in baseline candidate; do
+  (cd "$side" && node -e "require('node:fs').accessSync(require('electron'))") > "$results/$side-electron-ready.log" 2>&1
+done
 for file in $(cd candidate && node --input-type=module -e "import { nativeHarnessFiles } from './scripts/performance-native.mjs'; console.log(nativeHarnessFiles.join(' '))"); do
   mkdir -p "baseline/$(dirname "$file")"
   cp "candidate/$file" "baseline/$file"
