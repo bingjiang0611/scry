@@ -87,6 +87,17 @@ export interface ConversationServiceDeps {
   readProjection?: ReadConversationProjection
   resolveContinuationKey: (context: { providerId: ProviderId; cwd: string; agentProfileId?: string }) => Promise<string>
   supportsHistoricalInput: (providerId: ProviderId) => boolean
+  /**
+   * F: how far a native session already received this conversation. Absent, or a reader that cannot
+   * answer, means "no cursor": the handoff hands over the whole visible history, as it did before.
+   */
+  handoffCursor?: (input: {
+    conversationId: string
+    providerId: string
+    agentProfileId?: string
+    cwd: string
+    nativeSessionId?: string
+  }) => Promise<number | null>
   supportsHistoryReader?: (providerId: ProviderId) => boolean
   startAppRun: (request: AgentStartRequest, options: { managedConversation: ManagedConversationStart }) => Promise<{ runId: string }>
   forkNative?: (request: { source: Conversation; binding: ConversationBinding; turn: Conversation['turns'][number]; permissionMode: AgentStartRequest['permissionMode']; beforeFork: () => Promise<void> }) => Promise<string>

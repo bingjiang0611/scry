@@ -1,13 +1,12 @@
-import { useMemo, useEffect, useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
+import { useEffect, useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import type { ProviderId } from '@shared/provider'
 import type { useIntegrations } from './hooks/useIntegrations'
-import type { SessionComposerDraft, SessionPromptQueues } from './app-model'
-import { sessionComposerDraftKey, migrateSessionComposerDraft, migrateSessionPromptQueue, applyTurnDoneEffects } from './app-model'
+import type { SessionComposerDraft } from './app-model'
+import { sessionComposerDraftKey, migrateSessionComposerDraft, applyTurnDoneEffects } from './app-model'
 import { persistSessionSelection, sessionSelectionAfterTurnDone } from './session-restore'
 import { browserStorage } from './browser-storage'
 import { recordedSessionModel } from './hooks/useIntegrations'
-import { updateQueuedPromptByMessageId } from './steer'
-import { latestSteerCapability, latestSteerEvidenceForTurns, type QueuedSteerState } from './steer'
+import { latestSteerCapability } from './steer'
 import { useAgentSession as createAgentSession } from './hooks/useAgentSession'
 import { runStructuralTransition } from './structural-motion'
 
@@ -16,7 +15,6 @@ export interface AppSessionRuntimeContext {
   localDraftOwnersRef: MutableRefObject<Map<string, { key: string; providerId: ProviderId; agentProfileId?: string; cwd: string | null }>>
   integrations: ReturnType<typeof useIntegrations>
   setSessionDrafts: (update: (drafts: ReadonlyMap<string, SessionComposerDraft>) => ReadonlyMap<string, SessionComposerDraft>) => void
-  setSessionPromptQueues: Dispatch<SetStateAction<SessionPromptQueues>>
   migrateRightSurface: (from: string, to: string) => void
   markRunFinished: (runId: string) => void
   setWorkspaceRefreshKey: Dispatch<SetStateAction<number>>
@@ -28,7 +26,7 @@ export interface AppSessionRuntimeContext {
 }
 
 export function useAppSessionRuntime(context: AppSessionRuntimeContext) {
-  const { activeSessionIdRef, localDraftOwnersRef, integrations, setSessionDrafts, setSessionPromptQueues, migrateRightSurface,
+  const { activeSessionIdRef, localDraftOwnersRef, integrations, setSessionDrafts, migrateRightSurface,
     markRunFinished, setWorkspaceRefreshKey, selectSessionId, loadProjects, sessionLoading, activeSessionId, draftKey } = context
 
   const session = createAgentSession({
@@ -40,7 +38,6 @@ export function useAppSessionRuntime(context: AppSessionRuntimeContext) {
         migrateRightSurface(draftOwner.key, capturedKey)
         integrations.migrateSessionModel(draftOwner.key, capturedKey)
         setSessionDrafts((current) => migrateSessionComposerDraft(current, draftOwner.key, capturedKey))
-        setSessionPromptQueues((current) => migrateSessionPromptQueue(current, draftOwner.key, capturedKey, { runId: event.runId, externalSessionId: event.sessionId! }))
       }
       markRunFinished(event.runId)
       setWorkspaceRefreshKey((current) => current + 1)
@@ -80,29 +77,8 @@ export function useAppSessionRuntime(context: AppSessionRuntimeContext) {
     if (hasContent && presentedSessionId.current !== sessionId) runStructuralTransition('session', commit)
     else commit()
   }, [session.replaceWithParsedSession])
-  const steerEvidenceByMessageId = useMemo(
-    () => latestSteerEvidenceForTurns(session.turns),
-    [session.turns]
-  )
   const activeSteerTurn = [...session.turns].reverse().find((turn) => !turn.done && !turn.error)
   const steerCapability = activeSteerTurn ? latestSteerCapability(activeSteerTurn.items) ?? null : null
-  useEffect(() => {
-    for (const [messageId, evidence] of steerEvidenceByMessageId) {
-      setSessionPromptQueues((current) => updateQueuedPromptByMessageId(current, messageId, (prompt) => {
-        if (evidence.status === 'accepted') return null
-        if (prompt.steer?.status === 'unknown' || prompt.steer?.status === 'pending') return prompt
-        if (evidence.status === 'pending' && prompt.steer) return prompt
-        const next: QueuedSteerState = {
-          status: evidence.status,
-          ...(evidence.message ? { message: evidence.message } : {}),
-          ...(evidence.providerTurnId ? { providerTurnId: evidence.providerTurnId } : {})
-        }
-        return prompt.steer?.status === next.status && prompt.steer?.message === next.message
-          ? prompt
-          : { ...prompt, steer: next }
-      }))
-    }
-  }, [steerEvidenceByMessageId])
   useEffect(() => {
     if (activeSessionId == null || sessionLoading || integrations.hasSessionModel) return
     const recorded = recordedSessionModel(session.turns)
@@ -110,6 +86,6 @@ export function useAppSessionRuntime(context: AppSessionRuntimeContext) {
   }, [activeSessionId, draftKey, integrations.hasSessionModel, integrations.restoreSessionModel, session.turns, sessionLoading])
   return {
     session: { ...session, clearTurns: clearPresentedSession, replaceWithParsedSession: replacePresentedSession },
-    steerEvidenceByMessageId, steerCapability
+    steerCapability
   }
 }

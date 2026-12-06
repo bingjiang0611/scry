@@ -6,6 +6,7 @@ import { projectSessionBinding } from './native-session-bindings'
 import { upsertSessionRow } from './projection-session-create'
 import type { OrchestrationEventRow } from './types'
 import { applyQueueEvent } from './projection-queue'
+import { ensureSessionForRun } from './projection-session-run'
 
 export {
   mapInteractionRow,
@@ -14,40 +15,6 @@ export {
   mapSessionRow,
   mapTurnRow
 } from './projection-mappers'
-
-function ensureSessionForRun(db: Database.Database, event: OrchestrationEventRow, p: Record<string, unknown>): void {
-  if (!event.sessionKey) return
-  const isHistorical = p.historicalBackfill === true
-  const histFlag = isHistorical ? 1 : 0
-  db.prepare(
-    `INSERT INTO orch_p_session (
-      session_key, provider, profile, cwd, ts, last_run_id, active_run_id, rev_seq, created_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(session_key) DO UPDATE SET
-      provider = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.provider, excluded.provider) ELSE COALESCE(excluded.provider, orch_p_session.provider) END,
-      profile = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.profile, excluded.profile) ELSE COALESCE(excluded.profile, orch_p_session.profile) END,
-      cwd = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.cwd, excluded.cwd) ELSE COALESCE(excluded.cwd, orch_p_session.cwd) END,
-      ts = MAX(orch_p_session.ts, excluded.ts),
-      last_run_id = CASE WHEN ? = 1 AND orch_p_session.last_run_id IS NOT NULL AND excluded.ts <= orch_p_session.ts THEN orch_p_session.last_run_id ELSE excluded.last_run_id END,
-      active_run_id = CASE WHEN ? = 1 THEN orch_p_session.active_run_id ELSE excluded.active_run_id END,
-      rev_seq = excluded.rev_seq`
-  ).run(
-    event.sessionKey,
-    (p.provider as string | null) ?? null,
-    (p.profile as string | null) ?? null,
-    event.cwd,
-    event.at,
-    event.runId,
-    isHistorical ? null : event.runId,
-    event.seq,
-    event.actor,
-    histFlag,
-    histFlag,
-    histFlag,
-    histFlag,
-    histFlag
-  )
-}
 
 export function applyEventToProjection(db: Database.Database, event: OrchestrationEventRow): void {
   const p = event.payload
@@ -84,6 +51,10 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'run.queued':
+    case 'run.queue_edited':
+    case 'run.queue_steering':
+    case 'run.queue_steer_restored':
+    case 'run.queue_steer_unknown':
     case 'run.queue_held':
     case 'run.queue_released': {
       applyQueueEvent(db, event)
@@ -468,10 +439,31 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
           )
         }
         if (sessionKey) ensureSessionForRun(db, event, p)
+        if (sessionKey && p.attachNative === true && typeof p.nativeSessionId === 'string') {
+          db.prepare(
+            `UPDATE orch_p_session SET catalog = json_set(COALESCE(catalog, '{}'), '$.nativeSessionId', ?), rev_seq = ?
+             WHERE session_key = ? AND json_extract(catalog, '$.nativeSessionId') IS NULL`
+          ).run(p.nativeSessionId, event.seq, sessionKey)
+          projectSessionBinding(db, {
+            sessionKey, provider: typeof p.provider === 'string' ? p.provider : null,
+            profile: typeof p.profile === 'string' ? p.profile : null, cwd: event.cwd ?? null,
+            catalog: { nativeSessionId: p.nativeSessionId }, at: event.at
+          })
+        }
       }
       return
+    case 'run.content_gap': {
+      // A3: the run's content coverage is partial. Recorded here so the reader can tell, and so
+      // `run.finalized` cannot promote a run whose output was never captured to `exact`.
+      const reason = typeof p.reason === 'string' ? p.reason : 'output_capture_failed'
+      db.prepare('UPDATE orch_p_run SET content_gap_reason = ?, rev_seq = ? WHERE run_id = ?').run(
+        reason,
+        event.seq,
+        event.runId
+      )
+      return
+    }
     case 'run.provider_settled':
-    case 'run.content_gap':
     case 'effect.voided':
     case 'host.started':
       return

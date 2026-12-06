@@ -26,12 +26,25 @@ function insertSession(sink: EventSink, input: { sessionKey: string; nativeSessi
     input.nativeSessionId === undefined ? null : JSON.stringify({ nativeSessionId: input.nativeSessionId }))
 }
 
-function insertRun(sink: EventSink, input: { runId: string; sessionKey: string; lifecycle: string; position: number | null; held?: number; seq: number; prompt?: string; origin?: string }) {
+function insertRun(sink: EventSink, input: {
+  runId: string
+  sessionKey: string
+  lifecycle: string
+  position: number | null
+  held?: number
+  seq: number
+  prompt?: string
+  origin?: string
+  steerState?: string
+  steerEvidence?: string
+}) {
   sink.handle.db.prepare(
     `INSERT INTO orch_p_run (run_id, session_key, owner_actor, scope, provider, profile, cwd, origin,
-       prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body, rev_seq, queue_position, queue_held)
-     VALUES (?, ?, 'system', 'system', 'codex', NULL, '/w', ?, ?, ?, NULL, NULL, ?, '{}', ?, ?, ?)`
-  ).run(input.runId, input.sessionKey, input.origin ?? 'user', input.prompt ?? null, input.lifecycle, input.seq, input.seq, input.position, input.held ?? 0)
+       prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body, rev_seq, queue_position, queue_held,
+       queue_steer_state, queue_steer_evidence)
+     VALUES (?, ?, 'system', 'system', 'codex', NULL, '/w', ?, ?, ?, NULL, NULL, ?, '{}', ?, ?, ?, ?, ?)`
+  ).run(input.runId, input.sessionKey, input.origin ?? 'user', input.prompt ?? null, input.lifecycle, input.seq, input.seq,
+    input.position, input.held ?? 0, input.steerState ?? null, input.steerEvidence ?? null)
 }
 
 // D1: the App knows a session by its native id, provider and cwd; the projection keys rows by
@@ -50,6 +63,26 @@ describe('agent:hostQueue', () => {
       expect(entries.map((entry) => entry.runId)).toEqual(['first', 'second'])
       expect(entries[0]).toMatchObject({ position: 1, held: true, promptPreview: '第一条' })
       expect(entries[1].held).toBe(false)
+    } finally {
+      sink.close()
+    }
+  })
+
+  it('repeats the host steer receipt for an entry, and stays quiet about a malformed one', async () => {
+    const { sink, channel } = op()
+    try {
+      insertSession(sink, { sessionKey: 'native:abc', nativeSessionId: 'sess-1', cwd: '/w' })
+      insertRun(sink, { runId: 'unknown', sessionKey: 'native:abc', lifecycle: 'queued', position: 1, seq: 1,
+        steerState: 'unknown', held: 1,
+        steerEvidence: JSON.stringify({ status: 'unknown', messageId: 'unknown', message: 'steer_timeout' }) })
+      insertRun(sink, { runId: 'broken', sessionKey: 'native:abc', lifecycle: 'queued', position: 2, seq: 2,
+        steerEvidence: 'not json' })
+      const answer = await channel({ sessionId: 'sess-1', providerId: 'codex', cwd: '/w' }) as {
+        entries: { runId: string; steerState: string | null; steerEvidence: unknown }[]
+      }
+      expect(answer.entries[0]).toMatchObject({ runId: 'unknown', steerState: 'unknown' })
+      expect(answer.entries[0].steerEvidence).toEqual({ status: 'unknown', messageId: 'unknown', message: 'steer_timeout' })
+      expect(answer.entries[1]).toMatchObject({ runId: 'broken', steerEvidence: null })
     } finally {
       sink.close()
     }
@@ -144,6 +177,62 @@ describe('agent:releaseQueuedRun against the real authority', () => {
     expect(sink.getRun('run-held')?.queueHeld ?? false).toBe(false)
     // Nothing left to release: the authority refuses instead of clearing flags again.
     expect(await release({ runId: 'run-held' })).toEqual({ ok: false, reason: 'invalid_target' })
+    sink.close()
+  })
+
+  it('releases from the bare run id the App actually sends', async () => {
+    const { sink, release } = releaseOp()
+    insertSession(sink, { sessionKey: 's-1' })
+    insertRun(sink, { runId: 'run-held', sessionKey: 's-1', lifecycle: 'queued', position: 1, held: 1, seq: 1 })
+
+    expect(await release('run-held')).toEqual({ ok: true })
+    expect(sink.getRun('run-held')?.queueHeld ?? false).toBe(false)
+    sink.close()
+  })
+})
+
+// D1: the panel's delete is the host's write, not the device stop path. That path only knows ledger
+// runs, so a queued entry came back as "not running" and stayed in the queue with everything behind it.
+describe('agent:removeQueuedRun against the real authority', () => {
+  function removeOp() {
+    const userData = mkdtempSync(join(tmpdir(), 'scry-queue-remove-'))
+    dirs.push(userData)
+    const sink = EventSink.open({ userDataDir: userData })
+    const ops = queueReleaseLocalOps({ orchestrationReader: () => sink } as never) as Record<
+      string,
+      (input: unknown) => Promise<{ ok: boolean; reason?: string }>
+    >
+    return { sink, remove: ops['agent:removeQueuedRun'] }
+  }
+
+  it('cancels an entry whose receipt is unknown, which is exactly what the user asked to delete', async () => {
+    const { sink, remove } = removeOp()
+    insertSession(sink, { sessionKey: 's-1' })
+    insertRun(sink, { runId: 'run-head', sessionKey: 's-1', lifecycle: 'cancelled', position: null, seq: 1 })
+    insertRun(sink, { runId: 'run-unknown', sessionKey: 's-1', lifecycle: 'queued', position: 1, held: 1, seq: 2, steerState: 'unknown' })
+
+    expect(await remove({ runId: 'run-unknown' })).toEqual({ ok: true })
+    expect(sink.getRun('run-unknown')?.lifecycle).toBe('cancelled')
+    // A second delete has nothing to cancel and says so instead of pretending.
+    expect(await remove({ runId: 'run-unknown' })).toEqual({ ok: false, reason: 'illegal_transition' })
+    sink.close()
+  })
+
+  it('refuses an id it cannot have issued', async () => {
+    const { sink, remove } = removeOp()
+    await expect(remove({ runId: 'bad id' })).rejects.toThrow('invalid_run_id')
+    sink.close()
+  })
+
+  // The daemon gate forwards the renderer's own arguments, so the App's delete arrives as the id
+  // itself. Reading only `{ runId }` answered `invalid_run_id` and the entry stayed in the queue.
+  it('accepts the bare run id the App actually sends', async () => {
+    const { sink, remove } = removeOp()
+    insertSession(sink, { sessionKey: 's-1' })
+    insertRun(sink, { runId: 'run-bare', sessionKey: 's-1', lifecycle: 'queued', position: 1, held: 1, seq: 1 })
+
+    expect(await remove('run-bare')).toEqual({ ok: true })
+    expect(sink.getRun('run-bare')?.lifecycle).toBe('cancelled')
     sink.close()
   })
 })

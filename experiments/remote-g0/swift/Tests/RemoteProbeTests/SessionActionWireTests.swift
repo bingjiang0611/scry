@@ -74,3 +74,23 @@ final class SessionActionWireTests: XCTestCase {
     plainBody = archivedBody
   }
 }
+
+// D2: a send made while the session has a run in flight carries `mode: queue`, so the host waits
+// behind it instead of refusing; a plain send keeps the frame it always had.
+final class QueueSubmitWireTests: XCTestCase {
+  private func encode(mode: String?) throws -> [String: Any] {
+    let request = try JSONEncoder().encode(G0Transport.RunSubmitRequest(
+      intentId: "intent-1", detail: "{}", knownLogId: nil, mode: mode))
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+  }
+
+  func testQueuedSendCarriesTheQueueMode() throws {
+    let object = try encode(mode: "queue")
+    XCTAssertEqual(object["mode"] as? String, "queue")
+    XCTAssertEqual(object["op"] as? String, "submit")
+  }
+
+  func testPlainSendHasNoModeField() throws {
+    XCTAssertNil(try encode(mode: nil)["mode"])
+  }
+}

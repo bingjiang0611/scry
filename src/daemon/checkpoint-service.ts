@@ -21,7 +21,17 @@ export interface CheckpointService {
    * worktree it manages — the user's own checkout is not ours to reset.
    */
   rollback(input: { runId: string; reason?: string }): Promise<CheckpointRestoreResult>
+  /**
+   * D5: whether this run can still be rolled back, so the App can say why instead of offering a dead
+   * button. The answer is the projection's, and the rollback op re-checks it before rewriting anything.
+   */
+  hasCheckpoint(input: { runId: string }): CheckpointAvailability
 }
+
+export type CheckpointAvailability =
+  | { available: true }
+  /** `reason` is a host reason code; the App decides how to word it. */
+  | { available: false; reason: string }
 
 /**
  * D5 lives behind one seam because capture happens on every settled run and rollback happens once
@@ -82,6 +92,19 @@ export function createCheckpointService(deps: {
         deps.warn?.('checkpoint capture failed', error)
         return undefined
       }
+    },
+    hasCheckpoint(input) {
+      const sink = deps.sink()
+      if (!sink) return { available: false, reason: 'orchestration_unavailable' }
+      const run = sink.getRun(input.runId)
+      if (!run) return { available: false, reason: 'checkpoint_run_unknown' }
+      if (run.rolledBackAt !== null && run.rolledBackAt !== undefined) {
+        return { available: false, reason: 'checkpoint_already_rolled_back' }
+      }
+      if (!run.checkpointRef) return { available: false, reason: 'checkpoint_missing' }
+      if (!run.cwd) return { available: false, reason: 'checkpoint_run_cwd_unknown' }
+      if (!deps.isManagedWorktree(run.cwd)) return { available: false, reason: 'checkpoint_unmanaged_worktree' }
+      return { available: true }
     },
     async rollback(input) {
       const sink = deps.sink()

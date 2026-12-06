@@ -14,7 +14,12 @@ type QoderWaitForUser = <T>(action: () => Promise<T>) => Promise<T>
  * Qoder 的 canUseTool 桥接：仍由 Scry 的审批/提问接管，并复用 run 的
  * background monitor 暂停器，避免等待用户时误判后台任务已收敛。
  */
-export function qoderCanUseTool(request: ProviderRunRequest, waitForUser: QoderWaitForUser) {
+export function qoderCanUseTool(
+  request: ProviderRunRequest,
+  waitForUser: QoderWaitForUser,
+  /** A2: the session id this turn is really running under, once the CLI reported it. */
+  currentSessionId: () => string | undefined = () => request.resume
+) {
   return async (
     toolName: string,
     input: Record<string, unknown>,
@@ -77,6 +82,12 @@ export function qoderCanUseTool(request: ProviderRunRequest, waitForUser: QoderW
       }
     }
     const applySessionSuggestions = decision === 'session' && sessionDescription !== undefined
+    if (applySessionSuggestions) {
+      // A2: keep the accepted exact rule so the next launch of this session starts with it. The CLI
+      // applies it in-process through `updatedPermissions`; this copy is what survives the process.
+      const sessionId = currentSessionId()
+      if (sessionId) request.sessionPermissionRules?.record(sessionId, sessionSuggestions.flatMap((s) => s.rules))
+    }
     return {
       behavior: 'allow' as const,
       ...(applySessionSuggestions

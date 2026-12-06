@@ -5,46 +5,46 @@ import { EventSink, type EventSinkOptions } from './event-sink'
 import type { OrchestrationCommand } from './orchestrator-commands'
 import {
   buildProgressMarkerCommand,
-  parseLedgerIntentRouting,
+  parseIntentRouting,
   type ConversationTurnSettledInfo,
-  type ShadowCommitSample,
-  type ShadowMirrorStats
-} from './shadow-routing'
+  type LegacyCommitSample,
+  type LegacyLedgerMirrorStats
+} from './intent-routing'
 import { INLINE_BODY_MAX_BYTES } from './types'
 
 export {
-  parseLedgerIntentRouting,
+  parseIntentRouting,
   type ConversationTurnSettledInfo,
   type ParsedIntentRouting,
-  type ShadowCommitSample,
-  type ShadowMirrorStats
-} from './shadow-routing'
+  type LegacyCommitSample,
+  type LegacyLedgerMirrorStats
+} from './intent-routing'
 
-export interface ShadowLedgerEventMeta {
+export interface LegacyLedgerEventMeta {
   peerCertSHA256?: string
   grantScope?: 'local' | 'remote'
   answeredByPeer?: string
 }
 
-export interface ShadowMirrorOptions extends EventSinkOptions {
+export interface LegacyLedgerMirrorOptions extends EventSinkOptions {
   leaseOwner?: string
   clock?: () => number
   resolveRunMeta?: (ledgerRunId: string) => { peerCertSHA256?: string; grantScope?: 'local' | 'remote' } | undefined
   resolveTurnOrdinal?: (sessionKey: string, runId: string) => number | undefined
-  onCommitTiming?: (sample: ShadowCommitSample) => void
+  onCommitTiming?: (sample: LegacyCommitSample) => void
   onError?: (error: unknown) => void
 }
 
 const PEER_SHA_RE = /^[0-9a-f]{64}$/
 const MAX_PENDING_SHADOW_BODIES = 16
 
-export class ShadowMirror {
+export class LegacyLedgerMirror {
   readonly sink: EventSink | null
   readonly #leaseOwner: string
   readonly #clock: () => number
-  readonly #resolveRunMeta?: ShadowMirrorOptions['resolveRunMeta']
+  readonly #resolveRunMeta?: LegacyLedgerMirrorOptions['resolveRunMeta']
   readonly #resolveTurnOrdinal: (sessionKey: string, runId: string) => number | undefined
-  readonly #onCommitTiming?: (sample: ShadowCommitSample) => void
+  readonly #onCommitTiming?: (sample: LegacyCommitSample) => void
   readonly #onError?: (error: unknown) => void
   readonly #ledgerToCanonical = new Map<string, string>()
   readonly #preFirstTokenCommits = new Map<string, number>()
@@ -62,7 +62,7 @@ export class ShadowMirror {
   #deferringLegacyWatermark = false
   #maxDeferredSeq = 0
 
-  private constructor(sink: EventSink | null, options: ShadowMirrorOptions) {
+  private constructor(sink: EventSink | null, options: LegacyLedgerMirrorOptions) {
     this.sink = sink
     this.#leaseOwner = options.leaseOwner ?? `daemon:${process.pid}`
     this.#clock = options.clock ?? (() => Date.now())
@@ -77,20 +77,20 @@ export class ShadowMirror {
     }
   }
 
-  static open(options: ShadowMirrorOptions): ShadowMirror {
+  static open(options: LegacyLedgerMirrorOptions): LegacyLedgerMirror {
     try {
       const sink = EventSink.open({
         ...options,
         maxActiveRuns: options.maxActiveRuns ?? 1024
       })
-      return new ShadowMirror(sink, options)
+      return new LegacyLedgerMirror(sink, options)
     } catch (error) {
       options.onError?.(error)
-      return new ShadowMirror(null, options)
+      return new LegacyLedgerMirror(null, options)
     }
   }
 
-  stats(): ShadowMirrorStats {
+  stats(): LegacyLedgerMirrorStats {
     return {
       acceptedCommits: this.#acceptedCommits,
       commits: this.#acceptedCommits,
@@ -251,12 +251,12 @@ export class ShadowMirror {
     }
   }
 
-  onLedgerEvent(event: LedgerEvent, meta?: ShadowLedgerEventMeta): void {
+  onLedgerEvent(event: LedgerEvent, meta?: LegacyLedgerEventMeta): void {
     if (!this.sink || this.#failedOpen) return
     const hookStarted = performance.now()
     try {
       if (event.kind === 'intent_recorded') {
-        const routing = parseLedgerIntentRouting(event.runId, event.detail)
+        const routing = parseIntentRouting(event.runId, event.detail)
         this.#ledgerToCanonical.set(event.runId, routing.canonicalRunId)
         const commandId = event.intentId ?? `legacy-intent:${event.runId}`
         const runMeta = meta ?? this.#resolveRunMeta?.(event.runId)
@@ -401,7 +401,7 @@ export class ShadowMirror {
     event: LedgerEvent,
     runId: string,
     hookStarted: number,
-    meta?: ShadowLedgerEventMeta
+    meta?: LegacyLedgerEventMeta
   ): void {
     const built = buildProgressMarkerCommand(event, runId, meta)
     if (!built) return

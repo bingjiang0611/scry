@@ -72,9 +72,13 @@ extension RemoteRunStore {
           attempted.uncertainty == nil else { return }
     let requestGeneration = dataGeneration
     let targeted = targetScope?.isLocal == false
+    // D2: the claim was decided when the user sent the message and lives in the outbox with it. A
+    // retry after a relaunch therefore keeps the same claim instead of re-deciding against a run
+    // that may have ended; the host dedupes by intentId, so the two can never disagree.
+    let queueBehindLiveRun = attempted.routing.queueBehindRunId != nil
     deliveryTasks[pending.intentId] = Task { [weak self] in
       let result = await Self.deliver(
-        submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId) },
+        submit: { try await client.submit(routing: attempted.routing, intentId: attempted.intentId, queue: queueBehindLiveRun) },
         status: { try await client.intentStatus(intentId: attempted.intentId) },
         transportFailed: { error in
           guard let self, self.dataGeneration == requestGeneration else { return }
@@ -88,6 +92,28 @@ extension RemoteRunStore {
       guard !Task.isCancelled, let self, self.dataGeneration == requestGeneration, let result else { return }
       self.deliveryFinished(attempted, result: result, client: client)
     }
+  }
+
+  /// Whether this send must join the host queue, and behind which run. A message whose own receipt
+  /// is still unknown is not a queue claim: it waits behind itself. Only a bound live run in the
+  /// same conversation qualifies, because queueing behind anything else would reorder the user's
+  /// own list against a run they cannot see.
+  static func queueClaimFor(hasUnresolvedRun: Bool, canQueueBehindLiveRun: Bool, liveHostRunId: String?) -> String? {
+    guard hasUnresolvedRun, canQueueBehindLiveRun else { return nil }
+    return liveHostRunId
+  }
+
+  /// Persist a message the host must hold behind the conversation's live run. It does not take
+  /// over the focused run: the user keeps watching the run they are waiting on, and the host owns
+  /// the order for this one.
+  func sendQueued(routing: RemoteRunClient.Routing, identity: SessionIdentity) -> Bool {
+    let pending = PendingSubmission(intentId: UUID().uuidString.lowercased(), routing: routing, identity: identity)
+    guard persistOutbox(outbox + [pending]) else { return false }
+    outbox.append(pending)
+    queuedSendNotice = ConversationCopy.queuedForHost
+    queuedSendNoticeIdentity = identity
+    startDelivery(pending)
+    return true
   }
 
   func markDeliveryAttempted(_ pending: PendingSubmission) -> Bool {
@@ -202,6 +228,7 @@ extension RemoteRunStore {
         // Nobody is looking at this message; keep it visible on the home list.
         remaining[index].failure = code
       }
+      if pending.routing.queueBehindRunId != nil { queuedSendNotice = nil; queuedSendNoticeIdentity = nil }
     }
     // A stale file only causes a deduped resend after relaunch; keep going.
     _ = persistOutbox(remaining)

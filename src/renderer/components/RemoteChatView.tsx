@@ -83,8 +83,7 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         busy={pollFresh && runActive && Boolean(controlRunId)}
         draftAttachments={draftAttachments}
         queuedPrompts={queue.prompts}
-        editingQueuedId={editingMessageId}
-        movedQueuedId={movedMessageId}
+        editingQueuedId={editingMessageId} movedQueuedId={movedMessageId}
         onEditQueuedPrompt={(messageId) => {
           const prompt = queue.prompts.find(candidate => candidate.messageId === messageId)
           if (!prompt) return

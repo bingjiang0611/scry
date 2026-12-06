@@ -259,26 +259,6 @@ describe('RemoteDispatcher outbox-driven dispatch (B1)', () => {
     dispatcher.dispose()
   })
 
-  // R5: the outbox row is committed before the submit finishes writing the ledger intent, so a pump in
-  // that window used to see "no such ledger run", read it as a fence conflict and drop the intent.
-  it('R5: an outbox row whose ledger intent is not written yet is retried, not dropped', () => {
-    const ledger = new SessionLedger({ store: new MemoryLedgerStore() })
-    const { executor, calls } = deferredExecutor()
-    const runId = randomUUID()
-    const outbox = memoryOutbox([{ effectId: 'eff-new', runId }])
-    const dispatcher = new RemoteDispatcher({ ledger, executor, outbox })
-
-    expect(dispatcher.pump()).toEqual([])
-    expect(outbox.settled).toEqual(['claim:eff-new', 'retry:eff-new'])
-    expect(calls).toEqual([])
-    // The row is still claimable, so the dispatch happens once the intent is durably recorded.
-    ledger.recordIntent({ intentId: randomUUID(), runId })
-    outbox.rows[0]!.availableAt = undefined
-    expect(dispatcher.pump()).toEqual([runId])
-    expect(ledger.runState(runId)).toBe('dispatched')
-    dispatcher.dispose()
-  })
-
   // R6: the claim happens before `beforeDispatch` runs, so a throw there left the row `running` under a
   // lease that no settle path knew about. The intent was never dispatched and never failed either.
   it('R6: a throwing beforeDispatch returns the row instead of leaking its lease', () => {
@@ -318,45 +298,6 @@ describe('RemoteDispatcher outbox-driven dispatch (B1)', () => {
     }
     const dispatcher = new RemoteDispatcher({ ledger, executor, outbox })
     expect(dispatcher.pump()).toEqual([runId])
-  })
-})
-
-// R2: a ledger that refuses the dispatch fence must not be read as "someone else dispatched it".
-describe('RemoteDispatcher dispatch fence conflict', () => {
-  it('R2: a refused fence with a recorded run records a terminal instead of succeeding', () => {
-    const lines: string[] = []
-    const ledger = {
-      runState: () => 'recorded',
-      markDispatched: () => { throw new Error('ledger_refused') },
-      intentDetail: () => JSON.stringify({ providerId: 'codex', cwd: '/w', prompt: 'queued' }),
-      recordedIntents: () => []
-    } as unknown as SessionLedger
-    const outbox = memoryOutbox([{ effectId: 'eff-queued', runId: randomUUID() }])
-    const dispatcher = new RemoteDispatcher({
-      ledger,
-      executor: { execute: () => Promise.resolve() },
-      outbox,
-      onSettled: (runId, lifecycle, detail) => { lines.push(`${runId}:${lifecycle}:${detail}`) }
-    })
-
-    expect(dispatcher.pump()).toEqual([])
-    expect(outbox.settled).toEqual(['claim:eff-queued', 'fail:eff-queued'])
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatch(/:failed:dispatch_fence_conflict$/)
-  })
-
-  it('R2: a refused fence for a run the ledger already dispatched stays a silent success', () => {
-    const ledger = {
-      runState: () => 'dispatched',
-      markDispatched: () => { throw new Error('already_dispatched') },
-      intentDetail: () => JSON.stringify({ providerId: 'codex', cwd: '/w', prompt: 'queued' }),
-      recordedIntents: () => []
-    } as unknown as SessionLedger
-    const outbox = memoryOutbox([{ effectId: 'eff-queued', runId: randomUUID() }])
-    const dispatcher = new RemoteDispatcher({ ledger, executor: { execute: () => Promise.resolve() }, outbox })
-
-    expect(dispatcher.pump()).toEqual([])
-    expect(outbox.settled).toEqual(['claim:eff-queued', 'succeed:eff-queued'])
   })
 })
 

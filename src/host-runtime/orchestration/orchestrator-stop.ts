@@ -3,6 +3,7 @@ import {
   acceptDecision,
   makeEffect,
   makeEvent,
+  renumberedQueueEvents,
   stickyReject,
   type DecisionResult,
   type OrchestratorReadView
@@ -51,7 +52,7 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
         }
       }
     })
-    return acceptDecision(cmd, [stopEvent(0), cancelled], [], {
+    return acceptDecision(cmd, [stopEvent(0), cancelled, ...renumberedQueueEvents(cmd, target.runId, target.sessionKey, view, 2)], [], {
       runId: target.runId,
       lifecycle: 'cancelled',
       cascadedCount: 0

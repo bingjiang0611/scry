@@ -10,6 +10,8 @@ export function sessionQueueBlocksDispatch(sink: EventSink, runId: string): bool
   const run = sink.getRun(runId)
   if (!run?.sessionKey) return false
   if (run.queueHeld === true) return true
+  // D1: an entry being steered is held until the live run answers, so the dispatcher stays away.
+  if (run.queueSteerState) return true
   const row = sink.handle.db
     .prepare(
       `SELECT 1 FROM orch_p_run

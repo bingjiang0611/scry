@@ -38,13 +38,42 @@ let focusedRun: string | null = null
 const status = document.createElement('output')
 status.id = 'model-state'
 status.hidden = true
-const update = () => { status.textContent = JSON.stringify({ requests, capabilityRequests, controlRequests, detectionReads, stoppedRuns }) }
+const update = () => { status.textContent = JSON.stringify({ requests, capabilityRequests, controlRequests, detectionReads, stoppedRuns, runIds: [...runs.keys()] }) }
 const agents = [
   { id: 'claude', name: 'Claude Code', path: '/fixture/claude', bin: 'claude' },
   { id: 'codex', name: 'Codex', path: '/fixture/codex', bin: 'codex' },
   { id: 'pi:first', name: 'Pi first', path: '/fixture/pi', bin: 'pi' },
   { id: 'pi:second', name: 'Pi second', path: '/fixture/pi', bin: 'pi' }
 ]
+const queuedStarts: { index: number; request: AgentStartRequest }[] = []
+// The fixture plays the host: a queued start launches only when its session's run terminates.
+const launch = (index: number, request: AgentStartRequest) => {
+  const runId = `run-${index}`
+  const run: ActiveRun = { runId, providerId: 'claude', cwd: '/fixture',
+    externalSessionId: request.expectedExternalSessionId ?? undefined, userText: request.prompt, items: [], done: false }
+  runs.set(runId, run)
+  focusedRun = runId
+  if (request.expectedExternalSessionId == null) projects[0].sessions.push({
+    sessionId: runId, runId, providerId: 'claude', mtime: index,
+    preview: request.prompt, count: 1
+  })
+  // Production start publishes the provisional/resumed session before replying.
+  emit('session', { runId, sessionId: run.externalSessionId ?? runId, providerId: 'claude',
+    ...(run.externalSessionId ? { externalSessionId: run.externalSessionId } : { pending: true }) })
+  update()
+  return { runId }
+}
+const drainQueued = (sessionId: string) => {
+  const at = queuedStarts.findIndex((entry) => entry.request.expectedExternalSessionId === sessionId)
+  if (at < 0) return
+  const [entry] = queuedStarts.splice(at, 1)
+  launch(entry.index, entry.request)
+}
+const dropQueued = (sessionId: string) => {
+  for (let at = queuedStarts.length - 1; at >= 0; at -= 1) {
+    if (queuedStarts[at].request.expectedExternalSessionId === sessionId) queuedStarts.splice(at, 1)
+  }
+}
 Object.defineProperty(window, 'scry', { value: {
   setLegacyDiffPreviewDemand: async () => true,
   workspaceSelection: unavailableWorkspaceSelection,
@@ -88,6 +117,7 @@ Object.defineProperty(window, 'scry', { value: {
   setSessionArchived: async (ref: { externalSessionId: string }, value: boolean) => {
     if (value) {
       archived.add(ref.externalSessionId)
+      dropQueued(ref.externalSessionId)
       for (const run of runs.values()) if (!run.done &&
         (run.externalSessionId ?? run.runId) === ref.externalSessionId) {
         stoppedRuns.push(run.runId)
@@ -125,20 +155,10 @@ Object.defineProperty(window, 'scry', { value: {
   },
   start: async (request: AgentStartRequest) => {
     requests.push(request)
-    const runId = `run-${requests.length}`
-    const run: ActiveRun = { runId, providerId: 'claude', cwd: '/fixture',
-      externalSessionId: request.expectedExternalSessionId ?? undefined, userText: request.prompt, items: [], done: false }
-    runs.set(runId, run)
-    focusedRun = runId
-    if (request.expectedExternalSessionId == null) projects[0].sessions.push({
-      sessionId: runId, runId, providerId: 'claude', mtime: requests.length,
-      preview: request.prompt, count: 1
-    })
-    // Production start publishes the provisional/resumed session before replying.
-    emit('session', { runId, sessionId: run.externalSessionId ?? runId, providerId: 'claude',
-      ...(run.externalSessionId ? { externalSessionId: run.externalSessionId } : { pending: true }) })
-    update()
-    return { runId }
+    const index = requests.length
+    // D1: a busy session queues on the host. The queued run exists only when the host dispatches it.
+    if (request.dispatchMode === 'queue') { queuedStarts.push({ index, request }); update(); return { runId: `run-${index}` } }
+    return launch(index, request)
   }
 } })
 const controls = document.createElement('div')
@@ -154,6 +174,7 @@ for (const [id, action] of Object.entries({
   'finish-first': () => {
     runs.get('run-1')!.done = true
     emit('done', { runId: 'run-1', sessionId: 'native-1', providerId: 'claude' })
+    drainQueued('native-1')
   },
   'finish-second': () => {
     runs.get('run-2')!.done = true

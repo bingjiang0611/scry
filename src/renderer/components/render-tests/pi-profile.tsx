@@ -1,5 +1,5 @@
 import * as shared from './shared'
-const { describe, it, expect, renderToStaticMarkup, EmptySessionOverview, MAX_SESSION_COMPOSER_DRAFTS, enqueuePrompt, failedSlashCatalog, focusedRunNeedsLoading, hasSessionOverviewContext, migrateSessionComposerDraft, migrateSessionPromptQueue, providerContextCacheKey, sessionComposerDraftKey, updateSessionComposerDraft, CliPicker } = shared
+const { describe, it, expect, renderToStaticMarkup, EmptySessionOverview, MAX_SESSION_COMPOSER_DRAFTS, failedSlashCatalog, focusedRunNeedsLoading, hasSessionOverviewContext, migrateSessionComposerDraft, providerContextCacheKey, sessionComposerDraftKey, updateSessionComposerDraft, CliPicker } = shared
 type SessionComposerDraft = shared.SessionComposerDraft
 
 describe('Pi Profile renderer identity', () => {
@@ -103,19 +103,10 @@ describe('Pi Profile renderer identity', () => {
       [to, { input: 'older prompt', attachments: [] }],
       [visible, { input: 'visible draft', attachments: [] }]
     ]), from, to)
-    const queued = enqueuePrompt([], 'queued follow-up')
-    const visibleQueue = enqueuePrompt([], 'visible follow-up')
-    const migratedQueues = migrateSessionPromptQueue(new Map([
-      [from, queued],
-      [visible, visibleQueue]
-    ]), from, to)
 
     expect(migrated.has(from)).toBe(false)
     expect(migrated.get(to)).toEqual({ input: 'next prompt', attachments: [attachment] })
     expect(migrated.get(visible)?.input).toBe('visible draft')
-    expect(migratedQueues.has(from)).toBe(false)
-    expect(migratedQueues.get(to)).toEqual(queued)
-    expect(migratedQueues.get(visible)).toEqual(visibleQueue)
   })
 
   it('removes rejected slash catalogs instead of leaving stale commands selectable', () => {

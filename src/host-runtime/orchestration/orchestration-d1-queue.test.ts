@@ -173,6 +173,56 @@ it('D1: two waiting entries do not block each other — the head dispatches, the
   }
 })
 
+// D1: the slot the panel shows is "where this entry sits in the queue now". The head leaving for a
+// dispatch did not renumber the rows behind it, so a three-entry queue showed 2 and 3 with nobody at 1.
+it('D1: dispatching the head renumbers the entries behind it', () => {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-d1-renumber-'))
+  try {
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
+    try {
+      expect(sink.execute(submit({ commandId: 'n1', runId: 'run-live', claimMode: 'immediate' })).kind).toBe('accepted')
+      expect(sink.execute(effect('n-dispatch', 'run-live', 'dispatched', 1_700_000_000_010)).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'n2', runId: 'run-first', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'n3', runId: 'run-second', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.getRun('run-first')).toMatchObject({ queuePosition: 1 })
+      expect(sink.getRun('run-second')).toMatchObject({ queuePosition: 2 })
+
+      // The head takes the live slot; the queue now starts at 1 again.
+      expect(sink.execute(effect('n-dispatch-first', 'run-first', 'dispatched', 1_700_000_000_020)).kind).toBe('accepted')
+      expect(sink.getRun('run-first')?.lifecycle).toBe('dispatched')
+      expect(sink.getRun('run-second')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
+    } finally {
+      sink.close()
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+// D1: "用户排的队在重启后保留（不受 pending 的 60 秒 TTL 约束）". A `queued` claim that arrived while the
+// session was idle took the immediate branch and still got the 60 second deadline, so a queue entry
+// created on an idle session was voided a minute later.
+it('D1: a queued submit on an idle session carries no pending deadline', () => {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-d1-idle-ttl-'))
+  try {
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
+    try {
+      expect(sink.execute(submit({ commandId: 'i1', runId: 'run-idle-queued', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.getRun('run-idle-queued')?.lifecycle).not.toBe('queued')
+      const row = sink.handle.db
+        .prepare("SELECT expires_at FROM orch_outbox WHERE run_id = 'run-idle-queued'")
+        .get() as { expires_at: number | null } | undefined
+      expect(row?.expires_at ?? null).toBeNull()
+      // And it is not voided an hour later either.
+      expect(voidExpiredEffects(sink.handle.db, 1_700_000_000_000 + 3_600_000).map((r) => r.runId)).not.toContain('run-idle-queued')
+    } finally {
+      sink.close()
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
 it('R11: cancelling a held head makes its released sibling the next start', () => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'scry-r11-held-head-'))
   const sink = EventSink.open({ userDataDir, authorizedActors: [PEER_A] })
@@ -225,8 +275,10 @@ it('R11: stopping a queued run cancels that run and leaves its siblings queued',
       })
       expect(stopped).toMatchObject({ kind: 'accepted' })
       expect(sink.getRun('run-first')?.lifecycle).toBe('cancelled')
-      // The sibling keeps its place and is not held: the stop only ever named one run.
-      expect(sink.getRun('run-second')).toMatchObject({ lifecycle: 'queued', queuePosition: 2 })
+      // The sibling keeps its place in line (it is now the head) and is not held: the stop only ever
+      // named one run. The slot moves up because D1 states the queue as it stands now, not as it was
+      // when each entry arrived — this assertion previously pinned the un-renumbered slot 2.
+      expect(sink.getRun('run-second')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
       expect(sink.getRun('run-second')?.queueHeld ?? false).toBe(false)
       // Nothing left to stop for a run that never started, so no stop effect is queued for it.
       const stopEffects = sink.handle.db
@@ -234,6 +286,77 @@ it('R11: stopping a queued run cancels that run and leaves its siblings queued',
         .get() as { n: number }
       expect(stopEffects.n).toBe(0)
       expect(sink.getRun('run-live')?.lifecycle).toBe('dispatched')
+    } finally {
+      sink.close()
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+// D1: the queue panel's writes are host decisions with receipts. Reordering names the whole list, so
+// a stale client cannot drop or invent an entry; editing replaces the text the Provider will receive.
+it('D1: reordering writes the whole order and refuses a stale list', () => {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-d1-reorder-'))
+  try {
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
+    try {
+      expect(sink.execute(submit({ commandId: 'o1', runId: 'run-live', claimMode: 'immediate' })).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'o2', runId: 'run-a', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'o3', runId: 'run-b', claimMode: 'queued' })).kind).toBe('accepted')
+      expect(sink.getRun('run-a')).toMatchObject({ queuePosition: 1 })
+      expect(sink.getRun('run-b')).toMatchObject({ queuePosition: 2 })
+
+      const reorder = (commandId: string, order: string[]) => {
+        const payload = { sessionKey: 'sess-d1', order }
+        return sink.execute({
+          type: 'run.queue_reorder', commandId, actor: PEER_A, scope: 'local', at: 1_700_000_000_100,
+          payload, payloadSha256: sha256Hex(canonicalJson(payload))
+        })
+      }
+      expect(reorder('r1', ['run-b', 'run-a']).kind).toBe('accepted')
+      expect(sink.getRun('run-b')).toMatchObject({ queuePosition: 1 })
+      expect(sink.getRun('run-a')).toMatchObject({ queuePosition: 2 })
+      // A list that is not exactly the queued set is refused, not partially applied.
+      expect(reorder('r2', ['run-b']).kind).toBe('rejected')
+      expect(reorder('r3', ['run-b', 'run-a', 'run-ghost']).kind).toBe('rejected')
+      expect(sink.getRun('run-b')).toMatchObject({ queuePosition: 1 })
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+    } finally {
+      sink.close()
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+it('D1: editing a queued run replaces the prompt the worker will dispatch', () => {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-d1-edit-'))
+  try {
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER_A] })
+    try {
+      expect(sink.execute(submit({ commandId: 'e1', runId: 'run-live', claimMode: 'immediate' })).kind).toBe('accepted')
+      expect(sink.execute(submit({ commandId: 'e2', runId: 'run-edit', claimMode: 'queued' })).kind).toBe('accepted')
+      const prompt = '改过的正文'
+      const body = { storage: 'inline' as const, sha256: sha256Hex(Buffer.from(prompt, 'utf8')), bytes: Buffer.byteLength(prompt), inline: prompt }
+      const payload = { runId: 'run-edit', promptPreview: prompt, userTextPreview: prompt, body }
+      expect(sink.execute({
+        type: 'run.queue_edit', commandId: 'e3', actor: PEER_A, scope: 'local', at: 1_700_000_000_100,
+        payload, payloadSha256: sha256Hex(canonicalJson(payload))
+      }).kind).toBe('accepted')
+      expect(sink.getRun('run-edit')?.promptPreview).toBe(prompt)
+      // The outbox payload is what the worker hands to the Provider; a stale copy would send the
+      // text the user replaced.
+      const row = sink.handle.db.prepare("SELECT payload FROM orch_outbox WHERE run_id = 'run-edit'").get() as { payload: string }
+      expect(JSON.parse(row.payload)).toMatchObject({ body: { storage: 'inline', inline: prompt } })
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+
+      // A dispatched run is not editable: its prompt was already sent.
+      expect(sink.execute(effect('e-dispatch', 'run-edit', 'dispatched', 1_700_000_000_200)).kind).toBe('accepted')
+      expect(sink.execute({
+        type: 'run.queue_edit', commandId: 'e4', actor: PEER_A, scope: 'local', at: 1_700_000_000_300,
+        payload, payloadSha256: sha256Hex(canonicalJson(payload))
+      }).kind).toBe('rejected')
     } finally {
       sink.close()
     }

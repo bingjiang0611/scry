@@ -12,6 +12,21 @@
 
 `P4-orchestration-design.md`「t3code 对照」表把这些都漏掉了，本文替代那张表里缺的部分。
 
+## 状态（2026-12-04，W25）
+
+逐项状态与证据见 [W25 报告](handoff/reports/W25.md)。一句话版：
+
+| 段 | 状态 |
+|---|---|
+| A1 A3 A4 A5 / B2 B3 B4 / C2 C3(a)(b) / D3 D4 D5 / E | 已完成（W20 与之前） |
+| A2 会话级权限规则 | 完成：Claude 与 Qoder 持久保存；Codex、OpenCode、Pi、Antigravity 在能力表里声明不支持，界面不再提供 |
+| B1 派发只读 outbox | 完成：请求从 outbox 载荷取；台账降为下游镜像；`legacy.mirror` 已删除 |
+| C1 C4 / C5 / Claude 常驻会话、后台任务停止 | 按维护者决定不做 |
+| D1 宿主队列 | 完成：App 发送走宿主队列；调序/改正文/删除/插话都是宿主写入；iPhone 与桌面远程可排队，队列操作为只读展示 |
+| D2 派发模式 | 完成：发送与插话都经 `dispatchMessage`；设备「排队发送」发 `mode: 'queue'` |
+| D6 iPhone 详情分页 | 完成（接口级）：iPhone 用宿主 `d6:<n>` 游标翻页；真机未驱动 |
+| F 增量交接 | 完成（接口级）：游标列、决策、宿主读口、终态写回都接线并有测试；真实切换演练未做 |
+
 ## 0. 保留的有意差异（不改）
 
 | 项 | t3 | Scry | 理由 |
@@ -188,3 +203,8 @@
 - data §4.7、§4.8 与 plan §10：凡是声称已实现但实际没有的（数据保留、谱系的 CI 断言），改成指向本文的对应条目。
 - core §2.6：副作用结果的 id 写法以代码为准，或者改代码去符合文档，二者择一并写明。
 - P6 各文档开头标注：「暂停，待 V2 对齐完成后按本文更新依赖再恢复」。在本文基础上需要补进 P6 设计的规则：提问只唤醒父会话一次、同级子任务的结果批量送达，以及 DispatchModeLimit。
+
+## F. 增量交接
+
+设计与实现见 [F-incremental-handoff](F-incremental-handoff.md)，一行摘要：Provider 会话记录「已同步到哪一轮」，
+换 Provider 或原生续接失败时只补增量，超预算截断由既有 `selectHistory` + `handoffCoverage` 记录。

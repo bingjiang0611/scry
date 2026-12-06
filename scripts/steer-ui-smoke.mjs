@@ -63,15 +63,16 @@ async function exercise(contents) {
   check(await read(`!document.querySelectorAll('.queue-item')[0].classList.contains('is-steer-pending')`), 'Steer changed the queue head')
   check(await read(`document.querySelectorAll('.queue-item')[1].querySelector('.queue-steer').disabled && document.querySelectorAll('.queue-item')[1].querySelector('.queue-remove').disabled`), 'Pending Steer did not disable duplicate/removal actions')
 
-  // Unknown outcomes are retained as a safety barrier and expose their reason.
-  check(await read(`(() => { const row = document.querySelectorAll('.queue-item')[2]; return row.textContent.includes('Provider 回执未知（fixture）') && row.querySelector('.queue-steer').disabled && row.querySelector('.queue-remove').disabled })()`), 'Unknown Steer was not retained and disabled')
+  // Unknown outcomes are retained as a safety barrier and expose the host's reason. The host has
+  // already recorded the outcome, so the user may delete the entry; the button says it will not
+  // retract or resend. A steer button is not offered for it — only requeue and delete.
+  check(await read(`(() => { const row = document.querySelectorAll('.queue-item')[2]; const remove = row.querySelector('.queue-remove'); return row.textContent.includes('Provider 回执未知（fixture）') && !row.querySelector('.queue-steer') && row.querySelector('.queue-requeue') != null && remove != null && !remove.disabled && remove.title.includes('不会撤回或重发') })()`), 'Unknown Steer was not retained with the host receipt and a safe delete')
 
-  // Long text plus an attachment must leave the action reachable by coordinates.
+  // Long text plus an attachment must keep the row laid out and reachable by coordinates. The host
+  // refuses to steer a message with attachments, so the action states that instead of disappearing.
   const attachmentPoint = await rowButton(3, 'queue-steer')
-  check(await read(`(() => { const row = document.querySelectorAll('.queue-item')[3]; const button = row.querySelector('.queue-steer'); const attachment = row.querySelector('.queue-attach'); return row.querySelector('.queue-text').title.length > 100 && attachment?.title.includes('diagram.png') && button.getBoundingClientRect().right <= innerWidth + 1 && document.elementFromPoint(${attachmentPoint.x}, ${attachmentPoint.y})?.closest('.queue-steer') === button })()`), 'Long attachment row Steer action was not reachable')
-  await clickRowButton(3, 'queue-steer')
-  await wait(`document.querySelectorAll('.queue-item')[3].classList.contains('is-steer-pending')`)
-  check(await read(`document.querySelector('#fixture').dataset.lastSteer === 'attachment'`), 'Attachment row native action did not target its own message')
+  check(await read(`(() => { const row = document.querySelectorAll('.queue-item')[3]; const button = row.querySelector('.queue-steer'); const attachment = row.querySelector('.queue-attach'); return row.querySelector('.queue-text').title.length > 100 && attachment?.title.includes('1 个附件') && button.getBoundingClientRect().right <= innerWidth + 1 && document.elementFromPoint(${attachmentPoint.x}, ${attachmentPoint.y})?.closest('.queue-steer') === button })()`), 'Long attachment row Steer action was not reachable')
+  check(await read(`(() => { const button = document.querySelectorAll('.queue-item')[3].querySelector('.queue-steer'); return button.disabled && button.title.includes('带附件的消息不支持插话') })()`), 'Attachment row Steer button has no reason')
 
   await click('#set-unavailable')
   await wait(`document.querySelector('.queue-steer-capability')?.textContent.includes('fixture 明确不支持 Steer')`)
@@ -99,11 +100,13 @@ async function exercise(contents) {
   await wait(`!document.querySelectorAll('.queue-item')[0].classList.contains('is-editing')`)
   check(await read(`(() => { const row = document.querySelectorAll('.queue-item')[0]; return row.querySelector('.queue-edit') != null && row.classList.contains('is-next') && document.querySelector('textarea[aria-label="描述任务"]').value === '' })()`), 'Cancel did not restore row actions, highlight and an empty composer')
 
-  // Explicit Stop clears ordinary messages, never the unresolved Steer payloads.
+  // D1: an explicit stop holds the host's queue; it neither clears it nor removes the entry whose
+  // steer receipt is unknown. That entry stays deletable — deleting it refuses to retract or resend.
   console.log('Steer UI: native actions passed; checking Stop preservation')
   await click('.run-status-stop')
-  await wait(`document.querySelectorAll('.queue-item').length === 3 && !document.querySelector('.run-status-stop')`)
-  check(await read(`(() => { const rows = [...document.querySelectorAll('.queue-item')]; return rows[0].querySelector('.queue-text').title.includes('对当前任务补充') && rows[1].classList.contains('is-steer-unknown') && rows[2].querySelector('.queue-attach')?.title.includes('diagram.png') && rows.every(row => row.querySelector('.queue-remove').disabled) })()`), 'Stop discarded or unprotected unresolved Steer payloads')
+  await wait(`document.querySelectorAll('.queue-item').length === 4 && !document.querySelector('.run-status-stop')`)
+  check(await read(`(() => { const rows = [...document.querySelectorAll('.queue-item')]; const unknown = rows[2]; const remove = unknown.querySelector('.queue-remove'); return rows[0].querySelector('.queue-text').title.includes('队首消息保持不变') && unknown.classList.contains('is-steer-unknown') && unknown.textContent.includes('Provider 回执未知（fixture）') && remove != null && !remove.disabled && remove.title.includes('不会撤回或重发') && rows[3].querySelector('.queue-attach')?.title.includes('1 个附件') && rows.every(row => row.textContent.includes('已挂起，不会自动发送')) })()`), 'Stop discarded or unprotected unresolved Steer payloads')
+  check(await read(`document.querySelectorAll('.queue-item')[1].querySelector('.queue-remove').disabled`), 'A steer still in flight became deletable')
 
   return { coordinateHit: true, selectedRowOnly: true, pendingActionsDisabled: true, fullAcceptedEvidence: true, unknownBarrier: true, unsupportedReason: true, attachmentReachable: true, nativeKeyboardEnter: true, queueEditing: true, manualStopKeepsUncertain: true }
 }

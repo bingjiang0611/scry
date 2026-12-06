@@ -1,4 +1,4 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 14
+export const ORCHESTRATION_SCHEMA_VERSION = 18
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 export const ORCH_DDL_V1: readonly string[] = [
@@ -402,7 +402,51 @@ const ORCH_DDL_V14: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_orch_outbox_available ON orch_outbox(state, available_at)'
 ]
 
+/**
+ * A3: a run whose output capture failed is a stored fact. The App reports the gap while the run is
+ * live; without a column the projection dropped `run.content_gap` and `run.finalized` then promoted
+ * the session outcome to `exact` for a run whose content is only partial.
+ */
+const ORCH_DDL_V15: readonly string[] = [
+  'ALTER TABLE orch_p_run ADD COLUMN content_gap_reason TEXT'
+]
+
+/**
+ * F: how much of a conversation a Provider session was already given. Keyed by the identity the
+ * production write path can actually name — Provider plus native session id — because
+ * `orch_provider_session.session_key` is never filled in. A missing row means no cursor: the handoff
+ * hands over the whole visible history, as it did before F.
+ */
+const ORCH_DDL_V16: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS orch_handoff_cursor (
+     provider TEXT NOT NULL,
+     native_session_id TEXT NOT NULL,
+     session_key TEXT,
+     synced_through_ordinal INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (provider, native_session_id)
+   )`
+]
+
+/**
+ * D1: a queued entry that is being steered is held under its own state, so the queue can show
+ * "插话中" / "回执未知" and the dispatcher can refuse it while the live run decides.
+ */
+const ORCH_DDL_V17: readonly string[] = [
+  'ALTER TABLE orch_p_run ADD COLUMN queue_steer_state TEXT'
+]
+
+/**
+ * D1: the state says whether the entry may dispatch; the evidence says what the Provider answered
+ * and why. Keeping the receipt here is what lets the panel show the host's own reason instead of
+ * remembering one in the window.
+ */
+const ORCH_DDL_V18: readonly string[] = [
+  'ALTER TABLE orch_p_run ADD COLUMN queue_steer_evidence TEXT'
+]
+
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
-  ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14
+  ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
+  ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18
 ]

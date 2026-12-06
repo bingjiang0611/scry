@@ -5,10 +5,10 @@ import { basename, join } from 'node:path'
 // Production App/composer/IPC/trace persistence with only the Provider replaced.
 // Never uses real credentials or dispatches a real Provider request.
 export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversationInputs, userDataDir }) {
-  const wait = expression => evaluate(`new Promise((resolve, reject) => {
+  const wait = (expression, deadlineMs = 10000) => evaluate(`new Promise((resolve, reject) => {
     const check = () => { if (${expression}) { clearTimeout(timer); observer.disconnect(); resolve(true) } }
     const observer = new MutationObserver(check)
-    const timer = setTimeout(() => { observer.disconnect(); reject(new Error(${JSON.stringify(`Steer App condition timed out: ${expression}`)})) }, 10000)
+    const timer = setTimeout(() => { observer.disconnect(); reject(new Error(${JSON.stringify(`Steer App condition timed out: ${expression}`)})) }, ${deadlineMs})
     observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
     check()
   })`)
@@ -38,22 +38,49 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
     return run
   })()`)
   await wait("document.querySelector('button.run-status-stop:not(:disabled)')")
+  // The composer states the queue mode on its own send button, so waiting for it proves the App
+  // already treats the session as busy instead of racing the first trace batch.
+  await wait("document.querySelector('button.send')?.textContent.includes('加入队列')")
   await send('steer-unknown')
-  await wait("document.querySelector('.queue-steer:not(:disabled)')")
+  // The row arrives with the host's answer, which is one round-trip behind the accepted submit; the
+  // steer control only exists once that row is rendered and nobody owns it.
+  await wait("document.querySelector('.queue-item')", 30000)
+  await wait("document.querySelector('.queue-steer:not(:disabled)')", 30000)
   await click('.queue-steer')
-  await wait("document.querySelector('.queue-item.is-steer-unknown')")
-  assert.equal(await evaluate("document.querySelector('.queue-remove').disabled"), true, 'an active unknown dispatch cannot be dismissed')
+  // The host gives a silent steer QUEUED_STEER_TIMEOUT_MS (20s) before it records an unknown
+  // receipt, so this wait has to outlast that deadline rather than the default 10s.
+  await wait("document.querySelector('.queue-item.is-steer-unknown')", 30000)
   const messageId = await evaluate("document.querySelector('.queue-item').dataset.motionKey")
   assert.ok(messageId)
+  // D1: the host has recorded the outcome, so the user may delete the entry. Deleting refuses to
+  // retract or resend it, and the button says so — that is the guard, not a disabled control.
+  assert.equal(await evaluate("document.querySelector('.queue-remove:not(:disabled)') !== null"), true, 'a settled unknown receipt stays deletable')
+  assert.match(await evaluate("document.querySelector('.queue-remove').title"), /不会撤回或重发/)
   await click('button.run-status-stop')
-  await wait("!document.querySelector('button.run-status-stop') && document.querySelector('.queue-remove:not(:disabled)')")
+  await wait("!document.querySelector('button.run-status-stop')")
+  assert.equal(await evaluate("document.querySelectorAll('.queue-item').length"), 1, 'stopping the run must keep the unresolved entry')
+  assert.match(await evaluate("document.querySelector('.queue-item').textContent"), /回执未知/)
   assert.match(await evaluate("document.querySelector('.queue-remove').title"), /不会撤回或重发/)
   await send('after-terminal-steer')
   await wait("document.querySelectorAll('.queue-item').length === 2")
   const inputs = () => readFileSync(conversationInputs, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
-  assert.equal(inputs().filter(item => item.prompt === 'after-terminal-steer').length, 0, 'unknown head still blocks automatic dispatch')
+  // The Provider writes its input when the host dispatches the entry, which happens after the queue
+  // view empties. Waiting for the record keeps the exact counts below instead of racing the dispatch.
+  const waitForInput = async (matches, deadlineMs = 20000) => {
+    const deadline = Date.now() + deadlineMs
+    while (Date.now() < deadline) {
+      if (inputs().some(matches)) return
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    throw new Error('the dispatched entry never reached the Provider')
+  }
+  // The head is unresolved, so nothing behind it may reach the Provider yet.
+  assert.equal(inputs().filter(item => !item.operation && item.prompt === 'after-terminal-steer').length, 0,
+    'unknown head still blocks automatic dispatch')
   await click('.queue-remove')
   await wait("document.querySelectorAll('.queue-item').length === 0 && !document.querySelector('button.run-status-stop')")
+  // Deleting the head is what lets the entry behind it dispatch, and that is where the record appears.
+  await waitForInput((item) => item.prompt === 'after-terminal-steer')
   const receiptSelector = `.steer-evidence[data-steer-message-id="${messageId}"]`
   await wait(`document.querySelector(${JSON.stringify(receiptSelector)})?.textContent.includes('结果未知')`)
   const recordedInputs = inputs()

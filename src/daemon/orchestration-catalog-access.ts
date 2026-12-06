@@ -32,6 +32,24 @@ function displayedOutcome(value: string | undefined): AppSession['lastRunOutcome
   return undefined
 }
 
+/**
+ * B3: the key a new catalog row is created under. The App's `sessionId` is the Provider native id
+ * whenever the row carries one — `projectAppSession` mirrors it that way — so the App must not create
+ * a session under an id that belongs to the Provider's namespace. It gets its own scoped key instead,
+ * and later writes resolve the row through `catalog.nativeSessionId`, not through the key.
+ *
+ * A row with no native id is keyed by an id the App allocated (the host run id), which the Provider
+ * never chose. An id another session already owns still allocates a scoped key rather than colliding.
+ */
+function appOwnedSessionKey(
+  sink: { getSession: (key: string) => SessionProjectionRow | undefined },
+  row: AppSession,
+  identity: string
+): string {
+  if (row.externalSessionId) return `native:${sha256Hex(JSON.stringify(['app-catalog', row.externalSessionId, row.providerId ?? null, row.agentProfileId ?? null, row.cwd ?? null]))}`
+  return sink.getSession(row.sessionId) ? `native:${sha256Hex(identity)}` : row.sessionId
+}
+
 function projectAppSession(row: SessionProjectionRow, appRunId: string | null): AppSession | undefined {
   if (!row.catalog || row.cwd === null) return undefined
   const { nativeSessionId, projectCwd, preview, runtimeProvider } = row.catalog
@@ -156,7 +174,7 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
           const native = row.externalSessionId ? { ...row, sessionId: row.externalSessionId } : row
           const current = findProjectedNativeSession(sink, native) ??
             (pending ? findProjectedNativeSession(sink, pending) : undefined)
-          const sessionKey = current?.sessionKey ?? (sink.getSession(row.sessionId) ? `native:${sha256Hex(identity)}` : row.sessionId)
+          const sessionKey = current?.sessionKey ?? appOwnedSessionKey(sink, row, identity)
           const outcome = row.runId ? sink.getRun(row.runId)?.outcome : undefined
           const payload: SessionDiscoverPayload = {
             sessionKey,

@@ -28,7 +28,7 @@ import {
 } from './orchestration-authority-subscribe'
 import { AuthorityMcpTrustGate } from './orchestration-trust-gate'
 import { createRunTranscriptWrites, observeNativeRunTranscript } from './orchestration-run-transcript'
-import { createAuthorityRunTerminalHandler, terminalConversationWriteback } from './orchestration-run-terminal'
+import { createAuthorityRunTerminalHandler, terminalRecordedSequence } from './orchestration-run-terminal'
 import { createQuotaFailureHook } from './usage-limit-capture'
 import { takeRestartNoteForRun } from './restart-background-note'
 import type { UsageLimitScheduler } from './usage-limit-scheduler'
@@ -40,7 +40,7 @@ import {
   parsePendingTtlMs
 } from '../host-runtime/orchestration/mode'
 import type { RecoverOrchestrationSummary } from '../host-runtime/orchestration/recovery'
-import { parseLedgerIntentRouting } from '../host-runtime/orchestration/shadow-routing'
+import { parseIntentRouting } from '../host-runtime/orchestration/intent-routing'
 import { createRecorderEvidenceFinder } from '../host-runtime/orchestration/recorder-evidence'
 import { ledgerLifecycleFor } from './orchestration-intent-status'
 import { TERMINAL_RUN_LIFECYCLES } from '../host-runtime/orchestration/run-transitions'
@@ -85,6 +85,8 @@ export interface AttachDaemonOrchestrationAuthorityOptions<
   attentionSnapshot?: () => SessionAttentionSnapshot
   /** Retention timer; `null` disables it. */ maintenanceIntervalMs?: number | null
   /** C4: quotas and restart notes are recorded only when set. */ usageLimits?: UsageLimitScheduler
+  /** D1: a session's queued entries drain through the dispatcher, so a terminal head wakes it. */
+  pumpDispatcher?: () => void
 }
 
 export async function attachDaemonOrchestrationAuthority<
@@ -227,7 +229,7 @@ function buildAuthorityRuntime<
       }, ({ runId }) => {
         indexCommittedIntent(ledgerIdForSubmit(runId, false))
         if (!immediateDispatch) {
-          const route = parseLedgerIntentRouting(runId, input.detail)
+          const route = parseIntentRouting(runId, input.detail)
           trustGate.prepare(runId, route.provider, route.cwd || sink.getRun(runId)?.cwd)
         }
       })
@@ -253,7 +255,7 @@ function buildAuthorityRuntime<
       })
       if (res.kind === 'rejected') throw new Error(res.reason)
       if (!immediateDispatch && res.kind !== 'duplicate') {
-        const routing = parseLedgerIntentRouting(res.runId, input.detail)
+        const routing = parseIntentRouting(res.runId, input.detail)
         trustGate.prepare(res.runId, routing.provider, routing.cwd || sink.getRun(res.runId)?.cwd)
       }
       const ledgerRunId = ledgerIdForSubmit(res.runId, res.kind === 'duplicate')
@@ -301,7 +303,7 @@ function buildAuthorityRuntime<
       if (sessionQueueBlocksDispatch(sink, canonicalRunId)) {
         return { ok: false as const, action: 'requeue' as const, reason: 'session_run_active', retryAfterMs: 1_000 }
       }
-      const routing = parseLedgerIntentRouting(canonicalRunId, input.detail)
+      const routing = parseIntentRouting(canonicalRunId, input.detail)
       const actor = input.peerCertSHA256 ? `peer:${input.peerCertSHA256}` : 'system'
       let trustGateDetail: string | undefined
       const res = engine.beforeDispatch({
@@ -378,7 +380,11 @@ function buildAuthorityRuntime<
       },
       evidenceFor: (step) => [step === 'cancelled' ? 'host.run_completion' : 'provider'],
       // B1/D4: conclude this run's conversation turn now, not at the next restart.
-      onTerminalRecorded: terminalConversationWriteback({ sink: () => sink, conversationStore: options.conversationStore }),
+      onTerminalRecorded: terminalRecordedSequence({
+        sink: () => sink,
+        conversationStore: options.conversationStore,
+        ...(options.pumpDispatcher ? { pumpDispatcher: options.pumpDispatcher } : {})
+      }),
       releaseRun: (canonicalRunId, dispatchRunId) => {
         const transcript = pendingTranscripts.get(canonicalRunId)
         pendingTranscripts.delete(canonicalRunId)

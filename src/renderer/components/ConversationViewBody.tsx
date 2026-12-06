@@ -106,7 +106,7 @@ export function ConversationViewBody({
       onPasteImages={files => { void addPastedImages(files) }} onPasteClipboardImage={() => { void addClipboardImage() }}
       onRemoveDraftAttachment={removeDraftAttachment}
       composerNotice={blockedReason && !activeRunId ? { text: blockedReason, tone: 'blocked' } : notice ? { text: notice, tone: 'blocked' } : firstHandoff ? { text: '旧 Agent 的接续身份无法验证。文字历史已保留，将在新上下文继续。', tone: 'blocked' } : null}
-      draftAttachments={drafts.get(draftKey)?.attachments ?? []} queuedPrompts={[]} steerCapability={null} onSteerQueuedPrompt={undefined}
+      draftAttachments={drafts.get(draftKey)?.attachments ?? []}
       slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null} onLoadOlderTurns={undefined}
       pendingQuestions={live?.pendingQuestions ?? []} stopStates={live?.stopState ? { [live.runId]: live.stopState } : {}}
       traceHealth={liveHealth} forkableRunIds={forkableRunIds} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? turn => fork(turn) : undefined} renderLocationPicker={chatProps.renderLocationPicker}

@@ -105,8 +105,22 @@ async function prepareDispatch(
   })
   const target = targetRequest(request, continuationKey)
   if (target.continuationKey !== request.expectedContinuationKey) throw new Error('Provider 接续身份已变化，请重新预览')
+  // F: a session that already holds part of this conversation only needs the delta. The cursor is a
+  // host fact; a reader that cannot answer it is treated as "no cursor", never as "everything sent".
+  const boundSessionId = [...conversation.bindings].reverse()
+    .find((candidate) => candidate.retiredReason === undefined && candidate.nativeSessionId !== undefined &&
+      candidate.providerId === request.providerId &&
+      (candidate.agentProfileId ?? null) === (request.agentProfileId ?? null))?.nativeSessionId
+  const syncedThroughOrdinal = (await deps.handoffCursor?.({
+    conversationId: conversation.id,
+    providerId: request.providerId,
+    ...(request.agentProfileId ? { agentProfileId: request.agentProfileId } : {}),
+    cwd: conversation.cwd,
+    ...(boundSessionId ? { nativeSessionId: boundSessionId } : {})
+  })) ?? null
   const continuation: ConversationContinuation = planConversationContinuation(conversation, target,
-    conversation.sideChat ? await sideChatPlanRefs(deps.store.userData, conversation) : undefined)
+    conversation.sideChat ? await sideChatPlanRefs(deps.store.userData, conversation) : undefined,
+    syncedThroughOrdinal)
   if (continuation.kind === 'blocked') throw new Error(continuation.reason)
   if (continuation.kind === 'fresh' && !request.confirmFresh) throw new Error('创建新的原生上下文需要明确确认')
   if (JSON.stringify(request.selectedItems.map(conversationItemKey)) !== JSON.stringify(continuation.missingItems.map(conversationItemKey))) {

@@ -8,7 +8,8 @@ import { HOST_QUEUE_COPY } from './constants/host-queue-copy'
 describe('HostQueuePanel', () => {
   it('renders the host order with position, text and the held note', () => {
     const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
-      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', note: HOST_QUEUE_COPY.held }
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: HOST_QUEUE_COPY.held, held: true }
     ] }} />)
     expect(html).toContain('第一条')
     expect(html).toContain(HOST_QUEUE_COPY.position(1))
@@ -35,8 +36,10 @@ describe('HostQueuePanel', () => {
 describe('host queue panel: releasing a held entry', () => {
   it('offers the action only for a held entry and calls back with its run id', () => {
     const held = { status: 'ready' as const, items: [
-      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', note: HOST_QUEUE_COPY.held },
-      { runId: 'b', position: 2, positionLabel: HOST_QUEUE_COPY.position(2), text: '第二条', note: null }
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: HOST_QUEUE_COPY.held, held: true },
+      { runId: 'b', position: 2, positionLabel: HOST_QUEUE_COPY.position(2), text: '第二条',
+        promptText: null, steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: null, held: false }
     ] }
     const html = renderToStaticMarkup(<HostQueuePanel state={held} onRelease={() => {}} />)
     expect(html).toContain(HOST_QUEUE_COPY.releaseLabel(1))
@@ -49,12 +52,117 @@ describe('host queue panel: releasing a held entry', () => {
     expect(refused).toContain(HOST_QUEUE_COPY.releaseRefused('illegal_transition'))
   })
 
+  // The note also says who queued the entry, so a host-held row from an agent read as one string can
+  // never equal the held line; the release has to follow the flag, or that row has no way forward.
+  it('offers the release on a held row that also says an agent queued it', () => {
+    const state = { status: 'ready' as const, items: [
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0,
+        blocksLaterEntries: false, held: true, note: `${HOST_QUEUE_COPY.held} · ${HOST_QUEUE_COPY.fromAgent}` }
+    ] }
+    const html = renderToStaticMarkup(<HostQueuePanel state={state} onRelease={() => {}} />)
+    expect(html).toContain(HOST_QUEUE_COPY.releaseLabel(1))
+    expect(html).toContain(HOST_QUEUE_COPY.fromAgent)
+  })
+
   it('shows the in-flight state and stays read-only with no handler', () => {
     const held = { status: 'ready' as const, items: [
-      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', note: HOST_QUEUE_COPY.held }
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: HOST_QUEUE_COPY.held, held: true }
     ] }
     expect(renderToStaticMarkup(<HostQueuePanel state={held} onRelease={() => {}} releasingRunId="a" />))
       .toContain(HOST_QUEUE_COPY.releasing)
     expect(renderToStaticMarkup(<HostQueuePanel state={held} />)).not.toContain(HOST_QUEUE_COPY.release)
+  })
+})
+
+// D1: the queue keeps the actions it had when it lived only in this window. They are host writes, so
+// they come from the caller; the panel never invents one.
+describe('HostQueuePanel actions', () => {
+  const actions = {
+    busyRunId: null,
+    entryText: (runId: string) => (runId === 'a' ? '第一条' : null),
+    move: () => undefined, edit: () => undefined, steer: () => undefined, remove: () => undefined, requeue: () => undefined
+  }
+
+  it('offers move, edit, steer and remove on every row when the host can act', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', promptText: '第一条', steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: null, held: false }
+    ] }} actions={actions} />)
+    for (const label of [HOST_QUEUE_COPY.moveUp, HOST_QUEUE_COPY.moveDown, HOST_QUEUE_COPY.edit,
+      HOST_QUEUE_COPY.steer, HOST_QUEUE_COPY.remove]) {
+      expect(html).toContain(label)
+    }
+  })
+
+  it('keeps the first row from moving up and the last from moving down', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条', promptText: '第一条', steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: null, held: false }
+    ] }} actions={actions} />)
+    const up = html.slice(html.indexOf(HOST_QUEUE_COPY.moveUp) - 400, html.indexOf(HOST_QUEUE_COPY.moveUp))
+    expect(up).toContain('disabled')
+  })
+
+  it('says why a preview-only entry cannot be edited instead of hiding the action', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
+      { runId: 'b', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '预览', promptText: null, steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: null, held: false }
+    ] }} actions={actions} />)
+    expect(html).toContain(HOST_QUEUE_COPY.editNeedsBody)
+    expect(html).toContain(HOST_QUEUE_COPY.edit)
+  })
+})
+
+// D1: the four states the steer smoke pins, now on the host queue. Each one is visible without
+// opening anything, and an unresolved steer is never quietly removable.
+describe('HostQueuePanel steer states', () => {
+  const item = (over: Partial<import('./hooks/host-queue-model').HostQueueItem>) => ({
+    runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+    promptText: '第一条', note: null, held: false,
+        steerState: null as 'pending' | 'unknown' | null,
+    steerEvidence: null, steerReason: null,
+    attachmentCount: 0, blocksLaterEntries: false, ...over
+  })
+  const actions = { busyRunId: null, entryText: () => '第一条', move: () => undefined, edit: () => undefined,
+    steer: () => undefined, remove: () => undefined, requeue: () => undefined }
+
+  it('marks a pending steer and keeps its actions disabled', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel actions={actions}
+      state={{ status: 'ready', items: [item({ steerState: 'pending' })] }} />)
+    expect(html).toContain('is-steer-pending')
+    expect(html).toContain(HOST_QUEUE_COPY.steerPending)
+  })
+
+  it('says an unknown receipt blocks the messages behind it and offers requeue and delete', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel actions={actions}
+      state={{ status: 'ready', items: [item({ steerState: 'unknown', note: HOST_QUEUE_COPY.steerUnknown, blocksLaterEntries: true }),
+        item({ runId: 'b', position: 2 })] }} />)
+    expect(html).toContain('is-steer-unknown')
+    expect(html).toContain(HOST_QUEUE_COPY.steerUnknownBlocks)
+    expect(html).toContain(HOST_QUEUE_COPY.requeue)
+    expect(html).toContain(HOST_QUEUE_COPY.remove)
+  })
+
+  const removeTag = (html: string) => html.match(/<button[^>]*queue-remove[^>]*>/)?.[0] ?? ''
+
+  it('repeats the host receipt reason and keeps a settled unknown entry deletable', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel actions={actions}
+      state={{ status: 'ready', items: [item({ steerState: 'unknown', blocksLaterEntries: true,
+        steerEvidence: { status: 'unknown', messageId: 'a', message: 'steer_timeout' } })] }} />)
+    // The reason is the host's, not a window-local copy of it.
+    expect(html).toContain('steer_timeout')
+    expect(html).toContain(HOST_QUEUE_COPY.removeUnknown)
+    // The user's own delete stays available: it refuses to retract or resend, and says so.
+    expect(removeTag(html)).not.toContain('disabled')
+    // A steer still in flight is the one case the panel holds the entry back.
+    const pending = renderToStaticMarkup(<HostQueuePanel actions={actions}
+      state={{ status: 'ready', items: [item({ steerState: 'pending' })] }} />)
+    expect(removeTag(pending)).toContain('disabled')
+  })
+
+  it('says a message with attachments cannot be steered', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel actions={actions}
+      state={{ status: 'ready', items: [item({ attachmentCount: 2 })] }} />)
+    expect(html).toContain(HOST_QUEUE_COPY.steerAttachmentsUnsupported)
+    expect(html).toContain('queue-attach')
   })
 })

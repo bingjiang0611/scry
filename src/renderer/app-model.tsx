@@ -1,10 +1,9 @@
 import { EmptyState } from './components/primitives/EmptyState'
 import { OVERVIEW_SESSION_COPY } from './constants/copy'
 import type { ActiveRun, TraceEvent } from '@shared/trace'
-import type { AgentForkSessionRequest, AgentInputAttachment, AgentStartRequest, RuntimeProvider } from '@shared/runtime'
+import type { AgentForkSessionRequest, RuntimeProvider } from '@shared/runtime'
 import type { ProviderContext, ProviderId, SessionProviderId } from '@shared/provider'
 import type { ParsedTurn } from './env'
-import { newSteerMessageId, updateQueuedPromptByMessageId, type QueuedSteerState } from './steer'
 import type { ComposerDraft, ComposerDraftAttachment } from './composer-drafts'
 
 type AppView = 'chat' | 'conversation' | 'analytics' | 'meta-prompts' | 'remote' | 'machines'
@@ -150,108 +149,13 @@ export function migrateSessionComposerDraft(
   return updated
 }
 
-export interface QueuedPrompt {
-  messageId: string
-  text: string
-  attachments: AgentInputAttachment[]
-  request: Omit<AgentStartRequest, 'prompt' | 'attachments'>
-  steer?: QueuedSteerState
-}
-
-export function enqueuePrompt(
-  queue: QueuedPrompt[],
-  prompt: string,
-  attachments: AgentInputAttachment[] = [],
-  request: Omit<AgentStartRequest, 'prompt' | 'attachments'> = {}
-): QueuedPrompt[] {
-  const text = prompt.trim()
-  if (!text && attachments.length === 0) return queue
-  return [...queue, {
-    messageId: newSteerMessageId(),
-    text,
-    attachments: attachments.map((attachment) => ({ ...attachment })),
-    request: {
-      ...request,
-      ...(request.model ? { model: { ...request.model } } : {})
-    }
-  }]
-}
-
-export function shouldQueuePrompt(busy: boolean, queuedCount: number, queuedStartPending: boolean): boolean {
-  return busy || queuedCount > 0 || queuedStartPending
-}
-
-export function resetQueuedPromptControl(generation: number): {
-  generation: number
-  pending: false
-  inFlight: false
-} {
-  return { generation: generation + 1, pending: false, inFlight: false }
-}
-
-export function dequeueStartedPrompt(queue: QueuedPrompt[], started: QueuedPrompt): QueuedPrompt[] {
-  return queue[0] === started ? queue.slice(1) : queue
-}
-
-export function editedPromptToTail(
-  queue: QueuedPrompt[],
-  messageId: string,
-  text: string,
-  extraAttachments: AgentInputAttachment[] = []
-): { queue: QueuedPrompt[]; next: QueuedPrompt | null } {
-  const index = queue.findIndex((prompt) => prompt.messageId === messageId)
-  if (index < 0) return { queue, next: null }
-  const source = queue[index]
-  const rest = [...queue.slice(0, index), ...queue.slice(index + 1)]
-  const nextQueue = enqueuePrompt(rest, text, [...source.attachments, ...extraAttachments], source.request)
-  if (nextQueue === rest) return { queue, next: null }
-  return { queue: nextQueue, next: nextQueue[nextQueue.length - 1] ?? null }
-}
-
-export function nextDrainableQueuedPrompt(queue: QueuedPrompt[], editingMessageId: string | null): QueuedPrompt | null {
-  return queue.find((prompt) => prompt.messageId !== editingMessageId) ?? null
-}
-
-export type SessionPromptQueues = ReadonlyMap<string, QueuedPrompt[]>
-
-export function updateSessionPromptQueue(
-  queues: SessionPromptQueues,
-  key: string,
-  update: (queue: QueuedPrompt[]) => QueuedPrompt[]
-): SessionPromptQueues {
-  const current = queues.get(key) ?? []
-  const next = update(current)
-  if (next === current) return queues
-  const updated = new Map(queues)
-  updated.delete(key)
-  if (next.length > 0) updated.set(key, next)
-  return updated
-}
-
-export function migrateSessionPromptQueue(
-  queues: SessionPromptQueues,
-  fromKey: string,
-  toKey: string,
-  capture?: { runId: string; externalSessionId: string; cwd?: string }
-): SessionPromptQueues {
-  if (fromKey === toKey || !queues.has(fromKey)) return queues
-  const source = (queues.get(fromKey) ?? []).map(prompt => {
-    if (!capture || (prompt.request.expectedExternalSessionId != null && prompt.request.expectedExternalSessionId !== capture.runId)) return prompt
-    return { ...prompt, request: { ...prompt.request, ...(capture.cwd ? { cwd: capture.cwd } : {}), expectedExternalSessionId: capture.externalSessionId } }
-  })
-  const target = queues.get(toKey) ?? []
-  const updated = new Map(queues)
-  updated.delete(fromKey)
-  updated.delete(toKey)
-  if (source.length > 0 || target.length > 0) updated.set(toKey, [...source, ...target])
-  return updated
-}
-
-export function dequeueStartedPromptFromSessions(
-  queues: SessionPromptQueues,
-  started: QueuedPrompt
-): SessionPromptQueues {
-  return updateQueuedPromptByMessageId(queues, started.messageId, () => null)
+/**
+ * D1: the App sends a message with the queue claim while the session is busy, or while the host still
+ * holds entries — jumping ahead of them would reorder the user's own list. The queue itself lives on
+ * the host, so this decides only whether the frame carries `mode: 'queue'`.
+ */
+export function shouldQueuePrompt(busy: boolean, hostQueueDepth: number): boolean {
+  return busy || hostQueueDepth > 0
 }
 
 export function buildForkSessionRequest(

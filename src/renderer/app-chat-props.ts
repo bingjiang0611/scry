@@ -3,10 +3,9 @@ import type { useAgentSession } from './hooks/useAgentSession'
 import type { useIntegrations } from './hooks/useIntegrations'
 import type { useChatNavigation } from './hooks/useChatNavigation'
 import type { ComposerDraftStore } from './composer-drafts'
-import type { DraftAttachment, QueuedPrompt, SessionEvidenceGap } from './app-model'
+import type { DraftAttachment, SessionEvidenceGap } from './app-model'
 import type { useWorkspaceState } from './hooks/useWorkspaceState'
 import type { Turn } from './format'
-import type { RendererSteerEvidence } from './steer'
 import type { SlashCmd } from '@shared/trace'
 import { LOCAL_MACHINE } from './components/LocationPicker'
 import { SessionChatView } from './components/ChatView'
@@ -40,15 +39,16 @@ export interface AppChatPropsContext {
   /** D1: what the host is holding for this session; undefined never mounts the panel. */
   hostQueue?: HostQueueState
   hostQueueRelease?: { releasingRunId: string | null; releaseError: string | null; release: (runId: string) => void }
+  hostQueueActions?: import('./components/chat-view/HostQueuePanel').HostQueueActions
   restartContinue?: import('./hooks/useHostQueue').RestartContinueState
   activeEvidenceGap: SessionEvidenceGap | null
   retryHistory?: () => void
   draftAttachments: DraftAttachment[]
-  queuedPrompts: QueuedPrompt[]
-  steerCapability: import('@shared/runtime').AgentSteerCapability | null
-  steerEvidenceByMessageId: ReadonlyMap<string, RendererSteerEvidence>
-  editingQueuedPromptId: string | null
-  movedQueuedPromptId: string | null
+  /** D1: the host entry whose text is in the composer, and the way out of that edit. */
+  editingQueuedRunId: string | null
+  onCancelQueuedRunEdit: () => void
+  /** The live run's own answer about steering, when it cannot steer at all. */
+  steerBlockedReason: string | null
   slashOpen: boolean
   slashLoading: boolean
   slashCmds: SlashCmd[]
@@ -77,25 +77,19 @@ export interface AppChatPropsContext {
   removeRecentFolder: ReturnType<typeof useWorkspaceState>['removeRecentFolder']
   renderLocationPicker: (current: import('./components/LocationPicker').ExecutionLocation) => (menu: { open: boolean; onOpenChange: (open: boolean) => void }) => JSX.Element
   retrySlash: () => void
-  steerInFlightRef: ReadonlySet<string>
-  steerQueuedPrompt: (id: string) => void
-  editQueuedPrompt: (id: string) => void
-  cancelQueuedPromptEdit: () => void
   removeDraftAttachment: (id: string) => void
-  removeQueuedPrompt: (id: string) => void
   slashHidden: boolean
 }
 
 export function createAppChatProps(context: AppChatPropsContext): ComponentProps<typeof SessionChatView> {
   const { workspaceContext, workspaceSendLabel, workspaceBlockedReason, workspaceSetup, draftStore, draftKey, session, scrollRef, taRef, cwd, workspaceRoots, recent, integrations, switchingAgent,
     composerSubmitting, sessionLoading, activeSessionId, sendBlockedReason, sessionWorkspaceMissing, composerError, providerSendBlockedReason,
-    providerCompatibilityIssue, sessionCacheVisible, hostQueue, hostQueueRelease, restartContinue, activeEvidenceGap, retryHistory, draftAttachments, queuedPrompts, steerCapability,
-    steerEvidenceByMessageId, editingQueuedPromptId, movedQueuedPromptId, slashOpen, slashLoading,
+    providerCompatibilityIssue, sessionCacheVisible, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, activeEvidenceGap, retryHistory, draftAttachments,
+    editingQueuedRunId, onCancelQueuedRunEdit, steerBlockedReason, slashOpen, slashLoading,
     slashCmds, slashReason, slashSel, focusedTurnRunId, chatNavigation, addPastedImages, addClipboardImage, pickSlash, send,
     stopRun, loadOlderTurns, historyOlderLoading, openTurnDiffReview, forkConversationTurn, openWorkspaceFile, selectChatAgent,
     setInput, setComposerError, setSlashHidden, setSlashSel, chooseFolder, unbindProject, pickRecent, removeRecentFolder,
-    renderLocationPicker, retrySlash, steerInFlightRef, steerQueuedPrompt, editQueuedPrompt, cancelQueuedPromptEdit,
-    removeDraftAttachment, removeQueuedPrompt, slashHidden } = context
+    renderLocationPicker, retrySlash, removeDraftAttachment, slashHidden } = context
 
   const chatProps: ComponentProps<typeof SessionChatView> = {
     draftStore,
@@ -127,20 +121,15 @@ export function createAppChatProps(context: AppChatPropsContext): ComponentProps
     sessionCacheVisible,
     ...(hostQueue === undefined ? {} : { hostQueue }),
     ...(hostQueueRelease === undefined ? {} : { hostQueueRelease }),
+    ...(hostQueueActions === undefined ? {} : { hostQueueActions }),
     ...(restartContinue === undefined ? {} : { restartContinue }),
     sessionEvidenceGap: activeEvidenceGap ? { ...activeEvidenceGap, retry: retryHistory,
       retrying: activeEvidenceGap.status === 'error' && sessionLoading } : null,
     busy: session.busy,
     draftAttachments,
-    queuedPrompts,
-    steerCapability,
-    steerEvidenceByMessageId,
-    steerInFlightMessageIds: steerInFlightRef,
-    onSteerQueuedPrompt: steerQueuedPrompt,
-    editingQueuedId: editingQueuedPromptId,
-    movedQueuedId: movedQueuedPromptId,
-    onEditQueuedPrompt: editQueuedPrompt,
-    onCancelQueuedPromptEdit: cancelQueuedPromptEdit,
+    editingQueuedRunId,
+    onCancelQueuedRunEdit,
+    steerBlockedReason,
     slashOpen,
     slashLoading,
     slashCmds,
@@ -182,7 +171,6 @@ export function createAppChatProps(context: AppChatPropsContext): ComponentProps
     onPasteImages: addPastedImages,
     onPasteClipboardImage: addClipboardImage,
     onRemoveDraftAttachment: removeDraftAttachment,
-    onRemoveQueuedPrompt: removeQueuedPrompt,
     onSelectAgent: selectChatAgent,
     onAddPiAgent: integrations.addPiProfile,
     onRemovePiAgent: integrations.removePiProfile,

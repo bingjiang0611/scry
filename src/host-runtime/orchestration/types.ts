@@ -1,5 +1,6 @@
 import type { Evidence } from '../../shared/turn-record-contracts'
 import type { SessionCatalogMetadata } from '../../shared/orchestration-subscribe'
+import type { HostSteerEvidence } from '../../shared/host-queue'
 
 export const MAX_PAYLOAD_BYTES = 16 * 1024
 export const INLINE_BODY_MAX_BYTES = 16 * 1024
@@ -45,6 +46,10 @@ export interface SessionLineage {
 export type OrchestrationEventType =
   | 'run.intent_recorded'
   | 'run.queued'
+  | 'run.queue_edited'
+  | 'run.queue_steering'
+  | 'run.queue_steer_restored'
+  | 'run.queue_steer_unknown'
   | 'run.queue_released'
   | 'run.queue_held'
   | 'run.admitted'
@@ -86,6 +91,10 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'run.intent_recorded',
   'run.admitted',
   'run.queued',
+  'run.queue_edited',
+  'run.queue_steering',
+  'run.queue_steer_restored',
+  'run.queue_steer_unknown',
   'run.queue_held',
   'run.queue_released',
   'run.dispatched',
@@ -277,6 +286,12 @@ export interface RunProjectionRow {
   checkpointRef?: string | null
   /** D5: set once the run's worktree content was rolled back. */
   rolledBackAt?: number | null
+  /** A3: why this run's captured content is partial, when the App reported a gap. */
+  contentGapReason?: string | null
+  /** D1: `pending` / `unknown` while a queued entry is being steered; absent when it is a plain queue entry. */
+  queueSteerState?: 'pending' | 'unknown' | null
+  /** D1: the host's receipt for this entry's last steer attempt; absent when it has none. */
+  queueSteerEvidence?: HostSteerEvidence | null
 }
 
 export interface InteractionProjectionRow {

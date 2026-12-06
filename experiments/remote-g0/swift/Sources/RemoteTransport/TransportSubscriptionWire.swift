@@ -30,6 +30,8 @@ extension G0Transport {
     var session: SubscriptionSession?
     var historyFormat: String?
     var historyOnly: Bool?
+    /// D6: read an older detail page. The host answers the page at this cursor plus the next one.
+    var detailCursor: String?
     var chunk: SubscriptionChunkRef?
   }
 
@@ -94,6 +96,8 @@ extension G0Transport {
         let page: RunHistoryTurnsPage?
       }
       let firstPage: Page?
+      /// D6: the cursor for the page older than this one, when the host has one.
+      let nextCursor: String?
     }
     let sessions: Sessions?
     let activeRuns: ActiveRuns?

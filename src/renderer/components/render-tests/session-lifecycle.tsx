@@ -1,17 +1,13 @@
 import * as shared from './shared'
-const { describe, it, expect, attachmentsAfterSuccessfulSubmit, adoptLocalStartSessionId, attachmentsAfterFailedSubmit, buildForkSessionRequest, applyNewConversationEffects, applyProviderCatalogRefresh, applySessionArchiveEffects, commitDraftOnDispatch, dequeueStartedPrompt, enqueuePrompt, inputAfterFailedSubmit, inputAfterSuccessfulSubmit, migrateSessionPromptQueue, sessionComposerDraftKey, scrollChatTargetIntoView, shouldQueuePrompt, nextDrainableQueuedPrompt, chatBottomDistance, chatBottomStickinessAfterScroll, isChatNearBottom, scrollChatToBottomIfNeeded, imageFilesFromClipboardData } = shared
+const { describe, it, expect, attachmentsAfterSuccessfulSubmit, adoptLocalStartSessionId, attachmentsAfterFailedSubmit, buildForkSessionRequest, applyNewConversationEffects, applyProviderCatalogRefresh, applySessionArchiveEffects, commitDraftOnDispatch, inputAfterFailedSubmit, inputAfterSuccessfulSubmit, scrollChatTargetIntoView, shouldQueuePrompt, chatBottomDistance, chatBottomStickinessAfterScroll, isChatNearBottom, scrollChatToBottomIfNeeded, imageFilesFromClipboardData } = shared
 
 describe('AssistantTurn 渲染：trace 树 / footer / 文件足迹', () => {
-  it('Provider 捕获真实 sessionId 时迁移队列且保持 FIFO', () => {
-    const provisionalKey = sessionComposerDraftKey({ providerId: 'pi', cwd: '/repo', sessionId: 'run-1' })
-    const capturedKey = sessionComposerDraftKey({ providerId: 'pi', cwd: '/repo', sessionId: 'session-1' })
-    const provisional = enqueuePrompt([], '先排入', [], { providerId: 'pi' })[0]
-    const existing = enqueuePrompt([], '目标会话已有', [], { providerId: 'pi' })[0]
-    const queues = new Map([[provisionalKey, [provisional]], [capturedKey, [existing]]])
-    const migrated = migrateSessionPromptQueue(queues, provisionalKey, capturedKey)
-
-    expect(migrated.has(provisionalKey)).toBe(false)
-    expect(migrated.get(capturedKey)?.map((prompt) => prompt.text)).toEqual(['先排入', '目标会话已有'])
+  // D1: the queue is the host's, so the window decides one thing — whether this send joins it.
+  // Ordering, migration between session keys and who dispatches next are the host's tests.
+  it('D1: 忙时或有宿主排队时发送走排队claim，其余走立即发送', () => {
+    expect(shouldQueuePrompt(true, 0)).toBe(true)
+    expect(shouldQueuePrompt(false, 2)).toBe(true)
+    expect(shouldQueuePrompt(false, 0)).toBe(false)
   })
 it('Pi 分支请求保留当前 profile', () => {
     expect(buildForkSessionRequest({
@@ -22,39 +18,6 @@ it('Pi 分支请求保留当前 profile', () => {
       sourceForkTurnId: 'fork-1',
       permissionMode: 'default'
     }, 'pi:rotom')).toMatchObject({ providerId: 'pi', agentProfileId: 'pi:rotom' })
-  })
-it('运行中发送队列按 FIFO 取出，空消息不入队', () => {
-    const image = { kind: 'image' as const, name: 'queued.png', mimeType: 'image/png' as const, dataBase64: 'aQ==' }
-    const queue = enqueuePrompt(
-      enqueuePrompt([], '  先做 A  ', [], {
-        providerId: 'codex',
-        model: { id: 'gpt-5.3-codex' },
-        effort: 'high',
-        permissionMode: 'default'
-      }),
-      '',
-      [image],
-      { providerId: 'claude', permissionMode: 'full_access' }
-    )
-    expect(enqueuePrompt(queue, '   ')).toHaveLength(2)
-    expect(queue[0]).toMatchObject({
-      text: '先做 A',
-      attachments: [],
-      request: {
-        providerId: 'codex',
-        model: { id: 'gpt-5.3-codex' },
-        effort: 'high',
-        permissionMode: 'default'
-      }
-    })
-    const first = nextDrainableQueuedPrompt(queue, null)
-    expect(first?.text).toBe('先做 A')
-    expect(queue.slice(1)[0].attachments[0].name).toBe('queued.png')
-    expect(dequeueStartedPrompt(queue, first!)).toEqual(queue.slice(1))
-    expect(dequeueStartedPrompt(queue, { ...first! })).toBe(queue)
-    expect(shouldQueuePrompt(false, queue.length, true)).toBe(true)
-    expect(shouldQueuePrompt(false, queue.length, false)).toBe(true)
-    expect(shouldQueuePrompt(false, 0, false)).toBe(false)
   })
 it('发送一分派就提交草稿，失败时可恢复且不覆盖等待期间新增内容', async () => {
     let settle!: () => void
