@@ -86,10 +86,13 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
     options.log(`daemon.catalog-scan ${error instanceof Error ? error.message : String(error)}`)
   }
   const getKey = (provider: string, cwd: string, nativeSessionId: string): string => {
+    // A profile-owned session already owns this native transcript; a second key would publish it twice.
+    // The unprofiled row still wins when both exist, so a scan keeps writing to the key it created.
     const selected = sink.handle.db.prepare(
       `SELECT session_key AS key FROM orch_p_session
-       WHERE provider = ? AND cwd = ? AND profile IS NULL AND conversation_id IS NULL
+       WHERE provider = ? AND cwd = ? AND conversation_id IS NULL
          AND (json_extract(catalog, '$.nativeSessionId') = ? OR (catalog IS NULL AND session_key = ?))
+       ORDER BY profile IS NOT NULL
        LIMIT 1`
     ).get(provider, cwd, nativeSessionId, nativeSessionId) as { key: string } | undefined
     return selected?.key ?? `native:${sha256Hex(canonicalJson([provider, cwd, nativeSessionId]))}`
@@ -290,8 +293,9 @@ export function createDaemonCatalogScans(
       if (!catalog?.nativeSessionId || !catalog.runtimeProvider ||
           !isSessionProviderId(provider) || provider === 'legacy_unknown') return
       const externalSessionId = catalog.nativeSessionId
+      // A row that already owns this native session is enough, whichever Agent profile it names.
       if (!store().load().some((row) => row.providerId === provider && row.cwd === cwd &&
-          row.agentProfileId === undefined && row.externalSessionId === externalSessionId)) {
+          row.externalSessionId === externalSessionId)) {
         // This catalog is still the source served by the existing history readers.
         store().record({
           providerId: provider,

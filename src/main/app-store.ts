@@ -160,16 +160,32 @@ export function createAppSessionStore(
     cached = read.health.source === 'primary' ? { sessions, primaryKey: key } : undefined
     return clone(sessions)
   }
-  const save = (list: AppSession[]): void => {
-    const current = load()
-    // Keep activity timestamps meaningful. Only exact normalized content is a
-    // no-op; later notifications with a different timestamp still persist.
-    if (lastHealth.source === 'primary' && JSON.stringify(normalize(list)) === JSON.stringify(current)) return
-    beforeMirrorWrite?.(current, normalize(list))
-    writeJsonRecoverable(file, list, isAppSessionArray, lastHealth.status === 'ready' ? current : undefined)
-    cached = { sessions: normalize(list), primaryKey: primaryKey() }
-    lastHealth = { status: 'ready', source: 'primary' }
+  // The App and the daemon both own this file. Each write is read → mutate → write back, and the
+  // mirror hook in between is slow enough for the other process to land a row first, so the file key
+  // is compared again before writing: when it moved, the mutation runs on the newer rows instead of
+  // overwriting them. The window is narrowed, not closed: an explicit removal and the final attempt
+  // still write without that comparison.
+  const applyMutation = (mutate: (list: AppSession[]) => void, attempts = 4): void => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const key = primaryKey()
+      const current = load()
+      const list = clone(current)
+      mutate(list)
+      // Keep activity timestamps meaningful. Only exact normalized content is a
+      // no-op; later notifications with a different timestamp still persist.
+      if (lastHealth.source === 'primary' && JSON.stringify(normalize(list)) === JSON.stringify(current)) return
+      beforeMirrorWrite?.(current, normalize(list))
+      if (primaryKey() !== key && attempt < attempts - 1) continue
+      writeJsonRecoverable(file, list, isAppSessionArray, lastHealth.status === 'ready' ? current : undefined)
+      // Caching the list under the key read *after* the write would pin this snapshot to a file the
+      // other process just changed, and every later load would serve rows that file no longer has.
+      // Dropping the cache costs one small parse and keeps reads equal to what is on disk.
+      cached = undefined
+      lastHealth = { status: 'ready', source: 'primary' }
+      return
+    }
   }
+  const save = (list: AppSession[]): void => applyMutation((rows) => { rows.splice(0, rows.length, ...clone(list)) })
   const health = (): CatalogHealth => {
     try { load() } catch { /* return the captured unavailable state */ }
     return lastHealth
@@ -185,7 +201,7 @@ export function createAppSessionStore(
     prompt: string
   }): void => {
     if (!args.runId) return
-    const list = load()
+    applyMutation((list) => {
     const now = Date.now()
     const ex = list.find(
       (session) =>
@@ -209,7 +225,7 @@ export function createAppSessionStore(
         preview: args.prompt.slice(0, 80),
         ts: now
       })
-    save(list)
+    })
   }
 
   const record = (args: {
@@ -224,20 +240,47 @@ export function createAppSessionStore(
     prompt: string
   }): void => {
     if (!args.externalSessionId) return
-    const list = load()
+    applyMutation((list) => {
     const sameScope = (session: AppSession): boolean =>
       session.providerId === args.providerId &&
       session.agentProfileId === args.agentProfileId &&
       session.cwd === args.cwd
     const runMatch = args.runId ? list.find((session) => sameScope(session) && session.runId === args.runId) : undefined
     const externalMatch = list.find((session) => sameScope(session) && session.externalSessionId === args.externalSessionId)
+    const profileless = list.find((session) => session.providerId === args.providerId &&
+      session.cwd === args.cwd && session.externalSessionId === args.externalSessionId &&
+      session.agentProfileId === undefined)
+    // Native discovery finds the Provider's own session and cannot know which Agent profile ran it,
+    // so a profile-less row claims that session instead of starting a second one. Two rows that both
+    // name a profile stay separate: those are two Agents' sessions sharing a native id.
+    // Without a profile the caller cannot say which Agent owns a shared native id, so it only takes
+    // the unprofiled row, or the single row when nothing else claims that session.
+    const sameNative = args.agentProfileId === undefined
+      ? list.filter((session) => session.providerId === args.providerId &&
+        session.cwd === args.cwd && session.externalSessionId === args.externalSessionId)
+      : []
+    const nativeMatch = args.agentProfileId === undefined
+      ? (sameNative.find((session) => session.agentProfileId === undefined) ??
+        (sameNative.length === 1 ? sameNative[0] : undefined))
+      : profileless
+    // Two Agents share this native id and the report names neither: it belongs to no single row,
+    // and a third unattributed row is the duplicate the merge exists to remove.
+    if (args.agentProfileId === undefined && sameNative.length > 1 && !nativeMatch) return
     // A resumed remote run used to create a fresh pending row even though it
     // already had an external session id. If both identities are present, keep
     // the canonical external-session row (and its title/pin/archive metadata)
     // and remove the orphan pending duplicate while linking the latest run.
-    const ex = externalMatch ?? runMatch
-    if (runMatch && externalMatch && runMatch !== externalMatch) {
-      const duplicateIndex = list.indexOf(runMatch)
+    const ex = externalMatch ?? nativeMatch ?? runMatch
+    // The same session reported twice must leave one row: drop the pending row and the unattributed
+    // row once the surviving row owns them.
+    for (const stale of [runMatch, profileless]) {
+      if (!ex || !stale || stale === ex) continue
+      // The row that goes away may still be the only one holding a user's title, pin or archive.
+      ex.title = ex.title ?? stale.title
+      ex.pinnedAt = ex.pinnedAt ?? stale.pinnedAt
+      ex.archivedAt = ex.archivedAt ?? stale.archivedAt
+      ex.projectCwd = ex.projectCwd ?? stale.projectCwd
+      const duplicateIndex = list.indexOf(stale)
       if (duplicateIndex >= 0) list.splice(duplicateIndex, 1)
     }
     const now = Date.now()
@@ -248,7 +291,7 @@ export function createAppSessionStore(
       ex.lastRunOutcome = args.lastRunOutcome ?? (args.runId && args.runId !== ex.runId ? undefined : ex.lastRunOutcome)
       ex.runId = args.runId ?? ex.runId
       ex.runtimeProvider = args.runtimeProvider
-      ex.agentProfileId = args.agentProfileId
+      ex.agentProfileId = args.agentProfileId ?? ex.agentProfileId
       if (args.projectCwd) ex.projectCwd = args.projectCwd
       // Keep the first input as the default title; later turns only refresh activity.
       ex.ts = now
@@ -267,7 +310,7 @@ export function createAppSessionStore(
         preview: args.prompt.slice(0, 80),
         ts: now
       })
-    save(list)
+    })
   }
 
   const toSessionMeta = (session: AppSession): SessionMeta => ({
@@ -330,12 +373,15 @@ export function createAppSessionStore(
     (session.sessionId === ref.externalSessionId || session.externalSessionId === ref.externalSessionId)
 
   const patchSession = (ref: AppSessionRef, patch: (session: AppSession) => void): boolean => {
-    const list = load()
-    const target = list.find((session) => matchesRef(session, ref))
-    if (!target) return false
-    patch(target)
-    save(list)
-    return true
+    let found = false
+    applyMutation((list) => {
+      found = false
+      const target = list.find((session) => matchesRef(session, ref))
+      if (!target) return
+      found = true
+      patch(target)
+    })
+    return found
   }
 
   const rename = (ref: AppSessionRef, value: unknown): boolean => {
@@ -372,7 +418,7 @@ export function createAppSessionStore(
     // Write the deletion tombstone to fallback first. If primary then fails, its old entry remains retryable.
     writeAtomic(`${file}.bak`, next)
     writeAtomic(file, next)
-    cached = { sessions: normalize(next), primaryKey: primaryKey() }
+    cached = undefined
     lastHealth = { status: 'ready', source: 'primary' }
   }
 
