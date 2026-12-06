@@ -120,7 +120,11 @@ describe('required PR checks', () => {
       expect(gate(file, missing)).not.toBe(0)
     })
     it.each(dependencies)(`${file} rejects failed, missing or unexpectedly skipped %s`, key => {
-      for (const result of ['failure', 'cancelled', 'skipped']) {
+      // The hosted native comparison is advisory (docs/performance-native.md): a completed failure is
+      // reported, not gating; cancelled, skipped or missing still fail.
+      const advisory = file === 'performance.yml' && key === 'native'
+      if (advisory) expect(gate(file, { ...success, [key]: { result: 'failure' } })).toBe(0)
+      for (const result of advisory ? ['cancelled', 'skipped'] : ['failure', 'cancelled', 'skipped']) {
         expect(gate(file, { ...success, [key]: { result } }), result).not.toBe(0)
       }
       const missing = { ...success }
