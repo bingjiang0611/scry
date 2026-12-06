@@ -21,7 +21,7 @@ export function mergeTurnEvidence(db: Database.Database, runId: string, evidence
 
 /**
  * A3: the terminal event records what the Provider exit proves (`inferred`). Once the trace
- * archive is durable, `run.finalized` carries recorder evidence; promote the session's last-run
+ * archive is durable, `run.finalized` carries run evidence; promote the session's last-run
  * outcome to `exact` for that same run, and only for that run.
  */
 export function promoteLastRunOutcomeToExact(

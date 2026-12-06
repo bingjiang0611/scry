@@ -10,7 +10,7 @@ At `840f77cd`, 87 remaining candidates matched exactly by file and comment text 
 | `675733ea` — other | 1, 3, 6, 16–19, 21, 24 | 10, 11, 65–70, 127–129, 132, 135, 136 | — | 7, 138 |
 | **Total** | **41** | **24** | **7** | **15** |
 
-[ADR 013](../adr/013-turn-record-evidence-contract.md) carries the writer allowlist rollout rationale; the fixture still asserts the fixed reason and absent code. [ADR 021](../adr/021-usage-observation-and-billing.md) carries the usage analytics grouping decision and distinguishes legacy inference from provenance. Recorder and shared changes delete only the migrated comments. Analytics comments now separate fixture data, what tests actually assert, and read-time estimates.
+[ADR 013](https://github.com/bingjiang0611/scry-turn-recorder/blob/main/docs/adr/013-turn-record-evidence-contract.md) carries the writer allowlist rollout rationale; the fixture still asserts the fixed reason and absent code. [ADR 021](../adr/021-usage-observation-and-billing.md) carries the usage analytics grouping decision and distinguishes legacy inference from provenance. Recorder and shared changes delete only the migrated comments. Analytics comments now separate fixture data, what tests actually assert, and read-time estimates.
 
 Nine initially revised UI smoke tokens were restored. The campaign serializes the enclosing functions, so these comments must keep their exact upstream bytes. They are not evidence for the statements in their text.
 

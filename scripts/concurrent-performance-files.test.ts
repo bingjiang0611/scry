@@ -37,7 +37,7 @@ function runProbe(body: string, setup = ''): ProbeReport {
     `
     const child = spawnSync(process.execPath, ['--input-type=commonjs', '-e', script], {
       cwd: directory,
-      env: { HOME: directory, PATH: process.env.PATH, SCRY_CONCURRENT_ROLE: 'hook', SCRY_CONCURRENT_LOG: log },
+      env: { HOME: directory, PATH: process.env.PATH, SCRY_CONCURRENT_ROLE: 'probe', SCRY_CONCURRENT_LOG: log },
       encoding: 'utf8'
     })
     expect(child.error).toBeUndefined()
