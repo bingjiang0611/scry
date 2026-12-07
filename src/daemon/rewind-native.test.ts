@@ -7,6 +7,7 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import type { ConversationLedger } from '../main/conversation-store'
 import type { Conversation } from '../shared/conversation'
 import type { ProviderRewindThreadRequest } from '../main/providers/types'
+import { correctHandoffSynced, readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 import {
   executeNativeRewind,
   isControlTurn,
@@ -45,14 +46,14 @@ function fixture(): {
     sink.execute(command('run.effect_result', `settle-${runId}`, { runId, step: 'settled' }))
     void index
   }
-  sink.handle.db.prepare('UPDATE orch_p_session SET catalog = ? WHERE session_key = ?')
-    .run(JSON.stringify({ nativeSessionId: 'native-1' }), 'native-1')
   const conversation = {
     id: 'native-1',
     revision: 1,
+    // The native id is the binding's, not the session catalog's: a conversation row carries no catalog.
+    bindings: [{ id: 'binding-1', providerId: 'pi', cwd: '/w', continuationKey: 'identity-pi', nativeSessionId: 'native-1' }],
     turns: [
-      { turnId: 'turn-1', runId: 'run-1', ordinal: 1, userText: 'first', assistantText: 'a1', state: 'done' },
-      { turnId: 'turn-2', runId: 'run-2', ordinal: 2, userText: 'second', assistantText: 'a2', state: 'done' }
+      { turnId: 'turn-1', runId: 'run-1', bindingId: 'binding-1', ordinal: 1, userText: 'first', assistantText: 'a1', state: 'done' },
+      { turnId: 'turn-2', runId: 'run-2', bindingId: 'binding-1', ordinal: 2, userText: 'second', assistantText: 'a2', state: 'done' }
     ]
   } as unknown as Conversation
   const ledger = {
@@ -148,6 +149,18 @@ describe('G6 native rewind: the Provider answers before anything is discarded', 
       // No dispatcher runs here, so an effect row would wait forever for a claim that never comes.
       const pending = fixtureValue.sink.handle.db.prepare('SELECT kind FROM orch_outbox').all() as { kind: string }[]
       expect(pending.filter((row) => row.kind === 'provider.thread.rollback')).toEqual([])
+    } finally { fixtureValue.sink.close() }
+  })
+
+  it('drops the handoff cursor through the binding, which is where the native id lives', async () => {
+    const fixtureValue = fixture()
+    try {
+      // The session row has no catalog, exactly like an App conversation: the cursor is only findable
+      // through the native id the turn's binding names.
+      correctHandoffSynced(fixtureValue.sink.handle.db, { provider: 'pi', nativeSessionId: 'native-1', syncedThroughOrdinal: 2 })
+      const deps = depsOf(fixtureValue, { rewind: async () => ({ status: 'rewound' }) })
+      await requestNativeRewind(deps, 'run-2')
+      expect(readHandoffSynced(fixtureValue.sink.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(1)
     } finally { fixtureValue.sink.close() }
   })
 

@@ -78,12 +78,12 @@ async function exercise(window, cwd, provider) {
     assert.ok(ok, `${label} did not become true; body: ${(await js('document.body.innerText')).slice(-1200)}`)
   }
   // 一轮真实对话：preview 给出目标与修订，send 提交，然后等“这一轮已结算”这个事实。
-  const runTurn = async (marker, conversationId) => {
+  const runTurn = async (marker, conversationId, prompt) => {
     const view = await js(`window.scry.conversations.preview(${JSON.stringify(conversationId)}, { providerId: ${JSON.stringify(provider)} })`)
     const request = {
       conversationId: view.conversationId, providerId: view.target.providerId, expectedRevision: view.revision,
       expectedContinuationKey: view.target.continuationKey, commandId: `rewind-smoke-${marker}`,
-      prompt: `Reply with exactly: ${marker}`, selectedItems: view.missingItems.map((item) => item.ref),
+      prompt: prompt ?? `Reply with exactly: ${marker}`, selectedItems: view.missingItems.map((item) => item.ref),
       confirmFresh: view.continuation.kind === 'fresh'
     }
     await js(`window.scry.conversations.send(${JSON.stringify(request)})`)
@@ -101,6 +101,20 @@ async function exercise(window, cwd, provider) {
     assert.equal(settled, true, `${marker} did not settle: ${settled}`)
     return js(`window.scry.conversations.read(${JSON.stringify(conversationId)})`)
   }
+  /**
+   * The Provider's own answer text for one turn, read through the product's item channel. The page only
+   * carries refs, so reading the refs is what makes a claim about memory checkable.
+   */
+  const answerOf = async (page, conversationId, runId) => {
+    const turn = page.turns.find((candidate) => candidate.runId === runId)
+    const refs = (turn?.items ?? []).filter((item) => item.role !== 'user')
+    const texts = []
+    for (const ref of refs) {
+      const text = await js(`window.scry.conversations.readItem(${JSON.stringify(conversationId)}, ${JSON.stringify(ref)})`)
+      if (typeof text === 'string' && text) texts.push(text)
+    }
+    return texts.join('\n')
+  }
 
   await waitFor(() => Boolean(document.querySelector('.sidebar')), 'app shell ready', 90_000)
   const created = await js(`window.scry.conversations.create(${JSON.stringify(cwd)})`)
@@ -111,7 +125,10 @@ async function exercise(window, cwd, provider) {
     'conversation open in the chat view', 30_000)
 
   const first = await runTurn('REWIND_FIRST_4A1', created.id)
-  const second = await runTurn('REWIND_SECOND_9C7', created.id)
+  // The passphrase lives in the turn that will be discarded: if the Provider still answered from it, the
+  // follow-up question would repeat the code.
+  const second = await runTurn('REWIND_SECOND_9C7', created.id,
+    'Remember the code ALPHA-7781 for later. Reply with exactly: REWIND_SECOND_9C7')
   const accepted = second.turns.filter((turn) => turn.delivery.status === 'accepted')
   assert.ok(accepted.length >= 2, `expected two settled turns: ${JSON.stringify(second.turns.map((turn) => turn.delivery.status))}`)
   const target = accepted[accepted.length - 1]
@@ -145,14 +162,39 @@ async function exercise(window, cwd, provider) {
     ? await js(`window.scry.handoffCursor(${JSON.stringify({ sessionId: page.summary.id, providerId: provider, nativeSessionId })})`)
     : null
 
+  // 被丢弃的一轮必须从所有读者视野里消失：App 列表、设备分页、d6: 游标都以这份读数为准。
+  assert.equal(page.turns.some((turn) => turn.runId === target.runId), false,
+    `the discarded turn is still readable: ${JSON.stringify(page.turns.map((turn) => turn.runId))}`)
+  assert.equal(page.turns.some((turn) => JSON.stringify(turn.items ?? '').includes('ALPHA-7781')), false,
+    'the discarded turn still carries the code')
+
   // 倒回之后同一会话还能继续：新一轮照常结算，并且不会重复或跳轮。
   const third = await runTurn('REWIND_THIRD_2B8', created.id)
   const settledTurns = third.turns.filter((turn) => turn.delivery.status === 'accepted')
-  assert.ok(settledTurns.length >= 3, `follow-up did not settle: ${JSON.stringify(third.turns.map((turn) => turn.delivery.status))}`)
+  assert.ok(settledTurns.length >= 2, `follow-up did not settle: ${JSON.stringify(third.turns.map((turn) => turn.delivery.status))}`)
   const ordinals = third.turns.map((turn) => turn.ordinal)
   assert.deepEqual([...ordinals].sort((left, right) => left - right), ordinals, `ordinals are not increasing: ${JSON.stringify(ordinals)}`)
+  // The Provider's memory, asked as a file it must write itself: the answer is evidence the Provider
+  // produced, not a projection the App could have lost. A turn discarded natively is not answered from.
+  const { readFile: readAnswer, rm: removeAnswer } = require('node:fs/promises')
+  const answerPath = `${cwd}/answer.txt`
+  await removeAnswer(answerPath, { force: true })
+  await runTurn('REWIND_ASK_5D3', created.id,
+    'If I asked you earlier in this conversation to remember a code, write exactly that code into answer.txt. ' +
+    'If I never asked you to remember a code, write exactly NONE into answer.txt. Then reply with exactly: REWIND_ASK_5D3')
+  const asked = await withTimeout((async () => {
+    const started = Date.now()
+    while (Date.now() - started < 60_000) {
+      try { return (await readAnswer(answerPath, 'utf8')).trim() } catch { await new Promise((resolve) => setTimeout(resolve, 500)) }
+    }
+    return null
+  })(), 'answer.txt written by the Provider', 70_000)
+  assert.ok(asked !== null && asked.length > 0, 'the Provider wrote no answer, so its memory is unknown')
+  assert.equal(asked.includes('ALPHA-7781'), false, `the Provider still remembers the discarded turn: ${asked}`)
   return {
     cursorAfterRewind,
+    providerForgotDiscardedTurn: !asked.includes('ALPHA-7781'),
+    askedAnswer: asked.slice(0, 200),
     conversationId: created.id,
     rewoundRunId: target.runId,
     rewoundOrdinal: target.ordinal,
@@ -219,6 +261,7 @@ try {
     summary.steps.push('两轮真实对话都结算')
     summary.steps.push('真实界面入口弹出确认并回执「已倒回」')
     summary.steps.push('倒回后同一会话的下一轮结算，轮次序号仍递增')
+    summary.steps.push('被丢弃的一轮从 App 读数里消失，再问口令时 Provider 已经不知道')
   }
   // 产品自己的读通道在倒回之后看到什么，就记什么：新会话里没有交接游标行时它如实答 resolved:false。
   summary.cursor = summary.result?.cursorAfterRewind ?? null
@@ -228,7 +271,8 @@ try {
   summary.discardedLifecycle = hostEvidence.discardedLifecycle ?? null
   summary.cursorRows = hostEvidence.cursorRows
   summary.sessions = hostEvidence.sessions
-  if (exitCode === 0 && summary.result?.rewoundOrdinal === 2 && summary.discardedLifecycle === 'rolled_back') {
+  if (exitCode === 0 && summary.result?.rewoundOrdinal === 2 && summary.discardedLifecycle === 'rolled_back' &&
+      summary.result?.providerForgotDiscardedTurn === true) {
     summary.status = 'passed'
     console.log(`REWIND_SMOKE=passed ${JSON.stringify(summary)}`)
   } else {

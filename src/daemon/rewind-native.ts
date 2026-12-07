@@ -116,14 +116,18 @@ export async function planNativeRewind(
   const run = sink.getRun(runId)
   if (!run?.sessionKey) return { reason: 'checkpoint_run_unknown' }
   const session = sink.getSession(run.sessionKey)
-  const provider = session?.provider ?? run.provider ?? undefined
-  const externalSessionId = session?.catalog?.nativeSessionId
-  if (!provider || !externalSessionId || !run.cwd) return { reason: 'rewind_no_native_conversation' }
-  if (!deps.adapter(provider)?.rewindThread) return { reason: 'rewind_unsupported' }
   const conversation = await deps.conversations().required(run.sessionKey)
   if (!conversation) return { reason: 'rewind_conversation_missing' }
   const target = conversation.turns.find((turn) => turn.runId === runId)
   if (!target) return { reason: 'rewind_target_missing' }
+  // The native id lives on the binding of the turn the user chose. The session-catalog mirror is not the
+  // authority here: a conversation's own row is keyed by the App, and its catalog can be empty.
+  const binding = conversation.bindings.find((candidate) =>
+    candidate.id === (target as { bindingId?: string }).bindingId && candidate.nativeSessionId && !candidate.retiredReason)
+  const provider = binding?.providerId ?? session?.provider ?? run.provider ?? undefined
+  const externalSessionId = binding?.nativeSessionId ?? session?.catalog?.nativeSessionId
+  if (!provider || !externalSessionId || !run.cwd) return { reason: 'rewind_no_native_conversation' }
+  if (!deps.adapter(provider)?.rewindThread) return { reason: 'rewind_unsupported' }
   const readArchive = deps.readArchive ?? readTraceArchiveAsync
   const archive = await readArchive({
     userDataDir: deps.userDataDir,
@@ -229,7 +233,12 @@ export async function recordRewindDiscard(deps: RewindNativeDependencies, plan: 
   } catch (error) {
     deps.log?.(`rewind archive mark failed: ${String(error)}`)
   }
-  correctSessionHandoffCursor(sink, plan.sessionKey, { discardFromOrdinal: plan.discardFromOrdinal, at })
+  correctSessionHandoffCursor(sink, plan.sessionKey, {
+    discardFromOrdinal: plan.discardFromOrdinal,
+    provider: plan.provider,
+    nativeSessionId: plan.externalSessionId,
+    at
+  })
 }
 
 /**

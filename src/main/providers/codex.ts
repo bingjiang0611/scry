@@ -194,12 +194,24 @@ export function createCodexAdapter(
     // next prompt would still be answered from it.
     rewindThread: {
       async rewind(rewindRequest) {
-        const outcome = await rewindCodexThread(
+        const runRewind = (client: { request<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> }) =>
+          rewindCodexThread({ request: (method, params) => client.request(method, params) }, {
+            threadId: rewindRequest.externalSessionId,
+            ...(rewindRequest.keptNativeTurnId ? { keptNativeTurnId: rewindRequest.keptNativeTurnId } : {}),
+            discardedTurns: rewindRequest.discardedTurns,
+            access: { cwd: rewindRequest.cwd, ...codexAccess(undefined) }
+          })
+        // The run's own client owns the thread: Codex refuses to hand it to a second writer, so this
+        // asks only the client that already holds it and falls back to the shared request path.
+        const owned = await pool.requestOnOwnedThread(rewindRequest.externalSessionId, runRewind)
+        const outcome = owned ?? await rewindCodexThread(
           { request: (method, params) => request(method, params, rewindRequest.cwd, rewindRequest.codexHookTrust ?? [], rewindRequest.mcpExecution) },
           {
             threadId: rewindRequest.externalSessionId,
             ...(rewindRequest.keptNativeTurnId ? { keptNativeTurnId: rewindRequest.keptNativeTurnId } : {}),
-            discardedTurns: rewindRequest.discardedTurns
+            discardedTurns: rewindRequest.discardedTurns,
+            // Reverting moves history only, so it asks for the same read access a resume would.
+            access: { cwd: rewindRequest.cwd, ...codexAccess(undefined) }
           }
         )
         return outcome.status === 'unsupported'

@@ -50,12 +50,18 @@ export type CodexRewindOutcome =
 const MAX_PAGES = 40
 const MAX_TURNS = 200
 
-async function readHistoryMode(client: CodexRewindClient, threadId: string): Promise<{ mode: string; loaded: boolean }> {
-  const response = await client.request<CodexThreadRead>('thread/read', { threadId, includeTurns: false })
-  const mode = typeof response.thread?.historyMode === 'string' ? response.thread.historyMode : 'legacy'
+async function readHistoryMode(client: CodexRewindClient, threadId: string, access: Record<string, unknown>): Promise<string> {
+  const read = () => client.request<CodexThreadRead>('thread/read', { threadId, includeTurns: false })
+  let response = await read()
   const status = response.thread?.status
   const loaded = typeof status === 'object' && status !== null && (status as { type?: unknown }).type !== 'notLoaded'
-  return { mode, loaded }
+  // A thread this process has not opened yet still has to be reverted: resuming it loads the same
+  // durable history without starting a turn, and only then can it be read or reverted.
+  if (!loaded) {
+    await client.request('thread/resume', { threadId, excludeTurns: true, ...access })
+    response = await read()
+  }
+  return typeof response.thread?.historyMode === 'string' ? response.thread.historyMode : 'legacy'
 }
 
 /**
@@ -101,13 +107,13 @@ async function firstTurnToRevert(
   return remaining === 0 ? oldestDiscarded : null
 }
 
-export async function rewindCodexThread(client: CodexRewindClient, request: CodexRewindRequest): Promise<CodexRewindOutcome> {
-  const history = await readHistoryMode(client, request.threadId)
-  if (history.mode !== 'paginated') {
+export async function rewindCodexThread(
+  client: CodexRewindClient,
+  request: CodexRewindRequest & { access?: Record<string, unknown> }
+): Promise<CodexRewindOutcome> {
+  const mode = await readHistoryMode(client, request.threadId, request.access ?? {})
+  if (mode !== 'paginated') {
     return { status: 'unsupported', reason: 'codex_legacy_history' }
-  }
-  if (!history.loaded) {
-    throw new Error('Codex 线程未加载，不能倒回')
   }
   const beforeTurnId = await firstTurnToRevert(client, request.threadId, request.keptNativeTurnId, request.discardedTurns)
   if (beforeTurnId === null) return { status: 'already' }

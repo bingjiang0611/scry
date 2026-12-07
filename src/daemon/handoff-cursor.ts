@@ -12,12 +12,14 @@ import type { EventSink } from '../host-runtime/orchestration/event-sink'
 export function correctSessionHandoffCursor(
   sink: EventSink,
   sessionKey: string,
-  options: { discardFromOrdinal?: number; at?: number } = {}
+  options: { discardFromOrdinal?: number; at?: number; provider?: string; nativeSessionId?: string } = {}
 ): void {
   try {
     const session = sink.getSession(sessionKey)
-    const nativeSessionId = session?.catalog?.nativeSessionId
-    const provider = session?.provider
+    // The conversation's own binding names the Provider session; the catalog mirror is only a fallback,
+    // because the App's row for a conversation carries no native id of its own.
+    const nativeSessionId = options.nativeSessionId ?? session?.catalog?.nativeSessionId
+    const provider = options.provider ?? session?.provider
     if (!nativeSessionId || !provider) return
     const boundary = options.discardFromOrdinal
     const row = sink.handle.db

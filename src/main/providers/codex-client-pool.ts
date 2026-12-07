@@ -68,6 +68,7 @@ export interface CodexClientPool {
   /** The isolated home the pool materialised, if any; identity checks read the same value. */
   isolatedState: () => { home: ReturnType<typeof createCodexIsolatedHome> | undefined; sourceHome: string | undefined }
   /** C1: the thread this client carries, reported once the app-server names it. */
+  requestOnOwnedThread: <T>(threadId: string, run: (client: CodexAppServerClient) => Promise<T>) => Promise<T | undefined>
   recordNativeSession: (client: CodexAppServerClient, threadId: string) => void
   closeAll: () => Promise<void>
 }
@@ -319,7 +320,36 @@ const request = async <T>(
     sourceHomeFor,
     ensureIsolatedHome,
     isolatedState: () => ({ home: isolatedHome, sourceHome: isolatedSourceHome }),
-    recordNativeSession: (client, threadId) => {
+    /**
+   * G6: one request against whichever pooled client already holds this thread. Codex refuses
+   * `thread/resume` for a thread another client of the same app-server wrote ("already has an active
+   * writer"), and 倒回对话 has to reach the client that owns the conversation rather than start a second
+   * writer for it. Undefined means no pooled client holds it, so the caller decides how to open one.
+   */
+  requestOnOwnedThread: async <T>(
+    threadId: string,
+    run: (client: CodexAppServerClient) => Promise<T>
+  ): Promise<T | undefined> => {
+    for (const client of new Set(clients.values())) {
+      let loaded = false
+      try {
+        const read = await client.request<{ thread?: { status?: unknown } }>('thread/read', { threadId, includeTurns: false })
+        const status = read.thread?.status
+        loaded = typeof status === 'object' && status !== null && (status as { type?: unknown }).type !== 'notLoaded'
+      } catch { loaded = false }
+      if (!loaded) continue
+      clientActivity.set(client, (clientActivity.get(client) ?? 0) + 1)
+      try { return await run(client) } finally {
+        const active = Math.max(0, (clientActivity.get(client) ?? 1) - 1)
+        if (active > 0) clientActivity.set(client, active)
+        else clientActivity.delete(client)
+        clientLastUsed.set(client, Date.now())
+        scheduleClientShutdown(client)
+      }
+    }
+    return undefined
+  },
+  recordNativeSession: (client, threadId) => {
       const key = keyOf(client)
       if (key) sessions?.onNativeSessionId?.(key, threadId)
     },
