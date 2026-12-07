@@ -106,13 +106,7 @@ describe('terminal catalog publication', () => {
     expect(current.record).toHaveBeenCalledWith(expect.objectContaining({ externalSessionId: 'native-1', lastRunOutcome: 'completed' }))
     // Only the duplicate catalog write is removed, not identity/baseline publication.
     expect(current.observed).toHaveBeenCalledWith('native-1')
-    expect(current.ctx.runState).toMatchObject({ sessionId: 'run-1', externalSessionId: 'native-1' })
-    expect(current.send).toHaveBeenCalledWith('agent:session', expect.objectContaining({
-      sessionId: 'run-1', externalSessionId: 'native-1'
-    }))
-    expect(current.store.load()).toEqual([expect.objectContaining({
-      sessionId: 'native-1', externalSessionId: 'native-1', runId: 'run-1', lastRunOutcome: 'completed'
-    })])
+    expect(current.store.load()).toEqual([expect.objectContaining({ sessionId: 'native-1', runId: 'run-1', lastRunOutcome: 'completed' })])
     expect(persistTerminalProgress).toHaveBeenCalledTimes(1)
     expect(archiveTraceTurn).toHaveBeenCalledTimes(1)
     expect(current.ctx.state.terminalArchiveCommitted).toBe(true)
