@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { ActiveRun, TraceEvent } from '@shared/trace'
 import { restoreSessionTurns } from './useAgentSession-history'
 
@@ -31,4 +31,42 @@ it('replays a result supersession received while the host page was in flight', (
   }
   const superseded: TraceEvent = { ...result, stage: 'result_superseded' }
   expect(restoreSessionTurns([], 'session', [], activeRun, page, [superseded], [], new Set())[0]?.items).toEqual([])
+})
+
+// The page is read before its active-run check: a run that ends in between is neither archived in
+// the page nor active in its projection. Seen on the native bench as a completed turn whose reply
+// never appeared (a shell with no prompt, rebuilt from the trace that arrived after the page).
+describe('a followed run that ended while its history page was read', () => {
+  const live: ActiveRun = {
+    runId: 'run-9', userText: '第 9 轮', done: true, items: [trace('reply', '第 9 轮的回复')].map((item) => ({ ...item, runId: 'run-9' }))
+  }
+  const history = [{ runId: 'run-8', userText: '第 8 轮', items: [], done: true }]
+  const page = (turns: typeof history) => ({
+    turns, offset: 0, totalTurns: turns.length, hasOlder: false, completeness: 'complete' as const,
+    projection: { sessionKey: 'session', activeRun: null }
+  })
+
+  it('keeps the live turn and its reply when the page has neither', () => {
+    const displayed = restoreSessionTurns([...history, live], 'session', history, null, page(history), [], [], new Set(), 'run-9')
+    expect(displayed.map((turn) => turn.runId)).toEqual(['run-8', 'run-9'])
+    expect(displayed[1]).toBe(live)
+  })
+
+  it('uses the archived turn once the page carries the run', () => {
+    const archived = [...history, { runId: 'run-9', userText: '第 9 轮', items: [], done: true }]
+    const displayed = restoreSessionTurns([...history, live], 'session', archived, null, page(archived), [], [], new Set(), 'run-9')
+    expect(displayed.map((turn) => turn.runId)).toEqual(['run-8', 'run-9'])
+    expect(displayed[1]).not.toBe(live)
+  })
+
+  it('does not add the run twice when the page archived it under a provider turn id', () => {
+    const archived = [...history, { runId: 'session-1', userText: '第 9 轮', items: [], done: true }]
+    const displayed = restoreSessionTurns([...history, live], 'session', archived, null, page(archived), [], [], new Set(), 'run-9')
+    expect(displayed.map((turn) => turn.runId)).toEqual(['run-8', 'session-1'])
+  })
+
+  it('does not carry turns over when no run is followed or the run was cleared', () => {
+    expect(restoreSessionTurns([...history, live], 'session', history, null, page(history), [], [], new Set()).map((turn) => turn.runId)).toEqual(['run-8'])
+    expect(restoreSessionTurns([...history, live], 'session', history, null, page(history), [], [], new Set(['run-9']), 'run-9').map((turn) => turn.runId)).toEqual(['run-8'])
+  })
 })
