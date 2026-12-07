@@ -216,7 +216,7 @@ export function AssistantTurnView({
           )}
           {/* G6: rewind hangs on the turn's own native boundary, not on the fork button, so a busy
               session names the reason instead of dropping the entry and an open confirm. */}
-          {turn.done && rewindBoundary && (
+          {turn.done && rewindBoundary && rewindAvailable && (
             <div className="turn-branch-row">
               <RewindTurnAction runId={turn.runId} boundary={rewindBoundary} available={rewindAvailable} busy={rewindBusy} />
             </div>

@@ -70,4 +70,12 @@ describe('rewind entry on a busy session', () => {
   it('shows nothing for a turn with no native boundary', () => {
     expect(markup({ ...busy, providerTurnId: undefined })).not.toContain(REWIND_COPY.action)
   })
+
+  it('leaves no empty row when this host cannot serve the op', () => {
+    const html = renderToStaticMarkup(
+      <AssistantTurn turn={busy} selectedId={null} onSelect={() => {}} rewindBusy />
+    )
+    expect(html).not.toContain(REWIND_COPY.action)
+    expect(html).not.toContain('turn-branch-row')
+  })
 })
