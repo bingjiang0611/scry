@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { cleanupTempDirs, localSubscription, tempDir } from './host-process.fixtures'
 import { startTestDaemon } from './host-process.harness'
 import { createAppSessionStore } from '../main/app-store'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
 
 afterEach(cleanupTempDirs)
 
@@ -16,6 +18,15 @@ describe('daemon session lifecycle', () => {
       const store = createAppSessionStore(daemon.userDataDir)
       for (const id of ['native-a', 'native-b']) {
         store.record({ providerId: 'codex', runtimeProvider: 'codex_cli', externalSessionId: id, cwd: daemon.workspace, prompt: `prompt ${id}` })
+        const payload = {
+          sessionKey: scopedNativeSessionKey({ sessionId: id, provider: 'codex', profile: null, cwd: daemon.workspace }),
+          provider: 'codex', profile: null, cwd: daemon.workspace,
+          catalog: { nativeSessionId: id, projectCwd: daemon.workspace, preview: `prompt ${id}`, runtimeProvider: 'codex_cli' as const }
+        }
+        expect(daemon.host.orchestrationAuthority!.sink.execute({
+          type: 'session.discover', commandId: `discover:${id}`, actor: 'system', scope: 'system', at: Date.now(),
+          payload, payloadSha256: sha256Hex(canonicalJson(payload))
+        }).kind).toBe('accepted')
       }
       const ref = (externalSessionId: string) => ({ providerId: 'codex', cwd: daemon.workspace, externalSessionId })
       const sessions = () => createAppSessionStore(daemon.userDataDir).load()

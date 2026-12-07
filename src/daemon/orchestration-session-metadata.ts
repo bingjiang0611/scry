@@ -65,6 +65,7 @@ export function recordSessionMetadata(
 ): SessionMetadataResult {
   if (!sink) return { status: 'unavailable', reason: 'orchestration_unavailable' }
   if (sink.isWriteIndeterminate()) return { status: 'unavailable', reason: 'orchestration_write_indeterminate' }
+  if (/^peer:[0-9a-f]{64}$/.test(input.actor)) sink.authorizeActor(input.actor)
   const row = findNativeSession(sink, {
     sessionId: input.externalSessionId,
     provider: input.providerId,

@@ -85,6 +85,8 @@ export interface OrchestrationAuthorityHooks {
   ledgerIdForRun(runId: string): string
   /** B1: dispatch claims come from the durable outbox, not from in-memory bookkeeping. */
   outbox(): OrchestrationOutboxGate
+  /** B1: reads a durable external request body claimed from the outbox. */
+  readBody?(descriptor: { storage: 'inline' | 'external'; sha256: string; bytes: number; inline?: string }): string | undefined
   /** Authoritative async submit (durable >16 KiB body written BEFORE SQLite commit). */
   submitAsync(input: {
     peerCertSHA256?: string

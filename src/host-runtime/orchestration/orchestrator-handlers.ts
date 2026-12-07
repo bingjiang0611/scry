@@ -285,7 +285,7 @@ export function decideRunEffectResult(
         (p.catalogRunId ? view.getNativeSession?.({ ...identity, sessionId: p.catalogRunId }) : undefined) : undefined
       const attach = identity && (!existing?.activeRunId || existing.activeRunId === run.runId)
       const sessionKey = attach
-        ? existing?.sessionKey ?? run.sessionKey ?? scopedNativeSessionKey(identity)
+        ? run.sessionKey ?? existing?.sessionKey ?? scopedNativeSessionKey(identity)
         : run.sessionKey
       events.push(
         makeEvent(cmd, 0, {

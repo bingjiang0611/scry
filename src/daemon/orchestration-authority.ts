@@ -203,6 +203,9 @@ function buildAuthorityRuntime<
 
   const hooks: OrchestrationAuthorityHooks = {
     outbox: () => createOutboxGate(() => db),
+    readBody: (descriptor) => {
+      try { return sink.bodyStore.readBody(descriptor).toString('utf8') } catch { return undefined }
+    },
     recordSessionLineage: (input) => recordSessionLineage(sink, input, Date.now()),
     takeRestartBackgroundNote: (runId) => takeRestartNoteForRun(db, runId),
     recordSessionMetadata: (input) => recordSessionMetadata(sink, input, Date.now()),
@@ -379,7 +382,6 @@ function buildAuthorityRuntime<
         timer.unref?.()
       },
       evidenceFor: (step) => [step === 'cancelled' ? 'host.run_completion' : 'provider'],
-      // B1/D4: conclude this run's conversation turn now, not at the next restart.
       onTerminalRecorded: terminalRecordedSequence({
         sink: () => sink,
         conversationStore: options.conversationStore,

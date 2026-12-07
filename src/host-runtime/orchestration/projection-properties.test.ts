@@ -7,6 +7,7 @@ import { EventSink } from './event-sink'
 import type { OrchestrationCommand } from './orchestrator'
 import { SubscribeEngine } from './subscribe-engine'
 import { SubscribeHub } from './subscribe-hub'
+import { scopedNativeSessionKey } from './native-session-lookup'
 
 function withStore(run: (sink: EventSink, root: string) => void | Promise<void>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'scry-orch-replay-')))
@@ -49,7 +50,8 @@ it.each([0x1421, 0x712f, 0x1ed41, 0x923f247])('replays every projection field ac
       const session = sink.getSession(sessionKey)
       const active = session?.activeRunId
       const provisional = `provisional-${choose(3)}`
-      const boundRunId = sink.getSession(nativeSessionId)?.activeRunId
+      const nativeSessionKey = scopedNativeSessionKey({ provider: 'codex', profile: null, cwd, sessionId: nativeSessionId })
+      const boundRunId = sink.getSession(nativeSessionKey)?.activeRunId
       const choices: Array<Command | 'delete'> = [
         { type: 'session.rename', payload: { sessionKey, title: `会话 ${choose(1_000)}` } },
         { type: 'session.pin', payload: { sessionKey } },
@@ -102,7 +104,8 @@ it.each([0x1421, 0x712f, 0x1ed41, 0x923f247])('replays every projection field ac
           }
           if (command.type === 'run.effect_result' && command.payload.step === 'session_bound') {
             expect(sink.getRun(command.payload.runId)).toMatchObject({
-              appRunId: command.payload.catalogRunId, sessionKey: nativeSessionId
+              appRunId: command.payload.catalogRunId,
+              sessionKey: nativeSessionKey
             })
             pendingBind = undefined
           }

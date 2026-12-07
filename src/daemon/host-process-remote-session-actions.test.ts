@@ -9,6 +9,8 @@ import { createDaemonHostProcess } from './host-process'
 import { MemoryOutputStore, call, cleanupTempDirs, tempDir } from './host-process.fixtures'
 import { generateDesktopDeviceIdentity } from '../main/remote/desktop-transport'
 import { REMOTE_PROTOCOL_VERSION } from '../shared/desktop-remote'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
 
 
 async function enrollLocal(
@@ -110,6 +112,15 @@ describe('daemon remote session actions & bridged workbench shell ops (W17)', ()
       isPackaged: false,
       createOutputStore: () => new MemoryOutputStore()
     })
+    const payload = {
+      sessionKey: scopedNativeSessionKey({ sessionId: 'w17-sess-1', provider: 'codex', profile: null, cwd: workspace }),
+      provider: 'codex', profile: null, cwd: workspace,
+      catalog: { nativeSessionId: 'w17-sess-1', projectCwd: workspace, preview: 'original preview', runtimeProvider: 'codex_cli' as const }
+    }
+    expect(host.orchestrationAuthority!.sink.execute({
+      type: 'session.discover', commandId: 'discover:w17-sess-1', actor: 'system', scope: 'system', at: Date.now(),
+      payload, payloadSha256: sha256Hex(canonicalJson(payload))
+    }).kind).toBe('accepted')
     await host.service.beginDesktopPairing()
     const status = host.service.desktopStatus()
     if (!status.enabled) throw new Error('desktop listener did not enable')

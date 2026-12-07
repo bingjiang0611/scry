@@ -191,6 +191,7 @@ export function createExecution(input: ExecutionDeps): {
     ...(deps.orchestration ? {
       // B1: dispatch claims come from the durable outbox; the ledger still owns intent detail.
       outbox: deps.orchestration.outbox(),
+      readOutboxBody: (descriptor) => deps.orchestration!.readBody?.(descriptor),
       beforeDispatch: (runId, detail) => {
         const meta = gateway.runMeta(runId)
         const check = deps.orchestration!.beforeDispatch({
