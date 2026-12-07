@@ -3,11 +3,12 @@ import { useEffect, useRef } from 'react'
 import type { ProjectMeta } from '../env'
 import { SIDEBAR_PROJECT_COPY as copy } from '../constants/copy'
 import { usePresence } from '../hooks/usePresence'
+import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
 import { MOTION } from '../motion'
 import { Icon } from './primitives/Icon'
 import { Menu, MenuItem, MenuSeparator } from './primitives/Menu'
 
-type ProjectMenuTarget = { project: ProjectMeta; left: number; top: number }
+type ProjectMenuTarget = { project: ProjectMeta; anchor: HTMLElement }
 
 export function SidebarProjectMenu({
   menu,
@@ -28,6 +29,8 @@ export function SidebarProjectMenu({
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const presence = usePresence({ onClose, exitMs: MOTION.durationExitSm })
+  const position = useOverlayPosition({ open: true, anchor: menu.anchor, placement: 'right-start', capHeight: true })
+  useOverlayDismiss({ open: true, close: () => presence.requestClose('pointer'), anchor: menu.anchor, insets: position.insets, floatingRef: menuRef })
   useEffect(() => {
     if (presence.state === 'exit') return
     const dismissPointer = (event: PointerEvent): void => {
@@ -45,8 +48,8 @@ export function SidebarProjectMenu({
     }
   }, [presence.state, presence.requestClose])
   const content = (
-    <Menu ref={(node) => { menuRef.current = node; presence.ref(node) }} className="menu sb-project-menu" data-state={presence.state}
-      label={copy.manage(menu.project.name)} style={{ left: menu.left, top: menu.top, transformOrigin: 'top left' }}>
+    <Menu ref={(node) => { menuRef.current = node; presence.ref(node); position.setFloating(node) }} className="menu sb-project-menu" data-state={presence.state}
+      label={copy.manage(menu.project.name)} style={{ ...position.floatingStyles, transformOrigin: 'top left' }}>
       <div className="sb-project-menu-head" role="none"><b>{menu.project.name}</b><code>{menu.project.cwd}</code></div>
       {onNewProjectChat && <MenuItem className="on" icon={<Icon name="plus" />} onClick={() => { onNewProjectChat(menu.project.cwd); presence.requestClose('button') }}>{copy.newChatAction}</MenuItem>}
       <MenuSeparator />

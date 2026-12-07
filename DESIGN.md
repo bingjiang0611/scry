@@ -280,7 +280,7 @@ iOS 使用 Circle、Capsule 与 continuous RoundedRectangle。Notice 为 12pt �
 | `--layer-dropdown` | 200 | 菜单、选择器、弹出面板、悬停卡片、右键菜单遮罩。高于抽屉，因为菜单会从抽屉里打开 |
 | `--layer-modal` | 300 | 弹窗遮罩与弹窗；打开弹窗时盖住所有菜单 |
 | `--layer-modal-dropdown` | 400 | 预留：从弹窗里打开并渲染到根节点的菜单 |
-| `--layer-tooltip` | 500 | 预留：需要盖过弹窗的 tooltip |
+| `--layer-tooltip` | 500 | 侧栏会话 tooltip：需要盖过弹窗 |
 
 同一层级按打开顺序叠放（后渲染的在上）。组件内部的叠放（吸顶表头、输入框、分隔条、图表提示）用小于 20 的字面值，只在本组件内比较；`design:audit` 拒绝 20 及以上的字面值。
 
@@ -332,6 +332,7 @@ iOS 的 GlassBackground 实际是 96% 不透明度的固定颜色、continuous �
 | 就近反馈 | ~~`.mp-notice`（浮动 toast）~~；`.overview-session-notice`、`.surface-chooser-notice`、`.desktop-remote__copy-status`（按钮旁的状态字） | **已确定（2026-11-16）**：不做通用 toast，结果就近显示；复制反馈用 `useCopyFeedback` |
 | 菜单 | ~~`.climenu`、`.arch-provider-menu`、`.sb-session-menu`、`.sb-project-menu`、`.ctxmenu`、`.surface-menu` 各自的容器与条目样式~~ | **已完成（2026-11-16）**：`Menu` + `styles-menus.css`；定位、开关与动效仍由调用方负责 |
 | 不并入菜单 | `.diff-scope-menu`／`.diff-turn-menu`（虚拟列表子菜单，`aria-activedescendant`）、`.workspace-picker`（带搜索的列表）、`.wdmenu`／`.location-menu`（`role="dialog"` 的选择面板，行内有移除按钮）、`.slash-menu`、模型与权限弹出面板 | 弹出面板，不用 `role="menu"`；选择面板复用 `.menu-surface` 与 `.mitem` 的外观 |
+| 浮层定位 | 各菜单、选择器、tooltip 各自算一次 `left/top`，夹 8px 与猜测的盒尺寸，不翻转、不重算 | **已完成（2026-12-08）**：`useOverlayPosition` + `OverlayPortal`（`src/renderer/hooks/`、`components/OverlayPortal.tsx`）；间距 8px、房间 16px、flip/shift/size + autoUpdate，见[决策记录](docs/design/decisions.md) |
 
 ### 已有 primitive
 

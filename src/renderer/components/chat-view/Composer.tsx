@@ -119,7 +119,7 @@ export function Composer({
   }, [onHideSlash, slashOpen, textareaRef])
 
   return (
-      <div className="composer runtime-composer">
+      <div className="composer runtime-composer" data-overlay-band="bottom">
         <div className="composer-shell evidence-composer-shell">
         {slashOpen && (
           <div className="slash-menu" ref={slashMenuRef}>

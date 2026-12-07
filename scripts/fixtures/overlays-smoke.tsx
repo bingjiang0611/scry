@@ -16,7 +16,11 @@ Object.assign(window.scry, {
   loadSession: async (context: ProviderContext) => page(context.externalSessionId!),
   listArchivedSessions: async () => [],
   llmPerformanceSummary: async () => summarizeRunningLlmSessions([]),
-  llmPerformanceHistory: async () => ({ rows: [], invalidLines: 0, truncated: false })
+  llmPerformanceHistory: async () => ({ rows: [], invalidLines: 0, truncated: false }),
+  // The app reads the host queue when a session row is selected; without it the
+  // renderer throws and the sidebar rows disappear mid-check.
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false })
 })
 const copy = {
   openBoth: 'Open placement probes', openModal: 'Open modal probe',
@@ -31,6 +35,7 @@ function Probes() {
   const [nested, setNested] = useState(false)
   const [busy, setBusy] = useState(false)
   const nestedInput = useRef<HTMLInputElement>(null)
+  const projectTrigger = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     Object.assign(window, { overlayFixture: { busy, setBusy, hide: () => { setModal(false); setNested(false); setMenu(null) } } })
   }, [busy])
@@ -43,13 +48,13 @@ function Probes() {
       <button className="btn" id="probe-both" onClick={event => {
         recordPageTime()
         setMenu({ cwd: '/fixture/cache', session: { sessionId: 'placement', providerId: 'claude', preview: copy.title, mtime: 1, count: 1 },
-          trigger: event.currentTarget, left: 440, top: 120 })
+          trigger: event.currentTarget })
         setModal(true)
       }}>{copy.openBoth}</button>
       <button className="btn" id="probe-modal" onClick={() => { recordPageTime(); setModal(true) }}>{copy.openModal}</button>
-      <button className="btn" id="probe-project-menu" onClick={() => setProjectMenu(true)}>{copy.projectMenu}</button>
+      <button className="btn" id="probe-project-menu" ref={projectTrigger} onClick={() => setProjectMenu(true)}>{copy.projectMenu}</button>
     </div>
-    {projectMenu && <SidebarProjectMenu menu={{ project: { cwd: '/fixture/long-project', name: copy.projectName, mtime: 1, sessions: [] }, left: 450, top: 160 }}
+    {projectMenu && projectTrigger.current && <SidebarProjectMenu menu={{ project: { cwd: '/fixture/long-project', name: copy.projectName, mtime: 1, sessions: [] }, anchor: projectTrigger.current }}
       onClose={() => setProjectMenu(false)} onNewProjectChat={cwd => { document.getElementById('overlay-probe-host')!.dataset.newChatCwd = cwd }} />}
     {menu && <SessionRenameMenu target={menu} onRename={async () => {}} onClose={() => setMenu(null)} />}
     {modal && <ModalFrame labelledBy="probe-title" className="probe-modal" closeDisabled={busy} onClose={() => setModal(false)}>

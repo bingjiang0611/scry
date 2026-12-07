@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { WorkspaceSelectionController } from '../hooks/useWorkspaceSelection'
 import { useFixedVirtualRows } from '../hooks/useFixedVirtualRows'
+import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { workspaceCopy as copy } from '../constants/workspace-copy'
 import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
@@ -77,24 +78,13 @@ function WorkspacePicker({ controller, anchor, id }: {
   anchor: HTMLButtonElement
   id: string
 }) {
-  const panel = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement | null>(null)
   const search = useRef<HTMLInputElement>(null)
   const { editor, choices, loading, validating, error, close, selection } = controller
   const mode = selection && !('invalid' in selection) ? selection.intent.kind : 'current'
   const workspaceMenu = editor.menu === 'workspace'
-  const measure = (): CSSProperties => {
-    const rect = anchor.getBoundingClientRect()
-    const width = Math.min(320, window.innerWidth - 24)
-    return { width, left: Math.max(12, Math.min(workspaceMenu ? rect.left : rect.right - width, window.innerWidth - width - 12)),
-      bottom: window.innerHeight - rect.top + 6, maxHeight: Math.max(80, rect.top - 18) }
-  }
-  const [position, setPosition] = useState(measure)
-  useEffect(() => {
-    const update = (): void => setPosition(measure())
-    window.addEventListener('resize', update)
-    window.addEventListener('scroll', update, true)
-    return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true) }
-  }, [anchor])
+  // 从 composer 向上开；上面不够就翻到下方，再不够就封顶滚动。
+  const position = useOverlayPosition({ open: true, anchor, placement: workspaceMenu ? 'top-start' : 'top-end', capHeight: true })
   useEffect(() => {
     const dismiss = (event: PointerEvent): void => {
       if (event.target instanceof Node && !panel.current?.contains(event.target) && !anchor.contains(event.target)) close()
@@ -109,7 +99,7 @@ function WorkspacePicker({ controller, anchor, id }: {
       if (document.activeElement === document.body || panel.current?.contains(document.activeElement)) anchor.focus()
     }
   }, [anchor, workspaceMenu])
-  return createPortal(<div ref={panel} id={id} className="workspace-picker" style={position}
+  return createPortal(<div ref={(node) => { panel.current = node; position.setFloating(node) }} id={id} className="workspace-picker" style={position.floatingStyles}
     role="dialog" aria-label={workspaceMenu ? copy.mode : copy.search} onBlur={event => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget) && !anchor.contains(event.relatedTarget)) close()
     }} onKeyDown={event => {

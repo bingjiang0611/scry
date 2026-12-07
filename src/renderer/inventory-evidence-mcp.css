@@ -408,13 +408,13 @@
 }
 
 .modal.capabilities-modal {
-  width: min(940px, calc(100vw - 48px));
+  width: min(940px, calc(100vw - var(--space-8)));
   min-height: 0;
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - var(--space-8));
   border-radius: var(--r-lg);
   transition: width var(--duration-md) var(--ease-in-out);
 }
 
 .modal.capabilities-modal--skills {
-  width: min(860px, calc(100vw - 48px));
+  width: min(860px, calc(100vw - var(--space-8)));
 }

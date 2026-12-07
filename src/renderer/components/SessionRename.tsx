@@ -7,6 +7,7 @@ import { Menu, MenuItem } from './primitives/Menu'
 import type { SessionMeta } from '../env'
 import { ModalFrame, requestModalClose } from './Modals'
 import { usePresence } from '../hooks/usePresence'
+import { useOverlayDismiss, useOverlayPosition, type OverlayAnchor } from '../hooks/useOverlayPosition'
 import { MOTION } from '../motion'
 import { Icon } from './primitives/Icon'
 import { ModalCloseButton } from './primitives/ModalCloseButton'
@@ -18,9 +19,9 @@ import { FieldMessage } from './primitives/FieldMessage'
 export interface SessionMenuTarget {
   cwd: string
   session: SessionMeta
-  left: number
-  top: number
   trigger: HTMLElement
+  /** 右键位置；从行按钮打开时省略，锚点就是触发按钮。 */
+  anchor?: OverlayAnchor
 }
 
 export function SessionRenameMenu({ target, onRename, onAdopted, onClose }: {
@@ -34,6 +35,9 @@ export function SessionRenameMenu({ target, onRename, onAdopted, onClose }: {
   const presence = usePresence({ onClose, exitMs: MOTION.durationExitSm, onExitStart: () => target.trigger.focus() })
   const canAdopt = Boolean(onAdopted && !target.session.agentProfileId && (provider === 'claude' || provider === 'codex'))
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const anchor = target.anchor ?? target.trigger
+  const position = useOverlayPosition({ open: !editing, anchor, placement: 'bottom-start', capHeight: true })
+  useOverlayDismiss({ open: !editing, close: () => presence.requestClose('pointer'), anchor, insets: position.insets, floatingRef: menuRef })
   useEffect(() => {
     if (editing || presence.state === 'exit') return
     menuRef.current?.querySelector('button')?.focus()
@@ -60,8 +64,8 @@ export function SessionRenameMenu({ target, onRename, onAdopted, onClose }: {
   if (editing === 'rename') return <SessionRenameDialog title={target.session.preview}
     onSave={(title) => onRename(target.cwd, target.session, title)} onClose={onClose} />
   const menu = (
-    <Menu ref={(node) => { menuRef.current = node; presence.ref(node) }} label="会话操作" className="menu sb-session-menu" data-state={presence.state}
-      style={{ left: target.left, top: Math.min(target.top, (typeof window === 'undefined' ? target.top : window.innerHeight) - (canAdopt ? 80 : 48)), transformOrigin: 'top left' }}>
+    <Menu ref={(node) => { menuRef.current = node; presence.ref(node); position.setFloating(node) }} label="会话操作" className="menu sb-session-menu" data-state={presence.state}
+      style={{ ...position.floatingStyles, transformOrigin: 'top left' }}>
       <MenuItem icon={<Icon name="edit" />} onClick={() => { target.trigger.focus(); setEditing('rename') }}>重命名</MenuItem>
       {canAdopt && <MenuItem icon={<Icon name="archive" />} disabled={target.session.pending} onClick={() => { target.trigger.focus(); setEditing('adopt') }}>迁入已捕获历史…</MenuItem>}
     </Menu>

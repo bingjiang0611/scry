@@ -6,7 +6,9 @@ import { canOpenWorkspaceFileExternally } from '@shared/workspace'
 import { remarkWorkspaceFileDirectories, resolveWorkspaceFileTargets, type WorkspaceFileTarget } from '../workspace-links'
 import { Icon } from './primitives/Icon'
 import { Menu, MenuItem } from './primitives/Menu'
+import { OverlayPortal } from './OverlayPortal'
 import { useMenuDismiss } from './picker-state'
+import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { createIncrementalMarkdownPlugin } from '../markdown-incremental'
 import { ChineseHeadingText, TypographyText, hasChineseText, isChineseProse } from '../typography'
 
@@ -134,7 +136,8 @@ function WorkspaceFileChoices({ targets, reference, onOpen, children }: {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const menu = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDivElement | null>(null)
+  const position = useOverlayPosition({ open, anchor: trigger.current, capHeight: true })
   useMenuDismiss({ open, close: () => setOpen(false), rootRef: root, triggerRef: trigger, menuRef: menu })
   const label = `${reference} · 打开匹配的文件`
     return <span className="md-file-choices" ref={root}>
@@ -142,15 +145,18 @@ function WorkspaceFileChoices({ targets, reference, onOpen, children }: {
         ref={trigger} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         {children}<Icon name="chevronDown" />
       </button>
-      {open && <Menu ref={menu} className="md-file-choice-menu" label={label} onBlur={event => {
-        if (!root.current?.contains(event.relatedTarget)) setOpen(false)
-      }}>
-        {targets.map((target, index) => (
-          <MenuItem key={index} onClick={() => { setOpen(false); trigger.current?.focus(); onOpen(target) }}>
-            {target.path.startsWith('/') ? target.path : `${target.cwd}/${target.path}`}
-          </MenuItem>
-        ))}
-      </Menu>}
+      {open && <OverlayPortal>
+        <Menu ref={(node) => { menu.current = node; position.setFloating(node) }} className="md-file-choice-menu"
+          style={{ ...position.floatingStyles, transformOrigin: 'top left' }} label={label} onBlur={event => {
+            if (!root.current?.contains(event.relatedTarget) && !menu.current?.contains(event.relatedTarget as Node | null)) setOpen(false)
+          }}>
+          {targets.map((target, index) => (
+            <MenuItem key={index} onClick={() => { setOpen(false); trigger.current?.focus(); onOpen(target) }}>
+              {target.path.startsWith('/') ? target.path : `${target.cwd}/${target.path}`}
+            </MenuItem>
+          ))}
+        </Menu>
+      </OverlayPortal>}
     </span>
 }
 

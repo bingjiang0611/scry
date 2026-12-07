@@ -119,7 +119,7 @@ export function CapabilitiesModal({
     <ModalFrame
       labelledBy={titleId}
       initialFocusRef={closeRef}
-      className={`capabilities-modal capabilities-modal--${view}`}
+      className={`capabilities-modal capabilities-modal--${view} modal--drawer`}
       onClose={onClose}
     >
       <div className="capabilities-head">
