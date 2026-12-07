@@ -25,28 +25,13 @@ export function scopedNativeSessionKey(identity: NativeSessionIdentity): string 
   return `native:${sha256Hex(JSON.stringify([identity.provider, identity.profile, identity.cwd, identity.sessionId]))}`
 }
 
-/**
- * B3: tombstones are read from the binding table first, so pruning `orch_event` can never
- * resurrect a deleted session. The event lookup stays as a read-only fallback for rows that
- * predate the binding table.
- */
+/** Tombstones are authoritative in the binding table, so event pruning cannot change deletion state. */
 export function deletedNativeSessionKey(sink: SessionReader, identity: NativeSessionIdentity): string | undefined {
-  const bound = tombstonedSessionKey(sink, identity as NativeIdentityKey)
-  if (bound) return bound
-  const row = sink.handle.db.prepare(
-    `SELECT session_key AS key FROM orch_event
-     WHERE type = 'session.deleted' AND json_extract(payload, '$.nativeIdentity') = ?
-     ORDER BY seq DESC LIMIT 1`
-  ).get(scopedNativeSessionKey(identity)) as { key: string } | undefined
-  return row?.key
+  return tombstonedSessionKey(sink, identity as NativeIdentityKey)
 }
 
 export function wasNativeSourceDeleted(sink: SessionReader, identity: NativeSessionIdentity): boolean {
-  if (anySourceTombstone(sink, { ...(identity as NativeIdentityKey), profile: null })) return true
-  return Boolean(sink.handle.db.prepare(
-    `SELECT 1 FROM orch_event
-     WHERE type = 'session.deleted' AND json_extract(payload, '$.nativeSource') = ? LIMIT 1`
-  ).get(scopedNativeSessionKey({ ...identity, profile: null })))
+  return anySourceTombstone(sink, { ...(identity as NativeIdentityKey), profile: null })
 }
 
 /**

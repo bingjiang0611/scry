@@ -30,9 +30,11 @@ export function startOrchestrationMaintenance(options: OrchestrationMaintenanceO
         now: now(),
         ...(options.eventRetentionMs === undefined ? {} : { eventRetentionMs: options.eventRetentionMs })
       })
+      const erasure = options.sink.resumeBodyErasure()
+      if (erasure.error) throw new Error(erasure.error)
       options.log?.(
         `daemon.orchestration-retention events=${report.deletedEvents} outbox=${report.deletedOutbox} ` +
-          `inline=${report.clearedInlineBodies} bodies=${report.queuedBodyErasures}`
+          `inline=${report.clearedInlineBodies} bodies=${report.queuedBodyErasures} erased=${erasure.erased}`
       )
       return report
     } catch (error) {

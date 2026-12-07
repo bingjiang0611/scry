@@ -448,6 +448,12 @@ export class EventSink {
     return stopRunBypassingFenceInRegistry(runId, registry, stopControl)
   }
 
+  resumeBodyErasure(): { completed: number; erased: number; deferred: number; error?: string } {
+    return resumeBodyErasure(this.handle.db, this.bodyStore, {
+      canWrite: () => !this.#writeIndeterminate && this.handle.db.open
+    })
+  }
+
   deleteSession(input: DeleteSessionInput): DeleteSessionOutcome {
     if (this.#writeIndeterminate) {
       return { status: 'unavailable', error: 'orchestration_write_indeterminate' }
