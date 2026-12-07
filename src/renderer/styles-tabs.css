@@ -43,6 +43,30 @@
   color: var(--dim2);
   font: var(--text-xs)/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
+  /* Two mono digits: a count going 9 -> 10, or 99 -> 100, cannot widen the tab
+     and push the tabs after it. Right-aligned so the ones digit stays put. */
+  min-width: 2ch;
+  text-align: right;
+}
+
+/* A tab whose selected state is heavier must reserve the heavier width, or
+   choosing it widens the tab and slides every tab to its right. The hidden copy
+   shares the label's grid cell, so the room is the bold width while the visible
+   label keeps its own weight. Callers pass `labelText` only when the label is
+   plain text. */
+.tabs [role='tab'] .tab-label {
+  --tab-label-weight: var(--weight-semibold);
+  display: inline-grid;
+  place-items: center;
+}
+
+.tabs [role='tab'] .tab-label::after {
+  content: attr(data-label);
+  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: var(--tab-label-weight);
 }
 
 /* A moving indicator (useTabIndicator) replaces the static underline once measured. */

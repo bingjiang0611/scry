@@ -50,6 +50,7 @@
   min-height: 0;
   max-height: min(560px, calc(100vh - 172px));
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   scrollbar-color: var(--border2) transparent;
   scrollbar-width: thin;

@@ -34,6 +34,7 @@
 .wdrecent-list {
   max-height: 200px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 .wdrecent-row {

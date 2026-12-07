@@ -341,7 +341,8 @@ iOS 的 GlassBackground 实际是 96% 不透明度的固定颜色、continuous �
 | `src/renderer/components/primitives/IconButton.tsx` | `label` 必填，同时生成 `aria-label` 与 `title`；size：md（32px，图标 16px）/ sm（28px，图标 14px）；`active` 只控制视觉，`aria-pressed`／`aria-expanded` 仍由调用方给出 |
 | `src/renderer/components/primitives/EmptyState.tsx` | `page` 用于大面板；`card` 用于局部卡片；`row` 继承列表密度；`menu` 只显示不可选的提示。调用方区分确认为空、无匹配、失败、无权及未取得证据；仅页面用说明。配图隐藏于读屏；搜索的无匹配可用 polite 播报。操作最多两个，紧凑区块使用 quiet。`EmptyStateSlot` 让内容立即替换空态，退出层不接收焦点或指针事件。 |
 | `src/renderer/components/primitives/Notice.tsx` | tone：info（默认）／warn／bad；layout：box／strip；size：md／sm；`action` 放一两个 sm 按钮。图标随 tone 自动给出；`role`（status／alert）由调用方决定，primitive 不隐式添加。正文里的 `<b>` 是标题样式 |
-| `src/renderer/components/primitives/Tabs.tsx` | `items` 的 `id`／`controls`／`title`／`count` 保持原 DOM 合同；自动激活，只有选中项在 Tab 顺序中；`tabRef`／`listRef`／`children` 支持动效指示条。颜色在 `aria-selected` 同一帧切换，不做颜色过渡 |
+| `src/renderer/components/primitives/Tabs.tsx` | `items` 的 `id`／`controls`／`title`／`count` 保持原 DOM 合同；`labelText` 在标签是纯文本时给出，按粗体宽度预留位置，选中态加粗不会推动后面的标签；自动激活，只有选中项在 Tab 顺序中；`tabRef`／`listRef`／`children` 支持动效指示条。颜色在 `aria-selected` 同一帧切换，不做颜色过渡 |
+| `src/renderer/components/primitives/FieldMessage.tsx` | 字段或表单下一行的提示／错误位：无论空、提示还是错误都占用同一行，消息出现不会推动下面的控件；tone：hint／error；`role` 只由因用户操作而出现的消息给出 |
 | `src/renderer/components/primitives/Segmented.tsx` | `role="group"` + `aria-pressed`；`value` 可为字符串或数字 |
 | `src/renderer/components/primitives/Menu.tsx` | `Menu`（`role="menu"`、`aria-label` 必填，`className` 只放定位与测试钩子）、`MenuItem`（`checked` 给出对勾列与 `menuitemradio`，`danger`、`icon`、`trailing`）、`MenuSeparator`、`MenuLabel`。键盘：上下方向键循环、Home／End、按首字母跳转，只在启用的菜单项之间移动；打开时聚焦第一项、Esc 与 Tab 关闭由调用方处理。条目 32px，图标要么全有、要么全无 |
 | `src/renderer/components/primitives/ModalCloseButton.tsx` | 必填 `aria-label`，引用集中文案；固定 `type="button"`，保留 `disabled`、点击回调、DOM ref 和附加 class。不承担焦点陷阱或确认关闭逻辑 |
