@@ -95,15 +95,24 @@ export class ScProcess {
       let stderr = Buffer.alloc(0)
       let interruption: string | undefined
       let spawnError: Error | undefined
-      const stop = (reason: string): void => {
-        interruption = reason
+      let forceTimer: NodeJS.Timeout | undefined
+      const signal = (kind: NodeJS.Signals): void => {
+        try {
+          if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, kind)
+          else child.kill(kind)
+        } catch {
+          child.kill(kind)
+        }
+      }
+      const stop = (reason: string, graceful = false): void => {
+        interruption ??= reason
         // Only the live, registered child's own group; never a name-based process search.
         if (child.exitCode === null && child.signalCode === null) {
-          try {
-            if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL')
-            else child.kill('SIGKILL')
-          } catch {
-            child.kill('SIGKILL')
+          signal(graceful ? 'SIGTERM' : 'SIGKILL')
+          if (graceful && !forceTimer) {
+            forceTimer = setTimeout(() => {
+              if (child.exitCode === null && child.signalCode === null) signal('SIGKILL')
+            }, 1_000)
           }
         } else {
           // A reaped leader cannot prove ownership of a later PID/group. Stop waiting on
@@ -115,7 +124,10 @@ export class ScProcess {
       }
       this.children.set(child, stop)
       const timer = setTimeout(() => stop('命令超时，执行结果需要核查'), options.timeout ?? 15_000)
-      const onAbort = (): void => stop(CANCELLED_WHILE_RUNNING)
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        stop(CANCELLED_WHILE_RUNNING, true)
+      }
       options.signal?.addEventListener('abort', onAbort, { once: true })
       child.stdout.on('data', (chunk: Buffer) => {
         if (stdout.length + chunk.length > (options.maxBytes ?? 8 * 1024 * 1024))
@@ -133,6 +145,7 @@ export class ScProcess {
       })
       child.on('close', (code) => {
         clearTimeout(timer)
+        if (forceTimer) clearTimeout(forceTimer)
         options.signal?.removeEventListener('abort', onAbort)
         this.children.delete(child)
         if (spawnError) reject(spawnError)
