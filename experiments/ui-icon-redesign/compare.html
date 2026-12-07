@@ -1,0 +1,851 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Scry UI 图标 · 改稿</title>
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --panel2:#f6f6f3; --border:#e4e4df; --fg:#222220;
+          --dim:#62625e; --accent:#3f7ee8; --bad:#bf3f3a; --ok:#18794e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151515; --panel:#1c1c1c; --panel2:#232323; --border:#333331; --fg:#f1f1ef;
+            --dim:#b5b5af; --accent:#5b9cff; --bad:#f36c67; --ok:#69cc93; }
+  }
+  * { box-sizing:border-box }
+  body { margin:0; padding:40px 32px 96px; background:var(--bg); color:var(--fg);
+         font:13px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif }
+  h1 { font-size:20px; margin:0 0 6px }
+  h2 { font-size:14px; margin:36px 0 12px; letter-spacing:.02em }
+  .sub { color:var(--dim); margin:0 0 20px; max-width:88ch }
+  code { font-family:ui-monospace,Menlo,monospace; font-size:12px }
+  .roll { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:8px }
+  .roll span { padding:4px 10px; border:1px solid var(--border); border-radius:999px;
+               background:var(--panel); font-size:12px; color:var(--dim) }
+  .roll b { color:var(--fg) }
+  .spec { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px;
+          padding:14px; background:var(--panel); border:1px solid var(--border); border-radius:10px }
+  .spec div { font-size:12px; color:var(--dim) }
+  .spec b { display:block; color:var(--fg); font:500 11px/1.6 ui-monospace,Menlo,monospace; letter-spacing:.04em }
+  .sheet { display:grid; grid-template-columns:repeat(auto-fill,minmax(272px,1fr)); gap:10px }
+  .cell { margin:0; background:var(--panel); border:1px solid var(--border); border-radius:10px;
+          padding:12px; display:flex; flex-direction:column; gap:10px }
+  .cell.same { opacity:.66 }
+  header { display:flex; align-items:baseline; gap:8px }
+  header b { font:600 12px/1.4 ui-monospace,Menlo,monospace }
+  header small { margin-left:auto; color:var(--dim); font:400 10px/1 ui-monospace,Menlo,monospace }
+  .tag { font-size:10px; padding:1px 6px; border-radius:999px; border:1px solid currentColor }
+  .tag.kept { color:var(--dim) } .tag.retuned { color:var(--accent) } .tag.redrawn { color:var(--bad) }
+  .pair { display:flex; align-items:center; gap:8px }
+  .col { display:flex; flex-direction:column; gap:8px; align-items:center; flex:1 }
+  .big { height:52px; display:grid; place-items:center; position:relative; width:100% }
+  .big::before { content:''; position:absolute; width:44px; height:44px; border:1px dashed
+    color-mix(in oklab, var(--accent) 30%, transparent);
+    background-image:linear-gradient(to right, color-mix(in oklab,var(--accent) 18%, transparent) 1px, transparent 1px),
+                     linear-gradient(to bottom, color-mix(in oklab,var(--accent) 18%, transparent) 1px, transparent 1px);
+    background-size:11px 11px }
+  .col.new .big::before { border-style:solid }
+  .arrow { color:var(--dim); font-size:12px }
+  .smp { display:flex; align-items:center; gap:3px; color:var(--dim) }
+  .smp em { font:400 9px/1 ui-monospace,Menlo,monospace; font-style:normal }
+  .note { margin:0; font-size:12px; color:var(--dim); min-height:2.4em }
+  .note.empty { opacity:.4 }
+
+  /* Motion demos use the repo's existing tokens (motion.css), not new ones. */
+  .motion { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px }
+  .motion .demo { background:var(--panel); border:1px solid var(--border); border-radius:10px;
+                  padding:14px; display:flex; flex-direction:column; gap:10px; align-items:center }
+  .motion .stage { height:40px; display:grid; place-items:center; cursor:default }
+  .motion b { font:500 11px/1.5 ui-monospace,Menlo,monospace }
+  .motion small { color:var(--dim); font-size:11px; text-align:center }
+  .demo:hover .spin { animation: m-spin 620ms var(--ease-out-strong) }
+  .demo:hover .draw { stroke-dasharray:44; stroke-dashoffset:44; animation: m-draw 420ms var(--ease-out) forwards }
+  .demo:hover .nudge { animation: m-nudge 320ms var(--ease-overshoot) }
+  .demo:hover .pop { animation: m-pop 280ms var(--ease-overshoot) }
+  .demo:hover .rise { animation: m-rise 300ms var(--ease-out-strong) }
+  @keyframes m-spin { to { transform:rotate(360deg) } }
+  @keyframes m-draw { to { stroke-dashoffset:0 } }
+  @keyframes m-nudge { 50% { transform:translateX(2px) } }
+  @keyframes m-pop { 50% { transform:scale(1.12) } }
+  @keyframes m-rise { 50% { transform:translateY(-1.5px) } }
+  @media (prefers-reduced-motion: reduce) {
+    .demo:hover :is(.spin,.draw,.nudge,.pop,.rise) { animation:none }
+  }
+
+  .decide { display:grid; gap:10px; margin-top:6px }
+  .decide article { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px 16px }
+  .decide h3 { margin:0 0 6px; font-size:13px }
+  .decide p { margin:0; color:var(--dim); font-size:12px }
+  .decide .opts { display:flex; gap:16px; margin-top:10px; flex-wrap:wrap }
+  .decide .opt { display:flex; align-items:center; gap:8px; font-size:12px }
+  .decide .opt svg { stroke:currentColor; fill:none; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round }
+  svg { stroke:currentColor; fill:none; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round;
+        display:block; shape-rendering:geometricPrecision }
+</style></head><body>
+<h1>Scry UI 图标 · 改稿</h1>
+<p class="sub">48 个 name 全部走同一套 keyline。左边是 <code>Icon.tsx</code> 现在的实际几何，右边是改稿。44px 大图带 11px 辅助网格，下面三档是应用里真实出现的尺寸。</p>
+<div class="roll">
+  <span>保留 <b>10</b></span>
+  <span>校正 <b>17</b></span>
+  <span>重画 <b>21</b></span>
+  <span>共 <b>48</b></span>
+</div>
+<h2>Keyline</h2>
+<div class="spec">
+  <div><b>viewBox</b>0 0 24 24</div>
+  <div><b>stroke</b>1.5</div>
+  <div><b>cap / join</b>round / round</div>
+  <div><b>live area</b>2..22</div>
+  <div><b>boxes</b>3..21 (18px), r2</div>
+  <div><b>circles</b>r9 (3..21)</div>
+  <div><b>open glyphs</b>14px span (5..19)</div>
+  <div><b>carets</b>6 x 12</div>
+</div>
+<h2>逐个对比</h2>
+<div class="sheet">
+  <figure class="cell same">
+    <header><b>chevronRight</b><span class="tag kept">保留</span><small>21×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">6x12 caret</p>
+  </figure>
+  <figure class="cell">
+    <header><b>folder</b><span class="tag redrawn">重画</span><small>20×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5V7a2 2 0 0 1 2-2h3.6a2 2 0 0 1 1.6.8l1.3 1.7H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5V7a2 2 0 0 1 2-2h3.6a2 2 0 0 1 1.6.8l1.3 1.7H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5V7a2 2 0 0 1 2-2h3.6a2 2 0 0 1 1.6.8l1.3 1.7H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5V7a2 2 0 0 1 2-2h3.6a2 2 0 0 1 1.6.8l1.3 1.7H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版是手拼的箱体，斜切处厚度不均；改成一条闭合轮廓，18x14.5，r2</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>x</b><span class="tag kept">保留</span><small>20×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">12x12, optically matched to check</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>check</b><span class="tag kept">保留</span><small>14×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">14x10.5</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>plus</b><span class="tag kept">保留</span><small>11×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">14px cross, already on keyline</p>
+  </figure>
+  <figure class="cell">
+    <header><b>refresh</b><span class="tag redrawn">重画</span><small>9×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20.4 3.9v4.5H16"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20.4 3.9v4.5H16"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20.4 3.9v4.5H16"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20.4 3.9v4.5H16"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版两个箭头各占半圈，14px 下双箭头糊成环；改成单圈 + 一个箭头</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>chevronDown</b><span class="tag kept">保留</span><small>8×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">12x6 caret</p>
+  </figure>
+  <figure class="cell">
+    <header><b>server</b><span class="tag retuned">校正</span><small>7×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5" /> <rect x="3" y="13" width="18" height="7" rx="1.5" /> <path d="M7 7.5h.01M7 16.5h.01" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5" /> <rect x="3" y="13" width="18" height="7" rx="1.5" /> <path d="M7 7.5h.01M7 16.5h.01" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5" /> <rect x="3" y="13" width="18" height="7" rx="1.5" /> <path d="M7 7.5h.01M7 16.5h.01" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5" /> <rect x="3" y="13" width="18" height="7" rx="1.5" /> <path d="M7 7.5h.01M7 16.5h.01" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">两个矩形统一 r2，指示灯靠 round cap 画点</p>
+  </figure>
+  <figure class="cell">
+    <header><b>trash</b><span class="tag redrawn">重画</span><small>7×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.9 11.6A2 2 0 0 0 9.4 20.5h5.2a2 2 0 0 0 2-1.9L17.5 7"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.9 11.6A2 2 0 0 0 9.4 20.5h5.2a2 2 0 0 0 2-1.9L17.5 7"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.9 11.6A2 2 0 0 0 9.4 20.5h5.2a2 2 0 0 0 2-1.9L17.5 7"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.9 11.6A2 2 0 0 0 9.4 20.5h5.2a2 2 0 0 0 2-1.9L17.5 7"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">去掉两条内壁竖线（11px 下会糊成一块），保留盖+锥形桶身</p>
+  </figure>
+  <figure class="cell">
+    <header><b>cube</b><span class="tag redrawn">重画</span><small>6×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /> <path d="m3.27 6.96 8.73 5.05 8.73-5.05" /> <path d="M12 22.08V12" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /> <path d="m3.27 6.96 8.73 5.05 8.73-5.05" /> <path d="M12 22.08V12" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /> <path d="m3.27 6.96 8.73 5.05 8.73-5.05" /> <path d="M12 22.08V12" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /> <path d="m3.27 6.96 8.73 5.05 8.73-5.05" /> <path d="M12 22.08V12" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 20.6 7.6v8.8L12 20.8 3.4 16.4V7.6Z"/><path d="M12 12 20.6 7.6M12 12 3.4 7.6M12 12v8.8"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 20.6 7.6v8.8L12 20.8 3.4 16.4V7.6Z"/><path d="M12 12 20.6 7.6M12 12 3.4 7.6M12 12v8.8"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 20.6 7.6v8.8L12 20.8 3.4 16.4V7.6Z"/><path d="M12 12 20.6 7.6M12 12 3.4 7.6M12 12v8.8"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 20.6 7.6v8.8L12 20.8 3.4 16.4V7.6Z"/><path d="M12 12 20.6 7.6M12 12 3.4 7.6M12 12v8.8"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">线框立方体，顶点按 18x17.6 摆，中心 Y 三条棱等长</p>
+  </figure>
+  <figure class="cell">
+    <header><b>edit</b><span class="tag retuned">校正</span><small>6×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" /> <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" /> <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" /> <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" /> <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 20H21"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 20H21"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 20H21"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 20H21"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">笔身角度和 20 处的横线对齐，笔尖收到 3.5</p>
+  </figure>
+  <figure class="cell">
+    <header><b>file</b><span class="tag redrawn">重画</span><small>6×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /> <path d="M13 2v7h7" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /> <path d="M13 2v7h7" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /> <path d="M13 2v7h7" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /> <path d="M13 2v7h7" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V10Z"/><path d="M13 3v7h7"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V10Z"/><path d="M13 3v7h7"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V10Z"/><path d="M13 3v7h7"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V10Z"/><path d="M13 3v7h7"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版顶到 2..22 出血，折角线 9px 太长；收进 3..21，r2</p>
+  </figure>
+  <figure class="cell">
+    <header><b>search</b><span class="tag retuned">校正</span><small>6×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /> <path d="m20 20-3.5-3.5" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /> <path d="m20 20-3.5-3.5" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /> <path d="m20 20-3.5-3.5" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /> <path d="m20 20-3.5-3.5" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 4.5 4.5"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 4.5 4.5"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 4.5 4.5"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 4.5 4.5"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">圆从 r7 放大到 r7.5，手柄跟着延长，14px 下更认得出</p>
+  </figure>
+  <figure class="cell">
+    <header><b>archive</b><span class="tag redrawn">重画</span><small>5×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /> <path d="M20 9v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9M10 13h4" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /> <path d="M20 9v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9M10 13h4" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /> <path d="M20 9v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9M10 13h4" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /> <path d="M20 9v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9M10 13h4" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="5" rx="1.5"/><path d="M5 9.5v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/><path d="M10 13.5h4"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="5" rx="1.5"/><path d="M5 9.5v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/><path d="M10 13.5h4"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="5" rx="1.5"/><path d="M5 9.5v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/><path d="M10 13.5h4"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="5" rx="1.5"/><path d="M5 9.5v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/><path d="M10 13.5h4"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">盖用 r1.5 的独立矩形，桶身左右各留 2px，11px 下还能分层</p>
+  </figure>
+  <figure class="cell">
+    <header><b>box</b><span class="tag redrawn">重画</span><small>5×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 8.5 4.2-8.5 4.2-8.5-4.2Z"/><path d="m3.5 12 8.5 4.2 8.5-4.2"/><path d="m3.5 16.4 8.5 4.2 8.5-4.2"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 8.5 4.2-8.5 4.2-8.5-4.2Z"/><path d="m3.5 12 8.5 4.2 8.5-4.2"/><path d="m3.5 16.4 8.5 4.2 8.5-4.2"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 8.5 4.2-8.5 4.2-8.5-4.2Z"/><path d="m3.5 12 8.5 4.2 8.5-4.2"/><path d="m3.5 16.4 8.5 4.2 8.5-4.2"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 8.5 4.2-8.5 4.2-8.5-4.2Z"/><path d="m3.5 12 8.5 4.2 8.5-4.2"/><path d="m3.5 16.4 8.5 4.2 8.5-4.2"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">语义是「被注入的 skill 内容」，改用层叠符号；旧版六边形和 cube 14px 下几乎一样 —— 需要你确认</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>message</b><span class="tag kept">保留</span><small>5×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">已在 3..21 内</p>
+  </figure>
+  <figure class="cell">
+    <header><b>pin</b><span class="tag redrawn">重画</span><small>5×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /> <path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /> <path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /> <path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /> <path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6l-.8 6.6a2 2 0 0 0 .5 1.7l3.3 3a1 1 0 0 1-.7 1.7H6.7A1 1 0 0 1 6 14.8l3.3-3a2 2 0 0 0 .5-1.7Z"/><path d="M12 16.5V21"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6l-.8 6.6a2 2 0 0 0 .5 1.7l3.3 3a1 1 0 0 1-.7 1.7H6.7A1 1 0 0 1 6 14.8l3.3-3a2 2 0 0 0 .5-1.7Z"/><path d="M12 16.5V21"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6l-.8 6.6a2 2 0 0 0 .5 1.7l3.3 3a1 1 0 0 1-.7 1.7H6.7A1 1 0 0 1 6 14.8l3.3-3a2 2 0 0 0 .5-1.7Z"/><path d="M12 16.5V21"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6l-.8 6.6a2 2 0 0 0 .5 1.7l3.3 3a1 1 0 0 1-.7 1.7H6.7A1 1 0 0 1 6 14.8l3.3-3a2 2 0 0 0 .5-1.7Z"/><path d="M12 16.5V21"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版是 feather 原版去掉针杆，形状发闷；改成有杆的图钉</p>
+  </figure>
+  <figure class="cell">
+    <header><b>settings</b><span class="tag redrawn">重画</span><small>5×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /> <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.1 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.6h.4A1.7 1.7 0 0 0 4 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.7l.06.06A1.7 1.7 0 0 0 8.4 4.1a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2H14v.4A1.7 1.7 0 0 0 15.1 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.4V14h-.4a1.7 1.7 0 0 0-1.8 1Z" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /> <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.1 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.6h.4A1.7 1.7 0 0 0 4 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.7l.06.06A1.7 1.7 0 0 0 8.4 4.1a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2H14v.4A1.7 1.7 0 0 0 15.1 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.4V14h-.4a1.7 1.7 0 0 0-1.8 1Z" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /> <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.1 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.6h.4A1.7 1.7 0 0 0 4 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.7l.06.06A1.7 1.7 0 0 0 8.4 4.1a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2H14v.4A1.7 1.7 0 0 0 15.1 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.4V14h-.4a1.7 1.7 0 0 0-1.8 1Z" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /> <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.1 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.6h.4A1.7 1.7 0 0 0 4 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.7l.06.06A1.7 1.7 0 0 0 8.4 4.1a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2H14v.4A1.7 1.7 0 0 0 15.1 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.4V14h-.4a1.7 1.7 0 0 0-1.8 1Z" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h8.5M17 7.5h3.5M3.5 16.5h3.5M12 16.5h8.5"/><circle cx="14.5" cy="7.5" r="2.5"/><circle cx="9.5" cy="16.5" r="2.5"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h8.5M17 7.5h3.5M3.5 16.5h3.5M12 16.5h8.5"/><circle cx="14.5" cy="7.5" r="2.5"/><circle cx="9.5" cy="16.5" r="2.5"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h8.5M17 7.5h3.5M3.5 16.5h3.5M12 16.5h8.5"/><circle cx="14.5" cy="7.5" r="2.5"/><circle cx="9.5" cy="16.5" r="2.5"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h8.5M17 7.5h3.5M3.5 16.5h3.5M12 16.5h8.5"/><circle cx="14.5" cy="7.5" r="2.5"/><circle cx="9.5" cy="16.5" r="2.5"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版 24 齿轮路径在 11/14px 下是一团；改双滑杆，14px 仍可辨，且和 filter 不再撞形</p>
+  </figure>
+  <figure class="cell">
+    <header><b>agents</b><span class="tag redrawn">重画</span><small>4×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="11" rx="3" /> <path d="M12 3v4M8 12h.01M16 12h.01M9 16h6M3 11H1m22 0h-2" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="11" rx="3" /> <path d="M12 3v4M8 12h.01M16 12h.01M9 16h6M3 11H1m22 0h-2" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="11" rx="3" /> <path d="M12 3v4M8 12h.01M16 12h.01M9 16h6M3 11H1m22 0h-2" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="11" rx="3" /> <path d="M12 3v4M8 12h.01M16 12h.01M9 16h6M3 11H1m22 0h-2" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7" width="17" height="11.5" rx="3.5"/><path d="M12 3.5V7"/><circle cx="12" cy="3.5" r="1.2"/><path d="M9 11.5h.01M15 11.5h.01M9.5 15h5"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7" width="17" height="11.5" rx="3.5"/><path d="M12 3.5V7"/><circle cx="12" cy="3.5" r="1.2"/><path d="M9 11.5h.01M15 11.5h.01M9.5 15h5"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7" width="17" height="11.5" rx="3.5"/><path d="M12 3.5V7"/><circle cx="12" cy="3.5" r="1.2"/><path d="M9 11.5h.01M15 11.5h.01M9.5 15h5"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7" width="17" height="11.5" rx="3.5"/><path d="M12 3.5V7"/><circle cx="12" cy="3.5" r="1.2"/><path d="M9 11.5h.01M15 11.5h.01M9.5 15h5"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版天线耳朵顶到 x=1/23 出血；收进 3..21，去掉耳朵，头身比例放缓</p>
+  </figure>
+  <figure class="cell">
+    <header><b>alert</b><span class="tag redrawn">重画</span><small>4×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /> <path d="M12 9v4M12 17h.01" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /> <path d="M12 9v4M12 17h.01" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /> <path d="M12 9v4M12 17h.01" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /> <path d="M12 9v4M12 17h.01" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6 20.6 19.4H3.4Z"/><path d="M12 9.4v4"/><path d="M12 16.6h.01"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6 20.6 19.4H3.4Z"/><path d="M12 9.4v4"/><path d="M12 16.6h.01"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6 20.6 19.4H3.4Z"/><path d="M12 9.4v4"/><path d="M12 16.6h.01"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6 20.6 19.4H3.4Z"/><path d="M12 9.4v4"/><path d="M12 16.6h.01"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版顶到 1.8..22.2 出血且圆角靠路径模拟；改成直线三角 + round join</p>
+  </figure>
+  <figure class="cell">
+    <header><b>branch</b><span class="tag redrawn">重画</span><small>4×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2" /> <circle cx="18" cy="7" r="2" /> <circle cx="6" cy="19" r="2" /> <path d="M6 7v10M8 8h4a6 6 0 0 0 6-6v3" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2" /> <circle cx="18" cy="7" r="2" /> <circle cx="6" cy="19" r="2" /> <path d="M6 7v10M8 8h4a6 6 0 0 0 6-6v3" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2" /> <circle cx="18" cy="7" r="2" /> <circle cx="6" cy="19" r="2" /> <path d="M6 7v10M8 8h4a6 6 0 0 0 6-6v3" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2" /> <circle cx="18" cy="7" r="2" /> <circle cx="6" cy="19" r="2" /> <path d="M6 7v10M8 8h4a6 6 0 0 0 6-6v3" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="5.5" r="2"/><path d="M7 7.5v9"/><path d="M17 7.5v2.5a4 4 0 0 1-4 4H7"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="5.5" r="2"/><path d="M7 7.5v9"/><path d="M17 7.5v2.5a4 4 0 0 1-4 4H7"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="5.5" r="2"/><path d="M7 7.5v9"/><path d="M17 7.5v2.5a4 4 0 0 1-4 4H7"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="5.5" r="2"/><path d="M7 7.5v9"/><path d="M17 7.5v2.5a4 4 0 0 1-4 4H7"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版右侧路径 a6 6 0 0 0 6-6 收不回来；改成上节点向下并入主线</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>clock</b><span class="tag kept">保留</span><small>4×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /> <path d="M12 7v5l3 3" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /> <path d="M12 7v5l3 3" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /> <path d="M12 7v5l3 3" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /> <path d="M12 7v5l3 3" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.2 2.4"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.2 2.4"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.2 2.4"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.2 2.4"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">r9 已在 keyline 上</p>
+  </figure>
+  <figure class="cell">
+    <header><b>tool</b><span class="tag redrawn">重画</span><small>4×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 1 1-3-3l8-8" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 1 1-3-3l8-8" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 1 1-3-3l8-8" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 1 1-3-3l8-8" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版像回形针；换成开口扳手，斜杆角度 45°</p>
+  </figure>
+  <figure class="cell">
+    <header><b>undo</b><span class="tag retuned">校正</span><small>4×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h11a4 4 0 0 1 0 8H9M4 10l4-4M4 10l4 4" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h11a4 4 0 0 1 0 8H9M4 10l4-4M4 10l4 4" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h11a4 4 0 0 1 0 8H9M4 10l4-4M4 10l4 4" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h11a4 4 0 0 1 0 8H9M4 10l4-4M4 10l4 4" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h11.5a4.5 4.5 0 0 1 0 9H9.5"/><path d="m8 5.5-4 4 4 4"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h11.5a4.5 4.5 0 0 1 0 9H9.5"/><path d="m8 5.5-4 4 4 4"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h11.5a4.5 4.5 0 0 1 0 9H9.5"/><path d="m8 5.5-4 4 4 4"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h11.5a4.5 4.5 0 0 1 0 9H9.5"/><path d="m8 5.5-4 4 4 4"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">弧线从 a4 4 改成 4.5，箭头折角对齐 4 的倍数网格</p>
+  </figure>
+  <figure class="cell">
+    <header><b>globe</b><span class="tag redrawn">重画</span><small>3×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /> <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /> <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /> <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /> <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版用两段固定弧冒充经线，渲染成一条缝；改成真正的 ellipse</p>
+  </figure>
+  <figure class="cell">
+    <header><b>diff</b><span class="tag redrawn">重画</span><small>2×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v16m8-16v16M5 8h6m-3-3 3 3-3 3m5 5h6m-3-3-3 3 3 3" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v16m8-16v16M5 8h6m-3-3 3 3-3 3m5 5h6m-3-3-3 3 3 3" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v16m8-16v16M5 8h6m-3-3 3 3-3 3m5 5h6m-3-3-3 3 3 3" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v16m8-16v16M5 8h6m-3-3 3 3-3 3m5 5h6m-3-3-3 3 3 3" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17"/><path d="M5 8.5h4.5M7.25 6.25v4.5"/><path d="M14.5 15.5h4.5"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17"/><path d="M5 8.5h4.5M7.25 6.25v4.5"/><path d="M14.5 15.5h4.5"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17"/><path d="M5 8.5h4.5M7.25 6.25v4.5"/><path d="M14.5 15.5h4.5"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17"/><path d="M5 8.5h4.5M7.25 6.25v4.5"/><path d="M14.5 15.5h4.5"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版两根竖线加箭头，14px 下读成「||」；改成中线 + 左上加号、右下减号</p>
+  </figure>
+  <figure class="cell">
+    <header><b>laptop</b><span class="tag retuned">校正</span><small>2×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5" /> <path d="M2 19h20" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5" /> <path d="M2 19h20" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5" /> <path d="M2 19h20" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5" /> <path d="M2 19h20" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="10.5" rx="1.5"/><path d="M2 18.5h20"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="10.5" rx="1.5"/><path d="M2 18.5h20"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="10.5" rx="1.5"/><path d="M2 18.5h20"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="10.5" rx="1.5"/><path d="M2 18.5h20"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">机身和底座间距从 3 收到 2，底座 2..22</p>
+  </figure>
+  <figure class="cell">
+    <header><b>panel</b><span class="tag retuned">校正</span><small>2×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /> <path d="M15 4v16" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /> <path d="M15 4v16" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /> <path d="M15 4v16" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /> <path d="M15 4v16" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15.5 4v16"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15.5 4v16"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15.5 4v16"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15.5 4v16"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">分隔线从 15 挪到 15.5，左右比例 1:1.33 更像侧栏</p>
+  </figure>
+  <figure class="cell">
+    <header><b>square</b><span class="tag redrawn">重画</span><small>2×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">「停止本轮」应该是实心块；描边方块 11px 下读不出语义</p>
+  </figure>
+  <figure class="cell">
+    <header><b>terminal</b><span class="tag retuned">校正</span><small>2×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /> <path d="m7 9 3 3-3 3m6 0h4" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /> <path d="m7 9 3 3-3 3m6 0h4" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /> <path d="m7 9 3 3-3 3m6 0h4" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /> <path d="m7 9 3 3-3 3m6 0h4" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M13 15h4"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M13 15h4"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M13 15h4"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M13 15h4"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">提示符改 3px 折角，下划线右移，11px 下不粘连</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>arrowUp</b><span class="tag kept">保留</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">14px 开口字形，已在 keyline 上</p>
+  </figure>
+  <figure class="cell">
+    <header><b>bulb</b><span class="tag redrawn">重画</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6" /> <path d="M10 22h4" /> <path d="M12 2a7 7 0 0 0-4 12.7c.8.7 1 1.5 1 2.3v1h6v-1c0-.8.2-1.6 1-2.3A7 7 0 0 0 12 2" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6" /> <path d="M10 22h4" /> <path d="M12 2a7 7 0 0 0-4 12.7c.8.7 1 1.5 1 2.3v1h6v-1c0-.8.2-1.6 1-2.3A7 7 0 0 0 12 2" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6" /> <path d="M10 22h4" /> <path d="M12 2a7 7 0 0 0-4 12.7c.8.7 1 1.5 1 2.3v1h6v-1c0-.8.2-1.6 1-2.3A7 7 0 0 0 12 2" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6" /> <path d="M10 22h4" /> <path d="M12 2a7 7 0 0 0-4 12.7c.8.7 1 1.5 1 2.3v1h6v-1c0-.8.2-1.6 1-2.3A7 7 0 0 0 12 2" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6.5 6.5 0 0 0-3.6 11.9c.7.5 1.1 1.4 1.1 2.2v.4h5v-.4c0-.8.4-1.7 1.1-2.2A6.5 6.5 0 0 0 12 3Z"/><path d="M9.5 20.5h5"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6.5 6.5 0 0 0-3.6 11.9c.7.5 1.1 1.4 1.1 2.2v.4h5v-.4c0-.8.4-1.7 1.1-2.2A6.5 6.5 0 0 0 12 3Z"/><path d="M9.5 20.5h5"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6.5 6.5 0 0 0-3.6 11.9c.7.5 1.1 1.4 1.1 2.2v.4h5v-.4c0-.8.4-1.7 1.1-2.2A6.5 6.5 0 0 0 12 3Z"/><path d="M9.5 20.5h5"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6.5 6.5 0 0 0-3.6 11.9c.7.5 1.1 1.4 1.1 2.2v.4h5v-.4c0-.8.4-1.7 1.1-2.2A6.5 6.5 0 0 0 12 3Z"/><path d="M9.5 20.5h5"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版灯座三条线在 11px 下叠成黑块；改成玻璃 + 一条底座</p>
+  </figure>
+  <figure class="cell">
+    <header><b>chart</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18" /> <path d="m7 14 4-4 4 4 6-6" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18" /> <path d="m7 14 4-4 4 4 6-6" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18" /> <path d="m7 14 4-4 4 4 6-6" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18" /> <path d="m7 14 4-4 4 4 6-6" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 3.5v17h17"/><path d="m7 15 4-4.5 3.5 3L20 6"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 3.5v17h17"/><path d="m7 15 4-4.5 3.5 3L20 6"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 3.5v17h17"/><path d="m7 15 4-4.5 3.5 3L20 6"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 3.5v17h17"/><path d="m7 15 4-4.5 3.5 3L20 6"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">折线收进坐标系，轴从 3.5 起，拐点落在 12px 网格</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>chevronUp</b><span class="tag kept">保留</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">12x6 caret</p>
+  </figure>
+  <figure class="cell">
+    <header><b>collapse</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">与 expand 同一套四角臂，方向相反</p>
+  </figure>
+  <figure class="cell">
+    <header><b>compose</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /> <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /> <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /> <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /> <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">纸面和笔的和 edit 同一套笔画，纸面开口在右上</p>
+  </figure>
+  <figure class="cell">
+    <header><b>copy</b><span class="tag redrawn">重画</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 4H4v12" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 4H4v12" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 4H4v12" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 4H4v12" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版后页是断开的 L 形且 8..21 不对称；后页改成半包围，前页 r2.5</p>
+  </figure>
+  <figure class="cell">
+    <header><b>expand</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M8 21H3v-5m13 5h5v-5" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M8 21H3v-5m13 5h5v-5" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M8 21H3v-5m13 5h5v-5" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M8 21H3v-5m13 5h5v-5" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">四角臂长统一 5，收进 4..20</p>
+  </figure>
+  <figure class="cell">
+    <header><b>filter</b><span class="tag redrawn">重画</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M3 6h18M3 18h18" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M3 6h18M3 18h18" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M3 6h18M3 18h18" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M3 6h18M3 18h18" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5h17l-6.5 7v6.5l-4 2.5v-9Z"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5h17l-6.5 7v6.5l-4 2.5v-9Z"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5h17l-6.5 7v6.5l-4 2.5v-9Z"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5h17l-6.5 7v6.5l-4 2.5v-9Z"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版是三条等长横线，其实是汉堡菜单；改回漏斗</p>
+  </figure>
+  <figure class="cell">
+    <header><b>grid</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" /> <rect x="14" y="3" width="7" height="7" rx="1" /> <rect x="3" y="14" width="7" height="7" rx="1" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" /> <rect x="14" y="3" width="7" height="7" rx="1" /> <rect x="3" y="14" width="7" height="7" rx="1" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" /> <rect x="14" y="3" width="7" height="7" rx="1" /> <rect x="3" y="14" width="7" height="7" rx="1" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" /> <rect x="14" y="3" width="7" height="7" rx="1" /> <rect x="3" y="14" width="7" height="7" rx="1" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版只有 3 格且直角；补第 4 格，全部 r2</p>
+  </figure>
+  <figure class="cell">
+    <header><b>image</b><span class="tag redrawn">重画</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /> <circle cx="8" cy="10" r="2" /> <path d="m21 15-5-5L5 19" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /> <circle cx="8" cy="10" r="2" /> <path d="m21 15-5-5L5 19" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /> <circle cx="8" cy="10" r="2" /> <path d="m21 15-5-5L5 19" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /> <circle cx="8" cy="10" r="2" /> <path d="m21 15-5-5L5 19" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m3.5 17.5 5-5 3.5 3.5L16.5 11 20.5 15"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m3.5 17.5 5-5 3.5 3.5L16.5 11 20.5 15"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m3.5 17.5 5-5 3.5 3.5L16.5 11 20.5 15"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m3.5 17.5 5-5 3.5 3.5L16.5 11 20.5 15"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版山线 y=19 压在边框上，圆点 r2 偏大；山线收进框内</p>
+  </figure>
+  <figure class="cell">
+    <header><b>info</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="M12 8v4M12 16h.01" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="M12 8v4M12 16h.01" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="M12 8v4M12 16h.01" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="M12 8v4M12 16h.01" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.8h.01"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.8h.01"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.8h.01"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.8h.01"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版 r10 顶满 2..22，比 clock 的 r9 明显大一圈；统一 r9</p>
+  </figure>
+  <figure class="cell">
+    <header><b>lock</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10.5" rx="2"/><path d="M7.5 10.5V7.6a4.5 4.5 0 0 1 9 0v2.9"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10.5" rx="2"/><path d="M7.5 10.5V7.6a4.5 4.5 0 0 1 9 0v2.9"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10.5" rx="2"/><path d="M7.5 10.5V7.6a4.5 4.5 0 0 1 9 0v2.9"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10.5" rx="2"/><path d="M7.5 10.5V7.6a4.5 4.5 0 0 1 9 0v2.9"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版 11..22 偏下出血；居中到 3..21，锁体 r2</p>
+  </figure>
+  <figure class="cell same">
+    <header><b>minus</b><span class="tag kept">保留</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note empty">—</p>
+  </figure>
+  <figure class="cell">
+    <header><b>overview</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v3h-7zM13 10h7v9h-7zM4 13h7v6H4z" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v3h-7zM13 10h7v9h-7zM4 13h7v6H4z" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v3h-7zM13 10h7v9h-7zM4 13h7v6H4z" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v3h-7zM13 10h7v9h-7zM4 13h7v6H4z" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="11" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="16" width="8" height="5" rx="2"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="11" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="16" width="8" height="5" rx="2"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="11" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="16" width="8" height="5" rx="2"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="11" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="16" width="8" height="5" rx="2"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版 4 格是直角且 4..20 不对称；改成 3..21 对齐的 bento，全部 r2</p>
+  </figure>
+  <figure class="cell">
+    <header><b>plug</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v5m8-5v5M6 9h12v2a6 6 0 0 1-6 6v4m-4 0h8" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v5m8-5v5M6 9h12v2a6 6 0 0 1-6 6v4m-4 0h8" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v5m8-5v5M6 9h12v2a6 6 0 0 1-6 6v4m-4 0h8" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v5m8-5v5M6 9h12v2a6 6 0 0 1-6 6v4m-4 0h8" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v4M15 3.5v4"/><path d="M6.5 7.5h11v2.8a5.5 5.5 0 0 1-11 0Z"/><path d="M12 15.8v4.7"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v4M15 3.5v4"/><path d="M6.5 7.5h11v2.8a5.5 5.5 0 0 1-11 0Z"/><path d="M12 15.8v4.7"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v4M15 3.5v4"/><path d="M6.5 7.5h11v2.8a5.5 5.5 0 0 1-11 0Z"/><path d="M12 15.8v4.7"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5v4M15 3.5v4"/><path d="M6.5 7.5h11v2.8a5.5 5.5 0 0 1-11 0Z"/><path d="M12 15.8v4.7"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">插头改闭合轮廓 + 单独出线，14px 下不易散</p>
+  </figure>
+  <figure class="cell">
+    <header><b>send</b><span class="tag retuned">校正</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /> <path d="M22 2 11 13" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /> <path d="M22 2 11 13" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /> <path d="M22 2 11 13" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /> <path d="M22 2 11 13" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-6.6 18-3.6-7.8L3 9.6Z"/><path d="M21 3 10.8 13.2"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-6.6 18-3.6-7.8L3 9.6Z"/><path d="M21 3 10.8 13.2"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-6.6 18-3.6-7.8L3 9.6Z"/><path d="M21 3 10.8 13.2"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-6.6 18-3.6-7.8L3 9.6Z"/><path d="M21 3 10.8 13.2"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版 2..22 出血；整体收到 3..21</p>
+  </figure>
+  <figure class="cell">
+    <header><b>summary</b><span class="tag redrawn">重画</span><small>1×</small></header>
+    <div class="pair">
+      <div class="col old"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="2" /> <circle cx="7" cy="18" r="2" /> <path d="M12 6h8M12 18h8M5 12h15" /></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="2" /> <circle cx="7" cy="18" r="2" /> <path d="M12 6h8M12 18h8M5 12h15" /></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="2" /> <circle cx="7" cy="18" r="2" /> <path d="M12 6h8M12 18h8M5 12h15" /></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="2" /> <circle cx="7" cy="18" r="2" /> <path d="M12 6h8M12 18h8M5 12h15" /></svg><em>11</em></span></div>
+      <div class="arrow">→</div>
+      <div class="col new"><div class="big"><svg style="width:44px;height:44px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5h11.5M9 12h11.5M9 17.5h11.5"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg></div>
+  <span class="smp"><svg style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5h11.5M9 12h11.5M9 17.5h11.5"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg><em>14</em></span>
+  <span class="smp"><svg style="width:18px;height:18px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5h11.5M9 12h11.5M9 17.5h11.5"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg><em>18</em></span>
+  <span class="smp"><svg style="width:11px;height:11px" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5h11.5M9 12h11.5M9 17.5h11.5"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg><em>11</em></span></div>
+    </div>
+    <p class="note">旧版一条横线穿过两个圆，构图打架；改成圆点 + 三级缩进的清单</p>
+  </figure></div>
+
+<h2>动效：只跟状态，不做悬停装饰</h2>
+<p class="sub">Kubai 的卖点是每图标一个悬停动效。Scry 是密集工作台，图标同时出现几十个，悬停动效会变成噪音。这里的做法是：只在图标含义本来就代表一次状态变化时动，其余保持静止。全部复用 <code>motion.css</code> 现有 token（<code>--duration-hover 120ms</code>、<code>--ease-out-strong</code>、<code>--ease-overshoot</code>），并跟随 <code>prefers-reduced-motion</code>。悬停下面的卡片看效果。</p>
+<div class="motion">
+  <div class="demo"><div class="stage"><svg style="width:28px;height:28px" viewBox="0 0 24 24" aria-hidden="true"><g class="spin"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20.4 3.9v4.5H16"/></g></svg></div><b>refresh</b><small>运行中整圈转，停下时落回整圈<br>（已有 TurningIcon 的 data-phase 机制）</small></div>
+  <div class="demo"><div class="stage"><svg style="width:28px;height:28px" viewBox="0 0 24 24" aria-hidden="true"><path class="nudge" d="m9 6 6 6-6 6"/></svg></div><b>chevronRight</b><small>只用于「展开」的入口，右移 2px<br>折叠态不做反向动效</small></div>
+  <div class="demo"><div class="stage"><svg style="width:28px;height:28px" viewBox="0 0 24 24" aria-hidden="true"><path class="draw" d="m5 13 4 4L19 7"/></svg></div><b>check</b><small>选中瞬间描边长出来<br>不用缩放，避免版面跳动</small></div>
+  <div class="demo"><div class="stage"><svg style="width:28px;height:28px" viewBox="0 0 24 24" aria-hidden="true"><g class="pop"><path d="M9 3.5h6l-.8 6.6a2 2 0 0 0 .5 1.7l3.3 3a1 1 0 0 1-.7 1.7H6.7A1 1 0 0 1 6 14.8l3.3-3a2 2 0 0 0 .5-1.7Z"/><path d="M12 16.5V21"/></g></svg></div><b>pin</b><small>置顶后弹一下再停<br>只在用户点击那一帧</small></div>
+  <div class="demo"><div class="stage"><svg style="width:28px;height:28px" viewBox="0 0 24 24" aria-hidden="true"><path class="rise" d="M12 3.6 20.6 19.4H3.4Z"/></svg></div><b>alert</b><small>新告警抬 1.5px<br>持续告警不重复动</small></div>
+</div>
+
+<h2>要你拍板的 4 件事</h2>
+<div class="decide">
+  <article><h3>1 · box 的语义</h3>
+    <p>现在 <code>box</code> 和 <code>cube</code> 都是六边形，14px 下几乎分不出。改稿把 <code>box</code> 换成层叠符号（它实际用在「注入的 skill 内容」「命令」），<code>cube</code> 保留线框立方体（子 agent 内部）。</p>
+    <div class="opts"><span class="opt"><svg style="width:20px;height:20px" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 8.5 4.2-8.5 4.2-8.5-4.2Z"/><path d="m3.5 12 8.5 4.2 8.5-4.2"/><path d="m3.5 16.4 8.5 4.2 8.5-4.2"/></svg>层叠（改稿）</span><span class="opt"><svg style="width:20px;height:20px" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M12 6v14M3 11h18"/></svg>纸箱（保箱体语义）</span></div>
+  </article>
+  <article><h3>2 · settings 的形状</h3>
+    <p>24 齿齿轮在 11px/14px 下是一团墨点。改成双滑杆后小尺寸仍可辨，且和改回漏斗的 <code>filter</code> 不再撞形。代价是放弃齿轮这个通用符号。</p>
+    <div class="opts"><span class="opt"><svg style="width:20px;height:20px" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h8.5M17 7.5h3.5M3.5 16.5h3.5M12 16.5h8.5"/><circle cx="14.5" cy="7.5" r="2.5"/><circle cx="9.5" cy="16.5" r="2.5"/></svg>双滑杆（改稿）</span><span class="opt"><svg style="width:20px;height:20px" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /> <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.1 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.6h.4A1.7 1.7 0 0 0 4 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.7l.06.06A1.7 1.7 0 0 0 8.4 4.1a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2H14v.4A1.7 1.7 0 0 0 15.1 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.4V14h-.4a1.7 1.7 0 0 0-1.8 1Z" /></svg>齿轮（现状）</span></div>
+  </article>
+  <article><h3>3 · stop 用实心</h3>
+    <p><code>square</code> 只用在「停止本轮」「停止后台任务」。停顿符应该是实心块，描边方块在 11px 下读不出语义。实现上用元素上的 <code>fill="currentColor"</code>，不碰全局 CSS。</p>
+    <div class="opts"><span class="opt"><svg style="width:20px;height:20px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg>实心（改稿）</span><span class="opt"><svg style="width:20px;height:20px" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg>描边（现状）</span></div>
+  </article>
+  <article><h3>4 · 自己维护 48 个 path，还是引 kubai-icons-react</h3>
+    <p>Kubai 是 MIT，line 版 1438 个，<code>kubai-icons-react</code> 解包 2.1 MiB。Scry 只用 48 个，且需要项目自己的 keyline 约束和「同一图标不做两种形状」。所以改稿走内联 path（约 4 KB）。想直接吃上游图标时再单点引，不整包依赖。</p>
+    <div class="opts"><span class="opt">内联 48 个 path（改稿）</span><span class="opt">引 kubai-icons-react 依赖</span></div>
+  </article>
+</div>
+</body></html>
