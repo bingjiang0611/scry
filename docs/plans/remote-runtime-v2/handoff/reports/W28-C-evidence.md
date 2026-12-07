@@ -114,7 +114,8 @@
 | 同上 › `serves a turn larger than the per-turn budget whole…` | 600 / 1200 条整轮送出 | 恢复按 `turnItems` 切 → 红 |
 | 同上 › `continues a history page from the offset it served…` | 投影 20 轮、历史 60 轮时游标是本页 offset（`d6:h0`） | 用投影计数当 offset → 红 |
 | 同上 › `never maps a projection cursor onto the history list` | `d6:41` 不换算成 `before: 40`，给最新页；`d6:h40` 才继续 | 恢复换算 → 红 |
-| `desktop-host-history-page-budget.test.ts` › `cuts the device page by the page byte budget…` | 第一页 ≤1 MiB、游标页 ≤2 MiB 且装得更多、`before` 跟着挪 | 去掉字节切页 → 红（搬自 `desktop-host-reader.test.ts`） |
+| `desktop-host-history-page-budget.test.ts` › `walks past a discarded turn without losing or repeating a served turn` | 12 轮里丢 2 轮，走遍所有页后每个保留轮次正好服务一次 | **负向对照**：游标按已服务轮数累加 → 红（8、9 两轮永远读不到） |
+| 同上 › `cuts the device page by the page byte budget…` | 第一页 ≤1 MiB、游标页 ≤2 MiB 且装得更多、`before` 跟着挪 | 去掉字节切页 → 红（搬自 `desktop-host-reader.test.ts`） |
 | `session-history-pagination-budget.test.ts`（6 条） | Mac 两档预算、切页不切半轮、翻到最早一条用户消息 | 预算写回本地常量 → 红 |
 | `SubscribeHistoryTests.swift` › `HistoryPageBudgetTests`（3 条） | 两档预算与翻到最早一条 | 预算放宽 → 红 |
 | `subscribe-frame-detail-cursor.test.ts` › `passes both cursor families through` | `d6:42` 与 `d6:h12` 都放行；`d6:h` / `d6:x12` / `d6:h1e9` 仍拒 | **负向对照**：只放行旧形态 → 红 |
@@ -163,7 +164,7 @@ t3 的两段式补齐：
 | 同上 › `records the request without queueing an effect this process cannot claim` | 无 dispatcher 时 `inline`，不留无人领取的 outbox 行 | 去掉 `inline` → 红（留行） |
 | 同上 › `drops the handoff cursor through the binding` | 会话行无 catalog 时仍把游标退到 1 | 只读 catalog → 红（读到 2） |
 | 同上 › `reports a host whose Provider cannot rewind…` | 无 facet → `unsupported`，不动记录 | 假装成功 → 红 |
-| `codex-rewind.test.ts`（5 条） | 未加载先 resume；保留轮次已是末尾则不动；无保留轮次按次数回退；legacy 历史拒绝；找不到保留轮次拒绝 | **负向对照**：去掉 resume → 红（真实 Codex 就是这条） |
+| `codex-rewind.test.ts`（6 条） | 未加载先 resume；保留轮次已是末尾则不动；无保留轮次按次数回退；legacy 历史拒绝；找不到保留轮次拒绝；轮数不够拒绝 | **负向对照**：去掉 resume → 红（真实 Codex 就是这条）；把「轮数不够」改回 `already` → 红（会丢弃 App 副本） |
 | `orchestration-g6-rewind.test.ts` › 6 条 | 同上（命令层） | 见第一轮表 |
 | `ConversationView-fork.test.ts` › `offers no entry for a Provider without a native revert` | OpenCode/Claude 无入口 | **负向对照**：把 opencode 改 true → 红 |
 | `remote-gateway-turns-page-budget.test.ts` › `carries the discard mark and refuses a malformed one` | 标记随页下发；`-1`/字符串被拒 | 去掉校验 → 红 |
