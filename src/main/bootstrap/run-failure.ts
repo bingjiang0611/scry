@@ -173,6 +173,9 @@ export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Pr
     await turnDiffDone
     persistRunData(storageSessionId)
     finishRemote(stopped ? 'interrupted' : 'failed', recordingMessage)
+    // C4: this exit is still a failed run with no delivered input, so it owes the conversation the
+    // same reason as the normal failure path; skipping it left the placeholder and no fallback.
+    await settleManagedConversation(stopped ? 'interrupted' : 'failed', stopped ? undefined : message)
     return
   }
   try {

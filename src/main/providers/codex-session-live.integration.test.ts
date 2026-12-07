@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { ProviderBackgroundLostRecord, ProviderSessionReleaseReason } from '../../host-runtime/provider-sessions/session-registry'
 import { decideResumeFallback } from '../conversation-resume-fallback'
+import { INPUT_NOT_ATTEMPTED_REASON } from './historical-input'
 
 /**
  * C1/G4 live check against the real `codex` CLI. It is skipped unless `SCRY_LIVE_CODEX=1`, because it
@@ -147,7 +148,7 @@ live('Codex session layer against the real CLI', () => {
     // placeholder: the fallback below is only ever decided from this reason.
     expect(result.failure).toBeInstanceOf(Error)
     if (result.receipt?.status !== 'not_sent') throw new Error(`expected a not-sent receipt, got ${result.receipt?.status}`)
-    expect(result.receipt.reason).not.toBe('尚未尝试投递输入')
+    expect(result.receipt.reason).not.toBe(INPUT_NOT_ATTEMPTED_REASON)
     expect(decideResumeFallback({
       providerId: 'codex', resumeSessionId: missing, alreadyFallback: false, detail: result.receipt.reason
     }).fallback).toBe(true)

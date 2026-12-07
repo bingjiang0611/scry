@@ -269,7 +269,6 @@ export function planConversationContinuation(
   target: ConversationTarget,
   snapshotRefs?: readonly ConversationItemRef[],
   syncedThroughOrdinal?: number | null,
-  /** C4: the previous native session could not be resumed, so this send opens a new one. */
   options?: { freshSession?: boolean }
 ): ConversationContinuation {
   if (conversation.deletion) return { kind: 'blocked', reason: '统一对话正在删除或已删除，不能恢复执行' }
