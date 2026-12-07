@@ -10,7 +10,7 @@ import {
   type WorkspaceStartStatus
 } from '../../shared/workspace-selection'
 import type { GitIdentity, ScGit } from './git'
-import { scMessage } from './process'
+import { childClosedOrNotSpawned, scMessage } from './process'
 import type { ScStore, StoredOperation } from './store'
 import { assertWorkspaceJournal, type WorkspaceJournal } from './workspace-journal'
 import { planWorkspace, verifyWorkspaceIntent, verifyWorkspacePlan } from './workspace-plan'
@@ -254,6 +254,7 @@ export async function startWorkspace(
   let registrationDispatched = false
   let admissionCalled = false
   let createdThisCall = false
+  let createCleanupSafe = false
   let preparedThisCall: PreparedWorkspace | undefined
   try {
     if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
@@ -275,15 +276,21 @@ export async function startWorkspace(
         if (journal.plan.write === 'create') {
           createdThisCall = true
           progress.detail(`目标目录 ${journal.plan.cwd}`)
-          await createWorkspaceWorktree(deps.git, identity, journal.plan.cwd,
-            journal.plan.branchRef!.slice('refs/heads/'.length), journal.plan.head!, {
-              signal: options.signal,
-              onMetadataReady: () => {
-                progress.stage('checking_out', { workspacePrepared: true, cancellable: true }, '工作区元数据已创建，开始检出文件')
-              },
-              onCheckoutProgress: (checkout) => progress.checkout(checkout),
-              onDetail: (line) => progress.detail(line)
-            })
+          try {
+            await createWorkspaceWorktree(deps.git, identity, journal.plan.cwd,
+              journal.plan.branchRef!.slice('refs/heads/'.length), journal.plan.head!, {
+                signal: options.signal,
+                onMetadataReady: () => {
+                  progress.stage('checking_out', { workspacePrepared: true, cancellable: true }, '工作区元数据已创建，开始检出文件')
+                },
+                onCheckoutProgress: (checkout) => progress.checkout(checkout),
+                onDetail: (line) => progress.detail(line)
+              })
+            createCleanupSafe = true
+          } catch (error) {
+            createCleanupSafe = childClosedOrNotSpawned(error)
+            throw error
+          }
         } else {
           await switchWorkspaceBranch(deps.git, identity, {
             kind: 'local', name: journal.plan.branchRef!, head: journal.plan.head!
@@ -346,9 +353,13 @@ export async function startWorkspace(
       options.onCancellableChange?.(false)
       if (createdThisCall && journal.plan.write === 'create' && journal.plan.branchRef && journal.plan.head) {
         progress.stage('cancelling', { cancellable: false }, '正在中止并清理未完成的 worktree…')
-        const cleanup = await cleanupAbortedWorkspaceWorktree(
-          deps.git, identity, journal.plan.cwd, journal.plan.branchRef, journal.plan.head, deps.userData
-        )
+        // Cleanup deletes a directory, a branch and that branch's exact ref lock, so it may only run
+        // once the Git child that owns them has closed, or was never spawned.
+        const cleanup = createCleanupSafe
+          ? await cleanupAbortedWorkspaceWorktree(
+            deps.git, identity, journal.plan.cwd, journal.plan.branchRef, journal.plan.head, deps.userData
+          )
+          : { cleaned: false as const, reason: '取消发生在 Git 子进程 close 之前；不会清理 worktree、分支或 ref lock' }
         if (cleanup.cleaned) {
           journal.phase = 'planned'
           delete journal.prepared
