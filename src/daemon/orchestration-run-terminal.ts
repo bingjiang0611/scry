@@ -130,7 +130,7 @@ export function restoreQueuedSteersAfterTerminal(sink: EventSink, liveRunId: str
   const rows = sink.handle.db.prepare(
     `SELECT run_id AS runId, queue_steer_evidence AS evidence
      FROM orch_p_run
-     WHERE lifecycle = 'queued' AND queue_steer_state IN ('pending', 'unknown')
+     WHERE lifecycle = 'queued' AND queue_steer_state = 'pending'
        AND json_extract(queue_steer_evidence, '$.liveRunId') = ?
      ORDER BY queue_position ASC, rev_seq ASC`
   ).all(liveRunId) as Array<{ runId: string; evidence: string | null }>

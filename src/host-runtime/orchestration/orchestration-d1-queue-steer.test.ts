@@ -184,6 +184,7 @@ it('D1: stopping the live run keeps the unknown-receipt entry and its evidence',
     expect(steer(sink).kind).toBe('accepted')
     expect(result(sink, 'unknown', 'res-unknown', 'steer_timeout').kind).toBe('accepted')
     expect(stop(sink, 'run-live').kind).toBe('accepted')
+    expect(restoreQueuedSteersAfterTerminal(sink, 'run-live', 20)).toBe(0)
     const row = sink.getRun('run-queued')
     expect(row).toMatchObject({ lifecycle: 'queued', queueSteerState: 'unknown', queueHeld: true })
     expect(row?.queueSteerEvidence).toEqual({ status: 'unknown', messageId: 'msg-1', message: 'steer_timeout' })

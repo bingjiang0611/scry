@@ -107,7 +107,7 @@ export function recoverOrchestrationOnStartup(
     // G2: the old Provider turn is gone after restart. Without a recorded consumption signal the
     // message belongs back in its original queue slot; replay is safer than silently losing it.
     const pendingSteers = sink.handle.db
-      .prepare("SELECT run_id AS runId, queue_steer_evidence AS evidence FROM orch_p_run WHERE queue_steer_state IN ('pending', 'unknown')")
+      .prepare("SELECT run_id AS runId, queue_steer_evidence AS evidence FROM orch_p_run WHERE queue_steer_state = 'pending'")
       .all() as Array<{ runId: string; evidence: string | null }>
     for (const held of pendingSteers) {
       let evidence: { messageId?: unknown; liveRunId?: unknown } = {}
