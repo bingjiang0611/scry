@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,9 +11,7 @@ vi.mock('../db', () => ({
   statsQuery: vi.fn(), usageAnalyticsQuery: vi.fn(), usageAnalyticsWithCreditsQuery: vi.fn()
 }))
 
-const { handleRecorderHook } = await import('../../core/turn-recorder/recorder')
-const { listRecords } = await import('../../core/turn-recorder/store')
-const { writeRecorderContentCopies } = await import('../../core/turn-recorder/content-store')
+const { writeRecorderContentCopies } = await import('../../shared/turn-capture/content-store')
 const { appTraceContentRoot } = await import('../trace-tool-content')
 const { providerCommandChannelHandlers, recorderContentChannelHandlers } = await import('./query-channels')
 const { registerAgentRuntimeHandlers } = await import('./agent-runtime-ipc')
@@ -26,33 +24,19 @@ const dirs: string[] = []
 const tempDir = (): string => { const dir = mkdtempSync(join(tmpdir(), 'scry-recorder-channels-')); dirs.push(dir); return dir }
 afterEach(() => { vi.clearAllMocks(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 
-async function recordedWorkspace(): Promise<{ root: string; ref: { sha256: string; bytes: number; encoding: string } }> {
-  const root = await realpath(tempDir())
-  writeFileSync(join(root, 'scry.config.json'), JSON.stringify({
-    schemaVersion: 1, enabled: true, workspaceId: 'content', dataDir: '.scry',
-    repositories: { mode: 'workspace-only' },
-    capture: { prompt: true, assistant: true, toolOutput: 'full', diff: false, hooks: true }
-  }))
-  const payload = (extra: Record<string, unknown>) => ({ session_id: 'session', timestamp: '2026-01-01T00:00:00.000Z', ...extra })
-  await handleRecorderHook({ provider: 'claude', event: 'UserPromptSubmit', workspace: root, payload: payload({ prompt: 'p' }) })
-  await handleRecorderHook({ provider: 'claude', event: 'PreToolUse', workspace: root, payload: payload({ tool_name: 'Bash', tool_use_id: 'call', tool_input: { command: 'echo' } }) })
-  await handleRecorderHook({ provider: 'claude', event: 'PostToolUse', workspace: root, payload: payload({ tool_name: 'Bash', tool_use_id: 'call', tool_response: 'recorded body' }) })
-  await handleRecorderHook({ provider: 'claude', event: 'Stop', workspace: root, payload: payload({ assistant_response: 'done' }) })
-  const [record] = await listRecords(join(root, '.scry'))
-  return { root, ref: record.tools.value![0].outputContent!.contentRef! }
-}
-
 const text = (page: unknown): string => Buffer.from((page as { dataBase64: string }).dataBase64, 'base64').toString('utf8')
 
-describe('recorder content channel table', () => {
-  it('reads the recorded workspace body only for the workspace the deps name', async () => {
-    const { root, ref } = await recordedWorkspace()
-    let cwd = root
-    const table = recorderContentChannelHandlers({ userDataDir: () => tempDir(), workspace: () => cwd, stillCurrent: () => true }) as Table
-    expect(text(await table['agent:recorderContentPage']({ ref }))).toBe('recorded body')
-    await expect(table['agent:recorderContentPage']({ ref: { ...ref, sha256: 'a'.repeat(64) } })).rejects.toThrow('recorder_content_not_authorized')
-    cwd = ''
-    await expect(table['agent:recorderContentPage']({ ref })).rejects.toThrow('recorder_workspace_unavailable')
+describe('trace content channel table', () => {
+  it('reads only the App\'s own trace bodies, never a workspace data directory', async () => {
+    // The App treats any tool writing into the workspace (a turn recorder included) as external:
+    // a request that does not name the App trace source is refused before anything is read.
+    const userData = tempDir()
+    const ref = await writeRecorderContentCopies([appTraceContentRoot(userData, '/w')], 'trace body', 'utf8')
+    const workspace = await realpath(tempDir())
+    const table = recorderContentChannelHandlers({ userDataDir: () => userData, workspace: () => workspace, stillCurrent: () => true }) as Table
+    await expect(table['agent:recorderContentPage']({ ref })).rejects.toThrow('invalid_content_source')
+    await expect(table['agent:recorderContentPage']({ source: 'other', ref })).rejects.toThrow('invalid_content_source')
+    await expect(table['agent:recorderContentPage'](null)).rejects.toThrow('invalid_content_source')
   })
 
   it('reads app trace bodies from the bucket of that workspace, none included', async () => {
@@ -62,27 +46,26 @@ describe('recorder content channel table', () => {
     let cwd = '/w'
     const table = recorderContentChannelHandlers({ userDataDir: () => userData, workspace: () => cwd, stillCurrent: () => true }) as Table
     expect(text(await table['agent:recorderContentPage']({ source: 'app-trace', ref }))).toBe('trace body')
-    await expect(table['agent:recorderContentPage']({ source: 'other', ref })).rejects.toThrow('invalid_content_source')
     cwd = ''
     expect(text(await table['agent:recorderContentPage']({ source: 'app-trace', ref: loose }))).toBe('no workspace')
     await expect(table['agent:recorderContentPage']({ source: 'app-trace', ref })).rejects.toThrow()
   })
 
   it('refuses an answer for a workspace that is no longer the selection', async () => {
-    const { root, ref } = await recordedWorkspace()
     const userData = tempDir()
-    const traced = await writeRecorderContentCopies([appTraceContentRoot(userData, root)], 'trace body', 'utf8')
+    const traced = await writeRecorderContentCopies([appTraceContentRoot(userData, '/w')], 'trace body', 'utf8')
     const stillCurrent = vi.fn(() => false)
-    const table = recorderContentChannelHandlers({ userDataDir: () => userData, workspace: () => root, stillCurrent }) as Table
-    await expect(table['agent:recorderContentPage']({ ref })).rejects.toThrow('recorder_workspace_changed')
+    const table = recorderContentChannelHandlers({ userDataDir: () => userData, workspace: () => '/w', stillCurrent }) as Table
     await expect(table['agent:recorderContentPage']({ source: 'app-trace', ref: traced })).rejects.toThrow('recorder_workspace_changed')
-    expect(stillCurrent).toHaveBeenCalledWith(root)
+    expect(stillCurrent).toHaveBeenCalledWith('/w')
   })
 
   it('hands the extra argument to the workspace resolver, which main ignores', async () => {
+    const userData = tempDir()
+    const loose = await writeRecorderContentCopies([appTraceContentRoot(userData, '')], 'no workspace', 'utf8')
     const workspace = vi.fn(() => '')
-    const table = recorderContentChannelHandlers({ userDataDir: () => tempDir(), workspace, stillCurrent: () => true }) as Table
-    await expect(table['agent:recorderContentPage']({ ref: { sha256: 'a'.repeat(64), bytes: 1, encoding: 'utf8' } }, '/claimed')).rejects.toThrow('recorder_workspace_unavailable')
+    const table = recorderContentChannelHandlers({ userDataDir: () => userData, workspace, stillCurrent: () => true }) as Table
+    expect(text(await table['agent:recorderContentPage']({ source: 'app-trace', ref: loose }, '/claimed'))).toBe('no workspace')
     expect(workspace).toHaveBeenCalledWith('/claimed')
   })
 })
@@ -100,7 +83,7 @@ describe('provider command channel table', () => {
   })
 })
 
-describe('the App asks the daemon for recorder content', () => {
+describe('the App asks the daemon for trace content', () => {
   it('appends the window selection, where the daemon reads', async () => {
     const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>()
     const handleTrusted = ((channel: string, listener: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
@@ -115,8 +98,8 @@ describe('the App asks the daemon for recorder content', () => {
     const uninstall = installDaemonChannelForwarder(forwarded)
     try {
       const ref = { sha256: 'a'.repeat(64), bytes: 1, encoding: 'utf8' }
-      await expect(handlers.get('agent:recorderContentPage')!({}, { ref })).resolves.toEqual({ page: true })
-      expect(forwarded).toHaveBeenCalledWith({ op: 'recorderContent', method: 'recorderContentPage', args: [{ ref }, '/projects/app'], read: true })
+      await expect(handlers.get('agent:recorderContentPage')!({}, { source: 'app-trace', ref })).resolves.toEqual({ page: true })
+      expect(forwarded).toHaveBeenCalledWith({ op: 'recorderContent', method: 'recorderContentPage', args: [{ source: 'app-trace', ref }, '/projects/app'], read: true })
     } finally {
       uninstall()
     }

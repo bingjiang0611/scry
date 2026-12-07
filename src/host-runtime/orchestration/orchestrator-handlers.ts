@@ -354,11 +354,14 @@ export function decideRunEffectResult(
     }
     case 'content_gap': {
       if (run.lifecycle !== 'dispatched') return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
+      // Producers report every progress step's marker in `reason`; a gap that cannot name what
+      // it lost is rejected instead of being recorded as the first marker that comes to mind.
+      if (p.reason !== 'output_capture_failed' && p.reason !== 'history_capture_failed') return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
       events.push(
         makeEvent(cmd, 0, {
           ...common,
           type: 'run.content_gap',
-          payload: { runId: run.runId, status: 'partial', reason: p.gapReason ?? 'output_capture_failed' }
+          payload: { runId: run.runId, status: 'partial', reason: p.reason }
         })
       )
       return acceptDecision(cmd, events, [], { runId: run.runId })

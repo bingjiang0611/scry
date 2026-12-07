@@ -103,7 +103,7 @@
 
 ## mac2 复验：冻结 `54e9dd1`
 
-用户明确授权在 mac2 测试。使用已有 SSH 目标 `test@30.7.226.226`，主机 `B-31AYQ05P-1948.local`，macOS 26.3.2 / arm64 / 8 核 / Node 24.18.0。裸名称 mac2 的 DNS 曾错误指向其他地址并连接超时，未绕过 SSH 信任校验。独立目录 `/Users/test/scry-provider-control-mac2.IEatqT/source`，完整 bundle SHA-256 为 `2f8f08444ac18dac4e8ca3f4fb956c4ee02bb7ee60b4710fb9b62c5e0f5b07cf`，远端 HEAD 与本地冻结提交逐一核对。
+用户明确授权在 mac2 测试。使用已有 mac2 局域网 SSH 地址，macOS 26.3.2 / arm64 / 8 核 / Node 24.18.0。裸名称 mac2 的 DNS 曾错误指向其他地址并连接超时，未绕过 SSH 信任校验。独立目录 `/Users/test/scry-provider-control-mac2.IEatqT/source`，完整 bundle SHA-256 为 `2f8f08444ac18dac4e8ca3f4fb956c4ee02bb7ee60b4710fb9b62c5e0f5b07cf`，远端 HEAD 与本地冻结提交逐一核对。
 
 依赖使用同机已有安装的 APFS COW 副本，未写原依赖或工作区。虽然 root package version 不同，非根锁定条目及根 dependencies/devDependencies 的 SHA-256 一致：`a24b610e628c92c79ff4523a6509fe91ee1dc8d9a9945b421409e983829a3f8a`。Electron 42.10.1 / Vitest 3.2.7 / SQLite 12.11.1。SQLite 原生绑定 ABI146，普通 Node ABI137 的初始化降级警告单独保留，不冒充普通 Node 的真实 DB 验收；Electron Node 24.18.1 中内存 select1 正对照，以及完整 SQLite collector 的真实临时 DB 均通过。未为消除警告重编或替换原有绑定。
 

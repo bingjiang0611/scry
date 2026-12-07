@@ -94,7 +94,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
     ...(deps.recordSessionMetadata ? { recordSessionMetadata: (input) => metadataRecorder.record(input) } : {})
   })
 
-  // 删除一个历史会话。工作区 .scry/ 是独立 canonical evidence，明确保留。
+  // 删除一个历史会话。工作区里的文件不动。
   // confirm / notifyFailure 由调用方决定：单条删除各弹一次系统弹窗，批量删除只在批次首尾各弹一次。
   async function deleteOneSession(
     p: SessionDeletionRequest,

@@ -11,5 +11,5 @@
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["src/cli/mcpguard.ts", "src/cli/pi-integration.ts"]
+  "include": ["src/shared/mcpguard/bin.ts"]
 }

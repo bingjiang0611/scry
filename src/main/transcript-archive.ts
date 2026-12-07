@@ -1,7 +1,6 @@
 import { lstatSync, readdirSync, unlinkSync } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { protectToolContent } from '../shared/recorder/content-policy.js'
 import { externalizeTraceDiffPatches } from './trace-diff-content'
 import type { AgentInputAttachment, RuntimeProvider } from '../shared/runtime'
 import type { ProviderId } from '../shared/provider'
@@ -89,10 +88,6 @@ function prepareArchiveUpdate(
     (existing.archive.turns.length !== 1 ||
       traceArchiveTurnPath(args.userDataDir, args.cwd, args.sessionId, providerId, existing.archive.turns[0]) !== fp)
   ) return false
-  try {
-    const policy = existing.status === 'valid' ? existing.archive.turns[0]?.toolContentPolicy : undefined
-    turn = protectToolContent({ ...turn, ...(policy ? { toolContentPolicy: policy } : {}) }, args.cwd)
-  } catch { return false }
   if (existing.status === 'valid' && existing.archive.turns.length === 1 &&
       JSON.stringify(existing.archive.turns[0]) === JSON.stringify(turn)) return true
   return {

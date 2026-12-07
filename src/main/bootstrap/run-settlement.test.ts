@@ -67,6 +67,7 @@ function harness(options: {
     scopedSessionKey: (sessionId) => `key:${sessionId}`,
     recordingRecoveryHint: 'hint',
     getObservedSessionId: () => undefined,
+    recordCatalogRow: () => { events.push('catalog-row') },
     resume: undefined,
     piRunDiagnostics: { record: () => undefined } as unknown as RunSettlementDeps['piRunDiagnostics'],
     lifecycle: {
@@ -116,6 +117,8 @@ describe('run settlement', () => {
     run.releaseFinalization()
     await vi.waitFor(() => expect(run.events).toContain('registry-removed'))
     expect(run.runState.localFinalizing).toBe(false)
+    // A settled run must have published its catalog row before it stops being unsettled.
+    expect(run.events.indexOf('catalog-row')).toBeLessThan(run.events.indexOf('registry-removed'))
     expect(run.events.indexOf('traces-settled')).toBeLessThan(run.events.indexOf('registry-removed'))
     expect(run.events).toContain('questions-cancelled')
     expect(run.events).toContain('demand-cleared')

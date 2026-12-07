@@ -60,7 +60,7 @@ export async function exerciseConversationDeletion({ cdp, evaluate, fixture, cli
 
   const cache = join(fixture.userData, 'conversation-history-v1', hash(JSON.stringify([id, fixture.workspace])))
   const saved = `${cache}-saved-test`
-  const outside = join(fixture.workspace, '.scry', 'deletion-preserved')
+  const outside = join(fixture.workspace, 'deletion-preserved')
   mkdirSync(outside, { recursive: true })
   const marker = join(outside, 'marker.txt')
   writeFileSync(marker, 'workspace evidence must survive')

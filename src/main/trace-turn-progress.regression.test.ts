@@ -6,7 +6,7 @@ import type { TraceEvent } from '../shared/trace'
 import type { TraceArchiveTurn } from './transcript-archive-paths'
 import type { ProviderId } from '../shared/provider'
 import type { RuntimeProvider } from '../shared/runtime'
-import { safeKey } from '../shared/recorder/store-index'
+import { safeKey } from '../shared/turn-capture/store-index'
 import { recoverTraceTurnProgress } from './trace-turn-progress'
 
 const roots: string[] = []

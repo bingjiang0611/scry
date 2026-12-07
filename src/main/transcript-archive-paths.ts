@@ -13,7 +13,6 @@ import {
 } from 'node:fs'
 import { lstat, open as openFile, readdir, rename, unlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import type { ToolContentPolicy } from '../shared/recorder/tool-content.js'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { TraceEvent } from '../shared/trace'
@@ -61,7 +60,6 @@ export function archivedTranscriptPath(userDataDir: string, cwd: string, session
 
 export interface TraceArchiveTurn {
   agentProfileId?: string | null
-  toolContentPolicy?: ToolContentPolicy
   runId: string
   providerTurnId?: string
   forkTurnId?: string

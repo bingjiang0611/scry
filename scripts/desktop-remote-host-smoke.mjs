@@ -11,7 +11,7 @@ import { verifyWorkbench } from './desktop-remote-host-smoke/workbench.mjs'
 import { verifyRuns } from './desktop-remote-host-smoke/runs.mjs'
 import { verifyUnknownReceipt } from './desktop-remote-host-smoke/unknown.mjs'
 import { verifyQuestions } from './desktop-remote-host-smoke/questions.mjs'
-import { verifyFailureAndRecords } from './desktop-remote-host-smoke/failure.mjs'
+import { verifyFailure } from './desktop-remote-host-smoke/failure.mjs'
 import { verifyRevocation } from './desktop-remote-host-smoke/revocation.mjs'
 
 // This is deliberately a host smoke, not a provider smoke. The only Provider
@@ -45,18 +45,11 @@ async function main() {
   mkdirSync(workspace, { recursive: true })
   const canonicalWorkspace = realpathSync(workspace)
   writeFileSync(join(workspace, 'README.md'), '# isolated remote host smoke\n')
-  writeFileSync(join(workspace, 'scry.config.json'), JSON.stringify({
-    schemaVersion: 1, enabled: true, workspaceId: 'desktop-remote-host-smoke', dataDir: '.scry',
-    repositories: { mode: 'workspace-only' },
-    capture: { prompt: true, assistant: true, toolOutput: 'full', diff: true, hooks: true }
-  }))
-  mkdirSync(join(workspace, '.scry'), { recursive: true })
-  writeFileSync(join(workspace, '.gitignore'), '.scry/\n')
   const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
     cwd: workspace, env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }, stdio: 'pipe'
   })
   git('init', '-q')
-  git('add', 'README.md', 'scry.config.json', '.gitignore')
+  git('add', 'README.md')
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'isolated baseline')
   // The production workspace authorizer intentionally accepts only known projects.
   writeFileSync(join(userDataDir, 'recent-folders.json'), JSON.stringify([canonicalWorkspace]))
@@ -85,7 +78,7 @@ async function main() {
   const runs = await verifyRuns({ transport, evaluate, invitation, identity, deviceCertPEM, canonicalWorkspace, info, logId, temp })
   await verifyUnknownReceipt({ transport, evaluate, submit: runs.submit, invitation, identity, deviceCertPEM, canonicalWorkspace })
   const { activeTrace } = await verifyQuestions({ transport, evaluate, submit: runs.submit, sessionAction: runs.sessionAction, invitation, identity, deviceCertPEM, context: runs.context })
-  const { records, scryEntries } = await verifyFailureAndRecords({ transport, submit: runs.submit, invitation, identity, deviceCertPEM, normalSession: runs.normalSession, workspace })
+  await verifyFailure({ transport, submit: runs.submit, invitation, identity, deviceCertPEM, normalSession: runs.normalSession, workspace })
   await verifyRevocation({ transport, evaluate, sessionAction: runs.sessionAction, sessionContext: runs.sessionContext, localGrant, invitation, identity, deviceCertPEM, userDataDir, temp })
 
   console.log(JSON.stringify({
@@ -97,7 +90,7 @@ async function main() {
     appPath, rendererUrl: page.url, hostId: invitation.hostId, pairPort: invitation.pairPort, runPort: invitation.runPort,
     supportedScenarios: ['trusted-local invite/confirm', 'pinned TLS CSR pairing', 'canonical info', 'normal trace/archive', 'duplicate intent', 'unknown receipt intentStatusAtLog', 'explicit recovery fences late submissions', 'production recovery IPC validation', 'question cancellation', 'independent same-workspace sessions', 'canonical failed run', 'revocation'],
     fixtureArgs: { provider: 'codex', normalPrompt: 'desktop remote write one', questionPrompt: 'dock badge question smoke', failurePrompt: 'remote provider failure smoke' },
-    bounded: { traceItems: activeTrace.desktop.run.items.length, archiveTurns: runs.history.desktop.history.turns.length, canonicalRecords: records.length, scryEntries: scryEntries.length }
+    bounded: { traceItems: activeTrace.desktop.run.items.length, archiveTurns: runs.history.desktop.history.turns.length }
   }))
 }
 

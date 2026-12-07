@@ -54,36 +54,12 @@ jobs:
         run: npm run check:app-boundary
       - name: Harness binding checks
         run: npm run check:harness-bindings
+      - name: Reject internal domains
+        run: npm run check:internal-domains
       - name: Workspace hook shell test
         run: npm run test:shell
       - name: Build desktop app
         run: npm run build
-      - name: Build recorder CLI
-        run: npm run build:cli
-      - name: Package unpublished recorder with source provenance
-        env:
-          ARTIFACT_DIR: ${{ runner.temp }}/recorder-artifact
-        run: |
-          mkdir -p "$ARTIFACT_DIR"
-          npm pack ./packages/turn-recorder-cli --ignore-scripts --json --pack-destination "$ARTIFACT_DIR" > "$ARTIFACT_DIR/pack.json"
-          node --input-type=module <<'NODE'
-          import { execFileSync } from 'node:child_process'
-          import { createHash } from 'node:crypto'
-          import { readFileSync, writeFileSync } from 'node:fs'
-          import { join } from 'node:path'
-          const directory = process.env.ARTIFACT_DIR
-          const [{ filename }] = JSON.parse(readFileSync(join(directory, 'pack.json'), 'utf8'))
-          const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-          const sha256 = createHash('sha256').update(readFileSync(join(directory, filename))).digest('hex')
-          writeFileSync(join(directory, 'provenance.json'), JSON.stringify({ commit, filename, sha256 }, null, 2) + '\n')
-          NODE
-      - name: Retain recorder for exact-commit validation without publishing
-        uses: actions/upload-artifact@v4
-        with:
-          name: recorder-cli-${{ github.sha }}
-          path: ${{ runner.temp }}/recorder-artifact/
-          if-no-files-found: error
-          retention-days: 7
 
   # 全量 Vitest 按文件分成 4 片并行。每片仍只用一个 worker，
   # 50k-trace 等 CPU 密集契约不会互相争抢，超时保持不变；不过滤任何测试。
@@ -165,31 +141,6 @@ jobs:
           name: unit-coverage
           path: coverage/
           if-no-files-found: ignore
-
-  cli-compat:
-    needs: changes
-    if: ${{ needs.changes.outputs.required == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [20, 22, 24]
-    env:
-      QODER_SKIP_DOWNLOAD: "1"
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - name: CLI tests and clean tarball smoke
-        # Full desktop typechecking runs in node; CLI compilation and all runtime
-        # tests/tarball checks still execute on every supported Node version.
-        run: npm run check:cli-runtime
 
   daemon-orchestration:
     needs: changes
@@ -299,7 +250,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [changes, node, unit, unit-coverage, cli-compat, daemon-orchestration, packaged-electron, packaged-linux]
+    needs: [changes, node, unit, unit-coverage, daemon-orchestration, packaged-electron, packaged-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -309,7 +260,7 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e --argjson desktop '["packaged-electron"]' '
-            length == 8 and .changes.result == "success" and
+            length == 7 and .changes.result == "success" and
             (.changes.outputs as $out
               | ($out.required == "true" and ($out.desktop == "true" or $out.desktop == "false"))
                 or ($out.required == "false" and $out.desktop == "false")) and
@@ -317,6 +268,14 @@ jobs:
               .key as $job | .value.result == (
                 if $out.required == "false" or ($out.desktop == "false" and any($desktop[]; . == $job))
                 then "skipped" else "success" end)))' > /dev/null
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Reject internal domains
+        run: npm run check:internal-domains
 
   # Linux 打包门禁：验证产物布局、原生模块、私有 CLI、locale 裁剪与资源 allowlist，
   # 再在 Xvfb 下用真实 Electron（setuid chrome-sandbox，不关 sandbox）跑 daemon 模式 smoke：
@@ -362,10 +321,8 @@ jobs:
           key: ${{ steps.builder-toolsets.outputs.key }}
       # run-electron-builder performs the authoritative forced ABI rebuild and
       # real native-load probe; no Electron tests precede it in this job.
-      - name: Build desktop app and private CLI
-        run: |
-          npm run build
-          npm run build:cli
+      - name: Build desktop app
+        run: npm run build
       - name: Install archive tools
         run: |
           # The default Ubuntu archive hosts failed DNS on both runner images.

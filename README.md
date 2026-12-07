@@ -11,7 +11,7 @@ Scry 是一个本地优先的 AI coding agent 观测与治理桌面应用。它�
 - 汇总 token、cost、duration、tool/MCP 调用与文件读写足迹。
 - 提供对话、会话纵览、账单卫士、MCP 信任、跨会话分析和诊断视图。
 - 通过 Provider adapter 接入 Claude、Codex、Qoder、OpenCode 和 Pi；各 Provider 的可用能力取决于本机 CLI/SDK 与登录状态。
-- 提供独立的 `scry-turn-recorder` CLI，在本地记录顶层 agent turn。
+- 独立的 `scry-turn-recorder` CLI 已迁至独立仓库 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)；它和 App 互不依赖。
 
 ## 安全与数据边界
 
@@ -73,7 +73,7 @@ Linux（Arch/Omarchy）构建需要同样的 Node.js 版本，另需 `base-devel
 ```bash
 npm ci
 ./node_modules/.bin/electron-builder install-app-deps
-npm run build && npm run build:cli
+npm run build
 SCRY_RELEASE_BUILD=1 node scripts/run-electron-builder.mjs
 npm run check:packaged-app
 npm run check:pacman-package
@@ -104,45 +104,18 @@ Linux 的分发包不关闭 Chromium sandbox，也不自动修改 Hyprland 配�
 npm run typecheck
 npm test                 # Vitest 单测/合同测试 + workspace Hook shell 测试
 npm run build
-npm run check:cli-release # CLI 单测、构建、npm tarball 干净安装与 bin/doctor smoke
 ```
 
-GitHub Actions 会在 Node 22 运行 App 的 typecheck、全量测试与构建，在 Node 20/22/24
-运行 CLI 发布检查，并在 macOS Node 22 打包后执行 packaged App 与 Electron security smoke。
+GitHub Actions 会在 Node 22 运行 App 的 typecheck、全量测试与构建，并在 macOS Node 22 打包后执行 packaged App 与 Electron security smoke。
 Linux 打包门禁在 ubuntu 上验证产物布局、原生模块、宿主 CLI、locale 裁剪及 pacman 元数据/桌面入口；GUI smoke 与 Hyprland 行为不在该门禁覆盖范围内。
 
 ## 独立轮次记录 CLI
 
-`scry-turn-recorder` 与 Electron App 共用 turn record、Trace 聚合和 Git Diff Core，但不依赖 Electron、SQLite 或 Provider SDK。它只在本地写 `.scry/`：
+`scry-turn-recorder`（命令 `scry`）已独立到 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder) 维护与发布，本仓库不再包含其源码或打包流程。
 
-桌面 App **不再**打包记录器 CLI：产物里只有宿主 CLI `bin/scry-host`。App 只负责启动 Provider 并读记录，轮次记录由工作区自己的记录器写入，所以要单独安装下面的 CLI；已执行过 `scry init` 的工作区在升级 App 后要用独立 CLI 重新执行一次 `scry init`，让 hook 指向新装的 `scry`（`cat .scry/cli-path` 可确认，`scry doctor` 可核对 hook 与 daemon 版本）。
+对桌面 App 来说它是外部工具：App 不打包它、不读它的配置或 `.scry/` 数据、不为它设置环境变量，turn diff 里也把 `.scry/` 当普通文件（`scry init` 会把它写进 `.git/info/exclude`）。用不用、怎么用由用户决定。
 
-```bash
-npm install -g scry-turn-recorder@0.2.98
-scry doctor --workspace /path/to/workspace
-```
-
-CLI 支持 Node.js 20、22、24，运行平台为 macOS / Linux。Windows 原生当前不在支持范围；
-默认 daemon 使用 Unix socket，Hook 与 uploader 也依赖 Unix shell。
-
-独立 npm 安装默认不执行后台更新；可用 `scry upgrade --check` 检查、`scry upgrade` 明确升级。
-需要后台检查兼容更新时显式设置 `SCRY_AUTO_UPDATE=1`；后台任务只检查、不安装，升级仍需前台运行
-`scry upgrade`。可再用 `SCRY_NO_UPDATE_CHECK=1` 或 `--no-update-check` 临时禁用检查。App 启动的 Hook、daemon 与 CI 不参与自动更新。
-
-若 npm 的系统全局目录不可写，可安装到用户目录，并确保 `~/.local/bin` 在 `PATH`：
-
-```bash
-npm install -g --prefix "$HOME/.local" scry-turn-recorder@0.2.98
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-维护者发布前运行 `npm run publish:cli`（公开名 `scry-turn-recorder`）或
-`npm run publish:cli:internal`（内网 `@ali/scry-turn-recorder`，默认 dry run，加 `-- --publish`
-才发布）。前者通过 package lifecycle 强制执行 typecheck、tests、CLI build；后者要求先跑过
-`npm run build:cli` 与 `check:cli-release`，只改包名与 registry，不会把公开名发到内网。
-见 [`docs/agent/verification.md`](./docs/agent/verification.md)。不要从陈旧 `dist` 手工发布。
-
-合同与接入约束见 [`packages/turn-recorder-cli/README.md`](./packages/turn-recorder-cli/README.md) 及 `src/shared/turn-record.ts`。
+安装、支持平台、升级和合同见 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)。如需运行本仓库的离线并发实验脚本 `scripts/concurrent-performance.mjs`，请先安装 `scry-turn-recorder` 包（或在 `bingjiang0611/scry-turn-recorder` 仓库执行 `npm run build:cli`），再将环境变量 `SCRY_CLI_PATH` 指向对应的 `scry` 可执行文件（例如全局安装后的 `$(command -v scry)`、`node_modules/.bin/scry`，或源码构建产物 `packages/turn-recorder-cli/dist/cli/scry.js`）。
 
 ## 技术栈
 

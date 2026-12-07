@@ -42,15 +42,6 @@ export const appArchiveTurn = (userDataDir, cwd, runId) => wait(() => {
   return turn
 }, 'App trace archive turn for this run in the isolated userData')
 
-/** Canonical recorder records belong to the workspace recorder; the App must never write them. */
-export const assertNoAppRecorderRecords = (...cwds) => {
-  for (const cwd of cwds) {
-    assert.ok(!existsSync(join(cwd, '.scry', 'records')),
-      'App wrote canonical recorder records; the workspace recorder owns that directory')
-  }
-  return { canonicalRecords: 0 }
-}
-
 const realpath = (cwd) => {
   try { return realpathSync(cwd) } catch { return cwd }
 }

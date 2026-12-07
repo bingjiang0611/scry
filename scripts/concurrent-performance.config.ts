@@ -1,7 +1,6 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import base from '../electron.vite.config'
-import { providerHookSource } from '../src/cli/workspace-hook-sources'
 
 // Benchmark-only adapter injection. Production main/preload/renderer stay unchanged.
 export default defineConfig({
@@ -22,9 +21,6 @@ export default defineConfig({
               `${marker}\n      if (request.prompt.startsWith('concurrent performance ')) return runConcurrentFixture(request, providerId)`),
             map: null
           }
-        },
-        generateBundle() {
-          this.emitFile({ type: 'asset', fileName: 'concurrent-provider-hook.sh', source: providerHookSource() })
         }
       }
     ]

@@ -133,7 +133,7 @@ export function AssistantTurnView({
       ))}
       {interventions
         // 会话结尾只保留权限确认这类信任边界证据；人工选择（clarification）不再在聊天流末尾堆卡片，
-        // 其原始记录仍保留在 .scry records 与纵览面板中。
+        // 其原始记录仍保留在纵览面板中。
         .filter((intervention) => !knownToolUseIds.has(intervention.request.questionId) && intervention.kind === 'permission')
         .map((intervention) => (
           <div className="tool-card k-human intervention-card" key={`intervention:${intervention.request.questionId}`}>

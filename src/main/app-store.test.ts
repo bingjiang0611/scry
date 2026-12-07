@@ -188,6 +188,90 @@ describe('app-store', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('keeps one catalog row per native session when discovery arrives without its Agent profile', () => {
+    const dir = tempDir()
+    try {
+      const store = createAppSessionStore(dir)
+      store.record({ providerId: 'pi', agentProfileId: 'pi:0123456789abcdef', runtimeProvider: 'pi_rpc',
+        externalSessionId: 'native-pi', cwd: '/repo', runId: 'run-1', prompt: 'task' })
+      // The daemon's native catalog scan sees the Provider session, never the Agent profile.
+      store.record({ providerId: 'pi', runtimeProvider: 'pi_rpc', externalSessionId: 'native-pi', cwd: '/repo', prompt: 'task' })
+      expect(store.load()).toHaveLength(1)
+      expect(store.load()[0].agentProfileId).toBe('pi:0123456789abcdef')
+      expect(store.listSessions('/repo', 'pi', 'pi:0123456789abcdef')).toHaveLength(1)
+
+      // A discovered session that no App run has claimed yet still gets one row, and a later
+      // profiled run upgrades that row instead of adding a second one.
+      store.record({ providerId: 'codex', runtimeProvider: 'codex_cli', externalSessionId: 'native-codex', cwd: '/repo', prompt: 'discovered' })
+      expect(store.load().filter((session) => session.externalSessionId === 'native-codex')).toHaveLength(1)
+      store.record({ providerId: 'codex', agentProfileId: 'codex:abc', runtimeProvider: 'codex_cli',
+        externalSessionId: 'native-codex', cwd: '/repo', runId: 'run-2', prompt: 'task' })
+      expect(store.load().filter((session) => session.externalSessionId === 'native-codex')).toHaveLength(1)
+      expect(store.load().find((session) => session.externalSessionId === 'native-codex')?.agentProfileId).toBe('codex:abc')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('carries the merged row project root onto the survivor', () => {
+    const dir = tempDir()
+    try {
+      const store = createAppSessionStore(dir)
+      store.record({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-1', externalSessionId: 'native-7', prompt: 'task' })
+      // A resumed run opened a fresh pending row that knew the worktree root; the canonical row does not.
+      store.recordPending({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-7', prompt: 'task', projectCwd: '/worktrees/seven' })
+      expect(store.load()).toHaveLength(2)
+      store.record({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-7', externalSessionId: 'native-7', prompt: 'task' })
+      expect(store.load()).toHaveLength(1)
+      expect(store.load()[0].projectCwd).toBe('/worktrees/seven')
+      expect(store.load()[0].runId).toBe('run-7')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('does not let an unprofiled report take over another Agent row that shares the native id', () => {
+    const dir = tempDir()
+    try {
+      const store = createAppSessionStore(dir)
+      store.record({ providerId: 'pi', agentProfileId: 'pi:aaaaaaaaaaaaaaaa', runtimeProvider: 'pi_rpc',
+        externalSessionId: 'native-shared', cwd: '/repo', runId: 'run-a', prompt: 'agent a' })
+      store.record({ providerId: 'pi', agentProfileId: 'pi:bbbbbbbbbbbbbbbb', runtimeProvider: 'pi_rpc',
+        externalSessionId: 'native-shared', cwd: '/repo', runId: 'run-b', prompt: 'agent b' })
+      // Recovery names no profile: with two owners it must not mutate either Agent's row.
+      store.record({ providerId: 'pi', runtimeProvider: 'pi_rpc', externalSessionId: 'native-shared',
+        cwd: '/repo', runId: 'run-recovered', prompt: 'recovered' })
+      const rows = store.load()
+      expect(rows.map((row) => [row.agentProfileId, row.runId])).toEqual([
+        ['pi:aaaaaaaaaaaaaaaa', 'run-a'],
+        ['pi:bbbbbbbbbbbbbbbb', 'run-b']
+      ])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('keeps a row another store instance wrote between this instance read and wrote back', () => {
+    const dir = tempDir()
+    try {
+      const app = createAppSessionStore(dir)
+      app.record({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-app', externalSessionId: 'native-app', prompt: 'app row' })
+      // Two processes own the same file: the daemon mirrors while the App records.
+      let interleaved = false
+      const daemon = createAppSessionStore(dir, () => {
+        if (interleaved) return
+        interleaved = true
+        // The App's write lands after this instance read the file and before it writes back.
+        app.record({ providerId: 'pi', agentProfileId: 'pi:0123456789abcdef', runtimeProvider: 'pi_rpc',
+          cwd: '/repo', runId: 'run-app-2', externalSessionId: 'native-app-2', prompt: 'app row two' })
+      })
+      daemon.record({ providerId: 'claude', runtimeProvider: 'claude_sdk', cwd: '/repo',
+        runId: 'run-daemon', externalSessionId: 'native-daemon', prompt: 'daemon row' })
+      expect(interleaved).toBe(true)
+      const ids = createAppSessionStore(dir).load().map((row) => row.externalSessionId).sort()
+      // A write from one instance must not erase the row the other instance just wrote.
+      expect(ids).toEqual(['native-app', 'native-app-2', 'native-daemon'])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('app sessions 只按 app 自己记录的 cwd 分组', () => {
     const dir = tempDir()
     try {

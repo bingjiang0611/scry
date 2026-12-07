@@ -68,7 +68,10 @@ const p95 = values => [...values].sort((a, b) => a - b)[Math.ceil(values.length 
 
 export function validateNative(report) {
   assert.equal(report.schema, 1)
-  assert.equal(report.errors.length, 0, 'failed native lanes cannot pass')
+  // Name each failed lane: the bench exits 0 and keeps the error only in its JSON, so without this
+  // the job log says that a lane failed but not which one or why.
+  assert.equal(report.errors.length, 0, `failed native lanes cannot pass: ${JSON.stringify(report.errors.map(({ scenario, message }) =>
+    ({ scenario, message: String(message).slice(0, 10000) })))}`)
   assert.deepEqual(Object.keys(report.results).sort(), Object.keys(nativeWorkloads).sort(), 'native lane coverage differs')
   for (const [name, result] of Object.entries(report.results)) {
     // Version 8: S3 removed the in-process App, so the bench measures the App with its
@@ -156,14 +159,22 @@ export function assertSameNativeArtifact(first, repeated) {
   }
 }
 
-// Fixed noise allowances for the maximum-of-N rows. Every native scenario runs on a shared
-// hosted 3-core runner, where a single 100–300 ms scheduling stall inside one of six button
-// runs is common; because these rows use the maximum, one stall moves the row. Same-artifact
-// controls measured on 2026-11-06 failed 3 and 8 rows of this kind with identical builds, so
-// 100 ms made the row report the machine rather than the change. 250 ms still catches a real
-// per-run regression (the absolute caps are unchanged), and the work counters remain the
-// stable gate. Raising this again needs maintainer approval and fresh same-artifact evidence.
-const RUN_MAX_NOISE_MS = 250
+// Button and lifecycle timings compare the median of each row's three or six runs, not the maximum.
+// Every native scenario runs on a shared hosted 3-core runner, where a single 100–300 ms scheduling
+// stall inside one run is common. With the maximum, one stall moved the row: same-artifact controls
+// failed 3 and 8 rows on 2026-11-06 even with 250 ms of noise, and again in W26 (identical builds
+// 260–311 ms apart). The median ignores one stalled run in three and two in six, while a regression
+// that slows every run still moves it. The maintainer approved switching the statistic and keeping
+// the 250 ms allowance unchanged. The maximum stays bounded by the unchanged absolute caps, so a
+// run that hangs is still caught. Raising the allowance needs maintainer approval and fresh
+// same-artifact evidence.
+const RUN_NOISE_MS = 250
+
+const median = values => {
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+}
 
 export function compareNative(base, head) {
   validateNative(base)
@@ -176,12 +187,23 @@ export function compareNative(base, head) {
     const ceiling = Math.min(absolute, baseline + Math.max(noise, baseline * ratio))
     rows.push({ scenario, metric, baseline, candidate, ceiling, status: candidate <= ceiling ? 'pass' : 'regressed' })
   }
+  // A run row compares its median with the baseline's; its maximum answers only to the absolute cap.
+  const addRuns = (scenario, metric, before, after, absolute) => {
+    add(scenario, `${metric}.${before.length}RunMedian`, median(before), median(after), absolute, RUN_NOISE_MS)
+    const baseline = Math.max(...before), candidate = Math.max(...after)
+    rows.push({ scenario, metric: `${metric}.${before.length}RunMax`, baseline, candidate, ceiling: absolute, status: candidate <= absolute ? 'pass' : 'regressed' })
+  }
   for (const name of Object.keys(nativeWorkloads)) {
     const before = base.results[name], after = head.results[name]
     assert.equal(before.benchmarkSha256, after.benchmarkSha256)
     assert.deepEqual([before.platform, before.node, before.electron], [after.platform, after.node, after.electron])
+    // Twelve warm samples: their p95 was the twelfth, i.e. the maximum, so these rows compare the
+    // median too (with their own 50 ms allowance) and hold the maximum to the absolute cap.
     for (const [metric, ceiling] of Object.entries({ nativeOpenMs: 500, handlerDelayMs: 100, scriptMs: 300 })) {
-      add(name, `${metric}.fixtureP95`, p95(before.samples.map(sample => sample[metric])), p95(after.samples.map(sample => sample[metric])), ceiling)
+      add(name, `${metric}.fixtureMedian`, median(before.samples.map(sample => sample[metric])), median(after.samples.map(sample => sample[metric])), ceiling)
+      const candidateMax = Math.max(...after.samples.map(sample => sample[metric]))
+      rows.push({ scenario: name, metric: `${metric}.fixtureMax`, baseline: Math.max(...before.samples.map(sample => sample[metric])), candidate: candidateMax,
+        ceiling, status: candidateMax <= ceiling ? 'pass' : 'regressed' })
     }
     add(name, 'domNodes.fixtureP95', p95(before.samples.map(sample => sample.domNodes)), p95(after.samples.map(sample => sample.domNodes)), 30000, 0, 0.05)
     add(name, 'startup.driverReady.singleMs', before.startupDriverReadyMs, after.startupDriverReadyMs, 10000, 500)
@@ -191,14 +213,14 @@ export function compareNative(base, head) {
     for (const mode of new Set(composerModes)) {
       for (const metric of composerMetrics(mode)) {
         const values = report => report.composerSamples.filter(sample => sample.mode === mode).map(sample => sample[metric])
-        add(`${name}.button.${mode}`, `${metric}.${values(before).length}RunMax`, Math.max(...values(before)), Math.max(...values(after)), 1000, RUN_MAX_NOISE_MS)
+        addRuns(`${name}.button.${mode}`, metric, values(before), values(after), 1000)
       }
     }
     for (const stopped of [false, true]) {
       const metrics = ['startReceiptMs', 'firstOutputReceiptMs', 'startToTerminalMs', 'terminalToReadableArchiveMs', ...(stopped ? ['stopReceiptMs', 'stopToTerminalMs'] : [])]
       for (const metric of metrics) {
         const values = report => report.lifecycleSamples.filter(sample => sample.stopped === stopped).map(sample => sample[metric])
-        add(`${name}.${stopped ? 'interrupt' : 'complete'}`, `${metric}.threeRunMax`, Math.max(...values(before)), Math.max(...values(after)), 2000, RUN_MAX_NOISE_MS)
+        addRuns(`${name}.${stopped ? 'interrupt' : 'complete'}`, metric, values(before), values(after), 2000)
       }
     }
   }
@@ -210,6 +232,6 @@ export function formatNative(report) {
     '| Scenario | Boundary | Base | Candidate | Ceiling | Result |', '|---|---|---:|---:|---:|---|',
     ...report.rows.map(row => `| ${row.scenario} | ${row.metric} | ${row.baseline.toFixed(2)} | ${row.candidate.toFixed(2)} | ${row.ceiling.toFixed(2)} | ${row.status} |`), '',
     'Hidden real Electron main/preload/renderer; GPU disabled. History uses trusted native clicks and two stable frames. Input uses a trusted input event and two frames. Startup includes driver readiness polling. The separately labelled IPC lifecycle remains distinct. Button acceptance uses trusted Send/Stop clicks, real assistant text hit-tested in the viewport across two frames, terminal notification, idle composer across two frames, and independently readable output after App exit. The offline Provider waits for actual cancellation, without timed completion.',
-    'Twelve warm history samples, one restart/input observation, three complete and three interrupted IPC runs per workload. Three fixed button cohorts each contain: stop before native turn identity, complete, stop after visible output, then early stop again; SQLite must retain all eighteen runs. Every primary observation is retained, without retries or discarded warmups. After a valid comparison fails, one separately labelled same-artifact diagnostic may run; it cannot replace either primary report or change the failed gate. Button maxima are acceptance guardrails, not statistical latency estimates. Send-to-output compares the same trace callback on both builds. The earliest trace or renderer snapshot remains diagnostic. Send-to-terminal totals on interrupted runs include driver dispatch time, recorded separately as driverStopDispatchMs. Fixture p95/max is NOT daily-use p95. These initial absolute guardrails are conservative, not user SLOs; relative checks catch changes. No paid Provider, real phone or external network is exercised.', ''].join('\n')
+    'Twelve warm history samples, one restart/input observation, three complete and three interrupted IPC runs per workload. Three fixed button cohorts each contain: stop before native turn identity, complete, stop after visible output, then early stop again; SQLite must retain all eighteen runs. Every primary observation is retained, without retries or discarded warmups. After a valid comparison fails, one separately labelled same-artifact diagnostic may run; it cannot replace either primary report or change the failed gate. Button and lifecycle rows compare run medians with the baseline; run maxima are held only to the absolute caps. Neither is a statistical latency estimate. Send-to-output compares the same trace callback on both builds. The earliest trace or renderer snapshot remains diagnostic. Send-to-terminal totals on interrupted runs include driver dispatch time, recorded separately as driverStopDispatchMs. Fixture medians and maxima are NOT daily-use latency percentiles. These initial absolute guardrails are conservative, not user SLOs; relative checks catch changes. No paid Provider, real phone or external network is exercised.', ''].join('\n')
 }
 

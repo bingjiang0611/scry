@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SESSION_DIFF_STAGE, TURN_DIFF_STAGE, type ActiveRun, type TraceEvent } from '../../shared/trace'
 import { normalizeTurnDiffSnapshot } from '../../shared/turn-diff'
-import { aggregateTurnEvidence } from '../../core/turn-recorder/aggregate'
+import { aggregateTurnEvidence } from '../../shared/turn-capture/aggregate'
 import { beginGitTurnDiff, cloneGitTurnDiffCapture } from '../git'
 import { appendCoalescedTrace } from '../live-trace'
 import { RunDiffPreviewer, SessionDiffBaselineRegistry } from '../session-diff'
@@ -74,7 +74,6 @@ async function harness(cwd: string, runId: string, observe: boolean,
     }),
     turnDiffCapture: turnCapture,
     turnChangeJournal: null,
-    patchExcludeBasenames: [],
     cwd,
     contextKey: 'context',
     runId,

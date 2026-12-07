@@ -1,6 +1,6 @@
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
-import { gitCommand } from '../shared/recorder/git-command'
+import { gitCommand } from '../shared/turn-capture/git-command'
 import { createCheckpointGit } from './checkpoint-git'
 import { isManagedWorktreePath } from '../main/app-store'
 import type { SourceControlService } from '../main/source-control/service'

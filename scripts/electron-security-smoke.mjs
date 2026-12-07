@@ -294,6 +294,10 @@ try {
   failed = true
   // Keep the primary assertion and App logs visible even if cleanup independently fails.
   console.error('[scry] smoke failure:', error, stderr.slice(-8000))
+  // The daemon writes its own stderr to userData; without it a daemon-side failure shows only as an App symptom.
+  let daemonLog = ''
+  try { daemonLog = readFileSync(join(temp, 'userData', 'logs', 'daemon.log'), 'utf8') } catch { /* daemon never started */ }
+  if (daemonLog) console.error('[scry] daemon log tail:\n' + daemonLog.slice(-8000))
   throw error
 } finally {
   try { await stopOwnedDaemonApp(child, join(temp, 'userData')) } catch (error) {
