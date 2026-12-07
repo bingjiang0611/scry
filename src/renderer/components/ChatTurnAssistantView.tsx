@@ -18,12 +18,13 @@ import { ANTIGRAVITY_COPY } from '../constants/antigravity-copy'
 import { resultTokenTotal, fmtTok } from '../format'
 import type { TurnHookPhase } from './ChatTurnHookData'
 import { Button } from './primitives/Button'
+import { RewindTurnAction } from './RewindTurnAction'
 
 export function AssistantTurnView({
   turn, runtime, finalizing, backgroundStatus, result, toolN, errs, linkWorkspaces, linkFilePaths, turnFlowBody,
   projection, terminal, unmatchedPendingQuestions, onAnswerQuestion, pendingQuestions, interventions, knownToolUseIds,
   hookSummary, hookPhases, liveArrivalKeys, hasFiles, structured, turnDiff, turnDiffPreview, onOpenDiff, footerArrival,
-  canFork, forkTitle, forkLabel, forking, forkAtTurn, forkError, remote, backgroundWork
+  canFork, forkTitle, forkLabel, forking, forkAtTurn, forkError, remote, backgroundWork, rewindAvailable, rewindBusy
 }: {
   turn: Turn
   runtime: { avatar: string; label: string }
@@ -58,6 +59,8 @@ export function AssistantTurnView({
   forkAtTurn: () => void
   forkError: string | null
   remote: boolean
+  rewindAvailable: boolean
+  rewindBusy: boolean
   backgroundWork?: BackgroundWork
 }) {
   // Old archives retain their original generic retry hint; correct the display without
@@ -206,6 +209,7 @@ export function AssistantTurnView({
                 <Icon name="branch" />
                 <span>{forking ? '正在创建分支…' : forkLabel}</span>
               </Button>
+              <RewindTurnAction runId={turn.runId} boundary={canFork} available={rewindAvailable} busy={rewindBusy} />
               {forkError && <span className="turn-branch-error" role="alert">{forkError}</span>}
             </div>
           )}

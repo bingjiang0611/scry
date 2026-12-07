@@ -166,3 +166,29 @@ describe('HostQueuePanel steer states', () => {
     expect(html).toContain('queue-attach')
   })
 })
+
+// D1 (desktop remote): the device shows the host's queue, and says plainly that it only reads it.
+// A row without controls and without a reason reads as a broken feature, not as a boundary.
+describe('host queue panel: a device reads the host queue', () => {
+  it('says the queue is read-only when no actions are wired', () => {
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: null, held: false }
+    ] }} />)
+    expect(html).toContain(HOST_QUEUE_COPY.readOnly)
+    expect(html).not.toContain(HOST_QUEUE_COPY.hint)
+    expect(html).not.toContain(HOST_QUEUE_COPY.moveUp)
+    expect(html).not.toContain(HOST_QUEUE_COPY.remove)
+  })
+
+  it('offers the actions and the host-order hint when they are wired', () => {
+    const actions = { busyRunId: null, entryText: () => null, move: () => {}, edit: () => {},
+      steer: () => {}, remove: () => {}, requeue: () => {} }
+    const html = renderToStaticMarkup(<HostQueuePanel state={{ status: 'ready', items: [
+      { runId: 'a', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: '第一条',
+        promptText: null, steerState: null, steerEvidence: null, steerReason: null, attachmentCount: 0, blocksLaterEntries: false, note: null, held: false }
+    ] }} actions={actions} />)
+    expect(html).toContain(HOST_QUEUE_COPY.hint)
+    expect(html).not.toContain(HOST_QUEUE_COPY.readOnly)
+  })
+})

@@ -106,6 +106,8 @@ export interface ChatViewProps {
   forkableRunIds?: ReadonlySet<string>
   /** G6: 倒回对话 needs a Provider that can fork the native thread at the turn. */
   rewindAvailable?: boolean
+  /** G6: a rewind is refused while a run is live, so the entry says why instead of disappearing. */
+  rewindBusy?: boolean
   onOpenFile?: (target: WorkspaceFileTarget) => void
   onAnswerQuestion?: (response: AgentQuestionResponse) => Promise<void>
   onInput: (value: string) => void

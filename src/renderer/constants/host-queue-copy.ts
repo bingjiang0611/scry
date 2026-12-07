@@ -3,6 +3,9 @@
 export const HOST_QUEUE_COPY = {
   title: '宿主队列',
   hint: '宿主按这个顺序发送；挂起的条目要确认后才会发出',
+  // D1: a device reads the same queue but does not own it. Saying so beats leaving a row with no
+  // controls, which reads as a missing feature rather than a boundary.
+  readOnly: '只读：要调整队列，请在运行这台会话的 Mac 上操作',
   listLabel: (count: number) => `宿主队列，共 ${count} 条`,
   position: (index: number) => `第 ${index} 位`,
   held: '已挂起，不会自动发送',

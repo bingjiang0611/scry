@@ -30,6 +30,8 @@ function AssistantTurnImpl({
   pendingQuestions = [],
   onAnswerQuestion,
   remote = false,
+  rewindAvailable = false,
+  rewindBusy = false,
   liveArrivalEligible = false,
   footerArrivalEligible = false,
   liveArrivalResetKey
@@ -42,6 +44,8 @@ function AssistantTurnImpl({
   pendingQuestions?: AgentQuestionRequest[]
   onAnswerQuestion?: (response: AgentQuestionResponse) => Promise<void>
   remote?: boolean
+  rewindAvailable?: boolean
+  rewindBusy?: boolean
   liveArrivalEligible?: boolean
   footerArrivalEligible?: boolean
   liveArrivalResetKey?: unknown
@@ -405,7 +409,7 @@ function AssistantTurnImpl({
     liveArrivalKeys={liveArrivalKeys} hasFiles={hasFiles} structured={structured} turnDiff={turnDiff}
     turnDiffPreview={turnDiffPreview} onOpenDiff={onOpenDiff} footerArrival={footerArrival}
     canFork={canFork} forkTitle={forkTitle} forkLabel={forkLabel} forking={forking} forkAtTurn={forkAtTurn} forkError={forkError}
-    remote={remote} backgroundWork={backgroundWork}
+    remote={remote} backgroundWork={backgroundWork} rewindAvailable={rewindAvailable} rewindBusy={rewindBusy}
   />
 }
 
