@@ -1,73 +1,102 @@
 export type ProviderSessionReleaseReason =
   | 'idle'
-  | 'evicted'
   | 'replaced'
   | 'error'
   | 'shutdown'
   | 'background_expired'
 
+/**
+ * G4: how a background job holds its session. A job that ends with the process (a child command, an
+ * agent-started server) is never expired: closing the session would kill it, so waiting costs only
+ * memory. A job that outlives the process is expired four hours after the last Provider activity.
+ */
+export interface ProviderBackgroundHold {
+  /** The work dies with the process, so the four-hour limit cannot apply to it. */
+  endsWithProcess?: boolean
+  /** A listening server the agent started; the session process owns it. */
+  agentListener?: boolean
+}
+
 export interface ProviderSessionHostOptions {
-  /** Idle release window. C1 default is 20 minutes (allowed range 15–30). */
-  idleMs?: number
-  /** A session with background tasks keeps its process at most this long. */
+  /** G4: idle window for a session that can still be resumed by its native id. */
+  resumableIdleMs?: number
+  /** G4: idle window for a session that cannot be resumed and comes back as a summary. */
+  noResumeIdleMs?: number
+  /** G4: how long a background job that survives the process keeps its session. */
   maxBackgroundHoldMs?: number
-  /** Global cap; the least recently used idle session is evicted first. */
-  maxSessions?: number
+  /** G4: whether this Provider's session can be resumed after release. */
+  resumable?: boolean
   now?: () => number
   /** Identity written next to the session row; every adapter reports its own Provider id. */
   provider?: string
-  onOpened?: (record: { key: string; provider: string; at: number }) => void
-  onNativeSessionId?: (record: { key: string; provider: string; nativeSessionId: string; at: number }) => void
-  onReleased?: (record: { key: string; provider: string; reason: ProviderSessionReleaseReason; at: number }) => void
+  onOpened?: (record: ProviderSessionOpenRecord) => void
+  onNativeSessionId?: (record: ProviderSessionNativeRecord) => void
+  onReleased?: (record: ProviderSessionReleaseRecord) => void
+}
+
+export interface ProviderSessionOpenRecord {
+  key: string
+  provider: string
+  at: number
+  /** G1: releases name the generation they were opened for, so a late one cannot stop a successor. */
+  generation: number
+}
+
+export interface ProviderSessionNativeRecord extends ProviderSessionOpenRecord {
+  nativeSessionId: string
+}
+
+export interface ProviderSessionReleaseRecord extends ProviderSessionOpenRecord {
+  reason: ProviderSessionReleaseReason
 }
 
 interface Entry<T> {
   key: string
   value: T
   sessionId: string
+  generation: number
   busy: boolean
   backgroundTasks: number
+  backgroundHolds: ProviderBackgroundHold
   openedAt: number
-  lastUsedAt: number
-  backgroundSince?: number
+  /** Last Provider activity: a turn started, ended, or a background job reported progress. */
+  lastActivityAt: number
   idleTimer?: ReturnType<typeof setTimeout>
   close: () => Promise<void> | void
 }
 
-export class ProviderSessionCapExceededError extends Error {
-  constructor() {
-    super('provider_session_cap_exceeded')
-    this.name = 'ProviderSessionCapExceededError'
-  }
-}
-
-const DEFAULT_IDLE_MS = 20 * 60_000
-const DEFAULT_MAX_BACKGROUND_HOLD_MS = 4 * 3_600_000
-const DEFAULT_MAX_SESSIONS = 8
+/** G4: align with the baseline: two minutes when the session can resume, thirty when it cannot. */
+export const SESSION_IDLE_RESUMABLE_MS = 2 * 60_000
+export const SESSION_IDLE_NO_RESUME_MS = 30 * 60_000
+/** G4: the four-hour hold counts from the last Provider activity, not from the task appearing. */
+export const SESSION_BACKGROUND_HOLD_MS = 4 * 3_600_000
 
 /**
- * C1: the daemon's Provider session lifetime. One run is one turn on a session, so a session is
- * reused while its key matches, released when idle, kept while background tasks run (bounded by
- * four hours), and evicted idle-first when the global cap is reached.
+ * C1/G1/G4: the Provider session lifetime, one implementation for every Provider. A session is
+ * reused while its key matches, released when idle (two minutes if it can resume, thirty if not),
+ * kept while background work runs, and never evicted to make room: there is no global cap.
  */
 export class ProviderSessionHost<T> {
   readonly #entries = new Map<string, Entry<T>>()
-  readonly #idleMs: number
+  readonly #resumableIdleMs: number
+  readonly #noResumeIdleMs: number
   readonly #maxBackgroundHoldMs: number
-  readonly #maxSessions: number
+  readonly #resumable: boolean
   readonly #now: () => number
   readonly #provider: string
-  readonly #onOpened?: (record: { key: string; provider: string; at: number }) => void
-  readonly #onNativeSessionId?: (record: { key: string; provider: string; nativeSessionId: string; at: number }) => void
-  readonly #onReleased?: (record: { key: string; provider: string; reason: ProviderSessionReleaseReason; at: number }) => void
+  readonly #onOpened?: (record: ProviderSessionOpenRecord) => void
+  readonly #onNativeSessionId?: (record: ProviderSessionNativeRecord) => void
+  readonly #onReleased?: (record: ProviderSessionReleaseRecord) => void
   // Opening keys reserve their slot before open() yields; aliases share the entry's waiters.
   readonly #opening = new Set<string>()
   readonly #waiters = new Map<string | Entry<T>, Set<() => void>>()
+  #generation = 0
 
   constructor(options: ProviderSessionHostOptions = {}) {
-    this.#idleMs = Math.min(30 * 60_000, Math.max(15 * 60_000, options.idleMs ?? DEFAULT_IDLE_MS))
-    this.#maxBackgroundHoldMs = options.maxBackgroundHoldMs ?? DEFAULT_MAX_BACKGROUND_HOLD_MS
-    this.#maxSessions = Math.max(1, options.maxSessions ?? DEFAULT_MAX_SESSIONS)
+    this.#resumableIdleMs = Math.max(1, options.resumableIdleMs ?? SESSION_IDLE_RESUMABLE_MS)
+    this.#noResumeIdleMs = Math.max(1, options.noResumeIdleMs ?? SESSION_IDLE_NO_RESUME_MS)
+    this.#maxBackgroundHoldMs = Math.max(0, options.maxBackgroundHoldMs ?? SESSION_BACKGROUND_HOLD_MS)
+    this.#resumable = options.resumable ?? true
     this.#now = options.now ?? Date.now
     this.#provider = options.provider ?? 'unknown'
     this.#onOpened = options.onOpened
@@ -90,36 +119,33 @@ export class ProviderSessionHost<T> {
    */
   async acquire(
     key: string,
-    open: () => Promise<{ value: T; sessionId: string; close: () => Promise<void> | void; closed?: boolean }>,
+    open: () => Promise<{ value: T; sessionId: string; close: () => Promise<void> | void }>,
     isClosed?: (entry: { value: T; sessionId: string }) => boolean,
     signal?: AbortSignal
-  ): Promise<{ value: T; sessionId: string; reused: boolean }> {
+  ): Promise<{ value: T; sessionId: string; reused: boolean; generation: number }> {
     for (;;) {
       signal?.throwIfAborted()
       const existing = this.#entries.get(key)
       if (existing) {
         if (isClosed?.(existing)) {
-          await this.release(key, 'error')
+          await this.release(key, 'error', existing.generation)
         } else if (existing.busy) {
           await this.#waitForIdle(existing, signal)
         } else {
           existing.busy = true
-          existing.lastUsedAt = this.#now()
+          existing.lastActivityAt = this.#now()
           this.#clearIdle(existing)
-          return { value: existing.value, sessionId: existing.sessionId, reused: true }
+          return {
+            value: existing.value,
+            sessionId: existing.sessionId,
+            reused: true,
+            generation: existing.generation
+          }
         }
         continue
       }
       if (this.#opening.has(key)) {
         await this.#waitForIdle(key, signal)
-        continue
-      }
-      if (this.#liveSessions() + this.#opening.size >= this.#maxSessions) {
-        const idle = [...new Set(this.#entries.values())]
-          .filter((entry) => !entry.busy && entry.backgroundTasks === 0)
-          .sort((a, b) => a.lastUsedAt - b.lastUsedAt)[0]
-        if (!idle) throw new ProviderSessionCapExceededError()
-        await this.release(idle.key, 'evicted')
         continue
       }
       this.#opening.add(key)
@@ -129,19 +155,22 @@ export class ProviderSessionHost<T> {
           await Promise.resolve().then(opened.close).catch(() => undefined)
           signal.throwIfAborted()
         }
+        this.#generation += 1
         const entry: Entry<T> = {
           key,
           value: opened.value,
           sessionId: opened.sessionId,
+          generation: this.#generation,
           busy: true,
           backgroundTasks: 0,
+          backgroundHolds: {},
           openedAt: this.#now(),
-          lastUsedAt: this.#now(),
+          lastActivityAt: this.#now(),
           close: opened.close
         }
         this.#entries.set(key, entry)
-        this.#onOpened?.({ key, provider: this.#provider, at: entry.openedAt })
-        return { value: entry.value, sessionId: entry.sessionId, reused: false }
+        this.#onOpened?.({ key, provider: this.#provider, at: entry.openedAt, generation: entry.generation })
+        return { value: entry.value, sessionId: entry.sessionId, reused: false, generation: entry.generation }
       } finally {
         this.#opening.delete(key)
         this.#wakeWaiters(key)
@@ -167,39 +196,39 @@ export class ProviderSessionHost<T> {
     if (!entry) return
     entry.busy = false
     this.#wakeWaiters(entry)
-    entry.lastUsedAt = this.#now()
+    entry.lastActivityAt = this.#now()
     if (options.keepForBackground) {
       entry.backgroundTasks = Math.max(1, entry.backgroundTasks)
-      entry.backgroundSince ??= this.#now()
     }
     if (!options.reusable) {
-      await this.release(key, 'error')
+      await this.release(key, 'error', entry.generation)
       return
     }
     this.#scheduleIdle(entry)
   }
 
-  noteBackgroundTasks(key: string, count: number): void {
+  noteBackgroundTasks(key: string, count: number, hold: ProviderBackgroundHold = {}): void {
     const entry = this.#entries.get(key)
     if (!entry) return
     entry.backgroundTasks = Math.max(0, count)
-    if (count > 0) {
-      entry.backgroundSince ??= this.#now()
-      this.#clearIdle(entry)
-      return
-    }
-    entry.backgroundSince = undefined
+    entry.backgroundHolds = count > 0 ? { ...entry.backgroundHolds, ...hold } : {}
+    entry.lastActivityAt = this.#now()
+    if (count > 0) this.#clearIdle(entry)
+    // Provider activity restarts the four-hour budget, so the timer is re-armed either way.
     if (!entry.busy) this.#scheduleIdle(entry)
   }
 
   /** Records the Provider's own session id once the turn established it. */
   noteNativeSessionId(key: string, nativeSessionId: string): void {
-    if (!this.#entries.has(key)) return
+    const entry = this.#entries.get(key)
+    if (!entry) return
+    entry.lastActivityAt = this.#now()
     this.#onNativeSessionId?.({
       key,
       provider: this.#provider,
       nativeSessionId,
-      at: this.#now()
+      at: this.#now(),
+      generation: entry.generation
     })
   }
 
@@ -229,15 +258,20 @@ export class ProviderSessionHost<T> {
     for (const resolve of list) resolve()
   }
 
-  async release(key: string, reason: ProviderSessionReleaseReason): Promise<void> {
+  /**
+   * G1: `generation` names the open this release belongs to. A release derived from an older open
+   * (a timer or an exit event that arrived late) must not stop the session that replaced it.
+   */
+  async release(key: string, reason: ProviderSessionReleaseReason, generation?: number): Promise<void> {
     const entry = this.#entries.get(key)
     if (!entry) return
+    if (generation !== undefined && generation !== entry.generation) return
     // Drop every key (including aliases) that points at this session before closing it.
     for (const [candidate, other] of [...this.#entries]) {
       if (other === entry) this.#entries.delete(candidate)
     }
     this.#clearIdle(entry)
-    this.#onReleased?.({ key, provider: this.#provider, reason, at: this.#now() })
+    this.#onReleased?.({ key, provider: this.#provider, reason, at: this.#now(), generation: entry.generation })
     this.#wakeWaiters(entry)
     try {
       await entry.close()
@@ -247,7 +281,8 @@ export class ProviderSessionHost<T> {
   }
 
   async closeAll(reason: ProviderSessionReleaseReason = 'shutdown'): Promise<void> {
-    await Promise.all([...this.#entries.keys()].map((key) => this.release(key, reason)))
+    const entries = [...new Set(this.#entries.values())]
+    await Promise.all(entries.map((entry) => this.release(entry.key, reason, entry.generation)))
   }
 
   #clearIdle(entry: Entry<T>): void {
@@ -256,18 +291,42 @@ export class ProviderSessionHost<T> {
     entry.idleTimer = undefined
   }
 
+  #idleWindowMs(): number {
+    return this.#resumable ? this.#resumableIdleMs : this.#noResumeIdleMs
+  }
+
   #scheduleIdle(entry: Entry<T>): void {
     this.#clearIdle(entry)
-    const backgroundHeld = entry.backgroundTasks > 0
-    const delay = backgroundHeld
-      ? Math.max(1, (entry.backgroundSince ?? this.#now()) + this.#maxBackgroundHoldMs - this.#now())
-      : this.#idleMs
+    const pinned = entry.backgroundTasks > 0 &&
+      (entry.backgroundHolds.endsWithProcess === true || entry.backgroundHolds.agentListener === true)
+    // G4: an idle thread is unbound from a process that is only being kept for background work, so
+    // the shared session no longer reports it as attached.
+    if (!entry.busy && entry.backgroundTasks > 0) this.#detachIdleAliases(entry)
+    const releaseReason: ProviderSessionReleaseReason = pinned || entry.backgroundTasks === 0
+      ? 'idle'
+      : 'background_expired'
+    const delay = pinned
+      ? this.#idleWindowMs()
+      : entry.backgroundTasks > 0
+        ? Math.max(1, entry.lastActivityAt + this.#maxBackgroundHoldMs - this.#now())
+        : this.#idleWindowMs()
     const timer = setTimeout(() => {
       if (this.#entries.get(entry.key) !== entry) return
-      void this.release(entry.key, backgroundHeld ? 'background_expired' : 'idle')
+      // Pinned work ends with the process, so the decision is re-made instead of expiring it.
+      if (pinned && entry.backgroundTasks > 0 && !entry.busy) {
+        this.#scheduleIdle(entry)
+        return
+      }
+      if (entry.busy) return
+      void this.release(entry.key, releaseReason, entry.generation)
     }, delay)
     timer.unref?.()
     entry.idleTimer = timer
   }
 
+  #detachIdleAliases(entry: Entry<T>): void {
+    for (const [candidate, other] of [...this.#entries]) {
+      if (other === entry && candidate !== entry.key) this.#entries.delete(candidate)
+    }
+  }
 }

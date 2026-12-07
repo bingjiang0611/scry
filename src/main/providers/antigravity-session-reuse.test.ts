@@ -39,7 +39,7 @@ function spawnCount(dir: string): number {
 it('C1: a second turn on the same session reuses one ACP process instead of spawning another', async () => {
   const { dir, binPath } = installFakeAgy()
   process.env.SCRY_AGY_PATH = binPath
-  const host = new ProviderSessionHost<AntigravityProcessSession>({ maxSessions: 4 })
+  const host = new ProviderSessionHost<AntigravityProcessSession>()
   const homeDir = makeTempDir('scry-home-reuse-')
   const cwd = makeTempDir('scry-ws-reuse-')
 
@@ -86,7 +86,7 @@ it('C1: without a session host every turn still owns its own process', async () 
 it('C1: a reused session applies the new turn model on the same process without session/new', async () => {
   const { dir, binPath } = installFakeAgy()
   process.env.SCRY_AGY_PATH = binPath
-  const host = new ProviderSessionHost<AntigravityProcessSession>({ maxSessions: 4 })
+  const host = new ProviderSessionHost<AntigravityProcessSession>()
   const homeDir = makeTempDir('scry-home-model-')
   const cwd = makeTempDir('scry-ws-model-')
   const first = await runAntigravity(
@@ -120,7 +120,7 @@ it('C1: a reused session applies the new turn model on the same process without 
 it('C1: a crashed Provider process is rebuilt for the next turn of the same session', async () => {
   const { dir, binPath } = installFakeAgy()
   process.env.SCRY_AGY_PATH = binPath
-  const host = new ProviderSessionHost<AntigravityProcessSession>({ maxSessions: 4 })
+  const host = new ProviderSessionHost<AntigravityProcessSession>()
   const homeDir = makeTempDir('scry-home-crash-')
   const cwd = makeTempDir('scry-ws-crash-')
   const first = await runAntigravity(
@@ -158,7 +158,6 @@ it('R4: two new conversations in one project both finish', async () => {
   let firstSessionOpen: () => void = () => {}
   const firstOpened = new Promise<void>((resolve) => { firstSessionOpen = resolve })
   const host = new ProviderSessionHost<AntigravityProcessSession>({
-    maxSessions: 4,
     onOpened: (record) => {
       openedKeys.push(record.key)
       firstSessionOpen()

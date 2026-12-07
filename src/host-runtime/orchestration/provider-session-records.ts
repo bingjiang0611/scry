@@ -8,37 +8,84 @@ export interface ProviderSessionRecord {
   /** Empty until the Provider reports its native session id for this process. */
   nativeSessionId?: string
   at: number
+  /** G1: the generation this open was assigned. A release names the generation it belongs to. */
+  generation?: number
 }
 
 /**
- * C1: a session that was opened is a stored fact, so "reused" and "released because idle" are
- * claims the App can check instead of trusting a log line. Rows are never pruned.
+ * C1/G1: a session that was opened is a stored fact, so "reused" and "released because idle" are
+ * claims the App can check instead of trusting a log line. Re-opening the same key starts a new
+ * generation: the released marker is cleared and the previous native id is dropped, because the new
+ * process has not reported one yet. Rows are never pruned.
  */
 export function recordProviderSessionOpened(db: SqliteDb, record: ProviderSessionRecord): void {
+  if (record.generation !== undefined) {
+    db.prepare(
+      `INSERT INTO orch_provider_session
+         (key, provider, session_key, native_session_id, opened_at, last_used_at, released_at, release_reason, generation)
+       VALUES (?, ?, NULL, ?, ?, ?, NULL, NULL, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         last_used_at = excluded.last_used_at,
+         opened_at = excluded.opened_at,
+         native_session_id = excluded.native_session_id,
+         released_at = NULL,
+         release_reason = NULL,
+         generation = excluded.generation`
+    ).run(record.key, record.provider, record.nativeSessionId ?? null, record.at, record.at, record.generation)
+    return
+  }
   db.prepare(
-    `INSERT INTO orch_provider_session (key, provider, session_key, native_session_id, opened_at, last_used_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET last_used_at = excluded.last_used_at`
-  ).run(record.key, record.provider, null, record.nativeSessionId ?? null, record.at, record.at)
+    `INSERT INTO orch_provider_session
+       (key, provider, session_key, native_session_id, opened_at, last_used_at, released_at, release_reason, generation)
+     VALUES (?, ?, NULL, ?, ?, ?, NULL, NULL, 0)
+     ON CONFLICT(key) DO UPDATE SET
+       last_used_at = excluded.last_used_at,
+       opened_at = excluded.opened_at,
+       native_session_id = excluded.native_session_id,
+       released_at = NULL,
+       release_reason = NULL,
+       generation = orch_provider_session.generation + 1`
+  ).run(record.key, record.provider, record.nativeSessionId ?? null, record.at, record.at)
 }
 
-/** The native id arrives after `session/new`; the row must not claim a session it did not open. */
-export function recordProviderSessionNativeId(db: SqliteDb, key: string, nativeSessionId: string): void {
+/**
+ * The native id arrives after `session/new`. G1: a new open writes a new id, but an id reported by an
+ * open this key already replaced must not overwrite the successor's.
+ */
+export function recordProviderSessionNativeId(
+  db: SqliteDb,
+  key: string,
+  nativeSessionId: string,
+  generation?: number
+): void {
+  if (generation === undefined) {
+    db.prepare('UPDATE orch_provider_session SET native_session_id = ? WHERE key = ?').run(nativeSessionId, key)
+    return
+  }
   db.prepare(
-    'UPDATE orch_provider_session SET native_session_id = ? WHERE key = ? AND native_session_id IS NULL'
-  ).run(nativeSessionId, key)
+    'UPDATE orch_provider_session SET native_session_id = ? WHERE key = ? AND generation = ?'
+  ).run(nativeSessionId, key, generation)
 }
 
+/** G1: the release only lands when the row still is the generation that was released. */
 export function recordProviderSessionReleased(
   db: SqliteDb,
   key: string,
   reason: string,
-  at: number
+  at: number,
+  generation?: number
 ): void {
+  if (generation === undefined) {
+    db.prepare(
+      `UPDATE orch_provider_session SET released_at = ?, release_reason = ?, last_used_at = ?
+       WHERE key = ? AND released_at IS NULL`
+    ).run(at, reason, at, key)
+    return
+  }
   db.prepare(
     `UPDATE orch_provider_session SET released_at = ?, release_reason = ?, last_used_at = ?
-     WHERE key = ? AND released_at IS NULL`
-  ).run(at, reason, at, key)
+     WHERE key = ? AND generation = ? AND released_at IS NULL`
+  ).run(at, reason, at, key, generation)
 }
 
 /**
@@ -86,11 +133,13 @@ export interface ProviderSessionRow {
   lastUsedAt: number
   releasedAt: number | null
   releaseReason: string | null
+  generation: number
 }
 
 export function readProviderSessions(db: SqliteDb, limit = 50): ProviderSessionRow[] {
   const rows = db.prepare(
-    `SELECT key, provider, session_key, native_session_id, opened_at, last_used_at, released_at, release_reason
+    `SELECT key, provider, session_key, native_session_id, opened_at, last_used_at, released_at,
+            release_reason, generation
      FROM orch_provider_session ORDER BY opened_at DESC LIMIT ?`
   ).all(Math.max(1, Math.min(500, limit))) as Array<Record<string, unknown>>
   return rows.map((row) => ({
@@ -101,6 +150,7 @@ export function readProviderSessions(db: SqliteDb, limit = 50): ProviderSessionR
     openedAt: Number(row.opened_at),
     lastUsedAt: Number(row.last_used_at),
     releasedAt: row.released_at === null ? null : Number(row.released_at),
-    releaseReason: row.release_reason === null ? null : String(row.release_reason)
+    releaseReason: row.release_reason === null ? null : String(row.release_reason),
+    generation: Number(row.generation ?? 0)
   }))
 }

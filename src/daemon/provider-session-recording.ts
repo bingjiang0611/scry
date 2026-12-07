@@ -24,9 +24,9 @@ import type { AntigravityProcessSession } from '../main/providers/antigravity-se
 export function createProcessSessionObserver(
   getSink: () => Pick<EventSink, 'handle' | 'isWriteIndeterminate'> | undefined
 ): {
-  onOpened: (key: string, provider: string, at: number) => void
-  onNativeSessionId: (key: string, nativeSessionId: string) => void
-  onReleased: (key: string, reason: string, at: number) => void
+  onOpened: (key: string, provider: string, at: number, generation?: number) => void
+  onNativeSessionId: (key: string, nativeSessionId: string, generation?: number) => void
+  onReleased: (key: string, reason: string, at: number, generation?: number) => void
 } {
   const db = () => {
     const sink = getSink()
@@ -34,17 +34,17 @@ export function createProcessSessionObserver(
     return sink.handle.db
   }
   return {
-    onOpened: (key, provider, at) => {
+    onOpened: (key, provider, at, generation) => {
       const live = db()
-      if (live) recordProviderSessionOpened(live, { key, provider, at })
+      if (live) recordProviderSessionOpened(live, { key, provider, at, ...(generation === undefined ? {} : { generation }) })
     },
-    onNativeSessionId: (key, nativeSessionId) => {
+    onNativeSessionId: (key, nativeSessionId, generation) => {
       const live = db()
-      if (live) recordProviderSessionNativeId(live, key, nativeSessionId)
+      if (live) recordProviderSessionNativeId(live, key, nativeSessionId, generation)
     },
-    onReleased: (key, reason, at) => {
+    onReleased: (key, reason, at, generation) => {
       const live = db()
-      if (live) recordProviderSessionReleased(live, key, reason, at)
+      if (live) recordProviderSessionReleased(live, key, reason, at, generation)
     }
   }
 }
@@ -64,11 +64,11 @@ export function createDaemonProviderSessions(
     },
     onNativeSessionId: (record) => {
       const live = db()
-      if (live) recordProviderSessionNativeId(live, record.key, record.nativeSessionId)
+      if (live) recordProviderSessionNativeId(live, record.key, record.nativeSessionId, record.generation)
     },
     onReleased: (record) => {
       const live = db()
-      if (live) recordProviderSessionReleased(live, record.key, record.reason, record.at)
+      if (live) recordProviderSessionReleased(live, record.key, record.reason, record.at, record.generation)
     }
   })
 }
