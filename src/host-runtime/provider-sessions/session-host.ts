@@ -56,6 +56,8 @@ interface Entry<T> {
   sessionId: string
   generation: number
   busy: boolean
+  /** G4: whether releasing this process keeps the conversation reachable. */
+  resumable: boolean
   backgroundTasks: number
   backgroundHolds: ProviderBackgroundHold
   openedAt: number
@@ -162,6 +164,7 @@ export class ProviderSessionHost<T> {
           sessionId: opened.sessionId,
           generation: this.#generation,
           busy: true,
+          resumable: this.#resumable,
           backgroundTasks: 0,
           backgroundHolds: {},
           openedAt: this.#now(),
@@ -190,11 +193,19 @@ export class ProviderSessionHost<T> {
     return true
   }
 
-  /** Marks the turn finished. `reusable: false` releases the process immediately. */
-  async settle(key: string, options: { reusable: boolean; keepForBackground?: boolean }): Promise<void> {
+  /**
+   * Marks the turn finished. `reusable: false` releases the process immediately. `resumable` says
+   * whether this turn's native session can be continued after a release: a run that never got a
+   * native id cannot, so it is kept for the long window instead of losing the conversation.
+   */
+  async settle(
+    key: string,
+    options: { reusable: boolean; keepForBackground?: boolean; resumable?: boolean }
+  ): Promise<void> {
     const entry = this.#entries.get(key)
     if (!entry) return
     entry.busy = false
+    if (options.resumable !== undefined) entry.resumable = options.resumable
     this.#wakeWaiters(entry)
     entry.lastActivityAt = this.#now()
     if (options.keepForBackground) {
@@ -291,8 +302,8 @@ export class ProviderSessionHost<T> {
     entry.idleTimer = undefined
   }
 
-  #idleWindowMs(): number {
-    return this.#resumable ? this.#resumableIdleMs : this.#noResumeIdleMs
+  #idleWindowMs(entry: Entry<T>): number {
+    return entry.resumable ? this.#resumableIdleMs : this.#noResumeIdleMs
   }
 
   #scheduleIdle(entry: Entry<T>): void {
@@ -306,10 +317,10 @@ export class ProviderSessionHost<T> {
       ? 'idle'
       : 'background_expired'
     const delay = pinned
-      ? this.#idleWindowMs()
+      ? this.#idleWindowMs(entry)
       : entry.backgroundTasks > 0
         ? Math.max(1, entry.lastActivityAt + this.#maxBackgroundHoldMs - this.#now())
-        : this.#idleWindowMs()
+        : this.#idleWindowMs(entry)
     const timer = setTimeout(() => {
       if (this.#entries.get(entry.key) !== entry) return
       // Pinned work ends with the process, so the decision is re-made instead of expiring it.
