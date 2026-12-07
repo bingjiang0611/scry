@@ -169,7 +169,6 @@ function buildAuthorityRuntime<
   const { options, fullfsync, checkpointFullfsync, pendingTtlMs, leaseOwner, resolveTurnOrdinal, sink, recovery } = ctx
   let deferredPlan = ctx.deferredPlan
   const { importComplete, resolveImportComplete } = ctx
-  // A3: live-run outcomes read the same committed recorder evidence as startup recovery.
   const findRecorderEvidence = createRecorderEvidenceFinder(options.userDataDir, sink)
   const db = sink.handle.db
 
@@ -251,6 +250,7 @@ function buildAuthorityRuntime<
         grantScope: input.grantScope,
         commandId: input.scopedIntentId,
         detail: input.detail,
+        ...(input.claimMode ? { claimMode: input.claimMode } : {}),
         ...(immediateDispatch ? { immediateDispatch } : {})
       })
       if (res.kind === 'rejected') throw new Error(res.reason)

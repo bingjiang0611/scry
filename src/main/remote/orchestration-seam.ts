@@ -87,7 +87,7 @@ export interface OrchestrationAuthorityHooks {
   outbox(): OrchestrationOutboxGate
   /** Authoritative async submit (durable >16 KiB body written BEFORE SQLite commit). */
   submitAsync(input: {
-    peerCertSHA256: string
+    peerCertSHA256?: string
     grantScope: 'local' | 'remote'
     scopedIntentId: string
     detail?: string
@@ -97,10 +97,11 @@ export interface OrchestrationAuthorityHooks {
   }, indexCommittedIntent: (ledgerRunId: string) => void): Promise<{ runId: string; status: 'recorded' | 'duplicate'; seq: number }>
   /** Authoritative sync submit (non-attachment path, durable >16 KiB body BEFORE commit). */
   submitSync(input: {
-    peerCertSHA256: string
+    peerCertSHA256?: string
     grantScope: 'local' | 'remote'
     scopedIntentId: string
     detail?: string
+    claimMode?: 'immediate' | 'queued'
     immediateDispatch?: OrchestrationImmediateDispatchChecks
   }): { runId: string; status: 'recorded' | 'duplicate'; seq: number }
   hasSubmitReceipt(peerCertSHA256: string, scopedIntentId: string): boolean
