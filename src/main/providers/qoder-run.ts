@@ -173,14 +173,6 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     const openQuery = (promptStream: AsyncIterable<SDKUserMessage>): Query => query({
       prompt: promptStream,
       options: {
-        transport: {
-          create(options: QueryTransportCreateOptions) {
-            const transport = new QoderTaskControlTransport(ProcessTransport.default.create(options))
-            turnSlot.transport = transport
-            taskControl = transport
-            return transport
-          }
-        },
         ...qoderOptions(
           request.cwd,
           request.resume,
@@ -200,6 +192,14 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
           // not ask again.
           permissionAllowEntries(request.sessionPermissionRules?.rules(request.resume) ?? [])
         ),
+        transport: {
+          create(options: QueryTransportCreateOptions) {
+            const transport = new QoderTaskControlTransport(new ProcessTransport(options))
+            turnSlot.transport = transport
+            taskControl = transport
+            return transport
+          }
+        },
         ...(request.model && !request.effort ? { model: request.model.id } : {}),
         ...(request.model && request.effort
           ? {
