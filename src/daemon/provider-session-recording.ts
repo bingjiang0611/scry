@@ -5,6 +5,7 @@ import {
   recordProviderSessionReleased
 } from '../host-runtime/orchestration/provider-session-records'
 import { ProviderSessionHost } from '../host-runtime/provider-sessions/session-host'
+import { providerResumesSession } from '../main/providers/session-capabilities'
 import type { AntigravityProcessSession } from '../main/providers/antigravity-session'
 
 /**
@@ -58,6 +59,9 @@ export function createDaemonProviderSessions(
     return sink.handle.db
   }
   return new ProviderSessionHost<AntigravityProcessSession>({
+    provider: 'antigravity',
+    // G4: the idle window comes from the capability table, not from this file.
+    resumable: providerResumesSession('antigravity'),
     onOpened: (record) => {
       const live = db()
       if (live) recordProviderSessionOpened(live, record)

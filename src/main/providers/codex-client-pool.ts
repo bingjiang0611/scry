@@ -10,18 +10,23 @@ import { codexMcpConfig } from './codex-mcp-config'
 import type { AuthorizedMcpExecution } from './types'
 import { ContinuationIdentityUnavailable, codexContinuationKey } from './continuation-identity'
 import {
-  SESSION_IDLE_DEFAULT_MS,
-  SESSION_POOL_CAP,
-  sessionIdleWindowMs,
-  type SessionLifecycleObserver
-} from './session-pool-policy'
+  ProviderSessionRegistry,
+  type RegistrySession
+} from '../../host-runtime/provider-sessions/session-registry'
+import {
+  SESSION_IDLE_RESUMABLE_MS,
+  SESSION_IDLE_NO_RESUME_MS
+} from '../../host-runtime/provider-sessions/session-registry'
+import { idleWindowFor, type SessionLifecycleObserver } from './session-pool-policy'
+import { providerResumesSession } from './session-capabilities'
 
 /** C1 keeps one lifetime policy for every process-keeping Provider. */
-export const CODEX_IDLE_DEFAULT_MS = SESSION_IDLE_DEFAULT_MS
-export const CODEX_CLIENT_CAP = SESSION_POOL_CAP
+export const CODEX_IDLE_DEFAULT_MS = providerResumesSession('codex')
+  ? SESSION_IDLE_RESUMABLE_MS
+  : SESSION_IDLE_NO_RESUME_MS
 
 export function codexIdleWindowMs(env: Readonly<Record<string, string | undefined>>): number {
-  return sessionIdleWindowMs(env, 'SCRY_CODEX_IDLE_MS')
+  return idleWindowFor('codex', env, 'SCRY_CODEX_IDLE_MS')
 }
 
 /** Released facts, not log lines: the host stores these as the session's lifecycle. */
@@ -29,8 +34,9 @@ export type CodexSessionObserver = SessionLifecycleObserver
 
 /**
  * Codex app-server clients are expensive: one process owns threads, MCP servers and hook state.
- * The pool keeps one client per (cwd, hook trust, MCP, continuation identity, history reader) key,
- * releases it after the C1 idle window, and stays under a hard LRU cap.
+ * The pool keeps one client per (cwd, hook trust, MCP, continuation identity, history reader) key and
+ * leaves reuse and release to the shared session registry, so a Codex session is released for the
+ * same reason as every other Provider's and never evicted to make room.
  */
 export interface CodexClientPool {
   getClient: (
@@ -53,6 +59,13 @@ export interface CodexClientPool {
   ) => Promise<T>
   readonly clientActivity: Map<CodexAppServerClient, number>
   readonly clientActiveRuns: Map<CodexAppServerClient, number>
+  /**
+   * C1: the threads this client's live process already holds. A second turn on a live session starts
+   * from the loaded thread instead of asking the Provider to resume it again; a process that died
+   * starts empty, so the next turn resumes once.
+   */
+  hasLoadedThread: (client: CodexAppServerClient, threadId: string) => boolean
+  noteLoadedThread: (client: CodexAppServerClient, threadId: string) => void
   /** Health is read, not inferred: the pool is the only writer of these fields. */
   health: () => {
     pid: number | undefined
@@ -76,19 +89,26 @@ export function createCodexClientPool(options: {
   isolatedHomePath?: string
   homeDir: string
   sessions?: CodexSessionObserver
-  /** Tests pin the window; production reads the C1 clamp from the environment. */
+  /** Tests pin the window; production reads it from the environment and the capability table. */
   idleWindowMs?: number
-  maxClients?: number
 }): CodexClientPool {
   const { isolatedHomePath, homeDir, sessions } = options
   const CLIENT_IDLE_MS = options.idleWindowMs ?? codexIdleWindowMs(process.env)
-  const CLIENT_CAP = options.maxClients ?? CODEX_CLIENT_CAP
-  const clients = new Map<string, CodexAppServerClient>()
+  // C1: the registry owns reuse, idle release and the recorded reason; this pool owns the process.
+  const registry = new ProviderSessionRegistry<CodexAppServerClient>({
+    provider: 'codex',
+    resumable: providerResumesSession('codex'),
+    resumableIdleMs: CLIENT_IDLE_MS,
+    noResumeIdleMs: CLIENT_IDLE_MS,
+    lifecycle: {
+      onOpened: (record) => sessions?.onOpened?.(record.key, 'codex', record.at, record.generation),
+      onNativeSessionId: (record) => sessions?.onNativeSessionId?.(record.key, record.nativeSessionId, record.generation),
+      onReleased: (record) => sessions?.onReleased?.(record.key, record.reason, record.at, record.generation)
+    }
+  })
 const clientActivity = new Map<CodexAppServerClient, number>()
 /** A5：每个共享 client 上正在进行的 run 数；硬杀只回收计数为 1 的 client。 */
 const clientActiveRuns = new Map<CodexAppServerClient, number>()
-const clientLastUsed = new Map<CodexAppServerClient, number>()
-const clientIdleTimers = new Map<CodexAppServerClient, ReturnType<typeof setTimeout>>()
 // Stdio MCP env files live as long as the pooled client that may (re)start the servers.
 const clientFiles = new Map<CodexAppServerClient, () => void>()
 const releaseClientFiles = (client: CodexAppServerClient): void => {
@@ -128,36 +148,46 @@ const ensureIsolatedHome = (sourceHome: string): ReturnType<typeof createCodexIs
   isolatedSourceHome = sourceHome
   return isolatedHome
 }
-const keyOf = (client: CodexAppServerClient): string | undefined => {
-  for (const [key, cached] of clients) if (cached === client) return key
+/** One set per client object: a restart is a new generation, so the pool drops the old threads. */
+const loadedThreads = new WeakMap<CodexAppServerClient, Set<string>>()
+const forgetLoadedThreads = (client: CodexAppServerClient): void => { loadedThreads.delete(client) }
+const noteLoadedThread = (client: CodexAppServerClient, threadId: string): void => {
+  if (!threadId) return
+  const threads = loadedThreads.get(client) ?? new Set<string>()
+  threads.add(threadId)
+  loadedThreads.set(client, threads)
+}
+const hasLoadedThread = (client: CodexAppServerClient, threadId: string): boolean =>
+  loadedThreads.get(client)?.has(threadId) === true
+const sessionOf = (client: CodexAppServerClient): RegistrySession<CodexAppServerClient> | undefined => {
+  for (const entry of registry.entries()) if (entry.value === client) return entry
   return undefined
 }
-const releaseReason = new WeakMap<CodexAppServerClient, 'idle' | 'lru' | 'dispose'>()
-const evictIdleClients = (protectedClient?: CodexAppServerClient): void => {
-  const unique = [...new Set(clients.values())]
-  if (unique.length <= CLIENT_CAP) return
-  const idle = unique
-    .filter((client) => client !== protectedClient && (clientActivity.get(client) ?? 0) === 0)
-    .sort((left, right) => (clientLastUsed.get(left) ?? 0) - (clientLastUsed.get(right) ?? 0))
-  for (const client of idle.slice(0, Math.max(0, unique.length - CLIENT_CAP))) {
-    releaseReason.set(client, 'lru')
-    void shutdownClient(client)
+/** Ends the pooled process itself. The registry calls this through the session's `close`. */
+const closeClient = async (client: CodexAppServerClient): Promise<void> => {
+  clientActivity.delete(client)
+  clientActiveRuns.delete(client)
+  if (lastClient === client) lastClient = null
+  try {
+    await client.shutdown()
+  } finally {
+    releaseClientFiles(client)
   }
 }
+/** A turn ended: the session is reusable, so the registry owns when it goes away. */
 const scheduleClientShutdown = (client: CodexAppServerClient): void => {
-  const previous = clientIdleTimers.get(client)
-  if (previous) clearTimeout(previous)
-  const timer = setTimeout(() => {
-    clientIdleTimers.delete(client)
-    if ((clientActivity.get(client) ?? 0) > 0) {
-      scheduleClientShutdown(client)
-      return
-    }
-    releaseReason.set(client, 'idle')
-    void shutdownClient(client)
-  }, CLIENT_IDLE_MS)
-  timer.unref()
-  clientIdleTimers.set(client, timer)
+  const entry = sessionOf(client)
+  if (!entry) return
+  void registry.settle(entry, { reusable: true })
+}
+/** An explicit close (failure, shutdown) leaves the registry so no reuse can hand out the corpse. */
+const shutdownClient = async (client: CodexAppServerClient): Promise<void> => {
+  const entry = sessionOf(client)
+  if (!entry) {
+    await closeClient(client)
+    return
+  }
+  await registry.release(entry.key, 'error', entry.generation)
 }
 const getClient = (
   cwd?: string,
@@ -187,14 +217,11 @@ const getClient = (
   }
   const readerKey = historyReader ? createHash('sha256').update(JSON.stringify(historyReader)).digest('hex') : 'none'
   const key = `${cwd ?? ''}\0${trustKey}\0${mcpExecution?.fingerprint ?? 'none'}\0${identity}\0${readerKey}`
-  const existing = clients.get(key)
+  const existing = registry.get(key)
   if (existing) {
-    const timer = clientIdleTimers.get(existing)
-    if (timer) clearTimeout(timer)
-    clientIdleTimers.delete(existing)
-    clientLastUsed.set(existing, Date.now())
-    lastClient = existing
-    return existing
+    registry.begin(existing)
+    lastClient = existing.value
+    return existing.value
   }
   const path = executable()
   if (!path) throw new Error('Codex CLI 未找到')
@@ -241,39 +268,9 @@ const getClient = (
     throw error
   }
   if (mcp.dispose) clientFiles.set(client, mcp.dispose)
-  clients.set(key, client)
-  sessions?.onOpened?.(key, 'codex', Date.now())
-  clientLastUsed.set(client, Date.now())
+  registry.adopt(key, { value: client, sessionId: '', close: () => closeClient(client) })
   lastClient = client
-  evictIdleClients(client)
   return client
-}
-
-const shutdownClient = async (client: CodexAppServerClient): Promise<void> => {
-  const timer = clientIdleTimers.get(client)
-  if (timer) clearTimeout(timer)
-  clientIdleTimers.delete(client)
-  clientActivity.delete(client)
-  clientActiveRuns.delete(client)
-  clientLastUsed.delete(client)
-  let registered = false
-  let keyOfReleasedClient: string | undefined
-  for (const [key, cached] of clients) {
-    if (cached !== client) continue
-    registered = true
-    keyOfReleasedClient = key
-    clients.delete(key)
-  }
-  if (lastClient === client) lastClient = null
-  try {
-    if (registered) await client.shutdown()
-  } finally {
-    releaseClientFiles(client)
-    if (registered) {
-      sessions?.onReleased?.(keyOfReleasedClient ?? '', releaseReason.get(client) ?? 'dispose', Date.now())
-      releaseReason.delete(client)
-    }
-  }
 }
 
 const request = async <T>(
@@ -295,14 +292,14 @@ const request = async <T>(
   } catch (error) {
     lastErrorAt = Date.now()
     lastError = sanitizeMcpAuthError(error)
+    // The process generation failed under this request, so no thread is loaded in it any more.
+    forgetLoadedThreads(client)
     throw error
   } finally {
     const active = Math.max(0, (clientActivity.get(client) ?? 1) - 1)
     if (active > 0) clientActivity.set(client, active)
     else clientActivity.delete(client)
-    clientLastUsed.set(client, Date.now())
     scheduleClientShutdown(client)
-    evictIdleClients()
   }
 }
 
@@ -313,6 +310,8 @@ const request = async <T>(
     request,
     clientActivity,
     clientActiveRuns,
+    hasLoadedThread,
+    noteLoadedThread,
     health: () => ({ pid: lastClient?.pid, lastOkAt, lastErrorAt, lastError, restarts }),
     executable,
     runtimeEnvironment,
@@ -320,11 +319,9 @@ const request = async <T>(
     ensureIsolatedHome,
     isolatedState: () => ({ home: isolatedHome, sourceHome: isolatedSourceHome }),
     recordNativeSession: (client, threadId) => {
-      const key = keyOf(client)
-      if (key) sessions?.onNativeSessionId?.(key, threadId)
+      const entry = sessionOf(client)
+      if (entry) registry.noteNativeSessionId(entry, threadId)
     },
-    closeAll: async () => {
-      for (const client of [...new Set(clients.values())]) await shutdownClient(client)
-    }
+    closeAll: () => registry.closeAll('shutdown')
   }
 }

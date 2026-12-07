@@ -222,7 +222,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     let turnChannel: QoderTurnChannel | undefined
     const sessions = deps.qoderSessions
     const lease = sessions
-      ? sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
+      ? await sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
           turnSlot = slot
           return { query: openQuery(promptStream as AsyncIterable<SDKUserMessage>) }
         })

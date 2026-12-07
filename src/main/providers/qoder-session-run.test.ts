@@ -90,7 +90,7 @@ describe('Qoder kept session in the run path', () => {
     expect(openedKeys).toHaveLength(2)
     expect(native.map((entry) => entry.slice(entry.lastIndexOf(':') + 1))).toEqual(['native-a', 'native-b'])
     await pool.disposeAll()
-    expect(released.map((entry) => entry.slice(entry.lastIndexOf(':') + 1))).toEqual(['dispose', 'dispose'])
+    expect(released.map((entry) => entry.slice(entry.lastIndexOf(':') + 1))).toEqual(['shutdown', 'shutdown'])
   })
 
   it('R3: the second turn of one conversation reuses the same CLI process', async () => {

@@ -23,7 +23,7 @@ function fakeSdk() {
   return { query: query as unknown as Query, close, push: (m: Record<string, unknown>) => { queue.push(m); wake?.(); wake = undefined } }
 }
 
-function fakePool(overrides: { idleMs?: number; cap?: number } = {}) {
+function fakePool(overrides: { idleMs?: number } = {}) {
   const opened: { key: string; sdk: ReturnType<typeof fakeSdk> }[] = []
   const disposed: string[] = []
   const released: { key: string; reason: string }[] = []
@@ -31,7 +31,6 @@ function fakePool(overrides: { idleMs?: number; cap?: number } = {}) {
   const pool = createQoderSessionPool({
     provider: 'qoder_cli',
     idleMs: overrides.idleMs ?? 60_000,
-    cap: overrides.cap ?? 8,
     observer: {
       onReleased: (key, reason) => { released.push({ key, reason }) },
       onNativeSessionId: (key, id) => { native.push({ key, id }) }
@@ -46,20 +45,20 @@ function fakePool(overrides: { idleMs?: number; cap?: number } = {}) {
 }
 
 describe('Qoder kept-session pool', () => {
-  it('reuses one session for a repeated key and opens it once', () => {
+  it('reuses one session for a repeated key and opens it once', async () => {
     const fake = fakePool()
-    const first = fake.pool.acquire('k1', fake.opener('k1'))
-    first.release()
-    const second = fake.pool.acquire('k1', fake.opener('k1'))
+    const first = await fake.pool.acquire('k1', fake.opener('k1'))
+    await first.release()
+    const second = await fake.pool.acquire('k1', fake.opener('k1'))
     expect(second.query).toBe(first.query)
     expect(fake.opened).toHaveLength(1)
     expect(fake.pool.keys()).toEqual(['k1'])
   })
 
-  it('opens a separate session when the key differs, because the key carries the turn options', () => {
+  it('opens a separate session when the key differs, because the key carries the turn options', async () => {
     const fake = fakePool()
-    fake.pool.acquire('k1', fake.opener('k1')).release()
-    fake.pool.acquire('k2', fake.opener('k2')).release()
+    await (await fake.pool.acquire('k1', fake.opener('k1'))).release()
+    await (await fake.pool.acquire('k2', fake.opener('k2'))).release()
     expect(fake.opened.map((entry) => entry.key)).toEqual(['k1', 'k2'])
   })
 
@@ -67,7 +66,7 @@ describe('Qoder kept-session pool', () => {
     vi.useFakeTimers()
     try {
       const fake = fakePool({ idleMs: 1_000 })
-      fake.pool.acquire('k1', fake.opener('k1')).release()
+      await (await fake.pool.acquire('k1', fake.opener('k1'))).release()
       await vi.advanceTimersByTimeAsync(1_000)
       expect(fake.released).toEqual([{ key: 'k1', reason: 'idle' }])
       expect(fake.disposed).toEqual(['k1'])
@@ -78,66 +77,71 @@ describe('Qoder kept-session pool', () => {
     }
   })
 
-  it('reports the native session for the key so the host can bind it', () => {
+  it('reports the native session for the key so the host can bind it', async () => {
     const fake = fakePool()
-    fake.pool.acquire('k1', fake.opener('k1')).recordNativeSession('native-1')
+    const lease = await fake.pool.acquire('k1', fake.opener('k1'))
+    lease.recordNativeSession('native-1')
     expect(fake.native).toEqual([{ key: 'k1', id: 'native-1' }])
   })
 
   it('never evicts a session that is still serving a turn', async () => {
-    const fake = fakePool({ cap: 1 })
-    const busy = fake.pool.acquire('busy', fake.opener('busy'))
+    const fake = fakePool()
+    const busy = await fake.pool.acquire('busy', fake.opener('busy'))
     const turn = busy.beginTurn()
     const parked = turn[Symbol.asyncIterator]().next()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    fake.pool.acquire('new', fake.opener('new')).release()
+    await (await fake.pool.acquire('new', fake.opener('new'))).release()
     expect(fake.pool.keys()).toContain('busy')
     expect(fake.disposed).not.toContain('busy')
     turn.end()
     await parked
+    await busy.release()
     await fake.pool.disposeAll()
   })
 
   it('disposes every session on shutdown and reports the reason', async () => {
     const fake = fakePool()
-    fake.pool.acquire('k1', fake.opener('k1')).release()
-    fake.pool.acquire('k2', fake.opener('k2')).release()
+    await (await fake.pool.acquire('k1', fake.opener('k1'))).release()
+    await (await fake.pool.acquire('k2', fake.opener('k2'))).release()
     await fake.pool.disposeAll()
-    expect(fake.released.map((entry) => entry.reason)).toEqual(['dispose', 'dispose'])
+    expect(fake.released.map((entry) => entry.reason)).toEqual(['shutdown', 'shutdown'])
     expect(fake.disposed.sort()).toEqual(['k1', 'k2'])
     expect(fake.pool.keys()).toEqual([])
   })
 
-  // R12: a crashed process cannot serve the next turn, and a busy key must not be overwritten.
-  it('opens a fresh session after the previous one died', () => {
+  // R12: a crashed process cannot serve the next turn.
+  it('opens a fresh session after the previous one died', async () => {
     const fake = fakePool()
-    const dead = fake.pool.acquire('k1', fake.opener('k1'))
-    dead.release({ dead: true })
-    const next = fake.pool.acquire('k1', fake.opener('k1'))
+    const dead = await fake.pool.acquire('k1', fake.opener('k1'))
+    await dead.release({ dead: true })
+    const next = await fake.pool.acquire('k1', fake.opener('k1'))
     expect(fake.opened).toHaveLength(2)
     expect(next.query).not.toBe(dead.query)
-    expect(fake.released.map((row) => row.reason)).toEqual(['crashed'])
+    expect(fake.released.map((row) => row.reason)).toEqual(['error'])
   })
 
-  it('does not reuse a session that reported the process gone', () => {
+  it('does not reuse a session that reported the process gone', async () => {
     const fake = fakePool()
-    const first = fake.pool.acquire('k1', fake.opener('k1'))
+    const first = await fake.pool.acquire('k1', fake.opener('k1'))
     first.markExited()
-    const second = fake.pool.acquire('k1', fake.opener('k1'))
+    await first.release()
+    const second = await fake.pool.acquire('k1', fake.opener('k1'))
     expect(fake.opened).toHaveLength(2)
     expect(second.query).not.toBe(first.query)
   })
 
-  it('keeps a busy key separate instead of overwriting its live entry', () => {
+  // R4: the second turn of a busy key waits for the running one instead of opening a second process
+  // under the same key, which the SDK cannot serve.
+  it('waits for a busy key instead of opening a second process', async () => {
     const fake = fakePool()
-    const busy = fake.pool.acquire('k1', fake.opener('k1'))
-    const collided = fake.pool.acquire('k1', fake.opener('k1'))
-    expect(fake.opened).toHaveLength(2)
-    expect(collided.query).not.toBe(busy.query)
-    // The old lease still owns its own process: releasing it must not close the new one.
-    busy.release()
-    expect(fake.opened[1]!.sdk.close).not.toHaveBeenCalled()
-    // And reuse takes the idle entry rather than reopening.
-    expect(fake.pool.acquire('k1', fake.opener('k1')).query).toBe(busy.query)
+    const busy = await fake.pool.acquire('k1', fake.opener('k1'))
+    const waiting = fake.pool.acquire('k1', fake.opener('k1'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fake.opened).toHaveLength(1)
+    await busy.release()
+    const second = await waiting
+    expect(second.query).toBe(busy.query)
+    expect(fake.opened).toHaveLength(1)
+    await second.release()
   })
 })
