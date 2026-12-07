@@ -4,6 +4,7 @@ import type { ConversationServiceDeps } from './conversation-service-deps'
 import type { Conversation } from '../shared/conversation'
 import { historyPageBudget } from '../shared/session-history'
 import { conversationSummary, withConversationProjection } from './conversation-summary'
+import { visibleConversationTurns } from '../shared/conversation'
 import { sideChatPage } from './conversation-side-chat'
 
 /**
@@ -35,12 +36,15 @@ export async function readConversationPage(
   }
   const projection = deps.readProjection?.(conversation)
   if (projection === null) throw new Error('找不到对话投影')
+  // G6: the page walks the turns a reader may see; a discarded turn keeps its ordinal but takes no
+  // room in a page, so the window and the cursor below it count the same list.
+  const readable = visibleConversationTurns(conversation)
   const end = beforeOrdinal === undefined
-    ? conversation.turns.length
-    : Math.max(0, Math.min(beforeOrdinal, conversation.turns.length))
+    ? readable.length
+    : Math.max(0, Math.min(beforeOrdinal, readable.length))
   const budget = historyPageBudget(beforeOrdinal !== undefined)
   const start = Math.max(0, end - budget.turns)
-  const window = conversation.turns.slice(start, end)
+  const window = readable.slice(start, end)
   const bodies = await loadPageHistory(deps, conversation, window)
   // D6/G7: the byte budget trims whole turns from the oldest side and always keeps the newest one,
   // so the cursor that follows is the oldest kept turn and the next read neither repeats nor skips.

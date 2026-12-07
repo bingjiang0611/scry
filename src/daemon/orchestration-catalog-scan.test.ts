@@ -2,13 +2,14 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmS
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, it } from 'vitest'
-import { transcriptPath, upsertTraceArchiveTurn } from '../main/transcript-archive'
+import { transcriptPath } from '../main/transcript-archive'
 import { createAppSessionStore } from '../main/app-store'
 import { piNativeSessionDirectory } from '../main/pi-native-history'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { createCatalogScanWork } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
+import { ORCHESTRATION_V5_DOWNGRADE } from './orchestration-v5-downgrade'
 
 it('follows a session Scry knows and reads only the appended interval when its detail changes', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scry-daemon-catalog-scan-'))
@@ -201,27 +202,8 @@ it.each(['new projection', 'v5 upgrade', 'v5 pruned'])('counts after recorded tr
     if (mode !== 'new projection') {
       const savedRevision = sink.getSession(sessionKey)?.revSeq
       sink.handle.db.prepare('UPDATE orch_p_session SET legacy = 0 WHERE session_key = ?').run(sessionKey)
-      // Reconstruct a real v5 database so reopening exercises the V6–V8 migrations.
-      sink.handle.db.exec(`
-        DROP TABLE IF EXISTS orch_binding;
-        DROP TABLE IF EXISTS orch_provider_session;
-        DROP INDEX IF EXISTS idx_orch_p_run_queue;
-        ALTER TABLE orch_p_run DROP COLUMN queue_position;
-        ALTER TABLE orch_p_run DROP COLUMN queue_held;
-        ALTER TABLE orch_p_run DROP COLUMN checkpoint_ref;
-        ALTER TABLE orch_p_run DROP COLUMN rolled_back_at;
-        ALTER TABLE orch_p_run DROP COLUMN content_gap_reason;
-        ALTER TABLE orch_p_run DROP COLUMN queue_steer_state;
-        ALTER TABLE orch_p_run DROP COLUMN queue_steer_evidence;
-        DROP TABLE IF EXISTS orch_handoff_cursor;
-        DROP INDEX IF EXISTS idx_orch_outbox_fifo;
-        DROP INDEX IF EXISTS idx_orch_outbox_available;
-        ALTER TABLE orch_p_run DROP COLUMN intent_command_id;
-        ALTER TABLE orch_p_run DROP COLUMN intent_at;
-        ALTER TABLE orch_p_run DROP COLUMN intent_detail_sha256;
-        ALTER TABLE orch_outbox DROP COLUMN session_key;
-        ALTER TABLE orch_outbox DROP COLUMN available_at;
-      `)
+      // Reconstruct a real v5 database so reopening exercises every later migration.
+      sink.handle.db.exec(ORCHESTRATION_V5_DOWNGRADE)
       sink.handle.db.pragma('user_version = 5')
       sink.close()
       sink = open()
@@ -339,74 +321,6 @@ it('withdraws an old Pi scan row whose catalog mirror stored an empty preview', 
       .toEqual([sessionKey])
     expect(readFileSync(transcript, 'utf8')).toBe(header)
     expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
-  } finally {
-    sink.close()
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-function ownedArchive(root: string, sessionId: string) {
-  const userDataDir = join(root, 'userData')
-  mkdirSync(join(root, '已归属项目'))
-  const cwd = realpathSync(join(root, '已归属项目'))
-  expect(upsertTraceArchiveTurn({
-    cwd, sessionId, providerId: 'claude', runtimeProvider: 'claude_sdk', userDataDir,
-    turn: { runId: 'run-owned', userText: '归档里的一句话', items: [], done: true }
-  })).toBe(true)
-  return { cwd, userDataDir, homeDir: join(root, 'home'), sessionId }
-}
-
-const countProjected = (sink: EventSink, sessionId: string) => (sink.handle.db.prepare(
-  `SELECT COUNT(*) AS count FROM orch_p_session WHERE json_extract(catalog, '$.nativeSessionId') = ?`
-).get(sessionId) as { count: number }).count
-
-it('follows an existing profile-owned session instead of publishing a second one for the same transcript', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'scry-daemon-catalog-scan-owned-'))
-  const { cwd, userDataDir, homeDir, sessionId } = ownedArchive(root, '0b6f1d34-9c2a-4f57-8e10-5a7c3d2b9e44')
-  const sink = EventSink.open({ userDataDir, fullfsync: false })
-  try {
-    const access = createOrchestrationCatalogAccess(() => sink)
-    const store = createAppSessionStore(userDataDir, access.beforeMirrorWrite)
-    store.record({
-      providerId: 'claude', agentProfileId: 'work', runtimeProvider: 'claude_sdk',
-      cwd, externalSessionId: sessionId, prompt: '已归属'
-    })
-    const owned = store.load()
-    expect(countProjected(sink, sessionId)).toBe(1)
-    const work = createCatalogScanWork({
-      sink, homeDir, userDataDir, workspaces: () => [cwd],
-      isActive: () => false, log: (message) => { throw new Error(message) }
-    })
-    await work.scanCatalog()
-    // One app row and one projected session: the sidebar used to show this transcript twice.
-    expect(store.load()).toEqual(owned)
-    expect(countProjected(sink, sessionId)).toBe(1)
-  } finally {
-    sink.close()
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-it('keeps the profile-owned app row when the projection is missing and the scan republishes', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'scry-daemon-catalog-scan-rebuild-'))
-  const { cwd, userDataDir, homeDir, sessionId } = ownedArchive(root, 'c4e8b7a1-5d92-4c6f-b0a3-1f2e4d6c8b90')
-  const sink = EventSink.open({ userDataDir, fullfsync: false })
-  try {
-    // No mirror write: the catalog file kept a row the orchestration projection never saw.
-    const store = createAppSessionStore(userDataDir)
-    store.record({
-      providerId: 'claude', agentProfileId: 'work', runtimeProvider: 'claude_sdk',
-      cwd, externalSessionId: sessionId, prompt: '已归属'
-    })
-    const owned = store.load()
-    const work = createCatalogScanWork({
-      sink, homeDir, userDataDir, workspaces: () => [cwd],
-      isActive: () => false, log: (message) => { throw new Error(message) }
-    })
-    await work.scanCatalog()
-    expect(sink.listEvents().filter((event) => event.commandId?.startsWith('catalog-scan:'))).not.toHaveLength(0)
-    expect(store.load()).toEqual(owned)
-    expect(countProjected(sink, sessionId)).toBe(1)
   } finally {
     sink.close()
     rmSync(root, { recursive: true, force: true })

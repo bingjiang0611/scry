@@ -110,6 +110,29 @@ it('keeps a turn under the per-turn budget whole and keeps the page complete', a
   expect(page.completeness).toBe('complete')
 })
 
+// G6: a discarded turn travels as an optional mark, so a client that knows the field skips it and an
+// older client simply keeps its own paging. A garbage mark is refused: it is neither a turn to show nor
+// one to hide.
+it('carries the discard mark and refuses a malformed one', async () => {
+  const { authority } = await grantedAuthority()
+  const page = (discardedAt?: unknown) => ({
+    turns: [{ userText: 'kept', items: [] }, { userText: 'gone', items: [], ...(discardedAt === undefined ? {} : { discardedAt }) }],
+    offset: 0, totalTurns: 2, hasOlder: false, snapshot: 'marks', source: 'indexed_archive' as const,
+    completeness: 'complete' as const
+  })
+  const gwFor = (value: unknown) => new RemoteGateway({
+    authority, ledger: new SessionLedger({ store: new MemoryLedgerStore() }),
+    historyTurnsPage: { read: async () => page(value) as never }
+  })
+  const marked = await gwFor(50).readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' })
+  expect(marked.turns[1].discardedAt).toBe(50)
+  expect(marked.turns[1].userText).toBe('gone')
+  await expect(gwFor(-1).readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' }))
+    .rejects.toThrow('invalid_history_turns_reply')
+  await expect(gwFor('yesterday').readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' }))
+    .rejects.toThrow('invalid_history_turns_reply')
+})
+
 it('rejects a turn limit above the older-page budget instead of accepting any number', async () => {
   const { authority } = await grantedAuthority()
   const read = vi.fn(async () => ({ turns: [], offset: 0, totalTurns: 0, hasOlder: false, snapshot: 's', source: 'indexed_archive' as const, completeness: 'complete' as const }))

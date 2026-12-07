@@ -15,6 +15,7 @@ import { warmShellEnv } from '../main/claude-locate'
 import { configureRunStageTiming } from '../main/run-stage-timing'
 import { startRun } from '../main/bootstrap/run-execution'
 import { createHostCheckpointService } from './checkpoint-service'
+import { createHostRewind } from './rewind-host'
 import { startWorkspaceRun } from '../main/bootstrap/workspace-start'
 import { SourceControlService } from '../main/source-control/service'
 import { createRemoteHistoryHandlers } from '../main/bootstrap/remote-history'
@@ -150,7 +151,26 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     registeredWorkspaceRun: (runId, cwd) => pipeline.runs.get(runId)?.state.cwd === cwd
   })
 
-  const checkpoints = createHostCheckpointService({ sink: () => userDataAuthority, userDataDir: options.userDataDir, sourceControl, log })
+  const rewind = createHostRewind({
+    userDataDir: options.userDataDir,
+    isPackaged: options.isPackaged,
+    sink: () => userDataAuthority,
+    conversations: () => catalog.conversationStore(),
+    adapter: (provider) => {
+      try { return providers.providerRegistry.get(provider as never) }
+      catch { return undefined }
+    },
+    pump: () => remoteHostService?.controller.pump(),
+    useOutbox: () => remoteHostEnabled(process.env.SCRY_REMOTE_HOST, options.isPackaged),
+    log
+  })
+  const checkpoints = createHostCheckpointService({
+    sink: () => userDataAuthority,
+    userDataDir: options.userDataDir,
+    sourceControl,
+    log,
+    rewindNative: rewind.rewindNative
+  })
 
   const remoteRunIds = new Set<string>()
   const remoteRunLedgerIds = new Map<string, string>()
@@ -283,6 +303,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     orchestration: authority.hooks,
     ...(listHostAdminNotices ? { listHostAdminNotices } : {}),
     readHostMetrics: () => hostMetrics.read('remote'),
+    rewindThread: rewind.rewindThread,
     localEndpoint: daemonLocalEndpoint({
       catalog, workspace, providers, pi, session, history, historyChannels, conversationSend, publishHint, terminal,
       runs: () => pipeline.runs,

@@ -214,7 +214,10 @@ export function mergeSessionTurns(
     usedBytes: 0,
     maxBytes: context?.attachmentBudgetBytes ?? MAX_ARCHIVE_ATTACHMENT_HYDRATE_BYTES
   }
+  // G6: a discarded turn is in the record but not in the conversation. Dropping it here is what makes
+  // the Mac view, the device pages and the handoff agree without each of them knowing about rewind.
   const restoredArchive = (archive?.turns ?? [])
+    .filter((turn) => turn.discardedAt === undefined)
     .map((turn) => restoreTraceArchiveTurn(turn, context, budget, { hydrateAttachments }))
     .map((turn) => ({
       ...turn,

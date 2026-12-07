@@ -1,5 +1,5 @@
 import type { OrchestrationCommand } from './orchestrator-commands'
-import { acceptDecision, makeEvent, stickyReject, type DecisionResult, type OrchestratorReadView } from './orchestrator-handlers'
+import { acceptDecision, makeEffect, makeEvent, stickyReject, type DecisionResult, type OrchestratorReadView } from './orchestrator-handlers'
 import { isTerminalRunLifecycle } from './run-transitions'
 import type { PendingOrchestrationEvent, RunProjectionRow } from './types'
 
@@ -40,9 +40,65 @@ export function decideRunRewind(cmd: Extract<OrchestrationCommand, { type: 'run.
   const discarded = view.listSessionRunsAfter?.(target.sessionKey, target.intentSeq) ?? [target]
   const refusal = rewindRefusalOf(target, discarded)
   if (refusal) return stickyReject(cmd, refusal, { writeReceipt: true })
+  if (cmd.payload.failed) {
+    // G6: the Provider refused, so no turn moved. Recording the refusal is all this pass does, and the
+    // conversation the user sees is still the one they had.
+    return acceptDecision(cmd, [makeEvent(cmd, 0, {
+      type: 'run.rewind_failed',
+      stream: `run:${target.runId}`,
+      sessionKey: target.sessionKey,
+      runId: target.runId,
+      cwd: target.cwd,
+      payload: { runId: target.runId, reason: cmd.payload.failed, failedAt: cmd.at }
+    })], [], { runId: target.runId, native: 'failed' })
+  }
+  const native = cmd.payload.native
+  if (native && cmd.payload.applied !== true) {
+    // G6: the Provider keeps its own conversation, so the discard is not the App's to decide alone.
+    // Only the boundary is recorded here; `applied` reports back after the Provider agreed, and a
+    // Provider that refuses leaves every turn exactly where it was.
+    const fields = { stream: `run:${target.runId}`, sessionKey: target.sessionKey, runId: target.runId, cwd: target.cwd }
+    const requested = makeEvent(cmd, 0, {
+      type: 'run.rewind_requested',
+      ...fields,
+      payload: {
+        runId: target.runId,
+        ...(native.keptNativeTurnId === undefined ? {} : { keptNativeTurnId: native.keptNativeTurnId }),
+        discardedTurns: native.discardedTurns
+      }
+    })
+    const effect = cmd.payload.inline === true ? undefined : makeEffect(cmd, 0, {
+      kind: 'provider.thread.rollback',
+      runId: target.runId,
+      payload: {
+        runId: target.runId,
+        sessionKey: target.sessionKey,
+        provider: native.provider,
+        externalSessionId: native.externalSessionId,
+        ...(native.keptNativeTurnId === undefined ? {} : { keptNativeTurnId: native.keptNativeTurnId }),
+        discardedTurns: native.discardedTurns,
+        requestedAt: cmd.at
+      },
+      state: 'pending'
+    })
+    return acceptDecision(cmd, [requested], effect ? [effect] : [], {
+      runId: target.runId,
+      native: 'requested',
+      ...(ordinal === undefined ? {} : { discardedFromOrdinal: ordinal })
+    })
+  }
   const events: PendingOrchestrationEvent[] = []
+  let discardedRuns = 0
   for (const run of discarded) {
+    discardedRuns += 1
     const fields = { stream: `run:${run.runId}`, sessionKey: run.sessionKey, runId: run.runId, cwd: run.cwd }
+    // G6: first, so a client that already saw the run rolled back also knows the turn is gone. The
+    // row stays in the audit record; the mark is what every reader skips.
+    events.push(makeEvent(cmd, events.length, {
+      type: 'turn.discarded',
+      ...fields,
+      payload: { runId: run.runId, discardedAt: cmd.at, cause: 'rewind' }
+    }))
     // Already ended by its own outcome: the lifecycle is that record, and only the cursor moves.
     if (run.lifecycle !== 'settled' && isTerminalRunLifecycle(run.lifecycle)) continue
     // Never dispatched: the message itself is what the user discarded.
@@ -78,7 +134,7 @@ export function decideRunRewind(cmd: Extract<OrchestrationCommand, { type: 'run.
   }
   return acceptDecision(cmd, events, [], {
     runId: target.runId,
-    discarded: events.length,
+    discarded: discardedRuns,
     ...(ordinal === undefined ? {} : { discardedFromOrdinal: ordinal }),
     ...(target.lifecycle === 'settled' ? { lifecycle: 'rolled_back' as const } : {})
   })

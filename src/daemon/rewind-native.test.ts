@@ -1,0 +1,189 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import type { ConversationLedger } from '../main/conversation-store'
+import type { Conversation } from '../shared/conversation'
+import type { ProviderRewindThreadRequest } from '../main/providers/types'
+import {
+  executeNativeRewind,
+  isControlTurn,
+  nativeBoundaryOf,
+  requestNativeRewind,
+  type RewindNativeDependencies
+} from './rewind-native'
+
+let dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  dirs = []
+  vi.restoreAllMocks()
+})
+
+function command(type: string, commandId: string, payload: Record<string, unknown>, at = 10) {
+  return { type, commandId, actor: 'system', scope: 'system', at, payload, payloadSha256: sha256Hex(canonicalJson(payload)) } as never
+}
+
+/** Two finished turns the Provider knows natively, plus the session key that links them. */
+function fixture(): {
+  sink: EventSink
+  ledger: ConversationLedger
+  conversation: Conversation
+  archiveRunIds: () => string[]
+} {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-rewind-native-'))
+  dirs.push(userData)
+  const sink = EventSink.open({ userDataDir: userData })
+  for (const [index, runId] of ['run-1', 'run-2'].entries()) {
+    sink.execute(command('run.submit', `submit-${runId}`, {
+      runId, sessionKey: 'native-1', provider: 'pi', profile: null, cwd: '/w', promptPreview: runId
+    }))
+    sink.execute(command('run.effect_result', `admit-${runId}`, { runId, step: 'admitted' }))
+    sink.execute(command('run.effect_result', `dispatch-${runId}`, { runId, step: 'dispatched' }))
+    sink.execute(command('run.effect_result', `settle-${runId}`, { runId, step: 'settled' }))
+    void index
+  }
+  sink.handle.db.prepare('UPDATE orch_p_session SET catalog = ? WHERE session_key = ?')
+    .run(JSON.stringify({ nativeSessionId: 'native-1' }), 'native-1')
+  const conversation = {
+    id: 'native-1',
+    revision: 1,
+    turns: [
+      { turnId: 'turn-1', runId: 'run-1', ordinal: 1, userText: 'first', assistantText: 'a1', state: 'done' },
+      { turnId: 'turn-2', runId: 'run-2', ordinal: 2, userText: 'second', assistantText: 'a2', state: 'done' }
+    ]
+  } as unknown as Conversation
+  const ledger = {
+    admission: { run: (_scope: string, body: () => Promise<unknown>) => body() },
+    required: async () => conversation,
+    checked: (value: Conversation) => value,
+    persist: async () => undefined
+  } as unknown as ConversationLedger
+  return { sink, ledger, conversation, archiveRunIds: () => ['run-1', 'run-2'] }
+}
+
+function depsOf(
+  fixtureValue: ReturnType<typeof fixture>,
+  overrides: Partial<RewindNativeDependencies> & { rewind?: (input: ProviderRewindThreadRequest) => Promise<unknown> } = {}
+): RewindNativeDependencies {
+  const discarded: string[] = []
+  return {
+    sink: () => fixtureValue.sink,
+    conversations: () => fixtureValue.ledger,
+    adapter: () => (overrides.rewind
+      ? { rewindThread: { rewind: overrides.rewind } } as never
+      : undefined),
+    userDataDir: '/tmp/unused',
+    readArchive: async () => ({
+      turns: [
+        { runId: 'run-1', providerTurnId: 'p-1', userText: 'first', items: [], done: true, ts: 1 },
+        { runId: 'run-2', providerTurnId: 'p-2', userText: 'second', items: [], done: true, ts: 2 }
+      ]
+    }),
+    discardArchive: async (input) => {
+      discarded.push(...input.runIds)
+      fixtureValue.archiveRunIds = () => []
+      return { failed: 0 }
+    },
+    waiters: new Map(),
+    useOutbox: () => false,
+    now: () => 50
+  }
+}
+
+describe('G6 native rewind: the Provider answers before anything is discarded', () => {
+  it('leaves every turn in place when the Provider refuses', async () => {
+    const fixtureValue = fixture()
+    try {
+      // A Provider that cannot revert this thread says so by name; the host's answer is a refusal.
+      const deps = depsOf(fixtureValue, {
+        rewind: async () => ({ status: 'unsupported', reason: 'thread_not_found' })
+      })
+      const outcome = await requestNativeRewind(deps, 'run-2')
+      expect(outcome).toEqual({ status: 'unsupported', reason: 'thread_not_found' })
+      // The conversation the user sees is the one they had, and no reader was told otherwise.
+      expect(fixtureValue.conversation.turns.map((turn) => turn.discardedAt)).toEqual([undefined, undefined])
+      expect(fixtureValue.sink.getRun('run-2')?.lifecycle).toBe('settled')
+      expect(fixtureValue.sink.listEvents().some((event) => event.type === 'turn.discarded')).toBe(false)
+    } finally { fixtureValue.sink.close() }
+  })
+
+  it('throws and moves nothing when the Provider call fails', async () => {
+    const fixtureValue = fixture()
+    try {
+      const deps = depsOf(fixtureValue, { rewind: async () => { throw new Error('socket closed') } })
+      await expect(executeNativeRewind(deps, 'run-2')).resolves.toEqual({ status: 'failed', reason: 'socket closed' })
+      expect(fixtureValue.conversation.turns.map((turn) => turn.discardedAt)).toEqual([undefined, undefined])
+      expect(fixtureValue.sink.getRun('run-2')?.lifecycle).toBe('settled')
+    } finally { fixtureValue.sink.close() }
+  })
+
+  it('discards from the chosen turn once the Provider agreed', async () => {
+    const fixtureValue = fixture()
+    try {
+      const asked: ProviderRewindThreadRequest[] = []
+      const deps = depsOf(fixtureValue, {
+        rewind: async (input) => { asked.push(input); return { status: 'reverted' } }
+      })
+      const outcome = await requestNativeRewind(deps, 'run-2')
+      expect(outcome).toEqual({ status: 'rewound', discardedFrom: 2 })
+      // The Provider was told which turn stays, not merely how many to drop.
+      expect(asked[0]).toMatchObject({ keptNativeTurnId: 'p-1', discardedTurns: 1, externalSessionId: 'native-1' })
+      expect(fixtureValue.conversation.turns.map((turn) => turn.discardedAt)).toEqual([undefined, 50])
+      expect(fixtureValue.sink.getRun('run-2')?.lifecycle).toBe('rolled_back')
+      const discarded = fixtureValue.sink.listEvents().find((event) => event.type === 'turn.discarded')
+      expect(discarded?.payload).toMatchObject({ runId: 'run-2', cause: 'rewind' })
+    } finally { fixtureValue.sink.close() }
+  })
+
+  it('records the request without queueing an effect this process cannot claim', async () => {
+    const fixtureValue = fixture()
+    try {
+      const deps = depsOf(fixtureValue, { rewind: async () => ({ status: 'reverted' }) })
+      await requestNativeRewind(deps, 'run-2')
+      const requested = fixtureValue.sink.listEvents().find((event) => event.type === 'run.rewind_requested')
+      expect(requested?.payload).toMatchObject({ runId: 'run-2', discardedTurns: 1 })
+      // No dispatcher runs here, so an effect row would wait forever for a claim that never comes.
+      const pending = fixtureValue.sink.handle.db.prepare('SELECT kind FROM orch_outbox').all() as { kind: string }[]
+      expect(pending.filter((row) => row.kind === 'provider.thread.rollback')).toEqual([])
+    } finally { fixtureValue.sink.close() }
+  })
+
+  it('reports a host whose Provider cannot rewind instead of faking the discard', async () => {
+    const fixtureValue = fixture()
+    try {
+      const deps = depsOf(fixtureValue)
+      await expect(requestNativeRewind(deps, 'run-2')).resolves.toEqual({
+        status: 'unsupported',
+        reason: 'rewind_unsupported'
+      })
+      expect(fixtureValue.sink.getRun('run-2')?.lifecycle).toBe('settled')
+    } finally { fixtureValue.sink.close() }
+  })
+})
+
+describe('G6 native rewind boundary', () => {
+  it('counts only the turns after the kept one, ignoring control turns', () => {
+    const turn = (conversationOrdinal: number, userText: string, providerTurnId: string) =>
+      ({ conversationOrdinal, userText, providerTurnId, runId: providerTurnId, items: [], done: true, ts: 1 })
+    const turns = [
+      turn(1, 'first', 'p-1'),
+      turn(2, 'second', 'p-2'),
+      turn(3, '/goal ship it', 'p-3')
+    ]
+    // `/goal` adds no native turn of its own, so reverting by count would drop one turn too many.
+    expect(nativeBoundaryOf(turns, 2)).toEqual({ keptNativeTurnId: 'p-1', discardedTurns: 1 })
+    // Discarding from the first turn keeps nothing, so there is no boundary id to name.
+    expect(nativeBoundaryOf(turns, 1)).toEqual({ discardedTurns: 2 })
+  })
+
+  it('names a slash command as a control turn and a message that starts with / as a real one', () => {
+    expect(isControlTurn({ userText: '/goal ship it' })).toBe(true)
+    expect(isControlTurn({ userText: '  /clear' })).toBe(true)
+    // A path is not a command: the character after the name is `/`, not a separator.
+    expect(isControlTurn({ userText: '/usr/bin is a path' })).toBe(false)
+    expect(isControlTurn({ userText: 'explain /goal' })).toBe(false)
+  })
+})

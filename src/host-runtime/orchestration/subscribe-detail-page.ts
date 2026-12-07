@@ -72,10 +72,12 @@ export function readDetailPage(
   // read scans, so walking to the first user message costs a bounded number of rows per step.
   const budget = historyPageBudget(before !== undefined)
   const scanned = budget.rawTurns + 1
+  // G6: a discarded turn keeps its ordinal and leaves the window, so the `d6:` cursor counts only
+  // turns a reader may see — the same rule the Mac list and the archive pages follow.
   const rows = (before === undefined
-    ? db.prepare('SELECT * FROM orch_p_turn WHERE session_key = ? ORDER BY ordinal DESC LIMIT ?')
+    ? db.prepare('SELECT * FROM orch_p_turn WHERE session_key = ? AND discarded_at IS NULL ORDER BY ordinal DESC LIMIT ?')
       .all(sessionKey, scanned)
-    : db.prepare('SELECT * FROM orch_p_turn WHERE session_key = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT ?')
+    : db.prepare('SELECT * FROM orch_p_turn WHERE session_key = ? AND discarded_at IS NULL AND ordinal < ? ORDER BY ordinal DESC LIMIT ?')
       .all(sessionKey, before, scanned)) as Array<Record<string, unknown>>
 
   const kept: Array<Record<string, unknown>> = []

@@ -74,6 +74,12 @@ export interface TraceArchiveTurn {
   startedAt?: string
   completedAt?: string
   durationMs?: number
+  /**
+   * G6: a turn the user discarded with 倒回对话. The record stays — this is the audit trail — and
+   * every reader skips it, so the conversation the user sees and the conversation the Provider keeps
+   * agree on which turns still exist.
+   */
+  discardedAt?: number
   ts: number
 }
 

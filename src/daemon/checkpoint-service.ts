@@ -4,7 +4,7 @@ import { gitCommand } from '../shared/turn-capture/git-command'
 import { createCheckpointGit } from './checkpoint-git'
 import { isManagedWorktreePath } from '../main/app-store'
 import type { SourceControlService } from '../main/source-control/service'
-import { applyRunRollback, applyRunRewind, recordRunCheckpoint, type CheckpointRecordResult, type CheckpointRestoreResult } from './checkpoint-recorder'
+import { applyRunRollback, recordRunCheckpoint, type CheckpointRecordResult, type CheckpointRestoreResult } from './checkpoint-recorder'
 import { correctSessionHandoffCursor } from './handoff-cursor'
 import { rewindRefusalOf } from '../host-runtime/orchestration/orchestrator-rewind'
 import { checkpointSafetyRef, type CheckpointGit } from './checkpoint-refs'
@@ -27,7 +27,7 @@ export interface CheckpointService {
    * G6: 倒回对话 discards this turn and every later one without touching the worktree. It is not a
    * restore, so it needs no checkpoint and takes no worktree guard — only the conversation moves.
    */
-  rewind(input: { runId: string }): CheckpointRewindResult
+  rewind(input: { runId: string }): Promise<CheckpointRewindResult>
   /**
    * D5: whether this run can still be rolled back, so the App can say why instead of offering a dead
    * button. The answer is the projection's, and the rollback op re-checks it before rewriting anything.
@@ -53,6 +53,16 @@ export function createCheckpointService(deps: {
   git: CheckpointGit
   isManagedWorktree: (cwd: string) => boolean
   withRollbackGuard?: SourceControlService['withCheckpointRollback']
+  /**
+   * G6: the Provider keeps its own conversation, so 倒回对话 is not the App's to decide alone. The
+   * runner names the native boundary, has the Provider revert it through the outbox, and only then
+   * records the discard. Absent means this host cannot rewind natively and the op is refused.
+   */
+  rewindNative?: (runId: string) => Promise<{
+    status: 'rewound' | 'unsupported' | 'failed'
+    reason?: string
+    discardedFrom?: number
+  }>
   now?: () => number
   warn?: (message: string, error: unknown) => void
   maxCheckpoints?: number
@@ -140,7 +150,7 @@ export function createCheckpointService(deps: {
         return { status: 'unavailable', reason: 'checkpoint_restore_failed' }
       }
     },
-    rewind(input) {
+    async rewind(input) {
       const sink = deps.sink()
       if (!sink) return { status: 'unavailable', reason: 'orchestration_unavailable' }
       const run = sink.getRun(input.runId)
@@ -150,12 +160,15 @@ export function createCheckpointService(deps: {
       const refusal = rewindRefusalOf(run, sink.listSessionRunsAfter(run.sessionKey, run.intentSeq))
       if (refusal) return { status: 'unavailable', reason: refusal }
       const discardFromOrdinal = sink.getTurnByRunId(run.runId)?.ordinal
-      const rewound = applyRunRewind(sink, { runId: run.runId }, now())
-      if (rewound.status !== 'rewound') return { status: 'unavailable', reason: rewound.reason }
+      if (!deps.rewindNative) return { status: 'unavailable', reason: 'rewind_unsupported' }
+      // G6: the Provider reverts first. Its refusal is the answer, and nothing has moved yet.
+      const native = await deps.rewindNative(run.runId)
+      if (native.status === 'unsupported') return { status: 'unavailable', reason: native.reason ?? 'rewind_unsupported' }
+      if (native.status === 'failed') return { status: 'unavailable', reason: native.reason ?? 'rewind_failed' }
       // G6: the discarded turns stop counting as handed over. Without this, the next send would treat
       // turns the user just threw away as already delivered to the Provider.
       correctSessionHandoffCursor(sink, run.sessionKey, { ...(discardFromOrdinal === undefined ? {} : { discardFromOrdinal }), at: now() })
-      return { status: 'rewound', discardedFrom: discardFromOrdinal ?? run.intentSeq }
+      return { status: 'rewound', discardedFrom: native.discardedFrom ?? discardFromOrdinal ?? run.intentSeq }
     }
   }
 }
@@ -169,6 +182,7 @@ export function createHostCheckpointService(deps: {
   userDataDir: string
   log: (line: string) => void
   sourceControl: SourceControlService
+  rewindNative?: (runId: string) => ReturnType<NonNullable<Parameters<typeof createCheckpointService>[0]['rewindNative']>>
 }): CheckpointService {
   return createCheckpointService({
     sink: deps.sink,
@@ -178,6 +192,7 @@ export function createHostCheckpointService(deps: {
       git: (args, options) =>
         gitCommand(args, { cwd: options.cwd, ...(options.env ? { env: options.env } : {}), deadline: Date.now() + 20_000 })
     }),
+    ...(deps.rewindNative ? { rewindNative: deps.rewindNative } : {}),
     warn: (message, error) => deps.log(`${message}: ${String(error)}`)
   })
 }

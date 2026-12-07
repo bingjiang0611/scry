@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readConversationPage } from './conversation-read'
 import { HISTORY_PAGE_BUDGET } from '../shared/session-history'
 import type { Conversation, DispatchedConversationTurn } from '../shared/conversation'
+import { visibleConversationTurns } from '../shared/conversation'
 
 /**
  * D6/G7: the unified conversation follows the same baseline budget as every other reader — the
@@ -77,5 +78,21 @@ describe('D6/G7: unified conversation page budget', () => {
     expect(first.turns.length).toBeLessThan(HISTORY_PAGE_BUDGET.first.turns)
     expect(first.turns.at(-1)?.ordinal).toBe(80)
     expect(first.nextBeforeOrdinal).toBe((first.turns[0]?.ordinal ?? 1) - 1)
+  })
+})
+describe('G6: a discarded turn leaves every reader', () => {
+  // The defect this fixes: after 倒回对话 the turn stayed visible in the Mac list, the device pages and
+  // the transcript archive, so the user saw a turn the Provider had already forgotten.
+  it('drops a discarded turn from the page and keeps its neighbours', async () => {
+    const conversation = {
+      id: 'c1',
+      revision: 3,
+      turns: [
+        { turnId: 't1', runId: 'run-1', ordinal: 1, userText: 'keep', assistantText: 'a1', state: 'done' },
+        { turnId: 't2', runId: 'run-2', ordinal: 2, userText: 'discard', assistantText: 'a2', state: 'done', discardedAt: 50 },
+        { turnId: 't3', runId: 'run-3', ordinal: 3, userText: 'also discarded', state: 'running', discardedAt: 50 }
+      ]
+    } as unknown as Conversation
+    expect(visibleConversationTurns(conversation).map((turn) => turn.runId)).toEqual(['run-1'])
   })
 })

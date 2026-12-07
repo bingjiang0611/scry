@@ -6,6 +6,7 @@ import { EventSink } from './event-sink'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import { correctHandoffSynced, readHandoffSynced } from './provider-session-records'
 import { createCheckpointService } from '../../daemon/checkpoint-service'
+import { applyRewindDiscard } from '../../daemon/checkpoint-recorder'
 
 let dirs: string[] = []
 afterEach(() => {
@@ -84,7 +85,7 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
     } finally { handle.close() }
   })
 
-  it('drops the handoff cursor back to the last kept turn', () => {
+  it('drops the handoff cursor back to the last kept turn', async () => {
     const handle = sink()
     try {
       turn(handle, 'run-1')
@@ -97,7 +98,7 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
       correctHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1', syncedThroughOrdinal: 3 })
       expect(readHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(3)
       // The host op, as the App calls it: the rewind and the cursor correction are one answer.
-      const rewound = rewinding(handle).rewind({ runId: 'run-2' })
+      const rewound = await rewinding(handle).rewind({ runId: 'run-2' })
       expect(rewound).toEqual({ status: 'rewound', discardedFrom: 2 })
       // The discarded turns cannot stay "synced": the next handoff would skip them.
       expect(readHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(1)
@@ -105,7 +106,7 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
   })
   // A turn that failed on its own keeps its lifecycle, so the projection alone would still answer with
   // its ordinal. The discarded boundary is what makes the cursor honest.
-  it('drops the cursor past a later turn that failed on its own', () => {
+  it('drops the cursor past a later turn that failed on its own', async () => {
     const handle = sink()
     try {
       turn(handle, 'run-1')
@@ -118,7 +119,7 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
       handle.handle.db.prepare('UPDATE orch_p_session SET catalog = ? WHERE session_key = ?')
         .run(JSON.stringify({ nativeSessionId: 'native-1' }), 'native-1')
       correctHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1', syncedThroughOrdinal: 3 })
-      expect(rewinding(handle).rewind({ runId: 'run-2' })).toEqual({ status: 'rewound', discardedFrom: 2 })
+      await expect(rewinding(handle).rewind({ runId: 'run-2' })).resolves.toEqual({ status: 'rewound', discardedFrom: 2 })
       expect(handle.getRun('run-3')).toMatchObject({ lifecycle: 'failed', rolledBackAt: null })
       expect(readHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(1)
     } finally { handle.close() }
@@ -156,6 +157,14 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
  */
 function rewinding(handle: EventSink): ReturnType<typeof createCheckpointService> {
   return createCheckpointService({
+    // G6: a rewind reaches the Provider first. This stand-in agrees and then records the discard, which
+    // is exactly what the host runner does after `thread/revert` returns.
+    rewindNative: async (runId) => {
+      const decided = applyRewindDiscard(handle, { runId, at: 50 })
+      return decided.status === 'rewound'
+        ? { status: 'rewound' as const, discardedFrom: handle.getTurnByRunId(runId)?.ordinal ?? 0 }
+        : { status: 'failed' as const, reason: decided.reason }
+    },
     sink: () => handle,
     git: {
       writeTree: async () => 'tree', updateRef: async () => {}, readRef: async () => undefined,

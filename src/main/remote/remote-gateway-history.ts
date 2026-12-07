@@ -133,6 +133,11 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
       (before !== undefined && before > result.totalTurns)) {
     throw new RemoteGatewayError('invalid_history_turns_reply')
   }
+  // G6: the discard mark travels as an optional field. A malformed one is a corrupt reply, not a turn a
+  // device should show, so it is refused here rather than rendered.
+  if (result.turns.some((turn) => turn.discardedAt !== undefined && (!Number.isSafeInteger(turn.discardedAt) || turn.discardedAt < 0))) {
+    throw new RemoteGatewayError('invalid_history_turns_reply')
+  }
   if (query.snapshot !== undefined && result.snapshot !== query.snapshot) throw new RemoteGatewayError('history_snapshot_changed')
   if (result.hasOlder !== (result.offset > 0) ||
       !['partial', 'complete'].includes(result.completeness) ||

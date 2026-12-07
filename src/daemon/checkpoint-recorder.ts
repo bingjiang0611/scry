@@ -48,22 +48,70 @@ export async function recordRunCheckpoint(
 }
 
 /**
- * G6: discarding the turn and everything after it. Refused before anything is rewritten when a later
- * run is still live: the same rule the decision applies, checked here so the refusal arrives while the
- * worktree is still untouched.
+ * G6: the first half of a native rewind — the boundary the Provider must revert to. Nothing moves in
+ * the App's own record until the effect reports `applied`, so a Provider that cannot revert leaves the
+ * conversation exactly as the user had it.
  */
-export function applyRunRewind(
-  sink: EventSink | undefined,
-  input: { runId: string },
+export function applyRewindRequest(
+  sink: EventSink,
+  input: {
+    runId: string
+    plan: { keptNativeTurnId?: string; discardedTurns: number; provider: string; externalSessionId: string }
+    /** No dispatcher in this process, so the caller executes the Provider call itself. */
+    inline?: boolean
+  },
   now: number
+): { status: 'requested' } | { status: 'failed'; reason: string } {
+  if (sink.isWriteIndeterminate()) return { status: 'failed', reason: 'orchestration_write_indeterminate' }
+  const result = submit(sink, {
+    type: 'run.rewind',
+    commandId: `rewind:${input.runId}:${now}`,
+    at: now,
+    payload: {
+      runId: input.runId,
+      ...(input.inline ? { inline: true as const } : {}),
+      native: {
+        ...(input.plan.keptNativeTurnId === undefined ? {} : { keptNativeTurnId: input.plan.keptNativeTurnId }),
+        discardedTurns: input.plan.discardedTurns,
+        provider: input.plan.provider,
+        externalSessionId: input.plan.externalSessionId
+      }
+    }
+  })
+  return result.ok ? { status: 'requested' } : { status: 'failed', reason: result.reason ?? 'rewind_rejected' }
+}
+
+/**
+ * G6: the Provider refused or could not revert. Nothing was discarded, so the conversation and every
+ * turn stay exactly as they were; this event is the only record, and the UI reports the refusal.
+ */
+export function applyRewindFailure(sink: EventSink | undefined, input: { runId: string; reason: string; at: number }): void {
+  if (!sink || sink.isWriteIndeterminate()) return
+  const run = sink.getRun(input.runId)
+  if (!run?.sessionKey) return
+  submit(sink, {
+    type: 'run.rewind',
+    commandId: `rewind-failed:${input.runId}:${input.at}`,
+    at: input.at,
+    payload: { runId: input.runId, failed: input.reason }
+  })
+}
+
+/**
+ * G6: the second half of a native rewind. The Provider already forgot the turns; this is the record
+ * that they are gone, and it is idempotent so a retried effect settles to the same conversation.
+ */
+export function applyRewindDiscard(
+  sink: EventSink | undefined,
+  input: { runId: string; at: number }
 ): { status: 'rewound' } | { status: 'unavailable'; reason: string } {
   if (!sink) return { status: 'unavailable', reason: 'orchestration_unavailable' }
   if (sink.isWriteIndeterminate()) return { status: 'unavailable', reason: 'orchestration_write_indeterminate' }
   const result = submit(sink, {
     type: 'run.rewind',
-    commandId: `rewind:${input.runId}:${now}`,
-    at: now,
-    payload: { runId: input.runId }
+    commandId: `rewind-applied:${input.runId}:${input.at}`,
+    at: input.at,
+    payload: { runId: input.runId, applied: true }
   })
   return result.ok ? { status: 'rewound' } : { status: 'unavailable', reason: result.reason ?? 'rewind_rejected' }
 }

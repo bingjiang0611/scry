@@ -61,6 +61,7 @@ export function mapTurnRow(row: Record<string, unknown>): TurnProjectionRow {
     recoveredAt: row.recovered_at === null ? null : Number(row.recovered_at),
     contentRef: (row.content_ref as string | null) ?? null,
     evidence: parseJson<string[]>(row.evidence as string | null),
+    discardedAt: row.discarded_at === null || row.discarded_at === undefined ? null : Number(row.discarded_at),
     revSeq: Number(row.rev_seq),
     author: String(row.author) as TurnAuthor
   }

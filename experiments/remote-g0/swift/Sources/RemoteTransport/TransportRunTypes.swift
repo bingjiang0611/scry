@@ -176,10 +176,13 @@ extension G0Transport {
   // `runId` is the Scry run id on structured turn pages (nil for transcript-only
   // turns, legacy snapshots and older hosts). It lets a device recognize its own
   // archived run; it is never derived from prompt text.
+  // G6: `discardedAt` marks a turn 倒回对话 removed. It is optional and additive, so a host that predates
+  // it sends nothing and an older client ignores the key; a client that knows it skips the turn.
   public struct RunHistoryTurn: Sendable, Equatable, Codable {
     public let runId: String?; public let userText: String; public let items: [RunHistoryChunk]
-    public init(runId: String? = nil, userText: String, items: [RunHistoryChunk]) {
-      self.runId = runId; self.userText = userText; self.items = items
+    public let discardedAt: Int?
+    public init(runId: String? = nil, userText: String, items: [RunHistoryChunk], discardedAt: Int? = nil) {
+      self.runId = runId; self.userText = userText; self.items = items; self.discardedAt = discardedAt
     }
   }
   // A single chunk of the assistant's REAL streamed output content (masked +
@@ -219,8 +222,12 @@ extension G0Transport {
       self.turns = turns; self.offset = offset; self.totalTurns = totalTurns; self.hasOlder = hasOlder
       self.snapshot = snapshot; self.source = source; self.completeness = completeness; self.sourceWarning = sourceWarning
     }
+    /// G6: what the transcript actually shows. A discarded turn keeps its slot on the wire so the host's
+    /// offsets stay stable, and every reader paints only the turns the conversation still has.
+    public var visibleTurns: [RunHistoryTurn] { turns.filter { $0.discardedAt == nil } }
     public func validate() throws {
       guard offset >= 0, totalTurns >= offset, turns.count <= totalTurns - offset,
+            !turns.contains(where: { ($0.discardedAt ?? 0) < 0 }),
             hasOlder == (offset > 0), !snapshot.isEmpty, snapshot.utf8.count <= Self.maxHistorySnapshotBytes,
             ["active_memory", "indexed_archive", "index_rebuild", "monolithic", "claude_transcript", "pi_native"].contains(source),
             sourceWarning == nil || sourceWarning == "native_unavailable",

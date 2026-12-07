@@ -95,6 +95,7 @@ interface ConversationTurnBase {
   bindingId: string
   items: ConversationItemRef[]
   archive?: ConversationArchiveRef
+  discardedAt?: number
 }
 
 export interface ImportedConversationTurn extends ConversationTurnBase {
@@ -122,6 +123,10 @@ export interface OmittedItemRange {
 }
 
 export type ConversationTurn = ImportedConversationTurn | DispatchedConversationTurn
+
+export function visibleConversationTurns(conversation: Pick<Conversation, 'turns'>): ConversationTurn[] {
+  return conversation.turns.filter((turn) => turn.discardedAt === undefined)
+}
 
 export interface ConversationDeletionResult extends Omit<DeleteSessionResult, 'deleted'> {
   deleted: string[]

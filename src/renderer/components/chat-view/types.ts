@@ -105,6 +105,8 @@ export interface ChatViewProps {
   onForkTurn?: (turn: Turn) => Promise<void>
   forkableRunIds?: ReadonlySet<string>
   /** G6: whether the host can serve a rewind at all; each turn still decides from its own boundary. */
+  /** G6: the Provider answer before the entry is offered, per turn: a native revert or nothing. */
+  rewindRunIds?: ReadonlySet<string>
   rewindAvailable?: boolean
   /** G6: a rewind is refused while a run is live, so the entry says why instead of disappearing. */
   rewindBusy?: boolean
