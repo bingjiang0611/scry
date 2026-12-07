@@ -195,7 +195,8 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
       const traceDeltas = focus && focus.runId === activeRun?.runId ? focus.events : []
       setTurns((prev) => {
         if (cached) clearSessionTurns(prev, clearedRuns.current)
-        return restoreSessionTurns(prev, sessionId, parsed, activeRun, options.page, traceDeltas, lifecycleDeltas, clearedRuns.current)
+        return restoreSessionTurns(prev, sessionId, parsed, activeRun, options.page, traceDeltas, lifecycleDeltas, clearedRuns.current,
+          cached ? null : options.activeRun?.runId ?? null)
       })
       setSelected(null)
       setPendingQuestions(runtimeState.pendingQuestions)

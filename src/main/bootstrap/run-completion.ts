@@ -147,6 +147,7 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
       prompt: displayPrompt
     })
   } catch (error) {
+    console.warn('[scry] terminal catalog update failed:', runId, error)
     renderer.send('agent:error', {
       runId,
       message: `${terminalOutcomeLabel(completionStatus)}，但会话 catalog 更新失败：${String((error as Error).message)}`,

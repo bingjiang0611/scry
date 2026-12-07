@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { freePort, waitForTarget, connectCdp, rendererEvaluator } from './electron-security-cdp.mjs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -294,6 +294,10 @@ try {
   failed = true
   // Keep the primary assertion and App logs visible even if cleanup independently fails.
   console.error('[scry] smoke failure:', error, stderr.slice(-8000))
+  // The daemon writes its own stderr to userData; without it a daemon-side failure shows only as an App symptom.
+  let daemonLog = ''
+  try { daemonLog = readFileSync(join(temp, 'userData', 'logs', 'daemon.log'), 'utf8') } catch { /* daemon never started */ }
+  if (daemonLog) console.error('[scry] daemon log tail:\n' + daemonLog.slice(-8000))
   throw error
 } finally {
   try { await stopOwnedDaemonApp(child, join(temp, 'userData')) } catch (error) {
