@@ -13,15 +13,14 @@ export type ProviderSessionReleaseReason =
   | 'background_expired'
 
 /**
- * G4: how a background job holds its session. A job that ends with the process (a child command, an
- * agent-started server) is never expired: closing the session would kill it. A job that outlives the
- * process is expired four hours after the last Provider activity.
+ * G4: how a background job holds its session. A job that ends with the process (a child command, the
+ * listening server the agent started — the session process owns it) is never expired: closing the
+ * session would kill it. A job that outlives the process is expired four hours after the last
+ * Provider activity.
  */
 export interface ProviderBackgroundHold {
   /** The work dies with the process, so the four-hour limit cannot apply to it. */
   endsWithProcess?: boolean
-  /** A listening server the agent started; the session process owns it. */
-  agentListener?: boolean
 }
 
 export interface ProviderSessionOpenRecord {
@@ -290,8 +289,7 @@ export class ProviderSessionRegistry<T> {
 
   #scheduleIdle(entry: RegistrySession<T>, idleOverrideMs?: number): void {
     this.#clearIdle(entry)
-    const pinned = entry.backgroundTasks > 0 &&
-      (entry.backgroundHolds.endsWithProcess === true || entry.backgroundHolds.agentListener === true)
+    const pinned = entry.backgroundTasks > 0 && entry.backgroundHolds.endsWithProcess === true
     // G4: an idle thread is unbound from a process that is only kept for background work, so the
     // shared session no longer holds a key whose turn already ended.
     if (!entry.busy && entry.backgroundTasks > 0) this.#detachIdleAliases(entry)
