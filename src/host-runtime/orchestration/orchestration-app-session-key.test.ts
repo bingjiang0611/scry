@@ -43,6 +43,41 @@ it('B3: binding a fresh native session allocates a distinct App session key', ()
   }
 })
 
+it('B3: binds the App run key before the Provider reports a native session', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-early-app-session-key-'))
+  const sink = EventSink.open({ userDataDir, checkpointIntervalMs: 0 })
+  try {
+    const submitted = {
+      runId: 'run-early-binding', sessionKey: null, cwd: '/tmp/工作区', provider: 'codex', profile: null,
+      claimMode: 'immediate' as const, dispatchImmediately: true, promptPreview: 'hello'
+    }
+    expect(sink.execute({
+      type: 'run.submit', commandId: 'submit-early-binding', actor: 'system', scope: 'local', at: 1,
+      payload: submitted, payloadSha256: sha256Hex(canonicalJson(submitted))
+    }).kind).toBe('accepted')
+    const appBound = { runId: submitted.runId, step: 'session_bound' as const, catalogRunId: 'app-run-key' }
+    expect(sink.execute({
+      type: 'run.effect_result', commandId: 'bind-app-session', actor: 'effect:bind', scope: 'system', at: 2,
+      payload: appBound, payloadSha256: sha256Hex(canonicalJson(appBound))
+    }).kind).toBe('accepted')
+    expect(sink.getRun(submitted.runId)?.sessionKey).toBe('app-run-key')
+
+    const nativeBound = {
+      runId: submitted.runId, step: 'session_bound' as const, catalogRunId: 'app-run-key',
+      nativeSessionId: 'native-later', attachNative: true as const
+    }
+    expect(sink.execute({
+      type: 'run.effect_result', commandId: 'bind-native-session', actor: 'effect:bind', scope: 'system', at: 3,
+      payload: nativeBound, payloadSha256: sha256Hex(canonicalJson(nativeBound))
+    }).kind).toBe('accepted')
+    expect(sink.getRun(submitted.runId)?.sessionKey).toBe('app-run-key')
+    expect(sink.listEvents().filter((event) => event.type === 'turn.began')).toHaveLength(1)
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
 it('B3: immediate and queued resumes of the same native session share one App key', async () => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'scry-app-queue-key-'))
   const workspace = join(userDataDir, 'workspace')

@@ -284,9 +284,8 @@ export function decideRunEffectResult(
       const existing = identity ? view.getNativeSession?.(identity) ??
         (p.catalogRunId ? view.getNativeSession?.({ ...identity, sessionId: p.catalogRunId }) : undefined) : undefined
       const attach = identity && (!existing?.activeRunId || existing.activeRunId === run.runId)
-      const sessionKey = attach
-        ? run.sessionKey ?? existing?.sessionKey ?? scopedNativeSessionKey(identity)
-        : run.sessionKey
+      const sessionKey = run.sessionKey ?? existing?.sessionKey ?? p.catalogRunId ??
+        (identity ? scopedNativeSessionKey(identity) : null)
       events.push(
         makeEvent(cmd, 0, {
           ...common,
@@ -299,7 +298,7 @@ export function decideRunEffectResult(
           }
         })
       )
-      if (attach && sessionKey && !run.sessionKey) {
+      if (sessionKey && !run.sessionKey) {
         events.push(makeEvent(cmd, 1, {
           type: 'turn.began', stream: `session:${sessionKey}`, runId: run.runId, sessionKey, cwd: run.cwd,
           payload: {
