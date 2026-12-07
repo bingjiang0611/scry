@@ -67,7 +67,7 @@ it('G5: forwards the top-level background-loss hook instead of dropping it', asy
     now: () => 1_000,
     onBackgroundLost: (record) => { lost.push(`${record.key}:${record.taskIds.join(',')}`) }
   })
-  await host.acquire('k1', async () => ({ value: { name: 'a' }, close: () => {} }))
+  await host.acquire('k1', async () => ({ value: { name: 'a' }, sessionId: 'native-a', close: () => {} }))
   host.noteBackgroundTasks('k1', ['t1'])
   await host.release('k1', 'idle')
   expect(lost).toEqual(['k1:t1'])
