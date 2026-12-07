@@ -139,14 +139,20 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
       (result.completeness === 'complete' && (result.hasOlder || before !== undefined && before < result.totalTurns || result.source === 'active_memory'))) {
     throw new RemoteGatewayError('invalid_history_turns_reply')
   }
-  // D6/G7: a turn carries at most the page's own item budget, and one page carries at most its item
-  // and byte budget. Only whole older turns are dropped, and the shifted cursor keeps every omitted
-  // turn retrievable; a single turn larger than the frame cap stays an honest capacity error.
-  result = { ...result, turns: result.turns.map((turn) => turn.items.length > budget.itemsPerTurn
-    ? { ...turn, items: turn.items.slice(0, budget.itemsPerTurn) }
-    : turn) }
+  // D6/G7: a page with a user turn is bounded by the per-turn item budget (`turnItems`); the smaller
+  // `itemsWithoutTurn` applies only to a page that holds no user turn. A turn larger than the budget
+  // is cut and says so, so a truncated turn never arrives marked complete.
+  const hasUserTurn = result.turns.some((turn) => turn.userText.length > 0)
+  const itemBudget = hasUserTurn ? budget.turnItems : budget.itemsWithoutTurn
+  let truncatedItems = false
+  result = { ...result, turns: result.turns.map((turn) => {
+    if (turn.items.length <= budget.turnItems) return turn
+    truncatedItems = true
+    return { ...turn, items: turn.items.slice(0, budget.turnItems), itemsTruncated: true as const }
+  }) }
+  if (truncatedItems) result = { ...result, completeness: 'partial' }
   const exceedsBudget = (page: RemoteHistoryTurnsPage, bytes = Buffer.byteLength(JSON.stringify(page), 'utf8')): boolean =>
-    page.turns.reduce((total, turn) => total + turn.items.length, 0) > budget.items || bytes > budget.bytes
+    page.turns.reduce((total, turn) => total + turn.items.length, 0) > itemBudget || bytes > budget.bytes
   while (result.turns.length > 1 && (exceedsBudget(result) || Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_HISTORY_RESPONSE_BYTES)) {
     result = { ...result, turns: result.turns.slice(1), offset: result.offset + 1, hasOlder: true, completeness: 'partial' }
   }

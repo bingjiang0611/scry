@@ -74,9 +74,15 @@ describe('D6: detail snapshot paging', () => {
     } finally { close() }
   })
 
-  // D6/G7: the first page is the baseline's 10 turns; an older page carries 40 and may read at most
-  // 300 raw turns, so a cursor walk cannot turn into an unbounded scan.
-  it('第一页 10 轮，更早的页最多 40 轮并受 300 原始轮次约束', () => {
+  // D6/G7: the first page is the baseline's 10 turns; an older page carries 40. 基准里「原始 300 轮」限的是
+  // 一次读取扫描的行数，Scry 一行一轮，所以它只会宽于页轮数，不会成为瓶颈。
+  it('第一页 10 轮，更早的页 40 轮，预算表与基准参数一致', () => {
+    expect(HISTORY_PAGE_BUDGET.first).toMatchObject({ turns: 10, itemsWithoutTurn: 75, turnItems: 500, bytes: 1024 * 1024 })
+    expect(HISTORY_PAGE_BUDGET.older).toMatchObject({ turns: 40, itemsWithoutTurn: 150, turnItems: 1_000, rawTurns: 300, bytes: 2 * 1024 * 1024 })
+    // 原始轮次上限宽于一页：它不会把一页挤成半页。
+    for (const budget of [HISTORY_PAGE_BUDGET.first, HISTORY_PAGE_BUDGET.older]) {
+      expect(budget.rawTurns).toBeGreaterThanOrEqual(budget.turns)
+    }
     const { db, close } = dbWithTurns(HISTORY_PAGE_BUDGET.older.rawTurns + 120)
     try {
       const first = readDetailPage(db, 's1')

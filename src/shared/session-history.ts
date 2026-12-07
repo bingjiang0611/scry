@@ -2,14 +2,14 @@ import type { AgentInputAttachment } from './runtime'
 import type { ActiveRun, TraceEvent } from './trace'
 
 export const HISTORY_PAGE_BUDGET = {
-  first: { turns: 10, items: 75, itemsPerTurn: 500, bytes: 1024 * 1024, rawTurns: 40 },
-  older: { turns: 40, items: 150, itemsPerTurn: 1_000, bytes: 2 * 1024 * 1024, rawTurns: 300 }
+  first: { turns: 10, itemsWithoutTurn: 75, turnItems: 500, bytes: 1024 * 1024, rawTurns: 150 },
+  older: { turns: 40, itemsWithoutTurn: 150, turnItems: 1_000, bytes: 2 * 1024 * 1024, rawTurns: 300 }
 } as const
 
 export interface HistoryPageBudget {
   turns: number
-  items: number
-  itemsPerTurn: number
+  itemsWithoutTurn: number
+  turnItems: number
   bytes: number
   rawTurns: number
 }

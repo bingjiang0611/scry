@@ -40,13 +40,13 @@ export function readDetailPage(
 ): DetailPage {
   const before = decodeDetailCursor(cursor)
   // D6/G7: the position decides the budget. The first page is the newest 10 turns / 1 MiB so a long
-  // session answers quickly; every page below it carries 40 turns / 2 MiB and reads at most 300 raw
-  // turns, so walking to the first user message costs a bounded number of rows per step.
+  // session answers quickly; a page below it carries 40 turns / 2 MiB. `rawTurns` bounds the rows one
+  // read scans, so walking to the first user message costs a bounded number of rows per step.
   const budget = historyPageBudget(before !== undefined)
-  const scanned = Math.min(budget.rawTurns, budget.turns) + 1
+  const scanned = budget.rawTurns + 1
   const rows = (before === undefined
     ? db.prepare('SELECT * FROM orch_p_turn WHERE session_key = ? ORDER BY ordinal DESC LIMIT ?')
-      .all(sessionKey, budget.turns + 1)
+      .all(sessionKey, scanned)
     : db.prepare('SELECT * FROM orch_p_turn WHERE session_key = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT ?')
       .all(sessionKey, before, scanned)) as Array<Record<string, unknown>>
 

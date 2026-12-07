@@ -1,0 +1,217 @@
+import { spawn } from 'node:child_process'
+import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import electron from 'electron'
+import { stopOwnedApp } from './owned-app-processes.mjs'
+import { stopFixtureDaemon } from './b4v/fixture.mjs'
+
+// 真实 Provider 的「从这里倒回对话」验收：run after `npm run build`.
+// 两轮真实对话 → 在第二轮上倒回（真实界面入口）→ 宿主把交接游标退回到保留的那一轮 → 再发一轮，
+// 同一会话照常结算。它不在默认 smoke 门禁里：真实轮次会消耗 Provider 额度。
+//
+// 隔离：临时 HOME（只复制 Provider 的登录文件，不回写）、临时 userData、临时的临时 Git 工作区。
+const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const entry = join(root, 'out/main/index.js')
+await access(entry)
+const temp = await realpath(await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'scry-rewind-')))
+const evidenceDir = process.env.SCRY_REWIND_EVIDENCE ?? ''
+const providerId = process.env.SCRY_SMOKE_PROVIDER ?? 'codex'
+const authSource = join(homedir(), '.codex', 'auth.json')
+const workspace = join(temp, 'rewind-workspace')
+const home = join(temp, 'home')
+const userData = join(temp, 'userData')
+const bootstrap = join(temp, 'app')
+const summary = { status: 'failed', providerId, host: { home: 'temporary copy', userData: 'temporary', workspace: 'temporary git' }, steps: [] }
+let child
+
+async function exercise(window, cwd, provider) {
+  const assert = require('node:assert/strict')
+  const js = (source) => window.webContents.executeJavaScript(source)
+  const withTimeout = (promise, label, ms) => {
+    let timer
+    return Promise.race([
+      promise,
+      new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`Timed out: ${label}`)), ms) })
+    ]).finally(() => clearTimeout(timer))
+  }
+  const waitFor = async (source, label, ms = 30_000) => {
+    const ok = await withTimeout(js(`new Promise(resolve => {
+      const started = performance.now()
+      const check = () => {
+        let value = false
+        try { value = (${source})() } catch { value = false }
+        if (value) return resolve(true)
+        if (performance.now() - started > ${ms}) return resolve(false)
+        requestAnimationFrame(check)
+      }
+      check()
+    })`), label, ms + 5_000)
+    assert.ok(ok, `${label} did not become true; body: ${(await js('document.body.innerText')).slice(-1200)}`)
+  }
+  // 一轮真实对话：preview 给出目标与修订，send 提交，然后等“这一轮已结算”这个事实。
+  const runTurn = async (marker, conversationId) => {
+    const view = await js(`window.scry.conversations.preview(${JSON.stringify(conversationId)}, { providerId: ${JSON.stringify(provider)} })`)
+    const request = {
+      conversationId: view.conversationId, providerId: view.target.providerId, expectedRevision: view.revision,
+      expectedContinuationKey: view.target.continuationKey, commandId: `rewind-smoke-${marker}`,
+      prompt: `Reply with exactly: ${marker}`, selectedItems: view.missingItems.map((item) => item.ref),
+      confirmFresh: view.continuation.kind === 'fresh'
+    }
+    await js(`window.scry.conversations.send(${JSON.stringify(request)})`)
+    const settled = await withTimeout(js(`(async () => {
+      const started = performance.now()
+      while (performance.now() - started < 280000) {
+        const page = await window.scry.conversations.read(${JSON.stringify(conversationId)})
+        const turn = page.turns[page.turns.length - 1]
+        if (turn?.delivery?.status === 'accepted') return true
+        if (turn?.delivery?.status === 'unknown' || turn?.delivery?.status === 'not_sent') return String(turn.delivery.status)
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
+      return false
+    })()`), `${marker} settled`, 300_000)
+    assert.equal(settled, true, `${marker} did not settle: ${settled}`)
+    return js(`window.scry.conversations.read(${JSON.stringify(conversationId)})`)
+  }
+
+  await waitFor(() => Boolean(document.querySelector('.sidebar')), 'app shell ready', 90_000)
+  const created = await js(`window.scry.conversations.create(${JSON.stringify(cwd)})`)
+  const entrySelector = `.sidebar [data-conversation-id=${JSON.stringify(created.id)}]`
+  await waitFor(`() => Boolean(document.querySelector(${JSON.stringify(entrySelector)}))`, 'conversation in the sidebar', 30_000)
+  await js(`document.querySelector(${JSON.stringify(entrySelector)}).click()`)
+  await waitFor(`() => document.querySelector('.conversation-chat')?.dataset.conversationId === ${JSON.stringify(created.id)}`,
+    'conversation open in the chat view', 30_000)
+
+  const first = await runTurn('REWIND_FIRST_4A1', created.id)
+  const second = await runTurn('REWIND_SECOND_9C7', created.id)
+  const accepted = second.turns.filter((turn) => turn.delivery.status === 'accepted')
+  assert.ok(accepted.length >= 2, `expected two settled turns: ${JSON.stringify(second.turns.map((turn) => turn.delivery.status))}`)
+  const target = accepted[accepted.length - 1]
+  assert.ok(target.ordinal > first.turns[0].ordinal, 'the rewound turn is not the later one')
+
+  // 界面入口只出现在有原生分叉边界、且已结束的那一轮之后。
+  const row = `[data-run-id=${JSON.stringify(target.runId)}]`
+  const button = `${row} [aria-label^="作废这一轮之后的排队消息"]`
+  await waitFor(`() => Boolean(document.querySelector(${JSON.stringify(button)}))`, 'rewind entry on the finished turn')
+  assert.equal(await js(`document.querySelector(${JSON.stringify(button)}).disabled`), false)
+  await js(`document.querySelector(${JSON.stringify(button)}).click()`)
+  const dialogSelector = `${row} [role=alertdialog]`
+  await waitFor(`() => Boolean(document.querySelector(${JSON.stringify(dialogSelector)}))`, 'rewind confirmation')
+  const dialog = await js(`document.querySelector(${JSON.stringify(dialogSelector)}).innerText`)
+  // 文案必须说清代价：作废之后的排队消息、交接进度退回、工作树不动。
+  assert.ok(/排队消息/.test(dialog) && /工作树/.test(dialog), `confirmation copy is not explicit: ${dialog}`)
+  const confirmed = await js(`(() => {
+    const node = [...document.querySelectorAll(${JSON.stringify(`${dialogSelector} button`)})]
+      .find(candidate => candidate.innerText.includes('确认倒回'))
+    if (!node) return false
+    node.click()
+    return true
+  })()`)
+  assert.equal(confirmed, true)
+  await waitFor(`() => (document.querySelector(${JSON.stringify(row)})?.innerText ?? '').includes('已倒回')`, 'rewind acknowledged')
+
+  // 倒回之后同一会话还能继续：新一轮照常结算，并且不会重复或跳轮。
+  const third = await runTurn('REWIND_THIRD_2B8', created.id)
+  const settledTurns = third.turns.filter((turn) => turn.delivery.status === 'accepted')
+  assert.ok(settledTurns.length >= 3, `follow-up did not settle: ${JSON.stringify(third.turns.map((turn) => turn.delivery.status))}`)
+  const ordinals = third.turns.map((turn) => turn.ordinal)
+  assert.deepEqual([...ordinals].sort((left, right) => left - right), ordinals, `ordinals are not increasing: ${JSON.stringify(ordinals)}`)
+  return {
+    conversationId: created.id,
+    rewoundRunId: target.runId,
+    rewoundOrdinal: target.ordinal,
+    settledOrdinals: settledTurns.map((turn) => turn.ordinal),
+    dialog: dialog.slice(0, 400)
+  }
+}
+
+try {
+  await mkdir(workspace)
+  await mkdir(join(home, '.codex'), { recursive: true })
+  // 临时 HOME 里没有登录文件就不是真实轮次；用完全相同的副本，绝不回写真实目录。
+  await cp(authSource, join(home, '.codex', 'auth.json'))
+  await mkdir(userData, { recursive: true })
+  await writeFile(join(userData, 'recent-folders.json'), JSON.stringify([workspace]))
+  await writeFile(join(userData, 'projects.json'), JSON.stringify([{ cwd: workspace, lastOpenedAt: Date.now() }]))
+  const git = (args) => spawn('git', args, { cwd: workspace, stdio: 'ignore' })
+  await new Promise((resolve) => git(['init', '-q', '--initial-branch=main']).once('exit', resolve))
+  await new Promise((resolve) => git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'first']).once('exit', resolve))
+
+  const metadata = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+  await mkdir(bootstrap)
+  await writeFile(join(bootstrap, 'package.json'), JSON.stringify({ name: metadata.name, version: metadata.version, main: 'main.cjs' }))
+  await writeFile(join(bootstrap, 'main.cjs'), `
+    const { app } = require('electron')
+    app.setAppPath(${JSON.stringify(root)})
+    require(${JSON.stringify(join(root, 'scripts/hidden-electron-windows.cjs'))})(app)
+    app.setPath('userData', ${JSON.stringify(userData)})
+    app.once('browser-window-created', (_event, window) => {
+      window.webContents.once('did-finish-load', async () => {
+        try {
+          const result = await (${exercise.toString()})(window, ${JSON.stringify(workspace)}, ${JSON.stringify(providerId)})
+          require('node:fs').writeFileSync(${JSON.stringify(join(temp, 'result.json'))}, JSON.stringify(result))
+          app.exit(0)
+        } catch (error) { console.error(error); app.exit(1) }
+      })
+    })
+    import(${JSON.stringify(pathToFileURL(entry).href)}).catch(error => { console.error(error); app.exit(1) })
+  `)
+  const exitCode = await new Promise((resolve, reject) => {
+    child = spawn(electron, [bootstrap, '--disable-gpu'], {
+      env: {
+        ...process.env,
+        HOME: home,
+        TMPDIR: tmpdir(),
+        SCRY_TEST_APP: '1',
+        SCRY_DAEMON_CREDENTIAL_PLAINTEXT: '1',
+        SCRY_REMOTE_HOST: '0'
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    const log = []
+    child.stdout.on('data', (chunk) => log.push(chunk.toString('utf8')))
+    child.stderr.on('data', (chunk) => log.push(chunk.toString('utf8')))
+    child.once('error', reject)
+    child.once('exit', (code) => {
+      summary.appLog = log.join('').slice(-6000)
+      resolve(code ?? 1)
+    })
+  })
+  summary.exitCode = exitCode
+  if (exitCode === 0) {
+    summary.result = JSON.parse(await readFile(join(temp, 'result.json'), 'utf8'))
+    summary.steps.push('两轮真实对话都结算')
+    summary.steps.push('真实界面入口弹出确认并回执「已倒回」')
+    summary.steps.push('倒回后同一会话的下一轮结算，轮次序号仍递增')
+  }
+  // 宿主侧证据：倒回后交接游标退回到保留的那一轮，被丢弃的运行不再算作对话的一部分。
+  const Database = (await import('better-sqlite3')).default
+  const db = new Database(join(userData, 'orchestration', 'orchestration.db'), { readonly: true })
+  summary.cursor = db.prepare('SELECT provider, native_session_id, synced_through_ordinal FROM orch_handoff_cursor').all()
+  summary.runs = db.prepare('SELECT run_id, lifecycle FROM orch_p_run ORDER BY intent_seq').all()
+  db.close()
+  summary.reachedOrdinal = summary.cursor[0]?.synced_through_ordinal ?? null
+  const discarded = summary.runs.find((run) => run.run_id === summary.result?.rewoundRunId)
+  summary.discardedLifecycle = discarded?.lifecycle ?? null
+  if (exitCode === 0 && summary.result?.rewoundOrdinal === 2 && summary.reachedOrdinal === 1 && summary.discardedLifecycle === 'rolled_back') {
+    summary.status = 'passed'
+    console.log(`REWIND_SMOKE=passed ${JSON.stringify(summary)}`)
+  } else {
+    console.log(`REWIND_SMOKE=failed ${JSON.stringify(summary)}`)
+    process.exitCode = 1
+  }
+} catch (error) {
+  summary.error = error instanceof Error ? error.message : String(error)
+  console.error(error)
+  process.exitCode = 1
+} finally {
+  if (summary.status !== 'passed') console.log(`REWIND_SMOKE=failed ${JSON.stringify(summary)}`)
+  if (evidenceDir && summary.result) {
+    await mkdir(evidenceDir, { recursive: true }).then(() => writeFile(join(evidenceDir, `rewind-provider-${Date.now()}.json`), JSON.stringify(summary, null, 2))).catch(() => undefined)
+  }
+  if (child && child.exitCode === null) await stopOwnedApp(child).catch(() => undefined)
+  await stopFixtureDaemon({ daemonState: join(userData, 'daemon') }).catch(() => undefined)
+  // 临时 HOME 里的登录副本随目录一起删除，绝不回写真实目录。
+  await rm(temp, { recursive: true, force: true })
+}

@@ -49,14 +49,14 @@ async function grantedAuthority() {
 }
 
 describe('D6/G7: turns page budget', () => {
-// D6/G7: the turns page follows the baseline budget — the newest page is 10 turns / 75 items /
-// 1 MiB, an older page 40 turns / 150 items / 2 MiB, and a turn carries at most 500 (older: 1000)
-// items so one huge turn cannot fill the page.
-it('serves the baseline turn and item budgets for the first and older pages', async () => {
+// D6/G7: the turns page follows the baseline budget — the newest page is 10 turns, an older page 40,
+// and a page that holds user turns is bounded by the per-turn item budget (500 / 1000). `itemsWithoutTurn`
+// (75 / 150) is the smaller bound for a page without any user turn, exactly as the baseline applies it.
+it('serves the baseline turn budget even when every turn carries items', async () => {
   const { authority } = await grantedAuthority()
   const all = Array.from({ length: 120 }, (_unused, index) => ({
     userText: `turn-${index}`,
-    items: Array.from({ length: 4 }, (_unusedItem, itemIndex) => ({ kind: 'output' as const, text: `t${index}-i${itemIndex}` }))
+    items: Array.from({ length: 10 }, (_unusedItem, itemIndex) => ({ kind: 'output' as const, text: `t${index}-i${itemIndex}` }))
   }))
   const read = vi.fn(async ({ before }: { before?: number }) => {
     const end = before ?? all.length
@@ -70,34 +70,47 @@ it('serves the baseline turn and item budgets for the first and older pages', as
   })
   const gw = new RemoteGateway({ authority, ledger: new SessionLedger({ store: new MemoryLedgerStore() }), historyTurnsPage: { read } })
   const first = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' })
+  // 10 轮 × 10 条 = 100 条，超过 75；页轮数按用户轮算，所以一条也不该被挤掉。
   expect(first.turns).toHaveLength(HISTORY_PAGE_BUDGET.first.turns)
   expect(first.turns.at(-1)?.userText).toBe('turn-119')
   expect(first.offset).toBe(110)
+  expect(first.turns.reduce((total, turn) => total + turn.items.length, 0))
+    .toBeLessThanOrEqual(HISTORY_PAGE_BUDGET.first.turnItems)
   const older = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', before: first.offset, snapshot: first.snapshot })
   expect(older.turns.length).toBeLessThanOrEqual(HISTORY_PAGE_BUDGET.older.turns)
-  expect(older.turns.reduce((total, turn) => total + turn.items.length, 0)).toBeLessThanOrEqual(HISTORY_PAGE_BUDGET.older.items)
   expect(older.turns.at(-1)?.userText).toBe('turn-109')
   expect(older.offset).toBe(first.offset - older.turns.length)
   expect(older.hasOlder).toBe(true)
 })
 
-it('caps items per turn and the items in one page without cutting a turn in half', async () => {
+it('cuts a turn larger than the per-turn budget, and says the turn is truncated', async () => {
   const { authority } = await grantedAuthority()
   const heavy = (count: number) => Array.from({ length: count }, (_unused, index) => ({ kind: 'output' as const, text: `i${index}` }))
   const gw = new RemoteGateway({ authority, ledger: new SessionLedger({ store: new MemoryLedgerStore() }), historyTurnsPage: { read: async ({ before }) => ({
-    turns: [
-      { userText: 'a', items: heavy(before === undefined ? 600 : 1200) },
-      { userText: 'b', items: heavy(before === undefined ? 600 : 1200) }
-    ],
-    offset: 0, totalTurns: 2, hasOlder: false, snapshot: 'items', source: 'indexed_archive' as const,
+    turns: [{ userText: 'a', items: heavy(before === undefined ? 600 : 1200) }],
+    offset: 0, totalTurns: 1, hasOlder: false, snapshot: 'items', source: 'indexed_archive' as const,
     completeness: 'complete' as const
   }) } })
   const first = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' })
-  expect(first.turns).toHaveLength(1)
-  expect(first.turns[0].items.length).toBeLessThanOrEqual(HISTORY_PAGE_BUDGET.first.itemsPerTurn)
-  expect(first.offset).toBe(1)
-  const older = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', before: 2, snapshot: first.snapshot })
-  expect(older.turns[0].items.length).toBeLessThanOrEqual(HISTORY_PAGE_BUDGET.older.itemsPerTurn)
+  expect(first.turns[0].items).toHaveLength(HISTORY_PAGE_BUDGET.first.turnItems)
+  // 少了一半的证据就必须说出来：这一轮变成 partial，并带上被截断的标记。
+  expect(first.turns[0].itemsTruncated).toBe(true)
+  expect(first.completeness).toBe('partial')
+  const older = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', before: 1, snapshot: first.snapshot })
+  expect(older.turns[0].items).toHaveLength(HISTORY_PAGE_BUDGET.older.turnItems)
+  expect(older.turns[0].itemsTruncated).toBe(true)
+})
+
+it('keeps a turn under the per-turn budget whole and keeps the page complete', async () => {
+  const { authority } = await grantedAuthority()
+  const gw = new RemoteGateway({ authority, ledger: new SessionLedger({ store: new MemoryLedgerStore() }), historyTurnsPage: { read: async () => ({
+    turns: [{ userText: 'a', items: Array.from({ length: 3 }, (_u, index) => ({ kind: 'output' as const, text: `i${index}` })) }],
+    offset: 0, totalTurns: 1, hasOlder: false, snapshot: 'items', source: 'indexed_archive' as const,
+    completeness: 'complete' as const
+  }) } })
+  const page = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' })
+  expect(page.turns[0].itemsTruncated).toBeUndefined()
+  expect(page.completeness).toBe('complete')
 })
 
 it('rejects a turn limit above the older-page budget instead of accepting any number', async () => {
