@@ -33,6 +33,7 @@ export const remoteApi = {
     resolveIntent: (id, intentId) => ipcRenderer.invoke('desktopRemote:resolveIntent', id, intentId),
     runStatus: (id, runId) => ipcRenderer.invoke('desktopRemote:runStatus', id, runId),
     liveRun: (id, context) => ipcRenderer.invoke('desktopRemote:liveRun', id, context),
+    queue: (id, context) => ipcRenderer.invoke('desktopRemote:queue', id, context),
     stop: (id, runId) => ipcRenderer.invoke('desktopRemote:stop', id, runId),
     answer: (id, runId, response) => ipcRenderer.invoke('desktopRemote:answer', id, runId, response),
     files: (id, context, path, cursor) => ipcRenderer.invoke('desktopRemote:files', id, context, path, cursor),
