@@ -21,16 +21,44 @@ export interface DetailPage {
 }
 
 const CURSOR_PREFIX = 'd6:'
+const HISTORY_MARK = 'h'
 
+/** The projection window's cursor: continue below this turn ordinal. */
 export function encodeDetailCursor(beforeOrdinal: number): string {
   return `${CURSOR_PREFIX}${beforeOrdinal}`
 }
 
+/** The history window's cursor: continue below this offset in the host's own turn list. */
+export function encodeHistoryDetailCursor(before: number): string {
+  return `${CURSOR_PREFIX}${HISTORY_MARK}${before}`
+}
+
 /** A cursor that does not parse is a client bug: serve the first page instead of guessing. */
 export function decodeDetailCursor(cursor: string | undefined): number | undefined {
+  const value = readCursorNumber(cursor)
+  return value
+}
+
+/**
+ * D6/G7: the two windows number their turns differently — `orch_p_turn` holds only orchestrated runs,
+ * while the host's history list also holds native and archived turns. Counting one list to continue
+ * the other repeats or skips turns, so a history page carries the offset the host itself served.
+ */
+export function decodeHistoryDetailCursor(cursor: string | undefined): number | undefined {
+  const prefix = `${CURSOR_PREFIX}${HISTORY_MARK}`
+  if (!cursor || !cursor.startsWith(prefix)) return undefined
+  const tail = cursor.slice(prefix.length)
+  if (!/^[0-9]{1,12}$/.test(tail)) return undefined
+  const value = Number(tail)
+  return Number.isSafeInteger(value) ? value : undefined
+}
+
+function readCursorNumber(cursor: string | undefined): number | undefined {
   if (!cursor || !cursor.startsWith(CURSOR_PREFIX)) return undefined
-  const value = Number(cursor.slice(CURSOR_PREFIX.length))
-  return Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  const tail = cursor.slice(CURSOR_PREFIX.length)
+  if (!/^[0-9]{1,12}$/.test(tail)) return undefined
+  const value = Number(tail)
+  return Number.isSafeInteger(value) ? value : undefined
 }
 
 export function readDetailPage(
@@ -89,54 +117,36 @@ export function readTurnOrdinalByRunId(
 }
 
 /**
- * D6/G7: an older page below `beforeOrdinal` starts at the history offset the projection maps to the
- * first discarded turn. Counting projected turns keeps the two cursors aligned without guessing an
- * archive offset, and an unprojected turn cannot silently shift the page.
+ * D6/G7: the `d6:` cursor for the page just served — the oldest position in it. The cursor is
+ * exclusive, so continuing below it neither repeats the page nor skips a turn. A page whose turns
+ * carry no projected identity and no host offset yields no cursor instead of a guess.
  */
-export function readHistoryIndexBeforeOrdinal(
-  db: Database,
-  sessionKey: string,
-  beforeOrdinal: number
-): number {
-  const row = db.prepare('SELECT COUNT(*) AS count FROM orch_p_turn WHERE session_key = ? AND ordinal < ?')
-    .get(sessionKey, beforeOrdinal) as { count?: unknown } | undefined
-  return typeof row?.count === 'number' ? row.count : 0
+export function detailCursorForPage(db: Database, sessionKey: string, page: SubscribeHistoryPage): string | undefined {
+  // The history window continues from the offset it served, never from a projected turn count.
+  if (isHistoryWindow(page)) {
+    const before = historyWindowBefore(page)
+    return before === undefined ? undefined : encodeHistoryDetailCursor(before)
+  }
+  const conversation = 'kind' in page
+  const turns = conversation ? page.page.turns : page.turns
+  const hasOlder = 'kind' in page ? page.page.nextBeforeOrdinal !== undefined : page.hasOlder
+  if (!hasOlder) return undefined
+  const ordinals: number[] = []
+  for (const turn of turns) {
+    const ordinal = 'runId' in turn && turn.runId ? readTurnOrdinalByRunId(db, sessionKey, turn.runId) : undefined
+    if (ordinal !== undefined) ordinals.push(ordinal)
+  }
+  return ordinals.length > 0 ? encodeDetailCursor(Math.min(...ordinals)) : undefined
 }
 
-  /**
-   * D6/G7: the `d6:` cursor for the page just served — the oldest turn in it. The cursor is
-   * exclusive, so continuing below it neither repeats the page nor skips a turn. A page whose turns
-   * carry no projected identity (an archive read the projection does not know) yields no cursor
-   * instead of a guess.
-   */
-export function detailCursorForPage(db: Database, sessionKey: string, page: SubscribeHistoryPage): string | undefined {
-    const ordinals: number[] = []
-    if ('kind' in page) {
-      if (page.kind === 'conversation') {
-        for (const turn of page.page.turns) ordinals.push(turn.ordinal)
-        if (page.page.nextBeforeOrdinal === undefined) return undefined
-      } else if (page.kind === 'remoteHistory') {
-        for (const turn of page.history.turns) {
-          const ordinal = turn.runId === undefined ? undefined : readTurnOrdinalByRunId(db, sessionKey, turn.runId)
-          if (ordinal !== undefined) ordinals.push(ordinal)
-        }
-        if (!page.history.hasOlder) return undefined
-      } else {
-        for (const turn of page.page.turns) {
-          const ordinal = turn.runId === undefined ? undefined : readTurnOrdinalByRunId(db, sessionKey, turn.runId)
-          if (ordinal !== undefined) ordinals.push(ordinal)
-        }
-        if (!page.page.hasOlder) return undefined
-      }
-    } else {
-      for (const turn of page.turns) {
-        const ordinal = turn.runId === undefined ? undefined : readTurnOrdinalByRunId(db, sessionKey, turn.runId)
-        if (ordinal !== undefined) ordinals.push(ordinal)
-      }
-      if (!page.hasOlder) return undefined
-    }
-    return ordinals.length > 0 ? encodeDetailCursor(Math.min(...ordinals)) : undefined
-  }
+function isHistoryWindow(page: SubscribeHistoryPage): page is Extract<SubscribeHistoryPage, { kind: 'mobileHistory' | 'remoteHistory' }> {
+  return 'kind' in page && (page.kind === 'mobileHistory' || page.kind === 'remoteHistory')
+}
+
+function historyWindowBefore(page: Extract<SubscribeHistoryPage, { kind: 'mobileHistory' | 'remoteHistory' }>): number | undefined {
+  if (page.kind === 'mobileHistory') return page.page.hasOlder ? page.page.offset : undefined
+  return page.history.hasOlder ? page.history.before : undefined
+}
 
 /**
  * D6/G7: the cursor belongs to the page the client just received, because the `d6:` cursor is
@@ -151,6 +161,13 @@ export function applyServedPageCursor(
   remote: boolean
 ): void {
   const derived = detailCursorForPage(db, sessionKey, page)
-  if (derived !== undefined) detail.nextCursor = derived
-  else if (remote) delete detail.nextCursor
+  // The cursor describes `detail.turns`. A page trimmed by hydrated bodies can end at a different
+  // turn, so it may only answer for a window it did not replace: a device page, or a detail page that
+  // arrived without its own cursor.
+  if (remote) {
+    if (derived !== undefined) detail.nextCursor = derived
+    else delete detail.nextCursor
+    return
+  }
+  if (detail.nextCursor === undefined && derived !== undefined) detail.nextCursor = derived
 }

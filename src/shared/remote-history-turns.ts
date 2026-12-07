@@ -2,7 +2,6 @@ export interface RemoteHistoryTurn {
   runId?: string
   userText: string
   items: { kind: 'output' | 'reasoning' | 'tool' | 'tool_result'; text: string }[]
-  itemsTruncated?: true
 }
 
 export interface RemoteHistoryTurnsPage {

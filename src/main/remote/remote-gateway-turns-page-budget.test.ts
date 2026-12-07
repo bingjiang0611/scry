@@ -83,7 +83,7 @@ it('serves the baseline turn budget even when every turn carries items', async (
   expect(older.hasOlder).toBe(true)
 })
 
-it('cuts a turn larger than the per-turn budget, and says the turn is truncated', async () => {
+it('serves a turn larger than the per-turn budget whole instead of dropping its items', async () => {
   const { authority } = await grantedAuthority()
   const heavy = (count: number) => Array.from({ length: count }, (_unused, index) => ({ kind: 'output' as const, text: `i${index}` }))
   const gw = new RemoteGateway({ authority, ledger: new SessionLedger({ store: new MemoryLedgerStore() }), historyTurnsPage: { read: async ({ before }) => ({
@@ -92,13 +92,10 @@ it('cuts a turn larger than the per-turn budget, and says the turn is truncated'
     completeness: 'complete' as const
   }) } })
   const first = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' })
-  expect(first.turns[0].items).toHaveLength(HISTORY_PAGE_BUDGET.first.turnItems)
-  // 少了一半的证据就必须说出来：这一轮变成 partial，并带上被截断的标记。
-  expect(first.turns[0].itemsTruncated).toBe(true)
-  expect(first.completeness).toBe('partial')
+  // 一轮装不下就整轮送出：宁可超出页预算，也不悄悄丢掉用户看得见的条目。
+  expect(first.turns[0].items).toHaveLength(600)
   const older = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', before: 1, snapshot: first.snapshot })
-  expect(older.turns[0].items).toHaveLength(HISTORY_PAGE_BUDGET.older.turnItems)
-  expect(older.turns[0].itemsTruncated).toBe(true)
+  expect(older.turns[0].items).toHaveLength(1200)
 })
 
 it('keeps a turn under the per-turn budget whole and keeps the page complete', async () => {
@@ -109,7 +106,7 @@ it('keeps a turn under the per-turn budget whole and keeps the page complete', a
     completeness: 'complete' as const
   }) } })
   const page = await gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' })
-  expect(page.turns[0].itemsTruncated).toBeUndefined()
+  expect(page.turns[0].items).toHaveLength(3)
   expect(page.completeness).toBe('complete')
 })
 

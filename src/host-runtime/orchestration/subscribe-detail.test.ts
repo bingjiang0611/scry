@@ -97,7 +97,7 @@ it('checks the session authority before reading the page and after awaiting it',
 
 // D6/G7: the first bodies page and the `d6:` cursor are one window. A device that continues an older
 // page sends the cursor it holds, the host serves the page below it, and the cursor that comes back
-// is derived from the page just served — never from a different window, which would repeat or skip.
+// describes the history list the page came from — the host's own offset, never a projected turn count.
 it('serves the page below the d6 cursor and returns the cursor that follows it', async () => {
   const { sink, hub, close } = fixture()
   try {
@@ -105,7 +105,7 @@ it('serves the page below the d6 cursor and returns the cursor that follows it',
       kind: 'remoteHistory' as const,
       history: {
         turns: [{ runId: 'newer-run', userText: '较早的一轮', items: [], done: true }],
-        hasOlder: true, source: 'trace_archive' as const, status: 'available' as const
+        hasOlder: true, before: 12, source: 'trace_archive' as const, status: 'available' as const
       }
     }))
     const engine = new SubscribeEngine({
@@ -113,11 +113,11 @@ it('serves the page below the d6 cursor and returns the cursor that follows it',
       remoteCwdAuthorizer: () => () => true, readRemoteFirstPage
     })
     const reply = await engine.subscribe('remote', {
-      views: ['detail'], session: { sessionKey }, waitMs: 0, detailCursor: 'd6:5'
+      views: ['detail'], session: { sessionKey }, waitMs: 0, detailCursor: 'd6:h12'
     })
     expect(readRemoteFirstPage).toHaveBeenCalledTimes(1)
-    expect(readRemoteFirstPage.mock.calls[0]?.[4]).toBe('d6:5')
-    expect(reply).toMatchObject({ mode: 'snapshot', snapshot: { detail: { nextCursor: 'd6:1' } } })
+    expect(readRemoteFirstPage.mock.calls[0]?.[4]).toBe('d6:h12')
+    expect(reply).toMatchObject({ mode: 'snapshot', snapshot: { detail: { nextCursor: 'd6:h12' } } })
   } finally {
     close()
   }

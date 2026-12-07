@@ -140,17 +140,10 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
     throw new RemoteGatewayError('invalid_history_turns_reply')
   }
   // D6/G7: a page with a user turn is bounded by the per-turn item budget (`turnItems`); the smaller
-  // `itemsWithoutTurn` applies only to a page that holds no user turn. A turn larger than the budget
-  // is cut and says so, so a truncated turn never arrives marked complete.
+  // `itemsWithoutTurn` applies only to a page that holds no user turn. A turn is never cut: a page
+  // drops whole older turns instead, so no evidence leaves the host unannounced.
   const hasUserTurn = result.turns.some((turn) => turn.userText.length > 0)
   const itemBudget = hasUserTurn ? budget.turnItems : budget.itemsWithoutTurn
-  let truncatedItems = false
-  result = { ...result, turns: result.turns.map((turn) => {
-    if (turn.items.length <= budget.turnItems) return turn
-    truncatedItems = true
-    return { ...turn, items: turn.items.slice(0, budget.turnItems), itemsTruncated: true as const }
-  }) }
-  if (truncatedItems) result = { ...result, completeness: 'partial' }
   const exceedsBudget = (page: RemoteHistoryTurnsPage, bytes = Buffer.byteLength(JSON.stringify(page), 'utf8')): boolean =>
     page.turns.reduce((total, turn) => total + turn.items.length, 0) > itemBudget || bytes > budget.bytes
   while (result.turns.length > 1 && (exceedsBudget(result) || Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_HISTORY_RESPONSE_BYTES)) {

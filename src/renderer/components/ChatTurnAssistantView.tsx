@@ -24,7 +24,7 @@ export function AssistantTurnView({
   turn, runtime, finalizing, backgroundStatus, result, toolN, errs, linkWorkspaces, linkFilePaths, turnFlowBody,
   projection, terminal, unmatchedPendingQuestions, onAnswerQuestion, pendingQuestions, interventions, knownToolUseIds,
   hookSummary, hookPhases, liveArrivalKeys, hasFiles, structured, turnDiff, turnDiffPreview, onOpenDiff, footerArrival,
-  canFork, forkTitle, forkLabel, forking, forkAtTurn, forkError, remote, backgroundWork, rewindAvailable, rewindBusy
+  canFork, rewindBoundary, forkTitle, forkLabel, forking, forkAtTurn, forkError, remote, backgroundWork, rewindAvailable, rewindBusy
 }: {
   turn: Turn
   runtime: { avatar: string; label: string }
@@ -53,6 +53,8 @@ export function AssistantTurnView({
   onOpenDiff?: (turn: Turn, turnDiff: TurnDiffSnapshot, initialPath?: string) => void
   footerArrival: boolean
   canFork: boolean
+  /** G6: this turn has a native boundary, which is what a rewind target needs. */
+  rewindBoundary: boolean
   forkTitle: string
   forkLabel: string
   forking: boolean
@@ -209,7 +211,7 @@ export function AssistantTurnView({
                 <Icon name="branch" />
                 <span>{forking ? '正在创建分支…' : forkLabel}</span>
               </Button>
-              <RewindTurnAction runId={turn.runId} boundary={canFork} available={rewindAvailable} busy={rewindBusy} />
+              <RewindTurnAction runId={turn.runId} boundary={rewindBoundary} available={rewindAvailable} busy={rewindBusy} />
               {forkError && <span className="turn-branch-error" role="alert">{forkError}</span>}
             </div>
           )}

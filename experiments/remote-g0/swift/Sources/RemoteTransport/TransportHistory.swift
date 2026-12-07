@@ -147,7 +147,8 @@ extension G0Transport {
     return (page, result.nextCursor)
   }
 
-  /// D6: older turns by the host's detail cursor (`d6:<n>`). It wins over the archive offset because
+  /// D6: older turns by the host's detail cursor, which the host answers with the offset it served
+  /// (`d6:h<offset>`) or the projection turn (`d6:<ordinal>`). It wins over the archive offset because
   /// appended turns never repeat or skip with it, and the two cursors are not interchangeable.
   public static func relayRunHistoryDetailPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String, externalSessionId: String, detailCursor: String, agentProfileId: String? = nil) async throws -> (page: RunHistoryTurnsPage, nextCursor: String?)? {
     guard let result = try await subscribedHistoryPage(endpoint: endpoint, identity: identity, providerId: providerId,
