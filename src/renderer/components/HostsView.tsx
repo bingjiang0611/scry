@@ -19,6 +19,7 @@ import { TargetMetrics } from './TargetMetrics'
 import './hosts-view.css'
 import { Button } from './primitives/Button'
 import { Notice } from './primitives/Notice'
+import { FieldMessage } from './primitives/FieldMessage'
 
 function errorText(error: unknown): string {
   const message = copy.errorText(error)
@@ -237,7 +238,7 @@ function HostAddressEditor({ connection, onClose }: { connection: DesktopRemoteC
           <label>{copy.sshUsername}<input name="username" value={username} onChange={(event) => setUsername(event.target.value)} required maxLength={253} autoComplete="off" spellCheck={false} readOnly={saving} /></label>
           <label>{copy.sshPort}<input name="port" type="number" value={port} onChange={(event) => setPort(event.target.value)} required min={1} max={65535} readOnly={saving} /></label>
         </div>
-        {error && <p className="desktop-remote__error" role="alert">{error}</p>}
+        <FieldMessage tone="error" role="alert">{error}</FieldMessage>
         <div className="hosts-address-actions">
           <Button disabled={saving} onClick={() => requestModalClose()}>{copy.cancel}</Button>
           <Button variant="primary" type="submit" disabled={saving || !changed}>{saving ? copy.saving : copy.saveAddress}</Button>

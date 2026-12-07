@@ -43,7 +43,7 @@ export function ComposerQueue({
   useFlipList(queueListRef, queuedPrompts)
   return <>
         {queuedPrompts.length > 0 && (
-          <div className="prompt-queue" aria-label={QUEUE_COPY.listLabel(queuedPrompts.length)}>
+          <div className="prompt-queue motion-grow" aria-label={QUEUE_COPY.listLabel(queuedPrompts.length)}>
             <div className="queue-title">
               <span className="queue-title-main">
                 <Icon name="clock" />

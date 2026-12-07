@@ -181,6 +181,15 @@
   border-radius: var(--r-xs);
   overflow-wrap: anywhere;
 }
+.sc-draft-state {
+  display: block;
+  min-height: 1lh;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--dim2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .sc-pr-list {
   display: grid;
   gap: 8px;

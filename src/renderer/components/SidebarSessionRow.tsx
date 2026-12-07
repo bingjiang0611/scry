@@ -110,7 +110,7 @@ export const SessionRow = memo(function SessionRow({
       </button>
       {hover.tooltip}
       {saveState?.status === 'failed' && (
-        <div className="sb-sess-save-error" role="alert">
+        <div className="sb-sess-save-error motion-grow" role="alert">
           <span>{SESSION_SAVE_COPY.failed(saveState.action, saveState.reason)}</span>
           <button type="button" onClick={() => (saveState.action === 'pin' ? onTogglePin : onArchive)(cwd, session)}>{SESSION_SAVE_COPY.retry}</button>
         </div>
