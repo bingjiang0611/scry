@@ -9,12 +9,14 @@ const STEER_MESSAGE_MAX_CHARS = 512
  * D1: the evidence the panel repeats. The state decides dispatch; this decides what the user reads,
  * so it has to come from the event the host recorded, not from the window that asked.
  */
-function steerEvidenceJson(status: 'pending' | 'unknown' | 'rejected', payload: Record<string, unknown> | undefined): string {
+function steerEvidenceJson(status: 'pending' | 'pending_confirmation' | 'unknown' | 'rejected', payload: Record<string, unknown> | undefined): string {
   const messageId = typeof payload?.messageId === 'string' ? payload.messageId : null
+  const liveRunId = typeof payload?.liveRunId === 'string' ? payload.liveRunId : null
   const reason = typeof payload?.reason === 'string' ? payload.reason : null
   return canonicalJson({
     status,
     ...(messageId ? { messageId } : {}),
+    ...(liveRunId ? { liveRunId } : {}),
     ...(reason
       ? { message: reason.length > STEER_MESSAGE_MAX_CHARS ? reason.slice(0, STEER_MESSAGE_MAX_CHARS) : reason }
       : {})
@@ -75,6 +77,11 @@ export function applyQueueEvent(db: Database.Database, event: OrchestrationEvent
     // decides. Its slot is kept: a rejected steer puts it back where the user saw it.
     db.prepare("UPDATE orch_p_run SET queue_steer_state = 'pending', queue_held = 1, queue_steer_evidence = ?, rev_seq = ? WHERE run_id = ?")
       .run(steerEvidenceJson('pending', event.payload), event.seq, event.runId)
+    return true
+  }
+  if (event.type === 'run.queue_steer_accepted') {
+    db.prepare("UPDATE orch_p_run SET queue_steer_state = 'pending', queue_held = 1, queue_steer_evidence = ?, rev_seq = ? WHERE run_id = ?")
+      .run(steerEvidenceJson('pending_confirmation', event.payload), event.seq, event.runId)
     return true
   }
   if (event.type === 'run.queue_steer_restored') {

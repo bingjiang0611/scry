@@ -182,22 +182,23 @@ export function decideQueueSteer(
 }
 
 /**
- * D1 step 2: the live run's own answer decides. `accepted` cancels the entry for good; `rejected`
- * puts it back exactly where it was; `unknown` keeps it held so nothing is dispatched by accident —
- * only the user may retry, requeue or delete it.
+ * G2 step 2: native acceptance only proves admission. The entry stays held until `consumed` proves
+ * the Provider recorded the user message. Rejection restores the original slot; unknown remains held
+ * until the live run ends or the user explicitly resolves it.
  */
 export function decideQueueSteerResult(
   cmd: OrchestrationCommand,
   view: OrchestratorReadView
 ): DecisionResult {
-  const payload = cmd.payload as { runId: string; messageId: string; outcome: 'accepted' | 'rejected' | 'unknown'; reason?: string }
+  const payload = cmd.payload as { runId: string; messageId: string; liveRunId?: string; outcome: 'accepted' | 'consumed' | 'rejected' | 'unknown'; reason?: string }
   const queued = view.getRun(payload.runId)
   if (!queued) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
   if (queued.lifecycle !== 'queued' || !queued.queueSteerState) {
     return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
   }
+  const liveRunId = payload.liveRunId
   const base = { stream: `run:${queued.runId}`, sessionKey: queued.sessionKey, runId: queued.runId, cwd: queued.cwd }
-  if (payload.outcome === 'accepted') {
+  if (payload.outcome === 'consumed') {
     return acceptDecision(cmd, [makeEvent(cmd, 0, {
       ...base,
       type: 'run.cancelled',
@@ -211,14 +212,20 @@ export function decideQueueSteerResult(
       }
     })], [], { runId: queued.runId, state: 'cancelled' })
   }
-  const type = payload.outcome === 'rejected' ? 'run.queue_steer_restored' : 'run.queue_steer_unknown'
+  const type = payload.outcome === 'accepted'
+    ? 'run.queue_steer_accepted'
+    : payload.outcome === 'rejected' ? 'run.queue_steer_restored' : 'run.queue_steer_unknown'
   return acceptDecision(cmd, [makeEvent(cmd, 0, {
     ...base,
     type,
     payload: {
       runId: queued.runId,
       messageId: payload.messageId,
+      ...(liveRunId ? { liveRunId } : {}),
       ...(payload.reason ? { reason: payload.reason } : {})
     }
-  })], [], { runId: queued.runId, state: payload.outcome === 'rejected' ? 'queued' : 'unknown' })
+  })], [], {
+    runId: queued.runId,
+    state: payload.outcome === 'accepted' ? 'pending_confirmation' : payload.outcome === 'rejected' ? 'queued' : 'unknown'
+  })
 }

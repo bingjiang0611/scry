@@ -1,5 +1,6 @@
 import { watchSettledQoderBackground } from './qoder-background-wake'
 import { qoderSteerCapability, steerQoderRun } from './qoder-steer'
+import { createQoderSteerConsumption } from './qoder-steer-consumption'
 import { stopQoderBackgroundTask } from './qoder-background-work'
 import { randomUUID } from 'node:crypto'
 import {
@@ -86,6 +87,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
   })
   let taskControl: QoderTaskControlTransport | undefined
   let liveLease: QoderSessionLease | undefined
+  const steerConsumption = createQoderSteerConsumption()
   // Only a turn that settled with a child creates a watcher, so its presence is the flag.
   let stopBackgroundWatch: (() => void) | undefined
   // Registered before the turn ends: a fast child reports immediately afterwards.
@@ -262,6 +264,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
             for await (const message of turnChannel ?? q!) {
               const raw = message as unknown as Record<string, unknown>
               request.recordNative?.(typeof raw.type === 'string' ? raw.type : 'unknown', raw)
+              if (raw.type === 'user' && typeof raw.uuid === 'string') steerConsumption.recorded(raw.uuid)
               credits.observe(raw)
               backgroundTasks.observe(raw)
               observeProviderTurnId(qoderProviderTurnId(raw))
@@ -330,6 +333,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
         creditUsage: credits.evidence()
       })
       streamSettled = true
+      steerConsumption.settle()
       // Stop diagnostics/controls now, but converge native log terminals before
       // publishing the final snapshot. Host interruption is not task evidence.
       backgroundMonitor.pause()
@@ -389,7 +393,10 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       refresh: () => backgroundMonitor.refresh()
     }),
     interrupt,
-    steer: async (input) => steerQoderRun(liveLease, input, !streamSettled && !stopped),
+    steer: async (input) => steerConsumption.steer(
+      input,
+      () => steerQoderRun(liveLease, input, !streamSettled && !stopped)
+    ),
     forceKill: () => streamSettled ? Promise.resolve() : signalProcessTree(turnSlot.process?.identity, 'SIGKILL'),
     forceKillScope: 'run_scoped',
     getExternalSessionId: () => externalSessionId,

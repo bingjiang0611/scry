@@ -1,6 +1,8 @@
 import type { Evidence } from '../shared/turn-record-contracts'
 import { writeBackConversationRun, type RecorderTerminalEvidence } from '../host-runtime/orchestration/recovery'
 import { recordHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import type { EventSink } from '../host-runtime/orchestration/event-sink'
 
 export interface TerminalSettlementWrites {
   /** `run.provider_settled`: the Provider process ended; recorder evidence may not exist yet. */
@@ -124,6 +126,42 @@ export function pumpQueueAfterTerminal(
  * The writes a recorded terminal owes: the conversation turn is concluded, the handoff cursor moves to
  * what the Provider session now holds, and a queue that was waiting behind the ended run is woken.
  */
+export function restoreQueuedSteersAfterTerminal(sink: EventSink, liveRunId: string, at = Date.now()): number {
+  const rows = sink.handle.db.prepare(
+    `SELECT run_id AS runId, queue_steer_evidence AS evidence
+     FROM orch_p_run
+     WHERE lifecycle = 'queued' AND queue_steer_state IN ('pending', 'unknown')
+       AND json_extract(queue_steer_evidence, '$.liveRunId') = ?
+     ORDER BY queue_position ASC, rev_seq ASC`
+  ).all(liveRunId) as Array<{ runId: string; evidence: string | null }>
+  let restored = 0
+  for (const row of rows) {
+    let messageId: string | undefined
+    try {
+      const evidence = row.evidence ? JSON.parse(row.evidence) as { messageId?: unknown } : undefined
+      if (typeof evidence?.messageId === 'string') messageId = evidence.messageId
+    } catch { }
+    if (!messageId) continue
+    const payload = {
+      runId: row.runId,
+      messageId,
+      outcome: 'rejected' as const,
+      reason: 'live_run_ended_before_provider_consumed'
+    }
+    const result = sink.execute({
+      type: 'run.queue_steer_result',
+      commandId: `queue-steer-terminal:${liveRunId}:${row.runId}:${messageId}`,
+      actor: 'system',
+      scope: 'system',
+      at,
+      payload,
+      payloadSha256: sha256Hex(canonicalJson(payload))
+    })
+    if (result.kind !== 'rejected') restored += 1
+  }
+  return restored
+}
+
 export function terminalRecordedSequence(input: {
   sink: Parameters<typeof terminalHandoffCursor>[0]['sink']
   conversationStore: Parameters<typeof terminalConversationWriteback>[0]['conversationStore']
@@ -134,7 +172,9 @@ export function terminalRecordedSequence(input: {
   return (runId) => {
     writeback(runId)
     cursor(runId)
-    pumpQueueAfterTerminal(input.sink(), runId, input.pumpDispatcher)
+    const sink = input.sink()
+    restoreQueuedSteersAfterTerminal(sink, runId)
+    pumpQueueAfterTerminal(sink, runId, input.pumpDispatcher)
   }
 }
 

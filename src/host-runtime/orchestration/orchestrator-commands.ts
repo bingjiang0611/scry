@@ -114,7 +114,8 @@ export interface RunQueueSteerPayload {
 export interface RunQueueSteerResultPayload {
   runId: string
   messageId: string
-  outcome: 'accepted' | 'rejected' | 'unknown'
+  liveRunId?: string
+  outcome: 'accepted' | 'consumed' | 'rejected' | 'unknown'
   reason?: string
 }
 

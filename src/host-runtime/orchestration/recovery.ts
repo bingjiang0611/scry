@@ -104,13 +104,23 @@ export function recoverOrchestrationOnStartup(
       })
     }
 
-    // D1: a steer that was in flight when the process died may already have reached the Provider, so
-    // its entry must not go back to the queue. `unknown` keeps it held for the user to decide.
+    // G2: the old Provider turn is gone after restart. Without a recorded consumption signal the
+    // message belongs back in its original queue slot; replay is safer than silently losing it.
     const pendingSteers = sink.handle.db
-      .prepare("SELECT run_id AS runId FROM orch_p_run WHERE queue_steer_state = 'pending'")
-      .all() as Array<{ runId: string }>
+      .prepare("SELECT run_id AS runId, queue_steer_evidence AS evidence FROM orch_p_run WHERE queue_steer_state IN ('pending', 'unknown')")
+      .all() as Array<{ runId: string; evidence: string | null }>
     for (const held of pendingSteers) {
-      const payload = { runId: held.runId, messageId: 'recovered', outcome: 'unknown' as const, reason: 'host_restarted' }
+      let evidence: { messageId?: unknown; liveRunId?: unknown } = {}
+      try { evidence = held.evidence ? JSON.parse(held.evidence) as typeof evidence : {} } catch { }
+      const messageId = typeof evidence.messageId === 'string' ? evidence.messageId : 'recovered'
+      const liveRunId = typeof evidence.liveRunId === 'string' ? evidence.liveRunId : undefined
+      const payload = {
+        runId: held.runId,
+        messageId,
+        ...(liveRunId ? { liveRunId } : {}),
+        outcome: 'rejected' as const,
+        reason: 'host_restarted_before_provider_consumed'
+      }
       sink.execute({
         type: 'run.queue_steer_result',
         commandId: `queue-steer-recovered:${held.runId}`,
