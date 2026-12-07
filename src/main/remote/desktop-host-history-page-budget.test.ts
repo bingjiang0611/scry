@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DESKTOP_HISTORY_CHUNK_BYTES } from '../../shared/desktop-remote'
 import { HISTORY_PAGE_BUDGET } from '../../shared/session-history'
 import { desktopReaderFixture, removeFixtureRoots } from './desktop-host-reader.fixtures'
+import { discardTraceArchiveTurns } from '../transcript-archive-discard'
 
 const roots: string[] = []
 afterEach(() => { vi.restoreAllMocks(); removeFixtureRoots(roots) })
@@ -51,6 +52,36 @@ describe('desktop history page budget', () => {
     // A page below a cursor carries more than the newest one: 2 MiB against 1 MiB.
     expect(older.history.turns.length).toBeGreaterThan(first.history.turns.length)
     expect(older.history.turns.at(-1)?.userText).toBe(`prompt ${11 - first.history.turns.length}`)
+  })
+
+  // G6: a discarded turn stays in the archive but leaves every page, so the byte-budget walk must keep
+  // counting the turns it actually serves — otherwise the cursor repeats or skips the pages around it.
+  it('walks past a discarded turn without losing or repeating a served turn', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 9, 14))
+    const f = fixture()
+    const heavy = 'x'.repeat(400 * 1024)
+    for (let i = 0; i < 12; i++) expect(f.archive(i, `${i}-${heavy}`)).toBe(true)
+    await discardTraceArchiveTurns({
+      userDataDir: f.userDataDir, cwd: f.context.cwd, sessionId: f.context.externalSessionId,
+      providerId: 'codex', runIds: new Set(['run-5', 'run-6']), at: 1
+    })
+    const served: string[] = []
+    let before: number | undefined
+    let snapshot: string | undefined
+    for (let page = 0; page < 10; page += 1) {
+      const read = await f.read({ kind: 'history', context: f.context, ...(before === undefined ? {} : { before }), ...(snapshot === undefined ? {} : { snapshot }) })
+      if (read.kind !== 'history') throw new Error('wrong kind')
+      served.push(...read.history.turns.map(turn => turn.userText))
+      snapshot = read.history.snapshot
+      if (!read.history.hasOlder) break
+      before = read.history.before
+    }
+    // Twelve archived turns, two discarded: the ten that remain are served exactly once each. Pages come
+    // newest first, so the union is compared by turn, not by the order the pages arrived in.
+    const kept = [0, 1, 2, 3, 4, 7, 8, 9, 10, 11]
+    const order = (value: string) => Number(value.replace('prompt ', ''))
+    expect(served).toHaveLength(kept.length)
+    expect([...served].sort((left, right) => order(left) - order(right))).toEqual(kept.map(index => `prompt ${index}`))
   })
 
   it('losslessly chunks oversized single turns without changing history pagination', async () => {

@@ -259,10 +259,16 @@ export function createDesktopHostReader(deps: {
       let offset = page.offset
       let hasOlder = page.hasOlder
       // A page that holds one enormous turn stays one turn: the byte budget drops whole turns, and the
-      // shifted offset keeps every dropped turn reachable by the next older read.
+      // cursor moves to the oldest turn the page no longer serves. A discarded turn occupies an archive
+      // slot but no served slot, so the cursor follows the archive and not the served count.
+      const archiveIndexes = (page.archive?.turns ?? [])
+        .map((turn, index) => (turn.discardedAt === undefined ? index : -1))
+        .filter((index) => index >= 0)
+      let dropped = 0
       while (turns.length > 1 && Buffer.byteLength(JSON.stringify(turns), 'utf8') > budget.bytes) {
         turns = turns.slice(1)
-        offset += 1
+        dropped += 1
+        offset = page.offset + (archiveIndexes[dropped - 1] ?? dropped - 1) + 1
         hasOlder = true
       }
       result = {
