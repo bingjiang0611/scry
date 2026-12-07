@@ -24,6 +24,29 @@ describe('checkpoint rollback op', () => {
   })
 })
 
+// G6/D5: the App's own channel forwards the renderer's arguments unchanged, so a channel that takes
+// one run id answers a bare id as well as an object. Only the object shape worked, which made every
+// rewind and every checkpoint read fail with `invalid_run_id` against a real daemon.
+describe('checkpoint ops take the argument the App really sends', () => {
+  it('accepts a bare run id on all three ops', async () => {
+    const hasCheckpoint = vi.fn(() => ({ available: true as const }))
+    const rollback = vi.fn(async () => ({ status: 'restored', ref: 'r', tree: 't' }))
+    const rewind = vi.fn(async () => ({ status: 'rewound' as const }))
+    const group = checkpointLocalOps({ checkpoints: { hasCheckpoint, rollback, rewind } } as never)
+    await expect(group['agent:runCheckpoint']('run-1')).resolves.toEqual({ available: true })
+    await expect(group['agent:rollbackRun']('run-1')).resolves.toEqual({ status: 'restored', ref: 'r', tree: 't' })
+    await expect(group['agent:rewindRun']('run-1')).resolves.toEqual({ status: 'rewound' })
+    expect(rewind).toHaveBeenCalledWith({ runId: 'run-1' })
+  })
+
+  it('still refuses an id that could name another ref', async () => {
+    const group = checkpointLocalOps({ checkpoints: { rewind: vi.fn() } } as never)
+    await expect(group['agent:rewindRun']('../heads/main')).rejects.toThrow('invalid_run_id')
+    await expect(group['agent:rewindRun']({ runId: '../heads/main' })).rejects.toThrow('invalid_run_id')
+    await expect(group['agent:rewindRun'](undefined)).rejects.toThrow('invalid_run_id')
+  })
+})
+
 describe('checkpoint availability op', () => {
   it('is a read that forwards the run id and refuses a malformed one', async () => {
     const hasCheckpoint = vi.fn(() => ({ available: true as const }))

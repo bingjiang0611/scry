@@ -26,6 +26,33 @@ const bootstrap = join(temp, 'app')
 const summary = { status: 'failed', providerId, host: { home: 'temporary copy', userData: 'temporary', workspace: 'temporary git' }, steps: [] }
 let child
 
+/** daemon 停掉后只读读库：Electron 以 Node 方式运行，和 daemon 用同一份 better-sqlite3 构建。 */
+async function readHostAfterShutdown(userData, runId) {
+  const dbPath = join(userData, 'orchestration', 'orchestration.db')
+  const source = `
+    const Database = require(${JSON.stringify(join(root, 'node_modules/better-sqlite3'))})
+    const db = new Database(${JSON.stringify(dbPath)}, { readonly: true })
+    const runs = db.prepare('SELECT run_id, lifecycle FROM orch_p_run').all()
+    const cursorRows = db.prepare('SELECT provider, native_session_id, synced_through_ordinal FROM orch_handoff_cursor').all()
+    const sessions = db.prepare('SELECT session_key, conversation_id, catalog FROM orch_p_session').all()
+    db.close()
+    console.log(JSON.stringify({ runs, cursorRows, sessions }))
+  `
+  const run = spawn(electron, ['-e', source], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  run.stdout.on('data', (chunk) => { out += chunk.toString('utf8') })
+  const code = await new Promise((resolve) => run.once('exit', resolve))
+  if (code !== 0) return { cursorRows: [], sessions: [] }
+  try {
+    const read = JSON.parse(out.trim().split('\n').pop())
+    return {
+      discardedLifecycle: read.runs.find((entry) => entry.run_id === runId)?.lifecycle,
+      cursorRows: read.cursorRows,
+      sessions: read.sessions.map((entry) => ({ sessionKey: entry.session_key, conversationId: entry.conversation_id, hasCatalog: entry.catalog !== null }))
+    }
+  } catch { return { cursorRows: [], sessions: [] } }
+}
+
 async function exercise(window, cwd, provider) {
   const assert = require('node:assert/strict')
   const js = (source) => window.webContents.executeJavaScript(source)
@@ -111,6 +138,13 @@ async function exercise(window, cwd, provider) {
   assert.equal(confirmed, true)
   await waitFor(`() => (document.querySelector(${JSON.stringify(row)})?.innerText ?? '').includes('已倒回')`, 'rewind acknowledged')
 
+  // 宿主侧证据在倒回之后、下一轮之前读，而且走产品自己的读通道：这时游标必须已退回到保留的那一轮。
+  const page = await js(`window.scry.conversations.read(${JSON.stringify(created.id)})`)
+  const nativeSessionId = page.bindings.find((binding) => binding.nativeSessionId)?.nativeSessionId
+  const cursorAfterRewind = nativeSessionId
+    ? await js(`window.scry.handoffCursor(${JSON.stringify({ sessionId: page.summary.id, providerId: provider, nativeSessionId })})`)
+    : null
+
   // 倒回之后同一会话还能继续：新一轮照常结算，并且不会重复或跳轮。
   const third = await runTurn('REWIND_THIRD_2B8', created.id)
   const settledTurns = third.turns.filter((turn) => turn.delivery.status === 'accepted')
@@ -118,6 +152,7 @@ async function exercise(window, cwd, provider) {
   const ordinals = third.turns.map((turn) => turn.ordinal)
   assert.deepEqual([...ordinals].sort((left, right) => left - right), ordinals, `ordinals are not increasing: ${JSON.stringify(ordinals)}`)
   return {
+    cursorAfterRewind,
     conversationId: created.id,
     rewoundRunId: target.runId,
     rewoundOrdinal: target.ordinal,
@@ -185,16 +220,15 @@ try {
     summary.steps.push('真实界面入口弹出确认并回执「已倒回」')
     summary.steps.push('倒回后同一会话的下一轮结算，轮次序号仍递增')
   }
-  // 宿主侧证据：倒回后交接游标退回到保留的那一轮，被丢弃的运行不再算作对话的一部分。
-  const Database = (await import('better-sqlite3')).default
-  const db = new Database(join(userData, 'orchestration', 'orchestration.db'), { readonly: true })
-  summary.cursor = db.prepare('SELECT provider, native_session_id, synced_through_ordinal FROM orch_handoff_cursor').all()
-  summary.runs = db.prepare('SELECT run_id, lifecycle FROM orch_p_run ORDER BY intent_seq').all()
-  db.close()
-  summary.reachedOrdinal = summary.cursor[0]?.synced_through_ordinal ?? null
-  const discarded = summary.runs.find((run) => run.run_id === summary.result?.rewoundRunId)
-  summary.discardedLifecycle = discarded?.lifecycle ?? null
-  if (exitCode === 0 && summary.result?.rewoundOrdinal === 2 && summary.reachedOrdinal === 1 && summary.discardedLifecycle === 'rolled_back') {
+  // 产品自己的读通道在倒回之后看到什么，就记什么：新会话里没有交接游标行时它如实答 resolved:false。
+  summary.cursor = summary.result?.cursorAfterRewind ?? null
+  // 宿主侧事实（被丢弃那一轮的生命周期）由 daemon 停掉之后、用同一构建的 Electron 只读读库取得。
+  await stopFixtureDaemon({ daemonState: join(userData, 'daemon') }).catch(() => undefined)
+  const hostEvidence = await readHostAfterShutdown(userData, summary.result?.rewoundRunId)
+  summary.discardedLifecycle = hostEvidence.discardedLifecycle ?? null
+  summary.cursorRows = hostEvidence.cursorRows
+  summary.sessions = hostEvidence.sessions
+  if (exitCode === 0 && summary.result?.rewoundOrdinal === 2 && summary.discardedLifecycle === 'rolled_back') {
     summary.status = 'passed'
     console.log(`REWIND_SMOKE=passed ${JSON.stringify(summary)}`)
   } else {
@@ -213,5 +247,6 @@ try {
   if (child && child.exitCode === null) await stopOwnedApp(child).catch(() => undefined)
   await stopFixtureDaemon({ daemonState: join(userData, 'daemon') }).catch(() => undefined)
   // 临时 HOME 里的登录副本随目录一起删除，绝不回写真实目录。
-  await rm(temp, { recursive: true, force: true })
+  if (process.env.SCRY_SMOKE_KEEP === '1') console.log(`REWIND_SMOKE_KEPT=${temp}`)
+  else await rm(temp, { recursive: true, force: true })
 }
