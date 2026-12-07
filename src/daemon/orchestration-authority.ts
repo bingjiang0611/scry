@@ -59,7 +59,6 @@ export interface DaemonOrchestrationAuthority {
   readonly importComplete: Promise<void>
   readonly subscribeHub: SubscribeHub
   createSubscribeHandler(deps: AuthoritySubscribeRuntimeDeps): (peer: string, request: SubscribeRequest, signal?: AbortSignal) => Promise<SubscribeResponse>
-  /** D3: record the lineage of a fork or side chat that already exists natively. */
   recordSessionLineage(input: Parameters<NonNullable<OrchestrationAuthorityHooks['recordSessionLineage']>>[0]): { status: 'recorded' | 'unavailable'; reason?: string }
   recordSessionMetadata(input: Parameters<NonNullable<OrchestrationAuthorityHooks['recordSessionMetadata']>>[0]): { status: 'recorded' | 'unavailable'; reason?: string }
   publishHint(event: AppHint): void
@@ -418,7 +417,8 @@ function buildAuthorityRuntime<
   options.log(`daemon.orchestration-on-ready fullfsync=${fullfsync} checkpointFullfsync=${checkpointFullfsync} recoveredInterrupted=${recovery.interruptedDispatched} closedQuestions=${recovery.closedOpenQuestions}`)
 
   const maintenance = maybeStartOrchestrationMaintenance({
-    sink, log: options.log, maintenanceIntervalMs: options.maintenanceIntervalMs
+    sink, userDataDir: options.userDataDir, log: options.log,
+    maintenanceIntervalMs: options.maintenanceIntervalMs
   })
 
   return {

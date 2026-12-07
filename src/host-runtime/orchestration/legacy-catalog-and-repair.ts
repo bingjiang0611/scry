@@ -5,6 +5,7 @@ import { unavailable } from '../../shared/turn-record'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import type { EventSink } from './event-sink'
 import type { LegacyRunState } from './legacy-ledger-reader'
+import { metadataEventSessions } from './metadata-events'
 import { deletedNativeSessionKey, findNativeSession, scopedNativeSessionKey } from './native-session-lookup'
 
 export function repairMissingShadowBodies(
@@ -80,6 +81,8 @@ export function importCatalogEntries(
        AND NOT EXISTS (SELECT 1 FROM orch_p_session WHERE session_key = ?) LIMIT 1`
   )
   const evidence = [`app-sessions:${nextSha}`]
+  // A recorded metadata event owns its field; importing the file must not put a stale value back.
+  const eventOwned = metadataEventSessions(sink)
   for (let offset = 0; offset < entries.length; offset += batchSize) {
     const chunk = entries.slice(offset, offset + batchSize)
     const isLastChunk = offset + batchSize >= entries.length
@@ -119,6 +122,14 @@ export function importCatalogEntries(
           archivedAt: catalogTimestamp(entry.archivedAt),
           lastRunId
         }
+        const current = sink.getSession(sessionKey)
+        const owned = new Set((['title', 'pinnedAt', 'archivedAt'] as const)
+          .filter((field) => eventOwned[field].has(sessionKey)))
+        if (current) {
+          if (owned.has('title')) fields.title = current.title ?? null
+          if (owned.has('pinnedAt')) fields.pinnedAt = current.pinnedAt ?? null
+          if (owned.has('archivedAt')) fields.archivedAt = current.archivedAt ?? null
+        }
         const provider = providerIdForAgentId(fields.provider ?? undefined)
         const runtime = provider === undefined ? null : runtimeProviderForProviderId(provider)
         const catalog = {
@@ -133,7 +144,7 @@ export function importCatalogEntries(
         // source fields so that a concurrent rename or an exact run is preserved.
         if (previous && oldOutcome?.value === outcome &&
             canonicalJson(previous.catalog ?? null) === canonicalJson(catalog) &&
-            Object.entries(fields).every(([key, value]) => previous[key] === value)) continue
+            Object.entries(fields).every(([key, value]) => owned.has(key as 'title') || previous[key] === value)) continue
         const payload = {
           ...fields,
           catalog,

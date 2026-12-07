@@ -171,6 +171,18 @@ export function registerAppCatalogSession(
 const nativeAppCatalog = `orch_p_session AS session
   LEFT JOIN orch_p_run AS run ON run.run_id = session.last_run_id AND run.session_key = session.session_key`
 
+const catalogProjectionRows = `SELECT session.*, COALESCE(run.app_run_id, session.last_run_id) AS app_run_id
+  FROM ${nativeAppCatalog} WHERE session.conversation_id IS NULL AND session.catalog IS NOT NULL
+  ORDER BY session.ts DESC, session.session_key`
+
+/** Catalog rows the App can list, with the session key that owns each one. */
+export function readCatalogProjectionRows(
+  sink: EventSink
+): (SessionProjectionRow & { appRunId: string | null })[] {
+  return (sink.handle.db.prepare(catalogProjectionRows).all() as (Record<string, unknown> & { app_run_id: string | null })[])
+    .map((row) => ({ ...mapSessionRow(row), appRunId: row.app_run_id }))
+}
+
 export function createOrchestrationCatalogAccess(getSink: () => EventSink | undefined, log = console.warn) {
   const readDetail: ReadProjectedHistorySession = (context, canonicalCwd) => {
     const sink = getSink()
@@ -240,12 +252,7 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
     read(): AppSession[] | undefined {
       const sink = getSink()
       if (!sink) return undefined
-      const rows = sink.handle.db.prepare(
-        `SELECT session.*, COALESCE(run.app_run_id, session.last_run_id) AS app_run_id FROM ${nativeAppCatalog}
-         WHERE session.conversation_id IS NULL AND session.catalog IS NOT NULL
-         ORDER BY session.ts DESC, session.session_key`
-      ).all() as (Record<string, unknown> & { app_run_id: string | null })[]
-      return rows.map((row) => projectAppSession(mapSessionRow(row), row.app_run_id))
+      return readCatalogProjectionRows(sink).map(({ appRunId, ...row }) => projectAppSession(row, appRunId))
         .filter((row): row is AppSession => row !== undefined)
     },
 
