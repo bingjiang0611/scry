@@ -50,6 +50,7 @@ import {
   type SessionProjectionRow,
   type TurnProjectionRow
 } from './types'
+import { cachedStatement } from './statement-cache'
 
 export type { DeleteSessionInput, DeleteSessionOutcome } from './event-sink-maintenance'
 
@@ -357,7 +358,7 @@ export class EventSink {
           applyEventToProjection(db, { ...pending, seq })
           // B2: the projection applied position is recorded in the same transaction, so
           // retention can never delete an event a projection has not consumed.
-          db.prepare("INSERT OR REPLACE INTO orch_meta (key, value) VALUES ('projection_applied_seq', ?)").run(
+          cachedStatement(db, "INSERT OR REPLACE INTO orch_meta (key, value) VALUES ('projection_applied_seq', ?)").run(
             String(seq)
           )
         }

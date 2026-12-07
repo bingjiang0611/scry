@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { OrchestrationStoreError } from './types'
+import { cachedStatement } from './statement-cache'
 
 export interface NativeIdentityKey {
   sessionId: string
@@ -29,8 +30,7 @@ export function bindNativeSession(
 ): string {
   const db = source.handle.db
   const { provider, profile, cwd, nativeId } = normalize(identity)
-  const existing = db
-    .prepare(
+  const existing = cachedStatement(db,
       'SELECT session_key, deleted_at FROM orch_binding WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ?'
     )
     .get(provider, profile, cwd, nativeId) as { session_key: string; deleted_at: number | null } | undefined
@@ -44,7 +44,7 @@ export function bindNativeSession(
     return existing.session_key
   }
   try {
-    db.prepare(
+    cachedStatement(db,
       `INSERT INTO orch_binding (provider, profile, cwd, native_id, session_key, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`
     ).run(provider, profile, cwd, nativeId, sessionKey, at)
@@ -63,8 +63,7 @@ export function lookupBoundSessionKey(
   identity: NativeIdentityKey
 ): string | undefined {
   const { provider, profile, cwd, nativeId } = normalize(identity)
-  const rows = source.handle.db
-    .prepare(
+  const rows = cachedStatement(source.handle.db,
       `SELECT session_key FROM orch_binding
        WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? AND deleted_at IS NULL
        LIMIT 2`
@@ -85,8 +84,7 @@ export function tombstoneBinding(
   sessionKey: string,
   at: number
 ): void {
-  source.handle.db
-    .prepare('UPDATE orch_binding SET deleted_at = COALESCE(deleted_at, ?), delete_epoch = delete_epoch + 1 WHERE session_key = ?')
+  cachedStatement(source.handle.db, 'UPDATE orch_binding SET deleted_at = COALESCE(deleted_at, ?), delete_epoch = delete_epoch + 1 WHERE session_key = ?')
     .run(at, sessionKey)
 }
 
@@ -96,8 +94,7 @@ export function tombstonedSessionKey(
   identity: NativeIdentityKey
 ): string | undefined {
   const { provider, profile, cwd, nativeId } = normalize(identity)
-  const row = source.handle.db
-    .prepare(
+  const row = cachedStatement(source.handle.db,
       `SELECT session_key FROM orch_binding
        WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? AND deleted_at IS NOT NULL
        LIMIT 1`
@@ -112,8 +109,7 @@ export function isSessionKeyTombstoned(
   sessionKey: string
 ): boolean {
   return Boolean(
-    source.handle.db
-      .prepare('SELECT 1 FROM orch_binding WHERE session_key = ? AND deleted_at IS NOT NULL LIMIT 1')
+    cachedStatement(source.handle.db, 'SELECT 1 FROM orch_binding WHERE session_key = ? AND deleted_at IS NOT NULL LIMIT 1')
       .get(sessionKey)
   )
 }
@@ -125,8 +121,7 @@ export function anySourceTombstone(
 ): boolean {
   const { provider, cwd, nativeId } = normalize(identity)
   return Boolean(
-    source.handle.db
-      .prepare(
+    cachedStatement(source.handle.db,
         `SELECT 1 FROM orch_binding
          WHERE provider = ? AND cwd = ? AND native_id = ? AND deleted_at IS NOT NULL LIMIT 1`
       )
@@ -152,7 +147,7 @@ export function projectSessionBinding(
   const catalog = input.catalog as { nativeSessionId?: unknown } | null | undefined
   const nativeId = typeof catalog?.nativeSessionId === 'string' ? catalog.nativeSessionId : undefined
   if (!nativeId) return
-  db.prepare(
+  cachedStatement(db,
     `INSERT OR IGNORE INTO orch_binding (provider, profile, cwd, native_id, session_key, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(

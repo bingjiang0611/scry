@@ -6,6 +6,7 @@ import { projectSessionBinding } from './native-session-bindings'
 import { upsertSessionRow } from './projection-session-create'
 import type { OrchestrationEventRow } from './types'
 import { applyQueueEvent } from './projection-queue'
+import { cachedStatement } from './statement-cache'
 
 export {
   mapInteractionRow,
@@ -19,7 +20,7 @@ function ensureSessionForRun(db: Database.Database, event: OrchestrationEventRow
   if (!event.sessionKey) return
   const isHistorical = p.historicalBackfill === true
   const histFlag = isHistorical ? 1 : 0
-  db.prepare(
+  cachedStatement(db,
     `INSERT INTO orch_p_session (
       session_key, provider, profile, cwd, ts, last_run_id, active_run_id, rev_seq, created_by
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -54,7 +55,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
   if (p.redacted === true) return
   switch (event.type) {
     case 'run.intent_recorded': {
-      db.prepare(
+      cachedStatement(db,
         `INSERT INTO orch_p_run (
           run_id, session_key, owner_actor, scope, origin, provider, profile, cwd,
           prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body,
@@ -93,7 +94,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     case 'run.admitted':
     case 'run.dispatched': {
       const lifecycle = event.type === 'run.admitted' ? 'admitted' : 'dispatched'
-      db.prepare('UPDATE orch_p_run SET lifecycle = ?, rev_seq = ? WHERE run_id = ?').run(
+      cachedStatement(db, 'UPDATE orch_p_run SET lifecycle = ?, rev_seq = ? WHERE run_id = ?').run(
         lifecycle,
         event.seq,
         event.runId
@@ -102,7 +103,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'run.stop_requested': {
-      db.prepare("UPDATE orch_p_run SET stop_state = 'requested', rev_seq = ? WHERE run_id = ?").run(
+      cachedStatement(db, "UPDATE orch_p_run SET stop_state = 'requested', rev_seq = ? WHERE run_id = ?").run(
         event.seq,
         event.runId
       )
@@ -110,7 +111,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'run.question_opened': {
-      db.prepare(
+      cachedStatement(db,
         `INSERT OR REPLACE INTO orch_p_interaction (
           run_id, question_id, kind, source, state, answer_id, answer_sha256,
           opened_seq, closed_seq, answered_by
@@ -123,7 +124,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         event.seq
       )
       if (event.sessionKey) {
-        db.prepare(
+        cachedStatement(db,
           'UPDATE orch_p_session SET pending_questions = pending_questions + 1, rev_seq = ? WHERE session_key = ?'
         ).run(event.seq, event.sessionKey)
       }
@@ -131,7 +132,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'run.question_answered': {
-      db.prepare(
+      cachedStatement(db,
         `UPDATE orch_p_interaction
          SET state = 'answered', answer_id = ?, answer_sha256 = ?, answered_by = ?
          WHERE run_id = ? AND question_id = ?`
@@ -146,14 +147,13 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'run.question_closed': {
-      const prev = db
-        .prepare('SELECT state FROM orch_p_interaction WHERE run_id = ? AND question_id = ?')
+      const prev = cachedStatement(db, 'SELECT state FROM orch_p_interaction WHERE run_id = ? AND question_id = ?')
         .get(event.runId, String(p.questionId)) as { state: string } | undefined
-      db.prepare(
+      cachedStatement(db,
         "UPDATE orch_p_interaction SET state = 'closed', closed_seq = ? WHERE run_id = ? AND question_id = ?"
       ).run(event.seq, event.runId, String(p.questionId))
       if (event.sessionKey && prev && prev.state !== 'closed') {
-        db.prepare(
+        cachedStatement(db,
           'UPDATE orch_p_session SET pending_questions = MAX(0, pending_questions - 1), rev_seq = ? WHERE session_key = ?'
         ).run(event.seq, event.sessionKey)
       }
@@ -162,13 +162,13 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
 
     // D5: the checkpoint row carries the ref name; the git object itself is the evidence.
     case 'checkpoint.forgotten': {
-      db.prepare('UPDATE orch_p_run SET checkpoint_ref = NULL, rev_seq = ? WHERE run_id = ? AND checkpoint_ref = ?')
+      cachedStatement(db, 'UPDATE orch_p_run SET checkpoint_ref = NULL, rev_seq = ? WHERE run_id = ? AND checkpoint_ref = ?')
         .run(event.seq, event.runId, p.ref as string)
       return
     }
 
     case 'checkpoint.captured': {
-      db.prepare('UPDATE orch_p_run SET checkpoint_ref = ?, rev_seq = ? WHERE run_id = ?')
+      cachedStatement(db, 'UPDATE orch_p_run SET checkpoint_ref = ?, rev_seq = ? WHERE run_id = ?')
         .run(String(p.ref), event.seq, event.runId)
       return
     }
@@ -178,14 +178,14 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       return
 
     case 'run.rolled_back': {
-      db.prepare("UPDATE orch_p_run SET lifecycle = 'rolled_back', rolled_back_at = ?, rev_seq = ? WHERE run_id = ?")
+      cachedStatement(db, "UPDATE orch_p_run SET lifecycle = 'rolled_back', rolled_back_at = ?, rev_seq = ? WHERE run_id = ?")
         .run(Number(p.rolledBackAt ?? event.at), event.seq, event.runId)
       return
     }
 
     case 'run.transcript_referenced': {
       if (event.evidence?.length) {
-        db.prepare(
+        cachedStatement(db,
           `UPDATE orch_p_turn SET evidence = (
             SELECT json_group_array(value) FROM (
               SELECT value FROM json_each(evidence) UNION SELECT value FROM json_each(?)
@@ -197,14 +197,14 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
     case 'run.finalized': {
       if (typeof p.outputSeq === 'number') {
-        db.prepare('UPDATE orch_p_run SET output_seq = ?, rev_seq = ? WHERE run_id = ?').run(
+        cachedStatement(db, 'UPDATE orch_p_run SET output_seq = ?, rev_seq = ? WHERE run_id = ?').run(
           p.outputSeq,
           event.seq,
           event.runId
         )
       }
       if (event.runId) {
-        db.prepare(
+        cachedStatement(db,
           'UPDATE orch_p_turn SET content_ref = COALESCE(?, content_ref), rev_seq = ? WHERE run_id = ?'
         ).run((p.contentRef as string | null) ?? null, event.seq, event.runId)
         mergeTurnEvidence(db, event.runId, event.evidence)
@@ -221,14 +221,14 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       const outcomeJson = p.outcome ? canonicalJson(p.outcome) : null
       const settledAt = p.settledAt === undefined ? null : (p.settledAt as number | null)
       const recoveredAt = p.recoveredAt === undefined ? null : (p.recoveredAt as number | null)
-      db.prepare(
+      cachedStatement(db,
         `UPDATE orch_p_run
          SET lifecycle = ?, settled_at = ?, recovered_at = ?, outcome = ?, app_run_id = COALESCE(app_run_id, ?), rev_seq = ?
          WHERE run_id = ?`
       ).run(lifecycle, settledAt, recoveredAt, outcomeJson, typeof p.appRunId === 'string' ? p.appRunId : null, event.seq, event.runId)
       if (event.sessionKey) {
         const histFlag = p.historicalBackfill === true ? 1 : 0
-        db.prepare(
+        cachedStatement(db,
           `UPDATE orch_p_session
            SET active_run_id = CASE WHEN active_run_id = ? THEN NULL ELSE active_run_id END,
                last_run_id = CASE WHEN ? = 1 AND last_run_id IS NOT NULL AND ? <= ts THEN last_run_id ELSE ? END,
@@ -249,7 +249,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         )
       }
       if (event.runId) {
-        db.prepare(
+        cachedStatement(db,
           `UPDATE orch_p_turn
            SET settled_at = ?, recovered_at = ?, outcome = COALESCE(?, outcome), rev_seq = ?
            WHERE run_id = ?`
@@ -259,7 +259,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'turn.began': {
-      db.prepare(
+      cachedStatement(db,
         `INSERT INTO orch_p_turn (
           session_key, ordinal, run_id, ordinal_origin, user_text_preview,
           delivery, outcome, started_at, settled_at, recovered_at,
@@ -279,7 +279,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'turn.delivery': {
-      db.prepare(
+      cachedStatement(db,
         `UPDATE orch_p_turn
          SET delivery = ?,
              outcome = COALESCE(?, outcome),
@@ -306,7 +306,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       // Verified transcript bytes that predate any projected turn are prior history.
       const transcript = p.transcript as Evidence<string> | undefined
       const priorHistory = transcript?.status === 'available' && transcript.quality === 'exact' && Boolean(transcript.value)
-      db.prepare(
+      cachedStatement(db,
         `INSERT INTO orch_p_session (
           session_key, provider, profile, cwd, title, ts, legacy, rev_seq, created_by, catalog, conversation_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -342,7 +342,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       })
       if (p.display) {
         const display = p.display as Record<string, unknown>
-        db.prepare(
+        cachedStatement(db,
           `UPDATE orch_p_session SET title = ?, pinned_at = ?, archived_at = ?,
              last_run_id = ?, last_run_outcome = ?
            WHERE session_key = ?`
@@ -359,7 +359,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'session.imported': {
-      db.prepare(
+      cachedStatement(db,
         `INSERT INTO orch_p_session (
           session_key, conversation_id, provider, profile, cwd, title, ts,
           pinned_at, archived_at, last_run_id, last_run_outcome, active_run_id,
@@ -414,47 +414,47 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
     }
 
     case 'session.renamed':
-      db.prepare('UPDATE orch_p_session SET title = ?, rev_seq = ? WHERE session_key = ?').run(
+      cachedStatement(db, 'UPDATE orch_p_session SET title = ?, rev_seq = ? WHERE session_key = ?').run(
         String(p.title ?? ''),
         event.seq,
         event.sessionKey
       )
       return
     case 'session.pinned':
-      db.prepare('UPDATE orch_p_session SET pinned_at = ?, rev_seq = ? WHERE session_key = ?').run(
+      cachedStatement(db, 'UPDATE orch_p_session SET pinned_at = ?, rev_seq = ? WHERE session_key = ?').run(
         event.at,
         event.seq,
         event.sessionKey
       )
       return
     case 'session.unpinned':
-      db.prepare('UPDATE orch_p_session SET pinned_at = NULL, rev_seq = ? WHERE session_key = ?').run(
+      cachedStatement(db, 'UPDATE orch_p_session SET pinned_at = NULL, rev_seq = ? WHERE session_key = ?').run(
         event.seq,
         event.sessionKey
       )
       return
     case 'session.archived':
-      db.prepare('UPDATE orch_p_session SET archived_at = ?, rev_seq = ? WHERE session_key = ?').run(
+      cachedStatement(db, 'UPDATE orch_p_session SET archived_at = ?, rev_seq = ? WHERE session_key = ?').run(
         event.at,
         event.seq,
         event.sessionKey
       )
       return
     case 'session.restored':
-      db.prepare('UPDATE orch_p_session SET archived_at = NULL, rev_seq = ? WHERE session_key = ?').run(
+      cachedStatement(db, 'UPDATE orch_p_session SET archived_at = NULL, rev_seq = ? WHERE session_key = ?').run(
         event.seq,
         event.sessionKey
       )
       return
     case 'session.withdrawn':
-      db.prepare('DELETE FROM orch_p_session WHERE session_key = ?').run(event.sessionKey)
+      cachedStatement(db, 'DELETE FROM orch_p_session WHERE session_key = ?').run(event.sessionKey)
       return
     case 'session.deleted':
       if (event.sessionKey) {
-        db.prepare('DELETE FROM orch_p_interaction WHERE run_id IN (SELECT run_id FROM orch_p_run WHERE session_key = ?)').run(event.sessionKey)
-        db.prepare('DELETE FROM orch_p_turn WHERE session_key = ?').run(event.sessionKey)
-        db.prepare('DELETE FROM orch_p_run WHERE session_key = ?').run(event.sessionKey)
-        db.prepare('DELETE FROM orch_p_session WHERE session_key = ?').run(event.sessionKey)
+        cachedStatement(db, 'DELETE FROM orch_p_interaction WHERE run_id IN (SELECT run_id FROM orch_p_run WHERE session_key = ?)').run(event.sessionKey)
+        cachedStatement(db, 'DELETE FROM orch_p_turn WHERE session_key = ?').run(event.sessionKey)
+        cachedStatement(db, 'DELETE FROM orch_p_run WHERE session_key = ?').run(event.sessionKey)
+        cachedStatement(db, 'DELETE FROM orch_p_session WHERE session_key = ?').run(event.sessionKey)
       }
       return
     case 'run.session_bound':
@@ -462,7 +462,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         const sessionKey = p.attachNative === true ? event.sessionKey : null
         const appRunId = typeof p.appRunId === 'string' ? p.appRunId : null
         if (sessionKey || appRunId) {
-          db.prepare(`UPDATE orch_p_run SET session_key = COALESCE(?, session_key),
+          cachedStatement(db, `UPDATE orch_p_run SET session_key = COALESCE(?, session_key),
             app_run_id = COALESCE(app_run_id, ?), rev_seq = ? WHERE run_id = ?`).run(
             sessionKey, appRunId, event.seq, event.runId
           )
