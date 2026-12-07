@@ -250,6 +250,24 @@ iOS 为原生单列流程。RemoteHeader 最小高度 56pt；列表常用 19pt �
 
 iOS 使用 Circle、Capsule 与 continuous RoundedRectangle。Notice 为 12pt 圆角；底部搜索区为 24pt 圆角、48pt 高。两端圆角语言相近，但没有共用尺寸合同。
 
+### 图标 keyline
+
+应用内图标集中在 `src/renderer/components/primitives/Icon.tsx`，48 个 name 共用一套几何，不按来源分别照搬：
+
+| 规则 | 值 |
+| --- | --- |
+| 画布 | `viewBox 0 0 24 24` |
+| 描边 | `1.5`，round cap + round join（写在 `styles-theme-shell.css`，图标内不覆写） |
+| live area | `2..22` |
+| 闭合箱体 | `3..21`（18px），圆角 `r2` |
+| 圆 | `r9`（`3..21`） |
+| 开放符号（plus／check／x） | 横向 14px |
+| caret | `6 × 12` |
+| 11px 尺寸 | 最多 3 笔画，更细的结构改用 `ico-lg`（18px） |
+| 填充 | 只有停止符 `square` 实心，其余纯描边 |
+
+这些值是断言，不是建议：`icon-geometry.test.tsx` 逐个渲染后校验坐标不越 live area、无内联 `stroke-width`、只有 `square` 带 fill。新增图标先读那份测试。设计过程与逐图标取舍见 `experiments/ui-icon-redesign/`。
+
 ## Elevation & Motion
 
 **分层为主，阴影辅助。** 弹窗使用 panel、细边框、`--shadow-pop` 与带 blur 的遮罩；卡片使用 `--shadow-card`。composer、消息和指标有各自的局部反馈，不要把它们压成一种通用卡片，也不要把 `--shadow-pop` 用在非浮层元素上，否则会读成弹窗。
