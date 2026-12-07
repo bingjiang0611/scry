@@ -102,7 +102,8 @@
 - 菜单关闭：portal 之后，外部点击判定要同时排除菜单自身（`useMenuDismiss` 与各调用的 `onBlur` 已补）；页面滚动且指针不在菜单内时淡出关闭，触发点滚到表头下面或窗口外时一并收起。
 - 弹窗：`.modal` 上限 `100dvh - 32px`；标题栏与按钮栏 `flex: none` 且 sticky，只有 `.modal-body` 滚动；没有 body 包裹的弹窗整面滚动、两条栏仍固定。删掉 `max-height: none`、`90dvh`、整面 `overflow: auto` 等逐弹窗覆盖。
 - tooltip：改用 `--layer-tooltip`（此前定义但未使用）；滚动时重新定位，只有触发点离开房间才收起。
-- 未做（仍在待办）：`.slash-menu` 的高度上限；`.surface-menu`（右侧面板菜单）仍用 absolute 定位，未迁到同一入口；指针跟随 tooltip 本来就不存在；抽屉变体目前只套在 `CapabilitiesModal`。
+- 其余两处浮层（2026-12-08）：`.surface-menu`（右侧面板菜单）改为 portal + `useOverlayPosition`（`bottom-end`、capHeight），`data-placement` 为 `top*` 时把 `transform-origin` 翻到 `bottom right`；200ms 入场／150ms 退场不变。`.slash-menu` 仍是贴输入区上方的整宽面板（不 portal），高度上限从固定 340px 改为 `min(340px, 60dvh)`，短窗口不再顶到表头。
+- 未做（仍在待办）：指针跟随 tooltip 本来就不存在；抽屉变体目前只套在 `CapabilitiesModal`。
 - 不做：通用 toast，沿用 2026-11-16 的决定。
 - 验证：`npm run typecheck:web` 通过；`overlay-room.test.ts` 9 项（房间夹取、band 过滤、触发点出房间）全部通过；`design-system.test.ts` 与 `render.test.tsx` 282 项通过；`session-capability-ui-smoke.mjs --overlays-only` 整脚本通过（`dialogEntrance250`、`placementMatchesStatic`、`settledEntrancesReleaseTransformAndAnimations`、`reducedOpacityOnly` 均为 true，三种关闭路径 132–155ms）。
 - 该脚本另有两处既有夹具缺口，与本次改动无关（未改动代码的对照实验复现同一失败）：`overlays-smoke.tsx` 缺 `window.scry.hostQueue`、`restartNote` 桩，已在夹具补齐。

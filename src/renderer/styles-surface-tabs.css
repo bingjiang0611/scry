@@ -134,13 +134,14 @@
 }
 
 .surface-menu {
-  position: absolute;
   z-index: var(--layer-dropdown);
-  top: 34px;
-  right: 0;
   width: 214px;
   transform-origin: top right;
   animation: surface-menu-in var(--duration-sm) var(--ease-out) backwards;
+}
+/* Flipped above its trigger, the menu must grow from its own bottom edge. */
+.surface-menu[data-placement^='top'] {
+  transform-origin: bottom right;
 }
 .surface-menu[data-state='exit'] {
   pointer-events: none;

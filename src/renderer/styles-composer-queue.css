@@ -55,7 +55,8 @@
   left: 16px;
   right: 16px;
   bottom: calc(100% - 6px);
-  max-height: 340px;
+  /* Short windows cap the list to 60% of the window instead of a fixed 340px. */
+  max-height: min(340px, 60dvh);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border2);
