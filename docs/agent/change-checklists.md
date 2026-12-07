@@ -10,7 +10,7 @@
 4. **信任仓库里的命令字符串。** MCP、Hook、plugin 和 executable 必须 canonicalize、snapshot、hash，并在执行前重验。
 5. **复用变更前的授权。** cwd、配置内容、声明顺序、executable inode/size/hash 变化都可能使旧 grant 失效。
 6. **删除启动环境清洗。** 主进程会移除继承的 `CLAUDECODE`、`AI_AGENT`、`CLAUDE_EFFORT`、`CLAUDE_CODE_*`，避免嵌套 Agent 会话污染授权和 runtime；不要随意恢复。
-7. **让 packaged App 重新捆绑 recorder CLI。** P10 之后 App 不打包 `bin/scry` 或 `scry-cli/`；工作区的 hook 自己解析记录器可执行文件。需要记录器时安装独立 npm CLI 并在工作区执行 `scry init`，不要把全局版本偷偷塞回 App。
+7. **让 packaged App 重新捆绑 recorder CLI。** P10 之后 App 不打包 `bin/scry` 或 `scry-cli/`；工作区的 hook 自己解析记录器可执行文件。需要记录器时安装独立 npm CLI（见 `bingjiang0611/scry-turn-recorder`）并在工作区执行 `scry init`，不要把全局版本偷偷塞回 App。
 8. **恢复 electron-builder 默认 files。** checkout 中被 Git ignore 的 `.claude`、`.local`、日志或会话元数据可能被打进 App；显式 allowlist 是隐私边界。
 9. **忘记 native/ESM 打包约束。** sandbox preload 必须是单一 CJS；`better-sqlite3`、`node-pty` 和需要真实文件的 SDK 资源必须正确 unpack。
 10. **同时做 auth 与普通 Provider operation。** 遵守 `ProviderOperationGate`；同一 provider/profile 的认证与运行操作不能交叉污染。
@@ -20,7 +20,7 @@
 
 ## macOS / Linux 跨平台改动
 
-- macOS/Linux 共用业务、UI、Provider 和 recorder，不建 Linux 专属业务分支。Linux 首批目标：Arch/Omarchy x86_64、Hyprland/Wayland、pacman 包。Ubuntu aarch64 容器与 headless wlroots 验证不等于目标机验收或 ARM64 支持承诺。
+- macOS/Linux 共用业务、UI、Provider 和编排，不建 Linux 专属业务分支。Linux 首批目标：Arch/Omarchy x86_64、Hyprland/Wayland、pacman 包。Ubuntu aarch64 容器与 headless wlroots 验证不等于目标机验收或 ARM64 支持承诺。
 - 功能、修复和依赖变更均检查跨平台影响。共享路径不得默认 `.app/Contents`、`/bin/zsh`、`⌘`、macOS 标题栏或 Keychain；复用现有平台入口，见[跨平台检查清单](change-checklists.md#macos--linux-跨平台改动)。平台独有能力须显式降级，不用空结果伪装支持。
 
 每次改动先判断是否涉及下面的边界；纯业务改动不机械增加平台分支。
@@ -42,9 +42,9 @@
 
 - 使用 strict TypeScript、discriminated union、typed envelope 和明确 domain state；避免 `any` 与字符串猜测。
 - 保持 semicolonless、single quote、两空格的既有风格，不做无关格式清洗。
-- 复杂度留在 adapter/trust/persistence 边界；renderer 保持展示导向，recorder core 保持纯净。
+- 复杂度留在 adapter/trust/persistence 边界；renderer 保持展示导向。
 - 优先扩展现有 contract、registry、store 和 projection，不建立第二套同义状态。
-- `src/cli/`、`src/shared/` 和 `src/core/turn-recorder/` 禁止新增或改写说明性注释；既有注释可逐步清理。工具指令和许可声明保留，非显然的决策写入 [ADR](../adr/)。运行 `npm run check:source-comments` 或使用 `/delete-comment`。其他目录的注释应解释证据来源、信任边界、失败模式或为何必须如此，不逐行翻译代码。
+- `src/shared/` 禁止新增或改写说明性注释；既有注释可逐步清理。工具指令和许可声明保留，非显然的决策写入 [ADR](../adr/)。运行 `npm run check:source-comments` 或使用 `/delete-comment`。其他目录的注释应解释证据来源、信任边界、失败模式或为何必须如此，不逐行翻译代码。
 - fail-open 只用于不应阻断用户 Agent 的观测附加路径；权限、信任、路径和发布完整性必须 fail closed。
 - 先做最小真实修复，再考虑抽象；不要保留复杂度只因为它已经存在。
 
@@ -54,7 +54,7 @@
 
 #### 写代码时的护栏
 
-- **不阻塞用户路径**：新代码在 main 的 IPC handler、trace 投递和 renderer 交互路径中不用同步 I/O 或同步子进程（`*Sync`、`execSync`）。非必需工作（diff、用量、指纹、目录扫描）移出关键路径，但不能因此提前提交证据：结果到达前显示“刷新中/来源时间”，recorder 仍等证据收敛。
+- **不阻塞用户路径**：新代码在 main 的 IPC handler、trace 投递和 renderer 交互路径中不用同步 I/O 或同步子进程（`*Sync`、`execSync`）。非必需工作（diff、用量、指纹、目录扫描）移出关键路径，但不能因此提前提交证据：结果到达前显示“刷新中/来源时间”，编排仍等证据收敛。
 - **不重复做**：一次刷新内不重复调用同一 git/文件/SQLite 查询；能一条命令拿到的不拆成多条；相同的并发请求合并为一个进行中的请求；大对象只 parse/stringify 一次。
 - **有上限**：列表、历史、日志、IPC payload、DOM 节点和内存缓存都分页或设上限。IPC 只传本次渲染需要的数据或增量，不传整份 transcript/归档。
 - **事件优先于轮询**：确需轮询时要退避、窗口不可见时暂停、同一时刻只有一个请求。
@@ -110,33 +110,6 @@ Claude 是主要路径；Codex、Qoder、OpenCode、Pi 仍是实验性路径。�
 - 切换项目或会话只是展示上下文变化，不得关闭或接管仍在运行的 Shell；owner/epoch 必须拒绝旧 renderer 的写入，真正关闭标签、显式重启或 App 退出才结束对应进程。
 - terminal backpressure/ack、resize、close、window crash/navigation 清理是否保持？
 - Renderer 是否仍不能直接访问 Node、任意 fs 或 spawn？
-
-### Recorder / CLI 改动
-
-`src/core/turn-recorder/` 与 `scry-turn-recorder` 必须保持无 Electron、无 SQLite、无 Provider SDK、无原生依赖。CLI 在 macOS/Linux Node 20/22/24 上独立运行，并只写工作区 `.scry/`。
-
-- `.scry/records` 是 recorder 的 canonical 一轮一文件事实源；runtime/state/health 是恢复或观测状态。
-- App 和 CLI 没有边界协议（W23-C）：App 不设置任何记录器环境变量，不读 `scry.config.json`、`.scry/` 或 CLI 的正文存档，turn diff 也不排除 `.scry/`。用户在工作区装了 CLI，它的 hook 自己记录；App 不知道也不关心。不要在 App 里重新加入针对 CLI 的特判。
-- 已 `scry init` 的工作区由工作区自己记录 `.scry/cli-path`；`scry init` 把 `.scry/` 写进 `.git/info/exclude`，所以 App 的 diff 里通常看不到它。
-
-- Core 是否仍可在无 Electron/native module 环境构建？
-- Node 20/22/24、macOS/Linux 是否都在支持范围？
-- open -> closing -> committed fencing、duplicate Stop、recovery、global sequence 和 corrupt record 是否有测试？
-- `.scry` 无配置时 fail closed，不自动初始化/执行仓库 Hook？
-- 工作区记录的 `.scry/cli-path`、独立 npm CLI 与 Pi integration 是否版本一致？（App 不再分发 CLI）
-
-从 [0.2.89–0.2.93 会话复盘](../handoff/recorder-session-retrospective.md) 补充的检查项：
-
-- 合入认领或开场去重的改动之前，必须用接入方实际收件箱的认领与钩子载荷覆盖转录在入队前、重放前后到达的时序，并断言一次提问只开一轮、同文不同请求仍分轮（0.2.92 首问双封箱，#206/#208）。
-- 发布改动认领、开场或 Stop 归属的构件之前，必须用同一候选包和目标机器实际安装的 Qoder 通过 CodeLens 完整链路专项，覆盖新目录首问、紧跟次轮和独立无工具短答，若维护者明确批准先发后验则如实标为未验（0.2.92 漏测与 0.2.93 一次性例外，#208）。
-- 缩短 Stop 等待之前，必须用真实宿主的同会话原生身份验证归属，覆盖同文、迟到、旧请求、请求复用和未知字段的反例，并区分已归属与证据齐备（#205 同文与父链被推翻）。
-- 宣称提前封箱保全证据之前，必须固定脱敏样本清单，在同批可比记录里核对正文、用量、工具和可归属 diff，并把合成对照、受控时钟与实机结果分开报告（#205 的 56/56 正文及用量变化、原 58 组滚动）。
-- 让 Stop 为转录挂起之前，必须验证有巡检者推进，并测试 direct、后台启动失败且无后续 hook、下一条提问替换，以及读不到转录和读到别轮时的不同降级（#205 的 A/C/D）。
-- 放宽缺转录路径之前，必须确认新工作区在首钩子时实际缺失的目录层数，并测试符号链接和宿主、会话校验不变（0.2.91 首问 `ENOENT`，#203/#206）。
-- 把首轮 diff 的 `partial` 改为 `available` 之前，必须验证原始开场、会话第一轮、每仓库 Git 快照完成时间及完整匹配转录的原生工具时间，并覆盖时间不明或基线过晚时的空 diff 负例（#207 后的首轮规则评审）。
-- 报告超大转录恢复或线上资源改善之前，必须分开核对单次有界读取、不变文件多次恢复、增量对照和实际运行进程版本，不能用安装版本或等待采样的时长充当生产观测（#201/#202 与旧机采样）。
-- 改动 recorder 持久记录的枚举之前，必须核对旧读取端究竟省略字段还是拒绝整条，并在授权范围内核对上传回执（#203 `baseline_after_write` 兼容检查）。给持久记录的枚举字段（如 `termination.reason`、`omissionCodes`、`repositoryLocation` 状态等）新增取值时，遵守两步发布：**先放宽读端把未知取值当作不透明字符串接收并发一版，下一版再写入新值**；写端始终白名单限制只写已知取值，保证降级回退安全。
-- 发布候选包之前，必须确认接收机器可按确切版本及摘要取得同一字节、分别核实本次合并及发布授权和专项结果，并约定发布后回读版本、`dist-tags` 和 `dist.shasum`（#206 补报与 #208 跨机取包）。
 
 ### UI 改动
 

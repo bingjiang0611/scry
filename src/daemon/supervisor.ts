@@ -118,13 +118,11 @@ export const SMOKE_FIXTURE_ENV = [
   'SCRY_ELECTRON_SMOKE_IDENTITY',
   'SCRY_ELECTRON_SMOKE_READER',
   'SCRY_ELECTRON_SMOKE_READS',
-  // The concurrent-performance fixture's measurement inputs: its hook children load the
-  // probe (`--require`) and log to the bench's file, and the managed hook needs the CLI
-  // the bench built. Without them the daemon's hook children got `--require=undefined`.
+  // The concurrent-performance bench's instrumentation inputs. Forward them so a
+  // fixture-hop daemon runs with the same bench environment as the test App.
   'SCRY_CONCURRENT_PROBE',
   'SCRY_CONCURRENT_LOG',
-  'SCRY_CONCURRENT_ROLE',
-  'SCRY_CLI_PATH'
+  'SCRY_CONCURRENT_ROLE'
 ] as const
 
 export const SMOKE_FIXTURE_HOP = 'SCRY_DAEMON_SMOKE_FIXTURE_HOP'

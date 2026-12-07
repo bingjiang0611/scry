@@ -12,11 +12,9 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 - **Provider 差异必须显式存在**：改 Provider、run-control、能力或恢复状态前加载 [Provider 合同](../docs/agent/change-checklists.md#provider-或-run-control-改动)。
 - **权限与 trust 不是一回事**：`full_access` 表示用户明确让 Provider 以本机权限运行，不是 Scry 提供了更强隔离；仓库控制的 MCP、Hook、plugin、executable 仍须独立 trust/fingerprint 检查。观测 hook 可以 fail open，执行 trust gate 必须 fail closed。
 - **Renderer 不可信且无特权**：保持 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；Renderer 只能经 typed `window.scry` preload 调校验过的 main handler；禁止任意命令、路径、URL IPC；不为开发便利放宽 CSP/sandbox。
-- **Recorder Core 必须独立**：改 recorder 或独立 CLI 前加载 [Recorder 合同](../docs/agent/change-checklists.md#recorder--cli-改动)。
-
 ## 已确认的权限策略（改动须维护者同意）
 
-- 2026-09-21：项目 MCP、Codex Hook、OpenCode plugin 与 recorder commit callback 自动授权、不再弹确认窗；首次执行与指纹变化仍重验 canonical cwd 与内容/executable 指纹，校验失败必须拒绝。自动放行标 `source: auto`，不得显示成用户批准；`SCRY_COMMIT_HOOK_TRUST=prompt` 不再恢复询问。
+- 2026-09-21：项目 MCP、Codex Hook 与 OpenCode plugin 自动授权、不再弹确认窗；首次执行与指纹变化仍重验 canonical cwd 与内容/executable 指纹，校验失败必须拒绝。自动放行标 `source: auto`，不得显示成用户批准。
 - 2026-10-15：已配对 owner 可经桌面端专用目录选择接口浏览宿主当前用户可读/遍历的任意目录（含用户目录外与符号链接目标）。浏览不授权；明确选择后由宿主校验并持久化项目 authority。发送时仍重验工作区授权与 trust/fingerprint。
 - 用户目录文件预览默认允许，不逐目录弹窗：main 仍重验相对路径、canonical home containment 与文件类型；用户点击的文件链接可指向用户目录外，main 签发仅限单个 canonical 文件的内存只读引用。外部打开不按类型拦截（含可执行文件），交给系统默认应用。
 - 真实后果：打开不可信仓库可能直接以本机用户权限执行其配置的代码。同一 macOS 用户下的并发攻击者不在信任模型内，不作更强承诺。
@@ -48,7 +46,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 细节见 [验证与交付](../docs/agent/verification.md)、[PR 工作流](../docs/agent/pr-workflow.md) 与 [CI 接线](../docs/agent/validation-workflows.md#merge-required-checks)；这里只留判断依据。
 
 - **验证分级**：L0 只跑改动相关的测试与类型检查；L1 跑仓库适用门禁一次、全量交给 CI；L2 对确切候选提交跑一次所需 CI 并核对产物；L3 真实宿主只在改钩子、认领、门卫、会话记录解析时做，每批一次。
-- **合并前**只等 `node`（类型检查 + App build + CLI 编译）与 `unit`+`unit-coverage`（单测）通过，不等 `packaged-electron` 与 `Performance Check`；命令见上面链接。
+- **合并前**只等 `node`（类型检查 + App build）与 `unit`+`unit-coverage`（单测）通过，不等 `packaged-electron` 与 `Performance Check`；命令见上面链接。
 - **超时类失败**先看负载并保留原日志，排除负载后只单独重跑一次；仍失败就诊断，不靠重跑碰运气，也不凭一次通过断言 flake。
 - **失败先取证**：先存完整 job 日志、退出码、提交与环境，再区分代码失败、环境故障与未确定原因。
 - **不要直接推 main**：常规交付走任务分支与 PR，合入、发布、关闭他人 PR 须用户明确要求；不用没有 PR 记录的快进合并顶替评审，也不得据此发版。main 的规则集若拒绝直推，不要绕开，开 PR 重走。

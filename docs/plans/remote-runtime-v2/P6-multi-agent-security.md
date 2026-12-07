@@ -131,4 +131,4 @@ Codex 的 `default` 在编辑上等于 Claude 的 `auto_accept_edits`，又多�
 
 - 每个命令与事件带 `actor`、`principal`、`via`、`actor_run_id`（R2）。界面只把 `peer:` 显示为用户动作；`agent:`、`system` 从不显示为用户批准或用户发送（R3）。
 - 用户对一次委派的 Scry 确认记在父 run 的 interaction（`answered_by` = peer）。子任务的 actor 仍是 Agent；两条记录不合并成「用户创建了子任务」。
-- Recorder Core 不变（D17、D27）：子 run 是普通受管 run，照常写 `.scry/records`；recorder 不知道谱系（P4 data §3.4）。轮次角色保持 Provider 声明或 `unobserved`（`turn-record-contracts.ts:295-305`）。
+- 运行证据来源不变（D17、D27）：子 run 是普通受管 run，照常写 App 自己的 trace archive 与 `scry.db`；证据层不知道谱系（P4 data §3.4）。轮次角色保持 Provider 声明或 `unobserved`（`src/shared/turn-record-contracts.ts`）。

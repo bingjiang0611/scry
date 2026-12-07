@@ -5,7 +5,7 @@ import { canonicalJson, sha256Hex } from './canonical-json'
 import { findEffectPolicy } from './effect-policy'
 import type { EventSink } from './event-sink'
 
-export interface RecorderTerminalEvidence {
+export interface RunTerminalEvidence {
   outcome: 'settled' | 'failed'
   settledAt: number
   reason?: string
@@ -18,7 +18,7 @@ export interface RecoverOrchestrationOptions {
   sink: EventSink
   leaseOwner: string
   now?: number
-  findRecorderEvidence?: (runId: string) => RecorderTerminalEvidence | undefined
+  findRunEvidence?: (runId: string) => RunTerminalEvidence | undefined
 }
 
 export interface RecoverOrchestrationSummary {
@@ -202,7 +202,7 @@ export function recoverOrchestrationOnStartup(
       .prepare("SELECT run_id FROM orch_p_run WHERE lifecycle IN ('admitted', 'dispatched')")
       .all() as Array<{ run_id: string }>
     for (const { run_id: runId } of openRuns) {
-      const evidence = options.findRecorderEvidence?.(runId)
+      const evidence = options.findRunEvidence?.(runId)
       if (evidence) {
         const psPayload = {
           runId,

@@ -15,7 +15,7 @@
 - **off↔on**：每次启动按 `orch_meta` 记下的旧台账位置做幂等增量导入（plan §9）。
 - **macOS `fullfsync`**：先测量，再按写定的规则决定（plan §8.3）。
 - **多 Agent 预留**（维护者同日；2026-11-19 P6 评审后修订）：谱系、发起者、作者、级联停止、Agent 幂等命名空间、Agent 发起 run 的来源标记等进 P4-0 的初始表结构，P4 不实现行为（core §2.10）；多 Agent 层见 [P6 草案](P6-multi-agent-draft.md)。P4 不改 scry 命令行、其命令与记录格式。
-- **其余**按评审建议：提交失败 fail closed 但放行停止；结果命令用确定性 id；拒绝分黏性与可重试；恢复时先查 recorder 证据；projection 在裁剪后仍是权威并带 schema 版本；单写者；迁移函数的两个陷阱；两本账的边界；外部会话的扫描触发；证据、协议与性能细节。逐项见 decisions §11.1。
+- **其余**按评审建议：提交失败 fail closed 但放行停止；结果命令用确定性 id；拒绝分黏性与可重试；恢复时先查 App trace archive 与 `scry.db` 的运行证据；projection 在裁剪后仍是权威并带 schema 版本；单写者；迁移函数的两个陷阱；两本账的边界；外部会话的扫描触发；证据、协议与性能细节。逐项见 decisions §11.1。
 
 | 文件 | 内容 |
 |---|---|
@@ -80,7 +80,7 @@
  │                         Provider → 结果作为确定性 id 的命令回来      │
  │ 内容通道（不变）：trace archive、run-output、原生 transcript、正文   │
  └────────────────────────────────────────────────────────────────────┘
- Recorder Core 不变：独立进程，无 SQLite，只写 .scry/records；事件只引用它
+ 运行证据来自 App 自己的 trace archive、scry.db 与 Provider 原生 transcript；事件只引用它
 ```
 
 新代码放 `src/host-runtime/orchestration/`。静态检查把它加入 main 的禁止导入清单（core §2.9；S3 的同类检查见 [P3-s1s3-plan](P3-s1s3-plan.md)「静态检查」）。核心模型见 [core](P4-orchestration-core.md)。

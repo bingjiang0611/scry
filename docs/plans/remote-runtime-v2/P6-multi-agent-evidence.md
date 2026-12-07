@@ -16,8 +16,8 @@
 
 ## E2. 子会话首轮不是用户轮次（D17）
 
-- 子会话的首轮由 Agent 写成（R3 的 `author: 'agent'`）。Provider 看到的却是一个普通的主会话首轮，recorder 会照常记为主 Agent 轮次。
-- 维护者 2026-11-19 决定：**不改 recorder 合同，Recorder Core 不动**。凡统计「用户轮次」的地方（人工介入次数、主轮次分母），按 run id 关联编排 projection 的 `orch_p_turn.author`，`agent` 的排除。
+- 子会话的首轮由 Agent 写成（R3 的 `author: 'agent'`）。Provider 看到的却是一个普通的主会话首轮，turn record 会照常记为主 Agent 轮次。
+- 维护者 2026-11-19 决定：**不改 turn record 合同**。凡统计「用户轮次」的地方（人工介入次数、主轮次分母），按 run id 关联编排 projection 的 `orch_p_turn.author`，`agent` 的排除。
 - 关联不上（编排库不可用、记录早于 P6、外部会话）：作者按 `unavailable` 处理，不当作用户轮次补齐；统计照实标 `partial` 并写「N 个轮次的作者不可用」。
 
 ## E3. 用量

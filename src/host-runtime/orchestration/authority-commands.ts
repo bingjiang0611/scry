@@ -181,7 +181,7 @@ export function recordTerminalWithSink(
     detail?: string
     delivery?: 'accepted' | 'not_sent' | 'unknown'
     evidence?: string[]
-    /** A3: recorder-derived outcome (`exact`); absent falls back to an inferred outcome. */
+    /** A3: evidence-derived outcome (`exact`); absent falls back to an inferred outcome. */
     outcome?: Evidence<string>
   }
 ): void {
@@ -198,7 +198,7 @@ export function recordTerminalWithSink(
             omissionReason: input.reason ?? 'host_restarted'
           }
         : {
-            // The Provider's own exit is real evidence of how the run ended, but no recorder
+            // The Provider's own exit is real evidence of how the run ended, but no run
             // archive confirms it: label it `inferred` instead of fabricating `exact`.
             status: 'available' as const,
             quality: 'inferred' as const,
