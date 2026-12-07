@@ -20,6 +20,7 @@ export interface EventSinkStatements {
   hasActiveSessionRun: Database.Statement
   nextQueuePosition: Database.Statement
   listQueuedRuns: Database.Statement
+  listSessionRunsAfter: Database.Statement
   activeRunCount: Database.Statement
   listNonTerminalChildRuns: Database.Statement
   listNonTerminalChildRunsBySession: Database.Statement
@@ -86,6 +87,9 @@ export function prepareEventSinkStatements(db: Database.Database): EventSinkStat
       `SELECT * FROM orch_p_run
        WHERE session_key = ? AND lifecycle = 'queued'
        ORDER BY queue_held ASC, COALESCE(queue_position, 2147483647) ASC, rev_seq ASC`
+    ),
+    listSessionRunsAfter: db.prepare(
+      'SELECT * FROM orch_p_run WHERE session_key = ? AND intent_seq >= ? ORDER BY intent_seq ASC, run_id ASC'
     ),
     activeRunCount: db.prepare(
       `SELECT COUNT(*) AS count FROM orch_p_run WHERE lifecycle NOT IN ${TERMINAL_LIFECYCLE_SQL}`

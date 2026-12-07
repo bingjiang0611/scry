@@ -35,3 +35,24 @@ describe('checkpoint availability op', () => {
       .rejects.toThrow('checkpoint_unavailable')
   })
 })
+
+// G6: 倒回对话 is its own write. It validates the same id shape and leaves every decision about which
+// turns are discarded to the host's checkpoint service.
+describe('conversation rewind op', () => {
+  it('forwards the run id to the host service', async () => {
+    const rewind = vi.fn(() => ({ status: 'rewound' as const, discardedFrom: 3 }))
+    const op = checkpointLocalOps({ checkpoints: { rewind } } as never)['agent:rewindRun']
+    await expect(op({ runId: 'run-2' })).resolves.toEqual({ status: 'rewound', discardedFrom: 3 })
+    expect(rewind).toHaveBeenCalledWith({ runId: 'run-2' })
+  })
+
+  it('refuses a malformed id or a host without checkpoints', async () => {
+    const rewind = vi.fn()
+    const op = checkpointLocalOps({ checkpoints: { rewind } } as never)['agent:rewindRun']
+    await expect(op({ runId: '../heads/main' })).rejects.toThrow('invalid_run_id')
+    await expect(op({})).rejects.toThrow('invalid_run_id')
+    await expect(checkpointLocalOps({} as never)['agent:rewindRun']({ runId: 'run-1' }))
+      .rejects.toThrow('checkpoint_unavailable')
+    expect(rewind).not.toHaveBeenCalled()
+  })
+})

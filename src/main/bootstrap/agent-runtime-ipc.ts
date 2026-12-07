@@ -68,6 +68,12 @@ export function registerAgentRuntimeHandlers({
     const args = [{ runId: value.runId, ...(typeof value.reason === 'string' && value.reason ? { reason: value.reason } : {}) }]
     return await daemon.localOp({ op: 'checkpoints', method: 'rollbackRun', args, read: false })
   })
+  // G6: 倒回对话 discards this turn and every later one. Same validation: the id is the whole input,
+  // and which turns that id covers stays the host's decision.
+  handleTrusted('agent:rewindRun', async (_e, runId: unknown) => {
+    if (typeof runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) throw new Error('invalid_run_id')
+    return await daemon.localOp({ op: 'checkpoints', method: 'rewindRun', args: [{ runId }], read: false })
+  })
   // D1: reordering and editing the user's queue are host writes. The App sends the exact ids it saw
   // and re-reads the queue afterwards; the handler only bounds the input.
   handleTrusted('agent:reorderQueuedRun', async (_e, request: unknown) => {

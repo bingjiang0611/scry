@@ -10,8 +10,9 @@ describe('daemon IPC routing matrix', () => {
   it('classifies every privileged channel and only privileged channels', () => {
     // The count is exact on purpose: a channel must be added to the routing table in the same change
     // that registers it. W25 added four host-authority reads/writes (runCheckpoint, reorder/edit,
-    // handoffCursor) and the queue delete (removeQueuedRun).
-    expect(matrix.channels).toBe(198)
+    // handoffCursor) and the queue delete (removeQueuedRun). W28-C added the conversation rewind and
+    // the device's read of the host queue.
+    expect(matrix.channels).toBe(200)
     expect(matrix.defects).toEqual([])
     expect(matrix.rows.filter((row) => row.route === 'main').length).toBeGreaterThan(0)
     expect(matrix.rows.filter((row) => row.route === 'forward').length).toBeGreaterThan(0)
@@ -57,14 +58,14 @@ describe('daemon IPC routing matrix', () => {
 
   it('fails when the preload invokes a channel the registration scan did not find', () => {
     const invoked = preloadChannels()
-    expect(invoked.size).toBe(198)
+    expect(invoked.size).toBe(200)
     const missed = buildMatrix(routing, undefined, new Set([...invoked, 'agent:registeredSomeNewWay']))
     expect(missed.defects).toEqual([{ channel: 'agent:registeredSomeNewWay', problem: expect.stringContaining('registration scan did not find it') }])
   })
 
   it('reads its own inputs instead of trusting an empty scan', () => {
     const channels = collectChannels().map((entry) => entry.channel)
-    expect(channels.length).toBe(198)
+    expect(channels.length).toBe(200)
     // Registered through a handler table and through the `handle(` parameter name; both
     // were missing from the first scan, which only matched handleTrusted('literal').
     expect(channels).toContain('sourceControl:read')
@@ -88,7 +89,7 @@ describe('daemon IPC routing matrix', () => {
     // entry registers none of them in process: each must be a channel the daemon answers
     // (the gate's local-op or forward tables), or a channel the App keeps (route main).
     const gate = gateTableChannels()
-    expect(gate.size).toBe(123)
+    expect(gate.size).toBe(124)
     const kept = new Set(routing.channels.filter((row: { route: string }) => row.route === 'main').map((row: { channel: string }) => row.channel))
     const mainSources = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name)

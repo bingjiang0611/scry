@@ -104,6 +104,8 @@ export interface ChatViewProps {
   onOpenDiff?: (turn: Turn, turnDiff: TurnDiffSnapshot, initialPath?: string) => void
   onForkTurn?: (turn: Turn) => Promise<void>
   forkableRunIds?: ReadonlySet<string>
+  /** G6: 倒回对话 needs a Provider that can fork the native thread at the turn. */
+  rewindAvailable?: boolean
   onOpenFile?: (target: WorkspaceFileTarget) => void
   onAnswerQuestion?: (response: AgentQuestionResponse) => Promise<void>
   onInput: (value: string) => void

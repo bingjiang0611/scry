@@ -62,6 +62,32 @@ export function recordHandoffSynced(
 }
 
 /**
+ * G6: a rewind or a file rollback discarded turns the Provider already received, so the cursor has to
+ * move back — `recordHandoffSynced` only ever moves it forward, which would keep counting a turn that
+ * no longer exists in the conversation. The value is written exactly as the caller computed it, and a
+ * non-positive ordinal removes the row: no cursor means the next handoff hands over the whole visible
+ * history, which is the truth after everything was discarded.
+ */
+export function correctHandoffSynced(
+  db: SqliteDb,
+  input: { provider: string; nativeSessionId: string; syncedThroughOrdinal: number; at?: number }
+): void {
+  const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
+  if (ordinal === 0) {
+    db.prepare('DELETE FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?')
+      .run(input.provider, input.nativeSessionId)
+    return
+  }
+  db.prepare(
+    `INSERT INTO orch_handoff_cursor (provider, native_session_id, session_key, synced_through_ordinal, updated_at)
+     VALUES (?, ?, NULL, ?, ?)
+     ON CONFLICT(provider, native_session_id) DO UPDATE SET
+       synced_through_ordinal = excluded.synced_through_ordinal,
+       updated_at = excluded.updated_at`
+  ).run(input.provider, input.nativeSessionId, ordinal, input.at ?? Date.now())
+}
+
+/**
  * F: the highest ordinal this session was already given. Both halves of the identity are required:
  * with either missing the query would widen to other conversations of the Provider.
  */

@@ -4,7 +4,9 @@ import { gitCommand } from '../shared/turn-capture/git-command'
 import { createCheckpointGit } from './checkpoint-git'
 import { isManagedWorktreePath } from '../main/app-store'
 import type { SourceControlService } from '../main/source-control/service'
-import { applyRunRollback, recordRunCheckpoint, type CheckpointRecordResult, type CheckpointRestoreResult } from './checkpoint-recorder'
+import { applyRunRollback, applyRunRewind, recordRunCheckpoint, type CheckpointRecordResult, type CheckpointRestoreResult } from './checkpoint-recorder'
+import { correctSessionHandoffCursor } from './handoff-cursor'
+import { rewindRefusalOf } from '../host-runtime/orchestration/orchestrator-rewind'
 import { checkpointSafetyRef, type CheckpointGit } from './checkpoint-refs'
 
 /**
@@ -22,11 +24,20 @@ export interface CheckpointService {
    */
   rollback(input: { runId: string; reason?: string }): Promise<CheckpointRestoreResult>
   /**
+   * G6: 倒回对话 discards this turn and every later one without touching the worktree. It is not a
+   * restore, so it needs no checkpoint and takes no worktree guard — only the conversation moves.
+   */
+  rewind(input: { runId: string }): CheckpointRewindResult
+  /**
    * D5: whether this run can still be rolled back, so the App can say why instead of offering a dead
    * button. The answer is the projection's, and the rollback op re-checks it before rewriting anything.
    */
   hasCheckpoint(input: { runId: string }): CheckpointAvailability
 }
+
+export type CheckpointRewindResult =
+  | { status: 'rewound'; discardedFrom: number }
+  | { status: 'unavailable'; reason: string }
 
 export type CheckpointAvailability =
   | { available: true }
@@ -115,13 +126,36 @@ export function createCheckpointService(deps: {
       if (!deps.isManagedWorktree(cwd)) return { status: 'unavailable', reason: 'checkpoint_unmanaged_worktree' }
       if (!deps.withRollbackGuard) return { status: 'unavailable', reason: 'checkpoint_guard_unavailable' }
       try {
-        return await deps.withRollbackGuard(cwd, () => applyRunRollback(deps.sink(), deps.git, {
+        const restored = await deps.withRollbackGuard(cwd, () => applyRunRollback(deps.sink(), deps.git, {
           ...input, cwd, managed: true
         }, now())) ?? { status: 'unavailable', reason: 'checkpoint_worktree_busy' }
+        if (restored.status !== 'restored') return restored
+        // G6: a rolled-back turn no longer exists in the conversation, so it must stop counting as
+        // handed over. Done after the events land: the projection is what decides how far it reached.
+        const corrected = deps.sink()
+        if (corrected && run.sessionKey) correctSessionHandoffCursor(corrected, run.sessionKey, { at: now() })
+        return restored
       } catch (error) {
         deps.warn?.('checkpoint rollback failed', error)
         return { status: 'unavailable', reason: 'checkpoint_restore_failed' }
       }
+    },
+    rewind(input) {
+      const sink = deps.sink()
+      if (!sink) return { status: 'unavailable', reason: 'orchestration_unavailable' }
+      const run = sink.getRun(input.runId)
+      if (!run?.sessionKey) return { status: 'unavailable', reason: 'checkpoint_run_unknown' }
+      // G6: decided before anything moves. A live run after this turn would produce turns no client
+      // can account for, so the user stops it first and nothing is discarded meanwhile.
+      const refusal = rewindRefusalOf(run, sink.listSessionRunsAfter(run.sessionKey, run.intentSeq))
+      if (refusal) return { status: 'unavailable', reason: refusal }
+      const discardFromOrdinal = sink.getTurnByRunId(run.runId)?.ordinal
+      const rewound = applyRunRewind(sink, { runId: run.runId }, now())
+      if (rewound.status !== 'rewound') return { status: 'unavailable', reason: rewound.reason }
+      // G6: the discarded turns stop counting as handed over. Without this, the next send would treat
+      // turns the user just threw away as already delivered to the Provider.
+      correctSessionHandoffCursor(sink, run.sessionKey, { ...(discardFromOrdinal === undefined ? {} : { discardFromOrdinal }), at: now() })
+      return { status: 'rewound', discardedFrom: discardFromOrdinal ?? run.intentSeq }
     }
   }
 }

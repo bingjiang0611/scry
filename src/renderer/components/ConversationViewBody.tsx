@@ -109,7 +109,7 @@ export function ConversationViewBody({
       draftAttachments={drafts.get(draftKey)?.attachments ?? []}
       slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null} onLoadOlderTurns={undefined}
       pendingQuestions={live?.pendingQuestions ?? []} stopStates={live?.stopState ? { [live.runId]: live.stopState } : {}}
-      traceHealth={liveHealth} forkableRunIds={forkableRunIds} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? turn => fork(turn) : undefined} renderLocationPicker={chatProps.renderLocationPicker}
+      traceHealth={liveHealth} forkableRunIds={forkableRunIds} rewindAvailable={!forkUnsupported} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? turn => fork(turn) : undefined} renderLocationPicker={chatProps.renderLocationPicker}
       agentScopeLabel={chatProps.agentScopeLabel ?? '切换只影响下一条消息；发送时自动补齐缺失历史'}
       onAnswerQuestion={async response => { if (!await window.scry.answerQuestion(response)) throw new Error('问题已关闭或不再属于本轮'); await refresh() }}
       onStop={() => {

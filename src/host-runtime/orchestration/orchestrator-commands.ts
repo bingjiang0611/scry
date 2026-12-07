@@ -126,6 +126,11 @@ export interface RunQueueEditPayload {
   intentDetailSha256?: string
 }
 
+/** G6: a user asked to discard this turn and every later one in the session. */
+export interface RunRewindPayload {
+  runId: string
+}
+
 /** D5: a user asked to put the worktree back to a captured checkpoint. */
 export interface RunRollbackPayload {
   runId: string
@@ -288,6 +293,7 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'run.checkpoint'; payload: RunCheckpointPayload })
   | (BaseCommand & { type: 'run.checkpoint_forgotten'; payload: RunCheckpointForgottenPayload })
   | (BaseCommand & { type: 'run.rollback'; payload: RunRollbackPayload })
+  | (BaseCommand & { type: 'run.rewind'; payload: RunRewindPayload })
   | (BaseCommand & { type: 'run.release_queue'; payload: RunReleaseQueuePayload })
   | (BaseCommand & { type: 'run.queue_reorder'; payload: RunQueueReorderPayload })
   | (BaseCommand & { type: 'run.queue_edit'; payload: RunQueueEditPayload })

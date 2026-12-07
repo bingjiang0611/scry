@@ -38,6 +38,8 @@ export interface OrchestratorReadView {
   nextQueuePosition?(sessionKey: string): number
   /** D1: runs waiting in a session's queue, in release order. */
   listQueuedRuns?(sessionKey: string): RunProjectionRow[]
+  /** G6: every run of the session from `intentSeq` on, which is what a rewind discards. */
+  listSessionRunsAfter?(sessionKey: string, intentSeq: number): RunProjectionRow[]
   activeRunCount(): number
   maxActiveRuns(): number
   isProviderAuthenticating(provider: string, profile: string | null): boolean

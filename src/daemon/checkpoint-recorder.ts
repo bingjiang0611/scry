@@ -48,6 +48,27 @@ export async function recordRunCheckpoint(
 }
 
 /**
+ * G6: discarding the turn and everything after it. Refused before anything is rewritten when a later
+ * run is still live: the same rule the decision applies, checked here so the refusal arrives while the
+ * worktree is still untouched.
+ */
+export function applyRunRewind(
+  sink: EventSink | undefined,
+  input: { runId: string },
+  now: number
+): { status: 'rewound' } | { status: 'unavailable'; reason: string } {
+  if (!sink) return { status: 'unavailable', reason: 'orchestration_unavailable' }
+  if (sink.isWriteIndeterminate()) return { status: 'unavailable', reason: 'orchestration_write_indeterminate' }
+  const result = submit(sink, {
+    type: 'run.rewind',
+    commandId: `rewind:${input.runId}:${now}`,
+    at: now,
+    payload: { runId: input.runId }
+  })
+  return result.ok ? { status: 'rewound' } : { status: 'unavailable', reason: result.reason ?? 'rewind_rejected' }
+}
+
+/**
  * D5: the rewrite is destructive, so every reason to refuse is checked before it runs. Only then is
  * the worktree restored and the rollback recorded; a failed restore leaves the run's lifecycle alone,
  * so the row never claims an undone state.

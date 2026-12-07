@@ -15,6 +15,8 @@ import { HISTORY_WINDOW_COPY, LOADING_COPY, SESSION_EMPTY_COPY } from '../consta
 import { useHistoryAutoload } from '../hooks/useHistoryAutoload'
 import { useRollbackRun } from '../hooks/useRollbackRun'
 import { RollbackRunRow } from './RollbackRunRow'
+import { useRewindRun } from '../hooks/useRewindRun'
+import { RewindRunRow } from './RewindRunRow'
 import type { RemoteQueuedPrompt } from '../remote-prompt-queue'
 
 const NO_PENDING_QUESTIONS: AgentQuestionRequest[] = []
@@ -73,6 +75,18 @@ export function ChatView(props: ChatViewProps) {
   const liveRunId = ownerReady && busy ? turns.find(turn => !turn.done && !turn.error)?.runId ?? null : null
   // D5: the entry acts on the selected turn, or on the run that is live right now.
   const rollback = useRollbackRun({ runId: focusedTurnRunId ?? liveRunId, available: true, busy: Boolean(busy) })
+  // G6: 倒回对话 needs a finished turn whose Provider can fork the native thread at it. The turn must
+  // own a live native binding (the capability table's answer for a fork boundary) and name the point.
+  const focusedTurn = focusedTurnRunId ? displayedTurns.find(turn => turn.runId === focusedTurnRunId) : undefined
+  const rewindBoundary = Boolean(focusedTurn?.done && focusedTurn.providerTurnId &&
+    (focusedTurn.forkTurnId ?? focusedTurn.providerTurnId) &&
+    (!forkableRunIds || forkableRunIds.has(focusedTurn.runId)))
+  const rewind = useRewindRun({
+    runId: focusedTurnRunId ?? null,
+    boundary: rewindBoundary,
+    available: props.rewindAvailable === true,
+    busy: Boolean(busy)
+  })
   const lastLive = useRef<{ scope: string | undefined; runId: string | null }>({ scope: composerScopeKey, runId: null })
   const completedLiveRunId = ownerReady && lastLive.current.scope === composerScopeKey ? lastLive.current.runId : null
   const liveArrivalResetKey = useMemo(() => ({ scope: composerScopeKey, ready: ownerReady }), [composerScopeKey, ownerReady])
@@ -133,6 +147,7 @@ export function ChatView(props: ChatViewProps) {
                 : !sessionEvidenceGap?.retrying && <DelayedSkeletonRows loading rows={4} label={LOADING_COPY.sessionHistory} />
             )}
             <RollbackRunRow runId={focusedTurnRunId ?? liveRunId} actions={rollback} />
+            <RewindRunRow runId={focusedTurnRunId ?? null} actions={rewind} />
             <div className="chat-transcript-content">
               <ChatTranscriptTurns turns={displayedTurns} selectedId={selectedId} focusedTurnRunId={focusedTurnRunId} onTurnRef={onTurnRef} onSelect={onSelect} onOpenDiff={onOpenDiff} forkableRunIds={forkableRunIds} onForkTurn={!sessionLoading && !busy && queuedPrompts.length === 0 && pendingQuestions.length === 0 ? onForkTurn : undefined} pendingQuestions={pendingQuestions} onAnswerQuestion={onAnswerQuestion} remote={remote}
                 liveRunId={liveRunId} completedLiveRunId={completedLiveRunId} liveArrivalResetKey={liveArrivalResetKey} workspaceSetup={workspaceSetup} />

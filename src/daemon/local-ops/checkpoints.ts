@@ -24,5 +24,13 @@ export const checkpointLocalOps: DaemonLocalOpGroup = (deps) => ({
       runId: value.runId,
       ...(typeof value.reason === 'string' && value.reason ? { reason: value.reason } : {})
     })
+  },
+  // G6: 倒回对话 moves the conversation only. Same id rule, so a device cannot name anything else.
+  'agent:rewindRun': async (input: unknown) => {
+    const value = (input ?? {}) as { runId?: unknown }
+    if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) throw new Error('invalid_run_id')
+    const checkpoints = deps.checkpoints
+    if (!checkpoints) throw new Error('checkpoint_unavailable')
+    return checkpoints.rewind({ runId: value.runId })
   }
 })
