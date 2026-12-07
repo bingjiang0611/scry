@@ -190,16 +190,23 @@ export async function cleanupAbortedWorkspaceWorktree(
       const refLine = (await git.run(identity.root, [
         'for-each-ref', '--count=1', '--format=%(objectname)', branchRef
       ])).trim()
-      if (refLine) {
-        if (refLine !== baseHead) {
-          return { cleaned: false, reason: '新建分支已不再指向初始基准提交，已停止自动清理' }
-        }
-        const trees = await readWorktreeChoices(git, identity)
-        if (trees.some(tree => tree.branchRef === branchRef)) {
-          return { cleaned: false, reason: '新建分支仍被 worktree 引用，已停止自动清理' }
-        }
-        await git.run(identity.root, [...readOnly, 'branch', '-D', '--', branchName], false, 30_000)
+      if (refLine && refLine !== baseHead) {
+        return { cleaned: false, reason: '新建分支已不再指向初始基准提交，已停止自动清理' }
       }
+      const trees = await readWorktreeChoices(git, identity)
+      if (trees.some(tree => tree.branchRef === branchRef)) {
+        return { cleaned: false, reason: '新建分支仍被 worktree 引用，已停止自动清理' }
+      }
+      // The cancelled `worktree add -b` owns this exact ref lock. SIGTERM normally lets Git remove
+      // it, but a forced exit can leave it after no branch or worktree remains; remove only that
+      // validated branch's lock before retrying or deleting the branch.
+      const refsRoot = join(identity.commonDir, 'refs', 'heads')
+      const lockPath = join(refsRoot, `${branchName}.lock`)
+      const lockRel = relative(refsRoot, lockPath)
+      if (lockRel && lockRel !== '..' && !lockRel.startsWith(`..${sep}`) && !isAbsolute(lockRel)) {
+        await rm(lockPath, { force: true })
+      }
+      if (refLine) await git.run(identity.root, [...readOnly, 'branch', '-D', '--', branchName], false, 30_000)
     }
 
     try {
