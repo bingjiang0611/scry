@@ -75,9 +75,16 @@ export function createQueuedSteer(deps: {
         const consumption = providerSteerConsumption(steer)
         if (!consumption) outcome = 'accepted'
         else {
-          const consumed = await withTimeout(consumption, Math.max(1, timeoutMs - (Date.now() - startedAt)))
-          outcome = consumed ? 'consumed' : 'rejected'
-          if (!consumed) message = 'provider_turn_ended_before_consumption'
+          try {
+            const consumed = await withTimeout(consumption, Math.max(1, timeoutMs - (Date.now() - startedAt)))
+            outcome = consumed ? 'consumed' : 'rejected'
+            if (!consumed) message = 'provider_turn_ended_before_consumption'
+          } catch (error) {
+            // Admission succeeded, but the Provider never proved that it read the message. Keep the
+            // pending hold so terminal/recovery can restore the original queue slot exactly once.
+            warn('provider steer consumption was not confirmed', error)
+            return { ok: true as const, outcome: 'accepted' as const }
+          }
         }
       } else if (steer.status === 'unavailable' || steer.status === 'rejected') outcome = 'rejected'
       if (steer.status !== 'accepted') message = steer.message
