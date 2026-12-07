@@ -1,5 +1,7 @@
 # 对齐 Orchestration V2：差异清单与要做的事
 
+> **2026-12-07 起，对齐基准换成 t3code `ca5da011`。** 最新复核结果、新增项与 Claude 除外的范围见 [V2-baseline-ca5da011.md](V2-baseline-ca5da011.md)，执行任务单见 [W28](handoff/tasks/W28-v2-align-ca5da011.md)。下面的状态表是 W25 的自述，复核发现其中 A2、B1、B2、B3、D1、D2、D4、D5、D6 只做了部分，以新文件为准。
+
 维护者 2026-11-23 决定：**P6 暂停**，先把下面的事全部做完，不分阶段。执行任务单见 [W20](handoff/tasks/W20-v2-alignment.md)。
 
 对照基线：
