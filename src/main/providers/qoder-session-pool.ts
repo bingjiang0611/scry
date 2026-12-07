@@ -35,6 +35,8 @@ export interface QoderSessionLease {
    * during the turn, so it cannot serve another one (R12).
    */
   release(options?: { dead?: boolean }): void | Promise<void>
+  /** G5: the child tasks this session still owes; a release while it owes them loses them. */
+  noteBackgroundTasks(taskIds: readonly string[]): void
   /** The CLI reported the process gone: the next acquire must open a new one (R12). */
   markExited(): void
   close(): Promise<void>
@@ -104,7 +106,8 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
     lifecycle: {
       onOpened: (record) => options.observer?.onOpened?.(record.key, record.provider, record.at, record.generation),
       onNativeSessionId: (record) => options.observer?.onNativeSessionId?.(record.key, record.nativeSessionId, record.generation),
-      onReleased: (record) => options.observer?.onReleased?.(record.key, record.reason, record.at, record.generation)
+      onReleased: (record) => options.observer?.onReleased?.(record.key, record.reason, record.at, record.generation),
+      onBackgroundLost: (record) => options.observer?.onBackgroundLost?.(record)
     }
   })
   /** R3: native session id -> the key whose process reported it, so a resume finds that process. */
@@ -153,6 +156,10 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
               return host.settle(target, { reusable: false })
             }
             return host.settle(target, { reusable: true })
+          },
+          noteBackgroundTasks: (taskIds) => {
+            // G5: the work ends with this process, so the note is what the conversation gets when it goes.
+            host.noteBackgroundTasks(target, taskIds, { endsWithProcess: true })
           },
           markExited: () => { value.exited = true },
           close: () => host.release(target, 'error')

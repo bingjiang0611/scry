@@ -1,4 +1,7 @@
-import type { ProviderSessionReleaseReason } from '../../host-runtime/provider-sessions/session-registry'
+import type {
+  ProviderBackgroundLostRecord,
+  ProviderSessionReleaseReason
+} from '../../host-runtime/provider-sessions/session-registry'
 import { providerResumesSession } from './session-capabilities'
 
 /**
@@ -25,14 +28,10 @@ export function idleWindowFor(providerId: string, env: Readonly<Record<string, s
   return sessionIdleWindowMs(env, variable, providerResumesSession(providerId))
 }
 
-/**
- * A pooled process reports why it went away. `crashed` says the process died under the pool, so the
- * close is a cleanup and not a lifetime choice; `dispose` is the daemon shutting down.
- */
-export type SessionReleaseReason = 'idle' | 'dispose' | 'crashed'
-
 export interface SessionLifecycleObserver {
   onOpened?: (key: string, provider: string, at: number, generation?: number) => void
   onNativeSessionId?: (key: string, nativeSessionId: string, generation?: number) => void
   onReleased?: (key: string, reason: ProviderSessionReleaseReason, at: number, generation?: number) => void
+  /** G5: the session ended while it still owed the conversation a background result. */
+  onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }

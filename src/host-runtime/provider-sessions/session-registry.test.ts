@@ -84,7 +84,7 @@ it('G4: keeps process-bound work and unbinds the idle alias', async () => {
     const { opened } = fakeSession()
     const entry = registry.adopt('fresh', opened('a'))
     registry.alias('fresh', 'native-a')
-    registry.noteBackgroundTasks(entry, 1, { endsWithProcess: true })
+    registry.noteBackgroundTasks(entry, ['task-1'], { endsWithProcess: true })
     await registry.settle(entry, { reusable: true })
     await vi.advanceTimersByTimeAsync(SESSION_IDLE_RESUMABLE_MS)
     expect(registry.get('native-a')).toBeUndefined()
@@ -95,4 +95,35 @@ it('G4: keeps process-bound work and unbinds the idle alias', async () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+// G5: the release record names the tasks the session still owed, so a daemon can tell the owning
+// conversation instead of letting it wait for a report that will never come.
+it('G5: a release names the background tasks the session still owed', async () => {
+  const lost: { reason: string; taskIds: string[]; sessionId: string }[] = []
+  const registry = new ProviderSessionRegistry<{ name: string }>({
+    provider: 'qoder_cli',
+    now: () => 1_000,
+    lifecycle: { onBackgroundLost: (record) => lost.push({ reason: record.reason, taskIds: record.taskIds, sessionId: record.sessionId }) }
+  })
+  const { opened } = fakeSession()
+  const entry = registry.adopt('k1', opened('a'))
+  registry.noteBackgroundTasks(entry, ['task-a', 'task-b'], { endsWithProcess: true })
+  await registry.release('k1', 'idle', entry.generation)
+  expect(lost).toEqual([{ reason: 'idle', taskIds: ['task-a', 'task-b'], sessionId: 'native-a' }])
+})
+
+it('G5: a session that owed nothing reports no loss', async () => {
+  const lost: unknown[] = []
+  const registry = new ProviderSessionRegistry<{ name: string }>({
+    provider: 'pi',
+    now: () => 1_000,
+    lifecycle: { onBackgroundLost: (record) => lost.push(record) }
+  })
+  const { opened } = fakeSession()
+  const entry = registry.adopt('k1', opened('a'))
+  registry.noteBackgroundTasks(entry, ['task-a'])
+  registry.noteBackgroundTasks(entry, [])
+  await registry.release('k1', 'shutdown', entry.generation)
+  expect(lost).toEqual([])
 })

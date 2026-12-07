@@ -12,7 +12,6 @@ it('C1: every built-in Provider declares what it can do inside one live session'
   for (const adapter of adapters) {
     const capabilities = adapter.sessionCapabilities
     expect(capabilities, `${adapter.id} 必须声明 sessionCapabilities`).toBeDefined()
-    expect(typeof capabilities!.persistentProcess).toBe('boolean')
     expect(typeof capabilities!.nativeSteer).toBe('boolean')
     expect(typeof capabilities!.nativeResume).toBe('boolean')
     expect(typeof capabilities!.sessionPermissionRules, `${adapter.id} 必须声明会话规则能否跨进程`).toBe('boolean')
@@ -44,10 +43,6 @@ it('C2: native steer is declared only where a run really admits mid-turn input',
   // groups must change its run, not just this table.
   expect(Object.fromEntries(Object.entries(PROVIDER_SESSION_CAPABILITIES).map(([id, value]) => [id, value.nativeSteer])))
     .toEqual({ claude: false, qoder: true, codex: true, opencode: false, pi: true, antigravity: false })
-  // A kept process is a promise about a session nobody keeps: Claude turns each start a CLI until its
-  // session exists, so it says false.
-  expect(Object.fromEntries(Object.entries(PROVIDER_SESSION_CAPABILITIES).map(([id, value]) => [id, value.persistentProcess])))
-    .toEqual({ claude: false, qoder: true, codex: true, opencode: true, pi: true, antigravity: true })
 })
 
 // G4: the idle window is the short one only where releasing the process keeps the conversation.

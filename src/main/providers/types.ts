@@ -245,8 +245,6 @@ export interface SessionEvidenceFacet {
 }
 
 export interface ProviderSessionCapabilities {
-  /** A second turn can reuse the running process instead of starting a new one. */
-  persistentProcess: boolean
   /** Input can be injected into a running turn without interrupting it. */
   nativeSteer: boolean
   /**

@@ -42,11 +42,18 @@ export interface ProviderSessionReleaseRecord extends ProviderSessionOpenRecord 
   reason: ProviderSessionReleaseReason
 }
 
+/** G5: a session that ended while it still owed the conversation a background result. */
+export interface ProviderBackgroundLostRecord extends ProviderSessionReleaseRecord {
+  taskIds: string[]
+}
+
 /** The stored facts a Provider session reports, in one shape for every Provider. */
 export interface ProviderSessionLifecycle {
   onOpened?: (record: ProviderSessionOpenRecord) => void
   onNativeSessionId?: (record: ProviderSessionNativeRecord) => void
   onReleased?: (record: ProviderSessionReleaseRecord) => void
+  /** G5: the process ended, so the background promises it was watching can never report. */
+  onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }
 
 export interface ProviderSessionRegistryOptions {
@@ -74,6 +81,8 @@ export interface RegistrySession<T> {
   /** G4: whether releasing this process keeps the conversation reachable. */
   resumable: boolean
   backgroundTasks: number
+  /** G5: which tasks the session still owes, so a release can name them. */
+  backgroundTaskIds: string[]
   backgroundHolds: ProviderBackgroundHold
   /** Last Provider activity: a turn started, ended, or a background job reported progress. */
   lastActivityAt: number
@@ -142,6 +151,7 @@ export class ProviderSessionRegistry<T> {
       busy: true,
       resumable: this.#resumable,
       backgroundTasks: 0,
+      backgroundTaskIds: [],
       backgroundHolds: {},
       lastActivityAt: at,
       close: opened.close
@@ -182,12 +192,17 @@ export class ProviderSessionRegistry<T> {
     this.#scheduleIdle(entry, options.idleMs)
   }
 
-  noteBackgroundTasks(entry: RegistrySession<T>, count: number, hold: ProviderBackgroundHold = {}): void {
+  /**
+   * G5: the tasks the session is still responsible for. An empty list hands the responsibility back,
+   * because the watcher that would have reported them is gone.
+   */
+  noteBackgroundTasks(entry: RegistrySession<T>, taskIds: readonly string[], hold: ProviderBackgroundHold = {}): void {
     if (this.#entries.get(entry.key) !== entry) return
-    entry.backgroundTasks = Math.max(0, count)
-    entry.backgroundHolds = count > 0 ? { ...entry.backgroundHolds, ...hold } : {}
+    entry.backgroundTaskIds = taskIds.length > 0 ? [...taskIds] : []
+    entry.backgroundTasks = entry.backgroundTaskIds.length
+    entry.backgroundHolds = entry.backgroundTasks > 0 ? { ...entry.backgroundHolds, ...hold } : {}
     entry.lastActivityAt = this.#now()
-    if (count > 0) this.#clearIdle(entry)
+    if (entry.backgroundTasks > 0) this.#clearIdle(entry)
     // Provider activity restarts the four-hour budget, so the timer is re-armed either way.
     if (!entry.busy) this.#scheduleIdle(entry)
   }
@@ -231,6 +246,19 @@ export class ProviderSessionRegistry<T> {
       if (other === entry) this.#entries.delete(candidate)
     }
     this.#clearIdle(entry)
+    // G5: the promises this process was watching go with it. The record names them, so the owning
+    // conversation can be told in its own words instead of waiting for a report that cannot come.
+    if (entry.backgroundTaskIds.length > 0) {
+      this.#lifecycle.onBackgroundLost?.({
+        key,
+        provider: this.#provider,
+        sessionId: entry.sessionId,
+        reason,
+        at: this.#now(),
+        generation: entry.generation,
+        taskIds: [...entry.backgroundTaskIds]
+      })
+    }
     this.#lifecycle.onReleased?.({
       key,
       provider: this.#provider,

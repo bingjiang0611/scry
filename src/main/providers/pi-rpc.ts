@@ -5,7 +5,12 @@ import type { ProviderContext } from '../../shared/provider'
 import type { TraceEvent } from '../../shared/trace'
 import { createPiRpcDecoder } from './pi-rpc-decoder'
 import { PI_RPC_COMMAND_TIMEOUT_MS, PI_RPC_MAX_FRAME_BYTES } from './pi-runtime'
-import { ProviderSessionRegistry, type RegistrySession } from '../../host-runtime/provider-sessions/session-registry'
+import {
+  ProviderSessionRegistry,
+  type ProviderBackgroundLostRecord,
+  type ProviderSessionReleaseReason,
+  type RegistrySession
+} from '../../host-runtime/provider-sessions/session-registry'
 import { idleWindowFor } from './session-pool-policy'
 import { providerResumesSession } from './session-capabilities'
 import { type JsonRecord } from './pi-shared'
@@ -236,13 +241,15 @@ interface KeptRotomRpc {
 }
 
 /** A pooled process reports why it went away, in the shared vocabulary. */
-export type RotomReleaseReason = 'idle' | 'error' | 'shutdown' | 'replaced' | 'background_expired'
+export type RotomReleaseReason = ProviderSessionReleaseReason
 
 export interface RotomRpcPoolOptions {
   idleMs?: number
   /** The first time a session becomes reusable, so the host can record the open session. */
   onOpened?: (sessionId: string, at: number) => void
   onReleased?: (sessionId: string, reason: RotomReleaseReason) => void
+  /** G5: the kept process ended while it was still watching background tasks. */
+  onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }
 
 export class RotomRpcPool {
@@ -261,7 +268,8 @@ export class RotomRpcPool {
       noResumeIdleMs: idleMs,
       lifecycle: {
         onOpened: (record) => options.onOpened?.(record.sessionId, record.at),
-        onReleased: (record) => options.onReleased?.(record.sessionId, record.reason)
+        onReleased: (record) => options.onReleased?.(record.sessionId, record.reason),
+        onBackgroundLost: (record) => options.onBackgroundLost?.(record)
       }
     })
   }
@@ -309,6 +317,16 @@ export class RotomRpcPool {
       close: () => rpc.close()
     })
     void this.registry.settle(entry, { reusable: true })
+  }
+
+  /**
+   * G5: the child tasks this kept process still owes. The work ends with the process, so a release
+   * while it owes them loses them; the note names them for the conversation that was waiting.
+   */
+  noteBackgroundTasks(sessionId: string, taskIds: readonly string[]): void {
+    for (const entry of this.registry.entries()) {
+      if (entry.value.sessionId === sessionId) this.registry.noteBackgroundTasks(entry, taskIds, { endsWithProcess: true })
+    }
   }
 
   /** A kept process that failed is not a session: drop it without waiting on a dead child. */

@@ -12,6 +12,7 @@ import { createRunDiffLifecycle, createRunDiffPreviewer } from './run-diff'
 import { createSessionPublisher } from './run-session'
 import { startRunProviderAndRegister, startProviderAfterBaseline } from './run-startup'
 import { SessionPermissionRuleStore } from '../providers/session-permission-rules'
+import { providerSteersNatively } from '../providers/session-capabilities'
 import { createRemoteRunState } from './run-remote-state'
 import { attachRunSettlement, createManagedConversationSettlement, type RunSettlementDeps } from './run-settlement'
 import { handleRunCompletion } from './run-completion'
@@ -127,7 +128,9 @@ export async function startRun(
       const handle = { current: null as ProviderRunHandle | null }
       const steering = new RunSteering(
         runState,
-        () => handle.current?.steer,
+        // C2: the capability table decides whether this Provider admits input into a live turn. A
+        // handle that offers steer without the declaration is not a claim the App can show.
+        () => providerSteersNatively(providerId) ? handle.current?.steer : undefined,
         (input) => prepareRunAttachments(storageUserDataDir(), runId, input.attachments,
           cwd ? { providerId, cwd, sessionId: runState.externalSessionId } : undefined, input.messageId),
         emit

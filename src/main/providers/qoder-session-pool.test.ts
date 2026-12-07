@@ -28,12 +28,14 @@ function fakePool(overrides: { idleMs?: number } = {}) {
   const disposed: string[] = []
   const released: { key: string; reason: string }[] = []
   const native: { key: string; id: string }[] = []
+  const lost: { key: string; taskIds: string[]; reason: string }[] = []
   const pool = createQoderSessionPool({
     provider: 'qoder_cli',
     idleMs: overrides.idleMs ?? 60_000,
     observer: {
       onReleased: (key, reason) => { released.push({ key, reason }) },
-      onNativeSessionId: (key, id) => { native.push({ key, id }) }
+      onNativeSessionId: (key, id) => { native.push({ key, id }) },
+      onBackgroundLost: (record) => { lost.push({ key: record.key, taskIds: record.taskIds, reason: record.reason }) }
     }
   })
   const opener = (key: string): QoderSessionOpener => (): QoderOpenedSession => {
@@ -41,10 +43,31 @@ function fakePool(overrides: { idleMs?: number } = {}) {
     opened.push({ key, sdk })
     return { query: sdk.query, dispose: () => { disposed.push(key) } }
   }
-  return { pool, opened, disposed, released, native, opener }
+  return { pool, opened, disposed, released, native, lost, opener }
 }
 
 describe('Qoder kept-session pool', () => {
+  // G5: the watcher that would report these children lives in the kept process. Releasing it must
+  // name them, otherwise the conversation waits for a report that can never arrive.
+  it('reports the children a released session still owed', async () => {
+    const fake = fakePool()
+    const lease = await fake.pool.acquire('k1', fake.opener('k1'))
+    lease.noteBackgroundTasks(['task-a', 'task-b'])
+    await lease.release()
+    await fake.pool.disposeAll()
+    expect(fake.lost).toEqual([{ key: 'k1', taskIds: ['task-a', 'task-b'], reason: 'shutdown' }])
+  })
+
+  it('reports nothing once the children were answered', async () => {
+    const fake = fakePool()
+    const lease = await fake.pool.acquire('k1', fake.opener('k1'))
+    lease.noteBackgroundTasks(['task-a'])
+    lease.noteBackgroundTasks([])
+    await lease.release()
+    await fake.pool.disposeAll()
+    expect(fake.lost).toEqual([])
+  })
+
   it('reuses one session for a repeated key and opens it once', async () => {
     const fake = fakePool()
     const first = await fake.pool.acquire('k1', fake.opener('k1'))

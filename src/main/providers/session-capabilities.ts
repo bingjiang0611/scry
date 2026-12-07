@@ -4,7 +4,6 @@ import type { ProviderAdapter, ProviderSessionCapabilities } from './types'
  * C1/C2/G4/G5: what each Provider can do inside one live session, declared in one table instead of
  * being assumed by the dispatcher. Every field here has a production reader:
  *
- * - `persistentProcess`: the Provider keeps a process between turns, so one session host owns it.
  * - `nativeSteer`: the run really admits input into the live turn. Claude declares false because Scry
  *   does not admit mid-turn input there yet; a Provider without it is interrupted and restarted,
  *   never reported as steered.
@@ -16,7 +15,6 @@ import type { ProviderAdapter, ProviderSessionCapabilities } from './types'
  * - `backgroundWake`: whether that work wakes its run when it finishes.
  */
 const ANTIGRAVITY: ProviderSessionCapabilities = {
-  persistentProcess: true,
   nativeSteer: false,
   nativeResume: true,
   sessionPermissionRules: false,
@@ -27,7 +25,6 @@ const ANTIGRAVITY: ProviderSessionCapabilities = {
 export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabilities> = {
   // No Claude session is kept: each turn starts a CLI, so there is nothing to switch online either.
   claude: {
-    persistentProcess: false,
     nativeSteer: false,
     nativeResume: true,
     sessionPermissionRules: true,
@@ -36,7 +33,6 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabi
     backgroundWake: false
   },
   qoder: {
-    persistentProcess: true,
     nativeSteer: true,
     nativeResume: true,
     sessionPermissionRules: true,
@@ -46,7 +42,6 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabi
   // A2: these four have no settings allow list Scry can re-send. Their in-process permission grants
   // die with the process, so the App does not offer "本次会话允许" for them.
   codex: {
-    persistentProcess: true,
     nativeSteer: true,
     nativeResume: true,
     sessionPermissionRules: false,
@@ -54,7 +49,6 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabi
     backgroundWake: false
   },
   opencode: {
-    persistentProcess: true,
     nativeSteer: false,
     nativeResume: true,
     sessionPermissionRules: false,
@@ -62,7 +56,6 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabi
     backgroundWake: false
   },
   pi: {
-    persistentProcess: true,
     nativeSteer: true,
     nativeResume: true,
     sessionPermissionRules: false,
@@ -70,11 +63,6 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabi
     backgroundWake: true
   },
   antigravity: ANTIGRAVITY
-}
-
-/** The declaration for one Provider. An unknown id has no session support, never a default grant. */
-export function providerSessionCapabilities(providerId: string): ProviderSessionCapabilities | undefined {
-  return PROVIDER_SESSION_CAPABILITIES[providerId]
 }
 
 /** A2: whether a Provider accepts a persisted "本次会话允许" rule, read from the same table. */
@@ -95,11 +83,6 @@ export function providerWakesOnBackgroundWork(providerId: string): boolean {
 /** G5: whether the Provider has background work whose loss must be reported. */
 export function providerHasBackgroundWork(providerId: string): boolean {
   return (PROVIDER_SESSION_CAPABILITIES[providerId]?.backgroundWork ?? 'none') !== 'none'
-}
-
-/** G4: whether idle lifetime applies to this Provider at all. */
-export function providerKeepsProcess(providerId: string): boolean {
-  return PROVIDER_SESSION_CAPABILITIES[providerId]?.persistentProcess === true
 }
 
 /** C2: whether the Provider admits input into the running turn. */

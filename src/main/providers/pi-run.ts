@@ -120,7 +120,11 @@ export async function runPiAgent(
   let backgroundPendingAtSettle = false
   const backgroundWatch = watchPiBackground({
     taskIds: () => background.pendingTaskIds,
-    onWake: (wake) => request.onBackgroundWake?.(wake),
+    onWake: (wake) => {
+      // G5: the report arrived, so this session no longer owes those tasks.
+      if (wake.sessionId) rotomPool?.noteBackgroundTasks(wake.sessionId, [])
+      request.onBackgroundWake?.(wake)
+    },
     onProcessDied: (sessionId) => rotomPool?.forget(sessionId)
   })
   let steerCapabilityEmitted = false
@@ -368,7 +372,11 @@ export async function runPiAgent(
     const watchBackground = backgroundPendingAtSettle && !state.stopped && rpc.reusable()
     if ((retainRpc || watchBackground) && state.sessionId && rotomPool) {
       rotomPool.keep(profile, request.cwd, state.sessionId, rpc, env, continuationKey)
-      if (watchBackground) backgroundWatch.attach(rpc, state.sessionId, request.cwd)
+      if (watchBackground) {
+        backgroundWatch.attach(rpc, state.sessionId, request.cwd)
+        // G5: the watcher lives in the kept process; a release would lose those tasks silently.
+        rotomPool.noteBackgroundTasks(state.sessionId, background.pendingTaskIds)
+      }
     } else {
       // Nothing keeps the process, so nothing can report the child: the host is not told of a wake.
       backgroundWatch.stop()

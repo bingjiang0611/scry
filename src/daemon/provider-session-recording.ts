@@ -5,6 +5,8 @@ import {
   recordProviderSessionReleased
 } from '../host-runtime/orchestration/provider-session-records'
 import { ProviderSessionHost } from '../host-runtime/provider-sessions/session-host'
+import type { ProviderBackgroundLostRecord } from '../host-runtime/provider-sessions/session-registry'
+import { storeProviderBackgroundLossNote } from './provider-background-loss-note'
 import { providerResumesSession } from '../main/providers/session-capabilities'
 import type { AntigravityProcessSession } from '../main/providers/antigravity-session'
 
@@ -28,6 +30,7 @@ export function createProcessSessionObserver(
   onOpened: (key: string, provider: string, at: number, generation?: number) => void
   onNativeSessionId: (key: string, nativeSessionId: string, generation?: number) => void
   onReleased: (key: string, reason: string, at: number, generation?: number) => void
+  onBackgroundLost: (record: ProviderBackgroundLostRecord) => void
 } {
   const db = () => {
     const sink = getSink()
@@ -46,6 +49,16 @@ export function createProcessSessionObserver(
     onReleased: (key, reason, at, generation) => {
       const live = db()
       if (live) recordProviderSessionReleased(live, key, reason, at, generation)
+    },
+    onBackgroundLost: (record) => {
+      const live = db()
+      if (!live || !record.sessionId) return
+      storeProviderBackgroundLossNote(live, {
+        provider: record.provider,
+        nativeSessionId: record.sessionId,
+        taskIds: record.taskIds,
+        reason: record.reason
+      })
     }
   }
 }
@@ -73,6 +86,16 @@ export function createDaemonProviderSessions(
     onReleased: (record) => {
       const live = db()
       if (live) recordProviderSessionReleased(live, record.key, record.reason, record.at, record.generation)
+    },
+    onBackgroundLost: (record) => {
+      const live = db()
+      if (!live || !record.sessionId) return
+      storeProviderBackgroundLossNote(live, {
+        provider: record.provider,
+        nativeSessionId: record.sessionId,
+        taskIds: record.taskIds,
+        reason: record.reason
+      })
     }
   })
 }

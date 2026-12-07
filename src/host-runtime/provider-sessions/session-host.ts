@@ -2,12 +2,17 @@ import {
   ProviderSessionRegistry,
   type OpenedSession,
   type ProviderBackgroundHold,
+  type ProviderBackgroundLostRecord,
   type ProviderSessionLifecycle,
   type ProviderSessionReleaseReason,
   type RegistrySession
 } from './session-registry'
 
-export type { ProviderBackgroundHold, ProviderSessionReleaseReason }
+export type {
+  ProviderBackgroundHold,
+  ProviderBackgroundLostRecord,
+  ProviderSessionReleaseReason
+}
 export {
   SESSION_BACKGROUND_HOLD_MS,
   SESSION_IDLE_NO_RESUME_MS,
@@ -132,9 +137,9 @@ export class ProviderSessionHost<T> {
     return this.#registry.settle(entry, options)
   }
 
-  noteBackgroundTasks(key: string, count: number, hold: ProviderBackgroundHold = {}): void {
+  noteBackgroundTasks(key: string, taskIds: readonly string[], hold: ProviderBackgroundHold = {}): void {
     const entry = this.#registry.get(key)
-    if (entry) this.#registry.noteBackgroundTasks(entry, count, hold)
+    if (entry) this.#registry.noteBackgroundTasks(entry, taskIds, hold)
   }
 
   /** Records the Provider's own session id once the turn established it. */
