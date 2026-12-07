@@ -2,6 +2,7 @@ import type {
   ProviderBackgroundLostRecord,
   ProviderSessionReleaseReason
 } from '../../host-runtime/provider-sessions/session-registry'
+import type { ProviderId } from '../../shared/provider'
 import { providerResumesSession } from './session-capabilities'
 
 /**
@@ -23,8 +24,12 @@ export function sessionIdleWindowMs(
   return Math.max(1, Math.trunc(raw))
 }
 
-/** A test pins the window through the same variable production reads. */
-export function idleWindowFor(providerId: string, env: Readonly<Record<string, string | undefined>>, variable: string): number {
+/**
+ * A test pins the window through the same variable production reads. The id is a `ProviderId`, so a
+ * pool cannot ask the capability table about a name it does not declare and silently get "cannot
+ * resume" (which is how Qoder got the thirty-minute window).
+ */
+export function idleWindowFor(providerId: ProviderId, env: Readonly<Record<string, string | undefined>>, variable: string): number {
   return sessionIdleWindowMs(env, variable, providerResumesSession(providerId))
 }
 

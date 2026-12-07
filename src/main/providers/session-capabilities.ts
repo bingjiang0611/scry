@@ -1,3 +1,4 @@
+import type { ProviderId } from '../../shared/provider'
 import type { ProviderAdapter, ProviderSessionCapabilities } from './types'
 
 /**
@@ -22,7 +23,7 @@ const ANTIGRAVITY: ProviderSessionCapabilities = {
   backgroundWake: false
 }
 
-export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabilities> = {
+export const PROVIDER_SESSION_CAPABILITIES: Record<ProviderId, ProviderSessionCapabilities> = {
   // No Claude session is kept: each turn starts a CLI, so there is nothing to switch online either.
   claude: {
     nativeSteer: false,
@@ -66,27 +67,27 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabi
 }
 
 /** A2: whether a Provider accepts a persisted "本次会话允许" rule, read from the same table. */
-export function providerKeepsSessionRules(providerId: string): boolean {
+export function providerKeepsSessionRules(providerId: ProviderId): boolean {
   return PROVIDER_SESSION_CAPABILITIES[providerId]?.sessionPermissionRules === true
 }
 
 /** G4: whether releasing the process keeps the conversation reachable through its native id. */
-export function providerResumesSession(providerId: string): boolean {
+export function providerResumesSession(providerId: ProviderId): boolean {
   return PROVIDER_SESSION_CAPABILITIES[providerId]?.nativeResume === true
 }
 
 /** C3(b)/G5: whether background work can wake the run that started it. */
-export function providerWakesOnBackgroundWork(providerId: string): boolean {
+export function providerWakesOnBackgroundWork(providerId: ProviderId): boolean {
   return PROVIDER_SESSION_CAPABILITIES[providerId]?.backgroundWake === true
 }
 
 /** G5: whether the Provider has background work whose loss must be reported. */
-export function providerHasBackgroundWork(providerId: string): boolean {
+export function providerHasBackgroundWork(providerId: ProviderId): boolean {
   return (PROVIDER_SESSION_CAPABILITIES[providerId]?.backgroundWork ?? 'none') !== 'none'
 }
 
 /** C2: whether the Provider admits input into the running turn. */
-export function providerSteersNatively(providerId: string): boolean {
+export function providerSteersNatively(providerId: ProviderId): boolean {
   return PROVIDER_SESSION_CAPABILITIES[providerId]?.nativeSteer === true
 }
 

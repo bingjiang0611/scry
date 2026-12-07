@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Query } from '@qoder-ai/qoder-agent-sdk'
-import { createQoderSessionPool, type QoderOpenedSession, type QoderSessionOpener } from './qoder-session-pool'
+import {
+  createQoderSessionPool, qoderIdleWindowMs, type QoderOpenedSession, type QoderSessionOpener
+} from './qoder-session-pool'
 
 /** A fake SDK query that stays open until the pool closes it, so reuse is observable. */
 function fakeSdk() {
@@ -24,6 +26,7 @@ function fakeSdk() {
 }
 
 function fakePool(overrides: { idleMs?: number } = {}) {
+  const idleMs = overrides.idleMs ?? 60_000
   const opened: { key: string; sdk: ReturnType<typeof fakeSdk> }[] = []
   const disposed: string[] = []
   const released: { key: string; reason: string }[] = []
@@ -31,7 +34,7 @@ function fakePool(overrides: { idleMs?: number } = {}) {
   const lost: { key: string; taskIds: string[]; reason: string }[] = []
   const pool = createQoderSessionPool({
     provider: 'qoder_cli',
-    idleMs: overrides.idleMs ?? 60_000,
+    idleMs,
     observer: {
       onReleased: (key, reason) => { released.push({ key, reason }) },
       onNativeSessionId: (key, id) => { native.push({ key, id }) },
@@ -95,6 +98,21 @@ describe('Qoder kept-session pool', () => {
       expect(fake.disposed).toEqual(['k1'])
       expect(fake.opened[0].sdk.close).toHaveBeenCalledOnce()
       expect(fake.pool.keys()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // G4: Qoder can resume by native id, so its idle window is the two-minute one. Reading the table
+  // under a provider id the table does not declare silently gave it the thirty-minute window.
+  it('releases after the resumable idle window, not the no-resume one', async () => {
+    vi.useFakeTimers()
+    try {
+      expect(qoderIdleWindowMs({})).toBe(2 * 60_000)
+      const fake = fakePool({ idleMs: qoderIdleWindowMs({}) })
+      await (await fake.pool.acquire('k1', fake.opener('k1'))).release()
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      expect(fake.released).toEqual([{ key: 'k1', reason: 'idle' }])
     } finally {
       vi.useRealTimers()
     }

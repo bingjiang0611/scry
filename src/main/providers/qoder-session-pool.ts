@@ -86,6 +86,11 @@ interface SessionValue {
   exited: boolean
 }
 
+/** G4: Qoder resumes by native id, so the shared table gives it the two-minute window. */
+export function qoderIdleWindowMs(env: Readonly<Record<string, string | undefined>>): number {
+  return idleWindowFor('qoder', env, 'SCRY_QODER_IDLE_MS')
+}
+
 /**
  * C1: a Qoder session is reused only for the exact key it was opened with — the caller folds the
  * continuation identity, permission mode and MCP fingerprint into that key, so a mismatch opens a new
@@ -96,7 +101,7 @@ interface SessionValue {
  * later turn finds the process it already owns.
  */
 export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderSessionPool {
-  const idleMs = options.idleMs ?? idleWindowFor('qoder_cli', process.env, 'SCRY_QODER_IDLE_MS')
+  const idleMs = options.idleMs ?? qoderIdleWindowMs(process.env)
   const host = new ProviderSessionHost<SessionValue>({
     provider: options.provider,
     resumable: providerResumesSession('qoder'),
