@@ -268,7 +268,9 @@ export function planConversationContinuation(
   conversation: Conversation,
   target: ConversationTarget,
   snapshotRefs?: readonly ConversationItemRef[],
-  syncedThroughOrdinal?: number | null
+  syncedThroughOrdinal?: number | null,
+  /** C4: the previous native session could not be resumed, so this send opens a new one. */
+  options?: { freshSession?: boolean }
 ): ConversationContinuation {
   if (conversation.deletion) return { kind: 'blocked', reason: '统一对话正在删除或已删除，不能恢复执行' }
   if (conversation.fork && conversation.fork.status !== 'accepted') return { kind: 'blocked', reason: conversation.fork.reason ?? '原生分支尚未确认，不能发送或重试创建' }
@@ -278,9 +280,11 @@ export function planConversationContinuation(
     kind: 'blocked', runId: unsettled.runId,
     reason: '当前对话存在未收敛的投递；先核查原尝试，不能自动重发或切换执行'
   }
-  const binding = [...conversation.bindings].reverse().find((candidate) =>
-    candidate.nativeSessionId !== undefined && candidate.retiredReason === undefined &&
-    sameConversationTarget(candidate, target))
+  const binding = options?.freshSession === true
+    ? undefined
+    : [...conversation.bindings].reverse().find((candidate) =>
+      candidate.nativeSessionId !== undefined && candidate.retiredReason === undefined &&
+      sameConversationTarget(candidate, target))
   const covered = new Set(binding ? conversationCoverage(conversation, binding.id).map(conversationItemKey) : [])
   const scoped = syncedThroughOrdinal === null || syncedThroughOrdinal === undefined
     ? conversation

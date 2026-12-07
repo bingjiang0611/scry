@@ -105,9 +105,6 @@ export async function prepareConversationSend(
     commandId,
     prompt,
     ...(capturedAttachments.length ? { attachments: capturedAttachments } : {}),
-    selectedItems: preview.missingItems.map(item => item.ref),
-    // Choosing an Agent and pressing Send authorizes its context. Nothing is
-    // launched by menu selection; unknown attempts retain this exact command.
-    confirmFresh: true
+    selectedItems: preview.missingItems.map(item => item.ref)
   }
 }

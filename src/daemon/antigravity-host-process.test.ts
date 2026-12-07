@@ -131,7 +131,6 @@ describe('daemon host process + Antigravity fake ACP agent (不改 host-process.
             commandId: randomUUID(),
             prompt: 'hello via daemon',
             selectedItems: [],
-            confirmFresh: true
           }]
         })
         expect(sent.error).toBeUndefined()

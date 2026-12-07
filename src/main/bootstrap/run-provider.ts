@@ -10,6 +10,7 @@ import type { ManagedConversationStart } from '../conversation-service'
 import type { ConversationStore, NativeSessionScope } from '../conversation-store'
 import type { McpExecutionSnapshot } from '../mcp-execution-trust'
 import type { ProviderRegistry } from '../providers/registry'
+import { resumeFallbackEvent } from '../conversation-resume-fallback'
 import {
   providerHasBackgroundWork,
   providerSteersNatively,
@@ -149,6 +150,16 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
       throw new Error('统一对话 runId 与 Provider 投递 runId 不一致')
     }
     managedConversation?.onProviderDispatchAttempt?.()
+    // C4: the previous native session could not be continued, so this run opened a new one. The fact
+    // is recorded on the run that carries the answer, with how much history it was handed.
+    if (managedConversation?.resumeFallback) {
+      emit(resumeFallbackEvent({
+        id: mainEventId('provider-resume-fallback', runId),
+        runId,
+        at: new Date().toISOString(),
+        ...managedConversation.resumeFallback
+      }))
+    }
     handle.current = providerRegistry.run(providerId, {
       runId,
       prompt: runtimePrompt,

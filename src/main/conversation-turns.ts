@@ -44,6 +44,12 @@ export interface BeginConversationTurn {
    */
   requestedItems?: ConversationItemRef[]
   /**
+   * C4: the native session this turn would continue is gone, so this dispatch opens a new one and
+   * hands the conversation over. It is a host decision, not a caller preview, so the selection check
+   * compares against the fresh plan instead of a resume plan that would cover everything already.
+   */
+  freshSession?: boolean
+  /**
    * First user text of this dispatch. A side chat whose title is still unset takes
    * a truncated copy of it in this same transaction; an explicit rename or any
    * earlier first question already owns the title and is never overwritten.
@@ -130,7 +136,9 @@ export async function beginConversationTurn(
     requireValue(!conversation.archivedAt, '对话已存档，请先恢复')
     requireValue(conversation.revision === request.expectedRevision, '对话已变化，请重新预览')
     const plan = planConversationContinuation(conversation, request.target,
-      conversation.sideChat ? await sideChatPlanRefs(ledger.userData, conversation) : undefined)
+      conversation.sideChat ? await sideChatPlanRefs(ledger.userData, conversation) : undefined,
+      undefined,
+      request.freshSession === true ? { freshSession: true } : undefined)
     if (plan.kind === 'blocked') throw new Error(plan.reason)
     const bindingId = plan.kind === 'resume' ? plan.bindingId : undefined
     const snapshot = conversation.sideChat?.snapshot

@@ -51,6 +51,21 @@ export function classifyError(message: string, providerId?: ProviderId): Classif
     }
     return { category: 'rate', hint: 'API 限流 / 过载：稍后重试', ...limit }
   }
+  // C4: the stored native session is gone, so continuing it is impossible — not a network problem.
+  // A fresh session is the recovery, which is why this needs its own category.
+  if (
+    m.includes('no rollout found') ||
+    m.includes('session not found') ||
+    m.includes('session does not exist') ||
+    m.includes('unknown session') ||
+    m.includes('thread not found') ||
+    m.includes('cannot resume') ||
+    m.includes('resume failed') ||
+    m.includes('原生会话不存在') ||
+    m.includes('无法续接')
+  ) {
+    return { category: 'resume', hint: '原生会话已不存在：将自动新开会话并交接历史' }
+  }
   if (m.includes('econnrefused') || m.includes('etimedout') || m.includes('network') || m.includes('fetch failed')) {
     return { category: 'network', hint: '网络问题：检查连接 / 代理' }
   }

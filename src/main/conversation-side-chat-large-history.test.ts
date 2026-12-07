@@ -160,7 +160,7 @@ describe('large side-chat history through the production service', () => {
     await current.service.send({
       conversationId: before.id, providerId: 'claude', expectedRevision: before.revision,
       expectedContinuationKey: preview.target.continuationKey, commandId: 'first-send-1', prompt: '继续',
-      selectedItems: continuation.missingItems, confirmFresh: true, permissionMode: 'default'
+      selectedItems: continuation.missingItems, permissionMode: 'default'
     })
     // The Provider of this send really received a reader connection, and that reader
     // serves the omitted frozen messages from the sealed manifest alone.

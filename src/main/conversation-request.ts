@@ -50,13 +50,13 @@ export function parseConversationTarget(input: unknown): ConversationTargetReque
 }
 
 export function parseSend(input: unknown): ConversationSendRequest {
-  const value = requestObject(input, [...targetFields, 'conversationId', 'expectedRevision', 'expectedContinuationKey', 'commandId', 'prompt', 'attachments', 'selectedItems', 'confirmFresh'])
+  const value = requestObject(input, [...targetFields, 'conversationId', 'expectedRevision', 'expectedContinuationKey', 'commandId', 'prompt', 'attachments', 'selectedItems'])
   const target = parseTarget(value)
   if (typeof value.conversationId !== 'string' || !value.conversationId ||
     !Number.isSafeInteger(value.expectedRevision) || Number(value.expectedRevision) < 0 ||
     typeof value.expectedContinuationKey !== 'string' || !value.expectedContinuationKey ||
     typeof value.commandId !== 'string' || !isCommandId(value.commandId) ||
-    typeof value.prompt !== 'string' || typeof value.confirmFresh !== 'boolean') throw new Error('统一对话发送参数无效')
+    typeof value.prompt !== 'string') throw new Error('统一对话发送参数无效')
   if (value.attachments !== undefined && !Array.isArray(value.attachments)) throw new Error('对话附件格式无效')
   const attachments = normalizeAgentAttachments(value.attachments).map(({ path: _path, ...attachment }) => attachment)
   if (Array.isArray(value.attachments) && attachments.length !== value.attachments.length) throw new Error('对话附件无效，输入未投递')
@@ -67,7 +67,7 @@ export function parseSend(input: unknown): ConversationSendRequest {
   })
   return { ...target, conversationId: value.conversationId, expectedRevision: Number(value.expectedRevision),
     expectedContinuationKey: value.expectedContinuationKey, commandId: value.commandId,
-    prompt: value.prompt, attachments, selectedItems, confirmFresh: value.confirmFresh }
+    prompt: value.prompt, attachments, selectedItems }
 }
 
 export function parseConversationFork(input: unknown): ConversationForkRequest {
