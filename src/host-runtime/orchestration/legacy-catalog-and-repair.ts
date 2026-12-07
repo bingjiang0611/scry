@@ -100,6 +100,9 @@ export function importCatalogEntries(
           sessionId: nativeSessionId ?? legacyKey, provider: providerId ?? 'legacy_unknown', profile, cwd: cwd ?? undefined
         }
         const scoped = findNativeSession(sink, identity)
+        // A conversation owns its row and its metadata. The App catalog file mirrors it, so importing
+        // the file's title, pin, archive and outcome back would undo the conversation projection.
+        if (scoped?.conversationId) continue
         const sessionKey = scoped?.sessionKey ?? ((frequencies.get(legacyKey) ?? 0) > 1 && sink.getSession(legacyKey)
           ? scopedNativeSessionKey(identity) : legacyKey)
         if (!scoped && (deletedSession.get(sessionKey, sessionKey) || deletedNativeSessionKey(sink, identity))) continue
