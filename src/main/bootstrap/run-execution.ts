@@ -170,8 +170,9 @@ export async function startRun(
         appSemantics,
         mcpExecutionSnapshot,
         conversationStore,
-        // A2：本会话已接受的规则保存在 userData 下，重开 Provider 进程时重新带上。
-        sessionPermissionRules: SessionPermissionRuleStore.inUserData(storageUserDataDir()),
+        // A2：本会话已接受的规则按 sessionKey 保存在 userData 下，重开 Provider 进程时重新带上；
+        // 同一个原生 id 换到别的 Provider／cwd／profile 下不会继承这次授权的规则。
+        sessionPermissionRules: SessionPermissionRuleStore.inUserData(storageUserDataDir()).scopedBy(scopedSessionKey),
         catalogCwd,
         publishQuestionOpened,
         publishQuestionClosed,
