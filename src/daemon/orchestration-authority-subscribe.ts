@@ -7,6 +7,7 @@ import { isSessionProviderId } from '../main/app-store'
 import { assembleByteChunks } from '../main/remote/desktop-byte-chunks'
 import { isCanonicalRemoteProjectDirectory } from '../main/remote/remote-directory-browser'
 import type { HostController } from '../main/remote/host-controller'
+import { decodeDetailCursor } from '../host-runtime/orchestration/subscribe-detail-page'
 import type { RemoteHostService } from '../main/remote/remote-host-service'
 import type { AuthorityEngine } from '../host-runtime/orchestration/authority-engine'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
@@ -16,6 +17,8 @@ import { SubscribeHub } from '../host-runtime/orchestration/subscribe-hub'
 import { paginateSubscribeReplies } from './orchestration-subscribe-chunks'
 import { parseWorkspacePrepareProgress } from '../shared/workspace-selection-input'
 import { readProviderSessions } from '../host-runtime/orchestration/provider-session-records'
+import { historyPageBudget } from '../shared/session-history'
+import { readHistoryIndexBeforeOrdinal } from '../host-runtime/orchestration/subscribe-detail-page'
 
 export interface AuthoritySubscribeRuntimeDeps {
   hostId: () => string
@@ -62,7 +65,8 @@ export function createAuthoritySubscribeHandler(
 
 export function authoritySubscribeDeps(
   service: () => RemoteHostService,
-  roots: () => readonly string[]
+  roots: () => readonly string[],
+  projection?: () => { handle: { db: import('better-sqlite3').Database } }
 ): Pick<AuthoritySubscribeRuntimeDeps, 'hostId' | 'authorizePeer' | 'grantScope' | 'remoteCwdAuthorizer' | 'readRemoteFirstPage'> {
   const authorizedScope = (peer: string) => {
     const scope = service().authority.grantScope(peer)
@@ -77,7 +81,8 @@ export function authoritySubscribeDeps(
       const authorizedRoots = roots()
       return (cwd) => isCanonicalRemoteProjectDirectory(cwd, authorizedRoots)
     },
-    readRemoteFirstPage: (peer, session, format, signal) => readRemoteDetailPage(service().controller, peer, session, format, signal)
+    readRemoteFirstPage: (peer, session, format, signal, detailCursor) =>
+      readRemoteDetailPage(service().controller, peer, session, format, signal, detailCursor, projection)
   }
 }
 
@@ -85,26 +90,43 @@ const invalidPage = (): never => { throw new Error('invalid_subscribe_history_pa
 
 // Use the profile-bound device history reader. The App history loader can
 // change its selection, abort other local loads and hydrate local file URLs.
+/**
+ * D6/G7: the device's first page is the newest page (10 turns) and every page below it is served
+ * from the same `d6:` cursor (40 turns). The cursor is a projection turn ordinal, so the history
+ * offset it continues from is the count of projected turns below it — never a guessed archive
+ * offset that could repeat or skip a turn. A cursor the projection cannot resolve falls back to the
+ * newest page instead of answering a page the caller did not ask for.
+ */
 async function readRemoteDetailPage(
   controller: HostController,
   peer: string,
   session: SessionProjectionRow,
   format?: SubscribeRequest['historyFormat'],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  detailCursor?: string,
+  projection?: () => { handle: { db: import('better-sqlite3').Database } }
 ): Promise<SubscribeHistoryPage | null> {
   const { conversationId, cwd, provider, profile, catalog, sessionKey } = session
   const externalSessionId = catalog ? catalog.nativeSessionId : sessionKey
   if (conversationId || !cwd || !isSessionProviderId(provider) || provider === 'legacy_unknown' || !externalSessionId) return null
+  const beforeOrdinal = decodeDetailCursor(detailCursor)
+  const older = beforeOrdinal !== undefined
+  const budget = historyPageBudget(older)
+  const before = beforeOrdinal === undefined || !projection
+    ? undefined
+    : readHistoryIndexBeforeOrdinal(projection().handle.db, sessionKey, beforeOrdinal)
+  signal?.throwIfAborted()
   if (format === 'turns') {
-    signal?.throwIfAborted()
     return { kind: 'mobileHistory', page: await controller.readHistoryTurnsPage(peer, {
-      providerId: provider, cwd, externalSessionId, historyScope: 'session', agentProfileId: profile, limit: 3
+      providerId: provider, cwd, externalSessionId, historyScope: 'session', agentProfileId: profile,
+      ...(before === undefined ? {} : { before }), limit: budget.turns
     }) }
   }
   const query: Extract<DesktopHostRead, { kind: 'history' }> = {
     kind: 'history',
     historyScope: 'session',
     context: { providerId: provider, cwd, externalSessionId, ...(profile ? { agentProfileId: profile } : {}) },
+    ...(before === undefined ? {} : { before }),
     byteChunks: true,
     images: true
   }

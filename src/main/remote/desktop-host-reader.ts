@@ -8,6 +8,7 @@ import type { ProviderId } from '../../shared/provider'
 import type { ScRead } from '../../shared/source-control'
 import type { WorkspaceChoices, WorkspaceChoicesRequest } from '../../shared/workspace-selection'
 import { mergeSessionTurns } from '../session-history'
+import { historyPageBudget } from '../../shared/session-history'
 import { readTraceArchivePageAsync, readTraceArchiveVersionAsync, readTraceArchiveTurnForHistory } from '../transcript-archive'
 import { createTraceRevisions } from './desktop-trace-delta'
 import { readDesktopArchivedTrace } from './desktop-archived-trace'
@@ -242,9 +243,12 @@ export function createDesktopHostReader(deps: {
       }
       const version = await readTraceArchiveVersionAsync(args)
       if (query.snapshot !== undefined && query.snapshot !== version.version) throw new Error('history_snapshot_changed')
+      // D6/G7: the device page follows the baseline budget — the newest 10 turns, an older page 40.
+      // The archive page is read once and then cut by bytes below, never by text.
       const page = await readTraceArchivePageAsync(args, {
         ...(sessionScope ? { requireComplete: true } : { agentProfileId: args.agentProfileId }),
-        limit: 2, ...(query.before === undefined ? {} : { before: query.before })
+        limit: historyPageBudget(query.before !== undefined).turns,
+        ...(query.before === undefined ? {} : { before: query.before })
       })
       const after = await readTraceArchiveVersionAsync(args)
       if (version.version !== after.version) throw new Error('history_snapshot_changed')

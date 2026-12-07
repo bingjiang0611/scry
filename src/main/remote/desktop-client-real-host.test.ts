@@ -171,12 +171,13 @@ describe('DesktopRemoteClient over real host TLS', () => {
         } finally {
           archiveClock.mockRestore()
         }
+        // D6/G7: the newest page carries up to 10 turns, so three turns arrive in one page.
         const history = await client.history(pending.connection.id, context)
-        expect(history.turns.map(turn => turn.userText)).toEqual(['prompt 1', 'prompt 2'])
-        expect(history.turns[1].items[0].text).toBe(text)
-        expect(history.hasOlder).toBe(true)
-        const older = await client.history(pending.connection.id, context, history.before, history.snapshot)
-        expect(older.turns.map(turn => turn.userText)).toEqual(['prompt 0'])
+        expect(history.turns.map(turn => turn.userText)).toEqual(['prompt 0', 'prompt 1', 'prompt 2'])
+        expect(history.turns[2].items[0].text).toBe(text)
+        expect(history.hasOlder).toBe(false)
+        const older = await client.history(pending.connection.id, context, 2, history.snapshot)
+        expect(older.turns.map(turn => turn.userText)).toEqual(['prompt 0', 'prompt 1'])
         expect(older.hasOlder).toBe(false)
       }
       await expect(client.trace(pending.connection.id, { cwd: '/workspace', providerId: 'claude' }, 'run-real-1')).resolves.toBeNull()

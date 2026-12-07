@@ -94,3 +94,55 @@ it('checks the session authority before reading the page and after awaiting it',
     close()
   }
 })
+
+// D6/G7: the first bodies page and the `d6:` cursor are one window. A device that continues an older
+// page sends the cursor it holds, the host serves the page below it, and the cursor that comes back
+// is derived from the page just served — never from a different window, which would repeat or skip.
+it('serves the page below the d6 cursor and returns the cursor that follows it', async () => {
+  const { sink, hub, close } = fixture()
+  try {
+    const readRemoteFirstPage = vi.fn(async (_peer: string, _session: unknown, _format: unknown, _signal: unknown, _cursor: unknown) => ({
+      kind: 'remoteHistory' as const,
+      history: {
+        turns: [{ runId: 'newer-run', userText: '较早的一轮', items: [], done: true }],
+        hasOlder: true, source: 'trace_archive' as const, status: 'available' as const
+      }
+    }))
+    const engine = new SubscribeEngine({
+      sink, hub, hostId: 'host', grantScope: () => 'remote', authorizePeer: () => undefined,
+      remoteCwdAuthorizer: () => () => true, readRemoteFirstPage
+    })
+    const reply = await engine.subscribe('remote', {
+      views: ['detail'], session: { sessionKey }, waitMs: 0, detailCursor: 'd6:5'
+    })
+    expect(readRemoteFirstPage).toHaveBeenCalledTimes(1)
+    expect(readRemoteFirstPage.mock.calls[0]?.[4]).toBe('d6:5')
+    expect(reply).toMatchObject({ mode: 'snapshot', snapshot: { detail: { nextCursor: 'd6:1' } } })
+  } finally {
+    close()
+  }
+})
+
+it('drops the cursor when the served page is the oldest, instead of promising another page', async () => {
+  const { sink, hub, close } = fixture()
+  try {
+    const readRemoteFirstPage = vi.fn(async (_peer: string, _session: unknown, _format: unknown, _signal: unknown, _cursor: unknown) => ({
+      kind: 'remoteHistory' as const,
+      history: {
+        turns: [{ runId: 'newer-run', userText: '最后一轮', items: [], done: true }],
+        hasOlder: false, source: 'trace_archive' as const, status: 'available' as const
+      }
+    }))
+    const engine = new SubscribeEngine({
+      sink, hub, hostId: 'host', grantScope: () => 'remote', authorizePeer: () => undefined,
+      remoteCwdAuthorizer: () => () => true, readRemoteFirstPage
+    })
+    const reply = await engine.subscribe('remote', { views: ['detail'], session: { sessionKey }, waitMs: 0 })
+    expect(reply.mode).toBe('snapshot')
+    if (reply.mode !== 'snapshot') return
+    expect(reply.snapshot.detail?.nextCursor).toBeUndefined()
+    expect(reply.snapshot.detail?.firstPage).toBeDefined()
+  } finally {
+    close()
+  }
+})

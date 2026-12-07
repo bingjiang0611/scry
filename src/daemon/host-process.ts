@@ -312,7 +312,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       orchestrationStatus: () => authority.status(),
       hostMetrics: () => hostMetrics.read('local'),
       subscribe: authority.createSubscribeHandler({
-        ...authoritySubscribeDeps(() => remoteHostService!, workspace.remoteProjectRoots),
+        ...authoritySubscribeDeps(() => remoteHostService!, workspace.remoteProjectRoots, () => userDataAuthority!),
         remoteHostNotices: listHostAdminNotices,
         runQuestions: (runId) => pipeline.runs.get(runId)?.state.pendingQuestions,
         readFirstPage: createAuthorityDetailReader(historyChannels, (id) => catalog.conversationService().read(id)),

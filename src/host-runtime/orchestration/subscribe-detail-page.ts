@@ -1,4 +1,6 @@
 import type { Database } from 'better-sqlite3'
+import { historyPageBudget } from '../../shared/session-history'
+import type { SubscribeHistoryPage } from '../../shared/orchestration-subscribe'
 
 /**
  * D6: the detail snapshot used to read every turn of a session. A long session therefore produced
@@ -9,8 +11,8 @@ import type { Database } from 'better-sqlite3'
  * The cursor is an exclusive `ordinal` bound, not an offset: turns are appended, so an offset would
  * shift under a live session and repeat or skip turns.
  */
-export const DETAIL_PAGE_TURNS = 10
-export const DETAIL_PAGE_BYTES = 256 * 1024
+export const DETAIL_PAGE_TURNS = historyPageBudget(false).turns
+export const DETAIL_PAGE_BYTES = historyPageBudget(false).bytes
 
 export interface DetailPage {
   rows: Array<Record<string, unknown>>
@@ -37,25 +39,30 @@ export function readDetailPage(
   cursor?: string
 ): DetailPage {
   const before = decodeDetailCursor(cursor)
+  // D6/G7: the position decides the budget. The first page is the newest 10 turns / 1 MiB so a long
+  // session answers quickly; every page below it carries 40 turns / 2 MiB and reads at most 300 raw
+  // turns, so walking to the first user message costs a bounded number of rows per step.
+  const budget = historyPageBudget(before !== undefined)
+  const scanned = Math.min(budget.rawTurns, budget.turns) + 1
   const rows = (before === undefined
     ? db.prepare('SELECT * FROM orch_p_turn WHERE session_key = ? ORDER BY ordinal DESC LIMIT ?')
-      .all(sessionKey, DETAIL_PAGE_TURNS + 1)
+      .all(sessionKey, budget.turns + 1)
     : db.prepare('SELECT * FROM orch_p_turn WHERE session_key = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT ?')
-      .all(sessionKey, before, DETAIL_PAGE_TURNS + 1)) as Array<Record<string, unknown>>
+      .all(sessionKey, before, scanned)) as Array<Record<string, unknown>>
 
   const kept: Array<Record<string, unknown>> = []
   let bytes = 0
   let cutByBytes = false
-  for (const row of rows.slice(0, DETAIL_PAGE_TURNS)) {
+  for (const row of rows.slice(0, budget.turns)) {
     const size = Buffer.byteLength(JSON.stringify(row), 'utf8')
-    if (kept.length > 0 && bytes + size > DETAIL_PAGE_BYTES) {
+    if (kept.length > 0 && bytes + size > budget.bytes) {
       cutByBytes = true
       break
     }
     kept.push(row)
     bytes += size
   }
-  const hasMore = cutByBytes || rows.length > kept.length
+  const hasMore = cutByBytes || rows.length > kept.length || rows.length > budget.turns
   // Newest page first, ascending for the client, which renders in reading order.
   kept.reverse()
   const oldest = kept[0]?.ordinal
@@ -64,4 +71,86 @@ export function readDetailPage(
     ...(hasMore && typeof oldest === 'number' ? { nextCursor: encodeDetailCursor(oldest) } : {}),
     ...(cutByBytes ? { truncated: true as const } : {})
   }
+}
+
+/**
+ * D6/G7: the first page and the `d6:` cursor are two views of one window. A client that just read
+ * the newest bodies must be able to continue with the same cursor family, so the cursor is derived
+ * from the page it actually received — the oldest turn in it — instead of from a different window.
+ */
+export function readTurnOrdinalByRunId(
+  db: Database,
+  sessionKey: string,
+  runId: string
+): number | undefined {
+  const row = db.prepare('SELECT ordinal FROM orch_p_turn WHERE session_key = ? AND run_id = ?')
+    .get(sessionKey, runId) as { ordinal?: unknown } | undefined
+  return typeof row?.ordinal === 'number' ? row.ordinal : undefined
+}
+
+/**
+ * D6/G7: an older page below `beforeOrdinal` starts at the history offset the projection maps to the
+ * first discarded turn. Counting projected turns keeps the two cursors aligned without guessing an
+ * archive offset, and an unprojected turn cannot silently shift the page.
+ */
+export function readHistoryIndexBeforeOrdinal(
+  db: Database,
+  sessionKey: string,
+  beforeOrdinal: number
+): number {
+  const row = db.prepare('SELECT COUNT(*) AS count FROM orch_p_turn WHERE session_key = ? AND ordinal < ?')
+    .get(sessionKey, beforeOrdinal) as { count?: unknown } | undefined
+  return typeof row?.count === 'number' ? row.count : 0
+}
+
+  /**
+   * D6/G7: the `d6:` cursor for the page just served — the oldest turn in it. The cursor is
+   * exclusive, so continuing below it neither repeats the page nor skips a turn. A page whose turns
+   * carry no projected identity (an archive read the projection does not know) yields no cursor
+   * instead of a guess.
+   */
+export function detailCursorForPage(db: Database, sessionKey: string, page: SubscribeHistoryPage): string | undefined {
+    const ordinals: number[] = []
+    if ('kind' in page) {
+      if (page.kind === 'conversation') {
+        for (const turn of page.page.turns) ordinals.push(turn.ordinal)
+        if (page.page.nextBeforeOrdinal === undefined) return undefined
+      } else if (page.kind === 'remoteHistory') {
+        for (const turn of page.history.turns) {
+          const ordinal = turn.runId === undefined ? undefined : readTurnOrdinalByRunId(db, sessionKey, turn.runId)
+          if (ordinal !== undefined) ordinals.push(ordinal)
+        }
+        if (!page.history.hasOlder) return undefined
+      } else {
+        for (const turn of page.page.turns) {
+          const ordinal = turn.runId === undefined ? undefined : readTurnOrdinalByRunId(db, sessionKey, turn.runId)
+          if (ordinal !== undefined) ordinals.push(ordinal)
+        }
+        if (!page.page.hasOlder) return undefined
+      }
+    } else {
+      for (const turn of page.turns) {
+        const ordinal = turn.runId === undefined ? undefined : readTurnOrdinalByRunId(db, sessionKey, turn.runId)
+        if (ordinal !== undefined) ordinals.push(ordinal)
+      }
+      if (!page.hasOlder) return undefined
+    }
+    return ordinals.length > 0 ? encodeDetailCursor(Math.min(...ordinals)) : undefined
+  }
+
+/**
+ * D6/G7: the cursor belongs to the page the client just received, because the `d6:` cursor is
+ * exclusive: continuing below the oldest turn of that page neither repeats nor skips one. A cursor
+ * derived from any other window (the projection page, a guessed archive offset) would.
+ */
+export function applyServedPageCursor(
+  detail: { nextCursor?: string },
+  db: Database,
+  sessionKey: string,
+  page: SubscribeHistoryPage,
+  remote: boolean
+): void {
+  const derived = detailCursorForPage(db, sessionKey, page)
+  if (derived !== undefined) detail.nextCursor = derived
+  else if (remote) delete detail.nextCursor
 }

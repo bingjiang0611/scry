@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventSink } from './event-sink'
-import { DETAIL_PAGE_BYTES, DETAIL_PAGE_TURNS, decodeDetailCursor, readDetailPage } from './subscribe-detail-page'
+import { DETAIL_PAGE_BYTES, DETAIL_PAGE_TURNS, decodeDetailCursor, encodeDetailCursor, readDetailPage } from './subscribe-detail-page'
+import { HISTORY_PAGE_BUDGET } from '../../shared/session-history'
 
 let dirs: string[] = []
 afterEach(() => {
@@ -70,6 +71,32 @@ describe('D6: detail snapshot paging', () => {
     try {
       expect(readDetailPage(db, 's1', 'nonsense').rows).toHaveLength(3)
       expect(readDetailPage(db, 's1', 'd6:-4').rows).toHaveLength(3)
+    } finally { close() }
+  })
+
+  // D6/G7: the first page is the baseline's 10 turns; an older page carries 40 and may read at most
+  // 300 raw turns, so a cursor walk cannot turn into an unbounded scan.
+  it('第一页 10 轮，更早的页最多 40 轮并受 300 原始轮次约束', () => {
+    const { db, close } = dbWithTurns(HISTORY_PAGE_BUDGET.older.rawTurns + 120)
+    try {
+      const first = readDetailPage(db, 's1')
+      expect(first.rows).toHaveLength(HISTORY_PAGE_BUDGET.first.turns)
+      const older = readDetailPage(db, 's1', encodeDetailCursor(Number(first.rows[0]?.ordinal)))
+      expect(older.rows).toHaveLength(HISTORY_PAGE_BUDGET.older.turns)
+      expect(older.rows.at(-1)?.ordinal).toBe(Number(first.rows[0]?.ordinal) - 1)
+      expect(decodeDetailCursor(older.nextCursor)).toBe(Number(older.rows[0]?.ordinal))
+    } finally { close() }
+  })
+
+  it('更早的页按 2 MiB 切页，比第一页装得多', () => {
+    const rowBytes = Math.ceil(HISTORY_PAGE_BUDGET.first.bytes / 4)
+    const { db, close } = dbWithTurns(HISTORY_PAGE_BUDGET.older.turns * 2, rowBytes)
+    try {
+      const first = readDetailPage(db, 's1')
+      const older = readDetailPage(db, 's1', encodeDetailCursor(Number(first.rows[0]?.ordinal)))
+      expect(first.rows.length).toBeLessThan(HISTORY_PAGE_BUDGET.first.turns)
+      expect(first.truncated).toBe(true)
+      expect(older.rows.length).toBeGreaterThan(first.rows.length)
     } finally { close() }
   })
 })

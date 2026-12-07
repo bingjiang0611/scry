@@ -198,6 +198,12 @@ extension G0Transport {
     public let encoding: String?
     public let rawBytes: Int?
   }
+  /// D6/G7: the host serves the newest 10 turns, then 40 turns per older page. The device validates
+  /// against the same budget instead of a local guess, so a wider page is refused rather than shown.
+  public enum HistoryPageBudget {
+    public static let firstPageTurns = 10
+    public static let olderPageTurns = 40
+  }
   public struct RunHistoryTurnsPage: Sendable, Equatable, Codable {
     // The host's snapshot is a signed source-version token, not a display id:
     // `<archive>:<transcript>:<active 0|1>:<active revision>:<native revision>:<signature>`
@@ -226,6 +232,15 @@ extension G0Transport {
     func validated(before: Int?, limit: Int, expectedSnapshot: String?) throws -> Self {
       try validate()
       guard turns.count <= limit, offset + turns.count == (before ?? totalTurns),
+            expectedSnapshot == nil || expectedSnapshot == snapshot else { throw ProbeError.unexpectedReply }
+      return self
+    }
+    /// D6/G7: a page read below a `d6:` cursor is not the newest page, so it cannot reach
+    /// `totalTurns`. It is accepted only when it is entirely older than the newest turns and within
+    /// the older-page budget; the host still owns which turns a cursor names.
+    func validatedOlder(limit: Int, expectedSnapshot: String?) throws -> Self {
+      try validate()
+      guard turns.count <= limit, offset + turns.count <= totalTurns, offset + turns.count != totalTurns,
             expectedSnapshot == nil || expectedSnapshot == snapshot else { throw ProbeError.unexpectedReply }
       return self
     }
