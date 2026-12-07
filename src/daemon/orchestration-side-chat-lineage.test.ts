@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SideChatSource } from '../shared/conversation'
+import { scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
 import type { SideChatConversation } from './orchestration-side-chat-lineage'
 import { sideChatLineageInput } from './orchestration-side-chat-lineage'
 
@@ -34,8 +35,11 @@ describe('side chat lineage', () => {
       'native-child',
       noParents
     )
+    const childKey = scopedNativeSessionKey({
+      sessionId: 'native-child', provider: 'pi', profile: 'p1', cwd: '/w'
+    })
     expect(input).toMatchObject({
-      sessionKey: 'native-child',
+      sessionKey: childKey,
       parentSessionKey: 'native-parent',
       rootSessionKey: 'native-parent',
       conversationId: 'conv-child',
@@ -43,6 +47,7 @@ describe('side chat lineage', () => {
       profile: 'p1',
       lineage: { kind: 'side_chat', source: { sessionKey: 'native-parent' } }
     })
+    expect(input?.sessionKey).not.toBe('native-child')
   })
 
   it('resolves a conversation source through the projected parent session', () => {

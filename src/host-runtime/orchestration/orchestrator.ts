@@ -8,7 +8,6 @@ import {
 import {
   acceptDecision,
   decideCatalogChange,
-  decideSessionMetadata,
   decideRunEffectResult,
   makeEffect,
   makeEvent,
@@ -18,6 +17,7 @@ import {
   type OrchestratorReadView
 } from './orchestrator-handlers'
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
+import { decideSessionMetadata } from './orchestrator-session-metadata'
 import { decideRunStop } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
 import {
