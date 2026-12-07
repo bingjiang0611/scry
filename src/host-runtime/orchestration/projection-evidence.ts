@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { canonicalJson } from './canonical-json'
+import { cachedStatement } from './statement-cache'
 
 /**
  * A3: evidence refs are additive per turn. `run.finalized` and `turn.delivery` must not drop the
@@ -7,7 +8,7 @@ import { canonicalJson } from './canonical-json'
  */
 export function mergeTurnEvidence(db: Database.Database, runId: string, evidence: string[] | null): void {
   if (!evidence?.length) return
-  db.prepare(
+  cachedStatement(db,
     `UPDATE orch_p_turn
      SET evidence = CASE
        WHEN evidence IS NULL THEN ?
@@ -31,8 +32,7 @@ export function promoteLastRunOutcomeToExact(
   seq: number
 ): void {
   if (!evidence?.length) return
-  const row = db
-    .prepare(
+  const row = cachedStatement(db,
       `SELECT s.session_key AS sessionKey, s.last_run_id AS lastRunId, s.last_run_outcome AS outcome
        FROM orch_p_run r JOIN orch_p_session s ON s.session_key = r.session_key
        WHERE r.run_id = ?`
@@ -41,7 +41,7 @@ export function promoteLastRunOutcomeToExact(
   if (!row || row.lastRunId !== runId || !row.outcome) return
   const { omissionReason: _omitted, ...rest } = JSON.parse(row.outcome) as Record<string, unknown>
   const upgraded = { ...rest, status: 'available', quality: 'exact', source: evidence }
-  db.prepare('UPDATE orch_p_session SET last_run_outcome = ?, rev_seq = ? WHERE session_key = ?').run(
+  cachedStatement(db, 'UPDATE orch_p_session SET last_run_outcome = ?, rev_seq = ? WHERE session_key = ?').run(
     canonicalJson(upgraded),
     seq,
     row.sessionKey

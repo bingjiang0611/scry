@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { canonicalJson } from './canonical-json'
 import type { OrchestrationEventRow } from './types'
 import { projectSessionBinding } from './native-session-bindings'
+import { cachedStatement } from './statement-cache'
 
 /**
  * D3/D5: the row a `session.created` / `session.forked` event writes. Both carry the same catalog
@@ -9,7 +10,7 @@ import { projectSessionBinding } from './native-session-bindings'
  * that only knows the native session never erases a parent it did not name.
  */
 export function upsertSessionRow(db: Database.Database, event: OrchestrationEventRow, p: Record<string, unknown>): void {
-  db.prepare(
+  cachedStatement(db,
     `INSERT INTO orch_p_session (
       session_key, conversation_id, provider, profile, cwd, title, ts,
       pinned_at, archived_at, last_run_id, last_run_outcome, active_run_id,
