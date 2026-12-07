@@ -75,11 +75,6 @@ export interface RewindNativeDependencies {
   log?: (line: string) => void
 }
 
-/** Slash-command turns such as `/goal` are control turns: they add no native turn, so they do not count. */
-export function isControlTurn(turn: { userText: string }): boolean {
-  return /^\/[a-z0-9][a-z0-9._-]*(\s|$)/i.test(turn.userText.trimStart())
-}
-
 export interface OrderedArchiveTurn extends TraceArchiveTurn {
   /** The App's own ordinal, so two lists can be compared without assuming they are the same list. */
   conversationOrdinal: number
@@ -98,8 +93,9 @@ export function nativeBoundaryOf(turns: readonly OrderedArchiveTurn[], discardFr
     if (turns[index].conversationOrdinal < discardFromOrdinal) lastKeptIndex = index
   }
   const keptTurn = lastKeptIndex >= 0 ? turns[lastKeptIndex] : undefined
-  // Counting a control turn would revert one native turn too many.
-  const discarded = turns.slice(lastKeptIndex + 1).filter((turn) => !isControlTurn({ userText: turn.userText }))
+  // Every discarded turn counted here reached the Provider as a turn of its own: a prompt this App never
+  // dispatched leaves no archive turn. A count that does not line up is refused rather than rounded.
+  const discarded = turns.slice(lastKeptIndex + 1)
   return {
     ...(keptTurn ? { keptNativeTurnId: keptTurn.forkTurnId ?? keptTurn.providerTurnId } : {}),
     discardedTurns: discarded.length
@@ -205,19 +201,27 @@ export async function requestNativeRewind(deps: RewindNativeDependencies, runId:
 }
 
 /** Every reader's copy of the discard: runs and turns, the cursor, the conversation and the archive. */
-export async function recordRewindDiscard(deps: RewindNativeDependencies, plan: NativeRewindPlan, at: number): Promise<void> {
+export async function recordRewindDiscard(
+  deps: RewindNativeDependencies,
+  plan: NativeRewindPlan,
+  at: number
+): Promise<{ applied: true } | { applied: false; reason: string }> {
   const sink = deps.sink()
-  if (!sink) return
+  if (!sink) return { applied: false, reason: 'orchestration_unavailable' }
   const decided = applyRewindDiscard(sink, { runId: plan.runId, at })
   if (decided.status !== 'rewound') {
+    // The Provider already reverted, so this is the App's half of the rewind failing. The caller reports
+    // it instead of claiming a rewind the conversation does not show.
     deps.log?.(`rewind discard rejected: ${decided.reason}`)
-    return
+    return { applied: false, reason: decided.reason }
   }
   const runIds = new Set(plan.runIds)
+  let problem: string | undefined
   try {
     await markConversationTurnsDiscarded(deps.conversations(), { id: plan.sessionKey, runIds, at })
   } catch (error) {
-    deps.log?.(`rewind conversation mark failed: ${String(error)}`)
+    problem = `rewind_conversation_mark_failed: ${String(error)}`
+    deps.log?.(problem)
   }
   try {
     const writeDiscard = deps.discardArchive ?? discardTraceArchiveTurns
@@ -229,9 +233,13 @@ export async function recordRewindDiscard(deps: RewindNativeDependencies, plan: 
       runIds,
       at
     })
-    if (written.failed > 0) deps.log?.(`rewind archive mark failed for ${written.failed} turns`)
+    if (written.failed > 0) {
+      problem ??= `rewind_archive_mark_failed: ${written.failed}`
+      deps.log?.(`rewind archive mark failed for ${written.failed} turns`)
+    }
   } catch (error) {
-    deps.log?.(`rewind archive mark failed: ${String(error)}`)
+    problem ??= `rewind_archive_mark_failed: ${String(error)}`
+    deps.log?.(problem)
   }
   correctSessionHandoffCursor(sink, plan.sessionKey, {
     discardFromOrdinal: plan.discardFromOrdinal,
@@ -239,6 +247,7 @@ export async function recordRewindDiscard(deps: RewindNativeDependencies, plan: 
     nativeSessionId: plan.externalSessionId,
     at
   })
+  return problem === undefined ? { applied: true } : { applied: false, reason: problem }
 }
 
 /**
@@ -259,7 +268,9 @@ export async function executeNativeRewind(deps: RewindNativeDependencies, runId:
     return { status: 'failed', reason: String((error as Error).message ?? error) }
   }
   if (result.status === 'unsupported') return { status: 'unsupported', reason: result.reason }
-  await recordRewindDiscard(deps, plan, at)
+  const discarded = await recordRewindDiscard(deps, plan, at)
+  // The Provider forgot these turns either way; only a recorded discard lets the App say so.
+  if (!discarded.applied) return { status: 'failed', reason: discarded.reason }
   return { status: 'rewound', discardedFrom: plan.discardFromOrdinal }
 }
 

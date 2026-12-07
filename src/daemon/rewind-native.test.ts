@@ -10,7 +10,6 @@ import type { ProviderRewindThreadRequest } from '../main/providers/types'
 import { correctHandoffSynced, readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 import {
   executeNativeRewind,
-  isControlTurn,
   nativeBoundaryOf,
   requestNativeRewind,
   type RewindNativeDependencies
@@ -152,6 +151,42 @@ describe('G6 native rewind: the Provider answers before anything is discarded', 
     } finally { fixtureValue.sink.close() }
   })
 
+  it('discards even when a new message lands while the Provider is reverting', async () => {
+    const fixtureValue = fixture()
+    try {
+      // The Provider has already forgotten this thread's later turns. Refusing the App-side discard now
+      // would leave the App showing turns the Provider no longer has, so the queued message goes too.
+      const deps = depsOf(fixtureValue, {
+        rewind: async () => {
+          fixtureValue.sink.execute(command('run.submit', 'submit-run-3', {
+            runId: 'run-3', sessionKey: 'native-1', provider: 'pi', profile: null, cwd: '/w', promptPreview: 'third'
+          }))
+          fixtureValue.sink.execute(command('run.effect_result', 'admit-run-3', { runId: 'run-3', step: 'admitted' }))
+          return { status: 'reverted' }
+        }
+      })
+      const outcome = await executeNativeRewind(deps, 'run-2')
+      expect(outcome).toEqual({ status: 'rewound', discardedFrom: 2 })
+      expect(fixtureValue.sink.getRun('run-3')?.lifecycle).toBe('cancelled')
+      expect(fixtureValue.conversation.turns.map((turn) => turn.discardedAt)).toEqual([undefined, 50])
+    } finally { fixtureValue.sink.close() }
+  })
+
+  it('reports failure when the App cannot record the discard the Provider already performed', async () => {
+    const fixtureValue = fixture()
+    try {
+      const rewind = vi.fn(async () => ({ status: 'reverted' }))
+      const deps = depsOf(fixtureValue, { rewind })
+      // The write is indeterminate: the Provider reverted, the App's own mark is the part that failed.
+      vi.spyOn(fixtureValue.sink, 'isWriteIndeterminate').mockReturnValue(true)
+      const outcome = await executeNativeRewind(deps, 'run-2')
+      expect(rewind).toHaveBeenCalled()
+      // Saying `rewound` here would tell the user the App hid turns it still shows.
+      expect(outcome).toEqual({ status: 'failed', reason: 'orchestration_write_indeterminate' })
+      expect(fixtureValue.conversation.turns.map((turn) => turn.discardedAt)).toEqual([undefined, undefined])
+    } finally { fixtureValue.sink.close() }
+  })
+
   it('drops the handoff cursor through the binding, which is where the native id lives', async () => {
     const fixtureValue = fixture()
     try {
@@ -178,25 +213,15 @@ describe('G6 native rewind: the Provider answers before anything is discarded', 
 })
 
 describe('G6 native rewind boundary', () => {
-  it('counts only the turns after the kept one, ignoring control turns', () => {
-    const turn = (conversationOrdinal: number, userText: string, providerTurnId: string) =>
-      ({ conversationOrdinal, userText, providerTurnId, runId: providerTurnId, items: [], done: true, ts: 1 })
-    const turns = [
-      turn(1, 'first', 'p-1'),
-      turn(2, 'second', 'p-2'),
-      turn(3, '/goal ship it', 'p-3')
-    ]
-    // `/goal` adds no native turn of its own, so reverting by count would drop one turn too many.
-    expect(nativeBoundaryOf(turns, 2)).toEqual({ keptNativeTurnId: 'p-1', discardedTurns: 1 })
-    // Discarding from the first turn keeps nothing, so there is no boundary id to name.
-    expect(nativeBoundaryOf(turns, 1)).toEqual({ discardedTurns: 2 })
-  })
+  const turn = (conversationOrdinal: number, userText: string, providerTurnId: string) =>
+    ({ conversationOrdinal, userText, providerTurnId, runId: providerTurnId, items: [], done: true, ts: 1 })
 
-  it('names a slash command as a control turn and a message that starts with / as a real one', () => {
-    expect(isControlTurn({ userText: '/goal ship it' })).toBe(true)
-    expect(isControlTurn({ userText: '  /clear' })).toBe(true)
-    // A path is not a command: the character after the name is `/`, not a separator.
-    expect(isControlTurn({ userText: '/usr/bin is a path' })).toBe(false)
-    expect(isControlTurn({ userText: 'explain /goal' })).toBe(false)
+  it('counts every turn after the kept one, including prompts that begin with a slash', () => {
+    const turns = [turn(1, 'first', 'p-1'), turn(2, 'second', 'p-2'), turn(3, '/usr/bin is broken', 'p-3')]
+    // A prompt that starts with `/` still reached the Provider as a turn of its own, so skipping it
+    // would leave it behind in the thread the user just rewound past.
+    expect(nativeBoundaryOf(turns, 2)).toEqual({ keptNativeTurnId: 'p-1', discardedTurns: 2 })
+    // Discarding from the first turn keeps nothing, so every turn goes and no boundary id is named.
+    expect(nativeBoundaryOf(turns, 1)).toEqual({ discardedTurns: 3 })
   })
 })

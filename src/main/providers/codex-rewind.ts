@@ -104,7 +104,12 @@ async function firstTurnToRevert(
   if (keptNativeTurnId !== undefined) {
     throw new Error(`Codex 线程 ${threadId} 中找不到保留的轮次 ${keptNativeTurnId}，不能倒回`)
   }
-  return remaining === 0 ? oldestDiscarded : null
+  // The same disagreement in the count path is not "nothing to revert": it means the thread holds fewer
+  // turns than the App discarded, so a revert would claim a rewind the Provider never performed.
+  if (remaining > 0) {
+    throw new Error(`Codex 线程 ${threadId} 只有 ${seen} 轮，少于要倒回的 ${discardedTurns} 轮，不能倒回`)
+  }
+  return oldestDiscarded
 }
 
 export async function rewindCodexThread(

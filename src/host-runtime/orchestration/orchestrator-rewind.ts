@@ -38,7 +38,12 @@ export function decideRunRewind(cmd: Extract<OrchestrationCommand, { type: 'run.
   if (!target?.sessionKey) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
   const ordinal = view.getTurnByRunId?.(target.runId)?.ordinal
   const discarded = view.listSessionRunsAfter?.(target.sessionKey, target.intentSeq) ?? [target]
-  const refusal = rewindRefusalOf(target, discarded)
+  // Once the Provider has reverted its thread, the later runs are the ones the user discarded, and a run
+  // that arrived meanwhile is one the Provider no longer has context for. Refusing here would leave the
+  // App showing turns the Provider forgot, so only the first pass can be refused on a live run.
+  const refusal = cmd.payload.applied === true
+    ? (target.sessionKey ? (isTerminalRunLifecycle(target.lifecycle) ? undefined : 'illegal_transition') : 'invalid_target')
+    : rewindRefusalOf(target, discarded)
   if (refusal) return stickyReject(cmd, refusal, { writeReceipt: true })
   if (cmd.payload.failed) {
     // G6: the Provider refused, so no turn moved. Recording the refusal is all this pass does, and the

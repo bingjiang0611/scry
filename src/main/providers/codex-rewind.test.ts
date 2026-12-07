@@ -77,6 +77,14 @@ describe('G6: Codex native rewind', () => {
     expect(calls.at(-1)?.params).toMatchObject({ beforeTurnId: 't-2' })
   })
 
+  it('refuses to count when the thread has fewer turns than the App discarded', async () => {
+    // The App discarded three turns, the thread only holds two: reverting "whatever is there" would
+    // report a rewind the Provider never performed, and the App would hide turns it still answers from.
+    const { client, calls } = clientOf(() => undefined, { turns: ['t-2', 't-1'] })
+    await expect(rewindCodexThread(client, { threadId: 'thread-1', discardedTurns: 3 })).rejects.toThrow('只有 2 轮')
+    expect(calls.some((call) => call.method === 'thread/revert')).toBe(false)
+  })
+
   it('refuses a legacy thread instead of leaving half a conversation behind', async () => {
     const { client, calls } = clientOf(() => undefined, { historyMode: 'legacy' })
     const outcome = await rewindCodexThread(client, { threadId: 'thread-1', keptNativeTurnId: 't-2', discardedTurns: 1 })
