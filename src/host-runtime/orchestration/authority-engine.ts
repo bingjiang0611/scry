@@ -428,6 +428,15 @@ export class AuthorityEngine {
   }): void {
     this.#preDispatchedRuns.delete(input.runId)
     this.#preparedRealCwdByRun.delete(input.runId)
-    recordTerminalWithSink(this.sink, this.#clock, input)
+    const run = this.sink.getRun(input.runId)
+    const terminal = input.step === 'settled' && run?.stopState === 'requested'
+      ? {
+          ...input,
+          step: 'interrupted' as const,
+          reason: input.reason ?? 'stop_requested',
+          delivery: input.delivery ?? 'unknown' as const
+        }
+      : input
+    recordTerminalWithSink(this.sink, this.#clock, terminal)
   }
 }
