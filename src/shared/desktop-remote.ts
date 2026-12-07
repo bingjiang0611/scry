@@ -252,10 +252,6 @@ export interface DesktopRemoteRunStatus {
   workspaceProgress?: WorkspacePrepareProgress
   changed?: boolean
 }
-/**
- * D1: one row of the host's session queue, exactly as the host published it. The device shows the
- * same queue the Mac App shows; the mapping to display items happens where the copy lives.
- */
 export interface DesktopRemoteQueueRow {
   runId: string
   sessionKey?: string | null
@@ -326,7 +322,6 @@ export interface DesktopRemoteAPI {
   resolveIntent(connectionId: string, intentId: string): Promise<DesktopRemoteIntent>
   runStatus(connectionId: string, runId: string): Promise<DesktopRemoteRunStatus>
   liveRun(connectionId: string, context: DesktopRemoteContext): Promise<DesktopRemoteLiveRun | null>
-  /** D1: the host's queue for this session, read from the runs it already publishes. */
   queue(connectionId: string, context: DesktopRemoteContext): Promise<DesktopRemoteQueue>
   stop(connectionId: string, runId: string): Promise<void>
   answer(connectionId: string, runId: string, response: AgentQuestionResponse): Promise<void>
