@@ -1,6 +1,7 @@
 import type { Evidence } from '../shared/turn-record-contracts'
 import { writeBackConversationRun, type RecorderTerminalEvidence } from '../host-runtime/orchestration/recovery'
 import { recordHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
+import { resolveConversationNativeSession } from '../host-runtime/orchestration/native-session-lookup'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 
@@ -235,8 +236,8 @@ export function createAuthorityRunTerminalHandler(
  */
 /**
  * F: a finished run is now part of what its Provider session holds, so the handoff cursor moves to
- * that turn's ordinal. The identity comes from the projection, not from a pool row: the run knows its
- * session key, the session projection carries the Provider's native id.
+ * that turn's ordinal. The identity is looked up through the binding table: the App owns the session
+ * key, and a row whose catalog was never filled still has a bound native id.
  */
 export function terminalHandoffCursor(input: {
   sink: () => Parameters<typeof writeBackConversationRun>[0]['sink']
@@ -247,13 +248,16 @@ export function terminalHandoffCursor(input: {
       const run = sink.getRun(runId)
       const turn = sink.getTurnByRunId(runId)
       if (!run?.sessionKey || !run.provider || !turn) return
-      const session = sink.getSession(run.sessionKey)
-      const nativeSessionId = session?.catalog?.nativeSessionId
-      if (!nativeSessionId) return
+      const identity = resolveConversationNativeSession(sink, {
+        runId,
+        sessionKey: run.sessionKey,
+        provider: run.provider
+      })
+      if (!identity) return
       recordHandoffSynced(sink.handle.db, {
         provider: run.provider,
-        nativeSessionId,
-        sessionKey: run.sessionKey,
+        nativeSessionId: identity.nativeSessionId,
+        sessionKey: identity.sessionKey,
         syncedThroughOrdinal: turn.ordinal
       })
     } catch (error) {

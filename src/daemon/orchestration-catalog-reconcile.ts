@@ -3,6 +3,7 @@ import type { ProjectedMetadata, ProjectedMetadataEntry } from '../main/app-stor
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { metadataEventSessions, type MetadataField } from '../host-runtime/orchestration/metadata-events'
 import type { SessionProjectionRow } from '../host-runtime/orchestration/types'
+import { readBoundNativeSession } from '../host-runtime/orchestration/provider-session-records'
 import { readCatalogProjectionRows } from './orchestration-catalog-access'
 
 const METADATA_FIELDS: readonly MetadataField[] = ['title', 'pinnedAt', 'archivedAt']
@@ -14,10 +15,9 @@ function fileIdentity(row: AppSession): string {
   ])
 }
 
-function projectionIdentity(row: SessionProjectionRow): string {
+function projectionIdentity(row: SessionProjectionRow, nativeSessionId: string): string {
   return JSON.stringify([
-    row.provider ?? 'legacy_unknown', row.profile ?? null, row.cwd,
-    row.catalog?.nativeSessionId ?? row.sessionKey
+    row.provider ?? 'legacy_unknown', row.profile ?? null, row.cwd, nativeSessionId
   ])
 }
 
@@ -47,7 +47,13 @@ export function reconcileCatalogMetadataFromProjection(sink: EventSink, userData
   if (!METADATA_FIELDS.some((field) => tracked[field].size)) return { updated: 0 }
   const byIdentity = new Map<string, SessionProjectionRow>()
   for (const row of readCatalogProjectionRows(sink)) {
-    if (row.cwd) byIdentity.set(projectionIdentity(row), row)
+    if (!row.cwd) continue
+    const nativeSessionId = readBoundNativeSession(sink.handle.db, row.sessionKey)?.nativeSessionId ??
+      row.catalog?.nativeSessionId ?? row.sessionKey
+    const identity = projectionIdentity(row, nativeSessionId)
+    const prior = byIdentity.get(identity)
+    // The conversation row is the one row that describes the session; a legacy duplicate must not win it.
+    if (!prior || (!prior.conversationId && row.conversationId)) byIdentity.set(identity, row)
   }
   if (!byIdentity.size) return { updated: 0 }
   const store = createAppSessionStore(userDataDir)

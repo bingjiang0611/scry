@@ -119,6 +119,13 @@ export function projectAppSession(row: SessionProjectionRow, appRunId: string | 
   }
 }
 
+/** One conversation is one projection row: the App's catalog row for a run writes to the App key. */
+function appRunConversation(sink: EventSink, appRunId: string | null | undefined): SessionProjectionRow | undefined {
+  const run = appRunId ? sink.getRun(appRunId) : undefined
+  const session = run?.sessionKey ? sink.getSession(run.sessionKey) : undefined
+  return session?.conversationId ? session : undefined
+}
+
 export function registerAppCatalogSession(
   sink: EventSink,
   row: AppSession,
@@ -126,7 +133,7 @@ export function registerAppCatalogSession(
 ): SessionProjectionRow {
   const identity = identityKey(row)
   const native = row.externalSessionId ? { ...row, sessionId: row.externalSessionId } : row
-  const current = options.current ?? findProjectedNativeSession(sink, native)
+  const current = options.current ?? appRunConversation(sink, row.runId) ?? findProjectedNativeSession(sink, native)
   const sessionKey = current?.sessionKey ?? appOwnedSessionKey(sink, row, identity)
   const outcome = row.runId ? sink.getRun(row.runId)?.outcome : undefined
   const payload: SessionDiscoverPayload = {
@@ -171,16 +178,36 @@ export function registerAppCatalogSession(
 const nativeAppCatalog = `orch_p_session AS session
   LEFT JOIN orch_p_run AS run ON run.run_id = session.last_run_id AND run.session_key = session.session_key`
 
-const catalogProjectionRows = `SELECT session.*, COALESCE(run.app_run_id, session.last_run_id) AS app_run_id
-  FROM ${nativeAppCatalog} WHERE session.conversation_id IS NULL AND session.catalog IS NOT NULL
+// A conversation owns its App catalog row. A catalog row recorded under the App run id (the shape
+// written before the one-row projection) is the same conversation: it is folded back to the App key
+// here, so one conversation lists once whether or not its own row ever carried a catalog.
+const catalogProjectionRows = `SELECT session.*, COALESCE(run.app_run_id, session.last_run_id) AS app_run_id,
+    COALESCE(session.conversation_id, (
+      SELECT conversation.session_key FROM orch_p_run AS legacy_run
+      JOIN orch_p_session AS conversation ON conversation.session_key = legacy_run.session_key
+        AND conversation.conversation_id IS NOT NULL
+      WHERE legacy_run.app_run_id = session.session_key OR legacy_run.run_id = session.session_key
+      LIMIT 1)) AS owner_key
+  FROM ${nativeAppCatalog} WHERE session.catalog IS NOT NULL
   ORDER BY session.ts DESC, session.session_key`
 
-/** Catalog rows the App can list, with the session key that owns each one. */
+/** Catalog rows the App can list, one row per conversation, with the session key that owns each one. */
 export function readCatalogProjectionRows(
   sink: EventSink
 ): (SessionProjectionRow & { appRunId: string | null })[] {
-  return (sink.handle.db.prepare(catalogProjectionRows).all() as (Record<string, unknown> & { app_run_id: string | null })[])
-    .map((row) => ({ ...mapSessionRow(row), appRunId: row.app_run_id }))
+  const folded = new Map<string, SessionProjectionRow & { appRunId: string | null }>()
+  const rows = sink.handle.db.prepare(catalogProjectionRows).all() as (Record<string, unknown> & {
+    app_run_id: string | null
+    owner_key: string | null
+  })[]
+  for (const raw of rows) {
+    const row = { ...mapSessionRow(raw), appRunId: raw.app_run_id }
+    const ownerKey = raw.owner_key ?? row.sessionKey
+    const mapped = ownerKey === row.sessionKey ? row : { ...row, sessionKey: ownerKey, conversationId: ownerKey }
+    const prior = folded.get(ownerKey)
+    if (!prior || (!prior.conversationId && mapped.conversationId)) folded.set(ownerKey, mapped)
+  }
+  return [...folded.values()]
 }
 
 export function createOrchestrationCatalogAccess(getSink: () => EventSink | undefined, log = console.warn) {

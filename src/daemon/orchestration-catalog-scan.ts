@@ -11,7 +11,9 @@ import { matchesPiIdentity } from './orchestration-native-source'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { CatalogSubscriptionScans } from '../host-runtime/orchestration/catalog-subscription-scans'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { lookupBoundSessionKey } from '../host-runtime/orchestration/native-session-bindings'
 import type { SessionDiscoverPayload } from '../host-runtime/orchestration/orchestrator-commands'
+import { readBoundNativeSession } from '../host-runtime/orchestration/provider-session-records'
 import {
   captureTranscriptInterval, catalogFrontierKey, readTranscriptExtent, resolveTranscriptInterval,
   type TranscriptExtent, type TranscriptSource
@@ -86,6 +88,9 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
     options.log(`daemon.catalog-scan ${error instanceof Error ? error.message : String(error)}`)
   }
   const getKey = (provider: string, cwd: string, nativeSessionId: string): string => {
+    // A conversation owns this native transcript under its App key; the binding table says which key.
+    const bound = lookupBoundSessionKey(sink, { sessionId: nativeSessionId, provider, profile: null, cwd })
+    if (bound && sink.getSession(bound)) return bound
     // A profile-owned session already owns this native transcript; a second key would publish it twice.
     // The unprofiled row still wins when both exist, so a scan keeps writing to the key it created.
     const selected = sink.handle.db.prepare(
@@ -182,7 +187,8 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
     if (!session || !session.cwd || session.conversationId || (!opening && options.isActive(session))) return
     const { cwd, provider, profile } = session
     if (provider !== 'claude' && provider !== 'pi') return
-    const nativeSessionId = session.catalog ? session.catalog.nativeSessionId : session.sessionKey
+    const nativeSessionId = readBoundNativeSession(sink.handle.db, sessionKey)?.nativeSessionId ??
+      (session.catalog ? session.catalog.nativeSessionId : session.sessionKey)
     if (!nativeSessionId) return
     if (![...options.workspaces()].includes(cwd)) return
     const observed = lastObservation(sessionKey)
