@@ -214,7 +214,7 @@ export class EventSink {
       if (outcome.status === 'unavailable') {
         return { kind: 'rejected', reason: 'orchestration_write_indeterminate', sticky: false, writeReceipt: false }
       }
-      return acceptDecision(command, [], [], { sessionKey: command.payload.sessionKey, status: outcome.status })
+      return acceptDecision(command, [], [], { sessionKey: command.payload.sessionKey, ...outcome })
     }
     if (command.type === 'run.submit') {
       const body = command.payload.body

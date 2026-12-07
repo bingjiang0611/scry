@@ -7,7 +7,6 @@ import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { DeleteSessionOutcome } from '../host-runtime/orchestration/event-sink-maintenance'
 import { deletedNativeSessionKey, findNativeSession, scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
 import type { SessionDiscoverPayload } from '../host-runtime/orchestration/orchestrator-commands'
-import { executeSessionDeleteCommand } from '../host-runtime/orchestration/session-delete-command'
 import { mapSessionRow } from '../host-runtime/orchestration/projection-mappers'
 import type { SessionProjectionRow } from '../host-runtime/orchestration/types'
 import { createConversationProjectionAccess } from './orchestration-conversation-projection'
@@ -38,17 +37,40 @@ function executeSessionDelete(
   },
   actor: string
 ): DeleteSessionOutcome {
-  const at = Date.now()
   const payloadSha256 = sha256Hex(canonicalJson(payload))
-  return executeSessionDeleteCommand(sink, {
+  const session = sink.getSession(payload.sessionKey)
+  const prior = session ? undefined : sink.handle.db.prepare(
+    `SELECT event.command_id FROM orch_event AS event
+     JOIN orch_command AS command ON command.command_id = event.command_id AND command.actor = event.actor
+     WHERE event.type = 'session.deleted' AND event.session_key = ? AND event.cwd = ?
+       AND event.actor = ? AND command.payload_sha256 = ?
+     ORDER BY event.seq DESC LIMIT 1`
+  ).get(payload.sessionKey, payload.cwd, actor, payloadSha256) as { command_id: string } | undefined
+  const commandId = prior?.command_id ??
+    `session-delete:${payload.sessionKey}:${session?.revSeq ?? 0}:${payloadSha256.slice(0, 12)}`
+  const result = sink.execute({
     type: 'session.delete',
-    commandId: `session-delete:${payload.sessionKey}:${at}:${payloadSha256.slice(0, 12)}`,
+    commandId,
     actor,
     scope: 'system',
-    at,
+    at: Date.now(),
     payload,
     payloadSha256
   })
+  if (result.kind === 'rejected') return { status: 'unavailable', error: result.reason }
+  const receipt = result.receipt.result as {
+    status?: string
+    deletedBodies?: number
+    redactedEvents?: number
+  } | null
+  if (receipt?.status === 'deleted') {
+    return {
+      status: 'deleted',
+      deletedBodies: receipt.deletedBodies ?? 0,
+      redactedEvents: receipt.redactedEvents ?? 0
+    }
+  }
+  return { status: 'not_present' }
 }
 
 function displayedOutcome(value: string | undefined): AppSession['lastRunOutcome'] {

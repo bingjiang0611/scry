@@ -66,4 +66,32 @@ describe('D4: delete records the caller', () => {
       expect(sink.listEvents().find((row) => row.type === 'session.deleted')?.actor).toBe('system')
     } finally { sink.close() }
   })
+
+  it('reuses the authority command receipt when a device retries the same delete', () => {
+    const sink = sinkWithSession()
+    try {
+      const access = createOrchestrationCatalogAccess(() => sink)
+      const ref = { providerId: 'codex', cwd: '/tmp/ws', externalSessionId: 'native-1' } as never
+      expect(access.deleteNative(ref, new Set(), PEER).status).toBe('deleted')
+      expect(access.deleteNative(ref, new Set(), PEER).status).toBe('deleted')
+      const events = sink.listEvents().filter((row) => row.type === 'session.deleted')
+      expect(events).toHaveLength(1)
+      expect(sink.getReceipt(events[0]!.commandId!, PEER)).toMatchObject({ status: 'accepted' })
+    } finally { sink.close() }
+  })
+
+  it('rejects a delete from an actor the authority has not authorized', () => {
+    const sink = sinkWithSession()
+    try {
+      const access = createOrchestrationCatalogAccess(() => sink)
+      const outcome = access.deleteNative(
+        { providerId: 'codex', cwd: '/tmp/ws', externalSessionId: 'native-1' } as never,
+        new Set(),
+        `peer:${'d'.repeat(64)}`
+      )
+      expect(outcome).toEqual({ status: 'unavailable', error: 'invalid_target' })
+      expect(sink.listEvents().some((row) => row.type === 'session.deleted')).toBe(false)
+      expect(sink.getSession('native-1')).toBeDefined()
+    } finally { sink.close() }
+  })
 })
