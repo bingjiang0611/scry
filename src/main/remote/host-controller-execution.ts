@@ -150,6 +150,7 @@ export function createExecution(input: ExecutionDeps): {
           routing,
           progress: executorInput.progress,
           output: executorInput.output,
+          accepted: executorInput.accepted,
           // Content-free trace changes name the run for the App subscription (P3f E2).
           activity: () => runActivity(deps, executorInput.runId, ledger),
           requestUserInput: (request, signal) => interactions.request(executorInput.runId, request, signal),

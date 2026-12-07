@@ -11,9 +11,9 @@ describe('B1: the outbox row carries the request', () => {
   // B1: the row carries the request, so a pump dispatches it without waiting for the ledger to catch
   // up. The previous rule waited for the ledger intent; that wait is what made the ledger a second
   // source of the request.
-  it('B1: an outbox row dispatches from its own payload, once', () => {
+  it('B1: an outbox row is completed only after the Provider accepts it', () => {
     const ledger = new SessionLedger({ store: new MemoryLedgerStore() })
-    const { executor, calls } = deferredExecutor()
+    const { executor, calls, gates } = deferredExecutor({ autoAccept: false })
     const runId = randomUUID()
     // The ledger may lag; the row is still dispatched, and the mirror catches up when it can.
     ledger.recordIntent({ intentId: randomUUID(), runId })
@@ -21,20 +21,23 @@ describe('B1: the outbox row carries the request', () => {
     const dispatcher = new RemoteDispatcher({ ledger, executor, outbox })
 
     expect(dispatcher.pump()).toEqual([runId])
-    expect(outbox.settled).toEqual(['claim:eff-new', 'succeed:eff-new'])
+    expect(outbox.settled).toEqual(['claim:eff-new'])
     expect(calls).toEqual([runId])
+    gates.get(runId)!.input.accepted()
+    expect(outbox.settled).toEqual(['claim:eff-new', 'succeed:eff-new'])
     // The ledger is told what happened, as a mirror.
     expect(ledger.runState(runId)).toBe('dispatched')
     dispatcher.dispose()
   })
 
-  // B1: a row with no readable request and no legacy ledger intent must not be executed with an
-  // invented prompt. It fails by name instead of vanishing.
-  it('B1: an outbox row with no readable request fails by name instead of running', () => {
+  // B1: a row with no readable request must not fall back to a second request copy in the ledger.
+  it('B1: an outbox row with no readable request fails even when the ledger has one', () => {
     const ledger = new SessionLedger({ store: new MemoryLedgerStore() })
     const { executor, calls } = deferredExecutor()
-    const outbox = memoryOutbox([{ effectId: 'eff-bodyless', runId: randomUUID() }])
-    outbox.rows[0]!.payload = JSON.stringify({ runId: outbox.rows[0]!.runId })
+    const runId = randomUUID()
+    ledger.recordIntent({ intentId: randomUUID(), runId, detail: 'ledger-only prompt' })
+    const outbox = memoryOutbox([{ effectId: 'eff-bodyless', runId }])
+    outbox.rows[0]!.payload = JSON.stringify({ runId })
     const dispatcher = new RemoteDispatcher({ ledger, executor, outbox })
 
     expect(dispatcher.pump()).toEqual([])
@@ -59,7 +62,7 @@ describe('RemoteDispatcher: the ledger cannot veto a claimed row', () => {
     const outbox = memoryOutbox([{ effectId: 'eff-queued', runId }])
     const dispatcher = new RemoteDispatcher({
       ledger,
-      executor: { execute: () => Promise.resolve() },
+      executor: { execute: (input) => { input.accepted(); return Promise.resolve() } },
       outbox,
       onSettled: (settledRunId, lifecycle, detail) => { lines.push(`${settledRunId}:${lifecycle}:${detail}`) }
     })

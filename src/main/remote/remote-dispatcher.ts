@@ -26,6 +26,8 @@ export interface RemoteExecutorInput {
   // Stream real output content for the device. Always defined; a no-op when no
   // output sink is configured.
   output(chunk: { kind: 'output' | 'reasoning' | 'tool' | 'tool_result'; text: string }): void
+  // The Provider or its subscription accepted the start. Until this fires, the durable effect stays running.
+  accepted(): void
 }
 
 export type RemoteExecutionOutcome = 'cancelled' | void
@@ -134,11 +136,6 @@ export class RemoteDispatcher {
   }
 
   #readOutboxBody?: RemoteDispatcherDependencies['readOutboxBody']
-
-  /** A pre-B1 row has no body in its payload; its request is still in the ledger it was written with. */
-  #legacyLedgerDetail(ledgerRunId: string): string | undefined {
-    try { return this.#ledger.intentDetail?.(ledgerRunId) } catch { return undefined }
-  }
 
   /**
    * B1: the request lives in the outbox row. An inline body is the detail itself; an external one is
@@ -273,14 +270,9 @@ export class RemoteDispatcher {
         continue
       }
       const ledgerRunId = this.#ledgerKey(runId)
-      // B1: the row the claim returned is the source of what to run. The ledger used to be read here,
-      // and that second copy is exactly what could disagree with the row.
-      //
-      // One bounded exception: a row written before this change carries no body. Reading the ledger
-      // for those keeps an in-flight dispatch alive across the upgrade. New rows never take this path,
-      // and a row with neither a readable body nor a ledger intent is failed by name below.
-      const detail = this.#outboxDetail(effect.payload, this.#readOutboxBody) ??
-        this.#legacyLedgerDetail(ledgerRunId)
+      // B1: the claimed row is the only source of the request. A missing body is an explicit failure;
+      // consulting the ledger here would restore the second source that can disagree with the outbox.
+      const detail = this.#outboxDetail(effect.payload, this.#readOutboxBody)
       if (detail === undefined) {
         outbox.fail(effect.effectId, this.#leaseOwner, Date.now(), 'outbox_request_unreadable')
         continue
@@ -322,8 +314,10 @@ export class RemoteDispatcher {
       try { this.#ledger.markDispatched(ledgerRunId) } catch { /* mirror only, never a veto */ }
       this.#inflight.add(runId)
       started.push(runId)
-      this.#run(runId, detail, ledgerRunId)
-      outbox.succeed(effect.effectId, this.#leaseOwner, Date.now())
+      this.#run(runId, detail, ledgerRunId, {
+        accepted: () => { outbox.succeed(effect.effectId, this.#leaseOwner, Date.now()) },
+        failed: (reason) => { outbox.fail(effect.effectId, this.#leaseOwner, Date.now(), reason) }
+      })
     }
     return started
   }
@@ -355,7 +349,12 @@ export class RemoteDispatcher {
     )
   }
 
-  #run(runId: string, detail?: string, ledgerRunId = runId): void {
+  #run(
+    runId: string,
+    detail?: string,
+    ledgerRunId = runId,
+    admission?: { accepted(): void; failed(reason: string): void }
+  ): void {
     const progress = (mark?: string): void => {
       // Best-effort progress: never fail execution because a marker could not
       // be recorded, but never fabricate one either.
@@ -385,17 +384,35 @@ export class RemoteDispatcher {
     if (this.#rewriteDetail) {
       try { effectiveDetail = this.#rewriteDetail(runId, detail) } catch { /* a note never blocks dispatch */ }
     }
+    let providerAccepted = false
+    const accepted = (): void => {
+      if (providerAccepted) return
+      providerAccepted = true
+      admission?.accepted()
+    }
+    const failAdmission = (reason: string): void => {
+      if (!providerAccepted) admission?.failed(reason)
+    }
     try {
-      pending = this.#executor.execute({ runId, detail: effectiveDetail, progress, output })
+      pending = this.#executor.execute({ runId, detail: effectiveDetail, progress, output, accepted })
     } catch (error) {
-      void flushOutput().finally(() => {
-        this.#settle(runId, ledgerRunId, 'failed', String((error as Error)?.message ?? error).slice(0, 4096))
-      })
+      const detail = String((error as Error)?.message ?? error).slice(0, 4096)
+      failAdmission(detail || 'provider_start_failed')
+      void flushOutput().finally(() => { this.#settle(runId, ledgerRunId, 'failed', detail) })
       return
     }
     void Promise.resolve(pending).then(
-      async (outcome) => { await flushOutput(); this.#settle(runId, ledgerRunId, outcome ?? 'settled') },
-      async (error) => { await flushOutput(); this.#settle(runId, ledgerRunId, 'failed', String((error as Error)?.message ?? error).slice(0, 4096)) }
+      async (outcome) => {
+        failAdmission('provider_start_not_accepted')
+        await flushOutput()
+        this.#settle(runId, ledgerRunId, outcome ?? 'settled')
+      },
+      async (error) => {
+        const detail = String((error as Error)?.message ?? error).slice(0, 4096)
+        failAdmission(detail || 'provider_start_failed')
+        await flushOutput()
+        this.#settle(runId, ledgerRunId, 'failed', detail)
+      }
     )
   }
 
