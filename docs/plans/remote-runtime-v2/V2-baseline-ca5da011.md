@@ -2,7 +2,7 @@
 
 维护者 2026-12-07 决定：
 - 对齐基准从 t3code `8cf97b5f` 换成 **`ca5da0111d056d7926e6990dd1f8113f8090c848`（2026-12-06）**。之后问「是否对齐」，一律以这个版本为准，不追 t3 更新的提交。
-- Claude 相关项先不做：Claude 常驻会话、Claude 原生插话、C3(c) Claude 停止后台任务、C5 空闲压缩。其余全部对齐。执行任务单见 [W28](handoff/tasks/W28-v2-align-ca5da011.md)。
+- Claude 相关项先不做：Claude 常驻会话、Claude 原生插话、C3(c) Claude 停止后台任务、C5 空闲压缩。其余全部对齐。执行任务单见 [W28](handoff/tasks/W28-v2-align-ca5da011.md)。维护者同日确认：去掉 Provider 会话全局上限；C4 续接失败按 t3 自动回退，去掉预览加确认。
 
 参照路径：`apps/server/src/orchestration-v2/`、`apps/server/src/persistence/Migrations/`。t3 在 `780db269d` 删除了 `docs/orchestration-v2/`，以代码为准。
 
@@ -40,7 +40,7 @@
 | G1 | 6636f3482 | 打开会话带 generation，晚到的释放不能把替代它的新会话标成已停止 | 反向 bug：同一 key 重新打开时 `ON CONFLICT` 只更新 `last_used_at`，不清 `released_at`；新的 `native_session_id` 被 `IS NULL` 条件挡住（`provider-session-records.ts:17-40`） |
 | G2 | f69b3a27a、90f0bac19 | 插话被接受、但这一轮在读到之前结束：按原排队位置补发，不丢 | `accepted` 直接取消排队项（`orchestrator-queue.ts:199-212`） |
 | G3 | 5f43964b4、3f09ad912 | 强制停止时目标恰好结束：静默成功；被接受的停止记为 `interrupted`，不记 completed | 已到终态返回 `illegal_transition`（`orchestrator-stop.ts:23`） |
-| G4 | #41174、#49083、#49438、#50037 | 能续接的会话空闲 2 分钟释放，不能续接的 30 分钟；后台保留 4 小时从最后一次 Provider 活动算起；随进程结束的后台工作和 agent 起的监听服务不受 4 小时限制；空闲线程从共享会话解绑 | 固定 20 分钟（钳在 15–30 分钟）；4 小时从后台任务出现算起，到点一律 `background_expired` 关进程（`session-host.ts:44,68,261-267`） |
+| G4 | #41174、#49083、#49438、#50037 | 能续接的会话空闲 2 分钟释放，不能续接的 30 分钟；后台保留 4 小时从最后一次 Provider 活动算起；随进程结束的后台工作和 agent 起的监听服务不受 4 小时限制；空闲线程从共享会话解绑；会话数没有全局上限 | 固定 20 分钟（钳在 15–30 分钟）；4 小时从后台任务出现算起，到点一律 `background_expired` 关进程；全局上限 8 个，满了淘汰最久未用的（`session-host.ts:44-46,68,117-122,261-267`） |
 | G5 | 87707319c | Provider 进程退出或会话释放、杀掉后台工作时，通知所属会话 | 只在 daemon 停止时写（`host-process-dispose.ts:61`） |
 | G6 | a22a4f9bb、a471ac123 | 回退后交接保留分叉继承的历史；「从这里编辑」作废被丢弃那一轮的任务和计划 | 回滚后 `orch_handoff_cursor` 不校正 |
 | G7 | 0f624e48a | 第一页 10 用户轮 / 75 条 / 1 MiB；更早的页 40 用户轮 / 150 条 / 2 MiB / 原始轮数 300，保证能翻到最后一条用户消息 | 每页 10 轮 / 256 KiB |
@@ -51,5 +51,4 @@
 
 - t3 迁移 133 会回写已存事件、剥掉图片字节；Scry 事件不可改写，保留期内必须可解码。
 - t3 重启后会自动重发或继续（2313dfada、a50518181、47583f868）；Scry 不静默重发，只保留用户显式「继续」和用量限额续跑。
-- Scry 的 Provider 会话有全局上限，t3 没有。桌面资源保护，保留；但有后台工作的会话不参与淘汰。
 - 增量交接用存储游标（`orch_handoff_cursor`），t3 在交接时从目标 Provider 最后完成的一轮推算。效果等价，保留。
