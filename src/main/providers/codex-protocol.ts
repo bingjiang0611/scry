@@ -120,10 +120,31 @@ export function canonicalTurnStatus(
 }
 
 
+/** The two shapes the app-server takes for a thread: start one, or attach to a stored one. */
+export function codexThreadParams(input: {
+  resume?: string
+  cwd?: string
+  modelId?: string
+  access: ReturnType<typeof codexAccess>
+}): { method: 'thread/start' | 'thread/resume'; params: Record<string, unknown> } {
+  const { approvalPolicy, approvalsReviewer, sandbox } = input.access
+  // The thread takes the sandbox as a mode string; only `turn/start` takes a policy object.
+  const access = { approvalPolicy, ...(approvalsReviewer ? { approvalsReviewer } : {}), sandbox }
+  const shared = { cwd: input.cwd, ...access, ...(input.modelId ? { model: input.modelId } : {}) }
+  return input.resume
+    ? { method: 'thread/resume', params: { threadId: input.resume, excludeTurns: true, ...shared } }
+    : { method: 'thread/start', params: shared }
+}
+
 export function codexAccess(mode: AgentPermissionMode | undefined): {
   approvalPolicy: 'never' | 'on-request'
   approvalsReviewer?: 'user' | 'auto_review'
   sandbox: 'workspace-write' | 'danger-full-access'
+  /**
+   * C1: the app-server only takes `sandboxPolicy` on `turn/start`, and a reused thread keeps the
+   * sandbox it was started with. Sending it every turn is what makes a permission change land.
+   */
+  sandboxPolicy: { type: 'workspaceWrite' } | { type: 'dangerFullAccess' }
 } {
   if (mode === 'auto_accept_edits') {
     // Codex 的 workspace-write 沙箱本就让工作区内编辑免审批，与 default 完全同义；
@@ -131,12 +152,15 @@ export function codexAccess(mode: AgentPermissionMode | undefined): {
     throw unsupportedPermissionMode('Codex', '自动接受编辑', 'workspace-write 沙箱下的默认审批已经等价，Codex 没有独立的编辑放行档位')
   }
   if (mode === 'full_access') {
-    return { approvalPolicy: 'never', sandbox: 'danger-full-access' }
+    return {
+      approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' }
+    }
   }
   return {
     approvalPolicy: 'on-request',
     approvalsReviewer: mode === 'auto_review' ? 'auto_review' : 'user',
-    sandbox: 'workspace-write'
+    sandbox: 'workspace-write',
+    sandboxPolicy: { type: 'workspaceWrite' }
   }
 }
 

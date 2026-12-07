@@ -53,7 +53,7 @@ live('Qoder session layer against the real CLI', () => {
     const released: Array<{ key: string; reason: ProviderSessionReleaseReason }> = []
     const native: string[] = []
     const sessions = createQoderSessionPool({
-      provider: 'qoder_cli',
+      provider: 'qoder',
       idleMs: qoderIdleWindowMs(process.env),
       observer: {
         onOpened: (key) => { opened.push(key) },

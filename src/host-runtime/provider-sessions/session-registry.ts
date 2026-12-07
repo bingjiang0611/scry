@@ -73,7 +73,12 @@ export interface ProviderSessionRegistryOptions {
 export interface RegistrySession<T> {
   readonly key: string
   readonly value: T
-  readonly sessionId: string
+  /**
+   * The Provider's own id for this session. A pool that learns it later (`noteNativeSessionId`)
+   * replaces the placeholder it opened with, so a release record names the id the Provider — and
+   * every table keyed by it — actually uses.
+   */
+  sessionId: string
   readonly generation: number
   readonly openedAt: number
   busy: boolean
@@ -209,6 +214,7 @@ export class ProviderSessionRegistry<T> {
   /** Records the Provider's own session id once the turn established it. */
   noteNativeSessionId(entry: RegistrySession<T>, nativeSessionId: string): void {
     if (this.#entries.get(entry.key) !== entry) return
+    entry.sessionId = nativeSessionId
     entry.lastActivityAt = this.#now()
     this.#lifecycle.onNativeSessionId?.({
       key: entry.key,

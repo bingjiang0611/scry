@@ -42,6 +42,25 @@ it('C1: beginning a live session again keeps its generation and records one open
   expect(entry.generation).toBe(1)
 })
 
+// G5: a release record is what the daemon resolves the owning conversation from, and both the
+// Provider name and the native session id are part of that key. A pool opens with its own key and
+// learns the native id later, so the registry has to adopt it onto the entry.
+it('G5: a release names the Provider and the native session id it reported', async () => {
+  const released: Array<{ provider: string; sessionId: string }> = []
+  const registry = new ProviderSessionRegistry<{ name: string }>({
+    provider: 'qoder',
+    now: () => 1_000,
+    lifecycle: {
+      onReleased: (record) => { released.push({ provider: record.provider, sessionId: record.sessionId }) }
+    }
+  })
+  const { opened } = fakeSession()
+  const entry = registry.adopt('qoder:native:abc', opened('a'))
+  registry.noteNativeSessionId(entry, 'native-q')
+  await registry.release(entry.key, 'idle', entry.generation)
+  expect(released).toEqual([{ provider: 'qoder', sessionId: 'native-q' }])
+})
+
 it('C1: the release guard reads the generation the entry was opened with', async () => {
   const { opened, closed } = fakeSession()
   const registry = new ProviderSessionRegistry<{ name: string }>({ provider: 'qoder_cli', now: () => 1_000 })

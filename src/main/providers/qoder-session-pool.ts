@@ -2,6 +2,7 @@ import type { ProcessIdentity } from '../process-diagnostics'
 import type { Query } from '@qoder-ai/qoder-agent-sdk'
 import { createQoderSession, type QoderSession, type QoderTurnChannel } from './qoder-session'
 import { ProviderSessionHost } from '../../host-runtime/provider-sessions/session-host'
+import type { ProviderId } from '../../shared/provider'
 import { idleWindowFor, type SessionLifecycleObserver } from './session-pool-policy'
 import { providerResumesSession } from './session-capabilities'
 
@@ -59,7 +60,11 @@ export type QoderSessionOpener = (
 ) => QoderOpenedSession
 
 export interface QoderSessionPoolOptions {
-  provider: string
+  /**
+   * Always a `ProviderId`: the daemon writes session records and resolves a lost background task's
+   * owner by this name, and both are keyed by the Provider the rest of the host uses.
+   */
+  provider?: ProviderId
   observer?: SessionLifecycleObserver
   idleMs?: number
   now?: () => number
@@ -103,7 +108,7 @@ export function qoderIdleWindowMs(env: Readonly<Record<string, string | undefine
 export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderSessionPool {
   const idleMs = options.idleMs ?? qoderIdleWindowMs(process.env)
   const host = new ProviderSessionHost<SessionValue>({
-    provider: options.provider,
+    provider: options.provider ?? 'qoder',
     resumable: providerResumesSession('qoder'),
     resumableIdleMs: idleMs,
     noResumeIdleMs: idleMs,

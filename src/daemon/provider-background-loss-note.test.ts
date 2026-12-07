@@ -37,10 +37,10 @@ describe('G5: background work lost with its Provider session', () => {
   // are still running. The note goes to that session, taken by the same one-shot reader as a restart.
   it('writes one note to the conversation that owned the session', () => {
     const db = database()
-    bind(db, 'qoder_cli', 'native-a', 'session-1')
+    bind(db, 'qoder', 'native-a', 'session-1')
 
     expect(storeProviderBackgroundLossNote(db, {
-      provider: 'qoder_cli', nativeSessionId: 'native-a', taskIds: ['t1', 't2'], reason: 'idle'
+      provider: 'qoder', nativeSessionId: 'native-a', taskIds: ['t1', 't2'], reason: 'idle'
     })).toBe(true)
 
     const note = takeRestartBackgroundNote(db, 'session-1')!

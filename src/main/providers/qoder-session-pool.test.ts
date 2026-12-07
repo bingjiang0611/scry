@@ -33,7 +33,7 @@ function fakePool(overrides: { idleMs?: number } = {}) {
   const native: { key: string; id: string }[] = []
   const lost: { key: string; taskIds: string[]; reason: string }[] = []
   const pool = createQoderSessionPool({
-    provider: 'qoder_cli',
+    provider: 'qoder',
     idleMs,
     observer: {
       onReleased: (key, reason) => { released.push({ key, reason }) },

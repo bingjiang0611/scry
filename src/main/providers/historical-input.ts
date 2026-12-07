@@ -102,6 +102,19 @@ export class HistoricalInput {
     this.emit()
   }
 
+  /**
+   * The Provider refused the turn before any input was dispatched, in its own words. Without this
+   * the receipt keeps the constructor placeholder and a resume failure reads as "nothing happened",
+   * which is not a reason any caller can act on.
+   */
+  refusal(reason: string): void {
+    if (!this.receipt || this.receipt.status !== 'not_sent') return
+    const text = reason.trim()
+    if (!text) return
+    this.receipt = { ...this.receipt, reason: text }
+    this.emit()
+  }
+
   unverified(reason: string): void {
     if (!this.receipt) return
     if (this.receipt.status !== 'unknown') throw new Error('输入没有待确认的投递尝试')

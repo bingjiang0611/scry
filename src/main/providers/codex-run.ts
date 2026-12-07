@@ -25,6 +25,7 @@ import {
 import {
   codexAccess,
   codexInput,
+  codexThreadParams,
   codexMcpStatus,
   epochMilliseconds,
   explicitSkillMention,
@@ -237,31 +238,17 @@ export function createCodexRun(deps: CodexRunDeps) {
         // C1: a live session already holds this thread, so the second turn starts on it instead of
         // asking the Provider to resume it again. A restarted app-server starts empty and resumes once.
         const loadedHere = runRequest.resume !== undefined && hasLoadedThread(appServer, runRequest.resume)
+        const attach = codexThreadParams({
+          ...(runRequest.resume ? { resume: runRequest.resume } : {}),
+          cwd: runRequest.cwd,
+          ...(runRequest.model ? { modelId: runRequest.model.id } : {}),
+          access
+        })
         const thread = loadedHere
           ? undefined
-          : runRequest.resume
-          ? await request<CodexThreadResponse>(
-              'thread/resume',
-              {
-                threadId: runRequest.resume,
-                cwd: runRequest.cwd,
-                excludeTurns: true,
-                ...access,
-                ...(runRequest.model ? { model: runRequest.model.id } : {})
-              },
-              runRequest.cwd,
-              runRequest.codexHookTrust,
-              runRequest.mcpExecution,
-              runRequest.expectedContinuationKey,
-              runRequest.historyReader
-            )
           : await request<CodexThreadResponse>(
-              'thread/start',
-              {
-                cwd: runRequest.cwd,
-                ...access,
-                ...(runRequest.model ? { model: runRequest.model.id } : {})
-              },
+              attach.method,
+              attach.params,
               runRequest.cwd,
               runRequest.codexHookTrust,
               runRequest.mcpExecution,
@@ -333,6 +320,9 @@ export function createCodexRun(deps: CodexRunDeps) {
           cwd: runRequest.cwd,
           approvalPolicy: access.approvalPolicy,
           ...(access.approvalsReviewer ? { approvalsReviewer: access.approvalsReviewer } : {}),
+          // C1: the thread keeps the sandbox it was started with, so the turn states its own and a
+          // permission change is never lost just because the process already holds the thread.
+          sandboxPolicy: access.sandboxPolicy,
           ...(runRequest.model ? { model: runRequest.model.id } : {}),
           ...(runRequest.effort ? { effort: runRequest.effort } : {})
         }, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader)
@@ -356,6 +346,11 @@ export function createCodexRun(deps: CodexRunDeps) {
           done,
           generationFailure.then((error) => Promise.reject(error))
         ])
+      } catch (error) {
+        // Nothing reached the Provider, so the receipt must carry the reason it gave: a resume
+        // failure is what tells the host to open a fresh session instead of stopping the turn.
+        history.refusal(error instanceof Error ? error.message : String(error))
+        throw error
       } finally {
         unsubscribe()
         unsubscribeRequest()

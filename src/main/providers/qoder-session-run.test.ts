@@ -68,7 +68,7 @@ describe('Qoder kept session in the run path', () => {
     const released: string[] = []
     const native: string[] = []
     const pool = createQoderSessionPool({
-      provider: 'qoder_cli',
+      provider: 'qoder',
       idleMs: 60_000,
       observer: {
         onOpened: (key) => openedKeys.push(key),
@@ -96,7 +96,7 @@ describe('Qoder kept session in the run path', () => {
   it('R3: the second turn of one conversation reuses the same CLI process', async () => {
     const cli = fakeCli('native-1')
     sdk.query.mockImplementation((input: never) => cli.create(input))
-    const pool = createQoderSessionPool({ provider: 'qoder_cli', idleMs: 60_000 })
+    const pool = createQoderSessionPool({ provider: 'qoder', idleMs: 60_000 })
     const adapter = createQoderAdapter('/home/test', { qoderSessions: pool })
 
     const first = await adapter.run(runInput('run-1', 'first')).promise
@@ -120,7 +120,7 @@ describe('Qoder kept session in the run path', () => {
           (error: unknown) => { asks.push(`error:${String(error)}`) })
     })
     sdk.query.mockImplementation((input: never) => cli.create(input))
-    const pool = createQoderSessionPool({ provider: 'qoder_cli', idleMs: 60_000 })
+    const pool = createQoderSessionPool({ provider: 'qoder', idleMs: 60_000 })
     const adapter = createQoderAdapter('/home/test', { qoderSessions: pool })
 
     const firstAsks: string[] = []
@@ -147,7 +147,7 @@ describe('Qoder kept session in the run path', () => {
     'does not reuse a Qoder process across launch contexts: %j', async (changed) => {
       const cli = fakeCli()
       sdk.query.mockImplementation((input: never) => cli.create(input))
-      const pool = createQoderSessionPool({ provider: 'qoder_cli', idleMs: 60_000 })
+      const pool = createQoderSessionPool({ provider: 'qoder', idleMs: 60_000 })
       const adapter = createQoderAdapter('/home/test', { qoderSessions: pool })
       try {
         await adapter.run(runInput('run-1', 'first')).promise
@@ -160,7 +160,7 @@ describe('Qoder kept session in the run path', () => {
   it('opens a new process when the turn asks for different options', async () => {
     const cli = fakeCli()
     sdk.query.mockImplementation((input: never) => cli.create(input))
-    const pool = createQoderSessionPool({ provider: 'qoder_cli', idleMs: 60_000 })
+    const pool = createQoderSessionPool({ provider: 'qoder', idleMs: 60_000 })
     const adapter = createQoderAdapter('/home/test', { qoderSessions: pool })
 
     await adapter.run({ ...runInput('run-3', 'a'), permissionMode: 'default' }).promise
@@ -192,7 +192,7 @@ describe('Qoder kept session in the run path', () => {
       },
       getContextUsage: vi.fn(async () => undefined)
     }))
-    const pool = createQoderSessionPool({ provider: 'qoder_cli', idleMs: 60_000 })
+    const pool = createQoderSessionPool({ provider: 'qoder', idleMs: 60_000 })
     const adapter = createQoderAdapter('/home/test', { qoderSessions: pool })
 
     const run = await adapter.run({ ...runInput('run-bg', 'start it'), onBackgroundWake: wake } as never).promise
@@ -226,7 +226,7 @@ describe('Qoder kept session in the run path', () => {
       getContextUsage: vi.fn(async () => undefined)
     }))
     const stages: (string | undefined)[] = []
-    const pool = createQoderSessionPool({ provider: 'qoder_cli', idleMs: 60_000 })
+    const pool = createQoderSessionPool({ provider: 'qoder', idleMs: 60_000 })
     const adapter = createQoderAdapter('/home/test', { qoderSessions: pool })
 
     const handle = adapter.run({
