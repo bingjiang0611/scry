@@ -278,14 +278,14 @@ export function decideRunEffectResult(
     }
     case 'session_bound': {
       if (run.lifecycle !== 'dispatched') return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
-      const identity = p.attachNative && !run.sessionKey && p.nativeSessionId && run.provider && run.cwd !== null
+      const identity = p.attachNative && p.nativeSessionId && run.provider && run.cwd !== null
         ? { sessionId: p.nativeSessionId, provider: run.provider, profile: run.profile, cwd: run.cwd }
         : undefined
       const existing = identity ? view.getNativeSession?.(identity) ??
         (p.catalogRunId ? view.getNativeSession?.({ ...identity, sessionId: p.catalogRunId }) : undefined) : undefined
       const attach = identity && (!existing?.activeRunId || existing.activeRunId === run.runId)
       const sessionKey = attach
-        ? existing?.sessionKey ?? scopedNativeSessionKey(identity)
+        ? existing?.sessionKey ?? run.sessionKey ?? scopedNativeSessionKey(identity)
         : run.sessionKey
       events.push(
         makeEvent(cmd, 0, {
@@ -299,7 +299,7 @@ export function decideRunEffectResult(
           }
         })
       )
-      if (attach && sessionKey) {
+      if (attach && sessionKey && !run.sessionKey) {
         events.push(makeEvent(cmd, 1, {
           type: 'turn.began', stream: `session:${sessionKey}`, runId: run.runId, sessionKey, cwd: run.cwd,
           payload: {

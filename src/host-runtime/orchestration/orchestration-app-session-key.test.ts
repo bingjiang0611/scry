@@ -54,14 +54,30 @@ it('B3: immediate and queued resumes of the same native session share one App ke
     const nativeSessionId = 'native-queued-session'
     const detail = (prompt: string) => JSON.stringify({ providerId: 'codex', cwd, prompt, resume: nativeSessionId })
     const head = await engine.submitAsync({
-      peerCertSHA256: PEER, grantScope: 'remote', commandId: 'resume-head', detail: detail('head')
+      peerCertSHA256: PEER,
+      grantScope: 'remote',
+      commandId: 'resume-head',
+      detail: detail('head'),
+      immediateDispatch: {
+        authorizeWorkspace: (value) => value,
+        isPeerAuthorized: () => true,
+        isProviderAuthenticating: () => false
+      }
     })
+    expect(head.kind).toBe('accepted')
+    if (head.kind !== 'accepted') return
+    const bound = {
+      runId: head.runId, step: 'session_bound' as const, nativeSessionId, attachNative: true as const
+    }
+    expect(sink.execute({
+      type: 'run.effect_result', commandId: 'resume-head-bound', actor: 'effect:bind', scope: 'system', at: 2,
+      payload: bound, payloadSha256: sha256Hex(canonicalJson(bound))
+    }).kind).toBe('accepted')
     const queued = await engine.submitAsync({
       peerCertSHA256: PEER, grantScope: 'remote', commandId: 'resume-queued', detail: detail('queued'), claimMode: 'queued'
     })
-    expect(head.kind).toBe('accepted')
     expect(queued.kind).toBe('accepted')
-    if (head.kind !== 'accepted' || queued.kind !== 'accepted') return
+    if (queued.kind !== 'accepted') return
     expect(sink.getRun(head.runId)?.sessionKey).toBe(sink.getRun(queued.runId)?.sessionKey)
   } finally {
     sink.close()
