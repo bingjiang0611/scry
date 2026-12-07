@@ -85,7 +85,7 @@ async function callTcp(port: number, ca: string, cert: string, key: string, requ
 describe('daemon remote session actions & bridged workbench shell ops (W17)', () => {
   afterEach(() => cleanupTempDirs())
 
-  async function startFixture() {
+  async function startFixture(options: { archived?: boolean } = {}) {
     const userDataDir = tempDir()
     const daemonStateDirectory = tempDir()
     const workspace = realpathSync(tempDir())
@@ -101,7 +101,8 @@ describe('daemon remote session actions & bridged workbench shell ops (W17)', ()
       runtimeProvider: 'codex_cli',
       cwd: workspace,
       preview: 'original preview',
-      ts: Date.now()
+      ts: Date.now(),
+      ...(options.archived ? { archivedAt: Date.now() } : {})
     }]))
     const host = await createDaemonHostProcess({
       userDataDir,
@@ -191,6 +192,22 @@ describe('daemon remote session actions & bridged workbench shell ops (W17)', ()
       await host.service.revokeDevice(peer.deviceId)
       const revoked = await remote({ op: 'sessionAction', context: ctx, action: { kind: 'pin', pinned: false } })
       expect(revoked.error).toBe('device_not_authorized')
+    } finally {
+      await host.dispose()
+    }
+  }, 30_000)
+
+  it('authorizes a paired device that directly deletes an archived session', async () => {
+    const { host, workspace, runPort, ca } = await startFixture({ archived: true })
+    try {
+      const peer = await pairRemoteDesktop(host.service)
+      const deleted = await callTcp(runPort, ca, peer.certPEM, peer.keyPEM, {
+        op: 'sessionDelete',
+        request: { providerId: 'codex', cwd: workspace, externalSessionId: 'w17-sess-1', confirmed: true }
+      })
+      expect(deleted.error).toBeUndefined()
+      expect(deleted.sessionDelete?.ok).toBe(true)
+      expect(host.orchestrationAuthority!.sink.listEvents().filter((event) => event.type === 'session.deleted')).toHaveLength(1)
     } finally {
       await host.dispose()
     }
