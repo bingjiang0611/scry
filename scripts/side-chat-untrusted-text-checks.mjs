@@ -25,7 +25,8 @@ export async function exerciseSideChatUntrustedText({ cdp, evaluate, check, chil
   setArchiveVisibility(false)
   await cdp.send('Input.insertText', { text: prompt })
   await wait(`document.querySelector('${CHILD_COMPOSER}')?.value.includes('img src') === true`)
-  const turnsBeforeInjection = (await conversation(childId)).turns.length
+  // A page holds only the newest turns; the conversation's own count is the progress evidence.
+  const turnsBeforeInjection = (await conversation(childId)).summary.turnCount
   await click(`${CHILD_PANEL} .send`)
   // `wait` evaluates its expression synchronously, so a read Promise (always truthy) made
   // it return at once and the step raced the run. The record is polled here instead.
@@ -33,7 +34,8 @@ export async function exerciseSideChatUntrustedText({ cdp, evaluate, check, chil
   let injectedTurn
   while (!injectedTurn && Date.now() < injectedDeadline) {
     const page = await conversation(childId)
-    if (page.turns.length === turnsBeforeInjection + 1 && page.turns.at(-1)?.delivery.outcome === 'completed') injectedTurn = page.turns.at(-1)
+    const last = page.turns.at(-1)
+    if (page.summary.turnCount === turnsBeforeInjection + 1 && last?.delivery.outcome === 'completed') injectedTurn = last
     else await new Promise(resolve => setTimeout(resolve, 100))
   }
   check(injectedTurn != null, `the untrusted-text turn never completed: ${json((await conversation(childId)).turns.slice(-2).map(turn => turn.delivery))}`)
