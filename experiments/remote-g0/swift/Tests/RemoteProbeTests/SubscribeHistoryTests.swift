@@ -105,4 +105,25 @@ final class HistoryPageBudgetTests: XCTestCase {
     XCTAssertThrowsError(try page(turns: 40, offset: 60, total: 60)
       .validatedOlder(limit: G0Transport.HistoryPageBudget.olderPageTurns, expectedSnapshot: nil))
   }
+
+  // 能翻到最后一条用户消息: the chain the host serves — newest 10, then 40 per page — ends on the page
+  // that reaches offset 0, and every step is inside the budget the device accepts.
+  func testTheBudgetedChainReachesTheOldestUserMessage() throws {
+    let newest = try page(turns: 10, offset: 50, total: 60)
+    XCTAssertNoThrow(try newest.validated(before: nil, limit: G0Transport.HistoryPageBudget.firstPageTurns,
+      expectedSnapshot: nil))
+    XCTAssertTrue(newest.hasOlder)
+
+    let middle = try page(turns: 40, offset: 10, total: 60)
+    XCTAssertNoThrow(try middle.validatedOlder(limit: G0Transport.HistoryPageBudget.olderPageTurns,
+      expectedSnapshot: nil))
+    XCTAssertTrue(middle.hasOlder)
+
+    let oldest = try page(turns: 10, offset: 0, total: 60)
+    XCTAssertNoThrow(try oldest.validatedOlder(limit: G0Transport.HistoryPageBudget.olderPageTurns,
+      expectedSnapshot: nil))
+    // No page below this one: the walk shows the first user message and stops.
+    XCTAssertFalse(oldest.hasOlder)
+    XCTAssertEqual(oldest.offset + oldest.turns.count, 10)
+  }
 }
