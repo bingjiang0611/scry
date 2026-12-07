@@ -253,8 +253,11 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
         sessionDiffBaselines.discard(sessionBaselineKey(key, externalSessionId))
         recordingBlockedSessions.delete(deletionKey)
         // A2: the session's accepted rules die with it, so a later session that reuses the key
-        // cannot inherit a permission the user granted to this one.
-        await SessionPermissionRuleStore.inUserData(appUserDataDir).clear(deletionKey)
+        // cannot inherit a permission the user granted to this one. Best effort: the deletion above
+        // already happened, so a busy lock must not turn it into a reported failure.
+        await SessionPermissionRuleStore.inUserData(appUserDataDir).clear(deletionKey).catch((error: unknown) => {
+          console.warn('[scry] session permission rules could not be cleared:', deletionKey, error)
+        })
         dockBadge.remove(deletionKey)
         publishDataUpdated({ runId: catalogRunId ?? externalSessionId, kind: 'session_deleted' })
         return result

@@ -58,7 +58,10 @@ export class ProviderSessionHost<T> {
         ...options.lifecycle,
         ...(options.onOpened === undefined ? {} : { onOpened: options.onOpened }),
         ...(options.onNativeSessionId === undefined ? {} : { onNativeSessionId: options.onNativeSessionId }),
-        ...(options.onReleased === undefined ? {} : { onReleased: options.onReleased })
+        ...(options.onReleased === undefined ? {} : { onReleased: options.onReleased }),
+        // G5: the option is declared on the host itself, so it must survive this rebuild; dropping it
+        // left Antigravity's background-loss hook wired to nothing.
+        ...(options.onBackgroundLost === undefined ? {} : { onBackgroundLost: options.onBackgroundLost })
       }
     })
   }

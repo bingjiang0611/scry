@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -122,7 +122,8 @@ it('waits for the other writer and then records on top of what it wrote', async 
     const store = SessionPermissionRuleStore.inUserData(dir)
     const path = join(dir, 'session-permission-rules.json')
     const lock = `${path}.lock`
-    writeFileSync(lock, String(Date.now()), { mode: 0o600 })
+    // Exactly how the writer creates it: an empty file, no timestamp to read.
+    closeSync(openSync(lock, 'wx', 0o600))
     let settled = false
     const writing = store.record('session-1', [{ toolName: 'Bash', ruleContent: 'npm test' }])
       .then(() => { settled = true })
@@ -145,7 +146,10 @@ it('takes over a stale lock instead of blocking', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'scry-a2-'))
   try {
     const store = SessionPermissionRuleStore.inUserData(dir)
-    writeFileSync(`${join(dir, 'session-permission-rules.json')}.lock`, '0', { mode: 0o600 })
+    const stale = `${join(dir, 'session-permission-rules.json')}.lock`
+    closeSync(openSync(stale, 'wx', 0o600))
+    // The age is the file's own mtime, so a dead writer is simulated by backdating it.
+    utimesSync(stale, new Date(Date.now() - 20_000), new Date(Date.now() - 20_000))
     await store.record('session-1', [{ toolName: 'Bash', ruleContent: 'npm test' }])
     expect(store.rules('session-1')).toHaveLength(1)
   } finally {

@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { SessionPermissionRuleAccess } from './types'
 
@@ -31,11 +31,13 @@ async function withLock<T>(path: string, run: () => T): Promise<T> {
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
-      // A writer that died mid-write must not block the file forever.
+      // A writer that died mid-write must not block the file forever. The age comes from the
+      // filesystem, not from the lock's content: the lock is created empty, so a content-based age
+      // reads `Number('') === 0` and every lock would look stale on the first retry.
       try {
-        if (Date.now() - Number(readFileSync(lock, 'utf8')) > LOCK_STALE_MS) rmSync(lock, { force: true })
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true })
       } catch {
-        // The lock vanished or is unreadable: retrying is the same either way.
+        // The lock vanished between the failed create and this read: retrying is the same either way.
       }
       await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS))
     }

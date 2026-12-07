@@ -2,14 +2,30 @@ import type { RunRendererSink } from './trace-runtime'
 import type { ActiveRun } from '../../shared/trace'
 import type { ProviderId } from '../../shared/provider'
 import type { ManagedConversationStart } from '../conversation-service'
-import type { ProviderRunHandle } from '../providers/types'
+import type { ProviderRunHandle, ProviderInputReceipt } from '../providers/types'
 import type { PiRunDiagnostics } from '../providers/pi-run-diagnostics'
 import type { PerformanceTrace } from '../performance-timing'
 import { conversationItemsFromTrace } from '../conversation-history'
+import { INPUT_NOT_ATTEMPTED_REASON } from '../providers/historical-input'
 import { archiveTraceTurn, type ArchiveTraceTurnArgs } from './archive'
 import { createRemoteRunState } from './run-remote-state'
 
 type SettlementState = { terminalArchiveArgs?: ArchiveTraceTurnArgs; terminalArchiveCommitted: boolean; managedSettlementAttempted: boolean }
+
+/**
+ * C4: a run that failed before dispatching input has to settle with the Provider's own words. The
+ * placeholder means "nothing was tried", which no caller can act on; a reason the adapter already
+ * recorded is kept as it is. Doing it at this one seam keeps every Provider honest without asking
+ * each adapter to know how its failure will be read.
+ */
+function withFailureReason(
+  receipt: ProviderInputReceipt | undefined,
+  failureReason: string | undefined
+): ProviderInputReceipt | undefined {
+  if (!receipt || receipt.status !== 'not_sent' || receipt.reason !== INPUT_NOT_ATTEMPTED_REASON) return receipt
+  const text = failureReason?.trim()
+  return text ? { ...receipt, reason: text } : receipt
+}
 export function createManagedConversationSettlement(deps: {
   state: SettlementState
   managedConversation?: ManagedConversationStart
@@ -20,10 +36,13 @@ export function createManagedConversationSettlement(deps: {
   runState: ActiveRun
   userDataDir: string
 }) {
-  const settleManagedConversation = async (status: 'completed' | 'failed' | 'cancelled' | 'interrupted'): Promise<void> => {
+  const settleManagedConversation = async (
+    status: 'completed' | 'failed' | 'cancelled' | 'interrupted',
+    failureReason?: string
+  ): Promise<void> => {
     if (!deps.managedConversation || deps.state.managedSettlementAttempted) return
     deps.state.managedSettlementAttempted = true
-    const receipt = deps.handle.current?.getInputReceipt?.()
+    const receipt = withFailureReason(deps.handle.current?.getInputReceipt?.(), failureReason)
     try {
       if (deps.state.terminalArchiveCommitted && deps.state.terminalArchiveArgs?.sessionId && deps.cwd) {
         const finalItems = await conversationItemsFromTrace({
@@ -76,7 +95,7 @@ export type RunSettlementDeps = {
   providerId: ProviderId
   isRemoteRun: boolean
   remote: SettlementRemote
-  settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted') => Promise<void>
+  settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted', failureReason?: string) => Promise<void>
   interrupted: () => boolean
   flushTraceSend: () => void
   // The run's renderer sink (main: its window; the daemon: the App event feed).

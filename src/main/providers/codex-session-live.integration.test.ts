@@ -41,7 +41,9 @@ type Adapter = Awaited<ReturnType<typeof import('./codex')['createCodexAdapter']
 interface Turn {
   text: string
   nativeSessionId: string | undefined
-  receiptReason: string | undefined
+  /** The live receipt the adapter produced, read from the handle: the run result carries no receipt. */
+  receipt: ReturnType<NonNullable<ReturnType<Adapter['run']>['getInputReceipt']>>
+  failure: Error | undefined
 }
 
 async function turn(
@@ -60,11 +62,12 @@ async function turn(
     emit: (event: { stage: string; text?: string }) => { events.push(event) },
     onExternalSessionId: (id: string) => { nativeSessionId = id }
   })
-  const result = await handle.promise
+  const failure = await handle.promise.then(() => undefined, (error: Error) => error)
   return {
     text: events.filter((event) => event.stage === 'text').map((event) => event.text ?? '').join(''),
     nativeSessionId: nativeSessionId ?? input.resume,
-    receiptReason: (result as { receipt?: { reason?: string } }).receipt?.reason
+    receipt: handle.getInputReceipt?.(),
+    failure
   }
 }
 
@@ -139,11 +142,14 @@ live('Codex session layer against the real CLI', () => {
     const missing = '00000000-0000-4000-8000-000000000000'
     const result = await turn(adapter, {
       runId: 'live-missing', cwd, resume: missing, prompt: 'Reply with exactly LIVE_MISSING.'
-    }).catch((error: Error) => ({ text: '', nativeSessionId: missing, receiptReason: error.message }))
-    expect(result.text).not.toContain('LIVE_MISSING')
-    const reason = result.receiptReason ?? 'unknown failure'
+    })
+    // The run must fail, and the receipt must carry the Provider's words, not the constructor
+    // placeholder: the fallback below is only ever decided from this reason.
+    expect(result.failure).toBeInstanceOf(Error)
+    if (result.receipt?.status !== 'not_sent') throw new Error(`expected a not-sent receipt, got ${result.receipt?.status}`)
+    expect(result.receipt.reason).not.toBe('尚未尝试投递输入')
     expect(decideResumeFallback({
-      providerId: 'codex', resumeSessionId: missing, alreadyFallback: false, detail: reason
+      providerId: 'codex', resumeSessionId: missing, alreadyFallback: false, detail: result.receipt.reason
     }).fallback).toBe(true)
     await adapter.dispose?.()
   }, 5 * 60_000)

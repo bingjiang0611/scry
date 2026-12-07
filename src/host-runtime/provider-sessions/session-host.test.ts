@@ -58,6 +58,21 @@ it('G4: opens past eight live sessions instead of evicting the least recently us
   await host.closeAll()
 })
 
+// G5: the host declares onBackgroundLost at the top level, so the option has to reach the registry.
+// Dropped in the constructor rebuild, it left Antigravity's hook wired to nothing while the type
+// said otherwise.
+it('G5: forwards the top-level background-loss hook instead of dropping it', async () => {
+  const lost: string[] = []
+  const host = new ProviderSessionHost<{ name: string }>({
+    now: () => 1_000,
+    onBackgroundLost: (record) => { lost.push(`${record.key}:${record.taskIds.join(',')}`) }
+  })
+  await host.acquire('k1', async () => ({ value: { name: 'a' }, close: () => {} }))
+  host.noteBackgroundTasks('k1', ['t1'])
+  await host.release('k1', 'idle')
+  expect(lost).toEqual(['k1:t1'])
+})
+
 it('G4: keeps a session with background tasks for four hours from the last activity', async () => {
   vi.useFakeTimers()
   try {
