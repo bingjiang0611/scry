@@ -16,7 +16,7 @@ afterEach(() => {
 function sinkWithSession(): EventSink {
   const userData = mkdtempSync(join(tmpdir(), 'scry-d4-del-'))
   dirs.push(userData)
-  const sink = EventSink.open({ userDataDir: userData })
+  const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER] })
   const payload = {
     sessionKey: 'native-1',
     provider: 'codex',
@@ -52,6 +52,8 @@ describe('D4: delete records the caller', () => {
       expect(outcome.status).toBe('deleted')
       const event = sink.listEvents().find((row) => row.type === 'session.deleted')
       expect(event?.actor).toBe(PEER)
+      expect(event?.commandId).toMatch(/^session-delete:/)
+      expect(sink.getReceipt(event!.commandId!, PEER)).toMatchObject({ type: 'session.delete', status: 'accepted' })
       expect(sink.getSession('native-1')).toBeUndefined()
     } finally { sink.close() }
   })

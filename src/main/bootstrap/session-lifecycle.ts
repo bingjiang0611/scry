@@ -59,7 +59,7 @@ export interface SessionLifecycleDependencies {
     cwd: string
     change: { kind: 'rename'; title: string } | { kind: 'pin'; pinned: boolean } | { kind: 'archive'; archived: boolean }
     actor: string
-  }) => unknown
+  }) => { status: 'recorded' | 'unavailable'; reason?: string } | Promise<{ status: 'recorded' | 'unavailable'; reason?: string }>
   warnSessionMetadata?: (message: string, error: unknown) => void
   publishDataUpdated: (event: AgentDataUpdated) => void
   publishDeleteProgress?: (progress: DeleteArchivedProgress) => void
@@ -74,8 +74,6 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
   const { getRuns, appSessionStore, conversationStore, contextAdmission, getStartupManagedRecovery, providerContextKey, providerSessionKey, deletingSessions, sessionDiffBaselines, sessionBaselineKey, recordingBlockedSessions, appUserDataDir, requestRunStop, prepareConversationDeletion, assertLegacyConversationWriteAllowed, sessionByContext, adoptingSessionKeys, dockBadge, publishDataUpdated, sideChatCascade } = deps
   const sessionSideChats = createSessionSideChats({ appSessionStore, sideChatCascade, notifyFailure: deps.notifyFailure })
   const { deleteNativeProjection } = deps
-  // R10: the catalog file is already written when the event is attempted, so a failed event is logged,
-  // queued and replayed instead of turning the user's change into a failed call.
   const metadataRecorder = createSessionMetadataRecorder({
     file: join(appUserDataDir, 'session-metadata-pending.json'),
     warn: deps.warnSessionMetadata,
@@ -91,7 +89,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
     getRuns: () => ({ activeStates: () => getRuns().activeStates() }),
     requestRunStop,
     dockBadge,
-    ...(deps.recordSessionMetadata ? { recordSessionMetadata: (input) => metadataRecorder.record(input) } : {})
+    ...(deps.recordSessionMetadata ? { recordSessionMetadata: deps.recordSessionMetadata } : {})
   })
 
   // 删除一个历史会话。工作区里的文件不动。

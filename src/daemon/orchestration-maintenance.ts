@@ -1,5 +1,6 @@
 import { pruneOrchestrationInDb, type PruneReport } from '../host-runtime/orchestration/orchestration-retention'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { resumeBodyErasure } from '../host-runtime/orchestration/event-sink-maintenance'
 
 export interface OrchestrationMaintenanceOptions {
   sink: EventSink
@@ -30,7 +31,9 @@ export function startOrchestrationMaintenance(options: OrchestrationMaintenanceO
         now: now(),
         ...(options.eventRetentionMs === undefined ? {} : { eventRetentionMs: options.eventRetentionMs })
       })
-      const erasure = options.sink.resumeBodyErasure()
+      const erasure = resumeBodyErasure(options.sink.handle.db, options.sink.bodyStore, {
+        canWrite: () => !options.sink.isWriteIndeterminate() && options.sink.handle.db.open
+      })
       if (erasure.error) throw new Error(erasure.error)
       options.log?.(
         `daemon.orchestration-retention events=${report.deletedEvents} outbox=${report.deletedOutbox} ` +

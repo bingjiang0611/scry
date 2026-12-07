@@ -7,6 +7,7 @@ import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { DeleteSessionOutcome } from '../host-runtime/orchestration/event-sink-maintenance'
 import { deletedNativeSessionKey, findNativeSession, scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
 import type { SessionDiscoverPayload } from '../host-runtime/orchestration/orchestrator-commands'
+import { executeSessionDeleteCommand } from '../host-runtime/orchestration/session-delete-command'
 import { mapSessionRow } from '../host-runtime/orchestration/projection-mappers'
 import type { SessionProjectionRow } from '../host-runtime/orchestration/types'
 import { createConversationProjectionAccess } from './orchestration-conversation-projection'
@@ -23,6 +24,30 @@ export function findProjectedNativeSession(sink: EventSink, session: NativeIdent
     provider: session.providerId ?? 'legacy_unknown',
     profile: session.agentProfileId ?? null,
     cwd: session.cwd
+  })
+}
+
+function executeSessionDelete(
+  sink: EventSink,
+  payload: {
+    sessionKey: string
+    cwd: string
+    unboundRunIds?: string[]
+    nativeIdentity?: string
+    nativeSource?: string
+  },
+  actor: string
+): DeleteSessionOutcome {
+  const at = Date.now()
+  const payloadSha256 = sha256Hex(canonicalJson(payload))
+  return executeSessionDeleteCommand(sink, {
+    type: 'session.delete',
+    commandId: `session-delete:${payload.sessionKey}:${at}:${payloadSha256.slice(0, 12)}`,
+    actor,
+    scope: 'system',
+    at,
+    payload,
+    payloadSha256
   })
 }
 
@@ -111,17 +136,13 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
       }
       const sessionKey = session?.sessionKey ?? deletedNativeSessionKey(sink, identity)
       if (!sessionKey) return { status: 'not_present' }
-      return sink.deleteSession({
+      return executeSessionDelete(sink, {
         sessionKey,
         cwd: session?.cwd ?? ref.cwd,
-        // D4: a device delete names the device; a local delete keeps the host actor.
-        actor: actor ?? 'system',
-        scope: 'system',
-        at: Date.now(),
         unboundRunIds: [...runIds],
         nativeIdentity: scopedNativeSessionKey(identity),
         nativeSource: scopedNativeSessionKey({ ...identity, profile: null })
-      })
+      }, actor ?? 'system')
     },
 
     deleteConversation(conversation: Conversation, actor?: string): DeleteSessionOutcome {
@@ -144,7 +165,7 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
         .get(sessionKey, cwd)) {
         return { status: 'not_present' }
       }
-      return sink.deleteSession({ sessionKey, cwd, actor: actor ?? 'system', scope: 'system', at: Date.now() })
+      return executeSessionDelete(sink, { sessionKey, cwd }, actor ?? 'system')
     },
 
     read(): AppSession[] | undefined {

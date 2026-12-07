@@ -31,7 +31,7 @@ export interface SessionMetadataDeps {
     cwd: string
     change: SessionMetadataChange
     actor: string
-  }) => unknown
+  }) => { status: 'recorded' | 'unavailable'; reason?: string } | Promise<{ status: 'recorded' | 'unavailable'; reason?: string }>
 }
 
 export function sessionRefFromRequest(p: unknown): AppSessionRef | null {
@@ -64,11 +64,8 @@ export function createSessionMetadataOps(deps: SessionMetadataDeps) {
     )) {
       throw new Error('会话已归属统一对话或正在迁移，请从统一对话管理')
     }
-    // Do not queue ordinary legacy archiving behind start preparation: it must
-    // retain the existing persist-first fence and stop its registered owner.
-    const changed = await change()
-    if (changed && meta) {
-      await deps.recordSessionMetadata?.({
+    if (meta) {
+      const recorded = await deps.recordSessionMetadata?.({
         externalSessionId: ref.externalSessionId,
         providerId: ref.providerId,
         agentProfileId: ref.agentProfileId,
@@ -76,8 +73,11 @@ export function createSessionMetadataOps(deps: SessionMetadataDeps) {
         change: meta.change,
         actor: meta.actor
       })
+      if (recorded?.status !== 'recorded') {
+        throw new Error(recorded?.reason ?? 'orchestration_unavailable')
+      }
     }
-    return changed
+    return await change()
   }
 
   // 名称、置顶与存档只改 catalog，不动 Provider transcript 或 turn/usage/trace 数据。
