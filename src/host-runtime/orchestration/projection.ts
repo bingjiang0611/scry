@@ -405,7 +405,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       )
       return
     case 'session.archived':
-      db.prepare('UPDATE orch_p_session SET archived_at = ?, rev_seq = ? WHERE session_key = ?').run(
+      db.prepare('UPDATE orch_p_session SET archived_at = ?, pinned_at = NULL, rev_seq = ? WHERE session_key = ?').run(
         event.at,
         event.seq,
         event.sessionKey

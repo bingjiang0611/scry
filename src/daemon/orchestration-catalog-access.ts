@@ -97,7 +97,7 @@ function appOwnedSessionKey(
   return sink.getSession(row.sessionId) ? `native:${sha256Hex(identity)}` : row.sessionId
 }
 
-function projectAppSession(row: SessionProjectionRow, appRunId: string | null): AppSession | undefined {
+export function projectAppSession(row: SessionProjectionRow, appRunId: string | null): AppSession | undefined {
   if (!row.catalog || row.cwd === null) return undefined
   const { nativeSessionId, projectCwd, preview, runtimeProvider } = row.catalog
   return {
@@ -117,6 +117,53 @@ function projectAppSession(row: SessionProjectionRow, appRunId: string | null): 
     pinnedAt: row.pinnedAt ?? undefined,
     archivedAt: row.archivedAt ?? undefined
   }
+}
+
+export function registerAppCatalogSession(
+  sink: EventSink,
+  row: AppSession,
+  options: { prior?: AppSession; current?: SessionProjectionRow } = {}
+): SessionProjectionRow {
+  const identity = identityKey(row)
+  const native = row.externalSessionId ? { ...row, sessionId: row.externalSessionId } : row
+  const current = options.current ?? findProjectedNativeSession(sink, native)
+  const sessionKey = current?.sessionKey ?? appOwnedSessionKey(sink, row, identity)
+  const outcome = row.runId ? sink.getRun(row.runId)?.outcome : undefined
+  const payload: SessionDiscoverPayload = {
+    sessionKey,
+    provider: row.providerId ?? 'legacy_unknown',
+    profile: row.agentProfileId ?? null,
+    cwd: row.cwd,
+    catalog: {
+      nativeSessionId: row.externalSessionId ?? null,
+      projectCwd: row.projectCwd ?? null,
+      preview: row.preview,
+      runtimeProvider: row.runtimeProvider ?? null
+    },
+    display: {
+      title: row.title === options.prior?.title && current ? current.title : row.title ?? null,
+      pinnedAt: row.pinnedAt === options.prior?.pinnedAt && current ? current.pinnedAt : row.pinnedAt ?? null,
+      archivedAt: row.archivedAt === options.prior?.archivedAt && current ? current.archivedAt : row.archivedAt ?? null,
+      lastRunId: row.runId ?? current?.lastRunId ?? null,
+      lastRunOutcome: outcome ?? (row.lastRunOutcome
+        ? available(row.lastRunOutcome, ['host.catalog_mutation'], 'inferred')
+        : null)
+    }
+  }
+  const payloadSha256 = sha256Hex(canonicalJson(payload))
+  const updated = sink.execute({
+    type: 'session.discover',
+    commandId: `app-catalog:${sessionKey}:${current?.revSeq ?? 0}:${payloadSha256.slice(0, 16)}`,
+    actor: 'system',
+    scope: 'system',
+    at: row.ts,
+    payload,
+    payloadSha256
+  })
+  if (updated.kind === 'rejected') throw new Error(updated.reason)
+  const registered = sink.getSession(sessionKey)
+  if (!registered) throw new Error('catalog_session_registration_missing')
+  return registered
 }
 
 // Return the identifier used by the App's run lifecycle and archives when the
@@ -217,38 +264,7 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
           const native = row.externalSessionId ? { ...row, sessionId: row.externalSessionId } : row
           const current = findProjectedNativeSession(sink, native) ??
             (pending ? findProjectedNativeSession(sink, pending) : undefined)
-          const sessionKey = current?.sessionKey ?? appOwnedSessionKey(sink, row, identity)
-          const outcome = row.runId ? sink.getRun(row.runId)?.outcome : undefined
-          const payload: SessionDiscoverPayload = {
-            sessionKey,
-            provider: row.providerId ?? 'legacy_unknown',
-            profile: row.agentProfileId ?? null,
-            cwd: row.cwd,
-            catalog: {
-              nativeSessionId: row.externalSessionId ?? null,
-              projectCwd: row.projectCwd ?? null,
-              preview: row.preview,
-              runtimeProvider: row.runtimeProvider ?? null
-            },
-            display: {
-              title: row.title === prior?.title && current ? current.title : row.title ?? null,
-              pinnedAt: row.pinnedAt === prior?.pinnedAt && current ? current.pinnedAt : row.pinnedAt ?? null,
-              archivedAt: row.archivedAt === prior?.archivedAt && current ? current.archivedAt : row.archivedAt ?? null,
-              lastRunId: row.runId ?? current?.lastRunId ?? null,
-              lastRunOutcome: outcome ?? (row.lastRunOutcome ? available(row.lastRunOutcome, ['host.catalog_mutation'], 'inferred') : null)
-            }
-          }
-          const payloadSha256 = sha256Hex(canonicalJson(payload))
-          const updated = sink.execute({
-            type: 'session.discover',
-            commandId: `app-catalog:${sessionKey}:${current?.revSeq ?? 0}:${payloadSha256.slice(0, 16)}`,
-            actor: 'system',
-            scope: 'system',
-            at: row.ts,
-            payload,
-            payloadSha256
-          })
-          if (updated.kind === 'rejected') throw new Error(updated.reason)
+          registerAppCatalogSession(sink, row, { prior, current })
         }
         const kept = new Set(next.map(identityKey))
         for (const pending of pendingByRun.values()) {

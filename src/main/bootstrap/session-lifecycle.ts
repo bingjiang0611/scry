@@ -59,6 +59,7 @@ export interface SessionLifecycleDependencies {
     cwd: string
     change: { kind: 'rename'; title: string } | { kind: 'pin'; pinned: boolean } | { kind: 'archive'; archived: boolean }
     actor: string
+    catalogSession?: import('../app-store').AppSession
   }) => { status: 'recorded' | 'unavailable'; reason?: string } | Promise<{ status: 'recorded' | 'unavailable'; reason?: string }>
   warnSessionMetadata?: (message: string, error: unknown) => void
   publishDataUpdated: (event: AgentDataUpdated) => void

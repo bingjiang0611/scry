@@ -6,7 +6,7 @@ import { cleanupTempDirs, localSubscription, tempDir } from './host-process.fixt
 import { startTestDaemon } from './host-process.harness'
 import { createAppSessionStore } from '../main/app-store'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
-import { scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
+import { findNativeSession, scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
 
 afterEach(cleanupTempDirs)
 
@@ -18,6 +18,7 @@ describe('daemon session lifecycle', () => {
       const store = createAppSessionStore(daemon.userDataDir)
       for (const id of ['native-a', 'native-b']) {
         store.record({ providerId: 'codex', runtimeProvider: 'codex_cli', externalSessionId: id, cwd: daemon.workspace, prompt: `prompt ${id}` })
+        if (id === 'native-a') continue
         const payload = {
           sessionKey: scopedNativeSessionKey({ sessionId: id, provider: 'codex', profile: null, cwd: daemon.workspace }),
           provider: 'codex', profile: null, cwd: daemon.workspace,
@@ -35,9 +36,21 @@ describe('daemon session lifecycle', () => {
       expect((await daemon.localOp('sessionLifecycle', 'setSessionPinned', [ref('native-a'), true])).result).toBe(true)
       expect(sessions().find((session) => session.externalSessionId === 'native-a')).toMatchObject({ title: 'From the App' })
       expect(sessions().find((session) => session.externalSessionId === 'native-a')?.pinnedAt).toBeTypeOf('number')
+      expect(findNativeSession(daemon.host.orchestrationAuthority!.sink, {
+        sessionId: 'native-a', provider: 'codex', profile: null, cwd: daemon.workspace
+      })?.pinnedAt).toBeTypeOf('number')
       expect((await daemon.localOp('sessionLifecycle', 'setSessionPinned', [ref('native-a'), 'yes'])).error).toBe('无效的置顶请求')
 
       expect((await daemon.localOp('sessionLifecycle', 'setSessionArchived', [ref('native-a'), true])).result).toBe(true)
+      const projected = findNativeSession(daemon.host.orchestrationAuthority!.sink, {
+        sessionId: 'native-a', provider: 'codex', profile: null, cwd: daemon.workspace
+      })
+      expect(projected).toMatchObject({ title: 'From the App', pinnedAt: null })
+      expect(projected?.archivedAt).toBeTypeOf('number')
+      expect(sessions().find((session) => session.externalSessionId === 'native-a')?.pinnedAt).toBeUndefined()
+      expect(daemon.host.orchestrationAuthority!.sink.listEvents().map((event) => event.type)).toEqual(expect.arrayContaining([
+        'session.discovered', 'session.renamed', 'session.pinned', 'session.archived'
+      ]))
       const archived = (await daemon.localOp('sessionStore', 'listArchivedSessions', [])).result as Array<{ sessions: unknown[] }>
       expect(archived.flatMap((project) => project.sessions)).toHaveLength(1)
 

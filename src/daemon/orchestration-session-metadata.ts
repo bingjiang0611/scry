@@ -2,6 +2,8 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { findNativeSession } from '../host-runtime/orchestration/native-session-lookup'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
+import type { AppSession } from '../main/app-store'
+import { registerAppCatalogSession } from './orchestration-catalog-access'
 
 /**
  * D4: rename, pin and archive used to mutate the catalog file only. Nothing reached the projection,
@@ -18,6 +20,7 @@ export interface SessionMetadataRef {
   providerId: string
   agentProfileId?: string | undefined
   cwd: string
+  catalogSession?: AppSession
 }
 
 export interface SessionMetadataResult {
@@ -66,12 +69,24 @@ export function recordSessionMetadata(
   if (!sink) return { status: 'unavailable', reason: 'orchestration_unavailable' }
   if (sink.isWriteIndeterminate()) return { status: 'unavailable', reason: 'orchestration_write_indeterminate' }
   if (/^peer:[0-9a-f]{64}$/.test(input.actor)) sink.authorizeActor(input.actor)
-  const row = findNativeSession(sink, {
+  const identity = {
     sessionId: input.externalSessionId,
     provider: input.providerId,
     profile: input.agentProfileId ?? null,
     cwd: input.cwd
-  })
+  }
+  let row = findNativeSession(sink, identity)
+  if (!row && input.catalogSession) {
+    const catalog = input.catalogSession
+    const matches = catalog.providerId === input.providerId && catalog.agentProfileId === input.agentProfileId &&
+      catalog.cwd === input.cwd && (catalog.externalSessionId ?? catalog.sessionId) === input.externalSessionId
+    if (!matches) return { status: 'unavailable', reason: 'catalog_session_mismatch' }
+    try {
+      row = registerAppCatalogSession(sink, catalog)
+    } catch (error) {
+      return { status: 'unavailable', reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
   if (!row) return { status: 'unavailable', reason: 'session_not_found' }
   if (row.cwd === null) return { status: 'unavailable', reason: 'session_without_cwd' }
   const result = sink.execute(commandFor(row.sessionKey, row.cwd, input.change, input.actor, now))

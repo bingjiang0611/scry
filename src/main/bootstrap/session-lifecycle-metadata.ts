@@ -5,10 +5,10 @@ import { archiveSessionAndStop } from '../session-archive'
 import { LOCAL_USER_ACTOR } from '../../host-runtime/orchestration/types'
 
 /**
- * D4: rename, pin and archive change the catalog file. The authority records the same change as
- * an event, so the projection and every device see it, and the event names the caller. The
- * recording happens after the file write reported a change: the user's change already applied,
- * so a store that cannot write is reported rather than failing the call.
+ * D4: rename, pin and archive change the catalog file. The authority records the same change as an
+ * event first, so the projection and every device see it, and the event names the caller. The event
+ * carries the identity of a session the projection may not know yet, so the catalog row registers
+ * it. The file write follows a recorded event; a session without a catalog row cannot record.
  */
 export type SessionMetadataChange =
   | { kind: 'rename'; title: string }
@@ -31,6 +31,7 @@ export interface SessionMetadataDeps {
     cwd: string
     change: SessionMetadataChange
     actor: string
+    catalogSession?: import('../app-store').AppSession
   }) => { status: 'recorded' | 'unavailable'; reason?: string } | Promise<{ status: 'recorded' | 'unavailable'; reason?: string }>
 }
 
@@ -65,13 +66,17 @@ export function createSessionMetadataOps(deps: SessionMetadataDeps) {
       throw new Error('会话已归属统一对话或正在迁移，请从统一对话管理')
     }
     if (meta) {
+      const catalogSession = deps.appSessionStore().load().find((session) =>
+        session.providerId === ref.providerId && session.agentProfileId === ref.agentProfileId &&
+        session.cwd === ref.cwd && (session.externalSessionId ?? session.sessionId) === ref.externalSessionId)
       const recorded = await deps.recordSessionMetadata?.({
         externalSessionId: ref.externalSessionId,
         providerId: ref.providerId,
         agentProfileId: ref.agentProfileId,
         cwd: ref.cwd,
         change: meta.change,
-        actor: meta.actor
+        actor: meta.actor,
+        ...(catalogSession ? { catalogSession } : {})
       })
       if (recorded?.status !== 'recorded') {
         throw new Error(recorded?.reason ?? 'orchestration_unavailable')
