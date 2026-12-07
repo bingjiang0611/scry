@@ -155,38 +155,38 @@ export async function sendConversationMessage(
         : 'Provider 终态缺少可归属的接收回执或权威归档；不会自动重发' }
     await deps.store.settle(request.conversationId, runId, delivery, [], terminal.archive)
   }
-    /** C4: one retry, and only for a resume the classifier names, so the same message is never sent twice. */
-    const retryWithFreshSession = async (terminal: ConversationTerminal): Promise<void> => {
-      const detail = terminal.receipt?.status === 'not_sent' ? terminal.receipt.reason : undefined
-      const decision = decideResumeFallback({
-        providerId: request.providerId,
-        resumeSessionId: begun.turn.resumeSessionId,
-        alreadyFallback: options.freshSession === true,
-        detail
-      })
-      if (!decision.fallback) return
-      try {
-        // The failed attempt advanced the revision; the retry freezes its own plan on the current one.
-        const current = await deps.store.read(request.conversationId)
-        if (!current) return
-        // The dead session must not be offered again: retiring its binding is what makes the new
-        // one the conversation's only live native context.
-        const dead = current.bindings.find((candidate) =>
-          candidate.retiredReason === undefined && candidate.nativeSessionId !== undefined &&
-          candidate.nativeSessionId === begun.turn.resumeSessionId)
-        if (!dead) return
-        const retired = await deps.store.retireBinding(current.id, current.revision, dead.id, RESUME_FALLBACK_RETIRED)
-        await sendConversationMessage(sendContext, {
-          ...request,
-          expectedRevision: retired.revision,
-          commandId: resumeFallbackCommandId(request.commandId)
-        }, { freshSession: true, fallbackFrom: begun.turn.resumeSessionId ?? undefined })
-      } catch (error) {
-        // The failed attempt is already recorded as not sent, so this is a reported recovery gap,
-        // never a second copy of the user's message.
-        console.error('[scry] resume fallback could not start:', error)
-      }
+  /** C4: one retry, and only for a resume the classifier names, so the same message is never sent twice. */
+  const retryWithFreshSession = async (terminal: ConversationTerminal): Promise<void> => {
+    const detail = terminal.receipt?.status === 'not_sent' ? terminal.receipt.reason : undefined
+    const decision = decideResumeFallback({
+      providerId: request.providerId,
+      resumeSessionId: begun.turn.resumeSessionId,
+      alreadyFallback: options.freshSession === true,
+      detail
+    })
+    if (!decision.fallback) return
+    try {
+      // The failed attempt advanced the revision; the retry freezes its own plan on the current one.
+      const current = await deps.store.read(request.conversationId)
+      if (!current) return
+      // The dead session must not be offered again: retiring its binding is what makes the new
+      // one the conversation's only live native context.
+      const dead = current.bindings.find((candidate) =>
+        candidate.retiredReason === undefined && candidate.nativeSessionId !== undefined &&
+        candidate.nativeSessionId === begun.turn.resumeSessionId)
+      if (!dead) return
+      const retired = await deps.store.retireBinding(current.id, current.revision, dead.id, RESUME_FALLBACK_RETIRED)
+      await sendConversationMessage(sendContext, {
+        ...request,
+        expectedRevision: retired.revision,
+        commandId: resumeFallbackCommandId(request.commandId)
+      }, { freshSession: true, fallbackFrom: begun.turn.resumeSessionId ?? undefined })
+    } catch (error) {
+      // The failed attempt is already recorded as not sent, so this is a reported recovery gap,
+      // never a second copy of the user's message.
+      console.error('[scry] resume fallback could not start:', error)
     }
+  }
   try {
     if (prepared.reader) reader = await openConversationHistoryReader(prepared.reader)
     const started = await deps.startAppRun({
