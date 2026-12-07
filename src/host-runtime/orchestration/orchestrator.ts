@@ -407,6 +407,10 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
     case 'session.restore':
       return decideSessionMetadata(cmd, view)
 
+    // Deletion is executed by EventSink because tombstone, redaction and receipt share one transaction.
+    case 'session.delete':
+      return stickyReject(cmd, 'invalid_target', { writeReceipt: false })
+
     case 'session.discover':
     case 'session.withdraw':
       return decideCatalogChange(cmd, view)

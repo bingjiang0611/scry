@@ -101,7 +101,7 @@ it('withdraws an external-only catalog row even when discovery was not its first
     }).kind).toBe('accepted')
     const discovered = {
       sessionKey, provider: 'claude', cwd: '/tmp/workspace',
-      catalog: { nativeSessionId: '43a699f3-f027-4e92-970e-021772d5d7b8', projectCwd: null, preview: null }
+      catalog: { nativeSessionId: '43a699f3-f027-4e92-970e-021772d5d7b8', projectCwd: null, runtimeProvider: null, preview: null }
     }
     expect(sink.execute({
       type: 'session.discover', commandId: 'catalog-scan:external-only:1', actor: 'system', scope: 'system', at: 2,

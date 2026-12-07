@@ -56,7 +56,7 @@ export interface DaemonLocalEndpointDeps {
       cwd: string
       change: { kind: 'rename'; title: string } | { kind: 'pin'; pinned: boolean } | { kind: 'archive'; archived: boolean }
       actor: string
-    }) => unknown
+    }) => { status: 'recorded' | 'unavailable'; reason?: string }
   } | undefined
   links?: DaemonSessionLinks
   subscribe?: NonNullable<import('../../main/remote/host-local-ops').LocalEndpointHandlers['subscribe']>

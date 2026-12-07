@@ -43,6 +43,32 @@ it('B3: binding a fresh native session allocates a distinct App session key', ()
   }
 })
 
+it('B3: immediate and queued resumes of the same native session share one App key', async () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-app-queue-key-'))
+  const workspace = join(userDataDir, 'workspace')
+  mkdirSync(workspace, { recursive: true })
+  const cwd = realpathSync(workspace)
+  const sink = EventSink.open({ userDataDir, checkpointIntervalMs: 0 })
+  const engine = new AuthorityEngine({ sink, leaseOwner: 'daemon:test' })
+  try {
+    const nativeSessionId = 'native-queued-session'
+    const detail = (prompt: string) => JSON.stringify({ providerId: 'codex', cwd, prompt, resume: nativeSessionId })
+    const head = await engine.submitAsync({
+      peerCertSHA256: PEER, grantScope: 'remote', commandId: 'resume-head', detail: detail('head')
+    })
+    const queued = await engine.submitAsync({
+      peerCertSHA256: PEER, grantScope: 'remote', commandId: 'resume-queued', detail: detail('queued'), claimMode: 'queued'
+    })
+    expect(head.kind).toBe('accepted')
+    expect(queued.kind).toBe('accepted')
+    if (head.kind !== 'accepted' || queued.kind !== 'accepted') return
+    expect(sink.getRun(head.runId)?.sessionKey).toBe(sink.getRun(queued.runId)?.sessionKey)
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
 it('B3: a resume intent resolves a native id to a distinct App session key', async () => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'scry-app-resume-key-'))
   const workspace = join(userDataDir, 'workspace')
