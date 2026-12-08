@@ -35,22 +35,24 @@ async function readHostAfterShutdown(userData, runId) {
     const runs = db.prepare('SELECT run_id, lifecycle FROM orch_p_run').all()
     const cursorRows = db.prepare('SELECT provider, native_session_id, synced_through_ordinal FROM orch_handoff_cursor').all()
     const sessions = db.prepare('SELECT session_key, conversation_id, catalog FROM orch_p_session').all()
+    const providerSessions = db.prepare('SELECT provider, key, native_session_id, opened_at, released_at, release_reason, generation FROM orch_provider_session').all()
     db.close()
-    console.log(JSON.stringify({ runs, cursorRows, sessions }))
+    console.log(JSON.stringify({ runs, cursorRows, sessions, providerSessions }))
   `
   const run = spawn(electron, ['-e', source], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
   let out = ''
   run.stdout.on('data', (chunk) => { out += chunk.toString('utf8') })
   const code = await new Promise((resolve) => run.once('exit', resolve))
-  if (code !== 0) return { cursorRows: [], sessions: [] }
+  if (code !== 0) return { cursorRows: [], sessions: [], providerSessions: [] }
   try {
     const read = JSON.parse(out.trim().split('\n').pop())
     return {
       discardedLifecycle: read.runs.find((entry) => entry.run_id === runId)?.lifecycle,
       cursorRows: read.cursorRows,
-      sessions: read.sessions.map((entry) => ({ sessionKey: entry.session_key, conversationId: entry.conversation_id, hasCatalog: entry.catalog !== null }))
+      sessions: read.sessions.map((entry) => ({ sessionKey: entry.session_key, conversationId: entry.conversation_id, hasCatalog: entry.catalog !== null })),
+      providerSessions: read.providerSessions ?? []
     }
-  } catch { return { cursorRows: [], sessions: [] } }
+  } catch { return { cursorRows: [], sessions: [], providerSessions: [] } }
 }
 
 async function exercise(window, cwd, provider) {
@@ -123,6 +125,8 @@ async function exercise(window, cwd, provider) {
   await waitFor(`() => document.querySelector('.conversation-chat')?.dataset.conversationId === ${JSON.stringify(created.id)}`,
     'conversation open in the chat view', 30_000)
 
+  // 注册表里这段会话必须在此之前打开：这一轮开始的时间就是那条边界。
+  const firstTurnAt = Date.now()
   const first = await runTurn('REWIND_FIRST_4A1', created.id)
   // The passphrase lives in the turn that will be discarded: if the Provider still answered from it, the
   // follow-up question would repeat the code.
@@ -144,6 +148,8 @@ async function exercise(window, cwd, provider) {
   const dialog = await js(`document.querySelector(${JSON.stringify(dialogSelector)}).innerText`)
   // 文案必须说清代价：作废之后的排队消息、交接进度退回、工作树不动。
   assert.ok(/排队消息/.test(dialog) && /工作树/.test(dialog), `confirmation copy is not explicit: ${dialog}`)
+  // 回退之前的时间点：注册表里那个持有线程的会话必须在这之前就打开过。
+  const beforeRewindAt = Date.now()
   const confirmed = await js(`(() => {
     const node = [...document.querySelectorAll(${JSON.stringify(`${dialogSelector} button`)})]
       .find(candidate => candidate.innerText.includes('确认倒回'))
@@ -191,6 +197,8 @@ async function exercise(window, cwd, provider) {
   assert.ok(asked !== null && asked.length > 0, 'the Provider wrote no answer, so its memory is unknown')
   assert.equal(asked.includes('ALPHA-7781'), false, `the Provider still remembers the discarded turn: ${asked}`)
   return {
+    beforeRewindAt,
+    nativeSessionId: nativeSessionId ?? null,
     cursorAfterRewind,
     providerForgotDiscardedTurn: !asked.includes('ALPHA-7781'),
     askedAnswer: asked.slice(0, 200),
@@ -261,6 +269,7 @@ try {
     summary.steps.push('真实界面入口弹出确认并回执「已倒回」')
     summary.steps.push('倒回后同一会话的下一轮结算，轮次序号仍递增')
     summary.steps.push('被丢弃的一轮从 App 读数里消失，再问口令时 Provider 已经不知道')
+    if (summary.sameProcessForRewind) summary.steps.push('回退发生在注册表里同一个会话（同一 generation、同一 opened_at，期间未被释放）')
   }
   // 产品自己的读通道在倒回之后看到什么，就记什么：新会话里没有交接游标行时它如实答 resolved:false。
   summary.cursor = summary.result?.cursorAfterRewind ?? null
@@ -270,8 +279,16 @@ try {
   summary.discardedLifecycle = hostEvidence.discardedLifecycle ?? null
   summary.cursorRows = hostEvidence.cursorRows
   summary.sessions = hostEvidence.sessions
+  // 回退必须走注册表里那个已经持有线程的进程：承载这个原生会话只有一行，它在倒回之前就打开、
+  // 到验收结束都没被释放。换一个进程会另写一行，或在同一行上把 opened_at 推后。
+  const codexSessions = hostEvidence.providerSessions.filter((row) => row.provider === 'codex')
+  summary.registry = codexSessions
+  const nativeId = summary.result?.nativeSessionId ?? null
+  const carrier = nativeId ? codexSessions.filter((row) => row.native_session_id === nativeId) : []
+  summary.sameProcessForRewind = carrier.length === 1 && carrier[0].released_at === null &&
+    summary.result?.beforeRewindAt !== undefined && carrier[0].opened_at <= summary.result.beforeRewindAt
   if (exitCode === 0 && summary.result?.rewoundOrdinal === 2 && summary.discardedLifecycle === 'rolled_back' &&
-      summary.result?.providerForgotDiscardedTurn === true) {
+      summary.result?.providerForgotDiscardedTurn === true && summary.sameProcessForRewind === true) {
     summary.status = 'passed'
     console.log(`REWIND_SMOKE=passed ${JSON.stringify(summary)}`)
   } else {
