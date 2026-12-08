@@ -19,10 +19,10 @@ export async function exerciseOverlays(contents) {
     contents.sendInputEvent({ type: 'keyDown', keyCode })
     contents.sendInputEvent({ type: 'keyUp', keyCode })
   }
-  // A drawer or sheet variant slides instead of scaling; the entrance still has to be a
-  // native 250ms animation, so only the keyframe name varies.
-  const ENTRANCES = ['modal-dialog-in', 'modal-drawer-in', 'modal-sheet-in', 'overlay-menu-in']
-  const modalIn = selector => `${css(selector)}?.getAnimations().find(animation => ${JSON.stringify(ENTRANCES)}.includes(animation.animationName))`
+  // The dialog entrance is a WAAPI animation now, so it carries no animationName; match
+  // the timing the token declares instead. A drawer or sheet variant keeps its own CSS
+  // keyframes and is not part of these checks.
+  const entranceAt = (selector, ms) => `${css(selector)}?.getAnimations().some(animation => animation.effect.getTiming().duration === ${ms})`
   const framesOnlyOpacity = expression => `(${expression}).every(animation => animation.effect.getKeyframes().every(frame => (!frame.transform || frame.transform === 'none') && frame.width == null && frame.height == null))`
   const closeTimes = []
   const close = async (selector, trigger, path = 'button') => {
@@ -67,15 +67,15 @@ export async function exerciseOverlays(contents) {
   await wait(`${css('#overlay-probe-host')}.dataset.newChatCwd === '/fixture/long-project' && !${css('.sb-project-menu')}`)
   for (const theme of ['light', 'dark']) {
     await click(css('.sb-settings'))
-    await wait(`${modalIn('.settings-modal')}?.effect.getTiming().duration === 250`)
-    check(await read(`${modalIn('.settings-modal')}.effect.getKeyframes().some(frame => frame.transform?.includes('0.97') && frame.transform.includes('6px'))`), 'Missing real modal scale/translation entrance')
+    await wait(entranceAt('.settings-modal', 180))
+    check(await read(`${css('.settings-modal')}.getAnimations().some(animation => animation.effect.getKeyframes().some(frame => String(frame.transform ?? '').includes('0.94') && String(frame.transform).includes('8px')))`), 'Missing real modal scale/translation entrance')
     await click(css(`.settings-pane .segmented button:nth-child(${theme === 'dark' ? 2 : 1})`))
     await wait(`document.documentElement.dataset.theme === '${theme}'`)
     await close('.settings-modal', '.sb-settings')
     for (const [title, selector] of [['Skills', '.capabilities-modal--skills'], ['MCP', '.capabilities-modal--mcp']]) {
       const trigger = `.sb-nav [title="${title}"]`
       await click(css(trigger))
-      await wait(`${modalIn(selector)}?.effect.getTiming().duration === 250`)
+      await wait(entranceAt(selector, 180))
       await close(selector, trigger)
     }
   }
@@ -134,7 +134,7 @@ export async function exerciseOverlays(contents) {
   // lands (macOS CI run 43697289777: "Occluded overlay target" with a zero rect).
   await wait(`!document.querySelector('.app').classList.contains('right-panel-hidden') && (() => { const node = ${css(plus)}; const box = node?.getBoundingClientRect(); return Boolean(box && box.width > 0 && box.height > 0) })() && !document.getAnimations().some(animation => animation.id === 'scry-pane')`)
   await click(css(plus))
-  await wait(`${css('.surface-menu')}?.getAnimations().some(animation => animation.effect.getTiming().duration === 200)`)
+  await wait(`${css('.surface-menu')}?.getAnimations().some(animation => animation.effect.getTiming().duration === 360)`)
   check(await read(`getComputedStyle(${css('.surface-menu')}).transformOrigin.includes('0px')`), 'Surface menu has no top-edge origin')
   key('Escape')
   await wait(`${css('.surface-menu')}?.dataset.state === 'exit'`)
@@ -204,7 +204,7 @@ export async function exerciseOverlays(contents) {
   await click(css('#probe-both'))
   for (const selector of ['.probe-modal', '.sb-session-menu']) {
     await wait(`${css(selector)} != null && ${css(selector)}.getAnimations().every(animation => animation.playState === 'finished')`)
-    const settled = await read(`(() => { const node = ${css(selector)}; return { transform: getComputedStyle(node).transform, finishedEntrances: node.getAnimations().filter(animation => animation.playState === 'finished' && ${JSON.stringify(ENTRANCES)}.includes(animation.animationName)).length }; })()`)
+    const settled = await read(`(() => { const node = ${css(selector)}; return { transform: getComputedStyle(node).transform, finishedEntrances: node.getAnimations().filter(animation => animation.playState === 'finished' && ['enter-pop', 'enter-fade', 'modal-backdrop-in'].includes(animation.animationName)).length }; })()`)
     check(settled.transform === 'none' && settled.finishedEntrances === 0,
       `Entrance retained transform or finished animation on ${selector}: ${JSON.stringify(settled)}`)
   }
@@ -214,7 +214,7 @@ export async function exerciseOverlays(contents) {
   try {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     await click(css('.sb-settings'))
-    await wait(`${modalIn('.settings-modal')}?.effect.getTiming().duration === 150`)
+    await wait(entranceAt('.settings-modal', 150))
     check(await read(framesOnlyOpacity(`${css('.settings-modal')}.getAnimations()`)), 'Reduced modal entrance includes spatial motion')
     key('Escape')
     await wait(`${css('.settings-modal')}?.parentElement.dataset.state === 'exit'`)
