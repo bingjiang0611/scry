@@ -28,7 +28,7 @@ import { animatePaneChange, cancelPaneMotion } from './pane-motion'
 export function useAppView(context: AppViewContext) {
   const { setTheme, setShowSkills, setShowMcp, refreshProviderCatalogs,
     view, viewRef, setView, cwd, setCwd, activeSessionId, selectSessionId, session, integrations, sessionLoading, composerSubmitting,
-    switchingAgentRef, setSwitchingAgent, setComposerError, draftAttachments, queuedPrompts, draftKey, draftStore, setInput,
+    switchingAgentRef, setSwitchingAgent, setComposerError, draftAttachments, queuedCount, draftKey, draftStore, setInput,
     releaseDraft, selectedProviderSessionId, sessionSelectionSeqRef, sessionNavigationSeqRef, activeSessionIdRef, cwdRef, setSessionDrafts, migrateRightSurface,
     loadProjects, projects, recent, chooseFolder, removeRecentFolder, confirmWorkspaceTransition, logicalConversation, conversationProjection,
     sessionEvidenceGap, setConversationError, setConversationAgent, setLogicalConversation, remoteWorkspaceDirty, setRemoteWorkspaceDirty,
@@ -142,7 +142,7 @@ export function useAppView(context: AppViewContext) {
     if (!activeSessionId && session.turns.length === 0) { integrations.setSelectedId(agentId); return }
     if (agentId === integrations.selectedId) return
     if (!cwd || !activeSessionId) { setComposerError('此轮缺少原生会话标识，无法安全交接；请先新建对话'); return }
-    if (draftAttachments.length || queuedPrompts.length) { setComposerError('请先处理附件或待发送队列；切换不会丢弃它们'); return }
+    if (draftAttachments.length || queuedCount > 0) { setComposerError('请先处理附件或待发送队列；切换不会丢弃它们'); return }
     const sourceKey = draftKey
     const sourceSessionId = activeSessionId
     const sourceCwd = cwd

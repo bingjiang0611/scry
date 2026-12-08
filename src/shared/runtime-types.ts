@@ -177,6 +177,8 @@ export interface AgentStartRequest {
   model?: AgentModelRef
   effort?: string
   permissionMode?: AgentPermissionMode
+  dispatchMode?: 'immediate' | 'queue'
+  queueBehindRunId?: string
 }
 export type AgentSteerCapability =
   | { status: 'available'; attachments: boolean }

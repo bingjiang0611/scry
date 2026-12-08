@@ -1,5 +1,6 @@
 import type { ReactNode, RefObject } from 'react'
 import type { HostQueueState } from '../../hooks/useHostQueue'
+import type { HostQueueActions } from './HostQueuePanel'
 import type { TraceEvent, SlashCmd, TurnDiffSnapshot } from '@shared/trace'
 import type {
   AgentModelRef,
@@ -7,17 +8,16 @@ import type {
   AgentQuestionRequest,
   AgentQuestionResponse,
   AgentRunControlCatalog,
-  AgentSteerCapability,
   AgentRunControls,
   AgentStopState
 } from '@shared/runtime'
 import type { DetectedAgent } from '../../env'
 import type { Turn } from '../../format'
-import type { DraftAttachment, QueuedPrompt } from '../../App'
+import type { DraftAttachment } from '../../App'
+import type { RemoteQueuedPrompt } from '../../remote-prompt-queue'
 import type { WorkspaceFileTarget } from '../../workspace-links'
 import type { SessionHistoryWindow, TraceLiveHealth } from '../../hooks/useAgentSession'
 import type { ComposerDraftStore } from '../../composer-drafts'
-import type { RendererSteerEvidence } from '../../steer'
 import type { StopRequest } from '../../run-stop-status'
 import type { WorkspacePrepareProgress } from '@shared/workspace-selection'
 import type { AgentInputAttachment } from '@shared/runtime'
@@ -58,10 +58,16 @@ export interface ChatViewProps {
   sessionLoading?: boolean
   transcriptPending?: boolean
   sessionCacheVisible?: boolean
-  /** D1: the host's queue for this session; the composer shows it above its own queue. */
+  /** D1: the host's queue for this session; the composer shows it instead of any window-local list. */
   hostQueue?: HostQueueState
   /** D1: the release action for a held entry; absent means the panel stays read-only. */
   hostQueueRelease?: { releasingRunId: string | null; releaseError: string | null; release: (runId: string) => void }
+  hostQueueActions?: HostQueueActions
+  /** D1: the host queue entry whose text is in the composer. */
+  editingQueuedRunId?: string | null
+  onCancelQueuedRunEdit?: () => void
+  /** The live run's own answer about steering, when it cannot steer at all. */
+  steerBlockedReason?: string | null
   /** C4: the restart offer for this session and the press that continues it once. */
   restartContinue?: import('../../hooks/useHostQueue').RestartContinueState
   sessionEvidenceGap?: { status: 'unavailable' | 'empty' | 'error'; detail: string; title?: string; retry?: () => void; retrying?: boolean } | null
@@ -69,11 +75,12 @@ export interface ChatViewProps {
   busy: boolean
   queueWhileBusy?: boolean
   draftAttachments: DraftAttachment[]
-  queuedPrompts: QueuedPrompt[]
-  steerCapability?: AgentSteerCapability | null
-  steerEvidenceByMessageId?: ReadonlyMap<string, RendererSteerEvidence>
-  steerInFlightMessageIds?: ReadonlySet<string>
-  onSteerQueuedPrompt?: (messageId: string) => void
+  /**
+   * The desktop-remote client keeps its own outbox queue, which this surface only displays: its
+   * entries are intents for another machine, so the host queue of this window is not its truth.
+   */
+  queuedPrompts?: readonly RemoteQueuedPrompt[]
+  /** The desktop-remote entry being edited; the host queue uses `editingQueuedRunId` instead. */
   editingQueuedId?: string | null
   movedQueuedId?: string | null
   onEditQueuedPrompt?: (messageId: string) => void
@@ -113,7 +120,7 @@ export interface ChatViewProps {
   onPasteImages: (files: File[]) => void
   onPasteClipboardImage: () => void
   onRemoveDraftAttachment: (id: string) => void
-  onRemoveQueuedPrompt: (messageId: string) => void
+  onRemoveQueuedPrompt?: (messageId: string) => void
   onSelectAgent: (agentId: string) => void
   onOpenRunControls?: (menu: RunControlMenu) => void
   onAddPiAgent?: () => void

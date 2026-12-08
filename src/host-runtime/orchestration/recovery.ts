@@ -31,6 +31,8 @@ export interface RecoverOrchestrationSummary {
   voidedProcessBoundEffects: number
   requeuedReplayableEffects: number
   failedUnknownEffects: number
+  /** D1: holds whose steer answer never arrived before the restart, now `unknown`. */
+  recoveredPendingSteers: number
 }
 
 export function recoverOrchestrationOnStartup(
@@ -49,7 +51,8 @@ export function recoverOrchestrationOnStartup(
     closedOpenQuestions: 0,
     voidedProcessBoundEffects: 0,
     requeuedReplayableEffects: 0,
-    failedUnknownEffects: 0
+    failedUnknownEffects: 0,
+    recoveredPendingSteers: 0
   }
 
   sink.runInBatchTransaction(() => {
@@ -101,6 +104,25 @@ export function recoverOrchestrationOnStartup(
         payload,
         payloadSha256: sha256Hex(canonicalJson(payload))
       })
+    }
+
+    // D1: a steer that was in flight when the process died may already have reached the Provider, so
+    // its entry must not go back to the queue. `unknown` keeps it held for the user to decide.
+    const pendingSteers = sink.handle.db
+      .prepare("SELECT run_id AS runId FROM orch_p_run WHERE queue_steer_state = 'pending'")
+      .all() as Array<{ runId: string }>
+    for (const held of pendingSteers) {
+      const payload = { runId: held.runId, messageId: 'recovered', outcome: 'unknown' as const, reason: 'host_restarted' }
+      sink.execute({
+        type: 'run.queue_steer_result',
+        commandId: `queue-steer-recovered:${held.runId}`,
+        actor: 'system',
+        scope: 'system',
+        at: now,
+        payload,
+        payloadSha256: sha256Hex(canonicalJson(payload))
+      })
+      summary.recoveredPendingSteers += 1
     }
 
     for (const row of sink.listOutbox()) {

@@ -1,6 +1,10 @@
 import Foundation
 import RemoteTransport
 
+/// D6: a detail-cursor read the host could not answer. The window stays as it was; nothing is
+/// invented for the missing page.
+enum RemoteHistoryRefusal: Error { case detailCursorUnavailable }
+
 extension RemoteRunStore {
   // Transport trouble clears quickly; a host contract mismatch cannot succeed
   // until the Mac is updated, so it is remembered for longer instead of
@@ -77,6 +81,7 @@ extension RemoteRunStore {
     let identity = SessionIdentity.opened(providerId: providerId, agentProfileId: agentProfileId, cwd: cwd, externalSessionId: externalSessionId, scope: targetScope)
     let requestConnectionRevision = connectionSuccessRevision
     let requestGeneration = generation
+    let cursor = historyDetailCursor
     historyRequestGeneration += 1
     let request = historyRequestGeneration
     let key = RemoteHistoryCache.key(connection: connection, target: targetScope, providerId: providerId, cwd: cwd, sessionId: externalSessionId, agentProfileId: agentProfileId)
@@ -89,10 +94,24 @@ extension RemoteRunStore {
       }
       let epoch = await self.historyDisk.epoch
       do {
-        let page = try await RemoteRunClient(connection: connection, executionTarget: targetScope?.targetBinding).withHistoryConnection { reader in
+        // D6: page by the host's detail cursor when it gave us one; the archive offset is the fallback
+      // for a window that has none.
+      let client = RemoteRunClient(connection: connection, executionTarget: targetScope?.targetBinding)
+      let read: (page: G0Transport.RunHistoryTurnsPage, nextCursor: String?)
+      if let cursor {
+        guard let detail = try await client.historyDetailPage(providerId: providerId, cwd: cwd,
+            externalSessionId: externalSessionId, detailCursor: cursor, agentProfileId: agentProfileId) else {
+          throw RemoteHistoryRefusal.detailCursorUnavailable
+        }
+        read = detail
+      } else {
+        let page = try await client.withHistoryConnection { reader in
           try await reader.turnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId,
             before: window.offset, limit: 3, snapshot: window.snapshot, agentProfileId: agentProfileId)
         }
+        read = (page, nil)
+      }
+      let page = read.page
         guard !Task.isCancelled, self.isCurrent(requestGeneration, identity: identity),
               self.loadConnection() == connection, self.historyRequestGeneration == request else { return }
         self.recordSuccess()
@@ -106,6 +125,10 @@ extension RemoteRunStore {
           totalTurns: window.totalTurns, hasOlder: page.hasOlder, snapshot: window.snapshot,
           source: window.source, completeness: complete ? "complete" : "partial",
           sourceWarning: window.sourceWarning ?? page.sourceWarning)
+        if let next = read.nextCursor {
+          // D6: the next older page is the host's cursor, not arithmetic on the archive offset.
+          self.historyDetailCursor = next
+        }
         self.showHistoryWindow(combined, key: key, cached: false, fetchedAt: Date())
         do {
           let saved = try await self.historyDisk.writeWindow(combined, key: key, epoch: epoch)

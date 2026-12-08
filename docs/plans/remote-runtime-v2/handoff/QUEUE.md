@@ -42,3 +42,4 @@
 | W21 | 机器管理第一版：侧栏「机器」入口、连接管理并入、各机 CPU/内存/磁盘（与 W20 并行） | 维护者本机独立执行方 | main | 不碰 W20 的文件；推 `feat/machines-v1` | [tasks/W21-machines-v1.md](tasks/W21-machines-v1.md) |
 | W22 | 分析页：LLM 性能与成本合并为一页，修正统计口径与空值 | 维护者本机独立执行方 | main | 推 `feat/analytics-merge`；不碰 W20 文件 | [tasks/W22-analytics-merge.md](tasks/W22-analytics-merge.md) |
 | W20b | W20 核验返修：4 阻塞（outbox 队头阻塞、排队条目重启后丢失、Qoder 串话、Antigravity 杀进程）+ 10 应修 | W20 执行方 | W20（`3016f037`） | 修完才能合入 main | [tasks/W20b-review-fixes.md](tasks/W20b-review-fixes.md) |
+| W28 | 按 t3code `ca5da011` 对齐 Orchestration V2（Claude 相关项除外）：A 编排核心、B Provider 会话层、C 会话视图与远程 | 维护者本机三个执行方并行 | exec/W25 `ceefc58`（#275 合入后改为 main） | 不合并，等维护者 | [tasks/W28-v2-align-ca5da011.md](tasks/W28-v2-align-ca5da011.md) |

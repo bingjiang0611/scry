@@ -219,6 +219,7 @@ export interface DesktopRemoteSubmit {
   effort?: string
   permissionMode?: AgentPermissionMode
   workspace?: WorkspaceStartSelection
+  mode?: 'queue'
 }
 export interface DesktopRemoteIntentOrigin {
   phonePeerFingerprint: string

@@ -1,5 +1,6 @@
 import type { Evidence } from '../shared/turn-record-contracts'
 import { writeBackConversationRun, type RecorderTerminalEvidence } from '../host-runtime/orchestration/recovery'
+import { recordHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 
 export interface TerminalSettlementWrites {
   /** `run.provider_settled`: the Provider process ended; recorder evidence may not exist yet. */
@@ -100,6 +101,43 @@ export interface AuthorityTerminalHandlerDeps {
   onTerminalRecorded?: (runId: string) => void
 }
 
+/**
+ * D1: a session's queued entries wait for the head. When the head ends there is no other event that
+ * drains them — a stop pumps before its own terminal is recorded — so the dispatcher is woken here.
+ * The query is the projection's, so a session with nothing waiting costs one indexed read.
+ */
+export function pumpQueueAfterTerminal(
+  sink: { getRun(runId: string): { sessionKey: string | null } | undefined; handle: { db: { prepare(sql: string): { get(...params: unknown[]): unknown } } } },
+  runId: string,
+  pump?: () => void
+): boolean {
+  const sessionKey = sink.getRun(runId)?.sessionKey
+  const waiting = sessionKey
+    ? sink.handle.db.prepare("SELECT 1 AS one FROM orch_p_run WHERE session_key = ? AND lifecycle = 'queued' LIMIT 1").get(sessionKey)
+    : undefined
+  if (!waiting) return false
+  pump?.()
+  return true
+}
+
+/**
+ * The writes a recorded terminal owes: the conversation turn is concluded, the handoff cursor moves to
+ * what the Provider session now holds, and a queue that was waiting behind the ended run is woken.
+ */
+export function terminalRecordedSequence(input: {
+  sink: Parameters<typeof terminalHandoffCursor>[0]['sink']
+  conversationStore: Parameters<typeof terminalConversationWriteback>[0]['conversationStore']
+  pumpDispatcher?: () => void
+}): (runId: string) => void {
+  const writeback = terminalConversationWriteback({ sink: input.sink, conversationStore: input.conversationStore })
+  const cursor = terminalHandoffCursor({ sink: input.sink })
+  return (runId) => {
+    writeback(runId)
+    cursor(runId)
+    pumpQueueAfterTerminal(input.sink(), runId, input.pumpDispatcher)
+  }
+}
+
 /** Wires the live-run terminal sequence for the daemon authority hooks. */
 export function createAuthorityRunTerminalHandler(
   deps: AuthorityTerminalHandlerDeps
@@ -155,6 +193,36 @@ export function createAuthorityRunTerminalHandler(
  * D4/B1: concluding the conversation turn of a finished run. Exported as a factory so the authority's
  * terminal wiring stays one line and the failure handling lives with the write.
  */
+/**
+ * F: a finished run is now part of what its Provider session holds, so the handoff cursor moves to
+ * that turn's ordinal. The identity comes from the projection, not from a pool row: the run knows its
+ * session key, the session projection carries the Provider's native id.
+ */
+export function terminalHandoffCursor(input: {
+  sink: () => Parameters<typeof writeBackConversationRun>[0]['sink']
+}): (runId: string) => void {
+  return (runId) => {
+    try {
+      const sink = input.sink()
+      const run = sink.getRun(runId)
+      const turn = sink.getTurnByRunId(runId)
+      if (!run?.sessionKey || !run.provider || !turn) return
+      const session = sink.getSession(run.sessionKey)
+      const nativeSessionId = session?.catalog?.nativeSessionId
+      if (!nativeSessionId) return
+      recordHandoffSynced(sink.handle.db, {
+        provider: run.provider,
+        nativeSessionId,
+        sessionKey: run.sessionKey,
+        syncedThroughOrdinal: turn.ordinal
+      })
+    } catch (error) {
+      // A cursor that did not move costs a larger handoff; it must never fail a terminal write.
+      console.warn('[scry] handoff cursor update failed:', error)
+    }
+  }
+}
+
 export function terminalConversationWriteback(input: {
   sink: () => Parameters<typeof writeBackConversationRun>[0]['sink']
   conversationStore: () => Parameters<typeof writeBackConversationRun>[0]['conversationStore']

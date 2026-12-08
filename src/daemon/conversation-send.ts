@@ -6,7 +6,7 @@ import { localOpCaller } from '../main/remote/host-local-ops'
 
 
 export interface DaemonConversationSendDeps {
-  submit(peer: string, input: { intentId: string; detail: string }): { runId: string; seq?: number }
+  submit(peer: string, input: { intentId: string; detail: string; mode?: 'immediate' | 'queue' }): { runId: string; seq?: number }
   liveLedgerRunId(runId: string): string | undefined
 }
 
@@ -27,7 +27,7 @@ export function createDaemonConversationSend(deps: DaemonConversationSendDeps) {
       return launches.start(request, options.managedConversation, (intentId, detail) => {
         const peer = localOpCaller()
         if (!peer) throw new Error('conversation_send_caller_unknown')
-        const receipt = deps.submit(peer, { intentId, detail })
+        const receipt = deps.submit(peer, { intentId, detail, ...(request.dispatchMode ? { mode: request.dispatchMode } : {}) })
         return { runId: receipt.runId, ...(receipt.seq !== undefined ? { seq: receipt.seq } : {}) }
       })
     },

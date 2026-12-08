@@ -83,12 +83,32 @@ extension G0Transport {
 
   static func subscribedHistory(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String,
                                 externalSessionId: String, agentProfileId: String?) async throws -> RunHistoryTurnsPage? {
+    try await subscribedHistoryFirstPage(endpoint: endpoint, identity: identity, providerId: providerId, cwd: cwd,
+                                         externalSessionId: externalSessionId, agentProfileId: agentProfileId)?.page
+  }
+
+  /// D6: the newest detail page plus the cursor that reads the page older than it.
+  static func subscribedHistoryFirstPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String,
+                                         externalSessionId: String, agentProfileId: String?) async throws -> SubscriptionDetailPage? {
     let (state, host) = try await subscription(endpoint: endpoint, identity: identity)
     let status = try await state.observe(endpoint: endpoint, identity: identity, hostId: host)
     guard let session = status.session(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, agentProfileId: agentProfileId) else {
       return nil
     }
-    return try await state.detail(endpoint: endpoint, identity: identity, hostId: host, session: session, waitMs: 0, latest: true)
+    return try await state.detailPage(endpoint: endpoint, identity: identity, hostId: host, session: session,
+                                      waitMs: 0, latest: true, detailCursor: nil)
+  }
+
+  /// D6: an older detail page by the host's own cursor. The newest page a session holds is not
+  /// replaced, so the caller keeps its window and only appends what it asked for.
+  static func subscribedHistoryPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String,
+                                    externalSessionId: String, agentProfileId: String?, detailCursor: String) async throws -> SubscriptionDetailPage? {
+    let (state, host) = try await subscription(endpoint: endpoint, identity: identity)
+    let status = try await state.observe(endpoint: endpoint, identity: identity, hostId: host)
+    guard let session = status.session(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId,
+                                       agentProfileId: agentProfileId) else { return nil }
+    return try await state.detailPage(endpoint: endpoint, identity: identity, hostId: host, session: session,
+                                      waitMs: 0, latest: false, detailCursor: detailCursor)
   }
 
   static func subscribedWatch(endpoint: RelayEndpoint, identity: G0ProbeIdentity, state: DeviceSubscriptionState,

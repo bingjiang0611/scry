@@ -205,7 +205,7 @@
 }
 .queue-item {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto auto auto 28px;
+  grid-template-columns: 34px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
   min-height: 36px;
@@ -391,9 +391,14 @@
   opacity: .6;
 }
 /* 编辑中的行没有行内动作：内容正在输入框里改，再给 Steer/移除就是两个真相。 */
+.queue-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
 .queue-edit-cancel {
-  grid-column: 4 / -1;
-  justify-self: end;
   min-height: 26px;
   padding: 0 8px;
   border: 1px solid var(--accent-line);

@@ -15,7 +15,17 @@ export interface HostQueueRow {
   queueHeld?: boolean
   intentSeq?: number | null
   promptPreview?: string | null
+  promptText?: string | null
+  attachmentCount?: number | null
+  steerState?: 'pending' | 'unknown' | null
+  steerEvidence?: HostSteerEvidence | null
   origin?: string | null
+}
+
+export interface HostSteerEvidence {
+  status: 'pending' | 'unknown' | 'rejected'
+  messageId?: string | null
+  message?: string | null
 }
 
 export interface HostQueueEntry {
@@ -23,6 +33,10 @@ export interface HostQueueEntry {
   position: number
   held: boolean
   promptPreview: string | null
+  promptText: string | null
+  attachmentCount: number
+  steerState: 'pending' | 'unknown' | null
+  steerEvidence: HostSteerEvidence | null
   origin: string | null
 }
 
@@ -43,8 +57,22 @@ export function hostQueueEntries(rows: readonly HostQueueRow[], sessionKey?: str
     position: row.queuePosition ?? index + 1,
     held: row.queueHeld === true,
     promptPreview: row.promptPreview ?? null,
+    promptText: row.promptText ?? null,
+    attachmentCount: row.attachmentCount ?? 0,
+    steerState: row.steerState ?? null,
+    steerEvidence: steerEvidenceOf(row.steerEvidence),
     origin: row.origin ?? null
   }))
+}
+
+function steerEvidenceOf(value: HostSteerEvidence | null | undefined): HostSteerEvidence | null {
+  if (!value || typeof value !== 'object') return null
+  if (value.status !== 'pending' && value.status !== 'unknown' && value.status !== 'rejected') return null
+  return {
+    status: value.status,
+    ...(typeof value.messageId === 'string' && value.messageId.length > 0 ? { messageId: value.messageId } : {}),
+    ...(typeof value.message === 'string' && value.message.length > 0 ? { message: value.message } : {})
+  }
 }
 
 /** Whether a queue entry came from the agent rather than the user, so the UI can say whose turn it is. */

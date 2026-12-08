@@ -147,8 +147,17 @@ extension RemoteRunStore {
             // a second, so fetching a 2-turn preview first only delayed the same
             // content. The preview stays for the oversized-window case below.
             do {
-              let recent = try await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId)
+              // D6: the newest page also yields the host's cursor for the page before it, which is
+              // what "load older" uses from then on.
+              let first = try await client.historyFirstPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, agentProfileId: agentProfileId)
+              let recent: G0Transport.RunHistoryTurnsPage
+              if let page = first?.page {
+                recent = page
+              } else {
+                recent = try await client.historyTurnsPage(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: nil, limit: 3, snapshot: nil, agentProfileId: agentProfileId)
+              }
               guard current() else { return }
+              self.historyDetailCursor = first?.nextCursor
               self.recordSuccess()
               // Session display may legitimately mix transcript-only legacy/fork
               // turns with run-id turns; a page without run ids cannot dedupe.

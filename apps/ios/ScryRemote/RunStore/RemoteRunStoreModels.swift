@@ -179,6 +179,9 @@ extension RemoteRunStore {
                          drained: terminalDrainCompleted, interrupted: observationInterrupted)
   }
   var isBusy: Bool { hasUnresolvedRun }
+  // D2: a run the host bound and has not finished. Only then can the phone add to the host queue
+  // without inventing an order: the host already owns one, and the message waits behind it.
+  var canQueueBehindLiveRun: Bool { pendingSubmission == nil && runId != nil && liveHostRunId != nil }
   // A host run exists and has not reported a terminal lifecycle. Stop is a
   // request; it is offered even while reconnecting because the host may still run.
   var canStop: Bool {

@@ -73,8 +73,11 @@ export class DaemonRunTransport {
     this.#request = request
   }
 
-  async submit(input: { intentId: string; detail: string }): Promise<DaemonSubmitResult> {
-    const reply = await this.#call({ op: 'submit', intentId: input.intentId, detail: input.detail }, { replayable: true })
+  async submit(input: { intentId: string; detail: string; mode?: 'immediate' | 'queue' }): Promise<DaemonSubmitResult> {
+    const reply = await this.#call({
+      op: 'submit', intentId: input.intentId, detail: input.detail,
+      ...(input.mode ? { mode: input.mode } : {})
+    }, { replayable: true })
     const runId = reply.runId
     if (!isDaemonRunId(runId) || (reply.status !== 'recorded' && reply.status !== 'duplicate')) {
       throw new DaemonRunError('invalid_daemon_response')

@@ -4,7 +4,9 @@ import type { AgentDataUpdated } from '../shared/runtime'
 import { configureStorage, initDb } from '../main/db'
 import { createSessionState, createMirrorSessionTranscript } from '../main/bootstrap/session-state'
 import { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
+import { createQueuedSteer } from './queued-steer'
 import { createSessionCatalog } from '../main/bootstrap/session-catalog'
+import { readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 import { createPiProfileRuntime } from '../main/bootstrap/pi-profiles'
 import { createDaemonProviderRuntime } from './host-provider-runtime'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
@@ -127,7 +129,17 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       : Promise.reject(new Error('daemon_catalog_start_requires_conversation')),
     homeDir: workspace.homeDir,
     resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
-    projection: catalogProjection
+    projection: catalogProjection,
+    // F: the handoff cursor is a host fact. The daemon holds the orchestration store, so it answers
+    // directly; a session the store has never seen answers "no cursor", which hands over everything.
+    handoffCursor: async (input) => {
+      const sink = userDataAuthority
+      if (!sink) return null
+      return readHandoffSynced(sink.handle.db, {
+        provider: input.providerId,
+        nativeSessionId: input.nativeSessionId ?? null
+      })
+    }
   })
   loadSessions = () => catalog.appSessionStore().load()
 
@@ -284,6 +296,15 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       isPackaged: options.isPackaged,
       sourceControl, checkpoints, providerDiscovery,
       orchestrationReader: () => userDataAuthority,
+      steerQueuedRun: createQueuedSteer({
+        sink: () => userDataAuthority,
+        // The projection keys runs by the id in the intent; this process's live registry keys them
+        // by the canonical id the trace carries. A steer has to find the live run through both.
+        run: (runId) => pipeline.runs.get(runId) ?? (() => {
+          const appRunId = userDataAuthority?.getRun?.(runId)?.appRunId
+          return appRunId ? pipeline.runs.get(appRunId) : undefined
+        })()
+      }),
       pumpOrchestration: () => remoteHostService?.controller.pump(),
       executionTargetBridge: targetBridge.localHandlers,
       hostAdmin,

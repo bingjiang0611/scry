@@ -383,3 +383,67 @@ describe('P4-2 AuthorityEngine submit, pre-dispatch recheck, resolveIntent, and 
     })
   })
 })
+
+describe('D1: a queue claim belongs to the run it waits behind', () => {
+  it('queues in the live run session even when the named external id names another session', async () => {
+    await withTempDir(async (userData) => {
+      const ws = join(userData, 'ws')
+      mkdirSync(ws, { recursive: true })
+      const realWs = realpathSync(ws)
+      const sink = EventSink.open({ userDataDir: userData, checkpointIntervalMs: 0 })
+      const engine = new AuthorityEngine({ sink, leaseOwner: 'daemon:test' })
+      const detail = (prompt: string, extra: Record<string, unknown>) => JSON.stringify({
+        providerId: 'codex', cwd: realWs, prompt, ...extra
+      })
+      try {
+        const head = await engine.submitAsync({
+          peerCertSHA256: PEER_A, grantScope: 'remote', commandId: 'd1-head',
+          detail: detail('first message', { resume: 'sess-live' })
+        })
+        expect(head.kind).toBe('accepted')
+        if (head.kind !== 'accepted') return
+        expect(engine.beforeDispatch({
+          runId: head.runId, cwd: realWs, provider: 'codex', profile: null, actor: `peer:${PEER_A}`,
+          authorizeWorkspace: (p) => p, isPeerAuthorized: () => true,
+          isProviderAuthenticating: () => false, verifyTrustGate: () => true
+        })).toEqual({ ok: true })
+
+        // Without the run's identity the App's own session key is treated as the provider's native
+        // id, which puts the queued message in a second copy of the conversation.
+        const forked = await engine.submitAsync({
+          peerCertSHA256: PEER_A, grantScope: 'remote', commandId: 'd1-fork',
+          detail: detail('second message', { resume: 'app-session-key' }), claimMode: 'queued'
+        })
+        expect(forked.kind).toBe('accepted')
+        if (forked.kind !== 'accepted') return
+        expect(sink.getRun(forked.runId)?.sessionKey).not.toBe('sess-live')
+
+        const joined = await engine.submitAsync({
+          peerCertSHA256: PEER_A, grantScope: 'remote', commandId: 'd1-joined',
+          claimMode: 'queued',
+          detail: detail('third message', { resume: 'app-session-key', queueBehindRunId: head.runId })
+        })
+        expect(joined).toMatchObject({ kind: 'accepted' })
+        if (joined.kind !== 'accepted') return
+        expect(sink.getRun(joined.runId)?.sessionKey).toBe('sess-live')
+        expect(sink.getRun(joined.runId)?.lifecycle).toBe('queued')
+        // The queued entry waits behind the head; it is not the session's running run. Marking it
+        // active made the host aim a steer at the queue entry itself.
+        expect(sink.getSession('sess-live')?.activeRunId).toBe(head.runId)
+
+        // The App names the run by the id its trace carries, which the projection keeps beside its own.
+        sink.handle.db.prepare('UPDATE orch_p_run SET app_run_id = ? WHERE run_id = ?').run('app-run-1', head.runId)
+        const byAppId = await engine.submitAsync({
+          peerCertSHA256: PEER_A, grantScope: 'remote', commandId: 'd1-app-id',
+          claimMode: 'queued',
+          detail: detail('fourth message', { resume: 'app-session-key', queueBehindRunId: 'app-run-1' })
+        })
+        expect(byAppId).toMatchObject({ kind: 'accepted' })
+        if (byAppId.kind !== 'accepted') return
+        expect(sink.getRun(byAppId.runId)?.sessionKey).toBe('sess-live')
+      } finally {
+        sink.close()
+      }
+    })
+  })
+})

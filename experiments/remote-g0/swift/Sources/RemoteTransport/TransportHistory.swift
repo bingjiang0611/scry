@@ -137,6 +137,26 @@ extension G0Transport {
     }
   }
 
+  /// D6: the newest page plus the host's cursor for the page before it, so the caller can page
+  /// older turns by the cursor instead of guessing an archive offset.
+  public static func relayRunHistoryFirstPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String, externalSessionId: String, agentProfileId: String? = nil) async throws -> (page: RunHistoryTurnsPage, nextCursor: String?)? {
+    guard let result = try await subscribedHistoryFirstPage(endpoint: endpoint, identity: identity, providerId: providerId,
+                                                             cwd: cwd, externalSessionId: externalSessionId,
+                                                             agentProfileId: agentProfileId),
+          let page = result.page else { return nil }
+    return (page, result.nextCursor)
+  }
+
+  /// D6: older turns by the host's detail cursor (`d6:<n>`). It wins over the archive offset because
+  /// appended turns never repeat or skip with it, and the two cursors are not interchangeable.
+  public static func relayRunHistoryDetailPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String, externalSessionId: String, detailCursor: String, agentProfileId: String? = nil) async throws -> (page: RunHistoryTurnsPage, nextCursor: String?)? {
+    guard let result = try await subscribedHistoryPage(endpoint: endpoint, identity: identity, providerId: providerId,
+                                                        cwd: cwd, externalSessionId: externalSessionId,
+                                                        agentProfileId: agentProfileId, detailCursor: detailCursor),
+          let page = result.page else { return nil }
+    return (page, result.nextCursor)
+  }
+
   public static func relayRunHistoryPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String, externalSessionId: String, cursor: Int, limit: Int? = nil, snapshot: String? = nil, agentProfileId: String? = nil) async throws -> RunHistoryPage {
     var query = RunHistoryPageRequest(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, cursor: cursor, limit: limit, snapshot: snapshot)
     query.agentProfileId = HistoryProfileValue(value: agentProfileId)

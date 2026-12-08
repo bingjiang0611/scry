@@ -17,12 +17,21 @@ import type { ProviderAdapter, ProviderSessionCapabilities } from './types'
 export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabilities> = {
   // No Claude session is kept: each turn starts a CLI, so there is nothing to switch online either.
   // (C1 的 Claude 常驻会话按用户决定延后；表里说什么，运行就得是什么。)
-  claude: { persistentProcess: false, nativeSteer: false, onlineModelSwitch: false, permissionModeInLaunchFlags: false },
-  qoder: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: true, permissionModeInLaunchFlags: false },
-  codex: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: false, permissionModeInLaunchFlags: false },
-  opencode: { persistentProcess: true, nativeSteer: false, onlineModelSwitch: false, permissionModeInLaunchFlags: false },
-  pi: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: false, permissionModeInLaunchFlags: false },
-  antigravity: { persistentProcess: true, nativeSteer: false, onlineModelSwitch: true, permissionModeInLaunchFlags: true }
+  claude: { persistentProcess: false, nativeSteer: false, onlineModelSwitch: false, permissionModeInLaunchFlags: false, sessionPermissionRules: true },
+  // A2: the Qoder SDK takes the same `settings.permissions.allow` list Claude does, so an accepted
+  // rule is re-sent on the next launch of the session.
+  qoder: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: true, permissionModeInLaunchFlags: false, sessionPermissionRules: true },
+  // A2: these four have no settings allow list Scry can re-send. Their in-process permission grants
+  // die with the process, so the App does not offer "本次会话允许" for them.
+  codex: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: false, permissionModeInLaunchFlags: false, sessionPermissionRules: false },
+  opencode: { persistentProcess: true, nativeSteer: false, onlineModelSwitch: false, permissionModeInLaunchFlags: false, sessionPermissionRules: false },
+  pi: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: false, permissionModeInLaunchFlags: false, sessionPermissionRules: false },
+  antigravity: { persistentProcess: true, nativeSteer: false, onlineModelSwitch: true, permissionModeInLaunchFlags: true, sessionPermissionRules: false }
+}
+
+/** A2: whether a Provider accepts a persisted "本次会话允许" rule, read from the same table. */
+export function providerKeepsSessionRules(providerId: string): boolean {
+  return PROVIDER_SESSION_CAPABILITIES[providerId]?.sessionPermissionRules === true
 }
 
 /** Attaches the declared capabilities so `ProviderAdapter.sessionCapabilities` is never absent. */

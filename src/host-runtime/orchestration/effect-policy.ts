@@ -7,7 +7,9 @@ export type EffectKind =
   // The conversation turn of a finished run is concluded by the daemon on the terminal path and by
   // startup reconciliation, not through this table: an effect kind with no producer is a claim, not a
   // plan. See docs/plans/remote-runtime-v2/handoff/reports/W20-5.md.
-  | 'legacy.mirror'
+  //
+  // `legacy.mirror` is gone for the same reason: nothing produced it. A row left in an old database is
+  // failed by name by the recovery path that handles every unknown kind.
 
 export type EffectPolicyClass = 'process_bound' | 'replayable'
 
@@ -21,15 +23,13 @@ export interface EffectPolicySpec {
 export const ALL_EFFECT_KINDS: readonly EffectKind[] = [
   'provider.run.start',
   'provider.run.stop',
-  'question.respond',
-  'legacy.mirror'
+  'question.respond'
 ]
 
 export const EFFECT_POLICIES: Readonly<Record<EffectKind, EffectPolicySpec>> = {
   'provider.run.start': { policy: 'process_bound', onRestart: 'run_start_reconcile' },
   'provider.run.stop': { policy: 'process_bound', onRestart: 'void' },
-  'question.respond': { policy: 'process_bound', onRestart: 'void' },
-  'legacy.mirror': { policy: 'replayable', onRestart: 'requeue' }
+  'question.respond': { policy: 'process_bound', onRestart: 'void' }
 }
 
 /**

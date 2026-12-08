@@ -29,6 +29,21 @@ export function rollbackDecision(context: RollbackContext): RollbackDecision {
   return { allowed: true }
 }
 
+/**
+ * D5: what the host's `agent:runCheckpoint` answer means for the entry. Only the two reasons that
+ * describe this run's own checkpoint become "no checkpoint"; every other reason (unmanaged worktree,
+ * host unavailable, unknown run) stays `unknown`, so the entry keeps working and the host's refusal
+ * on press carries the reason instead of a dead button.
+ */
+export function checkpointSupport(answer: unknown): boolean | 'unknown' {
+  const value = (answer ?? {}) as { available?: unknown; reason?: unknown }
+  if (value.available === true) return true
+  if (value.available !== false) return 'unknown'
+  return value.reason === 'checkpoint_missing' || value.reason === 'checkpoint_already_rolled_back'
+    ? false
+    : 'unknown'
+}
+
 export type RollbackOutcome =
   | { status: 'done' }
   | { status: 'refused'; message: string }

@@ -50,6 +50,8 @@ type ComposerInputProps = Pick<ChatViewProps,
   backgroundStatus?: ReturnType<typeof import('../../background-work-status').backgroundWorkStatus>
   runStartedAt: number
   editingQueuedIndex: number
+  /** The hint for the entry being edited; it names whichever queue owns that entry. */
+  editingHint: string | null
   resetPromptHistory: () => void
   onSend: () => void
   slashOpen: boolean
@@ -99,6 +101,7 @@ export function ComposerInput({
   backgroundStatus,
   runStartedAt,
   editingQueuedIndex,
+  editingHint,
   resetPromptHistory,
   onSend,
   slashOpen,
@@ -185,10 +188,10 @@ export function ComposerInput({
             </span>
           </div>
         )}
-        {editingQueuedIndex >= 0 && (
+        {editingHint !== null && (
           <div className="composer-edit-hint" role="status">
             <Icon name="edit" />
-            <span>{QUEUE_COPY.editingHint(editingQueuedIndex + 1)}</span>
+            <span>{editingHint}</span>
             <button type="button" className="composer-edit-cancel" onClick={() => onCancelQueuedPromptEdit?.()}>
               {QUEUE_COPY.cancelEdit}
             </button>

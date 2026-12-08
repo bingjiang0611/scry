@@ -21,8 +21,16 @@ export const SESSION_LIFECYCLE_FORWARDS: DaemonForwardTable = {}
 // `unsupported_op` to a channel main had already forwarded.
 export const HOST_AUTHORITY_LOCAL_OPS: DaemonLocalOpTable = {
   'agent:hostQueue': { op: 'hostQueue', method: 'hostQueue', read: true },
+  'agent:handoffCursor': { op: 'handoffCursor', method: 'handoffCursor', read: true },
   'agent:releaseQueuedRun': { op: 'checkpoints', method: 'releaseQueuedRun', read: false },
+  // D1: deleting a queue entry is the host's write; the device stop cannot name a queued run.
+  'agent:removeQueuedRun': { op: 'hostQueue', method: 'removeQueuedRun', read: false },
+  // D5: the host's answer about a run's checkpoint, read before the App offers the rollback.
+  'agent:runCheckpoint': { op: 'checkpoints', method: 'runCheckpoint', read: true },
   'agent:rollbackRun': { op: 'checkpoints', method: 'rollbackRun', read: false },
+  'agent:reorderQueuedRun': { op: 'hostQueue', method: 'reorderQueuedRun', read: false },
+  'agent:editQueuedRun': { op: 'hostQueue', method: 'editQueuedRun', read: false },
+  'agent:steerQueuedRun': { op: 'hostQueue', method: 'steerQueuedRun', read: false },
   'agent:restartNote': { op: 'restartNote', method: 'restartNote', read: true },
   'agent:continueAfterRestart': { op: 'restartNote', method: 'continueAfterRestart', read: false }
 }
