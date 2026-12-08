@@ -1,12 +1,12 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionMeta } from '../env'
 import { relTime } from '../format'
 import { Icon } from './primitives/Icon'
 import { usePresence } from '../hooks/usePresence'
+import { useOverlayPosition } from '../hooks/useOverlayPosition'
+import { anchorInRoom } from '../hooks/overlay-room'
 import { MOTION } from '../motion'
-
-const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 const providerNames = {
   claude: 'Claude Code', codex: 'Codex', qoder: 'Qoder', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity', legacy_unknown: '历史 Provider 未知'
@@ -46,7 +46,7 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
   const [visible, setOpen] = useState(false)
   const presence = usePresence({ onClose: () => setOpen(false), exitMs: MOTION.durationExitSm })
   const open = visible && owner !== null
-  const [position, setPosition] = useState({ left: 0, top: 0, transformOrigin: 'top left' })
+  const position = useOverlayPosition({ open, anchor: anchor.current, chooseByRoom: true, arrow: true, capHeight: true })
   const clear = (): void => {
     clearTimeout(timer.current)
     if (frame.current !== undefined) cancelAnimationFrame(frame.current)
@@ -73,34 +73,21 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
     if (frame.current !== undefined) cancelAnimationFrame(frame.current)
     owner?.release(id)
   }, [owner, id])
-  useBrowserLayoutEffect(() => {
-    if (!open || !anchor.current || !card.current) return
-    const row = anchor.current.getBoundingClientRect()
-    const box = { width: card.current.offsetWidth, height: card.current.offsetHeight }
-    const right = row.right + 8
-    const showOnRight = right + box.width <= window.innerWidth - 8
-    const left = showOnRight ? right : row.left - box.width - 8
-    setPosition({
-      left: Math.max(8, Math.min(left, window.innerWidth - box.width - 8)),
-      top: Math.max(8, Math.min(row.top, window.innerHeight - box.height - 8)),
-      transformOrigin: showOnRight ? 'top left' : 'top right'
-    })
-  }, [open, session.preview, projectName, cwd])
   useEffect(() => {
     if (!open) return
     const hide = (): void => { clearTimeout(timer.current); dismiss() }
     const key = (event: KeyboardEvent): void => { if (event.key === 'Escape') hide() }
-    const scroll = (event: Event): void => {
-      if (!(event.target instanceof Node) || !card.current?.contains(event.target)) hide()
+    // Scrolling re-places the card (autoUpdate); it hides only once its row leaves the room.
+    const scroll = (): void => {
+      const row = anchor.current?.getBoundingClientRect()
+      if (!row || !anchorInRoom(row, position.insets, window.innerHeight)) hide()
     }
     const focus = (event: FocusEvent): void => { if (event.target !== anchor.current) hide() }
-    window.addEventListener('resize', hide)
     document.addEventListener('scroll', scroll, true)
     document.addEventListener('pointerdown', hide, true)
     document.addEventListener('keydown', key)
     document.addEventListener('focusin', focus)
     return () => {
-      window.removeEventListener('resize', hide)
       document.removeEventListener('scroll', scroll, true)
       document.removeEventListener('pointerdown', hide, true)
       document.removeEventListener('keydown', key)
@@ -121,8 +108,10 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
       onBlur: dismiss
     },
     tooltip: open ? createPortal(
-      <div id={id} ref={(node) => { card.current = node; presence.ref(node) }} role="tooltip" className="session-hover-card" data-state={presence.state} style={position}
+      <div id={id} ref={(node) => { card.current = node; position.setFloating(node); presence.ref(node) }} role="tooltip" className="session-hover-card"
+        data-state={presence.state} data-placement={position.placement} style={position.floatingStyles}
         onMouseEnter={clear} onMouseLeave={dismiss}>
+        <span className="session-hover-arrow" ref={position.setArrow} style={position.arrowStyles} aria-hidden="true" />
         <div className="session-hover-heading">
           <strong>{session.preview || '(无标题)'}</strong>
         </div>

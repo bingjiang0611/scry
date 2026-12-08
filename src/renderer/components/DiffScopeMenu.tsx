@@ -1,6 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { useDiffInspector } from '../hooks/useDiffInspector'
+import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
 import { useFixedVirtualRows } from '../hooks/useFixedVirtualRows'
 import { DIFF_COPY as copy } from '../constants/diff-copy'
 import { Icon } from './primitives/Icon'
@@ -75,7 +76,6 @@ export function DiffScopeMenu({ state, history }: { state: InspectorState; histo
   const turnTrigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [turnsOpen, setTurnsOpen] = useState(false)
-  const [position, setPosition] = useState<CSSProperties>({})
   const selected = state.turnOptions.find(turn => turn.runId === state.selectedRunId)
   const label = state.scope === 'workspace' ? copy.uncommitted : state.scope === 'branch' ? copy.changes
     : state.latestTurn ? copy.latestTurn : selected ? copy.turnOption(selected.index, '') : copy.scopes.turn
@@ -83,22 +83,15 @@ export function DiffScopeMenu({ state, history }: { state: InspectorState; histo
     setOpen(false); setTurnsOpen(false)
     if (restore) anchor.current?.focus()
   }
-  useLayoutEffect(() => {
+  const position = useOverlayPosition({ open, anchor: anchor.current, capHeight: true })
+  useOverlayDismiss({ open, close: () => close(false), anchor: anchor.current, insets: position.insets, floatingRef: root })
+  useEffect(() => {
     if (!open) return
-    const measure = (): void => {
-      const rect = anchor.current!.getBoundingClientRect()
-      const width = Math.min(240, window.innerWidth - 24)
-      const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))
-      const top = rect.bottom + 6
-      setPosition({ left, top, width, maxHeight: window.innerHeight - top - 12 })
-    }
-    measure()
     const dismiss = (event: PointerEvent): void => {
       if (event.target instanceof Node && !root.current?.contains(event.target) && !submenu.current?.contains(event.target) && !anchor.current?.contains(event.target)) close(false)
     }
     document.addEventListener('pointerdown', dismiss)
-    window.addEventListener('resize', measure)
-    return () => { document.removeEventListener('pointerdown', dismiss); window.removeEventListener('resize', measure) }
+    return () => { document.removeEventListener('pointerdown', dismiss) }
   }, [open, turnsOpen])
   useEffect(() => {
     if (!open) return
@@ -137,7 +130,7 @@ export function DiffScopeMenu({ state, history }: { state: InspectorState; histo
         : (index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
       event.preventDefault(); items[next]?.focus()
     }}>
-      <div ref={root} id={id} className="diff-scope-menu" style={position}>
+      <div ref={root} id={id} className="diff-scope-menu" style={position.floatingStyles}>
         <div role="listbox" aria-label={copy.scopeLabel}>
           <button type="button" role="option" className="diff-scope-choice" aria-selected={state.scope === 'branch'} data-diff-choice="branch" onClick={() => chooseScope('branch')}>
             {copy.changes}{state.scope === 'branch' && <Icon name="check" />}

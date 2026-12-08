@@ -8,6 +8,7 @@ import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
 import { providerIdForAgentId } from '@shared/runtime'
 import { basename, relTime } from '../format'
 import { useDesktopConnections } from '../hooks/useDesktopConnections'
+import { pointerAnchor } from '../hooks/useOverlayPosition'
 import { refreshRemoteCatalog, useRemoteCatalogs } from '../hooks/useRemoteCatalogs'
 import { remoteSessionAttentionKey } from '@shared/remote-session-attention'
 import { hostState } from './LocationPicker'
@@ -94,11 +95,10 @@ export function SidebarRemoteProjects({
   const openMenu = (event: MouseEvent<HTMLButtonElement>, group: RemoteProjectGroup, session: RemoteSessionRef): void => {
     event.preventDefault()
     if (!group.canManage) return
-    const rect = event.currentTarget.getBoundingClientRect()
+    const trigger = event.currentTarget
     setMenu({ group, session, target: {
-      cwd: group.cwd, trigger: event.currentTarget,
-      left: Math.max(8, Math.min(event.type === 'contextmenu' ? event.clientX : rect.left, window.innerWidth - 208)),
-      top: Math.max(8, Math.min(event.type === 'contextmenu' ? event.clientY : rect.bottom, window.innerHeight - 64)),
+      cwd: group.cwd, trigger,
+      anchor: event.type === 'contextmenu' ? pointerAnchor(event.clientX, event.clientY, trigger) : trigger,
       session: { ...session, providerId: providerIdForAgentId(session.providerId) ?? 'legacy_unknown',
         preview: session.label, mtime: session.ts, count: 0 }
     } })

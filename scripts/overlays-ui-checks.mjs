@@ -19,7 +19,10 @@ export async function exerciseOverlays(contents) {
     contents.sendInputEvent({ type: 'keyDown', keyCode })
     contents.sendInputEvent({ type: 'keyUp', keyCode })
   }
-  const modalIn = selector => `${css(selector)}?.getAnimations().find(animation => animation.animationName === 'modal-dialog-in')`
+  // A drawer or sheet variant slides instead of scaling; the entrance still has to be a
+  // native 250ms animation, so only the keyframe name varies.
+  const ENTRANCES = ['modal-dialog-in', 'modal-drawer-in', 'modal-sheet-in', 'overlay-menu-in']
+  const modalIn = selector => `${css(selector)}?.getAnimations().find(animation => ${JSON.stringify(ENTRANCES)}.includes(animation.animationName))`
   const framesOnlyOpacity = expression => `(${expression}).every(animation => animation.effect.getKeyframes().every(frame => (!frame.transform || frame.transform === 'none') && frame.width == null && frame.height == null))`
   const closeTimes = []
   const close = async (selector, trigger, path = 'button') => {
@@ -147,11 +150,13 @@ export async function exerciseOverlays(contents) {
   check(surfaceFocus.restored, 'Surface menu did not restore its trigger; snapshot=' + JSON.stringify(surfaceFocus))
 
   // Static baseline, then open the SAME production components beneath a real
-  // page transform. Read layout offsets so their own 6px entrance isn't a false failure.
+  // page transform. The dialog and its overlay are viewport-fixed, so they are
+  // compared absolutely; a menu stays attached to its trigger, so it is compared
+  // relative to that trigger (both move together under the page entrance).
   await wait(`!document.getAnimations().some(animation => animation.id === 'scry-structure')`)
   await click(css('#probe-both'))
   await wait(`${css('.probe-modal')} != null && ${css('.sb-session-menu')} != null`)
-  const layout = `(() => { const dialog = ${css('.probe-modal')}; const overlay = dialog.parentElement.getBoundingClientRect(); const menu = ${css('.sb-session-menu')}.getBoundingClientRect(); return { dialog: [dialog.offsetLeft, dialog.offsetTop, dialog.offsetWidth, dialog.offsetHeight], overlay: [overlay.x, overlay.y, overlay.width, overlay.height], menu: [menu.left, menu.top] }; })()`
+  const layout = `(() => { const dialog = ${css('.probe-modal')}; const overlay = dialog.parentElement.getBoundingClientRect(); const menu = ${css('.sb-session-menu')}.getBoundingClientRect(); const trigger = document.getElementById('probe-both').getBoundingClientRect(); return { dialog: [dialog.offsetLeft, dialog.offsetTop, dialog.offsetWidth, dialog.offsetHeight], overlay: [overlay.x, overlay.y, overlay.width, overlay.height], menu: [Math.round(menu.left - trigger.left), Math.round(menu.top - trigger.bottom)], menuBox: [Math.round(menu.width), Math.round(menu.height)], trigger: [Math.round(trigger.left), Math.round(trigger.top)] }; })()`
   const baseline = await read(layout)
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
@@ -164,6 +169,10 @@ export async function exerciseOverlays(contents) {
   check(await read(`getComputedStyle(document.querySelector('.main-content')).transform !== 'none'`), 'Placement check waited out the page transform')
   const animated = await read(layout)
   for (const field of ['dialog', 'overlay', 'menu']) check(animated[field].every((value, index) => Math.abs(value - baseline[field][index]) <= 1), `${field} moved under the page transform: ${JSON.stringify({ baseline, animated })}`)
+  check(animated.menuBox.every((value, index) => Math.abs(value - baseline.menuBox[index]) <= 1), `Menu size changed under the page transform: ${JSON.stringify({ baseline: baseline.menuBox, animated: animated.menuBox })}`)
+  // A constant relative delta is not enough: it must sit one gap below the trigger edge.
+  check(Math.abs(animated.menu[1] - 8) <= 2, `Menu is not one gap below its trigger: ${JSON.stringify({ menu: animated.menu, trigger: animated.trigger })}`)
+  check(Math.abs(animated.menu[0]) <= 24, `Menu is not aligned with its trigger: ${JSON.stringify(animated.menu)}`)
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
 
@@ -195,7 +204,7 @@ export async function exerciseOverlays(contents) {
   await click(css('#probe-both'))
   for (const selector of ['.probe-modal', '.sb-session-menu']) {
     await wait(`${css(selector)} != null && ${css(selector)}.getAnimations().every(animation => animation.playState === 'finished')`)
-    const settled = await read(`(() => { const node = ${css(selector)}; return { transform: getComputedStyle(node).transform, finishedEntrances: node.getAnimations().filter(animation => animation.playState === 'finished' && ['modal-dialog-in', 'overlay-menu-in'].includes(animation.animationName)).length }; })()`)
+    const settled = await read(`(() => { const node = ${css(selector)}; return { transform: getComputedStyle(node).transform, finishedEntrances: node.getAnimations().filter(animation => animation.playState === 'finished' && ${JSON.stringify(ENTRANCES)}.includes(animation.animationName)).length }; })()`)
     check(settled.transform === 'none' && settled.finishedEntrances === 0,
       `Entrance retained transform or finished animation on ${selector}: ${JSON.stringify(settled)}`)
   }

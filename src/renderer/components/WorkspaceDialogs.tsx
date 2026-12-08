@@ -9,6 +9,7 @@ import { DelayedSkeletonRows } from './primitives/Skeleton'
 import { EmptyState } from './primitives/EmptyState'
 import { EmptyStateArtwork } from './primitives/EmptyStateArtwork'
 import { usePresence } from '../hooks/usePresence'
+import { pointerAnchor, useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import { MOTION } from '../motion'
 import type { ReadOnlyWorkspaceSource, WorkspaceApi } from '../workbench-api'
@@ -37,7 +38,7 @@ export function WorkspaceContextMenu({
   onDelete,
   onRefresh
 }: {
-  context: { x: number; y: number; entry?: WorkspaceEntry }
+  context: { x: number; y: number; element: Element; entry?: WorkspaceEntry }
   onClose: () => void
   onOpenFile: (entry: WorkspaceEntry) => void
   onAddReference: (entry: WorkspaceEntry) => void
@@ -51,6 +52,9 @@ export function WorkspaceContextMenu({
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const presence = usePresence({ onClose, exitMs: MOTION.durationExitSm })
+  const anchor = pointerAnchor(context.x, context.y, context.element)
+  const position = useOverlayPosition({ open: presence.state !== 'exit', anchor, capHeight: true })
+  useOverlayDismiss({ open: presence.state !== 'exit', close: () => presence.requestClose('pointer'), anchor, insets: position.insets, floatingRef: menuRef })
   const close = (): void => presence.requestClose('pointer')
   useEffect(() => {
     if (presence.state === 'exit') return
@@ -70,8 +74,8 @@ export function WorkspaceContextMenu({
   }, [presence.state, presence.requestClose])
   const content = (
     <div className="ctx-overlay" data-state={presence.state} onClick={(event) => { if (event.target === event.currentTarget) close() }} onContextMenu={(event) => { event.preventDefault(); close() }}>
-      <Menu ref={(node) => { menuRef.current = node; presence.ref(node) }} className="ctxmenu workspace-context" data-state={presence.state}
-        label={context.entry ? `${context.entry.name} 的操作` : '文件区操作'} style={{ left: context.x, top: context.y, transformOrigin: 'top left' }}>
+      <Menu ref={(node) => { menuRef.current = node; presence.ref(node); position.setFloating(node) }} className="ctxmenu workspace-context" data-state={presence.state}
+        label={context.entry ? `${context.entry.name} 的操作` : '文件区操作'} style={{ ...position.floatingStyles, transformOrigin: 'top left' }}>
         {context.entry?.kind === 'file' && <MenuItem className="ctxitem" icon={<Icon name="file" />} onClick={() => { onOpenFile(context.entry!); close() }}>打开</MenuItem>}
         {context.entry && <MenuItem className="ctxitem" icon={<Icon name="message" />} onClick={() => { onAddReference(context.entry!); close() }}>添加到对话</MenuItem>}
         {(!context.entry || context.entry.kind === 'directory') && <>

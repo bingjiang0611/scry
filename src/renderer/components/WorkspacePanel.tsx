@@ -123,7 +123,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
   const [error, setError] = useState<string | null>(null)
   const [rootReadFailed, setRootReadFailed] = useState<{ cwd: string; cursor?: string } | null>(null)
   const currentRootReadFailure = rootReadFailed?.cwd === cwd ? rootReadFailed : null
-  const [context, setContext] = useState<{ x: number; y: number; entry?: WorkspaceEntry } | null>(null)
+  const [context, setContext] = useState<{ x: number; y: number; element: Element; entry?: WorkspaceEntry } | null>(null)
   const [itemDialog, setItemDialog] = useState<ItemDialog | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceEntry | null>(null)
   const [mutating, setMutating] = useState(false)
@@ -340,11 +340,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
     event.preventDefault()
     event.stopPropagation()
     if (readOnlySource) return
-    setContext({
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 200)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 260)),
-      entry
-    })
+    setContext({ x: event.clientX, y: event.clientY, element: event.currentTarget, entry })
   }
 
   const startCreate = (entryKind: WorkspaceEntryKind, parent = ''): void => {

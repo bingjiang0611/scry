@@ -20,7 +20,7 @@ export async function runStructure({ driver }) {
         if (await read('document.querySelector(".panel-pill:not(.summary-pill)").getAttribute("aria-pressed") !== "true"')) await click('.panel-pill:not(.summary-pill)')
         await wait('document.querySelector("#remote-right-surface-pane").getBoundingClientRect().width > 0', 'remote pane visible')
         await click(remotePanel + ' button[aria-label="添加 Surface"]')
-        await click(remotePanel + ' [role=menuitem]', '文件')
+        await click('.surface-menu [role=menuitem]', '文件')
         await wait(`document.querySelector('${remotePanel} file-tree-container')?.shadowRoot.querySelector('[data-item-path="notes.txt"]') != null`, 'editable host file tree')
         await click(remotePanel + ' file-tree-container >>> [data-item-path="notes.txt"]')
         await wait('document.querySelector("#remote-right-surface-pane textarea")?.value === "original remote file"', 'host file content')

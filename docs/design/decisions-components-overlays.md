@@ -90,3 +90,21 @@
 - 操作：点通知正文切到对应会话，右侧按钮关闭通知；查看该会话后通知自动移除。Sidebar 是 memo 组件，通知以数据和稳定回调传入，不额外触发侧栏重渲染。历史不另做通知中心，侧栏“动态”已经按需要回复、待查看、已完成列出所有结果。
 - 不覆盖：远端会话、侧边会话与已存档会话（它们不在本机侧栏中作为可打开的行）。
 - 验证：`background-notices.test.ts` 覆盖分组、解析、去重与上限、基线与重试窗口；`BackgroundNotices.test.tsx` 覆盖空状态、播报角色与操作；Chromium 中按构建后的 CSS、230px 侧栏宽度检查了排列、深浅主题与长标题截断。未验证：真实运行结束时的通知时序（依赖 CI 与人工）。
+
+## 浮层定位与房间（2026-12-08）
+
+五类浮层（命令菜单、选择器面板、diff 范围菜单、工作区选择器、侧栏会话 tooltip）各自在打开时算一次 `left/top`：夹 8px、用猜测的盒尺寸（208/254 宽、64/292 高）预留空间，不翻转、不封顶、不重算。选择器面板还不 portal，会被滚动容器裁掉；`.modal` 没有高度上限，长内容把标题栏和按钮栏一起滚走。维护者要求把修复落在组件里，并同意引入定位依赖。
+
+- 依赖：`@floating-ui/react-dom`。此前“是否引入菜单／定位依赖”的待定项按此结论结案。
+- 一个入口：`useOverlayPosition`（`src/renderer/hooks/useOverlayPosition.ts`）。中间件顺序 `offset(8)` → `flip` → `shift` → `size`（padding 16），`whileElementsMounted: autoUpdate`；tooltip 换成 `autoPlacement`，在四个方向与四个角之间按空间选，并加 `arrow`。浮层一律经 `OverlayPortal` 渲染到 body。
+- 房间：窗口减 16px；页面里再减 `[data-overlay-band]` 标记的吸顶表头（`.ov-topbar`）与底部输入区（`.composer`）。band 只在横向与该浮层相交时算数，所以侧栏菜单不被主区输入区挤压。房间在打开、滚动、窗口缩放、band 尺寸变化时重算。
+- 首帧：floating-ui 首次计算是异步的。直接渲染会有一帧停在原点且不可命中，真实点击与浮层检查脚本都会落空；用 layout effect 先给一个同步临时位置，再由库修正。
+- 菜单关闭：portal 之后，外部点击判定要同时排除菜单自身（`useMenuDismiss` 与各调用的 `onBlur` 已补）；页面滚动且指针不在菜单内时淡出关闭，触发点滚到表头下面或窗口外时一并收起。
+- 弹窗：`.modal` 上限 `100dvh - 32px`；标题栏与按钮栏 `flex: none` 且 sticky，只有 `.modal-body` 滚动；没有 body 包裹的弹窗整面滚动、两条栏仍固定。删掉 `max-height: none`、`90dvh`、整面 `overflow: auto` 等逐弹窗覆盖。
+- tooltip：改用 `--layer-tooltip`（此前定义但未使用）；滚动时重新定位，只有触发点离开房间才收起。
+- 其余两处浮层（2026-12-08）：`.surface-menu`（右侧面板菜单）改为 portal + `useOverlayPosition`（`bottom-end`、capHeight），`data-placement` 为 `top*` 时把 `transform-origin` 翻到 `bottom right`；200ms 入场／150ms 退场不变。`.slash-menu` 仍是贴输入区上方的整宽面板（不 portal），高度上限从固定 340px 改为 `min(340px, 60dvh)`，短窗口不再顶到表头。
+- 未做（仍在待办）：指针跟随 tooltip 本来就不存在；抽屉变体目前只套在 `CapabilitiesModal`。
+- 不做：通用 toast，沿用 2026-11-16 的决定。
+- 验证：`npm run typecheck:web` 通过；`overlay-room.test.ts` 9 项（房间夹取、band 过滤、触发点出房间）全部通过；`design-system.test.ts` 与 `render.test.tsx` 282 项通过；`session-capability-ui-smoke.mjs --overlays-only` 整脚本通过（`dialogEntrance250`、`placementMatchesStatic`、`settledEntrancesReleaseTransformAndAnimations`、`reducedOpacityOnly` 均为 true，三种关闭路径 132–155ms）。
+- 该脚本另有两处既有夹具缺口，与本次改动无关（未改动代码的对照实验复现同一失败）：`overlays-smoke.tsx` 缺 `window.scry.hostQueue`、`restartNote` 桩，已在夹具补齐。
+- 未验证：真实窗口里逐个失败场景的完整截图链路；浅色主题下的箭头视觉；抽屉在 640px 以下的实际观感（脚本按 1280 宽跑桌面分支，窄屏只读 CSS 断点）。
