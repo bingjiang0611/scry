@@ -227,7 +227,14 @@ export function handleAuthorityRunProgress(
   }
   try {
     const marker = JSON.parse(detail) as Record<string, unknown>
-    if (marker.event === 'session' && typeof marker.externalSessionId === 'string') {
+    if (marker.event === 'bound' && typeof marker.scryRunId === 'string') {
+      engine.recordProgress({
+        runId: canonicalRunId,
+        step: 'session_bound',
+        commandSuffix: suffix,
+        catalogRunId: marker.scryRunId
+      })
+    } else if (marker.event === 'session' && typeof marker.externalSessionId === 'string') {
       engine.recordProgress({
         runId: canonicalRunId,
         step: 'session_bound',

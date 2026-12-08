@@ -40,14 +40,17 @@ function lifecycle(overrides: Record<string, unknown> = {}) {
 
 const request = { providerId: 'codex' as const, cwd, externalSessionId: 'native-1' }
 
-// D4: the catalog write and the event must agree. The event is recorded only after the file write
-// reported a change, and it carries the caller that asked for it.
-
-describe('metadata changes record an event after the catalog write', () => {
-  it('records a rename with the local caller as actor', async () => {
-    const { instance, recorded, rename } = lifecycle()
+describe('metadata changes commit the authority event before the catalog file', () => {
+  it('records a rename with the local caller before writing the file', async () => {
+    const order: string[] = []
+    const recorded = vi.fn(async () => { order.push('event'); return { status: 'recorded' as const } })
+    const rename = vi.fn(() => { order.push('file'); return true })
+    const { instance } = lifecycle({
+      recordSessionMetadata: recorded,
+      appSessionStore: () => ({ rename, setPinned: () => true, setArchived: () => true, load: () => [] }) as never
+    })
     await instance.renameSession(request, 'new title')
-    expect(rename).toHaveBeenCalled()
+    expect(order).toEqual(['event', 'file'])
     expect(recorded).toHaveBeenCalledWith({
       externalSessionId: 'native-1', providerId: 'codex', agentProfileId: undefined, cwd,
       change: { kind: 'rename', title: 'new title' }, actor: 'user:local'
@@ -65,9 +68,14 @@ describe('metadata changes record an event after the catalog write', () => {
     ])
   })
 
-  it('records nothing when the catalog write did not change anything', async () => {
-    const { instance, recorded } = lifecycle({ appSessionStore: () => ({ rename: () => false, setPinned: () => false, setArchived: () => false, load: () => [] }) as never })
-    expect(await instance.renameSession(request, 'ignored')).toBe(false)
-    expect(recorded).not.toHaveBeenCalled()
+  it('does not write the catalog when the authority cannot record the event', async () => {
+    const recorded = vi.fn(async () => ({ status: 'unavailable' as const, reason: 'orchestration_unavailable' }))
+    const rename = vi.fn(() => true)
+    const { instance } = lifecycle({
+      recordSessionMetadata: recorded,
+      appSessionStore: () => ({ rename, setPinned: () => true, setArchived: () => true, load: () => [] }) as never
+    })
+    await expect(instance.renameSession(request, 'ignored')).rejects.toThrow('orchestration_unavailable')
+    expect(rename).not.toHaveBeenCalled()
   })
 })

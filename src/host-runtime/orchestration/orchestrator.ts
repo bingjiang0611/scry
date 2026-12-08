@@ -8,7 +8,6 @@ import {
 import {
   acceptDecision,
   decideCatalogChange,
-  decideSessionMetadata,
   decideRunEffectResult,
   makeEffect,
   makeEvent,
@@ -18,6 +17,7 @@ import {
   type OrchestratorReadView
 } from './orchestrator-handlers'
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
+import { decideSessionMetadata } from './orchestrator-session-metadata'
 import { decideRunStop } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
 import {
@@ -406,6 +406,10 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
     case 'session.archive':
     case 'session.restore':
       return decideSessionMetadata(cmd, view)
+
+    // Deletion is executed by EventSink because tombstone, redaction and receipt share one transaction.
+    case 'session.delete':
+      return stickyReject(cmd, 'invalid_target', { writeReceipt: false })
 
     case 'session.discover':
     case 'session.withdraw':

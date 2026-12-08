@@ -91,7 +91,7 @@ describe('P4-2 startup recovery and two-ledger reconciliation', () => {
           payloadSha256: sha256Hex(canonicalJson({ runId: 'r-disp-proven', step: 'admitted_and_dispatched' }))
         })
 
-        const recovery = recoverOrchestrationOnStartup({
+        recoverOrchestrationOnStartup({
           sink,
           leaseOwner: 'daemon:restarted',
           now: t0 + 5_000,
@@ -105,14 +105,12 @@ describe('P4-2 startup recovery and two-ledger reconciliation', () => {
               : undefined
         })
 
-        // B1: an immediate submit now enqueues `pending` (the worker claims it later), so a
-        // restart before dispatch re-dispatches it instead of cancelling a run nobody started.
-        // Only a run that was still waiting for dispatch may be re-dispatched. A run already
-        // admitted or dispatched is reconciled by its evidence below, not queued again.
-        // Only runs that never ran may be dispatched again. `r-disp-unknown` and `r-disp-proven` were
-        // already dispatched: the weakened assertion had listed them here, which would have dispatched
-        // a second turn for work that already happened.
-        expect(recovery.dispatchablePendingRunIds).toEqual(['r-pending-ok', 'r-claimed-nodisp'])
+        // B1: recovery changes the durable outbox itself. It no longer returns a second dispatch list
+        // that production could forget to consume or accidentally dispatch twice.
+        const pendingStarts = sink.handle.db.prepare(
+          "SELECT run_id FROM orch_outbox WHERE kind = 'provider.run.start' AND state = 'pending' ORDER BY run_id"
+        ).all() as Array<{ run_id: string }>
+        expect(pendingStarts.map((row) => row.run_id)).toEqual(['r-claimed-nodisp', 'r-pending-ok'])
         expect(sink.getRun('r-pending-exp')?.lifecycle).toBe('cancelled')
         expect(sink.getRun('r-pending-rollback')?.lifecycle).toBe('cancelled')
         expect(sink.getRun('r-pending-conv')?.lifecycle).toBe('cancelled')

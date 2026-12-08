@@ -289,7 +289,10 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       requestRunStop,
       forkSessionWithAuthority: (request) => forkOperations!.forkSessionWithAuthority(request),
       remoteHost: () => remoteHostEnabled(process.env.SCRY_REMOTE_HOST, options.isPackaged) ? remoteHostService : null,
-      getOrchestrationAuthority: () => orchestrationAuthority,
+      getOrchestrationAuthority: () => orchestrationAuthority ? {
+        recordSessionMetadata: (input) => orchestrationAuthority!.recordSessionMetadata(input),
+        submitSync: orchestrationAuthority.hooks.submitSync
+      } : undefined,
       startupManagedRecovery: () => startupManagedRecovery,
       userDataDir: options.userDataDir,
       appVersion: options.appVersion,

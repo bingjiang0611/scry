@@ -405,7 +405,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       )
       return
     case 'session.archived':
-      db.prepare('UPDATE orch_p_session SET archived_at = ?, rev_seq = ? WHERE session_key = ?').run(
+      db.prepare('UPDATE orch_p_session SET archived_at = ?, pinned_at = NULL, rev_seq = ? WHERE session_key = ?').run(
         event.at,
         event.seq,
         event.sessionKey
@@ -430,7 +430,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       return
     case 'run.session_bound':
       if (event.runId) {
-        const sessionKey = p.attachNative === true ? event.sessionKey : null
+        const sessionKey = event.sessionKey
         const appRunId = typeof p.appRunId === 'string' ? p.appRunId : null
         if (sessionKey || appRunId) {
           db.prepare(`UPDATE orch_p_run SET session_key = COALESCE(?, session_key),

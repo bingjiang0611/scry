@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { WorkspaceBranchRef, WorkspaceCheckoutProgress } from '../../shared/workspace-selection'
 import { readConfig, readOnly, type GitIdentity, type ScGit } from './git'
 import { scMessage } from './process'
@@ -152,6 +152,19 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT'
 }
 
+export function cancelledBranchLockPath(commonDir: string, branchRef: string): string | undefined {
+  if (!branchRef.startsWith('refs/heads/')) return undefined
+  const branchName = branchRef.slice('refs/heads/'.length)
+  if (!branchName || isAbsolute(branchName) || branchName.split('/').some((part) => part === '..' || part === '.')) {
+    return undefined
+  }
+  const refsRoot = resolve(commonDir, 'refs', 'heads')
+  const lockPath = resolve(refsRoot, `${branchName}.lock`)
+  const rel = relative(refsRoot, lockPath)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined
+  return lockPath
+}
+
 /**
  * Bounded cleanup for a Scry-owned worktree whose creation was explicitly cancelled
  * before Provider handoff. Never deletes paths outside `<userData>/worktrees/<repoHash>`
@@ -186,20 +199,25 @@ export async function cleanupAbortedWorkspaceWorktree(
     await git.run(identity.root, [...readOnly, 'worktree', 'prune', '--expire=now'], false, 30_000)
 
     const branchName = branchRef.startsWith('refs/heads/') ? branchRef.slice('refs/heads/'.length) : ''
-    if (branchName) {
+    const lockPath = cancelledBranchLockPath(identity.commonDir, branchRef)
+    if (branchName && !lockPath) {
+      return { cleaned: false, reason: '新建分支名称不能安全定位 ref lock' }
+    }
+    if (branchName && lockPath) {
       const refLine = (await git.run(identity.root, [
         'for-each-ref', '--count=1', '--format=%(objectname)', branchRef
       ])).trim()
-      if (refLine) {
-        if (refLine !== baseHead) {
-          return { cleaned: false, reason: '新建分支已不再指向初始基准提交，已停止自动清理' }
-        }
-        const trees = await readWorktreeChoices(git, identity)
-        if (trees.some(tree => tree.branchRef === branchRef)) {
-          return { cleaned: false, reason: '新建分支仍被 worktree 引用，已停止自动清理' }
-        }
-        await git.run(identity.root, [...readOnly, 'branch', '-D', '--', branchName], false, 30_000)
+      if (refLine && refLine !== baseHead) {
+        return { cleaned: false, reason: '新建分支已不再指向初始基准提交，已停止自动清理' }
       }
+      const trees = await readWorktreeChoices(git, identity)
+      if (trees.some(tree => tree.branchRef === branchRef)) {
+        return { cleaned: false, reason: '新建分支仍被 worktree 引用，已停止自动清理' }
+      }
+      // The caller reaches cleanup only after ScProcess observed the child `close` event. Once no
+      // worktree owns the unchanged/absent ref, this exact Scry-started branch lock is ownerless.
+      await rm(lockPath, { force: true })
+      if (refLine) await git.run(identity.root, [...readOnly, 'branch', '-D', '--', branchName], false, 30_000)
     }
 
     try {

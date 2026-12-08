@@ -22,7 +22,6 @@ export interface RecoverOrchestrationOptions {
 }
 
 export interface RecoverOrchestrationSummary {
-  dispatchablePendingRunIds: string[]
   cancelledPending: number
   cancelledClaimed: number
   interruptedDispatched: number
@@ -43,7 +42,6 @@ export function recoverOrchestrationOnStartup(
   const db = sink.handle.db
 
   const summary: RecoverOrchestrationSummary = {
-    dispatchablePendingRunIds: [],
     cancelledPending: 0,
     cancelledClaimed: 0,
     interruptedDispatched: 0,
@@ -106,13 +104,23 @@ export function recoverOrchestrationOnStartup(
       })
     }
 
-    // D1: a steer that was in flight when the process died may already have reached the Provider, so
-    // its entry must not go back to the queue. `unknown` keeps it held for the user to decide.
+    // G2: the old Provider turn is gone after restart. Without a recorded consumption signal the
+    // message belongs back in its original queue slot; replay is safer than silently losing it.
     const pendingSteers = sink.handle.db
-      .prepare("SELECT run_id AS runId FROM orch_p_run WHERE queue_steer_state = 'pending'")
-      .all() as Array<{ runId: string }>
+      .prepare("SELECT run_id AS runId, queue_steer_evidence AS evidence FROM orch_p_run WHERE queue_steer_state = 'pending'")
+      .all() as Array<{ runId: string; evidence: string | null }>
     for (const held of pendingSteers) {
-      const payload = { runId: held.runId, messageId: 'recovered', outcome: 'unknown' as const, reason: 'host_restarted' }
+      let evidence: { messageId?: unknown; liveRunId?: unknown } = {}
+      try { evidence = held.evidence ? JSON.parse(held.evidence) as typeof evidence : {} } catch { }
+      const messageId = typeof evidence.messageId === 'string' ? evidence.messageId : 'recovered'
+      const liveRunId = typeof evidence.liveRunId === 'string' ? evidence.liveRunId : undefined
+      const payload = {
+        runId: held.runId,
+        messageId,
+        ...(liveRunId ? { liveRunId } : {}),
+        outcome: 'rejected' as const,
+        reason: 'host_restarted_before_provider_consumed'
+      }
       sink.execute({
         type: 'run.queue_steer_result',
         commandId: `queue-steer-recovered:${held.runId}`,
@@ -183,11 +191,7 @@ export function recoverOrchestrationOnStartup(
           updateOutbox.run('voided', null, null, now, row.effectId)
           cancelRun(run.runId, 'pending_expired')
           summary.cancelledPending += 1
-        } else if (run.lifecycle === 'recorded' || run.lifecycle === 'queued') {
-          // `recorded` and `queued` are the states a run is in before anything ran, so re-dispatching
-          // one is a first dispatch. Anything further along is reconciled by evidence below.
-          summary.dispatchablePendingRunIds.push(run.runId)
-        } else {
+        } else if (run.lifecycle !== 'recorded' && run.lifecycle !== 'queued') {
           // The review found this list carrying runs that were already admitted or dispatched: a
           // pending outbox row is not proof that nothing ran. Their outcome comes from evidence below.
           updateOutbox.run('done', row.leaseOwner, row.claimedAt, now, row.effectId)

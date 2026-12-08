@@ -213,8 +213,10 @@ describe('agent:removeQueuedRun against the real authority', () => {
 
     expect(await remove({ runId: 'run-unknown' })).toEqual({ ok: true })
     expect(sink.getRun('run-unknown')?.lifecycle).toBe('cancelled')
-    // A second delete has nothing to cancel and says so instead of pretending.
-    expect(await remove({ runId: 'run-unknown' })).toEqual({ ok: false, reason: 'illegal_transition' })
+    // G3: a second delete is terminal idempotence, not another state change.
+    const afterFirstDelete = sink.listEvents().length
+    expect(await remove({ runId: 'run-unknown' })).toEqual({ ok: true })
+    expect(sink.listEvents()).toHaveLength(afterFirstDelete)
     sink.close()
   })
 

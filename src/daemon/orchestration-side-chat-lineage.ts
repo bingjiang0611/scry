@@ -1,4 +1,5 @@
 import type { Conversation } from '../shared/conversation'
+import { scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
 import type { SessionLineageInput } from './orchestration-lineage'
 
 /** Only the fields the lineage needs; a full conversation is accepted as-is. */
@@ -27,8 +28,14 @@ export function sideChatLineageInput(
   if (!parentSessionKey || parentSessionKey === nativeSessionId) return undefined
   const binding = conversation.bindings.find((candidate) => candidate.nativeSessionId === nativeSessionId)
     ?? conversation.bindings[0]
+  const sessionKey = scopedNativeSessionKey({
+    sessionId: nativeSessionId,
+    provider: binding?.providerId ?? 'legacy_unknown',
+    profile: binding?.agentProfileId ?? null,
+    cwd: conversation.cwd
+  })
   return {
-    sessionKey: nativeSessionId,
+    sessionKey,
     parentSessionKey,
     rootSessionKey: parentSessionKey,
     conversationId: conversation.id,

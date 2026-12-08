@@ -38,8 +38,9 @@ export const sessionLifecycleLocalOps: DaemonLocalOpGroup = (deps) => {
       }
     },
     publishDataUpdated: (event) => publishHint({ kind: 'data', event }),
-    // D4: rename/pin/archive are recorded by the authority once the catalog write succeeded.
-    recordSessionMetadata: (input) => deps.getOrchestrationAuthority?.()?.recordSessionMetadata?.(input),
+    recordSessionMetadata: (input) =>
+      deps.getOrchestrationAuthority?.()?.recordSessionMetadata?.(input) ??
+      { status: 'unavailable', reason: 'orchestration_authority_unavailable' },
     warnSessionMetadata: (message, error) => deps.log?.(`${message}: ${String(error)}`),
     publishDeleteProgress: (progress) => publishHint({ kind: 'window', channel: 'agent:deleteArchivedProgress', payload: progress })
   })

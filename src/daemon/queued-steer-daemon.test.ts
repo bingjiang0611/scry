@@ -6,6 +6,7 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { recoverOrchestrationOnStartup } from '../host-runtime/orchestration/recovery'
 import { createQueuedSteer } from './queued-steer'
+import { markProviderSteerConsumption } from '../shared/steer-consumption'
 
 const PEER = `peer:${'a'.repeat(64)}`
 
@@ -45,7 +46,7 @@ const steer = (deps: Parameters<typeof createQueuedSteer>[0], input: { runId: st
  * stop being a promise: a daemon crash, a steer that never answers, and a live run that ends first.
  */
 describe('D1: a pending steer always has an exit', () => {
-  it('turns a pending hold into unknown after a restart, never back into the queue', () => {
+  it('returns an unconsumed hold to its original queue slot after restart', () => {
     const { sink, userData } = open()
     try {
       liveRun(sink, 'run-live')
@@ -59,18 +60,13 @@ describe('D1: a pending steer always has an exit', () => {
     } finally {
       sink.close()
     }
-    // The daemon is gone before the live run answers; the next start must not leave it pending.
+    // The old Provider turn is gone. With no consumption signal, the message must be sent next.
     const reopened = EventSink.open({ userDataDir: userData, authorizedActors: [PEER] })
     try {
       recoverOrchestrationOnStartup({ sink: reopened, leaseOwner: 'daemon:restarted', now: 1_700_000_000_900 })
-      expect(reopened.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queueSteerState: 'unknown' })
-      // Unknown is never dispatched on its own; the user may still clear it.
-      expect(reopened.execute({
-        type: 'run.release_queue', commandId: 'release', actor: PEER, scope: 'local', at: 1_700_000_001_000,
-        payload: { runId: 'run-queued', clearSteer: true },
-        payloadSha256: sha256Hex(canonicalJson({ runId: 'run-queued', clearSteer: true }))
-      } as never).kind).toBe('accepted')
+      expect(reopened.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
       expect(reopened.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
+      expect(reopened.getRun('run-queued')?.queueHeld ?? false).toBe(false)
     } finally {
       reopened.close()
       rmSync(userData, { recursive: true, force: true })
@@ -111,6 +107,87 @@ describe('D1: a pending steer always has an exit', () => {
       }, { runId: 'run-queued', liveRunId: 'run-live', messageId: 'm1' })
       expect(result).toEqual({ ok: true, outcome: 'accepted' })
       expect(seen).toEqual(['排队时的原文'])
+      expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queueSteerState: 'pending', queueHeld: true })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('consumes the queue entry only when the Provider records the message', async () => {
+    const { sink, userData } = open()
+    try {
+      liveRun(sink, 'run-live')
+      queuedRun(sink, 'run-queued', '原文')
+      let record!: (consumed: boolean) => void
+      const consumed = new Promise<boolean>((resolve) => { record = resolve })
+      const result = steer({
+        sink: () => sink,
+        run: () => ({
+          state: { items: [] } as never,
+          control: { steer: async () => markProviderSteerConsumption({ status: 'accepted' }, consumed) }
+        })
+      }, { runId: 'run-queued', liveRunId: 'run-live', messageId: 'm1' })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queueSteerState: 'pending', queueHeld: true })
+      record(true)
+      await expect(result).resolves.toEqual({ ok: true, outcome: 'accepted' })
+      expect(sink.getRun('run-queued')?.lifecycle).toBe('cancelled')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('restores the original queue slot when an accepted Provider never confirms consumption', async () => {
+    const { sink, userData } = open()
+    try {
+      liveRun(sink, 'run-live')
+      queuedRun(sink, 'run-queued', '原文')
+      const result = await steer({
+        sink: () => sink,
+        run: () => ({
+          state: { items: [] } as never,
+          control: { steer: async () => markProviderSteerConsumption({ status: 'accepted' }, new Promise(() => undefined)) }
+        }),
+        timeoutMs: 20,
+        warn: () => undefined
+      }, { runId: 'run-queued', liveRunId: 'run-live', messageId: 'm1' })
+      expect(result).toEqual({ ok: true, outcome: 'accepted' })
+      expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queuePosition: 1, queueSteerState: 'pending', queueHeld: true })
+    } finally {
+      sink.close()
+    }
+    const reopened = EventSink.open({ userDataDir: userData, authorizedActors: [PEER] })
+    try {
+      recoverOrchestrationOnStartup({ sink: reopened, leaseOwner: 'daemon:restarted', now: 1_700_000_000_900 })
+      expect(reopened.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
+      expect(reopened.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
+      expect(reopened.getRun('run-queued')?.queueHeld ?? false).toBe(false)
+    } finally {
+      reopened.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('restores the queue entry when the Provider turn ends before consumption', async () => {
+    const { sink, userData } = open()
+    try {
+      liveRun(sink, 'run-live')
+      queuedRun(sink, 'run-queued', '原文')
+      let finish!: (consumed: boolean) => void
+      const consumed = new Promise<boolean>((resolve) => { finish = resolve })
+      const result = steer({
+        sink: () => sink,
+        run: () => ({
+          state: { items: [] } as never,
+          control: { steer: async () => markProviderSteerConsumption({ status: 'accepted' }, consumed) }
+        })
+      }, { runId: 'run-queued', liveRunId: 'run-live', messageId: 'm1' })
+      finish(false)
+      await expect(result).resolves.toMatchObject({ ok: false, outcome: 'rejected' })
+      expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
+      expect(sink.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

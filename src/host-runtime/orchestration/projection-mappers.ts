@@ -22,6 +22,16 @@ function parseJson<T>(raw: string | null): T | null {
   return JSON.parse(raw) as T
 }
 
+function mapSteerEvidence(raw: string | null): HostSteerEvidence | null {
+  const value = parseJson<HostSteerEvidence>(raw)
+  if (!value) return null
+  return {
+    status: value.status,
+    ...(value.messageId ? { messageId: value.messageId } : {}),
+    ...(value.message ? { message: value.message } : {})
+  }
+}
+
 export function mapSessionRow(row: Record<string, unknown>): SessionProjectionRow {
   return {
     sessionKey: String(row.session_key),
@@ -96,7 +106,7 @@ export function mapRunRow(row: Record<string, unknown>): RunProjectionRow {
     rolledBackAt: row.rolled_back_at === null || row.rolled_back_at === undefined ? null : Number(row.rolled_back_at),
     contentGapReason: (row.content_gap_reason as string | null) ?? null,
     queueSteerState: (row.queue_steer_state as 'pending' | 'unknown' | null) ?? null,
-    queueSteerEvidence: parseJson<HostSteerEvidence>(row.queue_steer_evidence as string | null)
+    queueSteerEvidence: mapSteerEvidence(row.queue_steer_evidence as string | null)
   }
 }
 

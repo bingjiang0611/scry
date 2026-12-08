@@ -59,7 +59,6 @@ export interface DaemonOrchestrationAuthority {
   readonly importComplete: Promise<void>
   readonly subscribeHub: SubscribeHub
   createSubscribeHandler(deps: AuthoritySubscribeRuntimeDeps): (peer: string, request: SubscribeRequest, signal?: AbortSignal) => Promise<SubscribeResponse>
-  /** D3: record the lineage of a fork or side chat that already exists natively. */
   recordSessionLineage(input: Parameters<NonNullable<OrchestrationAuthorityHooks['recordSessionLineage']>>[0]): { status: 'recorded' | 'unavailable'; reason?: string }
   recordSessionMetadata(input: Parameters<NonNullable<OrchestrationAuthorityHooks['recordSessionMetadata']>>[0]): { status: 'recorded' | 'unavailable'; reason?: string }
   publishHint(event: AppHint): void
@@ -169,7 +168,6 @@ function buildAuthorityRuntime<
   const { options, fullfsync, checkpointFullfsync, pendingTtlMs, leaseOwner, resolveTurnOrdinal, sink, recovery } = ctx
   let deferredPlan = ctx.deferredPlan
   const { importComplete, resolveImportComplete } = ctx
-  // A3: live-run outcomes read the same committed recorder evidence as startup recovery.
   const findRecorderEvidence = createRecorderEvidenceFinder(options.userDataDir, sink)
   const db = sink.handle.db
 
@@ -204,6 +202,9 @@ function buildAuthorityRuntime<
 
   const hooks: OrchestrationAuthorityHooks = {
     outbox: () => createOutboxGate(() => db),
+    readBody: (descriptor) => {
+      try { return sink.bodyStore.readBody(descriptor).toString('utf8') } catch { return undefined }
+    },
     recordSessionLineage: (input) => recordSessionLineage(sink, input, Date.now()),
     takeRestartBackgroundNote: (runId) => takeRestartNoteForRun(db, runId),
     recordSessionMetadata: (input) => recordSessionMetadata(sink, input, Date.now()),
@@ -251,6 +252,7 @@ function buildAuthorityRuntime<
         grantScope: input.grantScope,
         commandId: input.scopedIntentId,
         detail: input.detail,
+        ...(input.claimMode ? { claimMode: input.claimMode } : {}),
         ...(immediateDispatch ? { immediateDispatch } : {})
       })
       if (res.kind === 'rejected') throw new Error(res.reason)
@@ -379,7 +381,6 @@ function buildAuthorityRuntime<
         timer.unref?.()
       },
       evidenceFor: (step) => [step === 'cancelled' ? 'host.run_completion' : 'provider'],
-      // B1/D4: conclude this run's conversation turn now, not at the next restart.
       onTerminalRecorded: terminalRecordedSequence({
         sink: () => sink,
         conversationStore: options.conversationStore,
@@ -416,7 +417,8 @@ function buildAuthorityRuntime<
   options.log(`daemon.orchestration-on-ready fullfsync=${fullfsync} checkpointFullfsync=${checkpointFullfsync} recoveredInterrupted=${recovery.interruptedDispatched} closedQuestions=${recovery.closedOpenQuestions}`)
 
   const maintenance = maybeStartOrchestrationMaintenance({
-    sink, log: options.log, maintenanceIntervalMs: options.maintenanceIntervalMs
+    sink, userDataDir: options.userDataDir, log: options.log,
+    maintenanceIntervalMs: options.maintenanceIntervalMs
   })
 
   return {

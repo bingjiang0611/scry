@@ -16,7 +16,7 @@ afterEach(() => {
 function sinkWithSession(): EventSink {
   const userData = mkdtempSync(join(tmpdir(), 'scry-d4-del-'))
   dirs.push(userData)
-  const sink = EventSink.open({ userDataDir: userData })
+  const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER] })
   const payload = {
     sessionKey: 'native-1',
     provider: 'codex',
@@ -52,6 +52,8 @@ describe('D4: delete records the caller', () => {
       expect(outcome.status).toBe('deleted')
       const event = sink.listEvents().find((row) => row.type === 'session.deleted')
       expect(event?.actor).toBe(PEER)
+      expect(event?.commandId).toMatch(/^session-delete:/)
+      expect(sink.getReceipt(event!.commandId!, PEER)).toMatchObject({ type: 'session.delete', status: 'accepted' })
       expect(sink.getSession('native-1')).toBeUndefined()
     } finally { sink.close() }
   })
@@ -62,6 +64,34 @@ describe('D4: delete records the caller', () => {
       const access = createOrchestrationCatalogAccess(() => sink)
       access.deleteNative({ providerId: 'codex', cwd: '/tmp/ws', externalSessionId: 'native-1' } as never, new Set())
       expect(sink.listEvents().find((row) => row.type === 'session.deleted')?.actor).toBe('system')
+    } finally { sink.close() }
+  })
+
+  it('reuses the authority command receipt when a device retries the same delete', () => {
+    const sink = sinkWithSession()
+    try {
+      const access = createOrchestrationCatalogAccess(() => sink)
+      const ref = { providerId: 'codex', cwd: '/tmp/ws', externalSessionId: 'native-1' } as never
+      expect(access.deleteNative(ref, new Set(), PEER).status).toBe('deleted')
+      expect(access.deleteNative(ref, new Set(), PEER).status).toBe('deleted')
+      const events = sink.listEvents().filter((row) => row.type === 'session.deleted')
+      expect(events).toHaveLength(1)
+      expect(sink.getReceipt(events[0]!.commandId!, PEER)).toMatchObject({ status: 'accepted' })
+    } finally { sink.close() }
+  })
+
+  it('rejects a delete from an actor the authority has not authorized', () => {
+    const sink = sinkWithSession()
+    try {
+      const access = createOrchestrationCatalogAccess(() => sink)
+      const outcome = access.deleteNative(
+        { providerId: 'codex', cwd: '/tmp/ws', externalSessionId: 'native-1' } as never,
+        new Set(),
+        `peer:${'d'.repeat(64)}`
+      )
+      expect(outcome).toEqual({ status: 'unavailable', error: 'invalid_target' })
+      expect(sink.listEvents().some((row) => row.type === 'session.deleted')).toBe(false)
+      expect(sink.getSession('native-1')).toBeDefined()
     } finally { sink.close() }
   })
 })

@@ -124,6 +124,24 @@ export function readHandoffSynced(
   return typeof synced === 'number' ? synced : null
 }
 
+/**
+ * The Provider native id a session key was bound to. Native identity belongs to the binding table, so
+ * a projection row without a catalog identity still answers here. Two live bindings for one key are
+ * ambiguous; the caller gets nothing rather than a guessed identity.
+ */
+export function readBoundNativeSession(
+  db: SqliteDb,
+  sessionKey: string
+): { provider: string; nativeSessionId: string } | undefined {
+  const rows = db.prepare(
+    `SELECT provider, native_id FROM orch_binding
+     WHERE session_key = ? AND deleted_at IS NULL AND native_id <> session_key
+     LIMIT 2`
+  ).all(sessionKey) as Array<{ provider: string; native_id: string }>
+  if (rows.length !== 1) return undefined
+  return { provider: rows[0].provider, nativeSessionId: rows[0].native_id }
+}
+
 export interface ProviderSessionRow {
   key: string
   provider: string
