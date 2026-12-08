@@ -1,4 +1,4 @@
-import { correctHandoffSynced, recordHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
+import { correctHandoffSynced, readBoundNativeSession, recordHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 
 /**
@@ -17,9 +17,12 @@ export function correctSessionHandoffCursor(
   try {
     const session = sink.getSession(sessionKey)
     // The conversation's own binding names the Provider session; the catalog mirror is only a fallback,
-    // because the App's row for a conversation carries no native id of its own.
-    const nativeSessionId = options.nativeSessionId ?? session?.catalog?.nativeSessionId
-    const provider = options.provider ?? session?.provider
+    // because the App's row for a conversation carries no native id of its own. A conversation that was
+    // rewound before still has its old id in the ledger, so `is_current = 1` comes first: the cursor belongs
+    // to the thread the host resumes, and correcting the retired one would hand the same turns over twice.
+    const bound = options.nativeSessionId ? undefined : readBoundNativeSession(sink.handle.db, sessionKey)
+    const nativeSessionId = options.nativeSessionId ?? bound?.nativeSessionId ?? session?.catalog?.nativeSessionId
+    const provider = options.provider ?? bound?.provider ?? session?.provider
     if (!nativeSessionId || !provider) return
     const boundary = options.discardFromOrdinal
     const row = sink.handle.db

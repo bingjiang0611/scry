@@ -8,6 +8,7 @@ import type { ConversationLedger } from '../main/conversation-store'
 import type { Conversation } from '../shared/conversation'
 import type { ProviderRewindThreadRequest } from '../main/providers/types'
 import { correctHandoffSynced, readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
+import { bindNativeSession } from '../host-runtime/orchestration/native-session-bindings'
 import {
   executeNativeRewind,
   nativeBoundaryOf,
@@ -196,6 +197,28 @@ describe('G6 native rewind: the Provider answers before anything is discarded', 
       const deps = depsOf(fixtureValue, { rewind: async () => ({ status: 'rewound' }) })
       await requestNativeRewind(deps, 'run-2')
       expect(readHandoffSynced(fixtureValue.sink.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(1)
+    } finally { fixtureValue.sink.close() }
+  })
+
+  it('rewinds on the native id the binding calls current, not the one the last rewind replaced', async () => {
+    const fixtureValue = fixture()
+    try {
+      // This conversation was rewound once already: the host bound a new native id and kept the old row.
+      bindNativeSession(fixtureValue.sink, { provider: 'pi', profile: '', cwd: '/w', sessionId: 'native-1' }, 'native-1', 10)
+      bindNativeSession(fixtureValue.sink, { provider: 'pi', profile: '', cwd: '/w', sessionId: 'native-2' }, 'native-1', 20)
+      correctHandoffSynced(fixtureValue.sink.handle.db, { provider: 'pi', nativeSessionId: 'native-2', syncedThroughOrdinal: 2 })
+      const asked: ProviderRewindThreadRequest[] = []
+      const deps = depsOf(fixtureValue, {
+        rewind: async (input) => { asked.push(input); return { status: 'reverted' } }
+      })
+      const outcome = await requestNativeRewind(deps, 'run-2')
+      expect(outcome).toEqual({ status: 'rewound', discardedFrom: 2 })
+      // The App's own ledger still names the id the first rewind replaced; the binding table is what says
+      // which one the host resumes, so a second rewind that used the ledger would revert a dead thread.
+      expect(fixtureValue.conversation.bindings[0]).toMatchObject({ nativeSessionId: 'native-1' })
+      expect(asked[0]).toMatchObject({ externalSessionId: 'native-2' })
+      expect(readHandoffSynced(fixtureValue.sink.handle.db, { provider: 'pi', nativeSessionId: 'native-2' })).toBe(1)
+      expect(readHandoffSynced(fixtureValue.sink.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBeNull()
     } finally { fixtureValue.sink.close() }
   })
 

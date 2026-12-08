@@ -7,6 +7,7 @@ import type { TraceArchiveTurn } from '../main/transcript-archive-paths'
 import { discardTraceArchiveTurns } from '../main/transcript-archive-discard'
 import { markConversationTurnsDiscarded } from '../main/conversation-turn-discard'
 import { correctSessionHandoffCursor } from './handoff-cursor'
+import { readBoundNativeSession } from '../host-runtime/orchestration/provider-session-records'
 import { applyRewindDiscard, applyRewindRequest } from './checkpoint-recorder'
 
 /**
@@ -120,8 +121,11 @@ export async function planNativeRewind(
   // authority here: a conversation's own row is keyed by the App, and its catalog can be empty.
   const binding = conversation.bindings.find((candidate) =>
     candidate.id === (target as { bindingId?: string }).bindingId && candidate.nativeSessionId && !candidate.retiredReason)
-  const provider = binding?.providerId ?? session?.provider ?? run.provider ?? undefined
-  const externalSessionId = binding?.nativeSessionId ?? session?.catalog?.nativeSessionId
+  // A conversation keeps every native id it ever had, and the App's ledger can still name the one the last
+  // rewind replaced. `is_current = 1` is what says which thread the host resumes, so it wins over the ledger.
+  const bound = readBoundNativeSession(sink.handle.db, run.sessionKey)
+  const provider = bound?.provider ?? binding?.providerId ?? session?.provider ?? run.provider ?? undefined
+  const externalSessionId = bound?.nativeSessionId ?? binding?.nativeSessionId ?? session?.catalog?.nativeSessionId
   if (!provider || !externalSessionId || !run.cwd) return { reason: 'rewind_no_native_conversation' }
   if (!deps.adapter(provider)?.rewindThread) return { reason: 'rewind_unsupported' }
   const readArchive = deps.readArchive ?? readTraceArchiveAsync
