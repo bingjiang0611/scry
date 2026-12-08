@@ -132,7 +132,7 @@ describe('daemon host process', () => {
         op: 'conversation', method: 'send', args: [{
           providerId: 'codex', conversationId: created.id, expectedRevision: preview.result.revision,
           expectedContinuationKey: preview.result.target.continuationKey, commandId: randomUUID(),
-          prompt: 'from the conversation', selectedItems: [], confirmFresh: true
+          prompt: 'from the conversation', selectedItems: [],
         }]
       })
       expect(sent.error).toBeUndefined()

@@ -18,19 +18,23 @@ function fakeRpc(name: string) {
   }
 }
 
-it('C1: Pi keeps at most the configured number of idle processes and closes the oldest', async () => {
-  const pool = new RotomRpcPool({ maxIdle: 2 })
+// G4: the baseline dropped the global session cap, so keeping a third idle process must not cost
+// the first one.
+it('G4: Pi keeps every idle process instead of evicting the oldest', async () => {
+  const pool = new RotomRpcPool()
   const a = fakeRpc('a')
   const b = fakeRpc('b')
   const c = fakeRpc('c')
   pool.keep(profile, '/w', 's1', a.rpc as never, env)
   pool.keep(profile, '/w', 's2', b.rpc as never, env)
   pool.keep(profile, '/w', 's3', c.rpc as never, env)
-  expect(pool.size).toBe(2)
-  expect(a.closed).toEqual(['a'])
-  expect(b.closed).toEqual([])
-  expect(await pool.take(profile, '/w', 's3', env)).toBe(c.rpc)
+  expect(pool.size).toBe(3)
+  expect(a.closed).toEqual([])
+  expect(await pool.take(profile, '/w', 's1', env)).toBe(a.rpc)
   await pool.dispose()
+  expect(a.closed).toEqual(['a'])
+  expect(b.closed).toEqual(['b'])
+  expect(c.closed).toEqual(['c'])
 })
 
 it('C1: an idle Pi process lives for the configured window, not 60 seconds', async () => {
@@ -48,21 +52,18 @@ it('C1: an idle Pi process lives for the configured window, not 60 seconds', asy
   }
 })
 
-it('C1: the idle window is clamped to the 15-30 minute C1 range', async () => {
+// G4: the window is the short one because a released Pi session resumes by its native id, and a
+// test reaches it with an explicit value instead of waiting two minutes.
+it('G4: a kept Pi process lives exactly the window the pool was given', async () => {
   vi.useFakeTimers()
   try {
-    const short = new RotomRpcPool({ idleMs: 1_000 })
+    const pool = new RotomRpcPool({ idleMs: 2 * 60_000 })
     const quick = fakeRpc('quick')
-    short.keep(profile, '/w', 's1', quick.rpc as never, env)
-    await vi.advanceTimersByTimeAsync(60_000)
+    pool.keep(profile, '/w', 's1', quick.rpc as never, env)
+    await vi.advanceTimersByTimeAsync(2 * 60_000 - 1_000)
     expect(quick.closed).toEqual([])
-    await short.dispose()
-
-    const long = new RotomRpcPool({ idleMs: 24 * 3_600_000 })
-    const slow = fakeRpc('slow')
-    long.keep(profile, '/w', 's1', slow.rpc as never, env)
-    await vi.advanceTimersByTimeAsync(30 * 60_000)
-    expect(slow.closed).toEqual(['slow'])
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(quick.closed).toEqual(['quick'])
   } finally {
     vi.useRealTimers()
   }

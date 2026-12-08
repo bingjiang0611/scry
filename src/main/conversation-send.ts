@@ -1,21 +1,20 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { historicalInputBytes, historicalInputPrefix } from './providers/historical-input'
 import { openConversationHistoryReader } from './conversation-history-reader'
 import { providerAttachmentPrompt } from './attachment-store'
-import { conversationItemKey, planConversationContinuation } from '../shared/conversation'
-import type {
-  Conversation, ConversationContinuation, ConversationDelivery, ConversationTarget
-} from '../shared/conversation'
-import type { ConversationSendRequest, ConversationSendResult } from '../shared/conversation-api'
-import type { ProviderHistoricalContext } from './providers/types'
+import type { ConversationDelivery, ConversationTarget } from '../shared/conversation'
+import type { ConversationSendResult } from '../shared/conversation-api'
 import type { ConversationServiceDeps, ConversationTerminal } from './conversation-service-deps'
 import { handoffBudget } from './conversation-handoff-budget'
 import { conversationIntentHash } from './conversation-store'
-import { dispatchPayloadHash, targetRequest } from './conversation-summary'
+import { dispatchPayloadHash } from './conversation-summary'
 import { parseSend } from './conversation-request'
 import { ConversationTurnBeginUncertainError } from './conversation-turns'
-import { sideChatPlanRefs } from './conversation-side-chat-snapshot'
 import { sideChatAttentionKey } from './conversation-side-chat-attention'
+import { decideResumeFallback, RESUME_FALLBACK_RETIRED, resumeFallbackCommandId } from './conversation-resume-fallback'
+import {
+  ConversationSettlementUncertainError, duplicateResult, prepareDispatch, type DispatchPlan
+} from './conversation-dispatch-plan'
 
 const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
 const reasonOf = (error: unknown): string => String((error as Error)?.message ?? error)
@@ -31,141 +30,6 @@ export interface ConversationSendContext {
   settled?: (conversationId: string, runId: string) => void
 }
 
-interface PreparedDispatch {
-  begun: Awaited<ReturnType<ConversationServiceDeps['store']['begin']>>
-  prepared: Awaited<ReturnType<ConversationServiceDeps['store']['prepareHandoff']>>
-  context: ProviderHistoricalContext | undefined
-  target: ConversationTarget
-  payload: string
-}
-
-type DispatchPlan =
-  | { kind: 'duplicate'; runId: string; delivery?: ConversationDelivery }
-  | ({ kind: 'ready' } & PreparedDispatch)
-
-/**
- * A retry reports the durable outcome of the original attempt, and nothing more.
- *
- * Only an `accepted` delivery may be replayed as accepted; a `not_sent` delivery stays a
- * refusal. A `pending` or `unknown` attempt is not evidence of anything, so it can neither
- * be upgraded to accepted nor be replayed as a new dispatch: the caller gets an unknown
- * outcome and the command is never re-executed.
- */
-function duplicateResult(runId: string, delivery?: ConversationDelivery): ConversationSendResult {
-  if (delivery?.status === 'accepted') return { status: 'accepted', runId, disposition: 'duplicate' }
-  if (delivery?.status === 'not_sent') return { status: 'not_sent', reason: delivery.reason }
-  throw new Error('该命令的投递结果尚未确认；不会自动重发')
-}
-
-/**
- * Settles a durable turn that exists but provably never reached the Provider.
- *
- * Returning a typed refusal while a pending intent stays behind would make the next read
- * ambiguous, so the durable record is closed first. If that settlement fails the outcome
- * is unknown and the caller must not claim the input was undelivered.
- */
-async function settleNotSentBeforeReturn(
-  deps: ConversationServiceDeps, conversationId: string, runId: string, reason: string
-): Promise<void> {
-  try {
-    await deps.store.settle(conversationId, runId, { status: 'not_sent', reason }, [])
-  } catch (error) {
-    throw new ConversationSettlementUncertainError(`统一对话未能记录未投递结果：${reasonOf(error)}`, error)
-  }
-}
-
-/**
- * The durable record of this attempt could not be closed either way. A refusal is no
- * longer provable, so the caller must report an unknown outcome instead.
- */
-class ConversationSettlementUncertainError extends Error {
-  constructor(message: string, cause?: unknown) {
-    super(message, { cause })
-    this.name = 'ConversationSettlementUncertainError'
-  }
-}
-
-/**
- * Freezes the dispatch plan. Every await here runs before the Provider transport is
- * dispatched, so whatever throws is a host-proven `not_sent` refusal rather than an
- * unknown outcome.
- */
-async function prepareDispatch(
-  deps: ConversationServiceDeps,
-  conversation: Conversation,
-  request: ConversationSendRequest
-): Promise<DispatchPlan> {
-  if (conversation.archivedAt) throw new Error('对话已存档，请先恢复')
-  if (conversation.revision !== request.expectedRevision) throw new Error('对话已变化，请重新预览')
-  if (!deps.supportsHistoricalInput(request.providerId)) throw new Error(`${request.providerId} 尚未提供可验证的历史输入交接`)
-  const continuationKey = await deps.resolveContinuationKey({
-    providerId: request.providerId,
-    cwd: conversation.cwd,
-    ...(request.agentProfileId ? { agentProfileId: request.agentProfileId } : {})
-  })
-  const target = targetRequest(request, continuationKey)
-  if (target.continuationKey !== request.expectedContinuationKey) throw new Error('Provider 接续身份已变化，请重新预览')
-  // F: a session that already holds part of this conversation only needs the delta. The cursor is a
-  // host fact; a reader that cannot answer it is treated as "no cursor", never as "everything sent".
-  const boundSessionId = [...conversation.bindings].reverse()
-    .find((candidate) => candidate.retiredReason === undefined && candidate.nativeSessionId !== undefined &&
-      candidate.providerId === request.providerId &&
-      (candidate.agentProfileId ?? null) === (request.agentProfileId ?? null))?.nativeSessionId
-  const syncedThroughOrdinal = (await deps.handoffCursor?.({
-    conversationId: conversation.id,
-    providerId: request.providerId,
-    ...(request.agentProfileId ? { agentProfileId: request.agentProfileId } : {}),
-    cwd: conversation.cwd,
-    ...(boundSessionId ? { nativeSessionId: boundSessionId } : {})
-  })) ?? null
-  const continuation: ConversationContinuation = planConversationContinuation(conversation, target,
-    conversation.sideChat ? await sideChatPlanRefs(deps.store.userData, conversation) : undefined,
-    syncedThroughOrdinal)
-  if (continuation.kind === 'blocked') throw new Error(continuation.reason)
-  if (continuation.kind === 'fresh' && !request.confirmFresh) throw new Error('创建新的原生上下文需要明确确认')
-  if (JSON.stringify(request.selectedItems.map(conversationItemKey)) !== JSON.stringify(continuation.missingItems.map(conversationItemKey))) {
-    throw new Error('待交接历史与确认的预览不一致，请重新预览')
-  }
-  const prepared = await deps.store.prepareHandoff(conversation, continuation.missingItems,
-    { userText: request.prompt, attachments: request.attachments ?? [] },
-    deps.supportsHistoryReader?.(request.providerId) === true,
-    continuation.kind === 'resume' ? { bindingId: continuation.bindingId, model: request.model } : undefined)
-  const selectedItems = prepared.selectedItems
-  const runId = randomUUID()
-  const payload = dispatchPayloadHash({
-    prompt: request.prompt, attachments: request.attachments, target, cwd: conversation.cwd,
-    resumeSessionId: continuation.kind === 'resume' ? continuation.nativeSessionId : null,
-    model: request.model, effort: request.effort,
-    permissionMode: request.permissionMode, selectedItems
-  })
-  const begun = await deps.store.begin(request.conversationId, {
-    expectedRevision: request.expectedRevision,
-    commandId: request.commandId,
-    runId,
-    target,
-    payloadHash: payload,
-    items: [],
-    selectedItems,
-    // The budget may hand over only part of the request; the intent still binds all of it.
-    requestedItems: request.selectedItems,
-    firstQuestion: request.prompt,
-    preparedHistory: prepared.history
-  })
-  if (begun.disposition === 'duplicate') {
-    return { kind: 'duplicate', runId: begun.turn.runId, delivery: begun.turn.delivery }
-  }
-  let context: ProviderHistoricalContext | undefined
-  try {
-    context = await deps.store.history(request.conversationId, runId)
-  } catch (error) {
-    // The intent is durable but the Provider never ran, so the attempt is provably not
-    // sent — only after the durable turn says so. A failed settlement stays unknown.
-    await settleNotSentBeforeReturn(deps, request.conversationId, runId, reasonOf(error))
-    throw error
-  }
-  return { kind: 'ready', begun, prepared, context, target, payload }
-}
-
 /**
  * One managed send: resolve an existing command, freeze the plan, then dispatch.
  *
@@ -174,9 +38,16 @@ async function prepareDispatch(
  * runner, and the receipt decides the durable delivery: accepted, not sent, or unknown.
  */
 export async function sendConversationMessage(
-  { deps, active, settled: onSettled }: ConversationSendContext,
-  input: unknown
+  sendContext: ConversationSendContext,
+  input: unknown,
+  options: {
+    /** C4: the previous native session could not be resumed, so this attempt opens a new one. */
+    freshSession?: boolean
+    /** C4: the session that could not be resumed, recorded on the fallback run. */
+    fallbackFrom?: string
+  } = {}
 ): Promise<ConversationSendResult> {
+  const { deps, active, settled: onSettled } = sendContext
   const request = parseSend(input)
   const leaveActive = (runId: string): void => {
     if (onSettled) onSettled(request.conversationId, runId)
@@ -235,9 +106,10 @@ export async function sendConversationMessage(
   } catch (error) {
     return { status: 'not_sent', reason: `侧边会话的来源归属读取失败，未发送：${reasonOf(error)}` }
   }
+  const previousNativeSessionId = options.freshSession === true ? options.fallbackFrom : undefined
   let plan: DispatchPlan
   try {
-    plan = await prepareDispatch(deps, conversation, request)
+    plan = await prepareDispatch(deps, conversation, request, options.freshSession === true)
   } catch (error) {
     // A refusal proven before any durable dispatch intent is a known-not-sent answer. An
     // attempt whose intent may already be published is unknown and must throw through.
@@ -277,11 +149,65 @@ export async function sendConversationMessage(
     }
     const notSent = terminal.receipt?.status === 'not_sent' || (!terminal.receipt && !dispatched)
     const delivery: ConversationDelivery = notSent
-      ? { status: 'not_sent', reason: terminal.receipt?.status === 'not_sent' ? terminal.receipt.reason : '在调用 Provider 前已停止，输入未投递' }
+      ? { status: 'not_sent', reason: terminal.receipt?.status === 'not_sent'
+        ? terminal.receipt.reason
+        : terminal.failureReason ?? '在调用 Provider 前已停止，输入未投递' }
       : { status: 'unknown', reason: terminal.receipt?.status === 'unknown'
         ? terminal.receipt.reason
         : 'Provider 终态缺少可归属的接收回执或权威归档；不会自动重发' }
     await deps.store.settle(request.conversationId, runId, delivery, [], terminal.archive)
+  }
+  /** C4: one retry, and only for a resume the classifier names, so the same message is never sent twice. */
+  const retryWithFreshSession = async (terminal: ConversationTerminal): Promise<void> => {
+    // Only a turn the settlement recorded as not sent may be retried, and only for a reason the
+    // classifier names as a resume failure. A Provider that throws before it can claim or refuse
+    // the input leaves no receipt at all, so its own failure text is what carries the reason here.
+    const notSent = terminal.receipt?.status === 'not_sent' || (!terminal.receipt && !dispatched)
+    // A real adapter refuses in its own words, so the receipt carries raw text; the settlement puts
+    // the fixed code on `failureReason`. Read the coded text first or the decision never sees it.
+    const detail = notSent
+      ? terminal.failureReason ??
+        (terminal.receipt?.status === 'not_sent' ? terminal.receipt.reason : undefined)
+      : undefined
+    const decision = decideResumeFallback({
+      providerId: request.providerId,
+      resumeSessionId: begun.turn.resumeSessionId,
+      alreadyFallback: options.freshSession === true,
+      detail
+    })
+    if (!decision.fallback) return
+    try {
+      // The failed attempt advanced the revision; the retry freezes its own plan on the current one.
+      const current = await deps.store.read(request.conversationId)
+      if (!current) return
+      // The dead session must not be offered again: retiring its binding is what makes the new
+      // one the conversation's only live native context.
+      const dead = current.bindings.find((candidate) =>
+        candidate.retiredReason === undefined && candidate.nativeSessionId !== undefined &&
+        candidate.nativeSessionId === begun.turn.resumeSessionId)
+      if (!dead) return
+      const retired = await deps.store.retireBinding(current.id, current.revision, dead.id, RESUME_FALLBACK_RETIRED)
+      // The failed turn holds the session slot until this terminal callback returns, so the retry
+      // starts right after that instead of being awaited here: awaiting it would have the retry wait
+      // for the slot this very callback has to free.
+      const retry = (): void => {
+        void sendConversationMessage(sendContext, {
+          ...request,
+          expectedRevision: retired.revision,
+          commandId: resumeFallbackCommandId(request.commandId)
+        }, { freshSession: true, fallbackFrom: begun.turn.resumeSessionId ?? undefined })
+          .catch((error: unknown) => {
+            // The failed attempt is already recorded as not sent, so this is a reported recovery
+            // gap, never a second copy of the user's message.
+            console.error('[scry] resume fallback could not start:', error)
+          })
+      }
+      setImmediate(retry)
+    } catch (error) {
+      // The failed attempt is already recorded as not sent, so this is a reported recovery gap,
+      // never a second copy of the user's message.
+      console.error('[scry] resume fallback could not start:', error)
+    }
   }
   try {
     if (prepared.reader) reader = await openConversationHistoryReader(prepared.reader)
@@ -302,6 +228,15 @@ export async function sendConversationMessage(
       runId,
       target,
       resumeSessionId: begun.turn.resumeSessionId,
+      ...(options.freshSession === true
+        ? {
+            resumeFallback: {
+              fromNativeSessionId: previousNativeSessionId ?? '',
+              handedItems: prepared.selectedItems.length,
+              coveredThroughOrdinal: conversation.turns.reduce((max, turn) => Math.max(max, turn.ordinal), 0)
+            }
+          }
+        : {}),
       ...(context ? { historicalContext: context } : {}),
       historyReader: reader?.connection,
       historyBudget: { contextUsage: prepared.budget.contextUsage, modelContextWindow: prepared.budget.modelContextWindow },
@@ -336,6 +271,10 @@ export async function sendConversationMessage(
           }
           throw error
         } finally { leaveActive(runId); await reader?.close() }
+        // C4: the native session could not be continued and nothing was delivered. One fresh
+        // session, with the conversation handed over, continues the same message instead of asking
+        // the user to confirm a preview.
+        await retryWithFreshSession(terminal)
       }
     }})
     providerStartReturned = true

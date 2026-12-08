@@ -100,6 +100,7 @@ describe('A2: only Providers that can re-send the rule offer the session choice'
       .toEqual({ claude: true, qoder: true, codex: false, opencode: false, pi: false, antigravity: false })
     expect(providerKeepsSessionRules('claude')).toBe(true)
     expect(providerKeepsSessionRules('codex')).toBe(false)
-    expect(providerKeepsSessionRules('unknown-provider')).toBe(false)
+    expect(Object.keys(PROVIDER_SESSION_CAPABILITIES).sort()).toEqual(
+      ['antigravity', 'claude', 'codex', 'opencode', 'pi', 'qoder'])
   })
 })

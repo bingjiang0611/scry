@@ -85,8 +85,7 @@ describe('side-chat projection of accepted steering', () => {
     const stored = (await current.store.read(child.id))!
     await current.service.send({ conversationId: child.id, ...target, expectedRevision: stored.revision,
       expectedContinuationKey: handoff.target.continuationKey, commandId: 'side-chat-steer-send',
-      prompt: 'child question', selectedItems: handoff.continuation.missingItems, confirmFresh: true,
-      permissionMode: 'default' })
+      prompt: 'child question', selectedItems: handoff.continuation.missingItems, permissionMode: 'default' })
     const context = JSON.parse(current.runs.at(-1)!.context!) as { messages: Array<{ role: string; text: string }> }
     expect(context.messages.map(message => [message.role, message.text])).toEqual(texts)
   })

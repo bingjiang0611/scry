@@ -14,6 +14,7 @@ import { usageSessionRunIds, deleteUsageSessionRows } from '../usage-jsonl'
 import { attachmentSessionRunIds, deleteRunAttachments } from '../attachment-store'
 import { traceProgressSessionRunIds, deleteTraceTurnProgressArtifacts } from '../trace-turn-progress'
 import { deleteOwnedSessionData } from '../session-deletion'
+import { SessionPermissionRuleStore } from '../providers/session-permission-rules'
 import type { SideChatCascade } from './conversation-delete'
 import { createSessionSideChats } from './session-side-chats'
 import { createSessionMetadataOps, sessionRefFromRequest } from './session-lifecycle-metadata'
@@ -250,6 +251,12 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
         if (sessionByContext.get(key) === externalSessionId) sessionByContext.delete(key)
         sessionDiffBaselines.discard(sessionBaselineKey(key, externalSessionId))
         recordingBlockedSessions.delete(deletionKey)
+        // A2: the session's accepted rules die with it, so a later session that reuses the key
+        // cannot inherit a permission the user granted to this one. Best effort: the deletion above
+        // already happened, so a busy lock must not turn it into a reported failure.
+        await SessionPermissionRuleStore.inUserData(appUserDataDir).clear(deletionKey).catch((error: unknown) => {
+          console.warn('[scry] session permission rules could not be cleared:', deletionKey, error)
+        })
         dockBadge.remove(deletionKey)
         publishDataUpdated({ runId: catalogRunId ?? externalSessionId, kind: 'session_deleted' })
         return result

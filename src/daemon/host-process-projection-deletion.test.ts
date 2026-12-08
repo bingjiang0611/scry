@@ -97,7 +97,7 @@ it('erases the private projection when an authorized unified conversation is del
     const sent = await daemon.localOp('conversation', 'send', [{
       providerId, conversationId: id, expectedRevision: target.result.revision,
       expectedContinuationKey: target.result.target.continuationKey,
-      commandId: 'delete-unified-turn', prompt, selectedItems: [], confirmFresh: true
+      commandId: 'delete-unified-turn', prompt, selectedItems: [],
     }])
     expect(sent.error).toBeUndefined()
     const runId = sent.result.runId as string

@@ -117,8 +117,7 @@ describe('native conversation fork backend', () => {
 
     const sent = await forkService.send({
       conversationId: branch.id, expectedRevision: branch.revision, expectedContinuationKey: target.continuationKey,
-      commandId: 'branch-send-1', prompt: 'continue', providerId: 'codex', selectedItems: [], confirmFresh: true,
-      permissionMode: 'default'
+      commandId: 'branch-send-1', prompt: 'continue', providerId: 'codex', selectedItems: [], permissionMode: 'default'
     })
     expect(sent).toMatchObject({ status: 'accepted', disposition: 'created' })
     expect(sentContext).toEqual({ historicalContext: undefined, resumeSessionId: 'native-fork-a' })
@@ -185,8 +184,7 @@ describe('native conversation fork backend', () => {
     // host can prove this attempt was not sent while the barrier itself stays in place.
     await expect(restarted.send({
       conversationId: persisted.id, expectedRevision: persisted.revision, expectedContinuationKey: target.continuationKey,
-      commandId: 'blocked-send-1', prompt: 'blocked', providerId: 'codex', selectedItems: [], confirmFresh: true,
-      permissionMode: 'default'
+      commandId: 'blocked-send-1', prompt: 'blocked', providerId: 'codex', selectedItems: [], permissionMode: 'default'
     })).resolves.toEqual({ status: 'not_sent', reason: 'native fork acknowledgement lost' })
     const restartedStore = new ConversationStore(userData)
     await expect(restartedStore.read(persisted.id)).resolves.toMatchObject({ fork: { status: 'unknown' } })
@@ -217,8 +215,7 @@ describe('native conversation fork backend', () => {
     const recoveredService = service(recoveredStore, async () => 'never')
     await expect(recoveredService.send({
       conversationId: recovered.id, expectedRevision: recovered.revision, expectedContinuationKey: target.continuationKey,
-      commandId: 'pending-blocked-send', prompt: 'blocked', providerId: 'codex', selectedItems: [], confirmFresh: true,
-      permissionMode: 'default'
+      commandId: 'pending-blocked-send', prompt: 'blocked', providerId: 'codex', selectedItems: [], permissionMode: 'default'
     })).resolves.toEqual({ status: 'not_sent', reason: '宿主重启后缺少原生分支回执；不会自动重建分支' })
     const archived = await recoveredStore.updateMetadata(recovered.id, recovered.revision, { kind: 'archive', archived: true })
     await expect(recoveredStore.beginDeletion(archived.id, archived.revision, hash('delete'))).rejects.toThrow('尚未收敛')

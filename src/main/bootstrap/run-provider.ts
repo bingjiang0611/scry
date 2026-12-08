@@ -10,6 +10,12 @@ import type { ManagedConversationStart } from '../conversation-service'
 import type { ConversationStore, NativeSessionScope } from '../conversation-store'
 import type { McpExecutionSnapshot } from '../mcp-execution-trust'
 import type { ProviderRegistry } from '../providers/registry'
+import { resumeFallbackEvent } from '../conversation-resume-fallback'
+import {
+  providerHasBackgroundWork,
+  providerSteersNatively,
+  providerWakesOnBackgroundWork
+} from '../providers/session-capabilities'
 import type { PiRunDiagnostics } from '../providers/pi-run-diagnostics'
 import type { RunSteering } from '../run-steering'
 import type { UserQuestionBroker } from '../user-question'
@@ -144,6 +150,16 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
       throw new Error('统一对话 runId 与 Provider 投递 runId 不一致')
     }
     managedConversation?.onProviderDispatchAttempt?.()
+    // C4: the previous native session could not be continued, so this run opened a new one. The fact
+    // is recorded on the run that carries the answer, with how much history it was handed.
+    if (managedConversation?.resumeFallback) {
+      emit(resumeFallbackEvent({
+        id: mainEventId('provider-resume-fallback', runId),
+        runId,
+        at: new Date().toISOString(),
+        ...managedConversation.resumeFallback
+      }))
+    }
     handle.current = providerRegistry.run(providerId, {
       runId,
       prompt: runtimePrompt,
@@ -183,7 +199,11 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
       },
       onExternalSessionId: publishSessionId,
       ...(deps.sessionPermissionRules ? { sessionPermissionRules: deps.sessionPermissionRules } : {}),
-      ...(deps.onBackgroundWake ? { onBackgroundWake: deps.onBackgroundWake } : {}),
+      // G5: only a Provider that declares tracked background work and a wake path receives the hook,
+      // so a table entry that says `none` can never be wired to a wake by accident.
+      ...(deps.onBackgroundWake && providerHasBackgroundWork(providerId) && providerWakesOnBackgroundWork(providerId)
+        ? { onBackgroundWake: deps.onBackgroundWake }
+        : {}),
       requestUserInput: async (question, signal) => {
         // One decision, made where the run's venue is known: the window answers the
         // App's own run; a daemon has none, so its questions go through the ledger.
@@ -224,10 +244,13 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
       }
     })
     if (stopSignal?.aborted) requestStop()
-    if (!handle.current?.steer) emit({
+    if (!providerSteersNatively(providerId) || !handle.current?.steer) emit({
       id: mainEventId('steer-capability', runId), ts: new Date().toISOString(), runId,
       kind: 'harness', stage: 'runtime:steer_capability',
-      steerCapability: { status: 'unavailable', reason: `${providerId} 当前接入未提供已验证的原生 Steer；消息仍按队列发送。` }
+      steerCapability: {
+        status: 'unavailable',
+        reason: `${providerId} 当前接入未提供已验证的原生 Steer；消息仍按队列发送。`
+      }
     })
     if (interrupted()) handle.current?.interrupt()
     let result: Awaited<ProviderRunHandle['promise']>

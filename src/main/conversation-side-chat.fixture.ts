@@ -214,6 +214,6 @@ export async function sendTurn(
     conversationId, ...target,
     expectedRevision: conversation.revision,
     expectedContinuationKey: preview.target.continuationKey,
-    commandId, prompt, selectedItems: continuation.missingItems, confirmFresh: true, permissionMode: 'default'
+    commandId, prompt, selectedItems: continuation.missingItems, permissionMode: 'default'
   })
 }

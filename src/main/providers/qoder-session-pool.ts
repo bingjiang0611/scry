@@ -1,12 +1,10 @@
 import type { ProcessIdentity } from '../process-diagnostics'
 import type { Query } from '@qoder-ai/qoder-agent-sdk'
 import { createQoderSession, type QoderSession, type QoderTurnChannel } from './qoder-session'
-import {
-  SESSION_POOL_CAP,
-  sessionIdleWindowMs,
-  type SessionLifecycleObserver,
-  type SessionReleaseReason
-} from './session-pool-policy'
+import { ProviderSessionHost } from '../../host-runtime/provider-sessions/session-host'
+import type { ProviderId } from '../../shared/provider'
+import { idleWindowFor, type SessionLifecycleObserver } from './session-pool-policy'
+import { providerResumesSession } from './session-capabilities'
 
 /**
  * R3: the session's SDK callbacks (permission hook, exit and pid reports, task control) belong to
@@ -38,6 +36,8 @@ export interface QoderSessionLease {
    * during the turn, so it cannot serve another one (R12).
    */
   release(options?: { dead?: boolean }): void | Promise<void>
+  /** G5: the child tasks this session still owes; a release while it owes them loses them. */
+  noteBackgroundTasks(taskIds: readonly string[]): void
   /** The CLI reported the process gone: the next acquire must open a new one (R12). */
   markExited(): void
   close(): Promise<void>
@@ -60,32 +60,40 @@ export type QoderSessionOpener = (
 ) => QoderOpenedSession
 
 export interface QoderSessionPoolOptions {
-  provider: string
+  /**
+   * Always a `ProviderId`: the daemon writes session records and resolves a lost background task's
+   * owner by this name, and both are keyed by the Provider the rest of the host uses.
+   */
+  provider?: ProviderId
   observer?: SessionLifecycleObserver
   idleMs?: number
-  cap?: number
   now?: () => number
 }
 
 export interface QoderSessionPool {
-  acquire(key: string, open: QoderSessionOpener): QoderSessionLease
+  /**
+   * R4/R12: a busy key is waited for, never overwritten and never given a second process. The next
+   * turn continues the same session once the running one ends.
+   */
+  acquire(key: string, open: QoderSessionOpener): Promise<QoderSessionLease>
   /** Every live key, for a caller that must report what the pool holds. */
   keys(): string[]
-  disposeAll(reason?: SessionReleaseReason): Promise<void>
+  disposeAll(reason?: 'dispose'): Promise<void>
 }
 
-interface Entry {
+interface SessionValue {
   lease: QoderSessionLease
-  closed: boolean
-  /** The process is gone; the entry is only kept until `acquire` replaces it. */
-  exited: boolean
-  turn: QoderSessionTurnSlot
   session: QoderSession
   prompt: ReturnType<typeof createPromptStream>
-  dispose: (() => void) | undefined
   controller: AbortController
-  idleTimer: ReturnType<typeof setTimeout> | undefined
-  lastUsed: number
+  dispose: (() => void) | undefined
+  /** The process is gone; the entry is only kept until the waiter's acquire replaces it. */
+  exited: boolean
+}
+
+/** G4: Qoder resumes by native id, so the shared table gives it the two-minute window. */
+export function qoderIdleWindowMs(env: Readonly<Record<string, string | undefined>>): number {
+  return idleWindowFor('qoder', env, 'SCRY_QODER_IDLE_MS')
 }
 
 /**
@@ -93,158 +101,104 @@ interface Entry {
  * continuation identity, permission mode and MCP fingerprint into that key, so a mismatch opens a new
  * session instead of reusing one whose options no longer describe this turn.
  *
- * Lifetime follows the shared policy: idle 20 minutes clamped to 15–30, cap 8 with LRU eviction.
+ * Lifetime follows the shared registry: the idle window of a Provider that can resume, no cap and no
+ * eviction. `native:<id>|...` keys are aliases of the session that reported that native id, so a
+ * later turn finds the process it already owns.
  */
 export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderSessionPool {
-  const idleMs = options.idleMs ?? sessionIdleWindowMs(process.env, 'SCRY_QODER_IDLE_MS')
-  const cap = options.cap ?? SESSION_POOL_CAP
-  const now = options.now ?? Date.now
-  /**
-   * R12: a key maps to the entries that were opened for it. A busy session is never overwritten by the
-   * next acquire — a second run under the same key starts its own process, and each entry's idle timer
-   * closes only itself.
-   */
-  const entries = new Map<string, Entry[]>()
-  /** R3: native session id -> the entry that reported it, so a later turn finds its process. */
-  const nativeAliases = new Map<string, Entry>()
-
-  const forget = (key: string, entry: Entry): void => {
-    entry.closed = true
-    const list = entries.get(key)
-    if (!list) return
-    const rest = list.filter((row) => row !== entry)
-    if (rest.length === 0) entries.delete(key)
-    else entries.set(key, rest)
-  }
-
-  const closeEntry = async (key: string, entry: Entry, reason: SessionReleaseReason): Promise<void> => {
-    if (entry.closed) return
-    forget(key, entry)
-    for (const [nativeId, owner] of nativeAliases) {
-      if (owner === entry) nativeAliases.delete(nativeId)
+  const idleMs = options.idleMs ?? qoderIdleWindowMs(process.env)
+  const host = new ProviderSessionHost<SessionValue>({
+    provider: options.provider ?? 'qoder',
+    resumable: providerResumesSession('qoder'),
+    resumableIdleMs: idleMs,
+    noResumeIdleMs: idleMs,
+    ...(options.now === undefined ? {} : { now: options.now }),
+    lifecycle: {
+      onOpened: (record) => options.observer?.onOpened?.(record.key, record.provider, record.at, record.generation),
+      onNativeSessionId: (record) => options.observer?.onNativeSessionId?.(record.key, record.nativeSessionId, record.generation),
+      onReleased: (record) => options.observer?.onReleased?.(record.key, record.reason, record.at, record.generation),
+      onBackgroundLost: (record) => options.observer?.onBackgroundLost?.(record)
     }
-    if (entry.idleTimer) clearTimeout(entry.idleTimer)
-    entry.controller.abort()
-    entry.prompt.close()
-    try { entry.dispose?.() } catch { /* the session is gone either way */ }
-    options.observer?.onReleased?.(key, reason, now())
-    await entry.session.close()
-  }
+  })
+  /** R3: native session id -> the key whose process reported it, so a resume finds that process. */
+  const nativeKeys = new Map<string, string>()
 
-  const startIdle = (key: string, entry: Entry): void => {
-    if (entry.idleTimer) clearTimeout(entry.idleTimer)
-    entry.idleTimer = setTimeout(() => { void closeEntry(key, entry, 'idle') }, idleMs)
-    // A timer must not hold the process open on its own.
-    entry.idleTimer.unref?.()
-  }
-
-  const keyOfEntry = (target: Entry): string => {
-    for (const [key, list] of entries) if (list.includes(target)) return key
-    return target.lease.key
-  }
-
-  const allEntries = (): Array<[string, Entry]> => {
-    const rows: Array<[string, Entry]> = []
-    for (const [key, list] of entries) for (const entry of list) rows.push([key, entry])
-    return rows
-  }
-
-  const evictIfNeeded = async (): Promise<void> => {
-    while (allEntries().length > cap) {
-      let oldest: [string, Entry] | undefined
-      let oldestAt = Number.POSITIVE_INFINITY
-      for (const row of allEntries()) {
-        const [, entry] = row
-        if (entry.idleTimer === undefined) continue
-        if (entry.lastUsed < oldestAt) { oldestAt = entry.lastUsed; oldest = row }
-      }
-      // A busy session is never evicted: its turn is still using the process.
-      if (!oldest) return
-      await closeEntry(oldest[0], oldest[1], 'lru')
-    }
-  }
-
-  const aliasTarget = (key: string): Entry | undefined => {
+  const resolveKey = (key: string): string => {
     const match = /^native:([^|]+)\|(.*)$/.exec(key)
-    if (!match) return undefined
-    const entry = nativeAliases.get(match[1]!)
-    if (!entry) return undefined
-    if (entry.closed) { nativeAliases.delete(match[1]!); return undefined }
+    if (!match) return key
+    const owner = nativeKeys.get(match[1]!)
     // Reuse only when the turn asks for the same options the session was opened with.
-    return entry.lease.key.endsWith(`|${match[2]}`) ? entry : undefined
-  }
-
-  /** A busy entry for the same key is not reusable, and a dead one must not be handed out. */
-  const reusable = (list: readonly Entry[] | undefined): Entry | undefined => {
-    if (!list) return undefined
-    for (let index = list.length - 1; index >= 0; index -= 1) {
-      const entry = list[index]!
-      if (entry.closed) continue
-      if (entry.exited || entry.session.closed) {
-        void closeEntry(keyOfEntry(entry), entry, 'crashed')
-        continue
-      }
-      if (entry.idleTimer !== undefined) return entry
-    }
-    return undefined
+    return owner !== undefined && owner.endsWith(`|${match[2]}`) ? owner : key
   }
 
   return {
-    acquire(key, open) {
-      const existing = reusable(entries.get(key)) ?? reusable([aliasTarget(key)].filter((row): row is Entry => !!row))
-      if (existing && existing.idleTimer !== undefined) {
-        if (existing.idleTimer) clearTimeout(existing.idleTimer)
-        existing.idleTimer = undefined
-        existing.lastUsed = now()
-        return existing.lease
-      }
-      const controller = new AbortController()
-      const prompt = createPromptStream()
-      const turn: QoderSessionTurnSlot = { current: undefined }
-      const opened = open(prompt.stream, controller.signal, turn)
-      const session = createQoderSession(opened.query)
-      const entry: Entry = {
-        closed: false,
-        exited: false,
-        turn,
-        controller,
-        prompt,
-        dispose: opened.dispose,
-        session,
-        idleTimer: undefined,
-        lastUsed: now(),
-        lease: {
-          key,
+    async acquire(key, open) {
+      const target = resolveKey(key)
+      const lease = await host.acquire(target, async () => {
+        const controller = new AbortController()
+        const prompt = createPromptStream()
+        const turn: QoderSessionTurnSlot = { current: undefined }
+        const opened = open(prompt.stream, controller.signal, turn)
+        const session = createQoderSession(opened.query)
+        const value: SessionValue = {
+          session,
+          controller,
+          prompt,
+          dispose: opened.dispose,
+          exited: false,
+          lease: undefined as unknown as QoderSessionLease
+        }
+        value.lease = {
+          key: target,
           query: opened.query,
           turn,
           beginTurn: () => session.beginTurn(),
           send: (message) => prompt.push(message),
           recordNativeSession: (nativeSessionId) => {
             // R3: the alias is how the next turn of this conversation finds this process again.
-            nativeAliases.set(nativeSessionId, entry)
-            options.observer?.onNativeSessionId?.(key, nativeSessionId)
+            nativeKeys.set(nativeSessionId, target)
+            host.noteNativeSessionId(target, nativeSessionId)
           },
           watchIdle: (listener) => session.watchIdle(listener),
           release: (releaseOptions) => {
             // R12: a session whose process died during the turn cannot serve the next one.
-            if (releaseOptions?.dead || entry.exited || session.closed) return closeEntry(key, entry, 'crashed')
-            entry.lastUsed = now()
-            startIdle(key, entry)
+            if (releaseOptions?.dead || value.exited || session.closed) {
+              return host.settle(target, { reusable: false })
+            }
+            return host.settle(target, { reusable: true })
           },
-          markExited: () => { entry.exited = true },
-          close: () => closeEntry(key, entry, 'dispose')
+          noteBackgroundTasks: (taskIds) => {
+            // G5: the work ends with this process, so the note is what the conversation gets when it goes.
+            host.noteBackgroundTasks(target, taskIds, { endsWithProcess: true })
+          },
+          markExited: () => { value.exited = true },
+          close: () => host.release(target, 'error')
         }
+        return {
+          value,
+          sessionId: target,
+          close: async () => {
+            controller.abort()
+            prompt.close()
+            for (const [nativeId, owner] of nativeKeys) {
+              if (owner === target) nativeKeys.delete(nativeId)
+            }
+            try { value.dispose?.() } catch { /* the session is gone either way */ }
+            await session.close()
+          }
+        }
+      })
+      const entry = lease.value
+      // A process that exited before this turn took it cannot serve it.
+      if (entry.exited || entry.session.closed) {
+        await host.release(target, 'error', lease.generation)
+        return this.acquire(key, open)
       }
-      const list = entries.get(key) ?? []
-      list.push(entry)
-      entries.set(key, list)
-      options.observer?.onOpened?.(key, options.provider, now())
-      void evictIfNeeded()
       return entry.lease
     },
-    keys: () => [...entries.keys()],
+    keys: () => host.registry.entries().map((entry) => entry.key),
     async disposeAll() {
-      for (const [key, entry] of allEntries()) await closeEntry(key, entry, 'dispose')
+      await host.closeAll('shutdown')
     }
   }
 }

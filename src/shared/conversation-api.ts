@@ -113,7 +113,6 @@ export interface ConversationSendRequest extends ConversationTargetRequest {
   prompt: string
   attachments?: AgentStartRequest['attachments']
   selectedItems: ConversationItemRef[]
-  confirmFresh: boolean
 }
 
 export type ConversationMetadataChange =

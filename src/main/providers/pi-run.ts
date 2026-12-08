@@ -12,7 +12,7 @@ import { HistoricalInput } from './historical-input'
 import { PiBackgroundWork } from './pi-background-work'
 import { PiQuestionnaire } from './pi-questionnaire'
 import { type JsonRecord } from './pi-shared'
-import { PI_BOOTSTRAP_MAX_BYTES, PI_HISTORY_EXTENSION_SHA256, PI_RPC_MAX_FRAME_BYTES, fileDigest, piContinuationKey, piRpcEnvironment, isRotomLauncher } from './pi-runtime'
+import { PI_BOOTSTRAP_MAX_BYTES, PI_HISTORY_EXTENSION_SHA256, PI_RPC_MAX_FRAME_BYTES, fileDigest, piContinuationKey, piRpcEnvironment } from './pi-runtime'
 import { PiRpcProcess, PiRpcCommandError, PiRecorderError, RotomRpcPool, piEvent } from './pi-rpc'
 import { watchPiBackground } from './pi-background-wake'
 import type { PiRunState } from './pi-types'
@@ -64,8 +64,9 @@ export async function runPiAgent(
     launchEnv.SCRY_HISTORY_READER_TOKEN = request.historyReader.token
     launchEnv.SCRY_HISTORY_READER_SNAPSHOT = request.historyReader.snapshotId
   }
-  // A startup extension cannot refresh its authority for another run. Never pool it.
-  const mayReuse = isRotomLauncher(profile) && !request.historyReader
+  // C1: every Pi configuration reuses its process; only a startup extension that cannot refresh its
+  // authority for another run is never pooled.
+  const mayReuse = !request.historyReader
   state.diagnostics?.record(request.runId, 'pool_lookup')
   const pooledRpc = mayReuse ? await rotomPool?.take(profile, request.cwd, request.resume, env, continuationKey) : undefined
   if (state.stopped) {
@@ -119,7 +120,11 @@ export async function runPiAgent(
   let backgroundPendingAtSettle = false
   const backgroundWatch = watchPiBackground({
     taskIds: () => background.pendingTaskIds,
-    onWake: (wake) => request.onBackgroundWake?.(wake),
+    onWake: (wake) => {
+      // G5: the report arrived, so this session no longer owes those tasks.
+      if (wake.sessionId) rotomPool?.noteBackgroundTasks(wake.sessionId, [])
+      request.onBackgroundWake?.(wake)
+    },
     onProcessDied: (sessionId) => rotomPool?.forget(sessionId)
   })
   let steerCapabilityEmitted = false
@@ -367,7 +372,11 @@ export async function runPiAgent(
     const watchBackground = backgroundPendingAtSettle && !state.stopped && rpc.reusable()
     if ((retainRpc || watchBackground) && state.sessionId && rotomPool) {
       rotomPool.keep(profile, request.cwd, state.sessionId, rpc, env, continuationKey)
-      if (watchBackground) backgroundWatch.attach(rpc, state.sessionId, request.cwd)
+      if (watchBackground) {
+        backgroundWatch.attach(rpc, state.sessionId, request.cwd)
+        // G5: the watcher lives in the kept process; a release would lose those tasks silently.
+        rotomPool.noteBackgroundTasks(state.sessionId, background.pendingTaskIds)
+      }
     } else {
       // Nothing keeps the process, so nothing can report the child: the host is not told of a wake.
       backgroundWatch.stop()

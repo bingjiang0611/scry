@@ -26,6 +26,7 @@ import {
 import {
   codexAccess,
   codexInput,
+  codexThreadParams,
   codexMcpStatus,
   epochMilliseconds,
   explicitSkillMention,
@@ -59,6 +60,8 @@ export interface CodexRunDeps {
   scheduleClientShutdown: (client: CodexAppServerClient) => void
   clientActivity: Map<CodexAppServerClient, number>
   clientActiveRuns: Map<CodexAppServerClient, number>
+  hasLoadedThread: (client: CodexAppServerClient, threadId: string) => boolean
+  noteLoadedThread: (client: CodexAppServerClient, threadId: string) => void
   modelCache: Map<string, { data: unknown; observedAt: number }>
   onNativeThread?: (client: CodexAppServerClient, threadId: string) => void
   skills: {
@@ -71,7 +74,7 @@ export interface CodexRunDeps {
 }
 
 export function createCodexRun(deps: CodexRunDeps) {
-  const { request, getClient, shutdownClient, scheduleClientShutdown, clientActivity, clientActiveRuns, skills, onNativeThread } = deps
+  const { request, getClient, shutdownClient, scheduleClientShutdown, clientActivity, clientActiveRuns, hasLoadedThread, noteLoadedThread, skills, onNativeThread } = deps
   return (runRequest: ProviderRunRequest): ProviderRunHandle => {
     const history = new HistoricalInput(runRequest)
     const state: CodexTurnState = {
@@ -245,38 +248,30 @@ export function createCodexRun(deps: CodexRunDeps) {
         }))
 
         const access = codexAccess(runRequest.permissionMode)
-        const thread = runRequest.resume
-          ? await request<CodexThreadResponse>(
-              'thread/resume',
-              {
-                threadId: runRequest.resume,
-                cwd: runRequest.cwd,
-                excludeTurns: true,
-                ...access,
-                ...(runRequest.model ? { model: runRequest.model.id } : {})
-              },
-              runRequest.cwd,
-              runRequest.codexHookTrust,
-              runRequest.mcpExecution,
-              runRequest.expectedContinuationKey,
-              runRequest.historyReader
-            )
+        // C1: a live session already holds this thread, so the second turn starts on it instead of
+        // asking the Provider to resume it again. A restarted app-server starts empty and resumes once.
+        const loadedHere = runRequest.resume !== undefined && hasLoadedThread(appServer, runRequest.resume)
+        const attach = codexThreadParams({
+          ...(runRequest.resume ? { resume: runRequest.resume } : {}),
+          cwd: runRequest.cwd,
+          ...(runRequest.model ? { modelId: runRequest.model.id } : {}),
+          access
+        })
+        const thread = loadedHere
+          ? undefined
           : await request<CodexThreadResponse>(
-              'thread/start',
-              {
-                cwd: runRequest.cwd,
-                ...access,
-                ...(runRequest.model ? { model: runRequest.model.id } : {})
-              },
+              attach.method,
+              attach.params,
               runRequest.cwd,
               runRequest.codexHookTrust,
               runRequest.mcpExecution,
               runRequest.expectedContinuationKey,
               runRequest.historyReader
             )
-        state.externalSessionId = thread.thread.id
+        state.externalSessionId = thread ? thread.thread.id : runRequest.resume!
         // C1: this client now carries a named thread; the pool reports it as the session's native id.
-        onNativeThread?.(appServer, thread.thread.id)
+        noteLoadedThread(appServer, state.externalSessionId)
+        onNativeThread?.(appServer, state.externalSessionId)
         history.verifySession(state.externalSessionId)
         if (runRequest.historyReader) {
           const statuses = codexMcpStatus(await appServer.request('mcpServerStatus/list', { threadId: state.externalSessionId, detail: 'full' }))
@@ -285,9 +280,11 @@ export function createCodexRun(deps: CodexRunDeps) {
             throw new Error('Codex 未确认历史检索工具可用，输入未投递')
           }
         }
-        state.model = thread.model
-        state.modelProvider = thread.modelProvider
-        state.serviceTier = thread.serviceTier
+        // A thread this process already loaded does not answer with its metadata again; the turn
+        // itself carries the model and effort it must use.
+        state.model = thread ? thread.model : runRequest.model?.id
+        state.modelProvider = thread?.modelProvider
+        state.serviceTier = thread?.serviceTier
         const accountResponse = await accountPromise
         const account = record(accountResponse && record(accountResponse).account)
         state.authMode = typeof account.type === 'string' ? account.type : undefined
@@ -336,6 +333,9 @@ export function createCodexRun(deps: CodexRunDeps) {
           cwd: runRequest.cwd,
           approvalPolicy: access.approvalPolicy,
           ...(access.approvalsReviewer ? { approvalsReviewer: access.approvalsReviewer } : {}),
+          // C1: the thread keeps the sandbox it was started with, so the turn states its own and a
+          // permission change is never lost just because the process already holds the thread.
+          sandboxPolicy: access.sandboxPolicy,
           ...(runRequest.model ? { model: runRequest.model.id } : {}),
           ...(runRequest.effort ? { effort: runRequest.effort } : {})
         }, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader)
@@ -359,6 +359,11 @@ export function createCodexRun(deps: CodexRunDeps) {
           done,
           generationFailure.then((error) => Promise.reject(error))
         ])
+      } catch (error) {
+        // Nothing reached the Provider, so the receipt must carry the reason it gave: a resume
+        // failure is what tells the host to open a fresh session instead of stopping the turn.
+        history.refusal(error instanceof Error ? error.message : String(error))
+        throw error
       } finally {
         settlePendingSteers()
         unsubscribe()

@@ -14,6 +14,9 @@ vi.mock('./codex-app-server', () => ({
     close = vi.fn()
     request = vi.fn(async () => ({}))
     start = vi.fn(async () => {})
+    private readonly loadedThreads = new Set<string>()
+    noteLoadedThread(threadId: string) { this.loadedThreads.add(threadId) }
+    hasLoadedThread(threadId: string) { return this.loadedThreads.has(threadId) }
     constructor() {
       appServer.created.push(this as unknown as { pid: number; shutdown: ReturnType<typeof vi.fn> })
     }
@@ -81,7 +84,7 @@ describe('Codex client pool sessions', () => {
     expect(native[0]?.[1]).toBe('thread-42')
     await pool.closeAll()
     expect(reasons).toHaveLength(1)
-    expect(reasons[0]?.[1]).toBe('dispose')
+    expect(reasons[0]?.[1]).toBe('shutdown')
   })
 
   it('releases an idle client after the C1 window and says why', async () => {
@@ -102,28 +105,26 @@ describe('Codex client pool sessions', () => {
     }
   })
 
-  it('evicts the least recently used client past the cap', async () => {
+  // G4: the baseline dropped the global session cap, so a fourth workspace must not cost the first
+  // client its process.
+  it('G4: opens past eight live clients instead of evicting the least recently used', async () => {
     const reasons: Array<[string, string]> = []
     const pool = createCodexClientPool({
       homeDir: home(),
-      maxClients: 2,
       sessions: { onReleased: (key, reason) => reasons.push([key, reason]) }
     })
-    pool.getClient('/tmp/work-1')
-    await new Promise((resolve) => setTimeout(resolve, 2))
-    pool.getClient('/tmp/work-2')
-    await new Promise((resolve) => setTimeout(resolve, 2))
-    pool.getClient('/tmp/work-3')
-    // Release is a real async shutdown; the reason is recorded after it settles.
+    for (let index = 0; index < 9; index += 1) pool.getClient(`/tmp/work-${index}`)
     await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(reasons.map((entry) => entry[1])).toEqual(['lru'])
+    expect(appServer.created).toHaveLength(9)
+    expect(reasons).toEqual([])
     await pool.closeAll()
   })
 
-  it('keeps the C1 idle window inside 15 to 30 minutes', () => {
-    expect(codexIdleWindowMs({})).toBe(20 * 60_000)
-    expect(codexIdleWindowMs({ SCRY_CODEX_IDLE_MS: '60000' })).toBe(15 * 60_000)
-    expect(codexIdleWindowMs({ SCRY_CODEX_IDLE_MS: '99999999' })).toBe(30 * 60_000)
-    expect(codexIdleWindowMs({ SCRY_CODEX_IDLE_MS: 'abc' })).toBe(20 * 60_000)
+  it('G4: reads the idle window from the capability table and the environment', () => {
+    // Codex keeps a resumable native session, so the short window applies.
+    expect(codexIdleWindowMs({})).toBe(2 * 60_000)
+    // The environment override exists so a test reaches the window without waiting two minutes.
+    expect(codexIdleWindowMs({ SCRY_CODEX_IDLE_MS: '60000' })).toBe(60_000)
+    expect(codexIdleWindowMs({ SCRY_CODEX_IDLE_MS: 'abc' })).toBe(2 * 60_000)
   })
 })

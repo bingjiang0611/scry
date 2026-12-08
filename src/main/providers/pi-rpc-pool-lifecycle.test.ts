@@ -23,15 +23,6 @@ describe('Pi RPC pool lifecycle observation', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it('reports an eviction when the pool is over its cap', () => {
-    const released: Array<{ sessionId: string; reason: string }> = []
-    const pool = new RotomRpcPool({ maxIdle: 1, onReleased: (sessionId, reason) => released.push({ sessionId, reason }) })
-    pool.keep(profile, '/w', 'sess-1', fakeRpc(), {})
-    pool.keep(profile, '/w', 'sess-2', fakeRpc(), {})
-    expect(released).toEqual([{ sessionId: 'sess-1', reason: 'evicted' }])
-    expect(pool.size).toBe(1)
-  })
-
   it('reports a replacement and a shutdown release', async () => {
     const released: Array<{ sessionId: string; reason: string }> = []
     const pool = new RotomRpcPool({ onReleased: (sessionId, reason) => released.push({ sessionId, reason }) })
@@ -44,11 +35,16 @@ describe('Pi RPC pool lifecycle observation', () => {
 })
 
 describe('Pi RPC pool reports a session once', () => {
-  it('reports the first reusable keep, not every re-keep', () => {
+  it('reports one open for the same process kept again, and one per replacement', async () => {
     const opened: string[] = []
     const pool = new RotomRpcPool({ onOpened: (sessionId) => opened.push(sessionId) })
-    pool.keep(profile, '/w', 'sess-1', fakeRpc(), {})
-    pool.keep(profile, '/w', 'sess-1', fakeRpc(), {})
+    const same = fakeRpc()
+    pool.keep(profile, '/w', 'sess-1', same, {})
+    pool.keep(profile, '/w', 'sess-1', same, {})
     expect(opened).toEqual(['sess-1'])
+    // A different process under the same key is a new session, so it is reported as one.
+    pool.keep(profile, '/w', 'sess-1', fakeRpc(), {})
+    expect(opened).toEqual(['sess-1', 'sess-1'])
+    await pool.dispose()
   })
 })

@@ -25,8 +25,7 @@ async function startConversationTurn(
     expectedContinuationKey: target.result.target.continuationKey,
     commandId,
     prompt,
-    selectedItems: [],
-    confirmFresh: true
+    selectedItems: []
   }])
   expect(sent.error).toBeUndefined()
   return sent.result.runId as string
@@ -34,7 +33,8 @@ async function startConversationTurn(
 
 const BINDING_DDL = `CREATE TABLE orch_binding (
   provider TEXT NOT NULL, profile TEXT NOT NULL, cwd TEXT NOT NULL, native_id TEXT NOT NULL,
-  session_key TEXT NOT NULL, created_at INTEGER NOT NULL, deleted_at INTEGER, delete_epoch INTEGER NOT NULL DEFAULT 0,
+  session_key TEXT NOT NULL, is_current INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL, deleted_at INTEGER, delete_epoch INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (provider, profile, cwd, native_id))`
 const PROJECTION_DDL = `CREATE TABLE orch_p_session (
   session_key TEXT PRIMARY KEY, conversation_id TEXT, last_run_id TEXT);

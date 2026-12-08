@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ActiveRun } from '../../shared/trace'
 import { createRemoteRunState } from './run-remote-state'
-import { attachRunSettlement, type RunSettlementDeps } from './run-settlement'
+import { attachRunSettlement, createManagedConversationSettlement, type RunSettlementDeps } from './run-settlement'
+import type { ManagedConversationStart } from '../conversation-service'
+import type { ProviderInputReceipt, ProviderRunHandle } from '../providers/types'
+import { INPUT_NOT_ATTEMPTED_REASON } from '../providers/historical-input'
 
 /**
  * The dimensions that must stay separate: Provider settle, local finalization, registry
@@ -268,5 +271,49 @@ describe('run settlement', () => {
     run.releaseFinalization()
     await vi.waitFor(() => expect(run.events).toContain('registry-removed'))
     expect(run.runState.localFinalizing).toBe(false)
+  })
+})
+
+// C4: the conversation layer can only act on the receipt, so a run that never delivered input must
+// settle with the Provider's own reason. The receipt starts with a placeholder that reads as
+// "nothing was tried", and every resume fallback in production depends on this one substitution.
+describe('C4: the settlement hands the conversation a readable refusal', () => {
+  const settle = (receipt: ProviderInputReceipt | undefined) => {
+    const terminals: Array<{ status: string; receipt: ProviderInputReceipt | undefined }> = []
+    const settleManaged = createManagedConversationSettlement({
+      providerId: 'codex',
+      resumed: false,
+      state: { terminalArchiveCommitted: false, managedSettlementAttempted: false },
+      managedConversation: {
+        onTerminal: async (terminal: { status: string; receipt?: ProviderInputReceipt }) => {
+          terminals.push({ status: terminal.status, receipt: terminal.receipt })
+        }
+      } as unknown as ManagedConversationStart,
+      handle: { current: { getInputReceipt: () => receipt } as unknown as ProviderRunHandle },
+      cwd: undefined,
+      runId: 'run-1',
+      displayPrompt: 'continue',
+      runState: { runId: 'run-1', items: [], done: false } as unknown as ActiveRun,
+      userDataDir: '/tmp'
+    })
+    return { settleManaged, terminals }
+  }
+
+  it('replaces the placeholder with the reason the run failed with', async () => {
+    const { settleManaged, terminals } = settle(
+      { contextHash: null, status: 'not_sent', reason: INPUT_NOT_ATTEMPTED_REASON }
+    )
+    await settleManaged('failed', 'Qoder CLI process exited with code 1')
+    expect(terminals[0]?.receipt).toEqual({ contextHash: null, status: 'not_sent', reason: 'Qoder CLI process exited with code 1' })
+  })
+
+  it('keeps a reason the adapter already recorded', async () => {
+    const { settleManaged, terminals } = settle(
+      { contextHash: null, status: 'not_sent', reason: 'no rollout found for thread thread-gone' }
+    )
+    await settleManaged('failed', 'run failed later')
+    const receipt = terminals[0]?.receipt
+    if (receipt?.status !== 'not_sent') throw new Error(`expected a not-sent receipt, got ${receipt?.status}`)
+    expect(receipt.reason).toBe('no rollout found for thread thread-gone')
   })
 })

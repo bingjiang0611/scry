@@ -245,20 +245,29 @@ export interface SessionEvidenceFacet {
 }
 
 export interface ProviderSessionCapabilities {
-  /** A second turn can reuse the running process instead of starting a new one. */
-  persistentProcess: boolean
   /** Input can be injected into a running turn without interrupting it. */
   nativeSteer: boolean
-  /** Model and effort can change on the live process without a restart. */
-  onlineModelSwitch: boolean
-  /** The permission mode is a launch flag, so a change requires a new process. */
-  permissionModeInLaunchFlags: boolean
+  /**
+   * G4: a released session can still be continued by its native id. False means releasing the
+   * process throws the conversation away, so the session is kept for the long idle window instead.
+   */
+  nativeResume: boolean
+  /**
+   * C4: a resume failure from the real CLI is recognizable, so the host can emit the fixed code
+   * `provider_resume_unavailable` and open a fresh session. False means the CLI reports the loss
+   * without anything Scry can attribute, so automatic fallback cannot trigger for that Provider.
+   */
+  resumeFailureVerified: boolean
   /**
    * A2: an accepted "本次会话允许" rule survives the Provider process. True only where the Provider
    * takes a settings allow list Scry can send again on the next launch; a Provider that keeps the rule
    * in its own memory alone loses it when the process is recreated, so the App must not offer it.
    */
   sessionPermissionRules: boolean
+  /** G5: whether the Provider has background work Scry tracks. A Provider without it says `none`. */
+  backgroundWork: 'native' | 'none'
+  /** C3(b): whether finished background work wakes the run that started it. */
+  backgroundWake: boolean
 }
 
 export interface ProviderAdapter {

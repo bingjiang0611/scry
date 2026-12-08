@@ -55,6 +55,12 @@ export type SideChatServiceDeps = Pick<ConversationServiceDeps,
 export interface ConversationTerminal {
   status: 'completed' | 'failed' | 'cancelled' | 'interrupted'
   receipt?: ProviderInputReceipt
+  /**
+   * The failure the run reported. It is not a receipt: a Provider that throws before it can claim
+   * or refuse the input leaves no acceptance evidence, and the settlement records this text as the
+   * reason the turn was not sent.
+   */
+  failureReason?: string
   finalItems: ConversationItemRef[]
   archive?: ConversationArchiveRef
 }
@@ -68,6 +74,11 @@ export interface ManagedConversationStart {
   runId: string
   target: ConversationTarget
   resumeSessionId: string | null
+  /**
+   * C4: this turn continues a conversation whose native session could not be resumed. The run
+   * records the fallback with what the new session was given, so the App can say so.
+   */
+  resumeFallback?: { fromNativeSessionId: string; handedItems: number; coveredThroughOrdinal: number }
   historicalContext?: ProviderHistoricalContext
   historyReader?: HistoryReaderConnection
   historyBudget?: import('./providers/types').ProviderRunRequest['historyBudget']

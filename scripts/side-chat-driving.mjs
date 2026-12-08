@@ -184,7 +184,7 @@ export function sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath
           if (preview.continuation.kind === 'blocked') throw new Error('seed blocked: ' + preview.continuation.reason)
           await window.scry.conversations.send({ ...target, conversationId: id,
             expectedRevision: preview.revision, expectedContinuationKey: preview.target.continuationKey,
-            commandId: crypto.randomUUID(), prompt, selectedItems: preview.missingItems.map(item => item.ref), confirmFresh: true })
+            commandId: crypto.randomUUID(), prompt, selectedItems: preview.missingItems.map(item => item.ref) })
           let settled = false
           for (let attempt = 0; attempt < 300; attempt += 1) {
             const summary = (await window.scry.conversations.read(id)).summary
