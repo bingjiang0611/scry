@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createQoderSessionPool, qoderIdleWindowMs } from './qoder-session-pool'
@@ -15,6 +16,32 @@ import type { ProviderSessionReleaseReason } from '../../host-runtime/provider-s
  * the same native session.
  */
 const live = process.env.SCRY_LIVE_QODER === '1' ? describe : describe.skip
+
+/**
+ * The live checks never touch the real Qoder home. Only the login material is copied; the CLI keeps
+ * its own state in the copy.
+ */
+function liveHome(): { home: string; configDir: string } {
+  const home = mkdtempSync(join(tmpdir(), 'scry-live-qoder-home-'))
+  const configDir = join(home, '.qoder')
+  mkdirSync(configDir, { recursive: true })
+  for (const name of ['.auth', 'installation_id', 'settings.json', 'state.json', 'umid-cache.json']) {
+    const source = join(userInfo().homedir, '.qoder', name)
+    // `.auth` is a directory of login material; the rest are single files.
+    if (existsSync(source)) cpSync(source, join(configDir, name), { recursive: true })
+  }
+  return { home, configDir }
+}
+
+/** Points the adapter at the copy, and puts the real config dir back when the case ends. */
+function useQoderConfigDir(configDir: string): void {
+  const previous = process.env.QODER_CONFIG_DIR
+  process.env.QODER_CONFIG_DIR = configDir
+  cleanup.push(() => {
+    if (previous === undefined) delete process.env.QODER_CONFIG_DIR
+    else process.env.QODER_CONFIG_DIR = previous
+  })
+}
 
 const roots: string[] = []
 const cleanup: Array<() => Promise<void> | void> = []
@@ -48,6 +75,8 @@ function livePids(): number[] {
 live('Qoder session layer against the real CLI', () => {
   it('reuses the process, releases it when idle, and continues the same session', async () => {
     const { createQoderAdapter } = await import('./qoder')
+    const isolated = liveHome()
+    useQoderConfigDir(isolated.configDir)
     const cwd = workspace()
     const opened: string[] = []
     const released: Array<{ key: string; reason: ProviderSessionReleaseReason }> = []
@@ -61,7 +90,8 @@ live('Qoder session layer against the real CLI', () => {
         onReleased: (key, reason) => { released.push({ key, reason }) }
       }
     })
-    const adapter = createQoderAdapter(homedir(), { qoderSessions: sessions })
+    useQoderConfigDir(isolated.configDir)
+    const adapter = createQoderAdapter(isolated.home, { qoderSessions: sessions })
     cleanup.push(async () => { await adapter.dispose?.(); await sessions.disposeAll() })
 
     const events: Array<{ stage: string; text?: string }> = []
@@ -103,4 +133,52 @@ live('Qoder session layer against the real CLI', () => {
       await sessions.disposeAll()
     }
   }, 10 * 60_000)
+
+  // C4 against the real CLI: a native session the Provider cannot find is refused, and the fresh
+  // session the host opens still answers about the earlier turn because it got the handoff.
+  it('classifies a missing session and answers from the handoff in a new session', async () => {
+    const { createQoderAdapter } = await import('./qoder')
+    const isolated = liveHome()
+    useQoderConfigDir(isolated.configDir)
+    const cwd = workspace()
+    const sessions = createQoderSessionPool({
+      provider: 'qoder',
+      idleMs: qoderIdleWindowMs(process.env)
+    })
+    const adapter = createQoderAdapter(isolated.home, { qoderSessions: sessions })
+    cleanup.push(async () => { await adapter.dispose?.(); await sessions.disposeAll() })
+    const events: Array<{ stage: string; text?: string }> = []
+    const run = async (
+      runId: string, prompt: string,
+      options: { resume?: string; historicalContext?: { text: string; contentHash: string } } = {}
+    ): Promise<{ text: string; failure: Error | undefined }> => {
+      const handle = adapter.run({
+        runId, prompt, cwd, attachments: [], permissionMode: 'full_access',
+        ...(options.resume ? { resume: options.resume } : {}),
+        ...(options.historicalContext ? { historicalContext: options.historicalContext } : {}),
+        emit: (event: { stage: string; text?: string }) => { events.push(event) },
+        onExternalSessionId: () => {}
+      })
+      const failure = await handle.promise.then(() => undefined, (error: Error) => error)
+      return { text: events.filter((event) => event.stage === 'text').map((event) => event.text ?? '').join(''), failure }
+    }
+
+    const missing = '00000000-0000-4000-8000-000000000000'
+    const lost = await run('live-q-missing', 'Reply with exactly QODER_MISSING.', { resume: missing })
+    expect(lost.failure).toBeInstanceOf(Error)
+    const reason = lost.failure?.message ?? ''
+    const { decideResumeFallback } = await import('../conversation-resume-fallback')
+    const { withResumeFailureCode } = await import('./provider-resume-failure')
+    expect(decideResumeFallback({
+      providerId: 'qoder', resumeSessionId: missing, alreadyFallback: false,
+      detail: withResumeFailureCode('qoder', reason)
+    }).fallback).toBe(true)
+
+    const handoff = '用户: Reply with exactly QODER_ONE and nothing else.\n助手: QODER_ONE'
+    const reopened = await run('live-q-handoff',
+      'Which token did you reply with in your first message? Reply with only that token.',
+      { historicalContext: { text: handoff, contentHash: createHash('sha256').update(handoff).digest('hex') } })
+    expect(reopened.failure).toBeUndefined()
+    expect(reopened.text).toContain('QODER_ONE')
+  }, 8 * 60_000)
 })

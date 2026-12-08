@@ -1,6 +1,8 @@
 // Composer 执行位置：机器 + 目录。没有保存任何主机时退化为原工作目录选择器，
 // 本机用户看到的界面与以前完全一致；有主机时左栏选机器、右栏选该机器的项目。
 import { useEffect, useId, useRef, useState } from 'react'
+import { OverlayPortal } from './OverlayPortal'
+import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
 import type { DesktopRemoteConnection } from '@shared/desktop-remote'
 import { basename } from '../format'
 import { refreshDesktopConnections, useDesktopConnections } from '../hooks/useDesktopConnections'
@@ -11,6 +13,7 @@ import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
 import { Button } from './primitives/Button'
 import { TurningIcon } from './primitives/TurningIcon'
+import { FieldMessage } from './primitives/FieldMessage'
 import { bridge } from './DesktopRemote'
 import { RemoteDirectoryPicker } from './RemoteDirectoryPicker'
 import { moveMenuFocus, WorkdirMenuItems, WorkdirPicker } from './WorkdirPicker'
@@ -93,10 +96,12 @@ function MachineLocationPicker({
   const menuId = useId()
   const pickerRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  const menuRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const currentConnection = connections.find((connection) => connection.id === current.machineId)
   const machineLabel = current.machineId === LOCAL_MACHINE ? '本机' : currentConnection?.label ?? '远程主机不可用'
   const shownConnection = connections.find((connection) => connection.id === shown)
+  const position = useOverlayPosition({ open, anchor: buttonRef.current, placement: 'top-start', capHeight: true })
+  useOverlayDismiss({ open, close: () => setOpen(false), anchor: buttonRef.current, insets: position.insets, floatingRef: menuRef })
 
   useEffect(() => {
     if (!open) return
@@ -105,7 +110,7 @@ function MachineLocationPicker({
       menuRef.current?.querySelector<HTMLSelectElement>('select')?.focus()
     }, 0)
     const dismissOnOutsidePointer = (event: PointerEvent): void => {
-      if (event.target instanceof Node && !pickerRef.current?.contains(event.target)) setOpen(false)
+      if (event.target instanceof Node && !pickerRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) setOpen(false)
     }
     const dismissOnEscape = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
@@ -160,13 +165,14 @@ function MachineLocationPicker({
         <span className="workdir-label">{current.cwd ? basename(current.cwd) : '不绑定项目'}</span>
         <Icon name="chevronDown" className="chev" />
       </button>
-      {open && (
+      {open && <OverlayPortal>
         <div
           id={menuId}
-          ref={menuRef}
+          ref={(node) => { menuRef.current = node; position.setFloating(node) }}
           className="menu-surface menu wdmenu location-menu"
           role="dialog"
           aria-label="选择执行位置"
+          style={{ ...position.floatingStyles, transformOrigin: 'bottom left' }}
           onKeyDown={event => { if (!(event.target instanceof HTMLSelectElement)) moveMenuFocus(event, menuRef.current) }}
         >
           <div className="location-col location-machines" role="group" aria-label="机器">
@@ -216,7 +222,7 @@ function MachineLocationPicker({
             )}
           </div>
         </div>
-      )}
+      </OverlayPortal>}
       {directoryHost && <RemoteDirectoryPicker
         key={directoryHost.id}
         connection={directoryHost}
@@ -264,7 +270,7 @@ function RemoteProjects({
             }).finally(() => setConnecting(false))
           }}>{connecting ? '正在连接…' : '连接'}</button>
         )}
-        {connectError && <p role="alert" className="location-error">{connectError}</p>}
+        <FieldMessage tone="error" role="alert">{connectError}</FieldMessage>
       </div>
     )
   }

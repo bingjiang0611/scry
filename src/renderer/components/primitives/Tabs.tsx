@@ -3,6 +3,11 @@ import { useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 export type TabItem<T extends string> = {
   value: T
   label: ReactNode
+  /**
+   * Same text as `label` when the label is plain text. Passing it reserves the
+   * bold width, so a selected tab that is heavier does not widen the tablist.
+   */
+  labelText?: string
   /** Rendered after the label in the tabular count style; omit while unknown instead of passing 0. */
   count?: ReactNode
   /** DOM id of the tab, kept stable for aria-labelledby and UI checks. */
@@ -74,7 +79,9 @@ export function Tabs<T extends string>({ label, value, onChange, items, classNam
           }}
           onClick={() => onChange(item.value)}
         >
-          {item.label}
+          {item.labelText === undefined
+            ? item.label
+            : <span className="tab-label" data-label={item.labelText}>{item.label}</span>}
           {item.count !== undefined && item.count !== null && <span className="tab-count">{item.count}</span>}
         </button>
       ))}

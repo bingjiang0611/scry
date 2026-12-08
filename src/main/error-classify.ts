@@ -3,6 +3,7 @@
 import type { ProviderId } from '../shared/provider'
 import { classifyRunTermination, runTerminationHint } from '../shared/runtime'
 import { parseUsageLimit, type UsageLimit } from './providers/usage-limit'
+import { hasProviderResumeFailureCode } from './providers/provider-resume-failure'
 
 export interface ClassifiedError {
   category: string
@@ -50,6 +51,11 @@ export function classifyError(message: string, providerId?: ProviderId): Classif
       return { category: 'rate', hint: 'Antigravity 配额或请求频率受限：稍后重试或切换模型', ...limit }
     }
     return { category: 'rate', hint: 'API 限流 / 过载：稍后重试', ...limit }
+  }
+  // C4: the Provider's fixed code decides this, so the same failure cannot change category when the
+  // CLI rewords its message.
+  if (hasProviderResumeFailureCode(message)) {
+    return { category: 'resume', hint: '原生会话已不存在：将自动新开会话并交接历史' }
   }
   // C4: the stored native session is gone, so continuing it is impossible — not a network problem.
   // A fresh session is the recovery, which is why this needs its own category.

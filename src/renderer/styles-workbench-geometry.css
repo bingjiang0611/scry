@@ -153,16 +153,12 @@
 }
 
 .sb-project-menu {
-  position: fixed;
-  bottom: auto;
   width: 244px;
   min-width: 0;
   z-index: var(--layer-dropdown);
 }
 
 .sb-session-menu {
-  position: fixed;
-  bottom: auto;
   width: 200px;
   min-width: 0;
   z-index: var(--layer-dropdown);
@@ -170,10 +166,10 @@
 
 .session-hover-card {
   position: fixed;
-  z-index: var(--layer-dropdown);
+  z-index: var(--layer-tooltip);
   width: max-content;
-  max-width: min(340px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
+  max-width: min(340px, calc(100vw - var(--space-8)));
+  max-height: calc(100dvh - var(--space-8));
   overflow: auto;
   padding: 8px 12px;
   border: 1px solid var(--border2);
@@ -183,6 +179,17 @@
   box-shadow: var(--shadow-pop);
   font: var(--text-sm)/1.5 var(--font-ui);
   overflow-wrap: anywhere;
+}
+
+/* Rotated square half behind the card: only the tip that points at the row shows. */
+.session-hover-arrow {
+  position: absolute;
+  z-index: -1;
+  width: 8px;
+  height: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border2);
+  transform: rotate(45deg);
 }
 
 .session-hover-heading strong {
@@ -221,11 +228,6 @@
 .session-hover-provider {
   color: var(--dim3);
   font-size: var(--text-2xs);
-}
-
-.session-rename-dialog .session-rename-error {
-  color: var(--bad);
-  overflow-wrap: anywhere;
 }
 
 .sb-project-menu-head {

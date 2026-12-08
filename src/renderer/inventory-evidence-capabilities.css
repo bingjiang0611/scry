@@ -50,6 +50,7 @@
   min-height: 0;
   max-height: min(560px, calc(100vh - 172px));
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   scrollbar-color: var(--border2) transparent;
   scrollbar-width: thin;
@@ -267,7 +268,7 @@
   .modal.capabilities-modal,
   .modal.capabilities-modal--skills {
     width: min(100vw - 24px, 680px);
-    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - var(--space-8));
   }
 
   .capability-mcp-row__summary { grid-template-columns: minmax(0, 1fr) 120px; }

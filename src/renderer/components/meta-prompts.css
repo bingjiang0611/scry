@@ -47,9 +47,10 @@
 .mp-empty strong { color: var(--fg); font-weight: var(--weight-medium); }
 .mp-empty p { margin: 0; }
 .mp-detail-empty { flex: 1; }
-.mp-copy-status { flex: 1; min-width: 0; margin: 0; color: var(--dim2); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.mp-copy-status:empty { display: none; }
-.mp-copy-status.error, .mp-form-error { color: var(--bad); }
+/* One reserved line: the status says its piece inside that room, so the actions
+   beside it never wrap or move. The full sentence is the element's title. */
+.mp-copy-status { flex: 1; min-width: 0; min-height: 1lh; margin: 0; color: var(--dim2); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-copy-status.error { color: var(--bad); }
 .mp-load-error { display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: center; gap: 16px; padding: 32px; text-align: center; }
 .mp-load-error h2 { margin: 0; font-size: var(--text-xl); }
 .mp-load-error p { max-width: 650px; margin: 0; color: var(--dim); overflow-wrap: anywhere; }
@@ -61,12 +62,10 @@
 .mp-editor-fields input { font-size: var(--text-base); }
 .mp-editor-fields textarea { height: min(280px, 34vh); min-height: 130px; resize: vertical; font-size: var(--text-md); line-height: 1.85; }
 .mp-editor-meta { display: flex; justify-content: space-between; color: var(--dim2); font-size: var(--text-xs); font-variant-numeric: tabular-nums; margin-top: -8px; }
-.mp-form-error { font-size: var(--text-sm); margin: 0; overflow-wrap: anywhere; }
 .mp-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px 24px; }
 .mp-delete-modal { width: min(420px, calc(100vw - 40px)); }
 .mp-delete-content { padding: 12px 24px; overflow-wrap: anywhere; }
 .mp-delete-content p { color: var(--dim); font-size: var(--text-md); }
-.mp-delete-content .mp-form-error { color: var(--bad); }
 /* Confirmation replaces the footer, outside the scrolling fields, so short windows keep both choices reachable. */
 .mp-discard { flex-shrink: 0; border-top: 1px solid var(--border); padding: 16px 24px 24px; font-size: var(--text-md); }
 .mp-discard strong { font-weight: var(--weight-medium); }

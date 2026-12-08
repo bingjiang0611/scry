@@ -22,7 +22,7 @@ description: 在 Scry 桌面 renderer 做界面样式、组件选择、布局间
 ## 工作流程
 
 1. **定意图，再选组件**。读 DESIGN.md 的“语义目录”：先说清这块界面要做什么（触发动作、提示结果、切换平级内容、过滤……），再选对应实现。外观相近不是借用另一个组件的理由。
-2. **先找已有实现**。`src/renderer/components/primitives/` 里的 Button、IconButton、Notice、Tabs、Segmented、Menu、Skeleton、BusyLabel、TurningIcon、CountProgress，以及 ModalFrame、ModalCloseButton、Disclosure；复制反馈用 `useCopyFeedback`，浮层层级用 `--layer-*`。DESIGN.md 的“收敛清单”列出每个意图的唯一目标；标“不并入”或“待定”的不要自行合并。
+2. **先找已有实现**。`src/renderer/components/primitives/` 里的 Button、IconButton、Notice、Tabs、Segmented、Menu、Skeleton、BusyLabel、TurningIcon、CountProgress、FieldMessage，以及 ModalFrame、ModalCloseButton、Disclosure；复制反馈用 `useCopyFeedback`，浮层层级用 `--layer-*`；浮层定位用 `useOverlayPosition`（`src/renderer/hooks/useOverlayPosition.ts`），portal 用 `OverlayPortal`，不要手写 `left/top` 夹取。DESIGN.md 的“收敛清单”列出每个意图的唯一目标；标“不并入”或“待定”的不要自行合并。
 3. **样式只消费 token**。
    - 字号 `var(--text-*)`，字重 `var(--weight-*)`，间距 4 的倍数（1px 只用于 hairline，2px 只用于光学对齐），圆角 `var(--r-*)`，阴影 `var(--shadow-*)`。
    - 颜色只用主题变量。状态与证据类型的浅底色、边框用 `color-mix(in srgb, var(--ok) N%, transparent)`，不写 `rgba()`。

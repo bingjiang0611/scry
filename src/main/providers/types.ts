@@ -285,6 +285,12 @@ export interface ProviderSessionCapabilities {
    */
   nativeResume: boolean
   /**
+   * C4: a resume failure from the real CLI is recognizable, so the host can emit the fixed code
+   * `provider_resume_unavailable` and open a fresh session. False means the CLI reports the loss
+   * without anything Scry can attribute, so automatic fallback cannot trigger for that Provider.
+   */
+  resumeFailureVerified: boolean
+  /**
    * A2: an accepted "本次会话允许" rule survives the Provider process. True only where the Provider
    * takes a settings allow list Scry can send again on the next launch; a Provider that keeps the rule
    * in its own memory alone loses it when the process is recreated, so the App must not offer it.

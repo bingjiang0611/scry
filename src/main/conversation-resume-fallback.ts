@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { ProviderId } from '../shared/provider'
 import type { TraceEvent } from '../shared/trace'
 import { classifyError } from './error-classify'
+import { hasProviderResumeFailureCode } from './providers/provider-resume-failure'
 
 /**
  * C4: a conversation whose native session is gone cannot be resumed, and the user's message was
@@ -36,7 +37,10 @@ export function decideResumeFallback(input: {
 }): ResumeFallbackDecision {
   const reason = (input.detail ?? '').trim()
   if (!input.resumeSessionId || input.alreadyFallback || !reason) return { fallback: false, reason }
-  return { fallback: classifyError(reason, input.providerId).category === 'resume', reason }
+  // The Provider's fixed code is the decision. Classification still supplies the user-facing hint,
+  // but prose that merely looks like a resume failure no longer buys a second session.
+  const classified = classifyError(reason, input.providerId)
+  return { fallback: hasProviderResumeFailureCode(reason) && classified.category === 'resume', reason }
 }
 
 /**

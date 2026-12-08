@@ -13,7 +13,7 @@ export function RestartNoteRow({ state }: { state: RestartContinueState }) {
   if (state.offer === 'idle' || state.offer === 'none') return null
   if (state.offer === 'unknown') {
     return (
-      <div className="prompt-queue" role="status">
+      <div className="prompt-queue motion-grow" role="status">
         <div className="queue-title">
           <span className="queue-title-main">{RESTART_NOTE_COPY.title}</span>
           <span className="queue-hint">{RESTART_NOTE_COPY.hint}</span>
@@ -22,7 +22,7 @@ export function RestartNoteRow({ state }: { state: RestartContinueState }) {
     )
   }
   return (
-    <div className="prompt-queue" role="status" aria-label={RESTART_NOTE_COPY.label}>
+    <div className="prompt-queue motion-grow" role="status" aria-label={RESTART_NOTE_COPY.label}>
       <div className="queue-title">
         <span className="queue-title-main">{RESTART_NOTE_COPY.title}</span>
         <span className="queue-hint">{RESTART_NOTE_COPY.hint}</span>

@@ -1,4 +1,4 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 20
+export const ORCHESTRATION_SCHEMA_VERSION = 22
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 export const ORCH_DDL_V1: readonly string[] = [
@@ -454,16 +454,54 @@ const ORCH_DDL_V19: readonly string[] = [
 ]
 
 /**
+ * 空号：曾预留给 W28-C，B 先发布后不能再用，见 V22。
+ *
+ * B shipped first, so every database main opened is already at user_version 21 and a
+ * statement in this slot would never run again; `discarded_at` is added by V22.
+ */
+const ORCH_DDL_V20: readonly string[] = []
+
+/**
+ * C4: a conversation can own more than one native session. The old identity is kept, because a
+ * scan of its transcript must still resolve to the same conversation and a delete must tombstone
+ * it; `is_current` names the one the host resumes. Removing the unique key is what lets the rows
+ * coexist, and `PRIMARY KEY (provider, profile, cwd, native_id)` still keeps one identity to one
+ * conversation.
+ */
+const ORCH_DDL_V21: readonly string[] = [
+  `CREATE TABLE orch_binding_v21 (
+    provider TEXT NOT NULL,
+    profile TEXT NOT NULL DEFAULT '',
+    cwd TEXT NOT NULL DEFAULT '',
+    native_id TEXT NOT NULL,
+    session_key TEXT NOT NULL,
+    is_current INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    delete_epoch INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (provider, profile, cwd, native_id)
+  )`,
+  `INSERT INTO orch_binding_v21 (provider, profile, cwd, native_id, session_key, is_current, created_at, deleted_at, delete_epoch)
+   SELECT provider, profile, cwd, native_id, session_key, 1, created_at, deleted_at, delete_epoch FROM orch_binding`,
+  'DROP TABLE orch_binding',
+  'ALTER TABLE orch_binding_v21 RENAME TO orch_binding',
+  'CREATE INDEX IF NOT EXISTS idx_orch_binding_deleted ON orch_binding(deleted_at, session_key)',
+  'CREATE INDEX IF NOT EXISTS idx_orch_binding_session ON orch_binding(session_key)',
+  'CREATE INDEX IF NOT EXISTS idx_orch_binding_current ON orch_binding(session_key, is_current)'
+]
+
+/**
  * G6: a discarded turn is not deleted — the audit record stays, and every reader skips it. The
  * column is the only place a reader can learn that, so it is projected from `turn.discarded`
  * instead of being copied into each list.
  */
-const ORCH_DDL_V20: readonly string[] = [
+const ORCH_DDL_V22: readonly string[] = [
   'ALTER TABLE orch_p_turn ADD COLUMN discarded_at INTEGER'
 ]
 
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
   ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
-  ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18, ORCH_DDL_V19, ORCH_DDL_V20
+  ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18, ORCH_DDL_V19, ORCH_DDL_V20, ORCH_DDL_V21,
+  ORCH_DDL_V22
 ]

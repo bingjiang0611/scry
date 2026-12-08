@@ -10,6 +10,8 @@ import { RightSurfaceTabStrip, rightSurfacePanelId } from './RightSurfaceTabStri
 import { Button } from './primitives/Button'
 import { IconButton } from './primitives/IconButton'
 import { Notice } from './primitives/Notice'
+import { OverlayPortal } from './OverlayPortal'
+import { useOverlayPosition } from '../hooks/useOverlayPosition'
 
 export type RightSurfaceContents = Readonly<Partial<Record<RightSurfaceKind, ReactNode>>>
 
@@ -90,6 +92,9 @@ export function RightSurfacePanel({
       restoreMenuFocusRef.current = false
     }
   })
+  // The trigger button is mounted before the menu opens, so its node is the anchor.
+  const menuPosition = useOverlayPosition({ open: menuOpen, anchor: addButtonRef.current, placement: 'bottom-end', capHeight: true })
+
   const tabs: RightSurfaceTab[] = [
     ...openIds.map((kind): RightSurfaceTab => ({ type: 'tool', kind })),
     ...sideChats.map((conversationId): RightSurfaceTab => ({ type: 'side-chat', conversationId }))
@@ -188,11 +193,14 @@ export function RightSurfacePanel({
               <Icon name="plus" />
             </IconButton>
             {menuOpen && (
+              <OverlayPortal>
               <Menu
-                ref={(node) => { menuRef.current = node; menuPresence.ref(node) }}
+                ref={(node) => { menuRef.current = node; menuPresence.ref(node); menuPosition.setFloating(node) }}
                 id={menuId}
                 className="surface-menu"
                 data-state={menuPresence.state}
+                data-placement={menuPosition.placement}
+                style={menuPosition.floatingStyles}
                 label="可用的 Surface"
                 onKeyDown={onMenuKeyDown}
               >
@@ -240,6 +248,7 @@ export function RightSurfacePanel({
                   )
                 })}
               </Menu>
+              </OverlayPortal>
             )}
           </div>
           <IconButton label={maximized ? '恢复右侧工作区' : '最大化右侧工作区'} active={maximized}

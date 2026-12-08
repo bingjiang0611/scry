@@ -90,6 +90,10 @@
 
 [查看原始记录](decisions-components-overlays.md#后台通知2026-11-16)。
 
+## 浮层定位与房间（2026-12-08）
+
+[查看原始记录](decisions-components-overlays.md#浮层定位与房间2026-12-08)。
+
 ## 工作区可读性与密度：第 1 轮评审修正（2026-11-16）
 
 [查看原始记录](decisions-evidence-workspace.md#工作区可读性与密度第-1-轮评审修正2026-11-16)。
@@ -113,3 +117,47 @@ Provider 菜单只显示 Antigravity 名称，不把未知的账号标识当成�
 ## 新建 Worktree 准备进度卡（2026-11-21）
 
 首次发送选择「新建 worktree」时，本地桌面与远程桌面统一在对话流内嵌 `WorktreeSetupCard`（准备工作区 → 检出文件 → 可折叠详情 + 取消按钮），并把底部输入框切为等待态。进度条严格消费 `git worktree add`（配合 `GIT_PROGRESS_DELAY=0`）的真实 stderr 输出，未收到百分比前显示不确定态而不伪造数字；取消仅在 Provider 接管前可用，并由宿主核验清理临时 worktree 与新建分支。暂不提供一键改用当前工作区，避免跨分支/脏工作区误发。验证：`npm run design:audit`、设计系统/动效/圆角守卫、`ui-contract-check.mjs`、`WorktreeSetupCard` 渲染测试、真实 Git `workspace-start` 进度与取消清理测试、远程 `remote-run-binding` 与 `DesktopRemoteClient` 进度投影测试。
+## 消除布局位移：先占位、再变化（2026-12-07）
+
+页面里“屏幕上的东西自己挪位置”的问题按同一规则收敛：元素在加载、已加载、空、选中、忙、完成、出错、换主题的每个状态里占同样的位置，变化发生在位置内部；确实要改大小的，缓动到新尺寸而不是跳。
+
+- 共用层：`Tabs` 的 `.tab-count` 按两个等宽数字（`2ch`）预留，计数 9→10 不再推挤后面的标签；`Tabs` 新增 `labelText`，用堆叠的隐藏粗体副本为选中态加粗的标签预留宽度（外观不变）。新增 `FieldMessage`：字段下一行固定占位，提示与错误在同一位置出现。新增 `.motion-grow`（`interpolate-size` + `@starting-style`，reduced motion 下 0s）：真的需要改高度的一块内容缓动到新高度。滚动容器加 `scrollbar-gutter: stable`。
+- 局部：会话行的相对时间按最宽值 `4ch` 预留；PR 草稿状态与复制状态收成一行，长文本用省略号 + `title`；改名对话框的保存按钮改用 `BusyLabel`，忙时只有居中的 spinner，按钮不再变宽。
+- 图片：附件在粘贴时用 `createImageBitmap` 记下像素尺寸，消息里的图片按原尺寸预留；Markdown 内联图片解码后记住尺寸，重新挂载不会从零高度再长一次（首次解码仍未知，见下）。
+- 验证：`npm run design:audit`、`--typecheck:web`、`src/renderer` 全量单测、`ui-contract-check.mjs`。真实 App 的 CLS 与 Rendering 面板未在本机测量，列为未验证。
+
+未做：侧栏会话标题选中态 400→500 的字重变化。`.sb-sess` 是 `minmax(0, 1fr) auto` 网格，标题所在列的宽度与字重无关，实测只会改变省略号截断位置，不会推动任何其他元素，因此不改（改了会改变已定型外观）。
+
+## 浮层入场：单一 token 层 + 按触发方向回位（2026-12-08）
+
+菜单、下钻视图和会话悬停卡改由 `motion.css` 的一层入场 token 驱动：每种浮层有时长、曲线、透明度预算、回位距离和起手挤压（`--enter-menu-*`、`--enter-submenu-*`、`--enter-tooltip-*`）。方向规则只选轴和原点，菜单在触发器上方时向下回位 6px、下方时向上回位，翻转不另写数值。入场拆成形变与透明度两条动画，透明度约用形变一半时间，元素在落位前完全显示；出场统一 150ms `--ease-in`，不回弹。原 `overlay-menu-in`／`surface-menu-in` 关键帧和四个样式表里的重复规则一并删除，悬停卡新增 `data-side` 决定从哪一侧回位。
+
+已知边界：开通中关闭仍是关键帧切换，形变会先回到终态再淡出；彻底的“从当前位置打断”留给后续把弹窗和浮层接到 Web Animations API 的那一步。
+
+验证：`npm run design:audit` 无发现；`ui-contract-check.mjs` 第 1 节 13 条新选择器逐条确认、第 2 节无失效钩子类、第 3 节 24 条写死数值与本次改动无关；`motion.test.ts` 新增 token 合同断言与“关键帧只在 motion.css”守卫。4 个动效测试文件 19 条用例通过，`npm run typecheck` 通过。未运行：Electron 动效 smoke（`motion-tokens-ui-checks.mjs`）。
+
+## 居中弹窗改由 Web Animations 驱动入场与出场（2026-12-08）
+
+`.modal` 不再用 CSS 关键帧进出场，改由 `useEntrance` 读同一批 `--enter-panel-*` 与 `--enter-exit-*` token 生成动画：入场形变 `composite:'add'`（保留元素原有 transform），透明度单独 80ms `ease-out`；关闭时先读当前帧再生成出场动画，所以开通中关闭从当前位置打断、关闭中重开从当前值继续。触发到挂载超过 280ms 时直接显示，不补一段迟到入场。`linear()` 采样仅在引擎能解析时使用，否则退回 `cubic-bezier(0.18,1.32,0.32,1)`。弹窗打开期间根元素带 `data-modal-layer`，`.app` 缩到 0.95、模糊 4px、360ms `--ease-recede`，reduced motion 下缩放与模糊都不生效。原 `modal-dialog-in/out` 关键帧和 `styles-agent-roster.css` 里的 reduced-motion 覆盖一并删除。
+
+已知边界：`.app` 上的 transform/filter 会成为 fixed 后代的包含块；菜单、上下文菜单、悬停卡、弹窗都 portal 到 body，但 `DiffScopeMenu`、`WorkspacePicker` 的 portal 目标未逐一核对，若与弹窗同时出现可能需要改用独立包装层。
+
+验证：`npm run design:audit` 无发现；`ui-contract-check.mjs` 三节逐条核对；`motion.test.ts` 增加 panel token 断言并把 `modal-dialog-in/out` 加入“关键帧只在 motion.css”守卫；新增 `useEntrance.test.ts` 覆盖迟到跳过判定。隔离实例（`SCRY_TEST_APP=1` + 临时 userData）真实点击「设置」后暂停 seek 取帧：改前 60ms 不透明度 0.36、scale 0.981、背景不动；改后 60ms 0.91、0.994，背景 0.964 + 2.8px，120ms 过冲到 1.0025，末态位置尺寸不变（x=120、w=1040、h=720）。`npm run typecheck` 与 19 条动效测试通过；Electron 动效 smoke 未运行。
+
+## 折叠区、列表、通知与页面切换共用入场 token（2026-12-08）
+
+折叠内容 280ms 展开 / 200ms 收起，容器先动，内容晚 `--enter-content-lag`（40ms）滑 6px 并淡入；`.thinking` 与 `.files-summary` 的 `::details-content` 改用同一组时长。`useOpenPresence` 增加可传入的退出时长，`Disclosure` 传 `ENTRANCE.contentExitMs`（200ms），与 `--enter-content-exit-duration` 由 `motion.test.ts` 对齐——否则 presence 会在收起动画中途卸载节点。列表行改为 8px 上升、240ms、30ms 错峰并在第 8 项后一起入场（`--enter-list-cap`）。通知从所在边缘 12px 进入、`scale(.96)`，曲线是 600/30 的 `linear()` 采样（ζ≈0.61，约 8.8% 过冲），本地关键帧删除、统一由 motion.css 驱动。页面切换只做进入：240ms、8px、透明度 160ms。
+
+未完成（同一组，下一步）：通知兄弟项的位移 FLIP、列表新增/删除项的高度开合、切换时旧视图的退出、按切换方向决定位移方向。
+
+验证：`npm run design:audit` 无发现；`ui-contract-check.mjs` 新选择器逐条确认；`node` 复刻的关键帧引用检查（22 个关键帧、无缺失引用）与花括号平衡；`motion.test.ts` 新增 content/list/toast/view 断言`motion.test.ts` 的 content/list/toast/view 断言已执行并通过，`npm run typecheck` 通过。真实窗口只覆盖弹窗一路，折叠区、列表、通知与页面切换未在真实 App 触发。
+
+## 开发环境入场调参面板（2026-12-08）
+
+`components/dev/EnterTuning.tsx` 只在 `import.meta.env.DEV` 下动态挂载，打包分支被 Vite 静态剔除，面板样式与模块不进产物。面板有 8 个 kind（menu / submenu / panel / tooltip / content / list / toast / view），每个 kind 一组行：滑块带默认刻度、数字框、单位；Speed 在 1x / 0.25x 之间切换并重算 `DURATION_TOKENS`；Replay 用 `key` 重挂 specimen，specimen 是组件真实 class 的实例（`.menu`、`.motion-disclosure`、`.motion-stagger`、`.background-notice`、`.surface-content`，panel 走 `useEntrance` 的同一条 WAAPI 路径）；Reset 清掉该 kind 的内联 token 并复位 Speed；Copy 按 `--enter-*` 项目格式复制当前计算值。曲线图用 `motion-entrance.ts` 的取样绘制，标出过冲峰值与时刻。
+
+数值来源保持单一：默认值全部从 `motion.css` 读，只有阻尼比 0.68 无法从 `linear()` 采样反推，作为 `DAMPING_DEFAULT` 显式声明。`--enter-exit-duration` 从 `var(--duration-exit-sm)` 改为字面 `150ms`，否则面板无法按 Speed 缩放它；`motion.test.ts` 断言它与 `MOTION.durationExitSm` 相等。
+
+已知偏差：toast 与 view 只有 Duration、Offset 两行，这两种入场没有错峰语义；Tabs 使用现有 primitive，未接 `useTabIndicator` 的滑动指示块。
+
+验证：`node` 直接执行 `motion-entrance.ts`（Node 剥类型）确认菜单过冲 6.6%、ζ=0.68 弹簧过冲 5.4%、`var()` 时长返回 null；`npm run design:audit` 无发现；`ui-contract-check.mjs` 三节核对。`motion.test.ts`、`motion-entrance.test.ts`、`useEntrance.test.ts` 全部通过，`npm run typecheck` 通过；打包产物中确认没有面板模块（产物 JS/CSS 均无 `EnterTuning`）。面板本身的真实观感未逐项看过。

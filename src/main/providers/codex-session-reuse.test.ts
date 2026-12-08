@@ -142,8 +142,15 @@ describe('Codex live session', () => {
     if (receipt?.status !== 'not_sent') throw new Error(`expected a not-sent receipt, got ${receipt?.status}`)
     expect(receipt.reason).toContain('no rollout found')
     const { decideResumeFallback } = await import('../conversation-resume-fallback')
+    const { withResumeFailureCode } = await import('./provider-resume-failure')
+    // Contract change: the words alone never decide anything, so a rewording cannot change behavior.
     expect(decideResumeFallback({
       providerId: 'codex', resumeSessionId: 'thread-gone', alreadyFallback: false, detail: receipt.reason
+    }).fallback).toBe(false)
+    // The settlement boundary turns those words into the fixed code, and that code does decide.
+    expect(decideResumeFallback({
+      providerId: 'codex', resumeSessionId: 'thread-gone', alreadyFallback: false,
+      detail: withResumeFailureCode('codex', receipt.reason)
     }).fallback).toBe(true)
   })
 

@@ -190,7 +190,7 @@ function UserMessageImpl({
                 aria-haspopup="dialog"
                 aria-expanded={preview === attachment}
               >
-                <img src={attachmentSrc(attachment)} alt="" loading="lazy" decoding="async" />
+                <img src={attachmentSrc(attachment)} alt="" width={attachment.width} height={attachment.height} loading="lazy" decoding="async" />
               </button>
             ))}
           </div>
