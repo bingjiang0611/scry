@@ -156,10 +156,15 @@ describe('C4: a failed resume opens one fresh session and hands the conversation
     expect(fallback.resumeFallback!.handedItems).toBeGreaterThan(0)
     // The failed attempt is recorded as not sent, and the fallback carries the answer: the user's
     // message reaches the Provider exactly once.
-    await expect.poll(async () => (await store.read(created.id))!.turns.length, { timeout: 10_000 }).toBe(3)
+    // The fallback turn's receipt lands after the turn row exists, so wait for the delivered state
+    // rather than for the row count: a `pending` row here would mean the message was never delivered.
+    await expect.poll(async () => {
+      const turns = (await store.read(created.id))!.turns
+      return turns.length === 3
+        ? turns.map((turn) => turn.origin === 'dispatch' ? turn.delivery.status : turn.origin)
+        : null
+    }, { timeout: 10_000 }).toEqual(['accepted', 'not_sent', 'accepted'])
     const conversation = await store.read(created.id)
-    expect(conversation!.turns.map((turn) => turn.origin === 'dispatch' ? turn.delivery.status : turn.origin))
-      .toEqual(['accepted', 'not_sent', 'accepted'])
     // The dead session is retired, so nothing can try to resume it again.
     expect(conversation!.bindings.map((binding) => binding.retiredReason === undefined))
       .toEqual([false, true])
