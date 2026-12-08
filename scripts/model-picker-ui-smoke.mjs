@@ -131,7 +131,8 @@ async function exercise(contents, screenshot) {
   await wait(`document.activeElement?.getAttribute('role') === 'option'`)
   await read(installAnimateProbe)
   key('Return')
-  await wait(`getComputedStyle(document.querySelector('.model-effort-view')).animationName === 'popover-view-back'`)
+  // The hand-over now runs beside a separate fade, so animationName is a list.
+  await wait(`getComputedStyle(document.querySelector('.model-effort-view')).animationName.includes('popover-view-back')`)
   await wait(`document.querySelector('.model-effort-model').textContent === 'provider-b / Shared Model' && document.querySelector('.model-effort-current') != null`)
   // The hand-over back to the summary arrives from the other side, and the animation
   // only lives for the swap itself.
@@ -168,7 +169,7 @@ async function exercise(contents, screenshot) {
   key('Escape')
   await wait(`window.__popoverExit != null && !window.__closingPopover.isConnected`)
   const exit = await read('window.__popoverExit')
-  if (exit.state !== 'exit' || !exit.inert || exit.animation !== 'overlay-menu-out') throw new Error('Popover exit is not the shared overlay exit: ' + JSON.stringify(exit))
+  if (exit.state !== 'exit' || !exit.inert || exit.animation !== 'enter-out') throw new Error('Popover exit is not the shared overlay exit: ' + JSON.stringify(exit))
   await wait(`document.querySelector('.model-effort-popover') == null && document.activeElement === document.querySelector('.model-effort-trigger')`)
   await click('textarea[aria-label="描述任务"]')
   await wait(`document.activeElement === document.querySelector('textarea[aria-label="描述任务"]')`)

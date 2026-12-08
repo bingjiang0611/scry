@@ -3,6 +3,7 @@
   inset: 0;
   display: grid;
   place-items: center;
+  padding: var(--space-4);
   z-index: var(--layer-modal);
 }
 .modal-overlay[data-state='enter'] {
@@ -12,12 +13,8 @@
   pointer-events: none;
   animation: modal-backdrop-out var(--duration-exit-sm) var(--ease-in) both;
 }
-.modal-overlay[data-state='enter'] > .modal {
-  animation: modal-dialog-in var(--duration-md) var(--ease-out) backwards;
-}
 .modal-overlay[data-state='exit'] > .modal {
   pointer-events: none;
-  animation: modal-dialog-out var(--duration-exit-sm) var(--ease-in) both;
 }
 @keyframes modal-backdrop-in {
   from { opacity: 0; }
@@ -27,42 +24,28 @@
   from { opacity: 1; }
   to { opacity: 0; }
 }
-@keyframes modal-dialog-in {
-  from { opacity: 0; transform: scale(0.97) translateY(6px); }
-  to { opacity: 1; transform: scale(1) translateY(0); }
-}
-@keyframes modal-dialog-out {
-  from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(0.98); }
-}
 .ctx-overlay[data-state='exit'] {
   pointer-events: none;
-}
-.menu[data-state='enter'],
-.ctxmenu[data-state='enter'],
-.session-hover-card[data-state='enter'] {
-  animation: overlay-menu-in var(--duration-sm) var(--ease-out) backwards;
 }
 .menu[data-state='exit'],
 .ctxmenu[data-state='exit'],
 .session-hover-card[data-state='exit'] {
   pointer-events: none;
-  animation: overlay-menu-out var(--duration-exit-sm) var(--ease-in) both;
-}
-@keyframes overlay-menu-in {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
-}
-@keyframes overlay-menu-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
 }
 .modal {
-  max-width: 92vw;
+  max-width: min(92vw, calc(100vw - var(--space-8)));
+  /* The window less 16px on each side: a dialog never grows past the room. */
+  max-height: calc(100dvh - var(--space-8));
   display: flex;
   flex-direction: column;
 }
 .modal-head {
+  flex: none;
+  /* Sticky so a dialog without a body wrapper still keeps its title put. */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -102,11 +85,18 @@
   outline: none;
 }
 .modal-body {
-  flex: 1;
+  flex: 1 1 auto;
+  /* Without this the flex child never scrolls: its height is the content height. */
+  min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
 .modal-foot {
+  flex: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--panel);
   border-top: 1px solid var(--border);
   font-size: var(--text-sm);
 }

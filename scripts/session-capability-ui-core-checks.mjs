@@ -41,7 +41,7 @@ export async function exerciseSessionCapabilityCore() {
   check(text('#model-effort').includes('如何批准 Agent 操作？'), 'Permission popover heading is missing')
   const permissionPopover = document.querySelector('#model-effort [aria-label="Agent 操作审批方式"]')
   const permissionStyle = getComputedStyle(permissionPopover)
-  check(permissionStyle.animationName === 'overlay-menu-in', `Permission popover skipped the shared menu entrance: ${permissionStyle.animationName}`)
+  check(permissionStyle.animationName.includes('enter-pop'), `Permission popover skipped the shared menu entrance: ${permissionStyle.animationName}`)
   check(parseFloat(permissionStyle.transformOrigin) === 0, `Permission popover does not grow from its trigger edge: ${permissionStyle.transformOrigin}`)
   check(document.querySelectorAll('#model-effort [role="option"]').length === 3, 'Permission popover lost Provider options')
   check(document.querySelector('#model-effort [role="option"][aria-selected="true"]')?.textContent.includes('默认审批'), 'Permission popover lost current selection')

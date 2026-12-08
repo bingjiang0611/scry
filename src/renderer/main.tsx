@@ -40,3 +40,13 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </ErrorBoundary>
 )
+
+// Development-only entrance tuning panel. `import.meta.env.DEV` lets the bundler drop
+// this branch, and with it the panel's module and stylesheet, from the packaged app.
+if (import.meta.env.DEV) {
+  void import('./components/dev/EnterTuning').then(({ EnterTuning }) => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    createRoot(host).render(<EnterTuning />)
+  })
+}

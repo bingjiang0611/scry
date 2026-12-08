@@ -45,7 +45,8 @@ export function useMenuDismiss({
       0
     )
     const dismissOnOutsidePointer = (event: PointerEvent): void => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) closeRef.current()
+      // 菜单已 portal 到 body：它不在 rootRef 里，但也不属于“外部点击”。
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) closeRef.current()
     }
     const dismissOnEscape = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return

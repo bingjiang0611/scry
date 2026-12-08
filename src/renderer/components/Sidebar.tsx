@@ -20,6 +20,7 @@ import type { SessionProviderId } from '@shared/provider'
 import type { CatalogHealth } from '@shared/provider'
 import { sessionMatchesSelection } from '../session-selection'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
+import { pointerAnchor } from '../hooks/useOverlayPosition'
 import { SessionHoverProvider } from './SessionHoverCard'
 import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
@@ -146,12 +147,11 @@ export const Sidebar = memo(function Sidebar({
   const openSessionMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>, cwd: string, session: SessionMeta): void => {
     event.preventDefault()
     setProjectMenu(null)
-    const rect = event.currentTarget.getBoundingClientRect()
+    const trigger = event.currentTarget
     const context = event.type === 'contextmenu' && (event.clientX !== 0 || event.clientY !== 0)
     setSessionMenu({
-      cwd, session, trigger: event.currentTarget,
-      left: Math.max(8, Math.min(context ? event.clientX : rect.left, window.innerWidth - 208)),
-      top: Math.max(8, Math.min(context ? event.clientY : rect.bottom, window.innerHeight - 64))
+      cwd, session, trigger,
+      anchor: context ? pointerAnchor(event.clientX, event.clientY, trigger) : trigger
     })
   }, [])
   const [q, setQ] = useState('')
@@ -171,7 +171,7 @@ export const Sidebar = memo(function Sidebar({
   const canShowEmpty = !projectsLoading && !catalogHealthError && !projectsError && catalogHealth?.status !== 'unavailable'
   const tabId = `${id ?? 'sidebar'}-view`
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const [projectMenu, setProjectMenu] = useState<{ project: ProjectMeta; left: number; top: number } | null>(null)
+  const [projectMenu, setProjectMenu] = useState<{ project: ProjectMeta; anchor: HTMLElement } | null>(null)
   const [projectDialog, setProjectDialog] = useState<{ mode: 'rename' | 'remove'; project: ProjectMeta } | null>(null)
   const viewTabRefs = useRef(new Map<string, HTMLElement | null>())
   const viewTabsRef = useRef<HTMLDivElement>(null)
@@ -189,12 +189,7 @@ export const Sidebar = memo(function Sidebar({
     agentProfileId: activeAgentProfileId
   })
   const openProjectMenu = (event: ReactMouseEvent<HTMLButtonElement>, project: ProjectMeta): void => {
-    const rect = event.currentTarget.getBoundingClientRect()
-    setProjectMenu({
-      project,
-      left: Math.min(rect.right + 6, window.innerWidth - 254),
-      top: Math.max(8, Math.min(rect.top - 8, window.innerHeight - 292))
-    })
+    setProjectMenu({ project, anchor: event.currentTarget })
   }
   const renderSession = (cwd: string, session: SessionMeta, projectName: string, showProjectName = false, motionKey?: string) => <SessionRow
     key={sessionKey(cwd, session)} cwd={cwd} session={session} projectName={projectName} showProjectName={showProjectName} motionKey={motionKey}
