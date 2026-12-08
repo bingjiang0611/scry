@@ -20,7 +20,9 @@ import type { PendingOrchestrationEvent, PendingOutboxEffect } from './types'
 export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.stop' }>, view: OrchestratorReadView): DecisionResult {
   const target = view.getRun(cmd.payload.runId)
   if (!target) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
-  if (isTerminalRunLifecycle(target.lifecycle)) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
+  if (isTerminalRunLifecycle(target.lifecycle)) {
+    return acceptDecision(cmd, [], [], { runId: target.runId, lifecycle: target.lifecycle })
+  }
   // R11: a run that never started has no process to stop. Cancelling it is the whole stop, and it
   // must not hold the session queue: the stop named one entry, not the queue behind it.
   const queuedStop = target.lifecycle === 'queued'

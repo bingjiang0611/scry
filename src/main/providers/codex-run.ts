@@ -16,6 +16,7 @@ import {
 import type { ProviderRunHandle, ProviderRunRequest, ProviderRunResult } from './types'
 import type { AuthorizedMcpExecution } from './types'
 import type { CapabilityEnvelope, ProviderContext, SkillMeta } from '../../shared/provider'
+import { markProviderSteerConsumption } from '../../shared/steer-consumption'
 import {
   newEvent,
   newEventAt,
@@ -119,6 +120,11 @@ export function createCodexRun(deps: CodexRunDeps) {
     const timingByThread = new Map<string, ResponseTimingState>()
     let finish: ((value: ProviderRunResult) => void) | undefined
     let accountReadError: string | undefined
+    const pendingSteers = new Map<string, (consumed: boolean) => void>()
+    const settlePendingSteers = (): void => {
+      for (const resolve of pendingSteers.values()) resolve(false)
+      pendingSteers.clear()
+    }
     let interruptDispatched = false
     const dispatchInterrupt = (): void => {
       if (interruptDispatched || !state.externalSessionId || !state.turnId) return
@@ -228,6 +234,13 @@ export function createCodexRun(deps: CodexRunDeps) {
           notificationAt,
           timingState,
           advanceTimingBoundary,
+          onSteerRecorded: (messageId) => {
+            const resolve = pendingSteers.get(messageId)
+            if (!resolve) return
+            pendingSteers.delete(messageId)
+            resolve(true)
+          },
+          onTurnCompleted: settlePendingSteers,
           emitObservedResponse
         }))
 
@@ -347,6 +360,7 @@ export function createCodexRun(deps: CodexRunDeps) {
           generationFailure.then((error) => Promise.reject(error))
         ])
       } finally {
+        settlePendingSteers()
         unsubscribe()
         unsubscribeRequest()
         for (const controller of approvalControllers) controller.abort()
@@ -381,6 +395,9 @@ export function createCodexRun(deps: CodexRunDeps) {
       // Do not let client.request() auto-start a new generation after this run lost its
       // transport; steering is same-turn admission, never a restart path.
       if (!client || client.pid == null) return { status: 'unknown', message: 'Codex app-server transport is unavailable' }
+      let resolveRecorded!: (consumed: boolean) => void
+      const recorded = new Promise<boolean>((resolve) => { resolveRecorded = resolve })
+      pendingSteers.set(input.messageId, resolveRecorded)
       try {
         const response = await client.requestRunning<{ turnId?: unknown }>('turn/steer', {
           threadId,
@@ -388,9 +405,13 @@ export function createCodexRun(deps: CodexRunDeps) {
           clientUserMessageId: input.messageId,
           input: codexInput(input.prompt, input.attachments)
         })
-        if (response?.turnId !== expectedTurnId) return { status: 'unknown', message: 'Codex Steer 回执缺少匹配的原生 turn 身份，不能确认接收。' }
-        return { status: 'accepted', providerTurnId: response.turnId }
+        if (response?.turnId !== expectedTurnId) {
+          pendingSteers.delete(input.messageId)
+          return { status: 'unknown', message: 'Codex Steer 回执缺少匹配的原生 turn 身份，不能确认接收。' }
+        }
+        return markProviderSteerConsumption({ status: 'accepted', providerTurnId: response.turnId }, recorded)
       } catch (error) {
+        pendingSteers.delete(input.messageId)
         if (error instanceof CodexAppServerResponseError) {
           if (error.code === -32601) return { status: 'unavailable', message: error.message }
           if (error.code === undefined || error.code === -32603) return { status: 'unknown', message: error.message }

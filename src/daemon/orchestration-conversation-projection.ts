@@ -15,7 +15,7 @@ export function createConversationProjectionAccess(getSink: () => EventSink | un
   function syncMetadata(sink: EventSink, conversation: Conversation, committed = false) {
     const { id: sessionKey, cwd } = conversation
     const current = sink.getSession(sessionKey)
-    if (current && (current.cwd !== cwd || current.catalog || (current.conversationId && current.conversationId !== sessionKey))) return null
+    if (current && (current.cwd !== cwd || ((current.catalog || current.conversationId) && current.conversationId !== sessionKey))) return null
     if (conversation.deletion || (!current && sink.handle.db.prepare(
       "SELECT 1 FROM orch_event WHERE session_key = ? AND cwd = ? AND type = 'session.deleted' LIMIT 1"
     ).get(sessionKey, cwd))) return null

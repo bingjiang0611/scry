@@ -6,6 +6,7 @@ import { canonicalJson, sha256Hex } from './canonical-json'
 import { EventSink } from './event-sink'
 import { claimNextEffect } from './effect-outbox'
 import { sessionQueueBlocksDispatch } from '../../daemon/orchestration-dispatch-queue'
+import { restoreQueuedSteersAfterTerminal } from '../../daemon/orchestration-run-terminal'
 import type { OrchestrationCommand } from './orchestrator-commands'
 
 const PEER_A = `peer:${'a'.repeat(64)}`
@@ -54,11 +55,11 @@ const steer = (sink: EventSink, commandId = 'steer-1') => sink.execute(command({
   type: 'run.queue_steer', commandId,
   payload: { runId: 'run-queued', liveRunId: 'run-live', messageId: 'msg-1', promptDigest: 'a'.repeat(64) }
 }))
-const result = (sink: EventSink, outcome: 'accepted' | 'rejected' | 'unknown', commandId = `res-${outcome}`, reason?: string) =>
+const result = (sink: EventSink, outcome: 'accepted' | 'consumed' | 'rejected' | 'unknown', commandId = `res-${outcome}`, reason?: string) =>
   sink.execute(command({
     type: 'run.queue_steer_result',
     commandId,
-    payload: { runId: 'run-queued', messageId: 'msg-1', outcome, ...(reason ? { reason } : {}) }
+    payload: { runId: 'run-queued', liveRunId: 'run-live', messageId: 'msg-1', outcome, ...(reason ? { reason } : {}) }
   }))
 
 const stop = (sink: EventSink, runId: string, commandId = `stop-${runId}`) => sink.execute({
@@ -124,12 +125,14 @@ it('D1: an unknown receipt keeps the entry held and it is never dispatched', () 
   })
 })
 
-it('D1: an accepted steer cancels the entry and it is never dispatched a second time', () => {
+it('G2: native acceptance keeps the entry pending until the Provider records it', () => {
   withSink((sink) => {
     liveQueue(sink)
     expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
     expect(steer(sink).kind).toBe('accepted')
     expect(result(sink, 'accepted').kind).toBe('accepted')
+    expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queueSteerState: 'pending', queueHeld: true, queuePosition: 1 })
+    expect(result(sink, 'consumed').kind).toBe('accepted')
     expect(sink.getRun('run-queued')?.lifecycle).toBe('cancelled')
     const cancelled = sink.listEvents().find((event) => event.type === 'run.cancelled' && event.runId === 'run-queued')
     expect(cancelled?.payload).toMatchObject({ reason: 'steered_to_live_run' })
@@ -141,6 +144,20 @@ it('D1: an accepted steer cancels the entry and it is never dispatched a second 
       .not.toBe('run-queued')
     expect(sink.listEvents().filter((event) => event.type === 'run.cancelled' && event.runId === 'run-queued')).toHaveLength(1)
     expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  })
+})
+
+it('G2: a steer not recorded before the live run ends returns to its original slot once', () => {
+  withSink((sink) => {
+    liveQueue(sink)
+    expect(sink.execute(submit({ commandId: 'q1', runId: 'run-queued', claimMode: 'queued' })).kind).toBe('accepted')
+    expect(steer(sink).kind).toBe('accepted')
+    expect(result(sink, 'accepted').kind).toBe('accepted')
+    expect(restoreQueuedSteersAfterTerminal(sink, 'run-live', 20)).toBe(1)
+    expect(sink.getRun('run-queued')).toMatchObject({ lifecycle: 'queued', queuePosition: 1 })
+    expect(sink.getRun('run-queued')?.queueHeld ?? false).toBe(false)
+    expect(sink.getRun('run-queued')?.queueSteerState ?? null).toBeNull()
+    expect(restoreQueuedSteersAfterTerminal(sink, 'run-live', 21)).toBe(0)
   })
 })
 
@@ -167,6 +184,7 @@ it('D1: stopping the live run keeps the unknown-receipt entry and its evidence',
     expect(steer(sink).kind).toBe('accepted')
     expect(result(sink, 'unknown', 'res-unknown', 'steer_timeout').kind).toBe('accepted')
     expect(stop(sink, 'run-live').kind).toBe('accepted')
+    expect(restoreQueuedSteersAfterTerminal(sink, 'run-live', 20)).toBe(0)
     const row = sink.getRun('run-queued')
     expect(row).toMatchObject({ lifecycle: 'queued', queueSteerState: 'unknown', queueHeld: true })
     expect(row?.queueSteerEvidence).toEqual({ status: 'unknown', messageId: 'msg-1', message: 'steer_timeout' })

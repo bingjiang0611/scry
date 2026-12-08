@@ -27,8 +27,8 @@ export interface QoderSessionLease {
   /** The mutable per-turn slot shared by every turn of this session. */
   readonly turn: QoderSessionTurnSlot
   beginTurn(): QoderTurnChannel
-  /** Hands the next user message to the SDK; the session's prompt stream stays open for the next turn. */
-  send(message: unknown): void
+  /** Hands the next user message to the SDK and resolves when its prompt reader pulls it. */
+  send(message: unknown): Promise<boolean>
   /** The native session this CLI reported, so the observer can bind it to the key. */
   recordNativeSession(nativeSessionId: string): void
   /** C3: messages that arrive after the turn ended — a settled turn's child still reports here. */
@@ -255,22 +255,32 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
  */
 function createPromptStream(): {
   stream: AsyncIterable<unknown>
-  push: (message: unknown) => void
+  push: (message: unknown) => Promise<boolean>
   close: () => void
 } {
   let wake: (() => void) | undefined
-  const queued: unknown[] = []
+  const queued: Array<{ message: unknown; consumed: () => void }> = []
   let open = true
   const stream = (async function* (): AsyncIterable<unknown> {
     for (;;) {
-      if (queued.length > 0) { yield queued.shift(); continue }
+      if (queued.length > 0) {
+        const next = queued.shift()!
+        next.consumed()
+        yield next.message
+        continue
+      }
       if (!open) return
       await new Promise<void>((resolve) => { wake = resolve })
     }
   })() as AsyncIterable<unknown>
   return {
     stream,
-    push: (message) => { queued.push(message); const w = wake; wake = undefined; w?.() },
+    push: (message) => new Promise<boolean>((consumed) => {
+      queued.push({ message, consumed: () => consumed(true) })
+      const w = wake
+      wake = undefined
+      w?.()
+    }),
     // Ends the stream the SDK reads, so closing a session does not leave a parked generator behind.
     close: () => { open = false; const w = wake; wake = undefined; w?.() }
   }

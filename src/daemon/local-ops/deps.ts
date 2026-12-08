@@ -18,6 +18,7 @@ import type { Conversation } from '../../shared/conversation'
 import type { ConversationDeletionPreview } from '../../shared/conversation-api'
 import type { SourceControlService } from '../../main/source-control/service'
 import type { createProviderDiscovery } from '../../main/remote/provider-discovery'
+import type { OrchestrationAuthorityHooks } from '../../main/remote/orchestration-seam'
 import type { SideChatCascade } from '../../main/bootstrap/conversation-delete'
 
 
@@ -47,17 +48,8 @@ export interface DaemonLocalEndpointDeps {
   // P8 host metrics: the daemon's own sampler, local scope (may carry the PID).
   hostMetrics?: () => Promise<import('../../shared/host-metrics').HostMetricsSnapshot>
   orchestrationStatus?: () => import('../../shared/background-service').BackgroundServiceOrchestrationStatus
-  /** D4: the authority records metadata changes; it is attached after the local ops are built. */
-  getOrchestrationAuthority?: () => {
-    recordSessionMetadata?: (input: {
-      externalSessionId: string
-      providerId: string
-      agentProfileId?: string | undefined
-      cwd: string
-      change: { kind: 'rename'; title: string } | { kind: 'pin'; pinned: boolean } | { kind: 'archive'; archived: boolean }
-      actor: string
-    }) => unknown
-  } | undefined
+  /** Authority hooks attached after local ops are built. */
+  getOrchestrationAuthority?: () => Pick<OrchestrationAuthorityHooks, 'recordSessionMetadata' | 'submitSync'> | undefined
   links?: DaemonSessionLinks
   subscribe?: NonNullable<import('../../main/remote/host-local-ops').LocalEndpointHandlers['subscribe']>
   /** D1: the projection read, plus the one session lookup, so the App can show the host's queue. */

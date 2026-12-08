@@ -1,5 +1,7 @@
 import { pruneOrchestrationInDb, type PruneReport } from '../host-runtime/orchestration/orchestration-retention'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { resumeBodyErasure } from '../host-runtime/orchestration/event-sink-maintenance'
+import { reconcileCatalogMetadataFromProjection } from './orchestration-catalog-reconcile'
 
 export interface OrchestrationMaintenanceOptions {
   sink: EventSink
@@ -7,6 +9,7 @@ export interface OrchestrationMaintenanceOptions {
   eventRetentionMs?: number
   now?: () => number
   log?: (line: string) => void
+  userDataDir?: string
 }
 
 export interface OrchestrationMaintenance {
@@ -30,10 +33,24 @@ export function startOrchestrationMaintenance(options: OrchestrationMaintenanceO
         now: now(),
         ...(options.eventRetentionMs === undefined ? {} : { eventRetentionMs: options.eventRetentionMs })
       })
+      const erasure = resumeBodyErasure(options.sink.handle.db, options.sink.bodyStore, {
+        canWrite: () => !options.sink.isWriteIndeterminate() && options.sink.handle.db.open
+      })
+      if (erasure.error) throw new Error(erasure.error)
       options.log?.(
         `daemon.orchestration-retention events=${report.deletedEvents} outbox=${report.deletedOutbox} ` +
-          `inline=${report.clearedInlineBodies} bodies=${report.queuedBodyErasures}`
+          `inline=${report.clearedInlineBodies} bodies=${report.queuedBodyErasures} erased=${erasure.erased}`
       )
+      if (options.userDataDir) {
+        try {
+          const reconciled = reconcileCatalogMetadataFromProjection(options.sink, options.userDataDir)
+          if (reconciled.updated > 0) {
+            options.log?.(`daemon.catalog-metadata-reconciled updated=${reconciled.updated} source=maintenance`)
+          }
+        } catch (error) {
+          options.log?.(`daemon.catalog-metadata-reconcile-failed source=maintenance ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       return report
     } catch (error) {
       // R13: a prune that failed with a fatal IO error leaves the committed state unknowable, so it

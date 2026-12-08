@@ -36,7 +36,9 @@ import { WalCheckpointController } from './wal-checkpoint-controller'
 import { prepareEventSinkStatements, type EventSinkStatements } from './event-sink-statements'
 import { createOrchestratorReadView } from './read-view'
 import { buildRollbackRejection, isFatalOrchestrationStoreError, isRetryableOrchestrationStoreError } from './store-fault'
+import { executeSessionDeleteCommand } from './session-delete-command'
 import { decide, type DecisionResult, type OrchestrationCommand, type OrchestratorReadView } from './orchestrator'
+import { acceptDecision } from './orchestrator-handlers'
 import { applyEventToProjection } from './projection'
 import {
   LOCAL_USER_ACTOR,
@@ -156,10 +158,6 @@ export class EventSink {
     return this.#writeIndeterminate
   }
 
-  /**
-   * A2 (R13): a fatal store failure found outside a command path still has to stop writes. Retention
-   * prune and other maintenance passes call this so the fence is not limited to command handling.
-   */
   fenceOnFatal(error: unknown): boolean {
     if (!isFatalOrchestrationStoreError(error)) return false
     this.#writeIndeterminate = true
@@ -200,6 +198,23 @@ export class EventSink {
         sticky: false,
         writeReceipt: false
       }
+    }
+    if (command.type === 'session.delete') {
+      const receipt = this.getReceipt(command.commandId, command.actor)
+      if (receipt) {
+        if (receipt.payloadSha256 !== command.payloadSha256) {
+          return { kind: 'rejected', reason: 'command_payload_conflict', sticky: true, writeReceipt: false }
+        }
+        return { kind: 'duplicate', receipt }
+      }
+      if (!this.#authorizedActors.has(command.actor)) {
+        return { kind: 'rejected', reason: 'invalid_target', sticky: true, writeReceipt: false }
+      }
+      const outcome = executeSessionDeleteCommand(this, command)
+      if (outcome.status === 'unavailable') {
+        return { kind: 'rejected', reason: 'orchestration_write_indeterminate', sticky: false, writeReceipt: false }
+      }
+      return acceptDecision(command, [], [], { sessionKey: command.payload.sessionKey, ...outcome })
     }
     if (command.type === 'run.submit') {
       const body = command.payload.body

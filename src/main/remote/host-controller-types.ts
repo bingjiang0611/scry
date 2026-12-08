@@ -122,6 +122,8 @@ export interface HostControllerDependencies {
     routing: RemoteIntentRouting
     progress(detail?: string): void
     output(chunk: { kind: 'output' | 'reasoning' | 'tool' | 'tool_result'; text: string }): void
+    /** The Provider start or subscription has been accepted and can own the durable start effect. */
+    accepted(): void
     // The run's trace changed with neither output nor a ledger marker: a notice for the
     // App event feed (onRunActivity), never content.
     activity?(): void

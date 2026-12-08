@@ -26,6 +26,53 @@ export function findProjectedNativeSession(sink: EventSink, session: NativeIdent
   })
 }
 
+function executeSessionDelete(
+  sink: EventSink,
+  payload: {
+    sessionKey: string
+    cwd: string
+    unboundRunIds?: string[]
+    nativeIdentity?: string
+    nativeSource?: string
+  },
+  actor: string
+): DeleteSessionOutcome {
+  const payloadSha256 = sha256Hex(canonicalJson(payload))
+  const session = sink.getSession(payload.sessionKey)
+  const prior = session ? undefined : sink.handle.db.prepare(
+    `SELECT event.command_id FROM orch_event AS event
+     JOIN orch_command AS command ON command.command_id = event.command_id AND command.actor = event.actor
+     WHERE event.type = 'session.deleted' AND event.session_key = ? AND event.cwd = ?
+       AND event.actor = ? AND command.payload_sha256 = ?
+     ORDER BY event.seq DESC LIMIT 1`
+  ).get(payload.sessionKey, payload.cwd, actor, payloadSha256) as { command_id: string } | undefined
+  const commandId = prior?.command_id ??
+    `session-delete:${payload.sessionKey}:${session?.revSeq ?? 0}:${payloadSha256.slice(0, 12)}`
+  const result = sink.execute({
+    type: 'session.delete',
+    commandId,
+    actor,
+    scope: 'system',
+    at: Date.now(),
+    payload,
+    payloadSha256
+  })
+  if (result.kind === 'rejected') return { status: 'unavailable', error: result.reason }
+  const receipt = result.receipt.result as {
+    status?: string
+    deletedBodies?: number
+    redactedEvents?: number
+  } | null
+  if (receipt?.status === 'deleted') {
+    return {
+      status: 'deleted',
+      deletedBodies: receipt.deletedBodies ?? 0,
+      redactedEvents: receipt.redactedEvents ?? 0
+    }
+  }
+  return { status: 'not_present' }
+}
+
 function displayedOutcome(value: string | undefined): AppSession['lastRunOutcome'] {
   if (value === 'settled' || value === 'completed') return 'completed'
   if (value === 'failed' || value === 'cancelled' || value === 'interrupted') return value
@@ -50,7 +97,7 @@ function appOwnedSessionKey(
   return sink.getSession(row.sessionId) ? `native:${sha256Hex(identity)}` : row.sessionId
 }
 
-function projectAppSession(row: SessionProjectionRow, appRunId: string | null): AppSession | undefined {
+export function projectAppSession(row: SessionProjectionRow, appRunId: string | null): AppSession | undefined {
   if (!row.catalog || row.cwd === null) return undefined
   const { nativeSessionId, projectCwd, preview, runtimeProvider } = row.catalog
   return {
@@ -72,10 +119,96 @@ function projectAppSession(row: SessionProjectionRow, appRunId: string | null): 
   }
 }
 
+/** One conversation is one projection row: the App's catalog row for a run writes to the App key. */
+function appRunConversation(sink: EventSink, appRunId: string | null | undefined): SessionProjectionRow | undefined {
+  const run = appRunId ? sink.getRun(appRunId) : undefined
+  const session = run?.sessionKey ? sink.getSession(run.sessionKey) : undefined
+  return session?.conversationId ? session : undefined
+}
+
+export function registerAppCatalogSession(
+  sink: EventSink,
+  row: AppSession,
+  options: { prior?: AppSession; current?: SessionProjectionRow } = {}
+): SessionProjectionRow {
+  const identity = identityKey(row)
+  const native = row.externalSessionId ? { ...row, sessionId: row.externalSessionId } : row
+  const current = options.current ?? appRunConversation(sink, row.runId) ?? findProjectedNativeSession(sink, native)
+  const sessionKey = current?.sessionKey ?? appOwnedSessionKey(sink, row, identity)
+  const outcome = row.runId ? sink.getRun(row.runId)?.outcome : undefined
+  const payload: SessionDiscoverPayload = {
+    sessionKey,
+    provider: row.providerId ?? 'legacy_unknown',
+    profile: row.agentProfileId ?? null,
+    cwd: row.cwd,
+    catalog: {
+      nativeSessionId: row.externalSessionId ?? null,
+      projectCwd: row.projectCwd ?? null,
+      preview: row.preview,
+      runtimeProvider: row.runtimeProvider ?? null
+    },
+    display: {
+      title: row.title === options.prior?.title && current ? current.title : row.title ?? null,
+      pinnedAt: row.pinnedAt === options.prior?.pinnedAt && current ? current.pinnedAt : row.pinnedAt ?? null,
+      archivedAt: row.archivedAt === options.prior?.archivedAt && current ? current.archivedAt : row.archivedAt ?? null,
+      lastRunId: row.runId ?? current?.lastRunId ?? null,
+      lastRunOutcome: outcome ?? (row.lastRunOutcome
+        ? available(row.lastRunOutcome, ['host.catalog_mutation'], 'inferred')
+        : null)
+    }
+  }
+  const payloadSha256 = sha256Hex(canonicalJson(payload))
+  const updated = sink.execute({
+    type: 'session.discover',
+    commandId: `app-catalog:${sessionKey}:${current?.revSeq ?? 0}:${payloadSha256.slice(0, 16)}`,
+    actor: 'system',
+    scope: 'system',
+    at: row.ts,
+    payload,
+    payloadSha256
+  })
+  if (updated.kind === 'rejected') throw new Error(updated.reason)
+  const registered = sink.getSession(sessionKey)
+  if (!registered) throw new Error('catalog_session_registration_missing')
+  return registered
+}
+
 // Return the identifier used by the App's run lifecycle and archives when the
 // authority has recorded that exact binding.
 const nativeAppCatalog = `orch_p_session AS session
   LEFT JOIN orch_p_run AS run ON run.run_id = session.last_run_id AND run.session_key = session.session_key`
+
+// A conversation owns its App catalog row. A catalog row recorded under the App run id (the shape
+// written before the one-row projection) is the same conversation: it is folded back to the App key
+// here, so one conversation lists once whether or not its own row ever carried a catalog.
+const catalogProjectionRows = `SELECT session.*, COALESCE(run.app_run_id, session.last_run_id) AS app_run_id,
+    COALESCE(session.conversation_id, (
+      SELECT conversation.session_key FROM orch_p_run AS legacy_run
+      JOIN orch_p_session AS conversation ON conversation.session_key = legacy_run.session_key
+        AND conversation.conversation_id IS NOT NULL
+      WHERE legacy_run.app_run_id = session.session_key OR legacy_run.run_id = session.session_key
+      LIMIT 1)) AS owner_key
+  FROM ${nativeAppCatalog} WHERE session.catalog IS NOT NULL
+  ORDER BY session.ts DESC, session.session_key`
+
+/** Catalog rows the App can list, one row per conversation, with the session key that owns each one. */
+export function readCatalogProjectionRows(
+  sink: EventSink
+): (SessionProjectionRow & { appRunId: string | null })[] {
+  const folded = new Map<string, SessionProjectionRow & { appRunId: string | null }>()
+  const rows = sink.handle.db.prepare(catalogProjectionRows).all() as (Record<string, unknown> & {
+    app_run_id: string | null
+    owner_key: string | null
+  })[]
+  for (const raw of rows) {
+    const row = { ...mapSessionRow(raw), appRunId: raw.app_run_id }
+    const ownerKey = raw.owner_key ?? row.sessionKey
+    const mapped = ownerKey === row.sessionKey ? row : { ...row, sessionKey: ownerKey, conversationId: ownerKey }
+    const prior = folded.get(ownerKey)
+    if (!prior || (!prior.conversationId && mapped.conversationId)) folded.set(ownerKey, mapped)
+  }
+  return [...folded.values()]
+}
 
 export function createOrchestrationCatalogAccess(getSink: () => EventSink | undefined, log = console.warn) {
   const readDetail: ReadProjectedHistorySession = (context, canonicalCwd) => {
@@ -111,17 +244,13 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
       }
       const sessionKey = session?.sessionKey ?? deletedNativeSessionKey(sink, identity)
       if (!sessionKey) return { status: 'not_present' }
-      return sink.deleteSession({
+      return executeSessionDelete(sink, {
         sessionKey,
         cwd: session?.cwd ?? ref.cwd,
-        // D4: a device delete names the device; a local delete keeps the host actor.
-        actor: actor ?? 'system',
-        scope: 'system',
-        at: Date.now(),
         unboundRunIds: [...runIds],
         nativeIdentity: scopedNativeSessionKey(identity),
         nativeSource: scopedNativeSessionKey({ ...identity, profile: null })
-      })
+      }, actor ?? 'system')
     },
 
     deleteConversation(conversation: Conversation, actor?: string): DeleteSessionOutcome {
@@ -144,18 +273,13 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
         .get(sessionKey, cwd)) {
         return { status: 'not_present' }
       }
-      return sink.deleteSession({ sessionKey, cwd, actor: actor ?? 'system', scope: 'system', at: Date.now() })
+      return executeSessionDelete(sink, { sessionKey, cwd }, actor ?? 'system')
     },
 
     read(): AppSession[] | undefined {
       const sink = getSink()
       if (!sink) return undefined
-      const rows = sink.handle.db.prepare(
-        `SELECT session.*, COALESCE(run.app_run_id, session.last_run_id) AS app_run_id FROM ${nativeAppCatalog}
-         WHERE session.conversation_id IS NULL AND session.catalog IS NOT NULL
-         ORDER BY session.ts DESC, session.session_key`
-      ).all() as (Record<string, unknown> & { app_run_id: string | null })[]
-      return rows.map((row) => projectAppSession(mapSessionRow(row), row.app_run_id))
+      return readCatalogProjectionRows(sink).map(({ appRunId, ...row }) => projectAppSession(row, appRunId))
         .filter((row): row is AppSession => row !== undefined)
     },
 
@@ -174,38 +298,7 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
           const native = row.externalSessionId ? { ...row, sessionId: row.externalSessionId } : row
           const current = findProjectedNativeSession(sink, native) ??
             (pending ? findProjectedNativeSession(sink, pending) : undefined)
-          const sessionKey = current?.sessionKey ?? appOwnedSessionKey(sink, row, identity)
-          const outcome = row.runId ? sink.getRun(row.runId)?.outcome : undefined
-          const payload: SessionDiscoverPayload = {
-            sessionKey,
-            provider: row.providerId ?? 'legacy_unknown',
-            profile: row.agentProfileId ?? null,
-            cwd: row.cwd,
-            catalog: {
-              nativeSessionId: row.externalSessionId ?? null,
-              projectCwd: row.projectCwd ?? null,
-              preview: row.preview,
-              runtimeProvider: row.runtimeProvider ?? null
-            },
-            display: {
-              title: row.title === prior?.title && current ? current.title : row.title ?? null,
-              pinnedAt: row.pinnedAt === prior?.pinnedAt && current ? current.pinnedAt : row.pinnedAt ?? null,
-              archivedAt: row.archivedAt === prior?.archivedAt && current ? current.archivedAt : row.archivedAt ?? null,
-              lastRunId: row.runId ?? current?.lastRunId ?? null,
-              lastRunOutcome: outcome ?? (row.lastRunOutcome ? available(row.lastRunOutcome, ['host.catalog_mutation'], 'inferred') : null)
-            }
-          }
-          const payloadSha256 = sha256Hex(canonicalJson(payload))
-          const updated = sink.execute({
-            type: 'session.discover',
-            commandId: `app-catalog:${sessionKey}:${current?.revSeq ?? 0}:${payloadSha256.slice(0, 16)}`,
-            actor: 'system',
-            scope: 'system',
-            at: row.ts,
-            payload,
-            payloadSha256
-          })
-          if (updated.kind === 'rejected') throw new Error(updated.reason)
+          registerAppCatalogSession(sink, row, { prior, current })
         }
         const kept = new Set(next.map(identityKey))
         for (const pending of pendingByRun.values()) {

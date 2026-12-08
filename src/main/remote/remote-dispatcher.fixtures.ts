@@ -13,12 +13,13 @@ export class MemoryLedgerStore implements LedgerStore {
 }
 
 // A controllable executor whose completion the test resolves explicitly.
-export function deferredExecutor() {
+export function deferredExecutor(options: { autoAccept?: boolean } = {}) {
   const calls: string[] = []
   const gates = new Map<string, { resolve(): void; reject(e: Error): void; input: RemoteExecutorInput }>()
   const executor: RemoteExecutor = {
     execute(input) {
       calls.push(input.runId)
+      if (options.autoAccept !== false) input.accepted()
       return new Promise<void>((resolve, reject) => gates.set(input.runId, { resolve, reject, input }))
     }
   }

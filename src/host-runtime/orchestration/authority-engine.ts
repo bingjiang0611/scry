@@ -188,7 +188,7 @@ export class AuthorityEngine {
       // conversation, and a queued message would then dispatch past the run it waited behind.
       const own = session ? undefined : this.sink.getSession(sessionKey)
       const hostAllocated = own?.catalog?.nativeSessionId != null && own.catalog.nativeSessionId !== sessionKey
-      sessionKey = session?.sessionKey ?? (own && !hostAllocated ? scopedNativeSessionKey(identity) : sessionKey)
+      sessionKey = session?.sessionKey ?? (own && hostAllocated ? sessionKey : scopedNativeSessionKey(identity))
     }
     const epochBeforePrepare = sessionKey ? this.sink.getSessionDeleteEpoch(sessionKey) : undefined
     return { actor, hookStarted, sessionKey, epochBeforePrepare }
@@ -428,6 +428,15 @@ export class AuthorityEngine {
   }): void {
     this.#preDispatchedRuns.delete(input.runId)
     this.#preparedRealCwdByRun.delete(input.runId)
-    recordTerminalWithSink(this.sink, this.#clock, input)
+    const run = this.sink.getRun(input.runId)
+    const terminal = input.step === 'settled' && run?.stopState === 'requested'
+      ? {
+          ...input,
+          step: 'interrupted' as const,
+          reason: input.reason ?? 'stop_requested',
+          delivery: input.delivery ?? 'unknown' as const
+        }
+      : input
+    recordTerminalWithSink(this.sink, this.#clock, terminal)
   }
 }

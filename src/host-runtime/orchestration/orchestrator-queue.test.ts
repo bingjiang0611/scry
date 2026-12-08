@@ -84,6 +84,29 @@ it('D1: a plain submit while the session is busy still returns session_run_activ
   expect(decision).toMatchObject({ kind: 'rejected', reason: 'session_run_active' })
 })
 
+it('G3: stopping a run that already ended succeeds without writing another event', () => {
+  const terminal = { ...busyRun(), lifecycle: 'settled' as const, settledAt: 2_000 }
+  const stop: OrchestrationCommand = {
+    type: 'run.stop',
+    commandId: 'cmd-stop-terminal',
+    actor: PEER_A,
+    scope: 'local',
+    at: 3_000,
+    payloadSha256: sha256Hex('stop-terminal'),
+    payload: { runId: terminal.runId }
+  } as OrchestrationCommand
+  const terminalView = {
+    ...view(),
+    getRun: (runId: string) => runId === terminal.runId ? terminal as never : undefined
+  } as unknown as OrchestratorReadView
+
+  const decision = decide(stop, terminalView)
+  expect(decision.kind).toBe('accepted')
+  if (decision.kind !== 'accepted') return
+  expect(decision.events).toEqual([])
+  expect(decision.effects).toEqual([])
+})
+
 it('D1: stopping a session holds its queued runs instead of letting them fire', () => {
   const queued = { ...busyRun(), runId: 'queued-run', lifecycle: 'queued' as const, queuePosition: 1 }
   const base = view()

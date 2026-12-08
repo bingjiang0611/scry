@@ -21,6 +21,37 @@ export interface AppSession {
   archivedAt?: number
 }
 
+/** 事件投影是元数据权威；对账只写投影明确持有的字段。 */
+export type ProjectedMetadata = Partial<Record<'title' | 'pinnedAt' | 'archivedAt', string | number | null>>
+
+export interface ProjectedMetadataEntry {
+  ref: AppSessionRef
+  meta: ProjectedMetadata
+}
+
+const metadataKey = (session: AppSession): string =>
+  JSON.stringify([session.title, session.pinnedAt, session.archivedAt])
+
+export function applyProjectedMetadataRows(
+  list: AppSession[],
+  entries: ProjectedMetadataEntry[],
+  matches: (session: AppSession, ref: AppSessionRef) => boolean
+): number {
+  let updated = 0
+  for (const { ref, meta } of entries) {
+    const target = list.find((session) => matches(session, ref))
+    if (!target) continue
+    const before = metadataKey(target)
+    for (const field of ['title', 'pinnedAt', 'archivedAt'] as const) {
+      const value = meta[field]
+      if (value === null) delete target[field]
+      else if (value !== undefined) Object.assign(target, { [field]: value })
+    }
+    if (metadataKey(target) !== before) updated += 1
+  }
+  return updated
+}
+
 export interface SessionMeta {
   sessionId: string
   runId?: string

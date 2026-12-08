@@ -23,7 +23,7 @@ export interface HostQueueRow {
 }
 
 export interface HostSteerEvidence {
-  status: 'pending' | 'unknown' | 'rejected'
+  status: 'pending' | 'pending_confirmation' | 'unknown' | 'rejected'
   messageId?: string | null
   message?: string | null
 }
