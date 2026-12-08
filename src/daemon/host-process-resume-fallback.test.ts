@@ -9,6 +9,7 @@ import { readBoundNativeSession } from '../host-runtime/orchestration/provider-s
 import { lookupBoundSessionKey } from '../host-runtime/orchestration/native-session-bindings'
 import { createCatalogScanWork } from './orchestration-catalog-scan'
 import { upsertTraceArchiveTurn } from '../main/transcript-archive'
+import { discoverTraceArchiveSessionsAsync } from '../main/transcript-archive-catalog'
 
 afterEach(cleanupTempDirs)
 
@@ -159,6 +160,12 @@ describe('C4 resume fallback on the daemon entry', () => {
         workspaces: () => [cwd], isActive: () => false, log: () => {}
       })
       await scan.scanCatalog()
+
+      // The scan's discovery really returns the old transcript; without this the checks below could
+      // pass because discovery found nothing at all. An existing conversation publishes no event,
+      // so the discovery result is what proves the chain.
+      const discovered = await discoverTraceArchiveSessionsAsync(daemon.userDataDir)
+      expect(discovered.some((row) => row.sessionId === firstNative)).toBe(true)
 
       // One conversation, and the old identity still answers with its own key.
       const listed = await daemon.localOp('conversation', 'list', [cwd])

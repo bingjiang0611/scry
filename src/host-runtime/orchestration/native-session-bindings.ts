@@ -30,8 +30,8 @@ function markCurrentBinding(
     .run(sessionKey)
   db.prepare(
     `UPDATE orch_binding SET is_current = 1
-     WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ?`
-  ).run(identity.provider, identity.profile, identity.cwd, identity.nativeId)
+     WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? AND session_key = ?`
+  ).run(identity.provider, identity.profile, identity.cwd, identity.nativeId, sessionKey)
 }
 
 /**
