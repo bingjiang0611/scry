@@ -120,6 +120,9 @@ export function useOverlayPosition({
   arrow = false
 }: OverlayPositionOptions): OverlayPosition {
   const arrowRef = useRef<HTMLElement | null>(null)
+  // Declared before the layout effect: `refs` from useFloating is still in its temporal
+  // dead zone there, and reading it in the deps array crashes the first render.
+  const floatingNodeRef = useRef<HTMLElement | null>(null)
   const insets = useOverlayInsets(open, anchor)
   const padding = useMemo(() => overlayPadding(insets), [insets])
   // floating-ui 的首次计算是异步的。没有这个同步临时位置，浮层会有一帧停在原点且
@@ -128,16 +131,33 @@ export function useOverlayPosition({
   useBrowserLayoutEffect(() => {
     if (!open || !anchor) { setProvisional(null); return }
     const rect = anchor.getBoundingClientRect()
-    const side = chooseByRoom ? 'right' : placement.split('-')[0]
     const align = placement.split('-')[1]
+    const node = floatingNodeRef.current
+    const size = { width: node?.offsetWidth ?? 0, height: node?.offsetHeight ?? 0 }
+    const room = {
+      left: padding.left,
+      top: padding.top,
+      right: window.innerWidth - padding.right,
+      bottom: window.innerHeight - padding.bottom
+    }
+    // 选边先看真实空间：贴着右缘的触发点右侧放不下卡片，猜“右侧”会把它推到窗口外。
+    const side = chooseByRoom
+      ? (room.right - rect.right >= size.width ? 'right'
+        : rect.left - room.left >= size.width ? 'left'
+        : rect.right - room.left >= room.right - rect.left ? 'right' : 'left')
+      : placement.split('-')[0]
     const left = side === 'right' ? rect.right + offset
       : side === 'left' ? rect.left - offset
       : align === 'end' ? rect.right : rect.left
     const top = side === 'bottom' ? rect.bottom + offset
-      : side === 'top' ? rect.top - offset
-      : rect.top
-    setProvisional({ left, top })
-  }, [anchor, chooseByRoom, offset, open, placement])
+      : side === 'top' ? rect.top - offset : rect.top
+    // 首帧读取可能发生在库定位之前，所以临时位置本身也必须落在房间里。
+    const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), Math.max(min, max))
+    setProvisional({
+      left: clamp(left, room.left, room.right - size.width),
+      top: clamp(top, room.top, room.bottom - size.height)
+    })
+  }, [anchor, chooseByRoom, offset, open, padding, placement])
 
   const middleware = useMemo<Middleware[]>(() => {
     const list: Middleware[] = [offsetMiddleware(offset)]
@@ -194,7 +214,7 @@ export function useOverlayPosition({
   }), [isPositioned, provisional, x, y])
 
   return {
-    setFloating: refs.setFloating,
+    setFloating: (node: HTMLElement | null) => { floatingNodeRef.current = node; refs.setFloating(node) },
     setArrow: (node: HTMLElement | null) => { arrowRef.current = node },
     floatingStyles,
     placement: resolved,
