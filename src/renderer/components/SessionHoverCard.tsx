@@ -46,7 +46,7 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
   const [visible, setOpen] = useState(false)
   const presence = usePresence({ onClose: () => setOpen(false), exitMs: MOTION.durationExitSm })
   const open = visible && owner !== null
-  const [position, setPosition] = useState({ left: 0, top: 0, transformOrigin: 'top left' })
+  const [position, setPosition] = useState({ left: 0, top: 0, transformOrigin: 'top left', side: 'right' as 'left' | 'right' })
   const clear = (): void => {
     clearTimeout(timer.current)
     if (frame.current !== undefined) cancelAnimationFrame(frame.current)
@@ -83,7 +83,8 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
     setPosition({
       left: Math.max(8, Math.min(left, window.innerWidth - box.width - 8)),
       top: Math.max(8, Math.min(row.top, window.innerHeight - box.height - 8)),
-      transformOrigin: showOnRight ? 'top left' : 'top right'
+      transformOrigin: showOnRight ? 'top left' : 'top right',
+      side: showOnRight ? 'right' : 'left'
     })
   }, [open, session.preview, projectName, cwd])
   useEffect(() => {
@@ -121,7 +122,7 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
       onBlur: dismiss
     },
     tooltip: open ? createPortal(
-      <div id={id} ref={(node) => { card.current = node; presence.ref(node) }} role="tooltip" className="session-hover-card" data-state={presence.state} style={position}
+      <div id={id} ref={(node) => { card.current = node; presence.ref(node) }} role="tooltip" className="session-hover-card" data-state={presence.state} data-side={position.side} style={{ left: position.left, top: position.top, transformOrigin: position.transformOrigin }}
         onMouseEnter={clear} onMouseLeave={dismiss}>
         <div className="session-hover-heading">
           <strong>{session.preview || '(无标题)'}</strong>

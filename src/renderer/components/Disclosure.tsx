@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { useBrowserLayoutEffect, useOpenPresence } from '../hooks/usePresence'
+import { ENTRANCE } from '../motion'
 
 export function disclosureIsLong(node: HTMLElement): boolean {
   const style = getComputedStyle(node)
@@ -15,7 +16,7 @@ export function Disclosure({ open, long = false, immediate = false, children }: 
   immediate?: boolean
   children: () => ReactNode
 }) {
-  const presence = useOpenPresence(open)
+  const presence = useOpenPresence(open, ENTRANCE.contentExitMs)
   const initiallyOpen = useRef(open)
   const immediateEntrance = useRef(immediate)
   if (!open) {

@@ -15,8 +15,10 @@ export const MOTION = {
   easeSpring: 'linear(0, .32, .78, 1.04, 1.09, 1.06, 1.02, 1, .99, .99, 1)'
 } as const
 
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+/** Values a hook needs before it can read the CSS token; motion.test.ts keeps them equal. */
+export const ENTRANCE = { contentExitMs: 200 } as const
 
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 export function prefersReducedMotion(): boolean {
   return window.matchMedia(REDUCED_MOTION_QUERY).matches
 }

@@ -1,0 +1,198 @@
+/* Development-only entrance tuning panel (components/dev/EnterTuning.tsx).
+   It reads and writes the entrance tokens from motion.css; nothing here ships. */
+
+.et-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: var(--layer-tooltip);
+  width: 320px;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  font: var(--text-xs)/1.4 var(--font-ui);
+}
+
+.et-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.et-title {
+  margin-right: auto;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.et-tabs {
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.et-rows {
+  display: grid;
+  gap: 4px;
+}
+
+.et-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 56px;
+  align-items: center;
+  gap: 8px;
+}
+
+.et-row-name {
+  color: var(--dim2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.et-track {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.et-range {
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.et-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(to right, var(--accent) var(--et-fill, 0%), var(--surface-muted) var(--et-fill, 0%));
+  box-shadow: inset 0 0 0 1px var(--border2);
+}
+
+.et-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fg);
+}
+
+.et-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.et-mark {
+  position: absolute;
+  top: 4px;
+  width: 1px;
+  height: 12px;
+  background: var(--dim3);
+  pointer-events: none;
+}
+
+.et-value {
+  padding: 4px;
+  border: 1px solid var(--border2);
+  border-radius: var(--r-xs);
+  color: var(--fg);
+  font: var(--text-xs)/1 var(--font-mono);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.et-plot {
+  padding: 4px;
+  border: 1px solid var(--border2);
+  border-radius: var(--r-sm);
+}
+
+.et-plot svg {
+  display: block;
+  width: 100%;
+  height: 64px;
+}
+
+.et-plot-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.et-plot-base {
+  stroke: var(--border2);
+  stroke-dasharray: 2 2;
+}
+
+.et-plot-peak {
+  fill: var(--accent);
+}
+
+.et-plot-text {
+  fill: var(--dim2);
+  font-size: var(--text-2xs);
+}
+
+.et-sandbox {
+  display: grid;
+  place-items: start;
+  gap: 8px;
+  min-height: 72px;
+  padding: 8px;
+  border: 1px dashed var(--border2);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+
+/* The specimen is a real instance of the component's classes; only its placement is reset. */
+.et-sandbox :is(.menu, .surface-menu, .ctxmenu, .session-hover-card, .surface-content, .model-effort-view) {
+  position: static;
+}
+
+.et-specimen {
+  min-width: 0;
+}
+
+.et-specimen-disclosure {
+  width: 100%;
+}
+
+.et-specimen-list {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+
+.et-specimen-row {
+  height: 8px;
+  border-radius: var(--r-xs);
+  background: var(--surface-muted);
+}
+
+.et-specimen-panel {
+  padding: 12px;
+  border: 1px solid var(--border2);
+  border-radius: var(--r-md);
+  background: var(--panel2);
+}
+
+.et-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .et-panel {
+    --enter-recede-duration: 0ms;
+  }
+}
