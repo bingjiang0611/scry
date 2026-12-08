@@ -281,6 +281,8 @@ describe('C4: the settlement hands the conversation a readable refusal', () => {
   const settle = (receipt: ProviderInputReceipt | undefined) => {
     const terminals: Array<{ status: string; receipt: ProviderInputReceipt | undefined }> = []
     const settleManaged = createManagedConversationSettlement({
+      providerId: 'codex',
+      resumed: false,
       state: { terminalArchiveCommitted: false, managedSettlementAttempted: false },
       managedConversation: {
         onTerminal: async (terminal: { status: string; receipt?: ProviderInputReceipt }) => {

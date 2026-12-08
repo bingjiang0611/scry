@@ -2,8 +2,10 @@ import type { RunRendererSink } from './trace-runtime'
 import type { ActiveRun } from '../../shared/trace'
 import type { ProviderId } from '../../shared/provider'
 import type { ManagedConversationStart } from '../conversation-service'
+import type { ConversationTerminal } from '../conversation-service-deps'
 import type { ProviderRunHandle, ProviderInputReceipt } from '../providers/types'
 import type { PiRunDiagnostics } from '../providers/pi-run-diagnostics'
+import { withResumeFailureCode } from '../providers/provider-resume-failure'
 import type { PerformanceTrace } from '../performance-timing'
 import { conversationItemsFromTrace } from '../conversation-history'
 import { INPUT_NOT_ATTEMPTED_REASON } from '../providers/historical-input'
@@ -28,6 +30,9 @@ function withFailureReason(
 }
 export function createManagedConversationSettlement(deps: {
   state: SettlementState
+  /** C4: which Provider ran, and whether this turn asked to continue a stored native session. */
+  providerId: ProviderId
+  resumed: boolean
   managedConversation?: ManagedConversationStart
   handle: { current: ProviderRunHandle | null }
   cwd: string | undefined
@@ -43,6 +48,19 @@ export function createManagedConversationSettlement(deps: {
     if (!deps.managedConversation || deps.state.managedSettlementAttempted) return
     deps.state.managedSettlementAttempted = true
     const receipt = withFailureReason(deps.handle.current?.getInputReceipt?.(), failureReason)
+    // The failure text is not acceptance evidence: the receipt stays whatever the Provider proved,
+    // and this separate field is what the settlement records as the reason a turn was not sent.
+    // C4: only a resumed turn can lose its native session, so only there does the seam add the code.
+    const reportedText = failureReason?.trim()
+    const reported = reportedText && deps.resumed && status === 'failed'
+      ? withResumeFailureCode(deps.providerId, reportedText)
+      : reportedText
+    const terminal = (extra: { finalItems: ConversationTerminal['finalItems']; archive?: ConversationTerminal['archive'] }): ConversationTerminal => ({
+      status,
+      ...extra,
+      receipt,
+      ...(reported ? { failureReason: reported } : {})
+    })
     try {
       if (deps.state.terminalArchiveCommitted && deps.state.terminalArchiveArgs?.sessionId && deps.cwd) {
         const finalItems = await conversationItemsFromTrace({
@@ -52,26 +70,24 @@ export function createManagedConversationSettlement(deps: {
           userText: deps.displayPrompt,
           items: deps.runState.items
         })
-        await deps.managedConversation.onTerminal({
-          status,
+        await deps.managedConversation.onTerminal(terminal({
           finalItems,
           archive: {
             sessionId: deps.state.terminalArchiveArgs.sessionId,
             ...(deps.state.terminalArchiveArgs.providerTurnId ? { providerTurnId: deps.state.terminalArchiveArgs.providerTurnId } : {})
-          },
-          receipt
-        })
+          }
+        }))
       } else {
         // A Provider terminal without an authoritative archive is still an
         // attempted delivery. Settle it as unknown; never leave active state
         // or a pending ledger that could be mistaken for a live owner.
-        await deps.managedConversation.onTerminal({ status, finalItems: [], receipt })
+        await deps.managedConversation.onTerminal(terminal({ finalItems: [] }))
       }
     } catch (error) {
       // Even archive extraction/receipt validation failures need a durable
       // terminal outcome. Omit archive evidence so the service records unknown.
       try {
-        await deps.managedConversation.onTerminal({ status, finalItems: [], receipt })
+        await deps.managedConversation.onTerminal(terminal({ finalItems: [] }))
       } catch (fallbackError) {
         console.error('[scry] managed conversation settlement failed:', deps.runId, error, fallbackError)
       }

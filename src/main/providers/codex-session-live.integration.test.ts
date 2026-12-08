@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { ProviderBackgroundLostRecord, ProviderSessionReleaseReason } from '../../host-runtime/provider-sessions/session-registry'
@@ -37,6 +38,49 @@ function workspace(): string {
   return cwd
 }
 
+/**
+ * The live checks never touch the real Codex home. Only the login file is copied; the CLI writes its
+ * own state (including the session files the fallback case deletes) into the copy.
+ */
+function liveHome(): { home: string; codexHome: string } {
+  const home = mkdtempSync(join(tmpdir(), 'scry-live-home-'))
+  roots.push(home)
+  const codexHome = join(home, '.codex')
+  mkdirSync(codexHome, { recursive: true })
+  // The test runner already gives each file a temporary HOME, so the login material has to come
+  // from the real account, not from `homedir()`.
+  copyFileSync(join(userInfo().homedir, '.codex', 'auth.json'), join(codexHome, 'auth.json'))
+  return { home, codexHome }
+}
+
+/** Points the adapter at the copy, and puts the real home back when the case ends. */
+function useCodexHome(codexHome: string): void {
+  const previous = process.env.CODEX_HOME
+  process.env.CODEX_HOME = codexHome
+  cleanup.push(() => {
+    if (previous === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previous
+  })
+}
+
+/** Deletes the session files of one native session, as losing the local copy of a session would. */
+function removeSessionFiles(codexHome: string, nativeSessionId: string): number {
+  const root = join(codexHome, 'sessions')
+  const found: string[] = []
+  const walk = (dir: string): void => {
+    let names: string[]
+    try { names = readdirSync(dir) } catch { return }
+    for (const name of names) {
+      const path = join(dir, name)
+      if (statSync(path).isDirectory()) walk(path)
+      else if (name.includes(nativeSessionId)) found.push(path)
+    }
+  }
+  walk(root)
+  for (const path of found) unlinkSync(path)
+  return found.length
+}
+
 type Adapter = Awaited<ReturnType<typeof import('./codex')['createCodexAdapter']>>
 
 interface Turn {
@@ -49,7 +93,11 @@ interface Turn {
 
 async function turn(
   adapter: Adapter,
-  input: { runId: string; cwd: string; prompt: string; resume?: string }
+  input: {
+    runId: string; cwd: string; prompt: string; resume?: string
+    /** C4: what the host hands a session it opens because the old one cannot be resumed. */
+    historicalContext?: { text: string; contentHash: string }
+  }
 ): Promise<Turn> {
   const events: Array<{ stage: string; text?: string }> = []
   let nativeSessionId: string | undefined
@@ -60,12 +108,15 @@ async function turn(
     attachments: [],
     permissionMode: 'full_access',
     ...(input.resume ? { resume: input.resume } : {}),
+    ...(input.historicalContext ? { historicalContext: input.historicalContext } : {}),
     emit: (event: { stage: string; text?: string }) => { events.push(event) },
     onExternalSessionId: (id: string) => { nativeSessionId = id }
   })
   const failure = await handle.promise.then(() => undefined, (error: Error) => error)
+  if (process.env.SCRY_LIVE_DEBUG === '1' && failure) console.error('LIVE_FAILURE', failure.message)
   return {
-    text: events.filter((event) => event.stage === 'text').map((event) => event.text ?? '').join(''),
+    text: events.filter((event) => event.stage === 'text' || event.stage === 'text_delta')
+      .map((event) => event.text ?? '').join(''),
     nativeSessionId: nativeSessionId ?? input.resume,
     receipt: handle.getInputReceipt?.(),
     failure
@@ -84,13 +135,15 @@ function livePids(): number[] {
 live('Codex session layer against the real CLI', () => {
   it('reuses the process, releases it when idle, and continues the same session', async () => {
     const { createCodexAdapter } = await import('./codex')
+    const isolated = liveHome()
+    useCodexHome(isolated.codexHome)
     const cwd = workspace()
     const opened: string[] = []
     const released: Array<{ key: string; reason: ProviderSessionReleaseReason }> = []
     const native: string[] = []
     const lost: ProviderBackgroundLostRecord[] = []
     // The production window is two minutes; asking for it here keeps the check on the real policy.
-    const adapter = createCodexAdapter(undefined, homedir(), {
+    const adapter = createCodexAdapter(undefined, isolated.home, {
       onOpened: (key) => { opened.push(key) },
       onNativeSessionId: (_key, id) => { native.push(id) },
       onReleased: (key, reason) => { released.push({ key, reason }) },
@@ -137,21 +190,62 @@ live('Codex session layer against the real CLI', () => {
   // makes the host open a fresh session instead of stopping the turn.
   it('classifies a real missing session as a resume failure', async () => {
     const { createCodexAdapter } = await import('./codex')
+    const isolated = liveHome()
+    useCodexHome(isolated.codexHome)
     const cwd = workspace()
-    const adapter = createCodexAdapter(undefined, homedir())
+    const adapter = createCodexAdapter(undefined, isolated.home)
     cleanup.push(async () => { await adapter.dispose?.() })
     const missing = '00000000-0000-4000-8000-000000000000'
     const result = await turn(adapter, {
       runId: 'live-missing', cwd, resume: missing, prompt: 'Reply with exactly LIVE_MISSING.'
     })
-    // The run must fail, and the receipt must carry the Provider's words, not the constructor
-    // placeholder: the fallback below is only ever decided from this reason.
+    // The run must fail, and its words must classify as a resume failure: after the settlement seam
+    // that is exactly the detail the host decides the fallback from.
     expect(result.failure).toBeInstanceOf(Error)
-    if (result.receipt?.status !== 'not_sent') throw new Error(`expected a not-sent receipt, got ${result.receipt?.status}`)
-    expect(result.receipt.reason).not.toBe(INPUT_NOT_ATTEMPTED_REASON)
+    expect(result.failure?.message).not.toBe(INPUT_NOT_ATTEMPTED_REASON)
     expect(decideResumeFallback({
-      providerId: 'codex', resumeSessionId: missing, alreadyFallback: false, detail: result.receipt.reason
+      providerId: 'codex', resumeSessionId: missing, alreadyFallback: false, detail: result.failure?.message
     }).fallback).toBe(true)
     await adapter.dispose?.()
   }, 5 * 60_000)
+
+  // C4 against the real CLI: the session file is gone, so continuing is refused; a new session gets
+  // the conversation handed over and still answers about the earlier turn.
+  it('opens a new session with the handoff when the session file is gone', async () => {
+    const { createCodexAdapter } = await import('./codex')
+    const isolated = liveHome()
+    useCodexHome(isolated.codexHome)
+    const cwd = workspace()
+    const first = createCodexAdapter(undefined, isolated.home)
+    cleanup.push(async () => { await first.dispose?.() })
+    const one = await turn(first, { runId: 'live-c4-1', cwd, prompt: 'Reply with exactly LIVE_ONE and nothing else.' })
+    expect(one.text).toContain('LIVE_ONE')
+    const nativeSessionId = one.nativeSessionId
+    expect(nativeSessionId).toBeTruthy()
+    // A released process is what the release window leaves behind; the file is what is missing.
+    await first.dispose?.()
+    expect(removeSessionFiles(isolated.codexHome, nativeSessionId!)).toBeGreaterThan(0)
+
+    const second = createCodexAdapter(undefined, isolated.home)
+    cleanup.push(async () => { await second.dispose?.() })
+    const lost = await turn(second, {
+      runId: 'live-c4-2', cwd, resume: nativeSessionId, prompt: 'Reply with exactly LIVE_SECOND and nothing else.'
+    })
+    expect(lost.failure).toBeInstanceOf(Error)
+    expect(lost.failure?.message).not.toBe(INPUT_NOT_ATTEMPTED_REASON)
+    expect(decideResumeFallback({
+      providerId: 'codex', resumeSessionId: nativeSessionId!, alreadyFallback: false, detail: lost.failure?.message
+    }).fallback).toBe(true)
+
+    // The retry the host makes: no resume, the conversation handed over once.
+    const handoff = '用户: Reply with exactly LIVE_ONE and nothing else.\n助手: LIVE_ONE'
+    const reopened = await turn(second, {
+      runId: 'live-c4-3', cwd,
+      prompt: 'Which token did you reply with in your first message? Reply with only that token.',
+      historicalContext: { text: handoff, contentHash: createHash('sha256').update(handoff).digest('hex') }
+    })
+    expect(reopened.failure).toBeUndefined()
+    expect(reopened.text).toContain('LIVE_ONE')
+    expect(reopened.nativeSessionId).not.toBe(nativeSessionId)
+  }, 8 * 60_000)
 })

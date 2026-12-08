@@ -135,8 +135,10 @@ export function anySourceTombstone(
 }
 
 /**
- * B3: projects the native identity of a session into the binding table. `INSERT OR IGNORE` keeps
- * the first key for an identity; a session that is already tombstoned stays tombstoned.
+ * B3: projects the native identity of a session into the binding table. One conversation owns one
+ * binding row, so a conversation that reopens in a new native session moves that row instead of
+ * being refused by `UNIQUE(session_key)`. A tombstoned row stays tombstoned, and an identity
+ * already bound to another conversation is never reassigned.
  */
 export function projectSessionBinding(
   db: Database.Database,
@@ -152,15 +154,28 @@ export function projectSessionBinding(
   const catalog = input.catalog as { nativeSessionId?: unknown } | null | undefined
   const nativeId = typeof catalog?.nativeSessionId === 'string' ? catalog.nativeSessionId : undefined
   if (!nativeId) return
+  const provider = input.provider ?? 'legacy_unknown'
+  const profile = input.profile ?? ''
+  const cwd = input.cwd ?? ''
+  const existing = db.prepare('SELECT native_id, deleted_at FROM orch_binding WHERE session_key = ?')
+    .get(input.sessionKey) as { native_id: string; deleted_at: number | null } | undefined
+  if (existing) {
+    // C4: the conversation reopened in a new native session. Its binding follows the live session
+    // instead of pinning the row to an identity that can no longer be resumed.
+    if (existing.native_id === nativeId || existing.deleted_at !== null) return
+    const taken = db.prepare(
+      'SELECT 1 FROM orch_binding WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? LIMIT 1'
+    ).get(provider, profile, cwd, nativeId)
+    if (taken) return
+    db.prepare('UPDATE orch_binding SET native_id = ?, provider = ?, profile = ?, cwd = ?, created_at = ? WHERE session_key = ?')
+      .run(nativeId, provider, profile, cwd, input.at, input.sessionKey)
+    // The old identity could not be resumed, so a cursor claiming it already synced history would
+    // let a later handoff to that identity skip it. The live session records its own cursor.
+    db.prepare('DELETE FROM orch_handoff_cursor WHERE native_session_id = ?').run(existing.native_id)
+    return
+  }
   db.prepare(
     `INSERT OR IGNORE INTO orch_binding (provider, profile, cwd, native_id, session_key, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(
-    input.provider ?? 'legacy_unknown',
-    input.profile ?? '',
-    input.cwd ?? '',
-    nativeId,
-    input.sessionKey,
-    input.at
-  )
+  ).run(provider, profile, cwd, nativeId, input.sessionKey, input.at)
 }

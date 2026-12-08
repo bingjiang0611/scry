@@ -212,7 +212,7 @@ export async function startRun(
       const runTerminalState = remoteState.state
       remoteResult = remoteState.remoteResult
       const { finishRemote, markTerminalAttention } = remoteState
-      const settleManagedConversation = createManagedConversationSettlement({ state: runTerminalState, managedConversation, handle, cwd, runId, displayPrompt, runState, userDataDir: storageUserDataDir() })
+      const settleManagedConversation = createManagedConversationSettlement({ state: runTerminalState, providerId, resumed: Boolean(resume), managedConversation, handle, cwd, runId, displayPrompt, runState, userDataDir: storageUserDataDir() })
       const runtimePromise = startProviderAfterBaseline({
         turnDiffCapture, sessionBaselineReady, markReady: () => firstTextPerf.mark('git_baseline_ready'),
         runProvider: async () => {

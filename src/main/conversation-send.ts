@@ -149,7 +149,9 @@ export async function sendConversationMessage(
     }
     const notSent = terminal.receipt?.status === 'not_sent' || (!terminal.receipt && !dispatched)
     const delivery: ConversationDelivery = notSent
-      ? { status: 'not_sent', reason: terminal.receipt?.status === 'not_sent' ? terminal.receipt.reason : '在调用 Provider 前已停止，输入未投递' }
+      ? { status: 'not_sent', reason: terminal.receipt?.status === 'not_sent'
+        ? terminal.receipt.reason
+        : terminal.failureReason ?? '在调用 Provider 前已停止，输入未投递' }
       : { status: 'unknown', reason: terminal.receipt?.status === 'unknown'
         ? terminal.receipt.reason
         : 'Provider 终态缺少可归属的接收回执或权威归档；不会自动重发' }
@@ -157,7 +159,13 @@ export async function sendConversationMessage(
   }
   /** C4: one retry, and only for a resume the classifier names, so the same message is never sent twice. */
   const retryWithFreshSession = async (terminal: ConversationTerminal): Promise<void> => {
-    const detail = terminal.receipt?.status === 'not_sent' ? terminal.receipt.reason : undefined
+    // Only a turn the settlement recorded as not sent may be retried, and only for a reason the
+    // classifier names as a resume failure. A Provider that throws before it can claim or refuse
+    // the input leaves no receipt at all, so its own failure text is what carries the reason here.
+    const notSent = terminal.receipt?.status === 'not_sent' || (!terminal.receipt && !dispatched)
+    const detail = terminal.receipt?.status === 'not_sent'
+      ? terminal.receipt.reason
+      : notSent ? terminal.failureReason : undefined
     const decision = decideResumeFallback({
       providerId: request.providerId,
       resumeSessionId: begun.turn.resumeSessionId,
@@ -176,11 +184,22 @@ export async function sendConversationMessage(
         candidate.nativeSessionId === begun.turn.resumeSessionId)
       if (!dead) return
       const retired = await deps.store.retireBinding(current.id, current.revision, dead.id, RESUME_FALLBACK_RETIRED)
-      await sendConversationMessage(sendContext, {
-        ...request,
-        expectedRevision: retired.revision,
-        commandId: resumeFallbackCommandId(request.commandId)
-      }, { freshSession: true, fallbackFrom: begun.turn.resumeSessionId ?? undefined })
+      // The failed turn holds the session slot until this terminal callback returns, so the retry
+      // starts right after that instead of being awaited here: awaiting it would have the retry wait
+      // for the slot this very callback has to free.
+      const retry = (): void => {
+        void sendConversationMessage(sendContext, {
+          ...request,
+          expectedRevision: retired.revision,
+          commandId: resumeFallbackCommandId(request.commandId)
+        }, { freshSession: true, fallbackFrom: begun.turn.resumeSessionId ?? undefined })
+          .catch((error: unknown) => {
+            // The failed attempt is already recorded as not sent, so this is a reported recovery
+            // gap, never a second copy of the user's message.
+            console.error('[scry] resume fallback could not start:', error)
+          })
+      }
+      setImmediate(retry)
     } catch (error) {
       // The failed attempt is already recorded as not sent, so this is a reported recovery gap,
       // never a second copy of the user's message.
