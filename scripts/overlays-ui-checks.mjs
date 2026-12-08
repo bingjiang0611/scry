@@ -75,7 +75,9 @@ export async function exerciseOverlays(contents) {
     for (const [title, selector] of [['Skills', '.capabilities-modal--skills'], ['MCP', '.capabilities-modal--mcp']]) {
       const trigger = `.sb-nav [title="${title}"]`
       await click(css(trigger))
-      await wait(entranceAt(selector, 180))
+      // Skills and MCP render as drawer variants; their slide comes from the CSS keyframes,
+      // so they keep the 250ms token instead of the WAAPI panel entrance.
+      await wait(entranceAt(selector, 250))
       await close(selector, trigger)
     }
   }
@@ -156,6 +158,9 @@ export async function exerciseOverlays(contents) {
   await wait(`!document.getAnimations().some(animation => animation.id === 'scry-structure')`)
   await click(css('#probe-both'))
   await wait(`${css('.probe-modal')} != null && ${css('.sb-session-menu')} != null`)
+  // The probe menu runs the same entrance as production; read its resting box so the gap check
+  // measures layout instead of a mid-flight transform. The page transform keeps running below.
+  await read(`(() => { if (document.getElementById('probe-settle')) return; const style = document.createElement('style'); style.id = 'probe-settle'; style.textContent = '.sb-session-menu { animation: none !important; }'; document.head.append(style) })()`)
   const layout = `(() => { const dialog = ${css('.probe-modal')}; const overlay = dialog.parentElement.getBoundingClientRect(); const menu = ${css('.sb-session-menu')}.getBoundingClientRect(); const trigger = document.getElementById('probe-both').getBoundingClientRect(); return { dialog: [dialog.offsetLeft, dialog.offsetTop, dialog.offsetWidth, dialog.offsetHeight], overlay: [overlay.x, overlay.y, overlay.width, overlay.height], menu: [Math.round(menu.left - trigger.left), Math.round(menu.top - trigger.bottom)], menuBox: [Math.round(menu.width), Math.round(menu.height)], trigger: [Math.round(trigger.left), Math.round(trigger.top)] }; })()`
   const baseline = await read(layout)
   key('Escape')
@@ -168,6 +173,7 @@ export async function exerciseOverlays(contents) {
   check(openedAt >= 0 && openedAt <= 100, `Placement probes opened ${openedAt}ms into the page entrance`)
   check(await read(`getComputedStyle(document.querySelector('.main-content')).transform !== 'none'`), 'Placement check waited out the page transform')
   const animated = await read(layout)
+  await read(`document.getElementById('probe-settle')?.remove()`)
   for (const field of ['dialog', 'overlay', 'menu']) check(animated[field].every((value, index) => Math.abs(value - baseline[field][index]) <= 1), `${field} moved under the page transform: ${JSON.stringify({ baseline, animated })}`)
   check(animated.menuBox.every((value, index) => Math.abs(value - baseline.menuBox[index]) <= 1), `Menu size changed under the page transform: ${JSON.stringify({ baseline: baseline.menuBox, animated: animated.menuBox })}`)
   // A constant relative delta is not enough: it must sit one gap below the trigger edge.
