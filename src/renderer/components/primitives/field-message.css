@@ -1,0 +1,15 @@
+/* The one line a field or a form keeps for a hint or an error
+   (components/primitives/FieldMessage.tsx). The room exists in every state, so a
+   message arriving or going away never moves the controls below it. */
+.field-message {
+  min-height: 1lh;
+  margin: 0;
+  color: var(--dim2);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.field-message[data-tone='error'] {
+  color: var(--bad);
+}

@@ -12,6 +12,8 @@ import { Icon } from './primitives/Icon'
 import { ModalCloseButton } from './primitives/ModalCloseButton'
 import { MODAL_COPY } from '../constants/copy'
 import { Button } from './primitives/Button'
+import { BusyLabel } from './primitives/BusyLabel'
+import { FieldMessage } from './primitives/FieldMessage'
 
 export interface SessionMenuTarget {
   cwd: string
@@ -112,11 +114,11 @@ export function SessionRenameDialog({ title, onSave, onClose }: {
               onFocus={(event) => event.currentTarget.select()}
               onChange={(event) => { setName(event.target.value); setError(null) }} />
           </label>
-          {error && <p id={`${id}-error`} role="alert" className="session-rename-error">{error}</p>}
+          <FieldMessage id={`${id}-error`} tone="error" role="alert">{error}</FieldMessage>
         </div>
         <div className="project-dialog-actions">
           <Button disabled={saving} onClick={() => requestModalClose()}>取消</Button>
-          <Button variant="primary" type="submit" disabled={saving || !name.trim()}>{saving ? '保存中…' : '保存'}</Button>
+          <Button variant="primary" type="submit" disabled={saving || !name.trim()}><BusyLabel busy={saving}>保存</BusyLabel></Button>
         </div>
       </form>
     </ModalFrame>

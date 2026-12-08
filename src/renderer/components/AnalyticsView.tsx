@@ -54,7 +54,7 @@ export function AnalyticsView({ analytics, rangeDays, loading, creditsPending = 
       <header className="analytics-header">
         <h1 className="analytics-title" id="analytics-title">{copy.title}</h1>
         <Tabs className="analytics-tabs" label={copy.tabsLabel} value={tab} onChange={setTab}
-          items={[{ value: 'performance', label: copy.tabs.performance }, { value: 'cost', label: copy.tabs.cost }]} />
+          items={[{ value: 'performance', label: copy.tabs.performance, labelText: copy.tabs.performance }, { value: 'cost', label: copy.tabs.cost, labelText: copy.tabs.cost }]} />
         <div className="analytics-filters">
           <label className="analytics-filter">
             <span>{copy.agentFilter}</span>
@@ -74,8 +74,8 @@ export function AnalyticsView({ analytics, rangeDays, loading, creditsPending = 
         </div>
       </header>
 
-      {stale && <p className="analytics-note is-stale" role="status">{copy.staleRange(targetRange, analytics.fromDay, analytics.toDay)}</p>}
-      {creditsPending && <p className="analytics-note">{copy.creditsPending}</p>}
+      {stale && <p className="analytics-note motion-grow is-stale" role="status">{copy.staleRange(targetRange, analytics.fromDay, analytics.toDay)}</p>}
+      {creditsPending && <p className="analytics-note motion-grow">{copy.creditsPending}</p>}
       {error && <EmptyState size="card" className="analytics-alert" picture="alert" announcement="alert"
         title={analytics ? copy.refreshFailed : copy.readFailed} description={copy.readFailedDetail}
         actions={[{ label: copy.retry, icon: 'refresh', onClick: onRefresh }]} />}

@@ -113,3 +113,13 @@ Provider 菜单只显示 Antigravity 名称，不把未知的账号标识当成�
 ## 新建 Worktree 准备进度卡（2026-11-21）
 
 首次发送选择「新建 worktree」时，本地桌面与远程桌面统一在对话流内嵌 `WorktreeSetupCard`（准备工作区 → 检出文件 → 可折叠详情 + 取消按钮），并把底部输入框切为等待态。进度条严格消费 `git worktree add`（配合 `GIT_PROGRESS_DELAY=0`）的真实 stderr 输出，未收到百分比前显示不确定态而不伪造数字；取消仅在 Provider 接管前可用，并由宿主核验清理临时 worktree 与新建分支。暂不提供一键改用当前工作区，避免跨分支/脏工作区误发。验证：`npm run design:audit`、设计系统/动效/圆角守卫、`ui-contract-check.mjs`、`WorktreeSetupCard` 渲染测试、真实 Git `workspace-start` 进度与取消清理测试、远程 `remote-run-binding` 与 `DesktopRemoteClient` 进度投影测试。
+## 消除布局位移：先占位、再变化（2026-12-07）
+
+页面里“屏幕上的东西自己挪位置”的问题按同一规则收敛：元素在加载、已加载、空、选中、忙、完成、出错、换主题的每个状态里占同样的位置，变化发生在位置内部；确实要改大小的，缓动到新尺寸而不是跳。
+
+- 共用层：`Tabs` 的 `.tab-count` 按两个等宽数字（`2ch`）预留，计数 9→10 不再推挤后面的标签；`Tabs` 新增 `labelText`，用堆叠的隐藏粗体副本为选中态加粗的标签预留宽度（外观不变）。新增 `FieldMessage`：字段下一行固定占位，提示与错误在同一位置出现。新增 `.motion-grow`（`interpolate-size` + `@starting-style`，reduced motion 下 0s）：真的需要改高度的一块内容缓动到新高度。滚动容器加 `scrollbar-gutter: stable`。
+- 局部：会话行的相对时间按最宽值 `4ch` 预留；PR 草稿状态与复制状态收成一行，长文本用省略号 + `title`；改名对话框的保存按钮改用 `BusyLabel`，忙时只有居中的 spinner，按钮不再变宽。
+- 图片：附件在粘贴时用 `createImageBitmap` 记下像素尺寸，消息里的图片按原尺寸预留；Markdown 内联图片解码后记住尺寸，重新挂载不会从零高度再长一次（首次解码仍未知，见下）。
+- 验证：`npm run design:audit`、`--typecheck:web`、`src/renderer` 全量单测、`ui-contract-check.mjs`。真实 App 的 CLS 与 Rendering 面板未在本机测量，列为未验证。
+
+未做：侧栏会话标题选中态 400→500 的字重变化。`.sb-sess` 是 `minmax(0, 1fr) auto` 网格，标题所在列的宽度与字重无关，实测只会改变省略号截断位置，不会推动任何其他元素，因此不改（改了会改变已定型外观）。

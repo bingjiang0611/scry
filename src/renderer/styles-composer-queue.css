@@ -92,6 +92,7 @@
 }
 .slash-list {
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 4px;
 }
 .slash-item {
@@ -151,6 +152,9 @@
   border-radius: var(--r-md);
   background: var(--surface-inset-soft);
 }
+/* 队列自己滚动行：保留它的滚动，只让高度缓动，别让 .motion-grow 把它裁掉。 */
+.prompt-queue.motion-grow { overflow: auto; }
+
 .queue-title {
   display: flex;
   align-items: center;
