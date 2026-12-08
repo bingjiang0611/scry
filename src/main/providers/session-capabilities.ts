@@ -14,10 +14,14 @@ import type { ProviderAdapter, ProviderSessionCapabilities } from './types'
  *   takes a settings allow list Scry can send again on the next launch.
  * - `backgroundWork`: whether the Provider has background work that Scry tracks at all.
  * - `backgroundWake`: whether that work wakes its run when it finishes.
+ * - `resumeFailureVerified`: whether a real CLI sample of a lost session was recognized, which is
+ *   what lets C4 open a fresh session automatically. Qoder exits with code 42 and no attributable
+ *   text, and Pi/OpenCode/Antigravity/Claude have no sample yet, so they declare false.
  */
 const ANTIGRAVITY: ProviderSessionCapabilities = {
   nativeSteer: false,
   nativeResume: true,
+  resumeFailureVerified: false,
   sessionPermissionRules: false,
   backgroundWork: 'none',
   backgroundWake: false
@@ -28,6 +32,7 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<ProviderId, ProviderSessionCa
   claude: {
     nativeSteer: false,
     nativeResume: true,
+    resumeFailureVerified: false,
     sessionPermissionRules: true,
     // Claude does run background work, but stopping or waking it is out of this scope.
     backgroundWork: 'native',
@@ -36,6 +41,7 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<ProviderId, ProviderSessionCa
   qoder: {
     nativeSteer: true,
     nativeResume: true,
+    resumeFailureVerified: false,
     sessionPermissionRules: true,
     backgroundWork: 'native',
     backgroundWake: true
@@ -45,6 +51,7 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<ProviderId, ProviderSessionCa
   codex: {
     nativeSteer: true,
     nativeResume: true,
+    resumeFailureVerified: true,
     sessionPermissionRules: false,
     backgroundWork: 'none',
     backgroundWake: false
@@ -52,6 +59,7 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<ProviderId, ProviderSessionCa
   opencode: {
     nativeSteer: false,
     nativeResume: true,
+    resumeFailureVerified: false,
     sessionPermissionRules: false,
     backgroundWork: 'none',
     backgroundWake: false
@@ -59,6 +67,7 @@ export const PROVIDER_SESSION_CAPABILITIES: Record<ProviderId, ProviderSessionCa
   pi: {
     nativeSteer: true,
     nativeResume: true,
+    resumeFailureVerified: false,
     sessionPermissionRules: false,
     backgroundWork: 'native',
     backgroundWake: true
