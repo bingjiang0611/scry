@@ -22,8 +22,7 @@ const image = (name: string) => ({
 
 const request = (commandId: string): ConversationSendRequest => ({
   conversationId: 'child-1', expectedRevision: 3, expectedContinuationKey: 'identity:codex:default',
-  commandId, prompt: 'question', selectedItems: [{ runId: 'side-chat:snapshot:0', itemId: 'user', contentHash: 'a'.repeat(64) }],
-  confirmFresh: true, providerId: 'codex', permissionMode: 'default'
+  commandId, prompt: 'question', selectedItems: [{ runId: 'side-chat:snapshot:0', itemId: 'user', contentHash: 'a'.repeat(64) }], providerId: 'codex', permissionMode: 'default'
 })
 
 function store(initial: ReadonlyMap<string, ComposerDraft>) {

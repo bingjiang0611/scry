@@ -42,8 +42,7 @@ async function sendConversationTurn(
   host: Awaited<ReturnType<typeof createDaemonHostProcess>>,
   device: Awaited<ReturnType<typeof enrollLocal>>,
   conversationId: string,
-  prompt: string,
-  confirmFresh: boolean
+  prompt: string
 ): Promise<{ ledgerRunId: string; canonicalRunId: string; state: string }> {
   const preview = await call(host.channel.socketPath, host.service.caCertificatePEM, device.certPEM, device.keyPEM, {
     op: 'conversation',
@@ -61,8 +60,7 @@ async function sendConversationTurn(
         expectedContinuationKey: preview.result.target.continuationKey,
         commandId: randomUUID(),
         prompt,
-        selectedItems: [],
-        confirmFresh
+        selectedItems: []
       }
     ]
   })
@@ -114,7 +112,7 @@ describe('P4-1 B1: true turn ordinal from H3 conversation ledger across adopted,
       })
       try {
         const device = await enrollLocal(host.service)
-        const sent = await sendConversationTurn(host, device, adopted.id, 'third turn after adoption', true)
+        const sent = await sendConversationTurn(host, device, adopted.id, 'third turn after adoption')
         expect(sent.state).toBe('settled')
 
         const authority = host.orchestrationAuthority!
@@ -159,8 +157,8 @@ describe('P4-1 B1: true turn ordinal from H3 conversation ledger across adopted,
           args: [canonicalWs]
         })
         const sourceId = (created.result as { id: string }).id
-        expect((await sendConversationTurn(host, device, sourceId, 'source turn 1', true)).state).toBe('settled')
-        const turn2 = await sendConversationTurn(host, device, sourceId, 'source turn 2', false)
+        expect((await sendConversationTurn(host, device, sourceId, 'source turn 1')).state).toBe('settled')
+        const turn2 = await sendConversationTurn(host, device, sourceId, 'source turn 2')
         expect(turn2.state).toBe('settled')
 
         const store = new ConversationStore(userDataDir)
@@ -195,7 +193,7 @@ describe('P4-1 B1: true turn ordinal from H3 conversation ledger across adopted,
       })
       try {
         const device = await enrollLocal(host.service)
-        const sent = await sendConversationTurn(host, device, forkedId, 'first dispatched turn on fork', true)
+        const sent = await sendConversationTurn(host, device, forkedId, 'first dispatched turn on fork')
         expect(sent.state).toBe('settled')
 
         const authority = host.orchestrationAuthority!
@@ -239,8 +237,8 @@ describe('P4-1 B1: true turn ordinal from H3 conversation ledger across adopted,
           args: [canonicalWs]
         })
         convId = (created.result as { id: string }).id
-        expect((await sendConversationTurn(host, device, convId, 'turn 1', true)).state).toBe('settled')
-        expect((await sendConversationTurn(host, device, convId, 'turn 2', false)).state).toBe('settled')
+        expect((await sendConversationTurn(host, device, convId, 'turn 1')).state).toBe('settled')
+        expect((await sendConversationTurn(host, device, convId, 'turn 2')).state).toBe('settled')
       } finally {
         await host.dispose()
       }
@@ -260,7 +258,7 @@ describe('P4-1 B1: true turn ordinal from H3 conversation ledger across adopted,
       })
       try {
         const device = await enrollLocal(host.service)
-        const sent = await sendConversationTurn(host, device, convId, 'turn 3', false)
+        const sent = await sendConversationTurn(host, device, convId, 'turn 3')
         expect(sent.state).toBe('settled')
         turn3RunId = sent.canonicalRunId
 
@@ -288,7 +286,7 @@ describe('P4-1 B1: true turn ordinal from H3 conversation ledger across adopted,
       })
       try {
         const device = await enrollLocal(host.service)
-        const sent = await sendConversationTurn(host, device, convId, 'turn 4 after restart', false)
+        const sent = await sendConversationTurn(host, device, convId, 'turn 4 after restart')
         expect(sent.state).toBe('settled')
 
         const authority = host.orchestrationAuthority!

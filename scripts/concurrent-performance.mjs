@@ -136,7 +136,7 @@ try {
     try {
       const starts = await Promise.all(conversations.map((c,i) => window.scry.conversations.send({conversationId:c.id,
         expectedRevision:c.preview.revision,expectedContinuationKey:c.preview.target.continuationKey,commandId:'concurrent-'+i,
-        providerId:'claude',prompt:'concurrent performance '+i,selectedItems:[],confirmFresh:true})));
+        providerId:'claude',prompt:'concurrent performance '+i,selectedItems:[]})));
       window.__concurrentStarts = starts;
       const deadline = Date.now()+120000;
       while(starts.some(s=>!done.has(s.runId))) {

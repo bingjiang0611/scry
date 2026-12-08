@@ -80,7 +80,7 @@ describe('side-chat first send and frozen context', () => {
     expect(dispatched(stored, 1).resumeSessionId).toBe(stored.bindings[0].nativeSessionId)
     const duplicate = await current.service.send({
       conversationId: child.id, providerId: 'codex', expectedRevision: 0, expectedContinuationKey: 'identity:codex:default',
-      commandId: 'child-cmd-2', prompt: 'second child question', selectedItems: [], confirmFresh: false, permissionMode: 'default'
+      commandId: 'child-cmd-2', prompt: 'second child question', selectedItems: [], permissionMode: 'default'
     })
     expect(duplicate).toMatchObject({ status: 'accepted', disposition: 'duplicate' })
     expect(current.runs.filter(run => run.prompt === 'second child question')).toHaveLength(1)

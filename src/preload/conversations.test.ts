@@ -37,7 +37,7 @@ describe('conversation preload boundary', () => {
     await conversationsApi.preview('conversation-id', { providerId: 'codex' })
     expect(electron.invoke).toHaveBeenLastCalledWith('conversation:preview', 'conversation-id', { providerId: 'codex' })
     const request = { conversationId: 'conversation-id', providerId: 'codex' as const, expectedRevision: 0,
-      expectedContinuationKey: 'frozen-identity', commandId: 'command-id', prompt: 'hello', selectedItems: [], confirmFresh: true }
+      expectedContinuationKey: 'frozen-identity', commandId: 'command-id', prompt: 'hello', selectedItems: [], }
     await conversationsApi.send(request)
     expect(electron.invoke).toHaveBeenLastCalledWith('conversation:send', request)
     const source = { providerId: 'claude' as const, cwd: '/workspace', externalSessionId: 'source-session' }

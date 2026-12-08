@@ -1,29 +1,42 @@
+import type {
+  ProviderBackgroundLostRecord,
+  ProviderSessionReleaseReason
+} from '../../host-runtime/provider-sessions/session-registry'
+import type { ProviderId } from '../../shared/provider'
+import { providerResumesSession } from './session-capabilities'
+
 /**
- * C1: every Provider that keeps a process uses the same lifetime policy, so "released because idle"
- * means the same thing on every Provider and the host can compare them.
+ * C1/G4: every Provider that keeps a process reads the same lifetime policy, so "released because
+ * idle" means the same thing everywhere and the shared registry can hold all of them.
  *
- * Idle is 20 minutes, clamped to 15–30. The cap is 8 live processes. The environment override exists
- * so a test can reach the window without waiting a quarter of an hour.
+ * Idle is two minutes when the released session can be resumed by its native id and thirty minutes
+ * when it cannot. There is no cap: the baseline dropped the global session limit, so a busy machine
+ * opens as many sessions as it has conversations instead of evicting one.
  */
-export const SESSION_IDLE_MIN_MS = 15 * 60_000
-export const SESSION_IDLE_MAX_MS = 30 * 60_000
-export const SESSION_IDLE_DEFAULT_MS = 20 * 60_000
-export const SESSION_POOL_CAP = 8
-
-/** `crashed` says the process died under the pool, so the close is a cleanup, not a policy choice. */
-export type SessionReleaseReason = 'idle' | 'lru' | 'dispose' | 'crashed'
-
-export interface SessionLifecycleObserver {
-  onOpened?: (key: string, provider: string, at: number) => void
-  onNativeSessionId?: (key: string, nativeSessionId: string) => void
-  onReleased?: (key: string, reason: SessionReleaseReason, at: number) => void
-}
-
 export function sessionIdleWindowMs(
   env: Readonly<Record<string, string | undefined>>,
-  variable: string
+  variable: string,
+  resumable = true
 ): number {
+  const fallback = resumable ? 2 * 60_000 : 30 * 60_000
   const raw = Number(env[variable])
-  if (!Number.isFinite(raw) || raw <= 0) return SESSION_IDLE_DEFAULT_MS
-  return Math.min(SESSION_IDLE_MAX_MS, Math.max(SESSION_IDLE_MIN_MS, raw))
+  if (!Number.isFinite(raw) || raw <= 0) return fallback
+  return Math.max(1, Math.trunc(raw))
+}
+
+/**
+ * A test pins the window through the same variable production reads. The id is a `ProviderId`, so a
+ * pool cannot ask the capability table about a name it does not declare and silently get "cannot
+ * resume" (which is how Qoder got the thirty-minute window).
+ */
+export function idleWindowFor(providerId: ProviderId, env: Readonly<Record<string, string | undefined>>, variable: string): number {
+  return sessionIdleWindowMs(env, variable, providerResumesSession(providerId))
+}
+
+export interface SessionLifecycleObserver {
+  onOpened?: (key: string, provider: string, at: number, generation?: number) => void
+  onNativeSessionId?: (key: string, nativeSessionId: string, generation?: number) => void
+  onReleased?: (key: string, reason: ProviderSessionReleaseReason, at: number, generation?: number) => void
+  /** G5: the session ended while it still owed the conversation a background result. */
+  onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }

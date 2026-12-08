@@ -12,6 +12,7 @@ import { createRunDiffLifecycle, createRunDiffPreviewer } from './run-diff'
 import { createSessionPublisher } from './run-session'
 import { startRunProviderAndRegister, startProviderAfterBaseline } from './run-startup'
 import { SessionPermissionRuleStore } from '../providers/session-permission-rules'
+import { providerSteersNatively } from '../providers/session-capabilities'
 import { createRemoteRunState } from './run-remote-state'
 import { attachRunSettlement, createManagedConversationSettlement, type RunSettlementDeps } from './run-settlement'
 import { handleRunCompletion } from './run-completion'
@@ -127,7 +128,9 @@ export async function startRun(
       const handle = { current: null as ProviderRunHandle | null }
       const steering = new RunSteering(
         runState,
-        () => handle.current?.steer,
+        // C2: the capability table decides whether this Provider admits input into a live turn. A
+        // handle that offers steer without the declaration is not a claim the App can show.
+        () => providerSteersNatively(providerId) ? handle.current?.steer : undefined,
         (input) => prepareRunAttachments(storageUserDataDir(), runId, input.attachments,
           cwd ? { providerId, cwd, sessionId: runState.externalSessionId } : undefined, input.messageId),
         emit
@@ -167,8 +170,9 @@ export async function startRun(
         appSemantics,
         mcpExecutionSnapshot,
         conversationStore,
-        // A2：本会话已接受的规则保存在 userData 下，重开 Provider 进程时重新带上。
-        sessionPermissionRules: SessionPermissionRuleStore.inUserData(storageUserDataDir()),
+        // A2：本会话已接受的规则按 sessionKey 保存在 userData 下，重开 Provider 进程时重新带上；
+        // 同一个原生 id 换到别的 Provider／cwd／profile 下不会继承这次授权的规则。
+        sessionPermissionRules: SessionPermissionRuleStore.inUserData(storageUserDataDir()).scopedBy(scopedSessionKey),
         catalogCwd,
         publishQuestionOpened,
         publishQuestionClosed,

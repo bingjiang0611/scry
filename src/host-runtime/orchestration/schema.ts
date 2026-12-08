@@ -1,4 +1,4 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 19
+export const ORCHESTRATION_SCHEMA_VERSION = 20
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 export const ORCH_DDL_V1: readonly string[] = [
@@ -446,16 +446,24 @@ const ORCH_DDL_V18: readonly string[] = [
 ]
 
 /**
+ * G1: the generation an open was assigned. A release that names an older generation belongs to the
+ * session this key replaced, so it must not mark the successor released.
+ */
+const ORCH_DDL_V19: readonly string[] = [
+  'ALTER TABLE orch_provider_session ADD COLUMN generation INTEGER NOT NULL DEFAULT 0'
+]
+
+/**
  * G6: a discarded turn is not deleted — the audit record stays, and every reader skips it. The
  * column is the only place a reader can learn that, so it is projected from `turn.discarded`
  * instead of being copied into each list.
  */
-const ORCH_DDL_V19: readonly string[] = [
+const ORCH_DDL_V20: readonly string[] = [
   'ALTER TABLE orch_p_turn ADD COLUMN discarded_at INTEGER'
 ]
 
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
   ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
-  ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18, ORCH_DDL_V19
+  ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18, ORCH_DDL_V19, ORCH_DDL_V20
 ]

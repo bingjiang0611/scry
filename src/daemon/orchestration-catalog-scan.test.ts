@@ -9,7 +9,6 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { createCatalogScanWork } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
-import { ORCHESTRATION_V5_DOWNGRADE } from './orchestration-v5-downgrade'
 
 it('follows a session Scry knows and reads only the appended interval when its detail changes', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scry-daemon-catalog-scan-'))

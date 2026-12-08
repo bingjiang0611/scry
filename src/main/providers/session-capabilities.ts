@@ -1,37 +1,94 @@
+import type { ProviderId } from '../../shared/provider'
 import type { ProviderAdapter, ProviderSessionCapabilities } from './types'
 
 /**
- * C1/C2: what each Provider can do inside one live session, declared in one table instead of being
- * assumed by the dispatcher. A Provider that cannot steer mid-turn must be interrupted and
- * restarted for a follow-up; a Provider whose permission mode is a launch flag must be recreated,
- * not reconfigured, when the mode changes.
+ * C1/C2/G4/G5: what each Provider can do inside one live session, declared in one table instead of
+ * being assumed by the dispatcher. Every field here has a production reader:
+ *
+ * - `nativeSteer`: the run really admits input into the live turn. Claude declares false because Scry
+ *   does not admit mid-turn input there yet; a Provider without it is interrupted and restarted,
+ *   never reported as steered.
+ * - `nativeResume`: a released session can be continued by its native id. Without it, releasing the
+ *   process throws the conversation away, so the idle window is the thirty-minute one.
+ * - `sessionPermissionRules`: an accepted "本次会话允许" rule survives the process because the Provider
+ *   takes a settings allow list Scry can send again on the next launch.
+ * - `backgroundWork`: whether the Provider has background work that Scry tracks at all.
+ * - `backgroundWake`: whether that work wakes its run when it finishes.
  */
-/**
- * `nativeSteer` means the run really has a steer path that admits input into the live turn, and that its
- * capability event says `available`: Codex sends `turn/steer`, Pi sends over its RPC, Qoder pushes a
- * `priority: 'next'` message onto the kept session's input stream. Claude has no such path yet — its CLI
- * accepts input, but Scry does not admit mid-turn — so it says false instead of promising what a user
- * would only find out by trying. A Provider without it is interrupted and restarted, never silently
- * reported as steered.
- */
-export const PROVIDER_SESSION_CAPABILITIES: Record<string, ProviderSessionCapabilities> = {
+const ANTIGRAVITY: ProviderSessionCapabilities = {
+  nativeSteer: false,
+  nativeResume: true,
+  sessionPermissionRules: false,
+  backgroundWork: 'none',
+  backgroundWake: false
+}
+
+export const PROVIDER_SESSION_CAPABILITIES: Record<ProviderId, ProviderSessionCapabilities> = {
   // No Claude session is kept: each turn starts a CLI, so there is nothing to switch online either.
-  // (C1 的 Claude 常驻会话按用户决定延后；表里说什么，运行就得是什么。)
-  claude: { persistentProcess: false, nativeSteer: false, onlineModelSwitch: false, permissionModeInLaunchFlags: false, sessionPermissionRules: true },
-  // A2: the Qoder SDK takes the same `settings.permissions.allow` list Claude does, so an accepted
-  // rule is re-sent on the next launch of the session.
-  qoder: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: true, permissionModeInLaunchFlags: false, sessionPermissionRules: true },
+  claude: {
+    nativeSteer: false,
+    nativeResume: true,
+    sessionPermissionRules: true,
+    // Claude does run background work, but stopping or waking it is out of this scope.
+    backgroundWork: 'native',
+    backgroundWake: false
+  },
+  qoder: {
+    nativeSteer: true,
+    nativeResume: true,
+    sessionPermissionRules: true,
+    backgroundWork: 'native',
+    backgroundWake: true
+  },
   // A2: these four have no settings allow list Scry can re-send. Their in-process permission grants
   // die with the process, so the App does not offer "本次会话允许" for them.
-  codex: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: false, permissionModeInLaunchFlags: false, sessionPermissionRules: false },
-  opencode: { persistentProcess: true, nativeSteer: false, onlineModelSwitch: false, permissionModeInLaunchFlags: false, sessionPermissionRules: false },
-  pi: { persistentProcess: true, nativeSteer: true, onlineModelSwitch: false, permissionModeInLaunchFlags: false, sessionPermissionRules: false },
-  antigravity: { persistentProcess: true, nativeSteer: false, onlineModelSwitch: true, permissionModeInLaunchFlags: true, sessionPermissionRules: false }
+  codex: {
+    nativeSteer: true,
+    nativeResume: true,
+    sessionPermissionRules: false,
+    backgroundWork: 'none',
+    backgroundWake: false
+  },
+  opencode: {
+    nativeSteer: false,
+    nativeResume: true,
+    sessionPermissionRules: false,
+    backgroundWork: 'none',
+    backgroundWake: false
+  },
+  pi: {
+    nativeSteer: true,
+    nativeResume: true,
+    sessionPermissionRules: false,
+    backgroundWork: 'native',
+    backgroundWake: true
+  },
+  antigravity: ANTIGRAVITY
 }
 
 /** A2: whether a Provider accepts a persisted "本次会话允许" rule, read from the same table. */
-export function providerKeepsSessionRules(providerId: string): boolean {
+export function providerKeepsSessionRules(providerId: ProviderId): boolean {
   return PROVIDER_SESSION_CAPABILITIES[providerId]?.sessionPermissionRules === true
+}
+
+/** G4: whether releasing the process keeps the conversation reachable through its native id. */
+export function providerResumesSession(providerId: ProviderId): boolean {
+  return PROVIDER_SESSION_CAPABILITIES[providerId]?.nativeResume === true
+}
+
+/** C3(b)/G5: whether background work can wake the run that started it. */
+export function providerWakesOnBackgroundWork(providerId: ProviderId): boolean {
+  return PROVIDER_SESSION_CAPABILITIES[providerId]?.backgroundWake === true
+}
+
+/** G5: whether the Provider has background work whose loss must be reported. */
+export function providerHasBackgroundWork(providerId: ProviderId): boolean {
+  return (PROVIDER_SESSION_CAPABILITIES[providerId]?.backgroundWork ?? 'none') !== 'none'
+}
+
+/** C2: whether the Provider admits input into the running turn. */
+export function providerSteersNatively(providerId: ProviderId): boolean {
+  return PROVIDER_SESSION_CAPABILITIES[providerId]?.nativeSteer === true
 }
 
 /** Attaches the declared capabilities so `ProviderAdapter.sessionCapabilities` is never absent. */

@@ -83,8 +83,7 @@ async function exercise(window, cwd, provider) {
     const request = {
       conversationId: view.conversationId, providerId: view.target.providerId, expectedRevision: view.revision,
       expectedContinuationKey: view.target.continuationKey, commandId: `rewind-smoke-${marker}`,
-      prompt: prompt ?? `Reply with exactly: ${marker}`, selectedItems: view.missingItems.map((item) => item.ref),
-      confirmFresh: view.continuation.kind === 'fresh'
+      prompt: prompt ?? `Reply with exactly: ${marker}`, selectedItems: view.missingItems.map((item) => item.ref)
     }
     await js(`window.scry.conversations.send(${JSON.stringify(request)})`)
     const settled = await withTimeout(js(`(async () => {

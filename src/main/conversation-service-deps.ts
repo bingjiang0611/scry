@@ -68,6 +68,11 @@ export interface ManagedConversationStart {
   runId: string
   target: ConversationTarget
   resumeSessionId: string | null
+  /**
+   * C4: this turn continues a conversation whose native session could not be resumed. The run
+   * records the fallback with what the new session was given, so the App can say so.
+   */
+  resumeFallback?: { fromNativeSessionId: string; handedItems: number; coveredThroughOrdinal: number }
   historicalContext?: ProviderHistoricalContext
   historyReader?: HistoryReaderConnection
   historyBudget?: import('./providers/types').ProviderRunRequest['historyBudget']

@@ -49,7 +49,7 @@ async function input(api: ConversationService, conversation: Conversation, attac
   const preview = await api.preview(conversation.id, { providerId: 'codex' })
   return { conversationId: conversation.id, expectedRevision: preview.revision, expectedContinuationKey: preview.target.continuationKey,
     commandId: 'handoff-command', providerId: 'codex' as const, prompt: '  current request\n', attachments,
-    selectedItems: preview.missingItems.map(item => item.ref), confirmFresh: true }
+    selectedItems: preview.missingItems.map(item => item.ref), }
 }
 async function page(connection: HistoryReaderConnection, args: object): Promise<{ items?: Array<{ id: string; source?: { nativeSessionId: string } }>; text?: string; nextOffset: number | null; contentHash?: string }> {
   const response = await fetch(connection.url, { method: 'POST', headers: { Authorization: `Bearer ${connection.token}` },

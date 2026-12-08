@@ -5,9 +5,11 @@ import { createBuiltInProviderAdapters } from '../providers'
 import { createSmokeProviderAdapter, type SmokeFixtureProviderId } from '../providers/smoke'
 import { sweepStalePrivateMcpConfigs } from '../providers/private-mcp-config'
 import { ProviderSessionHost } from '../../host-runtime/provider-sessions/session-host'
+import { providerResumesSession } from '../providers/session-capabilities'
 import type { AntigravityProcessSession } from '../providers/antigravity-session'
 import type { PiAgentProfile } from '../pi-agent-profiles'
 import type { SessionLifecycleObserver } from '../providers/session-pool-policy'
+import type { ProviderBackgroundLostRecord } from '../../host-runtime/provider-sessions/session-registry'
 import { PiRunDiagnostics } from '../providers/pi-run-diagnostics'
 
 /** C1: what the Pi pool reports; the daemon records it next to the Antigravity sessions. */
@@ -15,6 +17,7 @@ export interface PiSessionObserver {
   onOpened?: (key: string, provider: 'pi', at: number) => void
   onNativeSessionId?: (key: string, nativeSessionId: string) => void
   onReleased?: (key: string, reason: string, at: number) => void
+  onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }
 
 export function createProviderRuntime(deps: {
@@ -65,7 +68,10 @@ export function createProviderRuntime(deps: {
     id: id === 'pi' ? 'pi:0123456789abcdef' : id,
     name: id === 'pi' ? 'Pi · Rotom Smoke Fixture' : `${id} Smoke Fixture`, bin: id, path: process.execPath
   }))
-  const providerSessions = deps.providerSessions ?? new ProviderSessionHost<AntigravityProcessSession>()
+  const providerSessions = deps.providerSessions ?? new ProviderSessionHost<AntigravityProcessSession>({
+    provider: 'antigravity',
+    resumable: providerResumesSession('antigravity')
+  })
   const builtInProviderAdapters = smokeProviderEnabled ? smokeProviderIds.map((id) => createSmokeProviderAdapter(id)) : createBuiltInProviderAdapters(
     homeDir,
     join(userDataDir, 'codex-home-v1'),

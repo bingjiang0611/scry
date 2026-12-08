@@ -226,6 +226,8 @@ export function createCodexAdapter(
       scheduleClientShutdown: pool.scheduleClientShutdown,
       clientActivity,
       clientActiveRuns,
+      hasLoadedThread: pool.hasLoadedThread,
+      noteLoadedThread: pool.noteLoadedThread,
       modelCache,
       skills,
       onNativeThread: pool.recordNativeSession

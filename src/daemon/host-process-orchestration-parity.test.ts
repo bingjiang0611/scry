@@ -106,8 +106,7 @@ describe('authoritative daemon lifecycle parity', () => {
               expectedContinuationKey: preview.result.target.continuationKey,
               commandId: randomUUID(),
               prompt: `parity turn ${turn}`,
-              selectedItems: [],
-              confirmFresh: turn === 1
+              selectedItems: []
             }
           ]
         })

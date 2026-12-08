@@ -90,10 +90,17 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
   let stopBackgroundWatch: (() => void) | undefined
   // Registered before the turn ends: a fast child reports immediately afterwards.
   const watchSettledBackground = (session: QoderSessionLease): void => {
+    const taskIds = backgroundTasks.pendingTaskIds
     stopBackgroundWatch = watchSettledQoderBackground({
-      session, tasks: backgroundTasks, taskIds: backgroundTasks.pendingTaskIds, cwd: request.cwd,
-      onWake: (wake) => request.onBackgroundWake?.(wake)
+      session, tasks: backgroundTasks, taskIds, cwd: request.cwd,
+      onWake: (wake) => {
+        // G5: the report arrived, so this session no longer owes those tasks.
+        session.noteBackgroundTasks([])
+        request.onBackgroundWake?.(wake)
+      }
     })
+    // G5: the watcher lives in the kept process; if the process is released, the wake cannot come.
+    session.noteBackgroundTasks(taskIds)
   }
   const backgroundMonitor = new QoderBackgroundMonitor(backgroundTasks, () => !stopped && !streamSettled && taskControl?.canStopTask === true, (backgroundWork) => {
     request.emit({
@@ -222,7 +229,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     let turnChannel: QoderTurnChannel | undefined
     const sessions = deps.qoderSessions
     const lease = sessions
-      ? sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
+      ? await sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
           turnSlot = slot
           return { query: openQuery(promptStream as AsyncIterable<SDKUserMessage>) }
         })

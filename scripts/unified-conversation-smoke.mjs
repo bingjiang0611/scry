@@ -31,8 +31,7 @@ const settled = (evaluate, id, count, status = 'accepted') => wait(async () => {
 }, `conversation ${id}: ${count} turns / ${status}`)
 const sendRequest = (view, commandId, prompt, selectedItems = view.missingItems.map((item) => item.ref)) => ({
   conversationId: view.conversationId, providerId: view.target.providerId, expectedRevision: view.revision,
-  expectedContinuationKey: view.target.continuationKey, commandId, prompt, selectedItems,
-  confirmFresh: view.continuation.kind === 'fresh'
+  expectedContinuationKey: view.target.continuationKey, commandId, prompt, selectedItems
 })
 
 export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {

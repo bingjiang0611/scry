@@ -25,6 +25,12 @@ export const COMPOSER_BLOCKED_COPY = {
   missingProfile: (profileId: string) => `未检测到 Pi Profile「${profileId}」：在 Agent 菜单重新扫描，或选择其他 Agent。草稿与附件已保留。`
 } as const
 
+/** C4: the transcript note for a turn that continued the conversation in a new native session. */
+export const RESUME_FALLBACK_COPY = {
+  label: '新会话',
+  note: '已用新会话继续'
+} as const
+
 export const TURN_FLOW_COPY = {
   showEarlier: (count: number) => `显示更早的 ${count} 条活动`,
   showEarlierLabel: (count: number) => `显示本轮更早的 ${count} 条活动`,

@@ -56,7 +56,7 @@ export type RunCompletionContext = {
   ingestion: Pick<LiveTraceIngestion, 'idle' | 'liveIdle'>
   flushTraceSend: () => void
   persistRunData: (sessionId?: string) => void
-  settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted') => Promise<void>
+  settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted', failureReason?: string) => Promise<void>
   finishRemote: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted', error?: string) => void
   markTerminalAttention: (sessionId: string, needsAttention: boolean) => void
   firstTextPerf: PerformanceTrace

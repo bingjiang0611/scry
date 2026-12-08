@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { TraceEvent } from '@shared/trace'
 import type { Turn } from '../format'
-import { TURN_FLOW_COPY } from '../constants/copy'
+import { RESUME_FALLBACK_COPY, TURN_FLOW_COPY } from '../constants/copy'
 import { REWIND_COPY } from '../constants/rollback-copy'
 import { AssistantTurn } from './ChatTurnAssistant'
 
@@ -77,5 +77,32 @@ describe('rewind entry on a busy session', () => {
     )
     expect(html).not.toContain(REWIND_COPY.action)
     expect(html).not.toContain('turn-branch-row')
+  })
+})
+
+// C4: a turn that continued in a new native session says so in the transcript, because the user
+// never confirmed a second session and would otherwise read the answer as a plain resume.
+describe('resume fallback note', () => {
+  const fallbackTurn: Turn = {
+    runId: 'fallback-run',
+    userText: '接着回答',
+    done: true,
+    items: [
+      {
+        id: 'fallback-event', runId: 'fallback-run', ts: '2026-01-01T00:00:00.000Z',
+        kind: 'harness', stage: 'runtime:provider_resume_fallback', text: RESUME_FALLBACK_COPY.note
+      },
+      { id: 'answer', runId: 'fallback-run', ts: '2026-01-01T00:00:01.000Z', kind: 'model', stage: 'text', text: 'answer' }
+    ]
+  }
+
+  it('renders the note where the turn is', () => {
+    const html = render(fallbackTurn)
+    expect(html).toContain(RESUME_FALLBACK_COPY.note)
+    expect(html).toContain('answer')
+  })
+
+  it('renders no note for an ordinary turn', () => {
+    expect(render(turn)).not.toContain(RESUME_FALLBACK_COPY.note)
   })
 })

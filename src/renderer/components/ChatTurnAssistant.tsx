@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 're
 import { latestBackgroundWork } from '@shared/background-work'
 import { backgroundWorkStatus } from '../background-work-status'
 import { useCompletedTurnFlow } from '../completed-turn-flow'
-import { TURN_FLOW_COPY } from '../constants/copy'
+import { RESUME_FALLBACK_COPY, TURN_FLOW_COPY } from '../constants/copy'
 import { providerHasEnded } from '../run-stop-status'
 import { useLiveArrivalKeys } from '../hooks/useLiveArrivalKeys'
 import Markdown from './MarkdownImpl'
@@ -282,6 +282,17 @@ function AssistantTurnImpl({
           continue
         }
         if (ev.kind === 'harness') {
+          // C4: the resume failed and the host opened a new native session. The App says so where the
+          // turn is, because the user never confirmed it and would otherwise read this as a resume.
+          if (ev.stage === 'runtime:provider_resume_fallback') {
+            flushLive()
+            flushTools()
+            out.push(
+              <div className="tool-card k-human" role="note" aria-label={RESUME_FALLBACK_COPY.label} key={ev.id}>
+                <div className="tool-detail"><div className="lbl">{RESUME_FALLBACK_COPY.label}</div><pre>{RESUME_FALLBACK_COPY.note}</pre></div>
+              </div>
+            )
+          }
           if (ev.providerId === 'pi' && ev.runtimeProvider === 'pi_rpc' && ev.text &&
             (ev.providerCommand || ev.stage === 'runtime:extension_message' ||
               ev.stage === 'runtime:extension_ui' && ev.runtimeMetadata?.method === 'notify' && ev.runtimeMetadata.notifyType !== 'info')) {
