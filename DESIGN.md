@@ -250,6 +250,24 @@ iOS 为原生单列流程。RemoteHeader 最小高度 56pt；列表常用 19pt �
 
 iOS 使用 Circle、Capsule 与 continuous RoundedRectangle。Notice 为 12pt 圆角；底部搜索区为 24pt 圆角、48pt 高。两端圆角语言相近，但没有共用尺寸合同。
 
+### 图标 keyline
+
+应用内图标集中在 `src/renderer/components/primitives/Icon.tsx`，48 个 name 共用一套几何，不按来源分别照搬：
+
+| 规则 | 值 |
+| --- | --- |
+| 画布 | `viewBox 0 0 24 24` |
+| 描边 | `1.5`，round cap + round join（写在 `styles-theme-shell.css`，图标内不覆写） |
+| live area | `2..22` |
+| 闭合箱体 | `3..21`（18px），圆角 `r2` |
+| 圆 | `r9`（`3..21`） |
+| 开放符号（plus／check／x） | 横向 14px |
+| caret | `6 × 12` |
+| 11px 尺寸 | 最多 3 笔画，更细的结构改用 `ico-lg`（18px） |
+| 填充 | 只有停止符 `square` 实心，其余纯描边 |
+
+这些值是断言，不是建议：`icon-geometry.test.tsx` 逐个渲染后校验坐标不越 live area、无内联 `stroke-width`、只有 `square` 带 fill。新增图标先读那份测试。设计过程与逐图标取舍见 `experiments/ui-icon-redesign/`。
+
 ## Elevation & Motion
 
 **分层为主，阴影辅助。** 弹窗使用 panel、细边框、`--shadow-pop` 与带 blur 的遮罩；卡片使用 `--shadow-card`。composer、消息和指标有各自的局部反馈，不要把它们压成一种通用卡片，也不要把 `--shadow-pop` 用在非浮层元素上，否则会读成弹窗。
@@ -323,7 +341,8 @@ iOS 的 GlassBackground 实际是 96% 不透明度的固定颜色、continuous �
 | `src/renderer/components/primitives/IconButton.tsx` | `label` 必填，同时生成 `aria-label` 与 `title`；size：md（32px，图标 16px）/ sm（28px，图标 14px）；`active` 只控制视觉，`aria-pressed`／`aria-expanded` 仍由调用方给出 |
 | `src/renderer/components/primitives/EmptyState.tsx` | `page` 用于大面板；`card` 用于局部卡片；`row` 继承列表密度；`menu` 只显示不可选的提示。调用方区分确认为空、无匹配、失败、无权及未取得证据；仅页面用说明。配图隐藏于读屏；搜索的无匹配可用 polite 播报。操作最多两个，紧凑区块使用 quiet。`EmptyStateSlot` 让内容立即替换空态，退出层不接收焦点或指针事件。 |
 | `src/renderer/components/primitives/Notice.tsx` | tone：info（默认）／warn／bad；layout：box／strip；size：md／sm；`action` 放一两个 sm 按钮。图标随 tone 自动给出；`role`（status／alert）由调用方决定，primitive 不隐式添加。正文里的 `<b>` 是标题样式 |
-| `src/renderer/components/primitives/Tabs.tsx` | `items` 的 `id`／`controls`／`title`／`count` 保持原 DOM 合同；自动激活，只有选中项在 Tab 顺序中；`tabRef`／`listRef`／`children` 支持动效指示条。颜色在 `aria-selected` 同一帧切换，不做颜色过渡 |
+| `src/renderer/components/primitives/Tabs.tsx` | `items` 的 `id`／`controls`／`title`／`count` 保持原 DOM 合同；`labelText` 在标签是纯文本时给出，按粗体宽度预留位置，选中态加粗不会推动后面的标签；自动激活，只有选中项在 Tab 顺序中；`tabRef`／`listRef`／`children` 支持动效指示条。颜色在 `aria-selected` 同一帧切换，不做颜色过渡 |
+| `src/renderer/components/primitives/FieldMessage.tsx` | 字段或表单下一行的提示／错误位：无论空、提示还是错误都占用同一行，消息出现不会推动下面的控件；tone：hint／error；`role` 只由因用户操作而出现的消息给出 |
 | `src/renderer/components/primitives/Segmented.tsx` | `role="group"` + `aria-pressed`；`value` 可为字符串或数字 |
 | `src/renderer/components/primitives/Menu.tsx` | `Menu`（`role="menu"`、`aria-label` 必填，`className` 只放定位与测试钩子）、`MenuItem`（`checked` 给出对勾列与 `menuitemradio`，`danger`、`icon`、`trailing`）、`MenuSeparator`、`MenuLabel`。键盘：上下方向键循环、Home／End、按首字母跳转，只在启用的菜单项之间移动；打开时聚焦第一项、Esc 与 Tab 关闭由调用方处理。条目 32px，图标要么全有、要么全无 |
 | `src/renderer/components/primitives/ModalCloseButton.tsx` | 必填 `aria-label`，引用集中文案；固定 `type="button"`，保留 `disabled`、点击回调、DOM ref 和附加 class。不承担焦点陷阱或确认关闭逻辑 |

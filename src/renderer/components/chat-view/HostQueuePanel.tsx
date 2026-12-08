@@ -42,7 +42,7 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
     const text = state.status === 'unknown' ? HOST_QUEUE_COPY.unknownSession : HOST_QUEUE_COPY.unavailable(state.reason)
     const hint = state.status === 'unknown' ? HOST_QUEUE_COPY.unknownHint : null
     return (
-      <div className="prompt-queue" role="status">
+      <div className="prompt-queue motion-grow" role="status">
         <div className="queue-title">
           <span className="queue-title-main">{HOST_QUEUE_COPY.title}</span>
           <span className="queue-hint">{text}</span>
@@ -55,7 +55,7 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
   // The row that goes next is the first one not being edited, exactly as the list reads.
   const nextRunId = items.find((item) => item.runId !== editingRunId)?.runId ?? null
   return (
-    <div className="prompt-queue" aria-label={HOST_QUEUE_COPY.listLabel(items.length)}>
+    <div className="prompt-queue motion-grow" aria-label={HOST_QUEUE_COPY.listLabel(items.length)}>
       <div className="queue-title">
         <span className="queue-title-main">{HOST_QUEUE_COPY.title}</span>
         <span className="queue-count">{items.length}</span>

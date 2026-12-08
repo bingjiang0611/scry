@@ -223,11 +223,6 @@
   font-size: var(--text-2xs);
 }
 
-.session-rename-dialog .session-rename-error {
-  color: var(--bad);
-  overflow-wrap: anywhere;
-}
-
 .sb-project-menu-head {
   display: grid;
   gap: 4px;
