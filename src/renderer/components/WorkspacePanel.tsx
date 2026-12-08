@@ -389,7 +389,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
       </header>
 
       {error && (
-        <div className="workspace-error" role="alert">
+        <div className="workspace-error motion-grow" role="alert">
           <Icon name="alert" /> {error}
           <button type="button" onClick={() => setError(null)} title={copy.closeError}>
             <Icon name="x" />

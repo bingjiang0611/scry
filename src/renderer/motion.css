@@ -76,6 +76,20 @@
 .count-progress-track { height: 4px; overflow: hidden; border-radius: var(--r-pill); corner-shape: round; background: var(--accent-soft); }
 .count-progress-fill { display: block; height: 100%; background: var(--accent); transform-origin: left center; transition: transform var(--duration-md) var(--ease-out); }
 
+/* Room that really has to change: the block eases to its new height instead of
+   jumping, so what sits beside or below it glides. Content that can be longer
+   than the room wraps inside it. Reduced motion changes the size at once. */
+.motion-grow {
+  interpolate-size: allow-keywords;
+  height: auto;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  transition: height var(--duration-md) var(--ease-out);
+}
+@starting-style {
+  .motion-grow { height: 0; }
+}
+
 @keyframes loading-status-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes loading-progress { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .loading-status { display: grid; gap: 8px; color: var(--dim); font-size: var(--text-sm); animation: loading-status-in var(--duration-sm) var(--ease-out) backwards; }
@@ -198,6 +212,7 @@
   .stream-arrival, .motion-disclosure[data-state],
   .motion-disclosure[data-long='true'][data-state] { animation-duration: var(--duration-reduced); }
   .motion-chevron { transition: none; }
+  .motion-grow { transition-duration: 0s; }
   .model-effort-view[data-view-motion] { animation-duration: var(--duration-reduced); }
   .thinking::details-content,
   .thinking[data-long='true']::details-content { transition: opacity var(--duration-reduced) var(--ease-out), content-visibility var(--duration-reduced) allow-discrete; }

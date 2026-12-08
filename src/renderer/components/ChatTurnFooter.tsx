@@ -85,7 +85,7 @@ export function TurnFooter({ items, files }: { items: TraceEvent[]; files: FileR
 export function TerminationNotice({ reason }: { reason: RunTerminationReason }) {
   if (!isIncompleteRunTermination(reason)) return null
   return (
-    <Notice tone="warn" className="termination-notice" role="status">
+    <Notice tone="warn" className="termination-notice motion-grow" role="status">
       <b>{runTerminationLabel(reason)}</b>
       <span>{runTerminationHint(reason)}</span>
     </Notice>
@@ -94,7 +94,7 @@ export function TerminationNotice({ reason }: { reason: RunTerminationReason }) 
 
 export function ToolTerminationNotice({ evidence }: { evidence: NonNullable<TraceEvent['toolTermination']> }) {
   return (
-    <Notice tone="warn" className="termination-notice" role="status">
+    <Notice tone="warn" className="termination-notice motion-grow" role="status">
       <b>工具已结束本次执行 · {evidence.tool}</b>
       <span>{evidence.message || '工具未提供结束说明'}</span>
       <span>执行结束不代表目标已验证完成；请先查看工具结果，不要盲目重试。</span>

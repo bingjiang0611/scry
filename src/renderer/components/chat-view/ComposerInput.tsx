@@ -123,7 +123,7 @@ export function ComposerInput({
           <div className="draft-attachments" aria-label="已粘贴图片">
             {draftAttachments.map((attachment) => (
               <div className="draft-attachment" key={attachment.id} title={attachment.name}>
-                <img src={attachment.previewUrl} alt="" loading="lazy" decoding="async" />
+                <img src={attachment.previewUrl} alt="" width={attachment.width} height={attachment.height} loading="lazy" decoding="async" />
                 <span>{attachment.name}</span>
                 <button type="button" onClick={() => onRemoveDraftAttachment(attachment.id)} title="移除图片">
                   <Icon name="x" />

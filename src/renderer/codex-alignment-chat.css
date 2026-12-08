@@ -546,6 +546,7 @@ select.model-effort-current-effort {
   max-height: 300px;
   display: grid;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   scrollbar-width: none;
 }
 

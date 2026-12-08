@@ -11,6 +11,7 @@ import { META_PROMPT_COPY, MODAL_COPY } from '../constants/copy'
 import './meta-prompts.css'
 import { Button } from './primitives/Button'
 import { IconButton } from './primitives/IconButton'
+import { FieldMessage } from './primitives/FieldMessage'
 import { useCopyFeedback } from '../hooks/useCopyFeedback'
 
 type LibraryState = { status: 'ready'; prompts: MetaPrompt[] } | { status: 'error'; error: string }
@@ -127,7 +128,7 @@ export function MetaPromptsView({ onBack, onInsert }: {
       {editor && <PromptEditor prompt={editor.prompt} error={notice?.error ? notice.text : null} onSave={save} onClose={() => { setEditor(null); setNotice(null) }} />}
       {deleting && <ModalFrame labelledBy={deleteTitleId} className="mp-delete-modal" onClose={reason => { setDeleting(null); if (reason !== 'button') setNotice(null) }}>
         <div className="modal-head"><b id={deleteTitleId}>删除这条提示词？</b><ModalCloseButton aria-label={MODAL_COPY.cancelDelete} onClick={() => requestModalClose()} /></div>
-        <div className="mp-delete-content"><p>「{deleting.title}」将从本机提示词库移除，无法撤销。</p>{notice?.error && <p className="mp-form-error" role="alert">{notice.text}</p>}</div>
+        <div className="mp-delete-content"><p>「{deleting.title}」将从本机提示词库移除，无法撤销。</p><FieldMessage tone="error" role="alert">{notice?.error ? notice.text : null}</FieldMessage></div>
         <footer className="mp-modal-footer"><Button onClick={() => requestModalClose()}>取消</Button><Button variant="danger" onClick={remove}>删除</Button></footer>
       </ModalFrame>}
     </section>
@@ -142,11 +143,13 @@ export function MetaPromptsView({ onBack, onInsert }: {
 function PromptFooter({ prompt, onInsert }: { prompt: MetaPrompt; onInsert: (body: string) => void }) {
   const promptCopy = useCopyFeedback()
   const { state } = promptCopy.status
+  const copyStatus = state === 'copied' ? `已复制「${prompt.title}」`
+    : promptCopy.status.state === 'failed' ? `复制失败：${promptCopy.status.reason}。可以选择正文手动复制。` : ''
   return <footer className="mp-detail-footer">
     <span>{Array.from(prompt.body).length} 字 · 纯文本</span>
-    <p className={state === 'failed' ? 'mp-copy-status error' : 'mp-copy-status'} role={state === 'failed' ? 'alert' : 'status'}>
-      {state === 'copied' ? `已复制「${prompt.title}」`
-        : promptCopy.status.state === 'failed' ? `复制失败：${promptCopy.status.reason}。可以选择正文手动复制。` : ''}
+    {/* One line, always present: the status grows inside its room instead of pushing the actions. */}
+    <p className={state === 'failed' ? 'mp-copy-status error' : 'mp-copy-status'} role={state === 'failed' ? 'alert' : 'status'} title={copyStatus || undefined}>
+      {copyStatus}
     </p>
     <div className="mp-actions">
       <Button onClick={() => onInsert(prompt.body)}>放入当前会话</Button>
@@ -168,7 +171,7 @@ function RowCopyButton({ prompt }: { prompt: MetaPrompt }) {
       <Icon name={status.state === 'copied' ? 'check' : 'copy'} />
     </IconButton>
     {status.state === 'copied' && <span className="visually-hidden" role="status">{`已复制「${prompt.title}」`}</span>}
-    {status.state === 'failed' && <p className="mp-row-copy-error" role="alert">{`复制失败：${status.reason}`}</p>}
+    {status.state === 'failed' && <p className="mp-row-copy-error motion-grow" role="alert">{`复制失败：${status.reason}`}</p>}
   </>
 }
 
@@ -200,7 +203,7 @@ function PromptEditor({ prompt, error, onSave, onClose }: {
           <label>标题<input ref={inputRef} required maxLength={META_PROMPT_TITLE_LIMIT} value={title} placeholder="例如：先写方案，再开始实现" onChange={event => setTitle(event.target.value)} /></label>
           <label>提示词正文<textarea required value={body} placeholder="写下你希望重复使用的指令…" onChange={event => setBody(event.target.value)} /></label>
           <div className="mp-editor-meta"><span>{Array.from(body).length} 字</span></div>
-          {error && <p className="mp-form-error" role="alert">{error}</p>}
+          <FieldMessage tone="error" role="alert">{error}</FieldMessage>
         </div>
         {discarding
           ? <div className="mp-discard" role="alert"><strong>{META_PROMPT_COPY.discardTitle}</strong><p>{META_PROMPT_COPY.discardDescription}</p><div className="mp-actions"><Button onClick={() => setDiscarding(false)}>{META_PROMPT_COPY.continueEditing}</Button><Button variant="danger" onClick={() => requestModalClose('confirm')}>{META_PROMPT_COPY.discardChanges}</Button></div></div>

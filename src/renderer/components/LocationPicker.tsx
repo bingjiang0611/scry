@@ -11,6 +11,7 @@ import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
 import { Button } from './primitives/Button'
 import { TurningIcon } from './primitives/TurningIcon'
+import { FieldMessage } from './primitives/FieldMessage'
 import { bridge } from './DesktopRemote'
 import { RemoteDirectoryPicker } from './RemoteDirectoryPicker'
 import { moveMenuFocus, WorkdirMenuItems, WorkdirPicker } from './WorkdirPicker'
@@ -264,7 +265,7 @@ function RemoteProjects({
             }).finally(() => setConnecting(false))
           }}>{connecting ? '正在连接…' : '连接'}</button>
         )}
-        {connectError && <p role="alert" className="location-error">{connectError}</p>}
+        <FieldMessage tone="error" role="alert">{connectError}</FieldMessage>
       </div>
     )
   }
