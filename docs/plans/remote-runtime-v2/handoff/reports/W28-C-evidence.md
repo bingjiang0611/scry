@@ -164,6 +164,7 @@ t3 的两段式补齐：
 | 同上 › `records the request without queueing an effect this process cannot claim` | 无 dispatcher 时 `inline`，不留无人领取的 outbox 行 | 去掉 `inline` → 红（留行） |
 | 同上 › `drops the handoff cursor through the binding` | 会话行无 catalog 时仍把游标退到 1 | 只读 catalog → 红（读到 2） |
 | 同上 › `reports a host whose Provider cannot rewind…` | 无 facet → `unsupported`，不动记录 | 假装成功 → 红 |
+| `codex-client-pool.test.ts` › `G6: keeps the session alive while a rewind runs on it, then restarts the idle clock` | 回退期间推过空闲时限，进程仍在；回退结束后按空闲窗口释放 | **负向对照**：去掉 `registry.begin` → 红（`idle` 提前触发） |
 | `codex-rewind.test.ts`（6 条） | 未加载先 resume；保留轮次已是末尾则不动；无保留轮次按次数回退；legacy 历史拒绝；找不到保留轮次拒绝；轮数不够拒绝 | **负向对照**：去掉 resume → 红（真实 Codex 就是这条）；把「轮数不够」改回 `already` → 红（会丢弃 App 副本） |
 | `orchestration-g6-rewind.test.ts` › 6 条 | 同上（命令层） | 见第一轮表 |
 | `ConversationView-fork.test.ts` › `offers no entry for a Provider without a native revert` | OpenCode/Claude 无入口 | **负向对照**：把 opencode 改 true → 红 |
