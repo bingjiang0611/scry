@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { usePickerOpen, type PickerOpenProps } from './picker-state'
+import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
 import { basename } from '../format'
 import { WORKDIR_PICKER_COPY } from '../constants/copy'
 import { Icon } from './primitives/Icon'
@@ -42,13 +44,15 @@ export function WorkdirPicker({
   const menuId = useId()
   const pickerRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  const menuRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const position = useOverlayPosition({ open, anchor: buttonRef.current, placement: 'top-start', capHeight: true })
+  useOverlayDismiss({ open, close: () => setOpen(false), anchor: buttonRef.current, insets: position.insets, floatingRef: menuRef })
 
   useEffect(() => {
     if (!open) return
     const focusTimer = window.setTimeout(() => menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(), 0)
     const dismissOnOutsidePointer = (event: PointerEvent): void => {
-      if (event.target instanceof Node && !pickerRef.current?.contains(event.target)) setOpen(false)
+      if (event.target instanceof Node && !pickerRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) setOpen(false)
     }
     const dismissOnEscape = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
@@ -66,6 +70,27 @@ export function WorkdirPicker({
     }
   }, [open])
 
+  const menu = open ? (
+    <div
+      id={menuId}
+      ref={(node) => { menuRef.current = node; position.setFloating(node) }}
+      className="menu-surface menu wdmenu"
+      role="dialog"
+      aria-label="选择工作目录"
+      style={{ ...position.floatingStyles, transformOrigin: 'bottom left' }}
+      onKeyDown={(event) => { if (!(event.target instanceof HTMLSelectElement)) moveMenuFocus(event, menuRef.current) }}
+    >
+      <WorkdirMenuItems
+        cwd={cwd}
+        recent={recent}
+        onClose={() => setOpen(false)}
+        onChoose={onChoose}
+        onUnbind={onUnbind}
+        onPick={onPick}
+        onRemove={onRemove}
+      />
+    </div>
+  ) : null
   return (
     <div className="wdpick" ref={pickerRef}>
       <button
@@ -88,26 +113,7 @@ export function WorkdirPicker({
         <span className="workdir-label">{cwd ? basename(cwd) : '不绑定项目'}</span>
         <Icon name="chevronDown" className="chev" />
       </button>
-      {open && (
-        <div
-          id={menuId}
-          ref={menuRef}
-          className="menu-surface menu wdmenu"
-          role="dialog"
-          aria-label="选择工作目录"
-          onKeyDown={(event) => { if (!(event.target instanceof HTMLSelectElement)) moveMenuFocus(event, menuRef.current) }}
-        >
-          <WorkdirMenuItems
-            cwd={cwd}
-            recent={recent}
-            onClose={() => setOpen(false)}
-            onChoose={onChoose}
-            onUnbind={onUnbind}
-            onPick={onPick}
-            onRemove={onRemove}
-          />
-        </div>
-      )}
+      {menu && (typeof document === 'undefined' ? menu : createPortal(menu, document.body))}
     </div>
   )
 }

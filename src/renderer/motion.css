@@ -164,8 +164,8 @@
   --enter-scale-x: var(--enter-tooltip-squash);
   --enter-scale-y: var(--enter-tooltip-squash);
 }
-.session-hover-card[data-side='right'] { --enter-step-x: calc(var(--enter-tooltip-offset) * -1); }
-.session-hover-card[data-side='left'] { --enter-step-x: var(--enter-tooltip-offset); }
+.session-hover-card[data-placement^='right'] { --enter-step-x: calc(var(--enter-tooltip-offset) * -1); }
+.session-hover-card[data-placement^='left'] { --enter-step-x: var(--enter-tooltip-offset); }
 
 :is(.menu, .ctxmenu, .model-effort-popover, .permission-mode-popover, .surface-menu, .session-hover-card)[data-state='enter'] {
   animation:

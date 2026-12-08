@@ -3,6 +3,7 @@
   inset: 0;
   display: grid;
   place-items: center;
+  padding: var(--space-4);
   z-index: var(--layer-modal);
 }
 .modal-overlay[data-state='enter'] {
@@ -32,11 +33,19 @@
   pointer-events: none;
 }
 .modal {
-  max-width: 92vw;
+  max-width: min(92vw, calc(100vw - var(--space-8)));
+  /* The window less 16px on each side: a dialog never grows past the room. */
+  max-height: calc(100dvh - var(--space-8));
   display: flex;
   flex-direction: column;
 }
 .modal-head {
+  flex: none;
+  /* Sticky so a dialog without a body wrapper still keeps its title put. */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -76,11 +85,18 @@
   outline: none;
 }
 .modal-body {
-  flex: 1;
+  flex: 1 1 auto;
+  /* Without this the flex child never scrolls: its height is the content height. */
+  min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
 .modal-foot {
+  flex: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--panel);
   border-top: 1px solid var(--border);
   font-size: var(--text-sm);
 }

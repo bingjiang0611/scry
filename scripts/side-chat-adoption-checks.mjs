@@ -124,8 +124,8 @@ export async function exerciseSideChatAdoption({ cdp, evaluate, check, ipcCounts
       parentNativeSession }) }`)
   // …and the shipped history action in that scope lists the same child, by a real click.
   await click(`#right-surface-pane [data-session-surface-current="true"] button[aria-label="添加 Surface"]`)
-  await wait(`document.querySelector('#right-surface-pane .surface-menu') != null`, 5000)
-  await clickAt(`[...document.querySelectorAll('#right-surface-pane .surface-menu [role="menuitem"]')]
+  await wait(`document.querySelector('.surface-menu') != null`, 5000)
+  await clickAt(`[...document.querySelectorAll('.surface-menu [role="menuitem"]')]
     .find(node => node.textContent.trim() === '历史侧边会话')`)
   await wait(`document.querySelectorAll('[data-side-chat-history-id]').length > 0`, 20000).catch(async () => {
     throw new Error(`the adopted scope listed no side chat: ${json({ listed, rows: await evaluate(

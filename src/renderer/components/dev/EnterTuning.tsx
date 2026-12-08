@@ -42,7 +42,7 @@ function specimen(kind: KindId, nonce: number): ReactNode {
     case 'panel':
       return <PanelSpecimen key={nonce} />
     case 'tooltip':
-      return <div key={nonce} className="session-hover-card et-specimen" data-state="enter" data-side="right">悬停卡</div>
+      return <div key={nonce} className="session-hover-card et-specimen" data-state="enter" data-placement="right-start">悬停卡</div>
     case 'content':
       return <div key={nonce} className="motion-disclosure et-specimen-disclosure" data-state="enter"><div className="motion-disclosure-inner">折叠内容</div></div>
     case 'list':

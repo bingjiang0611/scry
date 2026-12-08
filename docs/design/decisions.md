@@ -90,6 +90,10 @@
 
 [查看原始记录](decisions-components-overlays.md#后台通知2026-11-16)。
 
+## 浮层定位与房间（2026-12-08）
+
+[查看原始记录](decisions-components-overlays.md#浮层定位与房间2026-12-08)。
+
 ## 工作区可读性与密度：第 1 轮评审修正（2026-11-16）
 
 [查看原始记录](decisions-evidence-workspace.md#工作区可读性与密度第-1-轮评审修正2026-11-16)。

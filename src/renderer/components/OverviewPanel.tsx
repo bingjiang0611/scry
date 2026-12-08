@@ -152,7 +152,7 @@ function OverviewPanelBody({
   }
   return (
     <aside className="panel overview-dossier" data-screen-label="总览 · 当前会话证据" aria-label="当前执行总览">
-      <div className="ov-topbar">
+      <div className="ov-topbar" data-overlay-band="top">
         <div className="overview-panel-title">
           <strong>总览</strong>
           {turns.length > 0 && <em>{OVERVIEW_SESSION_COPY.callCount(calls.totalCalls)}</em>}

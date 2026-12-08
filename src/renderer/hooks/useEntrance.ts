@@ -85,6 +85,9 @@ export function useEntrance(node: { readonly current: HTMLElement | null }, pres
   useEffect(() => {
     const element = node.current
     if (!element || typeof element.animate !== 'function') return
+    // A drawer or sheet variant slides from its own CSS keyframes; a second WAAPI
+    // transform would stack on top of it, so the CSS owner keeps both entrance and exit.
+    if (kind === 'panel' && element.matches('.modal--drawer')) return
     const reduced = prefersReducedMotion()
 
     if (present) {

@@ -262,7 +262,7 @@
 .sc-dock-buttons { display: flex; justify-content: space-between; gap: 8px; }
 .sc-dock-buttons .sc-primary { min-width: 165px; }
 .sc-operation-status { margin: 12px 0 0; padding-top: 8px; border-top: 1px solid var(--sc-border); color: var(--dim2); font-size: var(--text-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sc-panel .modal { width: min(550px, 92vw); max-height: 90dvh; overflow: auto; padding: 24px; gap: 8px; }
+.sc-panel .modal { width: min(550px, 92vw); max-height: calc(100dvh - var(--space-8)); padding: 24px; gap: 8px; }
 .sc-panel .modal h2 { margin: 0; font-size: var(--text-xl); }
 .sc-panel .modal .sc-actions { justify-content: flex-end; }
 .sc-panel .modal label { font-size: var(--text-sm); }
