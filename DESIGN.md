@@ -286,6 +286,12 @@ iOS 使用 Circle、Capsule 与 continuous RoundedRectangle。Notice 为 12pt �
 
 动效 token 在 `motion.css`：hover 用 `--duration-hover`（120ms），进入／退出按 sm／md／lg 档位，缓动只引用 `--ease-*`。所有位移和缩放动效必须有 `prefers-reduced-motion` 回退。焦点环是可操作性提示，不作为装饰光晕扩散。
 
+浮层入场读 `--enter-<kind>-*`（menu／submenu／tooltip：时长、曲线、透明度预算、回位距离、起手挤压）。方向规则只决定轴与原点，所以翻转的菜单照同一套数值回位与挤压，不另写一份。入场是两条动画：`enter-pop` 管形变，`enter-fade` 管透明度且约为形变一半时长，元素在落位前已完全显示；出场统一用 `enter-out`（`--enter-exit-duration` + `--ease-in`），不回弹。关键帧与方向类只在 `motion.css` 定义，其他样式表只写选择器。开发环境的调参面板写同一批属性，并把结果按这个格式复制回代码。
+
+居中弹窗读同一批 token，但由 `useEntrance` 用 Web Animations API 驱动：入场形变用 `composite: 'add'` 叠在元素原有 transform 上，关闭时先取当前帧再生成出场，所以开通中关闭从当前位置打断、重开从当前值继续；触发到挂载超过 280ms 时直接显示不放入场。`linear()` 采样只有引擎能解析时才用，否则退回普通曲线。弹窗打开期间根元素带 `data-modal-layer`，`.app` 按 `--enter-recede-*` 缩到 0.95 并模糊 4px，reduced motion 下不缩放不模糊。
+
+折叠区、列表与页面切换共用 `--enter-content-*`、`--enter-list-*`、`--enter-view-*`：容器先动、内容晚 `--enter-content-lag` 跟进；行按 `--enter-list-stagger` 错峰并在 `--enter-list-cap` 后一起入场；通知从它所在的边缘进入并落在 600/30 的 `linear()` 采样上。`Disclosure` 的退出时长写进 `ENTRANCE.contentExitMs`，与 `--enter-content-exit-duration` 由 `motion.test.ts` 对齐，否则 presence 会在动画未完时卸载节点。
+
 退出中的浮层只保留动效，立即停止命中。原生动画事件或兜底计时器结束时同步提交关闭，否则下一次点击可能先提交重新打开，把上一份 inert 节点留在原位。macOS CI 的删除弹窗曾触发这条路径（jobs 131767009947、131460326299）。同一元素有多个有限动画时不能在第一个结束事件就卸载。兜底随实际开始调整，但始终受关闭请求的截止时间限制；软件合成的 CI 曾在关闭后约 165ms 才收到开始事件，约 296ms 结束。测试计时不是生产机器的延迟承诺。
 
 加载指示器可延迟显示并维持最短可见时间；不能用它阻塞已到达的数据、改变 `aria-busy` 或延长操作锁。

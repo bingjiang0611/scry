@@ -60,7 +60,9 @@ export async function exerciseMotionTokens(contents) {
   })()`)
   check(!filesDisclosure.missing, 'The motion fixture no longer renders a files disclosure')
   check(!filesDisclosure.open, `Files disclosure should start collapsed: ${JSON.stringify(filesDisclosure)}`)
-  check(filesDisclosure.property.includes('height') && parseFloat(filesDisclosure.duration) === 0.15,
+  // Collapsed carries `--enter-content-exit-duration` (200ms); the 260ms sampling below
+  // still catches it mid-flight.
+  check(filesDisclosure.property.includes('height') && parseFloat(filesDisclosure.duration) === 0.2,
     `Files disclosure lost its height transition: ${JSON.stringify(filesDisclosure)}`)
   const filesRun = await read(`(async () => {
     const details = document.querySelector('#motion-tool .files-summary:not(.diff)')

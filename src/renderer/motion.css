@@ -13,10 +13,167 @@
   --ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
   --ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-spring: var(--ease-out-strong);
+
+  /* Entrances. Each overlay kind owns a duration, curve, opacity budget, a step back
+     toward its trigger and the squash it starts at; direction rules only pick the axis
+     and the origin, so a flipped placement steps and squashes the same way. Durations
+     stay literal so the panel (and the Web Animations path) can read them; the panel's
+     Speed switch multiplies them when it writes. */
+  --enter-menu-duration: 360ms;
+  --enter-menu-curve: cubic-bezier(0.2, 1.45, 0.35, 1);
+  --enter-menu-opacity: 170ms;
+  --enter-menu-offset: 6px;
+  --enter-menu-squash: 0.86;
+  --enter-menu-cross: 0.96;
+
+  --enter-submenu-duration: 360ms;
+  --enter-submenu-curve: var(--enter-menu-curve);
+  --enter-submenu-opacity: 170ms;
+  --enter-submenu-offset: 8px;
+  --enter-submenu-squash: 0.88;
+  --enter-submenu-cross: 0.98;
+
+  --enter-tooltip-duration: 140ms;
+  --enter-tooltip-curve: cubic-bezier(0.22, 1, 0.36, 1);
+  --enter-tooltip-opacity: 100ms;
+  --enter-tooltip-offset: 4px;
+  --enter-tooltip-squash: 0.97;
+
+  /* A centred dialog lands on a spring sampled for ζ 0.68 (about 5% overshoot in 180ms). */
+  --enter-panel-duration: 180ms;
+  --enter-panel-curve: cubic-bezier(0.18, 1.32, 0.32, 1);
+  --enter-panel-opacity: 80ms;
+  --enter-panel-offset: 8px;
+  --enter-panel-scale: 0.94;
+
+  --enter-recede-duration: 360ms;
+  --enter-recede-scale: 0.95;
+  --enter-recede-blur: 4px;
+  --ease-recede: cubic-bezier(0.2, 0.9, 0.1, 1);
+
+  /* An expanding section leads and its content follows one beat later. */
+  --enter-content-duration: 280ms;
+  --enter-content-curve: cubic-bezier(0.22, 1, 0.36, 1);
+  --enter-content-exit-duration: 200ms;
+  --enter-content-slide: 6px;
+  --enter-content-lag: 40ms;
+  --enter-content-lag-duration: 240ms;
+
+  /* Rows rise in together, then stop staggering instead of trailing off forever. */
+  --enter-list-duration: 240ms;
+  --enter-list-curve: cubic-bezier(0.22, 1, 0.36, 1);
+  --enter-list-rise: 8px;
+  --enter-list-stagger: 30ms;
+  --enter-list-cap: 8;
+
+  /* A notice arrives from the edge it lives on and settles on a 600/30 spring. */
+  --enter-toast-duration: 320ms;
+  --enter-toast-curve: cubic-bezier(0.22, 1.32, 0.32, 1);
+  --enter-toast-offset: 12px;
+  --enter-toast-scale: 0.96;
+  --enter-toast-opacity: 140ms;
+
+  /* A surface takes over the viewport without a bounce. */
+  --enter-view-duration: 240ms;
+  --enter-view-curve: cubic-bezier(0.22, 1, 0.36, 1);
+  --enter-view-offset: 8px;
+  --enter-view-opacity: 160ms;
+
+  --enter-exit-duration: 150ms;
+  --enter-exit-scale: 0.98;
 }
 
 @supports (animation-timing-function: linear(0, 1)) {
-  :root { --ease-spring: linear(0, .32, .78, 1.04, 1.09, 1.06, 1.02, 1, .99, .99, 1); }
+  :root {
+    --ease-spring: linear(0, .32, .78, 1.04, 1.09, 1.06, 1.02, 1, .99, .99, 1);
+    --enter-panel-curve: linear(0, 0.0617, 0.2047, 0.3798, 0.5541, 0.708, 0.8325, 0.9253, 0.9888, 1.0278, 1.0478, 1.0542, 1.0518, 1.0446, 1.0352, 1.0256, 1.0171, 1.01, 1.0047, 1.0011, 1);
+    --enter-toast-curve: linear(0, 0.065, 0.2179, 0.4067, 0.595, 0.7602, 0.8914, 0.9856, 1.0457, 1.0773, 1.0876, 1.0834, 1.0708, 1.0544, 1.0378, 1.0229, 1.0109, 1.0022, 0.9966, 0.9935, 0.9924);
+  }
+}
+
+/* Behind a dialog the content recedes into its own background. Dialogs portal to the
+   body, so the receding frame never contains the dialog itself. */
+.app {
+  transition:
+    transform var(--enter-recede-duration) var(--ease-recede),
+    filter var(--enter-recede-duration) var(--ease-recede);
+}
+:root[data-modal-layer='modal'] .app {
+  transform: scale(var(--enter-recede-scale));
+  filter: blur(var(--enter-recede-blur));
+}
+
+/* The transform and the opacity of an entrance run as two animations: opacity spends
+   about half the transform's time, so the element is fully shown before it settles. */
+@keyframes enter-pop {
+  from {
+    transform: translate(var(--enter-step-x, 0px), var(--enter-step-y, 0px))
+      scale(var(--enter-scale-x, 1), var(--enter-scale-y, 1));
+  }
+}
+@keyframes enter-fade { from { opacity: 0; } }
+@keyframes enter-out { to { opacity: 0; transform: scale(var(--enter-exit-scale)); } }
+@keyframes enter-toast {
+  from { opacity: 0; transform: translateY(calc(var(--enter-toast-offset) * -1)) scale(var(--enter-toast-scale)); }
+}
+.background-notice {
+  animation:
+    enter-toast var(--enter-toast-duration) var(--enter-toast-curve) backwards,
+    enter-fade var(--enter-toast-opacity) ease backwards;
+}
+
+@keyframes enter-view { from { transform: translateY(var(--enter-view-offset)); } }
+.surface-content:not([hidden]) {
+  animation:
+    enter-view var(--enter-view-duration) var(--enter-view-curve) backwards,
+    enter-fade var(--enter-view-opacity) ease backwards;
+}
+
+:is(.menu, .ctxmenu, .model-effort-popover, .permission-mode-popover, .surface-menu) {
+  --enter-kind-duration: var(--enter-menu-duration);
+  --enter-kind-curve: var(--enter-menu-curve);
+  --enter-kind-opacity: var(--enter-menu-opacity);
+  --enter-kind-offset: var(--enter-menu-offset);
+  --enter-kind-squash: var(--enter-menu-squash);
+  --enter-kind-cross: var(--enter-menu-cross);
+}
+
+/* Above the trigger: origin on the bottom edge, stepping down toward it. */
+.menu,
+.model-effort-popover,
+.permission-mode-popover {
+  --enter-step-y: var(--enter-kind-offset);
+  --enter-scale-x: var(--enter-kind-cross);
+  --enter-scale-y: var(--enter-kind-squash);
+}
+.menu { transform-origin: bottom left; }
+.runtime-composer .composer-action-controls .climenu { transform-origin: bottom right; }
+
+/* Below the trigger: origin on the top edge, stepping up toward it. */
+.surface-menu,
+.ctxmenu {
+  --enter-step-y: calc(var(--enter-kind-offset) * -1);
+  --enter-scale-x: var(--enter-kind-cross);
+  --enter-scale-y: var(--enter-kind-squash);
+}
+
+.session-hover-card {
+  --enter-kind-duration: var(--enter-tooltip-duration);
+  --enter-kind-curve: var(--enter-tooltip-curve);
+  --enter-kind-opacity: var(--enter-tooltip-opacity);
+  --enter-scale-x: var(--enter-tooltip-squash);
+  --enter-scale-y: var(--enter-tooltip-squash);
+}
+.session-hover-card[data-placement^='right'] { --enter-step-x: calc(var(--enter-tooltip-offset) * -1); }
+.session-hover-card[data-placement^='left'] { --enter-step-x: var(--enter-tooltip-offset); }
+
+:is(.menu, .ctxmenu, .model-effort-popover, .permission-mode-popover, .surface-menu, .session-hover-card)[data-state='enter'] {
+  animation:
+    enter-pop var(--enter-kind-duration) var(--enter-kind-curve) backwards,
+    enter-fade var(--enter-kind-opacity) ease backwards;
+}
+:is(.menu, .ctxmenu, .model-effort-popover, .permission-mode-popover, .surface-menu, .session-hover-card)[data-state='exit'] {
+  animation: enter-out var(--enter-exit-duration) var(--ease-in) both;
 }
 
 /* Selected pills and labels settle after the click; ordinary hover stays on the hover token.
@@ -30,22 +187,22 @@
 }
 
 @keyframes row-in {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(var(--enter-list-rise)); }
   to { opacity: 1; transform: translateY(0); }
 }
 .motion-stagger .motion-stagger-item {
-  animation: row-in var(--duration-sm) var(--ease-out) backwards;
-  animation-delay: calc(min(var(--i, 0), 10) * 16ms);
+  animation: row-in var(--enter-list-duration) var(--enter-list-curve) backwards;
+  animation-delay: calc(min(var(--i, 0), var(--enter-list-cap)) * var(--enter-list-stagger));
 }
 @keyframes list-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 @keyframes stream-arrival {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(var(--enter-list-rise)); }
   to { opacity: 1; transform: translateY(0); }
 }
-.stream-arrival { animation: stream-arrival var(--duration-sm) var(--ease-out) backwards; }
+.stream-arrival { animation: stream-arrival var(--enter-list-duration) var(--enter-list-curve) backwards; }
 
 /* Turning icon (components/primitives/TurningIcon.tsx): one whole turn at least,
    and every stop lands on a whole turn. Transform-only. */
@@ -117,27 +274,37 @@
 @keyframes disclosure-fade-out { from { opacity: 1; } to { opacity: 0; } }
 .motion-disclosure { display: grid; grid-template-rows: 1fr; }
 .motion-disclosure-inner { min-height: 0; overflow: hidden; }
-.motion-disclosure[data-state='enter'] { animation: disclosure-in var(--duration-sm) var(--ease-out) backwards; }
-.motion-disclosure[data-state='exit'] { animation: disclosure-out var(--duration-exit-sm) var(--ease-in) both; }
+.motion-disclosure[data-state='enter'] { animation: disclosure-in var(--enter-content-duration) var(--enter-content-curve) backwards; }
+.motion-disclosure[data-state='exit'] { animation: disclosure-out var(--enter-content-exit-duration) var(--ease-in) both; }
 .motion-disclosure[data-long='true'][data-state='enter'] { animation-name: disclosure-fade-in; }
 .motion-disclosure[data-long='true'][data-state='exit'] { animation-name: disclosure-fade-out; }
 .motion-disclosure[data-immediate='true'][data-state='enter'] { animation: none; }
-.motion-chevron { transition: transform var(--duration-sm) var(--ease-out-strong); }
+@keyframes enter-content-in {
+  from { opacity: 0.72; transform: translateY(var(--enter-content-slide)); }
+}
+.motion-disclosure[data-state='enter'] .motion-disclosure-inner {
+  animation: enter-content-in var(--enter-content-lag-duration) var(--enter-content-curve) var(--enter-content-lag) backwards;
+}
+.motion-chevron { transition: transform var(--enter-content-duration) var(--ease-out-strong); }
 .motion-chevron.is-open { transform: rotate(90deg); }
 
 /* Popover layers travel the way the user moved: drilling into the model list goes
    right, coming back to the summary comes from the left. The container box is
    morphed separately, so the hand-over reads as one move instead of a swap. */
 @keyframes popover-view-forward {
-  from { opacity: 0; transform: translateX(8px); }
-  to { opacity: 1; transform: none; }
+  from { transform: translateX(var(--enter-submenu-offset)) scale(var(--enter-submenu-squash), var(--enter-submenu-cross)); }
 }
 @keyframes popover-view-back {
-  from { opacity: 0; transform: translateX(-8px); }
-  to { opacity: 1; transform: none; }
+  from { transform: translateX(calc(var(--enter-submenu-offset) * -1)) scale(var(--enter-submenu-squash), var(--enter-submenu-cross)); }
 }
-.model-effort-view[data-view-motion='list'] { animation: popover-view-forward var(--duration-sm) var(--ease-out-strong) backwards; }
-.model-effort-view[data-view-motion='summary'] { animation: popover-view-back var(--duration-sm) var(--ease-out-strong) backwards; }
+@keyframes popover-view-fade { from { opacity: 0; } }
+.model-effort-view[data-view-motion] {
+  animation:
+    var(--enter-view-keyframes) var(--enter-submenu-duration) var(--enter-submenu-curve) backwards,
+    popover-view-fade var(--enter-submenu-opacity) ease backwards;
+}
+.model-effort-view[data-view-motion='list'] { --enter-view-keyframes: popover-view-forward; transform-origin: left center; }
+.model-effort-view[data-view-motion='summary'] { --enter-view-keyframes: popover-view-back; transform-origin: right center; }
 .sb-project-chevron { position: absolute; left: -9px; width: 8px; height: 8px; color: var(--dim2); pointer-events: none; }
 
 .thinking { interpolate-size: allow-keywords; }
@@ -145,13 +312,13 @@
   height: 0;
   overflow: hidden;
   opacity: 0;
-  transition: height var(--duration-exit-sm) var(--ease-in), opacity var(--duration-exit-sm) var(--ease-in), content-visibility var(--duration-exit-sm) allow-discrete;
+  transition: height var(--enter-content-exit-duration) var(--ease-in), opacity var(--enter-content-exit-duration) var(--ease-in), content-visibility var(--enter-content-exit-duration) allow-discrete;
 }
 .thinking[open]::details-content {
   height: auto;
   opacity: 1;
-  transition-duration: var(--duration-sm);
-  transition-timing-function: var(--ease-out);
+  transition-duration: var(--enter-content-duration);
+  transition-timing-function: var(--ease-out-strong);
 }
 .thinking[data-long='true']::details-content { height: auto; transition: opacity var(--duration-exit-sm) var(--ease-in), content-visibility var(--duration-exit-sm) allow-discrete; }
 .thinking[data-long='true'][open]::details-content { transition-duration: var(--duration-sm); transition-timing-function: var(--ease-out); }
@@ -163,13 +330,13 @@
   height: 0;
   overflow: hidden;
   opacity: 0;
-  transition: height var(--duration-exit-sm) var(--ease-in), opacity var(--duration-exit-sm) var(--ease-in), content-visibility var(--duration-exit-sm) allow-discrete;
+  transition: height var(--enter-content-exit-duration) var(--ease-in), opacity var(--enter-content-exit-duration) var(--ease-in), content-visibility var(--enter-content-exit-duration) allow-discrete;
 }
 .files-summary[open]::details-content {
   height: auto;
   opacity: 1;
-  transition-duration: var(--duration-sm);
-  transition-timing-function: var(--ease-out);
+  transition-duration: var(--enter-content-duration);
+  transition-timing-function: var(--ease-out-strong);
 }
 
 .surface-tabs { position: relative; }
@@ -194,6 +361,32 @@
   :root {
     /* Imported after the global stylesheet: existing transitions become 150ms,
        while elements without a transition keep their default 0s. */
+    --enter-menu-duration: var(--duration-reduced);
+    --enter-menu-opacity: var(--duration-reduced);
+    --enter-submenu-duration: var(--duration-reduced);
+    --enter-submenu-opacity: var(--duration-reduced);
+    --enter-tooltip-duration: var(--duration-reduced);
+    --enter-tooltip-opacity: var(--duration-reduced);
+    --enter-panel-duration: var(--duration-reduced);
+    --enter-panel-opacity: var(--duration-reduced);
+    --enter-content-duration: var(--duration-reduced);
+    --enter-content-exit-duration: var(--duration-reduced);
+    --enter-content-lag: 0ms;
+    --enter-content-lag-duration: var(--duration-reduced);
+    --enter-content-slide: 0px;
+    --enter-list-duration: var(--duration-reduced);
+    --enter-list-rise: 0px;
+    --enter-list-stagger: 0ms;
+    --enter-toast-duration: var(--duration-reduced);
+    --enter-toast-opacity: var(--duration-reduced);
+    --enter-toast-offset: 0px;
+    --enter-view-duration: var(--duration-reduced);
+    --enter-view-opacity: var(--duration-reduced);
+    --enter-view-offset: 0px;
+    --enter-recede-duration: 0ms;
+    --enter-recede-scale: 1;
+    --enter-recede-blur: 0px;
+    --enter-exit-duration: var(--duration-reduced);
     --duration-hover: var(--duration-reduced);
     --duration-sm: var(--duration-reduced);
     --duration-md: var(--duration-reduced);
@@ -209,6 +402,12 @@
   @keyframes disclosure-out { from { opacity: 1; } to { opacity: 0; } }
   @keyframes popover-view-forward { from { opacity: 0; } to { opacity: 1; } }
   @keyframes popover-view-back { from { opacity: 0; } to { opacity: 1; } }
+  /* No squash, step or bounce: an entrance only fades. */
+  @keyframes enter-pop { from { opacity: 0; } }
+  @keyframes enter-out { to { opacity: 0; } }
+  @keyframes enter-content-in { from { opacity: 0; } }
+  @keyframes enter-toast { from { opacity: 0; } }
+  @keyframes enter-view { from { opacity: 0; } }
   .stream-arrival, .motion-disclosure[data-state],
   .motion-disclosure[data-long='true'][data-state] { animation-duration: var(--duration-reduced); }
   .motion-chevron { transition: none; }
