@@ -25,8 +25,7 @@ async function startConversationTurn(
     expectedContinuationKey: target.result.target.continuationKey,
     commandId,
     prompt,
-    selectedItems: [],
-    confirmFresh: true
+    selectedItems: []
   }])
   expect(sent.error).toBeUndefined()
   return sent.result.runId as string
