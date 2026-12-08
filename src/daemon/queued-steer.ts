@@ -1,11 +1,13 @@
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import type { AgentSteerResult } from '../shared/runtime'
 import type { ActiveRun } from '../shared/trace'
+import { providerSteerConsumption } from '../shared/steer-consumption'
 
 /** A steer that never answers must not hold a queue entry forever. */
 export const QUEUED_STEER_TIMEOUT_MS = 20_000
 
-type SteerControl = { steer: (input: { messageId: string; prompt: string; attachments: [] }) => Promise<{ status: string; message?: string }> }
+type SteerControl = { steer: (input: { messageId: string; prompt: string; attachments: [] }) => Promise<AgentSteerResult> }
 
 /**
  * D1: steering a queued message is two host decisions, each its own transaction with a receipt.
@@ -63,23 +65,38 @@ export function createQueuedSteer(deps: {
       payload: holdPayload, payloadSha256: sha256Hex(canonicalJson(holdPayload))
     })
     if (hold.kind === 'rejected') return { ok: false as const, reason: hold.reason, outcome: 'refused' as const }
-    let outcome: 'accepted' | 'rejected' | 'unknown' = 'unknown'
+    let outcome: 'accepted' | 'consumed' | 'rejected' | 'unknown' = 'unknown'
     let message: string | undefined
     try {
-      const steer = await withTimeout(live.control.steer({ messageId, prompt: text.prompt, attachments: [] }),
-        deps.timeoutMs ?? QUEUED_STEER_TIMEOUT_MS)
-      if (steer.status === 'accepted') outcome = 'accepted'
-      else if (steer.status === 'unavailable' || steer.status === 'rejected') outcome = 'rejected'
-      message = steer.status === 'accepted' ? undefined : steer.message
+      const timeoutMs = deps.timeoutMs ?? QUEUED_STEER_TIMEOUT_MS
+      const startedAt = Date.now()
+      const steer = await withTimeout(live.control.steer({ messageId, prompt: text.prompt, attachments: [] }), timeoutMs)
+      if (steer.status === 'accepted') {
+        const consumption = providerSteerConsumption(steer)
+        if (!consumption) outcome = 'accepted'
+        else {
+          try {
+            const consumed = await withTimeout(consumption, Math.max(1, timeoutMs - (Date.now() - startedAt)))
+            outcome = consumed ? 'consumed' : 'rejected'
+            if (!consumed) message = 'provider_turn_ended_before_consumption'
+          } catch (error) {
+            // Admission succeeded, but the Provider never proved that it read the message. Keep the
+            // pending hold so terminal/recovery can restore the original queue slot exactly once.
+            warn('provider steer consumption was not confirmed', error)
+            return { ok: true as const, outcome: 'accepted' as const }
+          }
+        }
+      } else if (steer.status === 'unavailable' || steer.status === 'rejected') outcome = 'rejected'
+      if (steer.status !== 'accepted') message = steer.message
     } catch (error) {
       // A timeout is not a failure of the message: it may have been delivered, so it stays held.
       outcome = 'unknown'
       message = error instanceof Error && error.message === 'steer_timeout' ? 'steer_timeout'
         : error instanceof Error ? error.message : String(error)
     }
-    const settled = { runId, messageId, outcome, ...(message ? { reason: message } : {}) }
+    const settled = { runId, liveRunId, messageId, outcome, ...(message ? { reason: message } : {}) }
     const written = record(sink, settled, 'result')
-    if (outcome === 'accepted') return { ok: true as const, outcome: 'accepted' as const }
+    if (outcome === 'accepted' || outcome === 'consumed') return { ok: true as const, outcome: 'accepted' as const }
     if (written === undefined) warn('queued steer result was not accepted', settled)
     if (written?.kind === 'rejected') warn('queued steer result rejected', written.reason)
     // The caller has to know which receipt the host recorded: an unanswered steer is held, not refused.

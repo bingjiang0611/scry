@@ -42,7 +42,10 @@ export interface DaemonRemoteAssemblyDeps {
   desktopRemoteClient?: () => DesktopRemoteTargetAPI
   sessionLinks: DaemonSessionLinks
   /** D3: the orchestration authority is created after this assembly, so it is read lazily. */
-  getOrchestrationAuthority?: () => { recordSessionLineage?: (input: SessionLineageRecord) => unknown } | undefined
+  getOrchestrationAuthority?: () => {
+    recordSessionLineage?: (input: SessionLineageRecord) => unknown
+    sink?: { authorizeActor(actor: string): void }
+  } | undefined
   shellOps?: BridgedShellOps
   log: (line: string) => void
 }
@@ -129,6 +132,11 @@ export function createDaemonRemoteAssembly(deps: DaemonRemoteAssemblyDeps) {
     deleteOneSession: (request, options) => {
       if (!deps.sessionLinks.deleteOneSession) throw new Error('daemon_capability_unavailable:session-delete')
       return deps.sessionLinks.deleteOneSession(request as unknown as Record<string, unknown>, options as unknown as Record<string, unknown>)
+    },
+    authorizeOrchestrationActor: (actor) => {
+      const sink = deps.getOrchestrationAuthority?.()?.sink
+      if (!sink) throw new Error('daemon_capability_unavailable:orchestration-authorize-actor')
+      sink.authorizeActor(actor)
     },
     forkSessionWithAuthority: (request, authorize) => forkOperations.forkSessionWithAuthority(request, authorize),
     appSessionStore: catalog.appSessionStore,

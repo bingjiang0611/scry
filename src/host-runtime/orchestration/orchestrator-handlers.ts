@@ -280,15 +280,14 @@ export function decideRunEffectResult(
     }
     case 'session_bound': {
       if (run.lifecycle !== 'dispatched') return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
-      const identity = p.attachNative && !run.sessionKey && p.nativeSessionId && run.provider && run.cwd !== null
+      const identity = p.attachNative && p.nativeSessionId && run.provider && run.cwd !== null
         ? { sessionId: p.nativeSessionId, provider: run.provider, profile: run.profile, cwd: run.cwd }
         : undefined
       const existing = identity ? view.getNativeSession?.(identity) ??
         (p.catalogRunId ? view.getNativeSession?.({ ...identity, sessionId: p.catalogRunId }) : undefined) : undefined
       const attach = identity && (!existing?.activeRunId || existing.activeRunId === run.runId)
-      const sessionKey = attach
-        ? existing?.sessionKey ?? (view.getSession(identity.sessionId) ? scopedNativeSessionKey(identity) : identity.sessionId)
-        : run.sessionKey
+      const sessionKey = run.sessionKey ?? existing?.sessionKey ?? p.catalogRunId ??
+        (identity ? scopedNativeSessionKey(identity) : null)
       events.push(
         makeEvent(cmd, 0, {
           ...common,
@@ -301,7 +300,7 @@ export function decideRunEffectResult(
           }
         })
       )
-      if (attach && sessionKey) {
+      if (sessionKey && !run.sessionKey) {
         events.push(makeEvent(cmd, 1, {
           type: 'turn.began', stream: `session:${sessionKey}`, runId: run.runId, sessionKey, cwd: run.cwd,
           payload: {
@@ -485,31 +484,3 @@ export function isWithdrawableSession(session: SessionProjectionRow): boolean {
   return !session.catalog.preview && session.lastRunId === null && session.title === null &&
     session.pinnedAt === null && session.archivedAt === null && session.conversationId === null
 }
-/** D4: rename, pin and archive are decisions over an existing session, not new rows. */
-export function decideSessionMetadata(
-  cmd: Extract<OrchestrationCommand, {
-    type: 'session.rename' | 'session.pin' | 'session.unpin' | 'session.archive' | 'session.restore'
-  }>,
-  view: OrchestratorReadView
-): DecisionResult {
-  const existing = view.getSession(cmd.payload.sessionKey)
-  if (!existing) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
-  const type = cmd.type === 'session.rename' ? 'session.renamed' : SESSION_TOGGLE_EVENT[cmd.type]
-  const event = makeEvent(cmd, 0, {
-    type,
-    stream: `session:${existing.sessionKey}`,
-    sessionKey: existing.sessionKey,
-    cwd: existing.cwd,
-    payload: cmd.type === 'session.rename'
-      ? { sessionKey: existing.sessionKey, title: cmd.payload.title }
-      : { sessionKey: existing.sessionKey }
-  })
-  return acceptDecision(cmd, [event], [], { sessionKey: existing.sessionKey })
-}
-
-const SESSION_TOGGLE_EVENT = {
-  'session.pin': 'session.pinned',
-  'session.unpin': 'session.unpinned',
-  'session.archive': 'session.archived',
-  'session.restore': 'session.restored'
-} as const

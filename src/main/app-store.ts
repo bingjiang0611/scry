@@ -4,7 +4,7 @@ import type { CatalogHealth, ProviderId, SessionProviderId } from '../shared/pro
 import type { RuntimeProvider } from '../shared/runtime'
 import type { AgentTurnRecord } from '../shared/turn-record'
 import { normalizeSessionTitle } from '../shared/session-title'
-import type { AppSession, AppSessionRef, ProjectMeta, ProjectRecord, SessionMeta } from './app-store-types'
+import { applyProjectedMetadataRows, type AppSession, type AppSessionRef, type ProjectedMetadataEntry, type ProjectMeta, type ProjectRecord, type SessionMeta } from './app-store-types'
 export { appSessionCanResume } from './app-store-types'
 export type { AppSession, AppSessionRef, ProjectMeta, ProjectRecord, SessionMeta } from './app-store-types'
 // 项目存储已拆到独立模块；保留 app-store 的既有导出面，调用方不必为一处拆分连锁改动。
@@ -398,6 +398,13 @@ export function createAppSessionStore(
       } else delete session.archivedAt
     })
 
+  /** 事件投影是元数据权威；对账在一把锁里批量补齐。 */
+  const applyProjectedMetadata = (entries: ProjectedMetadataEntry[]): number => {
+    let updated = 0
+    applyMutation((list) => { updated = applyProjectedMetadataRows(list, entries, matchesRef) })
+    return updated
+  }
+
   const isArchived = (ref: AppSessionRef): boolean => load().some((session) =>
     Boolean(session.archivedAt) && (matchesRef(session, ref) || (
       session.providerId === ref.providerId && session.agentProfileId === ref.agentProfileId &&
@@ -432,6 +439,7 @@ export function createAppSessionStore(
     listProjects,
     listArchivedProjects,
     rename,
+    applyProjectedMetadata,
     setPinned,
     setArchived,
     isArchived,

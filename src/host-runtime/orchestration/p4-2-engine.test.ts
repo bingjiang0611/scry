@@ -407,6 +407,9 @@ describe('D1: a queue claim belongs to the run it waits behind', () => {
           authorizeWorkspace: (p) => p, isPeerAuthorized: () => true,
           isProviderAuthenticating: () => false, verifyTrustGate: () => true
         })).toEqual({ ok: true })
+        const headSessionKey = sink.getRun(head.runId)?.sessionKey
+        expect(headSessionKey).toMatch(/^native:/)
+        expect(headSessionKey).not.toBe('sess-live')
 
         // Without the run's identity the App's own session key is treated as the provider's native
         // id, which puts the queued message in a second copy of the conversation.
@@ -425,11 +428,11 @@ describe('D1: a queue claim belongs to the run it waits behind', () => {
         })
         expect(joined).toMatchObject({ kind: 'accepted' })
         if (joined.kind !== 'accepted') return
-        expect(sink.getRun(joined.runId)?.sessionKey).toBe('sess-live')
+        expect(sink.getRun(joined.runId)?.sessionKey).toBe(headSessionKey)
         expect(sink.getRun(joined.runId)?.lifecycle).toBe('queued')
         // The queued entry waits behind the head; it is not the session's running run. Marking it
         // active made the host aim a steer at the queue entry itself.
-        expect(sink.getSession('sess-live')?.activeRunId).toBe(head.runId)
+        expect(sink.getSession(headSessionKey!)?.activeRunId).toBe(head.runId)
 
         // The App names the run by the id its trace carries, which the projection keeps beside its own.
         sink.handle.db.prepare('UPDATE orch_p_run SET app_run_id = ? WHERE run_id = ?').run('app-run-1', head.runId)
@@ -440,7 +443,7 @@ describe('D1: a queue claim belongs to the run it waits behind', () => {
         })
         expect(byAppId).toMatchObject({ kind: 'accepted' })
         if (byAppId.kind !== 'accepted') return
-        expect(sink.getRun(byAppId.runId)?.sessionKey).toBe('sess-live')
+        expect(sink.getRun(byAppId.runId)?.sessionKey).toBe(headSessionKey)
       } finally {
         sink.close()
       }

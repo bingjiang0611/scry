@@ -48,6 +48,7 @@ export type OrchestrationEventType =
   | 'run.queued'
   | 'run.queue_edited'
   | 'run.queue_steering'
+  | 'run.queue_steer_accepted'
   | 'run.queue_steer_restored'
   | 'run.queue_steer_unknown'
   | 'run.queue_released'
@@ -96,6 +97,7 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'run.queued',
   'run.queue_edited',
   'run.queue_steering',
+  'run.queue_steer_accepted',
   'run.queue_steer_restored',
   'run.queue_steer_unknown',
   'run.queue_held',

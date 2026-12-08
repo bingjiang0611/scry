@@ -150,6 +150,7 @@ export function createExecution(input: ExecutionDeps): {
           routing,
           progress: executorInput.progress,
           output: executorInput.output,
+          accepted: executorInput.accepted,
           // Content-free trace changes name the run for the App subscription (P3f E2).
           activity: () => runActivity(deps, executorInput.runId, ledger),
           requestUserInput: (request, signal) => interactions.request(executorInput.runId, request, signal),
@@ -190,6 +191,7 @@ export function createExecution(input: ExecutionDeps): {
     ...(deps.orchestration ? {
       // B1: dispatch claims come from the durable outbox; the ledger still owns intent detail.
       outbox: deps.orchestration.outbox(),
+      readOutboxBody: (descriptor) => deps.orchestration!.readBody?.(descriptor),
       beforeDispatch: (runId, detail) => {
         const meta = gateway.runMeta(runId)
         const check = deps.orchestration!.beforeDispatch({

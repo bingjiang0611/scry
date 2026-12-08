@@ -2,6 +2,7 @@ import { localOpHandlersFor, type LocalEndpointHandlers } from '../main/remote/h
 import { adoptRegisteredRun } from '../main/remote/host-run-control'
 import { steerObservedRun } from '../main/run-steering'
 import { dispatchMessage } from '../host-runtime/orchestration/dispatch-mode'
+import { normalizeAgentSteerRequest } from '../shared/runtime'
 import { stopObservedBackgroundTask } from '../main/background-task-control'
 import type { DaemonLocalEndpointDeps } from './local-ops/deps'
 import { catalogLocalOps } from './local-ops/catalog'
@@ -43,14 +44,45 @@ export function createSteerHandler(deps: DaemonLocalEndpointDeps) {
       liveRunId: () => target,
       steer: (runId) => steerObservedRun(
         { ...(payload as Record<string, unknown>), runId },
-        (id) => deps.runs().get(id),
-        { restart: (id) => deps.requestRunStop(id) }
+        (id) => deps.runs().get(id)
       ),
       stop: () => false
     })
-    return dispatched.status === 'steered'
-      ? dispatched.steer
-      : { status: 'rejected' as const, message: dispatched.status === 'rejected' ? dispatched.message : 'Steer 未发送' }
+    if (dispatched.status !== 'steered') {
+      return { status: 'rejected' as const, message: dispatched.status === 'rejected' ? dispatched.message : 'Steer 未发送' }
+    }
+    if (dispatched.steer.status !== 'unavailable') return dispatched.steer
+    let request
+    try { request = normalizeAgentSteerRequest(payload) } catch { return dispatched.steer }
+    if (!request.restartWhenUnsupported) return dispatched.steer
+    const authority = deps.getOrchestrationAuthority?.()
+    if (!authority) return dispatched.steer
+    const restarted = await dispatchMessage('restart', {
+      liveRunId: () => request.runId,
+      steer: async () => dispatched.steer,
+      stop: (runId) => deps.requestRunStop(runId),
+      submit: async () => {
+        const detail = JSON.stringify({
+          cwd: request.cwd,
+          providerId: request.providerId,
+          ...(request.agentProfileId ? { agentProfileId: request.agentProfileId } : {}),
+          prompt: request.prompt,
+          resume: request.expectedExternalSessionId,
+          attachments: request.attachments
+        })
+        const receipt = authority.submitSync({
+          grantScope: 'local',
+          scopedIntentId: `local-restart:${request.messageId}`,
+          detail,
+          claimMode: 'queued'
+        })
+        deps.pumpOrchestration?.()
+        return receipt
+      }
+    })
+    return restarted.status === 'stopped_and_queued'
+      ? { status: 'restarted' as const, message: '已中断当前轮；消息已进入本轮之后的队列' }
+      : dispatched.steer
   }
 }
 

@@ -17,17 +17,60 @@ export class ScCommandError extends Error {
   constructor(
     message: string,
     readonly code: number | null,
-    readonly interrupted = false
+    readonly interrupted = false,
+    readonly childClosed = false
   ) {
     super(message)
+  }
+}
+
+/**
+ * Cleanup of a cancelled Git write deletes files and refs it started. That may only happen once the
+ * child reported `close`, or when the command never spawned one.
+ */
+export function childClosedOrNotSpawned(error: unknown): boolean {
+  return error instanceof ScCommandError && (error.childClosed || error.message === CANCELLED_BEFORE_START)
+}
+
+export interface ScProcessRuntime {
+  spawnProcess: typeof spawn
+  signalProcess(child: ChildProcess, signal: NodeJS.Signals): void
+  processGroupAlive(child: ChildProcess): boolean
+}
+
+const defaultRuntime: ScProcessRuntime = {
+  spawnProcess: spawn,
+  signalProcess: (child, signal) => {
+    try {
+      if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal)
+      else child.kill(signal)
+    } catch {
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+    }
+  },
+  processGroupAlive: (child) => {
+    if (process.platform === 'win32') return child.exitCode === null && child.signalCode === null
+    if (!child.pid) return false
+    try {
+      process.kill(-child.pid, 0)
+      return true
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+    }
   }
 }
 
 export class ScProcess {
   private readonly children = new Map<ChildProcess, (reason: string) => void>()
   private closed = false
+  private readonly runtime: ScProcessRuntime
 
-  constructor(private readonly environment: () => NodeJS.ProcessEnv = shellEnv) {}
+  constructor(
+    private readonly environment: () => NodeJS.ProcessEnv = shellEnv,
+    runtime: Partial<ScProcessRuntime> = {}
+  ) {
+    this.runtime = { ...defaultRuntime, ...runtime }
+  }
 
   async run(
     command: 'git' | 'gh',
@@ -85,7 +128,7 @@ export class ScProcess {
     const executable = resolveCommandOnPath(command, env.PATH ?? '')
     if (!executable) throw new Error(`${command} 未安装或不在可信 PATH；不会自动安装`)
     return new Promise((resolve, reject) => {
-      const child = spawn(executable, args, {
+      const child = this.runtime.spawnProcess(executable, args, {
         cwd,
         env,
         detached: process.platform !== 'win32',
@@ -95,27 +138,39 @@ export class ScProcess {
       let stderr = Buffer.alloc(0)
       let interruption: string | undefined
       let spawnError: Error | undefined
-      const stop = (reason: string): void => {
-        interruption = reason
-        // Only the live, registered child's own group; never a name-based process search.
-        if (child.exitCode === null && child.signalCode === null) {
-          try {
-            if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL')
-            else child.kill('SIGKILL')
-          } catch {
-            child.kill('SIGKILL')
-          }
-        } else {
-          // A reaped leader cannot prove ownership of a later PID/group. Stop waiting on
-          // inherited pipes, keep the outcome unknown, and never kill by an unverified PID.
-          child.stdout.destroy()
-          child.stderr.destroy()
-          child.stdin.destroy()
+      let forceTimer: NodeJS.Timeout | undefined
+      let childClosed = false
+      const leaderAlive = (): boolean => child.exitCode === null && child.signalCode === null
+      // A reaped leader cannot prove ownership of a later PID or group: stop waiting on inherited
+      // pipes instead of signalling a group this process no longer owns.
+      const releaseStdio = (): void => {
+        child.stdout.destroy()
+        child.stderr.destroy()
+        child.stdin.destroy()
+      }
+      const stop = (reason: string, graceful = false): void => {
+        interruption ??= reason
+        if (childClosed) return
+        // Only the registered child's own process group; never a name-based process search.
+        if (!leaderAlive()) {
+          releaseStdio()
+          return
+        }
+        this.runtime.signalProcess(child, graceful ? 'SIGTERM' : 'SIGKILL')
+        if (graceful && !forceTimer) {
+          forceTimer = setTimeout(() => {
+            if (childClosed) return
+            if (!leaderAlive()) releaseStdio()
+            else if (this.runtime.processGroupAlive(child)) this.runtime.signalProcess(child, 'SIGKILL')
+          }, 1_000)
         }
       }
       this.children.set(child, stop)
       const timer = setTimeout(() => stop('命令超时，执行结果需要核查'), options.timeout ?? 15_000)
-      const onAbort = (): void => stop(CANCELLED_WHILE_RUNNING)
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        stop(CANCELLED_WHILE_RUNNING, true)
+      }
       options.signal?.addEventListener('abort', onAbort, { once: true })
       child.stdout.on('data', (chunk: Buffer) => {
         if (stdout.length + chunk.length > (options.maxBytes ?? 8 * 1024 * 1024))
@@ -132,7 +187,9 @@ export class ScProcess {
         spawnError = error
       })
       child.on('close', (code) => {
+        childClosed = true
         clearTimeout(timer)
+        if (forceTimer) clearTimeout(forceTimer)
         options.signal?.removeEventListener('abort', onAbort)
         this.children.delete(child)
         if (spawnError) reject(spawnError)
@@ -141,7 +198,8 @@ export class ScProcess {
             new ScCommandError(
               interruption ?? (scMessage(stderr.toString('utf8').trim()) || `${command} 退出码 ${code}`),
               code,
-              Boolean(interruption)
+              Boolean(interruption),
+              true
             )
           )
         else {

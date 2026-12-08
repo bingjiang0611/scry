@@ -35,6 +35,24 @@ it('runs a retention pass on demand and logs its outcome', () => {
   })
 })
 
+it('drains durable body erasures during periodic maintenance', () => {
+  withSink((sink) => {
+    const body = sink.bodyStore.prepareBody('x'.repeat(20_000))
+    expect(body.storage).toBe('external')
+    sink.handle.db.prepare('INSERT INTO orch_body_erase (session_key, sha256) VALUES (?, ?)')
+      .run('session-erasure', body.sha256)
+    expect(sink.bodyStore.hasExternalBody(body.sha256)).toBe(true)
+    const maintenance = startOrchestrationMaintenance({ sink, log: () => undefined })
+    try {
+      maintenance.runOnce()
+      expect(sink.bodyStore.hasExternalBody(body.sha256)).toBe(false)
+      expect(sink.handle.db.prepare('SELECT COUNT(*) FROM orch_body_erase').pluck().get()).toBe(0)
+    } finally {
+      maintenance.stop()
+    }
+  })
+})
+
 it('does nothing once the store is closed instead of writing through it', () => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'scry-b2-sched-closed-'))
   const sink = EventSink.open({ userDataDir, fullfsync: false })

@@ -166,6 +166,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
           if (!current?.archivedAt) throw new Error('远程删除只允许已存档会话')
         }
         authorizeArchived()
+        if (actor) runtime.authorizeOrchestrationActor?.(actor)
         return runtime.deleteOneSession!(ref, { confirm: false, notifyFailure: false, authorize: authorizeArchived, ...(actor ? { actor } : {}) })
       }
     } : {}),

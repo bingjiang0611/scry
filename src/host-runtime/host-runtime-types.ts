@@ -57,6 +57,7 @@ export type RemoteHostRuntime = {
   requestRunStop: (runId: string) => boolean
   forkSessionWithAuthority?: (request: DesktopRemoteForkSessionRequest, authorize?: () => void) => Promise<AgentForkSessionResult>
   deleteOneSession?: (request: SessionDeletionRequest, options: DeleteOptions) => Promise<DeleteSessionResult>
+  authorizeOrchestrationActor?: (actor: string) => void
   sessionRefFromRequest?: (value: unknown) => AppSessionRef | null
   changeLegacySessionMetadata?: (
     ref: AppSessionRef,

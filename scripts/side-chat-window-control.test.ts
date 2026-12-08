@@ -1,14 +1,14 @@
-import { watch, readFileSync, writeFileSync, type FSWatcher } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWindowResize } from './side-chat-window-control.mjs'
 
-const fixtures: { root: string; watcher: FSWatcher }[] = []
+const fixtures: { root: string; close: () => void }[] = []
 afterEach(async () => {
-  for (const { root, watcher } of fixtures.splice(0)) {
-    watcher.close()
+  for (const { root, close } of fixtures.splice(0)) {
+    close()
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -16,14 +16,19 @@ afterEach(async () => {
 it.each([true, false])('does not publish a resize before measured narrow=%s commits', async narrow => {
   const root = await mkdtemp(join(tmpdir(), 'scry-window-control-'))
   const path = join(root, 'control.json')
-  // The native controller acknowledges dimensions independently of React's layout state.
-  const watcher = watch(root, (_event, filename) => {
-    if (filename?.toString() !== 'control.json') return
-    const request = JSON.parse(readFileSync(path, 'utf8')) as { seq: number; width: number; height: number }
-    writeFileSync(`${path}.receipt`, JSON.stringify({ seq: request.seq, visible: false,
-      contentSize: [request.width, request.height] }))
-  })
-  fixtures.push({ root, watcher })
+  // The native controller acknowledges dimensions independently of React's layout state. Poll the
+  // real control file because fs.watch may miss the first create event before its backend is ready.
+  let acknowledged = 0
+  const controller = setInterval(() => {
+    try {
+      const request = JSON.parse(readFileSync(path, 'utf8')) as { seq: number; width: number; height: number }
+      if (request.seq === acknowledged) return
+      acknowledged = request.seq
+      writeFileSync(`${path}.receipt`, JSON.stringify({ seq: request.seq, visible: false,
+        contentSize: [request.width, request.height] }))
+    } catch { /* no request yet, or a write is still in progress */ }
+  }, 1)
+  fixtures.push({ root, close: () => clearInterval(controller) })
   let enterLayout!: () => void
   let releaseLayout!: () => void
   const entered = new Promise<void>(resolve => { enterLayout = resolve })

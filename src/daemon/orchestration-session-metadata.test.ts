@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { findNativeSession } from '../host-runtime/orchestration/native-session-lookup'
 import { recordSessionMetadata, type SessionMetadataChange } from './orchestration-session-metadata'
 
 const PEER = `peer:${'b'.repeat(64)}`
@@ -82,7 +83,30 @@ describe('D4: metadata changes are events with the real actor', () => {
     } finally { sink.close() }
   })
 
-  it('does not invent a row for a session the projection does not know', () => {
+  it('registers a catalog row before recording metadata for a session missing from the projection', () => {
+    const userData = mkdtempSync(join(tmpdir(), 'scry-d4-missing-'))
+    dirs.push(userData)
+    const sink = EventSink.open({ userDataDir: userData, authorizedActors: [PEER] })
+    try {
+      const result = recordSessionMetadata(sink, {
+        ...ref,
+        catalogSession: {
+          sessionId: 'native-1', externalSessionId: 'native-1', providerId: 'codex', cwd: '/tmp/ws',
+          runtimeProvider: 'codex_cli', preview: 'before', ts: 1
+        },
+        change: { kind: 'rename', title: 'registered' },
+        actor: PEER
+      }, 1_700_000_002_000)
+      expect(result.status).toBe('recorded')
+      const session = findNativeSession(sink, {
+        sessionId: 'native-1', provider: 'codex', profile: null, cwd: '/tmp/ws'
+      })
+      expect(session).toMatchObject({ title: 'registered', catalog: { nativeSessionId: 'native-1' } })
+      expect(sink.listEvents().map((event) => event.type)).toEqual(['session.discovered', 'session.renamed'])
+    } finally { sink.close() }
+  })
+
+  it('does not invent a row without a matching catalog session', () => {
     const sink = sinkWithSession()
     try {
       const result = recordSessionMetadata(sink, {

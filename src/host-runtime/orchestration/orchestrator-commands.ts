@@ -114,7 +114,8 @@ export interface RunQueueSteerPayload {
 export interface RunQueueSteerResultPayload {
   runId: string
   messageId: string
-  outcome: 'accepted' | 'rejected' | 'unknown'
+  liveRunId?: string
+  outcome: 'accepted' | 'consumed' | 'rejected' | 'unknown'
   reason?: string
 }
 
@@ -229,6 +230,14 @@ export interface SessionTogglePayload {
   sessionKey: string
 }
 
+export interface SessionDeletePayload {
+  sessionKey: string
+  cwd: string
+  unboundRunIds?: string[]
+  nativeIdentity?: string
+  nativeSource?: string
+}
+
 export interface SessionForkPayload {
   sessionKey: string
   conversationId?: string | null
@@ -327,6 +336,7 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'session.unpin'; payload: SessionTogglePayload })
   | (BaseCommand & { type: 'session.archive'; payload: SessionTogglePayload })
   | (BaseCommand & { type: 'session.restore'; payload: SessionTogglePayload })
+  | (BaseCommand & { type: 'session.delete'; payload: SessionDeletePayload })
   | (BaseCommand & { type: 'session.fork'; payload: SessionForkPayload })
   | (BaseCommand & { type: 'session.discover'; payload: SessionDiscoverPayload })
   | (BaseCommand & { type: 'session.withdraw'; payload: { sessionKey: string } })
