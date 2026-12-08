@@ -18,6 +18,23 @@ function normalize(identity: NativeIdentityKey): { provider: string; profile: st
 }
 
 /**
+ * C4: a conversation can own several native identities, but only one is the session the host
+ * resumes. Setting it is idempotent, so replaying a projection converges on the same row.
+ */
+function markCurrentBinding(
+  db: Database.Database,
+  sessionKey: string,
+  identity: { provider: string; profile: string; cwd: string; nativeId: string }
+): void {
+  db.prepare('UPDATE orch_binding SET is_current = 0 WHERE session_key = ? AND is_current = 1')
+    .run(sessionKey)
+  db.prepare(
+    `UPDATE orch_binding SET is_current = 1
+     WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ?`
+  ).run(identity.provider, identity.profile, identity.cwd, identity.nativeId)
+}
+
+/**
  * B3: records `(provider, profile, cwd, native_id) -> session_key`. Re-binding the same pair is
  * idempotent; binding the same identity to a different key is a conflict, never a silent reassign.
  */
@@ -54,6 +71,7 @@ export function bindNativeSession(
       error instanceof Error ? error.message : String(error)
     )
   }
+  markCurrentBinding(db, sessionKey, { provider, profile, cwd, nativeId })
   return sessionKey
 }
 
@@ -157,26 +175,27 @@ export function projectSessionBinding(
   const provider = input.provider ?? 'legacy_unknown'
   const profile = input.profile ?? ''
   const cwd = input.cwd ?? ''
-  const existing = db.prepare('SELECT native_id, deleted_at FROM orch_binding WHERE session_key = ?')
-    .get(input.sessionKey) as { native_id: string; deleted_at: number | null } | undefined
-  if (existing) {
-    // C4: the conversation reopened in a new native session. Its binding follows the live session
-    // instead of pinning the row to an identity that can no longer be resumed.
-    if (existing.native_id === nativeId || existing.deleted_at !== null) return
-    const taken = db.prepare(
-      'SELECT 1 FROM orch_binding WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? LIMIT 1'
-    ).get(provider, profile, cwd, nativeId)
-    if (taken) return
-    db.prepare('UPDATE orch_binding SET native_id = ?, provider = ?, profile = ?, cwd = ?, created_at = ? WHERE session_key = ?')
-      .run(nativeId, provider, profile, cwd, input.at, input.sessionKey)
-    // The old identity could not be resumed, so a cursor claiming it already synced history would
-    // let a later handoff to that identity skip it. The live session records its own cursor.
-    db.prepare('DELETE FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?')
-      .run(provider, existing.native_id)
-    return
-  }
+  const rows = db.prepare(
+    'SELECT provider, native_id, deleted_at, is_current FROM orch_binding WHERE session_key = ?'
+  ).all(input.sessionKey) as Array<{ provider: string; native_id: string; deleted_at: number | null; is_current: number }>
+  // A tombstoned conversation stays tombstoned; a fresh identity must not revive it.
+  if (rows.some((row) => row.deleted_at !== null)) return
+  const current = rows.find((row) => row.is_current === 1)
+  if (current?.native_id === nativeId) return
+  const taken = db.prepare(
+    'SELECT 1 FROM orch_binding WHERE provider = ? AND profile = ? AND cwd = ? AND native_id = ? LIMIT 1'
+  ).get(provider, profile, cwd, nativeId)
+  if (taken) return
+  // C4: the conversation reopened in a new native session. The old identity stays bound to this
+  // conversation so a scan of its transcript resolves here and a delete tombstones it too.
   db.prepare(
     `INSERT OR IGNORE INTO orch_binding (provider, profile, cwd, native_id, session_key, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(provider, profile, cwd, nativeId, input.sessionKey, input.at)
+  markCurrentBinding(db, input.sessionKey, { provider, profile, cwd, nativeId })
+  if (!current) return
+  // The old identity could not be resumed, so a cursor claiming it already synced history would
+  // let a later handoff to that identity skip it. The live session records its own cursor.
+  db.prepare('DELETE FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?')
+    .run(current.provider, current.native_id)
 }

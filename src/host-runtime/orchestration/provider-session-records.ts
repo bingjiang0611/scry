@@ -135,7 +135,7 @@ export function readBoundNativeSession(
 ): { provider: string; nativeSessionId: string } | undefined {
   const rows = db.prepare(
     `SELECT provider, native_id FROM orch_binding
-     WHERE session_key = ? AND deleted_at IS NULL AND native_id <> session_key
+     WHERE session_key = ? AND is_current = 1 AND deleted_at IS NULL AND native_id <> session_key
      LIMIT 2`
   ).all(sessionKey) as Array<{ provider: string; native_id: string }>
   if (rows.length !== 1) return undefined
