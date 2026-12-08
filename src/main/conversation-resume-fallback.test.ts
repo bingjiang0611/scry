@@ -109,7 +109,9 @@ describe('C4: a failed resume opens one fresh session and hands the conversation
           await managed.onTerminal({
             status: 'failed',
             finalItems: [],
-            receipt: { contextHash: null, status: 'not_sent', reason: `${PROVIDER_RESUME_FAILURE}: thread not found: native-b` }
+            // A real adapter refuses in its own words; only the settlement adds the fixed code.
+            receipt: { contextHash: null, status: 'not_sent', reason: 'thread not found: native-b' },
+            failureReason: `${PROVIDER_RESUME_FAILURE}: thread not found: native-b`
           })
         } else {
           // The answer is archived under this run, so a later handoff can read what it said.

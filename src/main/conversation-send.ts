@@ -163,9 +163,12 @@ export async function sendConversationMessage(
     // classifier names as a resume failure. A Provider that throws before it can claim or refuse
     // the input leaves no receipt at all, so its own failure text is what carries the reason here.
     const notSent = terminal.receipt?.status === 'not_sent' || (!terminal.receipt && !dispatched)
-    const detail = terminal.receipt?.status === 'not_sent'
-      ? terminal.receipt.reason
-      : notSent ? terminal.failureReason : undefined
+    // A real adapter refuses in its own words, so the receipt carries raw text; the settlement puts
+    // the fixed code on `failureReason`. Read the coded text first or the decision never sees it.
+    const detail = notSent
+      ? terminal.failureReason ??
+        (terminal.receipt?.status === 'not_sent' ? terminal.receipt.reason : undefined)
+      : undefined
     const decision = decideResumeFallback({
       providerId: request.providerId,
       resumeSessionId: begun.turn.resumeSessionId,

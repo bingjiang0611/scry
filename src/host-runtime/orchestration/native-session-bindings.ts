@@ -171,7 +171,8 @@ export function projectSessionBinding(
       .run(nativeId, provider, profile, cwd, input.at, input.sessionKey)
     // The old identity could not be resumed, so a cursor claiming it already synced history would
     // let a later handoff to that identity skip it. The live session records its own cursor.
-    db.prepare('DELETE FROM orch_handoff_cursor WHERE native_session_id = ?').run(existing.native_id)
+    db.prepare('DELETE FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?')
+      .run(provider, existing.native_id)
     return
   }
   db.prepare(

@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { ProviderBackgroundLostRecord, ProviderSessionReleaseReason } from '../../host-runtime/provider-sessions/session-registry'
 import { decideResumeFallback } from '../conversation-resume-fallback'
+import { withResumeFailureCode } from './provider-resume-failure'
 import { INPUT_NOT_ATTEMPTED_REASON } from './historical-input'
 
 /**
@@ -73,7 +74,9 @@ function removeSessionFiles(codexHome: string, nativeSessionId: string): number 
     for (const name of names) {
       const path = join(dir, name)
       if (statSync(path).isDirectory()) walk(path)
-      else if (name.includes(nativeSessionId)) found.push(path)
+      // Rollout files are named after the session while the id under test is the thread, so the
+      // content decides; the name check keeps the cheap case first.
+      else if (name.includes(nativeSessionId) || readFileSync(path, 'utf8').includes(nativeSessionId)) found.push(path)
     }
   }
   walk(root)
@@ -165,7 +168,8 @@ live('Codex session layer against the real CLI', () => {
       expect(second.text).toContain('LIVE_TWO')
       expect(second.nativeSessionId).toBe(first.nativeSessionId)
       expect(livePids().sort()).toEqual(pidsAfterFirst.sort())
-      expect(native.filter((id) => id === first.nativeSessionId).length).toBe(1)
+      // One thread, whatever number of load callbacks the process reports it through.
+      expect([...new Set(native)]).toEqual([first.nativeSessionId])
       expect(opened).toHaveLength(1)
 
       // G4: two minutes of no activity really ends the process.
@@ -203,8 +207,14 @@ live('Codex session layer against the real CLI', () => {
     // that is exactly the detail the host decides the fallback from.
     expect(result.failure).toBeInstanceOf(Error)
     expect(result.failure?.message).not.toBe(INPUT_NOT_ATTEMPTED_REASON)
+    // Rewording cannot decide anything: the words alone must not fall back.
     expect(decideResumeFallback({
       providerId: 'codex', resumeSessionId: missing, alreadyFallback: false, detail: result.failure?.message
+    }).fallback).toBe(false)
+    // The settlement boundary turns those words into the fixed code, and that code does.
+    expect(decideResumeFallback({
+      providerId: 'codex', resumeSessionId: missing, alreadyFallback: false,
+      detail: withResumeFailureCode('codex', result.failure?.message ?? '')
     }).fallback).toBe(true)
     await adapter.dispose?.()
   }, 5 * 60_000)
@@ -233,8 +243,10 @@ live('Codex session layer against the real CLI', () => {
     })
     expect(lost.failure).toBeInstanceOf(Error)
     expect(lost.failure?.message).not.toBe(INPUT_NOT_ATTEMPTED_REASON)
+    // The file is gone, so the retry must happen: the code comes from the same boundary the host uses.
     expect(decideResumeFallback({
-      providerId: 'codex', resumeSessionId: nativeSessionId!, alreadyFallback: false, detail: lost.failure?.message
+      providerId: 'codex', resumeSessionId: nativeSessionId!, alreadyFallback: false,
+      detail: withResumeFailureCode('codex', lost.failure?.message ?? '')
     }).fallback).toBe(true)
 
     // The retry the host makes: no resume, the conversation handed over once.

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -27,7 +27,8 @@ function liveHome(): { home: string; configDir: string } {
   mkdirSync(configDir, { recursive: true })
   for (const name of ['.auth', 'installation_id', 'settings.json', 'state.json', 'umid-cache.json']) {
     const source = join(userInfo().homedir, '.qoder', name)
-    if (existsSync(source)) copyFileSync(source, join(configDir, name))
+    // `.auth` is a directory of login material; the rest are single files.
+    if (existsSync(source)) cpSync(source, join(configDir, name), { recursive: true })
   }
   return { home, configDir }
 }
@@ -167,8 +168,10 @@ live('Qoder session layer against the real CLI', () => {
     expect(lost.failure).toBeInstanceOf(Error)
     const reason = lost.failure?.message ?? ''
     const { decideResumeFallback } = await import('../conversation-resume-fallback')
+    const { withResumeFailureCode } = await import('./provider-resume-failure')
     expect(decideResumeFallback({
-      providerId: 'qoder', resumeSessionId: missing, alreadyFallback: false, detail: reason
+      providerId: 'qoder', resumeSessionId: missing, alreadyFallback: false,
+      detail: withResumeFailureCode('qoder', reason)
     }).fallback).toBe(true)
 
     const handoff = '用户: Reply with exactly QODER_ONE and nothing else.\n助手: QODER_ONE'
