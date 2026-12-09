@@ -1,6 +1,11 @@
+/* 触发器与它旁边的管理入口排在同一行：块级布局会把「Agent 管理」挤到下一行，
+   composer 底栏因此多出一排只放一个图标的空行。 */
 .wdpick,
 .clipick {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 .wdbtn,
 .clibtn {
@@ -25,7 +30,10 @@
   left: 0;
   padding: var(--space-2);
 }
-.agent-management { position: relative; }
+.agent-management {
+  position: relative;
+  display: inline-flex;
+}
 .workdir-value, .location-machine-select { display: grid; gap: 4px; padding: 4px 8px; }
 .workdir-value select, .location-machine-select select { min-width: 0; max-width: 100%; }
 .workdir-recent-actions > summary { padding: 8px; cursor: pointer; }
@@ -148,19 +156,24 @@
 .agent-option-pick {
   padding-right: 40px;
 }
+/* Profile 名称和版本读作一行：「名称 · 版本」，与 Provider 行保持 32px 同一节奏。 */
 .agent-option-copy {
   min-width: 0;
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
   text-align: left;
 }
 .agent-option-copy b,
 .agent-option-copy small {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .agent-option-copy b {
+  flex: 0 1 auto;
   color: var(--fg);
   font: var(--weight-semibold) var(--text-sm)/1.2 var(--font-ui);
 }
