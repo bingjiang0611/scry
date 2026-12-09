@@ -4,73 +4,71 @@
 
 主报告见 [W28-C.md](W28-C.md)；逐项细节见 [W28-C-evidence.md](W28-C-evidence.md)。
 
-第三轮按维护者定的顺序在 `exec/W28-C` 上自己做：先 `git merge --no-edit origin/exec/W28-A`，再
-`git merge --no-edit origin/exec/W28-B`，不 rebase、不推送对方分支。合并都在本分支完成，结果就是本 PR 的历史。
+A（`#286`）与 B（`#289`）已进 main，但都是 **squash 合入**，原提交不在 main 上；直接 `git merge origin/main` 会产生一百多处
+冲突。第四轮改为合维护者补在 `exec/W25` 上的同步提交 `610c80f3`：父提交含 main、`exec/W28-B` 与上一次同步 `97db5080`，
+**树与 main 完全一致**（两边树都是 `490c7361`）。
+
+开工前核对（不成立就停）：`git rev-parse origin/exec/W25` = `610c80f32bd7959b44df992cd8c38828d0d1d67f`；
+`git merge-base --is-ancestor origin/main origin/exec/W25` 通过。
 
 | 合并 | 提交 | 冲突 |
 |---|---|---|
-| A `72872187` | `e63da39d` | `schema.ts`、`orchestrator.ts`、`orchestration-catalog-scan.test.ts` |
-| B `da7e8621`（已含 A） | `981b1780`、`e3734767` | `schema.ts`、`codex-client-pool.ts`、`ChatTurnAssistant.test.tsx` |
+| `origin/exec/W25`（`610c80f3`，树=main） | `941c9b9f` | 只有 `schema.ts` |
 
-第二轮曾在一个独立 worktree（`~/work/scry-W28-integrate`，**未推送**）里从 `exec/W25` 起依次合并三路做过一次预检；
-那次的结论仍然成立，但它早于本路最后两次 Codex 改动，所以本轮重做，并把每一处冲突重新处理一遍。
+第三轮曾在 `exec/W28-C` 上直接合并过 A、B 的原分支（`e63da39d`、`981b1780`、`e3734767`），那段历史仍在，结果也仍在树上；
+第四轮把 main 的最终状态接了进来，A、B 之后各自的改动随之生效。
 
-## 冲突与处理
+## 冲突处理：`schema.ts` 迁移号从 V20 移到 V22
 
-| 冲突 | 处理 |
+只有一处冲突，与维护者预告一致。B 的第三轮（`12861180`）新增 V21：重建 `orch_binding`（去掉 `UNIQUE(session_key)`、
+加 `is_current`），并把 V20 留成空数组。本路的 `discarded_at` **不能**继续用 V20——B 先发布，任何被 main 打开过的库
+都是 `user_version = 21`，V20 的语句永远不会再跑，列就缺了。最终：
+
+| 版本 | 内容 |
 |---|---|
-| `schema.ts` 迁移撞号 | A 占 `ORCH_DDL_V19`（`orch_provider_session.generation`）。实测 **B 也占 V19**（同一个 B 版本里 generation 已从 A 带回），所以本路的 `discarded_at` 排到 `ORCH_DDL_V20`，`ORCHESTRATION_SCHEMA_VERSION` 19 → 20 |
-| `orchestrator.ts` import 段 | 两边都保留：A 的 `decideSessionMetadata` 与本路 `decideRunRewind` 是不同命令 |
-| `ChatTurnAssistant.test.tsx` 测试块 | 两边都保留（A 的 resume fallback 说明 + 本路的倒回入口三条），`copy` 与 `rollback-copy` 两个 import 合并 |
-| `daemon/orchestration-catalog-scan.test.ts` 用例块 | A 把这组 `it.each` 迁到 `orchestration-catalog-scan-ordinal.test.ts`；本路取 A 的结构，删掉原文件的重复副本，并把 v5 降级 SQL 换成 `orchestration-v5-downgrade.ts`（含 `discarded_at`），否则 `v5 upgrade`/`v5 pruned` 两态会因重复列失败 |
-| **`codex-client-pool.ts`（本轮关键）** | 见下一节 |
-| 发送请求契约 `confirmFresh` | B 删掉了该字段（改为自动开新会话）。本路在 `host-process-handoff-cursor.test.ts` 与冒烟脚本里的两处发送字段一并删掉；B 的 `da7e8621` 自己也改了同一处用例，合并后只有一份 |
+| `V19` | B 的 `orch_provider_session.generation` |
+| `V20` | 空数组，永久空号；注释写明「曾预留给 W28-C，B 先发布后不能再用，见 V22」 |
+| `V21` | B 的 `orch_binding` 重建，逐字节取自 `origin/exec/W25` |
+| `V22` | `ALTER TABLE orch_p_turn ADD COLUMN discarded_at INTEGER` |
 
-## `codex-client-pool.ts`：把倒回接到 B 的注册表
+`ORCHESTRATION_SCHEMA_VERSION = 22`；`ORCHESTRATION_MIGRATIONS` 末尾依次 V19、V20、V21、V22。迁移运行器按数组下标取版本
+（`migrations[version]`），所以 main 的 21 号库只会跑 `migrations[21] = V22`。
 
-本路的 `requestOnOwnedThread` 原来用 `clientActivity` / `clientLastUsed` / `scheduleClientShutdown` 自己数活动；
-B 把这些换成了 `ProviderSessionRegistry`，这份代码合并后**编译不过**（`clientLastUsed` 已不存在）。按注册表重写：
+机械核对：main 21 条、本路 22 条；除 V20→V22 搬家外上游每条声明逐字节相同，没有丢语句。手写 DDL 与降级：`orch_binding`
+由 `ORCH_DDL_V7` 的 `CREATE TABLE IF NOT EXISTS` 建立，所以 `ORCHESTRATION_V5_DOWNGRADE` 先 `DROP TABLE orch_binding` 后
+重跑仍能得到 V21 的源表；`orch_p_turn.discarded_at` 仍在降级里删掉；`host-process-handoff-cursor.test.ts` 的绑定表自带
+`is_current`。`codex-client-pool.ts` 与 B registry 的接法未受影响（见下）。
 
-- **找持有者**：先看池内已知的加载状态（`hasLoadedThread`），没命中再向各 client 发 `thread/read`
-  确认线程状态并跳过 `notLoaded`；这就是「Codex 拒绝第二个 writer」那条限制的落点。
-- **回退期间占住会话**：`registry.begin(entry)` 把会话标成忙并清掉空闲计时器，空闲释放不会在回退中途关掉进程。
-- **结束后重新计时**：`registry.settle(entry, { reusable: true })` 是池里「一轮结束」的同一条路径，空闲窗口从回退
-  结束那一刻重新开始。
-- `recordNativeSession` 改用 `registry.noteNativeSessionId(entry, threadId)`，与 B 的记录口径一致。
+## `is_current` 语义：倒回与交接游标取当前原生 id
 
-测试（`src/main/providers/codex-client-pool.test.ts`）：`G6: keeps the session alive while a rewind runs on it, then
-restarts the idle clock`。先让上一轮结束（空闲计时已开始），再发起回退，把时钟推过空闲时限：进程仍在；回退结束后
-再推 1 秒才收到 `idle` 释放。**负向对照**：把 `registry.begin` 去掉（只用 settle）→ 红，`['idle']` 提前出现。
+B 的 C4 让一个对话拥有多个原生 id，`is_current = 1` 指明宿主续接哪个，旧行留着供扫描与墓碑使用。本路原来按 App 账本的
+`binding.nativeSessionId` 取 id，账本里可能还是上一次倒回前的旧 id。现在 `planNativeRewind` 与
+`correctSessionHandoffCursor` 都先读 `readBoundNativeSession`（`is_current = 1 AND deleted_at IS NULL AND native_id <>
+session_key`，多于一行不猜），账本与 catalog 只作回退。同样的 id 依次用于归档读、Provider 请求、归档丢弃与游标校正，
+一次倒回只有一个 id。
 
-## 真实 Provider：回退走的是注册表里同一个会话
+用例从 daemon 入口 `requestNativeRewind` 进（`rewind-native.test.ts`）：先绑 `native-1`，再绑 `native-2` 让 `is_current`
+翻到新 id（账本仍写旧 id），倒回后 Provider 收到 `native-2`、游标落在 `native-2`、旧 id 的游标为空。**负向对照**：只回退
+这两处取 id 的实现 → 红为 `expected { externalSessionId: 'native-1', …(3) } to match object { externalSessionId: 'native-2' }`。
 
-`node scripts/rewind-provider-smoke.mjs`（临时 HOME、临时 userData、临时 Git 工作区）：
+## `codex-client-pool.ts`：倒回接在 B 的注册表上（第三轮，仍然有效）
 
-- 两轮真实 Codex 对话结算 → 真实界面入口倒回 → 回执「已倒回」→ 被丢弃轮次从 App 读数消失 → 下一轮结算，
-  序号 1、3；
-- 倒回后让 Provider 自己写 `answer.txt`：它写 `NONE`，不再认 `ALPHA-7781`；
-- **同一进程证据**：宿主停止后用同一构建只读读库，`orch_provider_session` 里承载该原生会话的行只有一条，
-  `opened_at` 早于点击倒回的时间点、`released_at` 为 NULL。换一个进程会另写一行，或在同一行上把 `opened_at` 推后。
+- **找持有者**：先看池内加载状态（`hasLoadedThread`），未命中再向各 client 发 `thread/read` 确认并跳过 `notLoaded`。
+- **回退期间占住会话**：`registry.begin(entry)` 标忙并清空闲计时器，空闲释放不会在回退中途关进程。
+- **结束后重新计时**：`registry.settle(entry, { reusable: true })`，空闲窗口从回退结束那一刻重新开始。
+- `recordNativeSession` 改用 `registry.noteNativeSessionId`，与 B 的记录口径一致；`settle` 有身份守卫，`release` 有
+  generation 守卫。
 
-宿主以 `locking_mode=EXCLUSIVE` 打开数据库，第二个连接读不到运行中的库（实测 `database is locked`），所以这条
-证据在停止之后取，不在回退中途取。
+测试 `src/main/providers/codex-client-pool.test.ts` › `G6: keeps the session alive while a rewind runs on it, then restarts
+the idle clock`；去掉 `registry.begin` 即红（`['idle']` 提前出现）。
 
-## 集成后验收（全部在合并树上）
+## 合并后验收
 
-| 命令 | 结果 |
-|---|---|
-| `npm run typecheck` | 通过 |
-| `node --experimental-strip-types scripts/main-import-boundary.mjs --strict` | `reachable=192`，未增加 |
-| IPC 矩阵 `--write` | 无 diff（本路没有新增通道）；矩阵测试在全量 vitest 内通过 |
-| 全量 `npx vitest run` | **7207 通过 / 9 跳过** |
-| `npm run test:shell` | PASS |
-| `npm run design:audit` | `no findings` |
-| `npm run check:source-comments -- --base origin/exec/W25` | 通过 |
-| 开发版三分片 `--dev` / `--dev-files-only` / `--dev-steer-only` | 全部 exit 0 |
-| `npm run pack:artifact`（含 `npm test`、electron-rebuild、electron-builder、`check:packaged-app`、`smoke:electron`） | exit 0 |
-| `swift test --package-path experiments/remote-g0/swift` | 122/122 |
-| `xcodebuild -scheme ScryRemote -sdk iphonesimulator build` | `BUILD SUCCEEDED` |
-| 真实 Codex 倒回 | `REWIND_SMOKE=passed`，`sameProcessForRewind: true` |
+详细表与失败处理见 [W28-C.md](W28-C.md#全量验收最终-sha)。要点：`typecheck` 通过、`main-import-boundary --strict`
+`reachable=192`、IPC 矩阵 200 通道重生成无 diff、全量 vitest **7250 通过 / 11 跳过**、`test:shell` PASS、
+`design:audit` 无发现、`swift test` 122/0、`xcodebuild` `BUILD SUCCEEDED`、真实 Codex `REWIND_SMOKE=passed`
+（`sameProcessForRewind: true`）。
 
-顺序按任务单：先 electron-rebuild 打包与冒烟，再 `npm rebuild better-sqlite3 node-pty` 后跑全量 vitest。合并树上一遍
-就全绿，没有需要重跑的用例。
+两项未过，都在报告里写明原因：`pack:artifact` 因 SSH 会话拿不到登录钥匙串卡在 `codesign`
+（`errSecInternalComponent`，证书本身在），`smoke:electron` 因此未跑；开发版 `--dev` 与 `--dev-steer-only` 在
+`origin/main` `81eae4e4` 上用其自身构建复现同样两条失败，属既有红灯。
