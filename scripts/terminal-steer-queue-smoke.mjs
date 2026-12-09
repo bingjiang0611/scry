@@ -13,13 +13,22 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
     check()
   })`)
   const click = async selector => {
-    const point = await evaluate(`(() => {
-      const node = document.querySelector(${JSON.stringify(selector)})
-      if (!node || node.disabled) throw new Error('Missing or disabled control: ' + ${JSON.stringify(selector)})
-      const box = node.getBoundingClientRect()
-      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-      if (!node.contains(document.elementFromPoint(point.x, point.y))) throw new Error('Control occluded')
-      return point
+    // Entrance motion eases blocks open over --duration-md, so a control can exist before it is
+    // hittable. Keep failing when it never becomes hittable, but do not click mid-animation.
+    const point = await evaluate(`(async () => {
+      const deadline = Date.now() + 4_000
+      let hit = null
+      for (;;) {
+        const node = document.querySelector(${JSON.stringify(selector)})
+        if (node && !node.disabled) {
+          const box = node.getBoundingClientRect()
+          const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+          hit = document.elementFromPoint(point.x, point.y)
+          if (node.contains(hit)) return point
+        } else hit = null
+        if (Date.now() > deadline) throw new Error('Missing, disabled or occluded control: ' + ${JSON.stringify(selector)} + ' hit=' + (hit ? hit.tagName + '.' + hit.className : 'none'))
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      }
     })()`)
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })

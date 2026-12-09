@@ -30,8 +30,9 @@ export async function exerciseRecording(smokeContext) {
     let terminalTab = [...queryAll('.surface-tab-activate')].find((node) => node.textContent.includes('终端'))
     if (!terminalTab) {
       query('button[aria-label="添加 Surface"]')?.click()
-      await waitFor(() => [...queryAll('[role="menuitem"]')].some((node) => node.textContent?.trim().startsWith('终端')))
-      ;[...queryAll('[role="menuitem"]')].find((node) => node.textContent?.trim().startsWith('终端'))?.click()
+      // The surface menu renders through OverlayPortal, outside the current session surface.
+      await waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].some((node) => node.textContent?.trim().startsWith('终端')))
+      ;[...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent?.trim().startsWith('终端'))?.click()
     } else terminalTab.click()
     const button = (label) => query('button[aria-label="' + label + '"]')
     await waitFor(() => query('.terminal-pane:not([hidden]) .terminal-xterm')?.clientWidth > 0)
