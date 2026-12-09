@@ -252,6 +252,19 @@ export interface DesktopRemoteRunStatus {
   workspaceProgress?: WorkspacePrepareProgress
   changed?: boolean
 }
+export interface DesktopRemoteQueueRow {
+  runId: string
+  sessionKey?: string | null
+  lifecycle: string
+  queuePosition?: number | null
+  queueHeld?: boolean
+  intentSeq: number
+  promptPreview?: string | null
+  origin?: string | null
+}
+export interface DesktopRemoteQueue {
+  rows: DesktopRemoteQueueRow[]
+}
 export interface DesktopRemoteLiveRun {
   runId: string
   origin: 'remote' | 'mac'
@@ -309,6 +322,7 @@ export interface DesktopRemoteAPI {
   resolveIntent(connectionId: string, intentId: string): Promise<DesktopRemoteIntent>
   runStatus(connectionId: string, runId: string): Promise<DesktopRemoteRunStatus>
   liveRun(connectionId: string, context: DesktopRemoteContext): Promise<DesktopRemoteLiveRun | null>
+  queue(connectionId: string, context: DesktopRemoteContext): Promise<DesktopRemoteQueue>
   stop(connectionId: string, runId: string): Promise<void>
   answer(connectionId: string, runId: string, response: AgentQuestionResponse): Promise<void>
   // P8 machine management: the target's own resource summary (remote scope only).

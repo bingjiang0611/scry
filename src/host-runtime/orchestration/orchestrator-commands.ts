@@ -127,6 +127,29 @@ export interface RunQueueEditPayload {
   intentDetailSha256?: string
 }
 
+/** G6: a user asked to discard this turn and every later one in the session. */
+/**
+ * G6: 倒回对话 is two recorded steps when the Provider keeps its own conversation.
+ * - the first names the native boundary: the decision enqueues `provider.thread.rollback` and writes
+ *   nothing else, so a Provider that cannot revert leaves the conversation exactly as it was;
+ * - `applied` is the effect's own report after the Provider agreed: only then do the discarded turns
+ *   and runs move. A payload with neither form is the no-native path and applies immediately.
+ */
+export interface RunRewindPayload {
+  runId: string
+  /** The Provider-side boundary. `discardedTurns` is the fallback when no native turn id is known. */
+  native?: { keptNativeTurnId?: string; discardedTurns: number; provider: string; externalSessionId: string }
+  /**
+   * The caller runs the Provider call itself because no dispatcher will claim an effect here. The
+   * request is still recorded; nothing is queued that nobody would ever pick up.
+   */
+  inline?: true
+  /** The Provider agreed; this is the pass that discards. */
+  applied?: true
+  /** The Provider refused or could not revert: nothing is discarded and this is the only record. */
+  failed?: string
+}
+
 /** D5: a user asked to put the worktree back to a captured checkpoint. */
 export interface RunRollbackPayload {
   runId: string
@@ -297,6 +320,7 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'run.checkpoint'; payload: RunCheckpointPayload })
   | (BaseCommand & { type: 'run.checkpoint_forgotten'; payload: RunCheckpointForgottenPayload })
   | (BaseCommand & { type: 'run.rollback'; payload: RunRollbackPayload })
+  | (BaseCommand & { type: 'run.rewind'; payload: RunRewindPayload })
   | (BaseCommand & { type: 'run.release_queue'; payload: RunReleaseQueuePayload })
   | (BaseCommand & { type: 'run.queue_reorder'; payload: RunQueueReorderPayload })
   | (BaseCommand & { type: 'run.queue_edit'; payload: RunQueueEditPayload })

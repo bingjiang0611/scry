@@ -171,12 +171,15 @@ describe('DesktopRemoteClient over real host TLS', () => {
         } finally {
           archiveClock.mockRestore()
         }
+        // D6/G7: the newest page is bounded by 1 MiB, so the oversized turn is the page and the two
+        // turns before it come from the next older read. The oversized turn itself still arrives whole.
         const history = await client.history(pending.connection.id, context)
-        expect(history.turns.map(turn => turn.userText)).toEqual(['prompt 1', 'prompt 2'])
-        expect(history.turns[1].items[0].text).toBe(text)
+        expect(history.turns.map(turn => turn.userText)).toEqual(['prompt 2'])
+        expect(history.turns[0].items[0].text).toBe(text)
         expect(history.hasOlder).toBe(true)
+        expect(history.before).toBe(2)
         const older = await client.history(pending.connection.id, context, history.before, history.snapshot)
-        expect(older.turns.map(turn => turn.userText)).toEqual(['prompt 0'])
+        expect(older.turns.map(turn => turn.userText)).toEqual(['prompt 0', 'prompt 1'])
         expect(older.hasOlder).toBe(false)
       }
       await expect(client.trace(pending.connection.id, { cwd: '/workspace', providerId: 'claude' }, 'run-real-1')).resolves.toBeNull()

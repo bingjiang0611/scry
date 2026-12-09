@@ -6,7 +6,8 @@ import { WorktreeSetupCard } from '../WorktreeSetupCard'
 import type { ChatViewProps } from './types'
 
 type TranscriptProps = Pick<ChatViewProps, 'turns' | 'selectedId' | 'focusedTurnRunId' | 'onTurnRef' | 'onSelect' |
-  'onOpenDiff' | 'onForkTurn' | 'forkableRunIds' | 'pendingQuestions' | 'onAnswerQuestion' | 'workspaceSetup'> & {
+  'onOpenDiff' | 'onForkTurn' | 'forkableRunIds' | 'pendingQuestions' | 'onAnswerQuestion' | 'workspaceSetup' |
+  'rewindAvailable' | 'rewindRunIds' | 'rewindBusy'> & {
   remote?: boolean
   liveRunId?: string | null
   completedLiveRunId?: string | null
@@ -75,6 +76,7 @@ export const ChatTranscriptTurns = memo(function ChatTranscriptTurns({ turns, fo
 const TranscriptTurn = memo(function TranscriptTurn({
   turn, index, total, windowed, initiallyVisible, focused, observeVisibility, observeSelection,
   selectedId, onTurnRef, onSelect, onOpenDiff, onForkTurn, forkableRunIds, pendingQuestions = [], onAnswerQuestion, remote = false,
+  rewindAvailable = false, rewindRunIds, rewindBusy = false,
   liveRunId, completedLiveRunId, liveArrivalResetKey, workspaceSetup
 }: Omit<TranscriptProps, 'turns' | 'focusedTurnRunId'> & {
   turn: Turn; index: number; total: number; windowed: boolean; initiallyVisible: boolean; focused: boolean
@@ -186,6 +188,7 @@ const TranscriptTurn = memo(function TranscriptTurn({
       ) : (
         <AssistantTurn turn={turn} selectedId={selectedId} onSelect={onSelect} onOpenDiff={onOpenDiff}
           onForkTurn={!forkableRunIds || forkableRunIds.has(turn.runId) ? onForkTurn : undefined} pendingQuestions={pendingQuestions} onAnswerQuestion={onAnswerQuestion} remote={remote}
+          rewindAvailable={rewindAvailable && (!rewindRunIds || rewindRunIds.has(turn.runId))} rewindBusy={rewindBusy}
           liveArrivalEligible={turn.runId === liveRunId}
           footerArrivalEligible={turn.runId === liveRunId || turn.runId === completedLiveRunId} liveArrivalResetKey={liveArrivalResetKey} />
       )}

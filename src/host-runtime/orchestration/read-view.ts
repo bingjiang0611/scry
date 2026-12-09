@@ -1,6 +1,7 @@
 import type { EventSinkStatements } from './event-sink-statements'
 import {
   listQueuedRunsRaw,
+  listSessionRunsAfterRaw,
   listNonTerminalChildRunsBySessionRaw,
   listNonTerminalChildRunsRaw,
   readInteractionRaw,
@@ -42,6 +43,7 @@ export function createOrchestratorReadView(input: OrchestratorReadViewInput): Or
     nextQueuePosition: (sessionKey) =>
       Number((stmts.nextQueuePosition.get(sessionKey) as { next_position?: number } | undefined)?.next_position ?? 1),
     listQueuedRuns: (sessionKey) => listQueuedRunsRaw(stmts, sessionKey),
+    listSessionRunsAfter: (sessionKey, intentSeq) => listSessionRunsAfterRaw(stmts, sessionKey, intentSeq),
     activeRunCount: () => (stmts.activeRunCount.get() as { count: number }).count,
     maxActiveRuns: () => input.maxActiveRuns,
     isProviderAuthenticating: (provider, profile) => input.isProviderAuthenticating(provider, profile)

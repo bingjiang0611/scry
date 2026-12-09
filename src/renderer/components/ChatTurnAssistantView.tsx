@@ -18,12 +18,13 @@ import { ANTIGRAVITY_COPY } from '../constants/antigravity-copy'
 import { resultTokenTotal, fmtTok } from '../format'
 import type { TurnHookPhase } from './ChatTurnHookData'
 import { Button } from './primitives/Button'
+import { RewindTurnAction } from './RewindTurnAction'
 
 export function AssistantTurnView({
   turn, runtime, finalizing, backgroundStatus, result, toolN, errs, linkWorkspaces, linkFilePaths, turnFlowBody,
   projection, terminal, unmatchedPendingQuestions, onAnswerQuestion, pendingQuestions, interventions, knownToolUseIds,
   hookSummary, hookPhases, liveArrivalKeys, hasFiles, structured, turnDiff, turnDiffPreview, onOpenDiff, footerArrival,
-  canFork, forkTitle, forkLabel, forking, forkAtTurn, forkError, remote, backgroundWork
+  canFork, rewindBoundary, forkTitle, forkLabel, forking, forkAtTurn, forkError, remote, backgroundWork, rewindAvailable, rewindBusy
 }: {
   turn: Turn
   runtime: { avatar: string; label: string }
@@ -52,12 +53,16 @@ export function AssistantTurnView({
   onOpenDiff?: (turn: Turn, turnDiff: TurnDiffSnapshot, initialPath?: string) => void
   footerArrival: boolean
   canFork: boolean
+  /** G6: this turn has a native boundary, which is what a rewind target needs. */
+  rewindBoundary: boolean
   forkTitle: string
   forkLabel: string
   forking: boolean
   forkAtTurn: () => void
   forkError: string | null
   remote: boolean
+  rewindAvailable: boolean
+  rewindBusy: boolean
   backgroundWork?: BackgroundWork
 }) {
   // Old archives retain their original generic retry hint; correct the display without
@@ -207,6 +212,13 @@ export function AssistantTurnView({
                 <span>{forking ? '正在创建分支…' : forkLabel}</span>
               </Button>
               {forkError && <span className="turn-branch-error" role="alert">{forkError}</span>}
+            </div>
+          )}
+          {/* G6: rewind hangs on the turn's own native boundary, not on the fork button, so a busy
+              session names the reason instead of dropping the entry and an open confirm. */}
+          {turn.done && rewindBoundary && rewindAvailable && (
+            <div className="turn-branch-row">
+              <RewindTurnAction runId={turn.runId} boundary={rewindBoundary} available={rewindAvailable} busy={rewindBusy} />
             </div>
           )}
         </div>

@@ -134,7 +134,7 @@ export function ChatView(props: ChatViewProps) {
             )}
             <RollbackRunRow runId={focusedTurnRunId ?? liveRunId} actions={rollback} />
             <div className="chat-transcript-content">
-              <ChatTranscriptTurns turns={displayedTurns} selectedId={selectedId} focusedTurnRunId={focusedTurnRunId} onTurnRef={onTurnRef} onSelect={onSelect} onOpenDiff={onOpenDiff} forkableRunIds={forkableRunIds} onForkTurn={!sessionLoading && !busy && queuedPrompts.length === 0 && pendingQuestions.length === 0 ? onForkTurn : undefined} pendingQuestions={pendingQuestions} onAnswerQuestion={onAnswerQuestion} remote={remote}
+              <ChatTranscriptTurns turns={displayedTurns} selectedId={selectedId} focusedTurnRunId={focusedTurnRunId} onTurnRef={onTurnRef} onSelect={onSelect} onOpenDiff={onOpenDiff} forkableRunIds={forkableRunIds} onForkTurn={!sessionLoading && !busy && queuedPrompts.length === 0 && pendingQuestions.length === 0 ? onForkTurn : undefined} pendingQuestions={pendingQuestions} onAnswerQuestion={onAnswerQuestion} remote={remote} rewindAvailable={props.rewindAvailable === true} rewindBusy={!sessionLoading && Boolean(busy)}
                 liveRunId={liveRunId} completedLiveRunId={completedLiveRunId} liveArrivalResetKey={liveArrivalResetKey} workspaceSetup={workspaceSetup} />
               {workspaceSetup && !hasPendingTurnForSetup && (
                 <div className="turn transcript-turn worktree-setup-turn" role="article">

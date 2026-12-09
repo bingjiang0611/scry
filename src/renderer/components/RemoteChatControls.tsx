@@ -146,7 +146,6 @@ export function useRemoteChatControls(foundation: FoundationState, { connectionI
         if (nextStatus.externalSessionId && !context.externalSessionId) {
           queueStore.migrate(queueKey, boundQueueKey, nextStatus.externalSessionId)
         }
-        if (nextStatus.state === 'settled' || nextStatus.state === 'failed') queueStore.settle(boundQueueKey, activeIntent.intentId)
         if (cancelled || sequence !== pollSequence.current) return
         setRunStatus(keepIfEqual<(DesktopRemoteRunStatus & { runId: string }) | null>({ ...nextStatus, runId: activeIntent.runId }))
         const pendingWorktree = pendingWorktreeRef.current

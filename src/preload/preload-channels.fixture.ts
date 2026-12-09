@@ -99,6 +99,7 @@ export const invokeChannels = {
   reorderQueuedRun: 'agent:reorderQueuedRun',
   editQueuedRun: 'agent:editQueuedRun',
   steerQueuedRun: 'agent:steerQueuedRun',
+  rewindRun: 'agent:rewindRun',
   rollbackRun: 'agent:rollbackRun',
   releaseQueuedRun: 'agent:releaseQueuedRun',
   removeQueuedRun: 'agent:removeQueuedRun',

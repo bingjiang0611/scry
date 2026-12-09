@@ -4,6 +4,12 @@ export type EffectKind =
   | 'provider.run.start'
   | 'provider.run.stop'
   | 'question.respond'
+  /**
+   * G6: 倒回对话 must reach the Provider's own conversation, not only the App's list. It is an effect
+   * rather than an inline call so a restart between the native revert and the recorded discard
+   * resumes it: the revert is idempotent, and the discard it follows is idempotent too.
+   */
+  | 'provider.thread.rollback'
   // The conversation turn of a finished run is concluded by the daemon on the terminal path and by
   // startup reconciliation, not through this table: an effect kind with no producer is a claim, not a
   // plan. See docs/plans/remote-runtime-v2/handoff/reports/W20-5.md.
@@ -23,13 +29,15 @@ export interface EffectPolicySpec {
 export const ALL_EFFECT_KINDS: readonly EffectKind[] = [
   'provider.run.start',
   'provider.run.stop',
-  'question.respond'
+  'question.respond',
+  'provider.thread.rollback'
 ]
 
 export const EFFECT_POLICIES: Readonly<Record<EffectKind, EffectPolicySpec>> = {
   'provider.run.start': { policy: 'process_bound', onRestart: 'run_start_reconcile' },
   'provider.run.stop': { policy: 'process_bound', onRestart: 'void' },
-  'question.respond': { policy: 'process_bound', onRestart: 'void' }
+  'question.respond': { policy: 'process_bound', onRestart: 'void' },
+  'provider.thread.rollback': { policy: 'replayable', onRestart: 'requeue' }
 }
 
 /**

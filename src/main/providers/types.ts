@@ -203,6 +203,38 @@ export interface ForkSessionFacet {
   fork(request: ProviderForkSessionRequest): Promise<{ externalSessionId?: string }>
 }
 
+/**
+ * G6: what this Provider can do about turns the user throws away. Declaring the facet is the whole
+ * capability: a Provider without it never shows 倒回对话, and the host refuses the op by name instead
+ * of discarding turns the Provider still remembers.
+ */
+export interface RewindThreadFacet {
+  /**
+   * Remove every turn after `keptNativeTurnId` from the Provider's own conversation, or the last
+   * `discardedTurns` when the kept turn has no native id (the whole conversation is discarded).
+   * Idempotent: calling it again after it already applied reverts nothing further.
+   */
+  rewind(request: ProviderRewindThreadRequest): Promise<ProviderRewindThreadResult>
+}
+
+export interface ProviderRewindThreadRequest {
+  externalSessionId: string
+  cwd: string
+  /** Absent means the request only moves the conversation; no run or file access is requested. */
+  permissionMode?: AgentPermissionMode
+  /** Native id of the turn that stays. Absent means nothing is kept. */
+  keptNativeTurnId?: string
+  /** Terminal turns after the boundary; the fallback when no native id is known. */
+  discardedTurns: number
+  codexHookTrust?: CodexHookTrustGrant[]
+  mcpExecution?: AuthorizedMcpExecution
+}
+
+export type ProviderRewindThreadResult =
+  | { status: 'rewound' }
+  /** The Provider cannot rewind this conversation; the host keeps the discard unchanged. */
+  | { status: 'unsupported'; reason: string }
+
 export interface SkillsFacet {
   list(context: ProviderContext): Promise<CapabilityEnvelope<SkillMeta[]>>
 }
@@ -294,6 +326,8 @@ export interface ProviderAdapter {
   readonly historyReader?: true
   readonly forkLastTurn?: ForkLastTurnFacet
   readonly forkSession?: ForkSessionFacet
+  /** G6: 倒回对话 removes the discarded turns from the Provider's own conversation. */
+  readonly rewindThread?: RewindThreadFacet
   readonly skills?: SkillsFacet
   readonly mcp?: McpFacet
   readonly commands?: CommandsFacet

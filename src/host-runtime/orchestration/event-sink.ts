@@ -23,6 +23,7 @@ import {
 import {
   listAllEventsRaw,
   listAllOutboxRaw,
+  listSessionRunsAfterRaw,
   readInteractionRaw,
   readNextTurnOrdinalRaw,
   readReceiptRaw,
@@ -545,6 +546,12 @@ export class EventSink {
   getTurn(sessionKey: string, ordinal: number): TurnProjectionRow | undefined {
     this.assertDeterminate()
     return readTurnRaw(this.handle.db, sessionKey, ordinal)
+  }
+
+  /** G6: the runs a rewind would discard, so the refusal is decided before any file is rewritten. */
+  listSessionRunsAfter(sessionKey: string, intentSeq: number): RunProjectionRow[] {
+    this.assertDeterminate()
+    return listSessionRunsAfterRaw(this.#stmts, sessionKey, intentSeq)
   }
 
   getTurnByRunId(runId: string): TurnProjectionRow | undefined {

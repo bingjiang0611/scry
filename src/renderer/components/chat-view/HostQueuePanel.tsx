@@ -59,7 +59,7 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
       <div className="queue-title">
         <span className="queue-title-main">{HOST_QUEUE_COPY.title}</span>
         <span className="queue-count">{items.length}</span>
-        <span className="queue-hint">{HOST_QUEUE_COPY.hint}</span>
+        <span className="queue-hint">{actions === undefined ? HOST_QUEUE_COPY.readOnly : HOST_QUEUE_COPY.hint}</span>
       </div>
       {releaseError !== null && releaseError !== undefined && <div className="queue-hint" role="alert">{releaseError}</div>}
       {steerBlockedReason !== null && steerBlockedReason !== undefined && (

@@ -33,6 +33,7 @@ import {
   MAX_HISTORY_TURNS
 } from './remote-gateway-history-limits'
 import { MAX_PATH } from './remote-gateway-sanitizers'
+import { HISTORY_PAGE_BUDGET, historyPageBudget } from '../../shared/session-history'
 
 export interface RemoteGatewayHistoryContext {
   authorize(peerCertSHA256: string): void
@@ -114,9 +115,12 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
     throw new RemoteGatewayError('invalid_history_turns_query')
   }
   const before = query.before
-  const limit = query.limit ?? 3
+  // D6/G7: the position decides the budget. The newest page is the baseline's 10 turns / 75 items;
+  // a page below a cursor carries 40 turns / 150 items. A caller may ask for less, never for more.
+  const budget = historyPageBudget(before !== undefined)
+  const limit = query.limit ?? budget.turns
   if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) throw new RemoteGatewayError('invalid_history_turns_cursor')
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw new RemoteGatewayError('invalid_history_turns_limit')
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > HISTORY_PAGE_BUDGET.older.turns) throw new RemoteGatewayError('invalid_history_turns_limit')
   if (!context.historyTurnsPage) throw new RemoteGatewayError('history_unavailable')
   let result = await context.historyTurnsPage.read({
     providerId: query.providerId.slice(0, 64), cwd: query.cwd.slice(0, MAX_PATH),
@@ -129,15 +133,25 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
       (before !== undefined && before > result.totalTurns)) {
     throw new RemoteGatewayError('invalid_history_turns_reply')
   }
+  // G6: the discard mark travels as an optional field. A malformed one is a corrupt reply, not a turn a
+  // device should show, so it is refused here rather than rendered.
+  if (result.turns.some((turn) => turn.discardedAt !== undefined && (!Number.isSafeInteger(turn.discardedAt) || turn.discardedAt < 0))) {
+    throw new RemoteGatewayError('invalid_history_turns_reply')
+  }
   if (query.snapshot !== undefined && result.snapshot !== query.snapshot) throw new RemoteGatewayError('history_snapshot_changed')
   if (result.hasOlder !== (result.offset > 0) ||
       !['partial', 'complete'].includes(result.completeness) ||
       (result.completeness === 'complete' && (result.hasOlder || before !== undefined && before < result.totalTurns || result.source === 'active_memory'))) {
     throw new RemoteGatewayError('invalid_history_turns_reply')
   }
-  // limit is an upper bound. Reduce only whole older turns, never text or
-  // tool evidence; the shifted cursor keeps every omitted turn retrievable.
-  while (result.turns.length > 1 && Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_HISTORY_RESPONSE_BYTES) {
+  // D6/G7: a page with a user turn is bounded by the per-turn item budget (`turnItems`); the smaller
+  // `itemsWithoutTurn` applies only to a page that holds no user turn. A turn is never cut: a page
+  // drops whole older turns instead, so no evidence leaves the host unannounced.
+  const hasUserTurn = result.turns.some((turn) => turn.userText.length > 0)
+  const itemBudget = hasUserTurn ? budget.turnItems : budget.itemsWithoutTurn
+  const exceedsBudget = (page: RemoteHistoryTurnsPage, bytes = Buffer.byteLength(JSON.stringify(page), 'utf8')): boolean =>
+    page.turns.reduce((total, turn) => total + turn.items.length, 0) > itemBudget || bytes > budget.bytes
+  while (result.turns.length > 1 && (exceedsBudget(result) || Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_HISTORY_RESPONSE_BYTES)) {
     result = { ...result, turns: result.turns.slice(1), offset: result.offset + 1, hasOlder: true, completeness: 'partial' }
   }
   if (Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_HISTORY_RESPONSE_BYTES) throw new RemoteGatewayError('history_capacity_exceeded')

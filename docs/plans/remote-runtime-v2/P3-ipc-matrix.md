@@ -2,11 +2,11 @@
 
 本文件由 `node scripts/daemon-ipc-matrix.mjs --write` 从源码生成，`scripts/daemon-ipc-matrix.test.ts` 在漂移时失败。不要手工编辑；改 `scripts/daemon-ipc-routing.json` 后重新生成。
 
-- 生产特权 IPC channel：198 个（`src/main/**` 经 `handleTrusted` 注册，不含测试；含 `handle(` 参数名与 `sourceControl:${method}` 这类按表展开的注册）
-- 留在 main：69，一半 main 一半 daemon（`split`）：8，转发到现有 op：23，需要新增 op：98
+- 生产特权 IPC channel：200 个（`src/main/**` 经 `handleTrusted` 注册，不含测试；含 `handle(` 参数名与 `sourceControl:${method}` 这类按表展开的注册）
+- 留在 main：70，一半 main 一半 daemon（`split`）：8，转发到现有 op：23，需要新增 op：99
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 18 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
-- 桌面远程客户端（`desktopRemote:*`，共 33 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
+- 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
 - 工作台行（`desktopWorkbench` 转发的 workspace / sourceControl，与 App 终端 op `terminal`，共 31 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)
 
 ## 判定规则
@@ -79,6 +79,7 @@
 | `agent:reorderQueuedRun` | new-op | `hostQueue:reorderQueuedRun` | controls | — | D1 队列在宿主：调序是一次带 receipt 的宿主写入，App 不能只改本地列表 |
 | `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | C4 重启提示存在宿主：App 只问有没有待续做的后台任务 |
 | `agent:revealProject` | main | `—` | — | — | 原生 showItemInFolder |
+| `agent:rewindRun` | new-op | `checkpoints:rewindRun` | controls | — | G6 倒回对话会作废这一轮及之后的运行，只能由持有投影与交接游标的宿主执行 |
 | `agent:rollbackRun` | new-op | `checkpoints:rollbackRun` | controls | — | D5 倒回会改工作树，只能由持有 git 与检查点的宿主执行 |
 | `agent:runCheckpoint` | new-op | `checkpoints:runCheckpoint` | controls | — | D5 有没有可倒回的检查点由宿主回答；App 不能再靠猜，宿主拒绝时才给原因 |
 | `agent:runControls` | new-op | `providerCatalog:runControls` | providers | — | 本机按用户权限模式取 run controls；远程设备受 SCRY_REMOTE_PERMISSION_MODE 约束的路径不变 |

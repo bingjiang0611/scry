@@ -3,6 +3,7 @@ import { findNativeSession } from '../../host-runtime/orchestration/native-sessi
 import { readHandoffSynced } from '../../host-runtime/orchestration/provider-session-records'
 import { hostQueueEntries, type HostQueueAnswer, type HostQueueRow, type HostSteerEvidence } from '../../shared/host-queue'
 import type { DaemonLocalOpGroup } from './deps'
+import { readRunIdArgument } from './run-id-argument'
 
 interface HostQueueRequest {
   /** The App's own session id; also the projection key for non-native sessions. */
@@ -122,16 +123,6 @@ export const handoffCursorLocalOps: DaemonLocalOpGroup = (deps) => ({
 })
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
-
-/**
- * The daemon gate forwards the renderer's own arguments, so a channel that takes one run id delivers
- * that id as the argument itself. Callers inside the host pass `{ runId }`; both arrive here.
- */
-function readRunIdArgument(input: unknown): string {
-  const value = typeof input === 'string' ? input : (input as { runId?: unknown } | null)?.runId
-  if (typeof value !== 'string' || !RUN_ID.test(value)) throw new Error('invalid_run_id')
-  return value
-}
 /** Bound on the exact text handed back for editing: larger prompts stay preview-only. */
 const MAX_INLINE_PROMPT_TEXT = 16_384
 

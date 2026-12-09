@@ -7,6 +7,7 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { scopedNativeSessionKey } from '../host-runtime/orchestration/native-session-lookup'
 import { createCatalogScanWork } from './orchestration-catalog-scan'
+import { ORCHESTRATION_V5_DOWNGRADE } from './orchestration-v5-downgrade'
 
 it.each(['new projection', 'v5 upgrade', 'v5 pruned'])('counts after recorded transcript history in a %s', async (mode) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'scry-scan-ordinal-')))
@@ -85,27 +86,8 @@ it.each(['new projection', 'v5 upgrade', 'v5 pruned'])('counts after recorded tr
     if (mode !== 'new projection') {
       const savedRevision = sink.getSession(sessionKey)?.revSeq
       sink.handle.db.prepare('UPDATE orch_p_session SET legacy = 0 WHERE session_key = ?').run(sessionKey)
-      // Reconstruct a real v5 database so reopening exercises the V6–V8 migrations.
-      sink.handle.db.exec(`
-        DROP TABLE IF EXISTS orch_binding;
-        DROP TABLE IF EXISTS orch_provider_session;
-        DROP INDEX IF EXISTS idx_orch_p_run_queue;
-        ALTER TABLE orch_p_run DROP COLUMN queue_position;
-        ALTER TABLE orch_p_run DROP COLUMN queue_held;
-        ALTER TABLE orch_p_run DROP COLUMN checkpoint_ref;
-        ALTER TABLE orch_p_run DROP COLUMN rolled_back_at;
-        ALTER TABLE orch_p_run DROP COLUMN content_gap_reason;
-        ALTER TABLE orch_p_run DROP COLUMN queue_steer_state;
-        ALTER TABLE orch_p_run DROP COLUMN queue_steer_evidence;
-        DROP TABLE IF EXISTS orch_handoff_cursor;
-        DROP INDEX IF EXISTS idx_orch_outbox_fifo;
-        DROP INDEX IF EXISTS idx_orch_outbox_available;
-        ALTER TABLE orch_p_run DROP COLUMN intent_command_id;
-        ALTER TABLE orch_p_run DROP COLUMN intent_at;
-        ALTER TABLE orch_p_run DROP COLUMN intent_detail_sha256;
-        ALTER TABLE orch_outbox DROP COLUMN session_key;
-        ALTER TABLE orch_outbox DROP COLUMN available_at;
-      `)
+      // Reconstruct a real v5 database so reopening exercises every later migration.
+      sink.handle.db.exec(ORCHESTRATION_V5_DOWNGRADE)
       sink.handle.db.pragma('user_version = 5')
       sink.close()
       sink = open()

@@ -76,3 +76,54 @@ final class SubscribeHistoryDetailCursorTests: XCTestCase {
     XCTAssertEqual(detail.page?.offset, 6)
   }
 }
+
+// D6/G7: the device validates a page against the same budget the host serves — 10 turns on the
+// newest page, 40 on a page below a cursor — and an older page is a window below the newest turns,
+// not the newest page again.
+final class HistoryPageBudgetTests: XCTestCase {
+  private func page(turns count: Int, offset: Int, total: Int) throws -> G0Transport.RunHistoryTurnsPage {
+    try G0Transport.RunHistoryTurnsPage(turns: (0..<count).map { G0Transport.RunHistoryTurn(userText: "t\($0)", items: []) },
+      offset: offset, totalTurns: total, hasOlder: offset > 0,
+      snapshot: "archive:transcript:0:0:0:sig", source: "indexed_archive",
+      completeness: offset == 0 && offset + count == total ? "complete" : "partial")
+  }
+
+  func testTheNewestPageIsBoundedByTheFirstPageBudget() throws {
+    XCTAssertNoThrow(try page(turns: G0Transport.HistoryPageBudget.firstPageTurns, offset: 0,
+      total: G0Transport.HistoryPageBudget.firstPageTurns).validated(before: nil,
+      limit: G0Transport.HistoryPageBudget.firstPageTurns, expectedSnapshot: nil))
+    XCTAssertThrowsError(try page(turns: G0Transport.HistoryPageBudget.firstPageTurns + 1, offset: 0,
+      total: G0Transport.HistoryPageBudget.firstPageTurns + 1).validated(before: nil,
+      limit: G0Transport.HistoryPageBudget.firstPageTurns, expectedSnapshot: nil))
+  }
+
+  func testAnOlderPageIsAWindowBelowTheNewestTurns() throws {
+    let older = try page(turns: 40, offset: 10, total: 60)
+    XCTAssertNoThrow(try older.validatedOlder(limit: G0Transport.HistoryPageBudget.olderPageTurns, expectedSnapshot: nil))
+    XCTAssertThrowsError(try older.validatedOlder(limit: 39, expectedSnapshot: nil))
+    // A page that reaches the end is the newest page, never an older one.
+    XCTAssertThrowsError(try page(turns: 40, offset: 60, total: 60)
+      .validatedOlder(limit: G0Transport.HistoryPageBudget.olderPageTurns, expectedSnapshot: nil))
+  }
+
+  // 能翻到最后一条用户消息: the chain the host serves — newest 10, then 40 per page — ends on the page
+  // that reaches offset 0, and every step is inside the budget the device accepts.
+  func testTheBudgetedChainReachesTheOldestUserMessage() throws {
+    let newest = try page(turns: 10, offset: 50, total: 60)
+    XCTAssertNoThrow(try newest.validated(before: nil, limit: G0Transport.HistoryPageBudget.firstPageTurns,
+      expectedSnapshot: nil))
+    XCTAssertTrue(newest.hasOlder)
+
+    let middle = try page(turns: 40, offset: 10, total: 60)
+    XCTAssertNoThrow(try middle.validatedOlder(limit: G0Transport.HistoryPageBudget.olderPageTurns,
+      expectedSnapshot: nil))
+    XCTAssertTrue(middle.hasOlder)
+
+    let oldest = try page(turns: 10, offset: 0, total: 60)
+    XCTAssertNoThrow(try oldest.validatedOlder(limit: G0Transport.HistoryPageBudget.olderPageTurns,
+      expectedSnapshot: nil))
+    // No page below this one: the walk shows the first user message and stops.
+    XCTAssertFalse(oldest.hasOlder)
+    XCTAssertEqual(oldest.offset + oldest.turns.count, 10)
+  }
+}

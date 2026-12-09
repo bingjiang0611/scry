@@ -81,6 +81,7 @@ export interface CodexClientPool {
   /** The isolated home the pool materialised, if any; identity checks read the same value. */
   isolatedState: () => { home: ReturnType<typeof createCodexIsolatedHome> | undefined; sourceHome: string | undefined }
   /** C1: the thread this client carries, reported once the app-server names it. */
+  requestOnOwnedThread: <T>(threadId: string, run: (client: CodexAppServerClient) => Promise<T>) => Promise<T | undefined>
   recordNativeSession: (client: CodexAppServerClient, threadId: string) => void
   closeAll: () => Promise<void>
 }
@@ -159,6 +160,14 @@ const noteLoadedThread = (client: CodexAppServerClient, threadId: string): void 
 }
 const hasLoadedThread = (client: CodexAppServerClient, threadId: string): boolean =>
   loadedThreads.get(client)?.has(threadId) === true
+/** A thread this process has not seen yet may still be loaded: the app-server is the only other witness. */
+const threadIsLoaded = async (client: CodexAppServerClient, threadId: string): Promise<boolean> => {
+  try {
+    const read = await client.request<{ thread?: { status?: unknown } }>('thread/read', { threadId, includeTurns: false })
+    const status = read.thread?.status
+    return typeof status === 'object' && status !== null && (status as { type?: unknown }).type !== 'notLoaded'
+  } catch { return false }
+}
 const sessionOf = (client: CodexAppServerClient): RegistrySession<CodexAppServerClient> | undefined => {
   for (const entry of registry.entries()) if (entry.value === client) return entry
   return undefined
@@ -318,10 +327,32 @@ const request = async <T>(
     sourceHomeFor,
     ensureIsolatedHome,
     isolatedState: () => ({ home: isolatedHome, sourceHome: isolatedSourceHome }),
-    recordNativeSession: (client, threadId) => {
-      const entry = sessionOf(client)
-      if (entry) registry.noteNativeSessionId(entry, threadId)
-    },
-    closeAll: () => registry.closeAll('shutdown')
+    /**
+   * G6: one request against whichever pooled session already holds this thread. Codex refuses
+   * `thread/resume` for a thread another client of the same app-server wrote ("already has an active
+   * writer"), and 倒回对话 has to reach the process that owns the conversation instead of starting a
+   * second writer for it. Undefined means no pooled client holds it, so the caller opens one.
+   */
+  requestOnOwnedThread: async <T>(
+    threadId: string,
+    run: (client: CodexAppServerClient) => Promise<T>
+  ): Promise<T | undefined> => {
+    for (const entry of registry.entries()) {
+      if (!hasLoadedThread(entry.value, threadId) && !(await threadIsLoaded(entry.value, threadId))) continue
+      // The revert is work on this session, so the registry must treat the process as busy until it
+      // ends: an idle release in the middle would shut down the app-server the thread lives in.
+      registry.begin(entry)
+      try { return await run(entry.value) } finally {
+        // Settling is what restarts the idle clock, from the moment the rewind finished.
+        void registry.settle(entry, { reusable: true })
+      }
+    }
+    return undefined
+  },
+  recordNativeSession: (client, threadId) => {
+    const entry = sessionOf(client)
+    if (entry) registry.noteNativeSessionId(entry, threadId)
+  },
+  closeAll: () => registry.closeAll('shutdown')
   }
 }

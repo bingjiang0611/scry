@@ -1,4 +1,5 @@
 import { SessionLedger, type RunLifecycle } from './session-ledger'
+import { settleEffectRow, type RemoteEffectOutcome } from './effect-settlement'
 import { recordRunStage } from '../run-stage-timing'
 
 //   - Exactly one dispatch per intent. The durable recorded->dispatched ledger
@@ -63,13 +64,20 @@ export interface RemoteDispatcherOutbox {
  * daemon through this hook. Returning `undefined` means this build cannot run that kind, so the
  * row is failed with a reason instead of blocking its session queue forever.
  */
+
+
+/**
+ * G6: most control effects are settled in memory and answer immediately. One — 倒回对话, which must
+ * reach the Provider's own conversation — is slow and fallible, so it answers with a promise that the
+ * dispatcher settles when it lands. The claim stays held meanwhile, and the row's lease still bounds it.
+ */
 export type RemoteEffectExecutor = (effect: {
   effectId: string
   kind: string
   runId: string | null
   payload: string
   attempts: number
-}) => 'done' | 'retry' | 'failed'
+}) => RemoteEffectOutcome | Promise<RemoteEffectOutcome>
 
 export interface RemoteDispatcherDependencies {
   ledger: SessionLedger
@@ -331,22 +339,28 @@ export class RemoteDispatcher {
     effect: { effectId: string; kind: string; runId: string | null; payload: string; attempts: number }
   ): void {
     const outcome = this.#effectExecutor?.(effect) ?? 'failed'
-    const now = Date.now()
-    if (outcome === 'done') {
-      outbox.succeed(effect.effectId, this.#leaseOwner, now)
+    if (typeof (outcome as Promise<RemoteEffectOutcome>).then === 'function') {
+      // The claim is already held, so the row cannot be picked up twice while this settles.
+      void (outcome as Promise<RemoteEffectOutcome>).then(
+        (settled) => this.#settleEffect(outbox, effect, settled),
+        () => this.#settleEffect(outbox, effect, 'failed')
+      )
       return
     }
-    if (outcome === 'retry') {
-      const retried = outbox.retry(effect.effectId, this.#leaseOwner, now, 'effect_retry')
-      if (retried.delayMs !== undefined) this.#scheduleRetry(retried.delayMs)
-      return
-    }
-    outbox.fail(
-      effect.effectId,
-      this.#leaseOwner,
-      now,
-      this.#effectExecutor ? 'effect_failed' : `unhandled_effect_kind:${effect.kind}`
-    )
+    this.#settleEffect(outbox, effect, outcome as RemoteEffectOutcome)
+  }
+
+  #settleEffect(
+    outbox: RemoteDispatcherOutbox,
+    effect: { effectId: string; kind: string },
+    outcome: RemoteEffectOutcome
+  ): void {
+    if (this.#disposed) return
+    settleEffectRow(outbox, effect, outcome, {
+      leaseOwner: this.#leaseOwner,
+      hasExecutor: this.#effectExecutor !== undefined,
+      scheduleRetry: (delayMs) => this.#scheduleRetry(delayMs)
+    })
   }
 
   #run(

@@ -126,6 +126,8 @@ export function createAppChatProps(context: AppChatPropsContext): ComponentProps
     sessionEvidenceGap: activeEvidenceGap ? { ...activeEvidenceGap, retry: retryHistory,
       retrying: activeEvidenceGap.status === 'error' && sessionLoading } : null,
     busy: session.busy,
+    // G6: 倒回对话 is offered per turn, so the view only learns that the host can serve it at all.
+    rewindAvailable: true,
     draftAttachments,
     editingQueuedRunId,
     onCancelQueuedRunEdit,

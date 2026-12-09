@@ -34,6 +34,14 @@
       "why": "D5 倒回会改工作树，只能由持有 git 与检查点的宿主执行"
     },
     {
+      "channel": "agent:rewindRun",
+      "route": "new-op",
+      "op": "checkpoints",
+      "method": "rewindRun",
+      "path": "controls",
+      "why": "G6 倒回对话会作废这一轮及之后的运行，只能由持有投影与交接游标的宿主执行"
+    },
+    {
       "channel": "agent:reorderQueuedRun",
       "route": "new-op",
       "op": "hostQueue",

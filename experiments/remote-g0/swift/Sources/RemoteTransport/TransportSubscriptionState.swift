@@ -248,7 +248,13 @@ extension G0Transport {
       let reply = try await G0Transport.readSubscription(input, endpoint: endpoint, identity: identity, lane: .watch)
       let next = try reply.cursor(for: hostId)
       if reply.mode == "snapshot", let detail = reply.snapshot?.detail {
-        let page = detail.firstPage?.kind == "mobileHistory" ? try detail.firstPage?.page?.validated(before: nil, limit: 3, expectedSnapshot: nil) : nil
+        // D6/G7: the newest page holds 10 turns and a page below a cursor holds 40; an older read
+        // is accepted as a window below the newest turns instead of a page that must reach the end.
+        let page = detail.firstPage?.kind == "mobileHistory" ? try detail.firstPage?.page.map { page in
+          detailCursor == nil
+            ? try page.validated(before: nil, limit: G0Transport.HistoryPageBudget.firstPageTurns, expectedSnapshot: nil)
+            : try page.validatedOlder(limit: G0Transport.HistoryPageBudget.olderPageTurns, expectedSnapshot: nil)
+        } : nil
         // An older-page read does not replace the newest page the session holds: the caller asked
         // for a slice and keeps its own window, so only a first-page read updates `lastDetail`.
         if detailCursor == nil { lastDetail = SubscriptionDetail(session: session, cursor: next, page: page) }

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { TraceEvent } from '@shared/trace'
 import type { Turn } from '../format'
 import { RESUME_FALLBACK_COPY, TURN_FLOW_COPY } from '../constants/copy'
+import { REWIND_COPY } from '../constants/rollback-copy'
 import { AssistantTurn } from './ChatTurnAssistant'
 
 const items: TraceEvent[] = Array.from({ length: 101 }, (_, index) => ({
@@ -49,6 +50,33 @@ describe('large completed turn flow window', () => {
     expect(html).toContain('visible')
     expect(html).not.toContain('HIDDEN_TAIL')
     expect(html).toContain('显示完整回复')
+  })
+})
+
+// G6: 倒回对话 is offered on the turn it would discard, so it must not depend on the fork button.
+// A busy session has no fork handler, and the entry still has to be there saying why it waits.
+describe('rewind entry on a busy session', () => {
+  const busy = { runId: 'run-1', userText: 'question', done: true, items: [], providerTurnId: 'provider-1' } as Turn
+  const markup = (value: Turn) => renderToStaticMarkup(
+    <AssistantTurn turn={value} selectedId={null} onSelect={() => {}} rewindAvailable rewindBusy />
+  )
+
+  it('shows the entry with the reason instead of dropping it', () => {
+    const html = markup(busy)
+    expect(html).toContain(REWIND_COPY.action)
+    expect(html).toContain(REWIND_COPY.busy)
+  })
+
+  it('shows nothing for a turn with no native boundary', () => {
+    expect(markup({ ...busy, providerTurnId: undefined })).not.toContain(REWIND_COPY.action)
+  })
+
+  it('leaves no empty row when this host cannot serve the op', () => {
+    const html = renderToStaticMarkup(
+      <AssistantTurn turn={busy} selectedId={null} onSelect={() => {}} rewindBusy />
+    )
+    expect(html).not.toContain(REWIND_COPY.action)
+    expect(html).not.toContain('turn-branch-row')
   })
 })
 

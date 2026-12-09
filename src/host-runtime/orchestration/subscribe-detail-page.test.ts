@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventSink } from './event-sink'
-import { DETAIL_PAGE_BYTES, DETAIL_PAGE_TURNS, decodeDetailCursor, readDetailPage } from './subscribe-detail-page'
+import { DETAIL_PAGE_BYTES, DETAIL_PAGE_TURNS, decodeDetailCursor, encodeDetailCursor, readDetailPage } from './subscribe-detail-page'
+import { HISTORY_PAGE_BUDGET } from '../../shared/session-history'
 
 let dirs: string[] = []
 afterEach(() => {
@@ -70,6 +71,38 @@ describe('D6: detail snapshot paging', () => {
     try {
       expect(readDetailPage(db, 's1', 'nonsense').rows).toHaveLength(3)
       expect(readDetailPage(db, 's1', 'd6:-4').rows).toHaveLength(3)
+    } finally { close() }
+  })
+
+  // D6/G7: the first page is the baseline's 10 turns; an older page carries 40. 基准里「原始 300 轮」限的是
+  // 一次读取扫描的行数，Scry 一行一轮，所以它只会宽于页轮数，不会成为瓶颈。
+  it('第一页 10 轮，更早的页 40 轮，预算表与基准参数一致', () => {
+    expect(HISTORY_PAGE_BUDGET.first).toMatchObject({ turns: 10, itemsWithoutTurn: 75, turnItems: 500, bytes: 1024 * 1024 })
+    expect(HISTORY_PAGE_BUDGET.older).toMatchObject({ turns: 40, itemsWithoutTurn: 150, turnItems: 1_000, rawTurns: 300, bytes: 2 * 1024 * 1024 })
+    // 原始轮次上限宽于一页：它不会把一页挤成半页。
+    for (const budget of [HISTORY_PAGE_BUDGET.first, HISTORY_PAGE_BUDGET.older]) {
+      expect(budget.rawTurns).toBeGreaterThanOrEqual(budget.turns)
+    }
+    const { db, close } = dbWithTurns(HISTORY_PAGE_BUDGET.older.rawTurns + 120)
+    try {
+      const first = readDetailPage(db, 's1')
+      expect(first.rows).toHaveLength(HISTORY_PAGE_BUDGET.first.turns)
+      const older = readDetailPage(db, 's1', encodeDetailCursor(Number(first.rows[0]?.ordinal)))
+      expect(older.rows).toHaveLength(HISTORY_PAGE_BUDGET.older.turns)
+      expect(older.rows.at(-1)?.ordinal).toBe(Number(first.rows[0]?.ordinal) - 1)
+      expect(decodeDetailCursor(older.nextCursor)).toBe(Number(older.rows[0]?.ordinal))
+    } finally { close() }
+  })
+
+  it('更早的页按 2 MiB 切页，比第一页装得多', () => {
+    const rowBytes = Math.ceil(HISTORY_PAGE_BUDGET.first.bytes / 4)
+    const { db, close } = dbWithTurns(HISTORY_PAGE_BUDGET.older.turns * 2, rowBytes)
+    try {
+      const first = readDetailPage(db, 's1')
+      const older = readDetailPage(db, 's1', encodeDetailCursor(Number(first.rows[0]?.ordinal)))
+      expect(first.rows.length).toBeLessThan(HISTORY_PAGE_BUDGET.first.turns)
+      expect(first.truncated).toBe(true)
+      expect(older.rows.length).toBeGreaterThan(first.rows.length)
     } finally { close() }
   })
 })

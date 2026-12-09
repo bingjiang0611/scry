@@ -204,6 +204,8 @@ const api = {
     ipcRenderer.invoke('agent:runCheckpoint', runId),
   // D5: rewrite a run's worktree back to its checkpoint. The host decides what may be reset.
   rollbackRun: (runId: string): Promise<unknown> => ipcRenderer.invoke('agent:rollbackRun', { runId }),
+  // G6: 倒回对话 cuts the conversation at this turn; the worktree is not touched.
+  rewindRun: (runId: string): Promise<unknown> => ipcRenderer.invoke('agent:rewindRun', runId),
   // C4: whether a restart left background work to continue, and the press that continues it once.
   restartNote: (request: HostQueueRequest): Promise<{ resolved: boolean; pending: boolean }> =>
     ipcRenderer.invoke('agent:restartNote', request),

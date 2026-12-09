@@ -30,6 +30,8 @@ function AssistantTurnImpl({
   pendingQuestions = [],
   onAnswerQuestion,
   remote = false,
+  rewindAvailable = false,
+  rewindBusy = false,
   liveArrivalEligible = false,
   footerArrivalEligible = false,
   liveArrivalResetKey
@@ -42,6 +44,8 @@ function AssistantTurnImpl({
   pendingQuestions?: AgentQuestionRequest[]
   onAnswerQuestion?: (response: AgentQuestionResponse) => Promise<void>
   remote?: boolean
+  rewindAvailable?: boolean
+  rewindBusy?: boolean
   liveArrivalEligible?: boolean
   footerArrivalEligible?: boolean
   liveArrivalResetKey?: unknown
@@ -98,6 +102,9 @@ function AssistantTurnImpl({
   const canFork = Boolean(
     onForkTurn && turn.done && turn.providerTurnId && (turn.forkTurnId ?? turn.providerTurnId)
   )
+  // G6: the rewind entry hangs on the turn's own native boundary, not on the fork button's
+  // availability, so a busy session still names the run that would be discarded.
+  const rewindBoundary = Boolean(turn.providerTurnId && (turn.forkTurnId ?? turn.providerTurnId))
   const forkLabel = turn.error ? '从失败处恢复' : '在新会话中分支'
   const forkTitle = turn.error ? '从失败轮次创建恢复分支' : '从此轮创建分支会话'
   const forkAtTurn = async (): Promise<void> => {
@@ -415,8 +422,8 @@ function AssistantTurnImpl({
     knownToolUseIds={knownToolUseIds} hookSummary={hookSummary} hookPhases={hookPhases}
     liveArrivalKeys={liveArrivalKeys} hasFiles={hasFiles} structured={structured} turnDiff={turnDiff}
     turnDiffPreview={turnDiffPreview} onOpenDiff={onOpenDiff} footerArrival={footerArrival}
-    canFork={canFork} forkTitle={forkTitle} forkLabel={forkLabel} forking={forking} forkAtTurn={forkAtTurn} forkError={forkError}
-    remote={remote} backgroundWork={backgroundWork}
+    canFork={canFork} rewindBoundary={rewindBoundary} forkTitle={forkTitle} forkLabel={forkLabel} forking={forking} forkAtTurn={forkAtTurn} forkError={forkError}
+    remote={remote} backgroundWork={backgroundWork} rewindAvailable={rewindAvailable} rewindBusy={rewindBusy}
   />
 }
 

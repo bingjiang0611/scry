@@ -63,7 +63,8 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   await click(`${childTab} [role="tab"]`)
   await wait(`document.querySelector('${CHILD_PANEL} .side-chat-surface') != null`)
   await selectProvider('codex')
-  const childTurnsBefore = (await conversation(childId)).turns.length
+  // A page holds only the newest turns; the conversation's own count is the progress evidence.
+  const childTurnsBefore = (await conversation(childId)).summary.turnCount
   await send(CHILD_COMPOSER, 'side chat hold child-only')
   await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null &&
     document.querySelector('${childTab} [data-side-chat-tab-status]')?.textContent === '运行中'`)
@@ -75,7 +76,8 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   await awaitDispatched('side chat hold child-only')
   await stopChild()
   const stopped = await settleTurn('side chat hold child-only')
-  check(stopped.turns.length === childTurnsBefore + 1, `stopping a child must still record its turn: ${json(stopped.turns.map(turn => turn.delivery.status))}`)
+  check(stopped.summary.turnCount === childTurnsBefore + 1 && stopped.turns.at(-1).history?.userText === 'side chat hold child-only',
+    `stopping a child must still record its turn: ${json({ turnCount: stopped.summary.turnCount, was: childTurnsBefore, turns: stopped.turns.map(turn => turn.delivery.status) })}`)
   check(stopped.turns.at(-1).delivery.outcome === 'interrupted',
     `a stopped child turn must record its interruption: ${json(stopped.turns.at(-1).delivery)}`)
   check(await mainBusy() === false, 'stopping the child disturbed the parent composer')

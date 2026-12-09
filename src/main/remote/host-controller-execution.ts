@@ -219,7 +219,8 @@ export function createExecution(input: ExecutionDeps): {
       // from the in-memory request path, so a restart cannot lose them.
       effectExecutor: createControlEffectExecutor({
         stops,
-        answer: (runId, value) => interactions.answer(runId, value)
+        answer: (runId, value) => interactions.answer(runId, value),
+        ...(deps.rewindThread ? { rewindThread: deps.rewindThread } : {})
       })
     } : {}),
     executor: { execute: async (executorInput) => {

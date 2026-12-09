@@ -37,7 +37,7 @@ const desktopChannels = {
   catalog: 'desktopRemote:catalog', setViewedSession: 'desktopRemote:setViewedSession', providerControls: 'desktopRemote:providerControls', commands: 'desktopRemote:commands', workspaceChoices: 'desktopRemote:workspaceChoices', validateWorkspaceBranch: 'desktopRemote:validateWorkspaceBranch', sessionAction: 'desktopRemote:sessionAction', directories: 'desktopRemote:directories', selectDirectory: 'desktopRemote:selectDirectory', history: 'desktopRemote:history', trace: 'desktopRemote:trace', traceDelta: 'desktopRemote:traceDelta',
   forkSession: 'desktopRemote:forkSession', deleteSession: 'desktopRemote:deleteSession',
   intents: 'desktopRemote:intents', submit: 'desktopRemote:submit', intentStatus: 'desktopRemote:intentStatus', resolveIntent: 'desktopRemote:resolveIntent',
-  runStatus: 'desktopRemote:runStatus', liveRun: 'desktopRemote:liveRun', stop: 'desktopRemote:stop', answer: 'desktopRemote:answer',
+  runStatus: 'desktopRemote:runStatus', liveRun: 'desktopRemote:liveRun', queue: 'desktopRemote:queue', stop: 'desktopRemote:stop', answer: 'desktopRemote:answer',
   files: 'desktopRemote:files', file: 'desktopRemote:file', workbench: 'desktopRemote:workbench', hostMetrics: 'desktopRemote:hostMetrics'
 } as const satisfies Record<keyof ScryApi['desktopRemote'], string>
 

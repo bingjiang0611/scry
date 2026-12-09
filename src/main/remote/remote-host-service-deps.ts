@@ -55,6 +55,8 @@ export interface RemoteHostServiceDependencies {
   hasCatalogWarmPool?(providerId: string): boolean
   readHistoryTurnsPage?(query: import('./remote-gateway').RemoteHistoryTurnsPageQuery): Promise<import('./remote-gateway').RemoteHistoryTurnsPage>
   listHostAdminNotices?: HostControllerFactoryDependencies['listHostAdminNotices']
+  /** G6: the Provider half of 倒回对话, executed from the durable outbox effect. */
+  rewindThread?: HostControllerFactoryDependencies['rewindThread']
   // The app-wide gate, so remote runs share auth-vs-run mutual exclusion.
   gate: ProviderOperationGate
   createOutputStore?(directory: string): RunOutputStore | Promise<RunOutputStore>
@@ -117,6 +119,7 @@ export function hostControllerDependencies(
     ...(deps.readHistoryVersion ? { readHistoryVersion: deps.readHistoryVersion } : {}),
     ...(deps.hasCatalogWarmPool ? { hasCatalogWarmPool: deps.hasCatalogWarmPool } : {}),
     ...(deps.readHistoryTurnsPage ? { readHistoryTurnsPage: deps.readHistoryTurnsPage } : {}),
-    ...(deps.listHostAdminNotices ? { listHostAdminNotices: deps.listHostAdminNotices } : {})
+    ...(deps.listHostAdminNotices ? { listHostAdminNotices: deps.listHostAdminNotices } : {}),
+    ...(deps.rewindThread ? { rewindThread: deps.rewindThread } : {})
   }
 }

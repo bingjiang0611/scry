@@ -1,4 +1,4 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 21
+export const ORCHESTRATION_SCHEMA_VERSION = 22
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 export const ORCH_DDL_V1: readonly string[] = [
@@ -454,8 +454,10 @@ const ORCH_DDL_V19: readonly string[] = [
 ]
 
 /**
- * Reserved for W28-C, which owns the migration before this one. The runner keys on the array
- * position, so the slot has to exist here for the next migration to be version 21.
+ * 空号：曾预留给 W28-C，B 先发布后不能再用，见 V22。
+ *
+ * B shipped first, so every database main opened is already at user_version 21 and a
+ * statement in this slot would never run again; `discarded_at` is added by V22.
  */
 const ORCH_DDL_V20: readonly string[] = []
 
@@ -488,8 +490,18 @@ const ORCH_DDL_V21: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_orch_binding_current ON orch_binding(session_key, is_current)'
 ]
 
+/**
+ * G6: a discarded turn is not deleted — the audit record stays, and every reader skips it. The
+ * column is the only place a reader can learn that, so it is projected from `turn.discarded`
+ * instead of being copied into each list.
+ */
+const ORCH_DDL_V22: readonly string[] = [
+  'ALTER TABLE orch_p_turn ADD COLUMN discarded_at INTEGER'
+]
+
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
   ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
-  ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18, ORCH_DDL_V19, ORCH_DDL_V20, ORCH_DDL_V21
+  ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18, ORCH_DDL_V19, ORCH_DDL_V20, ORCH_DDL_V21,
+  ORCH_DDL_V22
 ]

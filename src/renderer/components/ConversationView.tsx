@@ -6,6 +6,7 @@ import { createScopedComposerHandlers } from '../composer-attachments'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
 import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToBottomIfNeeded } from '../chat-scroll'
 import type { SideChatViewPosition } from '../side-chat-view-state'
+import { PROVIDER_REWIND_SUPPORT } from '@shared/provider'
 import { applyViewRestore, type PendingViewRestore } from '../conversation-view-restore'
 import { conversationTarget, prepareConversationSend, selectedAgentProfileId } from '../conversation-handoff'
 import type { Turn } from '../format'
@@ -38,6 +39,18 @@ export function forkableRunIdsOf(
     page?.bindings.some(binding => binding.id === turn.bindingId && binding.nativeSessionId && !binding.retiredReason))
     .map(turn => turn.runId))
 }
+/**
+ * G6: turns whose Provider exposes a native revert. The entry is offered only where the host can actually
+ * make the Provider forget the discarded turns; anywhere else it would discard the App's copy alone.
+ */
+export function rewindRunIdsOf(page: ConversationPage | undefined): ReadonlySet<string> {
+  const bindings = page?.bindings ?? []
+  return new Set((page?.turns ?? []).filter(turn => {
+    const binding = bindings.find(item => item.id === turn.bindingId)
+    return Boolean(binding && PROVIDER_REWIND_SUPPORT[binding.providerId] && binding.nativeSessionId && !binding.retiredReason)
+  }).map(turn => turn.runId))
+}
+
 export interface ConversationProjection { conversationId: string; turns: Turn[]; busy: boolean; atNewest: boolean }
 
 /** Same chat/composer, separate durable ownership from each native session. */
@@ -269,6 +282,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   }
   const forkUnsupported = Boolean(conversation.sideChat)
   const forkableRunIds = useMemo(() => forkableRunIdsOf(conversation, page), [conversation, page])
+  const rewindRunIds = useMemo(() => rewindRunIdsOf(page), [page])
   const fork = async (turn?: Turn, original?: ConversationForkRequest): Promise<void> => {
     if (!page || busyRef.current || managing || (!original && (blockedReason || pending || forkAttempt))) return
     let request = original
@@ -310,7 +324,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     working={working || submitting} managing={managing} forkAttempt={forkAttempt}
     pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }}
     renaming={renaming} deleting={deleting} activeRunId={activeRunId} inherited={inherited} firstHandoff={firstHandoff}
-    limitation={limitation} drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} error={error} notice={notice}
+    limitation={limitation} drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} rewindRunIds={rewindRunIds} error={error} notice={notice}
     refreshButton={refreshButton} chatProps={chatProps} setError={setError} setNotice={setNotice} setBefore={setBefore}
     showLatest={showLatest} updateMetadata={updateMetadata} setRenaming={setRenaming} setDeleting={setDeleting}
     send={send} fork={fork} refresh={refresh} onOpenConversation={onOpenConversation}

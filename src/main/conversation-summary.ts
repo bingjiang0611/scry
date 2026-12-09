@@ -8,7 +8,8 @@ import {
   type Conversation,
   type ConversationContinuation,
   type ConversationItemRef,
-  type ConversationTarget
+  type ConversationTarget,
+  visibleConversationTurns
 } from '../shared/conversation'
 import { readSideChatSnapshotItem } from './conversation-side-chat-snapshot'
 import type { ConversationPreview, ConversationSendRequest, ConversationSummary, ConversationTargetRequest } from '../shared/conversation-api'
@@ -17,9 +18,11 @@ import type { ReadConversationProjection } from './conversation-service-deps'
 const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
 
 export function conversationSummary(conversation: Conversation, activeRunIds: ReadonlySet<string>): ConversationSummary {
-  const latest = conversation.turns.at(-1)
+  // G6: a discarded turn is not the conversation's latest turn, and it is not a pending delivery.
+  const visible = visibleConversationTurns(conversation)
+  const latest = visible.at(-1)
   const lastRunOutcome = latest?.origin === 'dispatch' && latest.delivery.status === 'accepted' ? latest.delivery.outcome : undefined
-  const pending = conversation.turns.find((turn) => turn.origin === 'dispatch' &&
+  const pending = visible.find((turn) => turn.origin === 'dispatch' &&
     (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown')) as Extract<Conversation['turns'][number], { origin: 'dispatch' }> | undefined
   return {
     id: conversation.id,
@@ -44,7 +47,7 @@ export function conversationSummary(conversation: Conversation, activeRunIds: Re
     ...(conversation.pinnedAt ? { pinnedAt: conversation.pinnedAt } : {}),
     ...(conversation.archivedAt ? { archivedAt: conversation.archivedAt } : {}),
     revision: conversation.revision,
-    turnCount: conversation.turns.length,
+    turnCount: visible.length,
     ...(lastRunOutcome ? { lastRunOutcome } : {}),
     ...(activeRunIds.has(pending?.runId ?? '') ? { activeRunId: pending?.runId } : {}),
     ...(pending ? { blockedReason: pending.delivery.status === 'unknown' ? pending.delivery.reason : activeRunIds.has(pending.runId) ? '当前轮仍在投递' : '投递结果尚未确认，且没有可关联的运行；请重启核查' } : {})

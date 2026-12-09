@@ -89,6 +89,12 @@ export function listAllOutboxRaw(db: Database.Database): OutboxEffectRow[] {
   return rows.map(mapOutboxRow)
 }
 
+/** G6: the runs a rewind discards: this session from the target's intent sequence on. */
+export function listSessionRunsAfterRaw(stmts: EventSinkStatements, sessionKey: string, intentSeq: number): RunProjectionRow[] {
+  const rows = stmts.listSessionRunsAfter.all(sessionKey, intentSeq) as Array<Record<string, unknown>>
+  return rows.map(mapRunRow)
+}
+
 /** D1: the session's queued runs in release order: held ones last, then by position. */
 export function listQueuedRunsRaw(stmts: EventSinkStatements, sessionKey: string): RunProjectionRow[] {
   const rows = stmts.listQueuedRuns.all(sessionKey) as Array<Record<string, unknown>>

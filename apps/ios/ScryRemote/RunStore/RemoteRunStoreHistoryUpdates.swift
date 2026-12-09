@@ -51,9 +51,11 @@ extension RemoteRunStore {
   func showHistoryWindow(_ page: G0Transport.RunHistoryTurnsPage, key: String, cached: Bool, fetchedAt: Date) {
     historyWindow = page
     historyWindowKey = key
+    // G6: a discarded turn keeps its slot in `turns` so the host's offsets stay stable, and the
+    // transcript paints only what the conversation still has.
     if page.totalTurns == 0 { history = .empty }
-    else if page.completeness == "complete" { history = .loaded(page.turns) }
-    else { history = .partial(page.turns) }
+    else if page.completeness == "complete" { history = .loaded(page.visibleTurns) }
+    else { history = .partial(page.visibleTurns) }
     historyFromCache = cached
     historyFetchedAt = fetchedAt
     historyRevision += 1

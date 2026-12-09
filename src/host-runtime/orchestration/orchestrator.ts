@@ -17,6 +17,7 @@ import {
   type OrchestratorReadView
 } from './orchestrator-handlers'
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
+import { decideRunRewind } from './orchestrator-rewind'
 import { decideSessionMetadata } from './orchestrator-session-metadata'
 import { decideRunStop } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
@@ -210,6 +211,8 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
 
     case 'run.rollback':
       return decideRunRollback(cmd, view)
+    case 'run.rewind':
+      return decideRunRewind(cmd, view)
 
     case 'run.release_queue':
       return decideQueueRelease(cmd, view)

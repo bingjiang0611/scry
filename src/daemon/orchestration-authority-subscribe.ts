@@ -7,6 +7,7 @@ import { isSessionProviderId } from '../main/app-store'
 import { assembleByteChunks } from '../main/remote/desktop-byte-chunks'
 import { isCanonicalRemoteProjectDirectory } from '../main/remote/remote-directory-browser'
 import type { HostController } from '../main/remote/host-controller'
+import { decodeHistoryDetailCursor } from '../host-runtime/orchestration/subscribe-detail-page'
 import type { RemoteHostService } from '../main/remote/remote-host-service'
 import type { AuthorityEngine } from '../host-runtime/orchestration/authority-engine'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
@@ -16,6 +17,7 @@ import { SubscribeHub } from '../host-runtime/orchestration/subscribe-hub'
 import { paginateSubscribeReplies } from './orchestration-subscribe-chunks'
 import { parseWorkspacePrepareProgress } from '../shared/workspace-selection-input'
 import { readProviderSessions } from '../host-runtime/orchestration/provider-session-records'
+import { historyPageBudget } from '../shared/session-history'
 
 export interface AuthoritySubscribeRuntimeDeps {
   hostId: () => string
@@ -77,7 +79,8 @@ export function authoritySubscribeDeps(
       const authorizedRoots = roots()
       return (cwd) => isCanonicalRemoteProjectDirectory(cwd, authorizedRoots)
     },
-    readRemoteFirstPage: (peer, session, format, signal) => readRemoteDetailPage(service().controller, peer, session, format, signal)
+    readRemoteFirstPage: (peer, session, format, signal, detailCursor) =>
+      readRemoteDetailPage(service().controller, peer, session, format, signal, detailCursor)
   }
 }
 
@@ -85,26 +88,42 @@ const invalidPage = (): never => { throw new Error('invalid_subscribe_history_pa
 
 // Use the profile-bound device history reader. The App history loader can
 // change its selection, abort other local loads and hydrate local file URLs.
+/**
+ * D6/G7: the device's first page is the newest page (10 turns) and every page below it is served
+ * from the same `d6:` cursor (40 turns). The cursor is a projection turn ordinal, so the history
+ * offset it continues from is the offset the host itself served with that page — the projection and the
+ * history list number their turns differently, so counting one to continue the other would repeat or
+ * skip turns. A cursor this reader cannot resolve starts from the newest page instead of guessing.
+ */
 async function readRemoteDetailPage(
   controller: HostController,
   peer: string,
   session: SessionProjectionRow,
   format?: SubscribeRequest['historyFormat'],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  detailCursor?: string
 ): Promise<SubscribeHistoryPage | null> {
   const { conversationId, cwd, provider, profile, catalog, sessionKey } = session
   const externalSessionId = catalog ? catalog.nativeSessionId : sessionKey
   if (conversationId || !cwd || !isSessionProviderId(provider) || provider === 'legacy_unknown' || !externalSessionId) return null
+  // A history page continues from the offset the host itself served. An ordinal cursor belongs to the
+  // projection window, whose turn count is a different list: it cannot be mapped onto history without
+  // repeating or skipping turns, so the read starts from the newest page instead of guessing.
+  const before = decodeHistoryDetailCursor(detailCursor)
+  const older = before !== undefined
+  const budget = historyPageBudget(older)
+  signal?.throwIfAborted()
   if (format === 'turns') {
-    signal?.throwIfAborted()
     return { kind: 'mobileHistory', page: await controller.readHistoryTurnsPage(peer, {
-      providerId: provider, cwd, externalSessionId, historyScope: 'session', agentProfileId: profile, limit: 3
+      providerId: provider, cwd, externalSessionId, historyScope: 'session', agentProfileId: profile,
+      ...(before === undefined ? {} : { before }), limit: budget.turns
     }) }
   }
   const query: Extract<DesktopHostRead, { kind: 'history' }> = {
     kind: 'history',
     historyScope: 'session',
     context: { providerId: provider, cwd, externalSessionId, ...(profile ? { agentProfileId: profile } : {}) },
+    ...(before === undefined ? {} : { before }),
     byteChunks: true,
     images: true
   }

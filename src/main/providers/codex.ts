@@ -23,6 +23,7 @@ import { effortOption, permissionOptions } from './run-controls'
 import { record } from './codex-trace'
 export { codexAccess } from './codex-protocol'
 import { createCodexRun } from './codex-run'
+import { rewindCodexThread } from './codex-rewind'
 import { createCodexClientPool } from './codex-client-pool'
 import { createCodexMcpSurface } from './codex-mcp-surface'
 import { codexMcpConfig } from './codex-mcp-config'
@@ -187,6 +188,35 @@ export function createCodexAdapter(
           ...(forkRequest.model ? { model: forkRequest.model.id } : {})
         }, forkRequest.cwd, forkRequest.codexHookTrust, forkRequest.mcpExecution, forkRequest.expectedContinuationKey)
         return { externalSessionId: thread.thread.id }
+      }
+    },
+    // G6: 倒回对话 must reach Codex's own history. Without this the App would hide the turn and the
+    // next prompt would still be answered from it.
+    rewindThread: {
+      async rewind(rewindRequest) {
+        const runRewind = (client: { request<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> }) =>
+          rewindCodexThread({ request: (method, params) => client.request(method, params) }, {
+            threadId: rewindRequest.externalSessionId,
+            ...(rewindRequest.keptNativeTurnId ? { keptNativeTurnId: rewindRequest.keptNativeTurnId } : {}),
+            discardedTurns: rewindRequest.discardedTurns,
+            access: { cwd: rewindRequest.cwd, ...codexAccess(undefined) }
+          })
+        // The run's own client owns the thread: Codex refuses to hand it to a second writer, so this
+        // asks only the client that already holds it and falls back to the shared request path.
+        const owned = await pool.requestOnOwnedThread(rewindRequest.externalSessionId, runRewind)
+        const outcome = owned ?? await rewindCodexThread(
+          { request: (method, params) => request(method, params, rewindRequest.cwd, rewindRequest.codexHookTrust ?? [], rewindRequest.mcpExecution) },
+          {
+            threadId: rewindRequest.externalSessionId,
+            ...(rewindRequest.keptNativeTurnId ? { keptNativeTurnId: rewindRequest.keptNativeTurnId } : {}),
+            discardedTurns: rewindRequest.discardedTurns,
+            // Reverting moves history only, so it asks for the same read access a resume would.
+            access: { cwd: rewindRequest.cwd, ...codexAccess(undefined) }
+          }
+        )
+        return outcome.status === 'unsupported'
+          ? { status: 'unsupported' as const, reason: outcome.reason }
+          : { status: 'rewound' as const }
       }
     },
     run: createCodexRun({

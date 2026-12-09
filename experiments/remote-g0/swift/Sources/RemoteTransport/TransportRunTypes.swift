@@ -176,10 +176,13 @@ extension G0Transport {
   // `runId` is the Scry run id on structured turn pages (nil for transcript-only
   // turns, legacy snapshots and older hosts). It lets a device recognize its own
   // archived run; it is never derived from prompt text.
+  // G6: `discardedAt` marks a turn 倒回对话 removed. It is optional and additive, so a host that predates
+  // it sends nothing and an older client ignores the key; a client that knows it skips the turn.
   public struct RunHistoryTurn: Sendable, Equatable, Codable {
     public let runId: String?; public let userText: String; public let items: [RunHistoryChunk]
-    public init(runId: String? = nil, userText: String, items: [RunHistoryChunk]) {
-      self.runId = runId; self.userText = userText; self.items = items
+    public let discardedAt: Int?
+    public init(runId: String? = nil, userText: String, items: [RunHistoryChunk], discardedAt: Int? = nil) {
+      self.runId = runId; self.userText = userText; self.items = items; self.discardedAt = discardedAt
     }
   }
   // A single chunk of the assistant's REAL streamed output content (masked +
@@ -198,6 +201,12 @@ extension G0Transport {
     public let encoding: String?
     public let rawBytes: Int?
   }
+  /// D6/G7: the host serves the newest 10 turns, then 40 turns per older page. The device validates
+  /// against the same budget instead of a local guess, so a wider page is refused rather than shown.
+  public enum HistoryPageBudget {
+    public static let firstPageTurns = 10
+    public static let olderPageTurns = 40
+  }
   public struct RunHistoryTurnsPage: Sendable, Equatable, Codable {
     // The host's snapshot is a signed source-version token, not a display id:
     // `<archive>:<transcript>:<active 0|1>:<active revision>:<native revision>:<signature>`
@@ -213,8 +222,12 @@ extension G0Transport {
       self.turns = turns; self.offset = offset; self.totalTurns = totalTurns; self.hasOlder = hasOlder
       self.snapshot = snapshot; self.source = source; self.completeness = completeness; self.sourceWarning = sourceWarning
     }
+    /// G6: what the transcript actually shows. A discarded turn keeps its slot on the wire so the host's
+    /// offsets stay stable, and every reader paints only the turns the conversation still has.
+    public var visibleTurns: [RunHistoryTurn] { turns.filter { $0.discardedAt == nil } }
     public func validate() throws {
       guard offset >= 0, totalTurns >= offset, turns.count <= totalTurns - offset,
+            !turns.contains(where: { ($0.discardedAt ?? 0) < 0 }),
             hasOlder == (offset > 0), !snapshot.isEmpty, snapshot.utf8.count <= Self.maxHistorySnapshotBytes,
             ["active_memory", "indexed_archive", "index_rebuild", "monolithic", "claude_transcript", "pi_native"].contains(source),
             sourceWarning == nil || sourceWarning == "native_unavailable",
@@ -226,6 +239,15 @@ extension G0Transport {
     func validated(before: Int?, limit: Int, expectedSnapshot: String?) throws -> Self {
       try validate()
       guard turns.count <= limit, offset + turns.count == (before ?? totalTurns),
+            expectedSnapshot == nil || expectedSnapshot == snapshot else { throw ProbeError.unexpectedReply }
+      return self
+    }
+    /// D6/G7: a page read below a `d6:` cursor is not the newest page, so it cannot reach
+    /// `totalTurns`. It is accepted only when it is entirely older than the newest turns and within
+    /// the older-page budget; the host still owns which turns a cursor names.
+    func validatedOlder(limit: Int, expectedSnapshot: String?) throws -> Self {
+      try validate()
+      guard turns.count <= limit, offset + turns.count <= totalTurns, offset + turns.count != totalTurns,
             expectedSnapshot == nil || expectedSnapshot == snapshot else { throw ProbeError.unexpectedReply }
       return self
     }

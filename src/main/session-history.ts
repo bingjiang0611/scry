@@ -11,8 +11,9 @@ import {
   type AttachmentHydrationBudget
 } from './attachment-store'
 
-import type { LoadedSessionTurn, SessionHistoryPage } from '../shared/session-history'
+import { HISTORY_PAGE_BUDGET, historyPageBudget, type LoadedSessionTurn, type SessionHistoryPage } from '../shared/session-history'
 export type { LoadedSessionTurn, SessionHistoryPage } from '../shared/session-history'
+export { HISTORY_PAGE_BUDGET, historyPageBudget } from '../shared/session-history'
 
 export async function readSessionHistoryAfterCompletedRuns<T>(
   runs: readonly { done: boolean; settled: Promise<void> }[],
@@ -30,7 +31,8 @@ export function sessionArchiveIsPageable(providerId: SessionProviderId, transcri
   return !transcriptPath && providerId !== 'qoder'
 }
 
-export const DEFAULT_SESSION_HISTORY_PAGE_SIZE = 40
+/** D6/G7: the newest page is the baseline's 10 user turns; an older page carries 40. */
+export const DEFAULT_SESSION_HISTORY_PAGE_SIZE = HISTORY_PAGE_BUDGET.first.turns
 export const MAX_SESSION_HISTORY_PAGE_SIZE = 200
 
 export async function readCompleteArchiveForNativeReconciliation(
@@ -46,8 +48,8 @@ export interface SessionHistoryPageRequest {
   limit?: number
 }
 
-function boundedPageSize(limit: number | undefined): number {
-  if (limit == null || !Number.isFinite(limit)) return DEFAULT_SESSION_HISTORY_PAGE_SIZE
+function boundedPageSize(limit: number | undefined, fallback: number): number {
+  if (limit == null || !Number.isFinite(limit)) return fallback
   return Math.min(MAX_SESSION_HISTORY_PAGE_SIZE, Math.max(1, Math.floor(limit)))
 }
 
@@ -56,13 +58,28 @@ export function sessionHistoryPage(
   request: SessionHistoryPageRequest = {}
 ): SessionHistoryPage {
   const totalTurns = turns.length
-  const limit = boundedPageSize(request.limit)
   const end = request.before == null
     ? totalTurns
     : Math.max(0, Math.min(Math.floor(request.before), totalTurns))
-  const offset = Math.max(0, end - limit)
+  // D6/G7: the position decides the budget, not the caller: the first page is small so a long
+  // session opens fast, and every older page carries twice as much because it costs a round trip.
+  const budget = historyPageBudget(request.before != null)
+  const limit = boundedPageSize(request.limit, budget.turns)
+  const selected = turns.slice(Math.max(0, end - limit), end)
+  // Cut from the oldest side only: the page keeps whole turns, so the cursor that follows is the
+  // offset of the oldest kept turn and the next read never repeats or skips one.
+  const kept: LoadedSessionTurn[] = []
+  let bytes = 0
+  for (let index = selected.length - 1; index >= 0; index -= 1) {
+    const turn = selected[index]
+    const size = Buffer.byteLength(JSON.stringify(turn), 'utf8')
+    if (kept.length > 0 && bytes + size > budget.bytes) break
+    kept.unshift(turn)
+    bytes += size
+  }
+  const offset = end - kept.length
   return {
-    turns: turns.slice(offset, end),
+    turns: kept,
     offset,
     totalTurns,
     hasOlder: offset > 0,
@@ -197,7 +214,10 @@ export function mergeSessionTurns(
     usedBytes: 0,
     maxBytes: context?.attachmentBudgetBytes ?? MAX_ARCHIVE_ATTACHMENT_HYDRATE_BYTES
   }
+  // G6: a discarded turn is in the record but not in the conversation. Dropping it here is what makes
+  // the Mac view, the device pages and the handoff agree without each of them knowing about rewind.
   const restoredArchive = (archive?.turns ?? [])
+    .filter((turn) => turn.discardedAt === undefined)
     .map((turn) => restoreTraceArchiveTurn(turn, context, budget, { hydrateAttachments }))
     .map((turn) => ({
       ...turn,

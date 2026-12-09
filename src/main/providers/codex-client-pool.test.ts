@@ -105,6 +105,40 @@ describe('Codex client pool sessions', () => {
     }
   })
 
+  // G6: 倒回对话 runs on the process that owns the thread. If the idle deadline can release that
+  // process mid-rewind, the revert would either fail or land on a thread nobody owns any more.
+  it('G6: keeps the session alive while a rewind runs on it, then restarts the idle clock', async () => {
+    vi.useFakeTimers()
+    try {
+      const reasons: string[] = []
+      const pool = createCodexClientPool({
+        homeDir: home(),
+        idleWindowMs: 1_000,
+        sessions: { onReleased: (_key, reason) => reasons.push(reason) }
+      })
+      const client = pool.getClient('/tmp/work-rewind')
+      pool.recordNativeSession(client, 'thread-rewind')
+      pool.noteLoadedThread(client, 'thread-rewind')
+      // The turn that carried the thread has ended, so the release clock is already running.
+      pool.scheduleClientShutdown(client)
+      let finish!: () => void
+      const rewinding = pool.requestOnOwnedThread('thread-rewind', async (owned) => {
+        expect(owned).toBe(client)
+        await new Promise<void>((resolve) => { finish = resolve })
+        return 'reverted'
+      })
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(reasons).toEqual([])
+      finish()
+      await expect(rewinding).resolves.toBe('reverted')
+      expect(reasons).toEqual([])
+      await vi.advanceTimersByTimeAsync(1_001)
+      expect(reasons).toEqual(['idle'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // G4: the baseline dropped the global session cap, so a fourth workspace must not cost the first
   // client its process.
   it('G4: opens past eight live clients instead of evicting the least recently used', async () => {

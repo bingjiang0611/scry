@@ -249,6 +249,14 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       return
     }
 
+    // G6: the turn stays in the audit record; the marker is what makes every reader skip it.
+    case 'turn.discarded': {
+      db.prepare(
+        `UPDATE orch_p_turn SET discarded_at = ?, rev_seq = ? WHERE run_id = ?`
+      ).run(Number(p.discardedAt ?? event.at), event.seq, String(p.runId ?? event.runId))
+      return
+    }
+
     case 'turn.delivery': {
       db.prepare(
         `UPDATE orch_p_turn

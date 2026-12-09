@@ -8,6 +8,7 @@ import type { ProviderId } from '../../shared/provider'
 import type { ScRead } from '../../shared/source-control'
 import type { WorkspaceChoices, WorkspaceChoicesRequest } from '../../shared/workspace-selection'
 import { mergeSessionTurns } from '../session-history'
+import { historyPageBudget } from '../../shared/session-history'
 import { readTraceArchivePageAsync, readTraceArchiveVersionAsync, readTraceArchiveTurnForHistory } from '../transcript-archive'
 import { createTraceRevisions } from './desktop-trace-delta'
 import { readDesktopArchivedTrace } from './desktop-archived-trace'
@@ -242,20 +243,39 @@ export function createDesktopHostReader(deps: {
       }
       const version = await readTraceArchiveVersionAsync(args)
       if (query.snapshot !== undefined && query.snapshot !== version.version) throw new Error('history_snapshot_changed')
+      // D6/G7: the device page follows the baseline budget — the newest 10 turns / 1 MiB, an older page
+      // 40 turns / 2 MiB. The archive page is read once and then cut by whole turns, never by text.
+      const budget = historyPageBudget(query.before !== undefined)
       const page = await readTraceArchivePageAsync(args, {
         ...(sessionScope ? { requireComplete: true } : { agentProfileId: args.agentProfileId }),
-        limit: 2, ...(query.before === undefined ? {} : { before: query.before })
+        limit: budget.turns,
+        ...(query.before === undefined ? {} : { before: query.before })
       })
       const after = await readTraceArchiveVersionAsync(args)
       if (version.version !== after.version) throw new Error('history_snapshot_changed')
       // Do not hydrate host filesystem attachment paths into client-local URLs.
       // Tool bodies remain honestly bounded by the existing history projection.
-      const turns = mergeSessionTurns([], page.archive, undefined, { hydrateAttachments: false })
+      let turns = mergeSessionTurns([], page.archive, undefined, { hydrateAttachments: false })
+      let offset = page.offset
+      let hasOlder = page.hasOlder
+      // A page that holds one enormous turn stays one turn: the byte budget drops whole turns, and the
+      // cursor moves to the oldest turn the page no longer serves. A discarded turn occupies an archive
+      // slot but no served slot, so the cursor follows the archive and not the served count.
+      const archiveIndexes = (page.archive?.turns ?? [])
+        .map((turn, index) => (turn.discardedAt === undefined ? index : -1))
+        .filter((index) => index >= 0)
+      let dropped = 0
+      while (turns.length > 1 && Buffer.byteLength(JSON.stringify(turns), 'utf8') > budget.bytes) {
+        turns = turns.slice(1)
+        dropped += 1
+        offset = page.offset + (archiveIndexes[dropped - 1] ?? dropped - 1) + 1
+        hasOlder = true
+      }
       result = {
         kind: 'history', history: {
           ...(sessionScope ? { historyScope: 'session' as const } : {}),
           ...(query.images ? { imageCounts: Object.fromEntries((page.archive?.turns ?? []).filter(turn => turn.attachments?.length).map(turn => [turn.runId, turn.attachments!.length])) } : {}),
-          turns, hasOlder: page.hasOlder, before: page.offset, snapshot: after.version,
+          turns, hasOlder, before: offset, snapshot: after.version,
           source: 'trace_archive', status: page.archive ? 'available' : 'unavailable',
           ...(page.archive ? {} : { reason: 'trace_archive_unavailable' })
         }

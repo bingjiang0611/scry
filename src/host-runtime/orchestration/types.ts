@@ -69,6 +69,8 @@ export type OrchestrationEventType =
   | 'run.interrupted'
   | 'run.content_gap'
   | 'run.rolled_back'
+  | 'run.rewind_failed'
+  | 'run.rewind_requested'
   | 'checkpoint.captured'
   | 'checkpoint.forgotten'
   | 'checkpoint.rollback_requested'
@@ -85,6 +87,7 @@ export type OrchestrationEventType =
   | 'session.imported'
   | 'turn.began'
   | 'turn.delivery'
+  | 'turn.discarded'
   | 'effect.voided'
   | 'host.started'
 
@@ -114,6 +117,8 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'run.interrupted',
   'run.content_gap',
   'run.rolled_back',
+  'run.rewind_failed',
+  'run.rewind_requested',
   'checkpoint.captured',
   'checkpoint.forgotten',
   'checkpoint.rollback_requested',
@@ -130,6 +135,7 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'session.imported',
   'turn.began',
   'turn.delivery',
+  'turn.discarded',
   'effect.voided',
   'host.started'
 ]
@@ -255,6 +261,8 @@ export interface TurnProjectionRow {
   recoveredAt: number | null
   contentRef: string | null
   evidence: string[] | null
+  /** G6: the turn was discarded by a rewind; it stays in the audit record and every reader skips it. */
+  discardedAt: number | null
   revSeq: number
   author: TurnAuthor
 }
