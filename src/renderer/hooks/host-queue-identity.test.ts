@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest'
+import type { ProjectMeta } from '../../preload'
+import { hostQueueSessionIdentity } from './host-queue-identity'
+
+const session = (over: Record<string, unknown>): never => over as never
+
+function project(cwd: string, sessions: unknown[]): ProjectMeta {
+  return { cwd, name: cwd.split('/').pop() ?? cwd, mtime: 1, sessions: sessions as never }
+}
+
+describe('hostQueueSessionIdentity', () => {
+  it('asks with the session Provider, not the Provider selected in the composer', () => {
+    const projects = [project('/work', [session({
+      sessionId: 'thread-1', externalSessionId: 'thread-1', providerId: 'codex', cwd: '/work', mtime: 2, preview: 'hi', count: 1
+    })])]
+    expect(hostQueueSessionIdentity({
+      sessionId: 'thread-1',
+      selectedProviderId: 'pi',
+      selectedCwd: '/work',
+      projects
+    })).toEqual({ providerId: 'codex', cwd: '/work' })
+  })
+
+  it('keeps the profile the session ran with', () => {
+    const projects = [project('/work', [session({
+      sessionId: 'thread-2', externalSessionId: 'thread-2', providerId: 'pi', agentProfileId: 'pi:alpha',
+      cwd: '/work', mtime: 2, preview: 'hi', count: 1
+    })])]
+    expect(hostQueueSessionIdentity({
+      sessionId: 'thread-2',
+      selectedProviderId: 'codex',
+      selectedCwd: '/work',
+      projects
+    })).toEqual({ providerId: 'pi', agentProfileId: 'pi:alpha', cwd: '/work' })
+  })
+
+  it('uses the cwd the session was recorded with when the workspace changed since', () => {
+    const projects = [project('/work/sub', [session({
+      sessionId: 'thread-3', externalSessionId: 'thread-3', providerId: 'codex', cwd: '/work/sub', mtime: 2, preview: 'hi', count: 1
+    })])]
+    expect(hostQueueSessionIdentity({
+      sessionId: 'thread-3',
+      selectedProviderId: 'codex',
+      selectedCwd: '/other',
+      projects
+    })).toEqual({ providerId: 'codex', cwd: '/work/sub' })
+  })
+
+  it('falls back to the current selection while a brand new session has no record yet', () => {
+    expect(hostQueueSessionIdentity({
+      sessionId: 'thread-new',
+      selectedProviderId: 'pi',
+      selectedProfileId: 'pi:alpha',
+      selectedCwd: '/work',
+      projects: []
+    })).toEqual({ providerId: 'pi', agentProfileId: 'pi:alpha', cwd: '/work' })
+  })
+})
