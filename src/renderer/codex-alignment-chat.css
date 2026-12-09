@@ -341,7 +341,8 @@
 }
 
 .runtime-composer .model-effort-model {
-  max-width: min(150px, 24cqi);
+  /* 限定符（provider / model）比裸模型名长；底栏中间留白足够，不靠截断省空间。 */
+  max-width: min(260px, 38cqi);
   color: var(--fg);
 }
 
