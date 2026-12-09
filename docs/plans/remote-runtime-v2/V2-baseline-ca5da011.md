@@ -52,3 +52,49 @@
 - t3 迁移 133 会回写已存事件、剥掉图片字节；Scry 事件不可改写，保留期内必须可解码。
 - t3 重启后会自动重发或继续（2313dfada、a50518181、47583f868）；Scry 不静默重发，只保留用户显式「继续」和用量限额续跑。
 - 增量交接用存储游标（`orch_handoff_cursor`），t3 在交接时从目标 Provider 最后完成的一轮推算。效果等价，保留。
+
+## 4. W28 完成后的状态（2026-12-09，核验方）
+
+W28 三路都已合入 main：A [#286](https://github.com/bingjiang0611/scry/pull/286)（`1c3250b`）、B [#289](https://github.com/bingjiang0611/scry/pull/289)（`81eae4e`）、C [#287](https://github.com/bingjiang0611/scry/pull/287)（`b86043e`）。报告见 [W28-A](handoff/reports/W28-A.md)、[W28-B](handoff/reports/W28-B.md)、[W28-C](handoff/reports/W28-C.md)。
+
+**结论：除 Claude 相关项外，已对齐 t3code `ca5da011`。** 下表只列 §1、§2 里有缺口的项；其余项在 §1 已是「已对齐」或「基本对齐」，W28 没有改变。
+
+| 项 | 状态 | 做法 | 验证层级 |
+|---|---|---|---|
+| G1 会话 generation | 已对齐 | 重新打开清 `released_at`、写新原生 id；释放只作用于同一 generation（V19） | 进程内集成 |
+| G2 插话未读补发 | 已对齐 | `accepted` 先挂「插话待确认」，这一轮结束仍未读到就按原位置退回队列，只补发一次 | 真实 Codex、Qoder |
+| G3 停止 | 已对齐 | 终态目标静默成功、不写事件；被接受的停止记 `interrupted` | 进程内集成 |
+| G4 空闲与后台保留 | 已对齐 | 2 分钟 / 30 分钟；4 小时从最后一次 Provider 活动算；随进程结束的后台工作与监听服务不受限；去掉全局上限与 LRU | 真实 Codex（2 分钟释放后续接） |
+| G5 后台丢失提示 | 已对齐 | Provider 退出或会话释放时写提示，复用确定性命令 id | 进程内集成 |
+| G6 倒回对话 | 已对齐 | Codex 原生 `thread/revert` 成功后再标记 `discarded_at`；作废之后的运行与排队项；校正交接游标（V22）。t3 也只有 Claude、Codex 实现 `rollbackThread` | 真实 Codex |
+| G7 分页 | 已对齐 | 第一页 10 轮 / 75 条 / 每轮 500 / 1 MiB；更早 40 轮 / 150 条 / 每轮 1000 / 原始 300 轮 / 2 MiB；`d6:` 游标互通 | 接口级 + `swift test`；iPhone 真机未跑 |
+| A2 本会话允许 | 已对齐 | 规则按 sessionKey 存，删除会话时清理，多进程写同一文件加锁；C4 回退换原生 id 后不带旧规则，与 t3 一致 | 进程内集成 |
+| B1 派发 | 已对齐 | 去掉台账回退与未开编排时的扫描；`run.start` 等 Provider 接受后才成功 | 进程内集成 |
+| B2 保留 | 已对齐 | 周期清理执行正文擦除；墓碑只读绑定表；目录撤回不依赖第一条事件 | 进程内集成 |
+| B3 身份绑定 | 已对齐 | 三处改为分配 App key；一个对话可有多个原生 id（V21，`is_current` 指当前一个），旧 id 仍归原对话 | 进程内集成 |
+| C1 统一会话管理 | 已对齐（Claude 除外） | Codex、Pi、OpenCode、Qoder、Antigravity 由 `ProviderSessionRegistry` 承载；Codex 不再每轮 `thread/resume` | 真实 Codex |
+| 能力表 | 已对齐 | 生产分支读 `session-capabilities.ts`，没人读的字段已删 | 接口级 |
+| C3(b) 后台唤醒 | 已对齐 | 除已在 C3(a) 处理的 Pi、Qoder 外，有后台任务机制的 Provider 接上唤醒，没有的在能力表里声明 | 进程内集成 |
+| C4 续接失败回退 | 已对齐 | 原生续接失败自动新开会话，用增量交接注入上下文，记 `provider_resume_fallback`；去掉预览加 `confirmFresh` | 真实 Codex；Qoder 见下 |
+| D1 宿主队列 | 已对齐 | 桌面远程忙时 `mode: 'queue'` 进宿主队列，本地只留草稿；远程队列只读 | 进程内集成 |
+| D2 派发模式 | 已对齐 | 「中断后重启」经 `dispatchMessage` 的 `restart`；`defer_start` 不做 | 进程内集成 |
+| D3 谱系 | 已对齐 | 补了「谱系与 catalog 文件一致」测试 | 接口级 |
+| D4 元数据 | 已对齐 | 先由 decide 产生事件再写 catalog 文件；新增 `session.delete` | 进程内集成 |
+| F 文档 | 已改 | `F-incremental-handoff.md` 的表名与函数名改为实际实现 | — |
+
+**不做（维护者 2026-12-07）**：Claude 常驻会话、Claude 原生插话、C3(c) Claude 停止后台任务、C5 空闲压缩。
+
+**未验证**：
+- iPhone 真机的分页与只读队列（缺设备授权）。
+- 真实 Qoder 的续接失败回退：Qoder 失败时只给退出码 42，没有可归因的文案，能力表记 `resumeFailureVerified: false`，只有 Codex 是 `true`。t3 没有 Qoder，维护者已接受。
+- W28-C 第四轮的打包与 `smoke:electron`：SSH 会话拿不到钥匙串，`codesign` 失败。需在 GUI 会话的终端跑一次 `npm run pack:artifact`。
+- 「不可续接 30 分钟」和「后台工作 4 小时」两条策略分支只有单测：现在六个 Provider 都声明可续接、后台工作都随进程结束，实际触发不到。
+
+**后续**：
+- 开发版冒烟 `--dev`、`--dev-steer-only` 在 main（`81eae4e`）上失败，`--dev-files-only` 通过。W28-A 首轮（`1b0e3e52`）三条都通过，回归发生在之后，原因未查。
+- CI `packaged-electron` 分区在 main 上为红，不是必需检查。
+- 会话注册表的 Provider 身份从 `string` 收紧为 `ProviderId`。
+
+**维护者可再决定（现状不丢数据）**：
+- 倒回后被丢弃的轮次保留为审计记录、所有读者跳过；t3 是从活跃线程移除。见 [V2-alignment §0](V2-alignment.md#0-保留的有意差异不改)。
+- 只由 W28-C 旧提交 `694544b9` 打开过的库（`user_version = 20` 且已有 `discarded_at`）升不到 V22。只有执行方临时库会这样，main、全新安装和维护者实例都不受影响，不加兼容。
