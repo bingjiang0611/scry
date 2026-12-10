@@ -100,6 +100,19 @@ describe('wait and interrupt through the real endpoint', () => {
     expect(waits.length - before).toBeGreaterThan(0)
   })
 
+  it('answers call_again when the version moved but the asked condition never met', async () => {
+    // sess-a still has an active run, so `session_idle` cannot be observed. A version bump is not
+    // the condition the caller asked for; a timeout there must not end the caller's turn.
+    const payload = await callTool('scry_session_wait', {
+      sessionKey: 'sess-a',
+      sinceSeq: 1,
+      until: 'session_idle',
+      timeoutMs: 200
+    })
+    expect(payload.timedOut).toBe(true)
+    expect(payload.next).toBe('call_again')
+  })
+
   it('reports a missing session instead of waiting for one that does not exist', async () => {
     const payload = await callTool('scry_session_wait', { sessionKey: 'missing', timeoutMs: 50 })
     expect(payload.code).toBe('session_not_found')

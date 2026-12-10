@@ -236,7 +236,9 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
         return toolText({ ...state, timedOut: false, next: 'end_turn' })
       }
       const remaining = deadline - now()
-      if (remaining <= 0) return toolText({ ...state, timedOut: true, next: changed ? 'end_turn' : 'call_again' })
+      // A timeout is not the condition the caller asked about. Even when the version moved, an
+      // unobserved condition must not end the caller's turn: it says call_again (§7).
+      if (remaining <= 0) return toolText({ ...state, timedOut: true, next: 'call_again' })
       await deps.source.waitForChange(remaining)
     }
   }

@@ -387,7 +387,9 @@ describe('scry_session_wait', () => {
       call('scry_session_wait', { sessionKey: 'sess-b', runId: 'run-b', sinceSeq: 5, timeoutMs: 500, until: 'turn_settled' })
     )
     expect(fake.waitForChange).toHaveBeenCalledTimes(1)
-    expect(payload(result)).toMatchObject({ timedOut: true, next: 'end_turn' })
+    // §7: a timeout is `call_again`, even when an unrelated change moved the version. The named
+    // run never settled, so ending the caller's turn here was the wrong answer this test used to pin.
+    expect(payload(result)).toMatchObject({ timedOut: true, next: 'call_again' })
   })
 
   it('returns once the named run is no longer the session’s active run', async () => {
