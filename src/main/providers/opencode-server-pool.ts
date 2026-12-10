@@ -7,9 +7,9 @@ import type { OpenCodeProjectPluginAuthorization } from '../opencode-plugin-trus
 import {
   OpenCodeServerManager,
   OpenCodeProjectPluginSecurityError,
-  openCodeServerFingerprint,
   type OpenCodeServerState
 } from './opencode-server'
+import { openCodeServerFingerprint, withSessionEndpoint } from './opencode-orchestration'
 import type { OrchestrationInjection } from './orchestration-injection'
 import type { AuthorizedMcpExecution } from './types'
 import {
@@ -146,7 +146,7 @@ export function createOpenCodeServerPool(
     if (!context.cwd) throw new Error('OpenCode 需要工作目录')
     const manager = managerFor(context.cwd, orchestration)
     try {
-      const state = await manager.ensure(context.cwd, mcpExecution, pluginTrust, orchestration)
+      const state = await manager.ensure(context.cwd, withSessionEndpoint(context.cwd, mcpExecution, orchestration), pluginTrust)
       lastOkAt = Date.now()
       lastError = undefined
       return state
