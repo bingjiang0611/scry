@@ -258,7 +258,9 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
         // already happened, so a busy lock must not turn it into a reported failure.
         // W32-B: the Provider session's endpoint credential goes with it, and so does any 0600 file.
         await releaseProviderSessionInjection(deletionKey).catch(() => 0)
-        await releaseSessionInjection(options.conversationId ? conversationAttentionKey(options.conversationId) : deletionKey).catch(() => 0)
+        if (options.conversationId) {
+          await releaseSessionInjection(conversationAttentionKey(options.conversationId)).catch(() => 0)
+        }
         await SessionPermissionRuleStore.inUserData(appUserDataDir).clear(deletionKey).catch((error: unknown) => {
           console.warn('[scry] session permission rules could not be cleared:', deletionKey, error)
         })

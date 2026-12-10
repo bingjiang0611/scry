@@ -146,7 +146,7 @@ export async function startRun(
           : scopedSessionKey(resume ?? runId),
         providerSessionKey: providerSessionKey(providerId, cwd ?? '', resume ?? runId, agentProfileId),
         providerId
-      })
+      }).catch(() => undefined)
       const runtimeStartup = await startRunProviderAndRegister({
         ...(orchestration ? { orchestration } : {}),
         options,
