@@ -26,16 +26,18 @@ export function tomlInline(value: unknown): string {
 
 /**
  * Static remote `headers` would sit on the app-server argv (`-c mcp_servers=...`),
- * which every local user can read through `ps`. Each one instead goes into the
- * Codex process env under a per-client random name that `env_http_headers` names,
+ * which every local user can read through `ps`. Each string value instead goes into
+ * the Codex process env under a per-client random name that `env_http_headers` names,
  * the same indirection the history-reader token uses (`bearer_token_env_var`).
- * Kept inline, so Codex behaves exactly as before: empty, whitespace-padded or
- * non-string values (Codex skips an empty env header and may trim one), and a
- * header the config's own `env_http_headers` also sets, compared case-insensitively
- * (Codex applies that override after static headers; one map would make the winner
- * arbitrary). Stdio `env` goes to a private file that a fixed /bin/sh launcher reads
- * before exec'ing the original command (codex-stdio-env.ts); `env_vars` would forward
- * a parent variable only under its own name, so per-server values could collide.
+ *
+ * W32-B removed the two remaining inline routes. A header whose value is not a
+ * string is refused instead of written to argv, because an arbitrary value there is
+ * readable by every local user. A stdio server whose `env` cannot be reproduced
+ * exactly through the private-file launcher (`codex-stdio-env.ts`: shell-managed
+ * name, non-string value, NUL, `-` command) is refused for the same reason, rather
+ * than falling back to the whole inline map. A header the config's own
+ * `env_http_headers` also sets, compared case-insensitively, is left to that entry
+ * (Codex applies it after static headers, so one map would make the winner arbitrary).
  */
 export function codexMcpConfig(
   execution?: AuthorizedMcpExecution,
@@ -48,6 +50,9 @@ export function codexMcpConfig(
   for (const [name, config] of Object.entries(authorizedMcpServers(execution))) {
     if (!isRemoteMcpConfig(config)) {
       const launcherEnv = codexStdioLauncherEnv(config)
+      if (!launcherEnv && config.env && typeof config.env === 'object' && Object.keys(config.env).length > 0) {
+        throw new Error(`stdio MCP 服务 ${name} 的 env 无法通过私有文件原样传给子进程，拒绝把它写进 argv`)
+      }
       if (launcherEnv) launched.push({ name, env: launcherEnv })
       servers[name] = {
         command: config.command,
@@ -64,21 +69,19 @@ export function codexMcpConfig(
       ? config.env_http_headers as Record<string, unknown>
       : undefined
     const overridden = new Set(Object.keys(configuredEnvHeaders ?? {}).map((header) => header.toLowerCase()))
-    const inline: Record<string, unknown> = {}
     const fromEnv: Record<string, string> = {}
     for (const [header, value] of Object.entries(record(config.headers))) {
-      if (typeof value === 'string' && value !== '' && value === value.trim() && !overridden.has(header.toLowerCase())) {
-        const variable = `SCRY_MCP_HEADER_${nonce}_${Object.keys(env).length}`
-        env[variable] = value
-        fromEnv[header] = variable
-      } else {
-        inline[header] = value
+      if (overridden.has(header.toLowerCase())) continue
+      if (typeof value !== 'string') {
+        throw new Error(`MCP 服务 ${name} 的 header ${header} 不是字符串，拒绝把它写进 argv`)
       }
+      const variable = `SCRY_MCP_HEADER_${nonce}_${Object.keys(env).length}`
+      env[variable] = value
+      fromEnv[header] = variable
     }
     const envHeaders = { ...configuredEnvHeaders, ...fromEnv }
     servers[name] = {
       url: config.url,
-      http_headers: Object.keys(inline).length > 0 ? inline : undefined,
       bearer_token_env_var: config.bearer_token_env_var,
       env_http_headers: Object.keys(envHeaders).length > 0 ? envHeaders : undefined,
       enabled: true,

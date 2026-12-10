@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync
+  existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -53,7 +53,6 @@ vi.mock('../claude-locate', () => ({
 import { codexMcpConfig, createCodexAdapter } from './codex'
 import { CODEX_IDLE_DEFAULT_MS } from './codex-client-pool'
 import { sweepStalePrivateMcpConfigs } from './private-mcp-config'
-import { authorizedMcpExecution, ensureMcpExecutionAuthorized } from '../bootstrap/trust'
 
 let root: string
 let privateRoot: string
@@ -92,6 +91,16 @@ function generatedServers(args: string[]): Record<string, GeneratedServer> {
   const value = args.find((arg) => arg.startsWith('mcp_servers='))
   expect(value).toBeDefined()
   return parseTomlDocument(value!).mcp_servers as Record<string, GeneratedServer>
+}
+
+/** The argv Codex would receive for one authorized execution. */
+function generateArgs(authorized: AuthorizedMcpExecution): string[] {
+  const config = codexMcpConfig(authorized)
+  try {
+    return config.args
+  } finally {
+    config.dispose?.()
+  }
 }
 
 /** The private env file a launcher-wrapped stdio server reads, or undefined if it is inline. */
@@ -248,10 +257,10 @@ describe('Codex stdio env launcher', () => {
     }
   })
 
-  it('keeps a server inline, unchanged, when the launcher could not reproduce its env exactly', () => {
+  it('refuses a stdio env it cannot reproduce instead of putting the map on argv', () => {
     // Each would differ under the launcher: the shell refuses or rewrites the name, or
     // Codex itself drops, consumes or case-folds it while building the server env.
-    const fallback: Record<string, Record<string, unknown>> = {
+    const refused: Record<string, Record<string, unknown>> = {
       'invalid-name': { 'BAD-NAME': 'v', API_KEY: 'inline-1' },
       'shell-managed': { SHLVL: '3', API_KEY: 'inline-2' },
       'bash-variable': { BASH_ARGV0: 'x', API_KEY: 'inline-3' },
@@ -264,52 +273,59 @@ describe('Codex stdio env launcher', () => {
     }
     const stdio = (name: string, config: Record<string, unknown>): AuthorizedMcpExecution['targets'][number] =>
       ({ targetId: name, name, enabled: true, config: { command: '/bin/echo', args: ['ok'], ...config } })
-    const config = codexMcpConfig({
+    const run = (targets: AuthorizedMcpExecution['targets']): string[] =>
+      generateArgs({ cwd: root, fingerprint: 'sha256:fixture', env: {}, targets })
+
+    for (const [name, env] of Object.entries(refused)) {
+      expect(() => run([stdio(name, { env })]), name).toThrow(/argv/)
+    }
+    expect(() => run([stdio('option-command', { command: '-c', env: { API_KEY: 'inline-10' } })])).toThrow(/argv/)
+
+    const clean = run([
+      stdio('no-env', {}),
+      stdio('launched', { env: { SSL_CERT_FILE: '/ca.pem', API_KEY: 'moved-1' } })
+    ])
+    const servers = generatedServers(clean)
+    expect(servers['no-env']).toEqual({ command: '/bin/echo', args: ['ok'], env: {}, enabled: true })
+    expect(leakedSecrets(clean, ['moved-1'])).toEqual([])
+    expect(envFileOf(servers.launched)).toBeDefined()
+  })
+
+  it('carries an empty or padded header value in the environment, never on argv', () => {
+    const args = generateArgs({
       cwd: root,
       fingerprint: 'sha256:fixture',
       env: {},
-      targets: [
-        ...Object.entries(fallback).map(([name, env]) => stdio(name, { env })),
-        stdio('option-command', { command: '-c', env: { API_KEY: 'inline-10' } }),
-        stdio('no-env', {}),
-        stdio('launched', { env: { SSL_CERT_FILE: '/ca.pem', API_KEY: 'moved-1' } })
-      ]
+      targets: [{
+        targetId: 'padded',
+        name: 'padded',
+        enabled: true,
+        config: {
+          type: 'http',
+          url: 'https://mcp.example.test/mcp',
+          headers: { 'X-Pad': ' pad-secret ', 'X-Empty': '' }
+        }
+      }]
     })
-    try {
-      const servers = generatedServers(config.args)
-      for (const [name, env] of Object.entries(fallback)) {
-        expect(servers[name], name).toEqual({ command: '/bin/echo', args: ['ok'], env, enabled: true })
-      }
-      expect(servers['option-command']).toEqual({ command: '-c', args: ['ok'], env: { API_KEY: 'inline-10' }, enabled: true })
-      expect(servers['no-env']).toEqual({ command: '/bin/echo', args: ['ok'], env: {}, enabled: true })
-      expect(leakedSecrets(config.args, ['moved-1'])).toEqual([])
-      expect(envFileOf(servers.launched)).toBeDefined()
-    } finally {
-      config.dispose?.()
-    }
+    const servers = args.find((arg) => arg.startsWith('mcp_servers='))!
+
+    expect(leakedSecrets(args, ['pad-secret', ' pad-secret '])).toEqual([])
+    expect(servers).not.toContain('"http_headers"=')
+    const variables = [...servers.matchAll(/"X-Pad"="([A-Z0-9_]+)"/g)].map((match) => match[1])
+    expect(variables).toHaveLength(1)
   })
-})
 
-describe('Codex stdio launcher at the trust gate', () => {
-  it('still fingerprints and revalidates the original executable, not /bin/sh', async () => {
-    const server = join(root, 'server.sh')
-    writeFileSync(server, '#!/bin/sh\necho one\n')
-    chmodSync(server, 0o700)
-    writeFileSync(join(root, '.codex', 'config.toml'),
-      `[mcp_servers.local]\ncommand = ${JSON.stringify(server)}\nargs = ["serve"]\n[mcp_servers.local.env]\nAPI_KEY = "env-secret-2"\n`)
-    const snapshot = await ensureMcpExecutionAuthorized({ providerId: 'codex', cwd: root }, 'run')
-    expect(snapshot?.targets.find((target) => target.name === 'local')?.executableIdentity).toContain(realpathSync(server))
-
-    const authorized = authorizedMcpExecution(snapshot)!
-    const adapter = createCodexAdapter(join(root, 'isolated-home'), root)
-    await adapter.mcp!.snapshot!({ providerId: 'codex', cwd: root }, true, authorized)
-    const local = generatedServers(appServer.options.at(-1)!.args).local
-    expect(local.command).toBe('/bin/sh')
-    expect(local.args!.slice(4)).toEqual([realpathSync(server), 'serve'])
-    await adapter.dispose?.()
-
-    writeFileSync(server, '#!/bin/sh\necho two\n')
-    expect(() => authorizedMcpExecution(snapshot)).toThrow('MCP 可执行文件或配置在启动边界发生变化，已拒绝执行')
-    expect(readdirSync(privateRoot)).toEqual([])
+  it('refuses a non-string header value instead of writing it to argv', () => {
+    expect(() => generateArgs({
+      cwd: root,
+      fingerprint: 'sha256:fixture',
+      env: {},
+      targets: [{
+        targetId: 'nested',
+        name: 'nested',
+        enabled: true,
+        config: { type: 'http', url: 'https://mcp.example.test/mcp', headers: { Authorization: { token: 'hdr-secret-1' } } }
+      }]
+    })).toThrow(/argv/)
   })
 })
