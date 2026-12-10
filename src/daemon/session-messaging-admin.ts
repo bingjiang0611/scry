@@ -156,23 +156,34 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
       // with no grant as deny.
       const rows = activeGrants(sink, input.sessionKey)
       let revokedGrants = 0
+      let refused = false
       for (const row of rows) {
         if (writeRevoke(sink, row.grant_id).revoked) revokedGrants += 1
+        else refused = true
       }
+      // Design §8 promises this switch drops the session's credentials. The daemon can only do that
+      // when it holds the injection host; without it the honest answer carries a reason instead of
+      // reporting a completed off.
       let revokedCredentials = 0
-      if (deps.releaseSession) {
+      let reason: string | undefined
+      if (!deps.releaseSession) {
+        reason = 'credential_release_unavailable'
+      } else {
         try {
           revokedCredentials = await deps.releaseSession(input.sessionKey)
         } catch (error) {
+          reason = 'credential_release_failed'
           deps.log?.(`[scry] session messaging: credential release failed: ${error instanceof Error ? error.message : 'unknown'}`)
         }
       }
+      if (refused) reason = 'partial_revoke'
       const stop = this.stopAll(input.sessionKey)
+      if (!reason && stop.reason) reason = stop.reason
       return {
         enabled: false,
         revokedGrants,
         revokedCredentials,
-        ...(stop.reason ? { reason: stop.reason } : {})
+        ...(reason ? { reason } : {})
       }
     },
 

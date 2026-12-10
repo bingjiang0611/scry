@@ -11,7 +11,7 @@ interface GrantRow {
   revoked_at: number | null
 }
 
-function fakeSink(input: { rows?: GrantRow[]; reject?: string } = {}) {
+function fakeSink(input: { rows?: GrantRow[]; reject?: string; rejectFrom?: number } = {}) {
   const commands: OrchestrationCommand[] = []
   const rows = input.rows ?? []
   const sink = {
@@ -25,6 +25,9 @@ function fakeSink(input: { rows?: GrantRow[]; reject?: string } = {}) {
     },
     execute: (command: OrchestrationCommand) => {
       if (input.reject) return { kind: 'rejected', reason: input.reject }
+      if (input.rejectFrom !== undefined && commands.length + 1 >= input.rejectFrom && command.type === 'session_message.revoke') {
+        return { kind: 'rejected', reason: 'invalid_target' }
+      }
       commands.push(command)
       return { kind: 'recorded', seq: commands.length }
     }
@@ -107,6 +110,29 @@ describe('session messaging admin', () => {
       'session_message.revoke',
       'session.stop_subtasks'
     ])
+  })
+
+  it('says the credentials could not be revoked instead of reporting a completed off', async () => {
+    const { sink } = fakeSink({
+      rows: [{ grant_id: 'g1', caller_session_key: 's1', target_session_key: 's2', created_at: 5, revoked_at: null }]
+    })
+    // No releaseSession: the daemon holds no injection host, so no credential can be dropped.
+    const result = await admin({}, sink).setEnabled({ sessionKey: 's1', enabled: false })
+    expect(result.revokedCredentials).toBe(0)
+    expect(result.reason).toBe('credential_release_unavailable')
+  })
+
+  it('reports a partial revoke instead of calling the switch off', async () => {
+    const { sink } = fakeSink({
+      rows: [
+        { grant_id: 'g1', caller_session_key: 's1', target_session_key: 's2', created_at: 5, revoked_at: null },
+        { grant_id: 'g2', caller_session_key: 's1', target_session_key: 's3', created_at: 5, revoked_at: null }
+      ],
+      rejectFrom: 2
+    })
+    const result = await admin({ releaseSession: async () => 1 }, sink).setEnabled({ sessionKey: 's1', enabled: false })
+    expect(result.revokedGrants).toBe(1)
+    expect(result.reason).toBe('partial_revoke')
   })
 
   it('turning the switch on writes nothing', async () => {

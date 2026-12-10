@@ -8,6 +8,16 @@ import { SessionMessagingHeader } from './SessionMessagingHeader'
 const message = ipcErrorMessage
 
 /**
+ * What a click on the switch can honestly do. The daemon keeps no per-session switch: "on" means
+ * this session has standing grants, and only the user's answer in the grant dialog creates one.
+ * So asking for on can only explain that, while asking for off really revokes.
+ */
+export function switchIntent(current: boolean, request: boolean): 'revoke' | 'explain' {
+  if (!request) return 'revoke'
+  return current ? 'revoke' : 'explain'
+}
+
+/**
  * The session header's cross-session controls (design §8). The session key comes from the
  * conversation page's orchestration projection, so the App never guesses which session the
  * grants belong to. Turning the switch off revokes the standing grants and the credentials in
@@ -17,6 +27,7 @@ export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: st
   const [grants, setGrants] = useState<readonly SessionMessageGrantSummary[]>([])
   const [enabled, setEnabled] = useState(true)
   const [pending, setPending] = useState(0)
+  const [stopRequested, setStopRequested] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
 
@@ -37,19 +48,20 @@ export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: st
 
   const toggle = useCallback(
     async (next: boolean) => {
-      setEnabled(next)
+      if (switchIntent(enabled, next) === 'explain') {
+        setError(COPY.header.turnOnHint)
+        return
+      }
       try {
         const result = await window.scry.sessionMessagingSetEnabled({ sessionKey, enabled: next })
-        setError(undefined)
-        if (!next && result.reason) setError(result.reason)
-        await reload()
-        setEnabled(next)
+        setError(result.reason ? result.reason : undefined)
       } catch (cause) {
         setError(message(cause))
-        await reload()
       }
+      // Whatever happened, the switch shows what the daemon now reports, not what was clicked.
+      await reload()
     },
-    [reload, sessionKey]
+    [enabled, reload, sessionKey]
   )
 
   const stopAll = useCallback(async () => {
@@ -57,6 +69,7 @@ export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: st
     try {
       const result = await window.scry.sessionMessagingStopAll(sessionKey)
       setError(result.reason ? result.reason : undefined)
+      setStopRequested(result.stopped)
       await reload()
     } catch (cause) {
       setError(message(cause))
@@ -80,7 +93,7 @@ export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: st
   return (
     <div className="session-messaging-controls">
       <SessionMessagingHeader
-        model={{ enabled, pending }}
+        model={{ enabled, pending, stopRequested }}
         stopping={stopping}
         onToggle={(next) => void toggle(next)}
         onStopAll={() => void stopAll()}

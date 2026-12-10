@@ -34,7 +34,13 @@ export function SessionMessagingHeader({
         </span>
       </button>
       <span className="session-messaging-header-hint">
-        {model.enabled ? (stopping ? COPY.header.stopping : COPY.header.stopped) : COPY.header.offHint}
+        {stopping
+          ? COPY.header.stopping
+          : model.stopRequested
+            ? COPY.header.stopped
+            : model.enabled
+              ? COPY.header.stopAllHint(model.pending)
+              : COPY.header.offHint}
       </span>
       <Button
         variant="secondary"

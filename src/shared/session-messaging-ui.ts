@@ -59,4 +59,6 @@ export interface SessionMessagingHeaderModel {
   enabled: boolean
   /** Agent-started messages queued or running in this session. */
   pending: number
+  /** True only after the user asked for a stop and the host accepted the request. */
+  stopRequested?: boolean
 }

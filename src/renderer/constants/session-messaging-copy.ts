@@ -56,6 +56,7 @@ export const SESSION_MESSAGING_COPY = {
     on: '开',
     off: '关',
     offHint: '关闭会撤销本会话的全部凭据，并拒绝后续消息',
+    turnOnHint: '还没有允许任何会话；第一次允许某个会话时会创建授权，开关随之打开',
     stopAll: '停止全部',
     stopAllHint: (pending: number) => (pending > 0 ? `停止由 agent 发起的 ${pending} 项工作` : '当前没有由 agent 发起的工作'),
     stopping: '正在停止',
