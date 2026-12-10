@@ -81,7 +81,9 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
 
   return {
     get url() {
-      return server?.url
+      // A closed endpoint must not be handed out: a caller would write an injection that points
+      // at a socket nobody listens on.
+      return server?.isAvailable() ? server.url : undefined
     },
     isAvailable: () => server?.isAvailable() === true,
 
