@@ -1,27 +1,41 @@
 /**
- * P6 §6: every cross-session limit lives here once. The daemon enforces them, the tools report
- * them, and the UI reads the same numbers, so a test and a screen can never disagree.
- *
- * These are conservative values chosen by the maintainer (M8), not measured optimums: tighten them
- * by editing this file, and every reader follows.
+ * The single source of truth for every session-messaging ceiling. A caller counts per
+ * `SessionMessageLimitKind` on each trigger and reports the count that is observable; nothing
+ * else in the messaging path may declare its own number.
  */
 export const SESSION_MESSAGING_LIMITS = {
-  /** Hop count of the message chain. A message the user starts is hop 0. */
   maxHop: 3,
-  /** Messages per (caller session -> target session) pair inside one minute. */
   perPairPerMinute: 6,
-  /** Messages one caller run may send in total. */
   perCallerRun: 20,
-  /** Agent messages waiting in one target session's queue. */
   queuedPerTarget: 3,
-  /** Messages one workspace may send in ten minutes. */
   perWorkspacePerTenMinutes: 60
 } as const
 
-export type SessionMessagingLimitKey = keyof typeof SESSION_MESSAGING_LIMITS
-
-/** The rate-limit windows the counters use, so a lockout and its retry hint share one number. */
-export const SESSION_MESSAGING_WINDOWS = {
-  pairMs: 60_000,
-  workspaceMs: 600_000
+/** The windows the rate ceilings are measured over. Kept next to their limits so they move together. */
+export const SESSION_MESSAGING_LIMIT_WINDOWS_MS = {
+  perPair: 60_000,
+  perWorkspace: 600_000
 } as const
+
+export type SessionMessageLimitKind =
+  | 'max_hop'
+  | 'per_pair_per_minute'
+  | 'per_caller_run'
+  | 'queued_per_target'
+  | 'per_workspace_per_ten_minutes'
+
+/** Which ceiling rejected the message, so the readable reason and the audit row name the same kind. */
+export const SESSION_MESSAGING_LIMIT_VALUES: Readonly<Record<SessionMessageLimitKind, number>> = {
+  max_hop: SESSION_MESSAGING_LIMITS.maxHop,
+  per_pair_per_minute: SESSION_MESSAGING_LIMITS.perPairPerMinute,
+  per_caller_run: SESSION_MESSAGING_LIMITS.perCallerRun,
+  queued_per_target: SESSION_MESSAGING_LIMITS.queuedPerTarget,
+  per_workspace_per_ten_minutes: SESSION_MESSAGING_LIMITS.perWorkspacePerTenMinutes
+}
+
+export interface SessionMessageLimitCount {
+  kind: SessionMessageLimitKind
+  limit: number
+  observed: number
+  windowMs: number | null
+}
