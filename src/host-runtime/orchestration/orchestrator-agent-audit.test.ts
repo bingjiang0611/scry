@@ -95,6 +95,42 @@ function send(sink: EventSink, runId: string, claimMode: 'immediate' | 'queued',
   })
 }
 
+describe('W32-A audit: the legacy session-binding path does not relabel an agent run', () => {
+  it('writes author=agent when an agent-origin run binds its session', () => {
+    const { sink, userData } = open()
+    try {
+      for (const sessionKey of [CALLER, TARGET]) {
+        exec(sink, { type: 'session.create', commandId: `bound-session-${sessionKey}`, payload: { sessionKey, provider: 'claude', profile: null, cwd: '/w' } })
+      }
+      exec(sink, {
+        type: 'run.submit',
+        commandId: 'bound-submit',
+        payload: {
+          runId: 'run-bound',
+          sessionKey: null,
+          provider: 'claude',
+          profile: null,
+          cwd: '/w',
+          claimMode: 'immediate',
+          dispatchImmediately: true,
+          permissionMode: 'default',
+          origin: 'agent'
+        }
+      })
+      const bound = exec(sink, {
+        type: 'run.effect_result',
+        commandId: 'bound-bind',
+        payload: { runId: 'run-bound', step: 'session_bound', nativeSessionId: 'ns-bound', attachNative: true }
+      })
+      expect(bound).toMatchObject({ kind: 'accepted' })
+      const turn = sink.getTurnByRunId('run-bound')
+      expect(turn?.author).toBe('agent')
+    } finally {
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('W32-A audit: an agent turn is the agent everywhere it is written', () => {
   it('records origin=agent on the run and author=agent on the turn', () => {
     const { sink, userData } = open()

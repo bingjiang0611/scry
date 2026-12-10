@@ -260,7 +260,9 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
       return decideSessionMessageRevoke(cmd, view)
 
     case 'session.stop_subtasks': {
-      if (!isPeerActor(cmd.actor)) return retryableReject('device_not_authorized')
+      // W32-A P2: the user or a paired owner may stop a session's subtasks. An agent's own chain
+      // is decided in agent-policy.
+      if (!isPeerActor(cmd.actor) && cmd.actor !== LOCAL_USER_ACTOR) return retryableReject('device_not_authorized')
       const children = view.listNonTerminalChildRunsBySession(cmd.payload.sessionKey)
       const events: PendingOrchestrationEvent[] = []
       const effects: PendingOutboxEffect[] = []

@@ -6,6 +6,7 @@ import { dispatchMessage, nextHop } from '../host-runtime/orchestration/dispatch
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
+import { workspaceKeyForCwd } from './workspace-key'
 
 export interface SessionMessagingDeps {
   sink: EventSink
@@ -14,12 +15,16 @@ export interface SessionMessagingDeps {
   /** The caller run's own tier, resolved by the daemon from the run it started. */
   callerPermissionMode: (runId: string) => AgentPermissionMode
   /** Project key for a cwd: canonical path, and the git common dir for a managed worktree. */
-  workspaceKeyFor: (cwd: string | null) => string
+  workspaceKeyFor?: (cwd: string | null) => string
   /** The target session's own configured tier, read from its settings by the host. */
   targetPermissionMode?: (sessionKey: string) => AgentPermissionMode | null
   steer: (runId: string, prompt: string) => Promise<AgentSteerResult>
   steerSupported: (runId: string) => boolean
   stop: (runId: string) => boolean
+}
+
+function workspaceKey(deps: SessionMessagingDeps, cwd: string | null): string {
+  return (deps.workspaceKeyFor ?? workspaceKeyForCwd)(cwd)
 }
 
 const REASON_CODES: Readonly<Record<string, SessionMessageErrorCode>> = {
@@ -147,8 +152,8 @@ export async function sendSessionMessage(
           permissionMode: targetMode,
           request,
           target: { provider: target.provider, profile: target.profile, cwd: target.cwd },
-          targetWorkspaceKey: deps.workspaceKeyFor(target.cwd),
-          callerWorkspaceKey: deps.workspaceKeyFor(callerSession?.cwd ?? null),
+          targetWorkspaceKey: workspaceKey(deps, target.cwd),
+          callerWorkspaceKey: workspaceKey(deps, callerSession?.cwd ?? null),
           at: deps.now()
         })
         const claimed = { ...command, payload: { ...command.payload, claimMode } }
