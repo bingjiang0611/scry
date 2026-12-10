@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { HISTORY_READER_SERVER, historyReaderEnvironment } from '../conversation-history-reader'
+import { ORCHESTRATION_SERVER_NAME } from './orchestration-injection'
 import type { ProviderRunRequest } from './types'
 
 const MAX_PROXY_BODY_BYTES = 4 * 1024 * 1024
@@ -41,6 +42,21 @@ export async function prepareAntigravityHistoryMcp(
   extraEnv?: Record<string, string>
   dispose?: () => Promise<void>
 }> {
+  const injection = request.orchestration
+  if (injection) {
+    // W32-B: the base endpoint is already loopback and holds the session credential, so the
+    // ACP session carries it directly and no per-run bridge process is needed.
+    const env = historyReaderEnvironment(baseEnv ?? (process.env as Record<string, string>))
+    return {
+      mcpServers: [{
+        type: 'http',
+        name: ORCHESTRATION_SERVER_NAME,
+        url: injection.url,
+        headers: [{ name: 'Authorization', value: `Bearer ${injection.credential}` }]
+      }],
+      extraEnv: { NO_PROXY: env.NO_PROXY, no_proxy: env.no_proxy }
+    }
+  }
   const reader = request.historyReader
   if (!reader) return { mcpServers: [] }
 

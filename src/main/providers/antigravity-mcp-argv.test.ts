@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createArgvRecorder, leakedSecrets, waitFor } from './argv-recorder.fixture'
 import { createAntigravityAdapter } from './antigravity'
 import { prepareAntigravityHistoryMcp } from './antigravity-history-mcp'
+import { prepareOrchestrationInjection } from './orchestration-injection'
 
 const FIXTURE = join(process.cwd(), 'src', 'main', 'providers', 'fixtures', 'fake-agy-acp.mjs')
 const temps: string[] = []
@@ -105,6 +106,46 @@ describe('A6: Antigravity MCP argv 零泄露与 run 级历史检索 token 撤销
     } finally {
       await new Promise<void>((resolve) => upstream.close(() => resolve()))
     }
+  })
+
+  it('会话级凭据经 session/new.mcpServers 下发，argv 不含凭据，也不起本地桥', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scry-agy-session-mcp-'))
+    temps.push(dir)
+    const home = join(dir, 'home')
+    const ws = join(dir, 'ws')
+    mkdirSync(home, { recursive: true })
+    mkdirSync(ws, { recursive: true })
+    const bin = join(dir, 'agy')
+    writeFileSync(bin, readFileSync(FIXTURE, 'utf8').replace(/^#!.*\n/, `#!${process.execPath}\n`), { mode: 0o755 })
+    chmodSync(bin, 0o755)
+    writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ promptSteps: [{ type: 'text', text: 'done' }] }))
+    vi.stubEnv('SCRY_AGY_PATH', bin)
+    const credential = 'f'.repeat(64)
+    const injection = await prepareOrchestrationInjection({
+      providerId: 'antigravity',
+      providerSessionKey: 'provider-a',
+      url: 'http://127.0.0.1:43219/mcp',
+      credential,
+      revoke: () => 0
+    })
+
+    const result = await createAntigravityAdapter(home).run({
+      runId: 'run-session-mcp',
+      prompt: 'hello',
+      cwd: ws,
+      attachments: [],
+      permissionMode: 'default',
+      emit: () => {},
+      orchestration: injection
+    }).promise
+    expect(result.status).toBe('completed')
+
+    const rec = JSON.parse(readFileSync(join(dir, 'recorded.json'), 'utf8'))
+    expect(rec.argv).toEqual(['acp'])
+    expect(rec.argv.join(' ')).not.toContain(credential)
+    const injected = rec.requests.find((r: { method: string }) => r.method === 'session/new')?.params?.mcpServers?.[0]
+    expect(injected).toMatchObject({ type: 'http', name: 'scry_mcp', url: 'http://127.0.0.1:43219/mcp' })
+    expect(injected.headers).toEqual([{ name: 'Authorization', value: `Bearer ${credential}` }])
   })
 
   it('S4: 历史检索代理校验 Host/Origin、合并 shell NO_PROXY 且流式透传 SSE 不整段缓冲', async () => {
