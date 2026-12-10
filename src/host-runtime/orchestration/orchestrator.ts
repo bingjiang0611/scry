@@ -21,7 +21,7 @@ import { decideRunRewind } from './orchestrator-rewind'
 import { decideSessionMetadata } from './orchestrator-session-metadata'
 import { decideSessionMessageGrant, decideSessionMessageRevoke } from './orchestrator-session-messaging'
 import { agentSentEvent, decideAgentActor, type AgentSendPlan } from './agent-policy'
-import { decideRunStop } from './orchestrator-stop'
+import { decideRunStop, decideSessionStopSubtasks } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
 import {
   DEFAULT_PENDING_TTL_MS,
@@ -32,7 +32,6 @@ import {
   isPeerActor,
   isValidP4Actor,
   type PendingOrchestrationEvent,
-  type PendingOutboxEffect,
   type RejectionReason,
   type RetryableRejectionReason,
   type StickyRejectionReason
@@ -259,35 +258,15 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
     case 'session_message.revoke':
       return decideSessionMessageRevoke(cmd, view)
 
-    case 'session.stop_subtasks': {
-      // W32-A P2: the user or a paired owner may stop a session's subtasks. An agent's own chain
-      // is decided in agent-policy.
+    // W32-A: only an agent records its own steered delivery; the agent gate above decides it.
+    case 'session_message.sent':
+      return retryableReject('agent_commands_unsupported')
+
+    case 'session.stop_subtasks':
+      // W32-A P2: the user or a paired owner may stop a session's subtasks. An agent only ever
+      // reaches its own chain, decided in agent-policy.
       if (!isPeerActor(cmd.actor) && cmd.actor !== LOCAL_USER_ACTOR) return retryableReject('device_not_authorized')
-      const children = view.listNonTerminalChildRunsBySession(cmd.payload.sessionKey)
-      const events: PendingOrchestrationEvent[] = []
-      const effects: PendingOutboxEffect[] = []
-      for (const child of children) {
-        events.push(
-          makeEvent(cmd, events.length, {
-            type: 'run.stop_requested',
-            stream: `run:${child.runId}`,
-            sessionKey: child.sessionKey,
-            runId: child.runId,
-            cwd: child.cwd,
-            payload: { runId: child.runId, cascadeRoot: child.parentRunId ?? cmd.payload.sessionKey }
-          })
-        )
-        effects.push(
-          makeEffect(cmd, effects.length, {
-            kind: 'provider.run.stop',
-            runId: child.runId,
-            payload: { runId: child.runId },
-            state: 'pending'
-          })
-        )
-      }
-      return acceptDecision(cmd, events, effects, { sessionKey: cmd.payload.sessionKey, stoppedCount: events.length })
-    }
+      return decideSessionStopSubtasks(cmd, view)
 
     case 'run.effect_result':
       return decideRunEffectResult(cmd, view)

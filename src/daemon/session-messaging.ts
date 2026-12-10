@@ -6,6 +6,7 @@ import { dispatchMessage, nextHop } from '../host-runtime/orchestration/dispatch
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
+import { SESSION_MESSAGING_LIMITS, SESSION_MESSAGING_LIMIT_WINDOWS_MS } from '../shared/session-messaging-limits'
 import { workspaceKeyForCwd } from './workspace-key'
 
 export interface SessionMessagingDeps {
@@ -72,6 +73,7 @@ function submitCommand(input: {
     userTextPreview: input.request.message.slice(0, 512),
     claimMode: 'immediate' as const,
     origin: 'agent' as const,
+    parentRunId: input.identity.runId,
     permissionMode: input.permissionMode,
     hop,
     workspaceKey: input.targetWorkspaceKey,
@@ -136,9 +138,12 @@ export async function sendSessionMessage(
   }
   const targetMode: AgentPermissionMode = crossProvider ? 'default' : (recorded ?? callerMode)
 
+  const gate = deliveryGate(deps, caller, request, callerSession?.cwd ?? null)
+  if (gate) return gate
+
   let result
   try {
-    result = await dispatchMessage<{ runId: string }>('auto', {
+    result = await dispatchMessage<{ runId: string }>(request.mode ?? 'auto', {
       targetIdle: () => !target.activeRunId,
       liveRunId: () => target.activeRunId ?? undefined,
       steerSupported: () => Boolean(target.activeRunId) && deps.steerSupported(target.activeRunId as string),
@@ -173,14 +178,24 @@ export async function sendSessionMessage(
   }
 
   if (result.status === 'steered') {
+    const steer = result.steer
+    if (steer.status === 'rejected' || steer.status === 'unavailable' || steer.status === 'unknown') {
+      const message = 'message' in steer && typeof steer.message === 'string' ? steer.message : '插话未送达'
+      return { status: 'rejected', code: 'orchestration_unavailable', message }
+    }
+    // A `restarted` steer waits for the next turn: the text is queued, not in the live turn.
+    const delivery = steer.status === 'restarted' ? 'restarted' : 'steered'
+    const runId = target.activeRunId ?? caller.runId
+    const recorded = recordSteerDelivery(deps, caller, request, runId, workspaceKey(deps, callerSession?.cwd ?? null))
+    if (recorded) return recorded
     return {
       status: 'accepted',
-      runId: target.activeRunId ?? caller.runId,
+      runId,
       messageId: request.clientRequestId,
-      delivery: 'steered',
+      delivery,
       hop: nextHop(caller.hop),
       grantId: caller.grantId,
-      seq: deps.sink.listEvents().length
+      seq: deps.sink.lastSeq()
     }
   }
   if (result.status === 'rejected') {
@@ -197,6 +212,91 @@ export async function sendSessionMessage(
     seq: run?.intentSeq ?? 0,
     ...(run?.queuePosition ? { queuePosition: run.queuePosition } : {})
   }
+}
+
+/**
+ * W32-A: one gate for every delivery kind. `decide()` covers a submitted run, but a steered delivery
+ * never becomes a run, so the grant, the hop ceiling and the three ceilings are checked here first.
+ */
+function deliveryGate(
+  deps: SessionMessagingDeps,
+  caller: AgentCallerIdentity,
+  request: SessionMessageRequest,
+  callerCwd: string | null
+): SessionMessageResult | null {
+  const grant = deps.sink.findActiveGrant(caller.sessionKey, request.targetSessionKey) ?? deps.sink.getGrant(caller.grantId)
+  if (
+    !grant ||
+    grant.revokedAt !== null ||
+    grant.grantId !== caller.grantId ||
+    grant.callerSessionKey !== caller.sessionKey ||
+    grant.targetSessionKey !== request.targetSessionKey
+  ) {
+    return { status: 'rejected', code: 'target_not_allowed', message: '没有到目标会话的有效授权' }
+  }
+  const hop = nextHop(caller.hop)
+  if (hop > SESSION_MESSAGING_LIMITS.maxHop) {
+    return { status: 'rejected', code: 'hop_limit_exceeded', message: `跳数 ${hop} 超过上限 ${SESSION_MESSAGING_LIMITS.maxHop}` }
+  }
+  const at = deps.now()
+  const workspaceKey = workspaceKeyValue(deps, callerCwd || null)
+  const counters = [
+    {
+      kind: 'per_pair_per_minute' as const,
+      scopeKey: `${caller.sessionKey}>${request.targetSessionKey}`,
+      windowStart: Math.floor(at / SESSION_MESSAGING_LIMIT_WINDOWS_MS.perPair) * SESSION_MESSAGING_LIMIT_WINDOWS_MS.perPair,
+      limit: SESSION_MESSAGING_LIMITS.perPairPerMinute
+    },
+    { kind: 'per_caller_run' as const, scopeKey: caller.runId, windowStart: 0, limit: SESSION_MESSAGING_LIMITS.perCallerRun },
+    {
+      kind: 'per_workspace_per_ten_minutes' as const,
+      scopeKey: workspaceKey,
+      windowStart: Math.floor(at / SESSION_MESSAGING_LIMIT_WINDOWS_MS.perWorkspace) * SESSION_MESSAGING_LIMIT_WINDOWS_MS.perWorkspace,
+      limit: SESSION_MESSAGING_LIMITS.perWorkspacePerTenMinutes
+    }
+  ]
+  for (const counter of counters) {
+    const observed = deps.sink.getLimitCount(counter.kind, counter.scopeKey, counter.windowStart)
+    if (observed + 1 > counter.limit) {
+      return { status: 'rejected', code: 'rate_limited', message: `已达到 ${counter.kind} 上限（${observed}/${counter.limit}）`, retryAfterMs: 1000 }
+    }
+  }
+  return null
+}
+
+function workspaceKeyValue(deps: SessionMessagingDeps, cwd: string | null): string {
+  return (deps.workspaceKeyFor ?? workspaceKeyForCwd)(cwd)
+}
+
+/** The steered delivery's ceiling rows: one command, so the counters the gate read are the ones charged. */
+function recordSteerDelivery(
+  deps: SessionMessagingDeps,
+  caller: AgentCallerIdentity,
+  request: SessionMessageRequest,
+  runId: string,
+  callerWorkspaceKey: string
+): SessionMessageResult | null {
+  const payload = { runId, targetSessionKey: request.targetSessionKey, hop: nextHop(caller.hop) }
+  const decision = deps.sink.execute({
+    type: 'session_message.sent',
+    commandId: `session-message:${caller.sessionKey}:${request.clientRequestId}:sent`,
+    actor: agentActor(caller),
+    scope: 'system',
+    at: deps.now(),
+    payload,
+    payloadSha256: sha256Hex(canonicalJson(payload)),
+    agent: {
+      sessionKey: caller.sessionKey,
+      providerSessionKey: caller.providerSessionKey,
+      runId: caller.runId,
+      hop: caller.hop,
+      grantId: caller.grantId,
+      permissionMode: deps.callerPermissionMode(caller.runId),
+      workspaceKey: callerWorkspaceKey
+    }
+  } as OrchestrationCommand)
+  if (decision.kind === 'accepted' || decision.kind === 'duplicate') return null
+  return rejected(String(decision.reason), decision.result ?? null)
 }
 
 class SessionMessageRejection extends Error {

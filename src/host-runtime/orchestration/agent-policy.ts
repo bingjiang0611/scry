@@ -136,6 +136,79 @@ function limitCheck(
   return null
 }
 
+/** W32-A: the three ceilings a delivery consumes, built in one place for every delivery kind. */
+function ceilingCounters(
+  cmd: OrchestrationCommand,
+  identity: AgentCommandIdentity,
+  targetSessionKey: string
+): SessionMessageLimitIncrement[] {
+  const pairWindow = Math.floor(cmd.at / SESSION_MESSAGING_LIMIT_WINDOWS_MS.perPair) * SESSION_MESSAGING_LIMIT_WINDOWS_MS.perPair
+  const workspaceWindow =
+    Math.floor(cmd.at / SESSION_MESSAGING_LIMIT_WINDOWS_MS.perWorkspace) * SESSION_MESSAGING_LIMIT_WINDOWS_MS.perWorkspace
+  return [
+    {
+      kind: 'per_pair_per_minute',
+      scopeKey: `${identity.sessionKey}>${targetSessionKey}`,
+      windowStart: pairWindow,
+      limit: SESSION_MESSAGING_LIMITS.perPairPerMinute
+    },
+    {
+      kind: 'per_caller_run',
+      scopeKey: identity.runId,
+      windowStart: 0,
+      limit: SESSION_MESSAGING_LIMITS.perCallerRun
+    },
+    {
+      kind: 'per_workspace_per_ten_minutes',
+      scopeKey: identity.workspaceKey,
+      windowStart: workspaceWindow,
+      limit: SESSION_MESSAGING_LIMITS.perWorkspacePerTenMinutes
+    }
+  ]
+}
+
+function ceilingProblem(
+  view: OrchestratorReadView,
+  cmd: OrchestrationCommand,
+  counters: SessionMessageLimitIncrement[]
+): AgentDecision | null {
+  for (const counter of counters) {
+    const decision = limitCheck(view, cmd, counter.kind, counter.scopeKey, counter.windowStart, counter.limit)
+    if (decision) return decision
+  }
+  return null
+}
+
+/** A steered delivery has no run to submit, so its hop and ceilings are recorded by its own command. */
+function decideSessionMessageSent(
+  cmd: Extract<OrchestrationCommand, { type: 'session_message.sent' }>,
+  view: OrchestratorReadView,
+  identity: AgentCommandIdentity
+): AgentDecision {
+  const p = cmd.payload
+  if (p.hop !== identity.hop + 1) {
+    return agentReject(cmd, 'agent_identity_incomplete', 'invalid_request', '跳数与信封不一致', true)
+  }
+  if (p.hop > SESSION_MESSAGING_LIMITS.maxHop) {
+    return agentReject(cmd, 'hop_limit_exceeded', 'hop_limit_exceeded', `跳数 ${p.hop} 超过上限 ${SESSION_MESSAGING_LIMITS.maxHop}`, true, {
+      hop: p.hop,
+      limit: SESSION_MESSAGING_LIMITS.maxHop
+    })
+  }
+  const counters = ceilingCounters(cmd, identity, p.targetSessionKey)
+  const exceeded = ceilingProblem(view, cmd, counters)
+  if (exceeded) return exceeded
+  return {
+    kind: 'decide',
+    result: acceptDecision(
+      cmd,
+      [agentSentEvent(cmd, 0, { runId: p.runId, sessionKey: p.targetSessionKey }, { hop: p.hop, counters })],
+      [],
+      { runId: p.runId, targetSessionKey: p.targetSessionKey, hop: p.hop }
+    )
+  }
+}
+
 function decideSend(
   cmd: Extract<OrchestrationCommand, { type: 'run.submit' }>,
   view: OrchestratorReadView,
@@ -198,33 +271,9 @@ function decideSend(
     })
   }
 
-  const pairWindow = Math.floor(cmd.at / SESSION_MESSAGING_LIMIT_WINDOWS_MS.perPair) * SESSION_MESSAGING_LIMIT_WINDOWS_MS.perPair
-  const workspaceWindow =
-    Math.floor(cmd.at / SESSION_MESSAGING_LIMIT_WINDOWS_MS.perWorkspace) * SESSION_MESSAGING_LIMIT_WINDOWS_MS.perWorkspace
-  const counters: SessionMessageLimitIncrement[] = [
-    {
-      kind: 'per_pair_per_minute',
-      scopeKey: `${identity.sessionKey}>${targetSessionKey}`,
-      windowStart: pairWindow,
-      limit: SESSION_MESSAGING_LIMITS.perPairPerMinute
-    },
-    {
-      kind: 'per_caller_run',
-      scopeKey: identity.runId,
-      windowStart: 0,
-      limit: SESSION_MESSAGING_LIMITS.perCallerRun
-    },
-    {
-      kind: 'per_workspace_per_ten_minutes',
-      scopeKey: identity.workspaceKey,
-      windowStart: workspaceWindow,
-      limit: SESSION_MESSAGING_LIMITS.perWorkspacePerTenMinutes
-    }
-  ]
-  for (const counter of counters) {
-    const decision = limitCheck(view, cmd, counter.kind, counter.scopeKey, counter.windowStart, counter.limit)
-    if (decision) return decision
-  }
+  const counters = ceilingCounters(cmd, identity, targetSessionKey)
+  const exceeded = ceilingProblem(view, cmd, counters)
+  if (exceeded) return exceeded
   if (p.claimMode === 'queued') {
     const queued = view.listQueuedRuns?.(targetSessionKey).length ?? 0
     if (queued >= SESSION_MESSAGING_LIMITS.queuedPerTarget) {
@@ -303,7 +352,8 @@ export function decideAgentActor(cmd: OrchestrationCommand, view: OrchestratorRe
   if (!callerRun || callerRun.sessionKey !== identity.sessionKey || isTerminalRunLifecycle(callerRun.lifecycle)) {
     return agentReject(cmd, 'agent_run_not_active', 'invalid_request', '发起 run 已结束或不属于该会话', false)
   }
-  const targetSessionKey = cmd.type === 'run.submit' ? cmd.payload.sessionKey : null
+  const targetSessionKey =
+    cmd.type === 'run.submit' ? cmd.payload.sessionKey : cmd.type === 'session_message.sent' ? cmd.payload.targetSessionKey : null
   if (grantProblem(view, identity, targetSessionKey)) {
     return agentReject(cmd, 'session_message_not_granted', 'target_not_allowed', '没有到目标会话的有效授权', true)
   }
@@ -317,6 +367,8 @@ export function decideAgentActor(cmd: OrchestrationCommand, view: OrchestratorRe
       }
       return { kind: 'allow' }
     }
+    case 'session_message.sent':
+      return decideSessionMessageSent(cmd, view, identity)
     case 'session.stop_subtasks':
       return decideSessionStopSubtasks(cmd, view, identity)
     case 'turn.record_delivery':

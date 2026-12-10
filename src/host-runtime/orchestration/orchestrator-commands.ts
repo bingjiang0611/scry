@@ -46,6 +46,8 @@ export interface RunSubmitPayload {
   permissionMode?: AgentPermissionMode
   /** Envelope hop this run's message carries: 0 for a user-started message, +1 per agent forward. */
   hop?: number
+  /** W32-A P2: the run whose agent started this one, so the chain is walkable at stop time. */
+  parentRunId?: string | null
   /** Project key of the target workspace, resolved by the host for the cross-session check. */
   workspaceKey?: string
   isConversationRun?: boolean
@@ -333,6 +335,13 @@ export interface TurnRecordDeliveryPayload {
   settledAt?: number | null
 }
 
+/** W32-A: a steered delivery has no run to submit, so its ceiling rows are recorded by command. */
+export interface SessionMessageSentPayload {
+  runId: string
+  targetSessionKey: string
+  hop: number
+}
+
 export type OrchestrationCommand =
   | (BaseCommand & { type: 'run.submit'; payload: RunSubmitPayload })
   | (BaseCommand & { type: 'run.resolve_intent'; payload: RunResolveIntentPayload })
@@ -349,6 +358,7 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'session.stop_subtasks'; payload: SessionStopSubtasksPayload })
   | (BaseCommand & { type: 'session_message.grant'; payload: SessionMessageGrantPayload })
   | (BaseCommand & { type: 'session_message.revoke'; payload: SessionMessageRevokePayload })
+  | (BaseCommand & { type: 'session_message.sent'; payload: SessionMessageSentPayload })
   | (BaseCommand & { type: 'run.effect_result'; payload: RunEffectResultPayload })
   | (BaseCommand & { type: 'turn.record_delivery'; payload: TurnRecordDeliveryPayload })
   | (BaseCommand & { type: 'question.answer'; payload: QuestionAnswerPayload })
