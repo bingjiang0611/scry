@@ -7,7 +7,7 @@
 
 | Provider | 版本 | 通道与档位 | 本轮命令 | 结果 | 证据 |
 |---|---|---|---|---|---|
-| Codex | codex-cli 0.170.0 | `thread/start` 线程级 `config`（一档：内存） | `node experiments/w31-codex-thread-mcp2.mjs <dir>` | **通道成立**：`runtimeStatus: connected`、`authStatus: bearerToken`、工具被发现、探针 8 次带 Bearer、token 不在 argv/env。**两轮真机未跑**：`thread/resume` 返回 `no rollout found for thread id`（无登录态就没有 rollout） | `round2/codex-reuse/report.json` |
+| Codex | codex-cli 0.170.0 | `thread/start` 线程级 `config`（一档：内存）；今天是进程级 `-c mcp_servers=` + env 头值，一个 app-server 可承载多会话线程，所以进程级装不下会话级凭据 | `node experiments/w31-codex-thread-mcp2.mjs <dir>` | **通道成立**：`runtimeStatus: connected`、`authStatus: bearerToken`、工具被发现、探针 8 次带 Bearer、token 不在 argv/env。**两轮真机未跑**：`thread/resume` 返回 `no rollout found for thread id`（无登录态就没有 rollout） | `round2/codex-reuse/report.json` |
 | Codex（服务端语义） | — | 会话级凭据注册表 | `node experiments/w31-session-credential.mjs <dir>` | **9 项断言全过**：同凭据第二轮仍通过、解析到第二轮 run、库里只有哈希、空闲过期、释放即撤销、重启清空、只作用于本会话 | `round2/session-credential/session-credential.json` |
 | Qoder | qodercli 1.1.93 / SDK 1.0.17 | 当前 `--mcp-config` 0600 文件（二档）；以后 SDK 进程内（一档） | `qodercli --strict-mcp-config --mcp-config <file> -p "say hi"` | **只验证到 CLI 接受该参数**：没有「unknown option」，进程进入登录闸门后退出 1（`Not logged in`），探针 0 请求——MCP 初始化在登录之后。`qodercli mcp list` 不接受 `--mcp-config`，无第二个入口 | `round2/qoder/run.log`、`round2/qoder/mcp-list.log` |
 | Pi | rotom（`rotom mcp --help`） | `--extension <path>` + 环境变量（二档：env） | 读 `pi-run.ts` + `rotom mcp --help` | **通道可承载会话级凭据**：扩展是 Scry 自己打包并校验哈希的（`pi-run.ts:56-66`），env 只在本用户进程内；且**有历史检索时 `mayReuse=false`**（`:67-69`），进程天然按会话，不会跨轮复用凭据 | `round2/pi-channel.txt` |

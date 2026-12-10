@@ -41,7 +41,11 @@
 
 ### 2.1 为什么不跟 run 走
 
-- Codex：`thread/start` 传一次线程级 `config`，第二轮复用已加载线程，`thread/resume` 都不发（`W28-B-evidence.md:100`；`codex-run.ts:245-262` 的 `hasLoadedThread` 分支）。round 1 实测也显示 resume 后 MCP 仍指向第一次的端点与凭据。
+- 已加载线程状态在池层（`codex-client-pool.ts:155-161`）：第二轮直接复用，不再发 `thread/resume`（`W28-B-evidence.md:100`）。
+- 今天的注入是**进程级** `-c mcp_servers=…`（argv）+ env 头值（`codex-mcp-config.ts:88-103`、`codex-client-pool.ts:260`）；而一个 app-server 可承载多个会话的线程（`codex-client-pool.ts:332-345`），进程级配置装不下会话级凭据。
+- `thread/resume` 只带 `cwd`/权限/模型（`codex-protocol.ts:129-135`），不带 `mcp_servers`；即使成功也不替换线程里已有的配置。
+- 所以设计改成 `thread/start` 的线程级 `config`：round 1/2 实测已证明它被接受并真的连上（`round2/codex-reuse/report.json`）。
+- 结论：按 run 发的凭据在第二轮被 401，且没有任何回调能让 Provider 换凭据。
 - 结论：按 run 发的凭据在第二轮被 401，且没有任何回调能让 Provider 换凭据。
 
 ### 2.2 会话级凭据
@@ -126,7 +130,7 @@ round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同
 
 | Provider | 通道 | 档位 | 凭据怎么落到单个会话 |
 |---|---|---|---|
-| Codex | `thread/start` 的线程级 `config`（`mcp_servers.<name>.url` + `http_headers`） | 一（内存） | 线程 = 会话：每个会话一个 app-server 线程，配置随线程 |
+| Codex | `thread/start` 的线程级 `config`（`mcp_servers.<name>.url` + `http_headers`）；今天是进程级 `-c mcp_servers=` + env 头值 | 一（内存） | 线程 = 会话：每个会话一个线程，配置随线程；同一 app-server 可承载多个会话，所以不能停在进程级 |
 | Antigravity | ACP `session/new` 的 `mcpServers` | 一（内存） | ACP 会话 = Provider 会话，报文随会话 |
 | Qoder | SDK 进程内 `type:'sdk'`（以后）；当前 `--mcp-config` 0600 文件 | 一 → 二 | 每个 query 一份配置；文件随进程删除 |
 | Pi | `--extension <path>`（路径不是秘密）+ 环境变量 `SCRY_HISTORY_READER_*` 同款通道 | 二（env） | 扩展在进程启动时读 env；**有历史检索时进程不复用**（`pi-run.ts:67-69`），所以通道天然按会话 |
@@ -230,8 +234,9 @@ export function toolGroupsFor(input: { granted: readonly ToolGroupId[]; provider
 
 ## 12. 未解决与限制
 
-- Codex 两轮真机复测**未跑**：`thread/start` 后没有 rollout 就 `thread/resume` 会返回 `no rollout found`（round 1、round 2 实测一致），而跑出一轮需要登录态；临时 HOME 无权登录，按规则不复制真实凭据。会话级语义由实验脚本证明（§2.2）。
-- Antigravity 端到端**未跑**：`session/new` 在临时 HOME 返回 `Authentication required`；本轮补记了请求报文形状（token 已脱敏），能力位 `mcpCapabilities.http: true` 已确认。
-- OpenCode 共享进程方案未实测（本机无 `opencode`），代价是分析结论，需实现期测增量。
-- Qoder 只验证到 CLI 接受 `--mcp-config <path>`，登录卡在 MCP 初始化之前，工具加载未验证。
-- 上限数值与工期（见配套文件）为估算。
+逐条原因与重跑方式在 plan 文件 §5，这里只留结论：
+
+- Codex 两轮真机、Antigravity 端到端、Qoder 工具加载、OpenCode 每会话 server 成本、Pi 真机复用行为，五项均未验证。
+- 前两项与 Qoder 同一原因：临时 HOME 无登录态，而规则禁止复制真实凭据；这是实现期必补的一次 L3 验证，不是设计缺口。
+- 会话级凭据的服务端语义由实验脚本证明（§2.2），不是真机两轮回合。
+- 上限数值与排期为估算。
