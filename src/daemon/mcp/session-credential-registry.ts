@@ -1,0 +1,156 @@
+import { createHash, randomBytes } from 'node:crypto'
+import type { ProviderId } from '../../shared/provider'
+import type { ToolGroupId } from './tool-group'
+
+/**
+ * Session-bound credentials for the base MCP endpoint (design §2.2). One credential
+ * belongs to one Provider session, is stored only as a hash, and is resolved on
+ * every call so the endpoint can look up that session's current run. Nothing here
+ * logs or returns the credential text after `issue`.
+ */
+
+export interface SessionCredentialScope {
+  sessionKey: string
+  providerSessionKey: string
+  providerId: ProviderId
+  groups: readonly ToolGroupId[]
+}
+
+export interface SessionCredentialRecord extends SessionCredentialScope {
+  /** sha256 hex of the credential text. The text itself is never kept. */
+  credentialHash: string
+  generation: number
+  idleSince: number
+}
+
+export interface SessionCredentialRegistry {
+  issue(scope: SessionCredentialScope): { credential: string; generation: number }
+  /** Refreshes `idleSince` on a hit. */
+  resolve(credential: string): SessionCredentialRecord | undefined
+  /** Revoked on Provider session release. Returns how many credentials were dropped. */
+  revokeProviderSession(providerSessionKey: string): number
+  /** Revoked on session archive or delete. */
+  revokeSession(sessionKey: string): number
+  /** Revoked on daemon restart and App exit. */
+  revokeAll(): number
+  /** Drops credentials idle for at least the configured TTL. */
+  sweep(now: number): number
+}
+
+/** Idle credentials expire after 30 minutes; every successful resolve refreshes the clock. */
+export const SESSION_CREDENTIAL_IDLE_TTL_MS = 30 * 60_000
+
+interface Entry {
+  record: SessionCredentialRecord
+  groups: readonly ToolGroupId[]
+}
+
+const CREDENTIAL_BYTES = 32
+
+function credentialHash(credential: string): string {
+  return createHash('sha256').update(credential).digest('hex')
+}
+
+function scopeKey(scope: Pick<SessionCredentialScope, 'sessionKey' | 'providerSessionKey'>): string {
+  return `${scope.sessionKey}\u0000${scope.providerSessionKey}`
+}
+
+function assertScope(scope: SessionCredentialScope): readonly ToolGroupId[] {
+  if (typeof scope.sessionKey !== 'string' || scope.sessionKey === '') throw new Error('Credential scope needs a sessionKey')
+  if (typeof scope.providerSessionKey !== 'string' || scope.providerSessionKey === '') {
+    throw new Error('Credential scope needs a providerSessionKey')
+  }
+  if (typeof scope.providerId !== 'string') throw new Error('Credential scope needs a providerId')
+  if (!Array.isArray(scope.groups) || !scope.groups.every((id) => typeof id === 'string' && id !== '')) {
+    throw new Error('Credential scope needs tool group ids')
+  }
+  // A group list is a set: duplicates would otherwise show up twice in tools/list.
+  return Object.freeze([...new Set(scope.groups)])
+}
+
+export function createSessionCredentialRegistry(options: {
+  now?: () => number
+  idleTtlMs?: number
+} = {}): SessionCredentialRegistry {
+  const now = options.now ?? (() => Date.now())
+  const idleTtlMs = options.idleTtlMs ?? SESSION_CREDENTIAL_IDLE_TTL_MS
+  if (!Number.isSafeInteger(idleTtlMs) || idleTtlMs < 1) throw new Error('idleTtlMs must be a positive integer')
+
+  const byHash = new Map<string, Entry>()
+  /** One counter per credential scope, so a re-issued Provider session gets a new generation. */
+  const generations = new Map<string, number>()
+
+  const drop = (hash: string): boolean => byHash.delete(hash)
+
+  return {
+    issue(scope) {
+      const groups = assertScope(scope)
+      const credential = randomBytes(CREDENTIAL_BYTES).toString('hex')
+      const hash = credentialHash(credential)
+      const generation = (generations.get(scopeKey(scope)) ?? 0) + 1
+      generations.set(scopeKey(scope), generation)
+      byHash.set(hash, {
+        record: {
+          sessionKey: scope.sessionKey,
+          providerSessionKey: scope.providerSessionKey,
+          providerId: scope.providerId,
+          groups,
+          credentialHash: hash,
+          generation,
+          idleSince: now()
+        },
+        groups
+      })
+      return { credential, generation }
+    },
+
+    resolve(credential) {
+      if (typeof credential !== 'string' || credential === '') return undefined
+      const entry = byHash.get(credentialHash(credential))
+      if (!entry) return undefined
+      if (now() - entry.record.idleSince >= idleTtlMs) {
+        drop(entry.record.credentialHash)
+        return undefined
+      }
+      entry.record.idleSince = now()
+      return { ...entry.record, groups: entry.groups }
+    },
+
+    revokeProviderSession(providerSessionKey) {
+      let removed = 0
+      for (const [hash, entry] of byHash) {
+        if (entry.record.providerSessionKey !== providerSessionKey) continue
+        drop(hash)
+        removed++
+      }
+      return removed
+    },
+
+    revokeSession(sessionKey) {
+      let removed = 0
+      for (const [hash, entry] of byHash) {
+        if (entry.record.sessionKey !== sessionKey) continue
+        drop(hash)
+        removed++
+      }
+      return removed
+    },
+
+    revokeAll() {
+      const removed = byHash.size
+      byHash.clear()
+      generations.clear()
+      return removed
+    },
+
+    sweep(at) {
+      let removed = 0
+      for (const [hash, entry] of byHash) {
+        if (at - entry.record.idleSince < idleTtlMs) continue
+        drop(hash)
+        removed++
+      }
+      return removed
+    }
+  }
+}
