@@ -155,18 +155,20 @@ async function exercise(window, workspace, agentPattern, temp) {
   assert.ok(afterRound2.includes(secondMarker),
     `round two turn is not visible in the transcript:\n${afterRound2.slice(-2000)}`)
   const transcriptAfter2 = await transcript()
-  // 提示词要求 scry_mcp 不可用时只写 NO_MCP；它出现就说明这一轮没有工具可调。
-  assert.ok(!transcriptAfter2.includes('NO_MCP'), 'round two reported scry_mcp unavailable')
+  // 提示词让模型在 scry_mcp 不可用时只写 NO_MCP；而提示词本身也含这四个字，
+  // 所以只能查“独立成行”的 NO_MCP，查全文会永远为真。
+  assert.ok(!transcriptAfter2.split('\n').some(line => line.trim() === 'NO_MCP'),
+    'round two reported scry_mcp unavailable')
   assert.doesNotMatch(transcriptAfter2, /process exited with code \d+/i,
     'round two ended in a provider process failure instead of a real reply')
   assert.notEqual(runId2, runId1, 'round two reused the first turn run id; it did not start a new run')
+  // 服务端归属行是权威证据：daemon 只在真的解析到调用者时写它，且记的是这一轮自己的 runId。
   const daemonLog = await readFile(join(temp, 'userData', 'logs', 'daemon.log'), 'utf8').catch(() => '')
   const calls = [...daemonLog.matchAll(/daemon\.mcp-call run=(\S+)/g)].map(match => match[1])
-  assert.ok(calls.length > 0, `daemon never served an mcp call; log tail:\n${daemonLog.slice(-2000)}`)
-  assert.ok(calls.includes(runId2),
-    `round two never reached scry_mcp: no call attributed to ${runId2}; calls=${JSON.stringify([...new Set(calls)])}`)
-  const storedAfter2 = await storedSelection()
   const roundTwoCalls = calls.filter(id => id === runId2).length
+  assert.ok(roundTwoCalls > 0,
+    `round two never reached scry_mcp: daemon attributed no call to ${runId2}; runIds=${JSON.stringify([...new Set(calls)])}`)
+  const storedAfter2 = await storedSelection()
   console.log(`AFTER_ROUND_TWO ${JSON.stringify({ storedSelection: storedAfter2, runId1, runId2, roundTwoCalls })}`)
   console.log(`SESSION_RESTORE_SMOKE=passed ${JSON.stringify({
     runId1,
