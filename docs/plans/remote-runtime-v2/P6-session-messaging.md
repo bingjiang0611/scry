@@ -1,221 +1,237 @@
-# P6 · 会话间消息与内置 MCP 底座（W31 第一阶段）
+# P6 · 会话间消息（第二轮设计：底座、工具、凭据、稳定性）
 
-状态：设计 + Provider 实测，待维护者批准。本阶段不改 `src/`，不实现。
-范围：A 会话里的 agent 向 B 会话发消息、读进展、等这一轮结束、打断。用户亲自跨会话发消息由 W30 负责，两者共用 `dispatchMessage`（`src/host-runtime/orchestration/dispatch-mode.ts:55`）。
+状态：设计，待维护者批准。第二轮只改文档与 `experiments/`，不写产品代码。
+范围：A 会话里的 agent 向 B 会话发消息、读进展、等这一轮结束、打断。用户亲自跨会话发消息由 W30 负责，两者共用 `dispatchMessage`（`dispatch-mode.ts:55`）。
+第二轮依据维护者 2026-12-10 的决定：**除 Claude 外全部 Provider 支持**（Codex、Qoder、Pi、OpenCode、Antigravity），并按长期架构落地。原 D1–D8 已被这些决定取代，见 §11。
+
+配套文件：Provider 通道与实测、三路分工、接口签名在 [P6-session-messaging-plan](P6-session-messaging-plan.md)。
 
 ## 0. 结论摘要
 
-1. 一个 daemon 侧 MCP 服务承载全部 Scry 工具组，每 run 注入一次；今天的 `scry_history` 成为第一组。
-2. Codex 实测成立：`thread/start` 的线程级 `config` 接受 `mcp_servers` 与 `http_headers`，token 不在 argv 与环境变量；Qoder 静态确认走 SDK 进程内 MCP。
-3. Pi、OpenCode 按草案规则不可用；Antigravity 已在历史检索上线，本次未端到端复验。
-4. **两个前置阻塞**：`decide()` 拒一切 agent actor（`orchestrator.ts:69`）；`session.stop_subtasks` 只收 peer actor（`:239`）。§9 列为前置 P1/P2。
-5. 草案 §3.2 只写「凭据不进 argv 与环境变量」，没提配置文件，本设计按原文核对，文件与报文单列 D1。
+1. **凭据跟 Provider 会话走，不跟 run 走**。W28-B 之后 Codex 第二轮直接复用已加载线程、不再发 `thread/resume`（`W28-B-evidence.md:100`），按 run 发的凭据第二轮必然失效。改成 t3 `McpSessionRegistry` 的模型：凭据绑「会话 + Provider 会话」，服务端只存哈希，每次调用解析当前活动 run。
+2. **通道分档**：argv 永远禁止；优先内存通道（Codex 线程级配置、Antigravity ACP 报文、Qoder SDK 进程内）；其次只能本用户读的环境变量或私有目录 0600 文件，Provider 会话释放即删。
+3. **安全不靠通道保密**：凭据只作用于一个 Provider 会话、每次调用服务端核对、可撤销、从不写日志。
+4. 共享进程的 Provider 必须说明凭据如何落到单个会话：Codex 用线程级配置（线程 = 会话），OpenCode 按 cwd 池化的 server 装不下会话级凭据，要按会话起进程或走代理（§5.4）。
+5. 三个新维度写进设计：工具组注册接口（加一组只加一个模块）、稳定性（底座挂了不影响 run、写入全走 EventSink）、性能（不用零开销、wait 走订阅、read 分页）。
 
 ## 1. 内置 MCP 底座
 
 ### 1.1 形状
 
-- **位置**：daemon 进程内一个 HTTP 端点，所有 run 共用，与历史检索同构（`conversation-history-reader.ts:153-199`）。
-- **每 run 一份凭据**：`randomBytes(32)` + `timingSafeEqual`、`Host` 精确匹配、拒 `Origin`、连接数 8。
-- **超时不自带**：历史检索服务端 `requestTimeout: 5000`（`:152`），注入 Codex 的 `tool_timeout_sec` 是 10（`codex-mcp-config.ts:91-92`）。底座要自设请求超时（≥35s）并给 `session` 组 30s 工具预算。
-- **按 run 授权组**：token 绑定 `{ runId, sessionKey, cwd, providerId, groups[] }`，`tools/list` 只列获批组，`tools/call` 再核组与 run 存活。
-- **租约**：与 run 同寿命；终态、`run.stop`、会话归档、App 退出即撤销。
-- **名称冲突**：与仓库 MCP 重名时拒绝投递（`codex-mcp-config.ts:90`、`claude.ts:243`）。
-- **失败语义**：底座不可用 → 显示 unavailable 及原因，父 run 照常继续；历史检索相反，是输入，fail closed。
+- daemon 进程内一个 HTTP 端点，`127.0.0.1` 随机端口，所有 run 共用；与历史检索同构（`conversation-history-reader.ts:153-199`）。
+- 请求校验：`Host` 精确匹配、拒绝带 `Origin`、对凭据做 `timingSafeEqual`、连接数上限 8、请求体上限 32 KiB。
+- 超时自设：历史检索服务端是 `requestTimeout: 5000`（`:152`），注入 Codex 的 `tool_timeout_sec` 是 10（`codex-mcp-config.ts:91-92`）。底座给 `session` 组 30s 工具预算、服务端请求超时 35s，不沿用历史检索的 5s。
+- 失败语义：底座不可用 → 能力与界面显示 unavailable 及原因，**run 照常继续**；历史检索保持 fail closed（它是输入的一部分）。
 
 ### 1.2 与 `scry_history` 的迁移
 
 | 项 | 今天 | 迁移后 |
 |---|---|---|
 | 服务 / 工具名 | `scry_history` / `scry_thread_read` | 服务 `scry_mcp`，工具名不变 |
-| 端点 | 每 run 一个端点 | 端点共用，每 run 一份 token |
-| 兼容期 | — | 同时注册 `scry_history` 别名指向同一组，两个 run 周期后删除 |
+| 端点 | 每 run 一个端点 | 端点共用，每 Provider 会话一份凭据 |
+| 兼容期 | — | 同时注册 `scry_history` 别名指向同一组，两个发布周期后删除 |
 
-理由：工具名已固化在提示词与 smoke（`smoke-history-reader.ts:56`），改名纯增风险；服务名合并才能做到「每 run 注入一次」。
+工具名已固化在提示词与既有 smoke（`smoke-history-reader.ts:56`），不改名；服务名合并才能做到「每 Provider 会话注入一次」。
 
-### 1.3 组与工具的关系
+### 1.3 组是唯一的扩展单位
 
-底座本身不含工具。组是 `tools/list` 的过滤单位，也是上限单位（`session.send` 受跳数与频率限制，`history.read` 不受）。**底座不判权限**：权限在 P4，而 P4 今天拒一切 agent actor（§0.4），这一步是 §9 的前置改造，不能当作已存在的能力。
+底座不含工具。组声明自己的名称、工具、schema 版本、读/写、上限、各 Provider 可用性（§9）。`tools/list` 按「本次会话获批的组 ∩ 该 Provider 可用的组」过滤；`tools/call` 再核对组与凭据。
 
-## 2. 工具面
+## 2. 凭据模型（阻塞项）
 
-### 2.1 共同规则
+### 2.1 为什么不跟 run 走
+
+- Codex：`thread/start` 传一次线程级 `config`，第二轮复用已加载线程，`thread/resume` 都不发（`W28-B-evidence.md:100`；`codex-run.ts:245-262` 的 `hasLoadedThread` 分支）。round 1 实测也显示 resume 后 MCP 仍指向第一次的端点与凭据。
+- 结论：按 run 发的凭据在第二轮被 401，且没有任何回调能让 Provider 换凭据。
+
+### 2.2 会话级凭据
+
+| 规则 | 内容 |
+|---|---|
+| 绑定 | `{ sessionKey, providerSessionKey, providerId, groups }`，一个 Provider 会话一份 |
+| 存储 | 只存 `sha256(credential)`；原文只在签发时交给 Provider 一次 |
+| 解析 | 每次调用由服务端解析**当前活动 run**，再核对 run 的权限与跳数（§4、§8） |
+| 过期 | 空闲 30 分钟过期；每次成功调用刷新 |
+| 撤销 | Provider 会话释放、会话归档/删除、daemon 重启、App 退出 |
+| 日志 | 凭据原文不进日志、不进 trace、不进证据文件 |
+
+round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同一凭据第二轮仍通过、解析到第二轮的 run、库里只有哈希、空闲过期、释放即撤销、重启清空（`round2/session-credential/session-credential.json`，9 项断言全过）。这是服务端语义的实验证明，不是真机两轮回合的证明，后者见 §12。
+
+### 2.3 为什么不能只靠通道
+
+通道保密只防旁观者：同一用户名下的其他进程、Provider 自己写下的报文副本、崩溃转储都绕过它。所以四条同时成立才叫安全：一个凭据只对一个 Provider 会话有效、每次调用服务端核对、任何时刻可撤销、从不落日志。
+
+## 3. 工具面
+
+### 3.1 共同规则
 
 - 五个工具都在 `session` 组；`send` 与 `interrupt` 另需写权限。
-- 返回字段按工具职责分：读类给 `seq`（`orch_event.seq`，单调），写类给 `runId` + `delivery` + 最新 `seq`，list 给每行 `revSeq`。`wait` 的 `sinceSeq` 只接受读类或写类返回的那个 `seq`。
+- 返回按职责给字段：读类给 `seq`（`orch_event.seq`，单调），写类给 `runId` + `delivery` + `seq`，list 给每行 `revSeq`。
 - 错误用固定 `code` + 人话 `message`：`session_not_found`、`target_not_allowed`、`permission_wider_than_caller`、`cross_provider_permission_unsupported`、`rate_limited`、`hop_limit_exceeded`、`queue_full`、`duplicate_client_request_id`、`orchestration_unavailable`、`invalid_request`。
-- 读工具标 `readOnlyHint`，写工具标 `destructiveHint`，与 `historyReaderTool` 一致。
+- 读工具标 `readOnlyHint`，写工具标 `destructiveHint`。
 
-### 2.2 逐工具
+### 3.2 逐工具
 
 | 工具 | 入参 | 返回 | 主要错误 |
 |---|---|---|---|
 | `scry_session_list` | `scope?`（workspace/all）、`provider?`、`status?[]`、`titleContains?`、`cursor?`、`limit?`（≤100，默认 20） | `sessions[]`：`sessionKey`、`title`、`provider`、`profile`、`cwd`、`activeRunId`、`lastRunOutcome`、`pendingQuestions`、`revSeq`；`nextCursor`、`total` | `invalid_request` |
-| `scry_session_read` | `sessionKey`、`view?: 'turns'\|'activity'`（默认 turns）、`afterSeq?`、`beforeSeq?`、`limit?`（≤50，默认 20）、`maxCharsPerItem?`（≤8000，默认 2000）、`itemId?` + `textOffset?` | `session` 摘要、`items[]`（`seq`、`ordinal`、`author`、`origin`、`delivery`、`outcome`、`text`、`textTruncated`、`nextTextOffset`）、`nextSeq`、`hasMore` | `session_not_found` |
-| `scry_session_send` | `sessionKey`、`message`、`mode?: 'auto'\|'immediate'\|'queue'\|'steer'\|'restart'`（默认 auto）、`clientRequestId`（必填） | `runId`、`messageId`、`delivery: 'started'\|'queued'\|'steered'\|'restarted'`、`queuePosition?`、`hop`、`permissionBasis`、`seq` | §2.1 全集 |
-| `scry_session_wait` | `sessionKey`、`runId?`、`sinceSeq?`、`timeoutMs?`（默认 20000、上限 25000）、`until?: 'turn_settled'\|'session_idle'` | `runId`、`state`、`lifecycle`、`seq`、`timedOut`、`next: 'call_again'\|'end_turn'` | `session_not_found` |
-| `scry_session_interrupt` | `sessionKey`、`runId?`、`reason?`（≤500）、`scope?: 'run'\|'session'` | `runId`、`status: 'interrupt_requested'\|'no_active_run'\| 终态枚举`、`seq`、`cancelledRunIds?`（`scope:'session'`） | `session_not_found` |
+| `scry_session_read` | `sessionKey`、`view?`（turns/activity）、`afterSeq?`、`beforeSeq?`、`limit?`（≤50，默认 20）、`maxCharsPerItem?`（≤8000，默认 2000）、`itemId?`+`textOffset?` | `session` 摘要、`items[]`（`seq`、`ordinal`、`author`、`origin`、`delivery`、`outcome`、`text`、`textTruncated`、`nextTextOffset`）、`nextSeq`、`hasMore` | `session_not_found` |
+| `scry_session_send` | `sessionKey`、`message`、`mode?`（auto/immediate/queue/steer/restart）、`clientRequestId`（必填） | `runId`、`messageId`、`delivery`（started/queued/steered/restarted）、`queuePosition?`、`hop`、`grantId`、`seq` | §3.1 全集 |
+| `scry_session_wait` | `sessionKey`、`runId?`、`sinceSeq?`、`timeoutMs?`（默认 20000、上限 25000）、`until?`（turn_settled/session_idle） | `runId`、`state`、`lifecycle`、`seq`、`timedOut`、`next`（call_again/end_turn） | `session_not_found` |
+| `scry_session_interrupt` | `sessionKey`、`runId?`、`reason?`（≤500）、`scope?`（run/session） | `runId`、`status`（interrupt_requested/no_active_run/终态）、`seq`、`cancelledRunIds?` | `session_not_found` |
 
-`mode: auto` 的语义与 t3 一致（空闲开一轮、运行中插话或排队），但 `dispatchMessage` 只有四个模式，**auto 需要新增一层解析**（目标空闲 → `immediate`；有活动 run 且 Provider 支持原生插话 → `steer`；否则 `queue`），解析层不放进工具。
-`scope: 'session'` 要清空该会话里由 agent 发起、尚在排队的消息并停子任务；`session.stop_subtasks` 今天只收 peer actor，需要一并放开（§9 前置 P2）。
+`mode: auto` 是**新增解析层**（`dispatchMessage` 只有四个模式）：目标空闲 → `immediate`；有活动 run 且 Provider `nativeSteer` → `steer`；否则 `queue`。
+`scope: 'session'` 清空该会话里 agent 发起、尚在排队的消息并停子任务；`session.stop_subtasks` 今天只收 peer actor（`orchestrator.ts:239`），由 P2 放开。
 
-### 2.3 与 t3 逐项对照
+### 3.3 与 t3 逐项对照
 
-| 项 | t3（ca5da011） | Scry 设计 | 判断 |
+| 项 | t3（ca5da011） | Scry | 判断 |
 |---|---|---|---|
-| 目标标识 | `threadId` + `environmentId` | `sessionKey`（`orch_p_session.session_key`） | 不同：Scry 无环境链，单机 |
-| 列表过滤/返回 | 项目、状态、settled、snoozed、子 agent；含 link、PR、模式、模型 | 工作区、Provider、状态、标题；含 provider/cwd/activeRunId/pendingQuestions | 不同：不引入新状态，也不把模型名写进证据 |
-| 读视图 | `messages`/`activity`，位置游标 | `turns`/`activity`，`seq` 游标 | 不同：`orch_event.seq` 是权威顺序，位置游标要多存一份投影 |
-| 长文本 | `itemId` + `textOffset` 续读 | 同 | 一致（历史检索已用同一手法） |
-| 发送模式 | `auto`/`queue`/`steer`/`restart`，`auto` 是服务内部解析 | 四模式同名 + 新增 `auto` 解析层 | 一致：解析层要对齐 `dispatchMessage`，不能写进工具 |
-| 发送附加 | `freshContext`、`outputSchema` | 不做 | 不同：首片只求「发得进、等得到、打不断」 |
-| 幂等 | `clientRequestId` 可选 | 必填 | 不同：agent 重试比人频繁 |
-| 等待 | 默认 30s 上限 45s，可等委派与输出 | 默认 20s 上限 25s，边沿触发 | 不同：新服务自设 30s 工具预算，留 5s 余量 |
-| 打断 | `runId?` + `stop` | `scope: 'run'\|'session'` | 语义一致，命名不同 |
-| 权限上限 | 目标不得比发起方宽 | 同；跨 Provider 只允许目标 `default` | 不同：档位跨 Provider 语义不同（security §S1.1） |
-| 授权 | 网关按线程签 token | per-run token + 会话对授权 | 不同：Scry 的 run 更短命，见 §4 |
-| 唤醒 | 委派完成唤醒父线程 | 不自动唤醒 | 见 §6 |
-
-## 3. 每个 Provider 的注入通道
-
-规则按草案原文：凭据不进 argv、不进环境变量。
-
-| Provider | 可行通道 | 凭据落点 | 结论 |
-|---|---|---|---|
-| Codex | `thread/start` 的 `config`：`mcp_servers.<name> = { url, http_headers, tool_timeout_sec, enabled_tools, omit_tools_from }` | app-server 内存 | **可用（实测）** |
-| Qoder | SDK `createSdkMcpServer`，`type:'sdk'`，绑该 query | 进程内存 | **可用（静态），有阻塞**：本机 `qodercli 1.1.93` 与 SDK 1.0.17 不兼容（`sdk_worker_removed`，exit 42，W20-5 §4、W6 §4），须用 SDK 内置 CLI |
-| Antigravity | ACP `session/new` 的 `mcpServers`（`antigravity-history-mcp.ts:140-158`） | ACP 报文，agy 会落库，故一次性 token | **已上线**，本次未端到端复验 |
-| Pi | 只有 `mcp.json`；历史检索走环境变量（`pi-run.ts:63-65`），adapter `mcp:'none'`（`pi.ts:89`） | 文件或 env | **不可用** |
-| OpenCode | `OPENCODE_CONFIG` 指向 0600 文件（`opencode-server.ts:354`） | 磁盘 | **不可用（严格）／可用（若接受 0600）** |
-| Claude | 本阶段不做 | — | 不做 |
-
-**与 main 的冲突（必须如实报告）**：main 已在用草案禁用的通道——Codex 把 `mcp_servers` 写进 argv，header 值进环境变量 `SCRY_MCP_HEADER_*`（`codex-mcp-config.ts:71`、`codex-client-pool.ts:233-273`）；历史检索用 `bearer_token_env_var`（`:91`）；Claude/Qoder 非 SDK 配置与 OpenCode 走 0600 文件（`private-mcp-config.ts:24-35`）；Antigravity 走一次性报文（`antigravity-history-mcp.ts:31-40`）。D1 要定「文件与一次性报文算不算允许」。
+| 目标标识 | `threadId` + `environmentId` | `sessionKey` | 不同：单机，无环境链 |
+| 列表 | 项目/状态/settled/snoozed/子 agent，含 link、PR、模式 | 工作区/Provider/状态/标题 | 不同：不引入新状态，不写模型名 |
+| 读视图 | `messages`/`activity`，位置游标 | `turns`/`activity`，`seq` 游标 | 不同：`orch_event.seq` 是权威顺序 |
+| 长文本 | `itemId`+`textOffset` | 同 | 一致 |
+| 发送模式 | auto/queue/steer/restart，auto 内部解析 | 四模式同名 + 新解析层 | 一致 |
+| 发送附加 | `freshContext`、`outputSchema` | 不做 | 不同：首片只求发得进、等得到、打不断 |
+| 幂等 | `clientRequestId` 可选 | 必填 | 不同：agent 重试更频繁 |
+| 等待 | 默认 30s 上限 45s，可等委派与输出 | 默认 20s 上限 25s，边沿触发 | 不同：工具预算 30s 留 5s |
+| 打断 | `runId?` + `stop` | `scope: run\|session` | 语义一致，命名不同 |
+| 权限上限 | 目标不得比发起方宽 | 同；跨 Provider 只允许最低档 | 不同：档位跨 Provider 语义不同 |
+| 凭据 | 网关按线程签 token，进程内登记 | 按 Provider 会话签，服务端解析 run | 一致方向：都跟会话走 |
+| 唤醒 | 委派完成唤醒父线程 | 不自动唤醒，留扩展点 | 见 §7 |
 
 ## 4. 权限
 
 ### 4.1 目标不得比发起方宽
 
-`MODE_RANK` 已存在于 `src/main/providers/antigravity-permissions.ts:57`，序为 `default < auto_accept_edits < auto_review < full_access`，现在只在 Antigravity 内部用。设计要把它提升为共享纯函数并复用，**不新建第二张序表**。跨 Provider 不比较序，只允许目标 `default`，否则 `cross_provider_permission_unsupported`。理由：同名档位在不同 Provider 上效果不同（security §S1.1）。
+复用已有的 `MODE_RANK`（`antigravity-permissions.ts:57`：`default < auto_accept_edits < auto_review < full_access`），提升为共享纯函数，**不新建第二张序表**。跨 Provider 不比较序，目标只能是该 Provider 的最低档（`default`），否则 `cross_provider_permission_unsupported`。
 
-### 4.2 允许发送的范围
+### 4.2 允许范围（维护者已定）
 
-**推荐：同一工作区（canonical cwd 相同）内任意 Provider 的会话。**
-理由：工作区授权是已有的门，不需要新授权 UI；同工作区才共享代码改动。拒绝 `target_workspace_mismatch`。
+同一工作区；**同一项目的受管 worktree 视为同一工作区**（用项目 id + 受管 worktree 归属判定，不用字符串前缀）。跨 Provider 允许，但目标只能是最低权限档。跨工作区拒绝 `target_workspace_mismatch`，不提供开关。
 
-### 4.3 确认方式
+### 4.3 确认方式（维护者已定）
 
-**推荐：按 (发起会话, 目标会话) 授权一次，默认拒绝，首次发消息弹一次卡片。**
-三选：仅本次 / 本会话允许 / 拒绝。授权存 daemon，可在 B 界面撤销，A 归档时失效。
-理由：一次委派通常 3~5 次往返，逐次确认等于把自动编排降级成人工中转。
-风险：授权后 agent 在上限内可自动往返，并把 B 的输出带进 A 的上下文（提示注入扩散，security §S8）。缓解：默认关、粒度到会话对、上限（§5）、B 里显式来源（§7）、一键停。
+每对会话**首次**发消息时确认一次，可撤销，默认拒绝。授权存 `orchestration.db`，经 EventSink 写入（新增 `session_message.grant` / `session_message.revoke` 命令），不用 JSON 文件，因此重启后仍在、可审计、与其它编排事件同一事务序列。
 
-### 4.4 发起方记录
+### 4.4 发起方归属
 
-`turn.author = 'agent'`、`origin = 'agent'`（`types.ts:13,15`），`ownerActor` 记发起方 run，界面、trace、导出都不得显示成用户。`evaluatePreDispatchRecheck` 的 agent 分支（`orchestrator-commands.ts:349-390`）在生产调用点不传那些输入，且 `decide()` 更早就拒了 agent actor——分支存在不等于已接线。
+- agent 身份必须带：`providerSessionKey`、`runId`、`hop`、`grantId`（授权依据）。
+- `turn.author = 'agent'`、`origin = 'agent'`（`types.ts:13,15`）；界面、trace、导出都不得显示成用户。
+- 注意：`evaluatePreDispatchRecheck` 的 agent 分支（`orchestrator-commands.ts:349-390`）在生产调用点不传那些输入，且 `decide()` 更早就拒 agent actor（`orchestrator.ts:69`）。这条由 P1 接线。
 
-## 5. 防循环与上限
+## 5. 五个 Provider 的凭据落点
+
+通道分档（维护者已定）：argv 永远不进；第一档内存，第二档只能本用户读的环境变量或私有目录 0600 文件（Provider 会话释放即删）。
+
+| Provider | 通道 | 档位 | 凭据怎么落到单个会话 |
+|---|---|---|---|
+| Codex | `thread/start` 的线程级 `config`（`mcp_servers.<name>.url` + `http_headers`） | 一（内存） | 线程 = 会话：每个会话一个 app-server 线程，配置随线程 |
+| Antigravity | ACP `session/new` 的 `mcpServers` | 一（内存） | ACP 会话 = Provider 会话，报文随会话 |
+| Qoder | SDK 进程内 `type:'sdk'`（以后）；当前 `--mcp-config` 0600 文件 | 一 → 二 | 每个 query 一份配置；文件随进程删除 |
+| Pi | `--extension <path>`（路径不是秘密）+ 环境变量 `SCRY_HISTORY_READER_*` 同款通道 | 二（env） | 扩展在进程启动时读 env；**有历史检索时进程不复用**（`pi-run.ts:67-69`），所以通道天然按会话 |
+| OpenCode | `OPENCODE_CONFIG` 指向 0600 文件 | 二（文件） | **共享 server 装不下会话级凭据**，见 §5.4 |
+
+### 5.4 OpenCode 的共享进程问题
+
+OpenCode 的 MCP 配置写在 server 启动时的配置文件里，server 按 cwd 池化（`opencode-server.ts:354`、`:488-503`；`opencode-server-pool.ts`）。两个会话同 cwd 会共用一个 server 和一份配置，凭据无法只对一个会话有效。三个方案：
+
+| 方案 | 做法 | 代价 | 判断 |
+|---|---|---|---|
+| 按会话起 server | 池键加入 sessionKey | 每会话一份进程与端口，冷启动延迟与内存翻倍 | 推荐：语义正确，代价可测 |
+| 配置热重载 | 改配置后让 server 重读 | OpenCode 是否支持未知；若重启则等价于上一行 | 不推荐：依赖未验证行为 |
+| 底座侧代理 | 配置里放固定本地代理 URL，代理按请求体判会话 | 请求体不带会话身份，代理无法区分 | 不可行 |
+
+结论：OpenCode 走「按会话起 server」，并在实现期用现有 server 启动基准测一次每会话增量（内存、首 token）。这是实验未验证项（本机无 `opencode` 可执行文件）。
+
+## 6. 防循环与上限（维护者已定：保守值 + 集中常量 + 计数）
 
 | 项 | 值 | 超限处理 |
 |---|---|---|
-| 跳数（`hop`） | ≤3（用户发起的消息 hop=0） | 拒绝 `hop_limit_exceeded`，提示「把结论带回，不要再转发」 |
-| 每 (发起→目标) 对 | 6 条 / 60s（令牌桶） | 拒绝 `rate_limited` + `retryAfterMs` |
+| 跳数 `hop` | ≤3（用户发起为 0） | 拒绝 `hop_limit_exceeded` |
+| 每 (发起→目标) 对 | 6 条 / 60s | 拒绝 `rate_limited` + `retryAfterMs` |
 | 每发起 run | 20 条 | 拒绝 `rate_limited` |
-| 每目标会话排队中 agent 消息 | 3 条 | 拒绝 `queue_full`，不丢、不静默合并 |
+| 每目标会话排队中 agent 消息 | 3 条 | 拒绝 `queue_full` |
 | 每工作区 | 60 条 / 10min | 拒绝 `rate_limited` |
 
-一律「拒绝并给出可读原因」，无静默丢弃。agent 消息在 D1 队列里与用户消息同等可见、可拖动、可删。
+- 数值集中在 `src/shared/session-messaging-limits.ts` 一处常量，测试与界面读同一份。
+- 每次触发上限都加一个可观测计数（`session_messaging.limit_hit{kind,provider}`），方便以后调值；计数与拒绝原因同源，不各算一套。
+- 没有静默丢弃分支。
 
-## 6. 等待与唤醒
+## 7. 等待与唤醒
 
-`scry_session_wait` 边沿触发：订阅 `orch_event` 的 seq（`schema.ts:11` AUTOINCREMENT），触发条件为 `run.lifecycle`、`session.active_run_id`、`pending_questions` 任一变化；`sinceSeq` 后的第一个边沿返回，不轮询、不定时扫表。超时返回 `timedOut: true` + `next: 'call_again'`。
+`scry_session_wait` 挂在 `orch_event` 的订阅推送上（EventSink → subscribe-hub），不轮询、不扫表。触发条件：`run.lifecycle`、`session.active_run_id`、`pending_questions` 任一变化；`sinceSeq` 后的第一个边沿返回；超时返回 `timedOut` + `next: 'call_again'`。
 
-**B 回复后是否唤醒 A：重新评估后仍推荐「不自动唤醒」。**
-理由：A 的等待在同一轮内，边沿到了自己就返回。真需要唤醒的是 A 已结束这一轮之后，那等于让 B 替用户让 A 再花一轮：多一次付费、多一次权限行使，归因也难。`backgroundWake` 只覆盖 Provider 自己的后台工作（`session-capabilities.ts:100`），无跨会话先例。
-替代：若维护者要「B 完成后让 A 继续」，做成显式会话对开关（默认关），排后续切片。
+**不自动唤醒**（维护者已定），但保留扩展点：会话对上有 `wakeOnReply` 字段（默认 false），今天不读；以后开启时由同一订阅在边沿上投递一条系统消息，而不是让 B 直接调用 A 的工具。
 
-## 7. 审计与界面
+## 8. 审计与界面
 
-- **B 里**：该 turn 带来源徽标「来自 <A 标题> 的 agent」，点开跳 A 的对应出站卡片；trace 上 `origin: 'agent'`。
-- **A 里**：出站卡片显示目标、模式、`delivery`、`runId`、`hop`，被拒时显示 `code`；等待中的卡片显示已等多久。
-- **一键停**：会话头部「跨会话消息」开关（关 = 撤销全部 agent 凭据 + 清排队 + 拒后续），并有「停止全部」；后者要先放开 `session.stop_subtasks` 的 actor 限制（§9 P2）。
+- **B 里**：turn 带来源徽标「来自 <A 标题> 的 agent」，点开跳到 A 的出站卡片；trace 上 `origin: 'agent'`。
+- **A 里**：出站卡片显示目标、模式、`delivery`、`runId`、`hop`、被拒时的 `code`；等待卡片显示已等时长。
+- **一键停**：会话头部「跨会话消息」开关，关闭 = 撤销该会话全部凭据 + 清空其 agent 来源的排队 + 拒绝后续；另有「停止全部」，复用 `session.stop_subtasks`（需 P2 放开 actor）。
 
-## 8. 工具组清单（对照 t3 `apps/server/src/mcp/toolkits/`）
+## 9. 扩展性：工具组注册接口
 
-t3 共 17 组，每组都注册 `Tool.make` 并经 `McpHttpServer` 对外服务。
+新增一组只加一个模块，不改注入与凭据代码。
 
-| t3 组 | Scry 对应能力 | 建议 | 理由 |
-|---|---|---|---|
-| orchestrator | §2 的 5 个工具 + `scry_capabilities` | **做** | 本切片目标 |
-| message（`send_to_user`） | 轮次中给用户发 Markdown | 以后 | 需要新呈现面 |
-| thread | 队列、问题、搜索已有投影 | 部分做 | 首版只做已覆盖部分 |
-| toolSearch | 工具少 | 以后 | 等 code mode 定案 |
-| attachment | App 已有附件通道 | 不做 | agent 侧无明确需求 |
-| device | 设备端点在 P8 | 以后 | 依赖设备配对 |
-| environment | 无环境链 | 以后 | 单机无需 |
-| feedback | 无反馈通道 | 以后 | 需要后端，另立项 |
-| html | 无内置预览宿主 | 以后 | 随 preview 一起 |
-| issues | 不绑 issue | 不做 | Scry 不承担 issue 跟踪 |
-| project | 多仓库项目未决 | 以后 | 等维护者决定 |
-| preview / previewControls | 无内置浏览器宿主 | 以后 | 属 P10 之后 |
-| pullRequests | 无 | 不做 | 维护者既有决定 |
-| theme | 无 | 不做 | 界面偏好不该给 agent |
-| workflow | 无 | 不做 | 无对应产品面 |
-| worktree | 属 P4/P5 | 以后 | 随 handoff 一起设计 |
-| 定时任务（orchestrator 内） | 无 | 不做 | 维护者既有决定 |
+```ts
+export type ToolGroupId = 'history.read' | 'session' | (string & {})
+export interface ToolGroupLimits { perRun: number; perMinute: number; maxConcurrent: number; timeoutMs: number }
+export interface ToolGroup {
+  id: ToolGroupId
+  schemaVersion: number                       // 工具 schema 的版本，写进 tools/list 的 _meta
+  access: 'read' | 'write'
+  tools: readonly McpToolDefinition[]          // name/description/inputSchema/annotations
+  limits: ToolGroupLimits
+  providers: Readonly<Partial<Record<ProviderId, 'available' | 'unavailable'>>>
+  handle(call: ToolCallContext): Promise<ToolResult>
+}
+export function registerToolGroup(group: ToolGroup): void
+export function toolGroupsFor(input: { granted: readonly ToolGroupId[]; providerId: ProviderId }): readonly ToolGroup[]
+```
 
-## 9. 分步实现顺序
+约束：组不接触凭据（底座在调用前已完成认证与 run 解析）；组不写库（写操作提交编排命令，由 A 的 EventSink 落盘）；组不感知 Provider（Provider 差异在注入层解决）。
 
-| 步 | 内容 | 可独立合并的理由 | 估算 |
-|---|---|---|---|
-| P1（前置） | 放开 agent actor：`decide()` 加受控 agent 通道（`:69`），校验凭据、caller 存活、权限上限 | 纯策略改动，有既有测试对照 | 2–3 人日 |
-| P2（前置） | `session.stop_subtasks` 接受 agent/local actor（`:239`），限停自己那条链 | 单点授权 | 0.5–1 人日 |
-| S1 | 底座：daemon 服务、per-run token、组过滤、`scry_capabilities`、历史检索迁为第一组（保留别名）、自设超时 | 只搬历史检索，行为不变 | 2–3 人日 |
-| S2 | `scry_session_list` + `read` | 只读，无写风险 | 1.5–2 人日 |
-| S3 | `scry_session_send`：`auto` 解析层、权限比较（复用 `MODE_RANK`）、会话对授权、`actor: agent` 审计 | 写入单独一步，含授权 UI | 2.5–3.5 人日 |
-| S4 | `scry_session_wait`（边沿）+ `interrupt`（含 session 级） | 只依赖 S3 | 1.5–2 人日 |
-| S5 | 上限、一键停、A/B 界面 | 可独立验收 | 1–1.5 人日 |
+## 10. 稳定性与性能
 
-合计 11.5–16 人日，含两个前置。估算按复用现有队列/停止/投影计，不含 Provider 新通道。
+### 10.1 稳定性
 
-## 10. 测试计划
+| 场景 | 行为 |
+|---|---|
+| 底座不可用 / 端口未起 | 能力显示 unavailable 及原因；run 照常；工具调用返回 `orchestration_unavailable` |
+| 超时与背压 | 服务端请求超时 35s、连接数 8、请求体 32 KiB、每租并发上限、组级 `timeoutMs` |
+| 写操作幂等 | `clientRequestId` 必填，命令 receipt 去重（P4 已有 `duplicate` 分支） |
+| daemon 重启 | 凭据全失效（内存注册表），Provider 会话重建后重新签发；授权存 DB，仍在 |
+| Provider 会话释放 | 撤销该会话凭据；排队中的 agent 消息按 `queue_full`/拒绝记录说明，不静默丢 |
+| App 退出 | 关闭端点、撤销全部凭据、删除 0600 文件 |
+| 所有写入 | 一律提交编排命令，经 EventSink 事务写入；不新增 JSON 状态文件 |
 
-| 层 | 测什么 | 入口 |
+### 10.2 性能
+
+- **不用时零首 token 开销**：注入只在 Provider 会话启动时加一条 MCP 配置，底座不主动连接 Provider、不预热、不做额度查询；`tools/list` 的组装按组懒加载。
+- **登记门禁**：新路径写进 `scripts/performance-paths.json`（新 `id`，命中注入、tools/list、send、wait 四条操作），并纳入现有首 token 门禁（`P3-s1-absolute-cap.md`：P95 ≤ 200 ms、P50 ≤ 150 ms）与 P4 提交预算；不达标不合并。
+- **wait 走订阅**：不轮询、不定时扫表。
+- **read 分页**：`limit` ≤50、`maxCharsPerItem` ≤8000、单页字符预算固定，超长文本用 `itemId`+`textOffset` 续读。
+
+## 11. 维护者决定（2026-12-10，取代原 D1–D8）
+
+| # | 决定 | 落地位置 |
 |---|---|---|
-| 契约/单测 | schema ↔ `dispatchMessage`、`auto` 解析表、权限纯函数、跳数与令牌桶、hop 信封、等待边沿（假时钟） | 直接调模块 |
-| 真实入口 | preload → main → daemon 底座（真 loopback/token）：授权卡、拒绝码、组过滤、run 终态与停止撤销 | 临时 `userData` + 工作区 |
-| 真实 Provider | Codex（注入后 `scry_session_list` 可调用）、Qoder（进程内工具可见，用 SDK 内置 CLI）、Antigravity（ACP 后被调用） | 临时 `HOME`，L3 每批一次 |
-| 不做真机 | Pi、OpenCode：fixture 断言 unavailable 与原因文案 | 无 |
+| M1 | 除 Claude 外全部 Provider 支持 | §5 五行都有通道与档位 |
+| M2 | 凭据跟 Provider 会话走，不跟 run 走；哈希存储、调用时解析 run、空闲过期、释放/重启撤销 | §2 |
+| M3 | 通道分档：argv 永不进；内存优先；其次本用户可读 env 或 0600；释放即删 | §5 |
+| M4 | 安全四条件：一个凭据一个会话、每次核对、可撤销、不落日志 | §2.3 |
+| M5 | 确认：每对会话首次一次，可撤销，默认拒绝，存 orchestration.db 经 EventSink | §4.3 |
+| M6 | 范围：同工作区（含同项目受管 worktree）；跨 Provider 目标只能最低档 | §4.2 |
+| M7 | 不自动唤醒，留会话对扩展点 | §7 |
+| M8 | 上限用保守值、集中常量、每次触发计数 | §6 |
+| M9 | 第一批工具：历史检索（迁入底座、旧名别名）、`scry_session_*` 五个、`scry_capabilities` | §1.2、§3 |
+| M10 | 放开 agent 发起命令；身份带 Provider 会话、run、跳数、授权依据；过权限上限、留审计 | §4.4、§12 |
 
-## 11. Provider 实测结果
+## 12. 未解决与限制
 
-| Provider | 版本 | 验证方式 | 结果 | 证据 |
-|---|---|---|---|---|
-| Codex | codex-cli 0.170.0 | `app-server --strict-config` + `thread/start` 带 `config` | **成立**：`connected`、`authStatus: bearerToken`、`scry_session_list` 被发现；token 不在 argv/env | `W31/codex-thread-mcp-v2/report.json` |
-| Codex · resume | 同上 | 再带 `config` resume | **证据指向「不替换」**：新探针 0 请求，状态仍指旧端口；t3 同向断言「in-place resume 保留 config」（`CodexAdapterV2.ts:2572`）。未跑完整 resume | 同上 |
-| Qoder | SDK 1.0.17 | 读 SDK 产物 | **成立（静态）**：`type:'sdk'` 只进进程内 map，不进 argv | `W31/qoder-sdk-1.0.17.txt` |
-| Antigravity | agy 1.5.27 | `agy acp` 握手 | **仅到能力**：`mcpCapabilities.http: true`；`session/new` 返回 `Authentication required`，本次未记录请求报文 | `W31/antigravity-acp.json` |
-| Pi | rotom | 查非文件/非 env 通道 | **不可用**：只有 `mcp.json` 与环境变量 | `W31/pi-mcp.txt` |
-| OpenCode | — | 读 main 实现 | **不可用（严格规则）**：`OPENCODE_CONFIG` 指向 0600 文件 | `opencode-server.ts:354` |
-
-证据根：`~/.local/state/scry-handoff-evidence/W31/`；脚本在 `experiments/`。
-
-## 12. 需要维护者决定
-
-| # | 问题 | 选项 | 推荐 |
-|---|---|---|---|
-| D1 | 草案只禁 argv/env，没提文件与一次性报文；而 main 已用 Codex argv+env、0600 文件、Antigravity 一次性 ACP 报文 | A. 扩展为「凭据只存在于 per-run 生命周期，0600 或临时 env 均可，run 结束撤销」；B. 冻结现状并逐个改通道，未改完标 unavailable | **A**：B 会让 Codex 历史检索与仓库 MCP 一并失效 |
-| D2 | 确认方式 | A. 每次确认；B. 会话对授权一次（默认拒绝，可撤销） | **B**：逐次确认把 3–5 跳的委派退化成人工中转 |
-| D3 | 允许范围 | A. 同工作区任意 Provider；B. 同工作区且同 Provider；C. 任意会话 | **A**（跨 Provider 仅目标 `default`） |
-| D4 | B 回复后是否唤醒 A | A. 不唤醒；B. 会话对开关打开后唤醒 | **A**，B 留以后 |
-| D5 | 上限数值 | A. hop 3 / 6 条每分每对 / 20 条每 run / 排队 3 / 60 条每 10 分；B. 更宽；C. 更严 | **A**：先最保守，凭真机数据再调 |
-| D6 | 不可用 Provider | A. 只做 Codex+Qoder（Qoder 用 SDK 内置 CLI），其余标 unavailable；B. 允许 per-run 0600 文件打开 Pi/OpenCode；C. 等 Antigravity 复验 | **A**：B 会重引入 D1 争议 |
-| D7 | 第一批工具组 | A. `history.read` + `session.*` + `scry_capabilities`；B. 再加 `thread` 的队列/问题；C. 一次 5 组以上 | **A**：底座加一条真用起来的线 |
-| D8 | 是否授权改 P4 的 actor 策略 | A. 批准 P1/P2；B. 先只做读工具，写能力等下一期 | **A**：没有 P1/P2，send/interrupt/stop-all 都不成立 |
-
-## 13. 未解决与限制
-
-- Codex `thread/resume` 不替换旧 config 是间接证据（0 请求 + 旧端口 + t3 注释），未跑完整 resume；若成立，轮换只能靠「一 run 一 native 线程」。
-- Antigravity 未端到端复验，本次也未记录 `session/new` 请求报文；字段形状引自已上线的 `antigravity-history-mcp.ts`。
-- Qoder 依赖 SDK 内置 CLI；本机 1.1.93 不可用只在既有报告里，本期未复跑。
-- 上限数值无真机数据；工期为估算。
-- 跨工作区、跨设备、托管策略、定时任务不在本切片。
+- Codex 两轮真机复测**未跑**：`thread/start` 后没有 rollout 就 `thread/resume` 会返回 `no rollout found`（round 1、round 2 实测一致），而跑出一轮需要登录态；临时 HOME 无权登录，按规则不复制真实凭据。会话级语义由实验脚本证明（§2.2）。
+- Antigravity 端到端**未跑**：`session/new` 在临时 HOME 返回 `Authentication required`；本轮补记了请求报文形状（token 已脱敏），能力位 `mcpCapabilities.http: true` 已确认。
+- OpenCode 共享进程方案未实测（本机无 `opencode`），代价是分析结论，需实现期测增量。
+- Qoder 只验证到 CLI 接受 `--mcp-config <path>`，登录卡在 MCP 初始化之前，工具加载未验证。
+- 上限数值与工期（见配套文件）为估算。
