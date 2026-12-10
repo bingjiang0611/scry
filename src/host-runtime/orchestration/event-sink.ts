@@ -181,6 +181,12 @@ export class EventSink {
     throw new OrchestrationStoreError('orchestration_write_indeterminate', message)
   }
 
+  /** W32-B: the base endpoint resolves the calling run through this view, which is the same one
+   * `decide` reads, so a tool call and a command never disagree about what is active. */
+  readView(): OrchestratorReadView {
+    return this.createReadView()
+  }
+
   private createReadView(): OrchestratorReadView {
     return createOrchestratorReadView({
       stmts: this.#stmts,

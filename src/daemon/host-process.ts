@@ -37,6 +37,7 @@ import { authoritySubscribeDeps, createAuthorityDetailReader } from './orchestra
 import { createDaemonCatalogScans } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
 import { attachHostProcessOrchestration, disposeProviderRegistryBounded } from './host-process-dispose'
+import { startDaemonInjectionService } from './mcp/injection-service'
 import type { DaemonSessionLinks } from './local-ops/deps'
 import { createAppExecutionTargetBridge } from './app-execution-target-bridge'
 import { HostAdminStore } from './host-admin-store'
@@ -94,6 +95,12 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
   // C1: session lifetime is daemon-owned so the release reason can be stored.
   let userDataAuthority: EventSink | undefined
+  // The orchestration endpoint is best effort: a failure here leaves `ensure` answering
+  // undefined, so every run still completes without tools.
+  const injection = await startDaemonInjectionService({
+    view: () => orchestrationAuthority?.sink.readView(),
+    log
+  })
   const providers = createDaemonProviderRuntime({
     homeDir: workspace.homeDir,
     userDataDir: options.userDataDir,
@@ -103,7 +110,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     isPackaged: options.isPackaged,
     listPiProfiles: pi.listPiProfiles,
     resolvePiProfile: pi.resolvePiProfile,
-    authority: () => userDataAuthority
+    authority: () => userDataAuthority,
+    injection
   })
 
   const conversationSend = createDaemonConversationSend({
@@ -396,6 +404,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       await channel.close()
       await localHost.close()
       await service.dispose()
+      await injection.shutdown()
       await authority.close()
       await providers.providerSessions.closeAll()
       await disposeProviderRegistryBounded(providers.providerRegistry, options.providerDisposeTimeoutMs ?? 5_000, log)

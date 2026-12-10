@@ -1,4 +1,5 @@
 import { createProviderRuntime } from '../main/bootstrap/provider-runtime'
+import type { DaemonInjectionService } from './mcp/injection-service'
 import { createPiProfileRuntime } from '../main/bootstrap/pi-profiles'
 import type { PiAgentProfile } from '../main/pi-agent-profiles'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
@@ -16,6 +17,7 @@ export function createDaemonProviderRuntime(options: {
   appVersion: string
   isPackaged: boolean
   authority: () => EventSink | undefined
+  injection?: DaemonInjectionService
   listPiProfiles: () => Promise<PiAgentProfile[]>
   resolvePiProfile: (id: string) => Promise<PiAgentProfile | undefined>
 }) {
@@ -34,7 +36,8 @@ export function createDaemonProviderRuntime(options: {
     appVersion: options.appVersion,
     isPackaged: options.isPackaged,
     listPiProfiles: options.listPiProfiles,
-    resolvePiProfile: options.resolvePiProfile
+    resolvePiProfile: options.resolvePiProfile,
+    ...(options.injection ? { injection: options.injection } : {})
   })
 }
 
