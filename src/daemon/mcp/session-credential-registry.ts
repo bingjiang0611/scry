@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import type { NativeSessionIdentity } from '../../host-runtime/orchestration/native-session-lookup'
 import type { ProviderId } from '../../shared/provider'
 import type { ToolGroupId } from './tool-group'
 
@@ -10,10 +11,22 @@ import type { ToolGroupId } from './tool-group'
  */
 
 export interface SessionCredentialScope {
+  /** What the App calls this session. A live run may be filed under a different projection key. */
   sessionKey: string
   providerSessionKey: string
   providerId: ProviderId
   groups: readonly ToolGroupId[]
+  /**
+   * The Provider's own identity for the session. Attribution uses it to find the projection
+   * row when the App key misses: a fresh run is filed under the App run id and a resumed one
+   * under a native digest, so the App side cannot name either key itself.
+   */
+  identity?: NativeSessionIdentity
+  /**
+   * Projection keys the App can name itself: a conversation id for a managed conversation, the
+   * App run id for a fresh run. Tried before the identity, because they need no lookup.
+   */
+  projectionKeys?: readonly string[]
 }
 
 export interface SessionCredentialRecord extends SessionCredentialScope {
@@ -96,6 +109,8 @@ export function createSessionCredentialRegistry(options: {
           sessionKey: scope.sessionKey,
           providerSessionKey: scope.providerSessionKey,
           providerId: scope.providerId,
+          ...(scope.identity ? { identity: scope.identity } : {}),
+          ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
           groups,
           credentialHash: hash,
           generation,

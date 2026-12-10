@@ -140,12 +140,27 @@ export async function startRun(
       const interruptedState = { value: options.stopSignal?.aborted === true }
       // W32-B: the endpoint hands this Provider session its tools. Absent means the endpoint is
       // off, which never blocks the run.
+      //
+      // Attribution needs the key the orchestrator filed the session under, which is not always
+      // the endpoint's own session key: a managed conversation is filed under the bare
+      // conversation id, a fresh run under the App run id, and a resumed session under a native
+      // digest. The first two are named here; the digest is resolved from the Provider identity.
+      const projectionKeys = managedConversation?.conversationId
+        ? [managedConversation.conversationId]
+        : [runId]
       const orchestration = await orchestrationFor({
         sessionKey: managedConversation?.conversationId
           ? conversationAttentionKey(managedConversation.conversationId)
           : scopedSessionKey(resume ?? runId),
         providerSessionKey: providerSessionKey(providerId, cwd ?? '', resume ?? runId, agentProfileId),
         providerId,
+        identity: {
+          sessionId: resume ?? runId,
+          provider: providerId,
+          profile: agentProfileId ?? null,
+          cwd: cwd ?? undefined
+        },
+        projectionKeys,
         ...(managedConversation?.historyItems?.length && managedConversation.historySnapshotId
           ? {
               history: {

@@ -7,6 +7,7 @@ import { resolveAgentCaller } from './agent-caller'
 import { startSessionInjectionHost } from './session-injection-host'
 import type { OrchestrationInjection } from '../../main/providers/orchestration-injection'
 import type { OrchestratorReadView } from '../../host-runtime/orchestration/orchestrator-handlers'
+import type { NativeSessionIdentity } from '../../host-runtime/orchestration/native-session-lookup'
 import type { ProviderId } from '../../shared/provider'
 import type { ToolGroupId } from '../../shared/session-messaging'
 import type { SessionInjectionHost } from './session-injection-host'
@@ -24,6 +25,17 @@ export interface InjectionScope {
   sessionKey: string
   providerSessionKey: string
   providerId: ProviderId
+  /**
+   * The Provider's own identity for this session. Attribution needs it because the projection
+   * files a fresh run under the App run id and a resumed one under a native digest, so the App
+   * cannot name the row itself.
+   */
+  identity?: NativeSessionIdentity
+  /**
+   * Projection keys the App can name itself: the bare conversation id for a managed conversation,
+   * the App run id for a fresh run. Attribution tries these before the identity lookup.
+   */
+  projectionKeys?: readonly string[]
   /** Groups this Provider session may use; the registry decides the endpoint's authorization. */
   groups?: readonly ToolGroupId[]
   /**
@@ -83,6 +95,8 @@ export async function startDaemonInjectionService(input: {
         sessionKey: scope.sessionKey,
         providerSessionKey: scope.providerSessionKey,
         providerId: scope.providerId,
+        ...(scope.identity ? { identity: scope.identity } : {}),
+        ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
         groups: scope.groups ?? ['history.read']
       })
     },

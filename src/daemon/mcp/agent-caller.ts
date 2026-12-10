@@ -1,6 +1,7 @@
 import type { AgentCallerIdentity, ToolGroupId } from '../../shared/session-messaging'
 import type { OrchestratorReadView } from '../../host-runtime/orchestration/orchestrator-handlers'
-import type { RunLifecycleState } from '../../host-runtime/orchestration/types'
+import type { NativeSessionIdentity } from '../../host-runtime/orchestration/native-session-lookup'
+import type { RunLifecycleState, SessionProjectionRow } from '../../host-runtime/orchestration/types'
 import type { SessionCredentialRegistry } from './session-credential-registry'
 
 /**
@@ -23,6 +24,34 @@ const TERMINAL: ReadonlySet<RunLifecycleState> = new Set<RunLifecycleState>([
   'settled', 'failed', 'cancelled', 'interrupted', 'rolled_back'
 ])
 
+/**
+ * The projection files a session under a key the App cannot always predict: a fresh run under
+ * the App run id, a managed conversation under the bare conversation id, a resumed session under
+ * a native digest. The App-named candidates answer first because they need no lookup; the Provider
+ * identity is the fallback for the digest case. An ambiguous identity is a store error and refuses,
+ * because guessing would attribute the call to another session.
+ */
+function liveSession(input: {
+  sessionKey: string
+  identity: NativeSessionIdentity | undefined
+  projectionKeys: readonly string[] | undefined
+  view: OrchestratorReadView
+}): SessionProjectionRow | undefined {
+  const direct = input.view.getSession(input.sessionKey)
+  if (direct?.activeRunId) return direct
+  for (const key of input.projectionKeys ?? []) {
+    const named = input.view.getSession(key)
+    if (named?.activeRunId) return named
+  }
+  if (!input.identity || !input.view.getNativeSession) return direct
+  try {
+    const native = input.view.getNativeSession(input.identity)
+    return native?.activeRunId ? native : native ?? direct
+  } catch {
+    return undefined
+  }
+}
+
 export function resolveAgentCaller(input: {
   credential: string
   registry: SessionCredentialRegistry
@@ -33,7 +62,13 @@ export function resolveAgentCaller(input: {
   if (peeked.expired) return { ok: false, code: 'expired' }
   const record = input.registry.resolve(input.credential)
   if (!record) return { ok: false, code: 'unknown_credential' }
-  const runId = input.view.getSession(record.sessionKey)?.activeRunId ?? null
+  const session = liveSession({
+    sessionKey: record.sessionKey,
+    identity: record.identity,
+    projectionKeys: record.projectionKeys,
+    view: input.view
+  })
+  const runId = session?.activeRunId ?? null
   if (!runId) return { ok: false, code: 'no_active_run' }
   const run = input.view.getRun(runId)
   if (!run) return { ok: false, code: 'no_active_run' }
@@ -41,9 +76,11 @@ export function resolveAgentCaller(input: {
   return {
     ok: true,
     caller: {
-      sessionKey: record.sessionKey,
+      sessionKey: session?.sessionKey ?? record.sessionKey,
       providerSessionKey: record.providerSessionKey,
-      runId,
+      // The App names a run by the id its own trace carries; the projection's run id is internal.
+      // Tools that answer about this run look it up the way the App froze it.
+      runId: run.appRunId ?? runId,
       hop: OWN_HOP,
       grantId: NO_GRANT
     },

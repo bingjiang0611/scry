@@ -4,6 +4,7 @@ import {
 } from '../../main/providers/orchestration-injection'
 import { startMcpBaseServer, type McpBaseServer, type McpBaseServerOptions } from './base-server'
 import type { SessionCredentialRegistry } from './session-credential-registry'
+import type { NativeSessionIdentity } from '../../host-runtime/orchestration/native-session-lookup'
 import type { ProviderId } from '../../shared/provider'
 import type { ToolGroupId, ToolGroupRegistry } from './tool-group'
 
@@ -23,6 +24,10 @@ export interface SessionInjectionScope {
   providerSessionKey: string
   providerId: ProviderId
   groups: readonly ToolGroupId[]
+  /** Lets attribution find the projection row the App key cannot name. */
+  identity?: NativeSessionIdentity
+  /** Projection keys the App can name itself; attribution tries them before the identity lookup. */
+  projectionKeys?: readonly string[]
 }
 
 export interface SessionInjectionHost {
@@ -101,6 +106,8 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
         sessionKey: scope.sessionKey,
         providerSessionKey: scope.providerSessionKey,
         providerId: scope.providerId,
+        ...(scope.identity ? { identity: scope.identity } : {}),
+        ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
         groups: scope.groups
       })
       const injection = await prepareOrchestrationInjection({
