@@ -3,6 +3,7 @@ import type { AgentPermissionMode } from '../shared/runtime-types'
 import type { SessionMessageErrorCode, SessionMessageRequest, SessionMessageResult } from '../shared/session-messaging'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { dispatchMessage, nextHop } from '../host-runtime/orchestration/dispatch-mode'
+import { deliveryGateReads } from '../host-runtime/orchestration/session-messaging-gate'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
@@ -187,7 +188,8 @@ export async function sendSessionMessage(
     const delivery = steer.status === 'restarted' ? 'restarted' : 'steered'
     const runId = target.activeRunId ?? caller.runId
     const recorded = recordSteerDelivery(deps, caller, request, runId, workspaceKey(deps, callerSession?.cwd ?? null))
-    if (recorded) return recorded
+    if ('status' in recorded) return recorded
+    const seq = recorded.seq
     return {
       status: 'accepted',
       runId,
@@ -195,7 +197,7 @@ export async function sendSessionMessage(
       delivery,
       hop: nextHop(caller.hop),
       grantId: caller.grantId,
-      seq: deps.sink.lastSeq()
+      seq
     }
   }
   if (result.status === 'rejected') {
@@ -224,7 +226,8 @@ function deliveryGate(
   request: SessionMessageRequest,
   callerCwd: string | null
 ): SessionMessageResult | null {
-  const grant = deps.sink.findActiveGrant(caller.sessionKey, request.targetSessionKey) ?? deps.sink.getGrant(caller.grantId)
+  const reads = deliveryGateReads(deps.sink.handle)
+  const grant = reads.findActiveGrant(caller.sessionKey, request.targetSessionKey) ?? reads.getGrant(caller.grantId)
   if (
     !grant ||
     grant.revokedAt !== null ||
@@ -256,7 +259,7 @@ function deliveryGate(
     }
   ]
   for (const counter of counters) {
-    const observed = deps.sink.getLimitCount(counter.kind, counter.scopeKey, counter.windowStart)
+    const observed = reads.getLimitCount(counter.kind, counter.scopeKey, counter.windowStart)
     if (observed + 1 > counter.limit) {
       return { status: 'rejected', code: 'rate_limited', message: `已达到 ${counter.kind} 上限（${observed}/${counter.limit}）`, retryAfterMs: 1000 }
     }
@@ -275,7 +278,7 @@ function recordSteerDelivery(
   request: SessionMessageRequest,
   runId: string,
   callerWorkspaceKey: string
-): SessionMessageResult | null {
+): { seq: number } | SessionMessageResult {
   const payload = { runId, targetSessionKey: request.targetSessionKey, hop: nextHop(caller.hop) }
   const decision = deps.sink.execute({
     type: 'session_message.sent',
@@ -295,7 +298,8 @@ function recordSteerDelivery(
       workspaceKey: callerWorkspaceKey
     }
   } as OrchestrationCommand)
-  if (decision.kind === 'accepted' || decision.kind === 'duplicate') return null
+  if (decision.kind === 'accepted') return { seq: decision.receipt.resultSeq ?? 0 }
+  if (decision.kind === 'duplicate') return { seq: decision.receipt.resultSeq ?? 0 }
   return rejected(String(decision.reason), decision.result ?? null)
 }
 

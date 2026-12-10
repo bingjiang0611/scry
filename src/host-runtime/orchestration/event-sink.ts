@@ -10,7 +10,6 @@ import {
   type WalCheckpointSample
 } from './db'
 import { getEffectPolicy } from './effect-policy'
-import type { SessionMessageGrantRow } from './types'
 import {
   deleteSessionWithErasure,
   pruneEventsInDb,
@@ -22,13 +21,10 @@ import {
   type DeleteSessionOutcome
 } from './event-sink-maintenance'
 import {
-  findActiveGrantRaw,
   listAllEventsRaw,
   listAllOutboxRaw,
   listSessionRunsAfterRaw,
-  readGrantRaw,
   readInteractionRaw,
-  readLimitCountRaw,
   readNextTurnOrdinalRaw,
   readReceiptRaw,
   readRunRaw,
@@ -326,8 +322,7 @@ export class EventSink {
           })()
       }
     })
-    // A2: a fatal failure while persisting the receipt is a fence, and `buildRollbackRejection`
-    // rethrows it; this function is never reached with a fatal error, so there is nothing to re-check.
+    // A2: a fatal receipt failure is fenced and rethrown by `buildRollbackRejection` before here.
     return {
       kind: 'rejected',
       reason,
@@ -375,8 +370,7 @@ export class EventSink {
             this.#stmts.voidQueuedStart.run(pending.at, pending.runId)
           }
           applyEventToProjection(db, { ...pending, seq })
-          // B2: the projection applied position is recorded in the same transaction, so
-          // retention can never delete an event a projection has not consumed.
+          // B2: same transaction as the projection, so retention cannot outrun what it applied.
           db.prepare("INSERT OR REPLACE INTO orch_meta (key, value) VALUES ('projection_applied_seq', ?)").run(
             String(seq)
           )
@@ -535,31 +529,6 @@ export class EventSink {
   getRun(runId: string): RunProjectionRow | undefined {
     this.assertDeterminate()
     return readRunRaw(this.#stmts, runId)
-  }
-
-  /** W32-A: the grant an agent names, and the live grant for one ordered pair. */
-  getGrant(grantId: string): SessionMessageGrantRow | undefined {
-    this.assertDeterminate()
-    return readGrantRaw(this.#stmts, grantId)
-  }
-
-  findActiveGrant(callerSessionKey: string, targetSessionKey: string): SessionMessageGrantRow | undefined {
-    this.assertDeterminate()
-    return findActiveGrantRaw(this.#stmts, callerSessionKey, targetSessionKey)
-  }
-
-  /** W32-A: how many times a ceiling was consumed from `since` on. */
-  getLimitCount(kind: string, scopeKey: string, since: number): number {
-    this.assertDeterminate()
-    return readLimitCountRaw(this.#stmts, kind, scopeKey, since)
-  }
-
-  /** The last committed event seq, without materialising the log. */
-  lastSeq(): number {
-    this.assertDeterminate()
-    this.#maxSeqStatement ??= this.handle.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM orch_event')
-    const row = this.#maxSeqStatement.get() as { seq: number }
-    return Number(row.seq)
   }
 
   getSession(sessionKey: string): SessionProjectionRow | undefined {
