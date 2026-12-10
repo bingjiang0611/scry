@@ -80,3 +80,8 @@ export async function startDaemonInjectionService(input: {
     isAvailable: () => host.isAvailable()
   }
 }
+
+/** W32-B: the daemon's single call site. Kept here so the daemon entry grows by one line. */
+export function createDaemonInjection(view: () => OrchestratorReadView | undefined, log?: (line: string) => void): Promise<DaemonInjectionService> {
+  return startDaemonInjectionService({ view, ...(log ? { log } : {}) })
+}
