@@ -1,0 +1,126 @@
+import { writePrivateMcpConfig } from './private-mcp-config'
+import { MCP_SERVER_NAME } from '../../daemon/mcp/base-server'
+import type { ProviderId } from '../../shared/provider'
+
+/**
+ * How the orchestration tools reach one Provider session (design §5). The tier is a
+ * property of the Provider, not a choice: argv is never used, memory comes first,
+ * and a private 0600 file is the fallback where the Provider only accepts a path.
+ *
+ * One injection exists per Provider session, so the credential can outlive a single
+ * run and the Provider process can be reused across turns. `dispose` deletes what it
+ * wrote and revokes that session's credential; it is idempotent because a release and
+ * an App exit may both reach it.
+ */
+
+export type InjectionTier = 'in-memory' | 'env' | 'private-file'
+
+export const INJECTION_TIER: Readonly<Record<ProviderId, InjectionTier>> = {
+  claude: 'in-memory',
+  codex: 'in-memory',
+  antigravity: 'in-memory',
+  qoder: 'private-file',
+  opencode: 'private-file',
+  pi: 'env'
+}
+
+export const ORCHESTRATION_SERVER_NAME = MCP_SERVER_NAME
+
+export interface OrchestrationInjection {
+  tier: InjectionTier
+  serverName: typeof ORCHESTRATION_SERVER_NAME
+  url: string
+  /** Handed to the Provider once; never placed on argv or in a log. */
+  credential: string
+  /** Codex thread-level config / ACP `session/new` entry. */
+  serverConfig(): Record<string, unknown>
+  /** Env entries for the env tier. */
+  env(): Record<string, string>
+  /** Extra CLI args for the private-file tier; the value is a path, not a secret. */
+  extraArgs(): Record<string, string>
+  /** Fragment the OpenCode adapter merges into its own 0600 config file. */
+  configFragment(): Record<string, unknown>
+  dispose(): Promise<void>
+}
+
+export interface PrepareOrchestrationInjectionInput {
+  providerId: ProviderId
+  providerSessionKey: string
+  url: string
+  credential: string
+  /** Revokes this Provider session's credentials in the daemon registry. */
+  revoke(): number
+  /** Override for tests; production writes into the OS temp directory. */
+  privateRoot?: string
+}
+
+function serverEntry(url: string, credential: string): Record<string, unknown> {
+  return { type: 'http', url, headers: { Authorization: `Bearer ${credential}` } }
+}
+
+export async function prepareOrchestrationInjection(
+  input: PrepareOrchestrationInjectionInput
+): Promise<OrchestrationInjection> {
+  if (typeof input.url !== 'string' || !input.url.startsWith('http://127.0.0.1:')) {
+    throw new Error('Orchestration injection needs the loopback endpoint URL')
+  }
+  if (typeof input.credential !== 'string' || input.credential === '') {
+    throw new Error('Orchestration injection needs a session credential')
+  }
+  const tier = INJECTION_TIER[input.providerId]
+  const entry = serverEntry(input.url, input.credential)
+  let privateFile: ReturnType<typeof writePrivateMcpConfig>
+  if (tier === 'private-file' && input.providerId === 'qoder') {
+    privateFile = writePrivateMcpConfig({ [ORCHESTRATION_SERVER_NAME]: entry }, input.privateRoot)
+  }
+  let disposed = false
+  return {
+    tier,
+    serverName: ORCHESTRATION_SERVER_NAME,
+    url: input.url,
+    credential: input.credential,
+    serverConfig: () => ({
+      [ORCHESTRATION_SERVER_NAME]: {
+        url: input.url,
+        http_headers: { Authorization: `Bearer ${input.credential}` },
+        enabled: true,
+        startup_timeout_sec: 10,
+        tool_timeout_sec: 35
+      }
+    }),
+    env: () => ({
+      SCRY_MCP_URL: input.url,
+      SCRY_MCP_TOKEN: input.credential,
+      SCRY_MCP_GROUP: ORCHESTRATION_SERVER_NAME
+    }),
+    extraArgs: () => (privateFile ? { ...privateFile.extraArgs } : {}),
+    configFragment: () => ({ mcp: { [ORCHESTRATION_SERVER_NAME]: entry } }),
+    async dispose() {
+      if (disposed) return
+      disposed = true
+      try {
+        privateFile?.dispose()
+      } finally {
+        input.revoke()
+      }
+    }
+  }
+}
+
+/** The env entries a Provider launch must carry, never on argv. */
+export function orchestrationEnvFor(
+  injection: OrchestrationInjection | undefined
+): Record<string, string> {
+  return injection?.tier === 'env' ? injection.env() : {}
+}
+
+/**
+ * The 0600 config path for a Provider that only accepts a file. Undefined when the
+ * injection is absent (base endpoint unavailable) or uses another tier, so the
+ * Provider starts exactly as it would without the tools.
+ */
+export function orchestrationConfigArg(
+  injection: OrchestrationInjection | undefined
+): Record<string, string> {
+  return injection?.tier === 'private-file' ? injection.extraArgs() : {}
+}

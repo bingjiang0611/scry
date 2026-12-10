@@ -1,13 +1,13 @@
 import type { ProviderId } from '../../../shared/provider'
 import { SESSION_MESSAGING_LIMITS } from '../../../shared/session-messaging-limits'
 import {
-  registeredToolGroups,
-  toolText,
+  defaultToolGroupRegistry,
   type McpToolDefinition,
   type ToolCallContext,
   type ToolGroup,
   type ToolResult
 } from '../tool-group'
+import { toolText } from './tool-result'
 
 export const CAPABILITIES_GROUP_ID = 'capabilities'
 export const CAPABILITIES_GROUP_SCHEMA_VERSION = 1
@@ -37,18 +37,19 @@ export function createCapabilitiesToolGroup(deps: CapabilitiesGroupDeps): ToolGr
       if (call.tool !== 'scry_capabilities') {
         return { content: [{ type: 'text', text: JSON.stringify({ code: 'invalid_request', message: `unknown tool: ${call.tool}` }) }], isError: true }
       }
-      const groups = registeredToolGroups().map((group) => ({
+      const providerId = call.caller.providerId
+      const groups = defaultToolGroupRegistry.list().map((group) => ({
         id: group.id,
         schemaVersion: group.schemaVersion,
         access: group.access,
         tools: group.tools.map((tool) => tool.name),
         limits: group.limits,
-        available: group.providers[call.providerId as ProviderId] !== 'unavailable'
+        available: group.providers[providerId as ProviderId] !== 'unavailable'
       }))
       return toolText({
         server: 'scry_mcp',
         schemaVersion: CAPABILITIES_GROUP_SCHEMA_VERSION,
-        provider: call.providerId,
+        provider: providerId,
         groups,
         sessionMessagingLimits: SESSION_MESSAGING_LIMITS,
         orchestration: deps.orchestration()

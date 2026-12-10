@@ -1,6 +1,7 @@
 import type { SessionMessageMode, ToolGroupId } from '../../../shared/session-messaging'
 import { SESSION_MESSAGING_LIMITS } from '../../../shared/session-messaging-limits'
-import { toolError, toolText, type ToolCallContext, type ToolGroup, type ToolResult } from '../tool-group'
+import type { ToolCallContext, ToolGroup, ToolResult } from '../tool-group'
+import { toolError, toolText } from './tool-result'
 import type {
   SessionGroupDeps,
   SessionListRow,

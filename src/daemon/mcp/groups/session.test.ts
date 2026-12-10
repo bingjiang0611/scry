@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentCallerIdentity, SessionMessageRequest, SessionMessageResult } from '../../../shared/session-messaging'
-import type { ToolCallContext } from '../tool-group'
+import type { SessionMessageRequest, SessionMessageResult } from '../../../shared/session-messaging'
+import type { AgentCallerIdentity, ToolCallContext } from '../tool-group'
 import {
   SESSION_READ_PAGE_CHARS,
   SESSION_WAIT_MAX_TIMEOUT_MS,
@@ -20,6 +20,7 @@ import {
 const CALLER: AgentCallerIdentity = {
   sessionKey: 'sess-a',
   providerSessionKey: 'ps-a',
+  providerId: 'codex',
   runId: 'run-a',
   hop: 0,
   grantId: 'grant-1'
@@ -117,7 +118,7 @@ function group(deps: { source?: SessionToolSource; commands?: SessionMessageComm
 }
 
 function call(tool: string, args: unknown, overrides: Partial<ToolCallContext> = {}): ToolCallContext {
-  return { caller: CALLER, group: 'session', tool, providerId: 'codex', args, seq: 5, ...overrides }
+  return { caller: CALLER, group: 'session', tool, args, seq: 5, ...overrides }
 }
 
 function payload(result: { content: readonly { text: string }[] }): Record<string, unknown> {
