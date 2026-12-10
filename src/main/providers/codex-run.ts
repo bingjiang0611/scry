@@ -319,7 +319,7 @@ export function createCodexRun(deps: CodexRunDeps) {
           sandboxPolicy: access.sandboxPolicy,
           ...(runRequest.model ? { model: runRequest.model.id } : {}),
           ...(runRequest.effort ? { effort: runRequest.effort } : {})
-        }, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader)
+        }, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader, runRequest.orchestration)
         state.turnId = turn.turn.id
         if (state.turnId) history.accepted(state.externalSessionId, 'codex_turn_start_response', state.turnId)
         runRequest.emit(newEvent(runRequest.runId, {

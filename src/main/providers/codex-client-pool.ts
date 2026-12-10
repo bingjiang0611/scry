@@ -270,9 +270,9 @@ const getClient = (
     : []
   // The endpoint's history group cannot serve a frozen snapshot yet, so the per-run reader stays
   // registered as well; dropping it here would take away the only path that can answer today.
-  // `runRequest.orchestration` is this Provider session's tool endpoint; without it Codex has no
-  // `scry_mcp` server and the run's tool check refuses to deliver input.
-  const mcp = codexMcpConfig(mcpExecution, historyReader, undefined, orchestration)
+  // The session endpoint itself travels in the thread config (`thread/start` / `thread/resume`),
+  // so neither argv nor env carries its credential.
+  const mcp = codexMcpConfig(mcpExecution, historyReader)
   if (mcp.skipped?.length) {
     // A skipped server must still be visible to whoever reads the log: a tool silently
     // disappearing is worse than a named reason.
@@ -292,9 +292,11 @@ const getClient = (
       args,
       cwd,
       env: {
-        ...(orchestration ? env : historyReader ? historyReaderEnvironment(env) : env),
+        ...(historyReader ? historyReaderEnvironment(env) : env),
         CODEX_HOME: privateHome.path,
-        ...(orchestration || !historyReader ? {} : { SCRY_HISTORY_READER_TOKEN: historyReader.token }),
+        // The reader is registered on argv with this variable, so the token has to accompany it
+        // whether or not a session endpoint exists; a session run keeps the legacy reader too.
+        ...(historyReader ? { SCRY_HISTORY_READER_TOKEN: historyReader.token } : {}),
         ...mcp.env
       }
     })

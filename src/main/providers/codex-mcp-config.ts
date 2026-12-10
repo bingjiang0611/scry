@@ -8,13 +8,6 @@ import type { McpSnapshot } from '../../shared/provider'
 import type { ResolvedMcpConfig } from '../mcp-config'
 import type { CodexMcpConfig } from './codex-mcp-config-types'
 import type { AuthorizedMcpExecution } from './types'
-import { ORCHESTRATION_SERVER_NAME } from './orchestration-injection'
-
-/** The base endpoint's address and the credential that stands for one Provider session. */
-export interface CodexOrchestrationEntry {
-  url: string
-  credential: string
-}
 
 export function tomlInline(value: unknown): string {
   if (typeof value === 'string') return JSON.stringify(value)
@@ -49,8 +42,7 @@ export function tomlInline(value: unknown): string {
 export function codexMcpConfig(
   execution?: AuthorizedMcpExecution,
   historyReader?: HistoryReaderConnection,
-  nonce = randomBytes(6).toString('hex').toUpperCase(),
-  orchestration?: CodexOrchestrationEntry
+  nonce = randomBytes(6).toString('hex').toUpperCase()
 ): CodexMcpConfig {
   const servers: Record<string, Record<string, unknown>> = {}
   const env: Record<string, string> = {}
@@ -102,19 +94,6 @@ export function codexMcpConfig(
       startup_timeout_sec: config.startup_timeout_sec,
       tool_timeout_sec: config.tool_timeout_sec
     }
-  }
-  if (orchestration) {
-    // Same indirection as the reader token: argv carries the variable name, the value stays in
-    // the app-server env, so `ps` shows an endpoint but no credential.
-    if (servers[ORCHESTRATION_SERVER_NAME]) throw new Error('仓库 MCP 名称与 App 会话工具服务冲突')
-    servers[ORCHESTRATION_SERVER_NAME] = {
-      url: orchestration.url,
-      bearer_token_env_var: 'SCRY_MCP_TOKEN',
-      enabled: true,
-      startup_timeout_sec: 10,
-      tool_timeout_sec: 35
-    }
-    env.SCRY_MCP_TOKEN = orchestration.credential
   }
   if (historyReader) {
     if (servers[HISTORY_READER_SERVER]) throw new Error('仓库 MCP 名称与 App 历史检索服务冲突')
