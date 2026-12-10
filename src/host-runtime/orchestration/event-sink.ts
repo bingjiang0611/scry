@@ -322,8 +322,7 @@ export class EventSink {
           })()
       }
     })
-    // A2: a fatal failure while persisting the receipt is a fence, and `buildRollbackRejection`
-    // rethrows it; this function is never reached with a fatal error, so there is nothing to re-check.
+    // A2: a fatal receipt failure is fenced and rethrown by `buildRollbackRejection` before here.
     return {
       kind: 'rejected',
       reason,
@@ -371,8 +370,7 @@ export class EventSink {
             this.#stmts.voidQueuedStart.run(pending.at, pending.runId)
           }
           applyEventToProjection(db, { ...pending, seq })
-          // B2: the projection applied position is recorded in the same transaction, so
-          // retention can never delete an event a projection has not consumed.
+          // B2: same transaction as the projection, so retention cannot outrun what it applied.
           db.prepare("INSERT OR REPLACE INTO orch_meta (key, value) VALUES ('projection_applied_seq', ?)").run(
             String(seq)
           )

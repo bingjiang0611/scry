@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { deliveryGateReads } from '../host-runtime/orchestration/session-messaging-gate'
 import { SESSION_MESSAGING_LIMITS } from '../shared/session-messaging-limits'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import type { AgentPermissionMode } from '../shared/runtime-types'
@@ -86,6 +87,88 @@ function send(sink: EventSink, request: { clientRequestId: string; message?: str
     deps(sink)
   )
 }
+
+describe('W32-A: a steered delivery is gated and reported honestly', () => {
+  function liveSteerable(sink: EventSink) {
+    expect(
+      exec(sink, 'run.submit', 'target-live', {
+        runId: 'run-b-live', sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true
+      }).kind
+    ).toBe('accepted')
+    return { ...deps(sink), steerSupported: () => true }
+  }
+
+  it('refuses to steer when the grant was revoked', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      let steered = 0
+      const base = liveSteerable(sink)
+      expect(exec(sink, 'session_message.revoke', 'revoke', { grantId: GRANT_ID }).kind).toBe('accepted')
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-steer-revoked' } },
+        { ...base, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'target_not_allowed' })
+      expect(steered).toBe(0)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a restarted steer as restarted, not as delivered into the turn', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = liveSteerable(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-steer-restart' } },
+        { ...base, steer: async () => ({ status: 'restarted' }) as never }
+      )
+      expect(result).toMatchObject({ status: 'accepted', delivery: 'restarted' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a refused steer as a rejection instead of claiming delivery', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = liveSteerable(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-steer-refused' } },
+        { ...base, steer: async () => ({ status: 'rejected', message: 'Provider 拒绝插话' }) as never }
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('counts a steered delivery, so the ceiling sees it', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = liveSteerable(sink)
+      const reads = deliveryGateReads(sink.handle)
+      const before = reads.getLimitCount('per_pair_per_minute', `${CALLER}>${TARGET}`, 0)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-steer-count' } },
+        { ...base, steer: async () => ({ status: 'accepted' }) as never }
+      )
+      expect(result).toMatchObject({ status: 'accepted', delivery: 'steered' })
+      expect(reads.getLimitCount('per_pair_per_minute', `${CALLER}>${TARGET}`, 0)).toBe(before + 1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('W32-A: the daemon resolves workspaces itself when the host does not inject a key', () => {
   it('refuses two sessions that live in different directories', async () => {
