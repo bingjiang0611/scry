@@ -116,10 +116,42 @@ export function memoryHistoryReaderSource(source: readonly HistoryReaderItem[]):
   }
 }
 
+/**
+ * The one pager both endpoints answer with: the per-run reader that is still served
+ * for compatibility and the shared base server's history group. Keeping it here is
+ * what lets the migration smoke compare byte-identical answers.
+ */
+export async function historyReaderPage(
+  source: HistoryReaderSource,
+  snapshotId: string,
+  input: unknown
+): Promise<unknown> {
+  const args = object(input)
+  if (Object.keys(args).some(key => key !== 'itemId' && key !== 'offset')) throw new Error('Unknown history reader argument')
+  const offset = args.offset ?? 0
+  if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid offset')
+  if (args.itemId === undefined) {
+    if (offset > source.count) throw new Error('Offset outside manifest')
+    const entries = await source.page(offset, MANIFEST_PAGE_ITEMS)
+    const end = offset + entries.length
+    return {
+      snapshotId, kind: 'manifest', sourceCompleteness: 'complete', totalItems: source.count, offset,
+      nextOffset: end < source.count ? end : null, items: entries
+    }
+  }
+  if (typeof args.itemId !== 'string') throw new Error('Invalid itemId')
+  const item = await source.read(args.itemId, offset)
+  return {
+    snapshotId, kind: 'item', sourceCompleteness: 'complete', offset,
+    complete: offset === 0 && item.nextOffset === null, ...item
+  }
+}
+
+export const historyReaderToolDefinition = historyReaderTool
+
 export function createConversationHistoryReader(items: readonly HistoryReaderItem[]): Promise<HistoryReader> {
   return openConversationHistoryReader(memoryHistoryReaderSource(items))
 }
-
 export async function openConversationHistoryReader(source: HistoryReaderSource): Promise<HistoryReader> {
   const snapshotId = randomUUID()
   const token = randomBytes(32).toString('hex')
@@ -127,27 +159,7 @@ export async function openConversationHistoryReader(source: HistoryReaderSource)
   let revoked = false
   let host = ''
 
-  const page = async (input: unknown): Promise<unknown> => {
-    const args = object(input)
-    if (Object.keys(args).some(key => key !== 'itemId' && key !== 'offset')) throw new Error('Unknown history reader argument')
-    const offset = args.offset ?? 0
-    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid offset')
-    if (args.itemId === undefined) {
-      if (offset > source.count) throw new Error('Offset outside manifest')
-      const entries = await source.page(offset, MANIFEST_PAGE_ITEMS)
-      const end = offset + entries.length
-      return {
-        snapshotId, kind: 'manifest', sourceCompleteness: 'complete', totalItems: source.count, offset,
-        nextOffset: end < source.count ? end : null, items: entries
-      }
-    }
-    if (typeof args.itemId !== 'string') throw new Error('Invalid itemId')
-    const item = await source.read(args.itemId, offset)
-    return {
-      snapshotId, kind: 'item', sourceCompleteness: 'complete', offset,
-      complete: offset === 0 && item.nextOffset === null, ...item
-    }
-  }
+  const page = (input: unknown): Promise<unknown> => historyReaderPage(source, snapshotId, input)
 
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000 }, async (request, response) => {
     const auth = Buffer.from(request.headers.authorization ?? '')
