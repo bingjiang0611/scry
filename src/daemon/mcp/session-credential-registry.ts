@@ -27,6 +27,8 @@ export interface SessionCredentialRegistry {
   issue(scope: SessionCredentialScope): { credential: string; generation: number }
   /** Refreshes `idleSince` on a hit. */
   resolve(credential: string): SessionCredentialRecord | undefined
+  /** The same lookup without refreshing or dropping, so a caller can tell expiry from unknown. */
+  peek(credential: string): { record: SessionCredentialRecord; expired: boolean } | undefined
   /** Revoked on Provider session release. Returns how many credentials were dropped. */
   revokeProviderSession(providerSessionKey: string): number
   /** Revoked on session archive or delete. */
@@ -114,6 +116,16 @@ export function createSessionCredentialRegistry(options: {
       }
       entry.record.idleSince = now()
       return { ...entry.record, groups: entry.groups }
+    },
+
+    peek(credential) {
+      if (typeof credential !== 'string' || credential === '') return undefined
+      const entry = byHash.get(credentialHash(credential))
+      if (!entry) return undefined
+      return {
+        record: { ...entry.record, groups: entry.groups },
+        expired: now() - entry.record.idleSince >= idleTtlMs
+      }
     },
 
     revokeProviderSession(providerSessionKey) {
