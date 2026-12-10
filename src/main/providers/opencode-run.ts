@@ -48,7 +48,7 @@ const promise: Promise<ProviderRunResult> = (async () => {
     }
     if (stopped) return { externalSessionId, providerTurnId, stopped, status: 'interrupted' }
     if (!request.cwd) throw new Error('OpenCode 需要工作目录')
-    const server = await deps.pool.serverFor(context, request.mcpExecution, request.openCodePluginTrust)
+    const server = await deps.pool.serverFor(context, request.mcpExecution, request.openCodePluginTrust, request.orchestration)
     client = server.client
     const modelRequest = client.v2?.model?.list?.({ location: { directory: request.cwd } })
     const modelContextPromise = modelRequest
