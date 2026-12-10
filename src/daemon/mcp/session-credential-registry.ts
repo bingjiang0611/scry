@@ -42,6 +42,14 @@ export interface SessionCredentialRegistry {
   resolve(credential: string): SessionCredentialRecord | undefined
   /** The same lookup without refreshing or dropping, so a caller can tell expiry from unknown. */
   peek(credential: string): { record: SessionCredentialRecord; expired: boolean } | undefined
+  /**
+   * Moves a credential onto the Provider's own session id once the Provider names it. The secret
+   * stays the same, so a Provider process keyed by it keeps serving the same session.
+   */
+  adopt(
+    from: Pick<SessionCredentialScope, 'sessionKey' | 'providerSessionKey'>,
+    to: Pick<SessionCredentialScope, 'sessionKey' | 'providerSessionKey' | 'identity'>
+  ): number
   /** Revoked on Provider session release. Returns how many credentials were dropped. */
   revokeProviderSession(providerSessionKey: string): number
   /** Revoked on session archive or delete. */
@@ -141,6 +149,19 @@ export function createSessionCredentialRegistry(options: {
         record: { ...entry.record, groups: entry.groups },
         expired: now() - entry.record.idleSince >= idleTtlMs
       }
+    },
+
+    adopt(from, to) {
+      let moved = 0
+      for (const entry of byHash.values()) {
+        const record = entry.record
+        if (record.sessionKey !== from.sessionKey || record.providerSessionKey !== from.providerSessionKey) continue
+        record.sessionKey = to.sessionKey
+        record.providerSessionKey = to.providerSessionKey
+        if (to.identity) record.identity = to.identity
+        moved++
+      }
+      return moved
     },
 
     revokeProviderSession(providerSessionKey) {

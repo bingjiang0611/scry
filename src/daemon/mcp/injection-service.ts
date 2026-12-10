@@ -47,6 +47,15 @@ export interface InjectionScope {
 
 export interface DaemonInjectionService {
   ensure(scope: InjectionScope): Promise<OrchestrationInjection | undefined>
+  /**
+   * Moves a held session onto the name its Provider chose, keeping the same credential. Without
+   * this a first turn stays keyed on the App run id, so the next turn would compute a different
+   * scope, open a second app-server and collide with the thread's writer lock.
+   */
+  adopt(
+    from: Pick<InjectionScope, 'sessionKey' | 'providerSessionKey'>,
+    to: Pick<InjectionScope, 'sessionKey' | 'providerSessionKey' | 'identity'>
+  ): number
   releaseProviderSession(providerSessionKey: string): Promise<number>
   releaseSession(sessionKey: string): Promise<number>
   shutdown(): Promise<void>
@@ -103,6 +112,10 @@ export async function startDaemonInjectionService(input: {
         groups: scope.groups ?? ['history.read']
       })
     },
+    adopt: (from, to) => {
+      histories.adopt(from.providerSessionKey, to.providerSessionKey)
+      return host.adopt(from, to)
+    },
     releaseProviderSession: async (providerSessionKey) => {
       histories.release(providerSessionKey)
       return host.releaseProviderSession(providerSessionKey)
@@ -130,6 +143,13 @@ export function setDaemonInjectionService(service: DaemonInjectionService | unde
 
 export async function orchestrationFor(scope: InjectionScope): Promise<OrchestrationInjection | undefined> {
   return current?.ensure(scope)
+}
+
+export function adoptProviderSessionInjection(
+  from: Pick<InjectionScope, 'sessionKey' | 'providerSessionKey'>,
+  to: Pick<InjectionScope, 'sessionKey' | 'providerSessionKey' | 'identity'>
+): number {
+  return current ? current.adopt(from, to) : 0
 }
 
 export async function releaseProviderSessionInjection(providerSessionKey: string): Promise<number> {

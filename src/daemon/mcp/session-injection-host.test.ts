@@ -159,6 +159,56 @@ describe('session injection host', () => {
     expect(await injectionHost.ensure(scope)).toBeUndefined()
   })
 
+  // A fresh run starts before the Provider names its own session, so it is keyed on the App run
+  // id. Adoption re-keys that same credential onto the Provider's name. Without it the second
+  // turn computes a different scope, takes a second credential, and the pool key derived from it
+  // opens a second app-server while the first still holds the thread's writer.
+  it('keeps one credential when a fresh run adopts the name its Provider chose', async () => {
+    const { host: injectionHost, credentials } = await host()
+    const provisional = { sessionKey: 'app-run-1', providerSessionKey: 'psession:app-run-1', providerId: 'codex' as const, groups: ['history.read'] }
+    const first = await injectionHost.ensure(provisional)
+    expect(first).toBeDefined()
+
+    const adopted = injectionHost.adopt(
+      { sessionKey: provisional.sessionKey, providerSessionKey: provisional.providerSessionKey },
+      {
+        sessionKey: 'psession:native-1',
+        providerSessionKey: 'psession:native-1',
+        identity: { sessionId: 'native-1', provider: 'codex', profile: null, cwd: undefined }
+      }
+    )
+    expect(adopted).toBe(1)
+
+    // The second turn resumes by the native id and must find the first turn's credential.
+    const second = await injectionHost.ensure({
+      sessionKey: 'psession:native-1',
+      providerSessionKey: 'psession:native-1',
+      providerId: 'codex',
+      groups: ['history.read']
+    })
+    expect(second!.credential).toBe(first!.credential)
+    expect(credentials.resolve(first!.credential)?.generation).toBe(1)
+
+    // Releasing under the adopted name must still drop the credential the session holds.
+    expect(await injectionHost.releaseProviderSession('psession:native-1')).toBeGreaterThan(0)
+    expect(credentials.resolve(first!.credential)).toBeUndefined()
+    const afterRelease = await injectionHost.ensure({
+      sessionKey: 'psession:native-1',
+      providerSessionKey: 'psession:native-1',
+      providerId: 'codex',
+      groups: ['history.read']
+    })
+    expect(afterRelease!.credential).not.toBe(first!.credential)
+  })
+
+  it('answers zero adoption when nothing is held under the provisional name', async () => {
+    const { host: injectionHost } = await host()
+    expect(injectionHost.adopt(
+      { sessionKey: 'never-held', providerSessionKey: 'never-held' },
+      { sessionKey: 'psession:native-1', providerSessionKey: 'psession:native-1', identity: { sessionId: 'native-1', provider: 'codex', profile: null, cwd: undefined } }
+    )).toBe(0)
+  })
+
   it('revokes everything and stops listening on shutdown', async () => {
     const { host: injectionHost, credentials } = await host()
     const injection = await injectionHost.ensure(scope)

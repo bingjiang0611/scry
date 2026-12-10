@@ -18,6 +18,11 @@ export interface HistorySnapshotRouter {
   /** @returns whether this run's history became answerable. */
   keep(providerSessionKey: string, history: ScopedHistory | undefined): boolean
   /** Drops every run of one Provider session; a released session keeps no snapshot. */
+  /**
+   * Moves a Provider session's history onto the name it adopted. A released session drops the
+   * same entries it would have dropped under the provisional name.
+   */
+  adopt(from: string, to: string): void
   release(providerSessionKey: string): void
 }
 
@@ -49,6 +54,13 @@ export function createHistorySnapshotRouter(
       owned.add(history.runId)
       bySession.set(providerSessionKey, owned)
       return true
+    },
+    adopt(from, to) {
+      if (from === to) return
+      const owned = bySession.get(from)
+      if (!owned) return
+      bySession.delete(from)
+      bySession.set(to, owned)
     },
     release(providerSessionKey) {
       for (const runId of bySession.get(providerSessionKey) ?? []) snapshots.drop(runId)
