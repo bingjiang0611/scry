@@ -3,7 +3,7 @@
 .session-message-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 2px 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   border-radius: var(--r-pill, 999px);
@@ -97,7 +97,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 0;
+  padding: 4px 0;
   font-size: var(--text-sm);
 }
 
@@ -153,7 +153,7 @@
 .session-messaging-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 2px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-pill, 999px);
