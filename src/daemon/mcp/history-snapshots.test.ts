@@ -38,6 +38,17 @@ describe('history snapshots per Provider session', () => {
     expect(log).toEqual([])
   })
 
+  it('fails closed instead of answering a partial snapshot', () => {
+    const store = createHistorySnapshotStore()
+    const log: string[] = []
+    const router = createHistorySnapshotRouter(store, (line) => log.push(line))
+    // Duplicate refs make the reader reject the whole snapshot; a run must not answer half of it.
+    const shared = items(1)[0]
+    expect(router.keep('ps-1', { runId: 'run-x', snapshotId: 'snap-x', items: [shared, shared] })).toBe(false)
+    expect(store.get('run-x')).toBeUndefined()
+    expect(log).toEqual(['daemon.mcp-history unavailable run=run-x Error'])
+  })
+
   it('drops every run of a released Provider session', () => {
     const store = createHistorySnapshotStore()
     const router = createHistorySnapshotRouter(store)
