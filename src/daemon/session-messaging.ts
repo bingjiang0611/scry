@@ -123,7 +123,7 @@ export async function sendSessionMessage(
   const callerSession = deps.sink.getSession(caller.sessionKey)
   const actor = agentActor(caller)
   const commandId = `session-message:${caller.sessionKey}:${request.clientRequestId}`
-  const existing = deps.sink.getReceipt(commandId, actor)
+  const existing = deps.sink.getReceipt(commandId, actor) ?? deps.sink.getReceipt(`${commandId}:sent`, actor)
   if (existing?.status === 'accepted') {
     return { status: 'rejected', code: 'duplicate_client_request_id', message: '该 clientRequestId 已发送' }
   }
@@ -139,7 +139,8 @@ export async function sendSessionMessage(
   }
   const targetMode: AgentPermissionMode = crossProvider ? 'default' : (recorded ?? callerMode)
 
-  const gate = deliveryGate(deps, caller, request, callerSession?.cwd ?? null)
+  const at = deps.now()
+  const gate = deliveryGate(deps, caller, request, callerSession?.cwd ?? null, at)
   if (gate) return gate
 
   let result
@@ -160,7 +161,7 @@ export async function sendSessionMessage(
           target: { provider: target.provider, profile: target.profile, cwd: target.cwd },
           targetWorkspaceKey: workspaceKey(deps, target.cwd),
           callerWorkspaceKey: workspaceKey(deps, callerSession?.cwd ?? null),
-          at: deps.now()
+          at
         })
         const claimed = { ...command, payload: { ...command.payload, claimMode } }
         const decision = deps.sink.execute({
@@ -182,12 +183,16 @@ export async function sendSessionMessage(
     const steer = result.steer
     if (steer.status === 'rejected' || steer.status === 'unavailable' || steer.status === 'unknown') {
       const message = 'message' in steer && typeof steer.message === 'string' ? steer.message : '插话未送达'
+      if (steer.status === 'unknown') {
+        // It may already be in the turn. Recording it is what stops a retry from delivering twice.
+        recordSteerDelivery(deps, caller, request, target.activeRunId ?? caller.runId, workspaceKey(deps, callerSession?.cwd ?? null), at)
+      }
       return { status: 'rejected', code: 'orchestration_unavailable', message }
     }
     // A `restarted` steer waits for the next turn: the text is queued, not in the live turn.
     const delivery = steer.status === 'restarted' ? 'restarted' : 'steered'
     const runId = target.activeRunId ?? caller.runId
-    const recorded = recordSteerDelivery(deps, caller, request, runId, workspaceKey(deps, callerSession?.cwd ?? null))
+    const recorded = recordSteerDelivery(deps, caller, request, runId, workspaceKey(deps, callerSession?.cwd ?? null), at)
     if ('status' in recorded) return recorded
     const seq = recorded.seq
     return {
@@ -224,10 +229,11 @@ function deliveryGate(
   deps: SessionMessagingDeps,
   caller: AgentCallerIdentity,
   request: SessionMessageRequest,
-  callerCwd: string | null
+  callerCwd: string | null,
+  at: number
 ): SessionMessageResult | null {
   const reads = deliveryGateReads(deps.sink.handle)
-  const grant = reads.findActiveGrant(caller.sessionKey, request.targetSessionKey) ?? reads.getGrant(caller.grantId)
+  const grant = reads.getGrant(caller.grantId) ?? reads.findActiveGrant(caller.sessionKey, request.targetSessionKey)
   if (
     !grant ||
     grant.revokedAt !== null ||
@@ -241,8 +247,10 @@ function deliveryGate(
   if (hop > SESSION_MESSAGING_LIMITS.maxHop) {
     return { status: 'rejected', code: 'hop_limit_exceeded', message: `跳数 ${hop} 超过上限 ${SESSION_MESSAGING_LIMITS.maxHop}` }
   }
-  const at = deps.now()
-  const workspaceKey = workspaceKeyValue(deps, callerCwd || null)
+  const workspaceKey = workspaceKeyValue(deps, callerCwd)
+  if (!workspaceKey) {
+    return { status: 'rejected', code: 'invalid_request', message: '发起会话没有工作区，无法判定同工作区' }
+  }
   const counters = [
     {
       kind: 'per_pair_per_minute' as const,
@@ -277,7 +285,8 @@ function recordSteerDelivery(
   caller: AgentCallerIdentity,
   request: SessionMessageRequest,
   runId: string,
-  callerWorkspaceKey: string
+  callerWorkspaceKey: string,
+  at: number
 ): { seq: number } | SessionMessageResult {
   const payload = { runId, targetSessionKey: request.targetSessionKey, hop: nextHop(caller.hop) }
   const decision = deps.sink.execute({
@@ -285,7 +294,7 @@ function recordSteerDelivery(
     commandId: `session-message:${caller.sessionKey}:${request.clientRequestId}:sent`,
     actor: agentActor(caller),
     scope: 'system',
-    at: deps.now(),
+    at,
     payload,
     payloadSha256: sha256Hex(canonicalJson(payload)),
     agent: {

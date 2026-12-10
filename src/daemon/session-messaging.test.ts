@@ -150,6 +150,44 @@ describe('W32-A: a steered delivery is gated and reported honestly', () => {
     }
   })
 
+  it('does not steer twice for the same client request id', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      let steered = 0
+      const base = liveSteerable(sink)
+      const run = () => sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-dedupe' } },
+        { ...base, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
+      )
+      expect(await run()).toMatchObject({ status: 'accepted', delivery: 'steered' })
+      expect(await run()).toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
+      expect(steered).toBe(1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('records an unknown steer, so a retry cannot deliver it twice', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      let steered = 0
+      const base = liveSteerable(sink)
+      const run = () => sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-unknown' } },
+        { ...base, steer: async () => { steered += 1; return { status: 'unknown' } as never } }
+      )
+      expect(await run()).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
+      expect(await run()).toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
+      expect(steered).toBe(1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
   it('counts a steered delivery, so the ceiling sees it', async () => {
     const { sink, userData } = open()
     try {
@@ -225,6 +263,32 @@ describe('W32-A: the daemon resolves workspaces itself when the host does not in
       rmSync(shared, { recursive: true, force: true })
     }
   })
+  it('refuses before steering when the caller session has no workspace', async () => {
+    const { sink, userData } = open()
+    try {
+      expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: null }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+      expect(
+        exec(sink, 'run.submit', 'submit-a', {
+          runId: CALLER_RUN, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '',
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'auto_accept_edits'
+        }).kind
+      ).toBe('accepted')
+      expect(exec(sink, 'session_message.grant', 'g1', { callerSessionKey: CALLER, targetSessionKey: TARGET }).kind).toBe('accepted')
+      let steered = 0
+      const base = deps(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-no-cwd' } },
+        { ...base, workspaceKeyFor: undefined, steerSupported: () => true, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'invalid_request' })
+      expect(steered).toBe(0)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
 })
 
 describe('W32-A: agent to target session through the daemon entry', () => {
