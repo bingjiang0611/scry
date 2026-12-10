@@ -2,8 +2,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   sanitizeApprovalWarning,
+  agentPermissionRank,
   type AgentPermissionMode,
   type AgentPermissionOption,
+  type AgentPermissionRank,
   type AgentQuestionOption,
   type AgentQuestionRequest,
   type AgentQuestionResponse
@@ -52,14 +54,7 @@ export function antigravityNativeModeFor(mode: AgentPermissionMode): 'default' |
   return null
 }
 
-type PermissionRank = 0 | 1 | 2 | 3
-
-const MODE_RANK: Record<AgentPermissionMode, PermissionRank> = {
-  default: 0,
-  auto_accept_edits: 1,
-  auto_review: 2,
-  full_access: 3
-}
+type PermissionRank = AgentPermissionRank
 
 export interface UserSettingsPermissionCheck {
   settingsPath: string
@@ -198,7 +193,7 @@ export function assertUserSettingsWithinRequestedMode(
 ): EffectiveAntigravityPermissions {
   assertAntigravityPermissionMode(requested)
   const check = inspectUserSettingsPermissionElevation(homeDir, sanitizedEnv)
-  const requestedRank = MODE_RANK[requested]
+  const requestedRank = agentPermissionRank(requested)
   if (check.broadRank > requestedRank) {
     throw new Error(
       `已拒绝启动 Antigravity：用户配置 ${check.settingsPath} 中的整体权限设置（${check.elevatedBy ?? check.broadLabel}）高于当前所选或远程上限档位 "${requested}"。请调整该文件或切换到匹配的权限档位后重试。`
