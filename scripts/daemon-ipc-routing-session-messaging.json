@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "note": "跨会话消息的 App 控制（W32-C）。与 daemon-ipc-routing.json 合并读取；单独成文件是为了让每个生成的文档都不超过 20 KB。",
+  "channels": [
+    {
+      "channel": "sessionMessaging:grants",
+      "route": "new-op",
+      "op": "sessionMessaging",
+      "method": "grants",
+      "path": "session-messaging",
+      "why": "跨会话消息的授权列表（W32-C §8）：grant 只存在于 daemon 的编排库，main 没有第二份状态"
+    },
+    {
+      "channel": "sessionMessaging:grantDecision",
+      "route": "new-op",
+      "op": "sessionMessaging",
+      "method": "grantDecision",
+      "path": "session-messaging",
+      "why": "首次发消息的授权窗（W32-C §8）：三个选项落成一条 grant 命令，只有用户能写"
+    },
+    {
+      "channel": "sessionMessaging:revoke",
+      "route": "new-op",
+      "op": "sessionMessaging",
+      "method": "revoke",
+      "path": "session-messaging",
+      "why": "撤销一条授权（W32-C §8）：写 session_message.revoke，撤销后同一对会话回到无授权即拒绝"
+    },
+    {
+      "channel": "sessionMessaging:setEnabled",
+      "route": "new-op",
+      "op": "sessionMessaging",
+      "method": "setEnabled",
+      "path": "session-messaging",
+      "why": "会话头部「跨会话消息」开关（W32-C §8）：关闭时撤销该会话的 grant 与凭据"
+    },
+    {
+      "channel": "sessionMessaging:stopAll",
+      "route": "new-op",
+      "op": "sessionMessaging",
+      "method": "stopAll",
+      "path": "session-messaging",
+      "why": "会话头部「停止全部」（W32-C §8）：一条 session.stop_subtasks 命令，停掉该会话的 agent 子任务"
+    }
+  ]
+}

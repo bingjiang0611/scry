@@ -47,6 +47,7 @@ import type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process
 import { buildIdentity } from '../shared/build-identity'
 import { HostMetricsSampler, createHostMetricsSources } from './host-metrics'
 import { rememberPiCatalogPrices } from '../main/db-model-prices'
+import { createSessionMessagingAdmin } from './session-messaging-admin'
 
 export type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process-types'
 
@@ -335,6 +336,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       links: sessionLinks,
       orchestrationStatus: () => authority.status(),
       hostMetrics: () => hostMetrics.read('local'),
+      sessionMessaging: createSessionMessagingAdmin({ sink: () => orchestrationAuthority?.sink, log }),
       subscribe: authority.createSubscribeHandler({
         ...authoritySubscribeDeps(() => remoteHostService!, workspace.remoteProjectRoots),
         remoteHostNotices: listHostAdminNotices,

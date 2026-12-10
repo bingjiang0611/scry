@@ -320,6 +320,16 @@
       "scopes": [
         "local"
       ]
+    },
+    "sessionMessaging": {
+      "path": "session-messaging",
+      "request": "{ op:'sessionMessaging', method, args: [{ sessionKey } | { callerSessionKey, targetSessionKey, choice } | { grantId } | { sessionKey, enabled }] }",
+      "response": "grants 列出仍有效的授权；grantDecision 回 { granted, grantId?, reason? }（`once` 不落持久授权）；revoke/setEnabled/stopAll 各回自己的结果对象",
+      "authorize": "本机 grant（scope: local）；只有用户能写 grant，agent 不能扩权；撤销后即回归无授权拒绝",
+      "why": "授权、撤销、开关与一键停都是编排库命令，main 无第二份状态",
+      "scopes": [
+        "local"
+      ]
     }
   }
 }

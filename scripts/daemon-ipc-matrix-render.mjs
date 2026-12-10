@@ -10,6 +10,9 @@ const isConversationRow = (row) => !isWorkbenchRow(row) && row.channel.startsWit
 // Desktop remote client channels (daemon-ipc-routing-client.json) have their own file
 // for the same 20 KB pre-commit limit.
 const isClientRow = (row) => !isWorkbenchRow(row) && !isConversationRow(row) && row.channel.startsWith('desktopRemote:')
+// Cross-session messaging controls (daemon-ipc-routing-session-messaging.json) have their own
+// file for the same 20 KB limit.
+const isSessionMessagingRow = (row) => !isWorkbenchRow(row) && !isConversationRow(row) && !isClientRow(row) && row.channel.startsWith('sessionMessaging:')
 const matrixRow = (row) => `| \`${row.channel}\` | ${row.route} | \`${row.target}\` | ${row.path} | ${row.note} | ${row.why} |`
 const MATRIX_HEADER = ['| channel | 去向 | op(method) | 用户路径 | 差异与分工 | 依据 |', '|---|---|---|---|---|---|']
 
@@ -26,6 +29,7 @@ export function renderMatrix({ rows, defects, channels }) {
     `- 统一对话（\`conversation:*\`，共 ${rows.filter(isConversationRow).length} 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)`,
     `- 桌面远程客户端（\`desktopRemote:*\`，共 ${rows.filter(isClientRow).length} 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)`,
     `- 工作台行（\`desktopWorkbench\` 转发的 workspace / sourceControl，与 App 终端 op \`terminal\`，共 ${rows.filter(isWorkbenchRow).length} 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)`,
+    `- 跨会话消息（\`sessionMessaging:*\`，共 ${rows.filter(isSessionMessagingRow).length} 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)`,
     '',
     '## 判定规则',
     '',
@@ -34,17 +38,17 @@ export function renderMatrix({ rows, defects, channels }) {
     '| `main` | 窗口、菜单、原生对话框、剪贴板、本机只读文件引用，以及连接别的宿主的 `DesktopRemoteClient`。 |',
     '| `forward` | 能力已在 daemon 里且有现成协议 op；迁移只做转发与 envelope 转换。 |',
     '| `new-op` | 能力在 daemon 侧已存在或必须存在，但设备协议里还没有对应 op。 |',
-    '| `split` | 一半留 main 一半走 daemon：原生选择框之类只能窗口做，但落盘的是 daemon 的授权输入，必须由 daemon 写。 |',
+    '| `split` | 一半留 main 一半走 daemon：原生选择框只能窗口做，落盘的是 daemon 的授权输入。 |',
     '',
-    '`forward` 沿用该 op 现有鉴权（已验证 peer + 该 op 自己的 payload/cwd 校验），但语义不一定等价，逐行见「差异与分工」。`new-op` 与 `split` 的 op 按 [P3-ipc-ops](P3-ipc-ops.md) 实现，调用方范围由 `scopes` 决定（默认只有 `local`）。都不因「本机」放宽。',
+    '`forward` 沿用该 op 现有鉴权，但语义不一定等价，逐行见「差异与分工」。`new-op` 与 `split` 的 op 按 [P3-ipc-ops](P3-ipc-ops.md) 实现，调用方范围由 `scopes` 决定（默认只有 `local`），都不因「本机」放宽。',
     '',
     '## 矩阵',
     '',
-    '「差异与分工」列：`forward` 行写与设备协议的语义差异（等价也要写），`split` 行写 main 侧做什么，`main` 行写它依赖的 daemon 数据来源。',
+    '「差异与分工」列：`forward` 写与设备协议的语义差异（等价也要写），`split` 写 main 侧做什么，`main` 写它依赖的 daemon 数据来源。',
     '',
     ...MATRIX_HEADER
   ]
-  for (const row of rows) if (!isWorkbenchRow(row) && !isConversationRow(row) && !isClientRow(row)) lines.push(matrixRow(row))
+  for (const row of rows) if (!isWorkbenchRow(row) && !isConversationRow(row) && !isClientRow(row) && !isSessionMessagingRow(row)) lines.push(matrixRow(row))
   if (defects.length > 0) {
     lines.push('', '## 未分类', '')
     for (const defect of defects) lines.push(`- \`${defect.channel}\`：${defect.problem}`)
@@ -85,6 +89,18 @@ export function renderClientMatrix({ rows }) {
     ...MATRIX_HEADER
   ]
   for (const row of rows) if (isClientRow(row)) lines.push(matrixRow(row))
+  return `${lines.join('\n')}\n`
+}
+
+export function renderSessionMessagingMatrix({ rows }) {
+  const lines = [
+    '# P3 附录 · IPC 路由矩阵：跨会话消息（生成文件）',
+    '',
+    '本文件由 `node scripts/daemon-ipc-matrix.mjs --write` 从源码生成，`scripts/daemon-ipc-matrix.test.ts` 在漂移时失败。不要手工编辑；改 `scripts/daemon-ipc-routing-session-messaging.json` 后重新生成。判定规则与其余 channel 见 [P3-ipc-matrix](P3-ipc-matrix.md)。',
+    '',
+    ...MATRIX_HEADER
+  ]
+  for (const row of rows) if (isSessionMessagingRow(row)) lines.push(matrixRow(row))
   return `${lines.join('\n')}\n`
 }
 

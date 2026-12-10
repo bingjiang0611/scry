@@ -469,6 +469,20 @@
         "resources-shell.process"
       ],
       "gap": "全局可见窗口帧/长任务与资源采样不能归因到某次操作；退出只保证有界尽力刷新，崩溃前最多丢未刷新窗口。"
+    },
+    {
+      "id": "session-messaging",
+      "title": "跨会话消息：授权、撤销、开关与停止全部",
+      "owner": "session-messaging",
+      "operations": [
+        "ipc.sessionMessaging:"
+      ],
+      "sources": [
+        "src/daemon/session-messaging-admin.ts",
+        "src/daemon/local-ops/session-messaging.ts"
+      ],
+      "benchmarks": [],
+      "gap": "开发版 App 的点通与截图尚未补齐；五个通道的一次往返耗时也没有基准，只有单测覆盖参数校验与命令落库。"
     }
   ],
   "excludedChannels": [
