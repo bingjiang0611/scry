@@ -268,7 +268,9 @@ const getClient = (
         `${JSON.stringify(hook.key)}={trusted_hash=${JSON.stringify(hook.currentHash)}}`
       ).join(',')}}}`]
     : []
-  const mcp = codexMcpConfig(mcpExecution, orchestration ? undefined : historyReader)
+  // The endpoint's history group cannot serve a frozen snapshot yet, so the per-run reader stays
+  // registered as well; dropping it here would take away the only path that can answer today.
+  const mcp = codexMcpConfig(mcpExecution, historyReader)
   const args = [
     ...projectTrustArgs,
     ...hookTrustArgs,
