@@ -17,7 +17,10 @@ function fakeSink(input: { rows?: GrantRow[]; reject?: string } = {}) {
   const sink = {
     handle: {
       db: {
-        prepare: () => ({ all: (sessionKey: string) => rows.filter((row) => row.caller_session_key === sessionKey) })
+        prepare: () => ({
+          all: (sessionKey: string) => rows.filter((row) => row.caller_session_key === sessionKey),
+          get: () => ({ n: 0 })
+        })
       }
     },
     execute: (command: OrchestrationCommand) => {

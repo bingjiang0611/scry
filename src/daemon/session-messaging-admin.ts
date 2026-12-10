@@ -110,6 +110,15 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
     grants(sessionKey) {
       const sink = deps.sink()
       if (!sink) throw new Error(UNAVAILABLE)
+      const pending = (
+        sink.handle.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM orch_p_run
+              WHERE session_key = ? AND origin = 'agent'
+                AND lifecycle NOT IN ('settled', 'failed', 'cancelled')`
+          )
+          .get(sessionKey) as { n: number } | undefined
+      )?.n ?? 0
       const summaries: SessionMessageGrantSummary[] = activeGrants(sink, sessionKey).map((row) => ({
         grantId: row.grant_id,
         callerSessionKey: row.caller_session_key,
@@ -117,7 +126,7 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
         callerTitle: null,
         createdAt: row.created_at
       }))
-      return { grants: summaries }
+      return { grants: summaries, pending }
     },
 
     decideGrant(input) {

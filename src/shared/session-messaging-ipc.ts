@@ -24,6 +24,8 @@ export interface SessionMessageGrantDecisionResult {
 
 export interface SessionMessageGrantsResult {
   grants: readonly SessionMessageGrantSummary[]
+  /** Agent-started runs of this session that are still queued or running. */
+  pending: number
 }
 
 export interface SessionMessageRevokeResult {
