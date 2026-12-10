@@ -67,7 +67,7 @@ export async function startDaemonInjectionService(input: {
     }
   })
   log(`daemon.mcp-endpoint ${host.isAvailable() ? 'ready' : 'unavailable'}`)
-  return {
+  const service: DaemonInjectionService = {
     ensure: (scope) => host.ensure({
       sessionKey: scope.sessionKey,
       providerSessionKey: scope.providerSessionKey,
@@ -76,12 +76,34 @@ export async function startDaemonInjectionService(input: {
     }),
     releaseProviderSession: async (providerSessionKey) => host.releaseProviderSession(providerSessionKey),
     releaseSession: async (sessionKey) => host.releaseSession(sessionKey),
-    shutdown: () => host.shutdown(),
+    shutdown: async () => { if (current === service) current = undefined; await host.shutdown() },
     isAvailable: () => host.isAvailable()
   }
+  current = service
+  return service
 }
 
 /** W32-B: the daemon's single call site. Kept here so the daemon entry grows by one line. */
 export function createDaemonInjection(view: () => OrchestratorReadView | undefined, log?: (line: string) => void): Promise<DaemonInjectionService> {
   return startDaemonInjectionService({ view, ...(log ? { log } : {}) })
+}
+
+/** The daemon runs one endpoint; this is how a run finds it without threading a dependency
+ * through every bootstrap layer. Absent (tests, App without a daemon) means no tools. */
+let current: DaemonInjectionService | undefined
+
+export function setDaemonInjectionService(service: DaemonInjectionService | undefined): void {
+  current = service
+}
+
+export async function orchestrationFor(scope: InjectionScope): Promise<OrchestrationInjection | undefined> {
+  return current?.ensure(scope)
+}
+
+export async function releaseProviderSessionInjection(providerSessionKey: string): Promise<number> {
+  return current ? current.releaseProviderSession(providerSessionKey) : 0
+}
+
+export async function releaseSessionInjection(sessionKey: string): Promise<number> {
+  return current ? current.releaseSession(sessionKey) : 0
 }
