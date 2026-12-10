@@ -1,0 +1,142 @@
+import type {
+  AgentCallerIdentity,
+  SessionMessageErrorCode,
+  SessionMessageRequest,
+  SessionMessageResult
+} from '../../../shared/session-messaging'
+
+export type SessionView = 'turns' | 'activity'
+export type SessionScope = 'workspace' | 'all'
+export type SessionWaitUntil = 'turn_settled' | 'session_idle'
+
+export interface SessionListQuery {
+  scope: SessionScope
+  /** Caller session: its cwd and root session define what `workspace` means. */
+  callerSessionKey: string
+  provider?: string
+  status: readonly string[]
+  titleContains?: string
+  cursor?: string
+  limit: number
+}
+
+export interface SessionListRow {
+  sessionKey: string
+  title: string | null
+  provider: string | null
+  profile: string | null
+  cwd: string | null
+  activeRunId: string | null
+  lastRunOutcome: string | null
+  pendingQuestions: number
+  revSeq: number
+}
+
+export interface SessionListPage {
+  sessions: readonly SessionListRow[]
+  nextCursor: string | null
+  total: number
+}
+
+export interface SessionReadQuery {
+  sessionKey: string
+  view: SessionView
+  afterSeq?: number
+  beforeSeq?: number
+  limit: number
+  maxCharsPerItem: number
+  itemId?: string
+  textOffset?: number
+}
+
+export interface SessionReadItemRow {
+  sessionKey: string
+  seq: number
+  ordinal: number
+  author: 'user' | 'agent' | 'system' | 'unavailable'
+  origin: 'local' | 'remote' | 'system' | 'agent'
+  delivery: string
+  outcome: string | null
+  text: string
+}
+
+export interface SessionReadItem extends Omit<SessionReadItemRow, 'sessionKey'> {
+  itemId: string
+  textTruncated: boolean
+  nextTextOffset: number | null
+}
+
+export interface SessionReadSummary {
+  sessionKey: string
+  title: string | null
+  provider: string | null
+  profile: string | null
+  cwd: string | null
+  activeRunId: string | null
+  status: string
+}
+
+export interface SessionReadPage {
+  session: SessionReadSummary
+  items: readonly SessionReadItemRow[]
+  nextSeq: number | null
+  hasMore: boolean
+}
+
+export interface SessionWaitState {
+  sessionKey: string
+  runId: string | null
+  state: string
+  lifecycle: string
+  seq: number
+  activeRunId: string | null
+  pendingQuestions: number
+}
+
+/**
+ * The read-side port. Every call is a snapshot of the orchestration database: the tools never read
+ * the workspace filesystem, never await the provider and never poll.
+ */
+export interface SessionToolSource {
+  listSessions(query: SessionListQuery): SessionListPage
+  readSession(query: SessionReadQuery): SessionReadPage | undefined
+  /** One item, resolved from a `read` response's own `itemId`. */
+  readItem(sessionKey: string, itemId: string, limit: number): SessionReadItemRow | undefined
+  readState(sessionKey: string): SessionWaitState | undefined
+  /** Monotonic orchestration commit sequence the next read observes. */
+  commitSeq(): number
+  /** Resolves on the next orchestration commit, or when the budget/abort fires. Never polls. */
+  waitForChange(timeoutMs: number, signal?: AbortSignal): Promise<void>
+}
+
+export interface SessionInterruptOutcome {
+  runId: string | null
+  status: 'interrupt_requested' | 'no_active_run' | 'cancelled' | 'failed' | 'settled'
+  seq: number
+  cancelledRunIds?: readonly string[]
+}
+
+export type SessionInterruptReply =
+  | { status: 'accepted'; result: SessionInterruptOutcome }
+  | { status: 'rejected'; code: SessionMessageErrorCode; message: string }
+
+/**
+ * A's write interface. C calls it and reports what it answered: whether a target may be messaged,
+ * and whether an agent actor may issue the command at all, is decided by the orchestration core.
+ */
+export interface SessionMessageCommands {
+  send(input: { caller: AgentCallerIdentity; request: SessionMessageRequest }): Promise<SessionMessageResult>
+  interrupt(input: {
+    caller: AgentCallerIdentity
+    sessionKey: string
+    runId?: string
+    reason?: string
+    scope: 'run' | 'session'
+  }): Promise<SessionInterruptReply>
+}
+
+export interface SessionGroupDeps {
+  source: SessionToolSource
+  commands: SessionMessageCommands
+  now?: () => number
+}

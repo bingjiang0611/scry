@@ -1,0 +1,286 @@
+import type { SessionMessageMode, ToolGroupId } from '../../../shared/session-messaging'
+import { SESSION_MESSAGING_LIMITS } from '../../../shared/session-messaging-limits'
+import { toolError, toolText, type ToolCallContext, type ToolGroup, type ToolResult } from '../tool-group'
+import type {
+  SessionGroupDeps,
+  SessionListRow,
+  SessionReadItem,
+  SessionReadItemRow,
+  SessionReadPage,
+  SessionScope,
+  SessionView,
+  SessionWaitState,
+  SessionWaitUntil
+} from './session-ports'
+import { parseItemId, sessionItemId, sliceItemText } from './session-text'
+import { SESSION_TOOLS } from './session-tools'
+import {
+  SESSION_GROUP_SCHEMA_VERSION,
+  SESSION_INTERRUPT_MAX_REASON,
+  SESSION_LIST_DEFAULT_LIMIT,
+  SESSION_LIST_MAX_LIMIT,
+  SESSION_MAX_CLIENT_REQUEST_ID,
+  SESSION_MAX_MESSAGE_BYTES,
+  SESSION_READ_DEFAULT_CHARS_PER_ITEM,
+  SESSION_READ_DEFAULT_LIMIT,
+  SESSION_READ_MAX_CHARS_PER_ITEM,
+  SESSION_READ_MAX_LIMIT,
+  SESSION_READ_PAGE_CHARS,
+  SESSION_WAIT_DEFAULT_TIMEOUT_MS,
+  SESSION_WAIT_MAX_TIMEOUT_MS
+} from './session-tool-limits'
+
+export * from './session-ports'
+export * from './session-tool-limits'
+export { SESSION_TOOLS } from './session-tools'
+export { parseItemId, sessionItemId, sliceItemText } from './session-text'
+
+export const SESSION_GROUP_ID: ToolGroupId = 'session'
+
+type Args = Record<string, unknown>
+
+function argsObject(value: unknown): Args {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('arguments must be an object')
+  return value as Args
+}
+
+function stringArg(args: Args, key: string, maxLength: number, required = false): string | undefined {
+  const value = args[key]
+  if (value === undefined) {
+    if (required) throw new Error(`${key} is required`)
+    return undefined
+  }
+  if (typeof value !== 'string' || value.length === 0 || value.length > maxLength) {
+    throw new Error(`${key} must be a non-empty string of at most ${maxLength} characters`)
+  }
+  return value
+}
+
+function intArg(args: Args, key: string, min: number, max: number): number | undefined {
+  const value = args[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error(`${key} must be an integer between ${min} and ${max}`)
+  }
+  return value
+}
+
+function unknownKeys(args: Args, allowed: readonly string[]): void {
+  const extra = Object.keys(args).filter((key) => !allowed.includes(key))
+  if (extra.length > 0) throw new Error(`unknown argument: ${extra.join(', ')}`)
+}
+
+function isLive(lifecycle: string): boolean {
+  return lifecycle === 'dispatched' || lifecycle === 'recorded' || lifecycle === 'running'
+}
+
+function conditionMet(state: SessionWaitState, until: SessionWaitUntil | undefined, runId: string | undefined): boolean {
+  if (until === 'session_idle') return state.activeRunId === null && state.pendingQuestions === 0
+  if (until === 'turn_settled') {
+    // A session has one active run: once the named run is no longer it, that run has ended.
+    if (runId !== undefined) return state.runId !== runId || !isLive(state.lifecycle)
+    return !isLive(state.lifecycle) && state.pendingQuestions === 0
+  }
+  return true
+}
+
+function pageItems(items: readonly SessionReadItemRow[], maxCharsPerItem: number): SessionReadItem[] {
+  let budget = SESSION_READ_PAGE_CHARS
+  return items.map((item) => {
+    const allowance = Math.max(0, Math.min(maxCharsPerItem, budget))
+    const sliced = sliceItemText(item.text, 0, allowance)
+    budget -= sliced.text.length
+    const { sessionKey, ...rest } = item
+    return {
+      ...rest,
+      itemId: sessionItemId(sessionKey, item.seq),
+      text: sliced.text,
+      textTruncated: sliced.nextTextOffset !== null,
+      nextTextOffset: sliced.nextTextOffset
+    }
+  })
+}
+
+function firstPageItem(page: SessionReadPage | undefined): SessionReadPage['session'] | null {
+  return page ? { ...page.session } : null
+}
+
+export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
+  const now = deps.now ?? (() => Date.now())
+
+  async function list(call: ToolCallContext): Promise<ToolResult> {
+    const args = argsObject(call.args)
+    unknownKeys(args, ['scope', 'provider', 'status', 'titleContains', 'cursor', 'limit'])
+    const scope = stringArg(args, 'scope', 16)
+    if (scope !== undefined && scope !== 'workspace' && scope !== 'all') return toolError('invalid_request', 'scope must be workspace or all')
+    const provider = stringArg(args, 'provider', 64)
+    const titleContains = stringArg(args, 'titleContains', 200)
+    const cursor = stringArg(args, 'cursor', 512)
+    const status = args.status
+    if (
+      status !== undefined &&
+      (!Array.isArray(status) || status.length > 8 || status.some((value) => typeof value !== 'string' || value.length === 0 || value.length > 64))
+    ) {
+      return toolError('invalid_request', 'status must be an array of at most 8 non-empty strings')
+    }
+    const limit = intArg(args, 'limit', 1, SESSION_LIST_MAX_LIMIT) ?? SESSION_LIST_DEFAULT_LIMIT
+    const page = deps.source.listSessions({
+      scope: (scope as SessionScope | undefined) ?? 'workspace',
+      callerSessionKey: call.caller.sessionKey,
+      ...(provider !== undefined ? { provider } : {}),
+      status: (status as string[] | undefined) ?? [],
+      ...(titleContains !== undefined ? { titleContains } : {}),
+      ...(cursor !== undefined ? { cursor } : {}),
+      limit
+    })
+    return toolText(page as { sessions: readonly SessionListRow[] })
+  }
+
+  async function read(call: ToolCallContext): Promise<ToolResult> {
+    const args = argsObject(call.args)
+    unknownKeys(args, ['sessionKey', 'view', 'afterSeq', 'beforeSeq', 'limit', 'maxCharsPerItem', 'itemId', 'textOffset'])
+    const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
+    const view = stringArg(args, 'view', 16)
+    if (view !== undefined && view !== 'turns' && view !== 'activity') return toolError('invalid_request', 'view must be turns or activity')
+    const afterSeq = intArg(args, 'afterSeq', 0, Number.MAX_SAFE_INTEGER)
+    const beforeSeq = intArg(args, 'beforeSeq', 0, Number.MAX_SAFE_INTEGER)
+    if (afterSeq !== undefined && beforeSeq !== undefined) return toolError('invalid_request', 'afterSeq and beforeSeq are exclusive')
+    const limit = intArg(args, 'limit', 1, SESSION_READ_MAX_LIMIT) ?? SESSION_READ_DEFAULT_LIMIT
+    const maxCharsPerItem =
+      intArg(args, 'maxCharsPerItem', 1, SESSION_READ_MAX_CHARS_PER_ITEM) ?? SESSION_READ_DEFAULT_CHARS_PER_ITEM
+    const itemId = stringArg(args, 'itemId', 1024)
+    const textOffset = intArg(args, 'textOffset', 0, Number.MAX_SAFE_INTEGER)
+    if (textOffset !== undefined && itemId === undefined) return toolError('invalid_request', 'textOffset requires itemId')
+
+    if (itemId !== undefined) {
+      const seq = parseItemId(itemId, sessionKey)
+      if (seq === undefined) return toolError('invalid_request', 'itemId does not belong to this session')
+      const item = deps.source.readItem(sessionKey, itemId, maxCharsPerItem)
+      if (!item) return toolError('session_not_found', 'this item is no longer in the snapshot')
+      const sliced = sliceItemText(item.text, textOffset ?? 0, maxCharsPerItem)
+      const { sessionKey: _sessionKey, ...rest } = item
+      const context = deps.source.readSession({ sessionKey, view: 'turns', limit: 1, maxCharsPerItem })
+      return toolText({
+        session: firstPageItem(context),
+        items: [
+          {
+            ...rest,
+            itemId,
+            text: sliced.text,
+            textTruncated: sliced.nextTextOffset !== null,
+            nextTextOffset: sliced.nextTextOffset
+          }
+        ],
+        nextSeq: seq,
+        hasMore: sliced.nextTextOffset !== null
+      })
+    }
+
+    const page = deps.source.readSession({
+      sessionKey,
+      view: (view as SessionView | undefined) ?? 'turns',
+      ...(afterSeq !== undefined ? { afterSeq } : {}),
+      ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+      limit,
+      maxCharsPerItem
+    })
+    if (!page) return toolError('session_not_found', 'no session matches this key')
+    return toolText({ ...page, items: pageItems(page.items, maxCharsPerItem) })
+  }
+
+  async function send(call: ToolCallContext): Promise<ToolResult> {
+    const args = argsObject(call.args)
+    unknownKeys(args, ['sessionKey', 'message', 'mode', 'clientRequestId'])
+    const targetSessionKey = stringArg(args, 'sessionKey', 512, true) as string
+    const message = stringArg(args, 'message', SESSION_MAX_MESSAGE_BYTES, true) as string
+    if (Buffer.byteLength(message, 'utf8') > SESSION_MAX_MESSAGE_BYTES) {
+      return toolError('invalid_request', 'message exceeds the 16 KiB payload limit')
+    }
+    const clientRequestId = stringArg(args, 'clientRequestId', SESSION_MAX_CLIENT_REQUEST_ID, true) as string
+    const mode = stringArg(args, 'mode', 16)
+    const modes: readonly SessionMessageMode[] = ['auto', 'immediate', 'queue', 'steer', 'restart']
+    if (mode !== undefined && !modes.includes(mode as SessionMessageMode)) return toolError('invalid_request', 'unknown mode')
+    const result = await deps.commands.send({
+      caller: call.caller,
+      request: {
+        targetSessionKey,
+        message,
+        ...(mode !== undefined ? { mode: mode as SessionMessageMode } : {}),
+        clientRequestId
+      }
+    })
+    return result.status === 'accepted'
+      ? toolText(result)
+      : toolError(result.code, result.message, result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {})
+  }
+
+  async function wait(call: ToolCallContext): Promise<ToolResult> {
+    const args = argsObject(call.args)
+    unknownKeys(args, ['sessionKey', 'runId', 'sinceSeq', 'timeoutMs', 'until'])
+    const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
+    const runId = stringArg(args, 'runId', 512)
+    const sinceSeq = intArg(args, 'sinceSeq', 0, Number.MAX_SAFE_INTEGER)
+    const timeoutMs = intArg(args, 'timeoutMs', 1, SESSION_WAIT_MAX_TIMEOUT_MS) ?? SESSION_WAIT_DEFAULT_TIMEOUT_MS
+    const until = stringArg(args, 'until', 32)
+    if (until !== undefined && until !== 'turn_settled' && until !== 'session_idle') {
+      return toolError('invalid_request', 'until must be turn_settled or session_idle')
+    }
+    const startSeq = sinceSeq ?? deps.source.commitSeq()
+    const deadline = now() + timeoutMs
+    for (;;) {
+      const state = deps.source.readState(sessionKey)
+      if (!state) return toolError('session_not_found', 'no session matches this key')
+      const changed = state.seq > startSeq
+      if (changed && conditionMet(state, until as SessionWaitUntil | undefined, runId)) {
+        return toolText({ ...state, timedOut: false, next: 'end_turn' })
+      }
+      const remaining = deadline - now()
+      if (remaining <= 0) return toolText({ ...state, timedOut: true, next: changed ? 'end_turn' : 'call_again' })
+      await deps.source.waitForChange(remaining)
+    }
+  }
+
+  async function interrupt(call: ToolCallContext): Promise<ToolResult> {
+    const args = argsObject(call.args)
+    unknownKeys(args, ['sessionKey', 'runId', 'reason', 'scope'])
+    const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
+    const runId = stringArg(args, 'runId', 512)
+    const reason = stringArg(args, 'reason', SESSION_INTERRUPT_MAX_REASON)
+    const scope = stringArg(args, 'scope', 16)
+    if (scope !== undefined && scope !== 'run' && scope !== 'session') return toolError('invalid_request', 'scope must be run or session')
+    const reply = await deps.commands.interrupt({
+      caller: call.caller,
+      sessionKey,
+      ...(runId !== undefined ? { runId } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      scope: (scope as 'run' | 'session' | undefined) ?? 'run'
+    })
+    return reply.status === 'accepted' ? toolText(reply.result) : toolError(reply.code, reply.message)
+  }
+
+  return {
+    id: SESSION_GROUP_ID,
+    schemaVersion: SESSION_GROUP_SCHEMA_VERSION,
+    access: 'write',
+    tools: SESSION_TOOLS,
+    limits: {
+      perRun: SESSION_MESSAGING_LIMITS.perCallerRun,
+      perMinute: SESSION_MESSAGING_LIMITS.perPairPerMinute,
+      maxConcurrent: 4,
+      timeoutMs: 30_000
+    },
+    providers: {},
+    async handle(call: ToolCallContext): Promise<ToolResult> {
+      try {
+        if (call.tool === 'scry_session_list') return await list(call)
+        if (call.tool === 'scry_session_read') return await read(call)
+        if (call.tool === 'scry_session_send') return await send(call)
+        if (call.tool === 'scry_session_wait') return await wait(call)
+        if (call.tool === 'scry_session_interrupt') return await interrupt(call)
+        return toolError('invalid_request', `unknown tool: ${call.tool}`)
+      } catch (error) {
+        return toolError('invalid_request', error instanceof Error ? error.message : 'invalid arguments')
+      }
+    }
+  }
+}
