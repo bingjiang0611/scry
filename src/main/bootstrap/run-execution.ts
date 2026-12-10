@@ -145,7 +145,16 @@ export async function startRun(
           ? conversationAttentionKey(managedConversation.conversationId)
           : scopedSessionKey(resume ?? runId),
         providerSessionKey: providerSessionKey(providerId, cwd ?? '', resume ?? runId, agentProfileId),
-        providerId
+        providerId,
+        ...(managedConversation?.historyItems?.length && managedConversation.historySnapshotId
+          ? {
+              history: {
+                runId,
+                snapshotId: managedConversation.historySnapshotId,
+                items: managedConversation.historyItems
+              }
+            }
+          : {})
       }).catch(() => undefined)
       const runtimeStartup = await startRunProviderAndRegister({
         ...(orchestration ? { orchestration } : {}),
