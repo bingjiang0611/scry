@@ -271,6 +271,12 @@ const getClient = (
   // The endpoint's history group cannot serve a frozen snapshot yet, so the per-run reader stays
   // registered as well; dropping it here would take away the only path that can answer today.
   const mcp = codexMcpConfig(mcpExecution, historyReader)
+  if (mcp.skipped?.length) {
+    // A skipped server must still be visible to whoever reads the log: a tool silently
+    // disappearing is worse than a named reason.
+    console.warn('[scry] MCP servers left out of this run:',
+      mcp.skipped.map((item) => `${item.name} (${item.reason})`).join('; '))
+  }
   const args = [
     ...projectTrustArgs,
     ...hookTrustArgs,
