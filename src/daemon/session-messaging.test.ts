@@ -87,6 +87,63 @@ function send(sink: EventSink, request: { clientRequestId: string; message?: str
   )
 }
 
+describe('W32-A: the daemon resolves workspaces itself when the host does not inject a key', () => {
+  it('refuses two sessions that live in different directories', async () => {
+    const { sink, userData } = open()
+    const callerDir = mkdtempSync(join(tmpdir(), 'scry-wk-caller-'))
+    const targetDir = mkdtempSync(join(tmpdir(), 'scry-wk-target-'))
+    try {
+      expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: callerDir }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET, provider: 'claude', profile: null, cwd: targetDir }).kind).toBe('accepted')
+      expect(
+        exec(sink, 'run.submit', 'submit-a', {
+          runId: CALLER_RUN, sessionKey: CALLER, provider: 'claude', profile: null, cwd: callerDir,
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'auto_accept_edits'
+        }).kind
+      ).toBe('accepted')
+      expect(exec(sink, 'session_message.grant', 'g1', { callerSessionKey: CALLER, targetSessionKey: TARGET }).kind).toBe('accepted')
+      const { workspaceKeyFor: _omitted, ...rest } = deps(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '看看进展', clientRequestId: 'req-ws' } },
+        rest
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'target_workspace_mismatch' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+      rmSync(callerDir, { recursive: true, force: true })
+      rmSync(targetDir, { recursive: true, force: true })
+    }
+  })
+
+  it('accepts two sessions that live in the same directory', async () => {
+    const { sink, userData } = open()
+    const shared = mkdtempSync(join(tmpdir(), 'scry-wk-shared-'))
+    try {
+      for (const sessionKey of [CALLER, TARGET]) {
+        expect(exec(sink, 'session.create', `create-${sessionKey}`, { sessionKey, provider: 'claude', profile: null, cwd: shared }).kind).toBe('accepted')
+      }
+      expect(
+        exec(sink, 'run.submit', 'submit-a', {
+          runId: CALLER_RUN, sessionKey: CALLER, provider: 'claude', profile: null, cwd: shared,
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'auto_accept_edits'
+        }).kind
+      ).toBe('accepted')
+      expect(exec(sink, 'session_message.grant', 'g1', { callerSessionKey: CALLER, targetSessionKey: TARGET }).kind).toBe('accepted')
+      const { workspaceKeyFor: _omitted, ...rest } = deps(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '看看进展', clientRequestId: 'req-ws-ok' } },
+        rest
+      )
+      expect(result.status).toBe('accepted')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+      rmSync(shared, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('W32-A: agent to target session through the daemon entry', () => {
   it('starts the target when it is idle', async () => {
     const { sink, userData } = open()
