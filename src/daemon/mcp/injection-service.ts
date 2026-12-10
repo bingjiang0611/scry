@@ -76,6 +76,9 @@ export async function startDaemonInjectionService(input: {
       // groups by it without trusting anything the caller sent.
       const peeked = credentials.peek(credential)
       if (!peeked) return { ok: false, code: 'unknown_credential' }
+      // The one place a tool call is attributed to a run. Identifiers only: the credential is a
+      // bearer secret and never reaches the log.
+      log(`daemon.mcp-call run=${resolution.caller.runId} session=${resolution.caller.sessionKey} provider=${peeked.record.providerId}`)
       return {
         ok: true,
         caller: { ...resolution.caller, providerId: peeked.record.providerId },
