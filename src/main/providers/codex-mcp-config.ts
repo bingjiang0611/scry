@@ -47,11 +47,15 @@ export function codexMcpConfig(
   const servers: Record<string, Record<string, unknown>> = {}
   const env: Record<string, string> = {}
   const launched: Array<{ name: string; env: Record<string, string> }> = []
+  // A server we cannot hand over safely is left out of this run with a readable reason; the
+  // user's other servers and the run itself still work.
+  const skipped: Array<{ name: string; reason: string }> = []
   for (const [name, config] of Object.entries(authorizedMcpServers(execution))) {
     if (!isRemoteMcpConfig(config)) {
       const launcherEnv = codexStdioLauncherEnv(config)
       if (!launcherEnv && config.env && typeof config.env === 'object' && Object.keys(config.env).length > 0) {
-        throw new Error(`stdio MCP 服务 ${name} 的 env 无法通过私有文件原样传给子进程，拒绝把它写进 argv`)
+        skipped.push({ name, reason: 'stdio MCP 的 env 无法通过私有文件原样传给子进程，已跳过这个服务' })
+        continue
       }
       if (launcherEnv) launched.push({ name, env: launcherEnv })
       servers[name] = {
@@ -73,12 +77,14 @@ export function codexMcpConfig(
     for (const [header, value] of Object.entries(record(config.headers))) {
       if (overridden.has(header.toLowerCase())) continue
       if (typeof value !== 'string') {
-        throw new Error(`MCP 服务 ${name} 的 header ${header} 不是字符串，拒绝把它写进 argv`)
+        skipped.push({ name, reason: `header ${header} 不是字符串，已跳过这个服务` })
+        break
       }
       const variable = `SCRY_MCP_HEADER_${nonce}_${Object.keys(env).length}`
       env[variable] = value
       fromEnv[header] = variable
     }
+    if (skipped.some((item) => item.name === name)) continue
     const envHeaders = { ...configuredEnvHeaders, ...fromEnv }
     servers[name] = {
       url: config.url,
@@ -97,7 +103,12 @@ export function codexMcpConfig(
   const files = writePrivateMcpEnvFiles(launched.map((item) => codexStdioEnvFile(item.env)))
   try {
     launched.forEach((item, index) => { servers[item.name] = codexStdioLauncher(servers[item.name], files!.paths[index]) })
-    return { args: ['-c', `mcp_servers=${tomlInline(servers)}`], env, ...(files ? { dispose: files.dispose } : {}) }
+    return {
+      args: ['-c', `mcp_servers=${tomlInline(servers)}`],
+      env,
+      ...(files ? { dispose: files.dispose } : {}),
+      ...(skipped.length > 0 ? { skipped } : {})
+    }
   } catch (error) {
     files?.dispose()
     throw error

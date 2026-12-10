@@ -5,5 +5,7 @@ export interface CodexMcpConfig {
   env: Record<string, string>
   /** Removes the stdio env files; present when there are any. Codex reads them on each server (re)start. */
   dispose?: () => void
+  /** Servers left out of this run and why; a skipped server never fails the run. */
+  skipped?: Array<{ name: string; reason: string }>
 }
 
