@@ -46,6 +46,28 @@ describe('hostQueueSessionIdentity', () => {
     })).toEqual({ providerId: 'codex', cwd: '/work/sub' })
   })
 
+  // Two Agents can share one native session id: the App keeps their rows apart, and the only thing
+  // that says which one the user is looking at is the row that was picked.
+  it('picks the row the user picked when two Agents share one native session id', () => {
+    const projects = [project('/work', [
+      session({
+        sessionId: 'shared', externalSessionId: 'shared', providerId: 'pi', agentProfileId: 'pi:bbbbbbbbbbbbbbbb',
+        cwd: '/work', mtime: 5, preview: 'other agent', count: 1
+      }),
+      session({
+        sessionId: 'shared', externalSessionId: 'shared', providerId: 'pi', agentProfileId: 'pi:aaaaaaaaaaaaaaaa',
+        cwd: '/work', mtime: 2, preview: 'this agent', count: 1
+      })
+    ])]
+    expect(hostQueueSessionIdentity({
+      sessionId: 'shared',
+      selectedProviderId: 'pi',
+      selectedProfileId: 'pi:aaaaaaaaaaaaaaaa',
+      selectedCwd: '/work',
+      projects
+    })).toEqual({ providerId: 'pi', agentProfileId: 'pi:aaaaaaaaaaaaaaaa', cwd: '/work' })
+  })
+
   it('falls back to the current selection while a brand new session has no record yet', () => {
     expect(hostQueueSessionIdentity({
       sessionId: 'thread-new',
