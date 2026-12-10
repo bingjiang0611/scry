@@ -15,6 +15,8 @@ export const CAPABILITIES_GROUP_SCHEMA_VERSION = 1
 export interface CapabilitiesGroupDeps {
   /** Whether the orchestration core answers at all; a missing base must not fail a run. */
   orchestration: () => { available: boolean; reason?: string }
+  /** The groups this endpoint actually serves. Defaults to the daemon-wide registry. */
+  groups?: () => readonly ToolGroup[]
 }
 
 const capabilitiesTool: McpToolDefinition = {
@@ -38,7 +40,7 @@ export function createCapabilitiesToolGroup(deps: CapabilitiesGroupDeps): ToolGr
         return { content: [{ type: 'text', text: JSON.stringify({ code: 'invalid_request', message: `unknown tool: ${call.tool}` }) }], isError: true }
       }
       const providerId = call.caller.providerId
-      const groups = defaultToolGroupRegistry.list().map((group) => ({
+      const groups = (deps.groups ?? (() => defaultToolGroupRegistry.list()))().map((group) => ({
         id: group.id,
         schemaVersion: group.schemaVersion,
         access: group.access,
