@@ -313,7 +313,8 @@ export function decideRunEffectResult(
           payload: {
             sessionKey, runId: run.runId, ordinal: view.getNextTurnOrdinal?.(sessionKey) ?? 1,
             ordinalOrigin: existing?.legacy ? 'since_import' : 'native',
-            userTextPreview: run.promptPreview, author: 'user'
+            userTextPreview: run.promptPreview,
+            author: run.origin === 'agent' ? 'agent' : 'user'
           }
         }))
       }
