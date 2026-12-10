@@ -12,8 +12,10 @@ import { ORCHESTRATION_SERVER_NAME } from './orchestration-injection'
 export function assertCodexToolsServed(statuses: readonly McpLiveStatus[], sessionTools: boolean): void {
   const name = sessionTools ? ORCHESTRATION_SERVER_NAME : HISTORY_READER_SERVER
   const served = statuses.find((server) => server.name === name)
-  if (!served || served.status === 'failed' || served.status === 'needs-auth' ||
-    (!sessionTools && !served.toolNames?.includes(HISTORY_READER_TOOL))) {
+  // A session server that lists no tool at all is as unusable as a missing one: delivery
+  // would carry the prompt without the history the input depends on.
+  const noTools = sessionTools ? !served?.toolNames?.length : !served?.toolNames?.includes(HISTORY_READER_TOOL)
+  if (!served || served.status === 'failed' || served.status === 'needs-auth' || noTools) {
     throw new Error(sessionTools ? 'Codex 未确认会话工具可用，输入未投递' : 'Codex 未确认历史检索工具可用，输入未投递')
   }
 }
