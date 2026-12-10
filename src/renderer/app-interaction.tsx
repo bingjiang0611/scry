@@ -25,8 +25,7 @@ import { useAppSessionRuntime } from './app-session-runtime'
 import { useAppDraftPersistence } from './app-draft-persistence'
 import { useDiffReviewSelection } from './hooks/useDiffReviewSelection'
 import { useConversationWorkspace } from './hooks/useConversationWorkspace'
-import { useSessionHostQueueWithRelease } from './hooks/useHostQueue'
-import { hostQueueSessionIdentity } from './hooks/host-queue-identity'
+import { useActiveSessionHostQueue } from './hooks/useActiveSessionHostQueue'
 import { retryHistoryAction } from './retry-history'
 const EMPTY_DRAFT_ATTACHMENTS: DraftAttachment[] = []
 type AppInteractionContext = { state: ReturnType<typeof import('./app-state').useAppState> }
@@ -105,17 +104,13 @@ export function useAppInteraction(context: AppInteractionContext) {
   // D1: the host queue for this session. It is read before the composer so a send can join the
   // host's queue instead of jumping ahead of it.
   const [hostQueueRefresh, setHostQueueRefresh] = useState(0)
-  // The host matches provider, profile, cwd and native id exactly, so the account of a session is the
-  // one it was recorded with — not the Provider selected in the composer right now.
-  const hostQueueIdentity = hostQueueSessionIdentity({
-    sessionId: activeSessionId,
-    selectedProviderId: integrations.providerContext.providerId,
-    selectedProfileId: integrations.providerContext.agentProfileId ?? null,
-    selectedCwd: cwd,
-    projects
+  const { state: hostQueue, release: hostQueueRelease, restartContinue } = useActiveSessionHostQueue({
+    activeSessionId,
+    providerContext: integrations.providerContext,
+    cwd,
+    projects,
+    refreshKey: `${session.historyWindow?.projectionKey ?? ''}:${hostQueueRefresh}`
   })
-  const { state: hostQueue, release: hostQueueRelease, restartContinue } = useSessionHostQueueWithRelease({ sessionId: activeSessionId,
-    ...hostQueueIdentity }, `${session.historyWindow?.projectionKey ?? ''}:${hostQueueRefresh}`)
   const hostQueueActions = useHostQueueActionWiring({
     state: hostQueue, sessionId: activeSessionId, refresh: () => setHostQueueRefresh((n) => n + 1),
     setInput, setSlashHidden, setComposerError, session,
