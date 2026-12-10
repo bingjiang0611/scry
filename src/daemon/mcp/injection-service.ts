@@ -1,6 +1,6 @@
 import { createHistoryGroup, createHistorySnapshotStore } from './groups/history'
-import { memoryHistoryReaderSource } from '../../main/conversation-history-reader'
 import type { HistoryReaderItem } from '../../main/conversation-history-reader'
+import { createHistorySnapshotRouter } from './history-snapshots'
 import { createSessionCredentialRegistry } from './session-credential-registry'
 import { createToolGroupRegistry } from './tool-group'
 import { resolveAgentCaller } from './agent-caller'
@@ -51,28 +51,7 @@ export async function startDaemonInjectionService(input: {
   const groups = createToolGroupRegistry()
   const snapshots = createHistorySnapshotStore()
   groups.register(createHistoryGroup(snapshots))
-  /** runIds each Provider session currently owns, so a release can drop them. */
-  const runsBySession = new Map<string, Set<string>>()
-  const keepHistory = (scope: InjectionScope): void => {
-    const history = scope.history
-    if (!history || history.items.length === 0) return
-    try {
-      snapshots.keep(history.runId, {
-        snapshotId: history.snapshotId,
-        source: memoryHistoryReaderSource(history.items)
-      })
-    } catch (error) {
-      // Counts and identifiers only: entry text never reaches the log.
-      log(`daemon.mcp-history unavailable run=${history.runId} ${error instanceof Error ? error.name : 'invalid'}`)
-      return
-    }
-    const owned = runsBySession.get(scope.providerSessionKey) ?? new Set<string>()
-    // A newer run in the same Provider session replaces the older snapshot.
-    for (const previous of owned) snapshots.drop(previous)
-    owned.clear()
-    owned.add(history.runId)
-    runsBySession.set(scope.providerSessionKey, owned)
-  }
+  const histories = createHistorySnapshotRouter(snapshots, log)
   const host: SessionInjectionHost = await startSessionInjectionHost({
     credentials,
     groups,
@@ -99,7 +78,7 @@ export async function startDaemonInjectionService(input: {
   log(`daemon.mcp-endpoint ${host.isAvailable() ? 'ready' : 'unavailable'}`)
   const service: DaemonInjectionService = {
     ensure: async (scope) => {
-      keepHistory(scope)
+      histories.keep(scope.providerSessionKey, scope.history)
       return host.ensure({
         sessionKey: scope.sessionKey,
         providerSessionKey: scope.providerSessionKey,
@@ -108,8 +87,7 @@ export async function startDaemonInjectionService(input: {
       })
     },
     releaseProviderSession: async (providerSessionKey) => {
-      for (const runId of runsBySession.get(providerSessionKey) ?? []) snapshots.drop(runId)
-      runsBySession.delete(providerSessionKey)
+      histories.release(providerSessionKey)
       return host.releaseProviderSession(providerSessionKey)
     },
     releaseSession: async (sessionKey) => host.releaseSession(sessionKey),
