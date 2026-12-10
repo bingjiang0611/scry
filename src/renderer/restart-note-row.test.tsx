@@ -14,10 +14,10 @@ describe('RestartNoteRow', () => {
     expect(renderToStaticMarkup(<RestartNoteRow state={{ ...base, offer: 'idle' }} />)).toBe('')
   })
 
-  it('says the host has not answered instead of staying silent', () => {
-    const html = renderToStaticMarkup(<RestartNoteRow state={{ ...base, offer: 'unknown' }} />)
-    expect(html).toContain(RESTART_NOTE_COPY.title)
-    expect(html).not.toContain('<button')
+  // "unknown" means the host never answered, which is not evidence that background work was
+  // cancelled. The row shows nothing rather than a claim the host never made.
+  it('stays silent when the host never answered', () => {
+    expect(renderToStaticMarkup(<RestartNoteRow state={{ ...base, offer: 'unknown' }} />)).toBe('')
   })
 
   it('shows the refusal and disables the press while it runs', () => {
