@@ -8,19 +8,9 @@ import { Button } from '../primitives/Button'
  * because the host consumes it on the press.
  */
 export function RestartNoteRow({ state }: { state: RestartContinueState }) {
-  // "unknown" is not "nothing to do": the host has not answered, so the row stays quiet rather than
-  // telling the user their background work is fine.
-  if (state.offer === 'idle' || state.offer === 'none') return null
-  if (state.offer === 'unknown') {
-    return (
-      <div className="prompt-queue motion-grow" role="status">
-        <div className="queue-title">
-          <span className="queue-title-main">{RESTART_NOTE_COPY.title}</span>
-          <span className="queue-hint">{RESTART_NOTE_COPY.hint}</span>
-        </div>
-      </div>
-    )
-  }
+  // "unknown" means the host never answered: that is not evidence background work was cancelled, so
+  // the row stays silent rather than claiming restart cost the user their tasks.
+  if (state.offer === 'idle' || state.offer === 'none' || state.offer === 'unknown') return null
   return (
     <div className="prompt-queue motion-grow" role="status" aria-label={RESTART_NOTE_COPY.label}>
       <div className="queue-title">
