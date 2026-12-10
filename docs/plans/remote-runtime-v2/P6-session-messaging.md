@@ -42,10 +42,9 @@
 ### 2.1 为什么不跟 run 走
 
 - 已加载线程状态在池层（`codex-client-pool.ts:155-161`）：第二轮直接复用，不再发 `thread/resume`（`W28-B-evidence.md:100`）。
-- 今天的注入是**进程级** `-c mcp_servers=…`（argv）+ env 头值（`codex-mcp-config.ts:88-103`、`codex-client-pool.ts:260`）；而一个 app-server 可承载多个会话的线程（`codex-client-pool.ts:332-345`），进程级配置装不下会话级凭据。
+- 今天的注入是**进程级** `-c mcp_servers=…`（argv）+ env 头值（`codex-mcp-config.ts:69-78,97`）；一个 app-server 可承载多个会话的线程（池键 `codex-client-pool.ts:228`），进程级配置装不下会话级凭据。
 - `thread/resume` 只带 `cwd`/权限/模型（`codex-protocol.ts:129-135`），不带 `mcp_servers`；即使成功也不替换线程里已有的配置。
 - 所以设计改成 `thread/start` 的线程级 `config`：round 1/2 实测已证明它被接受并真的连上（`round2/codex-reuse/report.json`）。
-- 结论：按 run 发的凭据在第二轮被 401，且没有任何回调能让 Provider 换凭据。
 - 结论：按 run 发的凭据在第二轮被 401，且没有任何回调能让 Provider 换凭据。
 
 ### 2.2 会话级凭据
@@ -54,12 +53,12 @@
 |---|---|
 | 绑定 | `{ sessionKey, providerSessionKey, providerId, groups }`，一个 Provider 会话一份 |
 | 存储 | 只存 `sha256(credential)`；原文只在签发时交给 Provider 一次 |
-| 解析 | 每次调用由服务端解析**当前活动 run**，再核对 run 的权限与跳数（§4、§8） |
+| 解析 | 每次调用由服务端解析**当前活动 run**，再核对 run 的权限与跳数（§6、§8） |
 | 过期 | 空闲 30 分钟过期；每次成功调用刷新 |
 | 撤销 | Provider 会话释放、会话归档/删除、daemon 重启、App 退出 |
 | 日志 | 凭据原文不进日志、不进 trace、不进证据文件 |
 
-round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同一凭据第二轮仍通过、解析到第二轮的 run、库里只有哈希、空闲过期、释放即撤销、重启清空（`round2/session-credential/session-credential.json`，9 项断言全过）。这是服务端语义的实验证明，不是真机两轮回合的证明，后者见 §12。
+round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同一凭据第二轮仍通过、解析到第二轮的 run、库里只有哈希、空闲过期、释放即撤销、重启清空（`round2/session-credential/session-credential.json`，10 项断言全过）。这是服务端语义的实验证明，不是真机两轮回合的证明，后者见 §12。
 
 ### 2.3 为什么不能只靠通道
 
@@ -71,7 +70,7 @@ round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同
 
 - 五个工具都在 `session` 组；`send` 与 `interrupt` 另需写权限。
 - 返回按职责给字段：读类给 `seq`（`orch_event.seq`，单调），写类给 `runId` + `delivery` + `seq`，list 给每行 `revSeq`。
-- 错误用固定 `code` + 人话 `message`：`session_not_found`、`target_not_allowed`、`permission_wider_than_caller`、`cross_provider_permission_unsupported`、`rate_limited`、`hop_limit_exceeded`、`queue_full`、`duplicate_client_request_id`、`orchestration_unavailable`、`invalid_request`。
+- 错误用固定 `code` + 人话 `message`：`session_not_found`、`target_not_allowed`、`target_workspace_mismatch`、`permission_wider_than_caller`、`cross_provider_permission_unsupported`、`rate_limited`、`hop_limit_exceeded`、`queue_full`、`duplicate_client_request_id`、`orchestration_unavailable`、`invalid_request`。
 - 读工具标 `readOnlyHint`，写工具标 `destructiveHint`。
 
 ### 3.2 逐工具
@@ -85,7 +84,7 @@ round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同
 | `scry_session_interrupt` | `sessionKey`、`runId?`、`reason?`（≤500）、`scope?`（run/session） | `runId`、`status`（interrupt_requested/no_active_run/终态）、`seq`、`cancelledRunIds?` | `session_not_found` |
 
 `mode: auto` 是**新增解析层**（`dispatchMessage` 只有四个模式）：目标空闲 → `immediate`；有活动 run 且 Provider `nativeSteer` → `steer`；否则 `queue`。
-`scope: 'session'` 清空该会话里 agent 发起、尚在排队的消息并停子任务；`session.stop_subtasks` 今天只收 peer actor（`orchestrator.ts:239`），由 P2 放开。
+`scope: 'session'` 清空该会话里 agent 发起、尚在排队的消息并停子任务；`session.stop_subtasks` 今天只收 peer actor（`orchestrator.ts:238`），由 P2 放开。
 
 ### 3.3 与 t3 逐项对照
 
@@ -94,9 +93,7 @@ round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同
 | 目标标识 | `threadId` + `environmentId` | `sessionKey` | 不同：单机，无环境链 |
 | 列表 | 项目/状态/settled/snoozed/子 agent，含 link、PR、模式 | 工作区/Provider/状态/标题 | 不同：不引入新状态，不写模型名 |
 | 读视图 | `messages`/`activity`，位置游标 | `turns`/`activity`，`seq` 游标 | 不同：`orch_event.seq` 是权威顺序 |
-| 长文本 | `itemId`+`textOffset` | 同 | 一致 |
 | 发送模式 | auto/queue/steer/restart，auto 内部解析 | 四模式同名 + 新解析层 | 一致 |
-| 发送附加 | `freshContext`、`outputSchema` | 不做 | 不同：首片只求发得进、等得到、打不断 |
 | 幂等 | `clientRequestId` 可选 | 必填 | 不同：agent 重试更频繁 |
 | 等待 | 默认 30s 上限 45s，可等委派与输出 | 默认 20s 上限 25s，边沿触发 | 不同：工具预算 30s 留 5s |
 | 打断 | `runId?` + `stop` | `scope: run\|session` | 语义一致，命名不同 |
@@ -126,19 +123,19 @@ round 2 实验把这套规则实现成实验脚本并用两轮模拟验证：同
 
 ## 5. 五个 Provider 的凭据落点
 
-通道分档（维护者已定）：argv 永远不进；第一档内存，第二档只能本用户读的环境变量或私有目录 0600 文件（Provider 会话释放即删）。
+通道分档（维护者已定）：argv 永远不进；内存优先，其次本用户可读 env 或私有 0600（释放即删）。**草案比现行更严**：Codex 异常形状 header 与 stdio `env`、Qoder 含 `tools` 的配置今天仍 inline 进 argv（`codex-mcp-config.ts:69-78`、`codex-stdio-env.ts:68-78`、`qoder-launch.ts:127-128`），B 路必须关掉。
 
 | Provider | 通道 | 档位 | 凭据怎么落到单个会话 |
 |---|---|---|---|
-| Codex | `thread/start` 的线程级 `config`（`mcp_servers.<name>.url` + `http_headers`）；今天是进程级 `-c mcp_servers=` + env 头值 | 一（内存） | 线程 = 会话：每个会话一个线程，配置随线程；同一 app-server 可承载多个会话，所以不能停在进程级 |
+| Codex | `thread/start` 的线程级 `config`（`mcp_servers.<name>.url` + `http_headers`）；今天是进程级 `-c mcp_servers=` + env 头值，异常形状仍 inline 进 argv | 一（内存） | 线程 = 会话：每个会话一个线程，配置随线程；同一 app-server 可承载多个会话，所以不能停在进程级 |
 | Antigravity | ACP `session/new` 的 `mcpServers` | 一（内存） | ACP 会话 = Provider 会话，报文随会话 |
-| Qoder | SDK 进程内 `type:'sdk'`（以后）；当前 `--mcp-config` 0600 文件 | 一 → 二 | 每个 query 一份配置；文件随进程删除 |
+| Qoder | SDK 进程内 `type:'sdk'`（以后）；当前 `--mcp-config` 0600 文件（含 `tools` 的配置今天仍走 SDK inline，凭据进 argv） | 一 → 二 | 每个 query 一份配置；文件随进程删除 |
 | Pi | `--extension <path>`（路径不是秘密）+ 环境变量 `SCRY_HISTORY_READER_*` 同款通道 | 二（env） | 扩展在进程启动时读 env；**有历史检索时进程不复用**（`pi-run.ts:67-69`），所以通道天然按会话 |
 | OpenCode | `OPENCODE_CONFIG` 指向 0600 文件 | 二（文件） | **共享 server 装不下会话级凭据**，见 §5.4 |
 
 ### 5.4 OpenCode 的共享进程问题
 
-OpenCode 的 MCP 配置写在 server 启动时的配置文件里，server 按 cwd 池化（`opencode-server.ts:354`、`:488-503`；`opencode-server-pool.ts`）。两个会话同 cwd 会共用一个 server 和一份配置，凭据无法只对一个会话有效。三个方案：
+OpenCode 的 MCP 配置写在 server 启动时的配置文件里，server 按 cwd 池化（`opencode-server.ts:354`、`:486-508`；`opencode-server-pool.ts:111-120`）。两个会话同 cwd 会共用一个 server 和一份配置，凭据无法只对一个会话有效。三个方案：
 
 | 方案 | 做法 | 代价 | 判断 |
 |---|---|---|---|
@@ -179,7 +176,7 @@ OpenCode 的 MCP 配置写在 server 启动时的配置文件里，server 按 cw
 新增一组只加一个模块，不改注入与凭据代码。
 
 ```ts
-export type ToolGroupId = 'history.read' | 'session' | (string & {})
+export type ToolGroupId = 'history.read' | 'session' | 'capabilities' | (string & {})
 export interface ToolGroupLimits { perRun: number; perMinute: number; maxConcurrent: number; timeoutMs: number }
 export interface ToolGroup {
   id: ToolGroupId
@@ -234,7 +231,7 @@ export function toolGroupsFor(input: { granted: readonly ToolGroupId[]; provider
 
 ## 12. 未解决与限制
 
-逐条原因与重跑方式在 plan 文件 §5，这里只留结论：
+逐条原因与重跑命令在 plan 文件 §1.2 与 §5，这里只留结论：
 
 - Codex 两轮真机、Antigravity 端到端、Qoder 工具加载、OpenCode 每会话 server 成本、Pi 真机复用行为，五项均未验证。
 - 前两项与 Qoder 同一原因：临时 HOME 无登录态，而规则禁止复制真实凭据；这是实现期必补的一次 L3 验证，不是设计缺口。

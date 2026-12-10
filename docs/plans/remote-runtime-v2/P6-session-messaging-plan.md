@@ -7,8 +7,8 @@
 
 | Provider | 版本 | 通道与档位 | 本轮命令 | 结果 | 证据 |
 |---|---|---|---|---|---|
-| Codex | codex-cli 0.170.0 | `thread/start` 线程级 `config`（一档：内存）；今天是进程级 `-c mcp_servers=` + env 头值，一个 app-server 可承载多会话线程，所以进程级装不下会话级凭据 | `node experiments/w31-codex-thread-mcp2.mjs <dir>` | **通道成立**：`runtimeStatus: connected`、`authStatus: bearerToken`、工具被发现、探针 8 次带 Bearer、token 不在 argv/env。**两轮真机未跑**：`thread/resume` 返回 `no rollout found for thread id`（无登录态就没有 rollout） | `round2/codex-reuse/report.json` |
-| Codex（服务端语义） | — | 会话级凭据注册表 | `node experiments/w31-session-credential.mjs <dir>` | **9 项断言全过**：同凭据第二轮仍通过、解析到第二轮 run、库里只有哈希、空闲过期、释放即撤销、重启清空、只作用于本会话 | `round2/session-credential/session-credential.json` |
+| Codex | codex-cli 0.170.0 | `thread/start` 线程级 `config`（一档：内存）；今天是进程级 `-c mcp_servers=` + env 头值，异常形状 header 与 stdio `env` 仍 inline 进 argv（B 路关掉）；一个 app-server 可承载多会话线程，所以进程级装不下会话级凭据 | `node experiments/w31-codex-thread-mcp2.mjs <dir>` | **通道成立**：`runtimeStatus: connected`、`authStatus: bearerToken`、工具被发现、探针 8 次带 Bearer、token 不在 argv/env。**两轮真机未跑**：`thread/resume` 返回 `no rollout found for thread id`（无登录态就没有 rollout） | `round2/codex-reuse/report.json` |
+| Codex（服务端语义） | — | 会话级凭据注册表 | `node experiments/w31-session-credential.mjs <dir>` | **10 项断言全过**：同凭据第二轮仍通过、解析到第二轮 run、库里只有哈希、空闲过期、释放即撤销、重启清空、只作用于本会话 | `round2/session-credential/session-credential.json` |
 | Qoder | qodercli 1.1.93 / SDK 1.0.17 | 当前 `--mcp-config` 0600 文件（二档）；以后 SDK 进程内（一档） | `qodercli --strict-mcp-config --mcp-config <file> -p "say hi"` | **只验证到 CLI 接受该参数**：没有「unknown option」，进程进入登录闸门后退出 1（`Not logged in`），探针 0 请求——MCP 初始化在登录之后。`qodercli mcp list` 不接受 `--mcp-config`，无第二个入口 | `round2/qoder/run.log`、`round2/qoder/mcp-list.log` |
 | Pi | rotom（`rotom mcp --help`） | `--extension <path>` + 环境变量（二档：env） | 读 `pi-run.ts` + `rotom mcp --help` | **通道可承载会话级凭据**：扩展是 Scry 自己打包并校验哈希的（`pi-run.ts:56-66`），env 只在本用户进程内；且**有历史检索时 `mayReuse=false`**（`:67-69`），进程天然按会话，不会跨轮复用凭据 | `round2/pi-channel.txt` |
 | OpenCode | 未安装 | `OPENCODE_CONFIG` 0600 文件（二档） | 仅代码核对（本机无 `opencode`） | **共享 server 装不下会话级凭据**：配置在 server 启动时写入、server 按 cwd 池化。方案与代价见主文档 §5.4：按会话起 server（推荐）、热重载（依赖未验证行为）、代理（不可行） | `round2/opencode-channel.txt` |
@@ -45,7 +45,7 @@ node experiments/w31-antigravity-acp.mjs ~/.local/state/scry-handoff-evidence/W3
 
 | 文件 | 改动 |
 |---|---|
-| `src/host-runtime/orchestration/orchestrator.ts` | 放开 agent actor（`:69`）、`stop_subtasks` 授权（`:239`） |
+| `src/host-runtime/orchestration/orchestrator.ts` | 放开 agent actor（`:69`）、`stop_subtasks` 授权（`:238`） |
 | `src/host-runtime/orchestration/orchestrator-commands.ts` | 新增 `session_message.grant` / `session_message.revoke` 命令与校验 |
 | `src/host-runtime/orchestration/types.ts` | agent 身份字段（providerSessionKey、hop、grantId） |
 | `src/host-runtime/orchestration/schema.ts` + `migrations.ts` | 授权表、hop/计数投影 |
@@ -62,6 +62,7 @@ node experiments/w31-antigravity-acp.mjs ~/.local/state/scry-handoff-evidence/W3
 | `src/daemon/mcp/session-credential-registry.ts`（新） | 哈希存储、解析、过期、撤销 |
 | `src/daemon/mcp/tool-group.ts`（新） | 组注册接口（主文档 §9） |
 | `src/main/providers/codex-mcp-config.ts`、`codex-run.ts`、`codex-protocol.ts` | 线程级 `config` 注入、去掉 argv/env 凭据 |
+| `src/main/providers/orchestration-injection.ts`（新） | 注入契约（§3.5）：三档通道、`dispose` 幂等 |
 | `src/main/providers/qoder-launch.ts`、`private-mcp-config.ts` | 0600 `--mcp-config` 会话级凭据与释放删除 |
 | `src/main/providers/pi-run.ts` | `--extension` + env 通道对齐会话级凭据 |
 | `src/main/providers/opencode-server.ts`、`opencode-server-pool.ts` | 按会话起 server（池键加 sessionKey） |
@@ -91,7 +92,7 @@ node experiments/w31-antigravity-acp.mjs ~/.local/state/scry-handoff-evidence/W3
 | 3 | 底座 + 凭据注册表 + 历史检索迁移（别名） | B | 只搬历史检索，行为不变 |
 | 4 | 会话组只读工具（`list`/`read`） | C | 只读，无写风险 |
 | 5 | 发送/打断/授权/上限/审计 | A + C（C 做弹窗） | 写入单独一步 |
-| 6 | 其余四个 Provider 的会话级注入 | B | 逐 Provider 可单独回滚 |
+| 6 | 其余四个 Provider 的会话级注入（含 `orchestration-injection.ts`） | B | 逐 Provider 可单独回滚 |
 | 7 | `wait` + A/B 卡片 + 一键停 | C | 依赖 5、6 的 runId 与事件 |
 
 ### 2.4 各路验收
@@ -127,8 +128,9 @@ export interface SessionMessageRequest {
 }
 
 export type SessionMessageErrorCode =
-  | 'session_not_found' | 'target_not_allowed' | 'permission_wider_than_caller'
-  | 'cross_provider_permission_unsupported' | 'rate_limited' | 'hop_limit_exceeded'
+  | 'session_not_found' | 'target_not_allowed' | 'target_workspace_mismatch'
+  | 'permission_wider_than_caller' | 'cross_provider_permission_unsupported'
+  | 'rate_limited' | 'hop_limit_exceeded'
   | 'queue_full' | 'duplicate_client_request_id' | 'orchestration_unavailable' | 'invalid_request'
 
 export type SessionMessageResult =
@@ -205,7 +207,7 @@ export function toolGroupsFor(input: { granted: readonly ToolGroupId[]; provider
 ### 3.5 注入（B 拥有，按 Provider 分支）
 
 ```ts
-// src/main/providers/orchestration-injection.ts
+// src/main/providers/orchestration-injection.ts（新）
 export type InjectionTier = 'in-memory' | 'env' | 'private-file'
 export interface OrchestrationInjection {
   tier: InjectionTier
