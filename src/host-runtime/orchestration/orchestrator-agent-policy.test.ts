@@ -329,6 +329,24 @@ describe('W32-A P2: an agent stops only the chain it started', () => {
     expect(rejectedReason(decide(command, view))).toBe('invalid_target')
   })
 
+  it('lets the local user stop the session-wide subtask set', () => {
+    const runs = [runRow(), child('child-mine', CALLER_RUN), child('child-other', 'run-other')]
+    const view = makeView({ runs })
+    const command = {
+      type: 'session.stop_subtasks',
+      commandId: 'stop-sub-user',
+      actor: 'user:local',
+      scope: 'local',
+      at: 1,
+      payloadSha256: 'x',
+      payload: { sessionKey: CALLER }
+    } as OrchestrationCommand
+    const result = decide(command, view)
+    expect(result.kind).toBe('accepted')
+    const stopped = result.kind === 'accepted' ? result.events.map((event) => event.payload.runId) : []
+    expect(stopped.sort()).toEqual(['child-mine', 'child-other'])
+  })
+
   it('accepts a run.stop on its own run', () => {
     const command = {
       type: 'run.stop',
