@@ -154,6 +154,9 @@ describe('session injection host', () => {
     hosts.push(injectionHost)
 
     expect(injectionHost.isAvailable()).toBe(false)
+    // No endpoint means no URL and no injection: the caller runs the Provider exactly as it
+    // would without the tools, which is what keeps a run completing while the base is down.
+    expect(injectionHost.url).toBeUndefined()
     expect(await injectionHost.ensure(scope)).toBeUndefined()
   })
 

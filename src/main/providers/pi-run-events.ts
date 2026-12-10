@@ -1,5 +1,6 @@
 import type { ProviderRunRequest } from './types'
 import type { TraceEvent } from '../../shared/trace'
+import { piHistoryAuthority } from './pi-history-authority'
 import { record, serialized, bounded, type JsonRecord } from './pi-shared'
 import { classifyTool, fileOpOf, mcpPayloadFailed, toolInvocation, contextCompactionOf } from '../../shared/trace'
 import { piEvent, piEventSequence } from './pi-rpc'
@@ -278,7 +279,8 @@ export function attachPiEventHandlers(ctx: PiEventHandlerContext): () => void {
       return
     }
     if (event.type !== 'extension_ui_request') return
-    if (ctx.request.historyReader && event.method === 'notify' && event.message === `scry_history_ready:${ctx.request.historyReader.snapshotId}`) {
+    const authority = piHistoryAuthority(ctx.request)
+    if (authority && event.method === 'notify' && event.message === `scry_history_ready:${authority.snapshotId}`) {
       ctx.historyReaderReady = true
       return
     }

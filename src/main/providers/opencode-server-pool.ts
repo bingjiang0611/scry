@@ -7,8 +7,10 @@ import type { OpenCodeProjectPluginAuthorization } from '../opencode-plugin-trus
 import {
   OpenCodeServerManager,
   OpenCodeProjectPluginSecurityError,
+  openCodeServerFingerprint,
   type OpenCodeServerState
 } from './opencode-server'
+import type { OrchestrationInjection } from './orchestration-injection'
 import type { AuthorizedMcpExecution } from './types'
 import {
   ProviderSessionRegistry,
@@ -42,7 +44,8 @@ export interface OpenCodeServerPool {
   serverFor(
     context: ProviderContext,
     mcpExecution?: AuthorizedMcpExecution,
-    pluginTrust?: OpenCodeProjectPluginAuthorization
+    pluginTrust?: OpenCodeProjectPluginAuthorization,
+    orchestration?: OrchestrationInjection
   ): Promise<OpenCodeServerState>
   withClient<T>(
     context: ProviderContext,
@@ -108,16 +111,20 @@ export function createOpenCodeServerPool(
     }
     void registry.settle(entry, { reusable: true, ...(idleMs === undefined ? {} : { idleMs }) })
   }
-  const managerFor = (cwd: string): OpenCodeServerManager => {
+  const managerFor = (cwd: string, orchestration?: OrchestrationInjection): OpenCodeServerManager => {
     if (disposed) throw new Error('OpenCode adapter 已关闭')
-    const existing = registry.get(cwd)
+    // W32-B: a session endpoint lives in the server's start-up config, so two sessions in
+    // one workspace cannot share a server. The session credential is the key component;
+    // without an injection the workspace key is unchanged.
+    const key = orchestration ? `${cwd}\u0000${openCodeServerFingerprint(undefined, orchestration)}` : cwd
+    const existing = registry.get(key)
     if (existing) {
       registry.begin(existing)
       return existing.value
     }
     const manager = new OpenCodeServerManager(executable, privateMcpAuthDirectory, {}, sessionStateRoot)
     ownedManagers.add(manager)
-    registry.adopt(cwd, { value: manager, sessionId: cwd, close: () => closeManager(manager) })
+    registry.adopt(key, { value: manager, sessionId: cwd, close: () => closeManager(manager) })
     return manager
   }
   let lastOkAt: number | undefined
@@ -133,12 +140,13 @@ export function createOpenCodeServerPool(
   const serverFor = async (
     context: ProviderContext,
     mcpExecution?: AuthorizedMcpExecution,
-    pluginTrust?: OpenCodeProjectPluginAuthorization
+    pluginTrust?: OpenCodeProjectPluginAuthorization,
+    orchestration?: OrchestrationInjection
   ): Promise<OpenCodeServerState> => {
     if (!context.cwd) throw new Error('OpenCode 需要工作目录')
-    const manager = managerFor(context.cwd)
+    const manager = managerFor(context.cwd, orchestration)
     try {
-      const state = await manager.ensure(context.cwd, mcpExecution, pluginTrust)
+      const state = await manager.ensure(context.cwd, mcpExecution, pluginTrust, orchestration)
       lastOkAt = Date.now()
       lastError = undefined
       return state

@@ -117,15 +117,21 @@ export interface QoderMcpLaunch {
  * The authorized MCP servers for one Qoder launch, kept off the CLI argv. The SDK
  * would serialize them into `--mcp-config <json>`; qodercli reads a value that does
  * not start with `{` as a file path (`resolveMcpConfigEntry`, 1.1.11 and 1.1.92), so
- * they go to a private file instead. The SDK's `buildCliMcpServers` passes a config
- * through unchanged unless it has `tools`, which it rewrites into `toolOverrides` and
- * `--settings` permission rules; Scry cannot reproduce that exactly, so such a launch
- * keeps the SDK's inline form, and its argv exposure, rather than change behaviour.
+ * they go to a private file instead.
+ *
+ * W32-B closed the last inline route. The SDK's `buildCliMcpServers` passes a config
+ * through unchanged unless it has `tools`, which it rewrites into `toolOverrides` plus
+ * `--settings` permission rules. Scry cannot reproduce that rewrite exactly, and the
+ * only remaining way to keep it was the inline argv form, where the same config's
+ * headers land on a command line every local user can read. Such a launch is now
+ * refused with the server named, instead of leaking or silently changing which tools
+ * load.
  */
 export function qoderMcpLaunch(execution?: AuthorizedMcpExecution): QoderMcpLaunch {
   const servers = authorizedMcpServers(execution)
-  if (Object.values(servers).some((config) => Object.hasOwn(config, 'tools'))) {
-    return { options: { mcpServers: servers }, dispose: () => {} }
+  const withTools = Object.entries(servers).find(([, config]) => Object.hasOwn(config, 'tools'))
+  if (withTools) {
+    throw new Error(`MCP 服务 ${withTools[0]} 的 tools 配置需要 SDK 重写工具覆盖与权限规则，Scry 不能如实放进命令行；请移除 tools 后重试`)
   }
   const file = writePrivateMcpConfig(servers)
   return file

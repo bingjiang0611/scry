@@ -1,6 +1,7 @@
 import type { ProviderRunRequest, ProviderRunResult } from './types'
 import type { PiAgentProfile } from '../pi-agent-profiles'
 import type { TraceEvent } from '../../shared/trace'
+import { piHistoryAuthority } from './pi-history-authority'
 import { classifyRunTermination } from '../../shared/runtime'
 import { piRuntimeCopy } from '../../shared/constants/copy'
 import { AgentRuntimeError } from '../run-outcome'
@@ -86,8 +87,9 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
     if (ctx.request.effort && (modelChanged || ctx.request.effort !== initialState.thinkingLevel)) {
       await ctx.rpc.send({ type: 'set_thinking_level', level: ctx.request.effort })
     }
-    if (ctx.request.historyReader) {
-      const command = `scry_history_ready_${ctx.request.historyReader.snapshotId.replaceAll('-', '')}`
+    const authority = piHistoryAuthority(ctx.request)
+    if (authority) {
+      const command = `scry_history_ready_${authority.snapshotId.replaceAll('-', '')}`
       const commands = record((await ctx.rpc.send({ type: 'get_commands' })).data).commands
       // An unknown slash command could become a model prompt. Require the exact
       // run-scoped extension command before invoking this read-only control.

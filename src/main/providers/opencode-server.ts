@@ -3,6 +3,7 @@ import { constants as fsConstants, existsSync, type Stats } from 'node:fs'
 import { chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
+import type { OrchestrationInjection } from './orchestration-injection'
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -870,16 +871,32 @@ export async function writeOpenCodePluginSnapshots(
   return snapshots
 }
 
+/**
+ * W32-B: OpenCode reads its MCP servers once, at server start, so the session endpoint
+ * is written into the same 0600 config and the pool keeps one server per session.
+ */
+export function openCodeServerFingerprint(
+  mcpExecution: AuthorizedMcpExecution | undefined,
+  orchestration?: OrchestrationInjection
+): string {
+  const base = mcpExecution?.fingerprint ?? 'none'
+  return orchestration ? `${base}\u0000${createHash('sha256').update(orchestration.credential).digest('hex')}` : base
+}
+
 export function openCodeSafeConfig(
   execution: AuthorizedMcpExecution | undefined,
   projection: OpenCodeProjectProjection,
   observerPluginPath: string,
-  pluginSnapshots: string[] = []
+  pluginSnapshots: string[] = [],
+  orchestration?: OrchestrationInjection
 ): Record<string, unknown> {
   if (!isAbsolute(observerPluginPath)) throw new Error('Scry OpenCode observer plugin 必须使用绝对路径')
   if (pluginSnapshots.some((path) => !isAbsolute(path))) throw new Error('Scry OpenCode plugin 快照必须使用绝对路径')
   return {
-    mcp: openCodeMcpConfig(execution),
+    mcp: {
+      ...openCodeMcpConfig(execution),
+      ...(orchestration ? orchestration.configFragment().mcp as Record<string, Record<string, unknown>> : {})
+    },
     ...(projection.instructions.length > 0 ? { instructions: projection.instructions } : {}),
     ...(projection.skillRoot ? { skills: { paths: [projection.skillRoot] } } : {}),
     plugin: [pathToFileURL(observerPluginPath).href, ...pluginSnapshots.map((path) => pathToFileURL(path).href)]
@@ -1022,7 +1039,8 @@ export class OpenCodeServerManager {
   async ensure(
     cwd: string,
     mcpExecution?: AuthorizedMcpExecution,
-    pluginTrust?: OpenCodeProjectPluginAuthorization
+    pluginTrust?: OpenCodeProjectPluginAuthorization,
+    orchestration?: OrchestrationInjection
   ): Promise<OpenCodeServerState> {
     const requestedGeneration = this.startGeneration
     const projection = await readOpenCodeProjectProjection(cwd)
@@ -1031,7 +1049,7 @@ export class OpenCodeServerManager {
       pluginTrust.cwd !== projection.cwd || pluginTrust.fingerprint !== projection.pluginFingerprint
     )) throw pluginSecurityError('OpenCode 项目 plugin 授权已失效，拒绝启动')
     const pluginFingerprint = pluginTrust?.fingerprint ?? 'none'
-    const mcpFingerprint = mcpExecution?.fingerprint ?? 'none'
+    const mcpFingerprint = openCodeServerFingerprint(mcpExecution, orchestration)
     if (
       this.active?.cwd === projection.cwd
       && this.active.mcpFingerprint === mcpFingerprint
@@ -1056,7 +1074,7 @@ export class OpenCodeServerManager {
     const generation = this.startGeneration
     const starting = closing.then(() => {
       if (generation !== this.startGeneration) throw new Error('OpenCode server 启动已取消')
-      return this.start(projection, generation, mcpExecution, pluginTrust)
+      return this.start(projection, generation, mcpExecution, pluginTrust, orchestration)
     })
     this.starting = starting
     try {
@@ -1082,7 +1100,8 @@ export class OpenCodeServerManager {
     projection: OpenCodeProjectProjection,
     generation: number,
     mcpExecution?: AuthorizedMcpExecution,
-    pluginTrust?: OpenCodeProjectPluginAuthorization
+    pluginTrust?: OpenCodeProjectPluginAuthorization,
+    orchestration?: OrchestrationInjection
   ): Promise<OpenCodeServerState> {
     const cwd = projection.cwd
     await assertOpenCodeProjectProjection(projection)
@@ -1135,7 +1154,7 @@ export class OpenCodeServerManager {
       const pluginSnapshots = await writeOpenCodePluginSnapshots(this.hookConfigDir, projection, pluginTrust)
       await writeFile(
         isolatedConfigPath,
-        JSON.stringify(openCodeSafeConfig(mcpExecution, projection, observerPluginPath, pluginSnapshots)),
+        JSON.stringify(openCodeSafeConfig(mcpExecution, projection, observerPluginPath, pluginSnapshots, orchestration)),
         { mode: 0o600 }
       )
       await assertOpenCodeProjectProjection(projection)
@@ -1219,7 +1238,7 @@ export class OpenCodeServerManager {
       this.pendingDispatcher = dispatcher
       const state = {
         cwd,
-        mcpFingerprint: mcpExecution?.fingerprint ?? 'none',
+        mcpFingerprint: openCodeServerFingerprint(mcpExecution, orchestration),
         projectFingerprint: projection.fingerprint,
         projectContentFingerprint: projection.contentFingerprint,
         projectPluginFingerprint: pluginTrust?.fingerprint ?? 'none',
