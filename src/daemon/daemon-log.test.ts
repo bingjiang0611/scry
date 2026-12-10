@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { daemonLogPath, precreateDaemonLog, rotateDaemonLog } from './daemon-log'
+import { createDaemonLogSink, daemonLogPath, precreateDaemonLog, rotateDaemonLog } from './daemon-log'
 
 const roots: string[] = []
 const root = (): string => { const value = mkdtempSync(join(tmpdir(), 'scry-daemon-log-')); roots.push(value); return value }
@@ -39,6 +39,19 @@ describe('daemon log', () => {
     expect(readFileSync(`${path}.2`, 'utf8')).toContain('round 4')
     expect(readFileSync(`${path}.3`, 'utf8')).toContain('round 3')
     expect(existsSync(`${path}.4`)).toBe(false)
+  })
+
+  it('appends one line per call to the launcher log the daemon writes to', () => {
+    const userData = root()
+    const path = precreateDaemonLog(userData)
+    writeFileSync(path, 'earlier line\n', { flag: 'a' })
+    const sink = createDaemonLogSink(userData)
+    sink('daemon.mcp-call run=remote-run-a session=s provider=codex')
+    sink('daemon.mcp-endpoint ready')
+    expect(readFileSync(path, 'utf8')).toBe(
+      'earlier line\ndaemon.mcp-call run=remote-run-a session=s provider=codex\ndaemon.mcp-endpoint ready\n'
+    )
+    expect(statSync(path).mode & 0o777).toBe(0o600)
   })
 
   it('leaves a log under the limit alone', () => {
