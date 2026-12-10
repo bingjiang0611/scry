@@ -19,6 +19,7 @@ import { handleRunCompletion } from './run-completion'
 import { handleRunFailure } from './run-failure'
 import { storageUserDataDir } from '../storage-paths'
 import type { RunHost } from './run-host'
+import { orchestrationFor } from '../../daemon/mcp/injection-service'
 
 
 export async function startRun(
@@ -136,7 +137,15 @@ export async function startRun(
         emit
       )
       const interruptedState = { value: options.stopSignal?.aborted === true }
+      // W32-B: the endpoint hands this Provider session its tools. Absent means the endpoint is
+      // off, which never blocks the run.
+      const orchestration = await orchestrationFor({
+        sessionKey: scopedSessionKey(resume ?? runId),
+        providerSessionKey: providerSessionKey(providerId, cwd ?? '', resume ?? runId, agentProfileId),
+        providerId
+      })
       const runtimeStartup = await startRunProviderAndRegister({
+        ...(orchestration ? { orchestration } : {}),
         options,
         providerId,
         runtimeProvider,
