@@ -1,0 +1,327 @@
+import {
+  SESSION_MESSAGING_LIMITS,
+  SESSION_MESSAGING_LIMIT_WINDOWS_MS,
+  type SessionMessageLimitKind
+} from '../../shared/session-messaging-limits'
+import { agentPermissionRank, isAgentPermissionMode, isPermissionModeWithin, type AgentPermissionMode } from '../../shared/runtime-types'
+import type { OrchestrationCommand } from './orchestrator-commands'
+import {
+  acceptDecision,
+  makeEffect,
+  makeEvent,
+  retryableReject,
+  type DecisionResult,
+  type OrchestratorReadView
+} from './orchestrator-handlers'
+import { isTerminalRunLifecycle } from './run-transitions'
+import {
+  isAgentActor,
+  type AgentCommandIdentity,
+  type PendingOrchestrationEvent,
+  type PendingOutboxEffect,
+  type RunProjectionRow,
+  type SessionMessageLimitIncrement
+} from './types'
+
+export interface AgentSendPlan {
+  hop: number
+  counters: SessionMessageLimitIncrement[]
+}
+
+/** The accepted send's ceiling rows, emitted as one event so the projection writes them together. */
+export function agentSentEvent(
+  cmd: OrchestrationCommand,
+  index: number,
+  payload: { runId: string; sessionKey: string | null },
+  plan: AgentSendPlan
+): PendingOrchestrationEvent {
+  return makeEvent(cmd, index, {
+    type: 'session_message.sent',
+    stream: 'session_message',
+    sessionKey: payload.sessionKey,
+    runId: payload.runId,
+    payload: {
+      runId: payload.runId,
+      targetSessionKey: payload.sessionKey,
+      hop: plan.hop,
+      grantId: cmd.agent?.grantId ?? null,
+      counters: plan.counters
+    }
+  })
+}
+
+export type AgentDecision =
+  | { kind: 'none' }
+  | { kind: 'decide'; result: DecisionResult }
+  | { kind: 'allow'; send?: AgentSendPlan }
+
+const IDENTITY_FIELDS = ['sessionKey', 'providerSessionKey', 'runId', 'grantId', 'workspaceKey'] as const
+
+/** A rejected agent command keeps a receipt, so the reason and the observed count stay auditable. */
+function agentReject(
+  cmd: OrchestrationCommand,
+  reason: 'agent_identity_incomplete' | 'target_workspace_mismatch' | 'permission_wider_than_caller' | 'cross_provider_permission_unsupported' | 'session_message_not_granted' | 'hop_limit_exceeded' | 'invalid_target' | 'agent_run_not_active' | 'rate_limited' | 'queue_full' | 'agent_commands_unsupported',
+  code: string,
+  message: string,
+  sticky: boolean,
+  extra: Record<string, unknown> = {}
+): AgentDecision {
+  return {
+    kind: 'decide',
+    result: {
+      kind: 'rejected',
+      reason,
+      sticky,
+      writeReceipt: true,
+      result: { commandId: cmd.commandId, code, message, ...extra }
+    }
+  }
+}
+
+function identityProblem(identity: AgentCommandIdentity | undefined): string | null {
+  if (!identity) return 'no_identity'
+  for (const field of IDENTITY_FIELDS) {
+    const value = identity[field]
+    if (typeof value !== 'string' || value.length === 0) return `missing_${field}`
+  }
+  if (!Number.isSafeInteger(identity.hop) || identity.hop < 0) return 'invalid_hop'
+  return null
+}
+
+function runPermissionMode(run: RunProjectionRow | undefined): AgentPermissionMode {
+  return isAgentPermissionMode(run?.permissionMode) ? run.permissionMode : 'default'
+}
+
+function isDescendantOf(view: OrchestratorReadView, ancestorRunId: string, candidateRunId: string): boolean {
+  let current = view.getRun(candidateRunId)
+  for (let depth = 0; current && depth < 32; depth += 1) {
+    if (current.runId === ancestorRunId) return true
+    if (!current.parentRunId) return false
+    current = view.getRun(current.parentRunId)
+  }
+  return false
+}
+
+/** The grant is the only authority an agent has, and it is checked on every command. */
+function grantProblem(
+  view: OrchestratorReadView,
+  identity: AgentCommandIdentity,
+  targetSessionKey: string | null
+): 'not_granted' | null {
+  const grant = view.getGrant?.(identity.grantId) ?? (targetSessionKey ? view.findActiveGrant?.(identity.sessionKey, targetSessionKey) : undefined)
+  if (!grant || grant.revokedAt !== null) return 'not_granted'
+  if (grant.grantId !== identity.grantId) return 'not_granted'
+  if (grant.callerSessionKey !== identity.sessionKey) return 'not_granted'
+  if (targetSessionKey && grant.targetSessionKey !== targetSessionKey) return 'not_granted'
+  return null
+}
+
+function limitCheck(
+  view: OrchestratorReadView,
+  cmd: OrchestrationCommand,
+  kind: SessionMessageLimitKind,
+  scopeKey: string,
+  windowStart: number,
+  limit: number
+): AgentDecision | null {
+  const observed = view.getLimitCount?.(kind, scopeKey, windowStart) ?? 0
+  if (observed + 1 > limit) {
+    return agentReject(cmd, 'rate_limited', 'rate_limited', `已达到 ${kind} 上限（${observed}/${limit}）`, false, {
+      kind,
+      scopeKey,
+      observed,
+      limit
+    })
+  }
+  return null
+}
+
+function decideSend(
+  cmd: Extract<OrchestrationCommand, { type: 'run.submit' }>,
+  view: OrchestratorReadView,
+  identity: AgentCommandIdentity,
+  callerRun: RunProjectionRow
+): AgentDecision {
+  const p = cmd.payload
+  const targetSessionKey = p.sessionKey
+  if (!targetSessionKey) {
+    return agentReject(cmd, 'invalid_target', 'session_not_found', '目标会话不存在', true)
+  }
+  const target = view.getSession(targetSessionKey)
+  if (!target) {
+    return agentReject(cmd, 'invalid_target', 'session_not_found', '目标会话不存在', true)
+  }
+  if (target.archivedAt !== null) {
+    return agentReject(cmd, 'invalid_target', 'target_not_allowed', '目标会话已归档', true)
+  }
+  const targetWorkspaceKey = p.workspaceKey ?? target.cwd ?? ''
+  const workspaceMatches =
+    identity.workspaceKey.length > 0 && targetWorkspaceKey.length > 0
+      ? identity.workspaceKey === targetWorkspaceKey
+      : Boolean(callerRun.cwd) && callerRun.cwd === target.cwd
+  if (!workspaceMatches) {
+    return agentReject(cmd, 'target_workspace_mismatch', 'target_workspace_mismatch', '目标会话不在同一工作区', true)
+  }
+
+  const callerMode = runPermissionMode(callerRun)
+  const requestedMode = isAgentPermissionMode(p.permissionMode) ? p.permissionMode : 'default'
+  if (!isPermissionModeWithin(callerMode, requestedMode)) {
+    return agentReject(
+      cmd,
+      'permission_wider_than_caller',
+      'permission_wider_than_caller',
+      `目标权限档位 "${requestedMode}" 高于发起方 "${callerMode}"`,
+      true,
+      { callerMode, requestedMode }
+    )
+  }
+  const crossProvider = Boolean(callerRun.provider && target.provider && callerRun.provider !== target.provider)
+  if (crossProvider && agentPermissionRank(requestedMode) > 0) {
+    return agentReject(
+      cmd,
+      'cross_provider_permission_unsupported',
+      'cross_provider_permission_unsupported',
+      '跨 Provider 发消息只能使用最低权限档位',
+      true,
+      { callerMode, requestedMode, provider: callerRun.provider, targetProvider: target.provider }
+    )
+  }
+
+  const hop = p.hop ?? identity.hop + 1
+  if (hop !== identity.hop + 1) {
+    return agentReject(cmd, 'agent_identity_incomplete', 'invalid_request', '跳数与信封不一致', true)
+  }
+  if (hop > SESSION_MESSAGING_LIMITS.maxHop) {
+    return agentReject(cmd, 'hop_limit_exceeded', 'hop_limit_exceeded', `跳数 ${hop} 超过上限 ${SESSION_MESSAGING_LIMITS.maxHop}`, true, {
+      hop,
+      limit: SESSION_MESSAGING_LIMITS.maxHop
+    })
+  }
+
+  const pairWindow = Math.floor(cmd.at / SESSION_MESSAGING_LIMIT_WINDOWS_MS.perPair) * SESSION_MESSAGING_LIMIT_WINDOWS_MS.perPair
+  const workspaceWindow =
+    Math.floor(cmd.at / SESSION_MESSAGING_LIMIT_WINDOWS_MS.perWorkspace) * SESSION_MESSAGING_LIMIT_WINDOWS_MS.perWorkspace
+  const counters: SessionMessageLimitIncrement[] = [
+    {
+      kind: 'per_pair_per_minute',
+      scopeKey: `${identity.sessionKey}>${targetSessionKey}`,
+      windowStart: pairWindow,
+      limit: SESSION_MESSAGING_LIMITS.perPairPerMinute
+    },
+    {
+      kind: 'per_caller_run',
+      scopeKey: identity.runId,
+      windowStart: 0,
+      limit: SESSION_MESSAGING_LIMITS.perCallerRun
+    },
+    {
+      kind: 'per_workspace_per_ten_minutes',
+      scopeKey: identity.workspaceKey,
+      windowStart: workspaceWindow,
+      limit: SESSION_MESSAGING_LIMITS.perWorkspacePerTenMinutes
+    }
+  ]
+  for (const counter of counters) {
+    const decision = limitCheck(view, cmd, counter.kind, counter.scopeKey, counter.windowStart, counter.limit)
+    if (decision) return decision
+  }
+  if (p.claimMode === 'queued') {
+    const queued = view.listQueuedRuns?.(targetSessionKey).length ?? 0
+    if (queued >= SESSION_MESSAGING_LIMITS.queuedPerTarget) {
+      return agentReject(
+        cmd,
+        'queue_full',
+        'queue_full',
+        `目标会话排队已满（${queued}/${SESSION_MESSAGING_LIMITS.queuedPerTarget}）`,
+        false,
+        { observed: queued, limit: SESSION_MESSAGING_LIMITS.queuedPerTarget }
+      )
+    }
+  }
+  return { kind: 'allow', send: { hop, counters } }
+}
+
+function decideSessionStopSubtasks(
+  cmd: Extract<OrchestrationCommand, { type: 'session.stop_subtasks' }>,
+  view: OrchestratorReadView,
+  identity: AgentCommandIdentity
+): AgentDecision {
+  if (cmd.payload.sessionKey !== identity.sessionKey) {
+    return agentReject(cmd, 'invalid_target', 'target_not_allowed', '只能停止自己会话里的子任务', true)
+  }
+  const children = view
+    .listNonTerminalChildRunsBySession(cmd.payload.sessionKey)
+    .filter((child) => isDescendantOf(view, identity.runId, child.runId))
+  const events: PendingOrchestrationEvent[] = []
+  const effects: PendingOutboxEffect[] = []
+  for (const child of children) {
+    events.push(
+      makeEvent(cmd, events.length, {
+        type: 'run.stop_requested',
+        stream: `run:${child.runId}`,
+        sessionKey: child.sessionKey,
+        runId: child.runId,
+        cwd: child.cwd,
+        payload: { runId: child.runId, cascadeRoot: child.parentRunId ?? identity.runId }
+      })
+    )
+    effects.push(
+      makeEffect(cmd, effects.length, {
+        kind: 'provider.run.stop',
+        runId: child.runId,
+        payload: { runId: child.runId },
+        state: 'pending'
+      })
+    )
+  }
+  return {
+    kind: 'decide',
+    result: acceptDecision(cmd, events, effects, {
+      sessionKey: cmd.payload.sessionKey,
+      stoppedCount: events.length
+    })
+  }
+}
+
+/**
+ * W32-A P1: the only agent commands the orchestrator accepts, and the proof each one needs. Every
+ * refusal carries a receipt, so an agent's rejected attempt is auditable instead of silent.
+ */
+export function decideAgentActor(cmd: OrchestrationCommand, view: OrchestratorReadView): AgentDecision {
+  if (!isAgentActor(cmd.actor)) return { kind: 'none' }
+  const identity = cmd.agent
+  // An agent command with no identity at all is the pre-W32-A shape: refuse it the same retryable
+  // way as before. A command that claims an identity but omits a field is a distinct, sticky refusal.
+  if (!identity) return { kind: 'decide', result: retryableReject('agent_commands_unsupported') }
+  const problem = identityProblem(identity)
+  if (problem) {
+    return agentReject(cmd, 'agent_identity_incomplete', 'invalid_request', `agent 身份不完整：${problem}`, true, {
+      problem
+    })
+  }
+  const callerRun = view.getRun(identity.runId)
+  if (!callerRun || callerRun.sessionKey !== identity.sessionKey || isTerminalRunLifecycle(callerRun.lifecycle)) {
+    return agentReject(cmd, 'agent_run_not_active', 'invalid_request', '发起 run 已结束或不属于该会话', false)
+  }
+  const targetSessionKey = cmd.type === 'run.submit' ? cmd.payload.sessionKey : null
+  if (grantProblem(view, identity, targetSessionKey)) {
+    return agentReject(cmd, 'session_message_not_granted', 'target_not_allowed', '没有到目标会话的有效授权', true)
+  }
+
+  switch (cmd.type) {
+    case 'run.submit':
+      return decideSend(cmd, view, identity, callerRun)
+    case 'run.stop': {
+      if (!isDescendantOf(view, identity.runId, cmd.payload.runId)) {
+        return agentReject(cmd, 'invalid_target', 'target_not_allowed', '只能停止自己这条链上的 run', true)
+      }
+      return { kind: 'allow' }
+    }
+    case 'session.stop_subtasks':
+      return decideSessionStopSubtasks(cmd, view, identity)
+    case 'turn.record_delivery':
+      return { kind: 'allow' }
+    default:
+      return { kind: 'decide', result: retryableReject('agent_commands_unsupported') }
+  }
+}

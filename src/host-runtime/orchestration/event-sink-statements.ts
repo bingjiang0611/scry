@@ -24,6 +24,9 @@ export interface EventSinkStatements {
   activeRunCount: Database.Statement
   listNonTerminalChildRuns: Database.Statement
   listNonTerminalChildRunsBySession: Database.Statement
+  readGrant: Database.Statement
+  findActiveGrant: Database.Statement
+  readLimitCount: Database.Statement
 }
 
 export function prepareEventSinkStatements(db: Database.Database): EventSinkStatements {
@@ -102,6 +105,16 @@ export function prepareEventSinkStatements(db: Database.Database): EventSinkStat
       `SELECT * FROM orch_p_run
        WHERE session_key = ? AND parent_run_id IS NOT NULL
          AND lifecycle NOT IN ${TERMINAL_LIFECYCLE_SQL}`
+    ),
+    readGrant: db.prepare('SELECT * FROM orch_p_session_message_grant WHERE grant_id = ?'),
+    findActiveGrant: db.prepare(
+      `SELECT * FROM orch_p_session_message_grant
+       WHERE caller_session_key = ? AND target_session_key = ? AND revoked_at IS NULL
+       ORDER BY created_at DESC LIMIT 1`
+    ),
+    readLimitCount: db.prepare(
+      `SELECT COALESCE(SUM(count), 0) AS count FROM orch_p_session_message_counter
+       WHERE kind = ? AND scope_key = ? AND window_start >= ?`
     )
   }
 }
