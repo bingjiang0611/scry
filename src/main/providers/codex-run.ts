@@ -3,6 +3,7 @@ import {
   type AgentSteerResult
 } from '../../shared/runtime'
 import { HISTORY_READER_SERVER, HISTORY_READER_TOOL, type HistoryReaderConnection } from '../conversation-history-reader'
+import { ORCHESTRATION_SERVER_NAME, type OrchestrationInjection } from './orchestration-injection'
 import type { CodexHookTrustGrant } from '../codex-hook-trust'
 import type { CodexAppServerClient, CodexNotificationEnvelope } from './codex-app-server'
 import { CodexAppServerResponseError } from './codex-app-server'
@@ -47,14 +48,16 @@ export interface CodexRunDeps {
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => Promise<T>
   getClient: (
     cwd?: string,
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => CodexAppServerClient
   shutdownClient: (client: CodexAppServerClient) => Promise<void>
   scheduleClientShutdown: (client: CodexAppServerClient) => void
@@ -214,7 +217,8 @@ export function createCodexRun(deps: CodexRunDeps) {
           runRequest.codexHookTrust,
           runRequest.mcpExecution,
           runRequest.expectedContinuationKey,
-          runRequest.historyReader
+          runRequest.historyReader,
+          runRequest.orchestration
         )
         activeClient = appServer
         clientActivity.set(appServer, (clientActivity.get(appServer) ?? 0) + 1)
@@ -255,7 +259,8 @@ export function createCodexRun(deps: CodexRunDeps) {
           ...(runRequest.resume ? { resume: runRequest.resume } : {}),
           cwd: runRequest.cwd,
           ...(runRequest.model ? { modelId: runRequest.model.id } : {}),
-          access
+          access,
+          ...(runRequest.orchestration ? { threadConfig: { mcp_servers: runRequest.orchestration.serverConfig() } } : {})
         })
         const thread = loadedHere
           ? undefined
@@ -266,18 +271,27 @@ export function createCodexRun(deps: CodexRunDeps) {
               runRequest.codexHookTrust,
               runRequest.mcpExecution,
               runRequest.expectedContinuationKey,
-              runRequest.historyReader
+              runRequest.historyReader,
+              runRequest.orchestration
             )
         state.externalSessionId = thread ? thread.thread.id : runRequest.resume!
         // C1: this client now carries a named thread; the pool reports it as the session's native id.
         noteLoadedThread(appServer, state.externalSessionId)
         onNativeThread?.(appServer, state.externalSessionId)
         history.verifySession(state.externalSessionId)
-        if (runRequest.historyReader) {
+        // History is part of the input, so a Codex thread that cannot serve it must not receive
+        // the prompt. With a session injection the reader and every other tool come from the
+        // base endpoint under one server name, and the tools are listed by the granted groups.
+        const servedName = runRequest.orchestration ? ORCHESTRATION_SERVER_NAME : HISTORY_READER_SERVER
+        if (runRequest.orchestration || runRequest.historyReader) {
           const statuses = codexMcpStatus(await appServer.request('mcpServerStatus/list', { threadId: state.externalSessionId, detail: 'full' }))
-          const reader = statuses.find(server => server.name === HISTORY_READER_SERVER)
-          if (!reader?.toolNames?.includes(HISTORY_READER_TOOL) || reader.status === 'failed' || reader.status === 'needs-auth') {
-            throw new Error('Codex 未确认历史检索工具可用，输入未投递')
+          const served = statuses.find(server => server.name === servedName)
+          const requiredTool = runRequest.orchestration ? undefined : HISTORY_READER_TOOL
+          if (!served || served.status === 'failed' || served.status === 'needs-auth' ||
+            (requiredTool !== undefined && !served.toolNames?.includes(requiredTool))) {
+            throw new Error(runRequest.orchestration
+              ? 'Codex 未确认会话工具可用，输入未投递'
+              : 'Codex 未确认历史检索工具可用，输入未投递')
           }
         }
         // A thread this process already loaded does not answer with its metadata again; the turn

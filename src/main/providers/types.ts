@@ -129,6 +129,8 @@ export interface ProviderRunRequest {
   historicalContext?: ProviderHistoricalContext
   /** Main-owned, run-scoped retrieval authority; never accepted from renderer input. */
   historyReader?: import('../conversation-history-reader').HistoryReaderConnection
+  /** Session-scoped base-server tools; absent when the endpoint is unavailable. */
+  orchestration?: import('./orchestration-injection').OrchestrationInjection
   historyBudget?: Pick<import('../conversation-handoff-budget').HandoffBudgetInput, 'contextUsage' | 'modelContextWindow'>
   /** Main opt-in for native receipts on first / history-free inputs as well. */
   trackInputReceipt?: true

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { historyReaderEnvironment, type HistoryReaderConnection } from '../conversation-history-reader'
+import type { OrchestrationInjection } from './orchestration-injection'
 import { resolveRuntimeCliBin, runtimeCliEnv } from '../claude-locate'
 import type { CodexHookTrustGrant } from '../codex-hook-trust'
 import { CodexAppServerClient } from './codex-app-server'
@@ -44,7 +45,8 @@ export interface CodexClientPool {
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => CodexAppServerClient
   shutdownClient: (client: CodexAppServerClient) => Promise<void>
   scheduleClientShutdown: (client: CodexAppServerClient) => void
@@ -55,7 +57,8 @@ export interface CodexClientPool {
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => Promise<T>
   readonly clientActivity: Map<CodexAppServerClient, number>
   readonly clientActiveRuns: Map<CodexAppServerClient, number>
@@ -203,7 +206,8 @@ const getClient = (
   hookTrust: CodexHookTrustGrant[] = [],
   mcpExecution?: AuthorizedMcpExecution,
   expectedContinuationKey?: string,
-  historyReader?: HistoryReaderConnection
+  historyReader?: HistoryReaderConnection,
+  orchestration?: OrchestrationInjection
 ): CodexAppServerClient => {
   const trustedHooks = [...hookTrust].sort((left, right) => left.key.localeCompare(right.key))
   const trustKey = trustedHooks.map((hook) => `${hook.key}\0${hook.currentHash}`).join('\n')
@@ -224,8 +228,13 @@ const getClient = (
       throw new ContinuationIdentityUnavailable('Codex 接续身份已变化，请重新预览')
     }
   }
-  const readerKey = historyReader ? createHash('sha256').update(JSON.stringify(historyReader)).digest('hex') : 'none'
-  const key = `${cwd ?? ''}\0${trustKey}\0${mcpExecution?.fingerprint ?? 'none'}\0${identity}\0${readerKey}`
+  // W32-B: the orchestration credential belongs to the Provider session, so it is the key's
+  // session component; a per-run reader would open a new app-server every turn and is only the
+  // legacy fallback for a run without a session injection.
+  const sessionKey = orchestration
+    ? createHash('sha256').update(orchestration.credential).digest('hex')
+    : historyReader ? createHash('sha256').update(JSON.stringify(historyReader)).digest('hex') : 'none'
+  const key = `${cwd ?? ''}\0${trustKey}\0${mcpExecution?.fingerprint ?? 'none'}\0${identity}\0${sessionKey}`
   const existing = registry.get(key)
   if (existing) {
     registry.begin(existing)
@@ -257,7 +266,7 @@ const getClient = (
         `${JSON.stringify(hook.key)}={trusted_hash=${JSON.stringify(hook.currentHash)}}`
       ).join(',')}}}`]
     : []
-  const mcp = codexMcpConfig(mcpExecution, historyReader)
+  const mcp = codexMcpConfig(mcpExecution, orchestration ? undefined : historyReader)
   const args = [
     ...projectTrustArgs,
     ...hookTrustArgs,
@@ -270,7 +279,12 @@ const getClient = (
       command: path,
       args,
       cwd,
-      env: { ...(historyReader ? historyReaderEnvironment(env) : env), CODEX_HOME: privateHome.path, ...(historyReader ? { SCRY_HISTORY_READER_TOKEN: historyReader.token } : {}), ...mcp.env }
+      env: {
+        ...(orchestration ? env : historyReader ? historyReaderEnvironment(env) : env),
+        CODEX_HOME: privateHome.path,
+        ...(orchestration || !historyReader ? {} : { SCRY_HISTORY_READER_TOKEN: historyReader.token }),
+        ...mcp.env
+      }
     })
   } catch (error) {
     mcp.dispose?.()
@@ -289,9 +303,10 @@ const request = async <T>(
   hookTrust: CodexHookTrustGrant[] = [],
   mcpExecution?: AuthorizedMcpExecution,
   expectedContinuationKey?: string,
-  historyReader?: HistoryReaderConnection
+  historyReader?: HistoryReaderConnection,
+  orchestration?: OrchestrationInjection
 ): Promise<T> => {
-  const client = getClient(cwd, hookTrust, mcpExecution, expectedContinuationKey, historyReader)
+  const client = getClient(cwd, hookTrust, mcpExecution, expectedContinuationKey, historyReader, orchestration)
   clientActivity.set(client, (clientActivity.get(client) ?? 0) + 1)
   try {
     const result = await client.request<T>(method, params)
