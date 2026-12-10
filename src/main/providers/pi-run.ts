@@ -19,7 +19,7 @@ import type { PiRunState } from './pi-types'
 import { attachPiEventHandlers } from './pi-run-events'
 import { runPiAgentSuccess } from './pi-run-success'
 import { piRpcArgs } from './pi-catalog'
-import { piHistoryAuthority, piMayReuse } from './pi-history-authority'
+import { piExtensionEnv, piHistoryAuthority, piMayReuse } from './pi-history-authority'
 import type { UsageAggregate } from './pi-usage'
 import type { PiRunDiagnosticPhase } from './pi-run-diagnostics'
 
@@ -62,18 +62,8 @@ export async function runPiAgent(
       await fileDigest(historyExtensionPath) !== PI_HISTORY_EXTENSION_SHA256) throw new Error('Pi 历史检索扩展身份不匹配，输入未投递')
     if (request.resume) await rotomPool?.invalidate({ providerId: 'pi', cwd: request.cwd, agentProfileId: profile.id, externalSessionId: request.resume })
     args.push('--extension', await realpathAsync(historyExtensionPath))
-    if (request.orchestration) {
-      launchEnv.SCRY_MCP_URL = request.orchestration.url
-      launchEnv.SCRY_MCP_TOKEN = request.orchestration.credential
-      launchEnv.SCRY_HISTORY_READER_SNAPSHOT = authority.snapshotId
-    } else {
-      launchEnv.SCRY_HISTORY_READER_URL = authority.url
-      launchEnv.SCRY_HISTORY_READER_TOKEN = authority.token
-      launchEnv.SCRY_HISTORY_READER_SNAPSHOT = authority.snapshotId
-    }
+    Object.assign(launchEnv, piExtensionEnv(authority, request.orchestration))
   }
-  // C1/W32-B: a pooled process keeps the authority it launched with, which is correct for the
-  // session credential (stable across that session's turns) and not for the per-run fallback.
   const mayReuse = piMayReuse(request)
   state.diagnostics?.record(request.runId, 'pool_lookup')
   const pooledRpc = mayReuse ? await rotomPool?.take(profile, request.cwd, request.resume, env, continuationKey) : undefined

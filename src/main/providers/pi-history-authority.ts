@@ -38,3 +38,21 @@ export function piMayReuse(
 ): boolean {
   return request.orchestration !== undefined || request.historyReader === undefined
 }
+
+/** The env the extension reads once at start; the command line only carries its path. */
+export function piExtensionEnv(
+  authority: HistoryReaderConnection,
+  orchestration: { url: string; credential: string } | undefined
+): Record<string, string> {
+  return orchestration
+    ? {
+        SCRY_MCP_URL: orchestration.url,
+        SCRY_MCP_TOKEN: orchestration.credential,
+        SCRY_HISTORY_READER_SNAPSHOT: authority.snapshotId
+      }
+    : {
+        SCRY_HISTORY_READER_URL: authority.url,
+        SCRY_HISTORY_READER_TOKEN: authority.token,
+        SCRY_HISTORY_READER_SNAPSHOT: authority.snapshotId
+      }
+}

@@ -2,8 +2,9 @@ import {
   type AgentSteerInput,
   type AgentSteerResult
 } from '../../shared/runtime'
-import { HISTORY_READER_SERVER, HISTORY_READER_TOOL, type HistoryReaderConnection } from '../conversation-history-reader'
-import { ORCHESTRATION_SERVER_NAME, type OrchestrationInjection } from './orchestration-injection'
+import type { HistoryReaderConnection } from '../conversation-history-reader'
+import type { OrchestrationInjection } from './orchestration-injection'
+import { openCodexThread } from './codex-client-pool'
 import type { CodexHookTrustGrant } from '../codex-hook-trust'
 import type { CodexAppServerClient, CodexNotificationEnvelope } from './codex-app-server'
 import { CodexAppServerResponseError } from './codex-app-server'
@@ -27,8 +28,6 @@ import {
 import {
   codexAccess,
   codexInput,
-  codexThreadParams,
-  codexMcpStatus,
   epochMilliseconds,
   explicitSkillMention,
   type CodexThreadResponse,
@@ -251,49 +250,16 @@ export function createCodexRun(deps: CodexRunDeps) {
           emitObservedResponse
         }))
 
-        const access = codexAccess(runRequest.permissionMode)
-        // C1: a live session already holds this thread, so the second turn starts on it instead of
-        // asking the Provider to resume it again. A restarted app-server starts empty and resumes once.
-        const loadedHere = runRequest.resume !== undefined && hasLoadedThread(appServer, runRequest.resume)
-        const attach = codexThreadParams({
-          ...(runRequest.resume ? { resume: runRequest.resume } : {}),
-          cwd: runRequest.cwd,
-          ...(runRequest.model ? { modelId: runRequest.model.id } : {}),
-          access,
-          ...(runRequest.orchestration ? { threadConfig: { mcp_servers: runRequest.orchestration.serverConfig() } } : {})
+        const { externalSessionId: openedSessionId, thread } = await openCodexThread({
+          appServer,
+          runRequest,
+          request: (method, params) => request<CodexThreadResponse>(method, params, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader, runRequest.orchestration),
+          onNativeThread,
+          history,
+          hasLoadedThread,
+          noteLoadedThread
         })
-        const thread = loadedHere
-          ? undefined
-          : await request<CodexThreadResponse>(
-              attach.method,
-              attach.params,
-              runRequest.cwd,
-              runRequest.codexHookTrust,
-              runRequest.mcpExecution,
-              runRequest.expectedContinuationKey,
-              runRequest.historyReader,
-              runRequest.orchestration
-            )
-        state.externalSessionId = thread ? thread.thread.id : runRequest.resume!
-        // C1: this client now carries a named thread; the pool reports it as the session's native id.
-        noteLoadedThread(appServer, state.externalSessionId)
-        onNativeThread?.(appServer, state.externalSessionId)
-        history.verifySession(state.externalSessionId)
-        // History is part of the input, so a Codex thread that cannot serve it must not receive
-        // the prompt. With a session injection the reader and every other tool come from the
-        // base endpoint under one server name, and the tools are listed by the granted groups.
-        const servedName = runRequest.orchestration ? ORCHESTRATION_SERVER_NAME : HISTORY_READER_SERVER
-        if (runRequest.orchestration || runRequest.historyReader) {
-          const statuses = codexMcpStatus(await appServer.request('mcpServerStatus/list', { threadId: state.externalSessionId, detail: 'full' }))
-          const served = statuses.find(server => server.name === servedName)
-          const requiredTool = runRequest.orchestration ? undefined : HISTORY_READER_TOOL
-          if (!served || served.status === 'failed' || served.status === 'needs-auth' ||
-            (requiredTool !== undefined && !served.toolNames?.includes(requiredTool))) {
-            throw new Error(runRequest.orchestration
-              ? 'Codex 未确认会话工具可用，输入未投递'
-              : 'Codex 未确认历史检索工具可用，输入未投递')
-          }
-        }
+        state.externalSessionId = openedSessionId
         // A thread this process already loaded does not answer with its metadata again; the turn
         // itself carries the model and effort it must use.
         state.model = thread ? thread.model : runRequest.model?.id
@@ -341,6 +307,7 @@ export function createCodexRun(deps: CodexRunDeps) {
         history.attempting(text)
         // Notifications can arrive before the turn/start response supplies the native turn ID.
         state.turnStartRequested = true
+        const access = codexAccess(runRequest.permissionMode)
         const turn = await request<CodexTurnResponse>('turn/start', {
           threadId: state.externalSessionId,
           input,

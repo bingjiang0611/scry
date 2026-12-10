@@ -8,7 +8,9 @@ import { CodexAppServerClient } from './codex-app-server'
 import { createCodexIsolatedHome } from './codex-isolated-home'
 import { sanitizeMcpAuthError } from './mcp-auth-security'
 import { codexMcpConfig } from './codex-mcp-config'
-import type { AuthorizedMcpExecution } from './types'
+import type { AuthorizedMcpExecution, ProviderRunRequest } from './types'
+import { codexAccess, codexThreadParams, type CodexThreadResponse } from './codex-protocol'
+import { verifyCodexTools } from './codex-served-tools'
 import { ContinuationIdentityUnavailable, codexContinuationKey } from './continuation-identity'
 import {
   ProviderSessionRegistry,
@@ -370,4 +372,39 @@ const request = async <T>(
   },
   closeAll: () => registry.closeAll('shutdown')
   }
+}
+
+/**
+ * C1/W32-B: one place opens a thread, so the pool's loaded-thread bookkeeping and the run's
+ * external session id cannot drift apart.
+ */
+export async function openCodexThread(input: {
+  appServer: CodexAppServerClient
+  runRequest: ProviderRunRequest
+  request: (method: string, params?: unknown) => Promise<CodexThreadResponse>
+  onNativeThread?: (client: CodexAppServerClient, threadId: string) => void
+  history: { verifySession: (threadId: string) => void }
+  hasLoadedThread: (client: CodexAppServerClient, threadId: string) => boolean
+  noteLoadedThread: (client: CodexAppServerClient, threadId: string) => void
+}): Promise<{ externalSessionId: string; thread?: CodexThreadResponse }> {
+  const { appServer, runRequest } = input
+  // A live session already holds this thread, so the second turn starts on it instead of asking
+  // the Provider to resume it again. A restarted app-server starts empty and resumes once.
+  const loadedHere = runRequest.resume !== undefined && input.hasLoadedThread(appServer, runRequest.resume)
+  const attach = codexThreadParams({
+    ...(runRequest.resume ? { resume: runRequest.resume } : {}),
+    cwd: runRequest.cwd,
+    ...(runRequest.model ? { modelId: runRequest.model.id } : {}),
+    access: codexAccess(runRequest.permissionMode),
+    ...(runRequest.orchestration ? { threadConfig: { mcp_servers: runRequest.orchestration.serverConfig() } } : {})
+  })
+  const thread = loadedHere ? undefined : await input.request(attach.method, attach.params)
+  const externalSessionId = thread ? thread.thread.id : runRequest.resume!
+  input.noteLoadedThread(appServer, externalSessionId)
+  input.onNativeThread?.(appServer, externalSessionId)
+  input.history.verifySession(externalSessionId)
+  if (runRequest.orchestration || runRequest.historyReader) {
+    await verifyCodexTools(appServer, externalSessionId, Boolean(runRequest.orchestration))
+  }
+  return { externalSessionId, thread }
 }
