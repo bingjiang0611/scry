@@ -68,6 +68,28 @@ describe('hostQueueSessionIdentity', () => {
     })).toEqual({ providerId: 'pi', agentProfileId: 'pi:aaaaaaaaaaaaaaaa', cwd: '/work' })
   })
 
+  // The renderer's cwd is the project root while a session can run in a worktree, so the picked row's
+  // own cwd may differ from it. The profile is what tells the two Agents apart.
+  it('prefers the picked profile even when the picked row runs in another cwd', () => {
+    const projects = [project('/work', [
+      session({
+        sessionId: 'shared-wt', externalSessionId: 'shared-wt', providerId: 'pi', agentProfileId: 'pi:bbbbbbbbbbbbbbbb',
+        mtime: 6, preview: 'other agent', count: 1
+      }),
+      session({
+        sessionId: 'shared-wt', externalSessionId: 'shared-wt', providerId: 'pi', agentProfileId: 'pi:aaaaaaaaaaaaaaaa',
+        cwd: '/work/wt', mtime: 3, preview: 'this agent', count: 1
+      })
+    ])]
+    expect(hostQueueSessionIdentity({
+      sessionId: 'shared-wt',
+      selectedProviderId: 'pi',
+      selectedProfileId: 'pi:aaaaaaaaaaaaaaaa',
+      selectedCwd: '/work',
+      projects
+    })).toEqual({ providerId: 'pi', agentProfileId: 'pi:aaaaaaaaaaaaaaaa', cwd: '/work/wt' })
+  })
+
   it('falls back to the current selection while a brand new session has no record yet', () => {
     expect(hostQueueSessionIdentity({
       sessionId: 'thread-new',

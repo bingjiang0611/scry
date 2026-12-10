@@ -56,7 +56,13 @@ function findRecord(
     }
   }
   if (matches.length <= 1) return matches[0] ?? null
-  const sameCwd = matches.filter((match) => !picked.cwd || (match.record.cwd ?? match.project.cwd) === picked.cwd)
-  const inCwd = sameCwd.length > 0 ? sameCwd : matches
-  return inCwd.find((match) => picked.profileId !== null && match.record.agentProfileId === picked.profileId) ?? inCwd[0]!
+  // The profile is what tells two Agents apart; cwd cannot, because the session may run in a worktree
+  // while the renderer's cwd stays the project root. Narrow by cwd only inside the picked profile, and
+  // fall back to cwd alone when the selection names no profile at all.
+  const byProfile = picked.profileId === null
+    ? []
+    : matches.filter((match) => match.record.agentProfileId === picked.profileId)
+  const pool = byProfile.length > 0 ? byProfile : matches
+  const inCwd = pool.filter((match) => !picked.cwd || (match.record.cwd ?? match.project.cwd) === picked.cwd)
+  return (inCwd[0] ?? pool[0])!
 }
