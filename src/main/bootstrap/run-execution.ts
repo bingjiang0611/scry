@@ -20,6 +20,7 @@ import { handleRunFailure } from './run-failure'
 import { storageUserDataDir } from '../storage-paths'
 import type { RunHost } from './run-host'
 import { orchestrationFor } from '../../daemon/mcp/injection-service'
+import { conversationAttentionKey } from '../../shared/session-attention'
 
 
 export async function startRun(
@@ -140,7 +141,9 @@ export async function startRun(
       // W32-B: the endpoint hands this Provider session its tools. Absent means the endpoint is
       // off, which never blocks the run.
       const orchestration = await orchestrationFor({
-        sessionKey: scopedSessionKey(resume ?? runId),
+        sessionKey: managedConversation?.conversationId
+          ? conversationAttentionKey(managedConversation.conversationId)
+          : scopedSessionKey(resume ?? runId),
         providerSessionKey: providerSessionKey(providerId, cwd ?? '', resume ?? runId, agentProfileId),
         providerId
       })
