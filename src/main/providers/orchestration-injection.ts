@@ -32,7 +32,7 @@ export interface OrchestrationInjection {
   url: string
   /** Handed to the Provider once; never placed on argv or in a log. */
   credential: string
-  /** Codex thread-level config / ACP `session/new` entry. */
+  /** One server entry for a Provider's own config shape (Codex `mcp_servers.<name>`, ACP `mcpServers.<name>`). */
   serverConfig(): Record<string, unknown>
   /** Env entries for the env tier. */
   env(): Record<string, string>
