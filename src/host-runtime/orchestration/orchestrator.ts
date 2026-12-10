@@ -19,6 +19,8 @@ import {
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
 import { decideRunRewind } from './orchestrator-rewind'
 import { decideSessionMetadata } from './orchestrator-session-metadata'
+import { decideSessionMessageGrant, decideSessionMessageRevoke } from './orchestrator-session-messaging'
+import { agentSentEvent, decideAgentActor, type AgentSendPlan } from './agent-policy'
 import { decideRunStop } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
 import {
@@ -44,7 +46,14 @@ const STICKY_REASONS: ReadonlySet<StickyRejectionReason> = new Set([
   'command_payload_conflict',
   'illegal_transition',
   'invalid_target',
-  'resolved_absent'
+  'resolved_absent',
+  'agent_identity_incomplete',
+  'target_workspace_mismatch',
+  'permission_wider_than_caller',
+  'cross_provider_permission_unsupported',
+  'session_message_not_granted',
+  'hop_limit_exceeded',
+  'duplicate_client_request_id'
 ])
 
 const RETRYABLE_REASONS: ReadonlySet<RetryableRejectionReason> = new Set([
@@ -54,7 +63,10 @@ const RETRYABLE_REASONS: ReadonlySet<RetryableRejectionReason> = new Set([
   'device_not_authorized',
   'grant_revoked',
   'orchestration_write_indeterminate',
-  'agent_commands_unsupported'
+  'agent_commands_unsupported',
+  'agent_run_not_active',
+  'rate_limited',
+  'queue_full'
 ])
 
 export function isStickyRejection(reason: RejectionReason): reason is StickyRejectionReason {
@@ -66,8 +78,13 @@ export function isRetryableRejection(reason: RejectionReason): reason is Retryab
 }
 
 export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): DecisionResult {
-  if (isAgentActor(cmd.actor)) return retryableReject('agent_commands_unsupported')
-  if (!isValidP4Actor(cmd.actor) || !view.isActorAuthorized(cmd.actor)) {
+  let agentSend: AgentSendPlan | undefined
+  if (isAgentActor(cmd.actor)) {
+    const agentDecision = decideAgentActor(cmd, view)
+    if (agentDecision.kind === 'decide') return agentDecision.result
+    if (agentDecision.kind === 'none') return retryableReject('device_not_authorized')
+    agentSend = agentDecision.send
+  } else if (!isValidP4Actor(cmd.actor) || !view.isActorAuthorized(cmd.actor)) {
     return retryableReject('device_not_authorized')
   }
 
@@ -113,7 +130,7 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
             provider: p.provider,
             profile: p.profile,
             cwd: p.cwd,
-            origin: p.origin ?? (cmd.scope === 'local' ? 'local' : cmd.scope === 'remote' ? 'remote' : 'system'),
+            origin: agentSend ? 'agent' : p.origin ?? (cmd.scope === 'local' ? 'local' : cmd.scope === 'remote' ? 'remote' : 'system'),
             ...(promptPreview !== null ? { promptPreview } : {}),
             ...(p.intentDetailSha256 ? { intentDetailSha256: p.intentDetailSha256 } : {}),
             ...(bodyDescriptor ? { body: bodyDescriptor } : {}),
@@ -142,13 +159,15 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
               ordinal,
               ordinalOrigin,
               userTextPreview: truncatePreview(p.userTextPreview ?? p.promptPreview, USER_TEXT_PREVIEW_MAX_CHARS),
-              // C3: an agent wake is not the user's turn.
-              author: p.origin === 'agent' ? 'agent' : 'user'
+              // C3: an agent wake is not the user's turn. A turn an agent caused is the agent's.
+              author: agentSend || p.origin === 'agent' ? 'agent' : 'user'
             }
           })
         )
       }
       if (queueDecision === 'queued') events.push(queuedRunEvent(cmd, events.length, p, view))
+      // W32-A: the accepted send is where the ceilings it consumed become observable rows.
+      if (agentSend) events.push(agentSentEvent(cmd, events.length, p, agentSend))
       const effectPayload = buildRunStartEffectPayload(p)
       const isImmediate = p.claimMode === 'immediate'
       if (p.dispatchImmediately && isImmediate && !p.shadowOnly && !p.historicalBackfill) {
@@ -233,6 +252,12 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
 
     case 'run.stop':
       return decideRunStop(cmd, view)
+
+    case 'session_message.grant':
+      return decideSessionMessageGrant(cmd, view)
+
+    case 'session_message.revoke':
+      return decideSessionMessageRevoke(cmd, view)
 
     case 'session.stop_subtasks': {
       if (!isPeerActor(cmd.actor)) return retryableReject('device_not_authorized')

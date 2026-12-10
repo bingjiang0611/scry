@@ -1,7 +1,9 @@
 import type { Evidence } from '../../shared/turn-record-contracts'
 import type { SessionCatalogMetadata } from '../../shared/orchestration-subscribe'
+import type { AgentPermissionMode } from '../../shared/runtime-types'
 import {
   ORCHESTRATION_EVENT_TYPES,
+  type AgentCommandIdentity,
   type OrchestrationEventType,
   type OrchestrationScope,
   type OrdinalOrigin,
@@ -19,6 +21,8 @@ export interface BaseCommand {
   at: number
   payloadSha256: string
   idPrefix?: string
+  /** Present exactly when `actor` is an agent actor; decide() refuses an agent command without it. */
+  agent?: AgentCommandIdentity
 }
 
 export interface RunSubmitPayload {
@@ -38,6 +42,12 @@ export interface RunSubmitPayload {
   pendingTtlMs?: number
   /** C3: `agent` marks a run the host started to wake the session after background work. */
   origin?: 'local' | 'remote' | 'system' | 'agent'
+  /** The tier the target run is asked to start with; decide() checks it against the caller's run. */
+  permissionMode?: AgentPermissionMode
+  /** Envelope hop this run's message carries: 0 for a user-started message, +1 per agent forward. */
+  hop?: number
+  /** Project key of the target workspace, resolved by the host for the cross-session check. */
+  workspaceKey?: string
   isConversationRun?: boolean
   shadowOnly?: boolean
   historicalBackfill?: boolean
@@ -61,6 +71,16 @@ export interface SessionStopSubtasksPayload {
   sessionKey: string
   reason?: string
   shadowOnly?: boolean
+}
+
+/** The user records a grant for one ordered session pair; absent means deny. */
+export interface SessionMessageGrantPayload {
+  callerSessionKey: string
+  targetSessionKey: string
+}
+
+export interface SessionMessageRevokePayload {
+  grantId: string
 }
 
 /** D5: the host records a captured checkpoint; the git ref is the evidence, this is the row. */
@@ -327,6 +347,8 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'run.queue_steer'; payload: RunQueueSteerPayload })
   | (BaseCommand & { type: 'run.queue_steer_result'; payload: RunQueueSteerResultPayload })
   | (BaseCommand & { type: 'session.stop_subtasks'; payload: SessionStopSubtasksPayload })
+  | (BaseCommand & { type: 'session_message.grant'; payload: SessionMessageGrantPayload })
+  | (BaseCommand & { type: 'session_message.revoke'; payload: SessionMessageRevokePayload })
   | (BaseCommand & { type: 'run.effect_result'; payload: RunEffectResultPayload })
   | (BaseCommand & { type: 'turn.record_delivery'; payload: TurnRecordDeliveryPayload })
   | (BaseCommand & { type: 'question.answer'; payload: QuestionAnswerPayload })

@@ -6,6 +6,7 @@ import { projectSessionBinding } from './native-session-bindings'
 import { upsertSessionRow } from './projection-session-create'
 import type { OrchestrationEventRow } from './types'
 import { applyQueueEvent } from './projection-queue'
+import { applySessionMessageProjection } from './projection-session-messaging'
 import { ensureSessionForRun } from './projection-session-run'
 
 export {
@@ -19,6 +20,7 @@ export {
 export function applyEventToProjection(db: Database.Database, event: OrchestrationEventRow): void {
   const p = event.payload
   if (p.redacted === true) return
+  if (applySessionMessageProjection(db, event)) return
   switch (event.type) {
     case 'run.intent_recorded': {
       db.prepare(
@@ -26,8 +28,8 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
           run_id, session_key, owner_actor, scope, origin, provider, profile, cwd,
           prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body,
           settled_at, recovered_at, outcome, rev_seq, parent_run_id,
-          intent_command_id, intent_at, intent_detail_sha256
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)`
+          intent_command_id, intent_at, intent_detail_sha256, permission_mode
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
       ).run(
         event.runId,
         event.sessionKey,
@@ -44,7 +46,8 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         (p.parentRunId as string | null) ?? null,
         event.commandId,
         event.at,
-        typeof p.intentDetailSha256 === 'string' ? p.intentDetailSha256 : null
+        typeof p.intentDetailSha256 === 'string' ? p.intentDetailSha256 : null,
+        typeof p.permissionMode === 'string' ? p.permissionMode : null
       )
       ensureSessionForRun(db, event, p)
       return

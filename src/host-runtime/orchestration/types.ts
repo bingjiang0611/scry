@@ -1,6 +1,8 @@
 import type { Evidence } from '../../shared/turn-record-contracts'
 import type { SessionCatalogMetadata } from '../../shared/orchestration-subscribe'
 import type { HostSteerEvidence } from '../../shared/host-queue'
+import type { AgentPermissionMode } from '../../shared/runtime-types'
+import type { SessionMessageLimitKind } from '../../shared/session-messaging-limits'
 
 export const MAX_PAYLOAD_BYTES = 16 * 1024
 export const INLINE_BODY_MAX_BYTES = 16 * 1024
@@ -90,6 +92,9 @@ export type OrchestrationEventType =
   | 'turn.discarded'
   | 'effect.voided'
   | 'host.started'
+  | 'session_message.grant_recorded'
+  | 'session_message.grant_revoked'
+  | 'session_message.sent'
 
 export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = [
   'run.intent_recorded',
@@ -137,7 +142,10 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'turn.delivery',
   'turn.discarded',
   'effect.voided',
-  'host.started'
+  'host.started',
+  'session_message.grant_recorded',
+  'session_message.grant_revoked',
+  'session_message.sent'
 ]
 
 export const ORCHESTRATION_EVENT_TYPES: ReadonlySet<OrchestrationEventType> = new Set(
@@ -176,6 +184,13 @@ export type StickyRejectionReason =
   | 'illegal_transition'
   | 'invalid_target'
   | 'resolved_absent'
+  | 'agent_identity_incomplete'
+  | 'target_workspace_mismatch'
+  | 'permission_wider_than_caller'
+  | 'cross_provider_permission_unsupported'
+  | 'session_message_not_granted'
+  | 'hop_limit_exceeded'
+  | 'duplicate_client_request_id'
 
 export type RetryableRejectionReason =
   | 'session_run_active'
@@ -185,6 +200,9 @@ export type RetryableRejectionReason =
   | 'grant_revoked'
   | 'orchestration_write_indeterminate'
   | 'agent_commands_unsupported'
+  | 'agent_run_not_active'
+  | 'rate_limited'
+  | 'queue_full'
   | 'session_deleted_during_prepare'
 
 export type RejectionReason = StickyRejectionReason | RetryableRejectionReason
@@ -302,6 +320,8 @@ export interface RunProjectionRow {
   queueSteerState?: 'pending' | 'unknown' | null
   /** D1: the host's receipt for this entry's last steer attempt; absent when it has none. */
   queueSteerEvidence?: HostSteerEvidence | null
+  /** The permission tier the run actually started with, recorded so a later agent send can compare. */
+  permissionMode?: AgentPermissionMode | null
 }
 
 export interface InteractionProjectionRow {
@@ -349,6 +369,50 @@ export type OrchestrationErrorCode =
   | 'orchestration_usage_forbidden_in_event'
   | 'orchestration_binding_conflict'
   | 'orchestration_binding_ambiguous'
+
+/**
+ * What an agent actor must prove on every command. The daemon resolves these from the credential
+ * and the caller's live run, never from the caller's arguments; a missing field is a refusal.
+ */
+export interface AgentCommandIdentity {
+  sessionKey: string
+  providerSessionKey: string
+  runId: string
+  /** Envelope hop of the message this command forwards; the send it causes carries `hop + 1`. */
+  hop: number
+  grantId: string
+  /** The caller run's own tier, recorded when it started. */
+  permissionMode: AgentPermissionMode
+  /**
+   * The project key of the caller's workspace. The host resolves it (canonical cwd, and the git
+   * common directory for a managed worktree), so decide() can compare two sessions without I/O.
+   */
+  workspaceKey: string
+}
+
+/** One row of the per-session-pair grant table. Absent or revoked means deny. */
+export interface SessionMessageGrantRow {
+  grantId: string
+  callerSessionKey: string
+  targetSessionKey: string
+  createdAt: number
+  revokedAt: number | null
+}
+
+/** A ceiling the messaging path counted against; the row is what makes the count observable. */
+export interface SessionMessageLimitCounterRow {
+  kind: SessionMessageLimitKind
+  scopeKey: string
+  windowStart: number
+  count: number
+}
+
+export interface SessionMessageLimitIncrement {
+  kind: SessionMessageLimitKind
+  scopeKey: string
+  windowStart: number
+  limit: number
+}
 
 export class OrchestrationStoreError extends Error {
   readonly code: OrchestrationErrorCode
