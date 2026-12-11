@@ -156,3 +156,17 @@
   里已有 2 处命中），但全仓代码里没有任何 `PerformanceTrace('orchestration.session_message.send')`
   ——即该操作名目前没有打点。属于 A 的性能登记与实际打点不一致，本路只记录不修。
 
+
+### 1.13 全量 vitest 暴露的 13 条失败，逐条修掉（808f2eb5）
+
+9a8e1e2d 上跑 `npx vitest run --reporter=dot`：**5 个文件失败 / 13 条失败**，7439 通过、11 跳过，耗时 456s。
+13 条全部归到本路，没有一条是既有失败：
+
+| 文件 | 条数 | 根因 | 修法 |
+|---|---|---|---|
+| `scripts/performance-path-catalogue.test.ts`、`performance-feedback.test.ts`、`performance-abab.test.ts` | 10 | 我在 `performance-paths.json` 里新增了 `session-messaging` 路径，且 `benchmarks: []`；目录契约要求每条路径都有可执行基准并钉住原顺序 | 删掉这条错误登记（15 条路径复原），新模块仍挂在既有路径的 sources 下，gap 文字保留「跨会话发送没有独立首 token 基准」 |
+| `src/main/daemon-channel-gate.test.ts` | 1 | 门禁枚举全部 routing 表，我拆出去的 `daemon-ipc-routing-session-messaging.json` 不在列表里，5 个 `sessionMessaging:*` 通道被当成未登记 | 门禁按 queue 表同样的方式加载这张表 |
+| `src/preload/index.test.ts` | 1 | preload 的受审面是一张数据表（`preload-channels.fixture.ts`），5 个新方法没登记 | 按精确通道名补进表里 |
+
+复核：三个性能契约文件 24/24、通道门禁 10/10、preload 边界 20/20，`tsc -p tsconfig.node.json` 干净；
+随后在 808f2eb5 上重跑全量（不是重试失败，是修完后的复验）。
