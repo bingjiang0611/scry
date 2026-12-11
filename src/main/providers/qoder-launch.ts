@@ -8,6 +8,7 @@ import { authorizedMcpServers } from '../mcp-config'
 import { captureProcessIdentity, signalProcessTreeWithIdentity, type ProcessIdentity } from '../process-diagnostics'
 import { writePrivateMcpConfig, type PrivateMcpConfig } from './private-mcp-config'
 import type { AuthorizedMcpExecution } from './types'
+import type { OrchestrationInjection } from './orchestration-injection'
 
 export function heldPrompt(): { stream: AsyncIterable<never>; release: () => void } {
   let release = (): void => {}
@@ -127,8 +128,11 @@ export interface QoderMcpLaunch {
  * refused with the server named, instead of leaking or silently changing which tools
  * load.
  */
-export function qoderMcpLaunch(execution?: AuthorizedMcpExecution): QoderMcpLaunch {
-  const servers = authorizedMcpServers(execution)
+export function qoderMcpLaunch(execution?: AuthorizedMcpExecution, orchestration?: OrchestrationInjection): QoderMcpLaunch {
+  const servers = {
+    ...authorizedMcpServers(execution),
+    ...(orchestration ? (orchestration.configFragment().mcp as Record<string, Record<string, unknown>>) : {})
+  }
   const withTools = Object.entries(servers).find(([, config]) => Object.hasOwn(config, 'tools'))
   if (withTools) {
     throw new Error(`MCP 服务 ${withTools[0]} 的 tools 配置需要 SDK 重写工具覆盖与权限规则，Scry 不能如实放进命令行；请移除 tools 后重试`)

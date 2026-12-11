@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -51,33 +51,31 @@ describe('orchestration injection', () => {
     expect(() => injection.serverConfig()).not.toThrow()
   })
 
-  it('writes a 0600 file for Qoder and puts only its path on the command line', async () => {
+  it('keeps the Qoder credential out of an eager write; the launch file is the only carrier', async () => {
     const directory = await root()
     const injection = await prepareOrchestrationInjection(input({ providerId: 'qoder', privateRoot: directory }))
-    const extraArgs = injection.extraArgs()
-    const path = extraArgs['mcp-config']
 
     expect(INJECTION_TIER.qoder).toBe('private-file')
-    expect(path.startsWith(directory)).toBe(true)
-    expect(JSON.stringify(extraArgs)).not.toContain(CREDENTIAL)
-    expect((await stat(path)).mode & 0o777).toBe(0o600)
-    const document = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
-    expect(JSON.stringify(document)).toContain(CREDENTIAL)
-    expect(orchestrationConfigArg(injection)).toEqual(extraArgs)
+    // Nothing is written before a launch consumes the fragment, so a run that never
+    // reaches qoderMcpLaunch cannot leave a 0600 file holding a live bearer behind.
+    expect(injection.extraArgs()).toEqual({})
+    expect(orchestrationConfigArg(injection)).toEqual({})
     expect(orchestrationEnvFor(injection)).toEqual({})
+    expect(await readdir(directory)).toEqual([])
+    const fragment = injection.configFragment() as { mcp: Record<string, Record<string, unknown>> }
+    expect(JSON.stringify(fragment.mcp[ORCHESTRATION_SERVER_NAME])).toContain(CREDENTIAL)
   })
 
-  it('deletes the private file and revokes the credential once, even when disposed twice', async () => {
+  it('revokes the credential once and writes no file of its own, even when disposed twice', async () => {
     const directory = await root()
     const revoke = vi.fn(() => 1)
     const injection = await prepareOrchestrationInjection(input({ providerId: 'qoder', privateRoot: directory, revoke }))
-    const path = injection.extraArgs()['mcp-config']
 
     await injection.dispose()
     await injection.dispose()
 
-    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(revoke).toHaveBeenCalledTimes(1)
+    expect(await readdir(directory)).toEqual([])
   })
 
   it('uses the env tier for Pi and never a file or an argument', async () => {

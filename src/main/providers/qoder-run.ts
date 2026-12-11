@@ -154,7 +154,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       : request.prompt
     const outgoingText = history.text(providerPrompt)
     // Written before the attempt is recorded: a failed write sends nothing.
-    const mcp = qoderMcpLaunch(request.mcpExecution)
+    const mcp = qoderMcpLaunch(request.mcpExecution, request.orchestration)
     mcpLaunch = mcp
     // The CLI consumes this stream as soon as the transport starts, so the
     // attempt observation must precede query(), not the transcript read.

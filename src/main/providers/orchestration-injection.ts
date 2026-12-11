@@ -1,4 +1,3 @@
-import { writePrivateMcpConfig } from './private-mcp-config'
 import { MCP_SERVER_NAME } from '../../daemon/mcp/base-server'
 import type { ProviderId } from '../../shared/provider'
 
@@ -32,6 +31,8 @@ export interface OrchestrationInjection {
   url: string
   /** Handed to the Provider once; never placed on argv or in a log. */
   credential: string
+  /** The Provider session key the credential registry filed this under; live across adoption. */
+  releaseKey(): string
   /** One server entry for a Provider's own config shape (Codex `mcp_servers.<name>`, ACP `mcpServers.<name>`). */
   serverConfig(): Record<string, unknown>
   /** Env entries for the env tier. */
@@ -50,6 +51,8 @@ export interface PrepareOrchestrationInjectionInput {
   credential: string
   /** Revokes this Provider session's credentials in the daemon registry. */
   revoke(): number
+  /** Live key a Provider-session release uses to find the held entry; defaults to `providerSessionKey`. */
+  releaseKey?: () => string
   /** Override for tests; production writes into the OS temp directory. */
   privateRoot?: string
 }
@@ -69,10 +72,6 @@ export async function prepareOrchestrationInjection(
   }
   const tier = INJECTION_TIER[input.providerId]
   const entry = serverEntry(input.url, input.credential)
-  let privateFile: ReturnType<typeof writePrivateMcpConfig>
-  if (tier === 'private-file' && input.providerId === 'qoder') {
-    privateFile = writePrivateMcpConfig({ [ORCHESTRATION_SERVER_NAME]: entry }, input.privateRoot)
-  }
   let disposed = false
   return {
     tier,
@@ -93,16 +92,13 @@ export async function prepareOrchestrationInjection(
       SCRY_MCP_TOKEN: input.credential,
       SCRY_MCP_GROUP: ORCHESTRATION_SERVER_NAME
     }),
-    extraArgs: () => (privateFile ? { ...privateFile.extraArgs } : {}),
+    extraArgs: () => ({}),
     configFragment: () => ({ mcp: { [ORCHESTRATION_SERVER_NAME]: entry } }),
+    releaseKey: input.releaseKey ?? (() => input.providerSessionKey),
     async dispose() {
       if (disposed) return
       disposed = true
-      try {
-        privateFile?.dispose()
-      } finally {
-        input.revoke()
-      }
+      input.revoke()
     }
   }
 }

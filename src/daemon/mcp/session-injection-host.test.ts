@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -95,17 +95,17 @@ describe('session injection host', () => {
     expect(credentials.resolve(second!.credential)?.groups).toEqual(['history.read', 'session'])
   })
 
-  it('revokes the credential and deletes the private file when the Provider session is released', async () => {
+  it('writes no eager private file for Qoder and revokes the credential on release', async () => {
     const root = await mkdtemp(join(tmpdir(), 'scry-injection-host-'))
     roots.push(root)
     const { host: injectionHost, credentials } = await host(root)
     const injection = await injectionHost.ensure({ ...scope, providerId: 'qoder' })
-    const path = injection!.extraArgs()['mcp-config']
-    expect((await stat(path)).isFile()).toBe(true)
+
+    // Qoder's endpoint now rides the launch's own --mcp-config file, so the host writes none here.
+    expect(injection!.extraArgs()).toEqual({})
+    expect(await readdir(root)).toEqual([])
 
     expect(await injectionHost.releaseProviderSession('provider-a')).toBeGreaterThan(0)
-
-    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(credentials.resolve(injection!.credential)).toBeUndefined()
   })
 

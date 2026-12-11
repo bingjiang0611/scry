@@ -65,6 +65,7 @@ function orchestration(): OrchestrationInjection {
     env: () => ({ SCRY_MCP_URL: 'http://127.0.0.1:1/mcp', SCRY_MCP_TOKEN: 'credential-for-this-session' }),
     extraArgs: () => ({}),
     configFragment: () => ({}),
+    releaseKey: () => 'credential-for-this-session',
     dispose: async () => {}
   }
 }

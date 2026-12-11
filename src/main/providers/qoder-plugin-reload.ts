@@ -27,7 +27,7 @@ export function runQoderPluginReload(
     }
     let mcpLaunch: QoderMcpLaunch | undefined
     const promise: Promise<ProviderRunResult> = (async (): Promise<ProviderRunResult> => {
-      mcpLaunch = qoderMcpLaunch(request.mcpExecution)
+      mcpLaunch = qoderMcpLaunch(request.mcpExecution, request.orchestration)
       q = query({
         prompt: prompt.stream,
         options: {

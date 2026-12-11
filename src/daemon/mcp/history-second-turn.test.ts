@@ -75,7 +75,7 @@ describe('the second run of one Provider session', () => {
     })
     probes.set('provider-a', injection!.credential)
 
-    const read = async (): Promise<{ snapshotId?: string; isError?: boolean; text: string }> => {
+    const read = async (): Promise<{ snapshotId?: string; totalItems?: number; itemRoles?: string[]; isError?: boolean; text: string }> => {
       const response = await fetch(started.url!, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${injection!.credential}` },
@@ -88,15 +88,33 @@ describe('the second run of one Provider session', () => {
       })
       const body = await response.json() as { result?: { content?: { text?: string }[]; isError?: boolean } }
       const text = body.result?.content?.[0]?.text ?? ''
-      return { ...(body.result?.isError ? { isError: true } : {}), text, ...(text.startsWith('{') ? { snapshotId: JSON.parse(text).snapshotId } : {}) }
+      const parsed = text.startsWith('{')
+        ? JSON.parse(text) as { snapshotId?: string; totalItems?: number; items?: { role?: string }[] }
+        : undefined
+      return {
+        ...(body.result?.isError ? { isError: true } : {}),
+        text,
+        ...(parsed
+          ? {
+              snapshotId: parsed.snapshotId,
+              ...(parsed.totalItems === undefined ? {} : { totalItems: parsed.totalItems }),
+              ...(parsed.items ? { itemRoles: parsed.items.map((item) => item.role ?? '') } : {})
+            }
+          : {})
+      }
     }
 
     expect(router.keep('provider-a', { runId: 'run-1', snapshotId: 'snap-1', items: items(3) })).toBe(true)
-    expect((await read()).snapshotId).toBe('snap-1')
+    const firstRead = await read()
+    expect(firstRead.snapshotId).toBe('snap-1')
+    expect(firstRead.totalItems).toBe(3)
 
     expect(router.keep('provider-a', { runId: 'run-2', snapshotId: 'snap-2', items: items(4) })).toBe(true)
     live.runId = 'run-2'
-    expect((await read()).snapshotId).toBe('snap-2')
+    const secondRead = await read()
+    expect(secondRead.snapshotId).toBe('snap-2')
+    expect(secondRead.totalItems).toBe(4)
+    expect(secondRead.itemRoles).toEqual(['user', 'assistant', 'user', 'assistant'])
 
     // The replaced run keeps nothing: only the live run is answerable.
     live.runId = 'run-1'

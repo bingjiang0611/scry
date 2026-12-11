@@ -36,7 +36,7 @@ export function idleWindowFor(providerId: ProviderId, env: Readonly<Record<strin
 export interface SessionLifecycleObserver {
   onOpened?: (key: string, provider: string, at: number, generation?: number) => void
   onNativeSessionId?: (key: string, nativeSessionId: string, generation?: number) => void
-  onReleased?: (key: string, reason: ProviderSessionReleaseReason, at: number, generation?: number) => void
+  onReleased?: (key: string, reason: ProviderSessionReleaseReason, at: number, generation?: number, orchestrationKey?: string) => void
   /** G5: the session ended while it still owed the conversation a background result. */
   onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }

@@ -66,9 +66,11 @@ export async function startDaemonInjectionService(input: {
   /** Attribution reads the orchestrator's view; absent means no run is provable, so the endpoint refuses. */
   view: () => OrchestratorReadView | undefined
   log?: (line: string) => void
+  /** Test seam: share the registry so a release can be asserted against the same credentials. */
+  credentials?: ReturnType<typeof createSessionCredentialRegistry>
 }): Promise<DaemonInjectionService> {
   const log = input.log ?? ((line: string) => { process.stdout.write(`${line}\n`) })
-  const credentials = createSessionCredentialRegistry({})
+  const credentials = input.credentials ?? createSessionCredentialRegistry({})
   const groups = createToolGroupRegistry()
   const snapshots = createHistorySnapshotStore()
   groups.register(createHistoryGroup(snapshots))

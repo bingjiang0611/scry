@@ -130,6 +130,7 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
         // Reads the key at dispose time: adoption moves it, and revoking the name the session
         // no longer holds would leave the credential behind.
         revoke: () => options.credentials.revokeProviderSession(credentialScope.providerSessionKey),
+        releaseKey: () => credentialScope.providerSessionKey,
         ...(options.privateRoot ? { privateRoot: options.privateRoot } : {})
       })
       held.set(key, { injection, providerId: scope.providerId, groups, credentialScope })
