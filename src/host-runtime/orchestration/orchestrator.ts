@@ -136,6 +136,11 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
             // D1: a queued claim is not the session's active run, so the projection has to know how
             // the message arrived before it decides which run is running.
             claimMode: p.claimMode,
+            // W32-A: the chain and the tier a started run asked for. The projection reads both from
+            // this payload, so an agent's chain stays walkable and its tier stays readable.
+            ...(p.parentRunId ? { parentRunId: p.parentRunId } : {}),
+            ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
+            ...(typeof p.hop === 'number' ? { hop: p.hop } : {}),
             ...(p.isConversationRun ? { isConversationRun: true } : {}),
             ...(p.historicalBackfill ? { historicalBackfill: true } : {})
           }

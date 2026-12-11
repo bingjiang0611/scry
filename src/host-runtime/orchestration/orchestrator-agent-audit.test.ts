@@ -96,6 +96,39 @@ function send(sink: EventSink, runId: string, claimMode: 'immediate' | 'queued',
 }
 
 describe('W32-A audit: the legacy session-binding path does not relabel an agent run', () => {
+  it('persists the chain and the tier an agent send asked for', () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const agent = identity()
+      const sent = exec(sink, {
+        type: 'run.submit',
+        commandId: 'send-chain',
+        actor: `agent:${agent.providerSessionKey}`,
+        agent,
+        payload: {
+          runId: 'run-b-chain',
+          sessionKey: TARGET,
+          provider: 'claude',
+          profile: null,
+          cwd: '/w',
+          claimMode: 'immediate',
+          permissionMode: 'default',
+          hop: 1,
+          workspaceKey: 'git:/w',
+          parentRunId: CALLER_RUN
+        }
+      })
+      expect(sent).toMatchObject({ kind: 'accepted' })
+      const run = sink.getRun('run-b-chain')
+      expect(run?.parentRunId).toBe(CALLER_RUN)
+      expect(run?.permissionMode).toBe('default')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
   it('writes author=agent when an agent-origin run binds its session', () => {
     const { sink, userData } = open()
     try {
