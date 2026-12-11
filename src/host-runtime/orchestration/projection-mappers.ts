@@ -107,7 +107,8 @@ export function mapRunRow(row: Record<string, unknown>): RunProjectionRow {
     rolledBackAt: row.rolled_back_at === null || row.rolled_back_at === undefined ? null : Number(row.rolled_back_at),
     contentGapReason: (row.content_gap_reason as string | null) ?? null,
     queueSteerState: (row.queue_steer_state as 'pending' | 'unknown' | null) ?? null,
-    queueSteerEvidence: mapSteerEvidence(row.queue_steer_evidence as string | null)
+    queueSteerEvidence: mapSteerEvidence(row.queue_steer_evidence as string | null),
+    permissionMode: (row.permission_mode as RunProjectionRow['permissionMode']) ?? null
   }
 }
 

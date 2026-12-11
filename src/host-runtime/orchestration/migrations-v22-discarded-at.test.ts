@@ -20,10 +20,12 @@ function withTempDir(run: (dir: string) => void): void {
 
 describe('W28-C: the discarded-turn column is V22, because V20 can never run again', () => {
   it('keeps V20 as a permanent gap so every later migration keeps its number', () => {
-    expect(ORCHESTRATION_SCHEMA_VERSION).toBe(22)
-    expect(ORCHESTRATION_MIGRATIONS).toHaveLength(22)
+    expect(ORCHESTRATION_SCHEMA_VERSION).toBe(23)
+    expect(ORCHESTRATION_MIGRATIONS).toHaveLength(23)
     expect(ORCHESTRATION_MIGRATIONS[19]).toEqual([])
     expect(ORCHESTRATION_MIGRATIONS[21]?.[0]).toContain('discarded_at')
+    // W32-A adds V23; V22 keeps its number and its meaning.
+    expect(ORCHESTRATION_MIGRATIONS[22]?.join(' ')).toContain('orch_p_session_message_grant')
   })
 
   it('upgrades a V21 database, leaves the old turns undiscarded, and keeps the bindings as they were', () => {

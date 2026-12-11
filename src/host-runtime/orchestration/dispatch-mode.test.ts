@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { dispatchMessage, isDispatchMode, type DispatchDeps } from './dispatch-mode'
+import { dispatchMessage, isDispatchMode, nextHop, type DispatchDeps } from './dispatch-mode'
 
 function deps(overrides: Partial<DispatchDeps> = {}): DispatchDeps & { submit: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> } {
   const submit = vi.fn(async () => ({ runId: 'run-new' }))
@@ -17,10 +17,38 @@ function deps(overrides: Partial<DispatchDeps> = {}): DispatchDeps & { submit: R
 // queue waits, steer uses the run's own evidence, restart never overtakes the run it replaces.
 
 describe('D2: dispatch modes', () => {
-  it('accepts only the four modes', () => {
-    expect(['immediate', 'queue', 'steer', 'restart'].every(isDispatchMode)).toBe(true)
+  it('accepts the explicit modes plus auto', () => {
+    expect(['auto', 'immediate', 'queue', 'steer', 'restart'].every(isDispatchMode)).toBe(true)
     expect(isDispatchMode('immediate ')).toBe(false)
     expect(isDispatchMode(undefined)).toBe(false)
+  })
+
+  // W32-A: auto asks the target first. An idle target starts now, a steerable live run takes the
+  // text, and everything else waits in the queue — that is the whole send rule in one place.
+  it('auto starts immediately when the target is idle', async () => {
+    const d = deps({ targetIdle: () => true, liveRunId: () => undefined })
+    await expect(dispatchMessage('auto', d)).resolves.toMatchObject({ status: 'submitted', runId: 'run-new', mode: 'auto' })
+    expect(d.submit).toHaveBeenCalledWith('immediate')
+    expect(d.steer).not.toHaveBeenCalled()
+  })
+
+  it('auto steers a running target only when native steer is available', async () => {
+    const d = deps({ targetIdle: () => false, steerSupported: () => true })
+    await expect(dispatchMessage('auto', d)).resolves.toMatchObject({ status: 'steered' })
+    expect(d.steer).toHaveBeenCalledWith('run-live')
+  })
+
+  it('auto queues a running target that cannot steer', async () => {
+    const d = deps({ targetIdle: () => false, steerSupported: () => false })
+    await expect(dispatchMessage('auto', d)).resolves.toMatchObject({ status: 'submitted', mode: 'auto' })
+    expect(d.submit).toHaveBeenCalledWith('queued')
+    expect(d.steer).not.toHaveBeenCalled()
+  })
+
+  it('counts one hop per forward', () => {
+    expect(nextHop(0)).toBe(1)
+    expect(nextHop(2)).toBe(3)
+    expect(nextHop(undefined as unknown as number)).toBe(1)
   })
 
   it('immediate submits with the immediate claim', async () => {

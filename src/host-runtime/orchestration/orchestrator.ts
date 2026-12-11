@@ -19,7 +19,9 @@ import {
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
 import { decideRunRewind } from './orchestrator-rewind'
 import { decideSessionMetadata } from './orchestrator-session-metadata'
-import { decideRunStop } from './orchestrator-stop'
+import { decideSessionMessageGrant, decideSessionMessageRevoke } from './orchestrator-session-messaging'
+import { agentSentEvent, decideAgentActor, type AgentSendPlan } from './agent-policy'
+import { decideRunStop, decideSessionStopSubtasks } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
 import {
   DEFAULT_PENDING_TTL_MS,
@@ -30,7 +32,6 @@ import {
   isPeerActor,
   isValidP4Actor,
   type PendingOrchestrationEvent,
-  type PendingOutboxEffect,
   type RejectionReason,
   type RetryableRejectionReason,
   type StickyRejectionReason
@@ -44,7 +45,14 @@ const STICKY_REASONS: ReadonlySet<StickyRejectionReason> = new Set([
   'command_payload_conflict',
   'illegal_transition',
   'invalid_target',
-  'resolved_absent'
+  'resolved_absent',
+  'agent_identity_incomplete',
+  'target_workspace_mismatch',
+  'permission_wider_than_caller',
+  'cross_provider_permission_unsupported',
+  'session_message_not_granted',
+  'hop_limit_exceeded',
+  'duplicate_client_request_id'
 ])
 
 const RETRYABLE_REASONS: ReadonlySet<RetryableRejectionReason> = new Set([
@@ -54,7 +62,10 @@ const RETRYABLE_REASONS: ReadonlySet<RetryableRejectionReason> = new Set([
   'device_not_authorized',
   'grant_revoked',
   'orchestration_write_indeterminate',
-  'agent_commands_unsupported'
+  'agent_commands_unsupported',
+  'agent_run_not_active',
+  'rate_limited',
+  'queue_full'
 ])
 
 export function isStickyRejection(reason: RejectionReason): reason is StickyRejectionReason {
@@ -66,8 +77,13 @@ export function isRetryableRejection(reason: RejectionReason): reason is Retryab
 }
 
 export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): DecisionResult {
-  if (isAgentActor(cmd.actor)) return retryableReject('agent_commands_unsupported')
-  if (!isValidP4Actor(cmd.actor) || !view.isActorAuthorized(cmd.actor)) {
+  let agentSend: AgentSendPlan | undefined
+  if (isAgentActor(cmd.actor)) {
+    const agentDecision = decideAgentActor(cmd, view)
+    if (agentDecision.kind === 'decide') return agentDecision.result
+    if (agentDecision.kind === 'none') return retryableReject('device_not_authorized')
+    agentSend = agentDecision.send
+  } else if (!isValidP4Actor(cmd.actor) || !view.isActorAuthorized(cmd.actor)) {
     return retryableReject('device_not_authorized')
   }
 
@@ -113,13 +129,18 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
             provider: p.provider,
             profile: p.profile,
             cwd: p.cwd,
-            origin: p.origin ?? (cmd.scope === 'local' ? 'local' : cmd.scope === 'remote' ? 'remote' : 'system'),
+            origin: agentSend ? 'agent' : p.origin ?? (cmd.scope === 'local' ? 'local' : cmd.scope === 'remote' ? 'remote' : 'system'),
             ...(promptPreview !== null ? { promptPreview } : {}),
             ...(p.intentDetailSha256 ? { intentDetailSha256: p.intentDetailSha256 } : {}),
             ...(bodyDescriptor ? { body: bodyDescriptor } : {}),
             // D1: a queued claim is not the session's active run, so the projection has to know how
             // the message arrived before it decides which run is running.
             claimMode: p.claimMode,
+            // W32-A: the chain and the tier a started run asked for. The projection reads both from
+            // this payload, so an agent's chain stays walkable and its tier stays readable.
+            ...(p.parentRunId ? { parentRunId: p.parentRunId } : {}),
+            ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
+            ...(typeof p.hop === 'number' ? { hop: p.hop } : {}),
             ...(p.isConversationRun ? { isConversationRun: true } : {}),
             ...(p.historicalBackfill ? { historicalBackfill: true } : {})
           }
@@ -142,13 +163,15 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
               ordinal,
               ordinalOrigin,
               userTextPreview: truncatePreview(p.userTextPreview ?? p.promptPreview, USER_TEXT_PREVIEW_MAX_CHARS),
-              // C3: an agent wake is not the user's turn.
-              author: p.origin === 'agent' ? 'agent' : 'user'
+              // C3: an agent wake is not the user's turn. A turn an agent caused is the agent's.
+              author: agentSend || p.origin === 'agent' ? 'agent' : 'user'
             }
           })
         )
       }
       if (queueDecision === 'queued') events.push(queuedRunEvent(cmd, events.length, p, view))
+      // W32-A: the accepted send is where the ceilings it consumed become observable rows.
+      if (agentSend) events.push(agentSentEvent(cmd, events.length, p, agentSend))
       const effectPayload = buildRunStartEffectPayload(p)
       const isImmediate = p.claimMode === 'immediate'
       if (p.dispatchImmediately && isImmediate && !p.shadowOnly && !p.historicalBackfill) {
@@ -234,33 +257,21 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
     case 'run.stop':
       return decideRunStop(cmd, view)
 
-    case 'session.stop_subtasks': {
-      if (!isPeerActor(cmd.actor)) return retryableReject('device_not_authorized')
-      const children = view.listNonTerminalChildRunsBySession(cmd.payload.sessionKey)
-      const events: PendingOrchestrationEvent[] = []
-      const effects: PendingOutboxEffect[] = []
-      for (const child of children) {
-        events.push(
-          makeEvent(cmd, events.length, {
-            type: 'run.stop_requested',
-            stream: `run:${child.runId}`,
-            sessionKey: child.sessionKey,
-            runId: child.runId,
-            cwd: child.cwd,
-            payload: { runId: child.runId, cascadeRoot: child.parentRunId ?? cmd.payload.sessionKey }
-          })
-        )
-        effects.push(
-          makeEffect(cmd, effects.length, {
-            kind: 'provider.run.stop',
-            runId: child.runId,
-            payload: { runId: child.runId },
-            state: 'pending'
-          })
-        )
-      }
-      return acceptDecision(cmd, events, effects, { sessionKey: cmd.payload.sessionKey, stoppedCount: events.length })
-    }
+    case 'session_message.grant':
+      return decideSessionMessageGrant(cmd, view)
+
+    case 'session_message.revoke':
+      return decideSessionMessageRevoke(cmd, view)
+
+    // W32-A: only an agent records its own steered delivery; the agent gate above decides it.
+    case 'session_message.sent':
+      return retryableReject('agent_commands_unsupported')
+
+    case 'session.stop_subtasks':
+      // W32-A P2: the user or a paired owner may stop a session's subtasks. An agent only ever
+      // reaches its own chain, decided in agent-policy.
+      if (!isPeerActor(cmd.actor) && cmd.actor !== LOCAL_USER_ACTOR) return retryableReject('device_not_authorized')
+      return decideSessionStopSubtasks(cmd, view)
 
     case 'run.effect_result':
       return decideRunEffectResult(cmd, view)

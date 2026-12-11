@@ -56,6 +56,23 @@ export function isAgentPermissionMode(value: unknown): value is AgentPermissionM
   return typeof value === 'string' && (AGENT_PERMISSION_MODES as readonly string[]).includes(value)
 }
 
+export type AgentPermissionRank = 0 | 1 | 2 | 3
+
+export const AGENT_PERMISSION_RANK: Readonly<Record<AgentPermissionMode, AgentPermissionRank>> = {
+  default: 0,
+  auto_accept_edits: 1,
+  auto_review: 2,
+  full_access: 3
+}
+
+export function agentPermissionRank(mode: AgentPermissionMode): AgentPermissionRank {
+  return AGENT_PERMISSION_RANK[mode]
+}
+
+export function isPermissionModeWithin(caller: AgentPermissionMode, target: AgentPermissionMode): boolean {
+  return agentPermissionRank(target) <= agentPermissionRank(caller)
+}
+
 export interface AgentModelRef {
   id: string
   providerId?: string

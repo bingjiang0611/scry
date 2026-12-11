@@ -16,6 +16,7 @@ import {
   type RetryableRejectionReason,
   type RunLifecycleState,
   type RunProjectionRow,
+  type SessionMessageGrantRow,
   type SessionProjectionRow,
   type StickyRejectionReason,
   type TurnProjectionRow
@@ -43,6 +44,12 @@ export interface OrchestratorReadView {
   activeRunCount(): number
   maxActiveRuns(): number
   isProviderAuthenticating(provider: string, profile: string | null): boolean
+  /** W32-A: the grant row a caller names. Absent means the view cannot prove a grant, so it denies. */
+  getGrant?(grantId: string): SessionMessageGrantRow | undefined
+  /** W32-A: the live grant for one ordered session pair. */
+  findActiveGrant?(callerSessionKey: string, targetSessionKey: string): SessionMessageGrantRow | undefined
+  /** W32-A: how many times this ceiling was consumed from `since` on. */
+  getLimitCount?(kind: string, scopeKey: string, since: number): number
 }
 
 export type DecisionResult =
@@ -306,7 +313,8 @@ export function decideRunEffectResult(
           payload: {
             sessionKey, runId: run.runId, ordinal: view.getNextTurnOrdinal?.(sessionKey) ?? 1,
             ordinalOrigin: existing?.legacy ? 'since_import' : 'native',
-            userTextPreview: run.promptPreview, author: 'user'
+            userTextPreview: run.promptPreview,
+            author: run.origin === 'agent' ? 'agent' : 'user'
           }
         }))
       }
