@@ -307,5 +307,8 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 | Y 运行中再发 | **通过**：`delivery=started`，Y 记为 agent 轮次 |
 
 修复前发送直接失败 `orchestration_unavailable`（统一对话拒接 steer，`auto` 却当成整条拒绝），改成
-`unavailable` 时回落排队（`1f714d463`）。另：夹具加载的 `out/main/index.js` 早于修复，重建后才有真实
-结果；turn trace 不记工具返回，`delivery` 改为从 Codex rollout 读。
+`unavailable` 时回落排队（`1f714d463`）。`delivery` 从 Codex rollout 读。
+
+### 最终验收（`88465f612`）
+
+typecheck 0、boundary `192`、IPC 205、`test:shell` 0、`design:audit` 无发现、vitest 1046 文件 / 7506 测试通过、性能 2/2（`revision=88465f612`）。
