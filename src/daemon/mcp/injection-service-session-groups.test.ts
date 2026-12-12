@@ -114,6 +114,26 @@ describe('the injection service registers the session group', () => {
     expect(sent, JSON.stringify(sent)).toMatchObject({ status: 'accepted' })
   })
 
+  it('gives two sessions that wait at once the same groups, without a second registration', async () => {
+    // Registration throws on a second attempt, so two concurrent waits must share one. Each session
+    // must serve the tools: a throw here would reach the run as "no injection at all".
+    let probes = 0
+    const service = await startDaemonInjectionService({
+      authority: () => (++probes >= 3 ? { sink, subscribeHub: hub } : undefined),
+      authorityWaitMs: 500
+    })
+    services.push(service)
+    const [first, second] = await Promise.all([
+      service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-race-1', providerId: 'codex' }),
+      service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-race-2', providerId: 'codex' })
+    ])
+    for (const [index, injection] of [first, second].entries()) {
+      // Read-only, so this case cannot consume the target queue the later cases rely on.
+      const listed = await call(injection!.url!, injection!.credential, 'scry_session_list', { limit: 1 })
+      expect(listed, `session ${index}: ${JSON.stringify(listed)}`).toMatchObject({ sessions: expect.any(Array) })
+    }
+  })
+
   it('falls back to history on timeout and gives the next session the full groups', async () => {
     let ready: SessionMessagingAuthority | undefined
     const service = await startDaemonInjectionService({ authority: () => ready, authorityWaitMs: 20 })

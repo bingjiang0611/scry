@@ -128,12 +128,12 @@ export async function startDaemonInjectionService(input: {
    * exists would lack the session group for its whole life. Wait for it, with a ceiling: past that
    * the session gets history only and the next session tries again.
    */
-  const sessionGroups = async (): Promise<readonly string[]> => {
-    if (sessionGroupsReady) return SESSION_MESSAGING_GROUPS
-    if (!input.authority) return []
+  const waitForSessionGroups = async (
+    authority: NonNullable<typeof input.authority>
+  ): Promise<readonly string[]> => {
     const startedAt = Date.now()
     for (;;) {
-      if (registerSessionMessagingGroups(groups, input.authority)) {
+      if (registerSessionMessagingGroups(groups, authority)) {
         sessionGroupsReady = true
         return SESSION_MESSAGING_GROUPS
       }
@@ -144,6 +144,17 @@ export async function startDaemonInjectionService(input: {
     // One line, identifiers only: the session keeps running with the tools it was issued.
     log('daemon.mcp-session-groups deferred reason=authority_not_ready')
     return []
+  }
+  // Registration throws on a second attempt, so every concurrent session shares one wait.
+  let sessionGroupsWait: Promise<readonly string[]> | undefined
+  const sessionGroups = (): Promise<readonly string[]> => {
+    if (sessionGroupsReady) return Promise.resolve(SESSION_MESSAGING_GROUPS)
+    const authority = input.authority
+    if (!authority) return Promise.resolve([])
+    sessionGroupsWait ??= waitForSessionGroups(authority).finally(() => {
+      if (!sessionGroupsReady) sessionGroupsWait = undefined
+    })
+    return sessionGroupsWait
   }
   const service: DaemonInjectionService = {
     ensure: async (scope) => {
