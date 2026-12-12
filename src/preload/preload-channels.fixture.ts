@@ -72,6 +72,7 @@ export const invokeChannels = {
   usageStats: 'agent:usageStats',
   stats: 'agent:stats',
   usageAnalytics: 'agent:usageAnalytics',
+  agentQuotas: 'agent:quotas',
   usageCredits: 'agent:usageCredits',
   llmPerformanceHistory: 'agent:llmPerformanceHistory',
   llmPerformanceSummary: 'agent:llmPerformanceSummary',

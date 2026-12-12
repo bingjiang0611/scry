@@ -21,10 +21,10 @@ export function renderMatrix({ rows, defects, channels }) {
   const lines = [
     '# P3 附录 · IPC channel 路由矩阵（生成文件）',
     '',
-    '本文件由 `node scripts/daemon-ipc-matrix.mjs --write` 从源码生成，`scripts/daemon-ipc-matrix.test.ts` 在漂移时失败。不要手工编辑；改 `scripts/daemon-ipc-routing.json` 后重新生成。',
+    '勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。',
     '',
-    `- 生产特权 IPC channel：${channels} 个（\`src/main/**\` 经 \`handleTrusted\` 注册，不含测试；含 \`handle(\` 参数名与 \`sourceControl:\${method}\` 这类按表展开的注册）`,
-    `- 留在 main：${count('main')}，一半 main 一半 daemon（\`split\`）：${count('split')}，转发到现有 op：${count('forward')}，需要新增 op：${count('new-op')}`,
+    `- 生产特权 IPC channel：${channels} 个（\`src/main/**\` 的 \`handleTrusted\` 注册，含按表展开项，排除测试）`,
+    `- main ${count('main')}，split ${count('split')}，forward ${count('forward')}，new-op ${count('new-op')}`,
     '- 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)',
     `- 统一对话（\`conversation:*\`，共 ${rows.filter(isConversationRow).length} 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)`,
     `- 桌面远程客户端（\`desktopRemote:*\`，共 ${rows.filter(isClientRow).length} 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)`,

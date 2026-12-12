@@ -71,6 +71,8 @@ export const Sidebar = memo(function Sidebar({
   onUndoArchive,
   onAnalytics,
   analyticsActive = false,
+  onQuota,
+  quotaActive = false,
   onMachines,
   machinesActive = false,
   onSkills,
@@ -123,6 +125,8 @@ export const Sidebar = memo(function Sidebar({
   onUndoArchive?: () => void
   onAnalytics?: () => void
   analyticsActive?: boolean
+  onQuota?: () => void
+  quotaActive?: boolean
   onMachines?: () => void
   machinesActive?: boolean
   onSkills?: () => void
@@ -231,6 +235,7 @@ export const Sidebar = memo(function Sidebar({
 
       <SidebarNav
         onAnalytics={onAnalytics} analyticsActive={analyticsActive}
+        onQuota={onQuota} quotaActive={quotaActive}
         onMachines={onMachines} machinesActive={machinesActive}
         onSkills={onSkills} onMcp={onMcp}
         onMetaPrompts={onMetaPrompts} metaPromptsActive={metaPromptsActive}

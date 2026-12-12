@@ -2,7 +2,7 @@ import type { AppShellProps } from './app-shell-types'
 import { EmptyState } from './components/primitives/EmptyState'
 import { DelayedSkeletonRows } from './components/primitives/Skeleton'
 import { TERMINAL_EMPTY_COPY, WORKBENCH_EMPTY_COPY } from './constants/copy'
-import { lazy, Suspense, useEffect, type ComponentProps } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { ConversationView } from './components/ConversationView'
 import { PaneSplitter } from './components/PaneSplitter'
@@ -24,6 +24,7 @@ import { terminalTurnCount } from './side-chat-scope'
 import { useLegacyDiffPreviewDemand } from './hooks/useLegacyDiffPreviewDemand'
 import { useConversationAttention } from './hooks/useConversationAttention'
 import { SIDE_CHAT_COPY } from './constants/side-chat-copy'
+import { QUOTA_COPY } from './constants/quota-copy'
 import { SourceControlPanel } from './components/SourceControlPanel'
 import { AgentsSurface } from './components/AgentsSurface'
 import { PinnedSummaryHost } from './components/PinnedSummary'
@@ -33,6 +34,7 @@ import { EmptySessionOverview } from './app-model'
 import packageJson from '../../package.json'
 
 const AnalyticsView = lazy(() => import('./components/AnalyticsView').then((module) => ({ default: module.AnalyticsView })))
+const QuotaView = lazy(() => import('./components/QuotaView').then((module) => ({ default: module.QuotaView })))
 const TerminalSurface = lazy(() => import('./components/TerminalSurface').then((module) => ({ default: module.TerminalSurface })))
 
 export function AppShell(props: AppShellProps) {
@@ -87,11 +89,11 @@ export function AppShell(props: AppShellProps) {
   useEffect(() => window.scry?.onHostAdminOpenDevices?.(openMachines), [openMachines])
   const backgroundNotices = useBackgroundNoticeOpening({
     unreadSessionKeys, unreadRevision, projects, runningRunIds, waitingQuestionRunIds, pickConversation,
-    pickSession: (sidebarActions as Pick<ComponentProps<typeof Sidebar>, 'onPick'>).onPick
+    pickSession: sidebarActions.onPick
   })
   return (
     <div ref={shellRef} className={`app app-shell${shellPanelMounted ? ` has-right-panel right-panel-surface${shellPanelMaximized ? ' right-panel-maximized' : ''}${!shellPanelVisible ? ' right-panel-hidden' : ''}` : ''}${narrowSingleColumn ? ' narrow-single-column' : ''}${summaryVisible ? ' pinned-summary-visible' : ''}${summaryVisible && summaryPersistent ? ' pinned-summary-persistent' : ''}${sidebarPane.collapsed ? ' sidebar-collapsed' : ''}`} data-narrow-pane={narrowSingleColumn ? (shellPanelVisible ? 'panel' : 'main') : undefined} style={appStyle}>
-      <Sidebar {...(sidebarActions as ComponentProps<typeof Sidebar>)} id="sidebar-pane" draftStore={draftStore} version={packageJson.version} projects={projects}
+      <Sidebar {...sidebarActions} id="sidebar-pane" draftStore={draftStore} version={packageJson.version} projects={projects}
         activeCwd={view === 'conversation' ? logicalConversation?.cwd ?? null : view === 'remote' ? null : cwd}
         activeSessionId={view === 'remote' || view === 'conversation' ? null : activeSessionId}
         activeConversationId={view === 'conversation' ? logicalConversation?.id : undefined}
@@ -100,14 +102,13 @@ export function AppShell(props: AppShellProps) {
         runningRunIds={runningRunIds} waitingQuestionRunIds={waitingQuestionRunIds} unreadSessionKeys={unreadSessionKeys}
         backgroundNotices={backgroundNotices.notices} onOpenBackgroundNotice={backgroundNotices.open} onDismissBackgroundNotice={backgroundNotices.dismiss}
         backgroundWorkByRun={backgroundWorkByRun} archiveUndo={archiveUndo} sessionSaves={sessionSaves}
-        analyticsActive={view === 'analytics'} machinesActive={view === 'machines'} metaPromptsActive={view === 'meta-prompts'} catalogHealth={catalogHealth}
-        catalogHealthError={catalogHealthError} projectsError={projectsError} projectsLoading={!workspace.hydrated}
+        catalogHealth={catalogHealth} catalogHealthError={catalogHealthError} projectsError={projectsError} projectsLoading={!workspace.hydrated}
         onRetryProjects={() => { void loadProjects() }} onChooseFolder={() => { void workspace.chooseFolder() }} />
       <PaneSplitter className="sidebar-resizer" label="调整左侧栏宽度" controls="sidebar-pane" min={sidebarMin} max={sidebarMax}
         value={sidebarPane.width} collapsed={sidebarPane.collapsed} active={sidebarPane.resizing} onPointerDown={sidebarPane.startResize} onKeyDown={sidebarPane.onKeyDown} />
       <div className="main-area has-main-content" id="main-pane" aria-hidden={shellPanelMaximized || undefined} {...(shellPanelMaximized ? { inert: '' } : {})}>
         <>
-          {view !== 'chat' && view !== 'conversation' && view !== 'remote' && <div className="aux-view-topbar" aria-hidden="true" />}
+          {view !== 'chat' && view !== 'conversation' && view !== 'remote' && view !== 'quota' && <div className="aux-view-topbar" aria-hidden="true" />}
           {(view === 'chat' || view === 'conversation') && <BackgroundServiceNoticeStrip onOpenSettings={() => setSettingsTab('service')} />}
           {view === 'conversation' ? <>
             {conversationError && <p role="alert">{conversationError}</p>}
@@ -132,7 +133,9 @@ export function AppShell(props: AppShellProps) {
             {view === 'meta-prompts' && <div className="main-content main-content--single"><MetaPromptsView onBack={returnFromMetaPrompts} onInsert={insertMetaPrompt} /></div>}
           </> : view === 'analytics' ? <div className="main-content main-content--single"><Suspense fallback={<div className="lazy-panel-loading">正在加载分析视图…</div>}>
             <AnalyticsView analytics={integrations.analytics ?? undefined} rangeDays={integrations.analyticsRange} loading={integrations.analyticsLoading} creditsPending={integrations.analyticsCreditsLoading} error={integrations.analyticsError} onRangeChange={integrations.setAnalyticsRange} onRefresh={() => integrations.loadAnalytics()} />
-          </Suspense></div> : view === 'machines' ? <div className="main-content main-content--single">
+          </Suspense></div> : view === 'quota' ? <Suspense fallback={<div className="lazy-panel-loading">{QUOTA_COPY.loading}</div>}>
+            <QuotaView />
+          </Suspense> : view === 'machines' ? <div className="main-content main-content--single">
             <MachinesView onNewSession={(connectionId, machinesCwd) => openRemoteLocation(connectionId, machinesCwd)} />
           </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnFromMetaPrompts} onInsert={insertMetaPrompt} /></div> : <>
             <ViewChrome cwd={cwd} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle}

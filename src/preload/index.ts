@@ -26,6 +26,7 @@ import type {
   UsageStats
 } from '../shared/trace'
 import type { BillingFixtureImportResult, BillingGuardianState, BillingSyncResult } from '../shared/billing'
+import type { AgentQuota } from '../shared/agent-quota'
 import type { RendererPerformanceSample } from '../shared/performance'
 import type { RendererRestartRecord } from '../shared/renderer-restart'
 import type { LlmPerformanceHistory, LlmPerformanceSummary } from '../shared/llm-performance'
@@ -249,6 +250,7 @@ const api = {
   stats: (): Promise<DbStats> => ipcRenderer.invoke('agent:stats'),
   usageAnalytics: (rangeDays: UsageAnalyticsRangeDays): Promise<UsageAnalytics> =>
     ipcRenderer.invoke('agent:usageAnalytics', rangeDays),
+  agentQuotas: (): Promise<AgentQuota[]> => ipcRenderer.invoke('agent:quotas'),
   usageCredits: (rangeDays: UsageAnalyticsRangeDays): Promise<UsageAnalytics> =>
     ipcRenderer.invoke('agent:usageCredits', rangeDays),
   llmPerformanceHistory: (): Promise<LlmPerformanceHistory> =>
