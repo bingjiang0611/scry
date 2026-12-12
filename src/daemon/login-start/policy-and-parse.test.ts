@@ -44,6 +44,7 @@ describe('login-start policy env validation and effective remote config (B1)', (
       'SCRY_REMOTE_HOST',
       'SCRY_REMOTE_PERMISSION_MODE',
       'SCRY_REMOTE_RELAY_ENABLED',
+      'SCRY_REMOTE_LAN',
       'SCRY_DISABLED_PROVIDERS',
       'SCRY_EXPERIMENTAL_PROVIDERS',
       'SCRY_EXPERIMENTAL_HOST_CLI',
@@ -63,6 +64,18 @@ describe('login-start policy env validation and effective remote config (B1)', (
       ok: false,
       reason: 'login_start_invalid_env:SCRY_EXPERIMENTAL_HOST_CLI'
     })
+  })
+
+  it('preserves test network isolation for a packaged login service and status', () => {
+    const env = { SCRY_TEST_APP: '1' }
+    expect(collectLoginStartPolicyEnv(env)).toEqual({
+      ok: true,
+      entries: [['SCRY_REMOTE_HOST', '0'], ['SCRY_REMOTE_RELAY_ENABLED', '0'], ['SCRY_REMOTE_LAN', '0']]
+    })
+    expect(computeEffectiveRemoteConfig(env, true)).toMatchObject({ remoteHostEnabled: false, relayMode: 'disabled' })
+    expect(computeEffectiveRemoteConfig({ SCRY_REMOTE_HOST: '0' }, true)).toMatchObject({ remoteHostEnabled: false, relayMode: 'disabled' })
+    expect(computeEffectiveRemoteConfig({}, true)).toMatchObject({ remoteHostEnabled: true, relayMode: 'public' })
+    expect(collectLoginStartPolicyEnv({ SCRY_REMOTE_LAN: 'yes' })).toEqual({ ok: false, reason: 'login_start_invalid_env:SCRY_REMOTE_LAN' })
   })
 
   it('refuses enabling when SCRY_REMOTE_RELAY_WS is present (contains token)', () => {

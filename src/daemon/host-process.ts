@@ -43,6 +43,7 @@ import { createAppExecutionTargetBridge } from './app-execution-target-bridge'
 import { HostAdminStore } from './host-admin-store'
 import { attachDaemonEndpoints } from './host-process-endpoints'
 import { remoteHostEnabled } from '../main/remote/remote-defaults'
+import { remoteNetworkEnv } from './remote-network-env'
 import { isHostCliExperimentalEnabled } from '../shared/experimental-host-cli'
 import type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process-types'
 import { buildIdentity } from '../shared/build-identity'
@@ -63,6 +64,9 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   let startupManagedRecovery: Promise<void> = Promise.resolve()
   let pipeline!: ReturnType<typeof createRunPipeline>
   let remoteHostService: RemoteHostService | null = null
+  const networkEnv = remoteNetworkEnv(process.env)
+  const enabled = remoteHostEnabled(networkEnv.SCRY_REMOTE_HOST, options.isPackaged)
+  const remoteHost = () => enabled ? remoteHostService : null
 
   const mirrorSessionTranscript = createMirrorSessionTranscript(options.userDataDir)
   // New and resynchronizing Apps receive the full unread set (E1b).
@@ -164,7 +168,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       catch { return undefined }
     },
     pump: () => remoteHostService?.controller.pump(),
-    useOutbox: () => remoteHostEnabled(process.env.SCRY_REMOTE_HOST, options.isPackaged),
+    useOutbox: () => enabled,
     log
   })
   const checkpoints = createHostCheckpointService({
@@ -279,7 +283,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     stateDirectory: remoteStateDirectory,
     onNotice: (notice) => publishHint({ kind: 'hostNotice', notice })
   })
-  const relay = await resolveRemoteRelay(remoteStateDirectory)
+  const relay = enabled ? await resolveRemoteRelay(remoteStateDirectory, networkEnv) : {}
   // P8 §4: sampled only when asked. Providers stay 「其他」 until per-session roots exist.
   const hostMetrics = new HostMetricsSampler(createHostMetricsSources({
     platform: process.platform,
@@ -296,7 +300,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     userDataDir: options.userDataDir,
     relay,
     gatewayLabel: options.gatewayLabel ?? 'Scry daemon',
-    ...remoteLanConfig(process.env),
+    ...(enabled ? remoteLanConfig(networkEnv) : {}),
     shellEnvironment: warmShellEnv,
     ...bridgedWorkbenchShellInputs(targetBridge.shellOps),
     historyHandlers: createRemoteHistoryHandlers(runtime, options.userDataDir),
@@ -312,7 +316,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       runs: () => pipeline.runs,
       requestRunStop,
       forkSessionWithAuthority: (request) => forkOperations!.forkSessionWithAuthority(request),
-      remoteHost: () => remoteHostEnabled(process.env.SCRY_REMOTE_HOST, options.isPackaged) ? remoteHostService : null,
+      remoteHost,
       getOrchestrationAuthority: () => orchestrationAuthority ? {
         recordSessionMetadata: (input) => orchestrationAuthority!.recordSessionMetadata(input),
         submitSync: orchestrationAuthority.hooks.submitSync
@@ -357,7 +361,9 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     ))
   })
   remoteHostService = service
-  await service.start()
+  // The local socket shares the controller. Only start() binds network
+  // listeners, including SSH ports saved by a previously enabled host.
+  if (enabled) await service.start()
   const identity = buildIdentity(options.appVersion)
   authority.startImport()
   void authority.importComplete.then(() => {
@@ -372,7 +378,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     targetBridge,
     activeRuns: () => pipeline.runs.unsettledStates().length,
     hostAdmin,
-    remoteHostService: () => remoteHostService,
+    remoteHost,
     orchestrationStatus: () => authority.status(),
     log
   })

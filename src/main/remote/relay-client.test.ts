@@ -94,6 +94,46 @@ async function deviceCall(devicePort: number, caPEM: string, certPEM: string, ke
 }
 
 describe('RelayClient (device -> relay -> host reverse tunnel, loopback)', () => {
+  it('backs off a whole failed pool, including immediate rejection after upgrade, and cancels on close', async () => {
+    vi.useFakeTimers()
+    const legs: PassThrough[] = []
+    const transport = new ReverseTunnelTransport({ readyEvent: 'relaySession', connect: () => {
+      const leg = new PassThrough(); legs.push(leg); return leg
+    } })
+    try {
+      await transport.start(() => {})
+      for (const leg of legs.slice()) leg.destroy(new Error('not upgraded'))
+      await vi.advanceTimersByTimeAsync(900)
+      expect(legs).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(600)
+      expect(legs).toHaveLength(4)
+      for (const leg of legs.slice(2)) { leg.emit('connect'); leg.destroy() }
+      await vi.advanceTimersByTimeAsync(1_900)
+      expect(legs).toHaveLength(4)
+      await transport.close()
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(legs).toHaveLength(4)
+    } finally { await transport.close(); vi.useRealTimers() }
+  })
+
+  it('keeps a heartbeat-monitored WSS leg across idle recycling and replaces it on loss', async () => {
+    vi.useFakeTimers()
+    const legs: PassThrough[] = []
+    const transport = new ReverseTunnelTransport({ readyEvent: 'relaySession', poolSize: 1, idleLegMs: 55_000, connect: () => {
+      const leg = new PassThrough(); legs.push(leg); return leg
+    } })
+    try {
+      await transport.start(() => {})
+      legs[0].emit('connect')
+      legs[0].emit('relayHeartbeat')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(legs).toHaveLength(1)
+      legs[0].destroy(new Error('relay_leg_stale'))
+      await vi.advanceTimersByTimeAsync(10)
+      expect(legs).toHaveLength(2)
+    } finally { await transport.close(); vi.useRealTimers() }
+  })
+
   it('replenishes consumed long-lived legs before close, with a bounded total', async () => {
     const legs: PassThrough[] = []
     const transport = new ReverseTunnelTransport({ connect: () => {
