@@ -76,7 +76,7 @@ React renderer
 - **交接**：Scry 会话对应 t3 的 AppThread，binding 对应 ProviderThread。换 Provider 时按 `orch_handoff_cursor` 记录的已同步位置补交缺失轮次，预算见 `conversation-handoff-budget.ts`（16k token / 64 KB）；被省略的内容由冻结快照经 `scry_thread_read` 读取。可见历史不等于已投递上下文（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。
 - **内置 MCP 底座**（`src/daemon/mcp/`）：daemon 只起一个端点 `scry_mcp`（兼容别名 `scry_history`）。凭据按 `{sessionKey, providerSessionKey}` 一份、跟 Provider 会话而不跟 run，只存哈希，空闲 30 分钟过期；Provider 会话释放、会话删除、daemon 退出即撤销。每次调用由 `agent-caller.ts` 重新解析到该会话当前的活动 run，不信任调用参数。端点起不来时 run 照常执行，只是没有工具。
 - **注入通道**（`src/main/providers/orchestration-injection.ts`）：档位是 Provider 的属性，argv 永远不用。Codex、Antigravity 走内存，Qoder、OpenCode 走 0600 私有文件，Pi 走环境变量；Claude 不接入（维护者 2026-12-10 决定）。
-- **工具组**（`tool-group.ts`、`groups/`）：组是唯一扩展单位，新组就是一个调用 `registerToolGroup` 的模块；组看不到凭据、不写库，处理逻辑不按 Provider 分支（可用性在 `providers` 里声明），各自声明调用上限与超时。
+- **工具组**（`tool-group.ts`、`groups/`）：组是唯一扩展单位。新组是 `groups/` 下一个模块，在 `injection-service.ts` 里登记进 daemon 端点自己的注册表（`registerToolGroup` 写的默认注册表端点不读）；会话默认拿到哪些组也在那里定，每多一个默认组，每轮都会多带工具清单。组看不到凭据、不直接写库（写操作提交编排命令，经 `decide()` 授权），处理逻辑不按 Provider 分支（可用性在 `providers` 里声明），各自声明调用上限与超时；工具名必须以 `scry_` 开头。
 - **会话间消息**：agent 是 `decide()` 的一类 actor（`agent-policy.ts`）。唯一授权是用户对有序会话对写的 grant（`session_message.grant/revoke`），没有即拒绝，agent 不能给自己扩权；目标权限不得比发起方宽。hop 与频次上限在 `src/shared/session-messaging-limits.ts`，计数持久化，重启后仍然有效。拒绝也留回执，审计记 `origin='agent'`。steer 不产生 run，由 `session-messaging-gate.ts` 在派发前做同样的检查。
 - 设计全文与 Provider 实测：[P6 会话间消息](../plans/remote-runtime-v2/P6-session-messaging.md)、[配套计划](../plans/remote-runtime-v2/P6-session-messaging-plan.md)。
 
