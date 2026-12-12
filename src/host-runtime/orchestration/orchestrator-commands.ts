@@ -46,6 +46,8 @@ export interface RunSubmitPayload {
   permissionMode?: AgentPermissionMode
   /** Envelope hop this run's message carries: 0 for a user-started message, +1 per agent forward. */
   hop?: number
+  /** V24: the grant that admitted this run; absent for a user-started run. */
+  grantId?: string
   /** W32-A P2: the run whose agent started this one, so the chain is walkable at stop time. */
   parentRunId?: string | null
   /** Project key of the target workspace, resolved by the host for the cross-session check. */

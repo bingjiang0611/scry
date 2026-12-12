@@ -61,6 +61,8 @@ function submitCommand(input: {
   target: { provider: string | null; profile: string | null; cwd: string | null }
   targetWorkspaceKey: string
   callerWorkspaceKey: string
+  /** The grant this hop is admitted by: the pair's active grant, read now, never the caller's word. */
+  grantId: string
   at: number
 }): Extract<OrchestrationCommand, { type: 'run.submit' }> {
   const hop = nextHop(input.identity.hop)
@@ -77,6 +79,7 @@ function submitCommand(input: {
     parentRunId: input.identity.runId,
     permissionMode: input.permissionMode,
     hop,
+    grantId: input.grantId,
     workspaceKey: input.targetWorkspaceKey,
     body: {
       storage: 'inline' as const,
@@ -98,7 +101,7 @@ function submitCommand(input: {
       providerSessionKey: input.identity.providerSessionKey,
       runId: input.identity.runId,
       hop: input.identity.hop,
-      grantId: input.identity.grantId,
+      grantId: input.grantId,
       permissionMode: input.permissionMode,
       workspaceKey: input.callerWorkspaceKey
     }
@@ -142,6 +145,9 @@ export async function sendSessionMessage(
   const at = deps.now()
   const gate = deliveryGate(deps, caller, request, callerSession?.cwd ?? null, at)
   if (gate) return gate
+  // W32-C: every hop reports the grant that admitted it, resolved now — never the caller's echo.
+  const hopGrantId =
+    deliveryGateReads(deps.sink.handle).findActiveGrant(caller.sessionKey, request.targetSessionKey)?.grantId ?? ''
 
   let result
   try {
@@ -161,6 +167,7 @@ export async function sendSessionMessage(
           target: { provider: target.provider, profile: target.profile, cwd: target.cwd },
           targetWorkspaceKey: workspaceKey(deps, target.cwd),
           callerWorkspaceKey: workspaceKey(deps, callerSession?.cwd ?? null),
+          grantId: deliveryGateReads(deps.sink.handle).findActiveGrant(caller.sessionKey, request.targetSessionKey)?.grantId ?? '',
           at
         })
         const claimed = { ...command, payload: { ...command.payload, claimMode } }
@@ -201,7 +208,7 @@ export async function sendSessionMessage(
       messageId: request.clientRequestId,
       delivery,
       hop: nextHop(caller.hop),
-      grantId: caller.grantId,
+      grantId: hopGrantId,
       seq
     }
   }
@@ -215,7 +222,7 @@ export async function sendSessionMessage(
     messageId: request.clientRequestId,
     delivery: run?.lifecycle === 'queued' ? 'queued' : 'started',
     hop: nextHop(caller.hop),
-    grantId: caller.grantId,
+    grantId: hopGrantId,
     seq: run?.intentSeq ?? 0,
     ...(run?.queuePosition ? { queuePosition: run.queuePosition } : {})
   }
@@ -233,11 +240,13 @@ function deliveryGate(
   at: number
 ): SessionMessageResult | null {
   const reads = deliveryGateReads(deps.sink.handle)
-  const grant = reads.getGrant(caller.grantId) ?? reads.findActiveGrant(caller.sessionKey, request.targetSessionKey)
+  // W32-C: the pair's grant at send time is the only authority; the caller's carried value is not read.
+  const grant = reads.findActiveGrant(caller.sessionKey, request.targetSessionKey)
   if (
     !grant ||
     grant.revokedAt !== null ||
-    grant.grantId !== caller.grantId ||
+    // W32-C: the pair decides, not the value the caller carried. A run keeps the grant that
+    // admitted it as provenance, but the pair's active grant is what authorises this send now.
     grant.callerSessionKey !== caller.sessionKey ||
     grant.targetSessionKey !== request.targetSessionKey
   ) {
@@ -289,6 +298,8 @@ function recordSteerDelivery(
   at: number
 ): { seq: number } | SessionMessageResult {
   const payload = { runId, targetSessionKey: request.targetSessionKey, hop: nextHop(caller.hop) }
+  const hopGrantId =
+    deliveryGateReads(deps.sink.handle).findActiveGrant(caller.sessionKey, request.targetSessionKey)?.grantId ?? ''
   const decision = deps.sink.execute({
     type: 'session_message.sent',
     commandId: `session-message:${caller.sessionKey}:${request.clientRequestId}:sent`,
@@ -302,7 +313,7 @@ function recordSteerDelivery(
       providerSessionKey: caller.providerSessionKey,
       runId: caller.runId,
       hop: caller.hop,
-      grantId: caller.grantId,
+      grantId: hopGrantId,
       permissionMode: deps.callerPermissionMode(caller.runId),
       workspaceKey: callerWorkspaceKey
     }

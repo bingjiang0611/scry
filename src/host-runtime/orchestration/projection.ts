@@ -28,8 +28,8 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
           run_id, session_key, owner_actor, scope, origin, provider, profile, cwd,
           prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body,
           settled_at, recovered_at, outcome, rev_seq, parent_run_id,
-          intent_command_id, intent_at, intent_detail_sha256, permission_mode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
+          intent_command_id, intent_at, intent_detail_sha256, permission_mode, hop, grant_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         event.runId,
         event.sessionKey,
@@ -47,7 +47,10 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         event.commandId,
         event.at,
         typeof p.intentDetailSha256 === 'string' ? p.intentDetailSha256 : null,
-        typeof p.permissionMode === 'string' ? p.permissionMode : null
+        typeof p.permissionMode === 'string' ? p.permissionMode : null,
+        // V24: the chain travels with the run, so attribution reads it instead of guessing.
+        typeof p.hop === 'number' && Number.isSafeInteger(p.hop) && p.hop >= 0 ? p.hop : 0,
+        typeof p.grantId === 'string' && p.grantId.length > 0 ? p.grantId : null
       )
       ensureSessionForRun(db, event, p)
       return

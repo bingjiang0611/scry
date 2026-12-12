@@ -21,3 +21,13 @@ export const ORCH_DDL_V23: readonly string[] = [
   )`,
   'ALTER TABLE orch_p_run ADD COLUMN permission_mode TEXT'
 ]
+
+/**
+ * V24: the envelope chain belongs to the run, not to whoever is asking later. A user-started run is
+ * hop 0 with no grant; an agent-started run records the hop it travelled and the grant that admitted
+ * it, so attribution reads the projection instead of the caller's word.
+ */
+export const ORCH_DDL_V24: readonly string[] = [
+  'ALTER TABLE orch_p_run ADD COLUMN hop INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE orch_p_run ADD COLUMN grant_id TEXT'
+]

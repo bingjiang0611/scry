@@ -141,6 +141,7 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
             ...(p.parentRunId ? { parentRunId: p.parentRunId } : {}),
             ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
             ...(typeof p.hop === 'number' ? { hop: p.hop } : {}),
+            ...(typeof p.grantId === 'string' && p.grantId.length > 0 ? { grantId: p.grantId } : {}),
             ...(p.isConversationRun ? { isConversationRun: true } : {}),
             ...(p.historicalBackfill ? { historicalBackfill: true } : {})
           }
