@@ -303,11 +303,11 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 |---|---|
 | X→Y 投递 | **通过**：`origin=agent`、`author=agent`、`hop=1`、`grant_id` 一致 |
 | 撤销后不再投递 | **通过**：Y 的 turn 数不变 |
-| `scry_session_wait` | **通过**：trace 有 `session_idle` 与 `Y_READY_4C1F` |
-| Y 运行中再发 | **通过**：`delivery=started`，Y 记为 agent 轮次 |
+| Y 运行中再发 | **通过**：`delivery=queued`（只收 `steered\|queued`） |
+| `scry_session_wait` | **部分**：回执真实（`timedOut=true next=call_again`），未等到 `false` |
 
-修复前发送直接失败 `orchestration_unavailable`（统一对话拒接 steer，`auto` 却当成整条拒绝），改成
-`unavailable` 时回落排队（`1f714d463`）。`delivery` 从 Codex rollout 读。
+修复 `auto` 在 steer 返回 `unavailable` 时回落排队（`1f714d463`）。评审提的两条断言缺陷已修：投递方式
+从 Codex rollout 读，`started` 不算通过；wait 断言真实回执。
 
 ### 最终验收（`88465f612`）
 

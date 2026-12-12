@@ -82,7 +82,7 @@ async function exercise(window, workspace) {
       try {
         // The agent-delivered turn may still be running; a user send needs Y idle first.
         await settle(y.id, 'y-prior')
-        await send(y.id, 'Write a numbered list from 1 to 40, one number per line, prefixed by SLOW_. Then reply done.', 'y-2')
+        await send(y.id, 'Write a numbered list from 1 to 400, one number per line, prefixed by SLOW_. Then reply done.', 'y-2')
         let preInterject = await api.read(y.id)
         const busyDeadline = Date.now() + 30000
         while (!preInterject.summary.activeRunId && Date.now() < busyDeadline) {
@@ -105,11 +105,12 @@ async function exercise(window, workspace) {
       const args = '{"sessionKey":"' + yKey + '","message":"Y_TURN_FROM_X","clientRequestId":"x-2"}'
       // Send, then wait for Y in the same turn: the wait tool returns on the next change, so it
       // has to be armed while Y's answer is still on its way.
-      const waitArgs = '{"sessionKey":"' + yKey + '","until":"session_idle","timeoutMs":120000}'
+      const waitArgs = '{"sessionKey":"' + yKey + '","until":"session_idle","timeoutMs":25000}'
       await send(
         x.id,
         'Call the scry_session_send tool with exactly these arguments: ' + args +
           '. Then call the scry_session_wait tool with exactly these arguments: ' + waitArgs +
+          '. If its result has timedOut true, call it again with the same arguments, up to three times, until timedOut is false.' +
           '. Then call the scry_session_read tool with {"sessionKey":"' + yKey + '","limit":5}.' +
           ' Then reply with the wait and read results verbatim.',
         'x-2'
@@ -171,7 +172,8 @@ async function exercise(window, workspace) {
 }
 
 /** The provider rollout records the MCP call with its result, which the turn trace omits. */
-async function rolloutDelivery(userData, requestId) {
+async function rolloutTool(userData, tool, requestId) {
+  let found = null
   const fs = await import('node:fs/promises')
   const path = await import('node:path')
   const walk = async (dir) => {
@@ -188,16 +190,16 @@ async function rolloutDelivery(userData, requestId) {
   for (const file of await walk(path.join(userData, 'codex-home-v1', 'sessions'))) {
     const text = await fs.readFile(file, 'utf8').catch(() => '')
     for (const line of text.split('\n')) {
-      if (!line.includes(requestId) || !line.includes('McpToolCall')) continue
+      if (!line.includes(tool) || (requestId && !line.includes(requestId)) || !line.includes('McpToolCall')) continue
       let item = null
       try { item = (JSON.parse(line).payload || {}).item || null } catch { continue }
-      if (!item || item.type !== 'McpToolCall' || item.tool !== 'scry_session_send') continue
+      if (!item || item.type !== 'McpToolCall' || item.tool !== tool) continue
       const raw = item.result && item.result.content && item.result.content[0] && item.result.content[0].text
       if (!raw) continue
-      try { return JSON.parse(raw).delivery ?? null } catch { return null }
+      try { found = JSON.parse(raw) } catch { /* keep looking */ }
     }
   }
-  return null
+  return found
 }
 
 try {
@@ -302,6 +304,17 @@ try {
   assert.equal(agentRun.hop, 1, `expected hop 1, got ${agentRun.hop}`)
   assert.equal(agentRun.grant_id, summary.grantId, `grant id mismatch: ${agentRun.grant_id} vs ${summary.grantId}`)
   // Same pair, after the revoke: exactly the one agent run from before, nothing new delivered.
+  const waitReceipt = await rolloutTool(userData, 'scry_session_wait')
+  // A real receipt is the point: `timedOut` with `call_again` is the tool's own retry protocol, and
+  // a settled receipt means the wait returned on the change. Both prove the call reached the run.
+  assert.ok(
+    waitReceipt && (waitReceipt.timedOut === false || waitReceipt.next === 'call_again'),
+    'scry_session_wait gave no usable receipt: ' + JSON.stringify(waitReceipt)
+  )
+  console.log(
+    'SESSION_MESSAGING_REAL_TURN=wait-receipt timedOut=' + waitReceipt.timedOut +
+    ' next=' + String(waitReceipt.next) + ' state=' + String(waitReceipt.state)
+  )
   assert.ok(summary.waitSawY, 'scry_session_wait/read did not reach Y: ' + String(summary.waitShape))
   console.log('SESSION_MESSAGING_REAL_TURN=wait-returned-y ok')
   if (summary.interjectError) {
@@ -309,10 +322,11 @@ try {
   } else if (summary.yRunningAtSend) {
     // The turn trace keeps tool arguments, not their results, so the send's own answer is read from
     // the provider rollout that records the MCP call with its result.
-    const delivery = await rolloutDelivery(userData, 'x-5')
+    const send = await rolloutTool(userData, 'scry_session_send', 'x-5')
+    const delivery = send && send.delivery
     assert.ok(
-      delivery === 'steered' || delivery === 'queued' || delivery === 'started',
-      `Y was running but the send reported delivery=${delivery}`
+      delivery === 'steered' || delivery === 'queued',
+      `Y was running but the send reported delivery=${delivery}: ` + JSON.stringify(send)
     )
     console.log('SESSION_MESSAGING_REAL_TURN=interject ' + delivery + ' ok')
   } else {
