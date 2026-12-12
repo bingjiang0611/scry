@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { createDaemonInjection, type DaemonInjectionService, type InjectionScope } from './injection-service'
+import { startDaemonInjectionService, type DaemonInjectionService, type InjectionScope } from './injection-service'
 import type { OrchestratorReadView } from '../../host-runtime/orchestration/orchestrator-handlers'
 import type { RunProjectionRow, SessionProjectionRow } from '../../host-runtime/orchestration/types'
 import type { ProviderId } from '../../shared/provider'
@@ -93,7 +93,7 @@ afterEach(async () => {
 })
 
 async function started(log: string[]): Promise<{ service: DaemonInjectionService; url: string; credential: string }> {
-  const service = await createDaemonInjection(() => view(), (line) => log.push(line))
+  const service = await startDaemonInjectionService({ view: () => view(), log: (line) => log.push(line) })
   services.push(service)
   const injection = await service.ensure(scope)
   if (!injection) throw new Error('the endpoint did not start')

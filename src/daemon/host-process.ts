@@ -84,7 +84,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
   // C1: session lifetime is daemon-owned so the release reason can be stored.
   let userDataAuthority: EventSink | undefined
-  const injection = await createDaemonInjection(() => orchestrationAuthority?.sink.readView(), log)
+  const injection = await createDaemonInjection(() => orchestrationAuthority, log)
   const providers = createDaemonProviderRuntime({
     homeDir: workspace.homeDir,
     userDataDir: options.userDataDir,

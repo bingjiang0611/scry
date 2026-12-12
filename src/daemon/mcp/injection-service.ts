@@ -11,6 +11,11 @@ import type { NativeSessionIdentity } from '../../host-runtime/orchestration/nat
 import type { ProviderId } from '../../shared/provider'
 import type { ToolGroupId } from '../../shared/session-messaging'
 import type { SessionInjectionHost } from './session-injection-host'
+import {
+  registerSessionMessagingGroups,
+  SESSION_MESSAGING_GROUPS,
+  type SessionMessagingAuthority
+} from './session-messaging-wiring'
 
 /**
  * The daemon's one orchestration endpoint (design §1.1). The daemon starts it once, Providers
@@ -64,12 +69,18 @@ export interface DaemonInjectionService {
 
 export async function startDaemonInjectionService(input: {
   /** Attribution reads the orchestrator's view; absent means no run is provable, so the endpoint refuses. */
-  view: () => OrchestratorReadView | undefined
+  view?: () => OrchestratorReadView | undefined
+  /**
+   * The daemon's orchestration authority. It is the only thing that can answer the session group:
+   * reads need its database, waits need its commit counter and sends need its sink.
+   */
+  authority?: () => SessionMessagingAuthority | undefined
   log?: (line: string) => void
   /** Test seam: share the registry so a release can be asserted against the same credentials. */
   credentials?: ReturnType<typeof createSessionCredentialRegistry>
 }): Promise<DaemonInjectionService> {
   const log = input.log ?? ((line: string) => { process.stdout.write(`${line}\n`) })
+  const viewOf = (): OrchestratorReadView | undefined => (input.view ? input.view() : input.authority?.()?.sink.readView())
   const credentials = input.credentials ?? createSessionCredentialRegistry({})
   const groups = createToolGroupRegistry()
   const snapshots = createHistorySnapshotStore()
@@ -79,7 +90,7 @@ export async function startDaemonInjectionService(input: {
     credentials,
     groups,
     resolveCaller: ({ credential }) => {
-      const view = input.view()
+      const view = viewOf()
       if (!view) return { ok: false, code: 'no_active_run' }
       const resolution = resolveAgentCaller({ credential, registry: credentials, view })
       if (!resolution.ok) return resolution
@@ -102,6 +113,15 @@ export async function startDaemonInjectionService(input: {
     }
   })
   log(`daemon.mcp-endpoint ${host.isAvailable() ? 'ready' : 'unavailable'}`)
+  // The authority appears after the endpoint starts, so the first session that asks registers the
+  // session group; until then a Provider simply gets the history tools it always had.
+  let sessionGroupsReady = false
+  const sessionGroups = (): readonly string[] => {
+    if (!sessionGroupsReady && input.authority) {
+      sessionGroupsReady = registerSessionMessagingGroups(groups, input.authority)
+    }
+    return sessionGroupsReady ? SESSION_MESSAGING_GROUPS : []
+  }
   const service: DaemonInjectionService = {
     ensure: async (scope) => {
       histories.keep(scope.providerSessionKey, scope.history)
@@ -111,7 +131,7 @@ export async function startDaemonInjectionService(input: {
         providerId: scope.providerId,
         ...(scope.identity ? { identity: scope.identity } : {}),
         ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
-        groups: scope.groups ?? ['history.read']
+        groups: scope.groups ?? ['history.read', ...sessionGroups()]
       })
     },
     adopt: (from, to) => {
@@ -131,8 +151,11 @@ export async function startDaemonInjectionService(input: {
 }
 
 /** W32-B: the daemon's single call site. Kept here so the daemon entry grows by one line. */
-export function createDaemonInjection(view: () => OrchestratorReadView | undefined, log?: (line: string) => void): Promise<DaemonInjectionService> {
-  return startDaemonInjectionService({ view, ...(log ? { log } : {}) })
+export function createDaemonInjection(
+  authority: () => SessionMessagingAuthority | undefined,
+  log?: (line: string) => void
+): Promise<DaemonInjectionService> {
+  return startDaemonInjectionService({ authority, ...(log ? { log } : {}) })
 }
 
 /** The daemon runs one endpoint; this is how a run finds it without threading a dependency
