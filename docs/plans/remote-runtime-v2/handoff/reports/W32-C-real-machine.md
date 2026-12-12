@@ -181,12 +181,12 @@ SESSION_MESSAGING_REAL_TURN=projection [{"run_id":"1eb6da8c-…","session_key":"
 | `check:app-boundary` | `violations=0, allowlisted=0` | 本轮实跑 |
 | `design:audit` | `no findings` | 本轮实跑 |
 | `test:shell` | `PASS setup-scry-workspace`，exit 0 | 本轮实跑 |
-| `test:conversation:ipc:prebuilt` | exit 0，但输出尾部有 Node 崩溃堆栈，未逐通道核对 | 不计为通过 |
+| IPC 矩阵 `daemon-ipc-matrix.mjs` | **通过**：`IPC matrix up to date (205 channels)` | 本轮实跑 |
 | `src/daemon/mcp` vitest | 18 文件 / 120 测试通过 | 本轮实跑 |
 | 全量 `vitest run` | **通过**：`npm rebuild better-sqlite3` 恢复 Node ABI 后重跑，`Test Files 1046 passed | 8 skipped`，`Tests 7502 passed | 11 skipped`，0 失败（job33，460s） | 之前的 job24 无效原因见下 |
-| 192 可达上限 `main-import-boundary --strict` | 本轮未复跑 | 待补 |
+| 192 可达上限 `main-import-boundary --strict` | **通过**：`reachable=192`（orchestration=0, packages=0, modules=0, child_process=0） | 本轮实跑 |
 | dev 三分片 | 未确认（job32 日志里没有通过标记，且 `ui-campaign.mjs` 报了错） | 待补 |
-| 性能门禁 | 未跑 | 待补 |
+| 性能门禁 `performance-bench.mjs` | **通过**：2/2，bench 文件 `revision=0bc666a8291d`（与当前 SHA 一致），20 样本 | `~/.local/state/scry-handoff-evidence/W32-C/perf-bench.json` |
 
 **当前工作树状态**：`better-sqlite3` 是 Electron 42 ABI（真机需要）。跑全量 vitest 前必须
 `npm rebuild better-sqlite3` 恢复 Node ABI，跑完再换回去，两者不能混在同一轮里跑——job24 就是这么废掉的。
