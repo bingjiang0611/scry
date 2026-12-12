@@ -248,8 +248,13 @@ y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定�
 也就是说：用 `grantDecision` 返回的那个 id（格式
 `grant:session-message:grant:<caller>:<target>:<ts>`）去 revoke 不被接受；而按会话停用也没撤掉任何
 授权，理由写的是 `credential_release_unavailable`。**我没有继续猜**，也没有用「没出现新 run」这种
-弱证据冒充「被拒」。下一步应先 `sessionMessagingGrants(yKey)` 看授权列表里真正的 id 形状，
-再决定是夹具取错 id 还是 revoke 入口的产品缺陷。
+弱证据冒充「被拒」。**已找到 id 的来源，下一步可精确验证**：`session-messaging-admin.ts:92` 返回的是
+`grantId: \`grant:${commandId}\``，而 `commandId` 本身是
+`session-message:grant:<caller>:<target>:<at>`。也就是说 UI 拿到的 id 比写进命令的 id 多一个
+`grant:` 前缀。真机 run 投影里的 `grant_id` 是**带前缀**的那个值（与授权返回一致），
+但 `orch_p_session_message_grant.grant_id` 存的到底是哪一种还没核实 —— 这正是 revoke 判
+`invalid_request` 的分叉点。下一步只需读一次该表里那一行的 `grant_id` 就能定案：
+是夹具传错形态，还是 revoke 与写入用了两套 id。
 
 夹具现状：`scripts/session-messaging-real-turn-smoke.mjs` 已经会走到撤销这一步，并在这里**失败退出**，
 不跳过、不伪装通过。`scry_session_wait` 与「运行中再发→插话/排队」两条仍未做。
