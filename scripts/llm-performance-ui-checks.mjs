@@ -117,5 +117,40 @@ export async function exerciseLlmPerformanceFinish(contents, win, screenshot, na
   await click('.sb-navitem:nth-of-type(2)')
   await wait(`document.querySelector('.analytics-page') == null`)
   if (await read(`${fixtureState}.dataListeners !== ${baselineListeners}`)) throw new Error('Leaving the page retained a subscription')
-  return { assertions: ['merged page with performance as the default tab', 'no data rows or cells without evidence', 'real medians and blank missing cells', 'failed rounds never draw performance', 'per-round trend with metric switch and keyboard readout', 'provisional samples retained and pooled per Agent', 'output speed excludes the first-token wait', 'stopped rounds leave no row', 'data errors keep readable copy', 'visibility subscription and range/agent retention', 'tabs keep the Agent filter and only reuse a shared range', 'dark/light AA contrast and narrow layout'], nativeVisibility: nativeVisibility ? 'passed' : 'not-run (visibility event simulated)' }
+  await wait(`document.querySelector('.sb-navitem[aria-current="page"]')?.textContent.trim() === '额度'`)
+  const quotas = "document.querySelector('.quota-page')"
+  await wait(`${quotas}?.textContent.includes('675')`)
+  await wait(`${quotas}.querySelectorAll('[aria-expanded="true"]').length === 6`)
+  if (await read(`new Set([...${quotas}.querySelectorAll('.quota-track')].map(el => el.clientWidth)).size !== 1`)) throw new Error('Quota bars use different scales')
+  if (screenshot) {
+    win.setSize(1000, 960)
+    await wait(`innerHeight >= 900`)
+  }
+  for (const theme of ['dark', 'light']) {
+    await read(`document.documentElement.dataset.theme = '${theme}'`)
+    if (screenshot) {
+      await read(`document.querySelector('#performance-fixture-controls').style.visibility = 'hidden'; Promise.allSettled(document.getAnimations().filter(a => a.effect.getComputedTiming().endTime < Infinity).map(a => a.finished)).then(() => true)`)
+      try {
+        require('node:fs').writeFileSync(screenshot + '-quota-' + theme + '.png', (await contents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG())
+      } finally {
+        await read(`document.querySelector('#performance-fixture-controls').style.visibility = ''`)
+      }
+    }
+  }
+  for (const width of [520, 1000]) {
+    win.setSize(width, 800)
+    await wait(`innerWidth === ${width}`)
+    if (await read(`[${quotas}, ...${quotas}.querySelectorAll('.quota-row, .quota-group .btn')].some(node => node.scrollWidth > node.clientWidth)`)) throw new Error('Quota content overflows at ' + width)
+  }
+  await click('.quota-page [aria-expanded="true"]')
+  await wait(`!${quotas}.textContent.includes('Gemini')`)
+  await click('.quota-page [aria-expanded="false"]')
+  await wait(`${quotas}.textContent.includes('Gemini')`)
+  await click('.quota-page [aria-label="刷新额度"]')
+  await wait(`${quotas}.textContent.includes('420') && !${quotas}.textContent.includes('675')`)
+  await click('.quota-page [aria-label="刷新额度"]')
+  await wait(`${quotas}.querySelector('[role="alert"]') != null`)
+  await click('.quota-page [aria-label="刷新额度"]')
+  await wait(`${quotas}.textContent.includes('420') && !${quotas}.querySelector('[role="alert"]')`)
+  return { assertions: ['merged page with performance as the default tab', 'no data rows or cells without evidence', 'real medians and blank missing cells', 'failed rounds never draw performance', 'per-round trend with metric switch and keyboard readout', 'provisional samples retained and pooled per Agent', 'output speed excludes the first-token wait', 'stopped rounds leave no row', 'data errors keep readable copy', 'visibility subscription and range/agent retention', 'tabs keep the Agent filter and only reuse a shared range', 'dark/light AA contrast and narrow layout', 'Agent quota navigation, narrow layout, collapse, refresh and retry'], nativeVisibility: nativeVisibility ? 'passed' : 'not-run (visibility event simulated)' }
 }

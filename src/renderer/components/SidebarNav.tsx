@@ -1,8 +1,11 @@
 import { Icon } from './primitives/Icon'
+import { QUOTA_COPY } from '../constants/quota-copy'
 
 export interface SidebarNavProps {
   onAnalytics?: () => void
   analyticsActive?: boolean
+  onQuota?: () => void
+  quotaActive?: boolean
   onMachines?: () => void
   machinesActive?: boolean
   onSkills?: () => void
@@ -12,16 +15,22 @@ export interface SidebarNavProps {
 }
 
 export function SidebarNav({
-  onAnalytics, analyticsActive = false, onMachines, machinesActive = false,
+  onAnalytics, analyticsActive = false, onQuota, quotaActive = false, onMachines, machinesActive = false,
   onSkills, onMcp, onMetaPrompts, metaPromptsActive = false
 }: SidebarNavProps): JSX.Element | null {
-  if (!(onAnalytics || onSkills || onMcp || onMetaPrompts || onMachines)) return null
+  if (!(onAnalytics || onQuota || onSkills || onMcp || onMetaPrompts || onMachines)) return null
   return (
     <nav className="sb-nav" aria-label="主要视图">
       {onAnalytics && (
         <button type="button" className={`sb-navitem ${analyticsActive ? 'active' : ''}`}
           aria-current={analyticsActive ? 'page' : undefined} onClick={onAnalytics}>
           <Icon name="overview" /> 分析
+        </button>
+      )}
+      {onQuota && (
+        <button type="button" className={`sb-navitem ${quotaActive ? 'active' : ''}`}
+          aria-current={quotaActive ? 'page' : undefined} onClick={onQuota}>
+          <Icon name="chart" /> {QUOTA_COPY.nav}
         </button>
       )}
       {onMachines && (

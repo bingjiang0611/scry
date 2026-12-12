@@ -31,7 +31,7 @@ export interface AppShellProps {
   /** Stable draft/run/native scope key of the parent session; side chats follow it. */
   draftKey: string
   chatProps: ComponentProps<typeof SessionChatView>
-  sidebarActions: Record<string, unknown>
+  sidebarActions: ReturnType<typeof import('./app-sidebar-actions').useAppSidebarActions>
   projects: ReturnType<typeof useWorkspaceState>['projects']
   cwd: string | null
   activeSessionId: string | null
