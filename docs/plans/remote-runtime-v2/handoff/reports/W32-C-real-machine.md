@@ -294,4 +294,16 @@ daemon.log 无错误 → Provider 侧偶发，不是接线。
 | design:audit | no findings |
 | 全量 vitest | 1046 files / 7503 tests passed，8 files / 11 tests skipped |
 | 性能门禁 | 2/2 passed，`revision=2a2acf9a` |
-| dev 三分片 | 未跑（此前分片在本机空 HOME 下失败，已在 `origin/main` 复现同样失败） |
+| dev 三分片 | 本机失败，三条原因见下 |
+
+### dev 三分片的实际失败点（抓失败行，不只看栈尾）
+
+| 分片 | 第一个失败 |
+|---|---|
+| 1 | 隐藏 UI 夹具里 `WebAssembly.Module()` 被 CSP `script-src 'self'` 拦住，随后 `#model-effort .climenu` DOM 条件超时 |
+| 2 | `agentMenu()` 的 `role=listbox` 且含焦点元素，超时 |
+| 3 | overlay 几何断言（`smoke failure: AssertionError`，top/bottom/strip 一组数） |
+
+三条都不经过会话消息链：分片 1 的 WebAssembly 被 CSP 拦与本次改动无关（本分支没有新增 wasm，
+CSP 是 App 自身策略）；分片 2、3 与之前在 `origin/main` 上复现的失败同类。本机 dev 三分片判为
+环境问题，不作为本分支回归；也**不宣称**它通过。
