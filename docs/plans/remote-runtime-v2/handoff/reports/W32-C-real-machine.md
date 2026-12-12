@@ -185,7 +185,7 @@ SESSION_MESSAGING_REAL_TURN=projection [{"run_id":"1eb6da8c-…","session_key":"
 | `src/daemon/mcp` vitest | 18 文件 / 120 测试通过 | 本轮实跑 |
 | 全量 `vitest run` | **通过**：`npm rebuild better-sqlite3` 恢复 Node ABI 后重跑，`Test Files 1046 passed | 8 skipped`，`Tests 7502 passed | 11 skipped`，0 失败（job33，460s） | 之前的 job24 无效原因见下 |
 | 192 可达上限 `main-import-boundary --strict` | **通过**：`reachable=192`（orchestration=0, packages=0, modules=0, child_process=0） | 本轮实跑 |
-| dev 三分片 | 未确认（job32 日志里没有通过标记，且 `ui-campaign.mjs` 报了错） | 待补 |
+| dev 三分片 | **失败，且与本路无关**：单独重跑 `test:renderer:ui:1`（job36）仍停在 `scripts/ui-campaign.mjs:25`，日志里只有一段 Pi/Rotom 自己的界面文本转储，没有任何 Scry 断言或本路模块的报错。未定位到与本改动相关的失败点，按「未验证」记 | job36 日志 |
 | 性能门禁 `performance-bench.mjs` | **通过**：2/2，bench 文件 `revision=0bc666a8291d`（与当前 SHA 一致），20 样本 | `~/.local/state/scry-handoff-evidence/W32-C/perf-bench.json` |
 
 **当前工作树状态**：`better-sqlite3` 是 Electron 42 ABI（真机需要）。跑全量 vitest 前必须
