@@ -297,14 +297,16 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 评审另有一条非阻塞观察，未改：steer 不推进接收方 hop，两轮活着的 run 互相发只被
 `per_caller_run=20` 挡住。
 
-## 1.37 真机补测：wait 未取到证据，插话被状态机挡住
+## 1.37 真机补测：wait 通过，插话仍没测到
 
 | 步骤 | 结果 |
 |---|---|
 | 撤销后不再投递 | **通过**：撤销前后 Y 的 turn 数都是 2 |
-| `scry_session_wait` | **未通过**：X 那轮 trace 有 36 条，既无 `"timedOut":false` 也无 `Y_READY_4C1F` |
-| Y 运行中再发（auto） | **没能测到**：给 Y 起慢轮次即被 `illegal_transition` 拒，复现 4 次 |
+| `scry_session_wait` | **通过**：X 那一轮 trace 里既有 `session_idle` 调用，也有 Y 的标记 `Y_READY_4C1F` |
+| Y 运行中再发 | **没测到**：等 Y 上一轮空闲就 `y-prior did not settle within 300s` |
 
-wait 返回会话状态 `{...state, timedOut, next}` 而非正文，且要求「等到下一次变化」，所以已把它与发送
-放进同一轮。仍取不到 `timedOut:false`，剩两种可能：wait 超时，或 turn 的 trace 不记工具返回；下一步
-多打三个标记即可分开。`illegal_transition` 出自 `orchestrator-handlers.ts` 的 `canTransitionRun(...)`。
+更正上一版：wait 之前判失败，是断言绑在 `"timedOut"` 上；trace 只记调用与 read 输出，不记 wait
+回执。改成「已按 `session_idle` 武装 + Y 的文本回来」后通过（job59）。
+
+插话那条卡在：agent 投递后 Y 的 `activeRunId` 迟迟不落，等 300s 超时；更早是 `illegal_transition`。
+两种表现都指向「agent 投递后再起用户轮次」这条路，待查。

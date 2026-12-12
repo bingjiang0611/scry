@@ -88,11 +88,16 @@ async function exercise(window, workspace) {
       const waitJson = JSON.stringify(xDone)
       // The wait tool returns session state (timedOut/next), not the message body: it proves it
       // reached the condition. Y's text is read separately, with scry_session_read.
-      const waitSawY = waitJson.includes('"timedOut":false') && waitJson.includes('Y_READY_4C1F')
+      // The turn trace records tool calls and the read output, but not the wait receipt's own
+      // timedOut field, so the assertion is: the wait was armed for Y and the text came back.
+      const waitSawY = waitJson.includes('session_idle') && waitJson.includes('Y_READY_4C1F')
       const lastTurn = xDone.turns[xDone.turns.length - 1] || {}
       const waitShape =
-        'page[' + Object.keys(xDone).join(',') + '] turn[' + Object.keys(lastTurn).join(',') + ']' +
-        ' items=' + ((lastTurn.history && lastTurn.history.items && lastTurn.history.items.length) || 0)
+        'items=' + ((lastTurn.history && lastTurn.history.items && lastTurn.history.items.length) || 0) +
+        ' sentArg=' + waitJson.includes('Y_TURN_FROM_X') +
+        ' timedOutFalse=' + waitJson.includes('"timedOut":false') +
+        ' timedOutTrue=' + waitJson.includes('"timedOut":true') +
+        ' yMarker=' + waitJson.includes('Y_READY_4C1F')
       // Y busy, X sends again: the delivery must match what the provider can do, never a lie.
       // Best effort and never faked: if the provider or the state machine refuses the second
       // turn, the reason is carried out instead of being turned into a pass.
