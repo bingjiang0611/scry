@@ -16,42 +16,69 @@ const entry = join(root, 'out/main/index.js')
 // 必须在渲染进程里跑：window.scry 由 contextBridge 注入页面，主进程拿不到。
 async function exercise(window, workspace) {
   const script = `(async () => {
-    const api = window.scry && window.scry.conversations
+    const scry = window.scry
+    const api = scry && scry.conversations
     if (!api) return { stage: 'api', message: 'window.scry.conversations missing' }
     const started = []
-    const send = async (prompt) => {
-      const conversation = await api.create(${JSON.stringify(workspace)})
-      const preview = await api.preview(conversation.id, { providerId: 'codex', permissionMode: 'full_access' })
+    const send = async (conversationId, prompt, label) => {
+      const preview = await api.preview(conversationId, { providerId: 'codex', permissionMode: 'full_access' })
       const result = await api.send({
-        conversationId: conversation.id,
+        conversationId,
         expectedRevision: preview.revision,
         expectedContinuationKey: preview.target.continuationKey,
-        commandId: 'real-turn-' + started.length + '-' + Date.now(),
+        commandId: label + '-' + Date.now(),
         prompt,
         selectedItems: [],
         providerId: 'codex',
         permissionMode: 'full_access'
       })
-      if (result.status !== 'accepted') return { refused: result.reason || 'no reason given' }
-      started.push({ conversationId: conversation.id, runId: result.runId })
-      return result
+      if (result.status !== 'accepted') throw new Error(label + ' refused: ' + (result.reason || 'no reason'))
+      started.push({ label, conversationId, runId: result.runId })
+      return result.runId
     }
-    try {
-      const first = await send('Reply with exactly: Y_READY_4C1F')
-      if (first.refused) return { stage: 'send', refused: first.refused, started }
+    const settle = async (conversationId, label) => {
       const deadline = Date.now() + 300000
       let page = null
       while (Date.now() < deadline) {
-        page = await api.read(started[0].conversationId)
-        if (!page.summary.activeRunId && page.turns.length > 0) break
+        page = await api.read(conversationId)
+        if (!page.summary.activeRunId && page.turns.length > 0) return page
         await new Promise((resolve) => setTimeout(resolve, 1000))
       }
+      throw new Error(label + ' did not settle within 300s')
+    }
+    try {
+      // Y is the target: one real turn gives it a projection session key.
+      const y = await api.create(${JSON.stringify(workspace)})
+      await send(y.id, 'Reply with exactly: Y_READY_4C1F', 'y-1')
+      const yPage = await settle(y.id, 'y-1')
+      const yKey = yPage.projection && yPage.projection.sessionKey
+      if (!yKey) return { stage: 'y-key', message: 'Y has no projection session key' }
+      // X is the caller: a real agent session whose Codex gets the session tools injected.
+      const x = await api.create(${JSON.stringify(workspace)})
+      await send(x.id, 'Reply with exactly: X_READY', 'x-1')
+      const xPage = await settle(x.id, 'x-1')
+      const xKey = xPage.projection && xPage.projection.sessionKey
+      if (!xKey) return { stage: 'x-key', message: 'X has no projection session key' }
+      const grant = await scry.sessionMessagingGrantDecision({
+        callerSessionKey: xKey,
+        targetSessionKey: yKey,
+        choice: 'session'
+      })
+      if (!grant.granted) return { stage: 'grant', message: grant.reason || 'grant refused', xKey, yKey }
+      // X's own agent has to make the call; the prompt names the exact arguments.
+      const args = '{"sessionKey":"' + yKey + '","message":"Y_TURN_FROM_X","clientRequestId":"x-2"}'
+      await send(x.id, 'Call the scry_session_send tool with exactly these arguments: ' + args + '. Then reply with the tool result verbatim.', 'x-2')
+      const xDone = await settle(x.id, 'x-2')
+      const yAfter = await api.read(y.id)
       return {
         stage: 'done',
         started,
-        turns: page.turns.length,
-        delivery: page.turns.map((turn) => (turn.delivery && turn.delivery.status) || 'unknown'),
-        outcome: page.summary.lastRunOutcome
+        xKey,
+        yKey,
+        grantId: grant.grantId,
+        xTurns: xDone.turns.length,
+        yTurns: yAfter.turns.length,
+        yOutcome: yAfter.summary.lastRunOutcome
       }
     } catch (error) {
       return { stage: 'error', message: String((error && error.message) || error), started }
@@ -59,9 +86,7 @@ async function exercise(window, workspace) {
   })()`
   const result = await window.webContents.executeJavaScript(script)
   console.log(`SESSION_MESSAGING_REAL_TURN=stage ${JSON.stringify(result)}`)
-  if (result.stage !== 'done') throw new Error(`real turn stopped at ${result.stage}: ${result.refused ?? result.message ?? 'unknown'}`)
-  if (!(result.turns >= 1)) throw new Error('no turn was recorded')
-  if (result.outcome === 'failed') throw new Error('the real turn failed')
+  if (result.stage !== 'done') throw new Error(`real turn stopped at ${result.stage}: ${result.message ?? 'unknown'}`)
   return result
 }
 
@@ -156,6 +181,12 @@ try {
   const rows = db.prepare('SELECT run_id, session_key, origin, hop, grant_id, lifecycle FROM orch_p_run ORDER BY intent_seq').all()
   db.close()
   assert.ok(rows.length > 0, 'no run was projected')
+  const passed = output.split('\n').find((line) => line.includes('SESSION_MESSAGING_REAL_TURN=passed '))
+  const summary = JSON.parse(passed.slice(passed.indexOf('passed ') + 'passed '.length))
+  const agentRun = rows.find((row) => row.session_key === summary.yKey && row.origin === 'agent')
+  assert.ok(agentRun, `no agent run was projected for Y: ${JSON.stringify(rows)}`)
+  assert.equal(agentRun.hop, 1, `expected hop 1, got ${agentRun.hop}`)
+  assert.equal(agentRun.grant_id, summary.grantId, `grant id mismatch: ${agentRun.grant_id} vs ${summary.grantId}`)
   console.log(`SESSION_MESSAGING_REAL_TURN=projection ${JSON.stringify(rows)}`)
   console.log(`retained temp: ${temp}`)
 } catch (error) {
