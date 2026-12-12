@@ -258,3 +258,11 @@ y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定�
 
 夹具现状：`scripts/session-messaging-real-turn-smoke.mjs` 已经会走到撤销这一步，并在这里**失败退出**，
 不跳过、不伪装通过。`scry_session_wait` 与「运行中再发→插话/排队」两条仍未做。
+
+### 补一条已排除的猜测
+
+`revoke` 不是直接改表，而是走 `session_message.revoke` 命令（`session-messaging-admin.ts`
+的 `writeRevoke`），被拒时把 `result.reason` 原样返回 —— 真机看到的 `invalid_request` 就是它。
+对应的单元测试用 `GRANT_ID = 'grant:g1'` 这种合成 id，说明命令层只要求 id 与授权行一致，
+**不校验前缀格式**。所以「前缀写法本身非法」这个猜测不成立；剩下唯一的分叉仍是
+`orch_p_session_message_grant.grant_id` 里到底存的哪一种形态。读那一行即可定案。
