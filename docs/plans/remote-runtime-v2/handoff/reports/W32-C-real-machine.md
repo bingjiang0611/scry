@@ -199,3 +199,30 @@ worktree 上跑同一个脚本，得到完全相同的失败 `expected 7 provide
 
 **当前工作树状态**：`better-sqlite3` 是 Electron 42 ABI（真机需要）。跑全量 vitest 前必须
 `npm rebuild better-sqlite3` 恢复 Node ABI，跑完再换回去，两者不能混在同一轮里跑——job24 就是这么废掉的。
+
+## 1.31 真机 X→Y 跑通了（目标的核心断言）
+
+job40（Electron ABI + `SCRY_TEST_HOME`）里，两个真实 Codex 会话，X 的 agent 自己调了
+`scry_session_send`，Y 侧真起了一轮：
+
+```
+X session fbf13a92…: x-1 settled(local, hop 0) -> x-2 settled
+Y session f2d1949c…: y-1 lifecycle=failed
+run 3fcd1c1e-bca2-4327-bd8a-9ed12236baf0  session_key=f2d1949c…
+  origin="agent"  hop=1  grant_id="grant:session-message:grant:fbf13a92…:f2d1949c…:1797067426064"
+```
+
+授权返回的 `grantId` 与投影里那一行**逐字符相同**，签名格式是
+`grant:session-message:grant:<caller>:<target>:<ts>`。所以：
+
+- X 的 agent 调工具 ✅（不是夹具替它调）
+- Y 由这次发送起了一轮 ✅（独立 run_id）
+- `origin=agent`、`hop=1`、`grant_id`=本次授权 ✅
+
+夹具随后把 `origin`、`hop`、`grant_id` 三条写成了断言（job41 起还加 `author='agent'`）。
+
+已知偏差，不掩饰：Y 的第一轮 `y-1` 是 `lifecycle=failed`，不是 settled。它不在这条 agent 链上
+（agent 那行是另一个 run），但说明同一 workspace 下并发的第一轮有失败面，需要单独查。
+
+**仍未做**：撤销授权后再发被拒、`scry_session_wait` 等到 Y 的结果、Y 运行中再发时的插话/排队。
+这三条仍在 §1.29 的待办里。
