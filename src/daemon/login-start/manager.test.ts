@@ -54,6 +54,36 @@ function setup(options: {
 }
 
 describe('login-start manager', () => {
+  it('does not infer that a loaded launchd job is still running', async () => {
+    let stdout = ''
+    const s = setup({ exec: async () => ok(stdout) })
+    mkdirSync(join(s.homeDir, 'Library', 'LaunchAgents'), { recursive: true })
+    writeFileSync(s.manager.filePath, renderLaunchdPlist(loginStartTemplateInput({
+      executable: s.executable, appPath: s.appPath, resourcesPath: s.resourcesPath, userDataDir: s.userDataDir, isPackaged: true
+    })))
+    for (const [state, path, expected] of [
+      ['running', s.userDataDir, true], ['not running', s.userDataDir, false], ['running', s.root, false]
+    ] as const) {
+      stdout = `gui/501/com.scry.daemon = {\n\tstate = ${state}\n\tenvironment = {\n\t\tSCRY_DAEMON_USER_DATA_DIR => ${path}\n\t}\n}\n`
+      expect(await s.manager.isServiceRunning()).toBe(expected)
+    }
+  })
+
+  it('recognizes case aliases only when both names identify the same existing directory', async () => {
+    const s = setup()
+    const alias = join(s.root, 'UserData')
+    mkdirSync(join(s.homeDir, 'Library', 'LaunchAgents'), { recursive: true })
+    writeFileSync(s.manager.filePath, renderLaunchdPlist(loginStartTemplateInput({
+      executable: s.executable, appPath: s.appPath, resourcesPath: s.resourcesPath, userDataDir: alias, isPackaged: true
+    })))
+    expect(await s.manager.status()).toMatchObject({ state: 'conflict', reason: 'login_start_other_userdata' })
+    mkdirSync(s.userDataDir)
+    const sameDirectory = existsSync(alias)
+    if (!sameDirectory) mkdirSync(alias)
+    expect(await s.manager.status()).toMatchObject({ state: sameDirectory ? 'enabled' : 'conflict' })
+    expect(s.manager.canLaunchViaService()).toBe(sameDirectory)
+  })
+
   it('enforces platform, packaged, and test-instance gating', async () => {
     expect(await setup({ isPackaged: false }).manager.status()).toEqual({ state: 'unavailable', reason: 'unpackaged_build' })
     expect(await setup({ env: { SCRY_TEST_APP: '1' } }).manager.status()).toEqual({ state: 'unavailable', reason: 'test_instance' })

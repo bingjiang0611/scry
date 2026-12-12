@@ -1,10 +1,13 @@
 import { app, BrowserWindow, safeStorage, shell } from 'electron'
+import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { daemonLogPath } from '../../daemon/daemon-log'
 import { showHostAdminSystemNotification } from './host-admin-notifications'
 import { daemonLaunchTarget, spawnDaemonSupervisor } from './daemon-launch'
 import { unsafeCredentialStorageReason } from './remote-connections'
 import { readDaemonLaunchFailure } from '../daemon-launch-failure'
-import { createServiceLaunchController, type ServiceLaunchController } from '../background-service-launch'
+import { prepareBackgroundServiceStop } from '../background-service-stop'
+import { createServiceLaunchController, type ServiceLaunchFallback } from '../background-service-launch'
 import type { LoginStartManager } from '../../daemon/login-start'
 import { scryBuildId } from '../../shared/build-identity'
 import type { DaemonRunModeDeps } from './daemon-run-mode'
@@ -26,7 +29,7 @@ export function appDaemonModeDeps(input: {
   /** Shared login-start manager so App launches via launchd/systemd when installed (P5 §2.4). */
   loginStart?: LoginStartManager
   /** Called whenever a service-manager launch falls back to direct supervisor spawn. */
-  onServiceLaunchFallback?: (fallback: ReturnType<ServiceLaunchController['latestFallback']>) => void
+  onServiceLaunchFallback?: (fallback: ServiceLaunchFallback) => void
   getWindow?: () => BrowserWindow | null
 }): DaemonRunModeDeps {
   const userDataDir = app.getPath('userData')
@@ -36,6 +39,13 @@ export function appDaemonModeDeps(input: {
   const appPath = app.getAppPath()
   const isPackaged = app.isPackaged
   let launchedAt = Number.POSITIVE_INFINITY
+  const logLaunch = (message: string) => {
+    const line = `${new Date().toISOString()} daemon.launch ${message} elapsedMs=${Date.now() - launchedAt}\n`
+    void appendFile(daemonLogPath(userDataDir), line, { mode: 0o600 }).catch(() => console.warn(line.trim()))
+  }
+  const hasDaemon = async () => (await prepareBackgroundServiceStop({
+    paths: { stateDirectory: daemonStateDirectory, userDataDir }
+  })).status === 'running'
   const spawnDirect = () => {
     launchedAt = Date.now()
     const started = spawnDaemonSupervisor({
@@ -55,7 +65,10 @@ export function appDaemonModeDeps(input: {
       canLaunchViaService: () => input.loginStart!.canLaunchViaService(),
       startViaService: () => input.loginStart!.startViaService(),
       spawnDirect,
-      ...(input.onServiceLaunchFallback ? { onFallbackChange: input.onServiceLaunchFallback } : {})
+      onFallback: (fallback) => {
+        logLaunch(`fallback=app reason=${fallback.reason} exitCode=${fallback.exitCode ?? 'unknown'}`)
+        input.onServiceLaunchFallback?.(fallback)
+      }
     })
     : undefined
   return {
@@ -115,8 +128,17 @@ export function appDaemonModeDeps(input: {
       return serviceLaunch ? await serviceLaunch.launch() : spawnDirect()
     },
     ...(serviceLaunch ? {
+      launchInProgress: async () => {
+        if (!serviceLaunch.usedServiceManager()) return false
+        const evidence = await hasDaemon() ? 'daemon_lock' : await input.loginStart!.isServiceRunning() ? 'service_job' : null
+        if (evidence) logLaunch(`waiting=${evidence}`)
+        return evidence !== null
+      },
       launchFallback: async () => {
-        launchedAt = Date.now()
+        if (serviceLaunch.usedServiceManager() && await hasDaemon()) {
+          logLaunch('reason=daemon_ready_timeout fallback=blocked_by_daemon_lock')
+          return { status: 'failed' as const, reason: 'daemon_ready_timeout' }
+        }
         return await serviceLaunch.fallbackAfterTimeout()
       }
     } : {})

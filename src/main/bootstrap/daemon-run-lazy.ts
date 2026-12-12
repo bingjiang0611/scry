@@ -40,10 +40,13 @@ export function createLazyDaemonRunSurface(
   createMode: (deps: DaemonRunModeDeps) => Promise<DaemonRunModeResult> = createDaemonRunMode
 ): LazyDaemonRunSurface {
   let holds = 0
-  const launch = modeDeps.launch
-  const deps: DaemonRunModeDeps = launch
-    ? { ...modeDeps, launch: async () => holds > 0 ? { status: 'failed' as const, reason: 'daemon_stopping' } : await launch() }
-    : modeDeps
+  const guarded = (launch: NonNullable<DaemonRunModeDeps['launch']>) => async () =>
+    holds > 0 ? { status: 'failed' as const, reason: 'daemon_stopping' } : await launch()
+  const deps: DaemonRunModeDeps = {
+    ...modeDeps,
+    ...(modeDeps.launch ? { launch: guarded(modeDeps.launch) } : {}),
+    ...(modeDeps.launchFallback ? { launchFallback: guarded(modeDeps.launchFallback) } : {})
+  }
   const listeners = new Set<(result: DaemonRunModeResult) => void>()
   const connect = (): Promise<DaemonRunModeResult> => {
     const result = createMode(deps)

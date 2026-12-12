@@ -12,25 +12,17 @@ export interface ServiceLaunchControllerDeps {
   canLaunchViaService(): boolean
   startViaService(): Promise<LoginStartMutationResult>
   spawnDirect(): LaunchStepResult
-  onFallbackChange?: (fallback: ServiceLaunchFallback | undefined) => void
+  onFallback?: (fallback: ServiceLaunchFallback) => void
 }
 
 export interface ServiceLaunchController {
   launch(): Promise<LaunchStepResult>
   fallbackAfterTimeout(): Promise<LaunchStepResult>
   usedServiceManager(): boolean
-  latestFallback(): ServiceLaunchFallback | undefined
-  clearFallback(): void
 }
 
 export function createServiceLaunchController(deps: ServiceLaunchControllerDeps): ServiceLaunchController {
   let usedService = false
-  let fallback: ServiceLaunchFallback | undefined
-
-  const setFallback = (next: ServiceLaunchFallback | undefined): void => {
-    fallback = next
-    deps.onFallbackChange?.(next)
-  }
 
   return {
     async launch(): Promise<LaunchStepResult> {
@@ -39,10 +31,9 @@ export function createServiceLaunchController(deps: ServiceLaunchControllerDeps)
         const started = await deps.startViaService()
         if (started.ok) {
           usedService = true
-          if (fallback !== undefined) setFallback(undefined)
           return { status: 'started' }
         }
-        setFallback({
+        deps.onFallback?.({
           reason: started.reason,
           ...(started.exitCode !== undefined ? { exitCode: started.exitCode } : {})
         })
@@ -52,11 +43,9 @@ export function createServiceLaunchController(deps: ServiceLaunchControllerDeps)
     async fallbackAfterTimeout(): Promise<LaunchStepResult> {
       if (!usedService) return { status: 'failed', reason: 'daemon_ready_timeout' }
       usedService = false
-      setFallback({ reason: 'login_start_service_ready_timeout' })
+      deps.onFallback?.({ reason: 'login_start_service_ready_timeout' })
       return deps.spawnDirect()
     },
-    usedServiceManager: () => usedService,
-    latestFallback: () => fallback,
-    clearFallback: () => { if (fallback !== undefined) setFallback(undefined) }
+    usedServiceManager: () => usedService
   }
 }
