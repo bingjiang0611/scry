@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, copyFile, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
@@ -72,6 +72,9 @@ try {
   const cwd = await realpath(workspace)
   const userData = join(temp, 'userData')
   await mkdir(userData, { recursive: true })
+  // What the directory picker persists when a person chooses this folder: the daemon accepts a
+  // cwd only when it is one of these, and it re-checks it on every send.
+  await writeFile(join(userData, 'recent-folders.json'), JSON.stringify([cwd]))
   const metadata = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   const bootstrap = join(temp, 'app')
   await mkdir(bootstrap)
@@ -112,7 +115,15 @@ try {
   `)
   const output = await new Promise((resolve, reject) => {
     const child = spawn(electron, [bootstrap, '--disable-gpu'], {
-      env: { PATH: process.env.PATH ?? '', TMPDIR: tmpdir(), HOME: process.env.HOME ?? '' },
+      // The temporary-userData recipe from scripts/daemon-mode-smoke.mjs: a plaintext credential
+      // for this instance only, and the local host instead of the remote one.
+      env: {
+        ...process.env,
+        TMPDIR: tmpdir(),
+        SCRY_TEST_APP: '1',
+        SCRY_DAEMON_CREDENTIAL_PLAINTEXT: '1',
+        SCRY_REMOTE_HOST: '0'
+      },
       stdio: ['ignore', 'pipe', 'pipe']
     })
     let text = ''
@@ -131,13 +142,21 @@ try {
       else reject(new Error(`real-turn fixture failed (${code ?? signal}):\n${text.slice(-4000)}`))
     })
   })
+  const evidence = output.split('\n').filter((line) => line.startsWith('SESSION_MESSAGING_REAL_TURN=')).join('\n')
+  console.log(evidence)
+  // The daemon still holds the live database, so read a copy instead of the file it is writing.
+  const probe = join(temp, 'probe.db')
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      await copyFile(join(userData, 'orchestration', `orchestration.db${suffix}`), `${probe}${suffix}`)
+    } catch { /* an absent WAL is normal when the writer checkpointed */ }
+  }
   const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(join(userData, 'orchestration', 'orchestration.db'), { readOnly: true })
+  const db = new DatabaseSync(probe, { readOnly: true })
   const rows = db.prepare('SELECT run_id, session_key, origin, hop, grant_id, lifecycle FROM orch_p_run ORDER BY intent_seq').all()
   db.close()
   assert.ok(rows.length > 0, 'no run was projected')
-  const evidence = output.split('\n').filter((line) => line.startsWith('SESSION_MESSAGING_REAL_TURN=')).join('\n')
-  console.log(`${evidence}\nSESSION_MESSAGING_REAL_TURN=projection ${JSON.stringify(rows)}`)
+  console.log(`SESSION_MESSAGING_REAL_TURN=projection ${JSON.stringify(rows)}`)
   console.log(`retained temp: ${temp}`)
 } catch (error) {
   console.error(error)

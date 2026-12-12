@@ -133,3 +133,42 @@ This version of Node.js requires NODE_MODULE_VERSION 146.
 再 `npm run build` 让 `out/` 与 HEAD 一致；跑完 vitest 前恢复 Node ABI。
 注意上面这条只在 daemon 侧出现，App 侧看不到，所以早先只盯 App 日志时会被漏掉。
 
+
+## 1.28 真机第一次真正进入 Provider 轮次（已达成）
+
+按 §1.26 的 ABI 结论修完之后，同一个夹具第一次跑通：
+
+```
+SESSION_MESSAGING_REAL_TURN=stage {"stage":"done","turns":1,"delivery":["accepted"],"outcome":"completed"}
+SESSION_MESSAGING_REAL_TURN=projection [{"run_id":"1eb6da8c-…","session_key":"50c27a5a-…",
+  "origin":"local","hop":0,"grant_id":null,"lifecycle":"settled"}]
+```
+
+证据文件：`~/.local/state/scry-handoff-evidence/W32-C/real-turn.log`（本次 temp `/private/tmp/scry-session-msg-e4fT75`）。
+
+这一轮同时印证了 V24 的用户侧语义：**用户发起的 run 是 `hop=0`、`grant_id=null`**，
+不是默认值，而是投影里写下的运行事实。也再次说明 §1.21/§1.24 的失败与接线无关。
+
+要让夹具走到这一步，需要同时满足三件事（都已在夹具里实现）：
+
+| 条件 | 做法 | 缺失时的现象 |
+|---|---|---|
+| daemon 能加载 sqlite | `@electron/rebuild` 按 Electron 42 重编 `better-sqlite3` | `daemon_ready_timeout`，5 次退出码 1 |
+| 目录被视为用户选过 | 预置 `userData/recent-folders.json`（选择器持久化的同一份文件） | `工作目录尚未通过 Scry 目录选择器授权` |
+| 读投影时不与 daemon 抢锁 | 复制 `orchestration.db` 后再读 | `database is locked` |
+
+## 1.29 真机 X→Y 仍未完成（下一步直接接手）
+
+夹具现在只跑到「用户自己发一轮」。目标要求的 agent 发起链路还没做，缺口如下：
+
+1. Y 先跑一轮拿到 `sessionKey`（`conversations.read(Y).projection.sessionKey`）——已具备全部前置。
+2. `window.scry.sessionMessagingGrantDecision({callerSessionKey, targetSessionKey, choice})` 授权 X→Y，
+   返回值里的 `grantId` 就是要和投影里的 `grant_id` 对照的那个。
+3. X 用一句明确指令让它的 Codex 调 `scry_session_send({sessionKey, message, clientRequestId})`
+   （注入路径已确认走 `codex-client-pool.ts:419` 的 `threadConfig.mcp_servers`）。
+4. 断言 Y 那一行 `origin='agent' AND author='agent' AND hop=1 AND grant_id=<grantId>`。
+5. `sessionMessagingRevoke({grantId})` 后再发必须被拒；`scry_session_wait` 要能等到 Y 的结果；
+   Y 在跑时再发一次，观察 `steered` 还是排队，并与 Provider 的 `steerCapability` 对照。
+
+工具入参已在源码里核清：`send{sessionKey,message,clientRequestId,mode?}`、
+`wait{sessionKey,runId?,sinceSeq?,timeoutMs?,until?}`、`interrupt{sessionKey,runId?,reason?,scope?}`。
