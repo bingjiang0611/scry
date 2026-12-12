@@ -95,6 +95,42 @@ describe('the injection service registers the session group', () => {
     expect(sent, JSON.stringify(sent)).toMatchObject({ status: 'accepted', hop: 1, grantId: 'grant:g-ab' })
   })
 
+  it('waits for an authority that arrives late, inside the ceiling', async () => {
+    // Ready only from the third probe on: a single attempt (ceiling 0) must miss it, and only a
+    // real wait can reach it. Wall-clock delays let other async work hide the behaviour.
+    let probes = 0
+    const service = await startDaemonInjectionService({
+      authority: () => (++probes >= 3 ? { sink, subscribeHub: hub } : undefined),
+      authorityWaitMs: 500
+    })
+    services.push(service)
+    const injection = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-late', providerId: 'codex' })
+    // A real call, not a listing: only a registered tool answers with a result.
+    const sent = await call(injection!.url!, injection!.credential, 'scry_session_send', {
+      sessionKey: 'sess-b',
+      message: 'late authority',
+      clientRequestId: 'req-late'
+    })
+    expect(sent, JSON.stringify(sent)).toMatchObject({ status: 'accepted' })
+  })
+
+  it('falls back to history on timeout and gives the next session the full groups', async () => {
+    let ready: SessionMessagingAuthority | undefined
+    const service = await startDaemonInjectionService({ authority: () => ready, authorityWaitMs: 20 })
+    services.push(service)
+    const first = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-early', providerId: 'codex' })
+    const refused = await callRaw(first!.url!, first!.credential, 'scry_session_send')
+    expect(refused.error, JSON.stringify(refused)).toBeTruthy()
+    ready = { sink, subscribeHub: hub }
+    const second = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'psess-second', providerId: 'codex' })
+    const sent = await call(second!.url!, second!.credential, 'scry_session_send', {
+      sessionKey: 'sess-b',
+      message: 'second session',
+      clientRequestId: 'req-second'
+    })
+    expect(sent, JSON.stringify(sent)).toMatchObject({ status: 'accepted' })
+  })
+
   it('keeps the history group alone while the authority is absent', async () => {
     const service = await startDaemonInjectionService({})
     services.push(service)
