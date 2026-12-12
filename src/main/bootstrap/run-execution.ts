@@ -19,6 +19,8 @@ import { handleRunCompletion } from './run-completion'
 import { handleRunFailure } from './run-failure'
 import { storageUserDataDir } from '../storage-paths'
 import type { RunHost } from './run-host'
+import { orchestrationFor, adoptProviderSessionInjection } from '../../daemon/mcp/injection-service'
+import { conversationAttentionKey } from '../../shared/session-attention'
 
 
 export async function startRun(
@@ -95,6 +97,12 @@ export async function startRun(
           console.warn('[scry] native session catalog update deferred:', runId, error)
         }
       }
+      // W32-B: a Provider names its own session mid-run, after the endpoint was already asked for
+      // an injection under the provisional name (a fresh run has no native id yet). Adoption
+      // moves that injection onto the name the Provider chose, so the next turn computes the same
+      // scope and reuses this app-server instead of opening a second one that would collide with
+      // the thread's writer lock.
+      let adoptInjection: ((nativeSessionId: string) => void) | undefined
       const publishSessionId = createSessionPublisher({
         runState,
         providerId,
@@ -112,7 +120,10 @@ export async function startRun(
         getContextRevision: () => contextRevision,
         getDiffContextKey: () => diffContextKey,
         setDiffContextKey: (value) => { diffContextKey = value },
-        setObservedSessionId: (value) => { liveRunState.observedSessionId = value },
+        setObservedSessionId: (value) => {
+          liveRunState.observedSessionId = value
+          adoptInjection?.(value)
+        },
         sessionBaselineKey,
         sessionDiffBaselines,
         sessionByContext,
@@ -136,7 +147,52 @@ export async function startRun(
         emit
       )
       const interruptedState = { value: options.stopSignal?.aborted === true }
+      // W32-B: the endpoint hands this Provider session its tools. Absent means the endpoint is
+      // off, which never blocks the run.
+      //
+      // Attribution needs the key the orchestrator filed the session under, which is not always
+      // the endpoint's own session key: a managed conversation is filed under the bare
+      // conversation id, a fresh run under the App run id, and a resumed session under a native
+      // digest. The first two are named here; the digest is resolved from the Provider identity.
+      const projectionKeys = managedConversation?.conversationId
+        ? [managedConversation.conversationId]
+        : [runId]
+      const sessionScope = (sessionId: string) => ({
+        sessionKey: managedConversation?.conversationId
+          ? conversationAttentionKey(managedConversation.conversationId)
+          : scopedSessionKey(sessionId),
+        providerSessionKey: providerSessionKey(providerId, cwd ?? '', sessionId, agentProfileId),
+        identity: {
+          sessionId,
+          provider: providerId,
+          profile: agentProfileId ?? null,
+          cwd: cwd ?? undefined
+        }
+      })
+      const provisionalScope = sessionScope(resume ?? runId)
+      const orchestration = await orchestrationFor({
+        ...provisionalScope,
+        providerId,
+        projectionKeys,
+        ...(managedConversation?.historyItems?.length && managedConversation.historySnapshotId
+          ? {
+              history: {
+                runId,
+                snapshotId: managedConversation.historySnapshotId,
+                items: managedConversation.historyItems
+              }
+            }
+          : {})
+      }).catch(() => undefined)
+      if (orchestration) {
+        adoptInjection = (nativeSessionId) => {
+          adoptInjection = undefined
+          if (nativeSessionId === provisionalScope.identity.sessionId) return
+          adoptProviderSessionInjection(provisionalScope, sessionScope(nativeSessionId))
+        }
+      }
       const runtimeStartup = await startRunProviderAndRegister({
+        ...(orchestration ? { orchestration } : {}),
         options,
         providerId,
         runtimeProvider,

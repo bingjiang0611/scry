@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import type { NativeSessionIdentity } from '../../host-runtime/orchestration/native-session-lookup'
 import type { ProviderId } from '../../shared/provider'
 import type { ToolGroupId } from './tool-group'
 
@@ -10,10 +11,22 @@ import type { ToolGroupId } from './tool-group'
  */
 
 export interface SessionCredentialScope {
+  /** What the App calls this session. A live run may be filed under a different projection key. */
   sessionKey: string
   providerSessionKey: string
   providerId: ProviderId
   groups: readonly ToolGroupId[]
+  /**
+   * The Provider's own identity for the session. Attribution uses it to find the projection
+   * row when the App key misses: a fresh run is filed under the App run id and a resumed one
+   * under a native digest, so the App side cannot name either key itself.
+   */
+  identity?: NativeSessionIdentity
+  /**
+   * Projection keys the App can name itself: a conversation id for a managed conversation, the
+   * App run id for a fresh run. Tried before the identity, because they need no lookup.
+   */
+  projectionKeys?: readonly string[]
 }
 
 export interface SessionCredentialRecord extends SessionCredentialScope {
@@ -27,6 +40,16 @@ export interface SessionCredentialRegistry {
   issue(scope: SessionCredentialScope): { credential: string; generation: number }
   /** Refreshes `idleSince` on a hit. */
   resolve(credential: string): SessionCredentialRecord | undefined
+  /** The same lookup without refreshing or dropping, so a caller can tell expiry from unknown. */
+  peek(credential: string): { record: SessionCredentialRecord; expired: boolean } | undefined
+  /**
+   * Moves a credential onto the Provider's own session id once the Provider names it. The secret
+   * stays the same, so a Provider process keyed by it keeps serving the same session.
+   */
+  adopt(
+    from: Pick<SessionCredentialScope, 'sessionKey' | 'providerSessionKey'>,
+    to: Pick<SessionCredentialScope, 'sessionKey' | 'providerSessionKey' | 'identity'>
+  ): number
   /** Revoked on Provider session release. Returns how many credentials were dropped. */
   revokeProviderSession(providerSessionKey: string): number
   /** Revoked on session archive or delete. */
@@ -94,6 +117,8 @@ export function createSessionCredentialRegistry(options: {
           sessionKey: scope.sessionKey,
           providerSessionKey: scope.providerSessionKey,
           providerId: scope.providerId,
+          ...(scope.identity ? { identity: scope.identity } : {}),
+          ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
           groups,
           credentialHash: hash,
           generation,
@@ -114,6 +139,29 @@ export function createSessionCredentialRegistry(options: {
       }
       entry.record.idleSince = now()
       return { ...entry.record, groups: entry.groups }
+    },
+
+    peek(credential) {
+      if (typeof credential !== 'string' || credential === '') return undefined
+      const entry = byHash.get(credentialHash(credential))
+      if (!entry) return undefined
+      return {
+        record: { ...entry.record, groups: entry.groups },
+        expired: now() - entry.record.idleSince >= idleTtlMs
+      }
+    },
+
+    adopt(from, to) {
+      let moved = 0
+      for (const entry of byHash.values()) {
+        const record = entry.record
+        if (record.sessionKey !== from.sessionKey || record.providerSessionKey !== from.providerSessionKey) continue
+        record.sessionKey = to.sessionKey
+        record.providerSessionKey = to.providerSessionKey
+        if (to.identity) record.identity = to.identity
+        moved++
+      }
+      return moved
     },
 
     revokeProviderSession(providerSessionKey) {

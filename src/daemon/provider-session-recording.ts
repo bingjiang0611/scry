@@ -7,6 +7,7 @@ import {
 import { ProviderSessionHost } from '../host-runtime/provider-sessions/session-host'
 import type { ProviderBackgroundLostRecord } from '../host-runtime/provider-sessions/session-registry'
 import { storeProviderBackgroundLossNote } from './provider-background-loss-note'
+import { releaseProviderSessionInjection } from './mcp/injection-service'
 import { providerResumesSession } from '../main/providers/session-capabilities'
 import type { AntigravityProcessSession } from '../main/providers/antigravity-session'
 
@@ -29,7 +30,7 @@ export function createProcessSessionObserver(
 ): {
   onOpened: (key: string, provider: string, at: number, generation?: number) => void
   onNativeSessionId: (key: string, nativeSessionId: string, generation?: number) => void
-  onReleased: (key: string, reason: string, at: number, generation?: number) => void
+  onReleased: (key: string, reason: string, at: number, generation?: number, orchestrationKey?: string) => void
   onBackgroundLost: (record: ProviderBackgroundLostRecord) => void
 } {
   const db = () => {
@@ -46,9 +47,12 @@ export function createProcessSessionObserver(
       const live = db()
       if (live) recordProviderSessionNativeId(live, key, nativeSessionId, generation)
     },
-    onReleased: (key, reason, at, generation) => {
+    onReleased: (key, reason, at, generation, orchestrationKey) => {
       const live = db()
       if (live) recordProviderSessionReleased(live, key, reason, at, generation)
+      // The Provider session that carried the endpoint credential is gone: revoke it and drop any
+      // 0600 file, so a released process leaves no usable secret behind.
+      if (orchestrationKey) void releaseProviderSessionInjection(orchestrationKey).catch(() => 0)
     },
     onBackgroundLost: (record) => {
       const live = db()

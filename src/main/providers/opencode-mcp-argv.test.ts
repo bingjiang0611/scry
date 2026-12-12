@@ -8,7 +8,8 @@ import { join } from 'node:path'
 
 const { environment } = vi.hoisted(() => ({ environment: { value: {} as NodeJS.ProcessEnv } }))
 vi.mock('../claude-locate', () => ({ runtimeCliEnv: () => environment.value }))
-import { OpenCodeServerManager, openCodeServerFingerprint } from './opencode-server'
+import { OpenCodeServerManager } from './opencode-server'
+import { openCodeServerFingerprint, withSessionEndpoint } from './opencode-orchestration'
 import { prepareOrchestrationInjection } from './orchestration-injection'
 
 const CREDENTIAL = 'a1'.repeat(32)
@@ -73,7 +74,7 @@ describe('OpenCode session endpoint stays off the argv', () => {
       credential: CREDENTIAL,
       revoke: () => 0
     })
-    const state = await manager.ensure(cwd, undefined, undefined, injection)
+    const state = await manager.ensure(cwd, withSessionEndpoint(cwd, undefined, injection), undefined)
     children.push((state as typeof state & { process: ChildProcessWithoutNullStreams }).process)
     await waitForLaunch(launch)
 
@@ -88,7 +89,7 @@ describe('OpenCode session endpoint stays off the argv', () => {
     expect((await stat(recorded.configPath)).mode & 0o777).toBe(0o600)
     expect(recorded.mode).toBe(0o600)
     const document = JSON.parse(recorded.config) as { mcp: Record<string, Record<string, unknown>> }
-    expect(document.mcp.scry_mcp).toMatchObject({ type: 'http', url: URL })
+    expect(document.mcp.scry_mcp).toMatchObject({ type: 'remote', url: URL })
     expect(JSON.stringify(document.mcp.scry_mcp)).toContain(CREDENTIAL)
   }, 20_000)
 

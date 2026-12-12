@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -96,17 +96,17 @@ describe('session injection host', () => {
     expect(credentials.resolve(second!.credential)?.groups).toEqual(['history.read', 'session'])
   })
 
-  it('revokes the credential and deletes the private file when the Provider session is released', async () => {
+  it('writes no eager private file for Qoder and revokes the credential on release', async () => {
     const root = await mkdtemp(join(tmpdir(), 'scry-injection-host-'))
     roots.push(root)
     const { host: injectionHost, credentials } = await host(root)
     const injection = await injectionHost.ensure({ ...scope, providerId: 'qoder' })
-    const path = injection!.extraArgs()['mcp-config']
-    expect((await stat(path)).isFile()).toBe(true)
+
+    // Qoder's endpoint now rides the launch's own --mcp-config file, so the host writes none here.
+    expect(injection!.extraArgs()).toEqual({})
+    expect(await readdir(root)).toEqual([])
 
     expect(await injectionHost.releaseProviderSession('provider-a')).toBeGreaterThan(0)
-
-    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(credentials.resolve(injection!.credential)).toBeUndefined()
   })
 
@@ -158,6 +158,56 @@ describe('session injection host', () => {
     // would without the tools, which is what keeps a run completing while the base is down.
     expect(injectionHost.url).toBeUndefined()
     expect(await injectionHost.ensure(scope)).toBeUndefined()
+  })
+
+  // A fresh run starts before the Provider names its own session, so it is keyed on the App run
+  // id. Adoption re-keys that same credential onto the Provider's name. Without it the second
+  // turn computes a different scope, takes a second credential, and the pool key derived from it
+  // opens a second app-server while the first still holds the thread's writer.
+  it('keeps one credential when a fresh run adopts the name its Provider chose', async () => {
+    const { host: injectionHost, credentials } = await host()
+    const provisional = { sessionKey: 'app-run-1', providerSessionKey: 'psession:app-run-1', providerId: 'codex' as const, groups: ['history.read'] }
+    const first = await injectionHost.ensure(provisional)
+    expect(first).toBeDefined()
+
+    const adopted = injectionHost.adopt(
+      { sessionKey: provisional.sessionKey, providerSessionKey: provisional.providerSessionKey },
+      {
+        sessionKey: 'psession:native-1',
+        providerSessionKey: 'psession:native-1',
+        identity: { sessionId: 'native-1', provider: 'codex', profile: null, cwd: undefined }
+      }
+    )
+    expect(adopted).toBe(1)
+
+    // The second turn resumes by the native id and must find the first turn's credential.
+    const second = await injectionHost.ensure({
+      sessionKey: 'psession:native-1',
+      providerSessionKey: 'psession:native-1',
+      providerId: 'codex',
+      groups: ['history.read']
+    })
+    expect(second!.credential).toBe(first!.credential)
+    expect(credentials.resolve(first!.credential)?.generation).toBe(1)
+
+    // Releasing under the adopted name must still drop the credential the session holds.
+    expect(await injectionHost.releaseProviderSession('psession:native-1')).toBeGreaterThan(0)
+    expect(credentials.resolve(first!.credential)).toBeUndefined()
+    const afterRelease = await injectionHost.ensure({
+      sessionKey: 'psession:native-1',
+      providerSessionKey: 'psession:native-1',
+      providerId: 'codex',
+      groups: ['history.read']
+    })
+    expect(afterRelease!.credential).not.toBe(first!.credential)
+  })
+
+  it('answers zero adoption when nothing is held under the provisional name', async () => {
+    const { host: injectionHost } = await host()
+    expect(injectionHost.adopt(
+      { sessionKey: 'never-held', providerSessionKey: 'never-held' },
+      { sessionKey: 'psession:native-1', providerSessionKey: 'psession:native-1', identity: { sessionId: 'native-1', provider: 'codex', profile: null, cwd: undefined } }
+    )).toBe(0)
   })
 
   it('revokes everything and stops listening on shutdown', async () => {

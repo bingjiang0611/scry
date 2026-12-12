@@ -276,10 +276,14 @@ describe('Codex stdio env launcher', () => {
     const run = (targets: AuthorizedMcpExecution['targets']): string[] =>
       generateArgs({ cwd: root, fingerprint: 'sha256:fixture', env: {}, targets })
 
+    const skippedFor = (targets: AuthorizedMcpExecution['targets']): string[] =>
+      codexMcpConfig({ cwd: root, fingerprint: 'sha256:fixture', env: {}, targets }).skipped?.map((item) => item.name) ?? []
+
     for (const [name, env] of Object.entries(refused)) {
-      expect(() => run([stdio(name, { env })]), name).toThrow(/argv/)
+      // Only the offending server is left out; the same run keeps the others.
+      expect(skippedFor([stdio(name, { env }), stdio('kept', {})]), name).toEqual([name])
     }
-    expect(() => run([stdio('option-command', { command: '-c', env: { API_KEY: 'inline-10' } })])).toThrow(/argv/)
+    expect(skippedFor([stdio('option-command', { command: '-c', env: { API_KEY: 'inline-10' } })])).toEqual(['option-command'])
 
     const clean = run([
       stdio('no-env', {}),
@@ -315,8 +319,8 @@ describe('Codex stdio env launcher', () => {
     expect(variables).toHaveLength(1)
   })
 
-  it('refuses a non-string header value instead of writing it to argv', () => {
-    expect(() => generateArgs({
+  it('skips a non-string header value instead of writing it to argv', () => {
+    const config = codexMcpConfig({
       cwd: root,
       fingerprint: 'sha256:fixture',
       env: {},
@@ -326,6 +330,8 @@ describe('Codex stdio env launcher', () => {
         enabled: true,
         config: { type: 'http', url: 'https://mcp.example.test/mcp', headers: { Authorization: { token: 'hdr-secret-1' } } }
       }]
-    })).toThrow(/argv/)
+    })
+    expect(config.skipped?.map((item) => item.name)).toEqual(['nested'])
+    expect(leakedSecrets(config.args, ['hdr-secret-1'])).toEqual([])
   })
 })

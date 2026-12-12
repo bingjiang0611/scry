@@ -100,6 +100,9 @@ export function createCodexClientPool(options: {
 }): CodexClientPool {
   const { isolatedHomePath, homeDir, sessions } = options
   const CLIENT_IDLE_MS = options.idleWindowMs ?? codexIdleWindowMs(process.env)
+  // W32-B: the pool is created once while the injection is per run, so the release key rides a
+  // side table keyed by the pool key; the registry release reads it to revoke the credential.
+  const releaseKeys = new Map<string, string>()
   // C1: the registry owns reuse, idle release and the recorded reason; this pool owns the process.
   const registry = new ProviderSessionRegistry<CodexAppServerClient>({
     provider: 'codex',
@@ -109,7 +112,11 @@ export function createCodexClientPool(options: {
     lifecycle: {
       onOpened: (record) => sessions?.onOpened?.(record.key, 'codex', record.at, record.generation),
       onNativeSessionId: (record) => sessions?.onNativeSessionId?.(record.key, record.nativeSessionId, record.generation),
-      onReleased: (record) => sessions?.onReleased?.(record.key, record.reason, record.at, record.generation)
+      onReleased: (record) => {
+        const orchestrationKey = releaseKeys.get(record.key)
+        releaseKeys.delete(record.key)
+        sessions?.onReleased?.(record.key, record.reason, record.at, record.generation, orchestrationKey)
+      }
     }
   })
 const clientActivity = new Map<CodexAppServerClient, number>()
@@ -237,6 +244,7 @@ const getClient = (
     ? createHash('sha256').update(orchestration.credential).digest('hex')
     : historyReader ? createHash('sha256').update(JSON.stringify(historyReader)).digest('hex') : 'none'
   const key = `${cwd ?? ''}\0${trustKey}\0${mcpExecution?.fingerprint ?? 'none'}\0${identity}\0${sessionKey}`
+  if (orchestration) releaseKeys.set(key, orchestration.releaseKey())
   const existing = registry.get(key)
   if (existing) {
     registry.begin(existing)
@@ -268,7 +276,17 @@ const getClient = (
         `${JSON.stringify(hook.key)}={trusted_hash=${JSON.stringify(hook.currentHash)}}`
       ).join(',')}}}`]
     : []
-  const mcp = codexMcpConfig(mcpExecution, orchestration ? undefined : historyReader)
+  // The endpoint's history group cannot serve a frozen snapshot yet, so the per-run reader stays
+  // registered as well; dropping it here would take away the only path that can answer today.
+  // The session endpoint itself travels in the thread config (`thread/start` / `thread/resume`),
+  // so neither argv nor env carries its credential.
+  const mcp = codexMcpConfig(mcpExecution, historyReader)
+  if (mcp.skipped?.length) {
+    // A skipped server must still be visible to whoever reads the log: a tool silently
+    // disappearing is worse than a named reason.
+    console.warn('[scry] MCP servers left out of this run:',
+      mcp.skipped.map((item) => `${item.name} (${item.reason})`).join('; '))
+  }
   const args = [
     ...projectTrustArgs,
     ...hookTrustArgs,
@@ -282,9 +300,11 @@ const getClient = (
       args,
       cwd,
       env: {
-        ...(orchestration ? env : historyReader ? historyReaderEnvironment(env) : env),
+        ...(historyReader ? historyReaderEnvironment(env) : env),
         CODEX_HOME: privateHome.path,
-        ...(orchestration || !historyReader ? {} : { SCRY_HISTORY_READER_TOKEN: historyReader.token }),
+        // The reader is registered on argv with this variable, so the token has to accompany it
+        // whether or not a session endpoint exists; a session run keeps the legacy reader too.
+        ...(historyReader ? { SCRY_HISTORY_READER_TOKEN: historyReader.token } : {}),
         ...mcp.env
       }
     })

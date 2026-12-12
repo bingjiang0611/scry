@@ -1045,7 +1045,7 @@ describe('OpenCode provider adapter', () => {
           { name: 'registration', status: 'needs-client-registration' }
         ] }
       })
-      expect(ensure).toHaveBeenCalledWith('/repo', execution, undefined, undefined)
+      expect(ensure).toHaveBeenCalledWith('/repo', execution, undefined)
     } finally {
       adapter.dispose?.()
       ensure.mockRestore()

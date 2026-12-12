@@ -4,6 +4,7 @@ import {
 } from '../../main/providers/orchestration-injection'
 import { startMcpBaseServer, type McpBaseServer, type McpBaseServerOptions } from './base-server'
 import type { SessionCredentialRegistry } from './session-credential-registry'
+import type { NativeSessionIdentity } from '../../host-runtime/orchestration/native-session-lookup'
 import type { ProviderId } from '../../shared/provider'
 import type { ToolGroupId, ToolGroupRegistry } from './tool-group'
 
@@ -23,11 +24,24 @@ export interface SessionInjectionScope {
   providerSessionKey: string
   providerId: ProviderId
   groups: readonly ToolGroupId[]
+  /** Lets attribution find the projection row the App key cannot name. */
+  identity?: NativeSessionIdentity
+  /** Projection keys the App can name itself; attribution tries them before the identity lookup. */
+  projectionKeys?: readonly string[]
 }
 
 export interface SessionInjectionHost {
   readonly url: string | undefined
   ensure(scope: SessionInjectionScope): Promise<OrchestrationInjection | undefined>
+  /**
+   * Moves a held session onto the Provider's own name without re-issuing its credential. A run
+   * that starts before the Provider names the session is keyed on a provisional name; adoption
+   * makes the next turn compute the same scope and reuse the same app-server.
+   */
+  adopt(
+    from: Pick<SessionInjectionScope, 'sessionKey' | 'providerSessionKey'>,
+    to: Pick<SessionInjectionScope, 'sessionKey' | 'providerSessionKey' | 'identity'>
+  ): number
   releaseProviderSession(providerSessionKey: string): Promise<number>
   releaseSession(sessionKey: string): Promise<number>
   shutdown(): Promise<void>
@@ -49,6 +63,8 @@ interface Held {
   injection: OrchestrationInjection
   providerId: ProviderId
   groups: string
+  /** The key the credential is filed under. Adoption moves it to the Provider's own name. */
+  credentialScope: { providerSessionKey: string }
 }
 
 const keyOf = (scope: Pick<SessionInjectionScope, 'sessionKey' | 'providerSessionKey'>): string =>
@@ -97,10 +113,13 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
       }
       // A different Provider or grant set under the same key is a new session generation.
       await dispose(key)
+      const credentialScope = { providerSessionKey: scope.providerSessionKey }
       const { credential } = options.credentials.issue({
         sessionKey: scope.sessionKey,
         providerSessionKey: scope.providerSessionKey,
         providerId: scope.providerId,
+        ...(scope.identity ? { identity: scope.identity } : {}),
+        ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
         groups: scope.groups
       })
       const injection = await prepareOrchestrationInjection({
@@ -108,11 +127,25 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
         providerSessionKey: scope.providerSessionKey,
         url: server.url,
         credential,
-        revoke: () => options.credentials.revokeProviderSession(scope.providerSessionKey),
+        // Reads the key at dispose time: adoption moves it, and revoking the name the session
+        // no longer holds would leave the credential behind.
+        revoke: () => options.credentials.revokeProviderSession(credentialScope.providerSessionKey),
+        releaseKey: () => credentialScope.providerSessionKey,
         ...(options.privateRoot ? { privateRoot: options.privateRoot } : {})
       })
-      held.set(key, { injection, providerId: scope.providerId, groups })
+      held.set(key, { injection, providerId: scope.providerId, groups, credentialScope })
       return injection
+    },
+
+    adopt(from, to) {
+      const fromKey = keyOf(from)
+      const entry = held.get(fromKey)
+      const moved = options.credentials.adopt(from, to)
+      if (!entry) return moved
+      held.delete(fromKey)
+      entry.credentialScope.providerSessionKey = to.providerSessionKey
+      held.set(keyOf(to), entry)
+      return moved
     },
 
     async releaseProviderSession(providerSessionKey) {

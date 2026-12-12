@@ -14,6 +14,8 @@ import { usageSessionRunIds, deleteUsageSessionRows } from '../usage-jsonl'
 import { attachmentSessionRunIds, deleteRunAttachments } from '../attachment-store'
 import { traceProgressSessionRunIds, deleteTraceTurnProgressArtifacts } from '../trace-turn-progress'
 import { deleteOwnedSessionData } from '../session-deletion'
+import { releaseProviderSessionInjection, releaseSessionInjection } from '../../daemon/mcp/injection-service'
+import { conversationAttentionKey } from '../../shared/session-attention'
 import { SessionPermissionRuleStore } from '../providers/session-permission-rules'
 import type { SideChatCascade } from './conversation-delete'
 import { createSessionSideChats } from './session-side-chats'
@@ -254,6 +256,11 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
         // A2: the session's accepted rules die with it, so a later session that reuses the key
         // cannot inherit a permission the user granted to this one. Best effort: the deletion above
         // already happened, so a busy lock must not turn it into a reported failure.
+        // W32-B: the Provider session's endpoint credential goes with it, and so does any 0600 file.
+        await releaseProviderSessionInjection(deletionKey).catch(() => 0)
+        if (options.conversationId) {
+          await releaseSessionInjection(conversationAttentionKey(options.conversationId)).catch(() => 0)
+        }
         await SessionPermissionRuleStore.inUserData(appUserDataDir).clear(deletionKey).catch((error: unknown) => {
           console.warn('[scry] session permission rules could not be cleared:', deletionKey, error)
         })

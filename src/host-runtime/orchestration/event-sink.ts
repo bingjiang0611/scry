@@ -181,6 +181,8 @@ export class EventSink {
     throw new OrchestrationStoreError('orchestration_write_indeterminate', message)
   }
 
+  readView(): OrchestratorReadView { return this.createReadView() }
+
   private createReadView(): OrchestratorReadView {
     return createOrchestratorReadView({
       stmts: this.#stmts,
@@ -322,7 +324,7 @@ export class EventSink {
           })()
       }
     })
-    // A2: a fatal receipt failure is fenced and rethrown by `buildRollbackRejection` before here.
+    // A2: a fatal receipt failure is rethrown by `buildRollbackRejection` before here.
     return {
       kind: 'rejected',
       reason,
@@ -443,7 +445,7 @@ export class EventSink {
       if (error instanceof OrchestrationStoreError && error.code !== 'orchestration_write_indeterminate') {
         throw error
       }
-      // R8: the lock said nothing about this command, so it must not be recorded as refused.
+      // R8: nothing said here.
       if (isRetryableOrchestrationStoreError(error)) {
         throw error instanceof OrchestrationStoreError
           ? error

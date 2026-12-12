@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { startDaemon, exitCodeForStartup } from './lifecycle'
 import { createDaemonHostProcess } from './host-process'
+import { createDaemonLogSink } from './daemon-log'
 import { readDaemonProcessConfig } from './daemon-config'
 import { createDaemonSignalShutdown } from './signal-shutdown'
 import { classifyDaemonStartupFailure } from './startup-failure'
@@ -19,6 +20,8 @@ const shutdown = createDaemonSignalShutdown()
 process.on('SIGTERM', () => { shutdown.stop() })
 process.on('SIGINT', () => { shutdown.stop() })
 
+const log = createDaemonLogSink(userDataDir)
+
 const startedBy = process.env.SCRY_DAEMON_STARTED_BY ?? 'unknown'
 const daemonEntry = resolve(process.argv[1] ?? '')
 const result = await startDaemon({
@@ -32,7 +35,8 @@ const result = await startDaemon({
     appPath,
     resourcesPath,
     appVersion,
-    isPackaged
+    isPackaged,
+    log
   })
 }).catch((error: unknown) => {
   const failure = classifyDaemonStartupFailure(error)

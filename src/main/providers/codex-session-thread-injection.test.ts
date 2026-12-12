@@ -61,7 +61,9 @@ function injection(credential = CREDENTIAL): Promise<OrchestrationInjection> {
 }
 
 describe('Codex thread-level orchestration config', () => {
-  it('carries the session server in thread/start and never in a resumed thread', async () => {
+  // The credential follows the Provider session, so a thread resumed after an app-server
+  // restart must carry the session's current server too; otherwise the tools gate fails closed.
+  it('carries the session server in both thread/start and thread/resume', async () => {
     const prepared = await injection()
     const access = codexAccess('default')
     const threadConfig = { mcp_servers: prepared.serverConfig() }
@@ -75,7 +77,7 @@ describe('Codex thread-level orchestration config', () => {
       http_headers: { Authorization: `Bearer ${CREDENTIAL}` }
     })
     expect(resume.method).toBe('thread/resume')
-    expect(resume.params).not.toHaveProperty('config')
+    expect(resume.params).toHaveProperty('config', threadConfig)
   })
 
   it('keeps the credential out of the app-server argv and env', async () => {
