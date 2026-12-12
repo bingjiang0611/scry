@@ -79,6 +79,8 @@ export interface SessionStopSubtasksPayload {
 
 /** The user records a grant for one ordered session pair; absent means deny. */
 export interface SessionMessageGrantPayload {
+  /** Projected as `grant_id`; revoke matches on this value, so it must be the id the ui holds. */
+  grantId: string
   callerSessionKey: string
   targetSessionKey: string
 }

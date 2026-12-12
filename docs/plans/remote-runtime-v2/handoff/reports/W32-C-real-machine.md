@@ -266,3 +266,22 @@ y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定�
 对应的单元测试用 `GRANT_ID = 'grant:g1'` 这种合成 id，说明命令层只要求 id 与授权行一致，
 **不校验前缀格式**。所以「前缀写法本身非法」这个猜测不成立；剩下唯一的分叉仍是
 `orch_p_session_message_grant.grant_id` 里到底存的哪一种形态。读那一行即可定案。
+
+## 1.33 真找到一处真 bug：授权 id 根本没写进库
+
+读代码定案，不是猜：`session-messaging-admin.ts` 的 `writeGrant` 构造命令时
+`payload: { callerSessionKey, targetSessionKey }` —— **没有 `grantId`**；而投影
+`projection-session-messaging.ts` 写库用的是 `String(p.grantId)`。结果每一行授权都写成
+`grant_id = "undefined"`，同时 `ON CONFLICT(grant_id) DO UPDATE` 让后一次授权**覆盖**前一次的
+caller/target。而返回给 UI 的是另一个值 `grant:${commandId}`，所以 revoke 永远匹配不上。
+
+已修（`src/daemon/session-messaging-admin.ts`、`orchestrator-commands.ts`）：`grantId` 先算出来，
+同时写进命令 payload 和返回值，两者从此必须相等。新测试
+「stores the same grant id that it hands to the ui」先红后绿（红时实际收到的 payload 里没有
+`grantId`，UI 拿到 `grant:session-message:grant:s1:s2:1700000000000`），`session-messaging-admin.test.ts`
+13/13 绿，`src/daemon` + `src/host-runtime/orchestration` 933 通过 / 1 skipped，typecheck 干净。
+
+**但真机仍然抛 `invalid_request`**（job46，`sessionMessaging:revoke`）。所以还有第二层原因没找到。
+已排除：preload 传的是 `{ grantId }` 对象；`string()` 只要求非空且 ≤512（实际 id 114 字符）；
+main 侧没有额外的 revoke 校验（只有转发表）；`setEnabled` 走同一张转发表能正常拿到结果。
+下一步要拿这个异常的栈或 daemon 侧日志定位，别再从 id 形态上猜。

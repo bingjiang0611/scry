@@ -40,6 +40,19 @@ function admin(deps: Partial<SessionMessagingAdminDeps>, sink: EventSink | undef
 }
 
 describe('session messaging admin', () => {
+  it('stores the same grant id that it hands to the ui', () => {
+    const { sink, commands } = fakeSink()
+    const result = admin({}, sink).decideGrant({
+      callerSessionKey: 's1',
+      targetSessionKey: 's2',
+      choice: 'session'
+    })
+    expect(result.granted).toBe(true)
+    const grantId = result.grantId ?? ''
+    expect(commands[0]?.payload).toMatchObject({ grantId })
+    expect(admin({}, sink).revoke(grantId)).toEqual({ revoked: true })
+  })
+
   it('writes one grant command for a session-wide answer', () => {
     const { sink, commands } = fakeSink()
     const result = admin({}, sink).decideGrant({
@@ -50,7 +63,11 @@ describe('session messaging admin', () => {
     expect(result.granted).toBe(true)
     expect(commands).toHaveLength(1)
     expect(commands[0]?.type).toBe('session_message.grant')
-    expect(commands[0]?.payload).toEqual({ callerSessionKey: 's1', targetSessionKey: 's2' })
+    expect(commands[0]?.payload).toEqual({
+      grantId: `grant:${commands[0]?.commandId}`,
+      callerSessionKey: 's1',
+      targetSessionKey: 's2'
+    })
     expect(result.grantId).toBe(`grant:${commands[0]?.commandId}`)
   })
 

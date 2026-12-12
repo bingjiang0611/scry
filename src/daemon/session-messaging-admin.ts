@@ -80,16 +80,17 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
   const writeGrant = (sink: EventSink, callerSessionKey: string, targetSessionKey: string): SessionMessageGrantDecisionResult => {
     const at = now()
     const commandId = `session-message:grant:${callerSessionKey}:${targetSessionKey}:${at}`
+    const grantId = `grant:${commandId}`
     const result = sink.execute(
       command({
         type: 'session_message.grant',
         commandId,
         at,
-        payload: { callerSessionKey, targetSessionKey }
+        payload: { grantId, callerSessionKey, targetSessionKey }
       })
     )
     if (result.kind === 'rejected') return { granted: false, reason: result.reason }
-    return { granted: true, grantId: `grant:${commandId}` }
+    return { granted: true, grantId }
   }
 
   const writeRevoke = (sink: EventSink, grantId: string): SessionMessageRevokeResult => {
