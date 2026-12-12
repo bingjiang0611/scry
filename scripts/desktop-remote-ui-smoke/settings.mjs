@@ -41,11 +41,19 @@ export async function runSettings({ driver, options }) {
     check(!(await read('document.querySelector(".remote-access-inbound").textContent.includes("fixture phone status unavailable")')), 'Failed phone read exposed raw diagnostics')
     check(!(await read('document.querySelector(".remote-device-section")')), 'Failed phone read claimed no devices or kept current grants')
     await read('window.desktopRemoteFixture.phoneStatusFailure = false; window.desktopRemoteFixture.relayConfigured = false')
-    await wait('document.querySelector(".remote-access-inbound").textContent.includes("中继休眠") && document.querySelector(".remote-device-section") != null', 'dormant phone relay with preserved grants')
+    await wait('document.querySelector(".remote-access-inbound").textContent.includes("中继未配置") && document.querySelector(".remote-device-section") != null', 'dormant phone relay with preserved grants')
     await read('window.desktopRemoteFixture.phoneEnabled = false')
     await wait('document.querySelector(".remote-access-card:not(.desktop-remote__host)").textContent.includes("未启用") && !document.querySelector(".remote-access-card:not(.desktop-remote__host) button")', 'disabled phone access has no pairing action')
-    await read('window.desktopRemoteFixture.phoneEnabled = true; window.desktopRemoteFixture.relayConfigured = true')
+    await read('window.desktopRemoteFixture.phoneEnabled = true; window.desktopRemoteFixture.relayConfigured = true; window.desktopRemoteFixture.relay = undefined')
     await wait('document.querySelector(".remote-access-card:not(.desktop-remote__host)").textContent.includes("中继已配置")', 'phone status recovers')
+    await read('window.desktopRemoteFixture.relay = { waiting: 0, active: 0, opening: 0, limit: 24 }')
+    await wait('document.querySelector(".remote-access-inbound").textContent.includes("中继未连接")', 'configured relay is offline')
+    await read('window.desktopRemoteFixture.relay.waiting = 1')
+    await wait('document.querySelector(".remote-access-card:not(.desktop-remote__host) .remote-access-status.is-ready")?.textContent.includes("中继已连接")', 'relay connected')
+    await read('window.desktopRemoteFixture.connected = false; window.desktopRemoteFixture.reconnecting = true')
+    await wait('document.querySelector(".hosts-state")?.textContent.includes("正在重连")', 'pending reconnect')
+    await click('.hosts-row-actions button', '取消重连')
+    await wait('window.desktopRemoteFixture.reconnecting === false && document.querySelector(".hosts-state")?.textContent.includes("未连接")', 'cancel pending reconnect')
     return { remoteSettingsInteractions: { directEntryKeepsDraft: true, nestedDialogKeyboard: true, phoneExpiryAndFingerprint: true, phoneUnknownDormantDisabled: true }, nativeCoordinateInput: true }
   }
   // 后面的步骤继续在本地输入框上操作：整页视图要把草稿留在草稿库里。

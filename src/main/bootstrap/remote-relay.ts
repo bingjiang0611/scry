@@ -15,7 +15,7 @@ function createRemoteWssResolution(endpoint: URL, token: string, enroll: boolean
   const createTransport: RemoteHostServiceDependencies['createTransport'] = (ctx) => {
     const { connect, readyEvent } = createRelayConnectWS({ url, hostId: ctx.hostId, token, enroll, mode: ctx.mode })
     // A paired phone keeps up to four persistent run lanes (control, live watch,
-    // live-run status, bulk history), so keep four warm run legs; recycle idle legs every 55 s.
+    // live-run status, bulk history). Recycle idle legs only when heartbeats are unavailable.
     return new ReverseTunnelTransport({ connect, readyEvent, poolSize: ctx.mode === 'run' ? 4 : 2, idleLegMs: 55_000 })
   }
   return {
@@ -28,13 +28,13 @@ function createRemoteWssResolution(endpoint: URL, token: string, enroll: boolean
   }
 }
 
-export async function resolveRemoteRelay(stateDirectory: string): Promise<RemoteRelayResolution> {
+export async function resolveRemoteRelay(stateDirectory: string, env: NodeJS.ProcessEnv): Promise<RemoteRelayResolution> {
   // An SSH-only host need not dial any public relay. This never disables the
   // inner device authentication or changes the existing packaged default.
-  if (process.env.SCRY_REMOTE_RELAY_ENABLED === '0') return {}
+  if (env.SCRY_REMOTE_RELAY_ENABLED === '0') return {}
   // An explicit Cloudflare-compatible relay takes precedence.
   //   SCRY_REMOTE_RELAY_WS = { "url": "wss://relay.example", "token": "..." }
-  const wsRaw = process.env.SCRY_REMOTE_RELAY_WS
+  const wsRaw = env.SCRY_REMOTE_RELAY_WS
   if (wsRaw) {
     let wsCfg: { url?: unknown; token?: unknown }
     try { wsCfg = JSON.parse(wsRaw) } catch { console.warn('[scry] SCRY_REMOTE_RELAY_WS is not valid JSON; remote relay disabled'); return {} }
@@ -54,7 +54,7 @@ export async function resolveRemoteRelay(stateDirectory: string): Promise<Remote
   // Legacy raw TCP remains explicit-only because it has no device-facing WSS
   // advertisement. A malformed explicit override fails closed instead of
   // silently falling back to Scry's public infrastructure.
-  const raw = process.env.SCRY_REMOTE_RELAY
+  const raw = env.SCRY_REMOTE_RELAY
   if (raw) {
     let cfg: { host?: unknown; port?: unknown; token?: unknown; tls?: unknown; caPath?: unknown }
     try { cfg = JSON.parse(raw) } catch { console.warn('[scry] SCRY_REMOTE_RELAY is not valid JSON; remote relay disabled'); return {} }

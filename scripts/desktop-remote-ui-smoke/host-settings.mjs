@@ -113,8 +113,10 @@ export async function runHostSettings({ driver, localBefore, submissionsBefore }
   check(!(await read('document.querySelector(".hosts-error")?.textContent.includes("Error invoking remote method")')), 'Connect failure exposed the IPC wrapper')
   check(!(await fixture()).connected, 'Failed connect published a connected host')
   await read('window.desktopRemoteFixture.connectFailure = false')
+  const samplesBeforeReconnect = (await fixture()).targetMetricsCalls.length
   await click('.hosts-row-actions button')
   await wait('window.desktopRemoteFixture.connected && document.querySelector(".hosts-state")?.getAttribute("data-state") === "connected"', 'explicit reconnect after editing')
+  await wait(`window.desktopRemoteFixture.targetMetricsCalls.length > ${samplesBeforeReconnect} && document.querySelector(".machine-target-metrics") != null`, 'fresh target metrics after reconnect')
   await read('[...document.querySelectorAll(".hosts-projects li")].find(node => node.querySelector("code")?.textContent === "/fixture/project-b").querySelector("button").setAttribute("data-host-project-b", "")')
   await click('[data-host-project-b]')
   await wait(`${remoteShown} && document.querySelector(".location-button")?.getAttribute("aria-label") === "执行位置：Fixture desktop / /fixture/project-b"`, 'host project opens a remote draft')

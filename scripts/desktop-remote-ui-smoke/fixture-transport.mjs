@@ -52,7 +52,7 @@ const api = {
     if (state.targetMetricsFailure) throw new Error('请求超时（2 秒）')
     return machineSnapshot(Date.now() - 3000)
   },
-  async list() { state.listCalls++; await holdVisibilityRead('list'); if (state.listFailure) throw new Error('fixture connection read failed'); return [{ ...connection, state: state.connected ? 'connected' : 'disconnected' }] },
+  async list() { state.listCalls++; await holdVisibilityRead('list'); if (state.listFailure) throw new Error('fixture connection read failed'); return [{ ...connection, state: state.connected ? 'connected' : 'disconnected', reconnecting: state.reconnecting }] },
   async pair() { throw new Error('pairing is outside this fixture') },
   async finishPairing() { throw new Error('pairing is outside this fixture') },
   async updateSsh(id, ssh) {
@@ -67,7 +67,7 @@ const api = {
     if (state.connectFailure) throw new Error("Error invoking remote method 'desktopRemote:connect': Error: desktop_ssh_target_unreachable")
     state.connected = true
   },
-  async disconnect() { state.connected = false; state.unreadRemote = false },
+  async disconnect() { state.connected = false; state.reconnecting = false; state.unreadRemote = false },
   async forget() {},
   async catalog() {
     state.catalogCalls++

@@ -57,17 +57,21 @@ describe('lazy daemon surface: restart and held launches', () => {
 
   it('refuses launches while held, for every mode it builds, and launches again once released', async () => {
     const launch = vi.fn(async () => ({ status: 'started' as const }))
+    const launchFallback = vi.fn(async () => ({ status: 'started' as const }))
     let seen: DaemonRunModeDeps | undefined
-    const lazy = createLazyDaemonRunSurface(baseDeps(launch), async (deps) => { seen = deps; return { status: 'unavailable', reason: 'x' } })
+    const lazy = createLazyDaemonRunSurface({ ...baseDeps(launch), launchFallback }, async (deps) => { seen = deps; return { status: 'unavailable', reason: 'x' } })
     await lazy.ready()
     const release = lazy.holdLaunches()
     await expect(seen!.launch!()).resolves.toEqual({ status: 'failed', reason: 'daemon_stopping' })
     const second = lazy.holdLaunches()
     release()
     await expect(seen!.launch!()).resolves.toEqual({ status: 'failed', reason: 'daemon_stopping' })
+    await expect(seen!.launchFallback!()).resolves.toEqual({ status: 'failed', reason: 'daemon_stopping' })
+    expect(launchFallback).not.toHaveBeenCalled()
     second()
     second()
     await expect(seen!.launch!()).resolves.toEqual({ status: 'started' })
+    await expect(seen!.launchFallback!()).resolves.toEqual({ status: 'started' })
     expect(launch).toHaveBeenCalledTimes(1)
     lazy.dispose()
   })

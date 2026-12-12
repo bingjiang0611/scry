@@ -117,6 +117,27 @@ describe('background service channels', () => {
     }
   })
 
+  it('retires a fallback only when the connected daemon reports a system launch', async () => {
+    const daemon = fakeDaemon({ status: 'ready' })
+    const fallback = { reason: 'login_start_service_ready_timeout' }
+    const { invoke, contents } = register(daemon, true, { serviceLaunchFallback: () => fallback })
+    const report = { version: '2.0.0', pid: 4242, startedAt: 5, devices: { state: 'remote-disabled' }, activeRuns: 0 }
+    let launchedBy = 'app'
+    const uninstall = installDaemonChannelForwarder(async () => ({ ...report, launchedBy }))
+    try {
+      const notice = { serviceLaunchFallback: fallback }
+      await expect(invoke('remote:backgroundService:status')).resolves.toMatchObject({ launchedBy: 'app', runtimeNotice: notice })
+      await expect(invoke('remote:backgroundService:runtimeNotice')).resolves.toEqual(notice)
+      launchedBy = 'service'
+      daemon.emit({ status: 'ready' })
+      await vi.waitFor(() => expect(contents.send).toHaveBeenCalledWith('remote:backgroundService:notice', null))
+      await expect(invoke('remote:backgroundService:runtimeNotice')).resolves.toBeNull()
+      await expect(invoke('remote:backgroundService:status')).resolves.not.toHaveProperty('runtimeNotice')
+    } finally {
+      uninstall()
+    }
+  })
+
   it('never reconnects on a valid grant, and restarts a stopped service without a dialog', async () => {
     const daemon = fakeDaemon({ status: 'ready' })
     const { invoke } = register(daemon, true)
@@ -190,6 +211,7 @@ describe('background service channels', () => {
       enable: vi.fn(async () => ({ ok: true as const })),
       disable: vi.fn(async () => ({ ok: true as const })),
       canLaunchViaService: vi.fn(() => false),
+      isServiceRunning: vi.fn(async () => false),
       startViaService: vi.fn(async () => ({ ok: true as const }))
     }
     const fallback = { reason: 'login_start_service_launch_failed', exitCode: 125 }

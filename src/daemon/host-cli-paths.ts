@@ -1,9 +1,7 @@
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
+import { name as APP_DATA_NAME } from '../../package.json'
 import { loginStartTargetFromBundle, type LoginStartTarget } from './login-start'
-
-
-const APP_DATA_NAME = 'Scry'
 
 export function defaultHostUserDataDir(
   platform: NodeJS.Platform = process.platform,

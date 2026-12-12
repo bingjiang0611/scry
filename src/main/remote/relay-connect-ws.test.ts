@@ -158,8 +158,9 @@ it('pings the relay as text and never lets a pong enter the tunnel', async () =>
     await once(leg, 'connect')
     await until(() => relay.texts.filter((text) => text === RELAY_HOST_PING).length >= 2)
     expect(relay.texts[0]).toContain('isolated-fixture')
+    const heartbeat = once(leg, 'relayHeartbeat')
     relay.sendText(RELAY_HOST_PONG)
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await heartbeat
     expect(pushed).toEqual([])
     expect(sessions).toBe(0)
     relay.sendBinary(Buffer.from([7, 7]))

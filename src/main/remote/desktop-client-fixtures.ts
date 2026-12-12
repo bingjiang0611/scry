@@ -28,9 +28,11 @@ export async function setup(setupOptions: { catalogSnapshot?: (request: Record<s
   const tunnelShutdowns: Array<() => void> = []
   const tunnel = (): DesktopSshTunnel => {
     let alive = true
-    const stop = (): void => { alive = false }
+    let resolveExit!: () => void
+    const exited = new Promise<void>(resolve => { resolveExit = resolve })
+    const stop = (): void => { alive = false; resolveExit() }
     tunnelShutdowns.push(stop)
-    return { pairPath: `pair-${++tunnelCount}`, runPath: `run-${tunnelCount}`, get alive() { return alive }, get failure() { return tunnelFailure }, close: async () => { stop() } }
+    return { pairPath: `pair-${++tunnelCount}`, runPath: `run-${tunnelCount}`, exited, get alive() { return alive }, get failure() { return tunnelFailure }, close: async () => { stop() } }
   }
   // The wire handler, shared by the pairing one-shot and the run lanes: run
   // requests go through a fake lane channel that still records the exact wire

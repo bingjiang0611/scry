@@ -16,6 +16,7 @@ export function fixtureState(options) {
   updateSshCalls: [], connectCalls: 0, connectFailure: false, updateFailure: false, holdAddressUpdate: false,
   directoryReads: [], directorySelectCalls: [], directoryGrants: [], oldDirectoryHost: false, selectDirectoryFailure: false, holdDirectorySelection: false,
   phoneEnabled: true, relayConfigured: true, phoneStatusFailure: false, phonePairingCalls: 0,
+  relay: { waiting: 6, active: 0, opening: 0, limit: 24 },
   clipboardImageCalls: 0, forks: [], deletions: [], deleteFailure: false,
   commandFailure: false, holdCommands: false, targetMetricsCalls: [], targetMetricsUnsupported: false, targetMetricsFailure: false, localMetricsFailure: false,
   providerMetadataObservedAt: 1700000000000, providerControlsObservedAt: 1700000000000, providerMetadataRevision: 1

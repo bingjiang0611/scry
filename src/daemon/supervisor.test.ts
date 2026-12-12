@@ -202,6 +202,26 @@ describe('daemon supervisor', () => {
     expect('NODE_OPTIONS' in env).toBe(false)
   })
 
+  it('keeps packaged test launches off the public relay and LAN across both hops', () => {
+    const base = { stateDirectory: '/s', userDataDir: '/u', appPath: '/a', resourcesPath: '/r', appVersion: '1', isPackaged: true, startedBy: 'x' }
+    const launch = (source: NodeJS.ProcessEnv) => daemonLaunchEnvironment({
+      ...base, source: daemonLaunchEnvironment({ ...base, source }), hop: 'supervisor'
+    })
+    const isolated = launch({ SCRY_TEST_APP: '1' })
+    expect(isolated).toMatchObject({ SCRY_REMOTE_HOST: '0', SCRY_REMOTE_RELAY_ENABLED: '0', SCRY_REMOTE_LAN: '0' })
+    expect(isolated.SCRY_TEST_APP).toBeUndefined()
+    const desktop = launch({ SCRY_TEST_APP: '1', SCRY_REMOTE_HOST: '1' })
+    expect(desktop).toMatchObject({ SCRY_REMOTE_HOST: '1', SCRY_REMOTE_RELAY_ENABLED: '0', SCRY_REMOTE_LAN: '0' })
+    const ws = JSON.stringify({ url: 'ws://127.0.0.1:12345', token: 'fixture' })
+    const privateRelay = launch({ SCRY_TEST_APP: '1', SCRY_REMOTE_HOST: '1', SCRY_REMOTE_RELAY_WS: ws })
+    expect(privateRelay.SCRY_REMOTE_RELAY_WS).toBe(ws)
+    expect(privateRelay.SCRY_REMOTE_RELAY_ENABLED).not.toBe('0')
+    const production = launch({})
+    expect(production.SCRY_REMOTE_HOST).toBeUndefined()
+    expect(production.SCRY_REMOTE_RELAY_ENABLED).toBeUndefined()
+    expect(production.SCRY_REMOTE_LAN).toBeUndefined()
+  })
+
   it('hands the smoke fixture inputs on only for a test instance that asked for the daemon fixture (S3)', () => {
     const base = { stateDirectory: '/s', userDataDir: '/u', appPath: '/a', resourcesPath: '/r', appVersion: '1', isPackaged: false, startedBy: 'x' }
     const fixture = {
