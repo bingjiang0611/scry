@@ -98,6 +98,27 @@ describe('DaemonEventPump subscribe mode (P4-3 protocol §5.2)', () => {
     }
   })
 
+  it('notifies the desktop of approval updates without forwarding message content or resetting the cursor', async () => {
+    const send = vi.fn()
+    const stop = new AbortController()
+    const base = { hostId: 'h', logId: 'l' }
+    const replies: SubscribeReply[] = [
+      { ...base, mode: 'snapshot', seq: 0, snapshot: { activeRuns: { rows: [] } } },
+      { ...base, mode: 'events', seq: 1, events: [
+        { seq: 1, type: 'session_message.approval', stream: 'session:x', sessionKey: 'x', at: 1, payload: { text: 'private' } }
+      ] }
+    ]
+    await runSubscribeLoop({
+      subscribe: async () => {
+        const next = replies.shift()
+        if (next) return next
+        stop.abort()
+        return { ...base, mode: 'idle', seq: 1 }
+      }, signal: stop.signal, waitMs: 50, retry: { initialMs: 1, maxMs: 10 }, sleep: async () => {}, send
+    })
+    expect(send.mock.calls).toEqual([['agent:dataUpdated', { kind: 'session_messaging' }]])
+  })
+
   it('drops known cursor and pulls a fresh snapshot on an unknown event type', async () => {
     const requests: SubscribeRequest[] = []
     const replies: SubscribeReply[] = [

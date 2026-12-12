@@ -21,7 +21,7 @@ export interface BaseCommand {
   at: number
   payloadSha256: string
   idPrefix?: string
-  /** Present exactly when `actor` is an agent actor; decide() refuses an agent command without it. */
+  /** Agent attribution also accompanies a local user's approval of a saved message. */
   agent?: AgentCommandIdentity
 }
 
@@ -87,6 +87,7 @@ export interface SessionMessageGrantPayload {
 
 export interface SessionMessageRevokePayload {
   grantId: string
+  automatic?: boolean
 }
 
 /** D5: the host records a captured checkpoint; the git ref is the evidence, this is the row. */
@@ -346,7 +347,14 @@ export interface SessionMessageSentPayload {
   hop: number
 }
 
+export type MessageApproval =
+  | { action: 'request'; caller: string; target: string; requestId: string; runId: string; providerKey: string;
+      clientId: string; expiresAt: number; message: string; mode: string }
+  | { action: 'resolve'; caller: string; requestId: string; status: 'denied' | 'expired' | 'delivered' }
+  | { action: 'toggle'; caller: string; enabled: boolean }
+
 export type OrchestrationCommand =
+  | (BaseCommand & { type: 'session_message.approval'; payload: MessageApproval })
   | (BaseCommand & { type: 'run.submit'; payload: RunSubmitPayload })
   | (BaseCommand & { type: 'run.resolve_intent'; payload: RunResolveIntentPayload })
   | (BaseCommand & { type: 'run.stop'; payload: RunStopPayload })

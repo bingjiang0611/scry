@@ -1,7 +1,5 @@
-import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SessionMessagingHeaderContainer } from '../../src/renderer/components/SessionMessagingHeaderContainer'
-import { SessionMessageGrantDialog } from '../../src/renderer/components/SessionMessageGrantDialog'
 import { SessionMessageSourceBadge } from '../../src/renderer/components/SessionMessageSourceBadge'
 import { SessionMessageOutboundCard } from '../../src/renderer/components/SessionMessageOutboundCard'
 import '../../src/renderer/components/session-messaging.css'
@@ -43,10 +41,18 @@ const CARD: Card = {
 
 function stubHost(grants: SessionMessageGrantSummary[], pending: number): void {
   const host = window as unknown as { scry: Record<string, unknown> }
+  let enabled = mode !== 'empty'
   host.scry = {
-    sessionMessagingGrants: async () => ({ grants, pending }),
+    sessionMessagingGrants: async () => ({ grants, pending, enabled, requests: mode === 'dialog' && !state.__decisions.length
+      ? [{ requestId: 'r', callerSessionKey: 'sess-a', callerTitle: '会话 A', targetSessionKey: 'sess-b',
+        targetTitle: '会话 B', message: '原消息', expiresAt: Date.now() + 600000 }] : [] }),
+    sessionMessagingGrantDecision: async (input: { requestId: string; choice: string }) => {
+      if (input.requestId !== 'r') throw new Error('unknown request')
+      state.__decisions.push(input.choice)
+      return { granted: true }
+    },
     sessionMessagingSetEnabled: async (input: { enabled: boolean }) => ({
-      enabled: input.enabled,
+      enabled: enabled = input.enabled,
       revokedGrants: 0,
       revokedCredentials: 0,
       ...(input.enabled ? {} : { reason: 'credential_release_unavailable' })
@@ -59,31 +65,15 @@ function stubHost(grants: SessionMessageGrantSummary[], pending: number): void {
   }
 }
 
-function DialogDemo(): React.JSX.Element {
-  const [busy, setBusy] = useState(false)
-  return (
-    <SessionMessageGrantDialog
-      request={{ callerSessionKey: 'sess-a', callerTitle: '会话 A', targetSessionKey: 'sess-b', targetTitle: '会话 B' }}
-      busy={busy}
-      onDecide={(choice) => {
-        state.__decisions.push(choice)
-        setBusy(false)
-      }}
-      onClose={() => state.__decisions.push('closed')}
-    />
-  )
-}
-
 function mount(): React.JSX.Element {
   if (mode === 'container') {
     stubHost([GRANT], 2)
     return <SessionMessagingHeaderContainer sessionKey="sess-a" />
   }
-  if (mode === 'empty') {
+  if (mode === 'empty' || mode === 'dialog') {
     stubHost([], 0)
     return <SessionMessagingHeaderContainer sessionKey="sess-a" />
   }
-  if (mode === 'dialog') return <DialogDemo />
   if (mode === 'badge') {
     return (
       <SessionMessageSourceBadge

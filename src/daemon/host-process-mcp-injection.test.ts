@@ -33,6 +33,61 @@ async function until<T>(read: () => T | undefined, timeoutMs: number): Promise<T
  * endpoint is started by the daemon entry itself; the run must carry it into the Provider.
  */
 describe('a daemon Codex run carries its session tools', () => {
+  it('dispatches the approved original prompt into the target native session through the desktop lane', async () => {
+    const spy = vi.spyOn(ProviderRegistry.prototype, 'run')
+    const daemon = await startTestDaemon()
+    try {
+      const sink = daemon.host.orchestrationAuthority!.sink
+      const start = async (prompt: string) => {
+        const id = (await daemon.localOp('conversation', 'create', [daemon.workspace])).result.id
+        const preview = (await daemon.localOp('conversation', 'preview', [id, { providerId: 'codex' }])).result
+        const response = await daemon.localOp('conversation', 'send', [{
+          conversationId: id, providerId: 'codex', commandId: randomUUID(), prompt, selectedItems: [],
+          expectedRevision: preview.revision, expectedContinuationKey: preview.target.continuationKey
+        }])
+        expect(response.error).toBeUndefined()
+        return { id, runId: response.result.runId }
+      }
+      const y = await start('Y ready')
+      await expect.poll(() => sink.getRun(y.runId)?.lifecycle, { timeout: 30_000 }).toBe('settled')
+      const native = sink.getSession(y.id)?.catalog?.nativeSessionId
+      expect(native).toBeTruthy()
+      const x = await start('side chat hold X')
+      const endpoint = await until(() => spy.mock.calls.find(([, req]) => req.prompt.includes('side chat hold X'))?.[1].orchestration, 20_000)
+      expect(Boolean(endpoint)).toBe(true)
+      const message = 'delivered only after desktop approval'
+      const res = await fetch(endpoint!.url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + endpoint!.credential },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'scry_session_send',
+          arguments: { sessionKey: y.id, message, clientRequestId: randomUUID() } } })
+      })
+      const body = await res.json() as { result: { content: { text: string }[] } }
+      const pending = JSON.parse(body.result.content[0].text)
+      expect(pending).toMatchObject({ status: 'awaiting_approval', requestId: expect.any(String) })
+      expect(sink.getSession(y.id)?.lastRunId).toBe(y.runId)
+      const input = { callerSessionKey: x.id, targetSessionKey: y.id, choice: 'session' }
+      const decide = (requestId: string) => daemon.localOp('sessionMessaging', 'grantDecision', [{ ...input, requestId }])
+      expect((await decide(randomUUID())).result).toMatchObject({ granted: false })
+      expect(sink.getSession(y.id)?.lastRunId).toBe(y.runId)
+      const decision = await decide(pending.requestId)
+      expect(decision).toMatchObject({ result: { granted: true, grantId: expect.any(String) } })
+      const runId = sink.getSession(y.id)!.lastRunId!
+      expect(sink.getRun(runId)).toMatchObject({ origin: 'agent', hop: 1, grantId: decision.result.grantId })
+      await expect.poll(() => {
+        const run = sink.getRun(runId)
+        return run?.lifecycle === 'failed'
+          ? sink.listEvents().filter(event => event.runId === runId).map(event => [event.type, event.payload.reason, event.payload.evidence])
+          : run?.lifecycle
+      }, { timeout: 20_000 }).toBe('settled')
+      const turn = spy.mock.calls.find(([, req]) => req.prompt === message)?.[1]
+      expect(turn?.resume).toBe(native)
+      await daemon.request({ op: 'stop', runId: x.runId })
+      await expect.poll(() => sink.getSession(x.id)?.activeRunId, { timeout: 20_000 }).toBeNull()
+    } finally {
+      await daemon.dispose()
+    }
+  }, 60_000)
+
   it('hands the Provider the injection the daemon started', async () => {
     const spy = vi.spyOn(ProviderRegistry.prototype, 'run')
     const daemon = await startTestDaemon()
@@ -55,6 +110,7 @@ describe('a daemon Codex run carries its session tools', () => {
       expect(request!.orchestration?.serverName).toBe(MCP_SERVER_NAME)
       expect(request!.orchestration?.tier).toBe('in-memory')
       expect(request!.orchestration?.url).toMatch(/^http:\/\/127\.0\.0\.1:/)
+      expect(await until(() => runtime.runView(started.runId)?.done || undefined, 20_000)).toBe(true)
     } finally {
       events.dispose()
       runtime.dispose()

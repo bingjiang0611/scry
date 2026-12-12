@@ -17,19 +17,20 @@ function fakeSink(input: { rows?: GrantRow[]; reject?: string; rejectFrom?: numb
   const sink = {
     handle: {
       db: {
-        prepare: () => ({
-          all: (sessionKey: string) => rows.filter((row) => row.caller_session_key === sessionKey),
-          get: () => ({ n: 0 })
+        prepare: (sql: string) => ({
+          all: (sessionKey: string) => sql.includes('orch_p_session_message_grant')
+            ? rows.filter((row) => row.caller_session_key === sessionKey) : [],
+          get: () => undefined
         })
       }
     },
     execute: (command: OrchestrationCommand) => {
       if (input.reject) return { kind: 'rejected', reason: input.reject }
-      if (input.rejectFrom !== undefined && commands.length + 1 >= input.rejectFrom && command.type === 'session_message.revoke') {
+      if (input.rejectFrom !== undefined && commands.filter(c => c.type === 'session_message.revoke').length + 1 >= input.rejectFrom && command.type === 'session_message.revoke') {
         return { kind: 'rejected', reason: 'invalid_target' }
       }
       commands.push(command)
-      return { kind: 'recorded', seq: commands.length }
+      return { kind: 'accepted', receipt: { seq: commands.length } }
     }
   }
   return { sink: sink as unknown as EventSink, commands }
@@ -40,55 +41,11 @@ function admin(deps: Partial<SessionMessagingAdminDeps>, sink: EventSink | undef
 }
 
 describe('session messaging admin', () => {
-  it('stores the same grant id that it hands to the ui', () => {
+  it.each(['once', 'session', 'deny'] as const)('rejects %s without a matching request, without writing a grant', choice => {
     const { sink, commands } = fakeSink()
-    const result = admin({}, sink).decideGrant({
-      callerSessionKey: 's1',
-      targetSessionKey: 's2',
-      choice: 'session'
-    })
-    expect(result.granted).toBe(true)
-    const grantId = result.grantId ?? ''
-    expect(commands[0]?.payload).toMatchObject({ grantId })
-    expect(admin({}, sink).revoke(grantId)).toEqual({ revoked: true })
-  })
-
-  it('writes one grant command for a session-wide answer', () => {
-    const { sink, commands } = fakeSink()
-    const result = admin({}, sink).decideGrant({
-      callerSessionKey: 's1',
-      targetSessionKey: 's2',
-      choice: 'session'
-    })
-    expect(result.granted).toBe(true)
-    expect(commands).toHaveLength(1)
-    expect(commands[0]?.type).toBe('session_message.grant')
-    expect(commands[0]?.payload).toEqual({
-      grantId: `grant:${commands[0]?.commandId}`,
-      callerSessionKey: 's1',
-      targetSessionKey: 's2'
-    })
-    expect(result.grantId).toBe(`grant:${commands[0]?.commandId}`)
-  })
-
-  it('refuses to leave a standing grant for a single-message answer', () => {
-    const { sink, commands } = fakeSink()
-    const result = admin({}, sink).decideGrant({ callerSessionKey: 's1', targetSessionKey: 's2', choice: 'once' })
-    expect(result).toEqual({ granted: false, reason: 'session_message_once_requires_send_path' })
+    const result = admin({}, sink).decideGrant({ requestId: 'forged', callerSessionKey: 's1', targetSessionKey: 's2', choice })
+    expect(result).toEqual({ granted: false, reason: 'invalid_request' })
     expect(commands).toHaveLength(0)
-  })
-
-  it('writes nothing when the user denies', () => {
-    const { sink, commands } = fakeSink()
-    expect(admin({}, sink).decideGrant({ callerSessionKey: 's1', targetSessionKey: 's2', choice: 'deny' }))
-      .toEqual({ granted: false, reason: 'denied_by_user' })
-    expect(commands).toHaveLength(0)
-  })
-
-  it('reports the authority reason instead of claiming a grant', () => {
-    const { sink } = fakeSink({ reject: 'invalid_target' })
-    expect(admin({}, sink).decideGrant({ callerSessionKey: 's1', targetSessionKey: 's2', choice: 'session' }))
-      .toEqual({ granted: false, reason: 'invalid_target' })
   })
 
   it('lists only active grants of the asking session', () => {
@@ -123,6 +80,7 @@ describe('session messaging admin', () => {
     expect(result).toEqual({ enabled: false, revokedGrants: 2, revokedCredentials: 4 })
     expect(released).toEqual(['s1'])
     expect(commands.map((command) => command.type)).toEqual([
+      'session_message.approval',
       'session_message.revoke',
       'session_message.revoke',
       'session.stop_subtasks'
@@ -167,7 +125,7 @@ describe('session messaging admin', () => {
   })
 
   it('says so when the orchestration store is not available', () => {
-    expect(admin({}, undefined).decideGrant({ callerSessionKey: 's1', targetSessionKey: 's2', choice: 'session' }))
+    expect(admin({}, undefined).decideGrant({ requestId: 'r', callerSessionKey: 's1', targetSessionKey: 's2', choice: 'session' }))
       .toEqual({ granted: false, reason: 'orchestration_unavailable' })
     expect(admin({}, undefined).stopAll('s1')).toEqual({ stopped: false, cancelledRunIds: [], reason: 'orchestration_unavailable' })
     expect(() => admin({}, undefined).grants('s1')).toThrow('orchestration_unavailable')

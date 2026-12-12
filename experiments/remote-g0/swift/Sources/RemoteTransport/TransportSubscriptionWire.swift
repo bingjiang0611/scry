@@ -79,6 +79,7 @@ extension G0Transport {
       "run.finalized", "run.transcript_referenced", "run.settled", "run.failed", "run.cancelled",
       "run.interrupted", "run.content_gap", "session.created", "session.renamed", "session.pinned",
       "session.unpinned", "session.archived", "session.restored", "session.deleted", "session.forked",
+      "session_message.approval", "session_message.grant_recorded", "session_message.grant_revoked", "session_message.sent",
       "session.discovered", "session.withdrawn", "session.imported", "turn.began", "turn.delivery",
       "effect.voided", "host.started"
     ]
@@ -117,6 +118,7 @@ extension G0Transport {
     let pinnedAt: Double?
     let archivedAt: Double?
     let activeRunId: String?
+    let needsDesktopApproval: Bool?
     let lastRunOutcome: Outcome?
     let revSeq: Int
     let catalog: Catalog?
@@ -126,7 +128,7 @@ extension G0Transport {
         externalSessionId: catalog == nil && conversationId == nil ? sessionKey : catalog?.nativeSessionId,
         providerId: provider ?? "legacy_unknown", agentProfileId: profile, cwd: cwd,
         label: title ?? catalog?.preview ?? "", ts: ts, pinnedAt: pinnedAt, isActive: activeRunId != nil,
-        archivedAt: archivedAt, lastRunOutcome: lastRunOutcome?.value)
+        archivedAt: archivedAt, lastRunOutcome: lastRunOutcome?.value, needsDesktopApproval: needsDesktopApproval)
     }
   }
 

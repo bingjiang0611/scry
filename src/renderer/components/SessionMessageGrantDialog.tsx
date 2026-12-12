@@ -24,6 +24,7 @@ export function SessionMessageGrantDialog({
         {COPY.grant.title}
       </h2>
       <p className="session-message-grant-body">{COPY.grant.body(caller, target)}</p>
+      {request.message && <blockquote className="session-message-preview">{request.message}</blockquote>}
       <p className="session-message-grant-scope">{COPY.grant.scope}</p>
       <ul className="session-message-grant-choices">
         <li>

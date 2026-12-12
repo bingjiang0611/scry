@@ -16,7 +16,8 @@ const recorded = (): SessionMessagingAdmin & { calls: Array<[string, unknown]> }
   const calls: Array<[string, unknown]> = []
   return {
     calls,
-    grants: (sessionKey) => { calls.push(['grants', sessionKey]); return { grants: [], pending: 0 } },
+    pendingCallers: () => [],
+    grants: (sessionKey) => { calls.push(['grants', sessionKey]); return { grants: [], pending: 0, enabled: true, requests: [] } },
     decideGrant: (input) => { calls.push(['decideGrant', input]); return { granted: false, reason: 'denied_by_user' } },
     revoke: (grantId) => { calls.push(['revoke', grantId]); return { revoked: true } },
     setEnabled: async (input) => { calls.push(['setEnabled', input]); return { enabled: false, revokedGrants: 0, revokedCredentials: 0 } },
@@ -29,12 +30,18 @@ describe('session messaging local ops', () => {
     const admin = recorded()
     const group = handler(admin)
     await group['sessionMessaging:grants']({ sessionKey: 's1' })
-    await group['sessionMessaging:grantDecision']({ callerSessionKey: 's1', targetSessionKey: 's2', choice: 'session' })
+    await group['sessionMessaging:grantDecision']({ requestId: 'r', callerSessionKey: 's1', targetSessionKey: 's2', choice: 'session' })
     await group['sessionMessaging:revoke']({ grantId: 'g1' })
     await group['sessionMessaging:setEnabled']({ sessionKey: 's1', enabled: false })
     await group['sessionMessaging:stopAll']({ sessionKey: 's1' })
     expect(admin.calls.map(([name]) => name)).toEqual(['grants', 'decideGrant', 'revoke', 'setEnabled', 'stopAll'])
-    expect(admin.calls[1]?.[1]).toEqual({ callerSessionKey: 's1', targetSessionKey: 's2', choice: 'session' })
+    expect(admin.calls[1]?.[1]).toEqual({ requestId: 'r', callerSessionKey: 's1', targetSessionKey: 's2', choice: 'session' })
+  })
+
+  it('requires a requestId even for a well-formed pair', async () => {
+    const group = handler(recorded())
+    await expect(group['sessionMessaging:grantDecision']({ callerSessionKey: 's1', targetSessionKey: 's2', choice: 'session' }))
+      .rejects.toThrow('invalid_request')
   })
 
   it('refuses an unknown choice instead of guessing one', async () => {

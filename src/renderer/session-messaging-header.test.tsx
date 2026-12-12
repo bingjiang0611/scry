@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { SessionMessagingHeader } from './components/SessionMessagingHeader'
-import { SessionMessagingHeaderContainer, switchIntent } from './components/SessionMessagingHeaderContainer'
+import { SessionMessagingHeaderContainer } from './components/SessionMessagingHeaderContainer'
 import { SESSION_MESSAGING_COPY as COPY } from './constants/session-messaging-copy'
 
 /**
@@ -39,12 +39,10 @@ describe('session messaging header container', () => {
     expect(html).toContain(COPY.header.stopped)
   })
 
-  it('never turns the switch on by itself: there is nothing to persist', () => {
-    // The daemon has no per-session switch; on means "this session has standing grants". A click
-    // that asks for on can only explain how a grant appears, never report an unobserved on.
-    expect(switchIntent(false, true)).toBe('explain')
-    expect(switchIntent(false, false)).toBe('revoke')
-    expect(switchIntent(true, false)).toBe('revoke')
+  it('does not claim the switch is on before the daemon has answered', () => {
+    const html = renderToStaticMarkup(<SessionMessagingHeaderContainer sessionKey="sess-a" />)
+    expect(html).toContain('aria-checked="false"')
+    expect(html).not.toContain('aria-checked="true"')
   })
 
   it('does not render a grant list before the first read answers', () => {

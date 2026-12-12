@@ -117,6 +117,9 @@ export async function runSubscribeLoop(deps: SubscribePumpDeps): Promise<void> {
             if (hint.kind === 'run') deps.onRunHint?.(hint)
           }
         }
+        if (reply.events.some(event => event.type.startsWith('session_message.'))) {
+          deps.send('agent:dataUpdated', { kind: 'session_messaging' })
+        }
         for (const ev of reply.events) {
           await deps.onSubscribeEvent?.(ev)
         }

@@ -47,11 +47,8 @@ export async function exerciseEmpty() {
   await new Promise((resolve) => setTimeout(resolve, 50))
   const before = { switchOn: Boolean(document.querySelector('.session-messaging-toggle.is-on')), hint: textOf('.session-messaging-header-hint') }
   document.querySelector('.session-messaging-toggle').click()
-  // The explanation lands in the container's status line, not in the header hint.
-  const after = await waitFor(() => {
-    const note = textOf('[role="status"]')
-    return note.includes('第一次允许') ? note : null
-  }, 5000)
+  const after = await waitFor(() => document.querySelector('.session-messaging-toggle.is-on')
+    ? textOf('.session-messaging-header-hint') : null, 5000)
   return { before, after, switchedOn: Boolean(document.querySelector('.session-messaging-toggle.is-on')) }
 }
 
@@ -60,7 +57,7 @@ export async function exerciseDialog() {
   const title = textOf('#session-message-grant-title')
   const buttons = Array.from(document.querySelectorAll('[role="dialog"] button'))
   const labels = buttons.map((b) => (b.textContent || '').trim())
-  const once = buttons.find((b) => (b.textContent || '').trim() === '仅本次')
+  const once = buttons.find((b) => (b.textContent || '').trim() === '仅这次')
   once.click()
   await waitFor(() => (window.__decisions.length > 0 ? true : null), 5000)
   return { title, labels, decisions: window.__decisions.slice() }

@@ -32,6 +32,7 @@ export interface SessionMessageSource {
 export type SessionMessageGrantChoice = 'once' | 'session' | 'deny'
 
 export interface SessionMessageGrantRequest {
+  message?: string
   callerSessionKey: string
   callerTitle: string | null
   targetSessionKey: string
@@ -39,6 +40,7 @@ export interface SessionMessageGrantRequest {
 }
 
 export interface SessionMessageGrantSummary {
+  targetTitle?: string | null
   grantId: string
   callerSessionKey: string
   callerTitle: string | null

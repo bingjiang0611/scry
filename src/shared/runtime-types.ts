@@ -3,6 +3,7 @@ import type { ProviderId } from './provider.js'
 import type { PreparedWorkspace, WorkspaceStartSelection } from './workspace-selection.js'
 
 export type AgentDataUpdated =
+  | { kind: 'session_messaging' }
   | { runId: string; kind?: 'turn_recorded' | 'session_deleted' }
   | { kind: 'conversation_changed'; conversationId: string }
   | { kind: 'catalog_recovered' }

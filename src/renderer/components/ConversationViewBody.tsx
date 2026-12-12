@@ -20,9 +20,9 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, embedded, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, forkAttempt, renaming, deleting, activeRunId, inherited, firstHandoff, limitation, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setRenaming, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
+  conversation, liveVisible, embedded, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, forkAttempt, renaming, deleting, activeRunId, inherited, firstHandoff, limitation, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setRenaming, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
 }: {
-  conversation: ConversationSummary; embedded?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
+  conversation: ConversationSummary; liveVisible?: boolean; embedded?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
   missing: ConversationPage['turns']; working: boolean; managing: boolean
   pending?: ComposerPendingSubmission; pendingHealth?: PendingResolution
   onCheckPending: () => void; onResendPending: () => void
@@ -57,7 +57,6 @@ export function ConversationViewBody({
         cramped copy of that chrome inside the child. */}
     {!embedded && <div className="conversation-toolbar">
       <strong className="conversation-title" title={conversation.cwd}>{page?.summary.title ?? conversation.title}</strong>
-      {page?.projection?.sessionKey && <SessionMessagingHeaderContainer sessionKey={page.projection.sessionKey} />}
       <Button size="sm" ref={refreshButton} onClick={() => { setError(undefined); setReload(value => value + 1) }}>刷新状态</Button>
       <details className="conversation-options"><summary>对话选项</summary><div className="unified-management">
         <Button size="sm" aria-label="重命名统一对话" disabled={!page || managing || working || Boolean(page?.summary.deletion)} onClick={() => setRenaming(true)}>重命名</Button>
@@ -71,6 +70,7 @@ export function ConversationViewBody({
         {inherited && <p>旧原生会话未记录可验证的接续身份。迁入保留已捕获的文字，不证明恢复了旧原生上下文。</p>}
       </div></details>
     </div>}
+    {liveVisible !== false && <SessionMessagingHeaderContainer sessionKey={page?.projection?.sessionKey ?? conversation.id} />}
     {(page?.nextBeforeOrdinal !== undefined || before !== undefined) && <nav className="unified-pagination" aria-label="历史分页">
       <Button disabled={page?.nextBeforeOrdinal === undefined} onClick={() => setBefore(page?.nextBeforeOrdinal)}>更早记录</Button>
       <span>每页最多 40 轮</span><Button disabled={before === undefined} onClick={showLatest}>最近记录</Button>

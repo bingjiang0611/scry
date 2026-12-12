@@ -92,6 +92,7 @@ export type OrchestrationEventType =
   | 'turn.discarded'
   | 'effect.voided'
   | 'host.started'
+  | 'session_message.approval'
   | 'session_message.grant_recorded'
   | 'session_message.grant_revoked'
   | 'session_message.sent'
@@ -143,6 +144,7 @@ export const ORCHESTRATION_EVENT_TYPE_LIST: readonly OrchestrationEventType[] = 
   'turn.discarded',
   'effect.voided',
   'host.started',
+  'session_message.approval',
   'session_message.grant_recorded',
   'session_message.grant_revoked',
   'session_message.sent'

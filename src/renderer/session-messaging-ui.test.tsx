@@ -80,12 +80,15 @@ describe('SessionMessageGrantDialog', () => {
   it('offers exactly the three answers with their consequences', () => {
     const html = renderToStaticMarkup(
       <SessionMessageGrantDialog
-        request={{ callerSessionKey: 'sess-a', callerTitle: 'A', targetSessionKey: 'sess-b', targetTitle: 'B' }}
+        request={{ callerSessionKey: 'sess-a', callerTitle: 'A', targetSessionKey: 'sess-b', targetTitle: 'B', message: '要交给 B 的原文' }}
         busy={false}
         onDecide={() => {}}
         onClose={() => {}}
       />
     )
+    expect(html).toContain('要交给 B 的原文')
+    expect(html).toContain('>仅这次<')
+    expect(html).toContain('>本会话<')
     expect(html).toContain(COPY.grant.title)
     expect(html).toContain(COPY.grant.body('A', 'B'))
     expect(html).toContain(COPY.grant.once)

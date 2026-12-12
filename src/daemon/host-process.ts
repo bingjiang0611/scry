@@ -1,3 +1,4 @@
+import { messageLaunch, routeMessageStart } from './message-launch'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { AgentDataUpdated } from '../shared/runtime'
@@ -86,10 +87,9 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     log
   })
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
-  // C1: session lifetime is daemon-owned so the release reason can be stored.
   let userDataAuthority: EventSink | undefined
   const injection = await createDaemonInjection(
-    sessionAuthorityFrom({ orchestration: () => orchestrationAuthority, runs: () => pipeline.runs, requestRunStop: (runId) => requestRunStop(runId) }),
+    sessionAuthorityFrom({ pump: () => remoteHostService?.controller.pump(), orchestration: () => orchestrationAuthority, runs: () => pipeline.runs, requestRunStop: (runId) => requestRunStop(runId) }),
     log
   )
   const providers = createDaemonProviderRuntime({
@@ -124,9 +124,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       if (!forkOperations) throw new Error('daemon_capability_unavailable:fork-session')
       return forkOperations.forkManagedConversation(input)
     },
-    startAppRun: (request, startOptions) => startOptions?.managedConversation
-      ? conversationSend.startAppRun(request, { managedConversation: startOptions.managedConversation })
-      : Promise.reject(new Error('daemon_catalog_start_requires_conversation')),
+    startAppRun: routeMessageStart((request, managedConversation) => conversationSend.startAppRun(request, { managedConversation })),
     homeDir: workspace.homeDir,
     resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
     projection: catalogProjection,
@@ -282,7 +280,6 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     userDataDir: options.userDataDir,
     workspaceRoots: () => workspace.remoteProjectRoots(),
     providerRoots: () => [],
-    // 排队数在编排投影（orch_p_run 的 recorded/admitted）里，第一版没接；报 null 不报 0。
     activeRuns: () => ({ active: pipeline.runs.activeStates().length, queued: null })
   }))
   const listHostAdminNotices = isHostCliExperimentalEnabled(process.env) ? () => hostAdmin.recentNotices() : undefined
@@ -298,6 +295,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     historyHandlers: createRemoteHistoryHandlers(runtime, options.userDataDir),
     toolPanels: undefined,
     managedLaunches: conversationSend.launches,
+    messageLaunch: messageLaunch(authority.sink, catalog.conversationService),
     onRunActivity: (runId) => publishHint({ kind: 'run', runId }),
     orchestration: authority.hooks,
     ...(listHostAdminNotices ? { listHostAdminNotices } : {}),
@@ -334,7 +332,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       links: sessionLinks,
       orchestrationStatus: () => authority.status(),
       hostMetrics: () => hostMetrics.read('local'),
-      sessionMessaging: createSessionMessagingAdmin({ sink: () => orchestrationAuthority?.sink, log }),
+      sessionMessaging: createSessionMessagingAdmin({ sink: () => orchestrationAuthority?.sink, releaseSession: injection.releaseSession, log }),
       subscribe: authority.createSubscribeHandler({
         ...authoritySubscribeDeps(() => remoteHostService!, workspace.remoteProjectRoots),
         remoteHostNotices: listHostAdminNotices,

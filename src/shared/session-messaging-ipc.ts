@@ -1,9 +1,11 @@
 import type {
   SessionMessageGrantChoice,
-  SessionMessageGrantSummary
+  SessionMessageGrantSummary,
+  SessionMessageGrantRequest
 } from './session-messaging-ui'
 
 export interface SessionMessageGrantDecisionInput {
+  requestId: string
   callerSessionKey: string
   targetSessionKey: string
   choice: SessionMessageGrantChoice
@@ -15,9 +17,21 @@ export interface SessionMessageGrantDecisionResult {
   reason?: string
 }
 
+export interface PendingMessageCaller {
+  sessionKey: string
+  conversationId: string | null
+  nativeId: string | null
+  provider: string | null
+  profile: string | null
+  cwd: string | null
+  expiresAt: number
+}
+
 export interface SessionMessageGrantsResult {
   grants: readonly SessionMessageGrantSummary[]
   pending: number
+  enabled: boolean
+  requests: readonly (SessionMessageGrantRequest & { requestId: string; expiresAt: number; message: string })[]
 }
 
 export interface SessionMessageRevokeResult {

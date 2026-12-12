@@ -320,7 +320,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   const limitation = CONVERSATION_COPY.handoffScope
 
   return <ConversationViewBody
-    conversation={conversation} embedded={embedded} draftKey={draftKey} page={page} before={before} input={input} missing={missing}
+    conversation={conversation} liveVisible={liveVisible} embedded={embedded} draftKey={draftKey} page={page} before={before} input={input} missing={missing}
     working={working || submitting} managing={managing} forkAttempt={forkAttempt}
     pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }}
     renaming={renaming} deleting={deleting} activeRunId={activeRunId} inherited={inherited} firstHandoff={firstHandoff}

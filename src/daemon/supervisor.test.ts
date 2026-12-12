@@ -17,6 +17,17 @@ const root = (): string => { const value = mkdtempSync(join(tmpdir(), 'scry-supe
 afterEach(() => { roots.splice(0).forEach((value) => rmSync(value, { recursive: true, force: true })) })
 
 describe('daemon supervisor', () => {
+  it('forwards a shorter approval window across both hops only for a test App', () => {
+    const base = { stateDirectory: '/s', userDataDir: '/u', appPath: '/a', resourcesPath: '/r', appVersion: '1', isPackaged: false, startedBy: 'x' }
+    const launch = (source: NodeJS.ProcessEnv) => daemonLaunchEnvironment({
+      ...base, source: daemonLaunchEnvironment({ ...base, source }), hop: 'supervisor'
+    })
+    const env = { SCRY_TEST_APPROVAL_MS: '20000' }
+    expect(launch(env).SCRY_TEST_APPROVAL_MS).toBeUndefined()
+    expect(launch({ ...env, SCRY_TEST_APP: '1' }).SCRY_TEST_APPROVAL_MS).toBe('20000')
+    expect(launch({ SCRY_TEST_APP: '1', SCRY_TEST_APPROVAL_MS: '900000' }).SCRY_TEST_APPROVAL_MS).toBeUndefined()
+  })
+
   it('uses bounded exponential restart and leaves a readable failure record', async () => {
     const directory = root()
     const delays: number[] = []

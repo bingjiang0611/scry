@@ -346,7 +346,7 @@ describe('W32-A: agent to target session through the daemon entry', () => {
     }
   })
 
-  it('refuses an unauthorized pair by default', async () => {
+  it('requires approval before sending to an unauthorized pair', async () => {
     const { sink, userData } = open()
     try {
       expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
@@ -357,7 +357,8 @@ describe('W32-A: agent to target session through the daemon entry', () => {
         }).kind
       ).toBe('accepted')
       const result = await send(sink)
-      expect(result).toMatchObject({ status: 'rejected', code: 'target_not_allowed' })
+      expect(result).toMatchObject({ status: 'awaiting_approval', requestId: expect.any(String) })
+      expect(sink.getSession(TARGET)?.activeRunId).toBeNull()
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

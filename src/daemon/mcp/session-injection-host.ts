@@ -65,6 +65,7 @@ interface Held {
   groups: string
   /** The key the credential is filed under. Adoption moves it to the Provider's own name. */
   credentialScope: { providerSessionKey: string }
+  projectionKeys?: readonly string[]
 }
 
 const keyOf = (scope: Pick<SessionInjectionScope, 'sessionKey' | 'providerSessionKey'>): string =>
@@ -133,7 +134,7 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
         releaseKey: () => credentialScope.providerSessionKey,
         ...(options.privateRoot ? { privateRoot: options.privateRoot } : {})
       })
-      held.set(key, { injection, providerId: scope.providerId, groups, credentialScope })
+      held.set(key, { injection, providerId: scope.providerId, groups, credentialScope, projectionKeys: scope.projectionKeys })
       return injection
     },
 
@@ -163,7 +164,7 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
     async releaseSession(sessionKey) {
       let released = 0
       for (const key of [...held.keys()]) {
-        if (!key.startsWith(`${sessionKey}\u0000`)) continue
+        if (!key.startsWith(`${sessionKey}\u0000`) && !held.get(key)?.projectionKeys?.includes(sessionKey)) continue
         await dispose(key)
         released++
       }

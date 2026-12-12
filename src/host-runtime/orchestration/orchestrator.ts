@@ -19,7 +19,7 @@ import {
 import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } from './orchestrator-checkpoint'
 import { decideRunRewind } from './orchestrator-rewind'
 import { decideSessionMetadata } from './orchestrator-session-metadata'
-import { decideSessionMessageGrant, decideSessionMessageRevoke } from './orchestrator-session-messaging'
+import { decideApproval, decideSessionMessageGrant, decideSessionMessageRevoke } from './orchestrator-session-messaging'
 import { agentSentEvent, decideAgentActor, type AgentSendPlan } from './agent-policy'
 import { decideRunStop, decideSessionStopSubtasks } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
@@ -78,7 +78,7 @@ export function isRetryableRejection(reason: RejectionReason): reason is Retryab
 
 export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): DecisionResult {
   let agentSend: AgentSendPlan | undefined
-  if (isAgentActor(cmd.actor)) {
+  if (isAgentActor(cmd.actor) || (cmd.actor === LOCAL_USER_ACTOR && cmd.agent)) {
     const agentDecision = decideAgentActor(cmd, view)
     if (agentDecision.kind === 'decide') return agentDecision.result
     if (agentDecision.kind === 'none') return retryableReject('device_not_authorized')
@@ -258,13 +258,15 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
     case 'run.stop':
       return decideRunStop(cmd, view)
 
+    case 'session_message.approval':
+      return decideApproval(cmd, view)
+
     case 'session_message.grant':
       return decideSessionMessageGrant(cmd, view)
 
     case 'session_message.revoke':
       return decideSessionMessageRevoke(cmd, view)
 
-    // W32-A: only an agent records its own steered delivery; the agent gate above decides it.
     case 'session_message.sent':
       return retryableReject('agent_commands_unsupported')
 

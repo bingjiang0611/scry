@@ -223,6 +223,7 @@ export function validateSession(value: unknown): RemoteSessionRef {
   if (!record(value) || !text(value.sessionId, 256) || !text(value.providerId, 256) || !text(value.cwd, 16_384) || !text(value.label, 512) || !Number.isSafeInteger(value.ts) ||
       (value.externalSessionId !== undefined && !text(value.externalSessionId, 256)) || (value.agentProfileId !== undefined && !text(value.agentProfileId, 256)) ||
       (value.pinnedAt !== undefined && (!Number.isSafeInteger(value.pinnedAt) || Number(value.pinnedAt) <= 0)) || (value.archivedAt !== undefined && (!Number.isSafeInteger(value.archivedAt) || Number(value.archivedAt) <= 0)) ||
+      (value.needsDesktopApproval !== undefined && typeof value.needsDesktopApproval !== 'boolean') ||
       (value.isActive !== undefined && typeof value.isActive !== 'boolean') || (value.pendingQuestions !== undefined && (!Number.isSafeInteger(value.pendingQuestions) || Number(value.pendingQuestions) < 0)) ||
       (value.lastRunId !== undefined && !text(value.lastRunId, 128)) || (value.lastRunOutcome !== undefined && !isRemoteSessionOutcome(value.lastRunOutcome))) fail('invalid_catalog_response')
   return value as unknown as RemoteSessionRef
