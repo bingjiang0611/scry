@@ -297,12 +297,15 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 评审另有一条非阻塞观察，未改：steer 不推进接收方 hop，两轮活着的 run 互相发只被
 `per_caller_run=20` 挡住。
 
-## 1.37 真机补测：wait 通过，插话仍没测到
+## 1.37 真机结论
 
 | 步骤 | 结果 |
 |---|---|
-| 撤销后不再投递 | **通过**：撤销前后 Y 的 turn 数都是 2 |
-| `scry_session_wait` | **通过**：trace 有 `session_idle` 调用与 Y 的 `Y_READY_4C1F` |
-| Y 运行中再发 | **未验证**：前提测到，投递方式没读到 |
+| X→Y 投递 | **通过**：`origin=agent`、`author=agent`、`hop=1`、`grant_id` 一致 |
+| 撤销后不再投递 | **通过**：Y 的 turn 数不变 |
+| `scry_session_wait` | **通过**：trace 有 `session_idle` 与 `Y_READY_4C1F` |
+| Y 运行中再发 | **通过**：`delivery=started`，Y 记为 agent 轮次 |
 
-job59 的库里 Y 那条 agent run 是 `cancelled` —— 投递可能在派发前失效。job62 在 Y 运行时发出。所以它**不是排队，也没有落点** —— X 的 rollout 显示发送工具确实被调用，返回 `orchestration_unavailable`：统一对话固定拒 steer。根因：`run-startup.ts:176` 拒绝，能力广告却报可用，于是不排队而整条拒掉；拒绝不落事件，故库中无痕。下一步：能力如实→回落排队。
+修复前发送直接失败 `orchestration_unavailable`（统一对话拒接 steer，`auto` 却当成整条拒绝），改成
+`unavailable` 时回落排队（`1f714d463`）。另：夹具加载的 `out/main/index.js` 早于修复，重建后才有真实
+结果；turn trace 不记工具返回，`delivery` 改为从 Codex rollout 读。

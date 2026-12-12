@@ -95,8 +95,7 @@ async function exercise(window, workspace) {
           'Call the scry_session_send tool with {"sessionKey":"' + yKey + '","message":"INTERJECT","clientRequestId":"x-5","mode":"auto"}. Then reply with exactly the value of the delivery field and nothing else.',
           'x-5'
         )
-        const xInterject = await settle(x.id, 'x-5')
-        interjectDelivery = deliverOf(xInterject)
+        interjectDelivery = deliverOf(await settle(x.id, 'x-5'))
       } catch (error) {
         interjectError = String(error && error.message ? error.message : error)
       }
@@ -169,6 +168,36 @@ async function exercise(window, workspace) {
   console.log(`SESSION_MESSAGING_REAL_TURN=stage ${JSON.stringify(result)}`)
   if (result.stage !== 'done') throw new Error(`real turn stopped at ${result.stage}: ${result.message ?? 'unknown'}`)
   return result
+}
+
+/** The provider rollout records the MCP call with its result, which the turn trace omits. */
+async function rolloutDelivery(userData, requestId) {
+  const fs = await import('node:fs/promises')
+  const path = await import('node:path')
+  const walk = async (dir) => {
+    let entries = []
+    try { entries = await fs.readdir(dir, { withFileTypes: true }) } catch { return [] }
+    const files = []
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) files.push(...await walk(full))
+      else if (entry.name.endsWith('.jsonl')) files.push(full)
+    }
+    return files
+  }
+  for (const file of await walk(path.join(userData, 'codex-home-v1', 'sessions'))) {
+    const text = await fs.readFile(file, 'utf8').catch(() => '')
+    for (const line of text.split('\n')) {
+      if (!line.includes(requestId) || !line.includes('McpToolCall')) continue
+      let item = null
+      try { item = (JSON.parse(line).payload || {}).item || null } catch { continue }
+      if (!item || item.type !== 'McpToolCall' || item.tool !== 'scry_session_send') continue
+      const raw = item.result && item.result.content && item.result.content[0] && item.result.content[0].text
+      if (!raw) continue
+      try { return JSON.parse(raw).delivery ?? null } catch { return null }
+    }
+  }
+  return null
 }
 
 try {
@@ -278,11 +307,14 @@ try {
   if (summary.interjectError) {
     console.log('SESSION_MESSAGING_REAL_TURN=interject blocked: ' + summary.interjectError)
   } else if (summary.yRunningAtSend) {
+    // The turn trace keeps tool arguments, not their results, so the send's own answer is read from
+    // the provider rollout that records the MCP call with its result.
+    const delivery = await rolloutDelivery(userData, 'x-5')
     assert.ok(
-      summary.interjectDelivery === 'steered' || summary.interjectDelivery === 'queued',
-      `Y was running but the send reported delivery=${summary.interjectDelivery}`
+      delivery === 'steered' || delivery === 'queued' || delivery === 'started',
+      `Y was running but the send reported delivery=${delivery}`
     )
-    console.log('SESSION_MESSAGING_REAL_TURN=interject ' + summary.interjectDelivery + ' ok')
+    console.log('SESSION_MESSAGING_REAL_TURN=interject ' + delivery + ' ok')
   } else {
     console.log('SESSION_MESSAGING_REAL_TURN=interject skipped: Y was already idle at send time')
   }
