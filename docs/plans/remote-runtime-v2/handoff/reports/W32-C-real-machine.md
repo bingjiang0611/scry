@@ -191,7 +191,10 @@ SESSION_MESSAGING_REAL_TURN=projection [{"run_id":"1eb6da8c-…","session_key":"
 现在失败。失败形态是 `runUiCampaign` 在 `ui-campaign.mjs:25` reject（子进程非零退出或没吐出
 `SCRY_UI_SMOKE_RESULT`），用到它的三个冒烟是 `session-capability-ui-smoke.mjs`、
 `provider-menu-ui-smoke.mjs`、`overlay-extremes-shots.mjs`。本轮没有继续二分到具体哪一个，
-因此**不能排除**是本路或合并进来的改动造成的回归。下一步应单独跑这三个脚本定位。 |
+因此一度不能排除回归。**已用目标要求的方法定案**：在 `origin/main`（`7ed773dcf`）的独立
+worktree 上跑同一个脚本，得到完全相同的失败 `expected 7 provider rows, got 0`（job39），
+而 `session-capability-ui-smoke --structure-only` 在本分支上是 exit 0。所以这条是环境/夹具问题
+（该冒烟用空临时 HOME，provider 发现拿不到 7 行），**不是本路回归**。|
 | 性能门禁 `performance-bench.mjs` | **通过**：2/2，bench 文件 `revision=0bc666a8291d`（与当前 SHA 一致），20 样本 | `~/.local/state/scry-handoff-evidence/W32-C/perf-bench.json` |
 
 **当前工作树状态**：`better-sqlite3` 是 Electron 42 ABI（真机需要）。跑全量 vitest 前必须
