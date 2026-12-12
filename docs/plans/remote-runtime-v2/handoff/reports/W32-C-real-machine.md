@@ -291,6 +291,10 @@ caller/target。而返回给 UI 的是另一个值 `grant:${commandId}`，所以
 `grant:session-message:grant:71c95099…:1797068455184` 且 `revoked_at` 已写入 —— 之前存的是
 `"undefined"`，revoke 永远匹配不上。
 
-这一轮（job47）没能同时断言 hop：y-1、x-1、x-2 全部 `lifecycle=failed`，连「Reply with
-exactly: X_READY」都失败，只有 x-3 settled。daemon.log 只有正常的 `daemon.mcp-call` 行，无错误 ——
-失败在 Provider 侧，不在接线（同 §1.31 的偶发）。重跑一次即可，无需改代码。
+重跑一次（job48）全绿：`REAL_TURN=passed` 与 `REAL_TURN=revoke-blocks-delivery ok` 都出现。
+Y 侧新增 run `02eb893f` 为 `origin=agent, hop=1`，`grant_id` 与授权逐字符相同；撤销后同一会话对
+没有第二个 agent run。证据 `real-turn-xy-revoke.log`。注意该 agent run 的 `lifecycle` 记成
+`failed`，而它的 turn `outcome` 是 `completed` —— 这处口径差异待查。
+
+job47 那次四个 run 里三个 `lifecycle=failed`（连「Reply with exactly: X_READY」都失败），
+daemon.log 无错误 → Provider 侧偶发，不是接线。
