@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { AgentDataUpdated } from '../shared/runtime'
 import { configureStorage, initDb } from '../main/db'
-import { createSessionState, createMirrorSessionTranscript } from '../main/bootstrap/session-state'
+import { createMirrorSessionTranscript } from '../main/bootstrap/session-state'
 import { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
 import { createQueuedSteer } from './queued-steer'
 import { createSessionCatalog } from '../main/bootstrap/session-catalog'
@@ -28,11 +28,9 @@ import { RunOutputWorkerStore } from '../main/remote/run-output-worker'
 import { createDaemonConversationSend } from './conversation-send'
 import { daemonLocalEndpoint } from './local-endpoint'
 import { SUBSCRIBE_RETAINED_WINDOW_NOTICES } from '../shared/orchestration-subscribe'
-import type { AppHint } from './orchestration-authority-subscribe'
 import type { createForkOperations } from '../main/bootstrap/run-fork'
-import { createDaemonTerminalService } from './terminal-service'
 import type { DaemonOrchestrationAuthority } from './orchestration-authority'
-import { bridgedWorkbenchShellInputs, createDaemonRemoteAssembly } from './host-process-assembly'
+import { bridgedWorkbenchShellInputs, createDaemonHintChannel, createDaemonRemoteAssembly, createDaemonTerminalFrom } from './host-process-assembly'
 import { authoritySubscribeDeps, createAuthorityDetailReader } from './orchestration-authority-subscribe'
 import { createDaemonCatalogScans } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
@@ -68,12 +66,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   const mirrorSessionTranscript = createMirrorSessionTranscript(options.userDataDir)
   // New and resynchronizing Apps receive the full unread set (E1b).
   let orchestrationAuthority: DaemonOrchestrationAuthority | undefined
-  const publishHint = (hint: AppHint): void => orchestrationAuthority?.publishHint(hint)
-  const publishData = (event: AgentDataUpdated): void => publishHint({ kind: 'data', event })
-  const session = createSessionState({
-    setBadgeCount: () => true,
-    publishUnreadSessions: (snapshot) => publishHint({ kind: 'attention', snapshot })
-  })
+  const { publishHint, publishData, session } = createDaemonHintChannel(() => orchestrationAuthority)
 
   let loadSessions = (): Array<{ cwd?: string }> => []
   const workspace = createWorkspaceRuntime({
@@ -83,15 +76,10 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   // 启动时缓存本机 Pi 单价，供历史轮次估算费用。
   rememberPiCatalogPrices(workspace.homeDir)
   const catalogProjection = createOrchestrationCatalogAccess(() => orchestrationAuthority?.sink, log)
-  const terminal = createDaemonTerminalService({
-    userDataDir: options.userDataDir,
-    homeDir: workspace.homeDir,
-    recordingWorkerUrl: new URL('./terminal-recording-worker.js', import.meta.url),
-    resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
+  const terminal = createDaemonTerminalFrom(options, workspace, {
     notify: () => publishHint({ kind: 'terminal' }),
     idleMs: () => orchestrationAuthority?.subscribeHub.idleMs() ?? 0,
-    log,
-    ...options.terminal
+    log
   })
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
   // C1: session lifetime is daemon-owned so the release reason can be stored.
