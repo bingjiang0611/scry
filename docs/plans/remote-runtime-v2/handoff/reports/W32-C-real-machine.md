@@ -236,13 +236,11 @@ y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定�
 **仍未做**：撤销授权后再发被拒、`scry_session_wait` 等到 Y 的结果、Y 运行中再发时的插话/排队。
 这三条仍在 §1.29 的待办里。
 
-## 1.32 撤销授权：先是夹具传错参数，再挖出一个真 bug
+## 1.32 撤销授权：先排除夹具，再挖出一个真 bug
 
-两条入口最初都失败：`revoke` 报 `invalid_request`，`setEnabled` 撤到 0 条
-（`credential_release_unavailable`）。前者是**夹具**传了 `{ grantId }`，而 preload 收字符串，
-到 daemon 成了嵌套对象；后者是另一条路径，未深究。
-
-读代码时发现真 bug（详见 §1.33）。### 补一条已排除的猜测
+`revoke` 最初报 `invalid_request`，是夹具把 `{ grantId }` 传给了收字符串的 preload；`setEnabled`
+则撤到 0 条（`credential_release_unavailable`），那条路径未深究。读代码时发现真 bug（§1.33）。
+### 补一条已排除的猜测
 
 `revoke` 不是直接改表，而是走 `session_message.revoke` 命令（`session-messaging-admin.ts`
 的 `writeRevoke`），被拒时把 `result.reason` 原样返回 —— 真机看到的 `invalid_request` 就是它。
@@ -258,19 +256,15 @@ y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定�
 `grant_id = "undefined"`，同时 `ON CONFLICT(grant_id) DO UPDATE` 让后一次授权**覆盖**前一次的
 caller/target。而返回给 UI 的是另一个值 `grant:${commandId}`，所以 revoke 永远匹配不上。
 
-已修（`src/daemon/session-messaging-admin.ts`、`orchestrator-commands.ts`）：`grantId` 先算出来，
-同时写进命令 payload 和返回值，两者从此必须相等。新测试
-「stores the same grant id that it hands to the ui」先红后绿（红时实际收到的 payload 里没有
-`grantId`，UI 拿到 `grant:session-message:grant:s1:s2:1700000000000`），`session-messaging-admin.test.ts`
-13/13 绿，`src/daemon` + `src/host-runtime/orchestration` 933 通过 / 1 skipped，typecheck 干净。
+已修（`session-messaging-admin.ts`、`orchestrator-commands.ts`）：`grantId` 先算出来，同时写进 payload
+和返回值。新测试「stores the same grant id that it hands to the ui」先红后绿；admin 13/13、
+`src/daemon` + orchestration 933 通过 / 1 skipped、typecheck 干净。
 
 当时真机仍抛 `invalid_request`，原因是夹具参数形态（见 §1.34），不是产品第二层问题。
 
 ## 1.34 revoke 真机通了；夹具自身的参数形态坑已修
 
-真机失败的直接原因是**夹具传错形状**：preload 的 `sessionMessagingRevoke` 收字符串，我传了
-`{ grantId }`，到 daemon 成了 `{grantId:{grantId}}`，`string()` 抛 `invalid_request`。改传字符串后
-已消除。**1.33 的修复在真机生效**：`orch_p_session_message_grant` 那行现在是
+真机那次失败是**夹具传错形状**：preload 收字符串，我传了 `{ grantId }`，到 daemon 成了嵌套对象。**1.33 的修复在真机生效**：`orch_p_session_message_grant` 那行现在是
 `grant:session-message:grant:71c95099…:1797068455184` 且 `revoked_at` 已写入 —— 之前存的是
 `"undefined"`，revoke 永远匹配不上。
 
@@ -279,8 +273,7 @@ Y 侧新增 run `02eb893f` 为 `origin=agent, hop=1`，`grant_id` 与授权逐�
 没有第二个 agent run。证据 `real-turn-xy-revoke.log`。注意该 agent run 的 `lifecycle` 记成
 `failed`，而它的 turn `outcome` 是 `completed` —— 这处口径差异待查。
 
-job47 那次四个 run 里三个 `lifecycle=failed`（连「Reply with exactly: X_READY」都失败），
-daemon.log 无错误 → Provider 侧偶发，不是接线。
+job47 那次三个 run `lifecycle=failed`，daemon.log 无错误 → 偶发。
 
 ## 1.35 全量门禁（SHA 2a2acf9a）
 
@@ -294,16 +287,21 @@ daemon.log 无错误 → Provider 侧偶发，不是接线。
 | design:audit | no findings |
 | 全量 vitest | 1046 files / 7503 tests passed，8 files / 11 tests skipped |
 | 性能门禁 | 2/2 passed，`revision=2a2acf9a` |
-| dev 三分片 | 本机失败，三条原因见下 |
 
-### dev 三分片的实际失败点（抓失败行，不只看栈尾）
+dev 三分片的具体失败点（抓失败行，不是只看栈尾）：分片 1 是隐藏 UI 夹具里 `WebAssembly.Module()`
+被 CSP `script-src 'self'` 拦住，随后 `#model-effort .climenu` 超时；分片 2 是 agentMenu 的
+`role=listbox` 含焦点元素超时；分片 3 是 overlay 几何断言。三条都不经过会话消息链，判为环境问题，**不宣称**它通过。
 
-| 分片 | 第一个失败 |
-|---|---|
-| 1 | 隐藏 UI 夹具里 `WebAssembly.Module()` 被 CSP `script-src 'self'` 拦住，随后 `#model-effort .climenu` DOM 条件超时 |
-| 2 | `agentMenu()` 的 `role=listbox` 且含焦点元素，超时 |
-| 3 | overlay 几何断言（`smoke failure: AssertionError`，top/bottom/strip 一组数） |
+## 1.36 评审阻塞项：`mode:'restart'` 是一条绕过 P2 的后门（已修）
 
-三条都不经过会话消息链：分片 1 的 WebAssembly 被 CSP 拦与本次改动无关（本分支没有新增 wasm，
-CSP 是 App 自身策略）；分片 2、3 与之前在 `origin/main` 上复现的失败同类。本机 dev 三分片判为
-环境问题，不作为本分支回归；也**不宣称**它通过。
+评审指出：agent 只凭一条 A→B 的 send 授权，就能用 `mode:'restart'` 停掉 B 里**用户自己发起**的
+run，而 interrupt 对同一次停止会回 `target_not_allowed`；回包还说 `delivery:'queued'`，把「你那轮
+刚被杀掉」藏起来，也没写 `run.stop`。
+
+已修（`23f7319b8`）：`DispatchDeps` 新增 `canStop`，用与 interrupt 相同的 `startsChainThatReaches`
+填充；不在自己链路里就不停、降级为排队并报 `submitted`，真停了才报 `delivery:'restarted'`。新测试
+先红后绿（撤修复时「queues instead of stopping a run the caller does not own」失败），装回后
+dispatch-mode 15/15、三个相关文件 34/34 通过。
+
+评审另有一条非阻塞观察，未改：steer 不推进接收方的 hop（steer 不产生新 run），所以两轮活着的 run
+互相发只被 `per_caller_run=20` 挡住，不会被 `hop_limit_exceeded` 截断。

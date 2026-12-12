@@ -23,6 +23,8 @@ export interface SessionMessagingDeps {
   steer: (runId: string, prompt: string) => Promise<AgentSteerResult>
   steerSupported: (runId: string) => boolean
   stop: (runId: string) => boolean
+  /** A's P2: `restart` may only stop a run this caller's chain reaches, exactly like interrupt. */
+  canStop?: (runId: string) => boolean
 }
 
 function workspaceKey(deps: SessionMessagingDeps, cwd: string | null): string {
@@ -155,6 +157,7 @@ export async function sendSessionMessage(
       targetIdle: () => !target.activeRunId,
       liveRunId: () => target.activeRunId ?? undefined,
       steerSupported: () => Boolean(target.activeRunId) && deps.steerSupported(target.activeRunId as string),
+      ...(deps.canStop ? { canStop: deps.canStop } : {}),
       steer: (runId) => deps.steer(runId, request.message),
       stop: (runId) => deps.stop(runId),
       submit: async (claimMode) => {
