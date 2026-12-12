@@ -34,7 +34,13 @@ async function fixture(options: { sessionIdleMs?: number; metadataIdleMs?: numbe
 const http = require('node:http')
 process.on('SIGTERM', () => {})
 const port = Number(process.argv.find(arg => arg.startsWith('--port=')).slice(7))
-http.createServer((req, res) => { res.end('{}') }).listen(port, '127.0.0.1')
+http.createServer((req, res) => {
+  res.setHeader('Content-Type', 'application/json')
+  const path = req.url.split('?')[0]
+  if (req.method === 'POST' && path === '/session') return res.end('{"id":"thread"}')
+  if (req.method === 'POST' && path === '/session/thread/message') return res.end('{"info":{"id":"answer"}}')
+  res.end('{}')
+}).listen(port, '127.0.0.1')
 `)
   await chmod(executable, 0o700)
   const cwd = await mkdtemp(join(root, 'workspace-'))
@@ -50,15 +56,19 @@ describe('OpenCode server pool sessions', () => {
     const service = await startDaemonInjectionService({ credentials, log: line => log.push(line) })
     const sessions = createProcessSessionObserver(() => undefined)
     const from = { sessionKey: 'run', providerSessionKey: 'temporary', providerId: 'opencode' as const }
-    const to = { sessionKey: 'thread', providerSessionKey: 'native' }
     const { executable, cwd } = await fixture()
     const pool = createOpenCodeServerPool(() => executable, undefined, undefined, sessions)
     try {
       const injection = (await service.ensure(from))!
       const state = await pool.serverFor({ providerId: 'opencode', cwd }, undefined, undefined, injection)
-      await state.client.session.create({ directory: cwd })
-      expect(service.adopt(from, to)).toBe(1)
-      expect(credentials.peek(injection.credential)?.record.providerSessionKey).toBe('native')
+      const { data } = await state.client.session.create({ directory: cwd })
+      expect(data?.id).toBe('thread')
+      const turn = await state.client.session.prompt({
+        directory: cwd, sessionID: data!.id, parts: [{ type: 'text', text: 'hello' }]
+      })
+      expect(turn.data?.info.id).toBe('answer')
+      expect(service.adopt(from, { sessionKey: data!.id, providerSessionKey: 'native:' + data!.id })).toBe(1)
+      expect(credentials.peek(injection.credential)?.record.providerSessionKey).toBe('native:thread')
       await pool.dispose()
       expect(credentials.peek(injection.credential)).toBeUndefined()
       await vi.waitFor(() => expect(log).toContain('daemon.mcp-revoked scope=provider count=1'))
