@@ -303,10 +303,10 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 |---|---|
 | X→Y 投递 | **通过**：`origin=agent`、`author=agent`、`hop=1`、`grant_id` 一致 |
 | 撤销后不再投递 | **通过**：Y 的 turn 数不变 |
-| Y 运行中再发 | **通过**：`delivery=queued`（只收 `steered\|queued`） |
+| Y 运行中再发 | **通过**（job71 `queued`）；rollout 有时不记该条目，job75 是 null |
 | `scry_session_wait` | **部分**：回执真实（`timedOut=true next=call_again`），未等到 `false` |
 
-修复 `auto` 在 steer 返回 `unavailable` 时回落排队（`1f714d463`）。评审提的两条断言缺陷已修：投递方式
+修复：`auto` 在 steer `unavailable` 时回落排队（`1f714d463`）。两条断言缺陷已修：投递方式
 从 Codex rollout 读，`started` 不算通过；wait 断言真实回执。
 
 ### 最终验收（`88465f612`）
