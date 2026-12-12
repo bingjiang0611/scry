@@ -12,6 +12,9 @@ import type {
 /**
  * W32-C cross-session controls. Each method is one channel; main answers it from the daemon, and a
  * rejection surfaces as a thrown `code` the renderer maps through `ipcErrorMessage`.
+ *
+ * Channel names stay string literals rather than constants: the IPC matrix scans preload and main
+ * for the literals, so a constant would hide the channel from that scan.
  */
 export const sessionMessagingApi = {
   sessionMessagingGrants: (sessionKey: string): Promise<SessionMessageGrantsResult> =>
