@@ -1,24 +1,25 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fetch, Response } from 'undici'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { readOpenCodeQuota } from './opencode'
 import { readPiQuota } from './pi'
 import type { QuotaContext } from './context'
 
 let ctx: QuotaContext
-const request = vi.fn<typeof fetch>()
+vi.mock('undici', async importOriginal => ({ ...await importOriginal<typeof import('undici')>(), fetch: vi.fn() }))
+const request = vi.mocked(fetch)
 const login = { type: 'oauth', access: 'test-token', accountId: 'workspace-id' }
 const go = { type: 'api', key: 'oc_sk_test-token' }
 
 beforeEach(async () => {
   const home = await mkdtemp(join(tmpdir(), 'scry-quotas-'))
   ctx = { home, env: { HOME: home }, signal: AbortSignal.timeout(3000) }
-  vi.stubGlobal('fetch', request.mockReset())
+  request.mockReset()
 })
 
 afterEach(async () => {
-  vi.unstubAllGlobals()
   await rm(ctx.home, { force: true, recursive: true })
 })
 
@@ -93,6 +94,17 @@ it('queries only explicitly configured Go accounts and reports unsupported backe
   expect(request).toHaveBeenCalledTimes(1)
   expect(request).toHaveBeenCalledWith('https://opencode.ai/inference/go/v1/usage', expect.objectContaining({
     headers: expect.objectContaining({ Authorization: 'Bearer ' + go.key })
+  }))
+})
+
+it('supports sk- credentials scoped to Go and the login shell proxy', async () => {
+  ctx.env.HTTPS_PROXY = 'http://localhost:9999'
+  ctx.env.OPENCODE_AUTH_CONTENT = JSON.stringify({ 'opencode-go': { type: 'api', key: 'sk-test' } })
+  request.mockResolvedValueOnce(Response.json({ usage: { weekly: { percent: 25 } } }))
+  expect(await readOpenCodeQuota(ctx)).toMatchObject({ status: 'available', windows: [{ remainingPercent: 75 }] })
+  expect(request).toHaveBeenCalledWith('https://opencode.ai/inference/go/v1/usage', expect.objectContaining({
+    dispatcher: expect.objectContaining({ dispatch: expect.any(Function) }),
+    headers: expect.objectContaining({ Authorization: 'Bearer sk-test' })
   }))
 })
 

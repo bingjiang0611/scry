@@ -15,11 +15,15 @@ export function windowLabel(minutes: unknown, fallback: string): string {
   return minutes + ' 分钟'
 }
 
-export function usageWindow(label: string, used: unknown, reset: unknown): QuotaWindow | undefined {
-  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return
+export function remainingWindow(label: string, percent: unknown, reset: unknown): QuotaWindow | undefined {
+  if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0 || percent > 100) return
   const ms = typeof reset === 'number' ? reset * 1000 : typeof reset === 'string' ? Date.parse(reset) : NaN
   const resetAt = ms > 0 && Number.isFinite(new Date(ms).getTime()) ? ms : undefined
-  return { label, remainingPercent: 100 - used, resetAt }
+  return { label, remainingPercent: percent, resetAt }
+}
+
+export function usageWindow(label: string, used: unknown, reset: unknown): QuotaWindow | undefined {
+  return typeof used === 'number' ? remainingWindow(label, 100 - used, reset) : undefined
 }
 
 export function quotaResult(source: string, values: (QuotaWindow | undefined)[], subscription?: unknown): QuotaResult {

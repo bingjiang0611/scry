@@ -59,50 +59,50 @@ function quotaEnvironment(providerId: ProviderId) {
 }
 
 export function createQuotaQuery(deps: Dependencies) {
-  async function read(providerId: ProviderId, reader: QuotaReader, profile?: PiAgentProfile): Promise<AgentQuota> {
-    const identity = profile ? { providerId, agentProfileId: profile.id, profileName: profile.label } : { providerId }
-    const unavailable = (reason: string): AgentQuota => ({ ...identity, status: 'unavailable', reason })
+  async function read(providerId: ProviderId): Promise<AgentQuota> {
+    const unavailable = (reason: string): AgentQuota => ({ providerId, status: 'unavailable', reason })
+    if (deps.smoke) return unavailable('测试环境不查询真实账号。')
+    if (deps.disabled(providerId) || !isExperimentalProviderEnabled(providerId)) {
+      return unavailable('此 Agent 已停用。')
+    }
+    let profiles: PiAgentProfile[] = []
+    if (providerId === 'pi') {
+      try {
+        profiles = await deps.listPiProfiles()
+      } catch {
+        return unavailable('无法读取 Pi 配置，请重试。')
+      }
+      if (!profiles.length) return unavailable('未找到 Pi 启动器，请检查安装路径。')
+    }
+    const probe = async (): Promise<AgentQuota> => {
+      const signal = AbortSignal.timeout(10_000)
+      try {
+        const executable = executableFor(providerId, profiles[0])
+        if (!executable || !isAbsolute(executable)) return unavailable('未找到本机 CLI，请检查安装路径。')
+        const env = quotaEnvironment(providerId)
+        const result = await readers[providerId]({ home: env.HOME || homedir(), env, executable, signal })
+        if (result.status === 'unavailable') signal.throwIfAborted()
+        return { providerId, ...result }
+      } catch {
+        return unavailable(signal.aborted ? '读取额度超时，请重试。' : '无法读取额度，请检查登录状态后重试。')
+      }
+    }
     try {
-      return await deps.withProviderOperation(providerId, async () => {
-        const signal = AbortSignal.timeout(10_000)
-        try {
-          const executable = executableFor(providerId, profile)
-          if (!executable || !isAbsolute(executable)) return unavailable('未找到本机 CLI，请检查安装路径。')
-          const env = quotaEnvironment(providerId)
-          const result = await reader({ home: env.HOME || homedir(), env, executable, signal })
-          if (result.status === 'unavailable') signal.throwIfAborted()
-          return { ...identity, ...result }
-        } catch {
-          return unavailable(signal.aborted ? '读取额度超时，请重试。' : '无法读取额度，请检查登录状态后重试。')
-        }
-      }, profile?.id)
+      if (providerId !== 'pi') return await deps.withProviderOperation(providerId, probe)
+      // A launcher can override its account directory. Read the host namespace once,
+      // without attributing it to a launcher or racing any launcher's authentication.
+      const guarded = profiles.reduceRight((next, profile) =>
+        () => deps.withProviderOperation('pi', next, profile.id), probe)
+      return await guarded()
     } catch {
       return unavailable('正在认证，请在认证完成后重试。')
-    }
-  }
-
-  async function group(providerId: ProviderId): Promise<AgentQuota[]> {
-    if (deps.smoke) return [{ providerId, status: 'unavailable', reason: '测试环境不查询真实账号。' }]
-    if (deps.disabled(providerId) || !isExperimentalProviderEnabled(providerId)) {
-      return [{ providerId, status: 'unavailable', reason: '此 Agent 已停用。' }]
-    }
-    if (providerId !== 'pi') return [await read(providerId, readers[providerId])]
-    try {
-      const profiles = await deps.listPiProfiles()
-      if (!profiles.length) return [{ providerId, status: 'unavailable', reason: '未找到 Pi 启动器，请检查安装路径。' }]
-      // Profiles identify launchers. The Pi account namespace comes from PI_CODING_AGENT_DIR.
-      let snapshot: Promise<QuotaResult> | undefined
-      const readOnce: QuotaReader = ctx => snapshot ??= readers.pi(ctx)
-      return await Promise.all(profiles.map(profile => read('pi', readOnce, profile)))
-    } catch {
-      return [{ providerId, status: 'unavailable', reason: '无法读取 Pi 配置，请重试。' }]
     }
   }
 
   const query = createCachedAsyncLoader(async () => {
     if (!deps.smoke) await warmShellEnv()
     const ids = Object.keys(readers) as ProviderId[]
-    return (await Promise.all(ids.map(group))).flat()
+    return Promise.all(ids.map(read))
   }, { ttlMs: 0 })
   return (...args: unknown[]) => {
     if (args.length) throw new Error('invalid_request')

@@ -10,6 +10,8 @@ import { quotaResult, record } from './windows'
 export function qoderWindows(input: unknown): (QuotaWindow | undefined)[] {
   const usage = record(input)
   const windows: (QuotaWindow | undefined)[] = []
+  const dedicated = usage.dedicatedResourcePackages ?? usage.dedicated_resource_packages
+  if (Array.isArray(dedicated) && dedicated.length) windows.push(undefined)
   for (const [label, raw] of [
     ['个人额度', usage.userQuota ?? usage.user_quota],
     ['加购包', usage.addOnQuota ?? usage.add_on_quota],

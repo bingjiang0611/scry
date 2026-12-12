@@ -19,10 +19,8 @@ describe('Agent 额度', () => {
       { ...snapshot, providerId: 'antigravity', plan: 'AI Ultra', windows: [
         { label: 'Gemini · 7 天', remainingPercent: 2, resetAt: now + 548 * 60_000 }
       ] },
-      { ...snapshot, providerId: 'qoder', agentProfileId: 'pro', profileName: '工作', windows: [
-        { label: '每月', remaining: 675, total: 1000, unit: '积分' }
-      ] },
-      { ...snapshot, providerId: 'qoder', agentProfileId: 'personal', profileName: '个人', windows: [
+      { ...snapshot, providerId: 'qoder', windows: [
+        { label: '个人额度', remaining: 675, total: 1000, unit: '积分' },
         { label: '加量包', remaining: 33, unit: '积分' }
       ] }
     )
@@ -30,7 +28,7 @@ describe('Agent 额度', () => {
     expect(html).toContain('9 小时 8 分')
     expect(html).toContain('2%')
     expect(html).toContain('额度不足')
-    expect(html).toMatch(/Qoder.*工作.*675.*1,000.*积分.*Qoder.*个人.*33 积分/)
+    expect(html).toMatch(/Qoder.*个人额度.*675.*1,000.*积分.*加量包.*33 积分/)
     expect(html).toContain('未提供')
     expect(html).not.toContain('0%')
   })
@@ -54,17 +52,16 @@ describe('Agent 额度', () => {
     expect(html).toContain('本机快照')
   })
 
-  it('保留已有的 Pi 显示名，舍入后不会把少量剩余写成用尽或满额', () => {
+  it('标明 Pi 本机配置，舍入后不会把少量剩余写成用尽或满额', () => {
     const html = render({
-      ...snapshot, providerId: 'pi', agentProfileId: 'pi:rotom', profileName: 'Pi · Rotom',
+      ...snapshot, providerId: 'pi',
       windows: [
         { label: '5 小时', remainingPercent: 0.002 },
         { label: '7 天', remainingPercent: 99.99 },
         { label: '30 天', remainingPercent: 43.5678 }
       ]
     })
-    expect(html).toContain('Pi · Rotom')
-    expect(html).not.toContain('Pi · Pi')
+    expect(html).toContain('Pi · 本机配置')
     expect(html).toContain('&lt;0.1%')
     expect(html).toContain('&gt;99.9%')
     expect(html).toContain('43.6%')

@@ -57,6 +57,8 @@ describe('desktop lane routing', () => {
     expect(laneForRequest({ op: 'desktop', query: { kind: 'info' } })).toBe('control')
     expect(laneForRequest({ op: 'desktop', query: { kind: 'trace' } })).toBe('bulk')
     expect(laneForRequest({ op: 'historyPage' })).toBe('bulk')
+    expect(laneForRequest({ op: 'usage', method: 'quotas' })).toBe('status')
+    expect(laneForRequest({ op: 'usage', method: 'usageStats' })).toBe('bulk')
     expect(replayableRequest({ op: 'poll' })).toBe(true)
   })
 

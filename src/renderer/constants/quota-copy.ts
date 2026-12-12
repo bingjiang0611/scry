@@ -16,8 +16,7 @@ export const QUOTA_COPY = {
   low: '额度不足',
   partial: '数据不完整',
   unavailable: '不可用',
-  agent: (name: string, profile?: string) =>
-    !profile || profile === name ? name : profile.startsWith(`${name} · `) ? profile : `${name} · ${profile}`,
+  piLocal: 'Pi · 本机配置',
   checked: (time: string) => `${time} 查询`,
   observed: (source: string, time: string) => `${source} · ${time} 采样`,
   days: (days: number, hours: number) => hours ? `${days} 天 ${hours} 小时` : `${days} 天`,

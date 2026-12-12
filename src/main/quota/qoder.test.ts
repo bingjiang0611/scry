@@ -65,6 +65,11 @@ it('shows independent Qoder balances without leaking account data or mistaking e
   expect(JSON.stringify(result)).not.toMatch(/private|resetAt|1111/)
 })
 
+it('marks an unrecognized dedicated Qoder package as partial', async () => {
+  expect(await readUsage({ userQuota: { remaining: 8 }, dedicatedResourcePackages: [{ id: 'private' }] }, true))
+    .toMatchObject({ status: 'partial', windows: [{ remaining: 8 }] })
+})
+
 it('does not infer an account balance from session credits alone', async () => {
   expect(await readUsage(null)).toMatchObject({ status: 'unavailable' })
 })

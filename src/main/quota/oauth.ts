@@ -1,5 +1,6 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
+import { EnvHttpProxyAgent, fetch, type Response } from 'undici'
 import type { QuotaResult, QuotaWindow } from '../../shared/agent-quota'
 import type { QuotaContext } from './context'
 import { quotaResult, record, usageWindow, windowLabel } from './windows'
@@ -30,13 +31,26 @@ const endpoints = {
   Qoder: 'https://openapi.qoder.sh/api/v2/quota/usage'
 }
 
-async function usage(backend: keyof typeof endpoints, token: string, signal: AbortSignal, accountId?: string) {
-  const response = await fetch(endpoints[backend], {
-    signal, redirect: 'error', headers: {
+async function usage(backend: keyof typeof endpoints, token: string, { env, signal }: QuotaContext, accountId?: string) {
+  const httpProxy = env.http_proxy || env.HTTP_PROXY
+  const httpsProxy = env.https_proxy || env.HTTPS_PROXY
+  const dispatcher = httpProxy || httpsProxy
+    ? new EnvHttpProxyAgent({ httpProxy, httpsProxy, noProxy: env.no_proxy ?? env.NO_PROXY })
+    : undefined
+  const options = {
+    signal, dispatcher, redirect: 'error' as const, headers: {
       Accept: 'application/json', Authorization: 'Bearer ' + token,
       ...(accountId ? { 'ChatGPT-Account-Id': accountId } : {})
     }
-  })
+  }
+  try {
+    return await readResponse(await fetch(endpoints[backend], options))
+  } finally {
+    await dispatcher?.destroy()
+  }
+}
+
+async function readResponse(response: Response) {
   if (!response.ok || !response.body) {
     await response.body?.cancel()
     throw new Error('Quota unavailable')
@@ -51,8 +65,8 @@ async function usage(backend: keyof typeof endpoints, token: string, signal: Abo
   return record(JSON.parse(Buffer.concat(chunks).toString('utf8')))
 }
 
-async function codexWindows(access: string, account: string, signal: AbortSignal) {
-  const data = await usage('Codex', access, signal, account)
+async function codexWindows(access: string, account: string, ctx: QuotaContext) {
+  const data = await usage('Codex', access, ctx, account)
   if (data.account_id != null && data.account_id !== account) return []
   const limits = record(data.rate_limit)
   return ['primary_window', 'secondary_window'].flatMap((key, i) => {
@@ -63,8 +77,8 @@ async function codexWindows(access: string, account: string, signal: AbortSignal
   })
 }
 
-async function goWindows(key: string, signal: AbortSignal) {
-  const data = record((await usage('OpenCode Go', key, signal)).usage)
+async function goWindows(key: string, ctx: QuotaContext) {
+  const data = record((await usage('OpenCode Go', key, ctx)).usage)
   return Object.entries({ rolling: '5 小时', weekly: '7 天', monthly: '每月' }).flatMap(([field, label]) => {
     if (data[field] == null) return []
     const { percent, resetsAt } = record(data[field])
@@ -72,35 +86,36 @@ async function goWindows(key: string, signal: AbortSignal) {
   })
 }
 
-async function piQoderWindows(token: string, uid: string, signal: AbortSignal) {
-  const data = await usage('Qoder', token, signal)
+async function piQoderWindows(token: string, uid: string, ctx: QuotaContext) {
+  const data = await usage('Qoder', token, ctx)
   const owners = [data.user_id, data.userId].filter(id => id != null)
   if (!owners.length || !owners.every(id => (typeof id === 'string' || Number.isSafeInteger(id)) && String(id) === uid)) return []
   return qoderWindows(data).map(item => item && { ...item, label: 'Qoder · ' + item.label })
 }
 
-export async function connectedQuotas({ env, signal }: QuotaContext, accounts: {
+export async function connectedQuotas(ctx: QuotaContext, accounts: {
   openAI: unknown
   goKey: unknown
   piQoder?: unknown
   count: number
 }): Promise<QuotaResult> {
   const { openAI, goKey, count } = accounts
+  const { env } = ctx
   const { type, access, accountId } = record(openAI)
   const requests: Promise<(QuotaWindow | undefined)[]>[] = []
   if (type === 'oauth' && typeof access === 'string' && access && typeof accountId === 'string' && accountId &&
       !env.OPENAI_BASE_URL && !env.OPENAI_API_BASE && !env.CHATGPT_BASE_URL) {
-    requests.push(codexWindows(access, accountId, signal))
+    requests.push(codexWindows(access, accountId, ctx))
   }
-  if (typeof goKey === 'string' && /^oc_[\w.-]+$/.test(goKey) && !env.OPENCODE_BASE_URL) {
-    requests.push(goWindows(goKey, signal))
+  if (typeof goKey === 'string' && /^(?:oc_|sk-)[\w.-]+$/.test(goKey) && !env.OPENCODE_BASE_URL) {
+    requests.push(goWindows(goKey, ctx))
   }
   const qoder = record(accounts.piQoder)
   if (qoder.type === 'oauth' && qoder.qoderAuthVersion === 1 &&
       typeof qoder.uid === 'string' && /^\S{1,512}$/.test(qoder.uid) &&
       typeof qoder.access === 'string' && /^\S{1,16384}$/.test(qoder.access) &&
       typeof qoder.expires === 'number' && Number.isSafeInteger(qoder.expires) && qoder.expires > Date.now()) {
-    requests.push(piQoderWindows(qoder.access, qoder.uid, signal))
+    requests.push(piQoderWindows(qoder.access, qoder.uid, ctx))
   }
   if (!requests.length) {
     return { status: 'unavailable', reason: accounts.piQoder

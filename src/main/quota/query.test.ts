@@ -36,18 +36,20 @@ it('shares concurrent reads, keeps authentication per profile, and retries only 
   })
   const [first, second] = await Promise.all([query(), query()])
   expect(first).toEqual(second)
-  expect(first.filter(q => q.status !== 'unavailable')).toMatchObject([{ providerId: 'pi', agentProfileId: 'pi:rotom' }])
-  expect(first.find(q => q.agentProfileId === 'pi:default')?.reason).toContain('认证')
+  expect(first.filter(q => q.status !== 'unavailable')).toEqual([])
+  expect(first.find(q => q.providerId === 'pi')?.reason).toContain('认证')
   expect(JSON.stringify(first)).not.toMatch(/secret|fixture|private.invalid/)
   expect(readQoderQuota).toHaveBeenCalledTimes(1)
-  const env = vi.mocked(readPiQuota).mock.calls[0][0].env
-  expect(env.OPENAI_BASE_URL).toBeTruthy()
-  expect(env.OPENAI_ADMIN_API_KEY).toBeUndefined()
+  expect(readPiQuota).not.toHaveBeenCalled()
   lease.release()
   const refreshed = await query()
   expect(refreshed.filter(q => q.status !== 'unavailable')).toMatchObject([
     { providerId: 'qoder', windows: [{ remaining: 0 }] },
-    { agentProfileId: 'pi:default' }, { agentProfileId: 'pi:rotom' }
+    { providerId: 'pi', windows: [{ remainingPercent: 75 }] }
   ])
-  expect(readPiQuota).toHaveBeenCalledTimes(2)
+  expect(refreshed.find(q => q.providerId === 'pi')).not.toHaveProperty('agentProfileId')
+  expect(readPiQuota).toHaveBeenCalledTimes(1)
+  const env = vi.mocked(readPiQuota).mock.calls[0][0].env
+  expect(env.OPENAI_BASE_URL).toBeTruthy()
+  expect(env.OPENAI_ADMIN_API_KEY).toBeUndefined()
 })

@@ -12,8 +12,4 @@ export type QuotaResult =
   | { status: 'available' | 'partial'; source: string; observedAt: number; plan?: string; windows: QuotaWindow[]; reason?: string }
   | { status: 'unavailable'; reason: string }
 
-export type AgentQuota = QuotaResult & {
-  providerId: ProviderId
-  agentProfileId?: string
-  profileName?: string
-}
+export type AgentQuota = QuotaResult & { providerId: ProviderId }

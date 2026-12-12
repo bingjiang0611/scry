@@ -63,12 +63,11 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
 function QuotaGroup({ quota, now }: { quota: AgentQuota; now: number }) {
   const [open, setOpen] = useState(true)
   const name = PROVIDER_LABELS[quota.providerId]
-  const profile = quota.profileName ?? quota.agentProfileId
   return <section className="quota-group">
     <h2>
       <Button variant="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ProviderGlyph provider={quota.providerId} />
-        <strong>{copy.agent(name, profile)}</strong>
+        <strong>{quota.providerId === 'pi' ? copy.piLocal : name}</strong>
         {quota.status !== 'unavailable' && quota.plan && <span>{quota.plan}</span>}
         {quota.status !== 'unavailable' && <time className="quota-source" title={copy.observed(quota.source, stamp.format(quota.observedAt))}>
           {stamp.format(quota.observedAt)}
@@ -99,7 +98,7 @@ export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number
     <div className="quota-row quota-columns">
       <span>{copy.period}</span><span>{copy.reset}</span><span>{copy.remaining}</span>
     </div>
-    {quotas.map(quota => <QuotaGroup key={`${quota.providerId}:${quota.agentProfileId ?? ''}`} quota={quota} now={now} />)}
+    {quotas.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now} />)}
   </>
 }
 
