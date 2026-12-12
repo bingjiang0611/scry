@@ -16,10 +16,6 @@ export type AgentCallerResolution =
   | { ok: true; caller: AgentCallerIdentity; groups: readonly ToolGroupId[] }
   | { ok: false; code: AgentCallerFailure }
 
-/** A tool call belongs to the caller's own run, so it opens no further hop and names no grant. */
-const OWN_HOP = 0
-const NO_GRANT = ''
-
 const TERMINAL: ReadonlySet<RunLifecycleState> = new Set<RunLifecycleState>([
   'settled', 'failed', 'cancelled', 'interrupted', 'rolled_back'
 ])
@@ -81,8 +77,10 @@ export function resolveAgentCaller(input: {
       // The App names a run by the id its own trace carries; the projection's run id is internal.
       // Tools that answer about this run look it up the way the App froze it.
       runId: run.appRunId ?? runId,
-      hop: OWN_HOP,
-      grantId: NO_GRANT
+      // V24: the run recorded the hop it travelled and the grant that admitted it. A user-started
+      // run is hop 0 with no grant, which is a fact about the run, not a default we invent here.
+      hop: run.hop ?? 0,
+      grantId: run.grantId ?? ''
     },
     groups: record.groups
   }

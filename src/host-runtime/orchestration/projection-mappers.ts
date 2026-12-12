@@ -99,6 +99,9 @@ export function mapRunRow(row: Record<string, unknown>): RunProjectionRow {
     outcome: parseJson<Evidence<string>>(row.outcome as string | null),
     revSeq: Number(row.rev_seq),
     parentRunId: (row.parent_run_id as string | null) ?? null,
+    // A pre-V24 run has no chain columns; 0 / null is what it really is, not a guess.
+    hop: Number(row.hop ?? 0),
+    grantId: (row.grant_id as string | null) ?? null,
     ...(row.queue_position === null || row.queue_position === undefined
       ? {}
       : { queuePosition: Number(row.queue_position) }),

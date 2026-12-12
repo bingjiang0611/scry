@@ -61,7 +61,7 @@ async function baseConnection(snapshotId: string): Promise<{ url: string; token:
       return record && record.credentialHash === credentialHash
         ? {
             ok: true,
-            caller: { sessionKey: 'session-a', providerSessionKey: 'provider-a', providerId: 'codex', runId: RUN, hop: 0 },
+            caller: { sessionKey: 'session-a', providerSessionKey: 'provider-a', providerId: 'codex', grantId: 'grant-1', runId: RUN, hop: 0 },
             groups: record.groups
           }
         : { ok: false, code: 'unknown_credential' }
@@ -105,7 +105,7 @@ describe('history retrieval migration', () => {
         return record && record.credentialHash === credentialHash
           ? {
               ok: true,
-              caller: { sessionKey: 'session-a', providerSessionKey: 'provider-a', providerId: 'codex', runId: RUN, hop: 0 },
+              caller: { sessionKey: 'session-a', providerSessionKey: 'provider-a', providerId: 'codex', grantId: 'grant-1', runId: RUN, hop: 0 },
               groups: record.groups
             }
           : { ok: false, code: 'unknown_credential' }

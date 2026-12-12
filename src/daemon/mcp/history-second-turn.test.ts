@@ -56,7 +56,8 @@ describe('the second run of one Provider session', () => {
                 providerSessionKey: record.providerSessionKey,
                 providerId: record.providerId,
                 runId: live.runId,
-                hop: 0
+                hop: 0,
+                grantId: ''
               },
               groups: record.groups
             }

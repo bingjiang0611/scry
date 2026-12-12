@@ -15,7 +15,8 @@ const caller: AgentCallerIdentity = {
   providerSessionKey: 'provider-a',
   providerId: 'codex',
   runId: 'run-1',
-  hop: 0
+  hop: 0,
+  grantId: 'grant-1'
 }
 
 function historyGroup(overrides: Partial<ToolGroup> = {}): ToolGroup {

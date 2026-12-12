@@ -10,6 +10,7 @@ import type { TraceLiveHealth } from '../hooks/useAgentSession-helpers'
 import type { ConversationHostChatProps } from '../conversation-chat-props'
 import { SessionChatView } from './ChatView'
 import { ConversationDeleteDialog } from './ConversationDeleteDialog'
+import { SessionMessagingHeaderContainer } from './SessionMessagingHeaderContainer'
 import { PendingSubmissionDialog } from './PendingSubmissionDialog'
 import { SessionRenameDialog } from './SessionRename'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
@@ -56,6 +57,7 @@ export function ConversationViewBody({
         cramped copy of that chrome inside the child. */}
     {!embedded && <div className="conversation-toolbar">
       <strong className="conversation-title" title={conversation.cwd}>{page?.summary.title ?? conversation.title}</strong>
+      {page?.projection?.sessionKey && <SessionMessagingHeaderContainer sessionKey={page.projection.sessionKey} />}
       <Button size="sm" ref={refreshButton} onClick={() => { setError(undefined); setReload(value => value + 1) }}>刷新状态</Button>
       <details className="conversation-options"><summary>对话选项</summary><div className="unified-management">
         <Button size="sm" aria-label="重命名统一对话" disabled={!page || managing || working || Boolean(page?.summary.deletion)} onClick={() => setRenaming(true)}>重命名</Button>

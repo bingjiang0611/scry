@@ -20,7 +20,14 @@ export const QUERY_LOCAL_OPS: DaemonLocalOpTable = {
   // request (recorder-content-daemon.ts) and the daemon re-validates it.
   'agent:recorderContentPage': { op: 'recorderContent', method: 'recorderContentPage', read: true },
   // P8 host metrics: only the daemon may run `ps` (main has no child_process).
-  'hostMetrics:read': { op: 'localHostMetrics', method: 'read', read: true }
+  'hostMetrics:read': { op: 'localHostMetrics', method: 'read', read: true },
+  // W32-C cross-session controls: the orchestration store lives in the daemon, so a grant is one
+  // command written there. `read` marks the two that change nothing.
+  'sessionMessaging:grants': { op: 'sessionMessaging', method: 'grants', read: true },
+  'sessionMessaging:grantDecision': { op: 'sessionMessaging', method: 'grantDecision', read: false },
+  'sessionMessaging:revoke': { op: 'sessionMessaging', method: 'revoke', read: false },
+  'sessionMessaging:setEnabled': { op: 'sessionMessaging', method: 'setEnabled', read: false },
+  'sessionMessaging:stopAll': { op: 'sessionMessaging', method: 'stopAll', read: false }
 }
 
 export const QUERY_FORWARDS: DaemonForwardTable = {}

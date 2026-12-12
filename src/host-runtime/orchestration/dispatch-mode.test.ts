@@ -45,6 +45,28 @@ describe('D2: dispatch modes', () => {
     expect(d.steer).not.toHaveBeenCalled()
   })
 
+  it('auto queues when the steer port reports it cannot take the text', async () => {
+    const d = deps({
+      targetIdle: () => false,
+      steerSupported: () => true,
+      steer: vi.fn(async () => ({ status: 'unavailable' as const, message: '统一对话暂不支持 Steer' }))
+    })
+    await expect(dispatchMessage('auto', d)).resolves.toMatchObject({ status: 'submitted', mode: 'auto' })
+    expect(d.submit).toHaveBeenCalledWith('queued')
+  })
+
+  it('queues instead of stopping a run the caller does not own', async () => {
+    const d = deps({ liveRunId: () => 'run-user', canStop: () => false })
+    await expect(dispatchMessage('restart', d)).resolves.toMatchObject({ status: 'submitted', mode: 'restart' })
+    expect(d.stop).not.toHaveBeenCalled()
+  })
+
+  it('stops the live run when it is in the caller chain and reports it', async () => {
+    const d = deps({ liveRunId: () => 'run-b', canStop: () => true, stop: vi.fn(() => true) })
+    await expect(dispatchMessage('restart', d)).resolves.toMatchObject({ status: 'stopped_and_queued', stoppedRunId: 'run-b' })
+    expect(d.stop).toHaveBeenCalledWith('run-b')
+  })
+
   it('counts one hop per forward', () => {
     expect(nextHop(0)).toBe(1)
     expect(nextHop(2)).toBe(3)

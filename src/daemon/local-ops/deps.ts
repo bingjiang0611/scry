@@ -47,6 +47,8 @@ export interface DaemonLocalEndpointDeps {
   hostAdmin?: import('../host-admin-store').HostAdminStore
   // P8 host metrics: the daemon's own sampler, local scope (may carry the PID).
   hostMetrics?: () => Promise<import('../../shared/host-metrics').HostMetricsSnapshot>
+  /** W32-C: the cross-session controls, which write grants and stops as orchestration commands. */
+  sessionMessaging?: import('../session-messaging-admin').SessionMessagingAdmin
   orchestrationStatus?: () => import('../../shared/background-service').BackgroundServiceOrchestrationStatus
   /** Authority hooks attached after local ops are built. */
   getOrchestrationAuthority?: () => Pick<OrchestrationAuthorityHooks, 'recordSessionMetadata' | 'submitSync'> | undefined

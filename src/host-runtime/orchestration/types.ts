@@ -306,6 +306,13 @@ export interface RunProjectionRow {
   outcome: Evidence<string> | null
   revSeq: number
   parentRunId: string | null
+  /**
+   * V24: envelope hop of the message that started this run; 0 for a user-started run. The mapper
+   * always fills it, so an absent value only appears in a fixture written before V24.
+   */
+  hop?: number
+  /** V24: the grant that admitted an agent-started run; null for a user-started one. */
+  grantId?: string | null
   /** D1: 1-based slot while a run waits in its session's queue. */
   queuePosition?: number | null
   /** D1: a stop holds the queue entry until something explicitly releases it. */

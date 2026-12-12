@@ -1,4 +1,5 @@
 import type { ProviderId } from '../../shared/provider'
+import type { AgentCallerIdentity as SharedAgentCallerIdentity, ToolGroupId } from '../../shared/session-messaging'
 
 /**
  * The base MCP server's tool-group contract (design §9). A new tool group is one
@@ -8,7 +9,7 @@ import type { ProviderId } from '../../shared/provider'
  * not branch on the Provider.
  */
 
-export type ToolGroupId = 'history.read' | 'session' | 'capabilities' | (string & {})
+export type { ToolGroupId }
 
 export interface McpToolDefinition {
   name: string
@@ -33,19 +34,17 @@ export interface ToolGroupLimits {
   timeoutMs: number
 }
 
-/** Who the endpoint resolved the calling credential to. A owns the resolution; this is its shape. */
-export interface AgentCallerIdentity {
-  sessionKey: string
-  providerSessionKey: string
-  providerId: ProviderId
-  runId: string
-  hop: number
-  grantId?: string
-}
+/**
+ * Who the endpoint resolved the calling credential to. The identity itself is A's shared type;
+ * the endpoint adds the Provider it resolved, because a credential names one Provider session.
+ */
+export type AgentCallerIdentity = SharedAgentCallerIdentity & { providerId: ProviderId }
 
 export interface ToolCallContext {
   caller: AgentCallerIdentity
   group: ToolGroupId
+  /** Which of the group's own tools this call is; the endpoint resolved it from the request. */
+  tool: string
   args: unknown
   seq: number
 }

@@ -94,8 +94,9 @@ describe('tool group registry', () => {
 
     const [served] = registry.for({ granted: ['session'], providerId: 'codex' })
     await served.handle({
-      caller: { sessionKey: 's', providerSessionKey: 'p', providerId: 'codex', runId: 'r', hop: 0 },
+      caller: { sessionKey: 's', providerSessionKey: 'p', providerId: 'codex', runId: 'r', hop: 0, grantId: 'g' },
       group: 'session',
+      tool: 'scry_session_list',
       args: {},
       seq: 1
     })
