@@ -285,3 +285,16 @@ caller/target。而返回给 UI 的是另一个值 `grant:${commandId}`，所以
 已排除：preload 传的是 `{ grantId }` 对象；`string()` 只要求非空且 ≤512（实际 id 114 字符）；
 main 侧没有额外的 revoke 校验（只有转发表）；`setEnabled` 走同一张转发表能正常拿到结果。
 下一步要拿这个异常的栈或 daemon 侧日志定位，别再从 id 形态上猜。
+
+## 1.34 revoke 真机通了；夹具自身的参数形态坑已修
+
+真机失败的直接原因是**夹具传错形状**：preload 的 `sessionMessagingRevoke` 收字符串，我传了
+`{ grantId }`，到 daemon 成了 `{grantId:{grantId}}`，`string()` 抛 `invalid_request`。改传字符串后
+已消除。**1.33 的修复在真机生效**：`orch_p_session_message_grant` 那行现在是
+`grant:session-message:grant:71c95099…:1797068455184` 且 `revoked_at` 已写入 —— 之前存的是
+`"undefined"`，revoke 永远匹配不上。
+
+这一轮（job47）没能同时断言 hop：四个 run 里 y-1、x-1、x-2 全部
+`lifecycle=failed / outcome=failed`，连「Reply with exactly: X_READY」都失败，只有 x-3 settled。
+daemon.log 里只有正常的 `daemon.mcp-call` 行，没有错误 —— 失败在 Provider 侧，不在接线。
+这和 §1.31 记的「首轮偶发失败」是同一现象。重跑一次即可，不需要改代码。

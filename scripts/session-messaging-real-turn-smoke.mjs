@@ -72,7 +72,7 @@ async function exercise(window, workspace) {
       // Revoke, then let X try again. The grant gate runs before delivery, so a revoked pair must
       // start no new Y run at all; the assertion below counts Y's agent runs instead of trusting
       // the agent's own wording.
-      const revoked = await scry.sessionMessagingRevoke({ grantId: grant.grantId })
+      const revoked = await scry.sessionMessagingRevoke(grant.grantId)
       if (!revoked.revoked) {
         return { stage: 'revoke', message: 'revoke refused: ' + JSON.stringify(revoked), xKey, yKey, grantId: grant.grantId }
       }
