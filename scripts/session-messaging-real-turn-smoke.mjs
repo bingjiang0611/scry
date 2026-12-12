@@ -100,6 +100,14 @@ async function exercise(window, workspace) {
         interjectError = String(error && error.message ? error.message : error)
       }
       await settle(y.id, 'y-2').catch(() => null)
+      // The queued interject starts right after y-2, so Y is busy again; wait for it to be idle, or the
+      // wait below can only ever observe a timeout instead of a settled run.
+      let yIdle = await api.read(y.id)
+      const idleDeadline = Date.now() + 180000
+      while (yIdle.summary.activeRunId && Date.now() < idleDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+        yIdle = await api.read(y.id)
+      }
       const yBefore = await api.read(y.id)
       // X's own agent has to make the call; the prompt names the exact arguments.
       const args = '{"sessionKey":"' + yKey + '","message":"Y_TURN_FROM_X","clientRequestId":"x-2"}'
