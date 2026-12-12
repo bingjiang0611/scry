@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import type { EventSink } from '../../host-runtime/orchestration/event-sink'
 import type { SubscribeHub } from '../../host-runtime/orchestration/subscribe-hub'
-import type { AgentPermissionMode } from '../../shared/runtime'
+import type { AgentPermissionMode, AgentSteerResult } from '../../shared/runtime'
 import { sendSessionMessage } from '../session-messaging'
 import { createCapabilitiesToolGroup } from './groups/capabilities'
 import { createSessionToolGroup } from './groups/session'
 import type { SessionMessageCommands } from './groups/session-ports'
 import { createSessionToolSource } from './groups/session-source'
+import type { SessionInterruptReply } from './groups/session-ports'
 import type { ToolGroupRegistry } from './tool-group'
+import type { AgentCallerIdentity } from '../../shared/session-messaging'
+import { SESSION_MESSAGING_LIMITS } from '../../shared/session-messaging-limits'
+import { deliveryGateReads } from '../../host-runtime/orchestration/session-messaging-gate'
+import { stopRunWithSink } from '../../host-runtime/orchestration/authority-commands'
+import { isTerminalRunLifecycle } from '../../host-runtime/orchestration/run-transitions'
 
 /**
  * W32-C: the session group only exists once the daemon has an orchestration authority, because
@@ -17,6 +23,19 @@ import type { ToolGroupRegistry } from './tool-group'
 export interface SessionMessagingAuthority {
   sink: EventSink
   subscribeHub: Pick<SubscribeHub, 'commitSeq' | 'waitForWake'>
+  /**
+   * The daemon's live run registry entry: the same object the user's own steer goes through
+   * (`RunSteering.submit` behind `control.steer`). Absent means no live run is steerable.
+   */
+  liveRun?: (runId: string) => SessionRunSteerPort | undefined
+  /** The daemon's own stop request, the one a user stop uses. */
+  requestRunStop?: (runId: string) => boolean
+}
+
+/** What a live run can do about a message arriving mid-turn. */
+export interface SessionRunSteerPort {
+  steer(input: { messageId: string; prompt: string; attachments: [] }): Promise<AgentSteerResult>
+  steerSupported(): boolean
 }
 
 /** The groups a Provider session needs before it can reach another session at all. */
@@ -46,16 +65,18 @@ export function registerSessionMessagingGroups(
 }
 
 /**
- * Steering and stopping a live turn belong to run-control, which this endpoint does not hold. The
- * send path reports `steerSupported: false`, so a busy target queues instead of pretending to
- * steer, and an explicit steer or interrupt fails with a stated reason instead of a fake success.
+ * Steering and interrupting a live turn go through the daemon's own run-control: the same
+ * `control.steer` a user's insert reaches, and the same `stopRunWithSink` a user's stop reaches.
+ * Nothing here invents a success: no live run, a Provider without native steer, or a run outside
+ * the caller's own chain each answer with a readable refusal.
  */
 function sessionMessageCommands(authority: () => SessionMessagingAuthority | undefined): SessionMessageCommands {
-  const sinkOf = (): EventSink => {
-    const live = authority()
-    if (!live) throw new Error('orchestration_unavailable')
-    return live.sink
+  const live = (): SessionMessagingAuthority => {
+    const current = authority()
+    if (!current) throw new Error('orchestration_unavailable')
+    return current
   }
+  const sinkOf = (): EventSink => live().sink
   const permissionModeOf = (runId: string): AgentPermissionMode =>
     sinkOf().getRun(runId)?.permissionMode ?? 'default'
   return {
@@ -67,17 +88,143 @@ function sessionMessageCommands(authority: () => SessionMessagingAuthority | und
           now: () => Date.now(),
           newRunId: () => randomUUID(),
           callerPermissionMode: permissionModeOf,
-          steer: async () => {
-            throw new Error('steer_unsupported')
+          steer: async (runId, prompt) => {
+            const port = live().liveRun?.(runId)
+            // The dispatch already asked `steerSupported`; reaching here without a port means the
+            // run ended in between, and a readable failure beats a silent queue.
+            if (!port) throw new Error('no_live_run')
+            return port.steer({ messageId: randomUUID(), prompt, attachments: [] })
           },
-          steerSupported: () => false,
-          stop: () => false
+          steerSupported: (runId) => live().liveRun?.(runId)?.steerSupported() ?? false,
+          stop: (runId) => live().requestRunStop?.(runId) ?? false
         }
       ),
-    interrupt: async () => ({
-      status: 'rejected',
-      code: 'orchestration_unavailable',
-      message: '会话中断还没有接到 run-control'
+    interrupt: async (input) => interruptWithRunControl(live(), input)
+  }
+}
+
+const agentActor = (caller: { providerSessionKey: string }): string => `agent:${caller.providerSessionKey}`
+
+/**
+ * A's P2: an agent may only stop the chain it started. The walk is bounded by the hop ceiling, so a
+ * corrupt parent link costs a fixed number of reads instead of a loop.
+ */
+function startsChainThatReaches(sink: EventSink, runId: string, callerRunId: string): boolean {
+  let current: string | null = runId
+  for (let depth = 0; depth <= SESSION_MESSAGING_LIMITS.maxHop && current; depth += 1) {
+    if (current === callerRunId) return true
+    current = sink.getRun(current)?.parentRunId ?? null
+  }
+  return false
+}
+
+function interruptWithRunControl(
+  authority: SessionMessagingAuthority,
+  input: {
+    caller: AgentCallerIdentity
+    sessionKey: string
+    runId?: string
+    reason?: string
+    scope: 'run' | 'session'
+  }
+): SessionInterruptReply {
+  const { sink } = authority
+  const target = sink.getSession(input.sessionKey)
+  if (!target) return { status: 'rejected', code: 'session_not_found', message: '目标会话不存在' }
+  // The same pair gate as a send: a session that may not message the target may not stop it either.
+  const grant = deliveryGateReads(sink.handle).findActiveGrant(input.caller.sessionKey, input.sessionKey)
+  if (!grant || grant.revokedAt !== null) {
+    return { status: 'rejected', code: 'target_not_allowed', message: '没有到目标会话的有效授权' }
+  }
+  // Run level stops one run: the named one, or whatever the target is running now. Session level
+  // stops every run of that session this caller's chain started.
+  const resolved = input.runId ?? target.activeRunId ?? null
+  const candidates = input.scope === 'session'
+    ? sink.listSessionRunsAfter(input.sessionKey, 0).filter((row) => !isTerminalRunLifecycle(row.lifecycle))
+    : resolved
+      ? [sink.getRun(resolved)].filter((row): row is NonNullable<typeof row> => Boolean(row))
+      : []
+  if (candidates.length === 0) {
+    return { status: 'accepted', result: { runId: null, status: 'no_active_run', seq: authority.subscribeHub.commitSeq } }
+  }
+  const owned = candidates.filter(
+    (row) => row.sessionKey === input.sessionKey && startsChainThatReaches(sink, row.runId, input.caller.runId)
+  )
+  if (owned.length === 0) {
+    const named = candidates.map((row) => row.runId).join(', ')
+    return { status: 'rejected', code: 'target_not_allowed', message: `运行 ${named} 不是这次调用发起的那条链，未停止` }
+  }
+  const cancelledRunIds: string[] = []
+  for (const row of owned) {
+    const stopped = stopRunWithSink({
+      sink,
+      actor: agentActor(input.caller),
+      clock: () => Date.now(),
+      input: {
+        // An agent actor on this host writes under the local grant, exactly like a user stop.
+        grantScope: 'local',
+        runId: row.runId,
+        ...(input.reason ? { reason: input.reason } : {}),
+        abortLive: () => authority.requestRunStop?.(row.runId) ?? false
+      }
     })
+    if (stopped.status !== 'not_running') cancelledRunIds.push(row.runId)
+  }
+  if (cancelledRunIds.length === 0) {
+    return {
+      status: 'rejected',
+      code: 'invalid_request',
+      message: `运行 ${owned.map((row) => row.runId).join(', ')} 已经不在运行，没有发出停止请求`
+    }
+  }
+  return {
+    status: 'accepted',
+    result: {
+      runId: cancelledRunIds[0]!,
+      status: 'interrupt_requested',
+      seq: authority.subscribeHub.commitSeq,
+      ...(input.scope === 'session' ? { cancelledRunIds } : {})
+    }
+  }
+}
+
+/** What the daemon must hand over for an agent to reach the same run-control a user does. */
+export interface DaemonRunControlSource {
+  orchestration: () => { sink: EventSink; subscribeHub: Pick<SubscribeHub, 'commitSeq' | 'waitForWake'> } | undefined
+  runs: () => {
+    get(runId: string): {
+      state: { items: readonly unknown[] }
+      control: { steer(input: { messageId: string; prompt: string; attachments: [] }): Promise<AgentSteerResult> }
+    } | undefined
+  }
+  requestRunStop: (runId: string) => boolean
+}
+
+/**
+ * Binds the session group's authority to the daemon's own run registry. `runs` is a getter because
+ * the pipeline is built after the endpoint starts; `steerSupported` reads the live run's own
+ * declared capability, so a Provider without native steer queues instead of failing at the tool.
+ */
+export function sessionAuthorityFrom(source: DaemonRunControlSource): () => SessionMessagingAuthority | undefined {
+  return () => {
+    const orchestration = source.orchestration()
+    if (!orchestration) return undefined
+    return {
+      sink: orchestration.sink,
+      subscribeHub: orchestration.subscribeHub,
+      liveRun: (runId) => {
+        const live = source.runs().get(runId)
+        if (!live) return undefined
+        const capability = [...live.state.items]
+          .reverse()
+          .map((item) => (item as { steerCapability?: { status: string } }).steerCapability)
+          .find(Boolean)
+        return {
+          steer: (input) => live.control.steer(input),
+          steerSupported: () => capability?.status === 'available'
+        }
+      },
+      requestRunStop: source.requestRunStop
+    }
   }
 }

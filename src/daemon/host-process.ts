@@ -36,6 +36,7 @@ import { createDaemonCatalogScans } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
 import { attachHostProcessOrchestration, disposeProviderRegistryBounded } from './host-process-dispose'
 import { createDaemonInjection } from './mcp/injection-service'
+import { sessionAuthorityFrom } from './mcp/session-messaging-wiring'
 import type { DaemonSessionLinks } from './local-ops/deps'
 import { createAppExecutionTargetBridge } from './app-execution-target-bridge'
 import { HostAdminStore } from './host-admin-store'
@@ -84,7 +85,10 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
   // C1: session lifetime is daemon-owned so the release reason can be stored.
   let userDataAuthority: EventSink | undefined
-  const injection = await createDaemonInjection(() => orchestrationAuthority, log)
+  const injection = await createDaemonInjection(
+    sessionAuthorityFrom({ orchestration: () => orchestrationAuthority, runs: () => pipeline.runs, requestRunStop: (runId) => requestRunStop(runId) }),
+    log
+  )
   const providers = createDaemonProviderRuntime({
     homeDir: workspace.homeDir,
     userDataDir: options.userDataDir,
