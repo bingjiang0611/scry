@@ -103,10 +103,10 @@ export function InboundDevices(): JSX.Element {
               <span className="remote-access-icon"><Icon name="laptop" /></span>
               <b>{copy.phone}</b>
               <span className={`remote-access-status ${!refreshing && vm?.kind === 'enabled' && vm.relayReady ? 'is-ready' : !refreshing && vm?.kind === 'enabled' ? 'is-dormant' : ''}`}>
-                {refreshing ? copy.loadingHosts : vm === null ? readError ? copy.status.unknown : copy.loadingHosts : vm.kind === 'disabled' ? copy.disabled : vm.relayReady ? copy.relayOnline : copy.relayDormant}
+                {refreshing ? copy.loadingHosts : vm === null ? readError ? copy.status.unknown : copy.loadingHosts : vm.kind === 'disabled' ? copy.disabled : vm.relayLabel}
               </span>
             </div>
-            {vm?.kind === 'enabled' && !vm.relayReady && <p className="remote-access-card-note">{copy.relayDormantEffect}</p>}
+            {!refreshing && vm?.kind === 'enabled' && vm.relayHint && <p className="remote-access-card-note">{vm.relayHint}</p>}
             {vm?.kind === 'enabled' && (
               <div className="remote-access-actions">
                 <Button onClick={beginPairing} disabled={busy}>{copy.generatePairingCode}</Button>

@@ -14,12 +14,11 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
   async executionTargets(): Promise<import('../../shared/desktop-remote').ExecutionTargetRef[]> {
     const state = await this.state()
     const targets = state.connections.filter((item) => !item.pending).map((item) => {
-      const active = this.active.get(item.id)
-      const connected = active?.tunnel.alive === true
+      const active = this.connectedHost(item.id)
       return {
         id: item.id, binding: targetBinding(item), hostId: item.hostId, label: item.label,
-        state: connected ? 'connected' as const : 'disconnected' as const,
-        ...(connected && active.subscribe === 1 ? { subscribe: 1 as const } : {})
+        state: active ? 'connected' as const : 'disconnected' as const,
+        ...(active?.subscribe === 1 ? { subscribe: 1 as const } : {})
       }
     })
     if (targets.length > 32) fail('execution_target_capacity_exceeded')

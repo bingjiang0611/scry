@@ -106,13 +106,16 @@ async function readLocal(): Promise<void> {
 async function readTarget(connectionId: string): Promise<void> {
   const previous = state.targets.get(connectionId)
   const stale = previous ? staleOf(previous.read) : null
-  set({ targets: new Map(state.targets).set(connectionId, {
+  const loading: TargetMachineRead = {
     ...previous, read: stale ? { status: 'loading', stale } : { status: 'loading' }
-  }) })
+  }
+  set({ targets: new Map(state.targets).set(connectionId, loading) })
   try {
     const snapshot = await window.scry.desktopRemote.hostMetrics(connectionId)
+    if (state.targets.get(connectionId) !== loading) return
     set({ targets: new Map(state.targets).set(connectionId, { read: { status: 'ready', snapshot } }), updatedAt: snapshot.sampledAt })
   } catch (reason) {
+    if (state.targets.get(connectionId) !== loading) return
     const detail = detailOf(reason)
     // 宿主明确拒绝能力位时，客户端抛的就是这个码；用等值比较，别把其他报错也读成「请升级」。
     const unsupported = detail === HOST_METRICS_UNSUPPORTED
@@ -123,7 +126,7 @@ async function readTarget(connectionId: string): Promise<void> {
 function once(key: string, work: () => Promise<void>): Promise<void> {
   const running = inFlight.get(key)
   if (running) return running
-  const promise = work().finally(() => { inFlight.delete(key) })
+  const promise = work().finally(() => { if (inFlight.get(key) === promise) inFlight.delete(key) })
   inFlight.set(key, promise)
   return promise
 }
@@ -136,7 +139,7 @@ export function refreshTargetMetrics(connectionId: string): Promise<void> {
   return once(`target:${connectionId}`, () => readTarget(connectionId))
 }
 
-/** Reads the local machine and every saved target; one press of 刷新 does all of it. */
+/** Reads the local machine and all connected targets. */
 export async function refreshMachines(connectionIds: readonly string[]): Promise<void> {
   set({ refreshing: true })
   try {
@@ -147,6 +150,14 @@ export async function refreshMachines(connectionIds: readonly string[]): Promise
 /** The page reads once on open; already-read data is kept (switching views is not a refresh). */
 export function ensureMachinesRead(connectionIds: readonly string[]): void {
   if (state.local.status === 'unread') void refreshLocalMetrics()
+  // A snapshot from a previous tunnel cannot describe a reconnected host.
+  const targets = new Map(state.targets)
+  for (const id of targets.keys()) {
+    if (connectionIds.includes(id)) continue
+    inFlight.delete(`target:${id}`)
+    targets.delete(id)
+  }
+  if (targets.size !== state.targets.size) set({ targets })
   for (const id of connectionIds) {
     if (!state.targets.has(id)) void refreshTargetMetrics(id)
   }

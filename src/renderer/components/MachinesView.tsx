@@ -18,7 +18,7 @@ import './machines-view.css'
 export function MachinesView({ onNewSession }: { onNewSession: (connectionId: string, cwd: string) => void }): JSX.Element {
   const machines = useMachines()
   const connections = useDesktopConnections()
-  const ids = connections.connections.map((connection) => connection.id).join(',')
+  const ids = connections.connections.filter((connection) => connection.state === 'connected').map((connection) => connection.id).join(',')
   useEffect(() => { ensureMachinesRead(ids ? ids.split(',') : []) }, [ids])
   const now = useSampleAge()
   return (

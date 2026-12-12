@@ -70,6 +70,31 @@ describe('machine reads', () => {
     expect(machinesSnapshot().refreshing).toBe(false)
   })
 
+  it('reads fresh metrics after reconnecting without polling a disconnected host', async () => {
+    hostMetricsRead.mockResolvedValue(snapshot)
+    targetHostMetrics.mockRejectedValueOnce(new Error('desktop_not_connected')).mockResolvedValue(snapshot)
+    ensureMachinesRead(['mac2'])
+    await vi.waitFor(() => expect(machinesSnapshot().targets.get('mac2')?.read.status).toBe('failed'))
+    ensureMachinesRead([])
+    expect(targetHostMetrics).toHaveBeenCalledTimes(1)
+    ensureMachinesRead(['mac2'])
+    await vi.waitFor(() => expect(machinesSnapshot().targets.get('mac2')?.read.status).toBe('ready'))
+    expect(targetHostMetrics).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a late failure from the previous tunnel after reconnecting', async () => {
+    hostMetricsRead.mockResolvedValue(snapshot)
+    let fail!: (reason: Error) => void
+    targetHostMetrics.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject })).mockResolvedValue(snapshot)
+    const pending = refreshTargetMetrics('mac2')
+    ensureMachinesRead([])
+    ensureMachinesRead(['mac2'])
+    await vi.waitFor(() => expect(machinesSnapshot().targets.get('mac2')?.read.status).toBe('ready'))
+    fail(new Error('desktop_not_connected'))
+    await pending
+    expect(machinesSnapshot().targets.get('mac2')?.read).toEqual({ status: 'ready', snapshot })
+  })
+
   it('reads once on open and does not re-read when the page is shown again', async () => {
     hostMetricsRead.mockResolvedValue(snapshot)
     targetHostMetrics.mockResolvedValue(snapshot)
