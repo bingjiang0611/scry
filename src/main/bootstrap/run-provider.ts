@@ -4,6 +4,7 @@ import type { AgentInputAttachment, AgentQuestionRequest, AgentQuestionResponse,
 import type { ProviderId } from '../../shared/provider'
 import type { ActiveRun, TraceEvent } from '../../shared/trace'
 import type { ProviderRunHandle, AuthorizedMcpExecution } from '../providers/types'
+import type { OrchestrationInjection } from '../providers/orchestration-injection'
 import type { CodexHookTrustGrant } from '../codex-hook-trust'
 import type { OpenCodeProjectPluginAuthorization } from '../opencode-plugin-trust'
 import type { ManagedConversationStart } from '../conversation-service'
@@ -32,6 +33,7 @@ export interface RunProviderBootstrapDependencies {
   request: AgentStartRequest
   runtimePrompt: string
   managedConversation?: ManagedConversationStart
+  orchestration?: OrchestrationInjection
   runId: string
   cwd?: string
   agentProfileId?: string
@@ -183,6 +185,7 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
       codexHookTrust,
       openCodePluginTrust,
       mcpExecution,
+      ...(deps.orchestration ? { orchestration: deps.orchestration } : {}),
       recordNative: eventLog && ((type, payload) => eventLog.record('native', type, payload)),
       emit: (event) => {
         eventLog?.record('canonical', `${event.kind}/${event.stage}`, event)

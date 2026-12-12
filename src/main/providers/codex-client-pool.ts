@@ -1,13 +1,16 @@
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { historyReaderEnvironment, type HistoryReaderConnection } from '../conversation-history-reader'
+import type { OrchestrationInjection } from './orchestration-injection'
 import { resolveRuntimeCliBin, runtimeCliEnv } from '../claude-locate'
 import type { CodexHookTrustGrant } from '../codex-hook-trust'
 import { CodexAppServerClient } from './codex-app-server'
 import { createCodexIsolatedHome } from './codex-isolated-home'
 import { sanitizeMcpAuthError } from './mcp-auth-security'
 import { codexMcpConfig } from './codex-mcp-config'
-import type { AuthorizedMcpExecution } from './types'
+import type { AuthorizedMcpExecution, ProviderRunRequest } from './types'
+import { codexAccess, codexThreadParams, type CodexThreadResponse } from './codex-protocol'
+import { verifyCodexTools } from './codex-served-tools'
 import { ContinuationIdentityUnavailable, codexContinuationKey } from './continuation-identity'
 import {
   ProviderSessionRegistry,
@@ -44,7 +47,8 @@ export interface CodexClientPool {
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => CodexAppServerClient
   shutdownClient: (client: CodexAppServerClient) => Promise<void>
   scheduleClientShutdown: (client: CodexAppServerClient) => void
@@ -55,7 +59,8 @@ export interface CodexClientPool {
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => Promise<T>
   readonly clientActivity: Map<CodexAppServerClient, number>
   readonly clientActiveRuns: Map<CodexAppServerClient, number>
@@ -95,6 +100,9 @@ export function createCodexClientPool(options: {
 }): CodexClientPool {
   const { isolatedHomePath, homeDir, sessions } = options
   const CLIENT_IDLE_MS = options.idleWindowMs ?? codexIdleWindowMs(process.env)
+  // W32-B: the pool is created once while the injection is per run, so the release key rides a
+  // side table keyed by the pool key; the registry release reads it to revoke the credential.
+  const releaseKeys = new Map<string, string>()
   // C1: the registry owns reuse, idle release and the recorded reason; this pool owns the process.
   const registry = new ProviderSessionRegistry<CodexAppServerClient>({
     provider: 'codex',
@@ -104,7 +112,11 @@ export function createCodexClientPool(options: {
     lifecycle: {
       onOpened: (record) => sessions?.onOpened?.(record.key, 'codex', record.at, record.generation),
       onNativeSessionId: (record) => sessions?.onNativeSessionId?.(record.key, record.nativeSessionId, record.generation),
-      onReleased: (record) => sessions?.onReleased?.(record.key, record.reason, record.at, record.generation)
+      onReleased: (record) => {
+        const orchestrationKey = releaseKeys.get(record.key)
+        releaseKeys.delete(record.key)
+        sessions?.onReleased?.(record.key, record.reason, record.at, record.generation, orchestrationKey)
+      }
     }
   })
 const clientActivity = new Map<CodexAppServerClient, number>()
@@ -203,7 +215,8 @@ const getClient = (
   hookTrust: CodexHookTrustGrant[] = [],
   mcpExecution?: AuthorizedMcpExecution,
   expectedContinuationKey?: string,
-  historyReader?: HistoryReaderConnection
+  historyReader?: HistoryReaderConnection,
+  orchestration?: OrchestrationInjection
 ): CodexAppServerClient => {
   const trustedHooks = [...hookTrust].sort((left, right) => left.key.localeCompare(right.key))
   const trustKey = trustedHooks.map((hook) => `${hook.key}\0${hook.currentHash}`).join('\n')
@@ -224,8 +237,14 @@ const getClient = (
       throw new ContinuationIdentityUnavailable('Codex 接续身份已变化，请重新预览')
     }
   }
-  const readerKey = historyReader ? createHash('sha256').update(JSON.stringify(historyReader)).digest('hex') : 'none'
-  const key = `${cwd ?? ''}\0${trustKey}\0${mcpExecution?.fingerprint ?? 'none'}\0${identity}\0${readerKey}`
+  // W32-B: the orchestration credential belongs to the Provider session, so it is the key's
+  // session component; a per-run reader would open a new app-server every turn and is only the
+  // legacy fallback for a run without a session injection.
+  const sessionKey = orchestration
+    ? createHash('sha256').update(orchestration.credential).digest('hex')
+    : historyReader ? createHash('sha256').update(JSON.stringify(historyReader)).digest('hex') : 'none'
+  const key = `${cwd ?? ''}\0${trustKey}\0${mcpExecution?.fingerprint ?? 'none'}\0${identity}\0${sessionKey}`
+  if (orchestration) releaseKeys.set(key, orchestration.releaseKey())
   const existing = registry.get(key)
   if (existing) {
     registry.begin(existing)
@@ -257,7 +276,17 @@ const getClient = (
         `${JSON.stringify(hook.key)}={trusted_hash=${JSON.stringify(hook.currentHash)}}`
       ).join(',')}}}`]
     : []
+  // The endpoint's history group cannot serve a frozen snapshot yet, so the per-run reader stays
+  // registered as well; dropping it here would take away the only path that can answer today.
+  // The session endpoint itself travels in the thread config (`thread/start` / `thread/resume`),
+  // so neither argv nor env carries its credential.
   const mcp = codexMcpConfig(mcpExecution, historyReader)
+  if (mcp.skipped?.length) {
+    // A skipped server must still be visible to whoever reads the log: a tool silently
+    // disappearing is worse than a named reason.
+    console.warn('[scry] MCP servers left out of this run:',
+      mcp.skipped.map((item) => `${item.name} (${item.reason})`).join('; '))
+  }
   const args = [
     ...projectTrustArgs,
     ...hookTrustArgs,
@@ -270,7 +299,14 @@ const getClient = (
       command: path,
       args,
       cwd,
-      env: { ...(historyReader ? historyReaderEnvironment(env) : env), CODEX_HOME: privateHome.path, ...(historyReader ? { SCRY_HISTORY_READER_TOKEN: historyReader.token } : {}), ...mcp.env }
+      env: {
+        ...(historyReader ? historyReaderEnvironment(env) : env),
+        CODEX_HOME: privateHome.path,
+        // The reader is registered on argv with this variable, so the token has to accompany it
+        // whether or not a session endpoint exists; a session run keeps the legacy reader too.
+        ...(historyReader ? { SCRY_HISTORY_READER_TOKEN: historyReader.token } : {}),
+        ...mcp.env
+      }
     })
   } catch (error) {
     mcp.dispose?.()
@@ -289,9 +325,10 @@ const request = async <T>(
   hookTrust: CodexHookTrustGrant[] = [],
   mcpExecution?: AuthorizedMcpExecution,
   expectedContinuationKey?: string,
-  historyReader?: HistoryReaderConnection
+  historyReader?: HistoryReaderConnection,
+  orchestration?: OrchestrationInjection
 ): Promise<T> => {
-  const client = getClient(cwd, hookTrust, mcpExecution, expectedContinuationKey, historyReader)
+  const client = getClient(cwd, hookTrust, mcpExecution, expectedContinuationKey, historyReader, orchestration)
   clientActivity.set(client, (clientActivity.get(client) ?? 0) + 1)
   try {
     const result = await client.request<T>(method, params)
@@ -355,4 +392,39 @@ const request = async <T>(
   },
   closeAll: () => registry.closeAll('shutdown')
   }
+}
+
+/**
+ * C1/W32-B: one place opens a thread, so the pool's loaded-thread bookkeeping and the run's
+ * external session id cannot drift apart.
+ */
+export async function openCodexThread(input: {
+  appServer: CodexAppServerClient
+  runRequest: ProviderRunRequest
+  request: (method: string, params?: unknown) => Promise<CodexThreadResponse>
+  onNativeThread?: (client: CodexAppServerClient, threadId: string) => void
+  history: { verifySession: (threadId: string) => void }
+  hasLoadedThread: (client: CodexAppServerClient, threadId: string) => boolean
+  noteLoadedThread: (client: CodexAppServerClient, threadId: string) => void
+}): Promise<{ externalSessionId: string; thread?: CodexThreadResponse }> {
+  const { appServer, runRequest } = input
+  // A live session already holds this thread, so the second turn starts on it instead of asking
+  // the Provider to resume it again. A restarted app-server starts empty and resumes once.
+  const loadedHere = runRequest.resume !== undefined && input.hasLoadedThread(appServer, runRequest.resume)
+  const attach = codexThreadParams({
+    ...(runRequest.resume ? { resume: runRequest.resume } : {}),
+    cwd: runRequest.cwd,
+    ...(runRequest.model ? { modelId: runRequest.model.id } : {}),
+    access: codexAccess(runRequest.permissionMode),
+    ...(runRequest.orchestration ? { threadConfig: { mcp_servers: runRequest.orchestration.serverConfig() } } : {})
+  })
+  const thread = loadedHere ? undefined : await input.request(attach.method, attach.params)
+  const externalSessionId = thread ? thread.thread.id : runRequest.resume!
+  input.noteLoadedThread(appServer, externalSessionId)
+  input.onNativeThread?.(appServer, externalSessionId)
+  input.history.verifySession(externalSessionId)
+  if (runRequest.orchestration || runRequest.historyReader) {
+    await verifyCodexTools(appServer, externalSessionId, Boolean(runRequest.orchestration))
+  }
+  return { externalSessionId, thread }
 }

@@ -1,0 +1,163 @@
+import { createHistoryGroup, createHistorySnapshotStore } from './groups/history'
+import type { HistoryReaderItem } from '../../main/conversation-history-reader'
+import { createHistorySnapshotRouter } from './history-snapshots'
+import { createSessionCredentialRegistry } from './session-credential-registry'
+import { createToolGroupRegistry } from './tool-group'
+import { resolveAgentCaller } from './agent-caller'
+import { startSessionInjectionHost } from './session-injection-host'
+import type { OrchestrationInjection } from '../../main/providers/orchestration-injection'
+import type { OrchestratorReadView } from '../../host-runtime/orchestration/orchestrator-handlers'
+import type { NativeSessionIdentity } from '../../host-runtime/orchestration/native-session-lookup'
+import type { ProviderId } from '../../shared/provider'
+import type { ToolGroupId } from '../../shared/session-messaging'
+import type { SessionInjectionHost } from './session-injection-host'
+
+/**
+ * The daemon's one orchestration endpoint (design §1.1). The daemon starts it once, Providers
+ * ask it for the injection of the session that is starting a run, and every release path comes
+ * back here so the credential and the 0600 file go away with the Provider session.
+ *
+ * The endpoint is best effort: if it cannot start, `ensure` answers undefined and the run
+ * proceeds without tools instead of failing.
+ */
+
+export interface InjectionScope {
+  sessionKey: string
+  providerSessionKey: string
+  providerId: ProviderId
+  /**
+   * The Provider's own identity for this session. Attribution needs it because the projection
+   * files a fresh run under the App run id and a resumed one under a native digest, so the App
+   * cannot name the row itself.
+   */
+  identity?: NativeSessionIdentity
+  /**
+   * Projection keys the App can name itself: the bare conversation id for a managed conversation,
+   * the App run id for a fresh run. Attribution tries these before the identity lookup.
+   */
+  projectionKeys?: readonly string[]
+  /** Groups this Provider session may use; the registry decides the endpoint's authorization. */
+  groups?: readonly ToolGroupId[]
+  /**
+   * The frozen history this run may be asked about. Absent, oversized or unreadable means the
+   * run keeps running and only its history tool reports that no snapshot exists.
+   */
+  history?: { runId: string; snapshotId: string; items: HistoryReaderItem[] }
+}
+
+export interface DaemonInjectionService {
+  ensure(scope: InjectionScope): Promise<OrchestrationInjection | undefined>
+  /**
+   * Moves a held session onto the name its Provider chose, keeping the same credential. Without
+   * this a first turn stays keyed on the App run id, so the next turn would compute a different
+   * scope, open a second app-server and collide with the thread's writer lock.
+   */
+  adopt(
+    from: Pick<InjectionScope, 'sessionKey' | 'providerSessionKey'>,
+    to: Pick<InjectionScope, 'sessionKey' | 'providerSessionKey' | 'identity'>
+  ): number
+  releaseProviderSession(providerSessionKey: string): Promise<number>
+  releaseSession(sessionKey: string): Promise<number>
+  shutdown(): Promise<void>
+  isAvailable(): boolean
+}
+
+export async function startDaemonInjectionService(input: {
+  /** Attribution reads the orchestrator's view; absent means no run is provable, so the endpoint refuses. */
+  view: () => OrchestratorReadView | undefined
+  log?: (line: string) => void
+  /** Test seam: share the registry so a release can be asserted against the same credentials. */
+  credentials?: ReturnType<typeof createSessionCredentialRegistry>
+}): Promise<DaemonInjectionService> {
+  const log = input.log ?? ((line: string) => { process.stdout.write(`${line}\n`) })
+  const credentials = input.credentials ?? createSessionCredentialRegistry({})
+  const groups = createToolGroupRegistry()
+  const snapshots = createHistorySnapshotStore()
+  groups.register(createHistoryGroup(snapshots))
+  const histories = createHistorySnapshotRouter(snapshots, log)
+  const host: SessionInjectionHost = await startSessionInjectionHost({
+    credentials,
+    groups,
+    resolveCaller: ({ credential }) => {
+      const view = input.view()
+      if (!view) return { ok: false, code: 'no_active_run' }
+      const resolution = resolveAgentCaller({ credential, registry: credentials, view })
+      if (!resolution.ok) return resolution
+      // The endpoint's own identity type also carries the Provider, so the server can filter
+      // groups by it without trusting anything the caller sent.
+      const peeked = credentials.peek(credential)
+      if (!peeked) return { ok: false, code: 'unknown_credential' }
+      // The one place a tool call is attributed to a run. Identifiers only: the credential is a
+      // bearer secret and never reaches the log.
+      log(`daemon.mcp-call run=${resolution.caller.runId} session=${resolution.caller.sessionKey} provider=${peeked.record.providerId}`)
+      return {
+        ok: true,
+        caller: { ...resolution.caller, providerId: peeked.record.providerId },
+        groups: resolution.groups
+      }
+    },
+    onLimitHit: ({ kind, runId, group }) => {
+      // Counts only: the credential never reaches this path.
+      log(`daemon.mcp-limit kind=${kind}${group ? ` group=${group}` : ''}${runId ? ` run=${runId}` : ''}`)
+    }
+  })
+  log(`daemon.mcp-endpoint ${host.isAvailable() ? 'ready' : 'unavailable'}`)
+  const service: DaemonInjectionService = {
+    ensure: async (scope) => {
+      histories.keep(scope.providerSessionKey, scope.history)
+      return host.ensure({
+        sessionKey: scope.sessionKey,
+        providerSessionKey: scope.providerSessionKey,
+        providerId: scope.providerId,
+        ...(scope.identity ? { identity: scope.identity } : {}),
+        ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
+        groups: scope.groups ?? ['history.read']
+      })
+    },
+    adopt: (from, to) => {
+      histories.adopt(from.providerSessionKey, to.providerSessionKey)
+      return host.adopt(from, to)
+    },
+    releaseProviderSession: async (providerSessionKey) => {
+      histories.release(providerSessionKey)
+      return host.releaseProviderSession(providerSessionKey)
+    },
+    releaseSession: async (sessionKey) => host.releaseSession(sessionKey),
+    shutdown: async () => { if (current === service) current = undefined; await host.shutdown() },
+    isAvailable: () => host.isAvailable()
+  }
+  current = service
+  return service
+}
+
+/** W32-B: the daemon's single call site. Kept here so the daemon entry grows by one line. */
+export function createDaemonInjection(view: () => OrchestratorReadView | undefined, log?: (line: string) => void): Promise<DaemonInjectionService> {
+  return startDaemonInjectionService({ view, ...(log ? { log } : {}) })
+}
+
+/** The daemon runs one endpoint; this is how a run finds it without threading a dependency
+ * through every bootstrap layer. Absent (tests, App without a daemon) means no tools. */
+let current: DaemonInjectionService | undefined
+
+export function setDaemonInjectionService(service: DaemonInjectionService | undefined): void {
+  current = service
+}
+
+export async function orchestrationFor(scope: InjectionScope): Promise<OrchestrationInjection | undefined> {
+  return current?.ensure(scope)
+}
+
+export function adoptProviderSessionInjection(
+  from: Pick<InjectionScope, 'sessionKey' | 'providerSessionKey'>,
+  to: Pick<InjectionScope, 'sessionKey' | 'providerSessionKey' | 'identity'>
+): number {
+  return current ? current.adopt(from, to) : 0
+}
+
+export async function releaseProviderSessionInjection(providerSessionKey: string): Promise<number> {
+  return current ? current.releaseProviderSession(providerSessionKey) : 0
+}
+
+export async function releaseSessionInjection(sessionKey: string): Promise<number> {
+  return current ? current.releaseSession(sessionKey) : 0
+}

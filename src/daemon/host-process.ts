@@ -37,6 +37,7 @@ import { authoritySubscribeDeps, createAuthorityDetailReader } from './orchestra
 import { createDaemonCatalogScans } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
 import { attachHostProcessOrchestration, disposeProviderRegistryBounded } from './host-process-dispose'
+import { createDaemonInjection } from './mcp/injection-service'
 import type { DaemonSessionLinks } from './local-ops/deps'
 import { createAppExecutionTargetBridge } from './app-execution-target-bridge'
 import { HostAdminStore } from './host-admin-store'
@@ -78,7 +79,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     appUserDataDir: options.userDataDir,
     loadSessions: () => loadSessions()
   })
-  // 启动时缓存本机 Pi 目录中可用的单价，供读取历史轮次时估算费用，无需先跑一轮。
+  // 启动时缓存本机 Pi 单价，供历史轮次估算费用。
   rememberPiCatalogPrices(workspace.homeDir)
   const catalogProjection = createOrchestrationCatalogAccess(() => orchestrationAuthority?.sink, log)
   const terminal = createDaemonTerminalService({
@@ -94,6 +95,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
   // C1: session lifetime is daemon-owned so the release reason can be stored.
   let userDataAuthority: EventSink | undefined
+  const injection = await createDaemonInjection(() => orchestrationAuthority?.sink.readView(), log)
   const providers = createDaemonProviderRuntime({
     homeDir: workspace.homeDir,
     userDataDir: options.userDataDir,
@@ -103,7 +105,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     isPackaged: options.isPackaged,
     listPiProfiles: pi.listPiProfiles,
     resolvePiProfile: pi.resolvePiProfile,
-    authority: () => userDataAuthority
+    authority: () => userDataAuthority,
+    injection
   })
 
   const conversationSend = createDaemonConversationSend({
@@ -396,6 +399,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       await channel.close()
       await localHost.close()
       await service.dispose()
+      await injection.shutdown()
       await authority.close()
       await providers.providerSessions.closeAll()
       await disposeProviderRegistryBounded(providers.providerRegistry, options.providerDisposeTimeoutMs ?? 5_000, log)

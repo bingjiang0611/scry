@@ -60,7 +60,12 @@
         "src/main/providers/pi-shared.ts",
         "src/main/providers/pi-types.ts",
         "src/main/providers/pi-usage.ts",
-        "src/main/remote/provider-discovery.ts"
+        "src/main/remote/provider-discovery.ts",
+        "src/daemon/mcp/base-server.ts",
+        "src/daemon/mcp/session-credential-registry.ts",
+        "src/daemon/mcp/session-injection-host.ts",
+        "src/daemon/mcp/tool-group.ts",
+        "src/daemon/mcp/groups/history.ts"
       ],
       "benchmarks": [
         "providers.catalog"
@@ -248,7 +253,9 @@
         "src/renderer/components/ConversationDeleteDialog.tsx",
         "src/renderer/components/ConversationAdoptionDialog.tsx",
         "src/renderer/components/ConversationView.tsx",
-        "src/daemon/session-messaging.ts"
+        "src/main/providers/orchestration-injection.ts",
+        "src/main/providers/codex-served-tools.ts",
+        "src/main/providers/pi-history-authority.ts"
       ],
       "benchmarks": [
         "send.codex-fixture"

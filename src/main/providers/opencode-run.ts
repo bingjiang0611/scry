@@ -30,7 +30,7 @@ const permissionController = new AbortController()
 const requestController = new AbortController()
 const eventController = new AbortController()
 const context: ProviderContext = { providerId: 'opencode', cwd: request.cwd, externalSessionId }
-const lease = deps.pool.lease(request.cwd)
+const lease = deps.pool.lease(request.cwd, request.orchestration)
 const promise: Promise<ProviderRunResult> = (async () => {
   // A refused identity never touches the shared server, so it must not be recorded
   // as a transport failure for this workspace.
@@ -48,7 +48,7 @@ const promise: Promise<ProviderRunResult> = (async () => {
     }
     if (stopped) return { externalSessionId, providerTurnId, stopped, status: 'interrupted' }
     if (!request.cwd) throw new Error('OpenCode 需要工作目录')
-    const server = await deps.pool.serverFor(context, request.mcpExecution, request.openCodePluginTrust)
+    const server = await deps.pool.serverFor(context, request.mcpExecution, request.openCodePluginTrust, request.orchestration)
     client = server.client
     const modelRequest = client.v2?.model?.list?.({ location: { directory: request.cwd } })
     const modelContextPromise = modelRequest
@@ -215,7 +215,7 @@ const promise: Promise<ProviderRunResult> = (async () => {
       abortDispatched = true
       await client.session.abort({ sessionID: externalSessionId, directory: request.cwd }).catch(() => {})
     }
-    const normalized = normalizeOpenCodeRunError(error, request.cwd, deps.pool.diagnosticHandle(request.cwd))
+    const normalized = normalizeOpenCodeRunError(error, request.cwd, deps.pool.diagnosticHandle(request.cwd, request.orchestration))
     deps.pool.recordFailure(normalized)
     throw normalized
   } finally {

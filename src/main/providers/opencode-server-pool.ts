@@ -9,6 +9,8 @@ import {
   OpenCodeProjectPluginSecurityError,
   type OpenCodeServerState
 } from './opencode-server'
+import { openCodeServerFingerprint, withSessionEndpoint } from './opencode-orchestration'
+import type { OrchestrationInjection } from './orchestration-injection'
 import type { AuthorizedMcpExecution } from './types'
 import {
   ProviderSessionRegistry,
@@ -42,17 +44,18 @@ export interface OpenCodeServerPool {
   serverFor(
     context: ProviderContext,
     mcpExecution?: AuthorizedMcpExecution,
-    pluginTrust?: OpenCodeProjectPluginAuthorization
+    pluginTrust?: OpenCodeProjectPluginAuthorization,
+    orchestration?: OrchestrationInjection
   ): Promise<OpenCodeServerState>
   withClient<T>(
     context: ProviderContext,
     mcpExecution: AuthorizedMcpExecution | undefined,
     action: (client: OpencodeClient) => Promise<T>
   ): Promise<T>
-  lease(cwd: string | undefined): OpenCodeServerLease | undefined
+  lease(cwd: string | undefined, orchestration?: OrchestrationInjection): OpenCodeServerLease | undefined
   recordOk(): void
   recordFailure(error: unknown): void
-  diagnosticHandle(cwd: string | undefined): Pick<OpenCodeServerManager, 'diagnostic'> | undefined
+  diagnosticHandle(cwd: string | undefined, orchestration?: OrchestrationInjection): Pick<OpenCodeServerManager, 'diagnostic'> | undefined
   health(): OpenCodeServerHealth
   /** A private manager for one MCP OAuth flow; released by the caller. */
   authManager(): OpenCodeServerManager
@@ -73,6 +76,9 @@ export function createOpenCodeServerPool(
   // nobody is using for one config read.
   const SESSION_IDLE_MS = options.sessionIdleMs ?? idleWindowFor('opencode', process.env, 'SCRY_OPENCODE_IDLE_MS')
   const METADATA_IDLE_MS = options.metadataIdleMs ?? 90_000
+  // W32-B: the pool is created once while the injection is per server, so the release key rides a
+  // side table keyed by the pool key; the registry release reads it to revoke the credential.
+  const releaseKeys = new Map<string, string>()
   const registry = new ProviderSessionRegistry<OpenCodeServerManager>({
     provider: 'opencode',
     resumable: providerResumesSession('opencode'),
@@ -80,7 +86,11 @@ export function createOpenCodeServerPool(
     noResumeIdleMs: SESSION_IDLE_MS,
     lifecycle: {
       onOpened: (record) => sessions?.onOpened?.(record.key, 'opencode', record.at, record.generation),
-      onReleased: (record) => sessions?.onReleased?.(record.key, record.reason, record.at, record.generation)
+      onReleased: (record) => {
+        const orchestrationKey = releaseKeys.get(record.key)
+        releaseKeys.delete(record.key)
+        sessions?.onReleased?.(record.key, record.reason, record.at, record.generation, orchestrationKey)
+      }
     }
   })
   const ownedManagers = new Set<OpenCodeServerManager>()
@@ -108,16 +118,23 @@ export function createOpenCodeServerPool(
     }
     void registry.settle(entry, { reusable: true, ...(idleMs === undefined ? {} : { idleMs }) })
   }
-  const managerFor = (cwd: string): OpenCodeServerManager => {
+  const managerKey = (cwd: string, orchestration?: OrchestrationInjection): string =>
+    orchestration ? `${cwd}\u0000${openCodeServerFingerprint(undefined, orchestration)}` : cwd
+  const managerFor = (cwd: string, orchestration?: OrchestrationInjection): OpenCodeServerManager => {
     if (disposed) throw new Error('OpenCode adapter 已关闭')
-    const existing = registry.get(cwd)
+    // W32-B: a session endpoint lives in the server's start-up config, so two sessions in
+    // one workspace cannot share a server. The session credential is the key component;
+    // without an injection the workspace key is unchanged.
+    const key = managerKey(cwd, orchestration)
+    if (orchestration) releaseKeys.set(key, orchestration.releaseKey())
+    const existing = registry.get(key)
     if (existing) {
       registry.begin(existing)
       return existing.value
     }
     const manager = new OpenCodeServerManager(executable, privateMcpAuthDirectory, {}, sessionStateRoot)
     ownedManagers.add(manager)
-    registry.adopt(cwd, { value: manager, sessionId: cwd, close: () => closeManager(manager) })
+    registry.adopt(key, { value: manager, sessionId: cwd, close: () => closeManager(manager) })
     return manager
   }
   let lastOkAt: number | undefined
@@ -133,12 +150,13 @@ export function createOpenCodeServerPool(
   const serverFor = async (
     context: ProviderContext,
     mcpExecution?: AuthorizedMcpExecution,
-    pluginTrust?: OpenCodeProjectPluginAuthorization
+    pluginTrust?: OpenCodeProjectPluginAuthorization,
+    orchestration?: OrchestrationInjection
   ): Promise<OpenCodeServerState> => {
     if (!context.cwd) throw new Error('OpenCode 需要工作目录')
-    const manager = managerFor(context.cwd)
+    const manager = managerFor(context.cwd, orchestration)
     try {
-      const state = await manager.ensure(context.cwd, mcpExecution, pluginTrust)
+      const state = await manager.ensure(context.cwd, withSessionEndpoint(context.cwd, mcpExecution, orchestration), pluginTrust)
       lastOkAt = Date.now()
       lastError = undefined
       return state
@@ -177,9 +195,9 @@ export function createOpenCodeServerPool(
         settleManager(manager, METADATA_IDLE_MS)
       }
     },
-    lease: (cwd) => {
+    lease: (cwd, orchestration) => {
       if (!cwd) return undefined
-      const manager = managerFor(cwd)
+      const manager = managerFor(cwd, orchestration)
       managerActivity.set(manager, (managerActivity.get(manager) ?? 0) + 1)
       let released = false
       return {
@@ -200,7 +218,7 @@ export function createOpenCodeServerPool(
       lastError = undefined
     },
     recordFailure: rememberFailure,
-    diagnosticHandle: (cwd) => (cwd === undefined ? undefined : registry.get(cwd)?.value),
+    diagnosticHandle: (cwd, orchestration) => (cwd === undefined ? undefined : registry.get(managerKey(cwd, orchestration))?.value),
     health: () => {
       const current = registry.entries().map((entry) => entry.value.state).find((state) => state != null)
       const unexpectedExit = registry.entries().map((entry) => entry.value)

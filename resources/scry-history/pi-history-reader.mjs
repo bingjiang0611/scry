@@ -5,9 +5,14 @@ import { json } from 'node:stream/consumers'
 // App-owned extension. The launch authority is ephemeral and never comes from
 // a repository configuration or a tool argument.
 export default function (pi) {
-  const url = process.env.SCRY_HISTORY_READER_URL
-  const token = process.env.SCRY_HISTORY_READER_TOKEN
+  // W32-B: the base endpoint's session credential arrives as SCRY_MCP_*; the per-run
+  // reader stays the fallback for a run without a session injection. Every launch
+  // variable is removed before any child process can inherit this environment.
+  const url = process.env.SCRY_MCP_URL ?? process.env.SCRY_HISTORY_READER_URL
+  const token = process.env.SCRY_MCP_TOKEN ?? process.env.SCRY_HISTORY_READER_TOKEN
   const snapshotId = process.env.SCRY_HISTORY_READER_SNAPSHOT
+  delete process.env.SCRY_MCP_URL
+  delete process.env.SCRY_MCP_TOKEN
   delete process.env.SCRY_HISTORY_READER_URL
   delete process.env.SCRY_HISTORY_READER_TOKEN
   delete process.env.SCRY_HISTORY_READER_SNAPSHOT

@@ -14,7 +14,7 @@ import { MAX_CONVERSATION_HISTORY_ARTIFACT_BYTES } from './conversation-history-
 import { belongsToSideChatSnapshot, readSideChatSnapshotItem, readSideChatSnapshotMessageAt, sideChatContextPositions } from './conversation-side-chat-snapshot'
 import { readSideChatManifestItems } from './conversation-side-chat-manifest'
 import { sideChatHistoryReaderSource } from './conversation-side-chat-reader'
-import { memoryHistoryReaderSource, type HistoryReaderSource } from './conversation-history-reader'
+import { memoryHistoryReaderSource, type HistoryReaderItem, type HistoryReaderSource } from './conversation-history-reader'
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
@@ -57,6 +57,11 @@ export interface PreparedHandoff {
   history?: ContentRef
   omitted?: ConversationItemRef[]
   reader?: HistoryReaderSource
+  /**
+   * The same omitted items the reader was built from, kept as data so the run's endpoint can
+   * answer too. Paths that only hold placeholders leave this out and fail closed instead.
+   */
+  historyItems?: HistoryReaderItem[]
   budget: HandoffBudgetInput
 }
 
@@ -90,7 +95,8 @@ export async function prepareConversationHandoff(
     omitted,
     history: await sealHistory(userData, conversation, selection.messages, items, ranges),
     ...(selection.omitted.length ? {
-      reader: memoryHistoryReaderSource(selection.omitted.map(({ ref, text, role: _role, ...source }) => ({ ref, text, source })))
+      reader: memoryHistoryReaderSource(selection.omitted.map(({ ref, text, role: _role, ...source }) => ({ ref, text, source }))),
+      historyItems: selection.omitted.map(({ ref, text, role: _role, ...source }) => ({ ref, text, source }))
     } : {})
   }
 }

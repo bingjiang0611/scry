@@ -2,7 +2,9 @@ import {
   type AgentSteerInput,
   type AgentSteerResult
 } from '../../shared/runtime'
-import { HISTORY_READER_SERVER, HISTORY_READER_TOOL, type HistoryReaderConnection } from '../conversation-history-reader'
+import type { HistoryReaderConnection } from '../conversation-history-reader'
+import type { OrchestrationInjection } from './orchestration-injection'
+import { openCodexThread } from './codex-client-pool'
 import type { CodexHookTrustGrant } from '../codex-hook-trust'
 import type { CodexAppServerClient, CodexNotificationEnvelope } from './codex-app-server'
 import { CodexAppServerResponseError } from './codex-app-server'
@@ -26,8 +28,6 @@ import {
 import {
   codexAccess,
   codexInput,
-  codexThreadParams,
-  codexMcpStatus,
   epochMilliseconds,
   explicitSkillMention,
   type CodexThreadResponse,
@@ -47,14 +47,16 @@ export interface CodexRunDeps {
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => Promise<T>
   getClient: (
     cwd?: string,
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => CodexAppServerClient
   shutdownClient: (client: CodexAppServerClient) => Promise<void>
   scheduleClientShutdown: (client: CodexAppServerClient) => void
@@ -214,7 +216,8 @@ export function createCodexRun(deps: CodexRunDeps) {
           runRequest.codexHookTrust,
           runRequest.mcpExecution,
           runRequest.expectedContinuationKey,
-          runRequest.historyReader
+          runRequest.historyReader,
+          runRequest.orchestration
         )
         activeClient = appServer
         clientActivity.set(appServer, (clientActivity.get(appServer) ?? 0) + 1)
@@ -247,39 +250,16 @@ export function createCodexRun(deps: CodexRunDeps) {
           emitObservedResponse
         }))
 
-        const access = codexAccess(runRequest.permissionMode)
-        // C1: a live session already holds this thread, so the second turn starts on it instead of
-        // asking the Provider to resume it again. A restarted app-server starts empty and resumes once.
-        const loadedHere = runRequest.resume !== undefined && hasLoadedThread(appServer, runRequest.resume)
-        const attach = codexThreadParams({
-          ...(runRequest.resume ? { resume: runRequest.resume } : {}),
-          cwd: runRequest.cwd,
-          ...(runRequest.model ? { modelId: runRequest.model.id } : {}),
-          access
+        const { externalSessionId: openedSessionId, thread } = await openCodexThread({
+          appServer,
+          runRequest,
+          request: (method, params) => request<CodexThreadResponse>(method, params, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader, runRequest.orchestration),
+          onNativeThread,
+          history,
+          hasLoadedThread,
+          noteLoadedThread
         })
-        const thread = loadedHere
-          ? undefined
-          : await request<CodexThreadResponse>(
-              attach.method,
-              attach.params,
-              runRequest.cwd,
-              runRequest.codexHookTrust,
-              runRequest.mcpExecution,
-              runRequest.expectedContinuationKey,
-              runRequest.historyReader
-            )
-        state.externalSessionId = thread ? thread.thread.id : runRequest.resume!
-        // C1: this client now carries a named thread; the pool reports it as the session's native id.
-        noteLoadedThread(appServer, state.externalSessionId)
-        onNativeThread?.(appServer, state.externalSessionId)
-        history.verifySession(state.externalSessionId)
-        if (runRequest.historyReader) {
-          const statuses = codexMcpStatus(await appServer.request('mcpServerStatus/list', { threadId: state.externalSessionId, detail: 'full' }))
-          const reader = statuses.find(server => server.name === HISTORY_READER_SERVER)
-          if (!reader?.toolNames?.includes(HISTORY_READER_TOOL) || reader.status === 'failed' || reader.status === 'needs-auth') {
-            throw new Error('Codex 未确认历史检索工具可用，输入未投递')
-          }
-        }
+        state.externalSessionId = openedSessionId
         // A thread this process already loaded does not answer with its metadata again; the turn
         // itself carries the model and effort it must use.
         state.model = thread ? thread.model : runRequest.model?.id
@@ -327,6 +307,7 @@ export function createCodexRun(deps: CodexRunDeps) {
         history.attempting(text)
         // Notifications can arrive before the turn/start response supplies the native turn ID.
         state.turnStartRequested = true
+        const access = codexAccess(runRequest.permissionMode)
         const turn = await request<CodexTurnResponse>('turn/start', {
           threadId: state.externalSessionId,
           input,
@@ -338,7 +319,7 @@ export function createCodexRun(deps: CodexRunDeps) {
           sandboxPolicy: access.sandboxPolicy,
           ...(runRequest.model ? { model: runRequest.model.id } : {}),
           ...(runRequest.effort ? { effort: runRequest.effort } : {})
-        }, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader)
+        }, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader, runRequest.orchestration)
         state.turnId = turn.turn.id
         if (state.turnId) history.accepted(state.externalSessionId, 'codex_turn_start_response', state.turnId)
         runRequest.emit(newEvent(runRequest.runId, {

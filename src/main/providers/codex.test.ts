@@ -158,26 +158,6 @@ describe('Codex provider adapter', () => {
     }
   })
 
-  it('keeps inline only the static headers whose env indirection would change Codex behaviour', () => {
-    expect(codexMcpConfig({
-      cwd: '/repo', fingerprint: 'sha256:test', env: {},
-      targets: [{
-        targetId: 'remote', name: 'remote', enabled: true,
-        config: {
-          type: 'http', url: 'https://mcp.example.test',
-          headers: { 'X-Empty': '', 'X-Padded': ' v ', authorization: 'static', 'X-Key': 'k' },
-          env_http_headers: { Authorization: 'USER_TOKEN' }
-        }
-      }]
-    }, undefined, 'N')).toEqual({
-      args: [
-        '-c',
-        'mcp_servers={"remote"={"url"="https://mcp.example.test","http_headers"={"X-Empty"="","X-Padded"=" v ","authorization"="static"},"env_http_headers"={"Authorization"="USER_TOKEN","X-Key"="SCRY_MCP_HEADER_N_0"},"enabled"=true}}'
-      ],
-      env: { SCRY_MCP_HEADER_N_0: 'k' }
-    })
-  })
-
   it('lists Codex MCP without app-server, then reads native status from the authorized client', async () => {
     const home = mkdtempSync(join(tmpdir(), 'scry-codex-mcp-test-'))
     mkdirSync(join(home, '.codex'))

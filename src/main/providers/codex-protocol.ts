@@ -126,14 +126,22 @@ export function codexThreadParams(input: {
   cwd?: string
   modelId?: string
   access: ReturnType<typeof codexAccess>
+  /**
+   * W32-B: the session's orchestration server travels in the thread config, so one
+   * app-server can carry several sessions with different credentials. Both shapes take
+   * it: a thread resumed after an app-server restart must still carry the session's
+   * current credential.
+   */
+  threadConfig?: Record<string, unknown>
 }): { method: 'thread/start' | 'thread/resume'; params: Record<string, unknown> } {
   const { approvalPolicy, approvalsReviewer, sandbox } = input.access
   // The thread takes the sandbox as a mode string; only `turn/start` takes a policy object.
   const access = { approvalPolicy, ...(approvalsReviewer ? { approvalsReviewer } : {}), sandbox }
   const shared = { cwd: input.cwd, ...access, ...(input.modelId ? { model: input.modelId } : {}) }
+  const config = input.threadConfig ? { config: input.threadConfig } : {}
   return input.resume
-    ? { method: 'thread/resume', params: { threadId: input.resume, excludeTurns: true, ...shared } }
-    : { method: 'thread/start', params: shared }
+    ? { method: 'thread/resume', params: { threadId: input.resume, excludeTurns: true, ...shared, ...config } }
+    : { method: 'thread/start', params: { ...shared, ...config } }
 }
 
 export function codexAccess(mode: AgentPermissionMode | undefined): {
