@@ -302,11 +302,10 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 | 步骤 | 结果 |
 |---|---|
 | 撤销后不再投递 | **通过**：撤销前后 Y 的 turn 数都是 2 |
-| `scry_session_wait` | **通过**：X 那一轮 trace 里既有 `session_idle` 调用，也有 Y 的标记 `Y_READY_4C1F` |
-| Y 运行中再发 | **没测到**：等 Y 上一轮空闲就 `y-prior did not settle within 300s` |
+| `scry_session_wait` | **通过**：X 那轮 trace 里既有 `session_idle` 调用，也有 Y 的 `Y_READY_4C1F` |
+| Y 运行中再发 | **没测到**：等 Y 的活跃 run 300s 超时 |
 
-更正上一版：wait 之前判失败，是断言绑在 `"timedOut"` 上；trace 只记调用与 read 输出，不记 wait
-回执。改成「已按 `session_idle` 武装 + Y 的文本回来」后通过（job59）。
+更正上一版：wait 之前判失败，是断言绑在 `"timedOut"` 上；trace 不记该回执。
 
-插话那条卡在：agent 投递后 Y 的 `activeRunId` 迟迟不落，等 300s 超时；更早是 `illegal_transition`。
-两种表现都指向「agent 投递后再起用户轮次」这条路，待查。
+读 job59 的库：Y 那条 agent run `dfb124d3` 最终是 **`cancelled`**（`pending_expired`），`active_run_id` 已清空 —— 不是永不结束，而是目标忙时投递在派发前失效。夹具按
+「必须看到活跃 run」去等才超时。上层问题：**目标忙时投递可能整条失效**，插话断言卡在其后。
