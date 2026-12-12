@@ -275,7 +275,7 @@ Y 侧新增 run `02eb893f` 为 `origin=agent, hop=1`，`grant_id` 与授权逐�
 
 job47 那次三个 run `lifecycle=failed`，daemon.log 无错误 → 偶发。
 
-## 1.35 全量门禁（SHA 2a2acf9a）
+## 1.35 全量门禁（c42888a6）
 
 | 门禁 | 结果 |
 |---|---|
@@ -285,8 +285,8 @@ job47 那次三个 run `lifecycle=failed`，daemon.log 无错误 → 偶发。
 | IPC 矩阵 | up to date (205 channels) |
 | test:shell | PASS setup-scry-workspace |
 | design:audit | no findings |
-| 全量 vitest | 1046 files / 7503 tests passed，8 files / 11 tests skipped |
-| 性能门禁 | 2/2 passed，`revision=2a2acf9a` |
+| 全量 vitest | 1046 files / 7505 tests passed，8 files / 11 tests skipped |
+| 性能门禁 | 2/2 passed，`revision=c42888a6` |
 
 dev 三分片的具体失败点（抓失败行，不是只看栈尾）：分片 1 是隐藏 UI 夹具里 `WebAssembly.Module()`
 被 CSP `script-src 'self'` 拦住，随后 `#model-effort .climenu` 超时；分片 2 是 agentMenu 的
