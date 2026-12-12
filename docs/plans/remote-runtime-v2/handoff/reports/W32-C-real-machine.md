@@ -302,10 +302,7 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 | 步骤 | 结果 |
 |---|---|
 | 撤销后不再投递 | **通过**：撤销前后 Y 的 turn 数都是 2 |
-| `scry_session_wait` | **通过**：X 那轮 trace 里既有 `session_idle` 调用，也有 Y 的 `Y_READY_4C1F` |
-| Y 运行中再发 | **没测到**：等 Y 的活跃 run 300s 超时 |
+| `scry_session_wait` | **通过**：trace 有 `session_idle` 调用与 Y 的 `Y_READY_4C1F` |
+| Y 运行中再发 | **未验证**：前提测到了，投递方式没读到 |
 
-更正上一版：wait 之前判失败，是断言绑在 `"timedOut"` 上；trace 不记该回执。
-
-读 job59 的库：Y 那条 agent run `dfb124d3` 最终是 **`cancelled`**（`pending_expired`），`active_run_id` 已清空 —— 不是永不结束，而是目标忙时投递在派发前失效。夹具按
-「必须看到活跃 run」去等才超时。上层问题：**目标忙时投递可能整条失效**，插话断言卡在其后。
+job59 的库里 Y 那条 agent run 是 `cancelled`（`pending_expired`），`active_run_id` 已清空 —— 投递可能在派发前失效。夹具已重排：先在 Y 全新时起慢用户轮次再发，job62 因此走到「Y 在跑」那一支。但 trace 只记调用参数、不记返回体，回显也没进 trace。库里 Y 只有 3 条 run，x-5 无新增 run，故**不是排队**；但其状态未捕获，不能断言插话成功。

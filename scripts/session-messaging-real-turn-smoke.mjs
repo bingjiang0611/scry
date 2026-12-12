@@ -65,39 +65,14 @@ async function exercise(window, workspace) {
         choice: 'session'
       })
       if (!grant.granted) return { stage: 'grant', message: grant.reason || 'grant refused', xKey, yKey }
-      // X's own agent has to make the call; the prompt names the exact arguments.
-      const args = '{"sessionKey":"' + yKey + '","message":"Y_TURN_FROM_X","clientRequestId":"x-2"}'
-      // Send, then wait for Y in the same turn: the wait tool returns on the next change, so it
-      // has to be armed while Y's answer is still on its way.
-      const waitArgs = '{"sessionKey":"' + yKey + '","until":"session_idle","timeoutMs":120000}'
-      await send(
-        x.id,
-        'Call the scry_session_send tool with exactly these arguments: ' + args +
-          '. Then call the scry_session_wait tool with exactly these arguments: ' + waitArgs +
-          '. Then call the scry_session_read tool with {"sessionKey":"' + yKey + '","limit":5}.' +
-          ' Then reply with the wait and read results verbatim.',
-        'x-2'
-      )
-      const xDone = await settle(x.id, 'x-2')
-      // scry_session_wait must hand X what Y already produced. The turn's own trace is the
-      // evidence, so the marker is looked up in the whole turn rather than in the agent's wording.
       const deliverOf = (page) => {
-        const m = /"delivery":"(\w+)"/.exec(JSON.stringify(page))
-        return m ? m[1] : null
+        // The trace keeps tool arguments, not their results, so the agent is asked to echo the value.
+        const m = /\\?"delivery\\?":\\?"(\w+)\\?"/.exec(JSON.stringify(page))
+        if (m) return m[1]
+        const word = /\b(steered|queued|started|immediate)\b/.exec(JSON.stringify(page))
+        return word ? word[1] : null
       }
-      const waitJson = JSON.stringify(xDone)
-      // The wait tool returns session state (timedOut/next), not the message body: it proves it
-      // reached the condition. Y's text is read separately, with scry_session_read.
-      // The turn trace records tool calls and the read output, but not the wait receipt's own
-      // timedOut field, so the assertion is: the wait was armed for Y and the text came back.
-      const waitSawY = waitJson.includes('session_idle') && waitJson.includes('Y_READY_4C1F')
-      const lastTurn = xDone.turns[xDone.turns.length - 1] || {}
-      const waitShape =
-        'items=' + ((lastTurn.history && lastTurn.history.items && lastTurn.history.items.length) || 0) +
-        ' sentArg=' + waitJson.includes('Y_TURN_FROM_X') +
-        ' timedOutFalse=' + waitJson.includes('"timedOut":false') +
-        ' timedOutTrue=' + waitJson.includes('"timedOut":true') +
-        ' yMarker=' + waitJson.includes('Y_READY_4C1F')
+      // Interject first: Y gets a slow user turn while it is still fresh, then X sends.
       // Y busy, X sends again: the delivery must match what the provider can do, never a lie.
       // Best effort and never faked: if the provider or the state machine refuses the second
       // turn, the reason is carried out instead of being turned into a pass.
@@ -117,7 +92,7 @@ async function exercise(window, workspace) {
         yRunningAtSend = preInterject.summary.activeRunId != null
         await send(
           x.id,
-          'Call the scry_session_send tool with {"sessionKey":"' + yKey + '","message":"INTERJECT","clientRequestId":"x-5","mode":"auto"}. Then reply with the tool result verbatim.',
+          'Call the scry_session_send tool with {"sessionKey":"' + yKey + '","message":"INTERJECT","clientRequestId":"x-5","mode":"auto"}. Then reply with exactly the value of the delivery field and nothing else.',
           'x-5'
         )
         const xInterject = await settle(x.id, 'x-5')
@@ -127,6 +102,35 @@ async function exercise(window, workspace) {
       }
       await settle(y.id, 'y-2').catch(() => null)
       const yBefore = await api.read(y.id)
+      // X's own agent has to make the call; the prompt names the exact arguments.
+      const args = '{"sessionKey":"' + yKey + '","message":"Y_TURN_FROM_X","clientRequestId":"x-2"}'
+      // Send, then wait for Y in the same turn: the wait tool returns on the next change, so it
+      // has to be armed while Y's answer is still on its way.
+      const waitArgs = '{"sessionKey":"' + yKey + '","until":"session_idle","timeoutMs":120000}'
+      await send(
+        x.id,
+        'Call the scry_session_send tool with exactly these arguments: ' + args +
+          '. Then call the scry_session_wait tool with exactly these arguments: ' + waitArgs +
+          '. Then call the scry_session_read tool with {"sessionKey":"' + yKey + '","limit":5}.' +
+          ' Then reply with the wait and read results verbatim.',
+        'x-2'
+      )
+      const xDone = await settle(x.id, 'x-2')
+      // scry_session_wait must hand X what Y already produced. The turn's own trace is the
+      // evidence, so the marker is looked up in the whole turn rather than in the agent's wording.
+      const waitJson = JSON.stringify(xDone)
+      // The wait tool returns session state (timedOut/next), not the message body: it proves it
+      // reached the condition. Y's text is read separately, with scry_session_read.
+      // The turn trace records tool calls and the read output, but not the wait receipt's own
+      // timedOut field, so the assertion is: the wait was armed for Y and the text came back.
+      const waitSawY = waitJson.includes('session_idle') && waitJson.includes('Y_READY_4C1F')
+      const lastTurn = xDone.turns[xDone.turns.length - 1] || {}
+      const waitShape =
+        'items=' + ((lastTurn.history && lastTurn.history.items && lastTurn.history.items.length) || 0) +
+        ' sentArg=' + waitJson.includes('Y_TURN_FROM_X') +
+        ' timedOutFalse=' + waitJson.includes('"timedOut":false') +
+        ' timedOutTrue=' + waitJson.includes('"timedOut":true') +
+        ' yMarker=' + waitJson.includes('Y_READY_4C1F')
       // Revoke, then let X try again. The grant gate runs before delivery, so a revoked pair must
       // start no new Y run at all; the assertion below counts Y's agent runs instead of trusting
       // the agent's own wording.
