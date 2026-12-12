@@ -304,11 +304,12 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 | X→Y 投递 | **通过**：`origin=agent`、`author=agent`、`hop=1`、`grant_id` 一致 |
 | 撤销后不再投递 | **通过**：Y 的 turn 数不变 |
 | Y 运行中再发 | **通过**：job76 `delivery=queued`（只收 `steered\|queued`） |
-| `scry_session_wait` | **部分**：回执真实（`timedOut=true next=call_again`）；模型未重试到 `false` |
+| `scry_session_wait` | **部分**：回执真实但 `state=idle` 仍 `timedOut=true`，已满足条件不立即返回 |
 
-修复：`auto` 在 steer `unavailable` 时回落排队（`1f714d463`）。两条断言缺陷已修：投递方式
-从 Codex rollout 读，`started` 不算通过；wait 断言真实回执。
+
 
 ### 最终验收（`88465f612`）
 
 typecheck 0、boundary `192`、IPC 205、`test:shell` 0、`design:audit` 无发现、vitest 1046 文件 / 7506 测试通过、性能 2/2（`revision=88465f612`）。
+
+wait 待确认：目标已 `idle` 仍等满 25 秒才回 `timedOut=true`，只看该字段会当成失败。是否「已满足即返回」属产品语义，需维护者定。

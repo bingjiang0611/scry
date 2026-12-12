@@ -124,6 +124,15 @@ async function exercise(window, workspace) {
         'x-2'
       )
       const xDone = await settle(x.id, 'x-2')
+      // The send/wait/read trio in one turn outlives the 25s wait cap, so the measured wait gets a
+      // turn of its own: it then spans Y's run rather than X's own tool chain.
+      await send(
+        x.id,
+        'Call the scry_session_wait tool with exactly these arguments: ' + waitArgs +
+          '. Then reply with the result verbatim.',
+        'x-2w'
+      )
+      await settle(x.id, 'x-2w')
       // scry_session_wait must hand X what Y already produced. The turn's own trace is the
       // evidence, so the marker is looked up in the whole turn rather than in the agent's wording.
       const waitJson = JSON.stringify(xDone)
