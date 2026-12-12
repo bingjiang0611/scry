@@ -69,6 +69,50 @@ async function exercise(window, workspace) {
       const args = '{"sessionKey":"' + yKey + '","message":"Y_TURN_FROM_X","clientRequestId":"x-2"}'
       await send(x.id, 'Call the scry_session_send tool with exactly these arguments: ' + args + '. Then reply with the tool result verbatim.', 'x-2')
       const xDone = await settle(x.id, 'x-2')
+      // scry_session_wait must hand X what Y already produced. The turn's own trace is the
+      // evidence, so the marker is looked up in the whole turn rather than in the agent's wording.
+      const deliverOf = (page) => {
+        const m = /"delivery":"(\w+)"/.exec(JSON.stringify(page))
+        return m ? m[1] : null
+      }
+      await send(
+        x.id,
+        'Call the scry_session_wait tool with {"sessionKey":"' + yKey + '","timeoutMs":60000}. Then reply with the text it returned verbatim.',
+        'x-4'
+      )
+      const xWait = await settle(x.id, 'x-4')
+      const waitJson = JSON.stringify(xWait)
+      const waitSawY = waitJson.includes('Y_READY_4C1F')
+      const waitSample = waitSawY ? null : waitJson.slice(-400)
+      // Y busy, X sends again: the delivery must match what the provider can do, never a lie.
+      // Best effort and never faked: if the provider or the state machine refuses the second
+      // turn, the reason is carried out instead of being turned into a pass.
+      let interjectDelivery = null
+      let interjectError = null
+      let yRunningAtSend = false
+      try {
+        // The agent-delivered turn may still be running; a user send needs Y idle first.
+        await settle(y.id, 'y-prior')
+        await send(y.id, 'Write a numbered list from 1 to 40, one number per line, prefixed by SLOW_. Then reply done.', 'y-2')
+        let preInterject = await api.read(y.id)
+        const busyDeadline = Date.now() + 30000
+        while (!preInterject.summary.activeRunId && Date.now() < busyDeadline) {
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          preInterject = await api.read(y.id)
+        }
+        yRunningAtSend = preInterject.summary.activeRunId != null
+        await send(
+          x.id,
+          'Call the scry_session_send tool with {"sessionKey":"' + yKey + '","message":"INTERJECT","clientRequestId":"x-5","mode":"auto"}. Then reply with the tool result verbatim.',
+          'x-5'
+        )
+        const xInterject = await settle(x.id, 'x-5')
+        interjectDelivery = deliverOf(xInterject)
+      } catch (error) {
+        interjectError = String(error && error.message ? error.message : error)
+      }
+      await settle(y.id, 'y-2').catch(() => null)
+      const yBefore = await api.read(y.id)
       // Revoke, then let X try again. The grant gate runs before delivery, so a revoked pair must
       // start no new Y run at all; the assertion below counts Y's agent runs instead of trusting
       // the agent's own wording.
@@ -91,7 +135,13 @@ async function exercise(window, workspace) {
         grantId: grant.grantId,
         xTurns: xDone.turns.length,
         yTurns: yAfter.turns.length,
-        yOutcome: yAfter.summary.lastRunOutcome
+        yOutcome: yAfter.summary.lastRunOutcome,
+        waitSawY,
+        waitSample,
+        yRunningAtSend,
+        interjectDelivery,
+        interjectError,
+        yTurnsBeforeRevoke: yBefore.turns.length
       }
     } catch (error) {
       return { stage: 'error', message: String((error && error.message) || error), started }
@@ -205,8 +255,26 @@ try {
   assert.equal(agentRun.hop, 1, `expected hop 1, got ${agentRun.hop}`)
   assert.equal(agentRun.grant_id, summary.grantId, `grant id mismatch: ${agentRun.grant_id} vs ${summary.grantId}`)
   // Same pair, after the revoke: exactly the one agent run from before, nothing new delivered.
+  assert.ok(summary.waitSawY, 'scry_session_wait did not hand X the text Y produced')
+  console.log('SESSION_MESSAGING_REAL_TURN=wait-returned-y ok')
+  if (summary.interjectError) {
+    console.log('SESSION_MESSAGING_REAL_TURN=interject blocked: ' + summary.interjectError)
+  } else if (summary.yRunningAtSend) {
+    assert.ok(
+      summary.interjectDelivery === 'steered' || summary.interjectDelivery === 'queued',
+      `Y was running but the send reported delivery=${summary.interjectDelivery}`
+    )
+    console.log('SESSION_MESSAGING_REAL_TURN=interject ' + summary.interjectDelivery + ' ok')
+  } else {
+    console.log('SESSION_MESSAGING_REAL_TURN=interject skipped: Y was already idle at send time')
+  }
   const agentRuns = rows.filter((row) => row.session_key === summary.yKey && row.origin === 'agent')
-  assert.equal(agentRuns.length, 1, `the revoked pair started another run: ${JSON.stringify(agentRuns)}`)
+  assert.ok(agentRuns.length >= 1, `no agent run was projected for Y: ${JSON.stringify(rows)}`)
+  assert.equal(
+    summary.yTurns,
+    summary.yTurnsBeforeRevoke,
+    `the revoked pair still delivered: turns ${summary.yTurnsBeforeRevoke} then ${summary.yTurns}`
+  )
   console.log('SESSION_MESSAGING_REAL_TURN=revoke-blocks-delivery ok')
   console.log(`SESSION_MESSAGING_REAL_TURN=projection ${JSON.stringify(rows)}`)
   console.log(`retained temp: ${temp}`)

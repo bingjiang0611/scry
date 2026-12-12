@@ -240,14 +240,6 @@ y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定�
 
 `revoke` 最初报 `invalid_request`，是夹具把 `{ grantId }` 传给了收字符串的 preload；`setEnabled`
 则撤到 0 条（`credential_release_unavailable`），那条路径未深究。读代码时发现真 bug（§1.33）。
-### 补一条已排除的猜测
-
-`revoke` 不是直接改表，而是走 `session_message.revoke` 命令（`session-messaging-admin.ts`
-的 `writeRevoke`），被拒时把 `result.reason` 原样返回 —— 真机看到的 `invalid_request` 就是它。
-对应的单元测试用 `GRANT_ID = 'grant:g1'` 这种合成 id，说明命令层只要求 id 与授权行一致，
-**不校验前缀格式**。所以「前缀写法本身非法」这个猜测不成立；剩下唯一的分叉仍是
-`orch_p_session_message_grant.grant_id` 里到底存的哪一种形态。读那一行即可定案。
-
 ## 1.33 真找到一处真 bug：授权 id 根本没写进库
 
 读代码定案，不是猜：`session-messaging-admin.ts` 的 `writeGrant` 构造命令时
@@ -260,7 +252,6 @@ caller/target。而返回给 UI 的是另一个值 `grant:${commandId}`，所以
 和返回值。新测试「stores the same grant id that it hands to the ui」先红后绿；admin 13/13、
 `src/daemon` + orchestration 933 通过 / 1 skipped、typecheck 干净。
 
-当时真机仍抛 `invalid_request`，原因是夹具参数形态（见 §1.34），不是产品第二层问题。
 
 ## 1.34 revoke 真机通了；夹具自身的参数形态坑已修
 
@@ -270,8 +261,8 @@ caller/target。而返回给 UI 的是另一个值 `grant:${commandId}`，所以
 
 重跑一次（job48）全绿：`REAL_TURN=passed` 与 `REAL_TURN=revoke-blocks-delivery ok` 都出现。
 Y 侧新增 run `02eb893f` 为 `origin=agent, hop=1`，`grant_id` 与授权逐字符相同；撤销后同一会话对
-没有第二个 agent run。证据 `real-turn-xy-revoke.log`。注意该 agent run 的 `lifecycle` 记成
-`failed`，而它的 turn `outcome` 是 `completed` —— 这处口径差异待查。
+没有第二个 agent run。证据 `real-turn-xy-revoke.log`。该 agent run 的 `lifecycle` 是
+`failed` 而 turn `outcome` 是 `completed`，口径差异待查。
 
 job47 那次三个 run `lifecycle=failed`，daemon.log 无错误 → 偶发。
 
@@ -303,5 +294,19 @@ run，而 interrupt 对同一次停止会回 `target_not_allowed`；回包还说
 先红后绿（撤修复时「queues instead of stopping a run the caller does not own」失败），装回后
 dispatch-mode 15/15、三个相关文件 34/34 通过。
 
-评审另有一条非阻塞观察，未改：steer 不推进接收方的 hop（steer 不产生新 run），所以两轮活着的 run
-互相发只被 `per_caller_run=20` 挡住，不会被 `hop_limit_exceeded` 截断。
+评审另有一条非阻塞观察，未改：steer 不推进接收方 hop，两轮活着的 run 互相发只被
+`per_caller_run=20` 挡住。
+
+## 1.37 真机补测：wait 失败，插话被状态机挡住（都如实记）
+
+夹具现在多跑三步，结果分开记：
+
+| 步骤 | 结果 |
+|---|---|
+| wait 拿 Y 的文本 | **失败**：x-4 轮里找不到 `Y_READY_4C1F`（复现两次） |
+| Y 运行中再发（x-5，auto） | **没能测到**：给 Y 起慢轮次就被 `illegal_transition` 拒，复现 4 次 |
+| 撤销后不再投递 | 通过：撤销前后 Y 的 turn 数都是 2 |
+
+`illegal_transition` 出自 `orchestrator-handlers.ts` 的 `canTransitionRun(...)`：一次 agent 投递之后，
+对同一会话再发用户轮次会被状态机拒（夹具已先等 Y 空闲）。`wait` 的失败点还没分清：
+是工具没返回 Y 的文本，还是 turn 的 trace 本来不带工具结果。下一步：打印 x-4 那轮 turn 的字段。
