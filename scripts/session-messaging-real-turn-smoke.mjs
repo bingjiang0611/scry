@@ -124,15 +124,6 @@ async function exercise(window, workspace) {
         'x-2'
       )
       const xDone = await settle(x.id, 'x-2')
-      // The send/wait/read trio in one turn outlives the 25s wait cap, so the measured wait gets a
-      // turn of its own: it then spans Y's run rather than X's own tool chain.
-      await send(
-        x.id,
-        'Call the scry_session_wait tool with exactly these arguments: ' + waitArgs +
-          '. Then reply with the result verbatim.',
-        'x-2w'
-      )
-      await settle(x.id, 'x-2w')
       // scry_session_wait must hand X what Y already produced. The turn's own trace is the
       // evidence, so the marker is looked up in the whole turn rather than in the agent's wording.
       const waitJson = JSON.stringify(xDone)
@@ -189,8 +180,8 @@ async function exercise(window, workspace) {
 }
 
 /** The provider rollout records the MCP call with its result, which the turn trace omits. */
-async function rolloutTool(userData, tool, requestId) {
-  let found = null
+async function rolloutTool(userData, tool, requestId, all = false) {
+  const found = []
   const fs = await import('node:fs/promises')
   const path = await import('node:path')
   const walk = async (dir) => {
@@ -213,10 +204,10 @@ async function rolloutTool(userData, tool, requestId) {
       if (!item || item.type !== 'McpToolCall' || item.tool !== tool) continue
       const raw = item.result && item.result.content && item.result.content[0] && item.result.content[0].text
       if (!raw) continue
-      try { found = JSON.parse(raw) } catch { /* keep looking */ }
+      try { found.push(JSON.parse(raw)) } catch { /* keep looking */ }
     }
   }
-  return found
+  return all ? found : (found.length ? found[found.length - 1] : null)
 }
 
 try {
@@ -321,21 +312,23 @@ try {
   assert.equal(agentRun.hop, 1, `expected hop 1, got ${agentRun.hop}`)
   assert.equal(agentRun.grant_id, summary.grantId, `grant id mismatch: ${agentRun.grant_id} vs ${summary.grantId}`)
   // Same pair, after the revoke: exactly the one agent run from before, nothing new delivered.
-  const waitReceipt = await rolloutTool(userData, 'scry_session_wait')
-  // A real receipt is the point: `timedOut` with `call_again` is the tool's own retry protocol, and
-  // a settled receipt means the wait returned on the change. The rollout does not always record the
-  // entry, so its absence is reported as `not-captured` instead of being read either way.
-  if (waitReceipt) {
-    assert.ok(
-      waitReceipt.timedOut === false || waitReceipt.next === 'call_again',
-      'scry_session_wait gave no usable receipt: ' + JSON.stringify(waitReceipt)
-    )
-    console.log(
-      'SESSION_MESSAGING_REAL_TURN=wait-receipt timedOut=' + waitReceipt.timedOut +
-      ' next=' + String(waitReceipt.next) + ' state=' + String(waitReceipt.state)
-    )
-  } else {
+  const waitReceipts = (await rolloutTool(userData, 'scry_session_wait', undefined, true)) || []
+  // `wait` returns on the session's next change; `timedOut` plus `call_again` is its own retry
+  // protocol when the budget runs out first. One run has to show the edge, or the wait path is
+  // unproven; an empty list means the rollout did not record the entries at all.
+  const settledWait = waitReceipts.find((receipt) => receipt && receipt.timedOut === false)
+  if (waitReceipts.length === 0) {
     console.log('SESSION_MESSAGING_REAL_TURN=wait-receipt not-captured')
+  } else {
+    console.log(
+      'SESSION_MESSAGING_REAL_TURN=wait-receipt settled=' + Boolean(settledWait) +
+      ' count=' + waitReceipts.length +
+      ' states=' + JSON.stringify(waitReceipts.map((receipt) => receipt && receipt.state))
+    )
+    assert.ok(
+      settledWait,
+      'scry_session_wait never returned on a change: ' + JSON.stringify(waitReceipts).slice(0, 240)
+    )
   }
   // `waitSawY` only looked for words the prompt already supplied, so it could not tell a settled
   // wait from a timed-out one; it is logged as shape only.
