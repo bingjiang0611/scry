@@ -297,16 +297,14 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 评审另有一条非阻塞观察，未改：steer 不推进接收方 hop，两轮活着的 run 互相发只被
 `per_caller_run=20` 挡住。
 
-## 1.37 真机补测：wait 失败，插话被状态机挡住（都如实记）
-
-夹具现在多跑三步，结果分开记：
+## 1.37 真机补测：wait 未取到证据，插话被状态机挡住
 
 | 步骤 | 结果 |
 |---|---|
-| wait 拿 Y 的文本 | **失败**：x-4 轮里找不到 `Y_READY_4C1F`（复现两次） |
-| Y 运行中再发（x-5，auto） | **没能测到**：给 Y 起慢轮次就被 `illegal_transition` 拒，复现 4 次 |
-| 撤销后不再投递 | 通过：撤销前后 Y 的 turn 数都是 2 |
+| 撤销后不再投递 | **通过**：撤销前后 Y 的 turn 数都是 2 |
+| `scry_session_wait` | **未通过**：X 那轮 trace 有 36 条，既无 `"timedOut":false` 也无 `Y_READY_4C1F` |
+| Y 运行中再发（auto） | **没能测到**：给 Y 起慢轮次即被 `illegal_transition` 拒，复现 4 次 |
 
-`illegal_transition` 出自 `orchestrator-handlers.ts` 的 `canTransitionRun(...)`：一次 agent 投递之后，
-对同一会话再发用户轮次会被状态机拒（夹具已先等 Y 空闲）。`wait` 的失败点还没分清：
-是工具没返回 Y 的文本，还是 turn 的 trace 本来不带工具结果。下一步：打印 x-4 那轮 turn 的字段。
+wait 返回会话状态 `{...state, timedOut, next}` 而非正文，且要求「等到下一次变化」，所以已把它与发送
+放进同一轮。仍取不到 `timedOut:false`，剩两种可能：wait 超时，或 turn 的 trace 不记工具返回；下一步
+多打三个标记即可分开。`illegal_transition` 出自 `orchestrator-handlers.ts` 的 `canTransitionRun(...)`。

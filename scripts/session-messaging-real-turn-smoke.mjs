@@ -67,7 +67,17 @@ async function exercise(window, workspace) {
       if (!grant.granted) return { stage: 'grant', message: grant.reason || 'grant refused', xKey, yKey }
       // X's own agent has to make the call; the prompt names the exact arguments.
       const args = '{"sessionKey":"' + yKey + '","message":"Y_TURN_FROM_X","clientRequestId":"x-2"}'
-      await send(x.id, 'Call the scry_session_send tool with exactly these arguments: ' + args + '. Then reply with the tool result verbatim.', 'x-2')
+      // Send, then wait for Y in the same turn: the wait tool returns on the next change, so it
+      // has to be armed while Y's answer is still on its way.
+      const waitArgs = '{"sessionKey":"' + yKey + '","until":"session_idle","timeoutMs":120000}'
+      await send(
+        x.id,
+        'Call the scry_session_send tool with exactly these arguments: ' + args +
+          '. Then call the scry_session_wait tool with exactly these arguments: ' + waitArgs +
+          '. Then call the scry_session_read tool with {"sessionKey":"' + yKey + '","limit":5}.' +
+          ' Then reply with the wait and read results verbatim.',
+        'x-2'
+      )
       const xDone = await settle(x.id, 'x-2')
       // scry_session_wait must hand X what Y already produced. The turn's own trace is the
       // evidence, so the marker is looked up in the whole turn rather than in the agent's wording.
@@ -75,15 +85,14 @@ async function exercise(window, workspace) {
         const m = /"delivery":"(\w+)"/.exec(JSON.stringify(page))
         return m ? m[1] : null
       }
-      await send(
-        x.id,
-        'Call the scry_session_wait tool with {"sessionKey":"' + yKey + '","timeoutMs":60000}. Then reply with the text it returned verbatim.',
-        'x-4'
-      )
-      const xWait = await settle(x.id, 'x-4')
-      const waitJson = JSON.stringify(xWait)
-      const waitSawY = waitJson.includes('Y_READY_4C1F')
-      const waitSample = waitSawY ? null : waitJson.slice(-400)
+      const waitJson = JSON.stringify(xDone)
+      // The wait tool returns session state (timedOut/next), not the message body: it proves it
+      // reached the condition. Y's text is read separately, with scry_session_read.
+      const waitSawY = waitJson.includes('"timedOut":false') && waitJson.includes('Y_READY_4C1F')
+      const lastTurn = xDone.turns[xDone.turns.length - 1] || {}
+      const waitShape =
+        'page[' + Object.keys(xDone).join(',') + '] turn[' + Object.keys(lastTurn).join(',') + ']' +
+        ' items=' + ((lastTurn.history && lastTurn.history.items && lastTurn.history.items.length) || 0)
       // Y busy, X sends again: the delivery must match what the provider can do, never a lie.
       // Best effort and never faked: if the provider or the state machine refuses the second
       // turn, the reason is carried out instead of being turned into a pass.
@@ -137,7 +146,7 @@ async function exercise(window, workspace) {
         yTurns: yAfter.turns.length,
         yOutcome: yAfter.summary.lastRunOutcome,
         waitSawY,
-        waitSample,
+        waitShape,
         yRunningAtSend,
         interjectDelivery,
         interjectError,
@@ -255,7 +264,7 @@ try {
   assert.equal(agentRun.hop, 1, `expected hop 1, got ${agentRun.hop}`)
   assert.equal(agentRun.grant_id, summary.grantId, `grant id mismatch: ${agentRun.grant_id} vs ${summary.grantId}`)
   // Same pair, after the revoke: exactly the one agent run from before, nothing new delivered.
-  assert.ok(summary.waitSawY, 'scry_session_wait did not hand X the text Y produced')
+  assert.ok(summary.waitSawY, 'scry_session_wait/read did not reach Y: ' + String(summary.waitShape))
   console.log('SESSION_MESSAGING_REAL_TURN=wait-returned-y ok')
   if (summary.interjectError) {
     console.log('SESSION_MESSAGING_REAL_TURN=interject blocked: ' + summary.interjectError)
