@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../../host-runtime/orchestration/event-sink'
 import { startDaemonInjectionService, type DaemonInjectionService } from './injection-service'
-import type { SessionMessagingAuthority, SessionRunSteerPort } from './session-messaging-wiring'
+import { sessionAuthorityFrom } from './session-messaging-wiring'
 import type { AgentSteerResult } from '../../shared/runtime'
 
 /**
@@ -24,6 +24,7 @@ const steered: { messageId: string; prompt: string }[] = []
 const stopped: string[] = []
 let steerAnswer: AgentSteerResult = { status: 'accepted', providerTurnId: 'turn-1' }
 let steerAvailable = true
+let abortAnswer = true
 
 function exec(type: string, commandId: string, payload: Record<string, unknown>): void {
   const result = sink.execute({
@@ -38,21 +39,26 @@ function exec(type: string, commandId: string, payload: Record<string, unknown>)
   expect(result.kind, `${type} ${commandId}: ${result.kind === 'rejected' ? result.reason : ''}`).toBe('accepted')
 }
 
-const steerPort: SessionRunSteerPort = {
-  steer: async (input) => {
-    steered.push({ messageId: input.messageId, prompt: input.prompt })
-    return steerAnswer
-  },
-  steerSupported: () => steerAvailable
-}
-
-const authority = (): SessionMessagingAuthority => ({
-  sink,
-  subscribeHub: { commitSeq: 0, waitForWake: async () => undefined },
-  liveRun: (runId) => (runId === 'run-b' ? steerPort : undefined),
+const authority = sessionAuthorityFrom({
+  orchestration: () => ({ sink, subscribeHub: { commitSeq: 0, waitForWake: async () => undefined } }),
+  // The live registry knows only the App id; the fake has no entry for a ledger id.
+  runs: () => ({
+    get: (runId) =>
+      runId === 'run-b'
+        ? {
+            state: { items: [{ steerCapability: { status: steerAvailable ? 'available' : 'unavailable' } }] },
+            control: {
+              steer: async (input) => {
+                steered.push({ messageId: input.messageId, prompt: input.prompt })
+                return steerAnswer
+              }
+            }
+          }
+        : undefined
+  }),
   requestRunStop: (runId) => {
     stopped.push(runId)
-    return true
+    return abortAnswer
   }
 })
 
@@ -87,6 +93,11 @@ beforeAll(() => {
   exec('session.create', 'sess-a', { sessionKey: 'sess-a', provider: 'codex', profile: null, cwd: '/w' })
   exec('session.create', 'sess-b', { sessionKey: 'sess-b', provider: 'codex', profile: null, cwd: '/w' })
   exec('session.create', 'sess-c', { sessionKey: 'sess-c', provider: 'codex', profile: null, cwd: '/w' })
+  // D and E carry two different run id spaces, the way a ledger-started run does: the projection
+  // keys the run by the ledger id while the App (and `agent-caller`) names it by the trace id.
+  exec('session.create', 'sess-d', { sessionKey: 'sess-d', provider: 'codex', profile: null, cwd: '/w' })
+  exec('session.create', 'sess-e', { sessionKey: 'sess-e', provider: 'codex', profile: null, cwd: '/w' })
+  exec('session_message.grant', 'g-de', { callerSessionKey: 'sess-d', targetSessionKey: 'sess-e' })
   exec('session_message.grant', 'g-ab', { callerSessionKey: 'sess-a', targetSessionKey: 'sess-b' })
   // C may message B too, but it did not start B's turn: that is the case the ownership rule decides.
   exec('session_message.grant', 'g-cb', { callerSessionKey: 'sess-c', targetSessionKey: 'sess-b' })
@@ -121,6 +132,30 @@ beforeAll(() => {
     hop: 1,
     promptPreview: 'from a'
   })
+  exec('run.submit', 'submit-d', {
+    runId: 'ledger-d',
+    sessionKey: 'sess-d',
+    provider: 'codex',
+    profile: null,
+    cwd: '/w',
+    claimMode: 'immediate',
+    promptPreview: 'd'
+  })
+  exec('run.submit', 'submit-e', {
+    runId: 'ledger-e',
+    sessionKey: 'sess-e',
+    provider: 'codex',
+    profile: null,
+    cwd: '/w',
+    claimMode: 'immediate',
+    origin: 'agent',
+    parentRunId: 'ledger-d',
+    hop: 1,
+    promptPreview: 'from d'
+  })
+  // The App binds its trace id to the ledger run; `agent-caller` names the caller by that id.
+  sink.handle.db.prepare("UPDATE orch_p_run SET app_run_id = 'trace-d' WHERE run_id = 'ledger-d'").run()
+  sink.handle.db.prepare("UPDATE orch_p_run SET app_run_id = 'trace-e' WHERE run_id = 'ledger-e'").run()
 })
 
 afterAll(async () => {
@@ -157,5 +192,31 @@ describe('session run-control', () => {
     expect(String(reply.code)).toBe('target_not_allowed')
     // Nothing new was asked of run-control: the refusal happened before any stop was issued.
     expect(stopped.slice(before)).toEqual([])
+  })
+
+  it('reaches the live run when the ledger id differs from the App id the caller carries', async () => {
+    // `agent-caller` names the caller by the App id (`trace-d`), the projection keys the chain by
+    // `ledger-*`. Both the ownership walk and the stop have to cross that boundary.
+    const d = await sessionFor('sess-d', 'psess-d-ledger')
+    const before = stopped.length
+    const reply = await call(d.url, d.credential, 'scry_session_interrupt', { sessionKey: 'sess-e', scope: 'run' })
+    expect(reply, JSON.stringify(reply)).toMatchObject({ status: 'interrupt_requested', runId: 'ledger-e' })
+    expect(stopped.slice(before)).toEqual(['trace-e'])
+  })
+
+  it('does not claim an interrupt when the live abort did not happen', async () => {
+    abortAnswer = false
+    try {
+      const d = await sessionFor('sess-d', 'psess-d-noabort')
+      const before = stopped.length
+      const reply = await call(d.url, d.credential, 'scry_session_interrupt', { sessionKey: 'sess-e', scope: 'run' })
+      // The stop was attempted against the live registry, and it answered no: nothing was stopped.
+      expect(stopped.slice(before)).toEqual(['trace-e'])
+      expect(reply.status, JSON.stringify(reply)).toBeUndefined()
+      expect(String(reply.code)).toBe('invalid_request')
+      expect(String(reply.message)).toContain('没有真正停止')
+    } finally {
+      abortAnswer = true
+    }
   })
 })

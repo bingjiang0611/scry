@@ -112,8 +112,10 @@ const agentActor = (caller: { providerSessionKey: string }): string => `agent:${
 function startsChainThatReaches(sink: EventSink, runId: string, callerRunId: string): boolean {
   let current: string | null = runId
   for (let depth = 0; depth <= SESSION_MESSAGING_LIMITS.maxHop && current; depth += 1) {
-    if (current === callerRunId) return true
-    current = sink.getRun(current)?.parentRunId ?? null
+    const row = sink.getRun(current)
+    // The caller is named by the App/trace id, the walk by the ledger id, so match either.
+    if (current === callerRunId || row?.appRunId === callerRunId) return true
+    current = row?.parentRunId ?? null
   }
   return false
 }
@@ -156,6 +158,9 @@ function interruptWithRunControl(
   }
   const cancelledRunIds: string[] = []
   for (const row of owned) {
+    // A ledger write alone does not stop anything: the Provider turn ends only through the live
+    // registry, so a run that never aborts must not be reported as interrupted.
+    let aborted = false
     const stopped = stopRunWithSink({
       sink,
       actor: agentActor(input.caller),
@@ -165,16 +170,19 @@ function interruptWithRunControl(
         grantScope: 'local',
         runId: row.runId,
         ...(input.reason ? { reason: input.reason } : {}),
-        abortLive: () => authority.requestRunStop?.(row.runId) ?? false
+        abortLive: () => {
+          aborted = authority.requestRunStop?.(row.runId) ?? false
+          return aborted
+        }
       }
     })
-    if (stopped.status !== 'not_running') cancelledRunIds.push(row.runId)
+    if (stopped.status !== 'not_running' && aborted) cancelledRunIds.push(row.runId)
   }
   if (cancelledRunIds.length === 0) {
     return {
       status: 'rejected',
       code: 'invalid_request',
-      message: `运行 ${owned.map((row) => row.runId).join(', ')} 已经不在运行，没有发出停止请求`
+      message: `运行 ${owned.map((row) => row.runId).join(', ')} 没有真正停止：活跃运行里没有它`
     }
   }
   return {
@@ -209,11 +217,13 @@ export function sessionAuthorityFrom(source: DaemonRunControlSource): () => Sess
   return () => {
     const orchestration = source.orchestration()
     if (!orchestration) return undefined
+    /** The live pipeline keys runs by the App/trace id; a projection row carries it as `appRunId`. */
+    const liveId = (runId: string): string => orchestration.sink.getRun(runId)?.appRunId ?? runId
     return {
       sink: orchestration.sink,
       subscribeHub: orchestration.subscribeHub,
       liveRun: (runId) => {
-        const live = source.runs().get(runId)
+        const live = source.runs().get(runId) ?? source.runs().get(liveId(runId))
         if (!live) return undefined
         const capability = [...live.state.items]
           .reverse()
@@ -224,7 +234,7 @@ export function sessionAuthorityFrom(source: DaemonRunControlSource): () => Sess
           steerSupported: () => capability?.status === 'available'
         }
       },
-      requestRunStop: source.requestRunStop
+      requestRunStop: (runId) => source.requestRunStop(liveId(runId))
     }
   }
 }
