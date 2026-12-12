@@ -281,10 +281,7 @@ caller/target。而返回给 UI 的是另一个值 `grant:${commandId}`，所以
 `grantId`，UI 拿到 `grant:session-message:grant:s1:s2:1700000000000`），`session-messaging-admin.test.ts`
 13/13 绿，`src/daemon` + `src/host-runtime/orchestration` 933 通过 / 1 skipped，typecheck 干净。
 
-**但真机仍然抛 `invalid_request`**（job46，`sessionMessaging:revoke`）。所以还有第二层原因没找到。
-已排除：preload 传的是 `{ grantId }` 对象；`string()` 只要求非空且 ≤512（实际 id 114 字符）；
-main 侧没有额外的 revoke 校验（只有转发表）；`setEnabled` 走同一张转发表能正常拿到结果。
-下一步要拿这个异常的栈或 daemon 侧日志定位，别再从 id 形态上猜。
+当时真机仍抛 `invalid_request`，原因是夹具参数形态（见 §1.34），不是产品第二层问题。
 
 ## 1.34 revoke 真机通了；夹具自身的参数形态坑已修
 
@@ -294,7 +291,6 @@ main 侧没有额外的 revoke 校验（只有转发表）；`setEnabled` 走同
 `grant:session-message:grant:71c95099…:1797068455184` 且 `revoked_at` 已写入 —— 之前存的是
 `"undefined"`，revoke 永远匹配不上。
 
-这一轮（job47）没能同时断言 hop：四个 run 里 y-1、x-1、x-2 全部
-`lifecycle=failed / outcome=failed`，连「Reply with exactly: X_READY」都失败，只有 x-3 settled。
-daemon.log 里只有正常的 `daemon.mcp-call` 行，没有错误 —— 失败在 Provider 侧，不在接线。
-这和 §1.31 记的「首轮偶发失败」是同一现象。重跑一次即可，不需要改代码。
+这一轮（job47）没能同时断言 hop：y-1、x-1、x-2 全部 `lifecycle=failed`，连「Reply with
+exactly: X_READY」都失败，只有 x-3 settled。daemon.log 只有正常的 `daemon.mcp-call` 行，无错误 ——
+失败在 Provider 侧，不在接线（同 §1.31 的偶发）。重跑一次即可，无需改代码。
