@@ -69,6 +69,19 @@ async function exercise(window, workspace) {
       const args = '{"sessionKey":"' + yKey + '","message":"Y_TURN_FROM_X","clientRequestId":"x-2"}'
       await send(x.id, 'Call the scry_session_send tool with exactly these arguments: ' + args + '. Then reply with the tool result verbatim.', 'x-2')
       const xDone = await settle(x.id, 'x-2')
+      // Revoke, then let X try again. The grant gate runs before delivery, so a revoked pair must
+      // start no new Y run at all; the assertion below counts Y's agent runs instead of trusting
+      // the agent's own wording.
+      const disabled = await scry.sessionMessagingSetEnabled({ sessionKey: yKey, enabled: false })
+      if (!(disabled.revokedGrants >= 1)) {
+        return { stage: 'revoke', message: 'no grant was revoked: ' + JSON.stringify(disabled), xKey, yKey, grantId: grant.grantId }
+      }
+      await send(
+        x.id,
+        'Call the scry_session_send tool with {"sessionKey":"' + yKey + '","message":"AFTER_REVOKE","clientRequestId":"x-3"}. If it is rejected, reply with the rejection code.',
+        'x-3'
+      )
+      await settle(x.id, 'x-3')
       const yAfter = await api.read(y.id)
       return {
         stage: 'done',
@@ -191,6 +204,10 @@ try {
   db.close()
   assert.equal(agentRun.hop, 1, `expected hop 1, got ${agentRun.hop}`)
   assert.equal(agentRun.grant_id, summary.grantId, `grant id mismatch: ${agentRun.grant_id} vs ${summary.grantId}`)
+  // Same pair, after the revoke: exactly the one agent run from before, nothing new delivered.
+  const agentRuns = rows.filter((row) => row.session_key === summary.yKey && row.origin === 'agent')
+  assert.equal(agentRuns.length, 1, `the revoked pair started another run: ${JSON.stringify(agentRuns)}`)
+  console.log('SESSION_MESSAGING_REAL_TURN=revoke-blocks-delivery ok')
   console.log(`SESSION_MESSAGING_REAL_TURN=projection ${JSON.stringify(rows)}`)
   console.log(`retained temp: ${temp}`)
 } catch (error) {

@@ -235,3 +235,21 @@ y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定�
 
 **仍未做**：撤销授权后再发被拒、`scry_session_wait` 等到 Y 的结果、Y 运行中再发时的插话/排队。
 这三条仍在 §1.29 的待办里。
+
+## 1.32 撤销授权这一步：两条路都被挡住，未完成（如实记录）
+
+想证明「撤销授权后再发被拒」，两条入口都试过了：
+
+| 入口 | 结果 |
+|---|---|
+| `sessionMessagingRevoke({ grantId })`，`grantId` 取 `grantDecision` 的返回值 | 主进程返回 `invalid_request` |
+| `sessionMessagingSetEnabled({ sessionKey: yKey, enabled: false })` | `{"enabled":false,"revokedGrants":0,"revokedCredentials":0,"reason":"credential_release_unavailable"}` |
+
+也就是说：用 `grantDecision` 返回的那个 id（格式
+`grant:session-message:grant:<caller>:<target>:<ts>`）去 revoke 不被接受；而按会话停用也没撤掉任何
+授权，理由写的是 `credential_release_unavailable`。**我没有继续猜**，也没有用「没出现新 run」这种
+弱证据冒充「被拒」。下一步应先 `sessionMessagingGrants(yKey)` 看授权列表里真正的 id 形状，
+再决定是夹具取错 id 还是 revoke 入口的产品缺陷。
+
+夹具现状：`scripts/session-messaging-real-turn-smoke.mjs` 已经会走到撤销这一步，并在这里**失败退出**，
+不跳过、不伪装通过。`scry_session_wait` 与「运行中再发→插话/排队」两条仍未做。
