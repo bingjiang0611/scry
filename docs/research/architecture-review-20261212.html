@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Scry · 会话与运行的四处架构改进</title>
+<script async src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+import mermaid from 'https://unpkg.com/mermaid@11.17.2/dist/mermaid.esm.min.mjs'
+mermaid.initialize({startOnLoad:false,suppressErrorRendering:true,theme:'base',securityLevel:'strict',fontFamily:'system-ui, sans-serif',themeVariables:{primaryColor:'#ffffff',primaryTextColor:'#18342f',primaryBorderColor:'#91a5a0',lineColor:'#617872',fontSize:'15px'},flowchart:{htmlLabels:false,nodeSpacing:18,rankSpacing:26,padding:9,curve:'linear'}})
+await mermaid.run({querySelector:'.mermaid',suppressErrors:true})
+</script>
+<style>
+:root{color-scheme:light;--paper:#f6f6f1;--ink:#142e2b;--dim:#536764;--hair:#d6dfd9;--accent:#06694f;--mint:#e1f4eb;--red:#b43729;--warn:#fff0ec;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}
+html{scroll-padding-top:20px}
+html body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+h1,h2,p,figure,pre,ul{margin:0}a{color:inherit}b,strong{font-weight:650}
+main{max-width:1100px;margin:auto;padding:38px 32px 60px}
+header{margin-bottom:20px}
+.mast,.line,.badges,nav,.key,.tiny,.foot{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.mast,.line,.foot{justify-content:space-between}
+.mast{border-bottom:1px solid #a7b8b0;padding-bottom:12px}
+.mono,code,.tiny,.eyebrow,.mast,.num,.pill,figcaption,.key{font:12px/1.55 var(--mono)}
+.mast,.tiny,.key{color:var(--dim)}
+.eyebrow,.num{letter-spacing:.11em;color:var(--accent);font-weight:700}
+.brand{font:700 21px/1 Georgia,serif;color:var(--ink)}
+.brand:before{content:'◈';color:var(--accent);margin-right:8px}
+header h1,.line h2,footer h2{letter-spacing:-.025em;font-weight:680;text-wrap:balance}
+header h1{font-size:clamp(28px,4.7vw,44px);line-height:1.22;margin:25px 0 16px}
+nav{gap:7px 23px;margin:16px 0}
+nav a,.foot a{font-size:14px;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px;text-decoration-color:#9db4ac}
+nav a:hover,.foot a:hover{color:var(--accent)}
+nav span{font:12px var(--mono);color:var(--accent);margin-right:7px}
+.key{gap:9px 18px}
+.key span{display:flex;align-items:center;gap:6px}
+.key i{width:17px;height:11px;border:1px solid #869e97;background:white;border-radius:2px}
+.key i.dark{background:var(--ink);border:2px solid var(--ink)}
+.key i.dash{height:0;border:0;border-top:1px dashed #647b73}
+.key em{font:18px/1 var(--mono);color:var(--red)}
+article,footer{border:1px solid var(--hair);border-radius:16px;background:white;margin-bottom:25px;padding:28px 31px;scroll-margin-top:12px}
+.line{gap:6px 16px}
+.line h2,footer h2{font-size:clamp(21px,2.6vw,28px);line-height:1.4}
+.num{margin-right:12px;vertical-align:middle;font-size:16px}
+.badges{gap:6px}
+.pill{padding:4px 9px;background:#f0f3f1;color:#405651;border-radius:5px;font-size:11px}
+.pill.strong{background:var(--mint);color:#00543b;font-weight:700}
+.pill.worth{background:#fff1d4;color:#824906;font-weight:700}
+.problem{margin:12px 0 17px;font-size:16px}
+.compare,.files,.wins{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.compare figure{padding:16px 19px;background:#fafaf8;border:1px solid #e1e5e2;border-radius:11px;display:flex;flex-direction:column;min-width:0}
+figure.after{background:#f2f8f5;border-color:#cce3d9}
+figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#52625f;margin-bottom:12px}
+figcaption b{letter-spacing:.08em;font-size:12px}
+.after figcaption b{color:var(--accent)}
+.diagram{display:flex;flex-direction:column;justify-content:center;gap:9px;flex:1;min-height:198px;text-align:center;font-size:14px}
+.box,.deep,.seam,.bad,.good{border-radius:7px;padding:9px 10px}
+.box{background:white;border:1px solid #acbdb6}
+.deep{background:var(--ink);color:#fff;border:3px solid var(--ink);font-weight:650}
+.deep small{display:block;color:#c2e6d6;font-weight:400;margin-top:4px;font-size:12px}
+.seam{border:1px dashed #92a9a1}
+.bad,.good{font-weight:600}
+.bad,.leak{background:var(--warn);color:var(--red)}
+.good{background:var(--mint);color:var(--accent)}
+.dual,.tri{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tri{grid-template-columns:repeat(3,minmax(0,1fr))}
+.strip{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.strip code{font-size:13px;font-weight:600}
+.leak{padding:3px 7px;border-radius:4px}
+.axis{font:12px/1.4 var(--mono);color:var(--dim);letter-spacing:.02em}
+.axis.red{color:var(--red)}
+.big{font:650 25px/1.25 var(--mono);display:block}
+.after .big{color:#b7f4d6}
+.note{color:var(--dim);font-size:13px;margin-top:10px;line-height:1.55}
+.proof{background:#f5f6f3;padding:11px 15px;border-radius:7px;margin:13px 0 16px;font-size:14px}
+.proof b,.sol b,.test b,.delete b{color:var(--accent);margin-right:10px}
+.sol{font-size:16px;line-height:1.65}
+.wins{grid-template-columns:1fr 1fr 1fr;list-style:none;padding:0;margin:13px 0;gap:8px}
+.wins li{border-left:2px solid #8cc4ae;padding-left:11px;font-size:14px}
+.wins b{display:block;font:600 12px/1.6 var(--mono);color:var(--accent)}
+.test,.delete{font-size:14px;margin-top:6px}
+.delete{color:var(--dim)}
+.refs{padding-top:12px;margin-top:17px;border-top:1px solid var(--hair)}
+.refs .tiny{justify-content:space-between;margin-bottom:6px}
+.files{gap:3px 15px;color:#425653}
+.files code{overflow-wrap:anywhere;font-size:11.5px}
+pre.mermaid{display:none}
+pre.mermaid:has(svg g.node){display:flex;justify-content:center;align-items:center;min-height:202px;background:none}
+pre.mermaid:has(svg g.node) + .fallback{display:none}
+pre.mermaid svg{width:100%;height:auto;max-height:239px}
+.fallback{display:grid;gap:7px}
+footer{background:#123a33;color:white;margin:0;padding:30px}
+footer .eyebrow{color:#a4e7ca}
+footer h2{margin:8px 0}
+footer p{color:#dcf3ea;max-width:760px}
+footer a{white-space:nowrap}
+@media(max-width:790px){main{padding:24px 14px 35px}article,footer{padding:20px 16px}.compare,.files{grid-template-columns:1fr}.wins{grid-template-columns:1fr}.wins b{display:inline-block;width:86px}.diagram{min-height:0}figure{padding:14px}.files code{font-size:11px}.mast{gap:6px}.line h2{width:100%}.tiny{font-size:11px}.tri{gap:4px}.tri .box{padding:8px 2px}.badges{margin-top:5px}}
+@media print{@page{size:A4;margin:10mm}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}main{padding:0}article{break-inside:avoid;padding:14px}article+article{break-before:page}.compare,.files{grid-template-columns:1fr 1fr}.wins{grid-template-columns:repeat(3,1fr)}footer{break-inside:avoid}h1{font-size:26px}}
+</style>
+</head>
+<body class="antialiased">
+<main class="mx-auto">
+<header>
+<div class="mast"><span class="brand">Scry</span><span>ARCHITECTURE REVIEW　/　2026.12.12　·　7ed773dcf</span></div>
+<h1>会话与运行的四处架构改进</h1>
+<div class="tiny">最近 180 个非合并提交中，34 个涉及 src/main/providers，29 个涉及 src/host-runtime/orchestration，17 个涉及 src/daemon/mcp。范围可重叠。</div>
+<nav aria-label="目录"><a href="#delivery"><span>01</span>投递状态</a><a href="#binding"><span>02</span>交接进度</a><a href="#release"><span>03</span>进程释放</a><a href="#history"><span>04</span>冻结历史</a></nav>
+<div class="key"><span><i></i>module</span><span><i class="dash"></i>seam</span><span><em>→</em>判断分散或遗漏</span><span><i class="dark"></i>deep module</span><span>深色区域表示 module 内部吸收的判断（depth）。未调用真实 Provider。</span></div>
+</header>
+<section id="candidates">
+<article id="delivery">
+<div class="line"><h2><span class="num">01</span>统一 Scry 会话的投递判断</h2><div class="badges"><span class="pill strong">Strong</span><span class="pill">local-substitutable</span></div></div>
+<p class="problem">本轮运行已结束，原生会话 ID 已知，但缺少输入回执和权威归档。正常发送与恢复路径给出了不同的投递状态。</p>
+<div class="compare grid gap-4">
+<figure class="before"><figcaption><b>BEFORE</b><span>同一份证据，三条路径</span></figcaption><div class="diagram"><div class="axis">已尝试投递　·　缺本轮回执与归档</div><div class="box strip">正常发送 <code>unknown</code></div><div class="box strip">守护进程回写 <code class="leak">→ accepted</code></div><div class="box strip">重启恢复 <code class="leak">→ accepted</code></div></div></figure><figure class="after"><figcaption><b>AFTER</b><span>同一份证据，同一个结论</span></figcaption><div class="diagram"><div class="tri"><span class="box">正常发送</span><span class="box">终态回写</span><span class="box">重启恢复</span></div><div class="axis">↓　　　 ↓　　　 ↓</div><div class="seam"><div class="deep">投递状态 · deep module<small>核对回执归属、正文、上下文和权威归档</small></div></div><div class="good">unknown　·　保留待核查状态，禁止自动重发</div></div></figure>
+</div>
+<p class="proof"><b>受控复现</b>用临时 ConversationStore 分别续接同一原生身份。模拟 Provider 与编排读取，重新打开三份会话文件后读到左图结果。未模拟并发抢写。</p>
+<p class="sol"><b>建议</b>让同一个 module 根据 Provider adapter 提供的回执和权威归档判定投递状态，单独记录运行结果。</p>
+<ul class="wins"><li><b>locality</b>只在一处解释证据</li><li><b>leverage</b>三个入口共享结论</li><li><b>interface 测试</b>读回持久化的投递状态</li></ul>
+<p class="delete"><b>删除检验</b>删去回写的转发代码，恢复路径仍会自行推断投递。把判断收进一个 module，才消得掉重复规则。</p>
+<p class="test"><b>回归验证</b>对三个入口重放缺归档、身份冲突与证据齐全的样例，核对落盘结果和重发限制。保留回写幂等测试，修正仅凭绑定和结束就期望 accepted 的断言。</p>
+<div class="refs"><div class="tiny"><span>ADR 014 L17 · ADR 038 L7　/　沿用既有证据要求</span><span>conversation-send.ts 改动 6 次</span></div><div class="files font-mono text-sm"><code>src/main/conversation-send.ts:134–158</code><code>src/main/conversation-turns.ts:240–245</code><code>src/host-runtime/orchestration/recovery.ts:357–448</code><code>src/daemon/orchestration-run-terminal.ts:166–178</code><code>src/main/conversation-service.test.ts:234–263</code><code>src/host-runtime/orchestration/conversation-writeback.test.ts:63–95</code></div></div>
+</article>
+<article id="binding">
+<div class="line"><h2><span class="num">02</span>让会话绑定决定交接进度</h2><div class="badges"><span class="pill strong">Strong</span><span class="pill">local-substitutable</span></div></div>
+<p class="problem">会话绑定能区分 Agent Profile 和工作目录，交接游标只认 Provider 和原生会话 ID。两个身份的进度会合到同一行。</p>
+<div class="compare grid gap-4">
+<figure class="before"><figcaption><b>BEFORE</b><span>Pi · 相同目录与原生 ID</span></figcaption><div class="diagram"><div class="dual"><div class="box">Profile A<b class="big">09</b></div><div class="box">Profile B<b class="big">02</b></div></div><div class="axis red">↘　取最大轮次，归属更新为 B　↙</div><div class="seam"><div class="box strip">共享游标 <code class="leak">B → 第 9 轮</code></div></div><div class="bad">B 的第 3 轮　·　预览 1 条，发送计划 0 条</div></div></figure><figure class="after"><figcaption><b>AFTER</b><span>按已核实的会话绑定分别记录</span></figcaption><div class="diagram"><div class="deep">会话绑定 · deep module<small>Provider　/　Agent Profile　/　工作目录　/　原生 ID</small></div><div class="axis">↓　　　　　　　　 ↓</div><div class="dual"><div class="box">A 的进度<b class="big">09</b></div><div class="box">B 的进度<b class="big">02</b></div></div><div class="good">B 的第 3 轮　·　预览和发送都保留 1 条</div></div></figure>
+</div>
+<p class="proof"><b>受控复现</b>内存 SQLite 使用仓库表结构和实际读写逻辑。A 先写 9，B 再写 2，结果只剩 B=9。发送准备拒绝了预览选择。把游标改回 2 后，1 条消息进入交接准备。</p>
+<p class="sol"><b>建议</b>让会话绑定 module 核实身份并管理交接进度。预览、发送和倒回沿用这份判断，旧游标归属存疑时不据此跳过历史。保留 Provider adapter 的身份差异。</p>
+<ul class="wins"><li><b>locality</b>归属随绑定一起核验</li><li><b>leverage</b>交接和倒回复用规则</li><li><b>interface 测试</b>对照预览与实际发送</li></ul>
+<p class="delete"><b>删除检验</b>只删游标函数，调用方仍得决定哪条绑定有效。让绑定的 implementation 吸收身份判断，才能避免调用方丢掉 Profile 和目录。</p>
+<p class="test"><b>回归验证</b>覆盖同 ID 的不同 Agent Profile、不同目录、倒回和旧绑定清理。A 倒回后 B 仍应交接第 3 轮。该样例验证了拒发，未观察到消息丢失。</p>
+<div class="refs"><div class="tiny"><span>ADR 014 L5 · ADR 036 · ADR 038　/　保留事务和历史绑定</span><span>绑定、进度文件各改动 5 次</span></div><div class="files font-mono text-sm"><code>src/host-runtime/orchestration/native-session-bindings.ts:41–79,199</code><code>src/host-runtime/orchestration/provider-session-records.ts:96–151</code><code>src/host-runtime/orchestration/schema.ts:278–285,329–340</code><code>src/daemon/host-process.ts:139–145</code><code>src/main/conversation-service.ts:148–163</code><code>src/main/conversation-dispatch-plan.ts:92–113</code><code>src/shared/conversation.ts:272–300</code><code>src/daemon/host-process-handoff-cursor.test.ts:47–119</code></div></div>
+</article>
+<article id="release">
+<div class="line"><h2><span class="num">03</span>让 MCP 释放跟随原生会话改名</h2><div class="badges"><span class="pill worth">Worth exploring</span><span class="pill">mock</span></div></div>
+<p class="problem">Codex 和 OpenCode 进程池在取用时保存释放键。Provider 随后给原生会话命名，MCP 持有的键变了，进程池里的副本仍可能是旧值。</p>
+<div class="compare grid gap-4">
+<figure class="before"><figcaption><b>BEFORE</b><span>改名后直接空闲释放</span></figcaption><div class="diagram"><pre class="mermaid">flowchart TB
+A["首次取用 · 临时键"] --> B["进程池记住临时键"]
+A --> C["MCP 改用原生键"]
+B --> D["空闲释放 · 仍传旧键"]
+C --> E["原生键仍在登记表"]
+D -.-> E
+classDef wrong fill:#fff0ec,color:#a93424,stroke:#c55749
+class D,E wrong
+linkStyle 3,4 stroke:#bc392a,stroke-width:2px</pre><div class="fallback"><div class="box">首次取用 · 临时键</div><div class="dual"><div class="box">进程池保留旧键</div><div class="box">MCP 改用原生键</div></div><div class="axis red">↓　空闲释放时仍传旧键</div><div class="bad">未移除原生键的登记</div></div></div></figure><figure class="after"><figcaption><b>AFTER</b><span>释放时核对当前归属与代次</span></figcaption><div class="diagram"><pre class="mermaid">flowchart TB
+A["Provider 命名"] --> B["MCP 会话归属"]
+C["进程池释放"] --> B
+B --> D["核实当前身份与代次"]
+D --> E["撤销对应登记"]
+classDef deep fill:#142e2b,stroke:#142e2b,color:#fff,stroke-width:3px
+class B,D deep
+classDef ok fill:#e1f4eb,stroke:#83b9a8,color:#06694f
+class E ok</pre><div class="fallback"><div class="dual"><div class="box">Provider 命名</div><div class="box">进程池释放</div></div><div class="axis">↘　　　　 ↙</div><div class="deep">MCP 会话归属<small>核实当前身份与代次</small></div><div class="good">撤销对应登记</div></div></div></figure>
+</div>
+<p class="proof"><b>受控复现</b>真实 Codex 池、登记表与注入宿主，替代 app-server 和网络端点。改名后不再取用，空闲释放移除 0 条。再取用一次则移除 1 条。OpenCode 只核对了源码。</p>
+<p class="sol"><b>建议</b>由 MCP 会话 module 持有从临时身份到原生身份的变更，进程池只负责报告该代进程已释放。保留每个 Provider adapter 的复用和空闲策略。</p>
+<ul class="wins"><li><b>locality</b>改名与撤销同属一处</li><li><b>leverage</b>两个进程池少存一份键</li><li><b>interface 测试</b>核对释放后的登记结果</li></ul>
+<p class="delete"><b>删除检验</b>删去两张进程池旁表后，注入宿主仍掌握当前键。把身份核对留在这条 seam 内，释放就不必依赖再次取用。</p>
+<p class="test"><b>回归验证</b>覆盖改名后立即停止、正常复用、迟到的旧代释放。验证目标登记消失且新代仍可用。常规 Codex 发送可能再次取用客户端，样例不代表每次都会残留。</p>
+<div class="refs"><div class="tiny"><span>ADR 016 · ADR 035　/　保留共享进程的控制限制</span><span>Codex 池改动 9 次，OpenCode 池 4 次</span></div><div class="files font-mono text-sm"><code>src/main/bootstrap/run-execution.ts:172–193</code><code>src/daemon/mcp/session-injection-host.ts:140–161</code><code>src/main/providers/codex-client-pool.ts:105–118,247</code><code>src/main/providers/opencode-server-pool.ts:81–92,129</code><code>src/main/providers/codex-run.ts:280–289,311–322</code><code>src/daemon/provider-session-recording.ts:50–55</code><code>src/daemon/mcp/session-injection-host.test.ts:166–194</code><code>src/main/providers/codex-client-pool.test.ts:90–105</code></div></div>
+</article>
+<article id="history">
+<div class="line"><h2><span class="num">04</span>让冻结历史在重复登记后仍可读</h2><div class="badges"><span class="pill worth">Worth exploring</span><span class="pill">in-process</span></div></div>
+<p class="problem">同一次运行重复登记相同快照时，路由先写入新值，再用旧运行 ID 删除它。两次都返回成功，第二次工具读取却找不到历史。</p>
+<div class="compare grid gap-4">
+<figure class="before"><figcaption><b>BEFORE</b><span>同一运行 R，两次登记快照 S</span></figcaption><div class="diagram"><div class="axis">运行 R　·　首次登记</div><div class="box strip">写入 S <code>读取 → S</code></div><div class="axis">重复登记　·　同一运行 R</div><div class="dual"><span class="box">① 写入 R → S</span><span class="box">② 删除旧 R</span></div><div class="bad">登记成功　→　读取失败</div></div></figure><figure class="after"><figcaption><b>AFTER</b><span>相同登记保持可读，换轮才替换</span></figcaption><div class="diagram"><div class="axis">首次登记 S　／　重复登记 S</div><div class="seam"><div class="deep">冻结历史 · deep module<small>核实当前运行，统一保存、替换与释放</small></div></div><div class="dual"><span class="box">同一运行 → S</span><span class="box">下一运行 → 新快照</span></div><div class="good">历史工具只读取已授权的当前快照</div></div></figure>
+</div>
+<p class="proof"><b>受控复现</b>直接调用现有路由、内存存储和历史工具。第一次返回 manifest，第二次返回 “Frozen history is not available for this run”。未确认真实发送流程会重复登记。</p>
+<p class="sol"><b>建议</b>把运行归属与快照内容交给同一冻结历史 module 管理。重复登记同一快照应保持原结果，换轮和释放清理旧记录，缺失或不完整的证据仍拒绝读取。</p>
+<ul class="wins"><li><b>locality</b>替换顺序留在内部</li><li><b>leverage</b>登记和释放共用归属</li><li><b>interface 测试</b>从工具读取验证快照</li></ul>
+<p class="delete"><b>删除检验</b>删除按运行 ID 存取的 shallow module，路由仍能在内部维护索引。这里只有内存存储，无需额外的 adapter 或 seam。</p>
+<p class="test"><b>回归验证</b>沿用第二轮工具读取测试，增加同一运行重复登记、无效输入与释放后再读。保留对部分快照的拒绝，不能回退到上一轮。</p>
+<div class="refs"><div class="tiny"><span>ADR 014 L35　/　每次运行只读获准的冻结历史</span><span>注入入口改动 9 次，快照路由 2 次</span></div><div class="files font-mono text-sm"><code>src/daemon/mcp/injection-service.ts:105–125</code><code>src/daemon/mcp/history-snapshots.ts:33–69</code><code>src/daemon/mcp/groups/history.ts:33–72</code><code>src/daemon/mcp/history-snapshots.test.ts:20–60</code><code>src/daemon/mcp/history-second-turn.test.ts:35–102</code><code>src/main/conversation-history-reader.ts:124–141</code></div></div>
+</article>
+</section>
+<footer id="top-recommendation">
+<div class="eyebrow">TOP RECOMMENDATION　/　01</div>
+<h2>先统一投递状态的判断</h2>
+<div class="foot"><p>缺少证据时，恢复路径仍能写入已接受，而已确认的状态不能再改写。先解决这一点，才能让后续的历史交接依据可信。</p><a href="#delivery">回看 01 ↑</a></div>
+</footer>
+</main>
+</body>
+</html>
