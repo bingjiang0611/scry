@@ -215,6 +215,20 @@ export async function sendSessionMessage(
   if (result.status === 'rejected') {
     return { status: 'rejected', code: 'invalid_request', message: result.message }
   }
+  if (result.status === 'stopped_and_queued') {
+    // The live run was stopped on the caller's behalf: say so instead of "queued", which reads as
+    // "nothing else happened".
+    const restarted = deps.sink.getRun(result.runId)
+    return {
+      status: 'accepted',
+      runId: result.runId,
+      messageId: request.clientRequestId,
+      delivery: 'restarted',
+      hop: nextHop(caller.hop),
+      grantId: hopGrantId,
+      seq: restarted?.intentSeq ?? 0
+    }
+  }
   const run = deps.sink.getRun(result.runId)
   return {
     status: 'accepted',

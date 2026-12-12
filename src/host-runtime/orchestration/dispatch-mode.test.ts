@@ -45,6 +45,18 @@ describe('D2: dispatch modes', () => {
     expect(d.steer).not.toHaveBeenCalled()
   })
 
+  it('queues instead of stopping a run the caller does not own', async () => {
+    const d = deps({ liveRunId: () => 'run-user', canStop: () => false })
+    await expect(dispatchMessage('restart', d)).resolves.toMatchObject({ status: 'submitted', mode: 'restart' })
+    expect(d.stop).not.toHaveBeenCalled()
+  })
+
+  it('stops the live run when it is in the caller chain and reports it', async () => {
+    const d = deps({ liveRunId: () => 'run-b', canStop: () => true, stop: vi.fn(() => true) })
+    await expect(dispatchMessage('restart', d)).resolves.toMatchObject({ status: 'stopped_and_queued', stoppedRunId: 'run-b' })
+    expect(d.stop).toHaveBeenCalledWith('run-b')
+  })
+
   it('counts one hop per forward', () => {
     expect(nextHop(0)).toBe(1)
     expect(nextHop(2)).toBe(3)

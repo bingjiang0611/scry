@@ -96,7 +96,8 @@ function sessionMessageCommands(authority: () => SessionMessagingAuthority | und
             return port.steer({ messageId: randomUUID(), prompt, attachments: [] })
           },
           steerSupported: (runId) => live().liveRun?.(runId)?.steerSupported() ?? false,
-          stop: (runId) => live().requestRunStop?.(runId) ?? false
+          stop: (runId) => live().requestRunStop?.(runId) ?? false,
+          canStop: (runId) => startsChainThatReaches(sinkOf(), runId, caller.runId)
         }
       ),
     interrupt: async (input) => interruptWithRunControl(live(), input)
