@@ -41,7 +41,7 @@ import { homedir } from 'node:os'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 let win: BrowserWindow | null = null
-const { rendererEntryUrl, useDevelopmentRenderer, isOwnedTestApp, primaryInstance } =
+const { rendererEntryUrl, useDevelopmentRenderer, isOwnedTestApp, visibleTestApp, primaryInstance } =
   initializeAppEnvironment(__dirname, () => win)
 let isShuttingDown = false
 let currentCwd: string | undefined
@@ -73,6 +73,7 @@ const createWindow = (): void => createBootstrapWindow({
   rendererEntryUrl,
   useDevelopmentRenderer,
   isOwnedTestApp,
+  visibleTestApp,
   getWindow,
   setWindow: (next) => { win = next },
   traceOutput,

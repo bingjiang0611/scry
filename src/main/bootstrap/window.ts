@@ -14,6 +14,7 @@ export interface WindowBootstrapDependencies {
   rendererEntryUrl: string
   useDevelopmentRenderer: boolean
   isOwnedTestApp: boolean
+  visibleTestApp: boolean
   getWindow: () => BrowserWindow | null
   setWindow: (window: BrowserWindow | null) => void
   traceOutput: TraceOutputBridge
@@ -146,7 +147,7 @@ export function createWindow(deps: WindowBootstrapDependencies): void {
     showWindow()
   }
   const showWindow = (): void => {
-    if (isOwnedTestApp || windowShown || !getWindow() || getWindow()!.isDestroyed()) return
+    if ((isOwnedTestApp && !deps.visibleTestApp) || windowShown || !getWindow() || getWindow()!.isDestroyed()) return
     windowShown = true
     getWindow()!.show()
   }
