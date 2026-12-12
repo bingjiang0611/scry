@@ -103,6 +103,19 @@ Claude 是主要路径；Codex、Qoder、OpenCode、Pi 仍是实验性路径。�
 - Hook 记录失败是否 fail open，而执行授权失败是否 fail closed？
 - Pi/OpenCode/Codex/Claude 的配置格式差异是否由 adapter 吸收？
 
+### 编排 / daemon / 内置 MCP 改动
+
+背景见 [架构 · daemon、编排与内置 MCP](architecture.md#daemon编排与内置-mcp)。
+
+- `decide()` 是否仍不做 I/O？新命令是否同时有 actor 判定和拒绝回执，没把授权挪进 effect 或 handler 里补做？
+- 迁移是否只追加新的 `ORCH_DDL_V<n>`、不改旧版本？并行任务开工前由协调方分配版本号，合入前对照 main 复核；撞号时后合入的顺延。
+- 凭据是否只存哈希，没有进 argv、日志、错误信息、快照或测试输出？新 Provider 通道是否按 `INJECTION_TIER` 定档，并用 `*-mcp-argv.test.ts` 的参数记录器核对？
+- 撤销是否覆盖每条释放路径（Provider 会话释放、会话删除、daemon 退出、改键后的 adopt）？释放时是否读当前 key，而不是用缓存的旧 key？0600 文件是否随之删除？
+- 新工具组是否只是一个 `registerToolGroup` 模块？是否不碰凭据、不写库、处理里不按 Provider 分支，并声明上限与超时？归属是否只用端点解析出的调用方，不信任参数？
+- 会话消息是否仍逐条重查 grant、hop 与上限？新增投递路径（含 steer）是否走 `decide()` 或 `session-messaging-gate.ts`，没有旁路？拒绝是否有回执、审计是否带 `origin='agent'`？
+- 端点或注入失败时 run 是否照常执行、只是没有工具，而不是整轮失败？
+- 测试是否经 daemon harness（临时 userData + fixture Provider，见 `host-process-*.test.ts`）走真实入口？改授权、归属或撤销时，是否做过去掉检查后测试变红的反向对照？
+
 ### IPC / Workspace / Terminal 改动
 
 - preload 类型、main handler、renderer 调用和测试是否一起更新？

@@ -41,7 +41,9 @@ Scry 是一个 local-first 的 AI coding agent 观测与治理桌面 App。它�
 ```text
 React renderer
   -> typed window.scry preload API
-  -> trusted IPC handler / main orchestration
+  -> trusted IPC handler（Electron main）
+  -> daemon 本地通道（scry-host；只有 daemon 组装并运行 Provider 流水线）
+  -> orchestration：decide() 产出事件 / effect / 回执 -> 派发
   -> ProviderRegistry
   -> provider-specific adapter
   -> local CLI / SDK / server / JSONL RPC
@@ -67,6 +69,17 @@ React renderer
 - 旧 Pi 手机会话缺少归档时，Mac 可只读恢复默认 `~/.pi/agent/sessions` 下经会话 ID/cwd 校验的 v3 原生记录；按 parent ancestry 读取当前分支。与后续 Scry 归档只按 Provider 原生 turn ID 关联，不按提示词去重。无法关联的归档轮次单独保留并提示可能重叠，不隐藏失败请求，原件不变。
 - 原生恢复不启动 Provider，不补造用量、审批、文件变更、图片或终态，不写 `.scry`。当前只支持默认目录及不超过 64 MiB 的文件，恢复时先读完整当前分支并关联归档，再分页展示；自定义目录需先增加 profile 到根目录的明确绑定，大文件或读取耗时明显时需改为流式读取/原生 ID 索引。`--dev-pi-history-only` Electron fixture 覆盖实际点击、分页和续聊后重新打开。
 
+## daemon、编排与内置 MCP
+
+- **进程分工**：自 S3 起只有 daemon 运行 Provider；Electron main 经 daemon 本地通道控制，并保留 App 自己的投影（[ADR 035](../adr/035-host-runtime-composition.md)）。daemon 存活与登录服务分开（[ADR 039](../adr/039-daemon-service-lifecycle.md)）。
+- **编排存储**：`src/host-runtime/orchestration/` 是 SQLite 事件日志加投影。`decide(cmd, view)` 只读视图、产出事件 / effect / 回执，不做 I/O；派发前重验 grant、canonical cwd、workspace authority 与 trust（[ADR 038](../adr/038-orchestration-decisions-and-delivery.md)）。证据原子提交、不确定写入加 fence（[ADR 036](../adr/036-orchestration-storage-durability.md)）。迁移是 `schema.ts` 里只追加的 `ORCH_DDL_V<n>`。
+- **交接**：Scry 会话对应 t3 的 AppThread，binding 对应 ProviderThread。换 Provider 时按 `orch_handoff_cursor` 记录的已同步位置补交缺失轮次，预算见 `conversation-handoff-budget.ts`（16k token / 64 KB）；被省略的内容由冻结快照经 `scry_thread_read` 读取。可见历史不等于已投递上下文（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。
+- **内置 MCP 底座**（`src/daemon/mcp/`）：daemon 只起一个端点 `scry_mcp`（兼容别名 `scry_history`）。凭据按 `{sessionKey, providerSessionKey}` 一份、跟 Provider 会话而不跟 run，只存哈希，空闲 30 分钟过期；Provider 会话释放、会话删除、daemon 退出即撤销。每次调用由 `agent-caller.ts` 重新解析到该会话当前的活动 run，不信任调用参数。端点起不来时 run 照常执行，只是没有工具。
+- **注入通道**（`src/main/providers/orchestration-injection.ts`）：档位是 Provider 的属性，argv 永远不用。Codex、Antigravity 走内存，Qoder、OpenCode 走 0600 私有文件，Pi 走环境变量；Claude 不接入（维护者 2026-12-10 决定）。
+- **工具组**（`tool-group.ts`、`groups/`）：组是唯一扩展单位，新组就是一个调用 `registerToolGroup` 的模块；组看不到凭据、不写库，处理逻辑不按 Provider 分支（可用性在 `providers` 里声明），各自声明调用上限与超时。
+- **会话间消息**：agent 是 `decide()` 的一类 actor（`agent-policy.ts`）。唯一授权是用户对有序会话对写的 grant（`session_message.grant/revoke`），没有即拒绝，agent 不能给自己扩权；目标权限不得比发起方宽。hop 与频次上限在 `src/shared/session-messaging-limits.ts`，计数持久化，重启后仍然有效。拒绝也留回执，审计记 `origin='agent'`。steer 不产生 run，由 `session-messaging-gate.ts` 在派发前做同样的检查。
+- 设计全文与 Provider 实测：[P6 会话间消息](../plans/remote-runtime-v2/P6-session-messaging.md)、[配套计划](../plans/remote-runtime-v2/P6-session-messaging-plan.md)。
+
 ## 架构演进提案
 
 - [无界面执行与证据引擎技术方案](../research/headless-execution-engine-design.md)：评审后收敛为 P0 归因＋P1 增量 trace 的首个切片；独立宿主、journal 与完整引擎作为条件性附录。**尚未实现，不默认执行后续阶段，不替代当前架构或现有权限/证据合同。**
@@ -78,6 +91,9 @@ React renderer
 - `src/main/providers/{claude,codex,qoder,opencode,pi}.ts`：transport-specific adapter。
 - `src/shared/{provider,runtime,trace,turn-record,workspace,terminal}.ts`：跨进程与持久合同。
 - `src/main/{agent-runner,run-registry,run-outcome}.ts`：执行、活动 run 与结局。
+- `src/daemon/`：daemon 入口、本地通道、host-process 装配与编排接线；`src/daemon/mcp/`：内置 MCP 端点、会话凭据、注入与工具组。
+- `src/host-runtime/orchestration/`：编排的 decide、事件日志、投影、迁移、恢复与会话消息授权。
+- `src/main/conversation-*.ts`：统一会话的发送、交接预算、历史来源与侧边会话。
 - `src/main/{renderer-security,workspace-authorization}.ts`：renderer 与 workspace 文件信任边界。
 - `src/main/{mcp-execution-trust,commit-hook-trust,codex-hook-trust,opencode-plugin-trust}.ts`：仓库控制执行的指纹授权。
 - `src/main/{db,db-migrations,db-outbox,span-ledger,billing-ledger}.ts`：SQLite、分析与账单。
