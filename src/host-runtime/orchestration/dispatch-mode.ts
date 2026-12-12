@@ -53,6 +53,11 @@ export interface DispatchDeps<T extends DispatchSubmitReceipt = DispatchSubmitRe
   steer: (runId: string) => Promise<AgentSteerResult>
   /** Requests the stop of the live run; true when a stop was registered. */
   stop: (runId: string) => boolean
+  /**
+   * A's P2: whether this caller may stop that run at all. `restart` shares the rule with
+   * `scry_session_interrupt`; without it a granted send would be a second door to stop authority.
+   */
+  canStop?: (runId: string) => boolean
   /** `auto` only: the target session has no live run, so the message can start now. */
   targetIdle?: () => boolean
   /** `auto` only: the live run accepts native steer instead of waiting in the queue. */
@@ -81,7 +86,10 @@ export async function dispatchMessage<T extends DispatchSubmitReceipt>(
     }
     const runId = deps.liveRunId()
     if (runId && (deps.steerSupported?.() ?? false)) {
-      return { status: 'steered', steer: await deps.steer(runId) }
+      const steer = await deps.steer(runId)
+      // `unavailable` means the text never reached the run, so the queue is still open and the
+      // message waits there instead of failing the send.
+      if (steer.status !== 'unavailable') return { status: 'steered', steer }
     }
     const receipt = await deps.submit('queued')
     return { status: 'submitted', runId: receipt.runId, mode, receipt }
@@ -104,9 +112,13 @@ export async function dispatchMessage<T extends DispatchSubmitReceipt>(
   }
   const stoppedRunId = deps.liveRunId()
   if (!stoppedRunId) return { status: 'rejected', reason: 'no_live_run', message: '当前没有可重启的运行' }
-  if (!deps.stop(stoppedRunId)) return { status: 'rejected', reason: 'stop_rejected', message: '停止请求被拒绝，未重启' }
+  const mayStop = deps.canStop ? deps.canStop(stoppedRunId) : true
+  if (mayStop && !deps.stop(stoppedRunId)) return { status: 'rejected', reason: 'stop_rejected', message: '停止请求被拒绝，未重启' }
   // The queued submit is released by the terminal transition, so the message cannot overtake
   // the run it replaces.
   const receipt = await deps.submit('queued')
+  // A restart that may not stop the live run degrades to a plain queue: the text still arrives
+  // after that turn, and the reply must not claim a stop that never happened.
+  if (!mayStop) return { status: 'submitted', runId: receipt.runId, mode, receipt }
   return { status: 'stopped_and_queued', runId: receipt.runId, stoppedRunId }
 }

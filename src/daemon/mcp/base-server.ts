@@ -170,7 +170,7 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
         timer.unref?.()
       })
       return await Promise.race([
-        group.handle({ caller, group: group.id, args, seq: budgeted.seq }),
+        group.handle({ caller, group: group.id, tool: name, args, seq: budgeted.seq }),
         timeout
       ])
     } finally {

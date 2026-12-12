@@ -34,6 +34,8 @@ export const ORCHESTRATION_V5_DOWNGRADE = `
   DROP INDEX IF EXISTS idx_orch_grant_pair;
   DROP TABLE IF EXISTS orch_p_session_message_counter;
   DROP TABLE IF EXISTS orch_p_session_message_grant;
+  ALTER TABLE orch_p_run DROP COLUMN hop;
+  ALTER TABLE orch_p_run DROP COLUMN grant_id;
 `
 /** A profile-owned session whose only turn exists in the transcript archive, not in the projection. */
 export function ownedArchive(root: string, sessionId: string): {

@@ -11,6 +11,11 @@ import type { NativeSessionIdentity } from '../../host-runtime/orchestration/nat
 import type { ProviderId } from '../../shared/provider'
 import type { ToolGroupId } from '../../shared/session-messaging'
 import type { SessionInjectionHost } from './session-injection-host'
+import {
+  registerSessionMessagingGroups,
+  SESSION_MESSAGING_GROUPS,
+  type SessionMessagingAuthority
+} from './session-messaging-wiring'
 
 /**
  * The daemon's one orchestration endpoint (design §1.1). The daemon starts it once, Providers
@@ -62,14 +67,26 @@ export interface DaemonInjectionService {
   isAvailable(): boolean
 }
 
+/** Long enough for the daemon's own startup, short enough not to stall a Provider start. */
+const AUTHORITY_WAIT_MS = 2_000
+const AUTHORITY_WAIT_STEP_MS = 10
+
 export async function startDaemonInjectionService(input: {
   /** Attribution reads the orchestrator's view; absent means no run is provable, so the endpoint refuses. */
-  view: () => OrchestratorReadView | undefined
+  view?: () => OrchestratorReadView | undefined
+  /**
+   * The daemon's orchestration authority. It is the only thing that can answer the session group:
+   * reads need its database, waits need its commit counter and sends need its sink.
+   */
+  authority?: () => SessionMessagingAuthority | undefined
   log?: (line: string) => void
   /** Test seam: share the registry so a release can be asserted against the same credentials. */
   credentials?: ReturnType<typeof createSessionCredentialRegistry>
+  /** How long an injection waits for the authority before falling back to history only. */
+  authorityWaitMs?: number
 }): Promise<DaemonInjectionService> {
   const log = input.log ?? ((line: string) => { process.stdout.write(`${line}\n`) })
+  const viewOf = (): OrchestratorReadView | undefined => (input.view ? input.view() : input.authority?.()?.sink.readView())
   const credentials = input.credentials ?? createSessionCredentialRegistry({})
   const groups = createToolGroupRegistry()
   const snapshots = createHistorySnapshotStore()
@@ -79,7 +96,7 @@ export async function startDaemonInjectionService(input: {
     credentials,
     groups,
     resolveCaller: ({ credential }) => {
-      const view = input.view()
+      const view = viewOf()
       if (!view) return { ok: false, code: 'no_active_run' }
       const resolution = resolveAgentCaller({ credential, registry: credentials, view })
       if (!resolution.ok) return resolution
@@ -102,6 +119,43 @@ export async function startDaemonInjectionService(input: {
     }
   })
   log(`daemon.mcp-endpoint ${host.isAvailable() ? 'ready' : 'unavailable'}`)
+  // The authority appears after the endpoint starts, so the first session that asks registers the
+  // session group; until then a Provider simply gets the history tools it always had.
+  let sessionGroupsReady = false
+  const waitMs = input.authorityWaitMs ?? AUTHORITY_WAIT_MS
+  /**
+   * A Provider fixes its tool set when its thread starts, so a session issued before the authority
+   * exists would lack the session group for its whole life. Wait for it, with a ceiling: past that
+   * the session gets history only and the next session tries again.
+   */
+  const waitForSessionGroups = async (
+    authority: NonNullable<typeof input.authority>
+  ): Promise<readonly string[]> => {
+    const startedAt = Date.now()
+    for (;;) {
+      if (registerSessionMessagingGroups(groups, authority)) {
+        sessionGroupsReady = true
+        return SESSION_MESSAGING_GROUPS
+      }
+      const left = waitMs - (Date.now() - startedAt)
+      if (left <= 0) break
+      await new Promise((resolve) => setTimeout(resolve, Math.min(AUTHORITY_WAIT_STEP_MS, left)))
+    }
+    // One line, identifiers only: the session keeps running with the tools it was issued.
+    log('daemon.mcp-session-groups deferred reason=authority_not_ready')
+    return []
+  }
+  // Registration throws on a second attempt, so every concurrent session shares one wait.
+  let sessionGroupsWait: Promise<readonly string[]> | undefined
+  const sessionGroups = (): Promise<readonly string[]> => {
+    if (sessionGroupsReady) return Promise.resolve(SESSION_MESSAGING_GROUPS)
+    const authority = input.authority
+    if (!authority) return Promise.resolve([])
+    sessionGroupsWait ??= waitForSessionGroups(authority).finally(() => {
+      if (!sessionGroupsReady) sessionGroupsWait = undefined
+    })
+    return sessionGroupsWait
+  }
   const service: DaemonInjectionService = {
     ensure: async (scope) => {
       histories.keep(scope.providerSessionKey, scope.history)
@@ -111,7 +165,7 @@ export async function startDaemonInjectionService(input: {
         providerId: scope.providerId,
         ...(scope.identity ? { identity: scope.identity } : {}),
         ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
-        groups: scope.groups ?? ['history.read']
+        groups: scope.groups ?? ['history.read', ...(await sessionGroups())]
       })
     },
     adopt: (from, to) => {
@@ -131,8 +185,11 @@ export async function startDaemonInjectionService(input: {
 }
 
 /** W32-B: the daemon's single call site. Kept here so the daemon entry grows by one line. */
-export function createDaemonInjection(view: () => OrchestratorReadView | undefined, log?: (line: string) => void): Promise<DaemonInjectionService> {
-  return startDaemonInjectionService({ view, ...(log ? { log } : {}) })
+export function createDaemonInjection(
+  authority: () => SessionMessagingAuthority | undefined,
+  log?: (line: string) => void
+): Promise<DaemonInjectionService> {
+  return startDaemonInjectionService({ authority, ...(log ? { log } : {}) })
 }
 
 /** The daemon runs one endpoint; this is how a run finds it without threading a dependency

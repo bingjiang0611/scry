@@ -1,11 +1,11 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 23
+export const ORCHESTRATION_SCHEMA_VERSION = 24
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 import { ORCH_DDL_V1 } from './schema-base'
-import { ORCH_DDL_V23 } from './schema-session-messaging'
+import { ORCH_DDL_V23, ORCH_DDL_V24 } from './schema-session-messaging'
 
 export { ORCH_DDL_V1 } from './schema-base'
-export { ORCH_DDL_V23 } from './schema-session-messaging'
+export { ORCH_DDL_V23, ORCH_DDL_V24 } from './schema-session-messaging'
 
 export const ORCH_DDL_V2: readonly string[] = [
   `CREATE TABLE orch_p_run_v2 (
@@ -361,5 +361,6 @@ export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
   ORCH_DDL_V16, ORCH_DDL_V17, ORCH_DDL_V18, ORCH_DDL_V19, ORCH_DDL_V20, ORCH_DDL_V21,
   ORCH_DDL_V22,
-  ORCH_DDL_V23
+  ORCH_DDL_V23,
+  ORCH_DDL_V24
 ]

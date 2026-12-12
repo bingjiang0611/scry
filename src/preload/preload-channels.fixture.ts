@@ -10,6 +10,12 @@ export const invokeChannels = {
   performanceDiagnosticsEnabled: 'app:performanceDiagnosticsEnabled',
   rendererRestart: 'app:rendererRestart',
   reportRendererPerformance: 'app:reportRendererPerformance',
+  // P6 cross-session messaging: reviewed as its own narrow surface.
+  sessionMessagingGrants: 'sessionMessaging:grants',
+  sessionMessagingGrantDecision: 'sessionMessaging:grantDecision',
+  sessionMessagingRevoke: 'sessionMessaging:revoke',
+  sessionMessagingSetEnabled: 'sessionMessaging:setEnabled',
+  sessionMessagingStopAll: 'sessionMessaging:stopAll',
   detectFast: 'agent:detectFast',
   detect: 'agent:detect',
   addPiProfile: 'agent:addPiProfile',

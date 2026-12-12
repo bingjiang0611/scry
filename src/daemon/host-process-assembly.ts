@@ -1,9 +1,13 @@
-import { isAgentPermissionMode, type AgentStartRequest } from '../shared/runtime'
+import { isAgentPermissionMode, type AgentStartRequest, type AgentDataUpdated } from '../shared/runtime'
 import { createProviderDiscovery } from '../main/remote/provider-discovery'
 import { listRemoteDirectories, resolveCanonicalRemoteProjectDirectory } from '../main/remote/remote-directory-browser'
 import { createHistoryRuntime } from '../main/bootstrap/history-runtime'
 import { createForkOperations } from '../main/bootstrap/run-fork'
-import type { createSessionState } from '../main/bootstrap/session-state'
+import { createSessionState } from '../main/bootstrap/session-state'
+import { createDaemonTerminalService } from './terminal-service'
+import type { AppHint } from './orchestration-authority-subscribe'
+import type { DaemonOrchestrationAuthority } from './orchestration-authority'
+import type { DaemonHostProcessOptions } from './host-process-types'
 import type { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
 import type { createSessionCatalog } from '../main/bootstrap/session-catalog'
 import type { createPiProfileRuntime } from '../main/bootstrap/pi-profiles'
@@ -20,6 +24,43 @@ import type { BridgedShellOps } from './app-execution-target-bridge'
 
 const unavailable = (capability: string): never => {
   throw new Error(`daemon_capability_unavailable:${capability}`)
+}
+
+/**
+ * The App hint channel and the session state it feeds. Both read the authority late, because the
+ * daemon publishes hints before it has one and must not fail then.
+ */
+export function createDaemonHintChannel(authority: () => DaemonOrchestrationAuthority | undefined): {
+  publishHint: (hint: AppHint) => void
+  publishData: (event: AgentDataUpdated) => void
+  session: ReturnType<typeof createSessionState>
+} {
+  const publishHint = (hint: AppHint): void => authority()?.publishHint(hint)
+  const publishData = (event: AgentDataUpdated): void => publishHint({ kind: 'data', event })
+  const session = createSessionState({
+    setBadgeCount: () => true,
+    publishUnreadSessions: (snapshot) => publishHint({ kind: 'attention', snapshot })
+  })
+  return { publishHint, publishData, session }
+}
+
+/** The terminal service, assembled from the daemon's directories and hint channel. */
+export function createDaemonTerminalFrom(
+  options: DaemonHostProcessOptions,
+  workspace: ReturnType<typeof createWorkspaceRuntime>,
+  rest: { notify: () => void; idleMs: () => number; log: (line: string) => void }
+): ReturnType<typeof createDaemonTerminalService> {
+  return createDaemonTerminalService({
+    userDataDir: options.userDataDir,
+    homeDir: workspace.homeDir,
+    // This module sits beside host-process, so the worker resolves to the same file as before.
+    recordingWorkerUrl: new URL('./terminal-recording-worker.js', import.meta.url),
+    resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
+    notify: rest.notify,
+    idleMs: rest.idleMs,
+    log: rest.log,
+    ...options.terminal
+  })
 }
 
 export interface DaemonRemoteAssemblyDeps {

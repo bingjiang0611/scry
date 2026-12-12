@@ -43,7 +43,8 @@ async function host(providerRoot = tmpdir()): Promise<{
               providerSessionKey: record.providerSessionKey,
               providerId: record.providerId,
               runId: 'run-1',
-              hop: 0
+              hop: 0,
+              grantId: 'grant-1'
             },
             groups: record.groups
           }
