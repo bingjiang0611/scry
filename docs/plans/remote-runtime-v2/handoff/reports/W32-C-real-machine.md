@@ -183,7 +183,7 @@ SESSION_MESSAGING_REAL_TURN=projection [{"run_id":"1eb6da8c-…","session_key":"
 | `test:shell` | `PASS setup-scry-workspace`，exit 0 | 本轮实跑 |
 | `test:conversation:ipc:prebuilt` | exit 0，但输出尾部有 Node 崩溃堆栈，未逐通道核对 | 不计为通过 |
 | `src/daemon/mcp` vitest | 18 文件 / 120 测试通过 | 本轮实跑 |
-| 全量 `vitest run` | **无效**：job24 与 `electron-rebuild` 同时跑，80 文件失败是 ABI 被换掉的假象，不是回归 | 必须恢复 Node ABI 后重跑 |
+| 全量 `vitest run` | **通过**：`npm rebuild better-sqlite3` 恢复 Node ABI 后重跑，`Test Files 1046 passed | 8 skipped`，`Tests 7502 passed | 11 skipped`，0 失败（job33，460s） | 之前的 job24 无效原因见下 |
 | 192 可达上限 `main-import-boundary --strict` | 本轮未复跑 | 待补 |
 | dev 三分片 | 未确认（job32 日志里没有通过标记，且 `ui-campaign.mjs` 报了错） | 待补 |
 | 性能门禁 | 未跑 | 待补 |
