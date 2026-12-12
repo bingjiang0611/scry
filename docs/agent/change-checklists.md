@@ -111,7 +111,7 @@ Claude 是主要路径；Codex、Qoder、OpenCode、Pi 仍是实验性路径。�
 - 迁移是否只追加新的 `ORCH_DDL_V<n>`、不改旧版本？并行任务开工前由协调方分配版本号，合入前对照 main 复核；撞号时后合入的顺延。
 - 凭据是否只存哈希，没有进 argv、日志、错误信息、快照或测试输出？新 Provider 通道是否按 `INJECTION_TIER` 定档，并用 `*-mcp-argv.test.ts` 的参数记录器核对？
 - 撤销是否覆盖每条释放路径（Provider 会话释放、会话删除、daemon 退出、改键后的 adopt）？释放时是否读当前 key，而不是用缓存的旧 key？0600 文件是否随之删除？
-- 新工具组是否只是一个 `registerToolGroup` 模块？是否不碰凭据、不写库、处理里不按 Provider 分支，并声明上限与超时？归属是否只用端点解析出的调用方，不信任参数？
+- 新工具组是否是 `groups/` 下一个模块、并在 `injection-service.ts` 登记？是否不碰凭据、写操作经编排命令而不直接写库、处理里不按 Provider 分支，并声明上限与超时？加进默认组时是否报告了每轮多出的工具清单字节？归属是否只用端点解析出的调用方，不信任参数？
 - 会话消息是否仍逐条重查 grant、hop 与上限？新增投递路径（含 steer）是否走 `decide()` 或 `session-messaging-gate.ts`，没有旁路？拒绝是否有回执、审计是否带 `origin='agent'`？
 - 端点或注入失败时 run 是否照常执行、只是没有工具，而不是整轮失败？
 - 测试是否经 daemon harness（临时 userData + fixture Provider，见 `host-process-*.test.ts`）走真实入口？改授权、归属或撤销时，是否做过去掉检查后测试变红的反向对照？
