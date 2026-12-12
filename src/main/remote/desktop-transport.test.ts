@@ -173,6 +173,9 @@ describe('desktop transport', () => {
     ['ssh: connect to host host.example port 22: No route to host\n', 'No route to host', true],
     ['ssh: connect to host host.example port 22: Connection timed out\n', 'Connection timed out', true],
     ['ssh: connect to host host.example port 22: Operation timed out\n', 'Operation timed out', true],
+    ['kex_exchange_identification: read: Connection reset by peer\r\nConnection reset by 127.0.0.1 port 22\r\n', 'Connection reset', true],
+    ['Connection closed by 127.0.0.1 port 22\r\n', 'Connection closed', true],
+    ['Permission denied (publickey).\r\nConnection closed by 127.0.0.1 port 22\r\n', 'Permission denied', false],
     ['Host key verification failed.\n', 'Host key verification failed', false],
     ['x'.repeat(100_000) + '\nTOKEN=private-token\nAuthorization: Bearer private-bearer\nPermission denied (publickey).\n', 'Permission denied', false]
   ] as const)('reports bounded, redacted stderr arriving after SSH exit', async (stderr, reason, retryable) => {

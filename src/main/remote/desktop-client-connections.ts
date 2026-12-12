@@ -17,6 +17,8 @@ function canRetryConnection(error: unknown): boolean {
 }
 
 export abstract class DesktopRemoteClientConnections extends DesktopRemoteClientBase {
+  private restoringId?: string
+
   protected connectedHost(id: string) {
     const active = this.active.get(id)
     return active?.tunnel.alive && !this.statusSubscriptions.get(id)?.unavailable ? active : undefined
@@ -28,7 +30,7 @@ export abstract class DesktopRemoteClientConnections extends DesktopRemoteClient
       const active = this.connectedHost(item.id)
       return {
         ...publicConnection(item, !!active),
-        ...(!active && (this.reconnectTimers.has(item.id) || this.statusSubscriptions.get(item.id)?.reconnecting)
+        ...(!active && (this.restoringId === item.id || this.reconnectTimers.has(item.id) || this.statusSubscriptions.get(item.id)?.reconnecting)
           ? { reconnecting: true as const } : {}),
         ...(active?.subscribe === 1 ? { subscribe: 1 as const } : {})
       }
@@ -101,11 +103,14 @@ export abstract class DesktopRemoteClientConnections extends DesktopRemoteClient
     if (this.disposed || !state.connections.includes(item) || item.autoConnect === false || item.pending ||
         !item.certificatePEM || !item.certificateExpiresAt || item.certificateExpiresAt <= Date.now() ||
         this.active.get(item.id)?.tunnel.alive) return
+    this.restoringId = item.id
     try { await this.connectInternal(state, item) }
     catch (error) {
       const retry = canRetryConnection(error)
       if (!previousDelay || !retry) console.warn('[scry] desktop connection restore failed:', item.id, error)
       if (retry) this.scheduleReconnect(state, item, Math.min(MAX_RETRY_MS, previousDelay * 2 || FIRST_RETRY_MS))
+    } finally {
+      this.restoringId = undefined
     }
   }
 

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT_DETERMINISTIC_STARTUP } from './startup-failure'
-import { remoteNetworkEnv } from './remote-network-env'
+import { remoteNetworkEnv } from '../shared/remote-host-policy'
 import type { DaemonLaunchedBy } from './daemon-config'
 
 export interface DaemonExit {

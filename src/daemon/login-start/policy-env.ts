@@ -5,8 +5,7 @@ import type {
 } from '../../shared/background-service'
 import type { ProviderId } from '../../shared/provider'
 import { EXPERIMENTAL_PROVIDERS } from '../../shared/experimental-providers'
-import { remoteHostEnabled } from '../../shared/remote-host-policy'
-import { remoteNetworkEnv } from '../remote-network-env'
+import { remoteHostEnabled, remoteNetworkEnv } from '../../shared/remote-host-policy'
 import { isAgentPermissionMode } from '../../shared/runtime-types'
 
 

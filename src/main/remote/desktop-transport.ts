@@ -195,7 +195,8 @@ async function waitForTunnelReady(child: ChildProcess, directory: string, pairPa
     // failures. Retry only a dial failure, never an ambiguous exit status.
     if (reason === 'ssh_tunnel_ready_timeout' ||
         /^ssh: connect to host \S+ port \d+: (?:No route to host|Network is (?:down|unreachable)|Host is down|Connection refused|(?:Operation|Connection) timed out)$/i.test(raw) ||
-        /^ssh: Could not resolve hostname \S+: .+$/i.test(raw)) {
+        /^ssh: Could not resolve hostname \S+: .+$/i.test(raw) ||
+        /^(?:kex_exchange_identification: read: Connection reset by peer\r?\n)?Connection (?:reset|closed) by \S+ port \d+$/.test(raw)) {
       return new DesktopSshNetworkError(message)
     }
     return new Error(message)

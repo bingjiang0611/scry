@@ -56,6 +56,35 @@ describe('DesktopRemoteClient startup restoration', () => {
     }
   })
 
+  it('keeps recovery cancellable while a retry is opening SSH', async () => {
+    const fixture = await pairedFixture()
+    const client = reopen(fixture)
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    vi.useFakeTimers()
+    try {
+      await client.restoreConnections()
+      fixture.openTunnel.mockImplementationOnce(async () => {
+        await blocked
+        throw new DesktopSshNetworkError('No route to host')
+      })
+      fixture.dropTunnel()
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(2)
+      await expect(client.list()).resolves.toMatchObject([{ state: 'disconnected', reconnecting: true }])
+      const cancelling = client.disconnect(fixture.id)
+      release()
+      await cancelling
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(2)
+      expect((await client.list())[0].reconnecting).toBeFalsy()
+    } finally {
+      release()
+      vi.useRealTimers()
+      await client.dispose(); await rm(fixture.directory, { recursive: true, force: true })
+    }
+  })
+
   it('caps the offline retry interval and stops at a trust failure even after an extended outage', async () => {
     const fixture = await pairedFixture()
     const client = reopen(fixture)
