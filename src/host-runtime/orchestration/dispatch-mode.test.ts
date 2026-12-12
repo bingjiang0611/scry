@@ -45,6 +45,16 @@ describe('D2: dispatch modes', () => {
     expect(d.steer).not.toHaveBeenCalled()
   })
 
+  it('auto queues when the steer port reports it cannot take the text', async () => {
+    const d = deps({
+      targetIdle: () => false,
+      steerSupported: () => true,
+      steer: vi.fn(async () => ({ status: 'unavailable' as const, message: '统一对话暂不支持 Steer' }))
+    })
+    await expect(dispatchMessage('auto', d)).resolves.toMatchObject({ status: 'submitted', mode: 'auto' })
+    expect(d.submit).toHaveBeenCalledWith('queued')
+  })
+
   it('queues instead of stopping a run the caller does not own', async () => {
     const d = deps({ liveRunId: () => 'run-user', canStop: () => false })
     await expect(dispatchMessage('restart', d)).resolves.toMatchObject({ status: 'submitted', mode: 'restart' })

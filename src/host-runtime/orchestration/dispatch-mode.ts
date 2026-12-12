@@ -86,7 +86,10 @@ export async function dispatchMessage<T extends DispatchSubmitReceipt>(
     }
     const runId = deps.liveRunId()
     if (runId && (deps.steerSupported?.() ?? false)) {
-      return { status: 'steered', steer: await deps.steer(runId) }
+      const steer = await deps.steer(runId)
+      // `unavailable` means the text never reached the run, so the queue is still open and the
+      // message waits there instead of failing the send.
+      if (steer.status !== 'unavailable') return { status: 'steered', steer }
     }
     const receipt = await deps.submit('queued')
     return { status: 'submitted', runId: receipt.runId, mode, receipt }
