@@ -55,6 +55,7 @@ export interface DaemonRunModeDeps {
   launch?: DaemonLaunch
   /** Fallback direct launch when a service-manager launch timed out waiting for ready (P5 §2.4). */
   launchFallback?: DaemonLaunch
+  launchInProgress?: () => Promise<boolean>
   launchFailure?: () => Promise<string | undefined>
   readyTimeoutMs?: number
   waitMs?: number
@@ -136,6 +137,7 @@ export async function createDaemonRunMode(deps: DaemonRunModeDeps): Promise<Daem
   const launch: DaemonLaunch = deps.launch ?? (async () => ({ status: 'failed' as const, reason: 'daemon_launch_unavailable' }))
   const supervision = {
     probe, launch, appVersion: deps.appVersion, ...(deps.appBuild === undefined ? {} : { appBuild: deps.appBuild }),
+    launchInProgress: deps.launchInProgress,
     ...(deps.readyTimeoutMs === undefined ? {} : { readyTimeoutMs: deps.readyTimeoutMs, pollMs: Math.min(25, deps.readyTimeoutMs) }),
     launchFailure: async (): Promise<string | undefined> => refused?.reason ?? await deps.launchFailure?.()
   }

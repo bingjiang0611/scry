@@ -138,8 +138,8 @@ function HostRow({
           {connection.state === 'pairing' && (
             <Button {...pressed('finishPairing')} onClick={() => run('finishPairing', async () => { await api.finishPairing(connection.id) })}><BusyLabel busy={action.showBusy && action.pending === 'finishPairing'}>{copy.finishPairing}</BusyLabel></Button>
           )}
-          {connection.state === 'connected' && (
-            <Button {...pressed('disconnect')} onClick={() => run('disconnect', () => api.disconnect(connection.id))}><BusyLabel busy={action.showBusy && action.pending === 'disconnect'}>{copy.disconnect}</BusyLabel></Button>
+          {(connection.state === 'connected' || connection.reconnecting) && (
+            <Button {...pressed('disconnect')} onClick={() => run('disconnect', () => api.disconnect(connection.id))}><BusyLabel busy={action.showBusy && action.pending === 'disconnect'}>{connection.reconnecting ? copy.cancelReconnect : copy.disconnect}</BusyLabel></Button>
           )}
           <button type="button" className="hosts-row-expand" aria-label={copy.hostDetails(expanded, connection.label)} onClick={onToggle}>
             <Icon name={expanded ? 'chevronUp' : 'chevronDown'} />

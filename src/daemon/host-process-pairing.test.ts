@@ -1,15 +1,82 @@
 import 'reflect-metadata'
 import { createHash, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanupTempDirs } from './host-process.fixtures'
+import type { Duplex } from 'node:stream'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createDaemonHostProcess } from './host-process'
+import { cleanupTempDirs, MemoryOutputStore, tempDir } from './host-process.fixtures'
 import { startTestDaemon } from './host-process.harness'
 
 afterEach(cleanupTempDirs)
+afterEach(() => vi.unstubAllEnvs())
 
 
 describe('daemon pairing and host status', () => {
+  it('only starts network transports when remote hosting is enabled', async () => {
+    const server = createServer()
+    const attempts = new Set<Duplex>()
+    server.on('upgrade', (_, socket) => { attempts.add(socket) })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const { port } = server.address() as { port: number }
+    vi.stubEnv('SCRY_REMOTE_RELAY_WS', JSON.stringify({ url: `ws://127.0.0.1:${port}`, token: 'fixture' }))
+    vi.stubEnv('SCRY_REMOTE_RELAY_ENABLED', '1')
+    vi.stubEnv('SCRY_REMOTE_LAN_PORT', '0')
+    vi.stubEnv('SCRY_TEST_APP', undefined)
+    try {
+      for (const [isPackaged, setting, enabled] of [[false, undefined, false], [true, '0', false], [false, '1', true]] as const) {
+        vi.stubEnv('SCRY_REMOTE_HOST', setting)
+        vi.stubEnv('SCRY_REMOTE_LAN', enabled ? '0' : '1')
+        const userDataDir = tempDir()
+        const host = await createDaemonHostProcess({
+          userDataDir, daemonStateDirectory: join(userDataDir, 'daemon'),
+          appPath: process.cwd(), resourcesPath: join(process.cwd(), 'resources'),
+          appVersion: 'test', isPackaged, createOutputStore: () => new MemoryOutputStore(), log: () => undefined
+        })
+        try {
+          expect(host.service.relayConfigured).toBe(enabled)
+          expect(host.service.lanStatus()).toEqual({})
+          if (enabled) await vi.waitFor(() => expect(attempts.size).toBeGreaterThan(0))
+          else expect(attempts.size).toBe(0)
+        } finally {
+          await host.dispose()
+        }
+      }
+    } finally {
+      for (const socket of attempts) socket.destroy()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 30_000)
+
+  it('keeps saved SSH listeners closed until remote access is enabled again', async () => {
+    vi.stubEnv('SCRY_REMOTE_HOST', '1')
+    const first = await startTestDaemon()
+    try {
+      expect((await first.localOp('localDesktopHost', 'invite', [])).error).toBeUndefined()
+      expect(first.host.service.desktopStatus().enabled).toBe(true)
+    } finally {
+      await first.dispose()
+    }
+    vi.stubEnv('SCRY_REMOTE_HOST', '0')
+    const local = await startTestDaemon({ root: first.root })
+    try {
+      expect((await local.localOp('localHostStatus', 'status', [])).result).toEqual({ enabled: false })
+      expect(local.host.service.desktopStatus()).toEqual({ enabled: false })
+    } finally {
+      await local.dispose()
+    }
+    vi.stubEnv('SCRY_REMOTE_HOST', '1')
+    const restored = await startTestDaemon({ root: first.root })
+    try {
+      expect(restored.host.service.desktopStatus().enabled).toBe(true)
+    } finally {
+      await restored.dispose()
+    }
+  }, 30_000)
+
   it('reports remote access off where the in-process App would (dev build, no SCRY_REMOTE_HOST)', async () => {
     const saved = process.env.SCRY_REMOTE_HOST
     delete process.env.SCRY_REMOTE_HOST

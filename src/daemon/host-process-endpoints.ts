@@ -5,7 +5,6 @@ import type { RemoteHostService } from '../main/remote/remote-host-service'
 import { attachDaemonHostAdmin } from './host-admin-runtime'
 import { localEnrollHandlers, openLocalEnrollSocket, openLocalEnrollmentStore } from './local-enrollment'
 import { openLocalChannel } from './local-channel'
-import { remoteHostEnabled } from '../main/remote/remote-defaults'
 
 /**
  * The App's own endpoints: the local channel, the single-use enrollment socket and the admin socket.
@@ -21,7 +20,7 @@ export async function attachDaemonEndpoints(input: {
   targetBridge: { onPeerDisconnected: (fingerprint: string) => void }
   activeRuns: () => number
   hostAdmin: HostAdminStore
-  remoteHostService: () => RemoteHostService | null
+  remoteHost: () => RemoteHostService | null
   orchestrationStatus: () => BackgroundServiceOrchestrationStatus
   log: (line: string) => void
 }): Promise<{
@@ -56,7 +55,7 @@ export async function attachDaemonEndpoints(input: {
     appVersion: input.appVersion,
     isPackaged: input.isPackaged,
     hostAdmin: input.hostAdmin,
-    remoteHost: () => remoteHostEnabled(process.env.SCRY_REMOTE_HOST, input.isPackaged) ? input.remoteHostService() : null,
+    remoteHost: input.remoteHost,
     activeRuns: input.activeRuns,
     orchestrationStatus: input.orchestrationStatus,
     log: input.log

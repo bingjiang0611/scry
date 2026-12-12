@@ -25,7 +25,8 @@ export type RemotePairingViewModel =
       hostId: string
       anchorSHA256: string
       relayReady: boolean
-      relayHint: string
+      relayLabel: string
+      relayHint?: string
       pending: PendingRow[]
       devices: DeviceRow[]
       hasActionablePending: boolean
@@ -85,6 +86,14 @@ function projectDevice(d: RemoteDevice): DeviceRow {
   }
 }
 
+function relayStatus({ relayConfigured, relay }: Extract<RemoteStatus, { enabled: true }>) {
+  if (!relayConfigured) return { relayReady: false, relayLabel: copy.relayDormant, relayHint: copy.relayDormantEffect }
+  if (!relay) return { relayReady: false, relayLabel: copy.relayConfigured, relayHint: copy.relayUnknown }
+  if (relay.waiting || relay.active) return { relayReady: true, relayLabel: copy.relayOnline }
+  if (relay.opening) return { relayReady: false, relayLabel: copy.relayConnecting }
+  return { relayReady: false, relayLabel: copy.relayOffline, relayHint: copy.relayRetry }
+}
+
 export function projectRemote(status: RemoteStatus): RemotePairingViewModel {
   if (!status.enabled) return { kind: 'disabled' }
   const pending = status.pending.map(projectPending)
@@ -92,10 +101,7 @@ export function projectRemote(status: RemoteStatus): RemotePairingViewModel {
     kind: 'enabled',
     hostId: status.hostId,
     anchorSHA256: status.anchorSHA256,
-    relayReady: status.relayConfigured,
-    relayHint: status.relayConfigured
-      ? '设备可通过中继连接'
-      : '中继未配置 · 仅本机可配对，手机暂时无法连接',
+    ...relayStatus(status),
     pending,
     devices: status.devices.filter((device) => !device.revoked).map(projectDevice),
     hasActionablePending: pending.some((row) => row.confirmable)

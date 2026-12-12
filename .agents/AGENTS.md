@@ -35,6 +35,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 | 场景 | 参考 |
 |---|---|
 | 修改对应领域/边界 | [检查清单](../docs/agent/change-checklists.md)，只展开受影响领域 |
+| 编排、daemon、内置 MCP、会话间消息 | [架构 · daemon、编排与内置 MCP](../docs/agent/architecture.md#daemon编排与内置-mcp)、[对应检查清单](../docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动) |
 | 领域概念与命名 | [GLOSSARY.md](../GLOSSARY.md)：沿用规范名；需求与词汇表冲突先说明差异，概念确认后同变更更新词汇表 |
 | 验证范围与交付 | [验证与交付](../docs/agent/verification.md) |
 | PR、分诊、评审与门禁 | [贡献指南](../CONTRIBUTING.md)、[PR 工作流](../docs/agent/pr-workflow.md)、[CI 接线](../docs/agent/validation-workflows.md)；分诊用 `contribution-triage` |

@@ -1,4 +1,4 @@
-import { existsSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import type { LoginStartStatus } from '../../shared/background-service'
@@ -53,6 +53,7 @@ export interface LoginStartManager {
   enable(options: { daemonRunning: boolean }): Promise<LoginStartMutationResult>
   disable(options: { daemonRunning: boolean }): Promise<LoginStartMutationResult>
   canLaunchViaService(): boolean
+  isServiceRunning(): Promise<boolean>
   startViaService(): Promise<LoginStartMutationResult>
 }
 
@@ -75,6 +76,17 @@ export function createLoginStartManager(deps: LoginStartManagerDeps): LoginStart
     ...(overrides.serviceDirOverride ? { serviceDirOverride: overrides.serviceDirOverride } : {})
   })
   const currentUserData = resolve(deps.target.userDataDir)
+  const ownsUserData = (path: string): boolean => {
+    const candidate = resolve(path)
+    if (candidate === currentUserData) return true
+    // Case folding alone would conflate two distinct ledgers on case-sensitive volumes.
+    if (platform !== 'darwin' || candidate.toLowerCase() !== currentUserData.toLowerCase()) return false
+    try {
+      const current = lstatSync(currentUserData, { bigint: true })
+      const other = lstatSync(candidate, { bigint: true })
+      return current.isDirectory() && other.isDirectory() && current.dev === other.dev && current.ino === other.ino
+    } catch { return false }
+  }
   const currentExecutable = resolve(deps.target.executable)
   const macDomain = `gui/${uid}`
   const macTarget = `${macDomain}/${overrides.label}`
@@ -134,7 +146,7 @@ export function createLoginStartManager(deps: LoginStartManagerDeps): LoginStart
     if (existing.kind === 'error') return { kind: 'read-error', code: existing.code }
     if (existing.kind === 'foreign') return { kind: 'conflict', reason: 'login_start_foreign_service' }
     const { parsed, raw } = existing
-    if (resolve(parsed.userDataDir) !== currentUserData) {
+    if (!ownsUserData(parsed.userDataDir)) {
       return { kind: 'conflict', reason: 'login_start_other_userdata', otherUserDataDir: parsed.userDataDir }
     }
     if (resolve(parsed.executable) !== currentExecutable) {
@@ -283,7 +295,7 @@ export function createLoginStartManager(deps: LoginStartManagerDeps): LoginStart
       }
       if (printed.exitCode === 0) {
         const printInfo = parseLaunchctlPrint(printed.stdout)
-        const ownedByPrint = printInfo.userDataDir !== null && resolve(printInfo.userDataDir) === currentUserData
+        const ownedByPrint = printInfo.userDataDir !== null && ownsUserData(printInfo.userDataDir)
         const ownedLoadedJob = hadOwnedFile || ownedByPrint
         const isIdleJob = printInfo.runState === 'idle'
         if (!ownedLoadedJob && !isIdleJob) {
@@ -366,6 +378,15 @@ export function createLoginStartManager(deps: LoginStartManagerDeps): LoginStart
     return inspectReadOnly().kind === 'ours'
   }
 
+  const isServiceRunning = async (): Promise<boolean> => {
+    if (!availability().ok || inspectReadOnly().kind !== 'ours') return false
+    if (platform === 'linux') return (await readLinuxUnitRuntime()).mainPid !== null
+    const printed = await runner(MACOS_LAUNCHCTL, ['print', macTarget], SERVICE_COMMAND_TIMEOUT_MS)
+    if (printed.exitCode !== 0) return false
+    const info = parseLaunchctlPrint(printed.stdout)
+    return info.runState === 'running' && info.userDataDir !== null && ownsUserData(info.userDataDir)
+  }
+
   const startViaService = async (): Promise<LoginStartMutationResult> => {
     const avail = availability()
     if (!avail.ok) return { ok: false, reason: avail.reason }
@@ -376,7 +397,7 @@ export function createLoginStartManager(deps: LoginStartManagerDeps): LoginStart
       if (printed.exitCode === 0) {
         const printInfo = parseLaunchctlPrint(printed.stdout)
         if (printInfo.runState === 'running') {
-          if (printInfo.userDataDir !== null && resolve(printInfo.userDataDir) !== currentUserData) {
+          if (printInfo.userDataDir !== null && !ownsUserData(printInfo.userDataDir)) {
             return { ok: false, reason: 'login_start_other_userdata', otherUserDataDir: printInfo.userDataDir }
           }
           return { ok: true }
@@ -404,6 +425,7 @@ export function createLoginStartManager(deps: LoginStartManagerDeps): LoginStart
     enable,
     disable,
     canLaunchViaService,
+    isServiceRunning,
     startViaService
   }
 }

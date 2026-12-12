@@ -26,7 +26,7 @@ export const LOGIN_START_COPY = {
   enabledDone: '已开启登录时启动。下次登录系统后后台服务会自动启动。',
   disabledDone: '已关闭登录时启动；当前正在运行的后台服务没有被停止。',
   cancelled: '已取消，没有修改系统登录服务。',
-  appRunningWillSwitchAtNextLogin: '当前由 App 启动；下次登录起由系统服务启动。',
+  appRunningWillSwitchAtNextLogin: '当前由 App 启动。系统将在下次登录时尝试启动后台服务。',
   policySnapshotPrefix: '服务文件已写入策略快照：',
   policySnapshotHint: '修改环境变量后，请先关闭再重新开启登录时启动以更新快照。',
   linuxLingerNo: '当前用户未开启 systemd linger（Linger=no）：注销登录会话后后台服务会停止。如需开机无登录常驻，请自行执行 loginctl enable-linger。',
@@ -130,7 +130,10 @@ export function formatServiceLaunchFallbackNotice(
   const code = fallback.exitCode !== undefined
     ? `${fallback.reason}，退出码 ${fallback.exitCode}`
     : fallback.reason
-  return `通过系统服务拉起后台服务失败（${code}），已退回由 App 直接拉起；关闭 App 后登录自动启动可能仍不可用，可在「设置 → 后台服务」检查登录项与服务状态。`
+  const cause = fallback.reason === 'login_start_service_ready_timeout'
+    ? '系统启动后台服务超时'
+    : `系统未能启动后台服务（${code}）`
+  return `${cause}。App 已尝试直接启动。请在「设置 → 后台服务」检查启动方式和登录项。`
 }
 
 export function formatRemoteConfigMismatchNotice(
