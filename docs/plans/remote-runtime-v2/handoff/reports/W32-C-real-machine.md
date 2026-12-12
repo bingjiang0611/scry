@@ -219,7 +219,16 @@ run 3fcd1c1e-bca2-4327-bd8a-9ed12236baf0  session_key=f2d1949c…
 - Y 由这次发送起了一轮 ✅（独立 run_id）
 - `origin=agent`、`hop=1`、`grant_id`=本次授权 ✅
 
-夹具随后把 `origin`、`hop`、`grant_id` 三条写成了断言（job41 起还加 `author='agent'`）。
+夹具把 `origin`、`hop`、`grant_id` 写成了断言；`author` 不在 `orch_p_run` 而在 `orch_p_turn`，
+job42 改成从 turn 表读并断言 `author='agent'`，**全部通过**：
+
+```
+run 2b2c7a7f… session_key=8b24f177…  origin="agent"  hop=1
+  grant_id="grant:session-message:grant:035f2430…:8b24f177…:1797067555440"
+y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定失败）
+```
+
+证据：`~/.local/state/scry-handoff-evidence/W32-C/real-turn-xy.log`。
 
 已知偏差，不掩饰：Y 的第一轮 `y-1` 是 `lifecycle=failed`，不是 settled。它不在这条 agent 链上
 （agent 那行是另一个 run），但说明同一 workspace 下并发的第一轮有失败面，需要单独查。
