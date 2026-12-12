@@ -16,6 +16,7 @@ export interface DaemonSupervisorOptions {
    * only replace its name with `daemon_ready_timeout`.
    */
   launchFailure?: () => Promise<string | undefined>
+  launchInProgress?: () => Promise<boolean>
   readyTimeoutMs?: number
   pollMs?: number
   sleep?: (ms: number) => Promise<void>
@@ -45,10 +46,18 @@ export async function ensureDaemon(options: DaemonSupervisorOptions): Promise<Da
   const pollMs = options.pollMs ?? READY_POLL_MS
   const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
   const now = options.now ?? Date.now
-  const deadline = now() + timeoutMs
+  let deadline = now() + timeoutMs
+  let extended = false
   // A launch that reports 'already-running' raced another starter; either way the
   // daemon itself is the one that answers, so the probe decides, not the report.
-  while (now() < deadline) {
+  while (true) {
+    // A verified job or lock holder can still be recovering stores before local.sock
+    // opens. Give it one more window, but only a successful probe proves readiness.
+    if (now() >= deadline) {
+      if (extended || !await options.launchInProgress?.()) break
+      extended = true
+      deadline = now() + timeoutMs
+    }
     const probed = await probeQuietly(options.probe)
     if (probed !== undefined) {
       const adopted = adopt(probed, options)

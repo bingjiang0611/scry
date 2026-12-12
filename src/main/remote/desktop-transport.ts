@@ -56,9 +56,12 @@ export interface DesktopSshTunnel {
   pairPath: string
   runPath: string
   readonly alive: boolean
+  readonly exited?: Promise<void>
   readonly failure?: DesktopSshTunnelFailure
   close(): Promise<void>
 }
+
+export class DesktopSshNetworkError extends Error {}
 
 export interface DesktopTlsRequestOptions {
   path?: string
@@ -185,8 +188,17 @@ async function removePrivateDirectory(directory: string): Promise<void> {
 
 async function waitForTunnelReady(child: ChildProcess, directory: string, pairPath: string, runPath: string, stderr: () => string): Promise<void> {
   const failure = (reason: string): Error => {
-    const diagnostic = sanitizeMcpAuthError(stderr()).trim()
-    return new Error(diagnostic ? `${reason}: ${diagnostic}` : reason)
+    const raw = stderr().trim()
+    const diagnostic = sanitizeMcpAuthError(raw).trim()
+    const message = diagnostic ? `${reason}: ${diagnostic}` : reason
+    // OpenSSH uses 255 for both unreachable hosts and trust/authentication
+    // failures. Retry only a dial failure, never an ambiguous exit status.
+    if (reason === 'ssh_tunnel_ready_timeout' ||
+        /^ssh: connect to host \S+ port \d+: (?:No route to host|Network is (?:down|unreachable)|Host is down|Connection refused|(?:Operation|Connection) timed out)$/i.test(raw) ||
+        /^ssh: Could not resolve hostname \S+: .+$/i.test(raw)) {
+      return new DesktopSshNetworkError(message)
+    }
+    return new Error(message)
   }
   await new Promise<void>((resolve, reject) => {
     let spawned = false
@@ -259,6 +271,7 @@ export async function openDesktopSshTunnel(options: DesktopSshTunnelOptions): Pr
     return {
       pairPath,
       runPath,
+      exited: childExited(sshProcess),
       get alive() { return !closed && sshProcess.exitCode === null && sshProcess.signalCode === null },
       get failure() { return latestFailure },
       close

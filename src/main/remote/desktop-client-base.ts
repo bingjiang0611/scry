@@ -18,7 +18,7 @@ function desktopSshRequestError(error: unknown, tunnel: DesktopSshTunnel | undef
   const failure = tunnel?.failure
   if (!(error instanceof Error) || !failure || failure.sequence <= failureSequence) return error
   const code = (error as NodeJS.ErrnoException).code
-  if (error.message !== 'desktop_tls_request_eof' && code !== 'ECONNRESET' && code !== 'EPIPE') return error
+  if (error.message !== 'desktop_tls_request_eof' && error.message !== 'desktop_lane_eof' && code !== 'ECONNRESET' && code !== 'EPIPE') return error
   return new Error(`desktop_ssh_${failure.reason}`)
 }
 
@@ -54,6 +54,7 @@ export abstract class DesktopRemoteClientBase {
   protected saveSerial: Promise<void> = Promise.resolve()
   protected statePromise: Promise<EncryptedState>
   protected restoration?: Promise<void>
+  protected readonly reconnectTimers = new Map<string, NodeJS.Timeout>()
   protected disposed = false
 
   constructor(options: { directory: string; encrypt: (value: string) => Buffer; decrypt: (value: Buffer) => string; attention?: RemoteAttentionTracker; publishSubscription?: (update: DesktopRemoteUpdate) => void } & DesktopRemoteClientTransportDeps, deps: DesktopRemoteClientTransportDeps = {}) {
@@ -72,6 +73,8 @@ export abstract class DesktopRemoteClientBase {
     return this.serializeLifecycle(async () => {
       if (this.disposed) return
       this.disposed = true
+      for (const timer of this.reconnectTimers.values()) clearTimeout(timer)
+      this.reconnectTimers.clear()
       for (const subscription of this.statusSubscriptions.values()) subscription.close()
       this.statusSubscriptions.clear()
       for (const subscription of this.detailSubscriptions.values()) subscription.close()

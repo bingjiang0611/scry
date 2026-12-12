@@ -126,7 +126,10 @@ function wsLeg(opts: RelayWSOptions): OutboundLeg {
     const data = event.data
     // Text frames are relay control, never inner-TLS bytes.
     if (typeof data === 'string') {
-      if (data === RELAY_HOST_PONG) lastPongAt = now()
+      if (data === RELAY_HOST_PONG) {
+        if (lastPongAt === undefined) duplex.emit('relayHeartbeat')
+        lastPongAt = now()
+      }
       return
     }
     // This leg is no longer available at the relay once device TLS bytes arrive.

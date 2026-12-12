@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { DesktopRemoteClient } from './desktop-client'
 import { decrypt, encrypt, setup, ssh } from './desktop-client-fixtures'
+import { DesktopSshNetworkError } from './desktop-transport'
 
 describe('DesktopRemoteClient startup restoration', () => {
   async function pairedFixture() {
@@ -21,6 +22,83 @@ describe('DesktopRemoteClient startup restoration', () => {
   function reopen(fixture: Awaited<ReturnType<typeof pairedFixture>>) {
     return new DesktopRemoteClient({ directory: fixture.directory, encrypt, decrypt }, fixture)
   }
+
+  it('backs off until the VPN is ready and recovers a later SSH exit without submitting work', async () => {
+    const fixture = await pairedFixture()
+    const client = reopen(fixture)
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fixture.openTunnel.mockRejectedValueOnce(new DesktopSshNetworkError('No route to host'))
+      .mockRejectedValueOnce(Object.assign(new Error('Network is unreachable'), { code: 'ENETUNREACH' }))
+    vi.useFakeTimers()
+    try {
+      await client.restoreConnections()
+      await vi.advanceTimersByTimeAsync(1_999)
+      await expect(client.list()).resolves.toMatchObject([{ state: 'disconnected', reconnecting: true }])
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(3_999)
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      await vi.waitFor(async () => expect(await client.list()).toMatchObject([{ state: 'connected' }]))
+      fixture.dropTunnel()
+      await expect(client.list()).resolves.toMatchObject([{ state: 'disconnected' }])
+      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.waitFor(async () => expect(await client.list()).toMatchObject([{ state: 'connected' }]))
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(4)
+      expect(fixture.tlsRequest.mock.calls.map(([options]) => options.request)).toEqual(
+        Array(2).fill({ protocol: REMOTE_PROTOCOL_VERSION, op: 'desktop', query: { kind: 'info' } })
+      )
+      expect(warning).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers(); warning.mockRestore()
+      await client.dispose(); await rm(fixture.directory, { recursive: true, force: true })
+    }
+  })
+
+  it('caps the offline retry interval and stops at a trust failure even after an extended outage', async () => {
+    const fixture = await pairedFixture()
+    const client = reopen(fixture)
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const intervals = [2, 4, 8, 16, 32, 60, 60]
+    for (const _ of intervals) fixture.openTunnel.mockRejectedValueOnce(new DesktopSshNetworkError('No route to host'))
+    fixture.openTunnel.mockRejectedValueOnce(new Error('ssh_tunnel_exited:255: Host key verification failed.'))
+    vi.useFakeTimers()
+    try {
+      await client.restoreConnections()
+      for (const [attempt, seconds] of intervals.entries()) {
+        await vi.advanceTimersByTimeAsync(seconds * 1_000 - 1)
+        expect(fixture.openTunnel).toHaveBeenCalledTimes(attempt + 1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(fixture.openTunnel).toHaveBeenCalledTimes(attempt + 2)
+      }
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(intervals.length + 1)
+      await expect(client.list()).resolves.toMatchObject([{ state: 'disconnected' }])
+    } finally {
+      vi.useRealTimers(); warning.mockRestore()
+      await client.dispose(); await rm(fixture.directory, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['disconnect', 'forget', 'updateSsh', 'dispose'] as const)('cancels SSH recovery on %s', async (action) => {
+    const fixture = await pairedFixture()
+    const client = reopen(fixture)
+    vi.useFakeTimers()
+    try {
+      await client.restoreConnections()
+      fixture.dropTunnel()
+      await vi.advanceTimersByTimeAsync(1_000)
+      if (action === 'updateSsh') await client.updateSsh(fixture.id, { ...ssh, hostname: 'changed.example' })
+      else if (action === 'dispose') await client.dispose()
+      else await client[action](fixture.id)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      await client.dispose(); await rm(fixture.directory, { recursive: true, force: true })
+    }
+  })
 
   it('restores an existing paired host once after restart without submitting work', async () => {
     const fixture = await pairedFixture()
@@ -164,10 +242,13 @@ describe('DesktopRemoteClient startup restoration', () => {
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const client = reopen(fixture)
     try {
+      vi.useFakeTimers()
       await client.restoreConnections()
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(fixture.openTunnel).toHaveBeenCalledTimes(1)
       await expect(client.list()).resolves.toMatchObject([{ state: 'disconnected' }])
       expect((await fixture.openTunnel.mock.results[0].value).alive).toBe(false)
       expect(warning).toHaveBeenCalledOnce()
-    } finally { warning.mockRestore(); await client.dispose(); await rm(fixture.directory, { recursive: true, force: true }) }
+    } finally { vi.useRealTimers(); warning.mockRestore(); await client.dispose(); await rm(fixture.directory, { recursive: true, force: true }) }
   })
 })

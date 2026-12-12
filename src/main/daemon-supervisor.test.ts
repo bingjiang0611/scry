@@ -41,6 +41,25 @@ describe('daemon supervision (L2: probe, adopt, launch, ready)', () => {
     expect(result).toEqual({ status: 'unavailable', reason: 'daemon_ready_timeout' })
   })
 
+  it('gives an active launch one extra probe window, without mistaking a live process for readiness', async () => {
+    for (const readyAt of [1_250, Infinity]) {
+      let clock = 0
+      const launch = vi.fn(async () => ({ status: 'started' as const }))
+      const result = await ensureDaemon({
+        probe: async () => clock >= readyAt ? { version: VERSION } : undefined,
+        launch, appVersion: VERSION, readyTimeoutMs: 1_000,
+        launchInProgress: async () => clock < 3_000,
+        sleep: async (ms) => { clock += ms },
+        now: () => clock
+      })
+      expect(launch).toHaveBeenCalledTimes(1)
+      expect(clock).toBe(Math.min(readyAt, 2_000))
+      expect(result).toEqual(Number.isFinite(readyAt)
+        ? { status: 'started', version: VERSION }
+        : { status: 'unavailable', reason: 'daemon_ready_timeout' })
+    }
+  })
+
   it('surfaces the launch failure reason instead of retrying behind the user', async () => {
     const launch = vi.fn(async () => ({ status: 'failed' as const, reason: 'remote_lease_owner_alive' }))
     const result = await ensureDaemon({ probe: async () => undefined, launch, appVersion: VERSION })

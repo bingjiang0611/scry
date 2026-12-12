@@ -6,6 +6,7 @@ import type {
 import type { ProviderId } from '../../shared/provider'
 import { EXPERIMENTAL_PROVIDERS } from '../../shared/experimental-providers'
 import { remoteHostEnabled } from '../../shared/remote-host-policy'
+import { remoteNetworkEnv } from '../remote-network-env'
 import { isAgentPermissionMode } from '../../shared/runtime-types'
 
 
@@ -13,6 +14,7 @@ export const LOGIN_START_POLICY_ENV_KEYS = [
   'SCRY_REMOTE_HOST',
   'SCRY_REMOTE_PERMISSION_MODE',
   'SCRY_REMOTE_RELAY_ENABLED',
+  'SCRY_REMOTE_LAN',
   'SCRY_DISABLED_PROVIDERS',
   'SCRY_EXPERIMENTAL_PROVIDERS',
   'SCRY_EXPERIMENTAL_HOST_CLI',
@@ -39,6 +41,7 @@ function validatePolicyEntry(key: LoginStartPolicyEnvKey, raw: string): string |
   switch (key) {
     case 'SCRY_REMOTE_HOST':
     case 'SCRY_REMOTE_RELAY_ENABLED':
+    case 'SCRY_REMOTE_LAN':
     case 'SCRY_EXPERIMENTAL_HOST_CLI':
     case 'SCRY_RUN_CONTROLS':
       return raw === '0' || raw === '1' ? raw : undefined
@@ -70,7 +73,8 @@ function validatePolicyEntry(key: LoginStartPolicyEnvKey, raw: string): string |
   }
 }
 
-export function collectLoginStartPolicyEnv(env: NodeJS.ProcessEnv): PolicyEnvCollection {
+export function collectLoginStartPolicyEnv(source: NodeJS.ProcessEnv): PolicyEnvCollection {
+  const env = remoteNetworkEnv(source)
   if (env.SCRY_REMOTE_RELAY_WS) return { ok: false, reason: 'login_start_secret_env' }
   const entries: Array<[LoginStartPolicyEnvKey, string]> = []
   for (const key of LOGIN_START_POLICY_ENV_KEYS) {
@@ -114,14 +118,16 @@ function disabledProvidersOf(raw: string | undefined): ProviderId[] {
 }
 
 export function computeEffectiveRemoteConfig(
-  env: NodeJS.ProcessEnv,
+  source: NodeJS.ProcessEnv,
   isPackaged: boolean
 ): BackgroundServiceRemoteConfig {
+  const env = remoteNetworkEnv(source)
+  const enabled = remoteHostEnabled(env.SCRY_REMOTE_HOST, isPackaged)
   const permissionRaw = env.SCRY_REMOTE_PERMISSION_MODE
   const manifestRaw = env.SCRY_PROVIDER_MANIFEST_URL?.trim()
   return {
-    remoteHostEnabled: remoteHostEnabled(env.SCRY_REMOTE_HOST, isPackaged),
-    relayMode: relayModeOf(env),
+    remoteHostEnabled: enabled,
+    relayMode: enabled ? relayModeOf(env) : 'disabled',
     permissionModeOverride: isAgentPermissionMode(permissionRaw) ? permissionRaw : null,
     disabledProviders: disabledProvidersOf(env.SCRY_DISABLED_PROVIDERS),
     runControlsEnabled: env.SCRY_RUN_CONTROLS?.trim() !== '0',

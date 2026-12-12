@@ -70,6 +70,15 @@ export class DesktopStatusSubscription {
 
   close(): void { this.#stop.abort() }
 
+  get unavailable(): boolean {
+    // A cursor reset follows a valid reply. It invalidates the snapshot only.
+    return this.#error !== undefined && !(this.#error instanceof Error && this.#error.message === 'remote_subscribe_reset')
+  }
+
+  get reconnecting(): boolean {
+    return this.unavailable && !this.#stop.signal.aborted
+  }
+
   open(): Promise<void> {
     return this.#opening ??= this.#snapshot().then(() => { void this.#follow() })
   }
@@ -205,7 +214,10 @@ export class DesktopStatusSubscription {
         this.#error = error
         this.#onChange({ stale: true }, [])
         if (error instanceof Error && (error.message === 'desktop_not_connected' ||
-            error.message === 'desktop_remote_device_not_authorized')) return
+            error.message === 'desktop_remote_device_not_authorized')) {
+          this.close()
+          return
+        }
         try { await delay(retryMs, undefined, { signal: this.#stop.signal, ref: false }) } catch { return }
         retryMs = Math.min(retryMs * 2, 5_000)
       }

@@ -1,11 +1,43 @@
 import { rm } from 'node:fs/promises'
 import { expect, it } from 'vitest'
-import { setup, ssh } from './desktop-client-fixtures'
+import { setup, ssh, statusSnapshot } from './desktop-client-fixtures'
 
 const row = (sessionKey: string, seq: number) => ({
   sessionKey, cwd: '/workspace', provider: 'codex', profile: null, title: sessionKey, ts: seq,
   pinnedAt: null, archivedAt: null, activeRunId: null, pendingQuestions: 0, lastRunId: null,
   revSeq: seq, catalog: { nativeSessionId: sessionKey, futureField: 'ignored' }, futureField: 12
+})
+
+it('marks the desktop and phone target unavailable while the status lane is down despite a live SSH process', async () => {
+  let offline = true
+  let recovered = false
+  let drop!: () => void
+  const interrupted = new Promise<void>(resolve => { drop = resolve })
+  const fixture = await setup({ subscribeResponse: request => {
+    if (!request.known) return statusSnapshot(fixture.host.hostId)
+    if (offline) return interrupted.then(() => { throw new Error('desktop_lane_eof') })
+    if (recovered) return new Promise(() => {})
+    recovered = true
+    return statusSnapshot(fixture.host.hostId)
+  } })
+  try {
+    const pending = await fixture.client.pair({ label: 'Mac2', ssh, invitation: fixture.invitation })
+    const id = pending.connection.id
+    await fixture.client.finishPairing(id)
+    await fixture.client.connect(id)
+    await fixture.client.catalog(id)
+    drop()
+    await expect.poll(async () => (await fixture.client.list())[0].state).toBe('disconnected')
+    await expect(fixture.client.executionTargets()).resolves.toMatchObject([{ state: 'disconnected' }])
+    const attempts = fixture.tunnelCount()
+    offline = false
+    await expect.poll(async () => (await fixture.client.list())[0].state).toBe('connected')
+    await expect(fixture.client.executionTargets()).resolves.toMatchObject([{ state: 'connected' }])
+    expect(fixture.tunnelCount()).toBe(attempts)
+  } finally {
+    await fixture.client.dispose()
+    await rm(fixture.directory, { recursive: true, force: true })
+  }
 })
 
 it('loads the remote catalog through the status lane and keeps the first keyset page cursor', async () => {

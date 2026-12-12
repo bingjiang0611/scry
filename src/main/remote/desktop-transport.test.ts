@@ -13,7 +13,7 @@ const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }))
 vi.mock('node:child_process', () => ({ spawn: spawnMock }))
 
 import { ensureHostIdentity, type HostIdentity } from './host-identity'
-import { desktopTlsRequest, generateDesktopDeviceIdentity, openDesktopSshTunnel } from './desktop-transport'
+import { DesktopSshNetworkError, desktopTlsRequest, generateDesktopDeviceIdentity, openDesktopSshTunnel } from './desktop-transport'
 
 type FakeChild = EventEmitter & {
   stderr: PassThrough
@@ -164,14 +164,18 @@ describe('desktop transport', () => {
     expect(tunnel.failure).toEqual({ sequence: 2, reason: 'forwarding_denied' })
     child!.kill()
     expect(tunnel.alive).toBe(false)
+    await expect(tunnel.exited).resolves.toBeUndefined()
     await tunnel.close()
     expect(existsSync(directory)).toBe(false)
   })
 
   it.each([
-    ['ssh: connect to host host.example port 22: No route to host\n', 'No route to host'],
-    ['x'.repeat(100_000) + '\nTOKEN=private-token\nAuthorization: Bearer private-bearer\nPermission denied (publickey).\n', 'Permission denied']
-  ])('reports bounded, redacted stderr arriving after SSH exit', async (stderr, reason) => {
+    ['ssh: connect to host host.example port 22: No route to host\n', 'No route to host', true],
+    ['ssh: connect to host host.example port 22: Connection timed out\n', 'Connection timed out', true],
+    ['ssh: connect to host host.example port 22: Operation timed out\n', 'Operation timed out', true],
+    ['Host key verification failed.\n', 'Host key verification failed', false],
+    ['x'.repeat(100_000) + '\nTOKEN=private-token\nAuthorization: Bearer private-bearer\nPermission denied (publickey).\n', 'Permission denied', false]
+  ] as const)('reports bounded, redacted stderr arriving after SSH exit', async (stderr, reason, retryable) => {
     let directory = ''
     spawnMock.mockImplementation((_program: string, args: string[]) => {
       const pairPath = args[args.indexOf('-L') + 1].split(':127.0.0.1:')[0]
@@ -190,6 +194,7 @@ describe('desktop transport', () => {
     const error = await openDesktopSshTunnel({ username: 'alice', hostname: 'host.example', port: 22, pairPort: 41001, runPort: 41002 })
       .then(() => { throw new Error('unexpected tunnel success') }, (error: unknown) => error as Error)
     expect(error.message).toContain('ssh_tunnel_exited:255')
+    expect(error instanceof DesktopSshNetworkError).toBe(retryable)
     expect(error.message).toContain(reason)
     expect(error.message).not.toContain('private-token')
     expect(error.message).not.toContain('private-bearer')

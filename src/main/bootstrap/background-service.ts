@@ -127,7 +127,7 @@ export function registerBackgroundServiceHandlers(input: {
   let latestFallback: BackgroundServiceRuntimeNotice['serviceLaunchFallback'] = input.serviceLaunchFallback?.()
 
   const buildRuntimeNotice = (): BackgroundServiceRuntimeNotice | null => {
-    const fallback = input.serviceLaunchFallback ? input.serviceLaunchFallback() : latestFallback
+    const fallback = latestFallback
     if (!fallback && !latestConfigMismatch) return null
     return {
       ...(fallback ? { serviceLaunchFallback: fallback } : {}),
@@ -149,7 +149,17 @@ export function registerBackgroundServiceHandlers(input: {
   const connection = async (): Promise<BackgroundServiceConnection> =>
     connectionFromMode(await daemon.ready(), appVersion)
   // The daemon's own report, asked without the channel's guard (which is this status).
-  const selfReport = (): Promise<unknown> => callDaemonChannel('remote:backgroundService:status', [])
+  const selfReport = async (): Promise<unknown> => {
+    const observed = latestFallback
+    const raw = await callDaemonChannel('remote:backgroundService:status', [])
+    // A direct spawn request may race a late service launch. Only the winner knows
+    // who started it. A delayed report must never clear a newer launch's notice.
+    if (observed && observed === latestFallback && parseSelfReport(raw)?.launchedBy === 'service') {
+      latestFallback = undefined
+      pushRuntimeNotice()
+    }
+    return raw
+  }
   const expectedRemoteConfig = () => computeEffectiveRemoteConfig(env, isPackaged)
   const hostCliExperimental = isHostCliExperimentalEnabled(env)
   const hostCliPath = isPackaged && process.resourcesPath ? join(process.resourcesPath, 'bin', 'scry-host') : undefined
@@ -163,7 +173,7 @@ export function registerBackgroundServiceHandlers(input: {
     },
     loginStart: () => loginStart.status(),
     expectedRemoteConfig,
-    serviceLaunchFallback: () => input.serviceLaunchFallback ? input.serviceLaunchFallback() : latestFallback,
+    serviceLaunchFallback: () => latestFallback,
     hostCliExperimental,
     ...(hostCliPath ? { hostCliPath } : {})
   })

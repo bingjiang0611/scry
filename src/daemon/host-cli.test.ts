@@ -46,9 +46,9 @@ function makeIo(overrides: Partial<HostCliIo> & { answers?: string[] } = {}) {
 
 describe('W11 P5-6: scry-host CLI commands, security gates, restart & login-start', () => {
   it('derives default userDataDir & bundle layout byte-for-byte identical to main login-start', () => {
-    expect(defaultHostUserDataDir('darwin', '/Users/alice', {})).toBe('/Users/alice/Library/Application Support/Scry')
-    expect(defaultHostUserDataDir('linux', '/home/alice', {})).toBe('/home/alice/.config/Scry')
-    expect(defaultHostUserDataDir('linux', '/home/alice', { XDG_CONFIG_HOME: '/srv/xdg' })).toBe('/srv/xdg/Scry')
+    expect(defaultHostUserDataDir('darwin', '/Users/alice', {})).toBe('/Users/alice/Library/Application Support/scry')
+    expect(defaultHostUserDataDir('linux', '/home/alice', {})).toBe('/home/alice/.config/scry')
+    expect(defaultHostUserDataDir('linux', '/home/alice', { XDG_CONFIG_HOME: '/srv/xdg' })).toBe('/srv/xdg/scry')
 
     const macBundle = resolveHostCliTarget({
       executable: '/Applications/Scry.app/Contents/MacOS/Scry',
@@ -58,7 +58,7 @@ describe('W11 P5-6: scry-host CLI commands, security gates, restart & login-star
     })
     expect(macBundle).toEqual(loginStartTargetFromBundle(
       '/Applications/Scry.app/Contents/MacOS/Scry',
-      '/Users/alice/Library/Application Support/Scry',
+      '/Users/alice/Library/Application Support/scry',
       'darwin'
     ))
   })

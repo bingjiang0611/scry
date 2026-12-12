@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT_DETERMINISTIC_STARTUP } from './startup-failure'
+import { remoteNetworkEnv } from './remote-network-env'
 import type { DaemonLaunchedBy } from './daemon-config'
 
 export interface DaemonExit {
@@ -90,7 +91,7 @@ const FORWARDED_ENV = [
   'HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'LOGNAME', 'USER', 'SHELL', 'SSH_AUTH_SOCK',
   'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR',
   'SCRY_REMOTE_HOST', 'SCRY_REMOTE_PERMISSION_MODE', 'SCRY_REMOTE_RELAY_ENABLED',
-  'SCRY_REMOTE_RELAY_WS', 'SCRY_DISABLED_PROVIDERS',
+  'SCRY_REMOTE_RELAY_WS', 'SCRY_REMOTE_LAN', 'SCRY_REMOTE_LAN_PORT', 'SCRY_DISABLED_PROVIDERS',
   'SCRY_RUN_CONTROLS', 'SCRY_PROVIDER_MANIFEST_URL',
   'SCRY_DAEMON_SMOKE_PROVIDER',
   'SCRY_RUN_TIMING',
@@ -149,7 +150,7 @@ export function daemonLaunchEnvironment(input: {
   launchedBy?: DaemonLaunchedBy
   hop?: 'app' | 'supervisor'
 }): NodeJS.ProcessEnv {
-  const source = input.source ?? process.env
+  const source = remoteNetworkEnv(input.source ?? process.env)
   const env: NodeJS.ProcessEnv = {}
   for (const key of FORWARDED_ENV) if (source[key] !== undefined) env[key] = source[key]
   return {

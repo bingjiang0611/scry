@@ -4,21 +4,42 @@ import { DesktopRemoteClientBase } from './desktop-client-base'
 import { fail, text, validateSsh, parseInvitation, connectionId, publicConnection, type EncryptedState, type StoredConnection } from './desktop-client-validation'
 import { validateInfo } from './desktop-client-capabilities'
 import { DesktopStatusSubscription } from './desktop-client-session-catalog'
+import { DesktopSshNetworkError } from './desktop-transport'
+
+const FIRST_RETRY_MS = 2_000
+const MAX_RETRY_MS = 60_000
+
+function canRetryConnection(error: unknown): boolean {
+  if (error instanceof DesktopSshNetworkError) return true
+  if (!(error instanceof Error)) return false
+  return ['desktop_ssh_target_unreachable', 'desktop_lane_connect_timeout', 'desktop_lane_timeout'].includes(error.message) ||
+    ['ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')
+}
 
 export abstract class DesktopRemoteClientConnections extends DesktopRemoteClientBase {
+  protected connectedHost(id: string) {
+    const active = this.active.get(id)
+    return active?.tunnel.alive && !this.statusSubscriptions.get(id)?.unavailable ? active : undefined
+  }
+
   async list(): Promise<DesktopRemoteConnection[]> {
     const state = await this.state()
     return state.connections.map((item) => {
-      const active = this.active.get(item.id)
-      const connected = active?.tunnel.alive === true
+      const active = this.connectedHost(item.id)
       return {
-        ...publicConnection(item, connected),
-        ...(connected && active.subscribe === 1 ? { subscribe: 1 as const } : {})
+        ...publicConnection(item, !!active),
+        ...(!active && (this.reconnectTimers.has(item.id) || this.statusSubscriptions.get(item.id)?.reconnecting)
+          ? { reconnecting: true as const } : {}),
+        ...(active?.subscribe === 1 ? { subscribe: 1 as const } : {})
       }
     })
   }
 
   async pair(input: { label: string; ssh: DesktopSshTarget; invitation: string }): Promise<DesktopPairingResult> {
+    return this.serializeLifecycle(() => this.pairInternal(input))
+  }
+
+  private async pairInternal(input: { label: string; ssh: DesktopSshTarget; invitation: string }): Promise<DesktopPairingResult> {
     this.assertLive()
     if (!text(input?.label, 200) || /[\u0000-\u001f]/.test(input.label)) fail('invalid_label')
     const ssh = validateSsh(input.ssh)
@@ -29,6 +50,7 @@ export abstract class DesktopRemoteClientConnections extends DesktopRemoteClient
     // A changed CA is an identity change, not a replacement. Require explicit forget first.
     const replaced = state.connections.find((existing) => existing.hostId === invitation.hostId)
     if (replaced && replaced.anchorSHA256 !== invitation.anchorSHA256) fail('host_anchor_changed_forget_required')
+    if (replaced) await this.disconnectActive(replaced.id)
     const item: StoredConnection = replaced
       ? { ...replaced, label: input.label, ssh, pairPort: invitation.pairPort, runPort: invitation.runPort,
           pending: { pairingId: invitation.pairingId, secret: invitation.secret, expiresAt: invitation.expiresAt, publicKeySHA256: identity.publicKeySHA256 } }
@@ -68,19 +90,36 @@ export abstract class DesktopRemoteClientConnections extends DesktopRemoteClient
 
   protected async restoreConnectionsInternal(): Promise<void> {
     const state = await this.state()
-    // One attempt per saved host per launch, not a reconnect loop. Queue hosts
-    // individually so a manual disconnect/forget/quit can run between attempts.
-    for (const id of state.connections.map((item) => item.id)) {
-      await this.serializeLifecycle(async () => {
-        if (this.disposed) return
-        const item = state.connections.find((connection) => connection.id === id)
-        if (!item || item.autoConnect === false || item.pending || !item.certificatePEM ||
-            !item.certificateExpiresAt || item.certificateExpiresAt <= Date.now() || this.active.get(id)?.tunnel.alive) return
-        try { await this.connectInternal(state, item) }
-        catch (error) { console.warn('[scry] desktop connection restore failed:', id, error) }
-      })
+    for (const item of state.connections) {
+      await this.serializeLifecycle(() => this.restoreHost(state, item))
       if (this.disposed) break
     }
+  }
+
+  private async restoreHost(state: EncryptedState, item: StoredConnection, previousDelay = 0): Promise<void> {
+    // A routing change, disconnect or replacement invalidates the queued snapshot.
+    if (this.disposed || !state.connections.includes(item) || item.autoConnect === false || item.pending ||
+        !item.certificatePEM || !item.certificateExpiresAt || item.certificateExpiresAt <= Date.now() ||
+        this.active.get(item.id)?.tunnel.alive) return
+    try { await this.connectInternal(state, item) }
+    catch (error) {
+      const retry = canRetryConnection(error)
+      if (!previousDelay || !retry) console.warn('[scry] desktop connection restore failed:', item.id, error)
+      if (retry) this.scheduleReconnect(state, item, Math.min(MAX_RETRY_MS, previousDelay * 2 || FIRST_RETRY_MS))
+    }
+  }
+
+  private scheduleReconnect(state: EncryptedState, item: StoredConnection, delay: number): void {
+    if (this.disposed || this.reconnectTimers.has(item.id)) return
+    const timer = setTimeout(() => {
+      void this.serializeLifecycle(async () => {
+        if (this.reconnectTimers.get(item.id) !== timer) return
+        this.reconnectTimers.delete(item.id)
+        await this.restoreHost(state, item, delay)
+      })
+    }, delay)
+    timer.unref()
+    this.reconnectTimers.set(item.id, timer)
   }
 
   async connect(connectionIdValue: string): Promise<void> {
@@ -115,13 +154,19 @@ export abstract class DesktopRemoteClientConnections extends DesktopRemoteClient
         }
       }
       if (this.disposed) fail('desktop_client_disposed')
-      await this.save(state, state.connections.map((connection) => connection.id === item.id ? { ...connection, autoConnect: true } : connection))
+      if (item.autoConnect === false) {
+        await this.save(state, state.connections.map((connection) => connection.id === item.id ? { ...connection, autoConnect: true } : connection))
+      }
       this.active.set(item.id, { tunnel, serial: Promise.resolve(),
         ...(capabilities.attachments ? { attachments: capabilities.attachments } : {}),
         subscribe: 1,
         ...(capabilities.traceDelta ? { traceDelta: capabilities.traceDelta } : {}),
         ...(capabilities.managedWorktrees === 1 ? { managedWorktrees: 1 as const } : {}) })
       await this.reconcileUnknown(state, item.id)
+      const saved = this.connection(state, item.id)
+      void tunnel.exited?.then(() => {
+        if (this.active.get(item.id)?.tunnel === tunnel) this.scheduleReconnect(state, saved, FIRST_RETRY_MS)
+      })
     } catch (error) {
       this.statusSubscriptions.get(item.id)?.close()
       this.statusSubscriptions.delete(item.id)
@@ -189,6 +234,8 @@ export abstract class DesktopRemoteClientConnections extends DesktopRemoteClient
   }
 
   protected async disconnectActive(connectionIdValue: string): Promise<void> {
+    clearTimeout(this.reconnectTimers.get(connectionIdValue))
+    this.reconnectTimers.delete(connectionIdValue)
     const active = this.active.get(connectionIdValue)
     this.statusSubscriptions.get(connectionIdValue)?.close()
     this.statusSubscriptions.delete(connectionIdValue)

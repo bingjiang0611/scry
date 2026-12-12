@@ -105,7 +105,9 @@ describe('BackgroundServicePanel', () => {
     }), { onToggleLoginStart: () => {} })
     expect(enabled).toContain('role="switch" aria-label="登录时启动" aria-checked="true"')
     expect(enabled).toContain('SCRY_REMOTE_HOST=1')
-    expect(enabled).toContain('当前由 App 启动；下次登录起由系统服务启动。')
+    expect(enabled).toContain('当前由 App 启动。系统将在下次登录时尝试启动后台服务。')
+    const timedOut = render(daemon({ runtimeNotice: { serviceLaunchFallback: { reason: 'login_start_service_ready_timeout' } } }))
+    expect(timedOut).toContain('系统启动后台服务超时。App 已尝试直接启动。')
     expect(enabled).toContain('loginctl enable-linger')
 
     const linuxUnavailable = render(daemon({

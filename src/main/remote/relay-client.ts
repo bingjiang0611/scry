@@ -103,6 +103,8 @@ export class ReverseTunnelTransport implements RelayTransport {
   #opening = new Set<OutboundLeg>()
   #waiting = new Set<OutboundLeg>()
   #active = new Set<OutboundLeg>()
+  #retry?: ReturnType<typeof setTimeout>
+  #retryMs = 1_000
   #onSession: ((stream: Duplex) => void) | null = null
 
   // readyEvent is the event that signals the outer leg is up and safe to serve
@@ -133,6 +135,7 @@ export class ReverseTunnelTransport implements RelayTransport {
   }
 
   #fillPool(): void {
+    if (this.#retry) return
     // Keep idle reserve separate from active transfers. Opening legs count
     // toward the reserve, so a slow relay cannot cause an opening burst up to
     // the total limit. At the limit there may be no idle reserve; that is a
@@ -140,21 +143,39 @@ export class ReverseTunnelTransport implements RelayTransport {
     while (!this.#closed && this.#waiting.size + this.#opening.size < this.#poolSize && this.#legs.size < this.#limit) this.#spawn()
   }
 
+  // One retry per pool, even when every upgrade fails at the same time.
+  #backoff(): void {
+    if (this.#retry || this.#closed) return
+    this.#retry = setTimeout(() => {
+      this.#retry = undefined
+      this.#fillPool()
+    }, this.#retryMs * (1 + Math.random() * 0.25))
+    this.#retry.unref()
+    this.#retryMs = Math.min(60_000, 2 * this.#retryMs)
+  }
+
   #spawn(): void {
     if (this.#closed || !this.#onSession) return
     const leg = this.#connect()
+    let connectedAt: number | undefined
     this.#legs.add(leg)
     this.#opening.add(leg)
     leg.once('relaySession', () => {
       this.#opening.delete(leg)
       this.#waiting.delete(leg)
       this.#active.add(leg)
+      this.#retryMs = 1_000
       this.#fillPool()
     })
     leg.on('error', () => { /* the bridge/host handles teardown */ })
     if (this.#idleLegMs !== undefined) {
-      const recycle = setTimeout(() => { if (this.#waiting.has(leg) || this.#opening.has(leg)) leg.destroy() }, this.#idleLegMs)
+      const recycle = setTimeout(() => {
+        if (this.#waiting.delete(leg) || this.#opening.delete(leg)) leg.destroy()
+      }, this.#idleLegMs)
       recycle.unref?.()
+      // Once the relay answers pings, the heartbeat detects stale connections
+      // and sleep. Older relays still need periodic idle replacement.
+      leg.once('relayHeartbeat', () => clearTimeout(recycle))
       leg.once('relaySession', () => clearTimeout(recycle))
       leg.once('close', () => clearTimeout(recycle))
     }
@@ -162,16 +183,23 @@ export class ReverseTunnelTransport implements RelayTransport {
     // starts inner TLS only after device bytes arrive, not while the leg waits.
     const outerReady = this.#readyEvent === 'relaySession' ? 'connect' : this.#readyEvent
     leg.once(outerReady, () => {
+      connectedAt = Date.now()
       this.#opening.delete(leg)
       if (!this.#active.has(leg)) this.#waiting.add(leg)
     })
     leg.once(this.#readyEvent, () => { this.#onSession?.(leg) })
     leg.once('close', () => {
+      const failed = connectedAt === undefined || Date.now() - connectedAt < 10_000
+      const unused = this.#opening.has(leg) || this.#waiting.has(leg)
       this.#legs.delete(leg)
       this.#opening.delete(leg)
       this.#waiting.delete(leg)
       this.#active.delete(leg)
-      this.#fillPool()
+      if (unused && failed) this.#backoff()
+      else {
+        if (unused) this.#retryMs = 1_000
+        this.#fillPool()
+      }
     })
   }
 
@@ -181,13 +209,18 @@ export class ReverseTunnelTransport implements RelayTransport {
   // instead of waiting for a response deadline.
   refresh(options?: { includeActive?: boolean }): void {
     if (this.#closed) return
+    clearTimeout(this.#retry)
+    this.#retry = undefined
     const stale = [...this.#waiting, ...this.#opening, ...(options?.includeActive ? this.#active : [])]
+    this.#waiting.clear()
+    this.#opening.clear()
     for (const leg of stale) leg.destroy()
     this.#fillPool()
   }
 
   async close(): Promise<void> {
     this.#closed = true
+    clearTimeout(this.#retry)
     for (const leg of this.#legs) leg.destroy()
     this.#legs.clear()
     this.#opening.clear()

@@ -5,6 +5,18 @@ import { projectRemote, confirmArguments, shortFingerprint } from './remote-pair
 const HASH_A = 'a'.repeat(64)
 
 describe('remote-pairing projection (honest states)', () => {
+  it('distinguishes relay configuration, connecting, retry and an open transport', () => {
+    const status: RemoteStatus = { enabled: true, hostId: 'h', anchorSHA256: HASH_A, relayConfigured: true, pending: [], devices: [] }
+    const project = (waiting: number, active: number, opening: number) => projectRemote({
+      ...status, relay: { waiting, active, opening, limit: 24 }
+    })
+    expect(projectRemote(status)).toMatchObject({ relayReady: false, relayLabel: '中继已配置' })
+    expect(project(0, 0, 6)).toMatchObject({ relayReady: false, relayLabel: '正在连接中继' })
+    expect(project(0, 0, 0)).toMatchObject({ relayReady: false, relayLabel: '中继未连接' })
+    expect(project(1, 0, 1)).toMatchObject({ relayReady: true, relayLabel: '中继已连接' })
+    expect(project(0, 1, 0)).toMatchObject({ relayReady: true, relayLabel: '中继已连接' })
+  })
+
   it('projects disabled as a real state, not an empty-but-ready host', () => {
     expect(projectRemote({ enabled: false })).toEqual({ kind: 'disabled' })
   })
