@@ -236,30 +236,13 @@ y-1 这次是 lifecycle=settled（上一轮的 failed 是偶发，不是稳定�
 **仍未做**：撤销授权后再发被拒、`scry_session_wait` 等到 Y 的结果、Y 运行中再发时的插话/排队。
 这三条仍在 §1.29 的待办里。
 
-## 1.32 撤销授权这一步：两条路都被挡住，未完成（如实记录）
+## 1.32 撤销授权：先是夹具传错参数，再挖出一个真 bug
 
-想证明「撤销授权后再发被拒」，两条入口都试过了：
+两条入口最初都失败：`revoke` 报 `invalid_request`，`setEnabled` 撤到 0 条
+（`credential_release_unavailable`）。前者是**夹具**传了 `{ grantId }`，而 preload 收字符串，
+到 daemon 成了嵌套对象；后者是另一条路径，未深究。
 
-| 入口 | 结果 |
-|---|---|
-| `sessionMessagingRevoke({ grantId })`，`grantId` 取 `grantDecision` 的返回值 | 主进程返回 `invalid_request` |
-| `sessionMessagingSetEnabled({ sessionKey: yKey, enabled: false })` | `{"enabled":false,"revokedGrants":0,"revokedCredentials":0,"reason":"credential_release_unavailable"}` |
-
-也就是说：用 `grantDecision` 返回的那个 id（格式
-`grant:session-message:grant:<caller>:<target>:<ts>`）去 revoke 不被接受；而按会话停用也没撤掉任何
-授权，理由写的是 `credential_release_unavailable`。**我没有继续猜**，也没有用「没出现新 run」这种
-弱证据冒充「被拒」。**已找到 id 的来源，下一步可精确验证**：`session-messaging-admin.ts:92` 返回的是
-`grantId: \`grant:${commandId}\``，而 `commandId` 本身是
-`session-message:grant:<caller>:<target>:<at>`。也就是说 UI 拿到的 id 比写进命令的 id 多一个
-`grant:` 前缀。真机 run 投影里的 `grant_id` 是**带前缀**的那个值（与授权返回一致），
-但 `orch_p_session_message_grant.grant_id` 存的到底是哪一种还没核实 —— 这正是 revoke 判
-`invalid_request` 的分叉点。下一步只需读一次该表里那一行的 `grant_id` 就能定案：
-是夹具传错形态，还是 revoke 与写入用了两套 id。
-
-夹具现状：`scripts/session-messaging-real-turn-smoke.mjs` 已经会走到撤销这一步，并在这里**失败退出**，
-不跳过、不伪装通过。`scry_session_wait` 与「运行中再发→插话/排队」两条仍未做。
-
-### 补一条已排除的猜测
+读代码时发现真 bug（详见 §1.33）。### 补一条已排除的猜测
 
 `revoke` 不是直接改表，而是走 `session_message.revoke` 命令（`session-messaging-admin.ts`
 的 `writeRevoke`），被拒时把 `result.reason` 原样返回 —— 真机看到的 `invalid_request` 就是它。
@@ -298,3 +281,17 @@ Y 侧新增 run `02eb893f` 为 `origin=agent, hop=1`，`grant_id` 与授权逐�
 
 job47 那次四个 run 里三个 `lifecycle=failed`（连「Reply with exactly: X_READY」都失败），
 daemon.log 无错误 → Provider 侧偶发，不是接线。
+
+## 1.35 全量门禁（SHA 2a2acf9a）
+
+| 门禁 | 结果 |
+|---|---|
+| typecheck | 无 `error TS` |
+| check:app-boundary | violations=0, allowlisted=0 |
+| main-import-boundary --strict | reachable=**192** |
+| IPC 矩阵 | up to date (205 channels) |
+| test:shell | PASS setup-scry-workspace |
+| design:audit | no findings |
+| 全量 vitest | 1046 files / 7503 tests passed，8 files / 11 tests skipped |
+| 性能门禁 | 2/2 passed，`revision=2a2acf9a` |
+| dev 三分片 | 未跑（此前分片在本机空 HOME 下失败，已在 `origin/main` 复现同样失败） |
