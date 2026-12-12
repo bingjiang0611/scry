@@ -29,6 +29,17 @@ describe('history snapshots per Provider session', () => {
     expect(store.get('run-2')?.snapshotId).toBe('snap-2')
   })
 
+  it('keeps the latest snapshot readable when a run registers twice', () => {
+    const store = createHistorySnapshotStore()
+    const router = createHistorySnapshotRouter(store)
+    for (const snapshotId of ['first', 'second']) {
+      expect(router.keep('ps', { runId: 'r', snapshotId, items: items(2) })).toBe(true)
+    }
+    expect(store.get('r')?.snapshotId).toBe('second')
+    router.release('ps')
+    expect(store.get('r')).toBeUndefined()
+  })
+
   it('fails closed for a run without items and never guesses', () => {
     const store = createHistorySnapshotStore()
     const log: string[] = []

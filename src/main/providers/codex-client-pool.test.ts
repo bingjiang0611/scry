@@ -2,6 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSessionCredentialRegistry } from '../../daemon/mcp/session-credential-registry'
+import { startDaemonInjectionService } from '../../daemon/mcp/injection-service'
+import { createProcessSessionObserver } from '../../daemon/provider-session-recording'
 
 const appServer = vi.hoisted(() => ({
   created: [] as Array<{ pid: number; shutdown: ReturnType<typeof vi.fn> }>
@@ -49,6 +52,32 @@ afterEach(() => {
 // C1: a Codex app-server is a session. The pool is the only place that knows when one opened, which
 // thread it carries, and why it was released — so the records come from here, not from log lines.
 describe('Codex client pool sessions', () => {
+  it('revokes the adopted credential immediately when the pool releases the first turn', async () => {
+    const credentials = createSessionCredentialRegistry({})
+    const log: string[] = []
+    const service = await startDaemonInjectionService({ credentials, log: line => log.push(line) })
+    const sessions = createProcessSessionObserver(() => undefined)
+    const from = { sessionKey: 'run', providerSessionKey: 'temporary', providerId: 'codex' as const }
+    const to = { sessionKey: 'thread', providerSessionKey: 'native' }
+    const cwd = home()
+    const pool = createCodexClientPool({ homeDir: cwd, sessions })
+    try {
+      const injection = (await service.ensure(from))!
+      await pool.request('turn/start', {}, cwd, [], undefined, undefined, undefined, injection)
+      const client = pool.getClient(cwd, [], undefined, undefined, undefined, injection)
+      pool.noteLoadedThread(client, 'thread')
+      expect(service.adopt(from, to)).toBe(1)
+      expect(credentials.peek(injection.credential)?.record.providerSessionKey).toBe('native')
+      await pool.shutdownClient(client)
+      expect(credentials.peek(injection.credential)).toBeUndefined()
+      await vi.waitFor(() => expect(log).toContain('daemon.mcp-revoked scope=provider count=1'))
+      expect(log.join(' ')).not.toContain(injection.credential)
+    } finally {
+      await pool.closeAll()
+      await service.shutdown()
+    }
+  })
+
   it('opens one client per key and reports it once', () => {
     const reasons: Array<[string, string]> = []
     const opened: Array<[string, string]> = []

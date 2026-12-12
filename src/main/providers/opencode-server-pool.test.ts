@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSessionCredentialRegistry } from '../../daemon/mcp/session-credential-registry'
+import { startDaemonInjectionService } from '../../daemon/mcp/injection-service'
+import { createProcessSessionObserver } from '../../daemon/provider-session-recording'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { once } from 'node:events'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -41,6 +44,31 @@ http.createServer((req, res) => { res.end('{}') }).listen(port, '127.0.0.1')
 // C1: an OpenCode server is a session. One server serves every conversation in one workspace, and
 // the pool is the only place that knows when it opened and why it closed.
 describe('OpenCode server pool sessions', () => {
+  it('revokes the adopted credential immediately when the pool releases the first turn', async () => {
+    const credentials = createSessionCredentialRegistry({})
+    const log: string[] = []
+    const service = await startDaemonInjectionService({ credentials, log: line => log.push(line) })
+    const sessions = createProcessSessionObserver(() => undefined)
+    const from = { sessionKey: 'run', providerSessionKey: 'temporary', providerId: 'opencode' as const }
+    const to = { sessionKey: 'thread', providerSessionKey: 'native' }
+    const { executable, cwd } = await fixture()
+    const pool = createOpenCodeServerPool(() => executable, undefined, undefined, sessions)
+    try {
+      const injection = (await service.ensure(from))!
+      const state = await pool.serverFor({ providerId: 'opencode', cwd }, undefined, undefined, injection)
+      await state.client.session.create({ directory: cwd })
+      expect(service.adopt(from, to)).toBe(1)
+      expect(credentials.peek(injection.credential)?.record.providerSessionKey).toBe('native')
+      await pool.dispose()
+      expect(credentials.peek(injection.credential)).toBeUndefined()
+      await vi.waitFor(() => expect(log).toContain('daemon.mcp-revoked scope=provider count=1'))
+      expect(log.join(' ')).not.toContain(injection.credential)
+    } finally {
+      await pool.dispose()
+      await service.shutdown()
+    }
+  })
+
   it('opens one server per workspace and reports it once', async () => {
     const { executable, cwd, options } = await fixture()
     const opened: Array<[string, string]> = []

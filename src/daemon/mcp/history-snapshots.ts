@@ -49,7 +49,9 @@ export function createHistorySnapshotRouter(
         return false
       }
       const owned = bySession.get(providerSessionKey) ?? new Set<string>()
-      for (const previous of owned) snapshots.drop(previous)
+      for (const previous of owned) {
+        if (previous !== history.runId) snapshots.drop(previous)
+      }
       owned.clear()
       owned.add(history.runId)
       bySession.set(providerSessionKey, owned)

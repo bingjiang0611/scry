@@ -174,9 +174,15 @@ export async function startDaemonInjectionService(input: {
     },
     releaseProviderSession: async (providerSessionKey) => {
       histories.release(providerSessionKey)
-      return host.releaseProviderSession(providerSessionKey)
+      const count = await host.releaseProviderSession(providerSessionKey)
+      if (count) log(`daemon.mcp-revoked scope=provider count=${count}`)
+      return count
     },
-    releaseSession: async (sessionKey) => host.releaseSession(sessionKey),
+    releaseSession: async (sessionKey) => {
+      const count = await host.releaseSession(sessionKey)
+      if (count) log(`daemon.mcp-revoked scope=session count=${count}`)
+      return count
+    },
     shutdown: async () => { if (current === service) current = undefined; await host.shutdown() },
     isAvailable: () => host.isAvailable()
   }
