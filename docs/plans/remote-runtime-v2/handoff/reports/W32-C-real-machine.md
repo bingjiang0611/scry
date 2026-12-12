@@ -305,4 +305,4 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 | `scry_session_wait` | **通过**：trace 有 `session_idle` 调用与 Y 的 `Y_READY_4C1F` |
 | Y 运行中再发 | **未验证**：前提测到，投递方式没读到 |
 
-job59 的库里 Y 那条 agent run 是 `cancelled` —— 投递可能在派发前失效。job62 走到了「Y 在跑」那一支。trace 只记调用参数。库里 `session_message.sent` 只有 1 条，`run_id=df484b81`、`actor=agent:codex`，正是那次 agent hop；x-5 没有 run、也没有事件。所以它**不是排队，也没有落点** —— `steerSupported` 由 provider 能力决定，没 run 正说明走了 steer；但 steer 不落事件，这是缺口。
+job59 的库里 Y 那条 agent run 是 `cancelled` —— 投递可能在派发前失效。job62 到了「Y 在跑」。trace 只记调用参数。库里 `session_message.sent` 仅 1 条，是那次 agent hop；x-5 没有 run、也没有事件。所以它**不是排队，也没有落点** —— `steerSupported` 按能力开关，没 run 即走了 steer；但 steer 不落事件，这是缺口。下一步：steer 也发 `session_message.sent`，或夹具读工具返回值。
