@@ -303,6 +303,6 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 |---|---|
 | 撤销后不再投递 | **通过**：撤销前后 Y 的 turn 数都是 2 |
 | `scry_session_wait` | **通过**：trace 有 `session_idle` 调用与 Y 的 `Y_READY_4C1F` |
-| Y 运行中再发 | **未验证**：前提测到了，投递方式没读到 |
+| Y 运行中再发 | **未验证**：前提测到，投递方式没读到 |
 
-job59 的库里 Y 那条 agent run 是 `cancelled`（`pending_expired`），`active_run_id` 已清空 —— 投递可能在派发前失效。夹具已重排：先在 Y 全新时起慢用户轮次再发，job62 因此走到「Y 在跑」那一支。但 trace 只记调用参数、不记返回体，回显也没进 trace。库里 Y 只有 3 条 run，x-5 无新增 run，故**不是排队**；但其状态未捕获，不能断言插话成功。
+job59 的库里 Y 那条 agent run 是 `cancelled`（`pending_expired`），`active_run_id` 已清空 —— 投递可能在派发前失效。夹具已重排：先在 Y 全新时起慢用户轮次再发，job62 因此走到「Y 在跑」那一支。但 trace 只记调用参数、不记返回体，回显也没进 trace。库里 Y 只有 3 条 turn，x-5 没有新增，故**不是排队**；但没有消息级 delivery 表，是否落到活轮次不可核验。
