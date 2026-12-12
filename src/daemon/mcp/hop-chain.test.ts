@@ -7,8 +7,12 @@ import { EventSink } from '../../host-runtime/orchestration/event-sink'
 import { SESSION_MESSAGING_LIMITS } from '../../shared/session-messaging-limits'
 import { startMcpBaseServer, type McpBaseServer } from './base-server'
 import { createSessionCredentialRegistry } from './session-credential-registry'
-import { createSessionWiring } from './session-wiring'
+import { resolveAgentCaller } from './agent-caller'
 import { sendSessionMessage } from '../session-messaging'
+import { createCapabilitiesToolGroup } from './groups/capabilities'
+import { createSessionToolGroup } from './groups/session'
+import { createSessionToolSource } from './groups/session-source'
+import { createToolGroupRegistry } from './tool-group'
 import type { SessionInterruptReply, SessionMessageCommands } from './groups/session-ports'
 import type { NativeSessionIdentity } from '../../host-runtime/orchestration/native-session-lookup'
 
@@ -111,22 +115,26 @@ beforeAll(async () => {
     promptPreview: 'hello'
   })
   view = sink.readView()
-  const wiring = createSessionWiring({
-    registry: credentials,
-    attribute: ({ sessionKey }) => {
-      const session = view.getSession(sessionKey)
-      const activeRunId = session?.activeRunId ?? undefined
-      const run = activeRunId ? view.getRun(activeRunId) : undefined
-      if (!run || !activeRunId) return undefined
-      // The projection is the only source of the chain: no caller argument is consulted.
-      return { runId: activeRunId, hop: run.hop ?? 0, grantId: run.grantId ?? '' }
-    },
-    db: sink.handle.db,
-    commit: { commitSeq: () => 0, waitForWake: async () => undefined } as never,
-    commands: commands(),
-    orchestration: () => ({ available: true })
+  const groups = createToolGroupRegistry()
+  groups.register(
+    createSessionToolGroup({
+      source: createSessionToolSource({ db: sink.handle.db, commit: { commitSeq: () => 0, waitForWake: async () => undefined } }),
+      commands: commands()
+    })
+  )
+  groups.register(createCapabilitiesToolGroup({ orchestration: () => ({ available: true }), groups: () => groups.list() }))
+  // The server asks agent-caller, exactly as the daemon's injection service does.
+  server = await startMcpBaseServer({
+    credentials,
+    groups,
+    resolveCaller: ({ credential }) => {
+      const resolution = resolveAgentCaller({ credential, registry: credentials, view })
+      if (!resolution.ok) return resolution
+      const peeked = credentials.peek(credential)
+      if (!peeked) return { ok: false as const, code: 'unknown_credential' as const }
+      return { ok: true as const, caller: { ...resolution.caller, providerId: peeked.record.providerId }, groups: resolution.groups }
+    }
   })
-  server = await startMcpBaseServer({ credentials, resolveCaller: wiring.resolveCaller, groups: wiring.groups })
 })
 
 afterAll(async () => {
