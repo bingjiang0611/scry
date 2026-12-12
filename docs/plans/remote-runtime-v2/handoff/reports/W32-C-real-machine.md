@@ -305,4 +305,4 @@ dispatch-mode 15/15、三个相关文件 34/34 通过。
 | `scry_session_wait` | **通过**：trace 有 `session_idle` 调用与 Y 的 `Y_READY_4C1F` |
 | Y 运行中再发 | **未验证**：前提测到，投递方式没读到 |
 
-job59 的库里 Y 那条 agent run 是 `cancelled` —— 投递可能在派发前失效。job62 在 Y 运行时发出。trace 不记返回体。`session_message.sent` 仅 1 条（agent hop），x-5 无 run 无事件。所以它**不是排队，也没有落点** —— Y 的 `scry.db` 里 0 次 `INTERJECT`，也没 run 和事件 —— 发送在目标侧没留痕迹。下一步：steer 也发 `session_message.sent`，否则就是伪造成功。
+job59 的库里 Y 那条 agent run 是 `cancelled` —— 投递可能在派发前失效。job62 在 Y 运行时发出。`session_message.sent` 仅 1 条（hop）。所以它**不是排队，也没有落点** —— Y 的 `scry.db` 里 0 次 `INTERJECT`，无 run 无事件。代码三条路径都会留痕（排队→新 run，steered→`recordSteerDelivery`，被拒→可读错误），都没有，说明没到发送口。下一步：抓工具调用与返回。
