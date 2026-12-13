@@ -2,6 +2,8 @@
 
 The MIT License in this repository applies only to Scry code whose copyright is owned by this project's contributors. It does not replace the licenses or service terms of third-party software.
 
+On Linux, the full Chromium notices are distributed as `LICENSES.chromium.html.gz` next to the Scry executable. Use `gzip -dc LICENSES.chromium.html.gz > chromium-notices.html` to read them in a browser.
+
 Scry directly integrates with the following Provider packages:
 
 - `@anthropic-ai/claude-agent-sdk` — Copyright Anthropic PBC. Use is subject to Anthropic's legal agreements: <https://code.claude.com/docs/en/legal-and-compliance>.
@@ -27,6 +29,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## Pierre file tree and diff renderer
 
 Scry bundles `@pierre/diffs` 1.6.4 and `@pierre/trees` 1.0.0-beta.6 from [Pierre](https://github.com/pierrecomputer/pierre), under Apache-2.0. The complete license, upstream notices (including the trees headless-tree attribution), and bundled dependency licenses are preserved in [third-party/pierre](third-party/pierre/README.md) and included in the App archive.
+
+## Open Artifacts
+
+Scry bundles the Open Artifacts runtime, harness kit and protocol from [Open Artifacts](https://github.com/openartifactsai/open-artifacts), copyright 2026 openartifactsai, under Apache-2.0. Their original LICENSE and NOTICE files are included in the respective `@openartifactsai` packages.
 
 ## Other dependencies
 

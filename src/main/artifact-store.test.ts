@@ -41,6 +41,19 @@ it('retains published versions and deletes them with the conversation, leaving o
   await expect(publish(file)).resolves.toMatchObject(file)
 })
 
+it('removes only the deleted session’s editable files even without a snapshot and refuses symlinks', async () => {
+  const projects = join(root, 'open-artifacts', 'projects')
+  const own = join(projects, id)
+  const sibling = join(projects, randomUUID())
+  await mkdir(own, { recursive: true })
+  await mkdir(sibling)
+  await writeFile(join(own, 'document'), 'draft')
+  await deleteConversationHistory(root, { id, cwd })
+  await symlink(sibling, own)
+  await expect(deleteConversationHistory(root, { id, cwd })).rejects.toThrow('拒绝删除')
+  await writeFile(join(sibling, 'kept'), 'kept')
+})
+
 it('publishes all frames atomically, rejects missing frames and keeps concurrent publications', async () => {
   const frame = { title: 'phone', width: 390, height: 844, path: file.path }
   const design = { title: 'Layout', kind: 'design' as const, frames: [frame, { ...frame, width: 1440 }] }

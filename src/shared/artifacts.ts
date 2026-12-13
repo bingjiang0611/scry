@@ -1,3 +1,20 @@
+export type EditorKind = 'design' | 'docs' | 'slides'
+
+export interface EditorArtifact {
+  id: string
+  kind: EditorKind
+  title: string
+}
+
+export function isEditorKind(kind: unknown): kind is EditorKind {
+  return kind === 'design' || kind === 'docs' || kind === 'slides'
+}
+
+export function editorInput(kind: unknown, name: unknown): Pick<EditorArtifact, 'kind' | 'title'> {
+  if (!isEditorKind(kind)) throw new Error('不支持的作品类型')
+  return { kind, title: title(name) }
+}
+
 export interface ArtifactSize {
   width: number
   height: number

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { BrowserWindow, session, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
 import { artifactSize, type ArtifactSize, type ArtifactCapture } from '../shared/artifacts'
 
@@ -96,7 +97,19 @@ async function load<T>(contents: WebContents, html: string, read: () => Promise<
   }
 }
 
-const active = new WeakMap<BrowserWindow, { token: string; view: WebContentsView; move: (bounds: Rectangle) => void; dispose: () => void }>()
+const active = new WeakMap<BrowserWindow, {
+  token: string
+  view: WebContentsView
+  move: (bounds: Rectangle) => void
+  dispose: () => void
+  suspend: () => void
+}>()
+const closingEditors = new Set<Promise<void>>()
+
+export async function drainArtifactViews(window: BrowserWindow | null) {
+  if (window) active.get(window)?.dispose()
+  await Promise.all(closingEditors)
+}
 
 function available(window: BrowserWindow, bounds: Rectangle): Rectangle {
   if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger) ||
@@ -113,9 +126,11 @@ function available(window: BrowserWindow, bounds: Rectangle): Rectangle {
   return { x, y, width: w, height: h }
 }
 
-export function hideArtifact(window: BrowserWindow, token: string): void {
+export function hideArtifact(window: BrowserWindow, token: string, temporary = false): void {
   const current = active.get(window)
-  if (current?.token === token) current.dispose()
+  if (current?.token !== token) return
+  if (temporary) current.suspend()
+  else current.dispose()
 }
 
 export function moveArtifact(window: BrowserWindow, token: string, bounds: Rectangle): void {
@@ -132,8 +147,15 @@ export function moveArtifact(window: BrowserWindow, token: string, bounds: Recta
 export async function showArtifact(
   window: BrowserWindow, token: string, html: () => Promise<{ content: string; size?: ArtifactSize | undefined }>, bounds: Rectangle
 ): Promise<void> {
+  return showArtifactView(window, token, bounds, new WebContentsView({ webPreferences: preferences() }), { html })
+}
+
+export async function showArtifactView(
+  window: BrowserWindow, token: string, bounds: Rectangle, view: WebContentsView,
+  source: { html: () => Promise<{ content: string; size?: ArtifactSize }> } | { editor: () => Promise<void> }
+): Promise<void> {
   active.get(window)?.dispose()
-  const view = new WebContentsView({ webPreferences: preferences() })
+  const editor = 'editor' in source
   const parent = window.webContents
   const contents = view.webContents
   const dispose = () => {
@@ -143,17 +165,29 @@ export async function showArtifact(
     parent.off('did-start-navigation', navigate)
     parent.off('render-process-gone', dispose)
     if (!window.isDestroyed()) window.contentView.removeChildView(view)
-    if (!contents.isDestroyed()) contents.close()
+    if (contents.isDestroyed()) return
+    // SDK 0.27 debounces saves up to 700 ms. Keep the detached page and its
+    // service alive together, including when Quit follows a tab/window close.
+    if (editor && loaded) {
+      const closing = delay(1500).then(() => {
+        closingEditors.delete(closing)
+        if (!contents.isDestroyed()) contents.close()
+      })
+      closingEditors.add(closing)
+    } else contents.close()
   }
   const navigate = (details: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
     if (details.isMainFrame && !details.isSameDocument) dispose()
   }
   let frame: ArtifactSize | undefined
   let loaded = false
+  let suspended = false
   const move = (next: Rectangle) => {
     bounds = next
     const box = available(window, bounds)
+    suspended = false
     if (!loaded) return
+    view.setVisible(true)
     if (!frame) return view.setBounds(box)
     const scale = Math.min(1, box.width / frame.width, box.height / frame.height)
     const width = Math.max(1, Math.round(frame.width * scale))
@@ -164,25 +198,36 @@ export async function showArtifact(
       deviceScaleFactor: 0, scale
     })
   }
-  active.set(window, { token, view, move, dispose })
+  const suspend = () => {
+    suspended = true
+    view.setVisible(false)
+  }
+  active.set(window, { token, view, move, dispose, suspend })
   window.once('closed', dispose)
   parent.on('did-start-navigation', navigate)
   parent.once('render-process-gone', dispose)
   contents.once('render-process-gone', dispose)
   contents.once('destroyed', dispose)
   try {
-    isolate(contents)
-    const source = await html()
-    if (active.get(window)?.view !== view) return
-    frame = source.size && artifactSize(source.size)
-    // Let startup scripts see the design viewport before scaling the attached view.
-    view.setBounds(frame ? { x: 0, y: 0, ...frame } : available(window, bounds))
-    await load(contents, source.content, async () => {
+    view.setBounds(available(window, bounds))
+    if ('editor' in source) {
+      await source.editor()
+    } else {
+      isolate(contents)
+      const snapshot = await source.html()
       if (active.get(window)?.view !== view) return
-      loaded = true
-      move(bounds)
-      window.contentView.addChildView(view)
-    })
+      frame = snapshot.size && artifactSize(snapshot.size)
+      // Let startup scripts see the design viewport before scaling the attached view.
+      if (frame) view.setBounds({ x: 0, y: 0, ...frame })
+      await load(contents, snapshot.content, async () => undefined)
+    }
+    if (active.get(window)?.view !== view) return
+    loaded = true
+    if (!suspended) move(bounds)
+    window.contentView.addChildView(view)
+    // A WebContentsView attached to a hidden window on macOS otherwise receives no
+    // animation frames, even with backgroundThrottling disabled at construction.
+    if (editor && !window.isVisible()) contents.setBackgroundThrottling(false)
   } catch (error) {
     if (active.get(window)?.view !== view) return
     dispose()

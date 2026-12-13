@@ -74,9 +74,11 @@ export function initializeAppEnvironment(__dirname: string, getWindow: () => Bro
 }
 
 export function registerAppLifecycle({
+  closeEditors,
   primaryInstance, useDevelopmentRenderer, dockBadge, createWindow, getWindow, traceOutput, runs,
   requireDesktopRemoteClient, beginShutdown, getDesktopRemoteClient, runStopLifecycle, runTraces
 }: {
+  closeEditors: () => Promise<void>
   primaryInstance: boolean
   useDevelopmentRenderer: boolean
   dockBadge: DockBadgeState
@@ -153,7 +155,7 @@ export function registerAppLifecycle({
     runTraces.close()
     performanceResourceMonitor?.stop()
     performanceResourceMonitor = null
-    const cleanup = Promise.all([terminalCleanup, remoteCleanup]).then(() => stopPerformanceRecording())
+    const cleanup = Promise.all([terminalCleanup, remoteCleanup, closeEditors()]).then(() => stopPerformanceRecording())
     void enforceShutdownDeadline(cleanup, [], () => undefined).finally(() => {
       quitCleanupFinished = true
       app.quit()

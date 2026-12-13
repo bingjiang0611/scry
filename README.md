@@ -14,7 +14,13 @@ Scry 是一个本地优先的 AI coding agent 观测与治理桌面应用。它�
 - 通过 Provider adapter 接入 Claude、Codex、Qoder、OpenCode 和 Pi；各 Provider 的可用能力取决于本机 CLI/SDK 与登录状态。
 - 独立的 `scry-turn-recorder` CLI 已迁至独立仓库 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)；它和 App 互不依赖。
 
-## 查看会话作品
+## 编辑和预览会话作品
+
+在本机托管会话中打开右侧工作区，点「＋」选择 Artifacts。点「新建作品」选择设计稿、文档或幻灯片，输入名称后点「创建并打开」。双击画板或幻灯片上的文字即可编辑。需要更大空间时可以最大化右侧工作区。编辑器会自动保存，稍后可从「可编辑作品」中重新打开。
+
+这些作品使用随应用打包的 Open Artifacts 编辑器。首次创建或打开时，Scry 会启动独立的本机服务。作品文件保存在 Scry 用户数据目录的 `open-artifacts/projects/<会话 ID>/` 下，删除会话会同步删除该目录。编辑器不会把修改发送给 Agent。现有 HTML、Markdown、图片和设计稿快照仍使用原来的预览方式。
+
+### 添加项目文件或由 Agent 发布快照
 
 打开 Artifacts 后点「添加项目文件」，也可以在「文件」面板里选择「添加到 Artifacts」。同一标题和类型的作品再次发布时会新增版本。版本是本机快照，编辑源文件后需重新发布。删除会话时一起删除快照，保留工作区原件。
 

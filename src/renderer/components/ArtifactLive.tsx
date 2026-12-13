@@ -7,16 +7,24 @@ import { DelayedSkeletonRows } from './primitives/Skeleton'
 
 const overlays = '.menu-surface,[role="dialog"],[aria-modal="true"],[role="listbox"]'
 
+type LiveTarget =
+  | (ArtifactRef & { editorId?: never })
+  | { conversationId: string; editorId: string; versionId?: never; frame?: never }
+
 // Native guest views sit above the renderer, including portals. Keep them off screen
 // whenever a menu, dialog or another pane covers the preview.
-export function ArtifactLive({ target }: { target: ArtifactRef }) {
+export function ArtifactLive({ target }: { target: LiveTarget }) {
   const slot = useRef<HTMLDivElement>(null)
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
-  const { conversationId, versionId, frame } = target
+  const { conversationId, versionId, frame, editorId } = target
   useEffect(() => {
     const node = slot.current
     if (!node) return
+    if (editorId && !window.scry?.editorShow) {
+      setError(copy.upgrade)
+      return
+    }
     let token: string | undefined
     let last: ArtifactBounds | undefined
     let scheduled = 0
@@ -36,14 +44,19 @@ export function ArtifactLive({ target }: { target: ArtifactRef }) {
       if (document.hidden || width <= 0 || height <= 0 || x < 0 || y < 36 ||
           x + width > window.innerWidth || y + height > window.innerHeight ||
           Array.from(document.querySelectorAll(overlays)).some(overlay => overlay.getClientRects().length > 0)) {
-        hide()
+        if (editorId && token) {
+          if (last) void window.scry.artifactHide(token, true).catch(() => {})
+          last = undefined
+        } else hide()
         return
       }
       if (last && last.x === x && last.y === y && last.width === width && last.height === height) return
       const bounds = { x, y, width, height }
       const id = token ?? crypto.randomUUID()
       const request = token ? window.scry.artifactMove(id, bounds)
-        : window.scry.artifactShow({ conversationId, versionId, ...(frame !== undefined ? { frame } : {}) }, id, bounds)
+        : versionId !== undefined
+          ? window.scry.artifactShow({ conversationId, versionId, ...(frame !== undefined ? { frame } : {}) }, id, bounds)
+          : window.scry.editorShow(conversationId, editorId, id, bounds)
       token = id
       last = bounds
       void request.then(() => { if (token === id) setLoading(false) }, reason => {
@@ -54,6 +67,11 @@ export function ArtifactLive({ target }: { target: ArtifactRef }) {
       })
     }
     const schedule = () => { if (!scheduled) scheduled = requestAnimationFrame(sync) }
+    const visibility = () => {
+      if (!document.hidden) return schedule()
+      cancelAnimationFrame(scheduled)
+      sync()
+    }
     const resize = new ResizeObserver(schedule)
     resize.observe(node)
     const portals = new MutationObserver(records => {
@@ -61,7 +79,7 @@ export function ArtifactLive({ target }: { target: ArtifactRef }) {
         element instanceof HTMLElement && (element.matches(overlays) || element.querySelector(overlays))))) schedule()
     })
     portals.observe(document.body, { childList: true, subtree: true })
-    document.addEventListener('visibilitychange', schedule)
+    document.addEventListener('visibilitychange', visibility)
     window.addEventListener('resize', schedule)
     document.addEventListener('transitionend', schedule)
     schedule()
@@ -69,14 +87,14 @@ export function ArtifactLive({ target }: { target: ArtifactRef }) {
       cancelAnimationFrame(scheduled)
       resize.disconnect()
       portals.disconnect()
-      document.removeEventListener('visibilitychange', schedule)
+      document.removeEventListener('visibilitychange', visibility)
       window.removeEventListener('resize', schedule)
       document.removeEventListener('transitionend', schedule)
       hide()
     }
-  }, [conversationId, versionId, frame])
-  return <div className="artifact-live" ref={slot} aria-label={copy.live}>
-    {error ? <Notice tone="bad" role="alert">{copy.failed(error)}</Notice>
-      : <DelayedSkeletonRows loading={loading} rows={4} label={copy.opening} />}
+  }, [conversationId, versionId, frame, editorId])
+  return <div className="artifact-live" ref={slot} aria-label={editorId ? copy.editor : copy.live}>
+    {error ? <Notice tone="bad" role="alert">{editorId ? copy.editorError(error) : copy.failed(error)}</Notice>
+      : <DelayedSkeletonRows loading={loading} rows={4} label={editorId ? copy.openingEditor : copy.opening} />}
   </div>
 }

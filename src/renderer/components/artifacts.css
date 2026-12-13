@@ -82,6 +82,15 @@
   overflow-wrap: anywhere;
 }
 
+.artifact-reopen {
+  max-width: 100%;
+}
+
+.artifact-reopen span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .artifact-source {
   font-size: var(--text-md);
   line-height: 1.6;

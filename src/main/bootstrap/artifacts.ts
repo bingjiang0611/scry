@@ -1,8 +1,10 @@
-import { dialog, type BrowserWindow } from 'electron'
+import { app, dialog, type BrowserWindow } from 'electron'
 import { basename, join, relative } from 'node:path'
-import { artifactKind, artifactSize, type ArtifactBounds, type ArtifactRef } from '../../shared/artifacts'
+import { artifactKind, editorInput, artifactSize, type ArtifactBounds, type ArtifactRef } from '../../shared/artifacts'
 import { conversationAttentionKey } from '../../shared/session-attention'
-import { captureArtifact, hideArtifact, moveArtifact, showArtifact } from '../artifact-preview'
+import { captureArtifact, drainArtifactViews, hideArtifact, moveArtifact, showArtifact } from '../artifact-preview'
+import { OpenArtifactsRuntime } from '../open-artifacts-runtime'
+import { showEditor } from '../open-artifacts-view'
 import { listArtifacts, publishArtifact, readArtifact } from '../artifact-store'
 import { readConversationLedger } from '../conversation-ledger-read'
 import { authorizedWorkspaceRequest } from '../workspace-authorization'
@@ -16,7 +18,7 @@ function viewToken(value: unknown): string {
 
 export function registerArtifactHandlers(
   handleTrusted: TrustedRegistrar, userData: string, getWindow: () => BrowserWindow | null, currentCwd: () => string | undefined
-): void {
+): () => Promise<void> {
   const window = () => {
     const win = getWindow()
     if (!win || win.isDestroyed()) throw new Error('窗口已关闭')
@@ -44,6 +46,28 @@ export function registerArtifactHandlers(
     return result
   }
 
+  const runtime = new OpenArtifactsRuntime(userData, join(
+    app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked') : app.getAppPath(),
+    'node_modules', '@openartifactsai', 'cli'
+  ))
+  handleTrusted('editor:list', async (_event, id: string) => {
+    await recordedCwd(id)
+    return runtime.list(id)
+  })
+  handleTrusted('editor:create', async (_event, id: string, kind: unknown, title: unknown) => {
+    const input = editorInput(kind, title)
+    await recordedCwd(id)
+    return runtime.create(id, input.kind, input.title)
+  })
+  handleTrusted('editor:show', (_event, id: string, editorId: string, token: string, bounds: ArtifactBounds) => {
+    if (typeof id !== 'string' || typeof editorId !== 'string' || !editorId || editorId.length > 160) {
+      throw new Error('作品引用无效')
+    }
+    return showEditor(window(), viewToken(token), bounds, async () => {
+      await recordedCwd(id)
+      return runtime.open(id, editorId)
+    })
+  })
   handleTrusted('artifact:list', async (_event, id: string) => listArtifacts(userData, id, await recordedCwd(id)))
   handleTrusted('artifact:add', async (_event, id: string, path?: string) => {
     const cwd = await workspace(id)
@@ -68,5 +92,9 @@ export function registerArtifactHandlers(
   handleTrusted('artifact:show', (_event, ref: ArtifactRef, token: string, bounds: ArtifactBounds) =>
     showArtifact(window(), viewToken(token), () => html(ref), bounds))
   handleTrusted('artifact:move', (_event, token: string, bounds: ArtifactBounds) => moveArtifact(window(), viewToken(token), bounds))
-  handleTrusted('artifact:hide', (_event, token: string) => hideArtifact(window(), viewToken(token)))
+  handleTrusted('artifact:hide', (_event, token: string, temporary?: boolean) => hideArtifact(window(), viewToken(token), temporary === true))
+  return async () => {
+    await drainArtifactViews(getWindow())
+    await runtime.close().catch(error => console.error('关闭作品编辑器失败', error))
+  }
 }

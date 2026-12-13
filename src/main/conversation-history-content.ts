@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { lstat, realpath, rm } from 'node:fs/promises'
+import { conversationIdPattern } from './conversation-schema'
 import type { Conversation } from '../shared/conversation'
 
 export interface HistoryMessage {
@@ -22,17 +23,25 @@ export function conversationHistoryRoot(userData: string, conversation: Pick<Con
 }
 
 export async function deleteConversationHistory(userData: string, conversation: Pick<Conversation, 'id' | 'cwd'>): Promise<void> {
-  const directory = conversationHistoryRoot(userData, conversation)
+  const history = conversationHistoryRoot(userData, conversation)
+  await removeTree(userData, [dirname(history), history])
+  if (!conversationIdPattern.test(conversation.id)) return
+  const base = join(userData, 'open-artifacts')
+  const projects = join(base, 'projects')
+  await removeTree(userData, [base, projects, join(projects, conversation.id)])
+}
+
+async function removeTree(userData: string, paths: [string, ...string[]]) {
   let parent = await realpath(userData)
-  for (const path of [dirname(directory), directory]) {
+  for (const path of paths) {
     try {
       const info = await lstat(path)
-      if (!info.isDirectory() || info.isSymbolicLink() || dirname(await realpath(path)) !== parent) throw new Error('交接正文目录不是受控普通目录，拒绝删除')
+      if (!info.isDirectory() || info.isSymbolicLink() || dirname(await realpath(path)) !== parent) throw new Error('会话数据目录不是受控普通目录，拒绝删除')
       parent = await realpath(path)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
       throw error
     }
   }
-  await rm(directory, { recursive: true, force: true })
+  await rm(parent, { recursive: true, force: true })
 }
