@@ -42,8 +42,15 @@ export interface HistoryReaderPage extends HistoryReaderEntry {
   nextOffset: number | null
 }
 
+export interface LiveHistory {
+  source: HistoryReaderSource
+  snapshotId: string
+  signal: AbortSignal
+}
+
 export interface HistoryReader {
   connection: HistoryReaderConnection
+  live: LiveHistory
   close: () => Promise<void>
 }
 
@@ -158,14 +165,14 @@ export async function openConversationHistoryReader(source: HistoryReaderSource)
   const snapshotId = randomUUID()
   const token = randomBytes(32).toString('hex')
   const authorization = Buffer.from(`Bearer ${token}`)
-  let revoked = false
+  const lifetime = new AbortController()
   let host = ''
 
   const page = (input: unknown): Promise<unknown> => historyReaderPage(source, snapshotId, input)
 
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000 }, async (request, response) => {
     const auth = Buffer.from(request.headers.authorization ?? '')
-    if (revoked || request.headers.host !== host || request.headers.origin ||
+    if (lifetime.signal.aborted || request.headers.host !== host || request.headers.origin ||
       auth.length !== authorization.length || !timingSafeEqual(auth, authorization)) {
       response.writeHead(403).end()
       return
@@ -218,9 +225,10 @@ export async function openConversationHistoryReader(source: HistoryReaderSource)
   let closing: Promise<void> | undefined
   return {
     connection: { url: `http://${host}/mcp`, token, snapshotId },
+    live: { source, snapshotId, signal: lifetime.signal },
     close: () => {
       if (!closing) {
-        revoked = true
+        lifetime.abort()
         closing = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
         server.closeAllConnections()
       }

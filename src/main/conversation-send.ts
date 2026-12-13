@@ -239,9 +239,9 @@ export async function sendConversationMessage(
         : {}),
       ...(context ? { historicalContext: context } : {}),
       historyReader: reader?.connection,
-      ...(prepared.historyItems && reader
+      ...(reader && (prepared.historyItems
         ? { historyItems: prepared.historyItems, historySnapshotId: reader.connection.snapshotId }
-        : {}),
+        : { liveHistory: reader.live })),
       historyBudget: { contextUsage: prepared.budget.contextUsage, modelContextWindow: prepared.budget.modelContextWindow },
       prepareInput: attachments => {
         const preparedPrompt = providerAttachmentPrompt(request.providerId, prompt, attachments)

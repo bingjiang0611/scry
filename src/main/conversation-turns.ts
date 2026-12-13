@@ -288,7 +288,6 @@ export interface PreparedConversationHandoff {
   history?: import('../shared/tool-content').ContentRef
   reader?: import('./conversation-history-reader').HistoryReaderSource
   budget: HandoffBudgetInput
-  /** Data form of the reader items; absent means the endpoint reports no snapshot. */
   historyItems?: import('./conversation-history-reader').HistoryReaderItem[]
 }
 

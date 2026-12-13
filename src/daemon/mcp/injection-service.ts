@@ -1,5 +1,5 @@
 import { createHistoryGroup, createHistorySnapshotStore } from './groups/history'
-import type { HistoryReaderItem } from '../../main/conversation-history-reader'
+import type { HistoryReaderItem, LiveHistory } from '../../main/conversation-history-reader'
 import { createHistorySnapshotRouter } from './history-snapshots'
 import { createSessionCredentialRegistry } from './session-credential-registry'
 import { createToolGroupRegistry } from './tool-group'
@@ -43,10 +43,7 @@ export interface InjectionScope {
   projectionKeys?: readonly string[]
   /** Groups this Provider session may use; the registry decides the endpoint's authorization. */
   groups?: readonly ToolGroupId[]
-  /**
-   * The frozen history this run may be asked about. Absent, oversized or unreadable means the
-   * run keeps running and only its history tool reports that no snapshot exists.
-   */
+  liveHistory?: LiveHistory & { runId: string }
   history?: { runId: string; snapshotId: string; items: HistoryReaderItem[] }
 }
 
@@ -158,7 +155,17 @@ export async function startDaemonInjectionService(input: {
   }
   const service: DaemonInjectionService = {
     ensure: async (scope) => {
-      histories.keep(scope.providerSessionKey, scope.history)
+      const live = scope.liveHistory
+      if (live && !live.signal.aborted) {
+        const { runId, source, snapshotId } = live
+        const entry = { source, snapshotId }
+        snapshots.keep(runId, entry)
+        live.signal.addEventListener('abort', () => {
+          if (snapshots.get(runId) === entry) snapshots.drop(runId)
+        }, { once: true })
+      } else {
+        histories.keep(scope.providerSessionKey, scope.history)
+      }
       return host.ensure({
         sessionKey: scope.sessionKey,
         providerSessionKey: scope.providerSessionKey,

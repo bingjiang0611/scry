@@ -174,6 +174,7 @@ export async function startRun(
         ...provisionalScope,
         providerId,
         projectionKeys,
+        ...(managedConversation?.liveHistory && { liveHistory: { ...managedConversation.liveHistory, runId } }),
         ...(managedConversation?.historyItems?.length && managedConversation.historySnapshotId
           ? {
               history: {

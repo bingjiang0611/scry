@@ -1,5 +1,5 @@
 import type { ConversationArchiveRef, ConversationBinding, Conversation, ConversationItemRef, ConversationTarget } from '../shared/conversation'
-import type { HistoryReaderConnection, HistoryReaderItem } from './conversation-history-reader'
+import type { HistoryReaderConnection, HistoryReaderItem, LiveHistory } from './conversation-history-reader'
 import type { PreparedAttachment } from './attachment-store'
 import type { ProviderHistoricalContext, ProviderInputReceipt } from './providers/types'
 import type { AgentStartRequest } from '../shared/runtime'
@@ -81,7 +81,7 @@ export interface ManagedConversationStart {
   resumeFallback?: { fromNativeSessionId: string; handedItems: number; coveredThroughOrdinal: number }
   historicalContext?: ProviderHistoricalContext
   historyReader?: HistoryReaderConnection
-  /** Data form of the same frozen items; absent means the endpoint answers "no snapshot". */
+  liveHistory?: LiveHistory
   historyItems?: HistoryReaderItem[]
   historySnapshotId?: string
   historyBudget?: import('./providers/types').ProviderRunRequest['historyBudget']

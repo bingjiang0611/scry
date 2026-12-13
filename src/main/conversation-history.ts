@@ -57,10 +57,6 @@ export interface PreparedHandoff {
   history?: ContentRef
   omitted?: ConversationItemRef[]
   reader?: HistoryReaderSource
-  /**
-   * The same omitted items the reader was built from, kept as data so the run's endpoint can
-   * answer too. Paths that only hold placeholders leave this out and fail closed instead.
-   */
   historyItems?: HistoryReaderItem[]
   budget: HandoffBudgetInput
 }
