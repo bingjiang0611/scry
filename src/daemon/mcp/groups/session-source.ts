@@ -107,13 +107,8 @@ export function decodeListCursor(cursor: string): { ts: number; sessionKey: stri
 export function createSessionToolSource(options: SessionSourceOptions): SessionToolSource {
   const { db, bodies } = options
 
-  const listStatement = (scope: 'workspace' | 'all'): string => {
-    const where = [
-      's.archived_at IS NULL',
-      scope === 'workspace'
-        ? '(s.session_key = @caller OR (@cwd IS NOT NULL AND s.cwd = @cwd) OR (@root IS NOT NULL AND s.root_session_key = @root))'
-        : '1 = 1'
-    ]
+  const listStatement = (scope: 'workspace' | 'all', frame: string): string => {
+    const where = ['s.archived_at IS NULL', scope === 'workspace' ? frame : '1 = 1']
     return `FROM orch_p_session s WHERE ${where.join(' AND ')}`
   }
 
@@ -124,14 +119,33 @@ export function createSessionToolSource(options: SessionSourceOptions): SessionT
     return { cwd: row?.cwd ?? null, root: row?.root_session_key ?? null }
   }
 
-  function listSessions(query: SessionListQuery): SessionListPage {
-    const { cwd, root } = callerContext(query.callerSessionKey)
-    const params: Record<string, unknown> = {
-      caller: query.callerSessionKey,
-      cwd,
-      root
+  function workspaceFrame(callerSessionKey: string): {
+    params: { caller: string; cwd: string | null; root: string | null }
+    where: string
+  } {
+    const { cwd, root } = callerContext(callerSessionKey)
+    return {
+      params: { caller: callerSessionKey, cwd, root },
+      where: '(s.session_key = @caller OR (@cwd IS NOT NULL AND s.cwd = @cwd) OR (@root IS NOT NULL AND s.root_session_key = @root))'
     }
-    let base = listStatement(query.scope)
+  }
+
+  function inWorkspace(sessionKey: string, callerSessionKey: string): boolean {
+    const frame = workspaceFrame(callerSessionKey)
+    return (
+      db
+        .prepare(
+          `SELECT 1 AS visible FROM orch_p_session s
+            WHERE s.session_key = @sessionKey AND s.archived_at IS NULL AND ${frame.where}`
+        )
+        .get({ ...frame.params, sessionKey }) !== undefined
+    )
+  }
+
+  function listSessions(query: SessionListQuery): SessionListPage {
+    const frame = workspaceFrame(query.callerSessionKey)
+    const params: Record<string, unknown> = { ...frame.params }
+    let base = listStatement(query.scope, frame.where)
     if (query.provider !== undefined) {
       base += ' AND s.provider = @provider'
       params.provider = query.provider
@@ -240,6 +254,7 @@ export function createSessionToolSource(options: SessionSourceOptions): SessionT
   }
 
   function readSession(query: {
+    callerSessionKey: string
     sessionKey: string
     view: SessionView
     afterSeq?: number
@@ -247,6 +262,7 @@ export function createSessionToolSource(options: SessionSourceOptions): SessionT
     limit: number
     maxCharsPerItem: number
   }): SessionReadPage | undefined {
+    if (!inWorkspace(query.sessionKey, query.callerSessionKey)) return undefined
     const session = sessionRow(query.sessionKey)
     if (!session) return undefined
     const backwards = query.beforeSeq !== undefined
@@ -311,9 +327,11 @@ export function createSessionToolSource(options: SessionSourceOptions): SessionT
     }
   }
 
-  function readItem(sessionKey: string, itemId: string, _limit: number): SessionReadItemRow | undefined {
-    const seq = parseItemId(itemId, sessionKey)
+  function readItem(query: { callerSessionKey: string; sessionKey: string; itemId: string; limit: number }): SessionReadItemRow | undefined {
+    if (!inWorkspace(query.sessionKey, query.callerSessionKey)) return undefined
+    const seq = parseItemId(query.itemId, query.sessionKey)
     if (seq === undefined) return undefined
+    const sessionKey = query.sessionKey
     const turn = db
       .prepare(
         `SELECT t.session_key, t.ordinal, t.run_id, t.delivery, t.outcome, t.user_text_preview, t.content_ref,

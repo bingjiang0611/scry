@@ -179,7 +179,13 @@ describe('scry_session_read', () => {
   it('reads a page at the default limit and per-item allowance', async () => {
     const fake = source()
     const result = await group({ source: fake }).handle(call('scry_session_read', { sessionKey: 'sess-b' }))
-    expect(fake.readSession).toHaveBeenCalledWith({ sessionKey: 'sess-b', view: 'turns', limit: 20, maxCharsPerItem: 2000 })
+    expect(fake.readSession).toHaveBeenCalledWith({
+      callerSessionKey: 'sess-a',
+      sessionKey: 'sess-b',
+      view: 'turns',
+      limit: 20,
+      maxCharsPerItem: 2000
+    })
     expect(result.isError).toBeUndefined()
   })
 
@@ -219,7 +225,7 @@ describe('scry_session_read', () => {
 
   it('continues a truncated item from itemId and textOffset', async () => {
     const fake = source({
-      readItem: vi.fn((_key: string, _id: string) => item(1, 'x'.repeat(9000))),
+      readItem: vi.fn(() => item(1, 'x'.repeat(9000))),
       readSession: vi.fn((): SessionReadPage => ({ session: summary(), items: [], nextSeq: null, hasMore: false }))
     })
     const itemId = sessionItemId('sess-b', 1)
@@ -228,7 +234,12 @@ describe('scry_session_read', () => {
     )
     const page = payload(result)
     const items = page.items as { text: string; nextTextOffset: number | null }[]
-    expect(fake.readItem).toHaveBeenCalledWith('sess-b', itemId, 2000)
+    expect(fake.readItem).toHaveBeenCalledWith({
+      callerSessionKey: 'sess-a',
+      sessionKey: 'sess-b',
+      itemId,
+      limit: 2000
+    })
     expect(items[0]!.text).toBe('x'.repeat(1000))
     expect(items[0]!.nextTextOffset).toBeNull()
     expect(page.hasMore).toBe(false)
@@ -256,7 +267,7 @@ describe('scry_session_read', () => {
     const fake = source()
     await group({ source: fake }).handle(call('scry_session_read', { sessionKey: 'sess-b', view: 'activity' }))
     expect(fake.readSession).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionKey: 'sess-b', view: 'activity' })
+      expect.objectContaining({ callerSessionKey: 'sess-a', sessionKey: 'sess-b', view: 'activity' })
     )
   })
 })
