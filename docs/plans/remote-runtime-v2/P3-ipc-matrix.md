@@ -2,8 +2,8 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：214 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 78，split 8，forward 23，new-op 105
+- 生产特权 IPC channel：213 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 77，split 8，forward 23，new-op 105
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 18 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
@@ -114,7 +114,6 @@
 | `artifact:add` | main | `—` | — | — | 在窗口选择的会话项目中保存文件快照 |
 | `artifact:capture` | main | `—` | — | — | 在独立 Electron 视图中截取画板 |
 | `artifact:hide` | main | `—` | — | — | 关闭窗口内的网页预览 |
-| `artifact:inspect` | main | `—` | — | — | 在隔离画板中定位反馈区域 |
 | `artifact:list` | main | `—` | — | — | 读取本机托管会话的作品目录 |
 | `artifact:move` | main | `—` | — | — | 同步窗口内的预览位置 |
 | `artifact:read` | main | `—` | — | — | 读取会话作品快照 |

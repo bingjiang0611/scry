@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import type { ArtifactFrame, ArtifactRef, ArtifactSize, ArtifactVersion } from '@shared/artifacts'
+import type { ArtifactCapture, ArtifactFrame, ArtifactRef, ArtifactSize, ArtifactVersion } from '@shared/artifacts'
 import { ARTIFACT_COPY as copy } from '../constants/artifact-copy'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import { Icon } from './primitives/Icon'
@@ -118,27 +118,25 @@ function BoardFrame({ target, frame, image, scale, selecting, onReference }: {
   selecting: boolean
   onReference: (text: string) => void
 }) {
-  const [src, setSrc] = useState(image)
+  const [capture, setCapture] = useState<ArtifactCapture>()
+  const src = image ?? capture?.src
   const [error, setError] = useState<string>()
-  const [finding, setFinding] = useState(false)
   const [bounds, setBounds] = useState<ReturnType<typeof selectionBounds>>()
   const origin = useRef<Point>()
-  const generation = useRef(0)
   const { width, height } = frame
   const { conversationId, versionId, frame: index } = target
   useEffect(() => {
     if (image) return
     let disposed = false
     void window.scry.artifactCapture({ conversationId, versionId, ...(index !== undefined ? { frame: index } : {}) }, { width, height }).then(
-      result => { if (!disposed) setSrc(result) },
+      result => { if (!disposed) setCapture(result) },
       reason => { if (!disposed) setError(ipcErrorMessage(reason)) }
     )
     return () => { disposed = true }
   }, [image, conversationId, versionId, index, width, height])
   useEffect(() => {
     setBounds(undefined)
-    setFinding(false)
-    return () => { ++generation.current }
+    origin.current = undefined
   }, [selecting])
   const point = (event: PointerEvent<HTMLDivElement>): Point => {
     const box = event.currentTarget.getBoundingClientRect()
@@ -147,33 +145,24 @@ function BoardFrame({ target, frame, image, scale, selecting, onReference }: {
       y: Math.max(0, Math.min(height - 1, Math.floor((event.clientY - box.top) * height / box.height)))
     }
   }
-  const finish = async (event: PointerEvent<HTMLDivElement>) => {
+  const finish = (event: PointerEvent<HTMLDivElement>) => {
     if (!origin.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return
     const area = selectionBounds(origin.current, point(event))
     origin.current = undefined
     setBounds(area)
-    const owner = generation.current
-    setFinding(true)
-    let selector: string | undefined
-    if (!image) {
-      try {
-        selector = await window.scry.artifactInspect(target, { width, height },
-          area.x + Math.floor(area.width / 2), area.y + Math.floor(area.height / 2))
-      } catch (reason) {
-        if (owner === generation.current) setError(ipcErrorMessage(reason))
-      }
-    }
-    if (owner !== generation.current) return
-    setFinding(false)
+    const matches = new Set(capture?.hits.filter(({ x, y }) =>
+      x >= area.x && y >= area.y && x < area.x + area.width && y < area.y + area.height
+    ).map(hit => hit.selector))
+    const selector = matches.size === 1 ? [...matches][0] : undefined
     onReference(copy.feedback(frame.path, frame.title, `${width}×${height}`,
       `x=${area.x} y=${area.y} w=${area.width} h=${area.height}`, selector))
   }
   return <div className="artifact-frame" style={{ width: width * scale }}>
     <div className="artifact-caption" title={frame.title}>{frame.title} · {width}×{height}</div>
-    {error && <Notice tone="bad" role="alert" size="sm">{src ? copy.selectFailed : copy.failed(error)}</Notice>}
+    {error && <Notice tone="bad" role="alert" size="sm">{copy.failed(error)}</Notice>}
     <div className="artifact-frame-body" style={{ height: height * scale }}
       onPointerDown={event => {
-        if (!selecting || !src || finding || event.button !== 0) return
+        if (!selecting || !src || event.button !== 0) return
         event.currentTarget.setPointerCapture(event.pointerId)
         origin.current = point(event)
         setBounds(undefined)
@@ -183,7 +172,7 @@ function BoardFrame({ target, frame, image, scale, selecting, onReference }: {
         if (origin.current && event.currentTarget.hasPointerCapture(event.pointerId)) setBounds(selectionBounds(origin.current, point(event)))
       }}
       onPointerCancel={() => { origin.current = undefined; setBounds(undefined) }}
-      onPointerUp={event => void finish(event)}>
+      onPointerUp={finish}>
       {src ? <img alt={frame.title} draggable={false} src={src} /> : <DelayedSkeletonRows loading={!error} rows={3} label={copy.loading} />}
       {bounds && <span className="artifact-selection" style={{
         left: bounds.x * scale, top: bounds.y * scale, width: bounds.width * scale, height: bounds.height * scale

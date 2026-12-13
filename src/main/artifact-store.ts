@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { constants, readdirSync, renameSync } from 'node:fs'
+import { lstat, mkdir, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, relative, sep } from 'node:path'
 import { parseArtifactInput, type ArtifactInput, type ArtifactRef, type ArtifactVersion } from '../shared/artifacts'
 import { conversationAttentionKey } from '../shared/session-attention'
 import { conversationHistoryRoot } from './conversation-history-content'
 import { conversationIdPattern } from './conversation-schema'
+import { withFileLock } from './catalog-file-lock'
 import { checkedPath } from './workspace-files'
 
 const maxFile = 8 * 1024 * 1024
@@ -106,7 +107,7 @@ export async function publishArtifact(userData: string, sessionKey: string, cwd:
   const input = parseArtifactInput(value)
   const dir = await directory(userData, id, cwd, true)
   if (!dir) throw new Error('无法创建作品目录')
-  const records = await index(dir)
+  let records = await index(dir)
   const prior = records.find(({ version }) => input.artifactId
     ? version.artifactId === input.artifactId
     : version.title === input.title && version.kind === input.kind)
@@ -115,7 +116,6 @@ export async function publishArtifact(userData: string, sessionKey: string, cwd:
   const paths = input.kind === 'design' ? input.frames.map(frame => frame.path) : [input.path]
   const versionId = randomUUID()
   const staging = join(dir, '.' + versionId)
-  const used = records.reduce((sum, record) => sum + record.size, 0)
   await mkdir(staging, { mode: 0o700 })
   try {
     let size = 0
@@ -126,16 +126,25 @@ export async function publishArtifact(userData: string, sessionKey: string, cwd:
       const buffer = await bytes(target.realPath)
       size += buffer.length
       if (size > maxVersion) throw new Error('每次发布的作品不能超过 16 MiB')
-      if (used + size > 256 * 1024 * 1024 || records.length >= 256) throw new Error('会话作品已达 256 MiB 或 256 个版本上限')
       if (input.kind === 'image') imageType(buffer, path)
       else textContent(buffer)
       await writeFile(join(staging, digest(path)), buffer, { mode: 0o600 })
     }
-    const createdAt = Math.max(Date.now(), (records[0]?.version.createdAt ?? 0) + 1)
-    const manifest: Manifest = { input: { ...input, artifactId }, createdAt, runId, size }
-    await writeFile(join(staging, 'version.json'), JSON.stringify(manifest), { mode: 0o600 })
-    await rename(staging, join(dir, versionId))
-    return { ...input, artifactId, versionId, createdAt, runId }
+    // Versions are append-only. Only the count comparison and rename need a cross-process lock.
+    for (;;) {
+      const used = records.reduce((sum, record) => sum + record.size, 0)
+      if (used + size > 256 * 1024 * 1024 || records.length >= 256) throw new Error('会话作品已达 256 MiB 或 256 个版本上限')
+      const createdAt = Math.max(Date.now(), (records[0]?.version.createdAt ?? 0) + 1)
+      const manifest: Manifest = { input: { ...input, artifactId }, createdAt, runId, size }
+      await writeFile(join(staging, 'version.json'), JSON.stringify(manifest), { mode: 0o600 })
+      const committed = withFileLock(join(dir, '.publish'), () => {
+        if (readdirSync(dir).filter(name => conversationIdPattern.test(name)).length !== records.length) return false
+        renameSync(staging, join(dir, versionId))
+        return true
+      })
+      if (committed) return { ...input, artifactId, versionId, createdAt, runId }
+      records = await index(dir)
+    }
   } catch (error) {
     await rm(staging, { recursive: true, force: true })
     throw error
@@ -154,5 +163,5 @@ export async function readArtifact(userData: string, cwd: string, ref: ArtifactR
   const content = version.kind === 'image'
     ? 'data:image/' + imageType(buffer, path) + ';base64,' + buffer.toString('base64')
     : textContent(buffer)
-  return { kind: version.kind, content }
+  return { kind: version.kind, content, size: version.kind === 'design' ? version.frames[index] : undefined }
 }

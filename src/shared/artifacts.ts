@@ -8,6 +8,11 @@ export interface ArtifactBounds extends ArtifactSize {
   y: number
 }
 
+export interface ArtifactCapture {
+  src: string
+  hits: Array<{ x: number; y: number; selector: string }>
+}
+
 export interface ArtifactFrame extends ArtifactSize {
   title: string
   path: string

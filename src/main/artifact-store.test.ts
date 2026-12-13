@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { conversationAttentionKey } from '../shared/session-attention'
 import { parseArtifactInput, type ArtifactInput } from '../shared/artifacts'
-import { deleteConversationHistory } from './conversation-history-content'
+import { conversationHistoryRoot, deleteConversationHistory } from './conversation-history-content'
 import { listArtifacts, publishArtifact, readArtifact } from './artifact-store'
 
 let root: string
@@ -80,4 +80,18 @@ it('returns image bytes as a typed data URI and Markdown as text', async () => {
   }
   await writeFile(join(cwd, 'a.png'), '<html>')
   await expect(publish({ title: 'X', kind: 'image', path: 'a.png' })).rejects.toThrow()
+})
+
+it('reserves the last session slot for just one concurrent publisher', async () => {
+  const dir = join(conversationHistoryRoot(root, { id, cwd }), 'artifacts')
+  const first = await publish(file)
+  const manifest = JSON.stringify({ input: { ...file, artifactId: first.artifactId }, createdAt: 1, runId: null, size: 1 })
+  for (let i = 1; i < 255; ++i) {
+    const path = join(dir, randomUUID())
+    await mkdir(path)
+    await writeFile(join(path, 'version.json'), manifest)
+  }
+  const attempts = await Promise.allSettled([publish(file), publish(file)])
+  expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+  expect(await listArtifacts(root, id, cwd)).toHaveLength(256)
 })

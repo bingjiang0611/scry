@@ -681,11 +681,6 @@
       "why": "关闭窗口内的网页预览"
     },
     {
-      "channel": "artifact:inspect",
-      "route": "main",
-      "why": "在隔离画板中定位反馈区域"
-    },
-    {
       "channel": "artifact:list",
       "route": "main",
       "why": "读取本机托管会话的作品目录"

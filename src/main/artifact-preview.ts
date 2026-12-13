@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, session, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
-import { artifactSize } from '../shared/artifacts'
+import { artifactSize, type ArtifactSize, type ArtifactCapture } from '../shared/artifacts'
 
 const scheme = 'scry-artifact'
 const pending = new Map<string, { html: string; owner: number }>()
@@ -96,10 +96,9 @@ async function load<T>(contents: WebContents, html: string, read: () => Promise<
   }
 }
 
-const active = new WeakMap<BrowserWindow, { token: string; view: WebContentsView; dispose: () => void }>()
+const active = new WeakMap<BrowserWindow, { token: string; view: WebContentsView; move: (bounds: Rectangle) => void; dispose: () => void }>()
 
-function place(window: BrowserWindow, view: WebContentsView, bounds: Rectangle): void {
-  if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) throw new Error('作品预览区域无效')
+function available(window: BrowserWindow, bounds: Rectangle): Rectangle {
   if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger) ||
       bounds.x < 0 || bounds.y < 36 || bounds.width < 1 || bounds.height < 1) {
     throw new Error('作品预览区域无效')
@@ -111,7 +110,7 @@ function place(window: BrowserWindow, view: WebContentsView, bounds: Rectangle):
   const w = Math.min(width - x, Math.round(bounds.width * factor))
   const h = Math.min(height - y, Math.round(bounds.height * factor))
   if (y < 36 || w < 1 || h < 1) throw new Error('作品预览区域无效')
-  view.setBounds({ x, y, width: w, height: h })
+  return { x, y, width: w, height: h }
 }
 
 export function hideArtifact(window: BrowserWindow, token: string): void {
@@ -123,7 +122,7 @@ export function moveArtifact(window: BrowserWindow, token: string, bounds: Recta
   const current = active.get(window)
   if (current?.token !== token) return
   try {
-    place(window, current.view, bounds)
+    current.move(bounds)
   } catch (error) {
     current.dispose()
     throw error
@@ -131,7 +130,7 @@ export function moveArtifact(window: BrowserWindow, token: string, bounds: Recta
 }
 
 export async function showArtifact(
-  window: BrowserWindow, token: string, html: () => Promise<string>, bounds: Rectangle
+  window: BrowserWindow, token: string, html: () => Promise<{ content: string; size?: ArtifactSize | undefined }>, bounds: Rectangle
 ): Promise<void> {
   active.get(window)?.dispose()
   const view = new WebContentsView({ webPreferences: preferences() })
@@ -149,7 +148,23 @@ export async function showArtifact(
   const navigate = (details: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
     if (details.isMainFrame && !details.isSameDocument) dispose()
   }
-  active.set(window, { token, view, dispose })
+  let frame: ArtifactSize | undefined
+  let loaded = false
+  const move = (next: Rectangle) => {
+    bounds = next
+    const box = available(window, bounds)
+    if (!loaded) return
+    if (!frame) return view.setBounds(box)
+    const scale = Math.min(1, box.width / frame.width, box.height / frame.height)
+    const width = Math.max(1, Math.round(frame.width * scale))
+    const height = Math.max(1, Math.round(frame.height * scale))
+    view.setBounds({ x: box.x + Math.floor((box.width - width) / 2), y: box.y, width, height })
+    contents.enableDeviceEmulation({
+      screenPosition: 'desktop', screenSize: frame, viewSize: frame, viewPosition: { x: 0, y: 0 },
+      deviceScaleFactor: 0, scale
+    })
+  }
+  active.set(window, { token, view, move, dispose })
   window.once('closed', dispose)
   parent.on('did-start-navigation', navigate)
   parent.once('render-process-gone', dispose)
@@ -157,11 +172,16 @@ export async function showArtifact(
   contents.once('destroyed', dispose)
   try {
     isolate(contents)
-    place(window, view, bounds)
     const source = await html()
     if (active.get(window)?.view !== view) return
-    await load(contents, source, async () => {
-      if (active.get(window)?.view === view) window.contentView.addChildView(view)
+    frame = source.size && artifactSize(source.size)
+    // Let startup scripts see the design viewport before scaling the attached view.
+    view.setBounds(frame ? { x: 0, y: 0, ...frame } : available(window, bounds))
+    await load(contents, source.content, async () => {
+      if (active.get(window)?.view !== view) return
+      loaded = true
+      move(bounds)
+      window.contentView.addChildView(view)
     })
   } catch (error) {
     if (active.get(window)?.view !== view) return
@@ -202,37 +222,29 @@ async function snapshot<T>(html: string, width: number, height: number, read: (c
   }
 }
 
-export function captureArtifact(html: string, width: number, height: number): Promise<string> {
+export function captureArtifact(html: string, width: number, height: number): Promise<ArtifactCapture> {
   return snapshot(html, width, height, async contents => {
+    const collect = (): Promise<ArtifactCapture['hits']> => contents.executeJavaScriptInIsolatedWorld(1001, [{
+      code: `(() => {
+        const hits = []
+        if (!document.querySelector('[id]')) return hits
+        const step = Math.max(8, Math.ceil(Math.max(innerWidth, innerHeight) / 48))
+        for (let y = step / 2; y < innerHeight; y += step) {
+          for (let x = step / 2; x < innerWidth; x += step) {
+            const id = document.elementFromPoint(x, y)?.id
+            if (id && id.length <= 80 && /^[a-zA-Z_][a-zA-Z_0-9-]*$/.test(id)) hits.push({ x, y, selector: '#' + id })
+          }
+        }
+        return hits
+      })()`
+    }])
+    const before = await collect()
     const image = await contents.capturePage()
     if (image.isEmpty()) throw new Error('画板截图为空')
     const size = image.getSize()
     const output = size.width === width && size.height === height ? image : image.resize({ width, height })
-    return 'data:image/png;base64,' + output.toPNG().toString('base64')
-  })
-}
-
-export function inspectArtifact(html: string, width: number, height: number, x: number, y: number): Promise<string> {
-  if (![x, y].every(Number.isFinite) || x < 0 || y < 0 || x >= width || y >= height) throw new Error('画板坐标无效')
-  return snapshot(html, width, height, async contents => {
-    const selector: unknown = await contents.executeJavaScriptInIsolatedWorld(1001, [{
-      code: `(() => {
-        const path = []
-        for (let e = document.elementFromPoint(${x}, ${y}); e && path.length < 8; e = e.parentElement) {
-          if (e.id && e.id.length <= 80 && /^[a-zA-Z_][a-zA-Z_0-9-]*$/.test(e.id)) {
-            path.unshift('#' + e.id)
-            break
-          }
-          const tag = e.localName
-          if (!/^[a-zA-Z][a-zA-Z_0-9-]{0,32}$/.test(tag)) break
-          let n = 1
-          for (let p = e.previousElementSibling; p; p = p.previousElementSibling) n++
-          path.unshift(tag + ':nth-child(' + n + ')')
-        }
-        return path.join(' > ')
-      })()`
-    }])
-    if (typeof selector !== 'string' || !selector) throw new Error('找不到选中的元素')
-    return selector
+    const after = await collect()
+    const hits = JSON.stringify(before) === JSON.stringify(after) ? after : []
+    return { src: 'data:image/png;base64,' + output.toPNG().toString('base64'), hits }
   })
 }

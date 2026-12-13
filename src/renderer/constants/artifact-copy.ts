@@ -28,7 +28,6 @@ export const ARTIFACT_COPY = {
   zoomOut: '缩小',
   select: '框选区域并带入对话',
   selecting: '在画面上拖动框选，松开后将位置填入对话草稿。',
-  selectFailed: '无法定位元素',
   invalidImage: '无法显示这张图片，请检查图片格式。',
   live: '交互预览',
   liveHint: '在独立视图中运行网页，无法访问网络。',
@@ -37,7 +36,7 @@ export const ARTIFACT_COPY = {
   size: '预览尺寸',
   opening: '正在打开网页',
   feedback: (path: string, title: string, size: string, rect: string, target?: string) =>
-    `[作品 ${title} · ${path} · ${size} · 选区 ${rect}${target ? ` · 元素 ${target}` : ''}] `,
+    `[作品 ${title} · ${path} · ${size} · 选区 ${rect}${target ? ` · 元素提示 ${target}` : ''}] `,
   loadError: (error: string) => `无法读取作品。\n${error}`,
   addError: (error: string) => `未添加作品。\n${error}`,
   failed: (error: string) => `预览失败。\n${error}`

@@ -10,7 +10,6 @@ export const invokeChannels = {
   artifactAdd: 'artifact:add',
   artifactRead: 'artifact:read',
   artifactCapture: 'artifact:capture',
-  artifactInspect: 'artifact:inspect',
   artifactShow: 'artifact:show',
   artifactMove: 'artifact:move',
   artifactHide: 'artifact:hide',

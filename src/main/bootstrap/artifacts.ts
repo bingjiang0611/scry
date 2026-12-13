@@ -2,7 +2,7 @@ import { dialog, type BrowserWindow } from 'electron'
 import { basename, join, relative } from 'node:path'
 import { artifactKind, artifactSize, type ArtifactBounds, type ArtifactRef } from '../../shared/artifacts'
 import { conversationAttentionKey } from '../../shared/session-attention'
-import { captureArtifact, hideArtifact, inspectArtifact, moveArtifact, showArtifact } from '../artifact-preview'
+import { captureArtifact, hideArtifact, moveArtifact, showArtifact } from '../artifact-preview'
 import { listArtifacts, publishArtifact, readArtifact } from '../artifact-store'
 import { readConversationLedger } from '../conversation-ledger-read'
 import { authorizedWorkspaceRequest } from '../workspace-authorization'
@@ -22,25 +22,29 @@ export function registerArtifactHandlers(
     if (!win || win.isDestroyed()) throw new Error('窗口已关闭')
     return win
   }
-  const workspace = async (id: string) => {
+  const recordedCwd = async (id: string) => {
     if (typeof id !== 'string') throw new Error('会话标识无效')
     const conversation = await readConversationLedger(join(userData, 'conversations'), id)
     if (!conversation || conversation.deletion) throw new Error('会话不存在或已删除')
-    const cwd = await daemonKnownProjectDirectory(conversation.cwd)
-    if (cwd !== conversation.cwd) throw new Error('会话工作目录已变更')
+    return conversation.cwd
+  }
+  const workspace = async (id: string) => {
+    const recorded = await recordedCwd(id)
+    const cwd = await daemonKnownProjectDirectory(recorded)
+    if (cwd !== recorded) throw new Error('会话工作目录已变更')
     return cwd
   }
   const read = async (ref: ArtifactRef) => {
     if (!ref || typeof ref !== 'object') throw new Error('作品引用无效')
-    return readArtifact(userData, await workspace(ref.conversationId), ref)
+    return readArtifact(userData, await recordedCwd(ref.conversationId), ref)
   }
   const html = async (ref: ArtifactRef) => {
     const result = await read(ref)
     if (result.kind !== 'design' && result.kind !== 'html') throw new Error('该作品不支持网页预览')
-    return result.content
+    return result
   }
 
-  handleTrusted('artifact:list', async (_event, id: string) => listArtifacts(userData, id, await workspace(id)))
+  handleTrusted('artifact:list', async (_event, id: string) => listArtifacts(userData, id, await recordedCwd(id)))
   handleTrusted('artifact:add', async (_event, id: string, path?: string) => {
     const cwd = await workspace(id)
     if (path === undefined) {
@@ -59,11 +63,7 @@ export function registerArtifactHandlers(
   handleTrusted('artifact:read', async (_event, ref: ArtifactRef) => (await read(ref)).content)
   handleTrusted('artifact:capture', async (_event, ref: ArtifactRef, size: unknown) => {
     const { width, height } = artifactSize(size)
-    return captureArtifact(await html(ref), width, height)
-  })
-  handleTrusted('artifact:inspect', async (_event, ref: ArtifactRef, size: unknown, x: number, y: number) => {
-    const { width, height } = artifactSize(size)
-    return inspectArtifact(await html(ref), width, height, x, y)
+    return captureArtifact((await html(ref)).content, width, height)
   })
   handleTrusted('artifact:show', (_event, ref: ArtifactRef, token: string, bounds: ArtifactBounds) =>
     showArtifact(window(), viewToken(token), () => html(ref), bounds))

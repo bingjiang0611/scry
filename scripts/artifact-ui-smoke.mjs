@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFileSync, mkdtempSync } from 'node:fs'
+import { renameSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { nativeUiPointer } from './native-ui-pointer.mjs'
@@ -126,5 +126,13 @@ export async function exerciseArtifacts({ evaluate, cdp, canonicalWorkspace: wor
   const other = await evaluate(`window.scry.conversations.create(${json(workspace)})`)
   assert.deepEqual(await evaluate(`window.scry.artifactList(${json(other.id)})`), [])
   await assert.rejects(evaluate(`window.scry.artifactRead(${json({ conversationId: other.id, versionId: image.versionId })})`))
+  renameSync(workspace, workspace + '-moved')
+  try {
+    assert.equal((await evaluate(`window.scry.artifactList(${json(id)})`)).length, 5)
+    assert.equal(await evaluate(`window.scry.artifactRead(${json({ conversationId: id, versionId: first.versionId })})`), '# First edition')
+    await assert.rejects(add('brief.md'))
+  } finally {
+    renameSync(workspace + '-moved', workspace)
+  }
   console.log(JSON.stringify({ test: 'artifacts', evidence, conversationId: id, versions: versions.length + 1 }))
 }

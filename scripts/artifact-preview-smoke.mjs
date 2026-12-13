@@ -11,7 +11,7 @@ async function exercise() {
   const { createServer } = require('node:http')
   const { once } = require('node:events')
   const { app, BrowserWindow, nativeImage, webContents } = require('electron')
-  const { captureArtifact, inspectArtifact, showArtifact, moveArtifact, hideArtifact } = require('./src/main/artifact-preview')
+  const { captureArtifact, showArtifact, moveArtifact, hideArtifact } = require('./src/main/artifact-preview')
   if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
   require('./scripts/hidden-electron-windows.cjs')(app)
   await app.whenReady()
@@ -28,21 +28,35 @@ async function exercise() {
     <script>window.done = fetch('${address}/fetch').then(() => 'online', () => 'offline')</script>`
   const rect = { x: 220, y: 60, width: 580, height: 420 }
   for (const width of [320, 480]) {
-    const png = await captureArtifact(source, width, 240)
+    const badge = '<span style="position:absolute;top:0;left:0;width:24px;height:24px;background:red"></span>'
+    const { src: png, hits } = await captureArtifact(source + badge, width, 240)
+    assert.ok(hits.some(hit => hit.selector === '#click' && hit.x >= 24))
+    assert.ok(!hits.some(hit => hit.x < 24 && hit.y < 24), 'occluded button must not contribute an element hint')
     const image = nativeImage.createFromDataURL(png)
     assert.deepEqual(image.getSize(), { width, height: 240 })
     assert.deepEqual([...image.toBitmap().subarray(-4)], width === 320 ? [0, 0, 0, 255] : [255, 255, 255, 255])
   }
-  assert.equal(await inspectArtifact(source, 320, 240, 24, 14), '#click')
   await assert.rejects(captureArtifact(source, 9000, 240), /宽度/)
-  assert.throws(() => inspectArtifact(source, 320, 240, NaN, 14), /坐标/)
-  await assert.rejects(showArtifact(owner, 'invalid', async () => source, { ...rect, y: 0 }), /区域/)
+  await assert.rejects(showArtifact(owner, 'invalid', async () => ({ content: source }), { ...rect, y: 0 }), /区域/)
   console.log('Preview screen sizes and selectors passed')
-  const stale = showArtifact(owner, 'stale', async () => source, rect)
+  for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 840 }]) {
+    await showArtifact(owner, 'board', async () => ({
+      content: source + '<script>window.initial = [innerWidth,innerHeight]</script>', size
+    }), rect)
+    const [board] = owner.contentView.children
+    const dimensions = () => board.webContents.executeJavaScript('[...window.initial,innerWidth,innerHeight]')
+    const expected = [size.width, size.height, size.width, size.height]
+    assert.deepEqual(await dimensions(), expected)
+    moveArtifact(owner, 'board', { ...rect, width: 340 })
+    assert.deepEqual(await dimensions(), expected)
+    assert.ok(board.getBounds().width <= 340 && board.getBounds().height <= rect.height)
+    hideArtifact(owner, 'board')
+  }
+  const stale = showArtifact(owner, 'stale', async () => ({ content: source }), rect)
   hideArtifact(owner, 'stale')
   await stale
   assert.equal(owner.contentView.children.length, 0)
-  await showArtifact(owner, 'one', async () => source + `<iframe src="${address}/frame"></iframe>`, rect)
+  await showArtifact(owner, 'one', async () => ({ content: source + `<iframe src="${address}/frame"></iframe>` }), rect)
   const [view] = owner.contentView.children
   assert.deepEqual(view.getBounds(), rect)
   const wc = view.webContents
@@ -79,10 +93,10 @@ async function exercise() {
   assert.deepEqual(hits, [])
   hideArtifact(owner, 'one')
   assert.equal(owner.contentView.children.length, 0)
-  await showArtifact(owner, 'two', async () => source, rect)
+  await showArtifact(owner, 'two', async () => ({ content: source }), rect)
   await owner.loadURL('data:text/html,Reloaded')
   assert.equal(owner.contentView.children.length, 0)
-  await showArtifact(owner, 'three', async () => source, rect)
+  await showArtifact(owner, 'three', async () => ({ content: source }), rect)
   const closed = Promise.all(webContents.getAllWebContents().map(c => once(c, 'destroyed')))
   owner.destroy()
   await closed
