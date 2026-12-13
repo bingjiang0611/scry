@@ -1,5 +1,7 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { historicalInputPrefix } from './historical-input'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { maskSecrets, type TraceEvent } from '../../shared/trace'
@@ -31,6 +33,55 @@ function setupFake(scenario: Record<string, unknown> = {}) {
   vi.stubEnv('SCRY_AGY_PATH', bin)
   return { dir, home, cwd, bin, recordPath: join(dir, 'recorded.json') }
 }
+
+describe('Antigravity ACP 输入回执', () => {
+  const hash = (s: string) => createHash('sha256').update(s).digest('hex')
+  const text = '用户：原始请求\n助手：前段\n用户：追加\n助手：后段'
+  const historicalContext = { text, contentHash: hash(text) }
+  const prompt = '继续'
+  const input = historicalInputPrefix(historicalContext) + prompt
+  const args = { runId: 'tracked', prompt, attachments: [], trackInputReceipt: true as const, emit: () => {} }
+
+  it('只将一次历史前缀送到 session/prompt，匹配响应后才确认接收', async () => {
+    const { home, cwd, recordPath } = setupFake()
+    const receipts: unknown[] = []
+    const handle = createAntigravityAdapter(home).run({
+      ...args, cwd, historicalContext, expectedInputTextHash: hash(input),
+      emit: e => { if (e.runtimeMetadata?.inputReceipt) receipts.push(e.runtimeMetadata.inputReceipt) }
+    })
+    await handle.promise
+    const rec = JSON.parse(readFileSync(recordPath, 'utf8'))
+    expect(rec.requests.filter((r: { method: string }) => r.method === 'session/prompt')).toEqual([
+      { method: 'session/prompt', params: { sessionId: 'sess-fake-1', prompt: [{ type: 'text', text: input }] } }
+    ])
+    const accepted = { status: 'accepted', source: 'antigravity_prompt_response', nativeSessionId: 'sess-fake-1',
+      textHash: hash(input), contextHash: hash(text) }
+    expect(receipts).toEqual([expect.objectContaining({ status: 'unknown' }), accepted])
+    expect(handle.getInputReceipt?.()).toEqual(accepted)
+  })
+
+  it.each([
+    [{ expectedInputTextHash: hash('不同') }, /输入未投递/],
+    [{ expectedContinuationKey: 'stale' }, /接续身份/],
+    [{ resume: 'expected' }, /session 不一致/],
+    [{ prompt: '/command' }, /斜杠命令/]
+  ] as const)('拒绝投递不可验证输入 %o', async (overrides, reason) => {
+    const { home, cwd, recordPath } = setupFake({ responseSessionId: 'unexpected' })
+    const handle = createAntigravityAdapter(home).run({ ...args, cwd, ...overrides })
+    await expect(handle.promise).rejects.toThrow(reason)
+    expect(handle.getInputReceipt?.()?.status).toBe('not_sent')
+    if (existsSync(recordPath)) expect(readFileSync(recordPath, 'utf8')).not.toContain('session/prompt')
+  })
+
+  it.each([{ promptError: { code: -32011, message: 'lost' } }, { stopReason: '' }, { stopReason: 'bogus' }])(
+    '响应异常不能确认或显示成功 %o', async scenario => {
+      const { home, cwd } = setupFake(scenario)
+      const handle = createAntigravityAdapter(home).run({ ...args, cwd })
+      await expect(handle.promise).rejects.toThrow()
+      expect(handle.getInputReceipt?.()).toMatchObject({ status: 'unknown', textHash: hash(prompt), contextHash: null })
+    }
+  )
+})
 
 describe('A4: Antigravity 一轮状态机、事件、审批/提问、用量与费用诚实性', () => {
   it('正常一轮：文本、思考、工具、usage_update 与 separate 用量（thoughtTokens 不重复加、modelStatus=unobserved、费用 null）', async () => {
