@@ -202,8 +202,10 @@ export function createDaemonRunSurface(deps: DaemonRunSurfaceDeps): DaemonRunSur
       // live run by design, so it has no trace to bind until the host dispatches it.
       if (!receipt.bound && payload.dispatchMode !== 'queue') throw new Error('daemon_run_not_bound')
       const workspace = payload.workspace ? await registeredWorkspace(deps.transport.localOp.bind(deps.transport), payload, receipt.runId) : undefined
-      focusedRunId = receipt.runId
-      announceFocusedRun(receipt.runId, workspace ? { ...context, cwd: workspace.cwd } : context, payload.prompt)
+      if (receipt.bound) {
+        focusedRunId = receipt.runId
+        announceFocusedRun(receipt.runId, workspace ? { ...context, cwd: workspace.cwd } : context, payload.prompt)
+      }
       return {
         runId: receipt.runId,
         ...(receipt.status ? { commandStatus: receipt.status === 'duplicate' ? 'duplicate' as const : 'executed' as const } : {}),

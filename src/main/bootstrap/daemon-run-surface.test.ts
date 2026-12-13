@@ -191,6 +191,30 @@ describe('daemon run surface controls', () => {
     await expect(value.steer({ runId: 'run-abc-1' })).rejects.toThrow('daemon_run_control_unavailable')
   })
 
+  it('keeps steering and stop focused on the live turn until a queued claim actually binds', async () => {
+    const live = run('remote-run-live')
+    const runtime = {
+      start: vi.fn()
+        .mockResolvedValueOnce({ runId: 'ledger-waiting', bound: false })
+        .mockResolvedValueOnce({ runId: 'remote-run-next', bound: true }),
+      activeRuns: () => [live],
+      runView: (id: string) => id === live.runId ? live : null
+    } as unknown as DaemonRunRuntime
+    const send = vi.fn()
+    const value = createDaemonRunSurface({ transport: {} as DaemonRunTransport, runtime, currentCwd: () => '/w', send })
+    const queued: AgentStartRequest = {
+      prompt: 'supplement', providerId: 'codex', cwd: '/w', dispatchMode: 'queue', queueBehindRunId: live.runId
+    }
+    await value.focusRun(live.runId)
+    await expect(value.start(queued, 'intent-waiting')).resolves.toMatchObject({ runId: 'ledger-waiting' })
+    expect(send).not.toHaveBeenCalled()
+    await expect(value.activeRun()).resolves.toEqual(live)
+    await expect(value.focusedRunSnapshot()).resolves.toEqual(live)
+
+    await value.start(queued, 'intent-bound')
+    expect(send).toHaveBeenCalledWith('agent:focusedRun', expect.objectContaining({ runId: 'remote-run-next' }))
+  })
+
   it('announces a started run to the window as agent:focusedRun, like the in-process App', async () => {
     const transport = {} as unknown as DaemonRunTransport
     const runtime = {
