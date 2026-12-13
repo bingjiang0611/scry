@@ -28,6 +28,7 @@ export interface PendingMessageCaller {
 }
 
 export interface SessionMessageGrantsResult {
+  sessionKey: string
   grants: readonly SessionMessageGrantSummary[]
   pending: number
   enabled: boolean

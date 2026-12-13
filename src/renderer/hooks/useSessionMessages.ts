@@ -22,7 +22,7 @@ export function useSessionMessages<T extends Snapshot>(read: () => Promise<T>) {
   }, [read])
 
   useEffect(() => {
-    const unsubscribe = window.scry.onDataUpdated?.(event => {
+    const unsubscribe = window.scry?.onDataUpdated?.(event => {
       if (event.kind === 'session_messaging' || event.kind === 'resynchronize') void reload()
     })
     void reload()

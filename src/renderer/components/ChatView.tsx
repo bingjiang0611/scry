@@ -66,10 +66,14 @@ export function ChatView(props: ChatViewProps) {
     remoteHost
   } = props
   const remote = remoteHost != null
+  const ownerReady = !sessionLoading && !sessionCacheVisible
+  const latest = turns.at(-1)
+  const messaging = !remote && ownerReady && (historyWindow?.projectionKey
+    ? <SessionMessagingHeaderContainer sessionKey={historyWindow.projectionKey} />
+    : latest && !latest.pendingStart && <SessionMessagingHeaderContainer runId={latest.runId} />)
   const workspaceName = cwd?.split('/').filter(Boolean).at(-1) ?? null
   const displayedTurns = !sessionLoading || sessionCacheVisible ? turns : NO_TURNS
   const hasPendingTurnForSetup = Boolean(workspaceSetup && displayedTurns.some(turn => turn.pendingStart))
-  const ownerReady = !sessionLoading && !sessionCacheVisible
   const transcriptLoading = sessionLoading || (transcriptPending && displayedTurns.length === 0)
   const liveRunId = ownerReady && busy ? turns.find(turn => !turn.done && !turn.error)?.runId ?? null : null
   // D5: the entry acts on the selected turn, or on the run that is live right now.
@@ -111,7 +115,7 @@ export function ChatView(props: ChatViewProps) {
                 picture={<EmptyStateArtwork scene="conversation" />} />
   return (
     <>
-      {!remote && historyWindow?.projectionKey && <SessionMessagingHeaderContainer sessionKey={historyWindow.projectionKey} />}
+      {messaging}
       <WorkspaceFileLinkProvider workspaces={workspaceRoots} onOpen={onOpenFile}>
         <div className="body chat-body" data-screen-label="对话 · 真实 Turn transcript">
           <div className="chat chat-transcript" ref={scrollRef} tabIndex={-1} aria-label="执行时间线" aria-busy={transcriptLoading && !sessionCacheVisible} data-history-autoload="scroll" data-history-source={sessionCacheVisible ? 'preview' : 'authoritative'}>

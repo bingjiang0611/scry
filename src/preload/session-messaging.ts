@@ -21,8 +21,8 @@ export const sessionMessagingApi = {
   sessionMessagingPendingCallers: (): Promise<PendingMessageCaller[]> =>
     ipcRenderer.invoke('sessionMessaging:grants', { pendingCallers: true }),
 
-  sessionMessagingGrants: (sessionKey: string): Promise<SessionMessageGrantsResult> =>
-    ipcRenderer.invoke('sessionMessaging:grants', { sessionKey }),
+  sessionMessagingGrants: (owner: string | { runId: string }): Promise<SessionMessageGrantsResult> =>
+    ipcRenderer.invoke('sessionMessaging:grants', typeof owner === 'string' ? { sessionKey: owner } : owner),
 
   sessionMessagingGrantDecision: (
     input: SessionMessageGrantDecisionInput

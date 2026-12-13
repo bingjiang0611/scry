@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { renderWelcome } from './components/render-tests/shared'
 import { SessionMessagingHeader } from './components/SessionMessagingHeader'
 import { SessionMessagingHeaderContainer } from './components/SessionMessagingHeaderContainer'
 import { SESSION_MESSAGING_COPY as COPY } from './constants/session-messaging-copy'
@@ -11,6 +12,14 @@ import { SESSION_MESSAGING_COPY as COPY } from './constants/session-messaging-co
  * channels' own tests and the preload namespace's channel names being literal.
  */
 describe('session messaging header container', () => {
+  it('offers confirmation on a new local turn before a history page exists, not on a stale cached page', () => {
+    const turns = [{ runId: 'app-x', userText: 'send', done: true, items: [] }]
+    expect(renderWelcome({ turns })).toContain(COPY.header.toggle)
+    expect(renderWelcome({ turns, sessionCacheVisible: true })).not.toContain(COPY.header.toggle)
+    expect(renderWelcome({ turns, sessionLoading: true })).not.toContain(COPY.header.toggle)
+    expect(renderWelcome()).not.toContain(COPY.header.toggle)
+  })
+
   it('renders the cross-session switch and the stop-all action for a session', () => {
     const html = renderToStaticMarkup(<SessionMessagingHeaderContainer sessionKey="sess-a" />)
     expect(html).toContain(COPY.header.toggle)

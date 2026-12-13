@@ -17,7 +17,10 @@ const recorded = (): SessionMessagingAdmin & { calls: Array<[string, unknown]> }
   return {
     calls,
     pendingCallers: () => [],
-    grants: (sessionKey) => { calls.push(['grants', sessionKey]); return { grants: [], pending: 0, enabled: true, requests: [] } },
+    grants: owner => {
+      calls.push(['grants', owner])
+      return { sessionKey: typeof owner === 'string' ? owner : 's1', grants: [], pending: 0, enabled: true, requests: [] }
+    },
     decideGrant: (input) => { calls.push(['decideGrant', input]); return { granted: false, reason: 'denied_by_user' } },
     revoke: (grantId) => { calls.push(['revoke', grantId]); return { revoked: true } },
     setEnabled: async (input) => { calls.push(['setEnabled', input]); return { enabled: false, revokedGrants: 0, revokedCredentials: 0 } },

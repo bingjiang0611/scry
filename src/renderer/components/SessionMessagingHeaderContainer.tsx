@@ -7,13 +7,18 @@ import { Button } from './primitives/Button'
 import { SessionMessagingHeader } from './SessionMessagingHeader'
 import { SessionMessageGrantDialog } from './SessionMessageGrantDialog'
 
-export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: string }) {
-  return <SessionControls key={sessionKey} sessionKey={sessionKey} />
+type Owner = { sessionKey: string } | { runId: string }
+
+export function SessionMessagingHeaderContainer(owner: Owner) {
+  const id = 'sessionKey' in owner ? owner.sessionKey : owner.runId
+  const byRun = 'runId' in owner
+  return <SessionControls key={byRun + ':' + id} id={id} byRun={byRun} />
 }
 
-function SessionControls({ sessionKey }: { sessionKey: string }) {
-  const read = useCallback(() => window.scry.sessionMessagingGrants(sessionKey), [sessionKey])
+function SessionControls({ id, byRun }: { id: string; byRun: boolean }) {
+  const read = useCallback(() => window.scry.sessionMessagingGrants(byRun ? { runId: id } : id), [byRun, id])
   const { data, reload, error: readError } = useSessionMessages(read)
+  const sessionKey = byRun ? data?.sessionKey : id
   const { enabled = false, pending = 0, grants = [], requests = [] } = data ?? {}
   const [stopRequested, setStopRequested] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -38,6 +43,7 @@ function SessionControls({ sessionKey }: { sessionKey: string }) {
   }
 
   const toggle = async (next: boolean) => {
+    if (!sessionKey) return
     try {
       const result = await window.scry.sessionMessagingSetEnabled({ sessionKey, enabled: next })
       setError(result.reason ? message(result.reason) : undefined)
@@ -48,6 +54,7 @@ function SessionControls({ sessionKey }: { sessionKey: string }) {
   }
 
   const stopAll = useCallback(async () => {
+    if (!sessionKey) return
     setStopping(true)
     try {
       const result = await window.scry.sessionMessagingStopAll(sessionKey)

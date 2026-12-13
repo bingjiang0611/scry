@@ -34,6 +34,7 @@ export const sessionMessagingLocalOps: DaemonLocalOpGroup = (deps) => {
     'sessionMessaging:grants': (async (...args: unknown[]) => {
       const input = objectArg(args)
       if (input.pendingCallers === true) return admin().pendingCallers()
+      if ('runId' in input) return admin().grants({ runId: string(input, 'runId') })
       return admin().grants(string(input, 'sessionKey'))
     }) as LocalOpHandler,
 

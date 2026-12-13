@@ -129,6 +129,14 @@ it('lists pending callers without disclosing their messages, also on the remote 
   expect(remote().find(row => row.sessionKey === 'x')?.needsDesktopApproval).toBeFalsy()
 })
 
+it('locates the pending caller from the displayed turn without treating arbitrary run IDs as sessions', async () => {
+  const pending = await send()
+  expect(await ops['sessionMessaging:grants']({ runId: 'rx' })).toMatchObject({
+    sessionKey: 'x', requests: [{ requestId: pending.requestId, callerSessionKey: 'x' }]
+  })
+  await expect(ops['sessionMessaging:grants']({ runId: 'x' })).rejects.toThrow('session_not_found')
+})
+
 it('once admits only the saved message; the next send needs a new decision', async () => {
   const first = await send()
   expect(await answer(first.requestId, 'once')).toMatchObject({ granted: true })

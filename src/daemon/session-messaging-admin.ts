@@ -17,7 +17,7 @@ import type { SessionMessageGrantSummary } from '../shared/session-messaging-ui'
 
 export interface SessionMessagingAdmin {
   pendingCallers(): PendingMessageCaller[]
-  grants(sessionKey: string): SessionMessageGrantsResult
+  grants(owner: string | { runId: string }): SessionMessageGrantsResult
   decideGrant(input: SessionMessageGrantDecisionInput): SessionMessageGrantDecisionResult
   revoke(grantId: string): SessionMessageRevokeResult
   setEnabled(input: SessionMessageSetEnabledInput): Promise<SessionMessageSetEnabledResult>
@@ -97,9 +97,13 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
         WHERE r.status='awaiting_approval' AND r.expires_at>? GROUP BY r.caller`).all(now()) as PendingMessageCaller[]
     },
 
-    grants(sessionKey) {
+    grants(owner) {
       const sink = deps.sink()
       if (!sink) throw new Error(UNAVAILABLE)
+      const sessionKey = typeof owner === 'string' ? owner : sink.handle.db.prepare(
+        'SELECT min(session_key) FROM orch_p_run WHERE run_id=? OR app_run_id=? HAVING count(DISTINCT session_key)=1'
+      ).pluck().get(owner.runId, owner.runId) as string | undefined
+      if (!sessionKey) throw new Error('session_not_found')
       const pending = (
         sink.handle.db
           .prepare(
@@ -117,7 +121,7 @@ export function createSessionMessagingAdmin(deps: SessionMessagingAdminDeps): Se
         callerTitle: null,
         createdAt: row.created_at
       }))
-      return { grants: summaries, pending, enabled: messagingEnabled(sink, sessionKey),
+      return { sessionKey, grants: summaries, pending, enabled: messagingEnabled(sink, sessionKey),
         requests: pendingMessages(sink, sessionKey, now()) }
     },
 
