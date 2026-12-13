@@ -666,6 +666,41 @@
       "why": "main 拉流后分发"
     },
     {
+      "channel": "artifact:add",
+      "route": "main",
+      "why": "在窗口选择的会话项目中保存文件快照"
+    },
+    {
+      "channel": "artifact:capture",
+      "route": "main",
+      "why": "在独立 Electron 视图中截取画板"
+    },
+    {
+      "channel": "artifact:hide",
+      "route": "main",
+      "why": "关闭窗口内的网页预览"
+    },
+    {
+      "channel": "artifact:list",
+      "route": "main",
+      "why": "读取本机托管会话的作品目录"
+    },
+    {
+      "channel": "artifact:move",
+      "route": "main",
+      "why": "同步窗口内的预览位置"
+    },
+    {
+      "channel": "artifact:read",
+      "route": "main",
+      "why": "读取会话作品快照"
+    },
+    {
+      "channel": "artifact:show",
+      "route": "main",
+      "why": "在窗口内创建隔离网页预览"
+    },
+    {
       "channel": "workspace:openKnownExternal",
       "route": "main",
       "why": "main 的只读引用表",

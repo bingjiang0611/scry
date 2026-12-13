@@ -19,6 +19,10 @@ import { WorkspacePanel } from './components/WorkspacePanel'
 import { RightSurfacePanel } from './components/RightSurfacePanel'
 import { SideChatHistoryDialog } from './components/SideChatHistoryDialog'
 import { SideChatSurface } from './components/SideChatSurface'
+import { useArtifacts } from './hooks/useArtifacts'
+import { ARTIFACT_COPY } from './constants/artifact-copy'
+import { updateComposerDraft } from './composer-drafts'
+import { focusComposerUnlessFocusMoved } from './composer-focus'
 import { useRightWorkbench } from './hooks/useRightWorkbench'
 import { terminalTurnCount } from './side-chat-scope'
 import { useLegacyDiffPreviewDemand } from './hooks/useLegacyDiffPreviewDemand'
@@ -33,6 +37,7 @@ import { useRevealTurnInChat } from './hooks/useRevealTurnInChat'
 import { EmptySessionOverview } from './app-model'
 import packageJson from '../../package.json'
 
+const ArtifactsSurface = lazy(() => import('./components/ArtifactsSurface').then(module => ({ default: module.ArtifactsSurface })))
 const AnalyticsView = lazy(() => import('./components/AnalyticsView').then((module) => ({ default: module.AnalyticsView })))
 const QuotaView = lazy(() => import('./components/QuotaView').then((module) => ({ default: module.QuotaView })))
 const TerminalSurface = lazy(() => import('./components/TerminalSurface').then((module) => ({ default: module.TerminalSurface })))
@@ -78,6 +83,20 @@ export function AppShell(props: AppShellProps) {
   })
   const { shellRef, narrowSingleColumn, panel: sideChatPanel, layoutSaved } = workbench
   const primaryPaneVisible = !shellPanelMaximized && !(narrowSingleColumn && shellPanelVisible)
+  const artifactConversation = view === 'conversation' ? logicalConversation?.id : undefined
+  const artifactsVisible = panelVisible && rightSurface.activeId === 'artifacts' && !rightSurface.activeSideChatId
+  const artifacts = useArtifacts(artifactConversation, displayedBusy, artifactsVisible)
+  const openArtifacts = (): void => {
+    surfacePane.restore()
+    handleRightSurfaceAction({ type: 'open', kind: 'artifacts' })
+  }
+  const referenceArtifact = (reference: string): void => {
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey, draft => ({
+      ...draft, input: draft.input ? `${draft.input}\n${reference}` : reference
+    })).drafts)
+    if (!primaryPaneVisible) handleRightSurfaceAction({ type: 'hide' })
+    focusComposerUnlessFocusMoved(taRef, document.activeElement)
+  }
   const revealTurnInChat = useRevealTurnInChat({ primaryPaneVisible, handleRightSurfaceAction, openTurnInChat, scrollRef })
   // These surfaces share the primary run projection even when its transcript is hidden.
   const evidenceSurfaceVisible = panelVisible && !rightSurface.activeSideChatId
@@ -113,7 +132,7 @@ export function AppShell(props: AppShellProps) {
           {view === 'conversation' ? <>
             {conversationError && <p role="alert">{conversationError}</p>}
             {logicalConversation ? <>
-              <ViewChrome cwd={logicalConversation.cwd} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
+              <ViewChrome cwd={logicalConversation.cwd} artifacts={{ count: artifacts.count, open: openArtifacts }} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
               <div className="main-content main-content--single">
                 {/* The sidebar never lists a side chat; a child handed here by another host action still keeps its own controls and snapshot reader. */}                {logicalConversation.sideChat
                   ? <SideChatSurface liveVisible={mainLiveVisible} key={logicalConversation.id} variant="main" conversation={logicalConversation} draftStore={draftStore}
@@ -182,7 +201,16 @@ export function AppShell(props: AppShellProps) {
                   contents={{
                     overview: surface.id !== currentSurface.id ? null : showSessionOverview ? <OverviewPanel turns={displayedTurns} sessionId={selectedProviderSessionId} selected={session.selected} usage={integrations.usage} stats={integrations.stats} runtimeProvider={panelRuntimeProvider} gitDiff={integrations.gitDiff} gitDiffRefreshing={integrations.gitDiffRefreshing} busy={displayedBusy} onSelect={session.setSelected} onOpenTurn={revealTurnInChat} /> : <EmptySessionOverview />,
                     'source-control': surface.cwd ? <SourceControlPanel key={surface.cwd} cwd={surface.cwd} active={current && panelVisible && surface.state.activeId === 'source-control'} /> : <EmptyState size="card" picture="branch" title={WORKBENCH_EMPTY_COPY.noGitProject} />,
-                    files: surface.cwd ? <WorkspacePanel cwd={surface.cwd} active={current} refreshKey={workspaceRefreshKey} openRequest={workspaceOpenRequests.get(surface.id)} onDirtyChange={(dirty) => setScopeDirty(surface.id, dirty)} onAddReference={addWorkspaceReference} onClose={() => handleRightSurfaceAction({ type: 'close', kind: 'files' })} /> : <EmptyState size="card" picture="folder" title={WORKBENCH_EMPTY_COPY.noProject} />,
+                    artifacts: current && artifactsVisible ? artifactConversation
+                      ? <Suspense fallback={<DelayedSkeletonRows loading rows={4} label={ARTIFACT_COPY.loading} />}>
+                          <ArtifactsSurface key={artifactConversation} conversationId={artifactConversation} catalog={artifacts} onReference={referenceArtifact} />
+                        </Suspense>
+                      : <EmptyState size="card" picture="box" title={ARTIFACT_COPY.unavailable} /> : null,
+                    files: surface.cwd ? <WorkspacePanel cwd={surface.cwd} active={current} refreshKey={workspaceRefreshKey} openRequest={workspaceOpenRequests.get(surface.id)} onDirtyChange={(dirty) => setScopeDirty(surface.id, dirty)} onAddReference={addWorkspaceReference}
+                      {...(current && artifactConversation && surface.cwd === logicalConversation?.cwd ? {
+                        onAddArtifact: (path: string) => { openArtifacts(); void artifacts.add(path) }
+                      } : {})}
+                      onClose={() => handleRightSurfaceAction({ type: 'close', kind: 'files' })} /> : <EmptyState size="card" picture="folder" title={WORKBENCH_EMPTY_COPY.noProject} />,
                     diff: surface.id !== currentSurface.id ? null : <DiffInspector state={diffInspector} onClose={() => handleRightSurfaceAction({ type: 'close', kind: 'diff' })}
                       history={view === 'chat' && chatProps.onLoadOlderTurns ? { hasOlder: chatProps.historyWindow?.hasOlder ?? false,
                         loading: chatProps.historyOlderLoading ?? false, load: chatProps.onLoadOlderTurns } : undefined} />,

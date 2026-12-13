@@ -1,4 +1,4 @@
-import { app, BrowserWindow, safeStorage, shell } from 'electron'
+import { app, type BrowserWindow, safeStorage, shell } from 'electron'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { daemonLogPath } from '../../daemon/daemon-log'
@@ -115,7 +115,7 @@ export function appDaemonModeDeps(input: {
       trashItem: (target) => shell.trashItem(target)
     },
     onHostAdmin: (notice) => showHostAdminSystemNotification(notice, {
-      getWindow: () => input.getWindow?.() ?? BrowserWindow.getAllWindows()[0] ?? null
+      getWindow: () => input.getWindow?.() ?? null
     }),
     // The pump stops on its own after a failure; without this line the reason would be
     // dropped and the window would just never update.

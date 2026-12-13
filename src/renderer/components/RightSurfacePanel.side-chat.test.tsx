@@ -18,7 +18,7 @@ function render(overrides: Partial<RightSurfacePanelProps> = {}): string {
 }
 
 describe('surface chooser with the side-chat entry', () => {
-  it('shows the approved wide card before the six unchanged tools', () => {
+  it('shows the approved wide card before the tool entries', () => {
     const html = render()
     const entryIndex = html.indexOf('data-side-chat-entry')
     expect(entryIndex).toBeGreaterThan(-1)

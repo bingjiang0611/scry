@@ -2,8 +2,8 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：206 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 70，split 8，forward 23，new-op 105
+- 生产特权 IPC channel：213 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 77，split 8，forward 23，new-op 105
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 18 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
@@ -111,6 +111,13 @@
 | `app:rendererRestart` | main | `—` | — | — | 窗口行为 |
 | `app:reportRendererPerformance` | main | `—` | — | — | renderer 自报指标 |
 | `app:setTheme` | main | `—` | — | — | 窗口主题 |
+| `artifact:add` | main | `—` | — | — | 在窗口选择的会话项目中保存文件快照 |
+| `artifact:capture` | main | `—` | — | — | 在独立 Electron 视图中截取画板 |
+| `artifact:hide` | main | `—` | — | — | 关闭窗口内的网页预览 |
+| `artifact:list` | main | `—` | — | — | 读取本机托管会话的作品目录 |
+| `artifact:move` | main | `—` | — | — | 同步窗口内的预览位置 |
+| `artifact:read` | main | `—` | — | — | 读取会话作品快照 |
+| `artifact:show` | main | `—` | — | — | 在窗口内创建隔离网页预览 |
 | `hostMetrics:read` | new-op | `localHostMetrics:read` | resources-shell | — | 机器页「本机」资源（P8 §5）：只有 daemon 能跑 ps，main 不允许引入 child_process；返回值含 PID，只在本机 grant 下发 |
 | `remote:backgroundService:quit` | main | `—` | — | — | 原生二次确认框、向 daemon.lock 登记且身份复核一致的进程发 SIGTERM、app.quit；撤销或停止中 App 无法调用 daemon op |
 | `remote:backgroundService:reconnect` | main | `—` | — | — | §13.2 链路：本机 grant 已被撤销，App 不能再调用 daemon 的任何 op；确认框、按身份停止、删除被拒的本机凭据、重新入网都在 App |

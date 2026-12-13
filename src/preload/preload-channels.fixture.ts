@@ -6,6 +6,13 @@ import type { ScryApi } from '.'
  */
 export const invokeChannels = {
   setTheme: 'app:setTheme',
+  artifactList: 'artifact:list',
+  artifactAdd: 'artifact:add',
+  artifactRead: 'artifact:read',
+  artifactCapture: 'artifact:capture',
+  artifactShow: 'artifact:show',
+  artifactMove: 'artifact:move',
+  artifactHide: 'artifact:hide',
   copyText: 'app:copyText',
   performanceDiagnosticsEnabled: 'app:performanceDiagnosticsEnabled',
   rendererRestart: 'app:rendererRestart',

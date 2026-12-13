@@ -8,10 +8,32 @@ Scry 是一个本地优先的 AI coding agent 观测与治理桌面应用。它�
 
 - 在桌面界面中启动和停止 agent turn，流式查看模型输出与工具调用。
 - 按工作目录管理新会话、历史会话和最近项目。
+- 在本机托管会话的右侧面板中打开 **＋ → Artifacts**，查看设计画板、交互网页、Markdown 和图片。
 - 汇总 token、cost、duration、tool/MCP 调用与文件读写足迹。
 - 提供对话、会话纵览、账单卫士、MCP 信任、跨会话分析和诊断视图。
 - 通过 Provider adapter 接入 Claude、Codex、Qoder、OpenCode 和 Pi；各 Provider 的可用能力取决于本机 CLI/SDK 与登录状态。
 - 独立的 `scry-turn-recorder` CLI 已迁至独立仓库 [`bingjiang0611/scry-turn-recorder`](https://github.com/bingjiang0611/scry-turn-recorder)；它和 App 互不依赖。
+
+## 查看会话作品
+
+打开 Artifacts 后点「添加项目文件」，也可以在「文件」面板里选择「添加到 Artifacts」。同一标题和类型的作品再次发布时会新增版本。版本是本机快照，编辑源文件后需重新发布。删除会话时一起删除快照，保留工作区原件。
+
+支持内置 `scry_mcp` 的 Agent 可以调用 `scry_artifact_publish`。例如，让 Agent 把原型保存为自包含的 `prototype.html`，再用以下参数发布桌面和手机画板。
+
+```json
+{
+  "kind": "design",
+  "title": "首页改版",
+  "frames": [
+    { "title": "桌面", "path": "prototype.html", "width": 1280, "height": 840 },
+    { "title": "手机", "path": "prototype.html", "width": 390, "height": 844 }
+  ]
+}
+```
+
+单个文件用 `kind`（`html`、`markdown` 或 `image`）、`title` 和 `path` 发布。更新时可带上返回的 `artifactId`。路径相对于当前会话工作区，不接受隐藏路径或越界链接。设计稿最多 8 个画板，每个文件最多 8 MiB，每版合计最多 16 MiB。会话达到 256 个版本或 256 MiB 后停止接受新版本。
+
+网页在独立的离线视图中运行，样式、脚本和图片需内嵌。选择「预览」可缩放、拖动和框选，选区会写入聊天草稿，确认后再发送。选择「交互」可直接操作网页。文档支持 Markdown，图片支持 PNG、JPEG、WebP 和 GIF。
 
 ## 安全与数据边界
 
