@@ -1,6 +1,6 @@
 import { adoptingConversationOf } from './conversation-side-chat'
 import type { ConversationContinuation, ConversationTarget } from '../shared/conversation'
-import { conversationItemKey, planConversationContinuation, sideChatSnapshotIndexOf } from '../shared/conversation'
+import { conversationItemKey, projectedTurns, sideChatSnapshotIndexOf } from '../shared/conversation'
 import type {
   ConversationPage,
   ConversationPreview,
@@ -17,9 +17,10 @@ import { conversationSummary, missingDetails, targetRequest, withConversationPro
 import { parseConversationFork, parseConversationTarget, requestObject, targetFields } from './conversation-request'
 import { forkConversation } from './conversation-fork'
 import { createSideChat, findSideChatCommand, listSideChats, previewSideChat } from './conversation-side-chat'
+import { deriveSteerItems, historyCursor, planHistory } from './conversation-history-source'
 import { readConversationPage } from './conversation-read'
 import {
-  belongsToSideChatSnapshot, readSideChatSnapshotBodyPage, readSideChatSnapshotMessage, sideChatPlanRefs
+  belongsToSideChatSnapshot, readSideChatSnapshotBodyPage, readSideChatSnapshotMessage
 } from './conversation-side-chat-snapshot'
 
 export type { ConversationServiceDeps, ConversationTerminal, ManagedConversationStart } from './conversation-service-deps'
@@ -134,7 +135,8 @@ export class ConversationService {
     if (!conversation) throw new Error('正文引用不属于当前对话')
     const frozen = conversation.sideChat !== undefined &&
       sideChatSnapshotIndexOf(conversation.sideChat.snapshot, ref) >= 0
-    if (!frozen && !conversation.turns.some(turn => turn.items.some(item => conversationItemKey(item) === conversationItemKey(ref)))) {
+    if (!frozen) await deriveSteerItems(this.deps.store.userData, conversation, [ref])
+    if (!frozen && !projectedTurns(conversation).some(turn => turn.items.some(item => conversationItemKey(item) === conversationItemKey(ref)))) {
       throw new Error('正文引用不属于当前对话')
     }
     // A frozen ref resolves only inside this child's snapshot; a source ref never does.
@@ -151,8 +153,8 @@ export class ConversationService {
     if (!conversation) throw new Error('找不到对话，不会自动创建空历史')
     if (conversation.archivedAt) throw new Error('对话已存档，请先恢复')
     const target = await this.target(conversation.cwd, request)
-    const continuation: ConversationContinuation = planConversationContinuation(conversation, target,
-      conversation.sideChat ? await sideChatPlanRefs(this.deps.store.userData, conversation) : undefined)
+    const continuation: ConversationContinuation = await planHistory(this.deps.store.userData, conversation, target,
+      await historyCursor(this.deps, conversation, target))
     if (continuation.kind === 'blocked') throw new Error(continuation.reason)
     return {
       conversationId: id,

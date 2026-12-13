@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readRecorderContentPage, writeRecorderContent } from '../shared/turn-capture/content-store'
 import { isToolContentRef, type ContentRef } from '../shared/tool-content'
 import {
-  conversationItemKey, omittedItemCount, sideChatSnapshotIndexOf, splitOmittedItems, type Conversation, type ConversationItemRef,
+  conversationItemKey, conversationItemRole, omittedItemCount, sideChatSnapshotIndexOf, splitOmittedItems, type Conversation, type ConversationItemRef,
   type DispatchedConversationTurn, type OmittedItemRange
 } from '../shared/conversation'
 import { historicalInputBytes, historicalInputPrefix } from './providers/historical-input'
@@ -182,15 +182,26 @@ async function selectSideChatHistory(
   }
   if (omitted.length && !allowOmission) throw new Error('目标 Provider 未提供已验证的历史检索工具，不能省略历史')
   const { items, ranges } = splitOmittedItems(conversation, omitted)
-  const reader = !omitted.length ? undefined
-    : others.length ? memoryHistoryReaderSource(omitted.map(ref => ({ ref, text: '' })))
-    : sideChatHistoryReaderSource(root, snapshot, ranges.flatMap(range => rangeIndexes(range)))
+  const ownKeys = new Set(items.map(conversationItemKey))
+  const historyItems = rest.filter(message => ownKeys.has(conversationItemKey(message.ref)))
+    .map(({ ref, text, role: _role, ...source }) => ({ ref, text, source }))
+  const own = historyItems.length ? memoryHistoryReaderSource(historyItems) : undefined
+  const frozenReader = ranges.length ? sideChatHistoryReaderSource(root, snapshot, ranges.flatMap(rangeIndexes)) : undefined
+  const reader: HistoryReaderSource | undefined = own && frozenReader ? {
+    count: frozenReader.count + own.count,
+    async page(from, limit) {
+      const first = await frozenReader.page(from, limit)
+      return first.concat(await own.page(Math.max(0, from - frozenReader.count), limit - first.length))
+    },
+    read: (id, offset) => ownKeys.has(id) ? own.read(id, offset) : frozenReader.read(id, offset)
+  } : own ?? frozenReader
   return {
     budget,
     selectedItems: selected.map(message => message.ref),
     omitted,
     history: await sealHistory(userData, conversation, selected, items, ranges),
-    ...(reader ? { reader } : {})
+    ...(reader ? { reader } : {}),
+    ...(own && !frozenReader ? { historyItems } : {})
   }
 }
 
@@ -288,7 +299,7 @@ export async function loadConversationHistory(
     const binding = conversation.bindings.find((candidate) => candidate.id === source?.bindingId)
     if (!source || source.ordinal >= turn.ordinal || message.ordinal !== source.ordinal || message.providerId !== binding?.providerId ||
       (value.version === 2 && (message.nativeSessionId !== binding?.nativeSessionId || message.providerTurnId !== source.archive?.providerTurnId)) ||
-      message.role !== ref.itemId || typeof message.text !== 'string' || hash(message.text) !== ref.contentHash ||
+      message.role !== conversationItemRole(ref.itemId) || typeof message.text !== 'string' || hash(message.text) !== ref.contentHash ||
       !['completed', 'failed', 'cancelled', 'interrupted', 'unavailable'].includes(message.status) ||
       message.delivery !== (source.origin === 'imported' ? 'imported' : source.delivery.status)) throw new Error('交接 artifact 内容引用不匹配')
     messages.push({ ref: { ...ref }, providerId: binding!.providerId,

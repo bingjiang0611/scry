@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
-import { conversationItemKey, type ConversationItemRef } from '../shared/conversation'
+import { conversationItemKey, conversationItemRole, type ConversationItemRef } from '../shared/conversation'
 import type { HistoryMessage } from './conversation-history'
 
 export const HISTORY_READER_SERVER = 'scry_history'
@@ -84,13 +84,14 @@ export function memoryHistoryReaderSource(source: readonly HistoryReaderItem[]):
   if (source.length > 4000) throw new Error('History reader exceeds the 2000-turn scope')
   const items = source.map(({ ref, text, source: provenance }) => {
     const id = conversationItemKey(ref)
+    const role = conversationItemRole(ref.itemId)
     bytes += Buffer.byteLength(text, 'utf8')
     if (bytes > MAX_SNAPSHOT_BYTES || Buffer.byteLength(JSON.stringify(id)) > 1024 ||
-      !['user', 'assistant'].includes(ref.itemId) || createHash('sha256').update(text).digest('hex') !== ref.contentHash) {
+      !role || createHash('sha256').update(text).digest('hex') !== ref.contentHash) {
       throw new Error('History reader requires bounded, complete, hash-matching items')
     }
     return {
-      id, role: ref.itemId as 'user' | 'assistant', contentHash: ref.contentHash,
+      id, role, contentHash: ref.contentHash,
       ...(provenance ? { source: { providerId: provenance.providerId, nativeSessionId: provenance.nativeSessionId,
         providerTurnId: provenance.providerTurnId, ordinal: provenance.ordinal, status: provenance.status,
         delivery: provenance.delivery } } : {}),

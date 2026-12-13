@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { conversationItemKey, planConversationContinuation } from '../shared/conversation'
+import { conversationItemKey } from '../shared/conversation'
 import type {
   Conversation, ConversationContinuation, ConversationDelivery, ConversationTarget
 } from '../shared/conversation'
@@ -7,7 +7,7 @@ import type { ConversationSendRequest, ConversationSendResult } from '../shared/
 import type { ProviderHistoricalContext } from './providers/types'
 import type { ConversationServiceDeps } from './conversation-service-deps'
 import { dispatchPayloadHash, targetRequest } from './conversation-summary'
-import { sideChatPlanRefs } from './conversation-side-chat-snapshot'
+import { historyCursor, planHistory } from './conversation-history-source'
 
 const reasonOf = (error: unknown): string => String((error as Error)?.message ?? error)
 
@@ -87,23 +87,9 @@ export async function prepareDispatch(
   })
   const target = targetRequest(request, continuationKey)
   if (target.continuationKey !== request.expectedContinuationKey) throw new Error('Provider 接续身份已变化，请重新预览')
-  // F: a session that already holds part of this conversation only needs the delta. The cursor is a
-  // host fact; a reader that cannot answer it is treated as "no cursor", never as "everything sent".
-  const boundSessionId = freshSession ? undefined : [...conversation.bindings].reverse()
-    .find((candidate) => candidate.retiredReason === undefined && candidate.nativeSessionId !== undefined &&
-      candidate.providerId === request.providerId &&
-      (candidate.agentProfileId ?? null) === (request.agentProfileId ?? null))?.nativeSessionId
-  const syncedThroughOrdinal = (await deps.handoffCursor?.({
-    conversationId: conversation.id,
-    providerId: request.providerId,
-    ...(request.agentProfileId ? { agentProfileId: request.agentProfileId } : {}),
-    cwd: conversation.cwd,
-    ...(boundSessionId ? { nativeSessionId: boundSessionId } : {})
-  })) ?? null
-  const continuation: ConversationContinuation = planConversationContinuation(conversation, target,
-    conversation.sideChat ? await sideChatPlanRefs(deps.store.userData, conversation) : undefined,
-    syncedThroughOrdinal,
-    freshSession ? { freshSession: true } : undefined)
+  const syncedThroughOrdinal = freshSession ? null : await historyCursor(deps, conversation, target)
+  const continuation: ConversationContinuation = await planHistory(deps.store.userData, conversation, target,
+    syncedThroughOrdinal, freshSession)
   if (continuation.kind === 'blocked') throw new Error(continuation.reason)
   // C4: a fallback the host decided on has no user preview to match; the budgeted handoff is the
   // selection. A user send still has to match what it was shown, so nothing is handed over by surprise.
@@ -130,7 +116,7 @@ export async function prepareDispatch(
     target,
     payloadHash: payload,
     items: [],
-    selectedItems,
+    selectedItems, syncedThroughOrdinal,
     ...(freshSession ? { freshSession: true } : {}),
     // The budget may hand over only part of the request; the intent still binds all of it.
     requestedItems: freshSession ? prepared.selectedItems : request.selectedItems,

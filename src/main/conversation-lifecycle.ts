@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { normalizeSessionTitle, SESSION_TITLE_MAX_LENGTH } from '../shared/session-title'
-import { conversationCoverage, planConversationContinuation, type Conversation, type ConversationArchiveRef,
+import { conversationCoverage, planConversationContinuation, projectedTurns, type Conversation, type ConversationArchiveRef,
   type ConversationBinding, type ConversationDeletionResult, type ConversationItemRef, type ConversationTarget,
   type ConversationTurn, type SideChatOrigin } from '../shared/conversation'
 import { conversationIdPattern, nativeOwnerKey, requireValue, sideChatSource, text, type ConversationLedger } from './conversation-store'
@@ -122,7 +122,7 @@ export async function beginFork(
     const selected = source.turns[index]
     const binding = source.bindings.find(item => item.id === selected.bindingId)!
     requireValue(binding.nativeSessionId && !binding.retiredReason && !binding.historyOnly && selected.origin === 'dispatch' && selected.delivery.status === 'accepted', '该轮没有可验证的原生分支归属')
-    const prefix = source.turns.slice(0, index + 1)
+    const prefix = projectedTurns(source).slice(0, index + 1)
     requireValue(prefix.every(turn => turn.archive), '分支历史缺少已提交归档')
     const bindingId = randomUUID()
     const referenced = new Set(prefix.map(turn => turn.bindingId))
@@ -138,7 +138,7 @@ export async function beginFork(
         bindingId: turn.bindingId, items: turn.items, nativeItems: [], archive: turn.archive })),
       fork: { commandId: request.commandId, intentHash: request.intentHash, sourceConversationId: sourceId,
         sourceRevision: source.revision, sourceRunId: selected.runId, sourceBindingId: binding.id, bindingId,
-        status: 'pending', inheritedItems: conversationCoverage({ ...source, turns: prefix }, binding.id) }
+        status: 'pending', inheritedItems: conversationCoverage({ ...source, turns: source.turns.slice(0, index + 1) }, binding.id) }
     }
     await ledger.persist(ledger.checked(conversation), true)
     return { conversation: structuredClone(conversation), created: true }

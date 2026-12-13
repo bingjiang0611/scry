@@ -91,7 +91,8 @@ W28 三路都已合入 main：A [#286](https://github.com/bingjiang0611/scry/pul
 - 「不可续接 30 分钟」和「后台工作 4 小时」两条策略分支只有单测：现在六个 Provider 都声明可续接、后台工作都随进程结束，实际触发不到。
 
 **后续**：
-- 开发版冒烟 `--dev`、`--dev-steer-only` 在 main（`81eae4e`）上失败，`--dev-files-only` 通过。W28-A 首轮（`1b0e3e52`）三条都通过，回归发生在之后，原因未查。
+- ~~开发版冒烟 `--dev`、`--dev-steer-only` 在 main（`81eae4e`）上失败~~。[W29](handoff/reports/W29.md) 在 main `78c52d58` 上复核，含 `--dev-files-only` 的三片全部通过。
+- steer 交接已对齐：按归档顺序拆分助手文字和已接受的追加输入，逐项计入预算、检索与增量覆盖。
 - CI `packaged-electron` 分区在 main 上为红，不是必需检查。
 - 会话注册表的 Provider 身份从 `string` 收紧为 `ProviderId`。
 
