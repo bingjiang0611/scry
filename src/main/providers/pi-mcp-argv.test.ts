@@ -52,6 +52,36 @@ describe('Pi launch authority', () => {
     expect(piHistoryAuthority({})).toBeUndefined()
   })
 
+  it('reuses the actual session process only while launch authority matches', async () => {
+    await withFixture(async (profile, cwd) => {
+      const adapter = createPiAdapter({
+        listProfiles: async () => [profile], resolveProfile: async () => profile,
+        historyExtensionPath: join(process.cwd(), 'resources', 'scry-history', 'pi-history-reader.mjs')
+      })
+      writeFileSync(join(cwd, 'history-ready'), '')
+      const turn = async (runId: string, resume?: string, credential?: string) => adapter.run({
+        runId, prompt: runId, cwd, resume, agentProfileId: profile.id, attachments: [],
+        permissionMode: 'full_access', emit: () => {},
+        orchestration: credential ? await sessionInjection(credential) : undefined
+      }).promise
+      const starts = () => readFileSync(join(cwd, 'fixture-starts'), 'utf8').trim().split('\n')
+      try {
+        const first = await turn('first', undefined, CREDENTIAL)
+        expect(first.status).toBe('completed')
+        const session = first.externalSessionId
+        expect(session).toBeTruthy()
+        await expect(turn('second', session, CREDENTIAL)).resolves.toMatchObject({ status: 'completed', externalSessionId: session })
+        expect(starts()).toHaveLength(1)
+        await expect(turn('rotated', session, 'e'.repeat(64))).resolves.toMatchObject({ status: 'completed' })
+        expect(starts()).toHaveLength(2)
+        await expect(turn('removed', session)).resolves.toMatchObject({ status: 'completed' })
+        expect(starts()).toHaveLength(3)
+      } finally {
+        await adapter.dispose?.()
+      }
+    })
+  }, 20_000)
+
   it('launches the extension with the credential in the environment, never in argv', async () => {
     await withFixture(async (profile, cwd) => {
       const adapter = createPiAdapter({
