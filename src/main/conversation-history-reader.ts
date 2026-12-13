@@ -5,7 +5,8 @@ import type { HistoryMessage } from './conversation-history'
 
 export const HISTORY_READER_SERVER = 'scry_history'
 export const HISTORY_READER_TOOL = 'scry_thread_read'
-const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
+export const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
+export const MAX_SNAPSHOT_ITEMS = 4000
 const MAX_REQUEST_BYTES = 4096
 const PAGE_CHARACTERS = 1024
 const MANIFEST_PAGE_ITEMS = 8
@@ -81,7 +82,7 @@ async function requestBody(request: IncomingMessage): Promise<Record<string, unk
 
 export function memoryHistoryReaderSource(source: readonly HistoryReaderItem[]): HistoryReaderSource {
   let bytes = 0
-  if (source.length > 4000) throw new Error('History reader exceeds the 2000-turn scope')
+  if (source.length > MAX_SNAPSHOT_ITEMS) throw new Error('History reader exceeds the 2000-turn scope')
   const items = source.map(({ ref, text, source: provenance }) => {
     const id = conversationItemKey(ref)
     const role = conversationItemRole(ref.itemId)

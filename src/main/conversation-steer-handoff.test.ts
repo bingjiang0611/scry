@@ -7,6 +7,8 @@ import { conversationCoverage, conversationItemKey, type ConversationItemRef } f
 import type { TraceEvent } from '../shared/trace'
 import { conversationItemsFromTrace, readConversationHistoryItem } from './conversation-history'
 import type { HistoryReaderConnection } from './conversation-history-reader'
+import { createHistorySnapshotStore } from '../daemon/mcp/groups/history'
+import { createHistorySnapshotRouter } from '../daemon/mcp/history-snapshots'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { upsertTraceArchiveTurn } from './transcript-archive'
@@ -38,10 +40,11 @@ async function page(connection: HistoryReaderConnection, args: object) {
   return JSON.parse(body.result.content[0].text) as { items: { id: string; role: string }[]; text: string; contentHash: string; nextOffset: number | null }
 }
 
-async function session(steer: string, legacy?: 'valid' | 'corrupt', mode?: 'trailing' | 'replace' | 'child') {
+async function session(steer: string, legacy?: 'valid' | 'corrupt', mode?: 'trailing' | 'replace' | 'child', parent = 'parent') {
   let cursor: number | null = null
   const contexts: string[] = []
   const recovered: string[] = []
+  const daemonReads: string[][] = []
   const api = new ConversationService({ store, supportsHistoricalInput: () => true, supportsHistoryReader: () => true,
     handoffCursor: async ({ providerId }) => providerId === 'qoder' ? cursor : null,
     resolveContinuationKey: async ({ providerId }) => providerId,
@@ -49,7 +52,7 @@ async function session(steer: string, legacy?: 'valid' | 'corrupt', mode?: 'trai
     startAppRun: async (request, { managedConversation: run }) => {
       const runId = run.runId, userText = request.prompt
       const sessionId = run.resumeSessionId ?? `session-${runId}`
-      const items = request.providerId === 'codex' ? events(runId, mode === 'child' && userText === 'start' ? 'parent' : steer) : []
+      const items = request.providerId === 'codex' ? events(runId, mode === 'child' && userText === 'start' ? parent : steer) : []
       const status = mode === 'trailing' && items.length ? 'cancelled' : 'completed'
       if (status === 'cancelled') items.splice(3)
       if (mode === 'replace' && items.length) {
@@ -65,7 +68,22 @@ async function session(steer: string, legacy?: 'valid' | 'corrupt', mode?: 'trai
       if (run.historicalContext) contexts.push(run.historicalContext.text)
       if (run.historyReader) {
         const reader = run.historyReader
+        const snapshots = createHistorySnapshotStore()
+        createHistorySnapshotRouter(snapshots).keep(sessionId, run.historyItems && run.historySnapshotId
+          ? { runId, snapshotId: run.historySnapshotId, items: run.historyItems } : undefined)
+        const snapshot = snapshots.get(runId)
+        const bodies: string[] = []
+        daemonReads.push(bodies)
         for (const { id, role } of (await page(reader, {})).items) {
+          if (snapshot) {
+            let next: number | null = 0, body = ''
+            do {
+              const result = await snapshot.source.read(id, next)
+              body += result.text
+              next = result.nextOffset
+            } while (next !== null)
+            bodies.push(body)
+          }
           expect(role).toBe('user')
           let offset: number | null = 0, text = ''
           do {
@@ -102,7 +120,7 @@ async function session(steer: string, legacy?: 'valid' | 'corrupt', mode?: 'trai
       expectedManifestFingerprint: p.manifestFingerprint })).id
     await expect(send('codex', 'child')).resolves.toMatchObject({ status: 'accepted' })
   }
-  return { id, api, contexts, recovered, preview, send, advance: () => { cursor = 2 } }
+  return { id, api, contexts, recovered, daemonReads, preview, send, advance: () => { cursor = 2 } }
 }
 
 it.each([undefined, 'valid'] as const)('switches providers in trace order and credits each delivered entry once (legacy=%s)', async legacy => {
@@ -184,6 +202,14 @@ it('pages omitted steers from the side chat itself and records their actual refs
   expect(await send('qoder', 'continue')).toEqual(expect.objectContaining({ status: 'accepted' }))
   expect(recovered).toEqual([steer, steer])
   expect((await store.read(id))!.turns.at(-1)).toMatchObject({ omittedItems: omitted.map(item => item.ref) })
+})
+
+it('serves both frozen and child steers to the daemon when both were omitted', async () => {
+  const parent = '来源'.repeat(3500), child = '追加'.repeat(3500)
+  const { send, recovered, daemonReads } = await session(child, undefined, 'child', parent)
+  await expect(send('qoder', 'switch-child')).resolves.toMatchObject({ status: 'accepted' })
+  expect(recovered.map(hash)).toEqual([parent, parent, parent, parent, child, child].map(hash))
+  expect(daemonReads.map(items => items.map(hash))).toEqual([[parent, parent].map(hash), [parent, parent, child, child].map(hash)])
 })
 
 it('cannot invent a split from an unrelated legacy assistant digest', async () => {
