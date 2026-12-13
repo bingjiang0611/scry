@@ -1,4 +1,5 @@
-import { forwardRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { forwardRef, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useBrowserLayoutEffect } from '../../hooks/usePresence'
 import { Icon } from './Icon'
 
 /**
@@ -66,13 +67,53 @@ type MenuProps = HTMLAttributes<HTMLDivElement> & {
   label: string
 }
 
+/**
+ * Marks the labels this menu had to clip, so a row can fade into its edge instead of
+ * ending in an ellipsis, and keeps the full text reachable on that row. One pass per
+ * open and per resize, never per frame or per row.
+ */
+function useClippedLabels(ref: RefObject<HTMLElement | null>): void {
+  useBrowserLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const mark = (): void => {
+      for (const label of node.querySelectorAll<HTMLElement>('.mitem-label')) {
+        const clipped = label.scrollWidth > label.clientWidth + 1
+        label.toggleAttribute('data-cut', clipped)
+        const item = label.closest<HTMLElement>('.mitem')
+        if (!item) continue
+        if (!clipped) {
+          if (item.dataset.menuTitle !== 'true') continue
+          item.removeAttribute('title')
+          delete item.dataset.menuTitle
+        } else if (!item.title) {
+          item.title = label.textContent ?? ''
+          item.dataset.menuTitle = 'true'
+        }
+      }
+    }
+    mark()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(mark)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [ref])
+}
+
 /** The menu surface. `className` carries placement and test hooks only. */
 export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu({ label, className, onKeyDown, children, ...rest }, ref) {
+  const surface = useRef<HTMLDivElement | null>(null)
+  useClippedLabels(surface)
+  const attach = (node: HTMLDivElement | null): void => {
+    surface.current = node
+    if (typeof ref === 'function') ref(node)
+    else if (ref) ref.current = node
+  }
   const keyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     onKeyDown?.(event)
     if (!event.defaultPrevented) menuKeyDown(event, event.currentTarget)
   }
-  return <div ref={ref} role="menu" aria-label={label} className={className ? `menu-surface ${className}` : 'menu-surface'} onKeyDown={keyDown} {...rest}>
+  return <div ref={attach} role="menu" aria-label={label} className={className ? `menu-surface ${className}` : 'menu-surface'} onKeyDown={keyDown} {...rest}>
     {children}
   </div>
 })
@@ -104,7 +145,7 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
   return <button ref={ref} type={type} role={checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={checked} className={classes} {...rest}>
     {checked !== undefined && <MenuCheck selected={checked} />}
     {icon}
-    {children}
+    <span className="mitem-label">{children}</span>
     {trailing !== undefined && trailing !== null && <span className="mitem-trailing">{trailing}</span>}
   </button>
 })

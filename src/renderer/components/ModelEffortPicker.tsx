@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Icon } from './primitives/Icon'
+import { CutText } from './primitives/CutText'
 import { EmptyState } from './primitives/EmptyState'
 import { usePickerOpen, type PickerOpenProps, type RunControlSelectOption } from './picker-state'
 import { groupModelOptions, type ModelPickerOption } from './model-picker-options'
@@ -189,7 +190,8 @@ export function ModelEffortPicker({
                     onClick={() => morphPopover(() => { setListView(true); setViewMotion('list') })}
                   >
                     <span className="model-effort-field-label">{COPY.model}</span>
-                    <span className="model-effort-current-model">{modelLabel}</span>
+                    {/* The trigger already carries the full name as its title and accessible name. */}
+                    <CutText className="model-effort-current-model" text={modelLabel} tooltip={false} />
                     <Icon name="chevronRight" className="chev" />
                   </button>
                   <label className="model-effort-strength">

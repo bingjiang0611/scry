@@ -56,6 +56,8 @@
   align-items: center;
   overflow-x: auto;
   scrollbar-width: none;
+  /* Keeps a revealed tab clear of the edge fade and its arrow. */
+  scroll-padding-inline: var(--space-8);
 }
 
 .surface-tabs::-webkit-scrollbar {
