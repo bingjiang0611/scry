@@ -22,14 +22,22 @@ async function until(label, check) {
 async function captureEditor(shell, path) {
   // An occluded macOS child may return its flat background before the first composite.
   await rendererEvaluator(shell)(`(${nativeUiPointer.toString()})("iframe", {timeoutMs: 15000})`)
+  // The Shell fades out a non-interactive loading layer after the iframe becomes clickable.
+  await until('editor transition', () => rendererEvaluator(shell)(`
+    !document.getAnimations().some(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))
+  `))
   await until('editor paint', async () => {
     const { data } = await shell.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
     const bytes = Buffer.from(data, 'base64')
     writeFileSync(path, bytes)
     const pixels = PNG.sync.read(bytes).data
-    const first = pixels.readUInt32LE(0)
-    for (let offset = 4; offset < pixels.length; offset += 4) {
-      if (pixels.readUInt32LE(offset) !== first) return true
+    // Each test document has contrasting text. A background plus a one-pixel
+    // window edge can have two colours while the entire editor is still blank.
+    let dark = 255, light = 0
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      dark = Math.min(dark, pixels[offset])
+      light = Math.max(light, pixels[offset])
+      if (light - dark > 100) return true
     }
     return false
   })
