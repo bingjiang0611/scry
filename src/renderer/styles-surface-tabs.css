@@ -68,7 +68,8 @@
   min-width: 0;
   max-width: 150px;
   display: flex;
-  flex: 0 1 auto;
+  /* Items keep their width and the strip scrolls, instead of every label being cut. */
+  flex: 0 0 auto;
   align-items: center;
   color: var(--dim2);
 }
