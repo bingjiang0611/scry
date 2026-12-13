@@ -2,7 +2,7 @@ import { app, dialog, type BrowserWindow } from 'electron'
 import { basename, join, relative } from 'node:path'
 import { artifactKind, editorInput, artifactSize, type ArtifactBounds, type ArtifactRef } from '../../shared/artifacts'
 import { conversationAttentionKey } from '../../shared/session-attention'
-import { captureArtifact, hideArtifact, moveArtifact, showArtifact } from '../artifact-preview'
+import { captureArtifact, drainArtifactViews, hideArtifact, moveArtifact, showArtifact } from '../artifact-preview'
 import { OpenArtifactsRuntime } from '../open-artifacts-runtime'
 import { showEditor } from '../open-artifacts-view'
 import { listArtifacts, publishArtifact, readArtifact } from '../artifact-store'
@@ -93,5 +93,8 @@ export function registerArtifactHandlers(
     showArtifact(window(), viewToken(token), () => html(ref), bounds))
   handleTrusted('artifact:move', (_event, token: string, bounds: ArtifactBounds) => moveArtifact(window(), viewToken(token), bounds))
   handleTrusted('artifact:hide', (_event, token: string, temporary?: boolean) => hideArtifact(window(), viewToken(token), temporary === true))
-  return () => runtime.close().catch(error => console.error('关闭作品编辑器失败', error))
+  return async () => {
+    await drainArtifactViews(getWindow())
+    await runtime.close().catch(error => console.error('关闭作品编辑器失败', error))
+  }
 }

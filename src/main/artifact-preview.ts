@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { BrowserWindow, session, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
 import { artifactSize, type ArtifactSize, type ArtifactCapture } from '../shared/artifacts'
 
@@ -103,6 +104,12 @@ const active = new WeakMap<BrowserWindow, {
   dispose: () => void
   suspend: () => void
 }>()
+const closingEditors = new Set<Promise<void>>()
+
+export async function drainArtifactViews(window: BrowserWindow | null) {
+  if (window) active.get(window)?.dispose()
+  await Promise.all(closingEditors)
+}
 
 function available(window: BrowserWindow, bounds: Rectangle): Rectangle {
   if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger) ||
@@ -159,9 +166,14 @@ export async function showArtifactView(
     parent.off('render-process-gone', dispose)
     if (!window.isDestroyed()) window.contentView.removeChildView(view)
     if (contents.isDestroyed()) return
-    // Detach immediately, but let pending editor autosaves finish before destroying the page.
-    if (editor && loaded && !window.isDestroyed()) {
-      setTimeout(() => { if (!contents.isDestroyed()) contents.close() }, 1500).unref()
+    // SDK 0.27 debounces saves up to 700 ms. Keep the detached page and its
+    // service alive together, including when Quit follows a tab/window close.
+    if (editor && loaded) {
+      const closing = delay(1500).then(() => {
+        closingEditors.delete(closing)
+        if (!contents.isDestroyed()) contents.close()
+      })
+      closingEditors.add(closing)
     } else contents.close()
   }
   const navigate = (details: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {

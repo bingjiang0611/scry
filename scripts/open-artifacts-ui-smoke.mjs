@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -100,7 +101,26 @@ async function editHeading(shell, frame, kind, expected, replacement) {
   }
 }
 
-export async function exerciseOpenArtifacts({ evaluate, cdp, port, canonicalWorkspace: workspace, userDataDir }) {
+async function quitAndRestart({ child, userDataDir, launchApp, waitForTarget, port }, id) {
+  // Ask only this test instance to quit through AppKit, as Cmd+Q does.
+  assert.equal(child.exitCode, null)
+  const command = execFileSync('/bin/ps', ['-p', String(child.pid), '-o', 'command='], { encoding: 'utf8' })
+  assert.ok(command.includes('--user-data-dir=' + userDataDir))
+  execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e',
+    `ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${child.pid}).terminate`])
+  await until('quit', () => child.exitCode !== null || child.signalCode !== null)
+  assert.equal(child.exitCode, 0)
+  const restarted = launchApp()
+  const { page } = await waitForTarget(port, () => restarted)
+  const client = connectCdp(page.webSocketDebuggerUrl)
+  try {
+    const editors = await rendererEvaluator(client)(`window.scry.editorList(${json(id)})`)
+    assert.equal(editors.length, 3)
+  } finally { client.close() }
+}
+
+export async function exerciseOpenArtifacts(context) {
+  const { evaluate, cdp, port, canonicalWorkspace: workspace, userDataDir } = context
   const evidence = mkdtempSync(join(tmpdir(), 'scry-edit-'))
   const targets = () => fetch('http://127.0.0.1:' + port + '/json/list').then(response => response.json())
   const press = async (selector, text = '') => {
@@ -150,6 +170,20 @@ export async function exerciseOpenArtifacts({ evaluate, cdp, port, canonicalWork
         assert.ok(folder)
         await until(kind + ' save', () => saved(join(projects, folder.name), kind, revised))
         await captureEditor(shell, join(evidence, kind + (reopen ? '-reopened' : '-edited') + '.png'))
+        if (kind === 'slides' && reopen) {
+          assert.equal((await evaluate(`window.scry.editorList(${json(id)})`)).length, 3)
+          const other = await evaluate(`window.scry.conversations.create(${json(workspace)})`)
+          assert.deepEqual(await evaluate(`window.scry.editorList(${json(other.id)})`), [])
+        }
+        if (kind === 'slides' && reopen && process.platform === 'darwin') {
+          const lastEdit = 'Last change before quit'
+          await editHeading(shell, frame, kind, revised, lastEdit)
+          await quitAndRestart(context, id)
+          assert.ok(!existsSync(join(userDataDir, 'open-artifacts/state/daemon.json')), 'editor service stopped')
+          assert.ok(saved(join(projects, folder.name), kind, lastEdit), 'last edit survived immediate quit')
+          console.log(json({ kind, revised, reopened: true, restarted: true, evidence }))
+          return
+        }
       } catch (error) {
         for (const view of [shell, frame]) {
           console.error(await rendererEvaluator(view)(`({
@@ -167,7 +201,4 @@ export async function exerciseOpenArtifacts({ evaluate, cdp, port, canonicalWork
     }
     console.log(json({ kind, revised, reopened: true, evidence }))
   }
-  assert.equal((await evaluate(`window.scry.editorList(${json(id)})`)).length, 3)
-  const other = await evaluate(`window.scry.conversations.create(${json(workspace)})`)
-  assert.deepEqual(await evaluate(`window.scry.editorList(${json(other.id)})`), [])
 }
