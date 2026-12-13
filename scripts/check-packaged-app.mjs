@@ -129,6 +129,15 @@ const sdkIndexInAsar = entries.includes(`/${qoderIndexRelative.replaceAll('\\', 
 const sdkIndexUnpacked = existsSync(join(unpacked, qoderIndexRelative))
 if (!sdkIndexInAsar && !sdkIndexUnpacked) throw new Error('排除 Qoder CLI 时误删了 Qoder SDK JavaScript adapter')
 
+const editorRuntime = join(unpacked, 'node_modules/@openartifactsai/cli')
+for (const file of ['LICENSE', 'NOTICE', 'scripts/open-artifacts.mjs', 'vendor/open-artifacts.mjs', 'vendor/type-server/cli.mjs',
+  ...['design', 'docs', 'slides'].flatMap(kind => [
+    'vendor/artifact-types/' + kind + '/artifact-type.json',
+    'vendor/type-server/editors/' + kind + '/index.html'
+  ])]) {
+  accessSync(join(editorRuntime, file), constants.R_OK)
+}
+
 const sqliteBinding = join(unpacked, 'node_modules/better-sqlite3/build/Release/better_sqlite3.node')
 if (!existsSync(sqliteBinding)) throw new Error(`packaged app 缺少 better-sqlite3 native binding：${sqliteBinding}`)
 for (const directory of ['obj', 'obj.target']) {

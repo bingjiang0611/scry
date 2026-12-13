@@ -6,6 +6,9 @@ import type { ScryApi } from '.'
  */
 export const invokeChannels = {
   setTheme: 'app:setTheme',
+  editorList: 'editor:list',
+  editorCreate: 'editor:create',
+  editorShow: 'editor:show',
   artifactList: 'artifact:list',
   artifactAdd: 'artifact:add',
   artifactRead: 'artifact:read',

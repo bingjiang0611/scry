@@ -8,6 +8,8 @@ import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
 import { Notice } from './primitives/Notice'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
+import { ArtifactLive } from './ArtifactLive'
+import { ArtifactCreate } from './ArtifactCreate'
 import { ArtifactReader } from './ArtifactReader'
 import { ArtifactBoard } from './ArtifactBoard'
 import './artifacts.css'
@@ -33,21 +35,56 @@ export function artifactSelection(versions: ArtifactVersion[], selected?: Artifa
 }
 
 export function ArtifactsSurface({ conversationId, catalog, onReference }: Props) {
-  const { versions, refresh, adding, add, added, error } = catalog
-  const [selection, select] = useState<ArtifactSelection>()
+  const { versions, editors = [], refresh, adding, add, added, error } = catalog
+  const [selection, select] = useState<ArtifactSelection | { editorId: string }>()
   useEffect(() => {
     if (added) select({ artifactId: added.artifactId })
   }, [added])
-  const { items, history, version } = useMemo(() => artifactSelection(versions ?? [], selection), [versions, selection])
+  const editor = selection && 'editorId' in selection ? editors.find(item => item.id === selection.editorId) : undefined
+  const snapshot = selection && 'artifactId' in selection ? selection : undefined
+  const { items, history, version } = useMemo(() => artifactSelection(versions ?? [], snapshot), [versions, snapshot])
+  const choose = (value: string) => select(value.startsWith('editor:')
+    ? { editorId: value.slice('editor:'.length) }
+    : { artifactId: value })
+  let content
+  if (editor) {
+    content = <ArtifactLive key={editor.id} target={{ conversationId, editorId: editor.id }} />
+  } else if (version) {
+    content = version.kind === 'markdown' || version.kind === 'image'
+      ? <ArtifactReader key={version.versionId} conversationId={conversationId} item={version} onReference={onReference} />
+      : <ArtifactBoard key={version.versionId} conversationId={conversationId} item={version} onReference={onReference} />
+  } else if (editors.length) {
+    content = <div className="artifact-document">
+      <h2>{copy.editors}</h2>
+      {editors.map(item => <div key={item.id}>
+        <Button variant="quiet" className="artifact-reopen" title={item.title} onClick={() => select({ editorId: item.id })}>
+          <Icon name="edit" /><span>{copy.editorLabel(item.title, item.kind)}</span>
+        </Button>
+      </div>)}
+    </div>
+  } else if (!error) {
+    content = versions
+      ? <EmptyState size="page" picture="box" title={copy.empty} description={copy.emptyDetail}
+          actions={[{ label: copy.add, intent: 'primary', busy: adding, onClick: () => void add() }]} />
+      : <DelayedSkeletonRows loading rows={4} label={copy.loading} />
+  }
   return (
     <div className="artifacts">
       <div className="artifact-toolbar">
-        {version ? <>
-          <select className="artifact-name" aria-label={copy.title} title={version.title} value={version.artifactId}
-            onChange={event => select({ artifactId: event.target.value })}>
-            {items.map(item => <option key={item.artifactId} value={item.artifactId}>{item.title}{item.title !== copy.kind[item.kind] && ` · ${copy.kind[item.kind]}`}</option>)}
+        {version || editors.length ? <>
+          <select className="artifact-name" aria-label={copy.title} title={editor?.title ?? version?.title}
+            value={editor ? `editor:${editor.id}` : version?.artifactId ?? ''}
+            onChange={event => choose(event.target.value)}>
+            {!version && <option disabled value="">{copy.choose}</option>}
+            {editors.length > 0 && <optgroup label={copy.editors}>
+              {editors.map(item => <option key={item.id} value={`editor:${item.id}`}>{copy.editorLabel(item.title, item.kind)}</option>)}
+            </optgroup>}
+            {items.length > 0 && <optgroup label={copy.snapshots}>
+              {items.map(item => <option key={item.artifactId} value={item.artifactId}>{item.title}{item.title !== copy.kind[item.kind] && ` · ${copy.kind[item.kind]}`}</option>)}
+            </optgroup>}
           </select>
-          {history.length > 1 && (
+          {editor && <IconButton label={copy.closeEditor} onClick={() => select(undefined)}><Icon name="x" /></IconButton>}
+          {!editor && version && history.length > 1 && (
             <select className="artifact-history" title={new Date(version.createdAt).toLocaleString()} aria-label={copy.version} value={version.versionId}
               onChange={event => select({ artifactId: version.artifactId, ...(event.target.value !== history[0]?.versionId ? { versionId: event.target.value } : {}) })}>
               {history.map((entry, i) => <option key={entry.versionId} value={entry.versionId}>
@@ -58,16 +95,13 @@ export function ArtifactsSurface({ conversationId, catalog, onReference }: Props
         </> : <span className="artifact-name">{copy.label}</span>}
         <IconButton label={copy.refresh} onClick={() => void refresh()}><Icon name="refresh" /></IconButton>
         <IconButton label={copy.add} disabled={adding} onClick={() => void add()}><Icon name="plus" /></IconButton>
+        <ArtifactCreate conversationId={conversationId} onCreated={item => {
+          select({ editorId: item.id })
+          void refresh()
+        }} />
       </div>
       {error && <Notice role="alert" tone="bad" layout="strip" size="sm" action={<Button size="sm" onClick={() => void refresh()}>{copy.refresh}</Button>}>{error}</Notice>}
-      {version
-        ? version.kind === 'markdown' || version.kind === 'image'
-          ? <ArtifactReader key={version.versionId} conversationId={conversationId} item={version} onReference={onReference} />
-          : <ArtifactBoard key={version.versionId} conversationId={conversationId} item={version} onReference={onReference} />
-        : !error && (versions
-          ? <EmptyState size="page" picture="box" title={copy.empty} description={copy.emptyDetail}
-              actions={[{ label: copy.add, intent: 'primary', busy: adding, onClick: () => void add() }]} />
-          : <DelayedSkeletonRows loading rows={4} label={copy.loading} />)}
+      {content}
     </div>
   )
 }

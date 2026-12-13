@@ -12,6 +12,7 @@ electronLanguages:
   - zh_TW
 # SDK 是 ESM(.mjs) 且运行时要 spawn，从 asar 内 import/spawn 有坑 → 解包成真实文件。
 asarUnpack:
+  - node_modules/@openartifactsai/cli/**
   - node_modules/@anthropic-ai/claude-agent-sdk/**
   # better-sqlite3 是原生模块，.node 二进制必须解包到 asar 外才能 spawn/dlopen 加载
   - node_modules/better-sqlite3/**
@@ -30,6 +31,12 @@ files:
   - third-party/pierre/**
   - fixtures/billing/anthropic-gateway-response.json
   - node_modules/**
+  # Only the three supported Open Artifacts editors and their local servers ship.
+  - "!node_modules/@openartifactsai/cli/vendor/type-server/editors/{data,design-system,motion,sheets,whiteboard}/**"
+  - "!node_modules/@openartifactsai/cli/vendor/type-server/{sheets.wasm,motion-tools.html}"
+  - "!node_modules/@openartifactsai/cli/vendor/artifact-types/{data,design-system,motion,page,sheets,whiteboard}/**"
+  - "!node_modules/@openartifactsai/cli/vendor/agent-plugins/**"
+  - "!node_modules/@openartifactsai/cli/vendor/type-server/editors/{design,slides}/locales/!(zh-Hans|zh-Hant|en|en-US).json"
   # Native rebuild intermediates are not runtime files; keep build/Release/*.node.
   - "!node_modules/better-sqlite3/build/Release/obj/**"
   - "!node_modules/better-sqlite3/build/Release/obj.target/**"

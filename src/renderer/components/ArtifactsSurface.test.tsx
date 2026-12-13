@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { ArtifactVersion } from '@shared/artifacts'
+import type { ArtifactVersion, EditorArtifact } from '@shared/artifacts'
 import { artifactSelection, ArtifactsSurface } from './ArtifactsSurface'
 import { artifactScale, selectionBounds } from './ArtifactBoard'
 import { ArtifactDocument } from './ArtifactReader'
@@ -19,9 +19,9 @@ const notes: ArtifactVersion = {
 }
 const items = [design, notes, old]
 
-function render(versions: ArtifactVersion[], error?: string) {
+function render(versions: ArtifactVersion[], error?: string, editors: EditorArtifact[] = []) {
   return renderToStaticMarkup(<ArtifactsSurface conversationId="conversation" onReference={vi.fn()} catalog={{
-    versions, count: versions.length, adding: false, added: undefined, add: vi.fn(), refresh: vi.fn(), error
+    versions, editors, count: versions.length + editors.length, adding: false, added: undefined, add: vi.fn(), refresh: vi.fn(), error
   }} />)
 }
 
@@ -47,6 +47,25 @@ describe('Artifacts 会话作品', () => {
     expect(html).toContain('框选区域并带入对话')
     expect(html).toContain('添加项目文件')
     expect(html).not.toContain('<iframe')
+  })
+
+  it('区分可编辑作品和同名快照，选择后才加载编辑器', () => {
+    const editors: EditorArtifact[] = [
+      { id: 'a', kind: 'design', title: '改版' },
+      { id: 'b', kind: 'docs', title: '开发文档' },
+      { id: 'c', kind: 'slides', title: '周报' }
+    ]
+    const html = render(items, undefined, editors)
+    expect(html).toContain('新建作品')
+    expect(html).toContain('可编辑作品')
+    expect(html).toContain('会话快照')
+    expect(html).toContain('开发文档 · 文档')
+    expect(html).toContain('改版 · 设计稿')
+    expect(html).toContain('周报 · 幻灯片')
+    expect(html).not.toContain('关闭编辑器')
+    const withoutSnapshots = render([], undefined, editors)
+    expect(withoutSnapshots).not.toContain('这个会话还没有作品')
+    expect(withoutSnapshots).toContain('选择作品继续编辑')
   })
 
   it('展示空状态和真实错误，避免加载失败被说成没有发布', () => {

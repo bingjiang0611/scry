@@ -666,6 +666,21 @@
       "why": "main 拉流后分发"
     },
     {
+      "channel": "editor:list",
+      "route": "main",
+      "why": "读取当前会话的本机可编辑作品列表"
+    },
+    {
+      "channel": "editor:create",
+      "route": "main",
+      "why": "为当前会话创建本机可编辑作品"
+    },
+    {
+      "channel": "editor:show",
+      "route": "main",
+      "why": "在独立视图中打开当前会话的本机编辑器"
+    },
+    {
       "channel": "artifact:add",
       "route": "main",
       "why": "在窗口选择的会话项目中保存文件快照"

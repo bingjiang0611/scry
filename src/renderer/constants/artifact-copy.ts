@@ -1,10 +1,30 @@
+import type { EditorKind } from '@shared/artifacts'
+
+const editorKind = { design: '设计稿', docs: '文档', slides: '幻灯片' }
+
 export const ARTIFACT_COPY = {
   label: 'Artifacts',
-  description: '查看本次会话的设计稿、网页、图片和文档。',
+  deleteScope: '将删除会话内新建的可编辑作品、作品快照，以及独占的归档、附件、用量、数据库记录和交接正文。工作区原文件会保留。删除无法撤销，部分失败时可继续清理。',
+  description: '编辑设计稿、文档和幻灯片，预览会话作品。',
   unavailable: '请先打开本机托管会话',
   upgrade: '当前版本无法读取作品，请重新启动更新后的 Scry。',
   empty: '这个会话还没有作品',
-  emptyDetail: '添加项目中的 HTML、Markdown 或图片，也可以让 Agent 发布作品。',
+  emptyDetail: '在上方新建设计稿、文档或幻灯片。',
+  create: '新建作品',
+  createKind: (kind: EditorKind) => `新建${editorKind[kind]}`,
+  editorLabel: (title: string, kind: EditorKind) => `${title} · ${editorKind[kind]}`,
+  name: '作品名称',
+  createAndOpen: '创建并打开',
+  cancel: '取消',
+  editor: 'Open Artifacts 编辑器',
+  closeEditor: '关闭编辑器',
+  openingEditor: '正在打开编辑器',
+  editors: '可编辑作品',
+  snapshots: '会话快照',
+  choose: '选择作品继续编辑',
+  createError: (error: string) => `未能创建作品，请重试。\n${error}`,
+  editorError: (error: string) => `无法打开编辑器，请关闭后重试。\n${error}`,
+  editorListError: (error: string) => `无法读取可编辑作品。\n${error}`,
   add: '添加项目文件',
   addFromWorkspace: '添加到 Artifacts',
   loading: '正在读取作品',

@@ -28,6 +28,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 Scry bundles `@pierre/diffs` 1.6.4 and `@pierre/trees` 1.0.0-beta.6 from [Pierre](https://github.com/pierrecomputer/pierre), under Apache-2.0. The complete license, upstream notices (including the trees headless-tree attribution), and bundled dependency licenses are preserved in [third-party/pierre](third-party/pierre/README.md) and included in the App archive.
 
+## Open Artifacts
+
+Scry bundles the Open Artifacts runtime, harness kit and protocol from [Open Artifacts](https://github.com/openartifactsai/open-artifacts), copyright 2026 openartifactsai, under Apache-2.0. Their original LICENSE and NOTICE files are included in the respective `@openartifactsai` packages.
+
 ## Other dependencies
 
 Other npm dependencies retain the license metadata and notices shipped by their respective authors. A source checkout does not include `node_modules`. Any future binary distribution must preserve all notices required by the exact dependency versions bundled in that release.
