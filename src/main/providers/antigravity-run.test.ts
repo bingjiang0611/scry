@@ -73,6 +73,21 @@ describe('Antigravity ACP 输入回执', () => {
     if (existsSync(recordPath)) expect(readFileSync(recordPath, 'utf8')).not.toContain('session/prompt')
   })
 
+  it.each([false, true])('distinguishes missing from empty resume identity (load=%s)', async failResume => {
+    for (const responseSessionId of ['', null, 'omit']) {
+      const { home, cwd, recordPath } = setupFake({ failResume, responseSessionId })
+      const handle = createAntigravityAdapter(home).run({ ...args, cwd, resume: 'expected' })
+      if (responseSessionId === 'omit') {
+        await handle.promise
+        expect(handle.getInputReceipt?.()).toMatchObject({ status: 'accepted', nativeSessionId: 'expected' })
+      } else {
+        await expect(handle.promise).rejects.toThrow(/session/)
+        expect(handle.getInputReceipt?.()?.status).toBe('not_sent')
+        expect(readFileSync(recordPath, 'utf8')).not.toContain('session/prompt')
+      }
+    }
+  })
+
   it.each([{ promptError: { code: -32011, message: 'lost' } }, { stopReason: '' }, { stopReason: 'bogus' }])(
     '响应异常不能确认或显示成功 %o', async scenario => {
       const { home, cwd } = setupFake(scenario)

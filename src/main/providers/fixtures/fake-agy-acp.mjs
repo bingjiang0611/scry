@@ -331,7 +331,7 @@ rl.on('line', async (line) => {
       jsonrpc: '2.0',
       id: msg.id,
       result: {
-        sessionId,
+        sessionId: scenario.responseSessionId === 'omit' ? undefined : scenario.responseSessionId === null ? null : sessionId,
         configOptions: configOptionsFor(currentModel),
         modes: {
           currentModeId: currentMode,
