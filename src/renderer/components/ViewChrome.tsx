@@ -1,3 +1,5 @@
+import { ARTIFACT_COPY } from '../constants/artifact-copy'
+import { Button } from './primitives/Button'
 import { Icon } from './primitives/Icon'
 import './remote-location.css'
 
@@ -12,6 +14,7 @@ interface ViewChromeProps {
   // execution location is visible without a separate page or banner.
   machine?: { label: string; remote: boolean; state?: 'connected' | 'disconnected' | 'pairing' | 'unknown' }
   panelLabel?: string
+  artifacts?: { count: number; open: () => void }
 }
 
 export function ViewChrome({
@@ -21,6 +24,7 @@ export function ViewChrome({
   onToggleSummary,
   onTogglePanel,
   machine = { label: '本机', remote: false },
+  artifacts,
   panelLabel = '右侧工作区'
 }: ViewChromeProps) {
   const workspaceLabel = cwd?.split('/').filter(Boolean).at(-1) ?? '不绑定项目'
@@ -40,6 +44,11 @@ export function ViewChrome({
       </div>
       <div className="tb-spacer" />
       <div className="tb-statusbar" aria-label="会话工具">
+        {artifacts && artifacts.count > 0 && (
+          <Button size="sm" variant="quiet" aria-label={ARTIFACT_COPY.open(artifacts.count)} onClick={artifacts.open}>
+            <Icon name="box" />{ARTIFACT_COPY.label} {artifacts.count}
+          </Button>
+        )}
         {onToggleSummary && <button
           type="button"
           className={`tb-action panel-pill summary-pill ${showSummary ? 'on' : ''}`}

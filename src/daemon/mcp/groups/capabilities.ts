@@ -40,7 +40,8 @@ export function createCapabilitiesToolGroup(deps: CapabilitiesGroupDeps): ToolGr
         return { content: [{ type: 'text', text: JSON.stringify({ code: 'invalid_request', message: `unknown tool: ${call.tool}` }) }], isError: true }
       }
       const providerId = call.caller.providerId
-      const groups = (deps.groups ?? (() => defaultToolGroupRegistry.list()))().map((group) => ({
+      const exposed = (deps.groups ?? (() => defaultToolGroupRegistry.list()))()
+      const groups = exposed.filter(group => !call.granted || call.granted.includes(group.id)).map((group) => ({
         id: group.id,
         schemaVersion: group.schemaVersion,
         access: group.access,

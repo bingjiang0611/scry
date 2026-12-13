@@ -21,7 +21,7 @@ export interface BaseCommand {
   at: number
   payloadSha256: string
   idPrefix?: string
-  /** Present exactly when `actor` is an agent actor; decide() refuses an agent command without it. */
+  /** Cross-session authority. Local artifact authorization carries its own scoped identity. */
   agent?: AgentCommandIdentity
 }
 
@@ -347,6 +347,15 @@ export interface SessionMessageSentPayload {
 }
 
 export type OrchestrationCommand =
+  | (BaseCommand & { type: 'artifact.authorize_publish'; payload: {
+    sessionKey: string
+    appSessionKey: string
+    appRunId: string
+    providerId: string
+    providerSessionKey: string
+    cwd: string
+    inputSha256: string
+  } })
   | (BaseCommand & { type: 'run.submit'; payload: RunSubmitPayload })
   | (BaseCommand & { type: 'run.resolve_intent'; payload: RunResolveIntentPayload })
   | (BaseCommand & { type: 'run.stop'; payload: RunStopPayload })

@@ -20,7 +20,7 @@ import { decideRunCheckpoint, decideRunCheckpointForgotten, decideRunRollback } 
 import { decideRunRewind } from './orchestrator-rewind'
 import { decideSessionMetadata } from './orchestrator-session-metadata'
 import { decideSessionMessageGrant, decideSessionMessageRevoke } from './orchestrator-session-messaging'
-import { agentSentEvent, decideAgentActor, type AgentSendPlan } from './agent-policy'
+import { agentSentEvent, decideAgentActor, decideArtifactAuthorization, type AgentSendPlan } from './agent-policy'
 import { decideRunStop, decideSessionStopSubtasks } from './orchestrator-stop'
 import { decideQueueEdit, decideQueueRelease, decideQueueReorder, decideQueueSteer, decideQueueSteerResult, decideSubmitQueue, queuedRunEvent } from './orchestrator-queue'
 import {
@@ -78,7 +78,10 @@ export function isRetryableRejection(reason: RejectionReason): reason is Retryab
 
 export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): DecisionResult {
   let agentSend: AgentSendPlan | undefined
-  if (isAgentActor(cmd.actor)) {
+  if (cmd.type === 'artifact.authorize_publish') {
+    // Publishing to one's own conversation has no cross-session grant or target.
+    if (!isAgentActor(cmd.actor)) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+  } else if (isAgentActor(cmd.actor)) {
     const agentDecision = decideAgentActor(cmd, view)
     if (agentDecision.kind === 'decide') return agentDecision.result
     if (agentDecision.kind === 'none') return retryableReject('device_not_authorized')
@@ -96,6 +99,8 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
   }
 
   switch (cmd.type) {
+    case 'artifact.authorize_publish':
+      return decideArtifactAuthorization(cmd, view)
     case 'run.submit': {
       const p = cmd.payload
       const queueDecision = decideSubmitQueue(view, p)

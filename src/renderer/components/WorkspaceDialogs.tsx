@@ -1,6 +1,8 @@
+import { tryArtifactKind } from '@shared/artifacts'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { WORKSPACE_FILE_PREVIEW_UNSUPPORTED, type WorkspaceEntry, type WorkspaceEntryKind, type WorkspaceFilePage, type WorkspaceFileSnapshot } from '@shared/workspace'
+import { ARTIFACT_COPY } from '../constants/artifact-copy'
 import { WORKSPACE_EDITOR_COPY } from '../constants/copy'
 import Markdown from './MarkdownImpl'
 import { Icon } from './primitives/Icon'
@@ -32,6 +34,7 @@ export function WorkspaceContextMenu({
   onClose,
   onOpenFile,
   onAddReference,
+  onAddArtifact,
   onStartCreate,
   onMove,
   onRename,
@@ -42,6 +45,7 @@ export function WorkspaceContextMenu({
   onClose: () => void
   onOpenFile: (entry: WorkspaceEntry) => void
   onAddReference: (entry: WorkspaceEntry) => void
+  onAddArtifact?: (path: string) => void
   onStartCreate: (kind: WorkspaceEntryKind, parent?: string) => void
   onMove: (entry: WorkspaceEntry) => void
   onRename: (entry: WorkspaceEntry) => void
@@ -77,6 +81,9 @@ export function WorkspaceContextMenu({
       <Menu ref={(node) => { menuRef.current = node; presence.ref(node); position.setFloating(node) }} className="ctxmenu workspace-context" data-state={presence.state}
         label={context.entry ? `${context.entry.name} 的操作` : '文件区操作'} style={{ ...position.floatingStyles, transformOrigin: 'top left' }}>
         {context.entry?.kind === 'file' && <MenuItem className="ctxitem" icon={<Icon name="file" />} onClick={() => { onOpenFile(context.entry!); close() }}>打开</MenuItem>}
+        {onAddArtifact && context.entry?.kind === 'file' && tryArtifactKind(context.entry.name) && (
+          <MenuItem className="ctxitem" icon={<Icon name="box" />} onClick={() => { onAddArtifact(context.entry!.path); close() }}>{ARTIFACT_COPY.addFromWorkspace}</MenuItem>
+        )}
         {context.entry && <MenuItem className="ctxitem" icon={<Icon name="message" />} onClick={() => { onAddReference(context.entry!); close() }}>添加到对话</MenuItem>}
         {(!context.entry || context.entry.kind === 'directory') && <>
           <MenuItem className="ctxitem" icon={<Icon name="file" />} onClick={() => { onStartCreate('file', context.entry?.path); close() }}>新建文件</MenuItem>
