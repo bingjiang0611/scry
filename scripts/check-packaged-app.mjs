@@ -1,5 +1,6 @@
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 import { join, resolve, relative, posix, sep } from 'node:path'
 import { extractFile, listPackage } from '@electron/asar'
 import { reachableMainSources } from './packaged-main-graph.mjs'
@@ -182,6 +183,14 @@ for (const locale of locales.required) {
 for (const locale of locales.forbidden) {
   const localePath = join(electronResources, locale)
   if (existsSync(localePath)) throw new Error(`packaged app 未裁剪非目标 locale：${localePath}`)
+}
+
+if (process.platform === 'linux') {
+  const notices = 'LICENSES.chromium.html'
+  const bundled = gunzipSync(readFileSync(join(appPath, notices + '.gz')))
+  if (!bundled.equals(readFileSync(join('node_modules/electron/dist', notices)))) {
+    throw new Error('Chromium 第三方声明与 Electron 原文不一致')
+  }
 }
 
 const bytes = directoryBytes(appPath)

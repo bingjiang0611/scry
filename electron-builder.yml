@@ -37,7 +37,12 @@ files:
   - "!node_modules/@openartifactsai/cli/vendor/artifact-types/{data,design-system,motion,page,sheets,whiteboard}/**"
   - "!node_modules/@openartifactsai/cli/vendor/agent-plugins/**"
   - "!node_modules/@openartifactsai/cli/vendor/type-server/editors/{design,slides}/locales/!(zh-Hans|zh-Hant|en|en-US).json"
-  # Native rebuild intermediates are not runtime files; keep build/Release/*.node.
+  # Exclude source maps, test coverage and build inputs. Keep the compiled JS and native bindings.
+  - "!node_modules/**/*.map"
+  - "!node_modules/zod/src/**"
+  - "!node_modules/pngjs/coverage/**"
+  - "!node_modules/pngjs/browser.js"
+  - "!node_modules/better-sqlite3/{deps,src}/**"
   - "!node_modules/better-sqlite3/build/Release/obj/**"
   - "!node_modules/better-sqlite3/build/Release/obj.target/**"
   # App 使用本机安装的 Claude CLI，不打包 SDK 自带的各平台 CLI。

@@ -2,6 +2,8 @@
 
 The MIT License in this repository applies only to Scry code whose copyright is owned by this project's contributors. It does not replace the licenses or service terms of third-party software.
 
+On Linux, the full Chromium notices are distributed as `LICENSES.chromium.html.gz` next to the Scry executable. Use `gzip -dc LICENSES.chromium.html.gz > chromium-notices.html` to read them in a browser.
+
 Scry directly integrates with the following Provider packages:
 
 - `@anthropic-ai/claude-agent-sdk` — Copyright Anthropic PBC. Use is subject to Anthropic's legal agreements: <https://code.claude.com/docs/en/legal-and-compliance>.
