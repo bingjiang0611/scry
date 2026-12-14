@@ -48,8 +48,15 @@ describe('live structural motion', () => {
     let committed = false
     runStructuralTransition('page', () => { expect(flush.active).toBe(true); committed = true })
     expect(committed).toBe(true)
-    expect(f.timings[0].duration).toBe(400)
-    expect(f.frames[0][0].transform).toBe('translateY(6px)')
+    // A page switch travels the way the reader moves, and lands faster than the 400ms
+    // mobile-scale token because this is a desktop surface.
+    expect(f.timings[0].duration).toBe(250)
+    expect(f.frames[0]).toEqual([
+      { opacity: 0, transform: 'translateX(12px)' },
+      { opacity: 1, transform: 'none' }
+    ])
+    runStructuralTransition('page', () => {}, { direction: -1 })
+    expect(f.frames[1][0].transform).toBe('translateX(-12px)')
   })
   it('cancels the previous animation without undoing either commit; theme is immediate', () => {
     const f = fixture()
@@ -58,8 +65,12 @@ describe('live structural motion', () => {
     runStructuralTransition('session', () => { commits.push('session') })
     expect(f.animations[0].cancel).toHaveBeenCalledOnce()
     expect(f.media.removeEventListener).toHaveBeenCalledOnce()
-    expect(f.timings[1].duration).toBe(400)
-    expect(f.frames[1]).toEqual([{ opacity: 0 }, { opacity: 1 }])
+    // No row was recorded, so the session settles from just above its resting place.
+    expect(f.timings[1].duration).toBe(250)
+    expect(f.frames[1]).toEqual([
+      { opacity: 0, transform: 'translateY(6px)' },
+      { opacity: 1, transform: 'none' }
+    ])
     runStructuralTransition('theme', () => { commits.push('theme') })
     expect(f.animations).toHaveLength(2)
     expect(commits).toEqual(['page', 'session', 'theme'])

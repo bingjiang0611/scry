@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isStickyNotice, NOTICE_DURATION_MS, type BackgroundNotice, type BackgroundNoticeKind } from '../background-notices'
 import { BACKGROUND_NOTICE_COPY as copy } from '../constants/copy'
+import { rememberOrigin } from '../shared-element'
 import { Icon } from './primitives/Icon'
 import { IconButton } from './primitives/IconButton'
 import './background-notices.css'
@@ -75,7 +76,11 @@ export function BackgroundNotices({ notices, onOpen, onDismiss }: {
       const title = notice.title.trim() || copy.untitled
       return <article key={notice.key} className="background-notice" data-kind={notice.kind}
         role={isStickyNotice(notice.kind) ? 'alert' : 'status'}>
-        <button type="button" className="background-notice-open" title={copy.open(title)} onClick={() => onOpen(notice)}>
+        <button type="button" className="background-notice-open" title={copy.open(title)} onClick={(event) => {
+          // The panel continues out of this notice instead of appearing over it.
+          rememberOrigin('background-panel', event.currentTarget)
+          onOpen(notice)
+        }}>
           <Icon name={ICONS[notice.kind]} className="background-notice-icon" />
           <b>{copy.kind[notice.kind]}</b>
           <span className="background-notice-title">{title}</span>

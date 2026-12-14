@@ -77,7 +77,15 @@ function currentFrame(node: HTMLElement): Frame {
   return { transform: style.transform, opacity: style.opacity }
 }
 
-export function useEntrance(node: { readonly current: HTMLElement | null }, present: boolean, kind: EntranceKind): void {
+/** `originFrame` lets the caller start the box at the element it grew out of (a clicked
+ * row, a thumbnail). It only replaces the first transform frame: duration, curve, opacity,
+ * exit and the late-open budget stay in this one owner. */
+export function useEntrance(
+  node: { readonly current: HTMLElement | null },
+  present: boolean,
+  kind: EntranceKind,
+  originFrame?: () => string | null
+): void {
   const phase = useRef<'idle' | 'enter' | 'exit'>('idle')
   const entering = useRef<Animation[]>([])
   const leaving = useRef<Animation>()
@@ -101,7 +109,7 @@ export function useEntrance(node: { readonly current: HTMLElement | null }, pres
         return
       }
       const tokens = readEntranceTokens(element, kind)
-      const start = from ?? { transform: `translateY(${tokens.offset}) scale(${tokens.scale})`, opacity: '0' }
+      const start = from ?? { transform: originFrame?.() ?? `translateY(${tokens.offset}) scale(${tokens.scale})`, opacity: '0' }
       const animations: Animation[] = []
       if (!reduced) {
         // `add` keeps a transform the element already carries, such as translate(-50%).
@@ -128,5 +136,5 @@ export function useEntrance(node: { readonly current: HTMLElement | null }, pres
       { transform: reduced ? 'none' : `scale(${tokens.exitScale})`, opacity: '0' }
     ], { duration: reduced ? REDUCED_MOTION_MS : tokens.exit, easing: 'ease-in', fill: 'both' })
     phase.current = 'exit'
-  }, [present, kind, node])
+  }, [present, kind, node, originFrame])
 }
