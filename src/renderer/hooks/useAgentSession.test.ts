@@ -350,4 +350,18 @@ describe('useAgentSession state reducers', () => {
       ...(terminalDelta.kind === 'error' ? { error: 'stopped late', errorHint: 'retry' } : {})
     })
   })
+
+  it('marks stopped done events with an interrupted hint and leaves normal completion clean', () => {
+    const live: Turn[] = [{ runId: 'r1', userText: 'prompt', items: [], done: false }]
+    const stopped = replayRunLifecycleDeltas(live, [{ kind: 'done', event: { runId: 'r1', stopped: true } as never }])
+    expect(stopped[0]).toMatchObject({
+      runId: 'r1',
+      done: true,
+      errorHint: '本轮已中断，不代表任务完成。'
+    })
+
+    // Negative control: normal completion must not attach an interrupted hint.
+    const completed = replayRunLifecycleDeltas(live, [{ kind: 'done', event: { runId: 'r1', stopped: false } as never }])
+    expect(completed[0]).toEqual({ runId: 'r1', userText: 'prompt', items: [], done: true })
+  })
 })

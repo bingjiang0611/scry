@@ -328,6 +328,7 @@ export async function startRun(
       // settlement is recorded first, finalization owns the registry entry last.
       const settlement: RunSettlementDeps = {
         onProviderSettled: () => {
+          void liveRunState.stopCheckpoint()
           runState.providerSettled = true
           runState.localFinalizing = true
           runStopLifecycle.settle(runId)

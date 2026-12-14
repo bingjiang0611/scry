@@ -27,6 +27,7 @@ import { beginAppGitTurnDiff, cloneGitTurnDiffCapture } from '../git'
 import type { createAppSessionStore } from '../app-store'
 import type { AppRunStartOptions } from './run-frontdoor'
 import { createLlmPerformanceRecorder } from './run-metrics'
+import { createLiveTurnCheckpointer } from './run-checkpoint'
 import { storageUserDataDir } from '../storage-paths'
 
 export type LiveRunState = {
@@ -46,6 +47,7 @@ export type LiveRunState = {
   notifyDiffChangeRef: { current: () => void }
   ingestion: LiveTraceIngestion
   emit: (event: TraceEvent) => void
+  stopCheckpoint: () => Promise<void>
   writeCompletions: WriteCompletionTracker
   persistLlmPerformance: (failed: boolean, sessionId: string) => Promise<void>
   initialDiffCapture: Promise<GitTurnDiffCapture>
@@ -170,6 +172,22 @@ export async function createLiveRunState(deps: {
     onPersisted: (event) => { replaceTraceById(runState.items, event) },
     onError: (error) => console.warn('[scry] trace content persistence failed; retaining raw evidence:', error)
   })
+  const checkpoint = createLiveTurnCheckpointer({
+    userDataDir: deps.userDataDir,
+    cwd,
+    providerId,
+    agentProfileId,
+    runtimeProvider,
+    runId,
+    displayPrompt,
+    getAttachments: () => attachments,
+    runState
+  })
+  const rawIdle = ingestion.idle.bind(ingestion)
+  ingestion.idle = async () => {
+    await checkpoint.stop()
+    await rawIdle()
+  }
   // 结构化 write/edit 的 start → tool_result 关联器：预览只跟着「已落盘」的结果走。
   const writeCompletions = new WriteCompletionTracker()
   const emit = (rawEvent: TraceEvent): void => {
@@ -189,6 +207,7 @@ export async function createLiveRunState(deps: {
     const liveEvent = sanitizeToolEvents([ev], LIVE_TOOL_CONTENT_POLICY, 'live_renderer')[0]
     appendCoalescedTrace(runState.items, ev)
     ingestion.enqueue(ev, liveEvent)
+    checkpoint.notify(observedSessionId)
     if (ev.backgroundWork && (rendererCanReceive() || renderer.acceptsNotices?.())) renderer.send('agent:backgroundWork', { runId, work: ev.backgroundWork })
     // 结构化写入的 tool_result 到达 = 那次写入已经结束（成功或失败都可能已落盘）→ 刷新运行中 Diff
     // 预览。绝不在 tool start 上刷：那时文件通常还没写盘，预览会读到写前状态。
@@ -327,13 +346,17 @@ export async function createLiveRunState(deps: {
     displayPrompt,
     runtimePrompt,
     get observedSessionId() { return observedSessionId },
-    set observedSessionId(value: string | undefined) { observedSessionId = value },
+    set observedSessionId(value: string | undefined) {
+      observedSessionId = value
+      checkpoint.notify(value)
+    },
     runState,
     persistRunData,
     cleanupProvisional,
     notifyDiffChangeRef,
     ingestion,
     emit,
+    stopCheckpoint: () => checkpoint.stop(),
     writeCompletions,
     persistLlmPerformance,
     initialDiffCapture,
