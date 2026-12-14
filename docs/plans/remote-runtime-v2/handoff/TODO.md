@@ -56,3 +56,7 @@
 - [ ] **有空再做**：验证服务端接受 `client=scry-app`，并核对 0.2.84 及以后的读取端不会判整条记录非法（P10 §9）。通过之后，记录器再把这个值放进上传内容。
 - [ ] **W24**：CLI 迁到独立仓库，补上 `exports` 契约、深层路径的兼容别名和消费方测试（trade-telemetry 现在用的是 `dist/cli/*.js` 和 `dist/core/turn-recorder/commit-environment.js`），并解决记录器对 `src/main/normalize`、`src/main/danger` 的反向依赖。需要维护者先建好仓库。
 - [ ] **W23 合并后**：三台 Mac 只在这时升级一次，和上面「真机与部署」里的升级、mac2 签名、机器页对照一起做。
+
+## W33 之后（核验方 2026-12-14）
+
+- [ ] 当前在途与待派事项（W33-A 收尾、W33-C、X2 侧栏重复、「Agent run」标题、edge 用例提速、Qoder 首次输出、W34）见 [VERIFIER-HANDOFF.md](VERIFIER-HANDOFF.md) §3–§4。
