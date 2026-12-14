@@ -7,9 +7,8 @@
 - 核验方负责：
   - 给维护者本机的执行方写 `/goal` 提示词（不超过 4000 字符，用 Python `len()` 统计）和回复；
   - 对照代码、CI 和证据核验交付；
-  - 告诉维护者某个 PR 能不能合并，并附上链接。
-- 维护者本人合并代码 PR，通常问「链接给我」。核验方不合并、不 approve。
-  - 例外：维护者明确说过「你直接合并」的纯文档 PR，可以由核验方合并。这个授权只对那一次有效。
+  - 核验通过后直接 squash 合并 PR 并回报结果与链接（维护者 2026-12-14 明确去掉了「只能由维护者手动合并」的限制）。
+- 核验方仍不直推 main、不 rebase、不强推；执行方仍不合并、不 approve、不 rebase、不强推。
 - 用中文回复，结论先行，写清楚下一步谁做什么。
 - 维护者已说明：验收「完全交给 agent」，不需要维护者动手。执行方做不到的操作，让执行方补齐能力（见经验文档里的 CDP 做法），不要把操作转给维护者。
 - 提交身份：`bingjiang0611 <307659028+bingjiang0611@users.noreply.github.com>`，用 `git -c user.name=… -c user.email=…` 指定。提交信息和 PR 里不写模型名称。不直推 main。
@@ -18,8 +17,8 @@
 
 ## 2. 当前状态
 
-- main 在 `323e480dc`，W33-B（#312）已合入，以 squash 方式合并。迁移已到 V24。
-- 迁移号：V25 分配给了 W33-A（`orch_p_message_request`、`orch_p_messaging_disabled`、`block_requests`）。下一个空号是 V26，预留给 W34 的游标按 binding 改造。
+- main 在 `b38775ab5`，W33-B（#312，`323e480dc`）与 W33-A（#313，`b38775ab5`）均已以 squash 方式合入。迁移已到 V25。
+- 迁移号：V25 已随 W33-A 合入（`orch_p_message_request`、`orch_p_messaging_disabled`、`block_requests`）。下一个空号是 V26，预留给 W34 的游标按 binding 改造。
 - 内置 MCP：
   - daemon 只有一个端点 `scry_mcp`，别名 `scry_history`；
   - 默认工具组是 `history.read` 加会话消息工具组；受管会话还有 main 新加的 artifacts 组（#306），所以原生会话 7 个工具（5,577 B），受管会话 8 个工具（6,525 B）；
@@ -32,39 +31,14 @@
 | W32-A/B/C | 全部合入。C 在 #299，合并提交 `bc9fc83e9` |
 | 文档 #302、#303 | 架构与检查清单补了 daemon、编排、内置 MCP 的内容 |
 | W33-B（#312） | steer 跨 Provider 交接、Antigravity A8、代理两跳透传、R1 中断检查点等。27 项真机验收中 24 项 pass、3 项观察。报告在 `reports/W33-B.md`，证据在草稿 release `evidence-W33-B-969298f7`（id 481078902）。O1 原始数据要留着，W33-C 要用 |
+| W33-A（#313） | 首次发送授权（迁移 V25）、缺陷 03/04、A1–A8 + D1 + 跨工作区负例全部 pass（合并提交 `b38775ab5`）。报告在 `reports/W33-A.md`，最终证据在草稿 release `evidence-W33-A-a72e264e`（id 481705543），核验方独立 3 轮 A/B 复跑确认 `orchestration.pre-first-token` 尾延迟为宿主 `fullfsync` 抖动、非回归 |
 
 ## 3. 进行中与待发
 
-### W33-A（PR #313，`exec/W33-A`，未合并）
-
-- 内容：首次发送授权（迁移 V25）、缺陷 03/04、真机验收 A1–A8 加 D1。提示词见 [tasks/W33-A-goal.md](tasks/W33-A-goal.md)，报告在 `reports/W33-A.md`。
-- 最近一次核对（头提交 `4eba4aaa6`）：
-  - A1–A7、D1 判 pass，A8 判 unverified；
-  - 测试时长参数只在 `SCRY_TEST_APP` 下生效（`supervisor.ts` 透传 `SCRY_APPROVAL_TEST_HOP`），这一点正确；
-  - CI 49263864648 的 unit(3) 和 unit-coverage 都在 edge 用例超时（见 §4）。
-- 待办：[tasks/W33-A-followup-1.md](tasks/W33-A-followup-1.md) 要转发给执行方。先问维护者有没有转发过。要求包括：
-  1. 合并 main（W33-B 进来后，`injection-service.ts` 和 `session-injection-host.ts` 有冲突），保留 B 的释放竞态修复、liveHistory、revoke 日志和 artifacts 组；
-  2. A 新增的状态读取也要做工作区边界检查；
-  3. 在最终 SHA 上重跑 A1–A4、A7、D1，再加一条跨工作区读不到；
-  4. A8 用 CDP 把窗口设成 900 宽，不请维护者动手；
-  5. 跑性能 bench；
-  6. edge 用例超时只允许重跑一次。
-- 执行方回报后要核验：
-  - PR 可合并，必需 CI 全绿；packaged-electron 逐项和 main 对比；
-  - 冲突的取舍逐个文件写清楚；
-  - 证据在新 release `evidence-W33-A-<最终SHA8>` 里，抽查截图；
-  - 可达模块数仍不超过 192（main 已经正好是 192）。
-  - 通过后把 PR 链接给维护者。
-
-### W33-C（OpenCode 一会话一进程的开销，待发）
+### W33-C（OpenCode 一会话一进程的开销，可派发）
 
 - 背景：W32-B 的 `3bfd3eb79` 把每个会话的凭据哈希算进了 OpenCode 进程池的 key，所以每个新会话都冷启动一个 opencode serve。W33-B 的 O1 测得：隔离 HOME 下每次冷启动超过 80 秒，每个进程约 400–480 MB；对照构建 `606205f00` 的第 3 个会话复用热进程只要 2.9 秒。
-- 提示词：[tasks/W33-C-opencode-process-cost.md](tasks/W33-C-opencode-process-cost.md)，维护者已同意。
-- 发出前要做：
-  1. 确认 #312 和 #313 都已合入 main；
-  2. 对照合并后 main 上的 `opencode-server-pool.ts` 和 `opencode-orchestration.ts`（W33-A 改过池的释放键）调整措辞；
-  3. 再用 `len()` 确认不超过 4000 字符；
-  4. 把提示词交给维护者。
+- 提示词：[tasks/W33-C-opencode-process-cost.md](tasks/W33-C-opencode-process-cost.md)，已对照 `b38775ab5` 上的 `opencode-server-pool.ts`（含 W33-A 的 `releaseKeys`）和 `opencode-orchestration.ts` 修订，并核对 `len() <= 4000`，可直接派发给执行方。
 
 ## 4. 待派（维护者知道，尚未立项）
 
