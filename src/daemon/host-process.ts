@@ -136,6 +136,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       if (!sink) return null
       return readHandoffSynced(sink.handle.db, {
         provider: input.providerId,
+        profile: input.agentProfileId,
+        cwd: input.cwd,
         nativeSessionId: input.nativeSessionId ?? null
       })
     }

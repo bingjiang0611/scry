@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { classifyTurnDelivery } from './conversation-delivery-verdict'
 import { sideChatContextPositions } from './conversation-side-chat-snapshot'
 import { conversationCoverage, conversationItemKey, sameConversationTarget,
   splitOmittedItems, sideChatOmittedRanges,
@@ -320,7 +321,16 @@ export function recoverConversationTurns(conversation: Conversation, liveRunIds:
   let changed = false
   for (const turn of conversation.turns) {
     if (turn.origin !== 'dispatch' || turn.delivery.status !== 'pending' || liveRunIds.has(turn.runId)) continue
-    turn.delivery = { status: 'unknown', reason: '未找到活动 owner，且缺少原生投递确认；不会自动重发' }
+    turn.delivery = (() => {
+      const verdict = classifyTurnDelivery({
+        runLifecycle: 'absent',
+        archive: false,
+        reason: '未找到活动 owner，且缺少原生投递确认；不会自动重发'
+      })
+      return verdict.status === 'unknown' || verdict.status === 'not_sent'
+        ? { status: verdict.status, reason: verdict.reason }
+        : { status: 'unknown', reason: '未找到活动 owner，且缺少原生投递确认；不会自动重发' }
+    })()
     changed = true
   }
   return changed

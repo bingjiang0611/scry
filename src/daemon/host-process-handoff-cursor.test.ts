@@ -40,9 +40,10 @@ const PROJECTION_DDL = `CREATE TABLE orch_p_session (
   session_key TEXT PRIMARY KEY, conversation_id TEXT, last_run_id TEXT);
   CREATE TABLE orch_p_run (run_id TEXT PRIMARY KEY, session_key TEXT, app_run_id TEXT)`
 const CURSOR_DDL = `CREATE TABLE orch_handoff_cursor (
-  provider TEXT NOT NULL, native_session_id TEXT NOT NULL, session_key TEXT,
+  provider TEXT NOT NULL, profile TEXT NOT NULL DEFAULT '', cwd TEXT NOT NULL DEFAULT '',
+  native_session_id TEXT NOT NULL, session_key TEXT,
   synced_through_ordinal INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  PRIMARY KEY (provider, native_session_id))`
+  PRIMARY KEY (provider, profile, cwd, native_session_id))`
 describe('W28-A one conversation row owns its native identity', () => {
   it('keeps one projection row and moves the handoff cursor to the terminal turn', async () => {
     const daemon = await startTestDaemon()
@@ -64,7 +65,7 @@ describe('W28-A one conversation row owns its native identity', () => {
       const nativeSessionId = sink.getSession(conversationId)?.catalog?.nativeSessionId
       expect(nativeSessionId).toBeTruthy()
       expect(sink.getTurnByRunId(runTwo)?.ordinal).toBe(2)
-      expect(readBoundNativeSession(db, conversationId)).toEqual({ provider: 'codex', nativeSessionId })
+      expect(readBoundNativeSession(db, conversationId)).toEqual({ provider: 'codex', profile: '', cwd: daemon.workspace, nativeSessionId })
 
       // The App catalog row for the second turn must land on the conversation, not on the run id.
       const rows = db.prepare(
@@ -75,8 +76,8 @@ describe('W28-A one conversation row owns its native identity', () => {
       expect(JSON.parse(rows[0].catalog ?? '{}')).toMatchObject({ nativeSessionId })
 
       expect(db.prepare(
-        'SELECT provider, native_session_id, session_key, synced_through_ordinal FROM orch_handoff_cursor'
-      ).all()).toEqual([{ provider: 'codex', native_session_id: nativeSessionId, session_key: conversationId, synced_through_ordinal: 2 }])
+        'SELECT provider, profile, cwd, native_session_id, session_key, synced_through_ordinal FROM orch_handoff_cursor'
+      ).all()).toEqual([{ provider: 'codex', profile: '', cwd: daemon.workspace, native_session_id: nativeSessionId, session_key: conversationId, synced_through_ordinal: 2 }])
 
       const listed = readCatalogProjectionRows(sink).filter((row) => row.cwd === daemon.workspace)
       expect(listed).toHaveLength(1)
@@ -108,9 +109,9 @@ describe('W28-A one conversation row owns its native identity', () => {
       } as unknown as SessionReader
       terminalHandoffCursor({ sink: () => sink as never })('run-9')
       expect(db.prepare(
-        'SELECT provider, native_session_id, session_key, synced_through_ordinal FROM orch_handoff_cursor'
+        'SELECT provider, profile, cwd, native_session_id, session_key, synced_through_ordinal FROM orch_handoff_cursor'
       ).all()).toEqual([{
-        provider: 'codex', native_session_id: 'native-legacy', session_key: 'conversation-legacy', synced_through_ordinal: 3
+        provider: 'codex', profile: '', cwd: '/work/repo', native_session_id: 'native-legacy', session_key: 'conversation-legacy', synced_through_ordinal: 3
       }])
     } finally {
       db.close()
@@ -144,7 +145,7 @@ describe('W28-A one conversation row owns its native identity', () => {
       expect(readBoundNativeSession(db, conversationId)).toBeUndefined()
       expect(resolveConversationNativeSession(sink, {
         runId, sessionKey: conversationId, provider: 'codex'
-      })).toEqual({ sessionKey: conversationId, provider: 'codex', nativeSessionId })
+      })).toEqual({ sessionKey: conversationId, provider: 'codex', profile: '', cwd: daemon.workspace, nativeSessionId })
 
       const listed = readCatalogProjectionRows(sink).filter((row) => row.cwd === daemon.workspace)
       expect(listed.map((row) => row.sessionKey)).toEqual([conversationId])

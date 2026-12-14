@@ -70,18 +70,18 @@ describe('F: the cursor is written by the real run path', () => {
       discover(sink, 'sess-codex', 'codex', 'native-c')
       runTurn(sink, 'q1', 'sess-qoder', 'qoder', 1, 1_700_000_000_100)
       runTurn(sink, 'q2', 'sess-qoder', 'qoder', 2, 1_700_000_000_200)
-      expect(readHandoffSynced(sink.handle.db, { provider: 'qoder', nativeSessionId: 'native-q' })).toBe(2)
+      expect(readHandoffSynced(sink.handle.db, { provider: 'qoder', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-q' })).toBe(2)
       // The other Provider's session has been given nothing yet: the switch hands over everything.
-      expect(readHandoffSynced(sink.handle.db, { provider: 'codex', nativeSessionId: 'native-c' })).toBeNull()
+      expect(readHandoffSynced(sink.handle.db, { provider: 'codex', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-c' })).toBeNull()
 
       const plan = planConversationContinuation(conversation(4), { providerId: 'codex', continuationKey: 'k' }, undefined,
-        readHandoffSynced(sink.handle.db, { provider: 'codex', nativeSessionId: 'native-c' }))
+        readHandoffSynced(sink.handle.db, { provider: 'codex', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-c' }))
       if (plan.kind === 'blocked') throw new Error(plan.reason)
       expect(plan.missingItems).toHaveLength(4)
 
       // Back on the Provider that already has the first two turns: only the delta is handed over.
       const resume = planConversationContinuation(conversation(4), { providerId: 'qoder', continuationKey: 'k' }, undefined,
-        readHandoffSynced(sink.handle.db, { provider: 'qoder', nativeSessionId: 'native-q' }))
+        readHandoffSynced(sink.handle.db, { provider: 'qoder', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-q' }))
       if (resume.kind === 'blocked') throw new Error(resume.reason)
       expect(resume.missingItems.map((item) => (item as { id?: string }).id)).toEqual(['item-3', 'item-4'])
       expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
@@ -97,10 +97,10 @@ describe('F: the cursor is written by the real run path', () => {
       discover(sink, 'sess-qoder', 'qoder', 'native-shared')
       discover(sink, 'sess-codex', 'codex', 'native-shared')
       runTurn(sink, 'a1', 'sess-qoder', 'qoder', 3, 1_700_000_000_100)
-      expect(readHandoffSynced(sink.handle.db, { provider: 'qoder', nativeSessionId: 'native-shared' })).toBe(3)
-      expect(readHandoffSynced(sink.handle.db, { provider: 'codex', nativeSessionId: 'native-shared' })).toBeNull()
+      expect(readHandoffSynced(sink.handle.db, { provider: 'qoder', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-shared' })).toBe(3)
+      expect(readHandoffSynced(sink.handle.db, { provider: 'codex', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-shared' })).toBeNull()
       const codexPlan = planConversationContinuation(conversation(5), { providerId: 'codex', continuationKey: 'k' }, undefined,
-        readHandoffSynced(sink.handle.db, { provider: 'codex', nativeSessionId: 'native-shared' }))
+        readHandoffSynced(sink.handle.db, { provider: 'codex', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-shared' }))
       if (codexPlan.kind === 'blocked') throw new Error(codexPlan.reason)
       expect(codexPlan.missingItems).toHaveLength(5)
     } finally {
@@ -113,7 +113,7 @@ describe('F: the cursor is written by the real run path', () => {
     const { sink, userData } = open()
     try {
       runTurn(sink, 'orphan', 'sess-unknown', 'claude', 1, 1_700_000_000_100)
-      expect(readHandoffSynced(sink.handle.db, { provider: 'claude', nativeSessionId: 'native-none' })).toBeNull()
+      expect(readHandoffSynced(sink.handle.db, { provider: 'claude', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-none' })).toBeNull()
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

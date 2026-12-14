@@ -176,8 +176,8 @@ export function projectSessionBinding(
   const profile = input.profile ?? ''
   const cwd = input.cwd ?? ''
   const rows = db.prepare(
-    'SELECT provider, native_id, deleted_at, is_current FROM orch_binding WHERE session_key = ?'
-  ).all(input.sessionKey) as Array<{ provider: string; native_id: string; deleted_at: number | null; is_current: number }>
+    'SELECT provider, profile, cwd, native_id, deleted_at, is_current FROM orch_binding WHERE session_key = ?'
+  ).all(input.sessionKey) as Array<{ provider: string; profile: string; cwd: string; native_id: string; deleted_at: number | null; is_current: number }>
   // A tombstoned conversation stays tombstoned; a fresh identity must not revive it.
   if (rows.some((row) => row.deleted_at !== null)) return
   const current = rows.find((row) => row.is_current === 1)
@@ -195,7 +195,9 @@ export function projectSessionBinding(
   markCurrentBinding(db, input.sessionKey, { provider, profile, cwd, nativeId })
   if (!current) return
   // The old identity could not be resumed, so a cursor claiming it already synced history would
-  // let a later handoff to that identity skip it. The live session records its own cursor.
-  db.prepare('DELETE FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?')
-    .run(current.provider, current.native_id)
+  // let a later handoff to that identity skip it. The live session records its own cursor. The
+  // cursor key is the whole binding, so only this identity's row is dropped.
+  db.prepare(
+    'DELETE FROM orch_handoff_cursor WHERE provider = ? AND profile = ? AND cwd = ? AND native_session_id = ?'
+  ).run(current.provider, current.profile ?? '', current.cwd ?? '', current.native_id)
 }

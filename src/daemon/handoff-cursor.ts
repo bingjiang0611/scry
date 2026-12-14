@@ -23,6 +23,8 @@ export function correctSessionHandoffCursor(
     const bound = options.nativeSessionId ? undefined : readBoundNativeSession(sink.handle.db, sessionKey)
     const nativeSessionId = options.nativeSessionId ?? bound?.nativeSessionId ?? session?.catalog?.nativeSessionId
     const provider = options.provider ?? bound?.provider ?? session?.provider
+    const profile = bound?.profile ?? session?.profile ?? ''
+    const cwd = bound?.cwd ?? session?.cwd ?? ''
     if (!nativeSessionId || !provider) return
     const boundary = options.discardFromOrdinal
     const row = sink.handle.db
@@ -38,6 +40,8 @@ export function correctSessionHandoffCursor(
     const synced = typeof row?.ordinal === 'number' ? row.ordinal : 0
     correctHandoffSynced(sink.handle.db, {
       provider,
+      profile,
+      cwd,
       nativeSessionId,
       ...(options.at === undefined ? {} : { at: options.at }),
       syncedThroughOrdinal: synced

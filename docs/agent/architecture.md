@@ -73,7 +73,7 @@ React renderer
 
 - **进程分工**：自 S3 起只有 daemon 运行 Provider；Electron main 经 daemon 本地通道控制，并保留 App 自己的投影（[ADR 035](../adr/035-host-runtime-composition.md)）。daemon 存活与登录服务分开（[ADR 039](../adr/039-daemon-service-lifecycle.md)）。
 - **编排存储**：`src/host-runtime/orchestration/` 是 SQLite 事件日志加投影。`decide(cmd, view)` 只读视图、产出事件 / effect / 回执，不做 I/O；派发前重验 grant、canonical cwd、workspace authority 与 trust（[ADR 038](../adr/038-orchestration-decisions-and-delivery.md)）。证据原子提交、不确定写入加 fence（[ADR 036](../adr/036-orchestration-storage-durability.md)）。迁移是 `schema.ts` 里只追加的 `ORCH_DDL_V<n>`。
-- **交接**：Scry 会话对应 t3 的 AppThread，binding 对应 ProviderThread。换 Provider 时按 `orch_handoff_cursor` 记录的已同步位置补交缺失轮次，预算见 `conversation-handoff-budget.ts`（16k token / 64 KB）；被省略的内容由冻结快照经 `scry_thread_read` 读取。可见历史不等于已投递上下文（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。
+- **交接**：Scry 会话对应 t3 的 AppThread，binding 对应 ProviderThread。`orch_handoff_cursor` 自迁移 V26 起按会话绑定键 `(provider, profile, cwd, native_session_id)` 记录已同步位置：同一 Provider 下不同 Agent Profile 或目录互不覆盖，旧行无法证明归属时不据此跳过历史。换 Provider 时按该位置补交缺失轮次，预算见 `conversation-handoff-budget.ts`（16k token / 64 KB）；被省略的内容由冻结快照经 `scry_thread_read` 读取。可见历史不等于已投递上下文（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。
 - **内置 MCP 底座**（`src/daemon/mcp/`）：daemon 只起一个端点 `scry_mcp`（兼容别名 `scry_history`）。凭据按 `{sessionKey, providerSessionKey}` 一份、跟 Provider 会话而不跟 run，只存哈希，空闲 30 分钟过期；Provider 会话释放、会话删除、daemon 退出即撤销。每次调用由 `agent-caller.ts` 重新解析到该会话当前的活动 run，不信任调用参数。端点起不来时 run 照常执行，只是没有工具。
 - **注入通道**（`src/main/providers/orchestration-injection.ts`）：档位是 Provider 的属性，argv 永远不用。Codex、Antigravity 走内存，Qoder、OpenCode 走 0600 私有文件，Pi 走环境变量；Claude 不接入（维护者 2026-12-10 决定）。
 - **工具组**（`tool-group.ts`、`groups/`）：组是唯一扩展单位。新组是 `groups/` 下一个模块，在 `injection-service.ts` 里登记进 daemon 端点自己的注册表（`registerToolGroup` 写的默认注册表端点不读）；会话默认拿到哪些组也在那里定，每多一个默认组，每轮都会多带工具清单。组看不到凭据、不直接写库（写操作提交编排命令，经 `decide()` 授权），处理逻辑不按 Provider 分支（可用性在 `providers` 里声明），各自声明调用上限与超时；工具名必须以 `scry_` 开头。
@@ -93,7 +93,7 @@ React renderer
 - `src/main/{agent-runner,run-registry,run-outcome}.ts`：执行、活动 run 与结局。
 - `src/daemon/`：daemon 入口、本地通道、host-process 装配与编排接线；`src/daemon/mcp/`：内置 MCP 端点、会话凭据、注入与工具组。
 - `src/host-runtime/orchestration/`：编排的 decide、事件日志、投影、迁移、恢复与会话消息授权。
-- `src/main/conversation-*.ts`：统一会话的发送、交接预算、历史来源与侧边会话。交接按已接受的 steer 切开助手文字；每条 steer 作为独立用户条目参与增量覆盖，省略的正文可用 `scry_thread_read` 分页读回。
+- `src/main/conversation-*.ts`：统一会话的发送、交接预算、历史来源与侧边会话。投递状态的判定只在 `conversation-delivery-verdict.ts` 一处：正常发送、daemon 终态回写与启动恢复共用，缺归档的已接受轮次在交接说明中标注内容缺失（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。交接按已接受的 steer 切开助手文字；每条 steer 作为独立用户条目参与增量覆盖，省略的正文可用 `scry_thread_read` 分页读回。
 - `src/main/{renderer-security,workspace-authorization}.ts`：renderer 与 workspace 文件信任边界。
 - `src/main/{mcp-execution-trust,commit-hook-trust,codex-hook-trust,opencode-plugin-trust}.ts`：仓库控制执行的指纹授权。
 - `src/main/{db,db-migrations,db-outbox,span-ledger,billing-ledger}.ts`：SQLite、分析与账单。

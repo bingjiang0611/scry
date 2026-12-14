@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { readRecorderContentPage, writeRecorderContent } from '../shared/turn-capture/content-store'
 import { isToolContentRef, type ContentRef } from '../shared/tool-content'
 import {
-  conversationItemKey, conversationItemRole, omittedItemCount, sideChatSnapshotIndexOf, splitOmittedItems, type Conversation, type ConversationItemRef,
+  conversationItemKey, conversationItemRole, omittedItemCount, sideChatSnapshotIndexOf, splitOmittedItems,
+  unarchivedAcceptedTurns, type Conversation, type ConversationItemRef,
   type DispatchedConversationTurn, type OmittedItemRange
 } from '../shared/conversation'
 import { historicalInputBytes, historicalInputPrefix } from './providers/historical-input'
@@ -72,14 +73,21 @@ export async function prepareConversationHandoff(
   if (conversation.sideChat?.snapshot.format === 4) {
     return selectSideChatHistory(userData, conversation, missingItems, input, allowOmission, nativeTarget?.bindingId)
   }
-  if (!missingItems.length) return { selectedItems: [], budget: input }
+  const unarchived = unarchivedAcceptedTurns(conversation)
+  if (!missingItems.length) {
+    if (!unarchived.length) return { selectedItems: [], budget: input }
+    // Nothing textual is missing, but an accepted turn has no body: seal a note-only artifact so the
+    // Provider is told the content gap rather than being left to assume the turn does not exist.
+    return { budget: input, selectedItems: [], history: await sealHistory(userData, conversation, [], [], []) }
+  }
   const { messages, contextUsage } = await readConversationHistoryMessages(userData, conversation, missingItems, nativeTarget)
   const budget = { ...input, ...(contextUsage ? { contextUsage } : {}) }
   const selection = selectHistory({
     messages,
     budget: handoffBudget(budget),
     cost: selected => historicalInputBytes(historyTextFor(selected, handoffCoverage({
-      conversationId: conversation.id, selected: selected.length, omitted: messages.length - selected.length
+      conversationId: conversation.id, selected: selected.length, omitted: messages.length - selected.length,
+      unarchived: unarchivedAcceptedTurns(conversation)
     })))
   })
   if (selection.omitted.length && !allowOmission) throw new Error('目标 Provider 未提供已验证的历史检索工具，不能省略历史')
@@ -155,7 +163,8 @@ async function selectSideChatHistory(
     const messages: HistoryMessage[] = []
     for (const position of chosen) messages.push(await messageAt(position))
     return historicalInputBytes(historyTextFor(messages, handoffCoverage({
-      conversationId: conversation.id, selected: chosen.length, omitted: total - chosen.length
+      conversationId: conversation.id, selected: chosen.length, omitted: total - chosen.length,
+      unarchived: unarchivedAcceptedTurns(conversation)
     })))
   }
   const chosen: number[] = []
@@ -246,7 +255,10 @@ async function sealHistory(
   omittedRanges: OmittedItemRange[] = []
 ): Promise<ContentRef> {
   const omitted = omittedItemCount({ omittedItems, omittedRanges })
-  const coverage = handoffCoverage({ conversationId: conversation.id, selected: messages.length, omitted })
+  const coverage = handoffCoverage({
+    conversationId: conversation.id, selected: messages.length, omitted,
+    unarchived: unarchivedAcceptedTurns(conversation)
+  })
   const context = contextFor(messages, coverage, omitted > 0)
   const artifact: HistoryArtifact = {
     version: 2, conversationId: conversation.id, cwd: conversation.cwd, messages,
@@ -271,8 +283,8 @@ export async function loadConversationHistory(
   turn: DispatchedConversationTurn
 ): Promise<ProviderHistoricalContext | undefined> {
   if (!turn.importedItems.length && !(turn.historyPolicy === 'retrievable-v1' && omittedItemCount(turn))) {
-    if (turn.history) throw new Error('空交接不应关联正文 artifact')
-    return undefined
+    // A note-only artifact names a content gap and carries no text; it is still verified below.
+    if (!turn.history) return undefined
   }
   if (!isToolContentRef(turn.history) || turn.history.encoding !== 'json' || turn.history.bytes > MAX_CONVERSATION_HISTORY_ARTIFACT_BYTES) {
     throw new Error('交接 intent 缺少有效正文 artifact')
@@ -316,7 +328,10 @@ export async function loadConversationHistory(
   const omitted = omittedItemCount(turn)
   const expectedCoverage = value.version === 1
     ? value.coverage === undefined ? undefined : legacyCoverage(conversation.id, messages, omittedItemIds)
-    : handoffCoverage({ conversationId: conversation.id, selected: messages.length, omitted })
+    : handoffCoverage({
+        conversationId: conversation.id, selected: messages.length, omitted,
+        unarchived: unarchivedAcceptedTurns(conversation, turn.ordinal)
+      })
   const omissionsMatch = value.version === 1
     ? JSON.stringify(value.omittedItemIds ?? []) === JSON.stringify(omittedItemIds)
     : value.omittedItemsHash === hash(JSON.stringify(omittedLedger(turn.omittedItems, omittedRanges))) &&

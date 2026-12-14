@@ -257,7 +257,7 @@ describe('conversation backend lane', () => {
     await expect(service.send({ ...request(created.id, 999, 'command-retry-1'), }))
       .rejects.toThrow('该命令的投递结果尚未确认')
     expect(dispatches).toBe(1)
-    await terminal!({ status: 'failed', finalItems: [], receipt: { contextHash: null, status: 'accepted', textHash: hash('hello'), nativeSessionId: 'native-a', source: 'codex_turn_start_response' } })
+    await terminal!({ status: 'failed', finalItems: [], receipt: { contextHash: null, status: 'unknown', textHash: hash('hello'), reason: '没有可归属的接收回执' } })
     expect((await store.read(created.id))?.turns.find((turn) => turn.origin === 'dispatch')?.delivery).toMatchObject({ status: 'unknown' })
     await expect(service.send({ ...request(created.id, 999, 'command-retry-1'), }))
       .rejects.toThrow('该命令的投递结果尚未确认')

@@ -95,13 +95,13 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
       // App's session key.
       handle.handle.db.prepare('UPDATE orch_p_session SET catalog = ? WHERE session_key = ?')
         .run(JSON.stringify({ nativeSessionId: 'native-1' }), 'native-1')
-      correctHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1', syncedThroughOrdinal: 3 })
-      expect(readHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(3)
+      correctHandoffSynced(handle.handle.db, { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1', syncedThroughOrdinal: 3 })
+      expect(readHandoffSynced(handle.handle.db, { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1' })).toBe(3)
       // The host op, as the App calls it: the rewind and the cursor correction are one answer.
       const rewound = await rewinding(handle).rewind({ runId: 'run-2' })
       expect(rewound).toEqual({ status: 'rewound', discardedFrom: 2 })
       // The discarded turns cannot stay "synced": the next handoff would skip them.
-      expect(readHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(1)
+      expect(readHandoffSynced(handle.handle.db, { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1' })).toBe(1)
     } finally { handle.close() }
   })
   // A turn that failed on its own keeps its lifecycle, so the projection alone would still answer with
@@ -118,10 +118,10 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
       handle.execute(command('run.effect_result', 'failed-3', { runId: 'run-3', step: 'failed' }))
       handle.handle.db.prepare('UPDATE orch_p_session SET catalog = ? WHERE session_key = ?')
         .run(JSON.stringify({ nativeSessionId: 'native-1' }), 'native-1')
-      correctHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1', syncedThroughOrdinal: 3 })
+      correctHandoffSynced(handle.handle.db, { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1', syncedThroughOrdinal: 3 })
       await expect(rewinding(handle).rewind({ runId: 'run-2' })).resolves.toEqual({ status: 'rewound', discardedFrom: 2 })
       expect(handle.getRun('run-3')).toMatchObject({ lifecycle: 'failed', rolledBackAt: null })
-      expect(readHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(1)
+      expect(readHandoffSynced(handle.handle.db, { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1' })).toBe(1)
     } finally { handle.close() }
   })
 
@@ -134,7 +134,7 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
       handle.execute(command('run.checkpoint', 'checkpoint-2', { runId: 'run-2', ref: 'refs/scry/checkpoints/run-2', tree: 'tree' }))
       handle.handle.db.prepare('UPDATE orch_p_session SET catalog = ? WHERE session_key = ?')
         .run(JSON.stringify({ nativeSessionId: 'native-1' }), 'native-1')
-      correctHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1', syncedThroughOrdinal: 2 })
+      correctHandoffSynced(handle.handle.db, { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1', syncedThroughOrdinal: 2 })
       const service = createCheckpointService({
         sink: () => handle,
         git: {
@@ -147,7 +147,7 @@ describe('G6: 倒回对话 discards this turn and every later one', () => {
       })
       await expect(service.rollback({ runId: 'run-2' })).resolves.toMatchObject({ status: 'restored' })
       expect(handle.getRun('run-2')?.lifecycle).toBe('rolled_back')
-      expect(readHandoffSynced(handle.handle.db, { provider: 'pi', nativeSessionId: 'native-1' })).toBe(1)
+      expect(readHandoffSynced(handle.handle.db, { provider: 'pi', profile: '', cwd: '/w', nativeSessionId: 'native-1' })).toBe(1)
     } finally { handle.close() }
   })
 })

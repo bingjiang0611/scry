@@ -256,6 +256,8 @@ export function terminalHandoffCursor(input: {
       if (!identity) return
       recordHandoffSynced(sink.handle.db, {
         provider: run.provider,
+        profile: identity.profile,
+        cwd: identity.cwd,
         nativeSessionId: identity.nativeSessionId,
         sessionKey: identity.sessionKey,
         syncedThroughOrdinal: turn.ordinal

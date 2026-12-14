@@ -34,14 +34,18 @@ export function renderProviderBackgroundLossNote(loss: ProviderBackgroundLoss): 
 
 /**
  * The conversation a Provider session belongs to. The handoff cursor is the only production table
- * keyed by Provider plus native session id, and it names the session it was handed to.
+ * keyed by the native identity, and it names the session it was handed to. W34: the cursor is now
+ * per binding, so the same Provider and native id can legitimately own more than one row. More than
+ * one row is ambiguous ownership, and an ambiguous owner writes no note rather than guessing.
  */
 export function providerSessionOwner(db: SqliteDb, provider: string, nativeSessionId: string): string | undefined {
-  const row = db.prepare(
+  const rows = db.prepare(
     `SELECT session_key AS sessionKey FROM orch_handoff_cursor
-      WHERE provider = ? AND native_session_id = ?`
-  ).get(provider, nativeSessionId) as { sessionKey: string | null } | undefined
-  return row?.sessionKey ?? undefined
+      WHERE provider = ? AND native_session_id = ?
+      LIMIT 2`
+  ).all(provider, nativeSessionId) as Array<{ sessionKey: string | null }>
+  if (rows.length !== 1) return undefined
+  return rows[0].sessionKey ?? undefined
 }
 
 /**
