@@ -10,13 +10,12 @@
   gap: var(--space-4);
   min-width: 0;
   border-bottom: 1px solid var(--border3);
-  /* The row scrolls as a whole instead of clipping the tabs that do not fit. The
-     padding keeps the 2px selection line inside the padding box, where an overflow
-     container cannot clip it; the tab margin compensates so the row height is unchanged. */
+  /* The row scrolls as a whole instead of clipping the tabs that do not fit. A 31px
+     tab ending exactly at the padding box keeps the 2px selection line fully inside
+     it, where an overflow container cannot clip it, and the row stays 32px tall. */
   overflow-x: auto;
   scrollbar-width: none;
   scroll-padding-inline: var(--space-8);
-  padding-bottom: 2px;
 }
 
 .tabs::-webkit-scrollbar {
@@ -28,8 +27,8 @@
   align-items: center;
   gap: var(--space-1);
   flex: none;
-  height: 32px;
-  margin-bottom: calc(var(--space-0_5) * -1 - 1px);
+  height: 31px;
+  margin-bottom: 0;
   padding: 0;
   border: 0;
   border-bottom: 2px solid transparent;
