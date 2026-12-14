@@ -1,3 +1,5 @@
+import { useRef } from 'react'
+import { useTabIndicator } from '../hooks/useTabIndicator'
 import { Icon } from './primitives/Icon'
 
 export interface SidebarNavProps {
@@ -11,41 +13,50 @@ export interface SidebarNavProps {
   metaPromptsActive?: boolean
 }
 
+type NavEntry = {
+  key: string
+  label: string
+  icon: Parameters<typeof Icon>[0]['name']
+  active?: boolean
+  onSelect: () => void
+  /** Skills and MCP open a dialog instead of switching the page. */
+  dialog?: { title: string; label?: string }
+}
+
 export function SidebarNav({
   onAnalytics, analyticsActive = false, onMachines, machinesActive = false,
   onSkills, onMcp, onMetaPrompts, metaPromptsActive = false
 }: SidebarNavProps): JSX.Element | null {
-  if (!(onAnalytics || onSkills || onMcp || onMetaPrompts || onMachines)) return null
+  const listRef = useRef<HTMLElement>(null)
+  const itemRefs = useRef(new Map<string, HTMLElement | null>())
+  const entries: NavEntry[] = []
+  if (onAnalytics) entries.push({ key: 'analytics', label: '分析', icon: 'overview', active: analyticsActive, onSelect: onAnalytics })
+  if (onMachines) entries.push({ key: 'machines', label: '机器', icon: 'server', active: machinesActive, onSelect: onMachines })
+  if (onSkills) entries.push({ key: 'skills', label: '技能', icon: 'box', onSelect: onSkills, dialog: { title: 'Skills' } })
+  if (onMcp) entries.push({ key: 'mcp', label: 'MCP', icon: 'cube', onSelect: onMcp, dialog: { title: 'MCP', label: 'MCP' } })
+  if (onMetaPrompts) entries.push({ key: 'meta-prompts', label: 'Meta Prompts', icon: 'terminal', active: metaPromptsActive, onSelect: onMetaPrompts })
+  if (entries.length === 0) return null
+  const keys = entries.map((entry) => entry.key)
+  const selected = entries.find((entry) => entry.active)?.key ?? null
+  // One pill travels between the rows, matching the selection the page switch already made.
+  const { indicatorRef } = useTabIndicator(listRef, selected, itemRefs.current, keys, 'y')
   return (
-    <nav className="sb-nav" aria-label="主要视图">
-      {onAnalytics && (
-        <button type="button" className={`sb-navitem ${analyticsActive ? 'active' : ''}`}
-          aria-current={analyticsActive ? 'page' : undefined} onClick={onAnalytics}>
-          <Icon name="overview" /> 分析
+    <nav className="sb-nav" aria-label="主要视图" ref={listRef}>
+      {entries.map((entry) => (
+        <button
+          type="button"
+          key={entry.key}
+          ref={(node) => { itemRefs.current.set(entry.key, node) }}
+          className={`sb-navitem ${entry.active ? 'active' : ''}`}
+          aria-current={entry.active ? 'page' : undefined}
+          {...(entry.dialog ? { title: entry.dialog.title, 'aria-haspopup': 'dialog' as const } : {})}
+          {...(entry.dialog?.label ? { 'aria-label': entry.dialog.label } : {})}
+          onClick={entry.onSelect}
+        >
+          <Icon name={entry.icon} /> {entry.label}
         </button>
-      )}
-      {onMachines && (
-        <button type="button" className={`sb-navitem ${machinesActive ? 'active' : ''}`}
-          aria-current={machinesActive ? 'page' : undefined} onClick={onMachines}>
-          <Icon name="server" /> 机器
-        </button>
-      )}
-      {onSkills && (
-        <button type="button" className="sb-navitem" onClick={onSkills} title="Skills" aria-haspopup="dialog">
-          <Icon name="box" /> 技能
-        </button>
-      )}
-      {onMcp && (
-        <button type="button" className="sb-navitem" onClick={onMcp} title="MCP" aria-haspopup="dialog" aria-label="MCP">
-          <Icon name="cube" /> MCP
-        </button>
-      )}
-      {onMetaPrompts && (
-        <button type="button" className={`sb-navitem ${metaPromptsActive ? 'active' : ''}`}
-          aria-current={metaPromptsActive ? 'page' : undefined} onClick={onMetaPrompts}>
-          <Icon name="terminal" /> Meta Prompts
-        </button>
-      )}
+      ))}
+      <span ref={indicatorRef} className="motion-nav-pill" aria-hidden="true" />
     </nav>
   )
 }

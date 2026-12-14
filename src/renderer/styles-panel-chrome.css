@@ -5,6 +5,23 @@
 }
 .sb-navitem:hover { color: var(--fg); }
 
+/* One pill marks the current page row and travels between rows (useTabIndicator, y axis). */
+.sb-nav { position: relative; }
+.motion-nav-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 1px;
+  border-radius: var(--r-sm);
+  background: var(--surface-hover);
+  transform-origin: left top;
+  pointer-events: none;
+  visibility: hidden;
+}
+.sb-nav[data-indicator-ready='true'] > .motion-nav-pill { visibility: visible; }
+.sb-nav[data-indicator-ready='true'] .sb-navitem.active { background: transparent; }
+
 .ov-topbar {
   position: sticky;
   top: 0;

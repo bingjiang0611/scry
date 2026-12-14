@@ -4,8 +4,8 @@ import {
 } from '../right-surface'
 import { Icon } from './primitives/Icon'
 import { Menu, MenuItem } from './primitives/Menu'
-import { usePresence } from '../hooks/usePresence'
-import { MOTION } from '../motion'
+import { usePresence, useBrowserLayoutEffect } from '../hooks/usePresence'
+import { MOTION, prefersReducedMotion } from '../motion'
 import { RightSurfaceTabStrip, rightSurfacePanelId } from './RightSurfaceTabStrip'
 import { Button } from './primitives/Button'
 import { IconButton } from './primitives/IconButton'
@@ -100,6 +100,24 @@ export function RightSurfacePanel({
   const mountedKinds: readonly RightSurfaceKind[] = retainTerminal && !openIds.includes('terminal')
     ? [...openIds, 'terminal'] : openIds
   const chooser = openIds.length < 1 && sideChats.length < 1
+
+  // The new panel comes in from the side of the tab that was picked; the tab pill travels
+  // in the same direction, so the two halves of the switch read as one move.
+  const previousKey = useRef<string | null>(activeKey)
+  useBrowserLayoutEffect(() => {
+    const previous = previousKey.current
+    previousKey.current = activeKey
+    if (!previous || !activeKey || previous === activeKey || !visible || prefersReducedMotion()) return
+    const panel = document.getElementById(rightSurfacePanelId(rootId, activeKey))
+    if (!panel || typeof panel.animate !== 'function') return
+    const fromTab = document.getElementById(`${rootId}-${previous}-tab`)
+    const toTab = document.getElementById(`${rootId}-${activeKey}-tab`)
+    const backwards = Boolean(fromTab && toTab && fromTab.getBoundingClientRect().left > toTab.getBoundingClientRect().left)
+    panel.animate([
+      { opacity: 0, transform: `translateX(${backwards ? -12 : 12}px)` },
+      { opacity: 1, transform: 'none' }
+    ], { duration: MOTION.durationSm, easing: MOTION.easeOut, id: 'scry-surface-content' })
+  }, [activeKey, visible, rootId])
 
   const closeMenu = (restoreFocus: boolean): void => {
     restoreMenuFocusRef.current = restoreFocus

@@ -15,6 +15,7 @@ import { type AgentInputAttachment, type AgentSteerEvidence } from '@shared/runt
 
 import { IMAGE_PREVIEW_COPY } from '../constants/copy'
 import { ModalFrame, requestModalClose } from './Modals'
+import { originOf, type MotionOrigin } from '../shared-element'
 import { parseUserMessage } from '../format'
 
 
@@ -55,7 +56,7 @@ export function SteerEvidenceMessage({ evidence }: { evidence: AgentSteerEvidenc
 }
 
 /** Reused by any read-only surface that shows a real submitted image (transcript, pending receipt). */
-export function ImageLightbox({ attachment, onClose }: { attachment: AgentInputAttachment; onClose: () => void }) {
+export function ImageLightbox({ attachment, onClose, origin }: { attachment: AgentInputAttachment; onClose: () => void; origin?: MotionOrigin | null }) {
   const titleId = useId()
   const closeRef = useRef<HTMLButtonElement>(null)
   const [zoom, setZoom] = useState(1)
@@ -90,7 +91,7 @@ export function ImageLightbox({ attachment, onClose }: { attachment: AgentInputA
   // Transcript turns are virtualized: fixed overlays must escape their clipping and
   // stacking contexts without coupling the lightbox lifetime to an offscreen turn.
   return createPortal(
-    <ModalFrame labelledBy={titleId} initialFocusRef={closeRef} className="image-lightbox" onClose={onClose}>
+    <ModalFrame labelledBy={titleId} initialFocusRef={closeRef} className="image-lightbox" onClose={onClose} origin={origin}>
       <h2 id={titleId} className="visually-hidden">{attachment.name}</h2>
       <div className="image-lightbox-bar">
         <span className="image-lightbox-name" title={attachment.name}>{attachment.name}</span>
@@ -139,7 +140,7 @@ function UserMessageImpl({
   attachments?: AgentInputAttachment[]
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [preview, setPreview] = useState<AgentInputAttachment | null>(null)
+  const [preview, setPreview] = useState<{ attachment: AgentInputAttachment; origin: MotionOrigin | null } | null>(null)
   const skillDetailId = useId()
   const { command, body, injectedSkill } = parseUserMessage(text)
 
@@ -185,10 +186,10 @@ function UserMessageImpl({
                 type="button"
                 className="user-attachment"
                 key={`${attachment.name}:${attachment.size}:${index}`}
-                onClick={() => setPreview(attachment)}
+                onClick={(event) => setPreview({ attachment, origin: originOf(event.currentTarget.querySelector('img')) })}
                 aria-label={`放大查看图片 ${attachment.name}`}
                 aria-haspopup="dialog"
-                aria-expanded={preview === attachment}
+                aria-expanded={preview?.attachment === attachment}
               >
                 <img src={attachmentSrc(attachment)} alt="" loading="lazy" decoding="async" />
               </button>
@@ -208,7 +209,7 @@ function UserMessageImpl({
           </button>
         )}
       </div>
-      {preview && <ImageLightbox attachment={preview} onClose={() => setPreview(null)} />}
+      {preview && <ImageLightbox attachment={preview.attachment} origin={preview.origin} onClose={() => setPreview(null)} />}
     </div>
   )
 }

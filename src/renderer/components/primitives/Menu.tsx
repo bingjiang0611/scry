@@ -1,10 +1,14 @@
-import { forwardRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { prefersReducedMotion } from '../../motion'
 import { Icon } from './Icon'
+
+const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 /**
  * Command menus (WAI-ARIA menu pattern). The primitive owns the surface, the item
- * contract and keyboard movement; the caller owns placement, open state, dismissal and
- * motion, because those differ per menu (anchored picker, context menu, portal).
+ * contract, keyboard movement and the shared open motion; the caller owns placement,
+ * open state and dismissal, because those differ per menu (anchored picker, context
+ * menu, portal).
  *
  * Pickers with a search field or extra controls in a row are panels, not menus
  * (role="dialog" or a listbox), and do not use this.
@@ -66,13 +70,65 @@ type MenuProps = HTMLAttributes<HTMLDivElement> & {
   label: string
 }
 
+/** The menu scales out of the corner that touches the box it was opened from. */
+function alignOrigin(node: HTMLDivElement): void {
+  const box = node.getBoundingClientRect()
+  // offsetParent is the anchor wrapper for anchored menus; the viewport centre stands in
+  // for cursor- and portal-placed menus, which have no anchor element.
+  const anchor = node.offsetParent instanceof HTMLElement ? node.offsetParent.getBoundingClientRect() : null
+  const anchorX = anchor ? anchor.left + anchor.width / 2 : window.innerWidth / 2
+  const anchorY = anchor ? anchor.top + anchor.height / 2 : window.innerHeight / 2
+  const x = anchorX < box.left + box.width / 2 ? 0 : 100
+  const y = anchorY < box.top + box.height / 2 ? 0 : 100
+  node.style.transformOrigin = `${x}% ${y}%`
+}
+
+/** Items fade in with a short interval so the surface reads as one opening, not a swap. */
+function stagger(node: HTMLDivElement): void {
+  Array.from(node.querySelectorAll<HTMLElement>(ITEM_SELECTOR)).forEach((item, index) => {
+    item.style.setProperty('--mi', String(index))
+  })
+}
+
 /** The menu surface. `className` carries placement and test hooks only. */
 export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu({ label, className, onKeyDown, children, ...rest }, ref) {
+  const surfaceRef = useRef<HTMLDivElement | null>(null)
+  const spotlightRef = useRef<HTMLSpanElement | null>(null)
+  const attach = (node: HTMLDivElement | null): void => {
+    surfaceRef.current = node
+    if (typeof ref === 'function') ref(node)
+    else if (ref) ref.current = node
+  }
+  // Origin and stagger are read before paint: the entry keyframes then start from the
+  // trigger's corner with every item still hidden.
+  useBrowserLayoutEffect(() => {
+    const node = surfaceRef.current
+    if (!node || prefersReducedMotion()) return
+    alignOrigin(node)
+    stagger(node)
+  }, [])
+  const moveSpotlight = (target: EventTarget | null): void => {
+    const node = surfaceRef.current
+    const spotlight = spotlightRef.current
+    if (!node || !spotlight || prefersReducedMotion()) return
+    const item = target instanceof Element ? target.closest(ITEM_SELECTOR) : null
+    if (!(item instanceof HTMLElement) || !node.contains(item)) return
+    const box = item.getBoundingClientRect()
+    const surface = node.getBoundingClientRect()
+    spotlight.style.width = `${box.width}px`
+    spotlight.style.height = `${box.height}px`
+    spotlight.style.transform = `translate(${box.left - surface.left}px, ${box.top - surface.top}px)`
+    node.dataset.spotlight = 'on'
+  }
+  const hideSpotlight = (): void => { delete surfaceRef.current?.dataset.spotlight }
   const keyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     onKeyDown?.(event)
-    if (!event.defaultPrevented) menuKeyDown(event, event.currentTarget)
+    if (event.defaultPrevented) return
+    if (menuKeyDown(event, event.currentTarget)) moveSpotlight(document.activeElement)
   }
-  return <div ref={ref} role="menu" aria-label={label} className={className ? `menu-surface ${className}` : 'menu-surface'} onKeyDown={keyDown} {...rest}>
+  return <div {...rest} ref={attach} role="menu" aria-label={label} className={className ? `menu-surface ${className}` : 'menu-surface'} onKeyDown={keyDown}
+    onPointerOver={(event) => moveSpotlight(event.target)} onPointerLeave={hideSpotlight} onBlur={hideSpotlight}>
+    <span ref={spotlightRef} className="menu-spotlight" aria-hidden="true" />
     {children}
   </div>
 })
