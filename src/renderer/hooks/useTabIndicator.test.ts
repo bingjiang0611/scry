@@ -29,7 +29,7 @@ vi.mock('react', () => {
   }
 })
 vi.mock('../motion', () => ({
-  MOTION: { durationSm: 200, easeInOut: 'ease-in-out' },
+  MOTION: { durationSm: 200, durationMd: 250, easeInOut: 'ease-in-out' },
   prefersReducedMotion: () => false,
   subscribeReducedMotion: () => () => {}
 }))
@@ -40,7 +40,7 @@ let items: Map<string, HTMLElement>
 let indicator: HTMLSpanElement
 const root = { current: null as HTMLElement | null }
 const observers: Array<{ callback: () => void; observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> = []
-const animate = vi.fn(() => ({ cancel: vi.fn() }))
+const animate = vi.fn((_frames: Keyframe[], _options?: KeyframeAnimationOptions) => ({ cancel: vi.fn() }))
 
 function render(selected: string, keys = ['a', 'b']): void {
   hooks.refIndex = hooks.effectIndex = 0
@@ -89,7 +89,13 @@ describe('useTabIndicator', () => {
   it('animates selection only; collection changes and resize jump directly', () => {
     render('a')
     render('b')
-    expect(animate).toHaveBeenCalledExactlyOnceWith(expect.any(Array), expect.objectContaining({ duration: 200, easing: 'ease-in-out' }))
+    expect(animate).toHaveBeenCalledExactlyOnceWith(expect.any(Array), expect.objectContaining({ duration: 250, easing: 'ease-in-out' }))
+    // The pill stretches across the distance it travels before settling on the target.
+    expect(animate.mock.calls[0][0]).toEqual([
+      { transform: 'matrix(100, 0, 0, 1, 0, 0)' },
+      { transform: 'translateX(50px) scaleX(112)' },
+      { transform: 'translateX(100px) scaleX(100)' }
+    ])
     expect(observers).toHaveLength(1)
     positions.b = 140
     observers[0].callback()

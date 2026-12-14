@@ -12,6 +12,7 @@ import { CutText } from './primitives/CutText'
 import { ProviderGlyph } from './ProviderGlyph'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { useSessionHoverCard } from './SessionHoverCard'
+import { rememberOrigin } from '../shared-element'
 
 // 行是 wrapper + 内部 button：会话按钮里不能再嵌按钮，操作区必须是它的兄弟节点。
 export const SessionRow = memo(function SessionRow({
@@ -64,8 +65,10 @@ export const SessionRow = memo(function SessionRow({
         {...hover.triggerProps}
         aria-current={active ? 'true' : undefined}
         onContextMenu={onMenu ? (event) => { hover.dismiss(); onMenu(event, cwd, session) } : undefined}
-        onClick={() => {
+        onClick={(event) => {
           hover.dismiss()
+          // The conversation then travels from this row instead of appearing from nowhere.
+          rememberOrigin('session-row', event.currentTarget)
           onPick(
             cwd,
             session.sessionId,
