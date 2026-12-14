@@ -121,8 +121,9 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     now: () => new Date().toISOString(),
     contextTokensFromUsage: qoderContextTokensFromUsage
   }
-  // Owns the private MCP config file for this launch; removed when the run settles.
+  // Owns the private MCP config file for this launch; removed when the run settles unless adopted by the session.
   let mcpLaunch: QoderMcpLaunch | undefined
+  let mcpOwnedBySession = false
   const promise: Promise<ProviderRunResult> = (async (): Promise<ProviderRunResult> => {
     if (request.expectedContinuationKey) {
       // Settings can change between the consumer's decision and the dispatch, so the
@@ -231,7 +232,9 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     const lease = sessions
       ? await sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
           turnSlot = slot
-          return { query: openQuery(promptStream as AsyncIterable<SDKUserMessage>) }
+          mcpOwnedBySession = true
+          request.orchestration?.onDispose?.(mcp.dispose)
+          return { query: openQuery(promptStream as AsyncIterable<SDKUserMessage>), dispose: mcp.dispose }
         })
       : undefined
     if (lease) {
@@ -378,8 +381,8 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       status: stopped ? 'interrupted' : providerStatus,
       mcp: statuses ? qoderMcpSnapshot(statuses) : undefined
     }
-    // A session-owned MCP config outlives the turn; only a per-turn launch is disposed here.
-  })().finally(() => { if (!deps.qoderSessions) mcpLaunch?.dispose() })
+    // A session-owned MCP config outlives the turn; unused or per-turn configs are disposed here.
+  })().finally(() => { if (!mcpOwnedBySession) mcpLaunch?.dispose() })
   const interrupt = (): void => {
     stopped = true
     backgroundMonitor.pause()

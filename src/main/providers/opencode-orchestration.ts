@@ -14,6 +14,14 @@ export function openCodeServerFingerprint(
   return orchestration ? `${base}\u0000${createHash('sha256').update(orchestration.credential).digest('hex')}` : base
 }
 
+const executionOrchestrations = new WeakMap<AuthorizedMcpExecution, OrchestrationInjection>()
+
+export function orchestrationForExecution(
+  mcpExecution: AuthorizedMcpExecution | undefined
+): OrchestrationInjection | undefined {
+  return mcpExecution ? executionOrchestrations.get(mcpExecution) : undefined
+}
+
 /** Folds the session endpoint in as one more authorized target, so the config writer stays generic. */
 export function withSessionEndpoint(
   cwd: string,
@@ -23,7 +31,7 @@ export function withSessionEndpoint(
   if (!orchestration) return mcpExecution
   const fragment = orchestration.configFragment().mcp as Record<string, Record<string, unknown>>
   const base = mcpExecution ?? { cwd, fingerprint: 'none', targets: [], env: {} }
-  return {
+  const merged: AuthorizedMcpExecution = {
     ...base,
     fingerprint: openCodeServerFingerprint(mcpExecution, orchestration),
     targets: [
@@ -31,4 +39,6 @@ export function withSessionEndpoint(
       { targetId: ORCHESTRATION_SERVER_NAME, name: ORCHESTRATION_SERVER_NAME, enabled: true, config: fragment[ORCHESTRATION_SERVER_NAME] }
     ]
   }
+  executionOrchestrations.set(merged, orchestration)
+  return merged
 }
