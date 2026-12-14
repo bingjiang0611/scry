@@ -139,7 +139,7 @@ it('子 agent 的 text_delta 在 Task 内合并展示', () => {
       />
     )
 
-    expect(html).toContain('子 agent 已完成')
+    expect(visibleText(html)).toContain('子 agent 已完成')
     expect(html.match(/class="model-text md sub"/g)).toHaveLength(1)
   })
 it('Hook 缺少上游命令时明确标记数据边界', () => {

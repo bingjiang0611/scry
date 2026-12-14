@@ -1,5 +1,4 @@
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/
-const PARTIAL_DELIMITER_ROW = /^ {0,3}[\s:|-]*$/
 
 function tableCells(line: string): string[] {
   return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
@@ -32,28 +31,31 @@ function openFenceAtEnd(lines: readonly string[]): FenceState | null {
   return fence
 }
 
-/** Drop the half-written last code line and close the fence so the parser sees a block. */
+/** Close the fence so the parser sees a block; the line being written stays visible. */
 function closeFence(lines: string[], fence: FenceState): string[] {
-  const body = [...lines]
-  if (body.length > 0 && body[body.length - 1].trim() !== '') body.pop()
-  body.push(fence.marker.repeat(fence.length))
-  return body
+  return [...lines, fence.marker.repeat(fence.length)]
 }
 
+/** Only a dangling marker run is hidden; a single `~` is the author's own text. */
 function stripTrailingMarker(value: string): string {
-  return value.replace(/[*~`]{1,3}$/, '')
+  return value.replace(/(?:\*\*|`|~~)+$/, '')
 }
 
-function countSingles(value: string, pattern: RegExp): number {
-  return value.match(pattern)?.length ?? 0
+function countUnescaped(value: string, pattern: RegExp): number {
+  return value.replace(/\\([*`~])/g, '').match(pattern)?.length ?? 0
+}
+
+/** Inside a code span a `*` is content, so only the prose part can hold a delimiter. */
+function countOutsideCode(value: string, pattern: RegExp): number {
+  return countUnescaped(value.replace(/`[^`]*`/g, ''), pattern)
 }
 
 /** Treat an unclosed emphasis or code run as closed so its text does not flash as literal markers. */
 function closeInlineRuns(value: string): string {
   let text = stripTrailingMarker(value)
-  if (countSingles(text, /`/g) % 2 === 1) text += '`'
-  if (countSingles(text, /\*\*/g) % 2 === 1) text += '**'
-  if (countSingles(text, /(?<!\*)\*(?!\*)/g) % 2 === 1) text += '*'
+  if (countUnescaped(text, /`/g) % 2 === 1) text += '`'
+  // 单个 `*` 多是通配或乘法；补一个星号会把后面的正文变成斜体。
+  if (countOutsideCode(text, /\*\*/g) % 2 === 1) text += '**'
   return text
 }
 
@@ -63,12 +65,11 @@ function hideIncompleteTable(value: string): string {
   while (start > 0 && lines[start - 1].trim() !== '') start--
   const block = lines.slice(start)
   const header = block[0]
-  if (!header?.trimStart().startsWith('|') && !header?.includes('|')) return value
+  if (!header?.includes('|')) return value
   const delimiter = block[1]
   if (delimiter !== undefined && completeTableHeader(header, delimiter)) return value
-  const writingDelimiter = delimiter !== undefined && delimiter.includes('-') && PARTIAL_DELIMITER_ROW.test(delimiter)
-  if (block.length > 1 && !writingDelimiter) return value
-  return lines.slice(0, start).join('\n')
+  // 表头已经写出来就留着：整行消失再回来，比晚一点变表格更刺眼。
+  return lines.slice(0, start + 1).join('\n')
 }
 
 /**

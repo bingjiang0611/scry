@@ -17,11 +17,13 @@ export function streamStartOffset(active: boolean, textLength: number): number {
  * Paced streamed answer. Arrival and display are separate: the hook holds the text
  * back, Markdown keeps its own sampling cadence, and only births animate.
  */
-export function StreamingAnswer({ text, active, kind = 'word', effect = 'blur' }: {
+export function StreamingAnswer({ text, active, kind = 'word', effect = 'blur', announce = true }: {
   text: string
   active: boolean
   kind?: StreamUnitKind
   effect?: 'blur' | 'decode'
+  /** 只有主回答的完成值得播报；思考段和子 agent 段各自播报会误导。 */
+  announce?: boolean
 }) {
   const [animateFrom] = useState(() => streamStartOffset(active, text.length))
   const paced = usePacedText(text, active, kind)
@@ -29,12 +31,13 @@ export function StreamingAnswer({ text, active, kind = 'word', effect = 'blur' }
   const wasActive = useRef(active)
 
   useEffect(() => {
+    if (!announce) return
     if (wasActive.current && !active && text.trim()) setAnnouncement(STREAM_COPY.answerReady)
     wasActive.current = active
-  }, [active, text])
+  }, [active, text, announce])
 
   useEffect(() => {
-    if (!active || effect !== 'decode') return
+    if (!active) return
     return onTick((tick) => {
       for (const host of document.querySelectorAll<HTMLElement>('.stream-decode')) {
         const real = host.dataset.real

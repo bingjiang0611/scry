@@ -44,6 +44,13 @@ describe('streamed markdown reveal', () => {
   it('keeps a half-written fence as a code block while streaming', () => {
     const html = renderToStaticMarkup(<Markdown streaming>{'```js\nconst a = 1\nconst b ='}</Markdown>)
     expect(html).toContain('<pre')
-    expect(html).not.toContain('const b')
+    expect(html).toContain('const b')
+  })
+
+  it('decodes the live tail of plain text as well as code', () => {
+    const html = renderToStaticMarkup(
+      <Markdown streaming reveal={{ kind: 'letter', effect: 'decode', animateFrom: 0 }}>{'subagent letters'}</Markdown>
+    )
+    expect(html).toContain('stream-decode')
   })
 })

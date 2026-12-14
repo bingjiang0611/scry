@@ -91,7 +91,7 @@ export function ThinkingBlock({ text, streaming = false }: { text: string; strea
       </summary>
       {presence.present && <div className="think-text md" aria-hidden={!open || undefined}
         ref={node => { content.current = node; presence.ref(node); if (node) node.inert = !open }}>
-        <StreamingAnswer text={text} active={streaming} />
+        <StreamingAnswer text={text} active={streaming} announce={false} />
       </div>}
     </details>
   )

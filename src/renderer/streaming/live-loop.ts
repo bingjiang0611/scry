@@ -13,7 +13,8 @@ function pump(now: number): void {
     handler(now)
   }
   for (const handler of frames) handler(now)
-  if (frames.size > 0 || tickers.size > 0) request = requestAnimationFrame(pump)
+  // 帧内有人新订阅时 ensure() 已经排好下一帧，这里不能把那个 id 覆盖成孤儿。
+  if ((frames.size > 0 || tickers.size > 0) && request == null) request = requestAnimationFrame(pump)
 }
 
 function ensure(): void {

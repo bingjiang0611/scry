@@ -1,6 +1,6 @@
 /* 流式文本：只有新到的单元有动效；settled 文本不带任何样式，行高与换行不变。 */
 .stream-word {
-  white-space: nowrap;
+  /* 不设 nowrap：单元末尾带着空格，nowrap 会把整段正文的换行机会一起封死。 */
 }
 
 .stream-letter {

@@ -85,6 +85,8 @@ export const isMarkdownStreamPrompt = (prompt: string): boolean =>
 export const MARKDOWN_STREAM_BODY = [
   '先说明节奏：正文按词揭示，代码按字母解码。',
   '',
+  '这一段故意写长一些，用来检查流式正文在窄窗口里仍然正常换行：逐词揭示不应该把整行锁死，也不应该让容器横向溢出。如果换行失效，这段话会一直排到屏幕外面，读者只能横向滚动。',
+  '',
   '```ts',
   'const paced = reveal(units)',
   'await paced.settle()',

@@ -53,9 +53,11 @@ function revealString(value: string, spec: RevealSpec, total: number, base: numb
     walk.n += unit.text.length
     if (base + ordinal + unit.text.length <= spec.animateFrom) return unit.text
     if (spec.effect === 'decode') {
-      const remaining = total - ordinal - unit.text.length
+      // 正文不知道整段长度：用本元素自己的长度算尾巴，decode 才不会对正文失效。
+      const limit = Number.isFinite(total) ? total : value.length
+      const remaining = limit - ordinal - unit.text.length
       // 只有尾巴上的几个字母值得包一层；其余保持纯文本，DOM 不会随代码块长度膨胀。
-      if (!Number.isFinite(total) || remaining >= DECODE_TAIL) return unit.text
+      if (remaining >= DECODE_TAIL) return unit.text
       return <DecodedLetter key={ordinal} text={unit.text} position={ordinal} remaining={remaining} />
     }
     return <span key={ordinal} className="stream-word">{unit.text}</span>

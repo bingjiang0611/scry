@@ -147,7 +147,7 @@ export function SubagentBlock({
               if (!live) return
               out.push(
                 <div className="model-text md sub" key={liveKey || `sub-live-${out.length}`}>
-                  <StreamingAnswer text={live} active={!turnDone} kind="letter" effect="decode" />
+                  <StreamingAnswer text={live} active={!turnDone} kind="letter" effect="decode" announce={false} />
                 </div>
               )
               live = ''
@@ -208,7 +208,7 @@ export function SubagentBlock({
             } else if (liveText) {
               out.push(
                 <div className="model-text md sub streaming" key={liveTailKey || 'subagent-live-tail'}>
-                  <StreamingAnswer text={liveText} active={!turnDone} kind="letter" effect="decode" />
+                  <StreamingAnswer text={liveText} active={!turnDone} kind="letter" effect="decode" announce={false} />
                 </div>
               )
             }
