@@ -4,6 +4,7 @@ import { decide } from './orchestrator'
 import type { OrchestrationCommand } from './orchestrator-commands'
 import type { OrchestratorReadView } from './orchestrator-handlers'
 import { sha256Hex } from './canonical-json'
+import { conversationAttentionKey } from '../../shared/session-attention'
 import type {
   AgentCommandIdentity,
   RunProjectionRow,
@@ -166,6 +167,33 @@ function agentSend(overrides: {
 function rejectedReason(result: ReturnType<typeof decide>): string | undefined {
   return result.kind === 'rejected' ? result.reason : undefined
 }
+
+it('authorizes only the live agent’s own conversation, run and workspace and receipts every refusal', () => {
+  const payload = {
+    sessionKey: CALLER, appSessionKey: conversationAttentionKey(CALLER), appRunId: 'app-run',
+    providerId: 'codex', providerSessionKey: 'provider-session', cwd: '/work/project', inputSha256: sha256Hex('input')
+  }
+  const cmd = {
+    type: 'artifact.authorize_publish', commandId: 'auth', scope: 'system', at: 1,
+    actor: `agent:${sha256Hex(payload.providerSessionKey)}`, payload, payloadSha256: sha256Hex(JSON.stringify(payload))
+  } as const
+  const view = (run: Partial<RunProjectionRow> = {}) => makeView({
+    grants: [],
+    sessions: [sessionRow({ sessionKey: CALLER, conversationId: CALLER, activeRunId: CALLER_RUN })],
+    runs: [runRow({ appRunId: 'app-run', provider: 'codex', ...run })]
+  })
+  expect(decide(cmd, view())).toMatchObject({ kind: 'accepted', receipt: { status: 'accepted' } })
+  const rejected = { kind: 'rejected', receipt: { status: 'rejected' } }
+  for (const mismatch of [
+    { appSessionKey: conversationAttentionKey(TARGET) }, { appRunId: 'stale' },
+    { providerId: 'pi' }, { providerSessionKey: 'different' }, { cwd: '/other' }
+  ]) {
+    expect(decide({ ...cmd, payload: { ...payload, ...mismatch } }, view())).toMatchObject(rejected)
+  }
+  expect(decide({ ...cmd, actor: 'user:local' }, view())).toMatchObject(rejected)
+  expect(decide(cmd, view({ lifecycle: 'settled' }))).toMatchObject(rejected)
+  expect(decide(cmd, view({ sessionKey: TARGET }))).toMatchObject(rejected)
+})
 
 describe('W32-A P1: the agent actor is open only with a complete, live, granted identity', () => {
   it('accepts a complete send and marks the run and the turn as the agent', () => {

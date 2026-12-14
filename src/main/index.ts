@@ -16,6 +16,7 @@ import { createTraceRuntime } from './bootstrap/trace-runtime'
 import { createWindow as createBootstrapWindow } from './bootstrap/window'
 import { createRendererRestartLog } from './bootstrap/renderer-restart'
 import { registerWorkspaceHandlers } from './bootstrap/workspace'
+import { registerArtifactHandlers } from './bootstrap/artifacts'
 import { registerAppAgentHandlers } from './bootstrap/app-agent'
 import { registerConversationAttention } from './bootstrap/conversation-attention'
 import { installDaemonConversationSend } from './bootstrap/conversation-daemon-send'
@@ -107,6 +108,7 @@ registerWorkspaceHandlers({
   shell, dialog, getWindow, isShuttingDown: () => isShuttingDown, rendererCanReceive, dockBadge
 })
 registerProjectHandlers({ handleTrusted })
+const closeEditors = registerArtifactHandlers(handleTrusted, app.getPath('userData'), getWindow, getCurrentCwd)
 
 // Provider context and MCP run in the daemon; a context without a cwd takes this window's
 // selection, and an MCP re-auth's OAuth page opens here.
@@ -163,7 +165,8 @@ registerBackgroundServiceHandlers({ handleTrusted, daemon: daemonRun, getWindow,
 registerDaemonOwnedChannels(handleTrusted, registered)
 
 registerAppLifecycle({
-  primaryInstance, useDevelopmentRenderer, dockBadge, createWindow, traceOutput, runs,
+  closeEditors,
+  primaryInstance, useDevelopmentRenderer, dockBadge, createWindow, getWindow, traceOutput, runs,
   requireDesktopRemoteClient, getDesktopRemoteClient, runStopLifecycle, runTraces,
   beginShutdown: () => { isShuttingDown = true }
 })

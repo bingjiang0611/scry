@@ -31,6 +31,11 @@ export const RESUME_FALLBACK_COPY = {
   note: '已用新会话继续'
 } as const
 
+export const STREAM_COPY = {
+  thinking: '思考中',
+  answerReady: '回答已完成'
+} as const
+
 export const TURN_FLOW_COPY = {
   showEarlier: (count: number) => `显示更早的 ${count} 条活动`,
   showEarlierLabel: (count: number) => `显示本轮更早的 ${count} 条活动`,

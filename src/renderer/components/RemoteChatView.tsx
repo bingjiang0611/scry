@@ -5,6 +5,7 @@ import { lazy, Suspense } from 'react'
 import { providerIdForAgentId, runtimeProviderForAgentId } from '@shared/runtime'
 import type { AgentModelRef, AgentPermissionMode } from '@shared/runtime'
 import { createPortal } from 'react-dom'
+import { ARTIFACT_COPY } from '../constants/artifact-copy'
 import { RightSurfacePanel } from './RightSurfacePanel'
 import { OverviewPanel } from './OverviewPanel'
 import { WorkspacePanel, workspaceOpsHostLabel, workspaceReferenceToken } from './WorkspacePanel'
@@ -217,7 +218,9 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           onClose={(kind) => dispatchSurface({ type: 'close', kind })}
           onHide={() => surface.onAction({ type: 'hide' })}
           onToggleMaximized={() => surface.onAction({ type: 'toggle-maximized' })}
+          unavailable={{ artifacts: ARTIFACT_COPY.unavailable }}
           contents={{
+            artifacts: <EmptyState size="card" picture="box" title={ARTIFACT_COPY.unavailable} />,
             overview: archiveUnavailable
               ? <EmptyState size="card" picture="overview" title={WORKBENCH_EMPTY_COPY.historyUnavailable} />
               : <OverviewPanel

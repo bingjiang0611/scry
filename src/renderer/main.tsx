@@ -11,6 +11,7 @@ import './analytics-page.css'
 import './inventory-evidence.css'
 import './session-evidence.css'
 import './codex-alignment.css'
+import './styles-streaming.css'
 
 document.documentElement.dataset.platform = detectRendererPlatform()
 const syncPageVisibility = (): void => {

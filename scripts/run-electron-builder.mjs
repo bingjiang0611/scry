@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { constants, cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { constants, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import electronPath from 'electron'
@@ -82,6 +83,11 @@ try {
     verbatimSymlinks: true,
     filter: source => basename(source) !== 'default_app.asar' && source !== join(installedDist, 'version')
   })
+  if (process.platform === 'linux') {
+    const notices = join(electronDist, 'LICENSES.chromium.html')
+    writeFileSync(notices + '.gz', gzipSync(readFileSync(notices), { level: 9 }))
+    rmSync(notices)
+  }
   // Keep packaging separate from publication (ADR 020).
   const result = spawnSync(builder, [...args, `--config.electronDist=${electronDist}`, '--publish', 'never'], { env, stdio: 'inherit' })
   if (result.error) throw result.error

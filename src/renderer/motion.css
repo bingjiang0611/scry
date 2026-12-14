@@ -204,6 +204,42 @@
 }
 .stream-arrival { animation: stream-arrival var(--enter-list-duration) var(--enter-list-curve) backwards; }
 
+/* Streamed units: only the newly arrived word or letter animates. The opacity
+   runs the full 400ms; the blur is a shorter backwards-filled animation, so the
+   filter is gone once it is sharp instead of lingering as an identity filter. */
+@keyframes stream-blur-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes stream-blur-clear {
+  from { filter: blur(1.5px); }
+  to { filter: blur(0); }
+}
+.stream-word {
+  animation:
+    stream-blur-fade 400ms cubic-bezier(0, 0, 0.2, 1) both,
+    stream-blur-clear 240ms cubic-bezier(0, 0, 0.2, 1) backwards;
+}
+
+/* The answer's own placeholder while the first chunk is on its way. */
+@keyframes thinking-wait-in {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes thinking-wait-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.94); }
+}
+.thinking-wait { animation: thinking-wait-in 280ms var(--ease-out) both; }
+.thinking-wait[data-phase='out'] { animation: thinking-wait-out 200ms var(--ease-in) both; }
+
+/* One brighter band crosses the label every 1.6s. */
+@keyframes thinking-wait-sweep {
+  from { -webkit-mask-position: 160% 0; mask-position: 160% 0; }
+  to { -webkit-mask-position: -60% 0; mask-position: -60% 0; }
+}
+.thinking-wait-label::after { animation: thinking-wait-sweep 1.6s linear infinite; }
+
 /* Turning icon (components/primitives/TurningIcon.tsx): one whole turn at least,
    and every stop lands on a whole turn. Transform-only. */
 @keyframes icon-turn-start { from { transform: rotate(0deg); } to { transform: rotate(180deg); } }
@@ -418,4 +454,12 @@
   .files-summary::details-content { transition: opacity var(--duration-reduced) var(--ease-out), content-visibility var(--duration-reduced) allow-discrete; }
   .motion-stagger { animation: list-fade-in var(--duration-reduced) var(--ease-out) backwards; }
   .motion-stagger .motion-stagger-item { animation: none; }
+
+  /* 流式文本：只保留一次 150ms 的淡入；替身、位移与像素一律不出现。 */
+  .stream-word { animation: stream-blur-fade var(--duration-reduced) linear both; }
+  .stream-decode { color: inherit; }
+  .stream-decode > .decode-ghost { display: none; }
+  .thinking-wait,
+  .thinking-wait[data-phase='out'] { animation: none; }
+  .thinking-wait-label::after { animation: none; opacity: 0; }
 }

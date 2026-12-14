@@ -1,4 +1,6 @@
-export const RIGHT_SURFACE_KINDS = ['overview', 'files', 'diff', 'source-control', 'terminal', 'agents'] as const
+import { ARTIFACT_COPY } from './constants/artifact-copy'
+
+export const RIGHT_SURFACE_KINDS = ['overview', 'files', 'diff', 'source-control', 'terminal', 'agents', 'artifacts'] as const
 
 export type RightSurfaceKind = (typeof RIGHT_SURFACE_KINDS)[number]
 
@@ -6,7 +8,7 @@ export interface RightSurfaceDefinition {
   kind: RightSurfaceKind
   label: string
   description: string
-  icon: 'overview' | 'folder' | 'diff' | 'terminal' | 'agents'
+  icon: 'overview' | 'folder' | 'diff' | 'terminal' | 'agents' | 'box'
 }
 
 export const RIGHT_SURFACE_DEFINITIONS: readonly RightSurfaceDefinition[] = [
@@ -45,6 +47,12 @@ export const RIGHT_SURFACE_DEFINITIONS: readonly RightSurfaceDefinition[] = [
     label: 'Agents',
     description: '查看子 Agent 的状态、活动与工具调用。',
     icon: 'agents'
+  },
+  {
+    kind: 'artifacts',
+    label: ARTIFACT_COPY.label,
+    description: ARTIFACT_COPY.description,
+    icon: 'box'
   }
 ]
 

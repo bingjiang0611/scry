@@ -1,3 +1,4 @@
+import { endTruncate } from './primitives/truncate'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { useDiffInspector } from '../hooks/useDiffInspector'
@@ -58,7 +59,7 @@ function TurnChoices({ state, history, choose }: {
           style={{ position: 'absolute', top: (virtual.start + index) * 48, insetInline: 0, height: 48 }}
           onClick={() => choose(turn.runId)}>
           <span>{copy.turnOption(turn.index, '')}{state.scope === 'turn' && turn.runId === state.selectedRunId && <Icon name="check" />}</span>
-          <small>{turn.prompt.slice(0, 80) || copy.missingPrompt}</small>
+          <small>{endTruncate(turn.prompt, 80) || copy.missingPrompt}</small>
         </button>)}
       </div>
     </div> : <p className="diff-menu-caption">{query.trim() ? '没有匹配的轮次' : copy.noTurns}</p>}

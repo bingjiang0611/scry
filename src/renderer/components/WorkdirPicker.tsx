@@ -5,6 +5,7 @@ import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPositi
 import { basename } from '../format'
 import { WORKDIR_PICKER_COPY } from '../constants/copy'
 import { Icon } from './primitives/Icon'
+import { CutText } from './primitives/CutText'
 
 // Arrow/Home/End move between enabled menu buttons. Shared by composer context menus.
 export function moveMenuFocus(event: { key: string; preventDefault: () => void }, menu: HTMLElement | null): void {
@@ -110,7 +111,7 @@ export function WorkdirPicker({
         }}
       >
         <Icon name="folder" />
-        <span className="workdir-label">{cwd ? basename(cwd) : '不绑定项目'}</span>
+        <CutText className="workdir-label" mode="middle" text={cwd ? basename(cwd) : '不绑定项目'} />
         <Icon name="chevronDown" className="chev" />
       </button>
       {menu && (typeof document === 'undefined' ? menu : createPortal(menu, document.body))}

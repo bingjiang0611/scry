@@ -10,7 +10,9 @@ import { OverlayPortal } from './OverlayPortal'
 import { useMenuDismiss } from './picker-state'
 import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { createIncrementalMarkdownPlugin } from '../markdown-incremental'
-import { ChineseHeadingText, TypographyText, hasChineseText, isChineseProse } from '../typography'
+import { ChineseHeadingText, TypographyText, hasChineseText, isChineseProse, textContentOf } from '../typography'
+import { repairStreamingMarkdown } from '../streaming/repair'
+import { revealChildren, type RevealSpec } from '../streaming/reveal'
 
 function safeExternalHref(href: string | undefined): string | undefined {
   if (!href) return undefined
@@ -180,35 +182,43 @@ function WorkspaceFileAction({ targets, reference, title, onOpen, children }: {
   </button>
 }
 
-const baseComponents: Components = {
-  h1: ({ node: _node, children, className, ...props }) => {
+type RevealText = (children: ReactNode, node: { position?: { start?: { offset?: number }; end?: { offset?: number } } } | undefined) => ReactNode
+
+const identityReveal: RevealText = (children) => children
+
+function createBaseComponents(revealProse: RevealText = identityReveal, revealCode: RevealText = revealProse): Components {
+  return {
+  h1: ({ node, children, className, ...props }) => {
     const chinese = hasChineseText(children)
+    const text = revealProse(children, node)
     return <h1 {...props} lang={chinese ? 'zh-CN' : undefined} className={[className, chinese ? 'zh-balanced-heading' : ''].filter(Boolean).join(' ') || undefined}>
-      {chinese ? <ChineseHeadingText>{children}</ChineseHeadingText> : <TypographyText>{children}</TypographyText>}
+      {chinese ? <ChineseHeadingText>{text}</ChineseHeadingText> : <TypographyText>{text}</TypographyText>}
     </h1>
   },
-  h2: ({ node: _node, children, className, ...props }) => {
+  h2: ({ node, children, className, ...props }) => {
     const chinese = hasChineseText(children)
+    const text = revealProse(children, node)
     return <h2 {...props} lang={chinese ? 'zh-CN' : undefined} className={[className, chinese ? 'zh-balanced-heading' : ''].filter(Boolean).join(' ') || undefined}>
-      {chinese ? <ChineseHeadingText>{children}</ChineseHeadingText> : <TypographyText>{children}</TypographyText>}
+      {chinese ? <ChineseHeadingText>{text}</ChineseHeadingText> : <TypographyText>{text}</TypographyText>}
     </h2>
   },
-  h3: ({ node: _node, children, className, ...props }) => {
+  h3: ({ node, children, className, ...props }) => {
     const chinese = hasChineseText(children)
+    const text = revealProse(children, node)
     return <h3 {...props} lang={chinese ? 'zh-CN' : undefined} className={[className, chinese ? 'zh-balanced-heading' : ''].filter(Boolean).join(' ') || undefined}>
-      {chinese ? <ChineseHeadingText>{children}</ChineseHeadingText> : <TypographyText>{children}</TypographyText>}
+      {chinese ? <ChineseHeadingText>{text}</ChineseHeadingText> : <TypographyText>{text}</TypographyText>}
     </h3>
   },
-  p: ({ node: _node, children, className, ...props }) => {
+  p: ({ node, children, className, ...props }) => {
     const chinese = hasChineseText(children)
     const prose = chinese && isChineseProse(children)
     return <p {...props} lang={chinese ? 'zh-CN' : undefined} className={[className, prose ? 'zh-prose' : ''].filter(Boolean).join(' ') || undefined}>
-      <TypographyText>{children}</TypographyText>
+      <TypographyText>{revealProse(children, node)}</TypographyText>
     </p>
   },
-  li: ({ node: _node, children, ...props }) => {
+  li: ({ node, children, ...props }) => {
     const chinese = hasChineseText(children)
-    return <li {...props} lang={chinese ? 'zh-CN' : undefined}><TypographyText>{children}</TypographyText></li>
+    return <li {...props} lang={chinese ? 'zh-CN' : undefined}><TypographyText>{revealProse(children, node)}</TypographyText></li>
   },
   img: ({ src, alt }) => {
     // 只放行内联 data:/blob: 图片（远程图片仍然阻断）；懒加载 + 异步解码避免长会话里
@@ -222,8 +232,13 @@ const baseComponents: Components = {
     <div className="md-table-scroll" role="region" aria-label="表格，可横向和纵向滚动" tabIndex={0}>
       <table {...props}>{children}</table>
     </div>
-  )
+  ),
+  // 表格单元是数据：按字母揭示，和代码块同一套。
+  td: ({ node, children, ...props }) => <td {...props}>{revealCode(children, node)}</td>,
+  th: ({ node, children, ...props }) => <th {...props}>{revealCode(children, node)}</th>
+  }
 }
+
 
 const remarkPlugins = [remarkGfm, remarkWorkspaceFileDirectories]
 export const STREAMING_MARKDOWN_LIGHTWEIGHT_THRESHOLD = 48_000
@@ -365,8 +380,14 @@ function useProgressiveChunkCount(chunks: readonly string[]): number {
   return Math.min(count, chunks.length)
 }
 
-const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false }: { children: string; streaming?: boolean }) {
-  const sampledChildren = useSampledMarkdownSource(children, streaming)
+const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false, reveal }: {
+  children: string
+  streaming?: boolean
+  reveal?: RevealSpec
+}) {
+  // 流式期只补全到“能渲染”为止；settled 文本仍用原文，外观不变。
+  const source = useMemo(() => streaming ? repairStreamingMarkdown(children) : children, [children, streaming])
+  const sampledChildren = useSampledMarkdownSource(source, streaming)
   const lightweight = shouldUseLightweightStreamingMarkdown(sampledChildren.length, streaming)
   const normalizedChildren = lightweight ? sampledChildren : normalizeMarkdownForDisplay(sampledChildren)
   const progressiveChunks = useMemo(
@@ -378,8 +399,20 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false }:
   const deferredWholeDocument = !streaming && normalizedChildren.length > STREAMING_MARKDOWN_LIGHTWEIGHT_THRESHOLD && progressiveChunks.length === 1
   const progressiveCount = useProgressiveChunkCount(progressiveChunks)
   const workspaceFileLink = useContext(WorkspaceFileLinkContext)
+  const revealKey = reveal ? `${reveal.kind}:${reveal.effect}:${reveal.animateFrom}` : ''
+  const revealText = useMemo(() => {
+    if (!reveal) return { prose: identityReveal, code: identityReveal }
+    const tailFrom = sampledChildren.trimEnd().length
+    const prose = (kids: ReactNode, node: Parameters<RevealText>[1]): ReactNode =>
+      revealChildren(kids, reveal, Number.POSITIVE_INFINITY, node?.position?.start?.offset ?? 0)
+    const code = (kids: ReactNode, node: Parameters<RevealText>[1]): ReactNode => revealChildren(kids,
+      { kind: 'letter', effect: 'decode', animateFrom: reveal.animateFrom },
+      (node?.position?.end?.offset ?? -1) >= tailFrom - 1 ? textContentOf(kids).length : Number.POSITIVE_INFINITY,
+      node?.position?.start?.offset ?? 0)
+    return { prose, code }
+  }, [revealKey, sampledChildren.length])
   const components = useMemo<Components>(() => ({
-    ...baseComponents,
+    ...createBaseComponents(revealText.prose, revealText.code),
     a: ({ node, href, children: linkChildren, ...props }) => {
       const safe = safeExternalHref(href)
       const codeText = linkedCodeText(node)
@@ -397,17 +430,18 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false }:
       </WorkspaceFileAction>
     },
     code: ({ node, children: codeChildren, className, ...props }) => {
+      const rendered = revealText.code(codeChildren, node)
       const reference = String(codeChildren)
       // Markdown adds one terminal newline to block code. Do not copy that synthetic
       // character as a trailing separator; preserve whitespace from the source itself.
       if (reference.endsWith('\n')) {
-        return <code {...props} className={className}>{reference.slice(0, -1)}</code>
+        return <code {...props} className={className}>{revealText.code(reference.slice(0, -1), node)}</code>
       }
       const externalHref = safeExternalHref(reference)
       if (externalHref && /^https?:\/\//i.test(externalHref)) {
         return (
           <a href={externalHref} target="_blank" rel="noopener noreferrer">
-            <code {...props} className={className}>{codeChildren}</code>
+            <code {...props} className={className}>{rendered}</code>
           </a>
         )
       }
@@ -416,18 +450,18 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false }:
           typeof node?.properties['data-scry-file-reference'] === 'string'
             ? `@${node.properties['data-scry-file-reference']}` : reference, workspaceFileLink.filePaths)
         : []
-      if (!targets.length || !workspaceFileLink) return <code {...props} className={className}>{codeChildren}</code>
+      if (!targets.length || !workspaceFileLink) return <code {...props} className={className}>{rendered}</code>
 
       const target = targets[0]
       const external = reference.endsWith('/') || canOpenWorkspaceFileExternally(target.path)
       const title = external ? `${target.path} · 在外部应用打开` : `${target.path} · 在右侧文件面板打开`
       return (
         <WorkspaceFileAction targets={targets} reference={reference} title={title} onOpen={workspaceFileLink.onOpen}>
-          <code {...props} className={className}>{codeChildren}</code>
+          <code {...props} className={className}>{rendered}</code>
         </WorkspaceFileAction>
       )
     }
-  }), [workspaceFileLink])
+  }), [workspaceFileLink, revealText])
   if (lightweight) {
     // Parsing an ever-growing large GFM document can monopolize the renderer for hundreds of
     // milliseconds per sample. Preserve every character in a cheap, selectable live view.

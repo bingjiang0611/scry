@@ -2,6 +2,7 @@ import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { gzipSync, gunzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import { releaseBuildEnvironment } from './release-policy.mjs'
 
@@ -15,7 +16,8 @@ function runWrapper(platform, releaseBuild, nativeProbeStatus = 0, buildStatus =
   const sdk = join(root, 'node_modules', 'electron', 'dist')
   const binary = platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron'
   const defaultApp = platform === 'darwin' ? 'Electron.app/Contents/Resources/default_app.asar' : 'resources/default_app.asar'
-  for (const name of [binary, defaultApp, 'version', 'LICENSE']) {
+  const notices = 'LICENSES.chromium.html'
+  for (const name of [binary, defaultApp, 'version', 'LICENSE', notices]) {
     mkdirSync(dirname(join(sdk, name)), { recursive: true })
     writeFileSync(join(sdk, name), 'original')
   }
@@ -23,7 +25,7 @@ function runWrapper(platform, releaseBuild, nativeProbeStatus = 0, buildStatus =
   const calls = []
   let distribution
   const execute = () => runInNewContext(source.replace(/^import .*$/gm, ''), {
-    constants, cpSync, mkdtempSync, rmSync, basename, join, tmpdir: () => root,
+    constants, cpSync, mkdtempSync, rmSync, readFileSync, writeFileSync, gzipSync, basename, join, tmpdir: () => root,
     electronPath: '/fixture/electron',
     releaseBuildEnvironment,
     process: {
@@ -48,6 +50,10 @@ function runWrapper(platform, releaseBuild, nativeProbeStatus = 0, buildStatus =
         expect(readlinkSync(join(distribution, 'runtime-link'))).toBe(binary)
         expect(existsSync(join(distribution, defaultApp))).toBe(false)
         expect(existsSync(join(distribution, 'version'))).toBe(false)
+        if (platform === 'linux') {
+          expect(gunzipSync(readFileSync(join(distribution, notices + '.gz')))).toEqual(readFileSync(join(sdk, notices)))
+          expect(existsSync(join(distribution, notices))).toBe(false)
+        }
         // Packaging can modify its copy without touching the installed SDK.
         writeFileSync(join(distribution, binary), 'packaged')
         return { status: buildStatus }

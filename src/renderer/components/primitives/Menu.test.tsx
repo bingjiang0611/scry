@@ -26,11 +26,11 @@ describe('Menu primitive', () => {
     </Menu>)
     expect(html).toContain('<div role="menu" aria-label="项目操作" class="menu-surface menu sb-project-menu">')
     expect(html).toContain('<div class="mhdr" role="none">Provider</div>')
-    expect(html).toMatch(/<button type="button" role="menuitemradio" aria-checked="true" class="mitem" data-provider-option="codex"><span class="menu-check" aria-hidden="true"><svg[^>]*>.*?<\/svg><\/span><i>g<\/i>Codex<\/button>/)
-    expect(html).toContain('<button type="button" role="menuitemradio" aria-checked="false" class="mitem"><span class="menu-check" aria-hidden="true"></span>Claude</button>')
+    expect(html).toMatch(/<button type="button" role="menuitemradio" aria-checked="true" class="mitem" data-provider-option="codex"><span class="menu-check" aria-hidden="true"><svg[^>]*>.*?<\/svg><\/span><i>g<\/i><span class="mitem-label">Codex<\/span><\/button>/)
+    expect(html).toContain('<button type="button" role="menuitemradio" aria-checked="false" class="mitem"><span class="menu-check" aria-hidden="true"></span><span class="mitem-label">Claude</span></button>')
     expect(html).toContain('<div class="mdiv" role="separator"></div>')
-    expect(html).toContain('<button type="button" role="menuitem" class="mitem">Diff<span class="mitem-trailing">已打开</span></button>')
-    expect(html).toContain('<button type="button" role="menuitem" class="mitem danger sb-project-remove">移除项目</button>')
+    expect(html).toContain('<button type="button" role="menuitem" class="mitem"><span class="mitem-label">Diff</span><span class="mitem-trailing">已打开</span></button>')
+    expect(html).toContain('<button type="button" role="menuitem" class="mitem danger sb-project-remove"><span class="mitem-label">移除项目</span></button>')
   })
 
   it('moves with arrows that wrap, Home and End, and typeahead forward from the current item', () => {

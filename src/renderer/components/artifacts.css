@@ -1,0 +1,159 @@
+.artifacts {
+  min-height: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--fg);
+  background: var(--panel);
+}
+
+.artifact-toolbar,
+.artifact-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.artifact-toolbar {
+  padding: 8px;
+  border-bottom: 1px solid var(--border3);
+  font-size: var(--text-md);
+}
+
+.artifact-toolbar select {
+  min-width: 0;
+  max-width: min(50%, 280px);
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--dim);
+  background: var(--panel);
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.artifact-toolbar select:hover {
+  background: var(--panel3);
+  color: var(--fg);
+}
+
+.artifact-toolbar .artifact-name {
+  flex: 1;
+  max-width: none;
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+}
+
+.artifact-toolbar .artifact-history {
+  max-width: min(32%, 180px);
+}
+
+.artifact-zoom {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.artifact-canvas,
+.artifact-live,
+.artifact-document,
+.artifact-source {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.artifact-document,
+.artifact-source {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px;
+  user-select: text;
+}
+
+.artifact-document {
+  max-width: 800px;
+  font-size: var(--text-reading);
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.artifact-reopen {
+  max-width: 100%;
+}
+
+.artifact-reopen span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artifact-source {
+  font-size: var(--text-md);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.artifact-canvas {
+  background: radial-gradient(circle, var(--border) 1px, transparent 1px) 0 0 / 16px 16px var(--bg);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.artifact-canvas:active {
+  cursor: grabbing;
+}
+
+.artifact-frames {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 16px;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.artifact-frame {
+  flex: none;
+}
+
+.artifact-caption {
+  height: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--dim);
+}
+
+.artifact-frame-body {
+  position: relative;
+  overflow: hidden;
+  background: var(--panel);
+  outline: 1px solid var(--border);
+}
+
+.artifact-frame-body img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.artifact-canvas[data-selecting="true"] .artifact-frame-body {
+  cursor: crosshair;
+}
+
+.artifact-selection {
+  position: absolute;
+  background: var(--selected-soft);
+  outline: 1px solid var(--selected);
+  pointer-events: none;
+}

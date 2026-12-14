@@ -21,7 +21,8 @@ export interface BaseCommand {
   at: number
   payloadSha256: string
   idPrefix?: string
-  /** Agent attribution also accompanies a local user's approval of a saved message. */
+  /** Cross-session authority; a local user's approval of a saved message carries it too.
+   * Local artifact authorization carries its own scoped identity. */
   agent?: AgentCommandIdentity
 }
 
@@ -355,6 +356,15 @@ export type MessageApproval =
 
 export type OrchestrationCommand =
   | (BaseCommand & { type: 'session_message.approval'; payload: MessageApproval })
+  | (BaseCommand & { type: 'artifact.authorize_publish'; payload: {
+    sessionKey: string
+    appSessionKey: string
+    appRunId: string
+    providerId: string
+    providerSessionKey: string
+    cwd: string
+    inputSha256: string
+  } })
   | (BaseCommand & { type: 'run.submit'; payload: RunSubmitPayload })
   | (BaseCommand & { type: 'run.resolve_intent'; payload: RunResolveIntentPayload })
   | (BaseCommand & { type: 'run.stop'; payload: RunStopPayload })

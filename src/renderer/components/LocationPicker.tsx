@@ -12,6 +12,7 @@ import { DelayedLoadingStatus } from './LoadingStatus'
 import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
 import { Button } from './primitives/Button'
+import { CutText } from './primitives/CutText'
 import { TurningIcon } from './primitives/TurningIcon'
 import { FieldMessage } from './primitives/FieldMessage'
 import { bridge } from './DesktopRemote'
@@ -162,7 +163,7 @@ function MachineLocationPicker({
         <span className="location-machine-label">{machineLabel}</span>
         <span className="location-sep" aria-hidden="true">/</span>
         <Icon name="folder" />
-        <span className="workdir-label">{current.cwd ? basename(current.cwd) : '不绑定项目'}</span>
+        <CutText className="workdir-label" mode="middle" text={current.cwd ? basename(current.cwd) : '不绑定项目'} />
         <Icon name="chevronDown" className="chev" />
       </button>
       {open && <OverlayPortal>

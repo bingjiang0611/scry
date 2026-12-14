@@ -59,7 +59,7 @@ async function canonicalRoot(cwd: string): Promise<string> {
   return root
 }
 
-async function checkedPath(cwd: string, path: string | undefined): Promise<{ root: string; path: string; realPath: string; portable: string }> {
+export async function checkedPath(cwd: string, path: string | undefined): Promise<{ root: string; path: string; realPath: string; portable: string }> {
   const root = await canonicalRoot(cwd)
   const parts = pathParts(path)
   const target = resolve(root, ...parts)

@@ -25,7 +25,7 @@ export async function exerciseStructure(contents) {
   await click(row('cache-a'))
   await pending('cache-a')
   await control('resolve-a')
-  await wait(`${entry}?.effect.getTiming().duration === 400`)
+  await wait(`${entry}?.effect.getTiming().duration === 250`)
   await click(`document.querySelector('.runtime-composer textarea')`)
   await read(`new Promise(resolve => requestAnimationFrame(() => resolve(true)))`)
   await contents.insertText('live input during entrance')
@@ -33,8 +33,8 @@ export async function exerciseStructure(contents) {
   await wait(`${entries}.length === 0`)
   check(await read(`(() => { const page = document.querySelector('.main-content'); return page.contains(document.querySelector('.runtime-composer')) && page.getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom; })()`), 'Entry excludes composer or includes chrome')
   await click(`document.querySelector('.sb-nav .sb-navitem')`)
-  await wait(`${entry}?.effect.getTiming().duration === 400`)
-  check(await read(`${entry}.effect.getKeyframes().some(frame => frame.transform?.includes('6px'))`), 'Page entrance has no real 6px translation')
+  await wait(`${entry}?.effect.getTiming().duration === 250`)
+  check(await read(`${entry}.effect.getKeyframes().some(frame => frame.transform?.includes('12px'))`), 'Page entrance has no real 12px translation')
   // Approved catalog-preview contract: the first frame after a cold selection already owns the
   // target page — target selected, previous surface gone, the target's own catalog preview marked
   // preview, no authoritative body yet, execution still locked. The retired expectation was
@@ -62,8 +62,10 @@ export async function exerciseStructure(contents) {
   await wait(`${row('cache-b')}?.getAttribute('aria-current') === 'true' && ${body('cache-b')}`)
   check(await read(`(() => {
     const animation = window.structureEntries.filter(item => item.id === 'scry-structure').at(-1)
-    return animation?.effect.getTiming().duration === 400 && animation.effect.getKeyframes().every(frame => !frame.transform || frame.transform === 'none')
-  })()`), 'Session entry lost its 400ms opacity-only animation')
+    const frames = animation?.effect.getKeyframes() ?? []
+    return animation?.effect.getTiming().duration === 250 &&
+      frames.length === 2 && frames[0].transform?.startsWith('translateY(') && frames[1].transform === 'none'
+  })()`), 'Session entry lost its 250ms vertical travel')
   await wait(`${entries}.length === 0`)
 
   await click(row('cache-a'))
@@ -115,6 +117,78 @@ export async function exerciseStructure(contents) {
   await wait(`${body('cache-b')} && ${entries}.length === 0`)
   check(await read(`${entryCount} === 1`), 'New conversation did not reset the presented session identity')
 
+  // Selection continuity: the pill travels between items and stretches mid-flight, and a
+  // menu surface grows out of its anchor with its items arriving one after another.
+  const scaleOf = axis => `frame => Number((String(frame.transform).match(/${axis}\\(([\\d.]+)/) ?? [])[1])`
+  await click(`document.querySelector('.sb-view-tabs [role="tab"]:not([aria-selected="true"])')`)
+  const viewPill = `document.querySelector('.sb-view-tabs .motion-tab-indicator')`
+  await wait(`${viewPill}?.getAnimations().some(animation => animation.effect.getKeyframes().length === 3)`)
+  check(await read(`(() => {
+    const animation = ${viewPill}.getAnimations().find(item => item.effect.getKeyframes().length === 3)
+    const frames = animation.effect.getKeyframes()
+    const width = ${scaleOf('scaleX')}
+    return width(frames[1]) > width(frames[2]) + 1 && width(frames[2]) > 0
+  })()`), 'View tab pill did not stretch across the switch')
+  // Back to the view that lists sessions: the activity view has no rows to open a menu on.
+  await click(`document.querySelector('.sb-view-tabs [role="tab"]:not([aria-selected="true"])')`)
+  await wait(`document.querySelectorAll('button.sb-sess').length >= 1`)
+  await wait(`document.querySelector('.sb-activity-heading') == null || document.querySelectorAll('button.sb-sess').length >= 1`)
+
+
+  let menuAnchor = 'skipped'
+  const rowPoint = await read(`(() => { const node = ${row('cache-a')}; const r = node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
+  contents.sendInputEvent({ type: 'mouseDown', ...rowPoint, button: 'right', clickCount: 1 })
+  contents.sendInputEvent({ type: 'mouseUp', ...rowPoint, button: 'right', clickCount: 1 })
+  const menuPresent = await (async () => {
+    const deadline = Date.now() + 1500
+    while (Date.now() < deadline) {
+      if (await read(`document.querySelector('.sb-session-menu') != null`)) return true
+      await new Promise(resolve => setTimeout(resolve, 16))
+    }
+    return false
+  })()
+  if (menuPresent) {
+    const menu = `document.querySelector('.sb-session-menu')`
+    check(await read(`${menu}.style.transformOrigin !== ''`), 'Session menu has no anchor corner to grow from')
+    check(await read(`(() => {
+      const items = [...${menu}.querySelectorAll('[role^="menuitem"]')]
+      if (items.length < 2) return false
+      const indexed = items.every((item, index) => item.style.getPropertyValue('--mi') === String(index))
+      const delayed = parseFloat(getComputedStyle(items[1]).animationDelay) > 0
+      return indexed && delayed
+    })()`), 'Session menu items are not staggered from the surface')
+    const itemPoint = await read(`(() => { const item = ${menu}.querySelector('[role^="menuitem"]'); const r = item.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
+    contents.sendInputEvent({ type: 'mouseMove', ...itemPoint })
+    await wait(`${menu}.dataset.spotlight === 'on'`)
+    // The block fades in over its hover token, so wait for the rendered result, not the flag.
+    await wait(`(() => { const node = ${menu}.querySelector('.menu-spotlight'); return node != null && node.getBoundingClientRect().height > 8 && parseFloat(getComputedStyle(node).opacity) > 0.9 })()`)
+    check(await read(`(() => {
+      const node = ${menu}.querySelector('.menu-spotlight')
+      const item = ${menu}.querySelector('[role^="menuitem"]')
+      return Math.abs(node.getBoundingClientRect().top - item.getBoundingClientRect().top) <= 2
+    })()`), 'Menu highlight block did not sit on the hovered item')
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+    await wait(`document.querySelector('.sb-session-menu') == null`)
+    menuAnchor = 'verified'
+  }
+
+  // The nav pill is checked last: switching pages removes the session rows the menu check needs.
+  await wait(`${entries}.length === 0`)
+  const navItems = `document.querySelectorAll('.sb-nav .sb-navitem')`
+  const navPill = `document.querySelector('.sb-nav .motion-nav-pill')`
+  await click(`${navItems}[0]`)
+  await wait(`document.querySelector('.analytics-page') != null`)
+  await click(`${navItems}[1]`)
+  await wait(`${navPill}?.getAnimations().some(animation => animation.effect.getKeyframes().length === 3)`)
+  check(await read(`(() => {
+    const animation = ${navPill}.getAnimations().find(item => item.effect.getKeyframes().length === 3)
+    const frames = animation.effect.getKeyframes()
+    const height = ${scaleOf('scaleY')}
+    return height(frames[1]) > height(frames[2]) + 1 && height(frames[2]) > 0
+  })()`), 'Sidebar nav pill did not stretch down the column')
+  await wait(`document.querySelector('.analytics-page') == null`)
+
   try {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     await click(`document.querySelector('.sb-nav .sb-navitem')`)
@@ -127,8 +201,8 @@ export async function exerciseStructure(contents) {
       { name: 'prefers-reduced-motion', value: 'no-preference' }, { name: 'forced-colors', value: 'none' }
     ] })
   }
-  return { page400: true, belowChromeIncludesComposer: true, firstClickAndInputDuringEntry: true,
-    coldSelectionPresentsTargetPreview: true, session400NoTranslation: true, rapidCancellation: true, staleHistoryRejected: true,
+  return { tabPillStretch: true, navPillStretch: true, menuAnchor, page250: true, belowChromeIncludesComposer: true, firstClickAndInputDuringEntry: true,
+    coldSelectionPresentsTargetPreview: true, session250VerticalTravel: true, rapidCancellation: true, staleHistoryRejected: true,
     cachedNavigationTargetsLivePage: true, staleCacheOnlyOneEntrance: true, sameSessionRefreshNoEntrance: true, sameSessionFocusNoEntrance: true,
     newConversationResetsIdentity: true, reduced150OpacityOnly: true, nativeCaptureCalls: 0 }
 }

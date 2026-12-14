@@ -9,9 +9,11 @@ import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
 import { SESSION_SAVE_COPY, SIDEBAR_SESSION_COPY as copy } from '../constants/copy'
 import type { SessionSaveState } from '../session-save-state'
 import { Icon } from './primitives/Icon'
+import { CutText } from './primitives/CutText'
 import { ProviderGlyph } from './ProviderGlyph'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { useSessionHoverCard } from './SessionHoverCard'
+import { rememberOrigin } from '../shared-element'
 
 // 行是 wrapper + 内部 button：会话按钮里不能再嵌按钮，操作区必须是它的兄弟节点。
 export const SessionRow = memo(function SessionRow({
@@ -62,11 +64,14 @@ export const SessionRow = memo(function SessionRow({
         type="button"
         className={['sb-sess', active && 'active', running && 'running', waitingForAnswer && 'waiting-answer', unread && 'unread'].filter(Boolean).join(' ')}
         data-provider={session.providerId}
+        data-tooltip="own"
         {...hover.triggerProps}
         aria-current={active ? 'true' : undefined}
         onContextMenu={onMenu ? (event) => { hover.dismiss(); onMenu(event, cwd, session) } : undefined}
-        onClick={() => {
+        onClick={(event) => {
           hover.dismiss()
+          // The conversation then travels from this row instead of appearing from nowhere.
+          rememberOrigin('session-row', event.currentTarget)
           onPick(
             cwd,
             session.sessionId,
@@ -108,7 +113,7 @@ export const SessionRow = memo(function SessionRow({
               <Icon name="message" /> {copy.answer}
             </span>
           )}
-          {showProjectName && projectName && <span className="sb-sess-proj">{projectName}</span>}
+          {showProjectName && projectName && <CutText text={projectName} mode="middle" className="sb-sess-proj" tooltip={false} />}
         </span>
         {running && !waitingForAnswer && <span className="sb-running" role="status" data-background-waiting={status?.waiting || undefined} aria-label={status?.label ?? copy.running} title={status?.label ?? copy.running} />}
       </button>

@@ -4,12 +4,15 @@ import {
   type SessionMessageLimitKind
 } from '../../shared/session-messaging-limits'
 import { agentPermissionRank, isAgentPermissionMode, isPermissionModeWithin, type AgentPermissionMode } from '../../shared/runtime-types'
+import { conversationAttentionKey } from '../../shared/session-attention'
+import { sha256Hex } from './canonical-json'
 import type { OrchestrationCommand } from './orchestrator-commands'
 import {
   acceptDecision,
   makeEffect,
   makeEvent,
   retryableReject,
+  stickyReject,
   type DecisionResult,
   type OrchestratorReadView
 } from './orchestrator-handlers'
@@ -27,6 +30,27 @@ import {
 export interface AgentSendPlan {
   hop: number
   counters: SessionMessageLimitIncrement[]
+}
+
+export function decideArtifactAuthorization(
+  cmd: Extract<OrchestrationCommand, { type: 'artifact.authorize_publish' }>,
+  view: OrchestratorReadView
+): DecisionResult {
+  const p = cmd.payload
+  const session = view.getSession(p.sessionKey)
+  const run = session?.activeRunId ? view.getRun(session.activeRunId) : undefined
+  if (!p.providerSessionKey || cmd.actor !== `agent:${sha256Hex(p.providerSessionKey)}` ||
+    !session || session.archivedAt !== null || session.sessionKey !== p.sessionKey ||
+    (session.conversationId !== null && session.conversationId !== p.sessionKey) ||
+    p.appSessionKey !== conversationAttentionKey(p.sessionKey) ||
+    !run || run.sessionKey !== p.sessionKey || isTerminalRunLifecycle(run.lifecycle) ||
+    (run.appRunId ?? run.runId) !== p.appRunId || run.provider !== p.providerId) {
+    return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+  }
+  if (!p.cwd || run.cwd !== p.cwd || session.cwd !== p.cwd) {
+    return stickyReject(cmd, 'target_workspace_mismatch', { writeReceipt: true })
+  }
+  return acceptDecision(cmd, [], [], { sessionKey: p.sessionKey, runId: p.appRunId })
 }
 
 /** The accepted send's ceiling rows, emitted as one event so the projection writes them together. */

@@ -10,6 +10,7 @@ import { Disclosure } from './Disclosure'
 
 import Markdown from './MarkdownImpl'
 import { Icon } from './primitives/Icon'
+import { StreamingAnswer } from '../streaming/StreamingAnswer'
 import type { TraceEvent, TurnDiffSnapshot } from '@shared/trace'
 
 
@@ -146,7 +147,7 @@ export function SubagentBlock({
               if (!live) return
               out.push(
                 <div className="model-text md sub" key={liveKey || `sub-live-${out.length}`}>
-                  <Markdown streaming={!turnDone}>{live}</Markdown>
+                  <StreamingAnswer text={live} active={!turnDone} kind="letter" effect="decode" announce={false} />
                 </div>
               )
               live = ''
@@ -207,7 +208,7 @@ export function SubagentBlock({
             } else if (liveText) {
               out.push(
                 <div className="model-text md sub streaming" key={liveTailKey || 'subagent-live-tail'}>
-                  <Markdown streaming={!turnDone}>{liveText}</Markdown>
+                  <StreamingAnswer text={liveText} active={!turnDone} kind="letter" effect="decode" announce={false} />
                 </div>
               )
             }
