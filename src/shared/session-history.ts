@@ -1,3 +1,4 @@
+import type { ProviderId } from './provider'
 import type { AgentInputAttachment } from './runtime'
 import type { ActiveRun, TraceEvent } from './trace'
 
@@ -20,6 +21,8 @@ export function historyPageBudget(older: boolean): HistoryPageBudget {
 
 export interface LoadedSessionTurn {
   runId?: string
+  /** Provider the record names for this turn; history items may carry no identity of their own. */
+  providerId?: ProviderId
   providerTurnId?: string
   forkTurnId?: string
   userText: string

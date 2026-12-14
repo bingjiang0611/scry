@@ -294,6 +294,7 @@ export const parsedSessionTurns = (sessionId: string, parsed: ParsedTurn[], inde
       items: turn.items,
       done: turn.done ?? true
     }
+    if (turn.providerId) restored.providerId = turn.providerId
     if (turn.attachments) restored.attachments = turn.attachments
     if (turn.error) restored.error = turn.error
     if (turn.errorHint) restored.errorHint = turn.errorHint

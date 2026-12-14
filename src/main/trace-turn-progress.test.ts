@@ -377,6 +377,7 @@ describe('trace turn progress', () => {
 })
 
 describe('recovered turn provider identity', () => {
+
   it('keeps the recorded Provider on a checkpoint that only holds harness items', async () => {
     const userDataDir = root()
     const cwd = '/repo'
@@ -396,10 +397,10 @@ describe('recovered turn provider identity', () => {
     expect(restored).toHaveLength(1)
     // The snapshot only had a harness item, so the resumed turn must still name the Provider the
     // record was written with instead of degrading to the "Agent run" fallback.
-    expect(restored[0]!.items.find((item) => item.providerId || item.runtimeProvider))
-      .toMatchObject({ providerId: 'codex' })
-    expect(restored[0]!.items[0]!.providerId).toBe('codex')
-    // The identity comes from the record, not from guessing: an archive without one stays unstamped.
+    expect(restored[0]!.providerId).toBe('codex')
+    // The identity stays on the turn: the events themselves never claimed a Provider, and stamping
+    // them would turn a projection detail into evidence they do not hold.
+    expect(restored[0]!.items.every((item) => !item.providerId && !item.runtimeProvider)).toBe(true)
     expect(archive.providerId).toBe('codex')
   })
 })
