@@ -1,3 +1,4 @@
+import { CutText } from './primitives/CutText'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
 import { useEffect, useId, useRef, useState } from 'react'
 
@@ -157,11 +158,11 @@ export function SkillsModal({
               <article className="skill-ledger__row motion-stagger-item" style={listMotion.itemStyle(index)} key={skill.scope + ':' + skill.name}>
                 <div className="skill-ledger__main">
                   <div className="skill-ledger__name-line">
-                    <strong>{skill.name}</strong>
+                    <strong><CutText className="skill-ledger__name" text={skill.name} /></strong>
                     <span className={'inventory-scope inventory-scope--' + scopeClass(skill.scope)}>{scopeShortLabel(skill.scope)}</span>
                   </div>
                   <p title={skill.description}>{skill.description}</p>
-                  <div className="skill-ledger__source"><span>来源</span><code title={skill.dir}>{skill.dir}</code></div>
+                  <div className="skill-ledger__source"><span>来源</span><CutText className="skill-ledger__dir" mode="middle" text={skill.dir} /></div>
                 </div>
               </article>
             ))}

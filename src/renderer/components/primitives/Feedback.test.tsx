@@ -40,7 +40,7 @@ describe('Tabs', () => {
       { value: 'turns', label: '轮次数据', id: 'overview-turns-tab', controls: 'overview-turns-panel' },
       { value: 'session', label: '会话数据', count: 3, id: 'overview-session-tab' }
     ]} />)
-    expect(html).toMatch(/^<div class="tabs overview-data-tabs" role="tablist" aria-label="数据维度">/)
+    expect(html).toMatch(/^<div class="scroll-row"><div class="tabs overview-data-tabs" role="tablist" aria-label="数据维度">/)
     expect(html).toMatch(/id="overview-turns-tab"[^>]*aria-selected="true"[^>]*aria-controls="overview-turns-panel"[^>]*tabindex="0"/)
     expect(html).toMatch(/id="overview-session-tab"[^>]*aria-selected="false"[^>]*tabindex="-1"/)
     expect(html).toContain('会话数据<span class="tab-count">3</span>')

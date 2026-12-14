@@ -1,3 +1,4 @@
+import { endTruncate } from './components/primitives/truncate'
 import { mcpCallsForEvent, type TraceEvent } from '@shared/trace'
 import { logicalCallEventsForTurn as deduplicateCallEvents } from '@shared/logical-calls'
 import { projectRequestedSkillLoads } from './skill-load-evidence'
@@ -22,7 +23,7 @@ export function toolDisplayName(ev: TraceEvent): string {
 export function toolArg(ev: TraceEvent): string {
   if (ev.filePath) return basename(ev.filePath)
   const inp = ev.input as Record<string, unknown> | undefined
-  if (typeof inp?.command === 'string') return inp.command.slice(0, 80)
+  if (typeof inp?.command === 'string') return endTruncate(inp.command, 80)
   if (typeof inp?.pattern === 'string') return inp.pattern
   if (typeof inp?.subagent_type === 'string') return inp.subagent_type
   if (typeof inp?.description === 'string') return inp.description

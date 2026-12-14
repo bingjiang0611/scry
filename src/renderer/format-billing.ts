@@ -1,3 +1,4 @@
+import { endTruncate } from './components/primitives/truncate'
 // Token 用量分析：按轮次/模型聚合可验证 token、上下文占用与行动信号。缺证据的字段保持缺失，
 // 不用 0 或绿色掩盖；工具/Skill/MCP 没有独立 token 字段，因此不做硬拆。
 import { contextUsageEvidence, type TraceEvent } from '@shared/trace'
@@ -72,7 +73,7 @@ export interface BillingAnalysis {
 function cleanTurnLabel(t: Turn, turnNo: number): string {
   const parsed = parseUserMessage(t.userText)
   const raw = parsed.command || parsed.body.split('\n').find((line) => line.trim()) || `turn ${turnNo}`
-  return raw.replace(/\s+/g, ' ').trim().slice(0, 96)
+  return endTruncate(raw.replace(/\s+/g, ' ').trim(), 96)
 }
 
 function hiddenSpendCommand(e: TraceEvent): boolean {

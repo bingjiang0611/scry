@@ -1,4 +1,7 @@
 import { createHistoryGroup, createHistorySnapshotStore } from './groups/history'
+import { conversationAttentionKey } from '../../shared/session-attention'
+import { ARTIFACT_GROUP, createArtifactGroup } from './groups/artifacts'
+import { publishForCaller } from './artifact-publisher'
 import type { HistoryReaderItem, LiveHistory } from '../../main/conversation-history-reader'
 import { createHistorySnapshotRouter } from './history-snapshots'
 import { createSessionCredentialRegistry } from './session-credential-registry'
@@ -69,6 +72,7 @@ const AUTHORITY_WAIT_MS = 2_000
 const AUTHORITY_WAIT_STEP_MS = 10
 
 export async function startDaemonInjectionService(input: {
+  userDataDir?: string
   /** Attribution reads the orchestrator's view; absent means no run is provable, so the endpoint refuses. */
   view?: () => OrchestratorReadView | undefined
   /**
@@ -88,6 +92,11 @@ export async function startDaemonInjectionService(input: {
   const groups = createToolGroupRegistry()
   const snapshots = createHistorySnapshotStore()
   groups.register(createHistoryGroup(snapshots))
+  const userDataDir = input.userDataDir
+  if (userDataDir) {
+    groups.register(createArtifactGroup((caller, artifact) =>
+      publishForCaller(userDataDir, input.authority?.(), caller, artifact)))
+  }
   const histories = createHistorySnapshotRouter(snapshots, log)
   const host: SessionInjectionHost = await startSessionInjectionHost({
     credentials,
@@ -106,7 +115,7 @@ export async function startDaemonInjectionService(input: {
       log(`daemon.mcp-call run=${resolution.caller.runId} session=${resolution.caller.sessionKey} provider=${peeked.record.providerId}`)
       return {
         ok: true,
-        caller: { ...resolution.caller, providerId: peeked.record.providerId },
+        caller: { ...resolution.caller, providerId: peeked.record.providerId, appSessionKey: peeked.record.sessionKey },
         groups: resolution.groups
       }
     },
@@ -167,13 +176,15 @@ export async function startDaemonInjectionService(input: {
       } else {
         histories.keep(scope.providerSessionKey, scope.history)
       }
+      const managed = scope.projectionKeys?.some(key => scope.sessionKey === conversationAttentionKey(key))
+      const defaults = scope.groups ?? ['history.read', ...(await sessionGroups())]
       return host.ensure({
         sessionKey: scope.sessionKey,
         providerSessionKey: scope.providerSessionKey,
         providerId: scope.providerId,
         ...(scope.identity ? { identity: scope.identity } : {}),
         ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
-        groups: scope.groups ?? ['history.read', ...(await sessionGroups())]
+        groups: !scope.groups && userDataDir && managed && sessionGroupsReady ? [...defaults, ARTIFACT_GROUP] : defaults
       })
     },
     adopt: (from, to) => {
@@ -215,9 +226,10 @@ export async function startDaemonInjectionService(input: {
 /** W32-B: the daemon's single call site. Kept here so the daemon entry grows by one line. */
 export function createDaemonInjection(
   authority: () => SessionMessagingAuthority | undefined,
+  userDataDir: string,
   log?: (line: string) => void
 ): Promise<DaemonInjectionService> {
-  return startDaemonInjectionService({ authority, ...(log ? { log } : {}) })
+  return startDaemonInjectionService({ authority, userDataDir, ...(log ? { log } : {}) })
 }
 
 /** The daemon runs one endpoint; this is how a run finds it without threading a dependency

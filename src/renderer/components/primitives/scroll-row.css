@@ -1,0 +1,56 @@
+/* A row that scrolls as a whole (components/primitives/ScrollRow.tsx). The caller marks
+   its scrolling element with data-more-start / data-more-end; the fade exists only on
+   the edge that still hides something, so reaching an end makes it disappear. */
+
+.scroll-row {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.scroll-row > [data-more-start] {
+  mask-image: linear-gradient(to right, transparent 0, black var(--space-8));
+}
+
+.scroll-row > [data-more-end] {
+  mask-image: linear-gradient(to right, black calc(100% - var(--space-8)), transparent 100%);
+}
+
+.scroll-row > [data-more-start][data-more-end] {
+  mask-image: linear-gradient(to right, transparent 0, black var(--space-8), black calc(100% - var(--space-8)), transparent 100%);
+}
+
+/* Quiet arrow over the cleared edge: no border, no shadow, no floating circle. */
+.scroll-row-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--panel);
+  color: var(--dim2);
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.scroll-row-arrow[data-dir='start'] {
+  left: 0;
+}
+
+.scroll-row-arrow[data-dir='end'] {
+  right: 0;
+}
+
+.scroll-row-arrow[data-dir='start'] .ico {
+  transform: rotate(180deg);
+}
+
+.scroll-row-arrow:hover {
+  color: var(--fg);
+}

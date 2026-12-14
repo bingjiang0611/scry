@@ -1,8 +1,15 @@
 import { llmPerformanceChannelHandlers, providerCommandChannelHandlers, recorderContentChannelHandlers, skillChannelHandlers, usageChannelHandlers, workspaceDiffChannelHandlers } from '../../main/bootstrap/query-channels'
 import type { LocalOpHandler } from '../../main/remote/host-local-ops'
 import type { DaemonLocalOpGroup } from './deps'
+import { createQuotaQuery } from '../../main/quota/query'
 
-export const queryLocalOps: DaemonLocalOpGroup = ({ workspace, providers, session, runs, userDataDir }) => ({
+export const queryLocalOps: DaemonLocalOpGroup = ({ workspace, providers, session, runs, userDataDir, pi }) => ({
+  'agent:quotas': createQuotaQuery({
+    smoke: providers.smokeProviderEnabled,
+    disabled: id => providers.providerRegistry.isDisabled(id),
+    listPiProfiles: pi.listPiProfiles,
+    withProviderOperation: session.withProviderOperation
+  }),
   ...usageChannelHandlers({ userDataDir: () => userDataDir }),
   ...llmPerformanceChannelHandlers({ userDataDir: () => userDataDir, activeRuns: () => runs().activeStates() }),
   ...workspaceDiffChannelHandlers(workspace.resolveKnownProjectDirectory),

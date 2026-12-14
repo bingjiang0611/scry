@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Icon } from './primitives/Icon'
+import { CutText } from './primitives/CutText'
 import { EmptyState } from './primitives/EmptyState'
 import { usePickerOpen, type PickerOpenProps, type RunControlSelectOption } from './picker-state'
 import { groupModelOptions, type ModelPickerOption } from './model-picker-options'
-import { useOpenPresence } from '../hooks/usePresence'
+import { useOpenPresence, useBrowserLayoutEffect } from '../hooks/usePresence'
 import { MOTION, prefersReducedMotion } from '../motion'
 import { MODEL_PICKER_COPY as COPY } from '../constants/model-picker-copy'
 import './model-picker.css'
@@ -39,6 +40,32 @@ export function ModelEffortPicker({
   const currentRef = useRef<HTMLButtonElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const optionListRef = useRef<HTMLDivElement>(null)
+  const optionTops = useRef(new Map<string, number>())
+  // Filtering hides and reorders matches; the survivors travel to their new rows instead
+  // of jumping there, which is what makes a query feel like it is narrowing the list.
+  const captureOptionTops = (): void => {
+    const list = optionListRef.current
+    if (!list) return
+    optionTops.current = new Map(Array.from(list.querySelectorAll<HTMLElement>('[data-option-value]'))
+      .map(node => [node.dataset.optionValue ?? '', node.getBoundingClientRect().top]))
+  }
+  useBrowserLayoutEffect(() => {
+    const list = optionListRef.current
+    const previous = optionTops.current
+    if (!list || previous.size === 0) return
+    optionTops.current = new Map()
+    if (prefersReducedMotion()) return
+    for (const node of Array.from(list.querySelectorAll<HTMLElement>('[data-option-value]'))) {
+      const before = previous.get(node.dataset.optionValue ?? '')
+      if (before === undefined) continue
+      const delta = before - node.getBoundingClientRect().top
+      if (Math.abs(delta) < 1) continue
+      node.animate([
+        { transform: `translateY(${delta}px)` },
+        { transform: 'none' }
+      ], { duration: MOTION.durationSm, easing: MOTION.easeInOut, id: 'scry-option-shift' })
+    }
+  }, [query])
   const popoverRef = useRef<HTMLDivElement | null>(null)
   const morphRef = useRef<Animation | null>(null)
   const presence = useOpenPresence(open)
@@ -131,6 +158,7 @@ export function ModelEffortPicker({
         disabled={option.disabled}
         title={[label, option.description].filter(Boolean).join(' · ')}
         key={option.value}
+        data-option-value={option.value}
         onClick={() => {
           if (!selected) onModelChange(option.value)
           morphPopover(() => { setListView(false); setViewMotion('summary') })
@@ -189,7 +217,8 @@ export function ModelEffortPicker({
                     onClick={() => morphPopover(() => { setListView(true); setViewMotion('list') })}
                   >
                     <span className="model-effort-field-label">{COPY.model}</span>
-                    <span className="model-effort-current-model">{modelLabel}</span>
+                    {/* The trigger already carries the full name as its title and accessible name. */}
+                    <CutText className="model-effort-current-model" text={modelLabel} tooltip={false} />
                     <Icon name="chevronRight" className="chev" />
                   </button>
                   <label className="model-effort-strength">
@@ -221,7 +250,7 @@ export function ModelEffortPicker({
                     placeholder={COPY.search}
                     aria-controls={`${popoverId}-models`}
                     value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                    onChange={(event) => { captureOptionTops(); setQuery(event.target.value) }}
                     onKeyDown={(event) => {
                       if (event.nativeEvent.isComposing || event.key !== 'ArrowDown') return
                       event.preventDefault()
@@ -230,7 +259,7 @@ export function ModelEffortPicker({
                   />
                   {query && (
                     <button type="button" className="model-effort-clear" aria-label={COPY.clear}
-                      onClick={() => { setQuery(''); searchRef.current?.focus() }}>
+                      onClick={() => { captureOptionTops(); setQuery(''); searchRef.current?.focus() }}>
                       <Icon name="x" />
                     </button>
                   )}

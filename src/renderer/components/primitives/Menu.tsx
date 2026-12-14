@@ -1,10 +1,14 @@
-import { forwardRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { forwardRef, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { prefersReducedMotion } from '../../motion'
+import { useBrowserLayoutEffect } from '../../hooks/usePresence'
 import { Icon } from './Icon'
+
 
 /**
  * Command menus (WAI-ARIA menu pattern). The primitive owns the surface, the item
- * contract and keyboard movement; the caller owns placement, open state, dismissal and
- * motion, because those differ per menu (anchored picker, context menu, portal).
+ * contract, keyboard movement and the shared open motion; the caller owns placement,
+ * open state and dismissal, because those differ per menu (anchored picker, context
+ * menu, portal).
  *
  * Pickers with a search field or extra controls in a row are panels, not menus
  * (role="dialog" or a listbox), and do not use this.
@@ -66,13 +70,89 @@ type MenuProps = HTMLAttributes<HTMLDivElement> & {
   label: string
 }
 
+/** Items fade in with a short interval so the surface reads as one opening, not a swap. */
+function stagger(node: HTMLDivElement): void {
+  Array.from(node.querySelectorAll<HTMLElement>(ITEM_SELECTOR)).forEach((item, index) => {
+    item.style.setProperty('--mi', String(index))
+  })
+}
+
+/**
+ * Marks the labels this menu had to clip, so a row can fade into its edge instead of
+ * ending in an ellipsis, and keeps the full text reachable on that row. One pass per
+ * open and per resize, never per frame or per row.
+ */
+function useClippedLabels(ref: RefObject<HTMLElement | null>): void {
+  useBrowserLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const mark = (): void => {
+      for (const label of node.querySelectorAll<HTMLElement>('.mitem-label')) {
+        const clipped = label.scrollWidth > label.clientWidth + 1
+        label.toggleAttribute('data-cut', clipped)
+        const item = label.closest<HTMLElement>('.mitem')
+        if (!item) continue
+        if (!clipped) {
+          if (item.dataset.menuTitle !== 'true') continue
+          item.removeAttribute('title')
+          delete item.dataset.menuTitle
+        } else if (!item.title) {
+          item.title = label.textContent ?? ''
+          item.dataset.menuTitle = 'true'
+        }
+      }
+    }
+    mark()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(mark)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [ref])
+}
+
 /** The menu surface. `className` carries placement and test hooks only. */
-export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu({ label, className, onKeyDown, children, ...rest }, ref) {
+export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu(
+  { label, className, onKeyDown, onBlur, onPointerOver, onPointerLeave, children, ...rest }, ref
+) {
+  const surface = useRef<HTMLDivElement | null>(null)
+  const spotlightRef = useRef<HTMLSpanElement | null>(null)
+  useClippedLabels(surface)
+  const attach = (node: HTMLDivElement | null): void => {
+    surface.current = node
+    if (typeof ref === 'function') ref(node)
+    else if (ref) ref.current = node
+  }
+  // Stagger is read before paint: the entry keyframes then start with every item still
+  // hidden. The entry's origin comes from the placement the caller asked for.
+  useBrowserLayoutEffect(() => {
+    const node = surface.current
+    if (!node || prefersReducedMotion()) return
+    stagger(node)
+  }, [])
+  const moveSpotlight = (target: EventTarget | null): void => {
+    const node = surface.current
+    const spotlight = spotlightRef.current
+    if (!node || !spotlight || prefersReducedMotion()) return
+    const item = target instanceof Element ? target.closest(ITEM_SELECTOR) : null
+    if (!(item instanceof HTMLElement) || !node.contains(item)) return
+    const box = item.getBoundingClientRect()
+    const surfaceBox = node.getBoundingClientRect()
+    spotlight.style.width = `${box.width}px`
+    spotlight.style.height = `${box.height}px`
+    spotlight.style.transform = `translate(${box.left - surfaceBox.left + node.scrollLeft}px, ${box.top - surfaceBox.top + node.scrollTop}px)`
+    node.dataset.spotlight = 'on'
+  }
+  const hideSpotlight = (): void => { delete surface.current?.dataset.spotlight }
   const keyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     onKeyDown?.(event)
-    if (!event.defaultPrevented) menuKeyDown(event, event.currentTarget)
+    if (event.defaultPrevented) return
+    if (menuKeyDown(event, event.currentTarget)) moveSpotlight(document.activeElement)
   }
-  return <div ref={ref} role="menu" aria-label={label} className={className ? `menu-surface ${className}` : 'menu-surface'} onKeyDown={keyDown} {...rest}>
+  return <div {...rest} ref={attach} role="menu" aria-label={label} className={className ? `menu-surface ${className}` : 'menu-surface'} onKeyDown={keyDown}
+    onPointerOver={(event) => { onPointerOver?.(event); moveSpotlight(event.target) }}
+    onPointerLeave={(event) => { onPointerLeave?.(event); hideSpotlight() }}
+    onBlur={(event) => { onBlur?.(event); hideSpotlight() }}>
+    <span ref={spotlightRef} className="menu-spotlight" aria-hidden="true" />
     {children}
   </div>
 })
@@ -104,7 +184,7 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
   return <button ref={ref} type={type} role={checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={checked} className={classes} {...rest}>
     {checked !== undefined && <MenuCheck selected={checked} />}
     {icon}
-    {children}
+    <span className="mitem-label">{children}</span>
     {trailing !== undefined && trailing !== null && <span className="mitem-trailing">{trailing}</span>}
   </button>
 })

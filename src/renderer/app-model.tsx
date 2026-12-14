@@ -5,8 +5,8 @@ import type { AgentForkSessionRequest, RuntimeProvider } from '@shared/runtime'
 import type { ProviderContext, ProviderId, SessionProviderId } from '@shared/provider'
 import type { ParsedTurn } from './env'
 import type { ComposerDraft, ComposerDraftAttachment } from './composer-drafts'
+import type { AppView } from './app-types'
 
-type AppView = 'chat' | 'conversation' | 'analytics' | 'meta-prompts' | 'remote' | 'machines'
 export function providerContextCacheKey(context: ProviderContext): string {
   return `${context.providerId}\0${context.agentProfileId ?? ''}\0${context.cwd ?? ''}`
 }

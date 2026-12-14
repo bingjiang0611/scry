@@ -80,6 +80,17 @@ afterAll(async () => {
 })
 
 describe('the injection service registers the session group', () => {
+  it('does not advertise or grant publication to an unmanaged session', async () => {
+    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => ({ sink, subscribeHub: hub }) })
+    services.push(service)
+    const injection = await service.ensure({ sessionKey: 'sess-a', providerSessionKey: 'native', providerId: 'codex' })
+    const capabilities = await call(injection!.url!, injection!.credential, 'scry_capabilities', {})
+    expect(JSON.stringify(capabilities)).toContain('scry_session_list')
+    expect(JSON.stringify(capabilities)).not.toContain('scry_artifact_publish')
+    const refused = await callRaw(injection!.url!, injection!.credential, 'scry_artifact_publish')
+    expect(refused.error).toBeTruthy()
+  })
+
   it('serves the session tools and sends once the authority is there', async () => {
     const service = await startDaemonInjectionService({ authority: (): SessionMessagingAuthority => ({ sink, subscribeHub: hub }) })
     services.push(service)

@@ -3,6 +3,13 @@
   "note": "设置页「后台服务」（B4-S S0-1）：本 App 与自己的 daemon 之间的生命周期 channel。确认框、按 daemon.lock 重验身份后的停止信号与 app.quit 留在 main；只有 daemon 知道的状态走本机 op。与 daemon-ipc-routing.json 合并读取；单独成文件以守 20 KB 门禁。",
   "channels": [
     {
+      "channel": "agent:quotas",
+      "route": "new-op",
+      "op": "usage",
+      "method": "quotas",
+      "why": "本机后台服务按各 Agent 的登录身份读取额度，不接受渲染端提供的路径或凭据"
+    },
+    {
       "channel": "remote:backgroundService:quit",
       "route": "main",
       "why": "原生二次确认框、向 daemon.lock 登记且身份复核一致的进程发 SIGTERM、app.quit；撤销或停止中 App 无法调用 daemon op"

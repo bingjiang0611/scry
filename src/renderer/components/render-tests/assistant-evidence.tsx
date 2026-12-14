@@ -1,5 +1,5 @@
 import * as shared from './shared'
-const { describe, it, expect, renderToStaticMarkup, AssistantTurn, coalesceAdjacentThinking, WorkspaceFileLinkProvider, ev, html } = shared
+const { describe, it, expect, renderToStaticMarkup, AssistantTurn, coalesceAdjacentThinking, WorkspaceFileLinkProvider, ev, html, visibleText } = shared
 type Turn = shared.Turn
 
 describe('AssistantTurn 渲染：trace 树 / footer / 文件足迹', () => {
@@ -152,7 +152,7 @@ it('Pi 的连续思考增量只渲染成一个卡片，历史事件也能防御�
       />
     )
     expect(fragmentedHtml.match(/<details class="thinking"/g)).toHaveLength(1)
-    expect(fragmentedHtml).toContain('<p>need to apologize</p>')
+    expect(visibleText(fragmentedHtml)).toContain('need to apologize')
   })
 it('思考合并严格隔离 message 和父工具作用域', () => {
     const items = coalesceAdjacentThinking([

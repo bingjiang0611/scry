@@ -91,6 +91,7 @@ interface WorkspacePanelProps {
   openRequest?: WorkspaceOpenRequest | null
   onClose: () => void
   onAddReference: (entry: WorkspaceEntry) => void
+  onAddArtifact?: (path: string) => void
   onDirtyChange?: (dirty: boolean) => void
   readOnlySource?: ReadOnlyWorkspaceSource
   api?: WorkspaceApi
@@ -109,7 +110,7 @@ type ItemDialog =
 // previous listing until a later refresh reaches them.
 const MAX_REFRESHED_DIRECTORIES = 16
 
-export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest, onClose, onAddReference, onDirtyChange, readOnlySource, api: injectedApi, ops, hostLabel }: WorkspacePanelProps) {
+export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest, onClose, onAddReference, onAddArtifact, onDirtyChange, readOnlySource, api: injectedApi, ops, hostLabel }: WorkspacePanelProps) {
   const api = useMemo<WorkspaceApi>(() => injectedApi ?? defaultWorkspaceApi, [injectedApi])
   const capabilities = useMemo(() => resolveWorkspaceOps(ops, hostLabel), [ops, hostLabel])
   const [children, setChildren] = useState<Record<string, WorkspaceEntry[]>>({})
@@ -454,6 +455,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
         onClose={() => setContext(null)}
         onOpenFile={openFile}
         onAddReference={onAddReference}
+        {...(onAddArtifact ? { onAddArtifact } : {})}
         onStartCreate={startCreate}
         onMove={(entry) => setItemDialog({ kind: 'move', entry, value: '.' })}
         onRename={(entry) => setItemDialog({ kind: 'rename', entry, value: entry.name })}

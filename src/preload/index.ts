@@ -6,6 +6,7 @@ import { runTracesApi } from './run-traces'
 import { backgroundServiceApi } from './background-service'
 import { machinesApi } from './machines'
 import { sessionMessagingApi } from './session-messaging'
+import type { ArtifactBounds, ArtifactCapture, ArtifactRef, ArtifactSize, ArtifactVersion, EditorArtifact, EditorKind } from '../shared/artifacts'
 import type { GitDiffScope, WorkspaceDiffSnapshotResult } from '../shared/workspace-diff'
 import type { DiffCommitPage, DiffCommitPageRequest, DiffCommitSnapshot, DiffCommitSnapshotRequest } from '../shared/diff-history'
 import type { SourceControlApi } from '../shared/source-control'
@@ -26,6 +27,7 @@ import type {
   UsageStats
 } from '../shared/trace'
 import type { BillingFixtureImportResult, BillingGuardianState, BillingSyncResult } from '../shared/billing'
+import type { AgentQuota } from '../shared/agent-quota'
 import type { RendererPerformanceSample } from '../shared/performance'
 import type { RendererRestartRecord } from '../shared/renderer-restart'
 import type { LlmPerformanceHistory, LlmPerformanceSummary } from '../shared/llm-performance'
@@ -249,6 +251,7 @@ const api = {
   stats: (): Promise<DbStats> => ipcRenderer.invoke('agent:stats'),
   usageAnalytics: (rangeDays: UsageAnalyticsRangeDays): Promise<UsageAnalytics> =>
     ipcRenderer.invoke('agent:usageAnalytics', rangeDays),
+  agentQuotas: (): Promise<AgentQuota[]> => ipcRenderer.invoke('agent:quotas'),
   usageCredits: (rangeDays: UsageAnalyticsRangeDays): Promise<UsageAnalytics> =>
     ipcRenderer.invoke('agent:usageCredits', rangeDays),
   llmPerformanceHistory: (): Promise<LlmPerformanceHistory> =>
@@ -294,6 +297,19 @@ const api = {
   steer: (request: AgentSteerRequest): Promise<AgentSteerResult> => ipcRenderer.invoke('agent:steer', request),
   stopBackgroundTask: (request: { runId: string; taskId: string }): Promise<BackgroundTaskStopResult> => ipcRenderer.invoke('agent:stopBackgroundTask', request),
   ...eventApi,
+  editorList: (id: string): Promise<EditorArtifact[]> => ipcRenderer.invoke('editor:list', id),
+  editorCreate: (id: string, kind: EditorKind, title: string): Promise<EditorArtifact> =>
+    ipcRenderer.invoke('editor:create', id, kind, title),
+  editorShow: (id: string, editorId: string, token: string, bounds: ArtifactBounds): Promise<void> =>
+    ipcRenderer.invoke('editor:show', id, editorId, token, bounds),
+  artifactList: (id: string): Promise<ArtifactVersion[]> => ipcRenderer.invoke('artifact:list', id),
+  artifactAdd: (id: string, path?: string): Promise<ArtifactVersion | null> => ipcRenderer.invoke('artifact:add', id, path),
+  artifactRead: (ref: ArtifactRef): Promise<string> => ipcRenderer.invoke('artifact:read', ref),
+  artifactCapture: (ref: ArtifactRef, size: ArtifactSize): Promise<ArtifactCapture> => ipcRenderer.invoke('artifact:capture', ref, size),
+  artifactShow: (ref: ArtifactRef, token: string, bounds: ArtifactBounds): Promise<void> =>
+    ipcRenderer.invoke('artifact:show', ref, token, bounds),
+  artifactMove: (token: string, bounds: ArtifactBounds): Promise<void> => ipcRenderer.invoke('artifact:move', token, bounds),
+  artifactHide: (token: string, temporary?: boolean): Promise<void> => ipcRenderer.invoke('artifact:hide', token, temporary),
   ...remoteApi,
   ...runTracesApi,
   ...backgroundServiceApi,

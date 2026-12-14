@@ -25,6 +25,16 @@ import { runStructuralTransition } from './structural-motion'
 import { ipcErrorMessage } from './constants/ipc-error-copy'
 import { animatePaneChange, cancelPaneMotion } from './pane-motion'
 
+// Sidebar order the user reads the app in: a switch travels the way the reader moves.
+const VIEW_ORDER: readonly AppView[] = ['chat', 'conversation', 'analytics', 'quota', 'machines', 'meta-prompts', 'remote']
+
+function viewDirection(from: AppView, to: AppView): 1 | -1 {
+  const fromIndex = VIEW_ORDER.indexOf(from)
+  const toIndex = VIEW_ORDER.indexOf(to)
+  if (fromIndex < 0 || toIndex < 0) return 1
+  return toIndex >= fromIndex ? 1 : -1
+}
+
 export function useAppView(context: AppViewContext) {
   const { setTheme, setShowSkills, setShowMcp, refreshProviderCatalogs,
     view, viewRef, setView, cwd, setCwd, activeSessionId, selectSessionId, session, integrations, sessionLoading, composerSubmitting,
@@ -122,7 +132,7 @@ export function useAppView(context: AppViewContext) {
     setRemoteWorkspaceDirty(false)
     if (next !== view && next !== 'meta-prompts' && view !== 'meta-prompts') sessionNavigationSeqRef.current += 1
     cancelPaneMotion()
-    runStructuralTransition('page', () => setView(next))
+    runStructuralTransition('page', () => setView(next), { direction: viewDirection(view, next) })
     if (next === 'analytics') integrations.loadAnalytics()
     return true
   }

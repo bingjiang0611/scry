@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { BackgroundTaskStopResult, BackgroundWork } from '@shared/background-work'
 import { BACKGROUND_WORK_COPY as copy } from '../constants/copy'
 import { useFlipList } from '../hooks/useFlipList'
+import { useBrowserLayoutEffect } from '../hooks/usePresence'
+import { MOTION } from '../motion'
+import { animateFromOrigin, takeOrigin } from '../shared-element'
 import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
 import './background-work.css'
@@ -24,6 +27,11 @@ export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window
   const [results, setResults] = useState<Record<string, BackgroundTaskStopResult | { status: 'sending'; message: string }>>({})
   const taskListRef = useRef<HTMLElement>(null)
   useFlipList(taskListRef, work.tasks)
+  // Opened from a notice: the panel grows out of that notice's box, so the click and the
+  // surface are one move. A panel opened any other way keeps its ordinary entrance.
+  useBrowserLayoutEffect(() => {
+    animateFromOrigin(taskListRef.current, takeOrigin('background-panel'), { duration: MOTION.durationMd })
+  }, [])
   useEffect(() => {
     if (work.phase === 'inactive' || work.tasks.length === 0) return
     const timer = window.setInterval(() => setNow(Date.now()), 10_000)

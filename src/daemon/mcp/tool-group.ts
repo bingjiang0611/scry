@@ -38,10 +38,11 @@ export interface ToolGroupLimits {
  * Who the endpoint resolved the calling credential to. The identity itself is A's shared type;
  * the endpoint adds the Provider it resolved, because a credential names one Provider session.
  */
-export type AgentCallerIdentity = SharedAgentCallerIdentity & { providerId: ProviderId }
+export type AgentCallerIdentity = SharedAgentCallerIdentity & { providerId: ProviderId; appSessionKey?: string }
 
 export interface ToolCallContext {
   caller: AgentCallerIdentity
+  granted?: readonly ToolGroupId[]
   group: ToolGroupId
   /** Which of the group's own tools this call is; the endpoint resolved it from the request. */
   tool: string

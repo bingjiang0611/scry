@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { disclosureIsLong } from './Disclosure'
 import { useOpenPresence } from '../hooks/usePresence'
 
-import Markdown from './MarkdownImpl'
+import { StreamingAnswer } from '../streaming/StreamingAnswer'
 import { Icon } from './primitives/Icon'
 import type { TraceEvent } from '@shared/trace'
 
@@ -91,7 +91,7 @@ export function ThinkingBlock({ text, streaming = false }: { text: string; strea
       </summary>
       {presence.present && <div className="think-text md" aria-hidden={!open || undefined}
         ref={node => { content.current = node; presence.ref(node); if (node) node.inert = !open }}>
-        <Markdown streaming={streaming}>{text}</Markdown>
+        <StreamingAnswer text={text} active={streaming} announce={false} />
       </div>}
     </details>
   )

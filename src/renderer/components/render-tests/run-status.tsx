@@ -28,8 +28,10 @@ describe('ChatView 运行状态条（busy 时显式状态，不藏 placeholder �
     expect(html).toContain('停止')
   })
 
-  it('回答出现前占位，出现后不再在正文下方重复显示运行中占位', () => {
-    expect(renderWelcome({ turns: [runningTurn], busy: true })).toContain('class="skeleton" aria-hidden="true"')
+  it('回答出现前不重复显示运行中占位，出现后也不在正文下方插入第二处占位', () => {
+    const waiting = renderWelcome({ turns: [runningTurn], busy: true })
+    expect(waiting).not.toContain('class="skeleton"')
+    expect(waiting).toContain('运行中')
     const streaming: Turn = {
       ...runningTurn,
       items: [...runningTurn.items, { id: 'ev-text', ts: '', runId: runningTurn.runId, kind: 'model', stage: 'text', text: '先读取登录模块。' }]

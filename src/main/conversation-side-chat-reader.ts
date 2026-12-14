@@ -1,5 +1,6 @@
 import { conversationItemKey } from '../shared/conversation'
-import { readSideChatManifestItems, readSideChatMessagePage, SIDE_CHAT_PART_BYTES, type SideChatSnapshotDescriptor } from './conversation-side-chat-manifest'
+import { readSideChatManifestItems, readSideChatMessagePage, SIDE_CHAT_PART_BYTES } from './conversation-side-chat-manifest'
+import { type SideChatSnapshotDescriptor } from './conversation-side-chat-schema'
 import type { HistoryReaderEntry, HistoryReaderSource } from './conversation-history-reader'
 
 const entryOf = (item: Awaited<ReturnType<typeof readSideChatManifestItems>>[number]): HistoryReaderEntry => ({

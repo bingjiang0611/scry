@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useEntrance } from '../hooks/useEntrance'
 import { usePresence, flushPresenceExits, type PresenceCloseReason } from '../hooks/usePresence'
 import { MOTION } from '../motion'
+import { originOf, originTransform, type MotionOrigin } from '../shared-element'
 
 type ModalEntry = { element: HTMLElement; active: boolean; requestClose: (reason: PresenceCloseReason) => void }
 const activeModals: ModalEntry[] = []
@@ -25,6 +26,7 @@ export function ModalFrame({
   onClose,
   closeDisabled = false,
   canClose,
+  origin,
   children
 }: {
   labelledBy: string
@@ -33,6 +35,8 @@ export function ModalFrame({
   onClose: (reason: PresenceCloseReason) => void
   closeDisabled?: boolean
   canClose?: (reason: PresenceCloseReason) => boolean
+  /** Box the dialog grows out of. Absent: the element that held focus when it opened. */
+  origin?: MotionOrigin | null
   children: ReactNode
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -43,6 +47,18 @@ export function ModalFrame({
   const canCloseRef = useRef(canClose)
   disabledRef.current = closeDisabled
   canCloseRef.current = canClose
+  // Read during render, while focus is still on whatever opened the dialog. Rendering is
+  // the last moment before the focus trap moves to the dialog's first control.
+  const originRef = useRef<MotionOrigin | null | undefined>(origin)
+  if (originRef.current === undefined) {
+    originRef.current = typeof document === 'undefined' ? null : originOf(document.activeElement)
+  }
+  const sharedOrigin = originRef.current
+  // One entrance owner: the dialog start frame comes from `useEntrance`, which only swaps
+  // its first transform for the box the dialog grew out of.
+  const startAtOrigin = useCallback(
+    () => originTransform(dialogRef.current, sharedOrigin, origin === undefined ? 'auto' : 'explicit'),
+    [sharedOrigin, origin])
   const presence = usePresence({
     onClose,
     exitMs: MOTION.durationExitSm,
@@ -56,7 +72,7 @@ export function ModalFrame({
     if (!disabledRef.current && canCloseRef.current?.(reason) !== false) presence.requestClose(reason)
   }, [presence.requestClose])
 
-  useEntrance(dialogRef, presence.state === 'enter', 'panel')
+  useEntrance(dialogRef, presence.state === 'enter', 'panel', startAtOrigin)
 
   useEffect(() => {
     const dialog = dialogRef.current

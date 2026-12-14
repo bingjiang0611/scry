@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import type { ProviderRunRequest } from './types'
 import type { ProviderId } from '../../shared/provider'
+import { emitMarkdownStream, isMarkdownStreamPrompt } from './smoke-paced-stream'
 
 export interface SmokeScenarioContext {
   providerId: ProviderId
@@ -25,6 +26,11 @@ export async function runSmokePromptScenarios(ctx: SmokeScenarioContext): Promis
     if (!request.prompt.startsWith('native composer complete ') && !isStopped()) {
       await new Promise<void>(resolve => questionSignal.addEventListener('abort', () => resolve(), { once: true }))
     }
+  }
+  // Runs before any tool event: for these 600 ms the turn has shown nothing, which is
+  // exactly the state the wait figure is drawn in.
+  if (isMarkdownStreamPrompt(request.prompt)) {
+    await emitMarkdownStream({ runId: request.runId, emit: request.emit, stopped: isStopped })
   }
   if (request.prompt === 'dock badge question smoke' || request.prompt === 'remote provider failure smoke') {
     request.emit({ id: `${request.runId}:assistant`, runId: request.runId, ts: new Date().toISOString(),

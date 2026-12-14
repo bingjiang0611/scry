@@ -90,6 +90,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   let userDataAuthority: EventSink | undefined
   const injection = await createDaemonInjection(
     sessionAuthorityFrom({ orchestration: () => orchestrationAuthority, runs: () => pipeline.runs, requestRunStop: (runId) => requestRunStop(runId) }),
+    options.userDataDir,
     log
   )
   const providers = createDaemonProviderRuntime({
