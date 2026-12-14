@@ -331,7 +331,9 @@ export function isolatedOpenCodeChildEnv(
   authContent: string,
   serverPassword: string,
   sessionDatabasePath?: string,
-  projectRoot?: string
+  projectRoot?: string,
+  cacheRoot?: string,
+  sharedConfigDir?: string
 ): NodeJS.ProcessEnv {
   const inherited = Object.fromEntries(
     Object.entries(sourceEnv).filter(
@@ -349,14 +351,14 @@ export function isolatedOpenCodeChildEnv(
     XDG_CONFIG_HOME: join(root, 'xdg-config'),
     XDG_DATA_HOME: join(root, 'data'),
     XDG_STATE_HOME: join(root, 'state'),
-    XDG_CACHE_HOME: join(root, 'cache'),
+    XDG_CACHE_HOME: cacheRoot ?? join(root, 'cache'),
     XDG_RUNTIME_DIR: join(root, 'runtime'),
     XDG_CONFIG_DIRS: join(root, 'config-dirs'),
     XDG_DATA_DIRS: join(root, 'data-dirs'),
     OPENCODE_TEST_HOME: root,
     OPENCODE_TEST_MANAGED_CONFIG_DIR: join(root, 'managed'),
     OPENCODE_CONFIG: configPath,
-    OPENCODE_CONFIG_DIR: configDir,
+    OPENCODE_CONFIG_DIR: sharedConfigDir ?? configDir,
     OPENCODE_CONFIG_CONTENT: '{}',
     OPENCODE_AUTH_CONTENT: authContent,
     OPENCODE_DB: sessionDatabasePath ?? join(root, 'data', 'opencode.db'),
@@ -380,6 +382,31 @@ async function ensurePrivateOpenCodeDirectory(path: string): Promise<void> {
   if (!after.isDirectory() || (after.mode & 0o777) !== 0o700 || (uid !== undefined && after.uid !== uid)) {
     throw new Error(`OpenCode session state 目录权限不安全：${path}`)
   }
+}
+
+/**
+ * The model catalog and downloaded helpers are public, workspace-independent data. One fresh copy
+ * per conversation means every new server re-downloads several megabytes before it can answer;
+ * the cache therefore lives with the session state instead of inside the throwaway home.
+ */
+export async function openCodeSessionCache(stateRoot: string): Promise<string> {
+  if (!isAbsolute(stateRoot)) throw new Error('OpenCode session state 根目录必须使用绝对路径')
+  const cache = join(stateRoot, 'cache')
+  await ensurePrivateOpenCodeDirectory(cache)
+  return cache
+}
+
+/**
+ * OpenCode installs the plugin and provider packages it needs into its config directory. That
+ * directory is derived from HOME, so a throwaway home re-installs them for every conversation,
+ * which dominated start-up. The install target is shared per state root; the configuration file
+ * that carries one conversation's endpoint and credential stays in the per-run private root.
+ */
+export async function openCodeSessionInstallDir(stateRoot: string): Promise<string> {
+  if (!isAbsolute(stateRoot)) throw new Error('OpenCode session state 根目录必须使用绝对路径')
+  const install = join(stateRoot, 'install')
+  await ensurePrivateOpenCodeDirectory(install)
+  return install
 }
 
 export async function openCodeSessionDatabase(stateRoot: string, cwd: string): Promise<string> {
@@ -1114,6 +1141,12 @@ export class OpenCodeServerManager {
     const sessionDatabasePath = this.sessionStateRoot
       ? await openCodeSessionDatabase(this.sessionStateRoot, cwd)
       : undefined
+    const sessionCacheRoot = this.sessionStateRoot
+      ? await openCodeSessionCache(this.sessionStateRoot)
+      : undefined
+    const sessionInstallDir = this.sessionStateRoot
+      ? await openCodeSessionInstallDir(this.sessionStateRoot)
+      : undefined
     if (generation !== this.startGeneration) throw new Error('OpenCode server 启动已取消')
     this.hookConfigDir = await mkdtemp(join(tmpdir(), 'scry-opencode-'))
     let isolatedConfigPath: string
@@ -1162,7 +1195,9 @@ export class OpenCodeServerManager {
         isolatedAuthContent,
         serverPassword,
         sessionDatabasePath,
-        cwd
+        cwd,
+        sessionCacheRoot,
+        sessionInstallDir
       ),
       stdio: ['pipe', 'pipe', 'pipe']
     })

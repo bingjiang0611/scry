@@ -41,6 +41,8 @@ import {
   openCodeHookObserverSource,
   openCodeHookTraceCursor,
   openCodeSessionDatabase,
+  openCodeSessionCache,
+  openCodeSessionInstallDir,
   openCodeSafeConfig,
   openCodeServerAuthorization,
   persistOpenCodeMcpAuth,
@@ -370,6 +372,34 @@ describe('OpenCode provider adapter', () => {
       await rm(database)
       await symlink(outsideDatabase, database)
       await expect(openCodeSessionDatabase(stateRoot, repo)).rejects.toThrow(/符号链接|symlink/i)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the model catalog cache outside the per-conversation home so a new server reuses it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'scry-opencode-cache-'))
+    const stateRoot = join(root, 'provider-state', 'opencode-v1')
+    try {
+      const cache = await openCodeSessionCache(stateRoot)
+      expect((await stat(cache)).mode & 0o777).toBe(0o700)
+      expect(await openCodeSessionCache(stateRoot)).toBe(cache)
+
+      const env = isolatedOpenCodeChildEnv(
+        { HOME: '/outside/home', PATH: '/usr/bin' },
+        '/isolated', '/isolated/safe-config.json', '/isolated/config', '{}', 'random-password', undefined, undefined, cache
+      )
+      expect(env.XDG_CACHE_HOME).toBe(cache)
+
+      const install = await openCodeSessionInstallDir(stateRoot)
+      expect((await stat(install)).mode & 0o777).toBe(0o700)
+      const shared = isolatedOpenCodeChildEnv(
+        { HOME: '/outside/home', PATH: '/usr/bin' },
+        '/isolated', '/isolated/safe-config.json', '/isolated/config', '{}', 'random-password',
+        undefined, undefined, cache, install
+      )
+      expect(shared.OPENCODE_CONFIG_DIR).toBe(install)
+      expect(shared.OPENCODE_CONFIG).toBe('/isolated/safe-config.json')
     } finally {
       await rm(root, { recursive: true, force: true })
     }
