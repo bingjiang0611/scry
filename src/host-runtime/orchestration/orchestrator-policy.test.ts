@@ -94,7 +94,12 @@ describe('P4-0 transition tables & effect policy', () => {
     expect(() => getEffectPolicy('catalog.scan' as never)).toThrow(
       expect.objectContaining({ code: 'orchestration_invalid_effect_kind' })
     )
-    expect(getEffectPolicy('legacy.mirror').policy).toBe('replayable')
+    // `legacy.mirror` had no producer either: dispatch is the outbox's job and the mirror is a
+    // downstream writer, not an effect. A row left in an old database is handled by the recovery path
+    // below, which fails every unknown kind by name.
+    expect(() => getEffectPolicy('legacy.mirror' as never)).toThrow(
+      expect.objectContaining({ code: 'orchestration_invalid_effect_kind' })
+    )
     expect(() => getEffectPolicy('unknown.kind' as never)).toThrow(
       expect.objectContaining({ code: 'orchestration_invalid_effect_kind' })
     )

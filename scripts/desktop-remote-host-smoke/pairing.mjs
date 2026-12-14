@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { decodeInvitation, RUN_PROTOCOL_VERSION, tlsRequest } from './harness.mjs'
 
@@ -116,6 +116,5 @@ export async function pairDevice({ evaluate, transport, temp, userDataDir, works
   const projects = await tlsRequest(transport, invitation.runPort, invitation.anchorPEM, deviceCertPEM, identity.keyPEM, { op: 'projects' })
   assert.ok(projects.projects.some(project => project.path === canonicalCustom), 'selected project must be offered through the production catalog')
   assert.deepEqual(await evaluate('window.scry.activeRuns()'), [], 'selecting a directory must not start an Agent')
-  assert.equal(existsSync(join(canonicalCustom, '.scry')), false, 'selection must not create a turn record')
   return { invitation, identity, localGrant, deviceCertPEM, info, canonicalCustom, logId: snapshot.logId }
 }

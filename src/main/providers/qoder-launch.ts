@@ -8,6 +8,7 @@ import { authorizedMcpServers } from '../mcp-config'
 import { captureProcessIdentity, signalProcessTreeWithIdentity, type ProcessIdentity } from '../process-diagnostics'
 import { writePrivateMcpConfig, type PrivateMcpConfig } from './private-mcp-config'
 import type { AuthorizedMcpExecution } from './types'
+import type { OrchestrationInjection } from './orchestration-injection'
 
 export function heldPrompt(): { stream: AsyncIterable<never>; release: () => void } {
   let release = (): void => {}
@@ -117,20 +118,43 @@ export interface QoderMcpLaunch {
  * The authorized MCP servers for one Qoder launch, kept off the CLI argv. The SDK
  * would serialize them into `--mcp-config <json>`; qodercli reads a value that does
  * not start with `{` as a file path (`resolveMcpConfigEntry`, 1.1.11 and 1.1.92), so
- * they go to a private file instead. The SDK's `buildCliMcpServers` passes a config
- * through unchanged unless it has `tools`, which it rewrites into `toolOverrides` and
- * `--settings` permission rules; Scry cannot reproduce that exactly, so such a launch
- * keeps the SDK's inline form, and its argv exposure, rather than change behaviour.
+ * they go to a private file instead.
+ *
+ * W32-B closed the last inline route. The SDK's `buildCliMcpServers` passes a config
+ * through unchanged unless it has `tools`, which it rewrites into `toolOverrides` plus
+ * `--settings` permission rules. Scry cannot reproduce that rewrite exactly, and the
+ * only remaining way to keep it was the inline argv form, where the same config's
+ * headers land on a command line every local user can read. Such a launch is now
+ * refused with the server named, instead of leaking or silently changing which tools
+ * load.
  */
-export function qoderMcpLaunch(execution?: AuthorizedMcpExecution): QoderMcpLaunch {
-  const servers = authorizedMcpServers(execution)
-  if (Object.values(servers).some((config) => Object.hasOwn(config, 'tools'))) {
-    return { options: { mcpServers: servers }, dispose: () => {} }
+export function qoderMcpLaunch(execution?: AuthorizedMcpExecution, orchestration?: OrchestrationInjection): QoderMcpLaunch {
+  const servers = {
+    ...authorizedMcpServers(execution),
+    ...(orchestration ? (orchestration.configFragment().mcp as Record<string, Record<string, unknown>>) : {})
+  }
+  const withTools = Object.entries(servers).find(([, config]) => Object.hasOwn(config, 'tools'))
+  if (withTools) {
+    throw new Error(`MCP 服务 ${withTools[0]} 的 tools 配置需要 SDK 重写工具覆盖与权限规则，Scry 不能如实放进命令行；请移除 tools 后重试`)
   }
   const file = writePrivateMcpConfig(servers)
   return file
     ? { options: { mcpServers: {}, extraArgs: file.extraArgs }, dispose: file.dispose }
     : { options: { mcpServers: {} }, dispose: () => {} }
+}
+
+/**
+ * Qoder SDK mode disables the cross-agent compatibility directory by default. Enable discovery only;
+ * Qoder's native folder trust still gates project skills.
+ *
+ * A2: an accepted "本次会话允许" rule rides the same allow list Claude uses, so a recreated process
+ * starts with the rules the user already granted instead of asking again.
+ */
+export function qoderSettings(sessionAllowRules: readonly string[] = []): Record<string, unknown> {
+  return {
+    skills: { loadFromAgentsDirectory: true },
+    ...(sessionAllowRules.length > 0 ? { permissions: { allow: [...sessionAllowRules] } } : {})
+  }
 }
 
 /** The exact CLI entry the SDK launches; identity checks must hash this same path. */
@@ -146,7 +170,9 @@ export function qoderOptions(
   onExit?: (code: number | null, signal: NodeJS.Signals | null) => void,
   permissionMode: AgentPermissionMode = 'default',
   mcp: QoderMcpLaunch['options'] = { mcpServers: {} },
-  stderrTail?: QoderStderrTail
+  stderrTail?: QoderStderrTail,
+  /** A2: rules the user accepted for this session earlier; re-sent with the launch. */
+  sessionAllowRules: readonly string[] = []
 ): Record<string, unknown> {
   const executable = qoderExecutable()
   if (!executable) throw new Error('Qoder CLI 未找到')
@@ -174,9 +200,7 @@ export function qoderOptions(
     includePartialMessages: true,
     includeHookEvents: true,
     settingSources: ['user', 'project', 'local'],
-    // Qoder SDK mode disables the cross-agent compatibility directory by default.
-    // Enable discovery only; Qoder's native folder trust still gates project skills.
-    settings: { skills: { loadFromAgentsDirectory: true } },
+    settings: qoderSettings(sessionAllowRules),
     // Qoder must never discover MCP implicitly. Scry injects only the exact
     // fingerprinted configs that passed Scry's Guard and execution checks.
     strictMcpConfig: true,

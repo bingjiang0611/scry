@@ -472,7 +472,7 @@ describe('P4-0 pure orchestrator decide()', () => {
     for (const [step, payload] of [
       ['session_bound', { runId: 'remote-run-20', step: 'session_bound' as const, nativeSessionId: 'ps-1' }],
       ['finalized', { runId: 'remote-run-20', step: 'finalized' as const, outputSeq: 1 }],
-      ['content_gap', { runId: 'remote-run-20', step: 'content_gap' as const, gapReason: 'output_capture_failed' as const }]
+      ['content_gap', { runId: 'remote-run-20', step: 'content_gap' as const, reason: 'output_capture_failed' }]
     ] as const) {
       const res = decide(
         {

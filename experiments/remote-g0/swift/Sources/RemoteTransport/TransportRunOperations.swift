@@ -87,7 +87,7 @@ extension G0Transport {
   // Submit a durable run intent (recorded != executed). `detail` is the routing
   // JSON { cwd, providerId, agentProfileId?, prompt }. Returns the host-assigned
   // runId; the device polls the ledger for the real lifecycle.
-  public static func relayRunSubmit(endpoint: RelayEndpoint, identity: G0ProbeIdentity, intentId: String, detail: String) async throws -> RunSubmitOutcome {
+  public static func relayRunSubmit(endpoint: RelayEndpoint, identity: G0ProbeIdentity, intentId: String, detail: String, mode: String? = nil) async throws -> RunSubmitOutcome {
     let fences = SubmissionFence.shared
     let response: RunResponse
     do {
@@ -95,7 +95,7 @@ extension G0Transport {
         let (state, host) = try await subscription(endpoint: endpoint, identity: identity)
         return try await state.observe(endpoint: endpoint, identity: identity, hostId: host).cursor.logId
       }
-      let request = try JSONEncoder().encode(RunSubmitRequest(intentId: intentId, detail: detail, knownLogId: reservation.logId))
+      let request = try JSONEncoder().encode(RunSubmitRequest(intentId: intentId, detail: detail, knownLogId: reservation.logId, mode: mode))
       do {
         response = try decodeRun(await exchangeRelay(endpoint: endpoint, mode: "run", identity: identity,
           request: request, replayable: false), expectedTarget: endpoint.executionTarget)

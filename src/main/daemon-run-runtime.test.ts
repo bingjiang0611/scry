@@ -30,9 +30,10 @@ function fixture(frames: {
   const traceRequests: Record<string, unknown>[] = []
   const answerRequests: Record<string, unknown>[] = []
   const stopRequests: Record<string, unknown>[] = []
+  const submitRequests: Record<string, unknown>[] = []
   let traceCall = 0
   const request = async (payload: Record<string, unknown>): Promise<unknown> => {
-    if (payload.op === 'submit') return { runId: RUN, status: 'recorded' }
+    if (payload.op === 'submit') { submitRequests.push(payload); return { runId: RUN, status: 'recorded' } }
     if (payload.op === 'desktop') {
       traceRequests.push(payload)
       return { desktop: frames.trace[traceCall++] ?? { kind: 'trace', run: null } }
@@ -57,7 +58,7 @@ function fixture(frames: {
     send: (channel, payload) => sent.push({ channel, payload }),
     bridge
   })
-  return { runtime, sent, traceRequests, answerRequests, stopRequests }
+  return { runtime, sent, traceRequests, answerRequests, stopRequests, submitRequests }
 }
 
 async function start(runtime: DaemonRunRuntime, canonical = RUN, other?: string) {
@@ -292,5 +293,28 @@ describe('daemon run runtime (the App view is fed by the daemon, not a local pip
     expect(onWarn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ reason: 'daemon_device_not_authorized' }))
     expect(runtime.runView(RUN)).toBeNull()
     expect(deliveredEvents(sent)).toEqual([])
+  })
+})
+
+// D2: the App's dispatch choice reaches the wire. Without it the host always took the immediate
+// branch, so a message the user sent while the session was busy was refused instead of queued.
+describe('D2: the App states how the message reaches the session', () => {
+  it('carries the queue mode on the submit frame', async () => {
+    const { runtime, submitRequests } = fixture({ trace: [] })
+    const receipt = runtime.start({ intentId: 'i-1', detail: '{}', context: CONTEXT, dispatchMode: 'queue' })
+    await vi.waitFor(() => expect(runtime.isTracking(RUN)).toBe(true), { interval: 1 })
+    await announceRun(runtime, RUN, { scryRunId: RUN })
+    await receipt
+    expect(submitRequests).toHaveLength(1)
+    expect(submitRequests[0]).toMatchObject({ op: 'submit', mode: 'queue' })
+  })
+
+  it('leaves a plain send without a mode field', async () => {
+    const { runtime, submitRequests } = fixture({ trace: [] })
+    const receipt = runtime.start({ intentId: 'i-1', detail: '{}', context: CONTEXT })
+    await vi.waitFor(() => expect(runtime.isTracking(RUN)).toBe(true), { interval: 1 })
+    await announceRun(runtime, RUN, { scryRunId: RUN })
+    await receipt
+    expect(submitRequests[0]).not.toHaveProperty('mode')
   })
 })

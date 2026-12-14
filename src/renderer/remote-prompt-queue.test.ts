@@ -12,12 +12,11 @@ describe('remote prompt queue', () => {
     const otherSession = remoteQueueKey('mac2/other/session', 'claude')
     const otherHost = remoteQueueKey('mac3/project/session', 'pi')
     const image = { kind: 'image' as const, name: 'queued.png', mimeType: 'image/png' as const, dataBase64: 'aQ==', size: 1 }
-    store.enqueue(key, 'mac2', { ...request, attachments: [image] }, 'unknown-intent')
+    store.enqueue(key, 'mac2', { ...request, attachments: [image] })
     store.enqueue(otherSession, 'mac2', { ...request, prompt: 'other session' })
     store.enqueue(otherHost, 'mac3', request)
     const original = structuredClone(store.get(key).prompts)
     store.pauseConnection('mac2')
-    store.settle(key, 'unknown-intent')
     expect(store.claim(key)).toBeUndefined()
     expect(store.claim(otherSession)).toBeUndefined()
     expect(store.get(key).prompts).toEqual(original)
@@ -27,16 +26,23 @@ describe('remote prompt queue', () => {
     expect(store.claim(otherSession)).toBeUndefined()
   })
 
-  it('waits for the exact receipt to reach a confirmed terminal state, then submits once', () => {
+  it('sends a held draft in the host queue mode so the busy session never keeps its own queue', () => {
     const store = new RemotePromptQueueStore()
-    store.enqueue(key, 'mac2', request, 'running')
-    expect(store.claim(key)).toBeUndefined()
-    store.settle(key, 'another-run')
-    expect(store.claim(key)).toBeUndefined()
-    store.settle(key, 'running')
-    expect(store.claim(key)?.submission).toEqual(request)
-    expect(store.claim(key)).toBeUndefined()
+    store.enqueue(key, 'mac2', request)
+    expect(store.claim(key)?.submission).toEqual({ ...request, mode: 'queue' })
   })
+
+  it('does not let an acknowledged draft hold back the next one', () => {
+    const store = new RemotePromptQueueStore()
+    store.enqueue(key, 'mac2', request)
+    store.enqueue(key, 'mac2', { ...request, prompt: 'second' })
+    store.claim(key)
+    store.submitted(key, receipt)
+    // The host accepted the first entry and orders the rest itself; a local receipt gate would make the
+    // device's queue disagree with the Mac's.
+    expect(store.claim(key)?.text).toBe('second')
+  })
+
   it('retains image attachments while queued and copies them into the display entry', () => {
     const store = new RemotePromptQueueStore()
     const image = { kind: 'image' as const, name: 'queued.png', mimeType: 'image/png' as const, dataBase64: 'aQ==', size: 1 }
@@ -44,16 +50,13 @@ describe('remote prompt queue', () => {
     expect(store.get(key).prompts[0]).toMatchObject({ text: '', attachments: [image], submission: { attachments: [image] } })
   })
 
-  it('rebinds remaining entries to the newly submitted receipt', () => {
+  it('drops the claimed draft once the host receipts it and keeps the untouched one', () => {
     const store = new RemotePromptQueueStore()
-    store.enqueue(key, 'mac2', request, 'running')
-    store.enqueue(key, 'mac2', { ...request, prompt: 'second' }, 'running')
-    store.settle(key, 'running')
+    store.enqueue(key, 'mac2', request)
+    store.enqueue(key, 'mac2', { ...request, prompt: 'second' })
     store.claim(key)
     store.submitted(key, receipt)
     expect(store.get(key).prompts.map(prompt => prompt.text)).toEqual(['second'])
-    expect(store.claim(key)).toBeUndefined()
-    store.settle(key, receipt.intentId)
     expect(store.claim(key)?.text).toBe('second')
   })
   it('keeps unknown writes and throwing submissions paused without automatic or manual resend', () => {
@@ -68,9 +71,8 @@ describe('remote prompt queue', () => {
   })
   it('pauses on disconnect and requires explicit continuation after terminal confirmation', () => {
     const store = new RemotePromptQueueStore()
-    store.enqueue(key, 'mac2', request, 'running')
+    store.enqueue(key, 'mac2', request)
     store.pause(key)
-    store.settle(key, 'running')
     expect(store.claim(key)).toBeUndefined()
     store.resume(key)
     expect(store.claim(key)?.text).toBe(request.prompt)
@@ -78,11 +80,10 @@ describe('remote prompt queue', () => {
   it('migrates new-session queues with the adopted native session without losing model controls', () => {
     const store = new RemotePromptQueueStore()
     const destination = remoteQueueKey('mac2/project/native', 'pi')
-    store.enqueue(key, 'mac2', request, 'running')
+    store.enqueue(key, 'mac2', request)
     store.migrate(key, destination, 'native')
     expect(store.get(key).prompts).toEqual([])
-    store.settle(destination, 'running')
-    expect(store.claim(destination)?.submission).toEqual({ ...request, context: { ...request.context, externalSessionId: 'native' } })
+    expect(store.claim(destination)?.submission).toEqual({ ...request, mode: 'queue', context: { ...request.context, externalSessionId: 'native' } })
   })
   it('isolates hosts, sessions and profiles; archive cancels only the chosen session', () => {
     const store = new RemotePromptQueueStore()
@@ -105,11 +106,10 @@ describe('remote prompt queue', () => {
   it('pauses background queues on disconnect without resuming them on reconnect', () => {
     const store = new RemotePromptQueueStore()
     const other = remoteQueueKey('other', 'pi')
-    store.enqueue(key, 'mac2', request, 'running')
+    store.enqueue(key, 'mac2', request)
     store.enqueue(other, 'mac3', request)
     store.pauseDisconnected(new Set(['mac3']))
     store.pauseDisconnected(new Set(['mac2', 'mac3']))
-    store.settle(key, 'running')
     expect(store.claim(key)).toBeUndefined()
     expect(store.claim(other)?.text).toBe(request.prompt)
     store.resume(key)
@@ -134,7 +134,6 @@ describe('remote prompt queue', () => {
     store.submitted(key, receipt)
 
     expect(store.get(key).prompts.map(prompt => prompt.messageId)).toEqual([editing])
-    store.settle(key, receipt.intentId)
     expect(store.claim(key)?.messageId).toBe(editing)
   })
 

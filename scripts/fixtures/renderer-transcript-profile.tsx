@@ -55,6 +55,10 @@ if (new URLSearchParams(location.search).has('app')) {
   const listeners = new Set<(events: TraceEvent[]) => void>()
   const noopSubscribe = () => noop
   Object.defineProperty(window, 'scry', { value: {
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
     setLegacyDiffPreviewDemand: async () => true,
     workspaceSelection: unavailableWorkspaceSelection,
     activeRun: async () => null, activeRuns: async () => [],

@@ -93,7 +93,7 @@ export function ClientPairForm({ onPaired }: { onPaired: (id: string) => Promise
         <label>{copy.sshPort}<input value={port} onChange={(event) => setPort(event.target.value)} inputMode="numeric" required /></label>
       </div>
       <label>{copy.invitationString}<textarea value={invitation} onChange={(event) => setInvitation(event.target.value)} rows={4} spellCheck={false} required /></label>
-      {action.error && <p className="desktop-remote__error" role="alert">{action.error.text}
+      {action.error && <p className="desktop-remote__error motion-grow" role="alert">{action.error.text}
         <Button size="sm" onClick={action.retry}>{copy.retry}</Button></p>}
       {!pairing ? <button type="button" onClick={() => { if (!busy) pair() }} aria-busy={action.pending === 'pair'} aria-disabled={busy}
         disabled={!busy && (!username.trim() || !hostname.trim() || !invitation.trim())}><BusyLabel busy={action.showBusy && action.pending === 'pair'}>{copy.pair}</BusyLabel></button> : (
@@ -152,8 +152,8 @@ export function RemoteHostPanel(): JSX.Element {
       <b>{copy.desktop}</b>
       <span className={`remote-access-status ${enabled ? 'is-ready' : ''}`}>{enabled === null ? error ? copy.status.unknown : copy.loadingDesktopStatus : enabled ? copy.enabled : copy.disabled}</span>
     </div>
-    {error && <p className="desktop-remote__error" role="alert">{error}</p>}
-    {hostAction.error && <p className="desktop-remote__error" role="alert">{hostAction.error.text}
+    {error && <p className="desktop-remote__error motion-grow" role="alert">{error}</p>}
+    {hostAction.error && <p className="desktop-remote__error motion-grow" role="alert">{hostAction.error.text}
       <Button size="sm" onClick={hostAction.retry}>{copy.retry}</Button></p>}
     {enabled !== null && <div className="remote-access-actions">
       <Button onClick={() => { if (!busy) run('invite', async () => setInvite(await window.scry.remoteDesktopHostInvite())) }}
@@ -166,7 +166,7 @@ export function RemoteHostPanel(): JSX.Element {
     {enabled && invite && <ModalFrame labelledBy={titleId} className="hosts-add-modal" onClose={() => setInvite(null)}>
       <div className="modal-head"><b id={titleId}>{copy.sshInvite}</b><ModalCloseButton aria-label={copy.closeInvite} onClick={() => requestModalClose()} /></div>
       <div className="modal-body"><p className="hosts-muted">{copy.sshInviteEffect}</p><div className="desktop-remote__invite"><code>{invite}</code></div>
-        {error && <p className="desktop-remote__error" role="alert">{error}</p>}
+        {error && <p className="desktop-remote__error motion-grow" role="alert">{error}</p>}
         <div className="hosts-address-actions"><Button onClick={() => requestModalClose()}>{copy.close}</Button><Button variant="primary" onClick={() => inviteCopy.copy(invite)}><Icon name={inviteCopy.status.state === 'copied' ? 'check' : 'copy'} />{copy.copyInvite}</Button></div>
         <p className={inviteCopy.status.state === 'failed' ? 'desktop-remote__error' : 'hosts-muted desktop-remote__copy-status'}
           role={inviteCopy.status.state === 'failed' ? 'alert' : 'status'}>

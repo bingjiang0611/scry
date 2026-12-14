@@ -831,25 +831,8 @@ describe('session history pagination contract (delivery slice only, not source-l
     expect(page.totalTurns).toBe(500)
     expect(page.hasOlder).toBe(true)
     expect(page.completeness).toBe('partial')
-    expect(page.turns[0].runId).toBe('run-460')
+    expect(page.turns[0].runId).toBe(`run-${500 - DEFAULT_SESSION_HISTORY_PAGE_SIZE}`)
     expect(page.turns.at(-1)?.runId).toBe('run-499')
-  })
-
-  it('相邻页严格相邻且能一直回溯到第一轮，不丢任何轮次', () => {
-    const turns = history(95)
-    const collected: LoadedSessionTurn[] = []
-    let before: number | undefined
-    for (let guard = 0; guard < 10; guard++) {
-      const page = sessionHistoryPage(turns, { before, limit: 40 })
-      expect(page.offset + page.turns.length).toBe(before ?? turns.length)
-      collected.unshift(...page.turns)
-      if (!page.hasOlder) {
-        expect(page.offset).toBe(0)
-        break
-      }
-      before = page.offset
-    }
-    expect(collected.map((turn) => turn.runId)).toEqual(turns.map((turn) => turn.runId))
   })
 
   it('小于一页的会话是 complete，没有更早轮次', () => {

@@ -12,6 +12,12 @@ import { RemoteInteractionError } from './remote-interaction-broker'
 export function createControlEffectExecutor(deps: {
   stops: Map<string, AbortController>
   answer(runId: string, value: { answerId: string; response: AgentQuestionResponse }): unknown
+  /**
+   * G6: 倒回对话 must reach the Provider's own conversation, and that call is slow and fallible, so it
+   * is the one control effect that answers asynchronously. Absent means this host cannot rewind
+   * natively; the effect fails by name rather than pretending the discard happened.
+   */
+  rewindThread?(runId: string): Promise<'done' | 'retry' | 'failed'>
 }): RemoteEffectExecutor {
   return (effect) => {
     if (effect.kind === 'provider.run.stop') {
@@ -19,6 +25,10 @@ export function createControlEffectExecutor(deps: {
       controller?.abort()
       // A stop for a run that is no longer live already has its outcome; nothing to wait for.
       return 'done'
+    }
+    if (effect.kind === 'provider.thread.rollback') {
+      if (!effect.runId || !deps.rewindThread) return 'failed'
+      return deps.rewindThread(effect.runId)
     }
     if (effect.kind !== 'question.respond') return 'failed'
     if (!effect.runId) return 'failed'

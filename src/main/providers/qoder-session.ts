@@ -1,5 +1,6 @@
 import type { Query } from '@qoder-ai/qoder-agent-sdk'
 import type { AgentSteerInput, AgentSteerResult } from '../../shared/runtime'
+import { markProviderSteerConsumption } from '../../shared/steer-consumption'
 
 /**
  * C2: mid-turn input on the kept session. Qoder's input stream takes `priority: 'next'`, which it injects
@@ -8,10 +9,10 @@ import type { AgentSteerInput, AgentSteerResult } from '../../shared/runtime'
  * that the model has followed it.
  */
 export function steerKeptQoderSession(
-  lease: { send(message: unknown): void },
+  lease: { send(message: unknown): Promise<boolean> },
   input: AgentSteerInput
 ): AgentSteerResult {
-  lease.send({
+  const consumed = lease.send({
     type: 'user',
     parent_tool_use_id: null,
     priority: 'next',
@@ -19,7 +20,7 @@ export function steerKeptQoderSession(
     uuid: input.messageId,
     message: { role: 'user', content: [{ type: 'text', text: input.prompt }] }
   })
-  return { status: 'accepted' }
+  return markProviderSteerConsumption({ status: 'accepted' }, consumed)
 }
 
 /**

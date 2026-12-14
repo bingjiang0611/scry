@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import {
   readSideChatItemBodyPage, readSideChatManifestItem, readSideChatManifestItems, readSideChatMessagePage,
-  assertSideChatSnapshotDescriptor,
-  type SideChatManifestItem, type SideChatSnapshotDescriptor
+  type SideChatManifestItem
 } from './conversation-side-chat-manifest'
-import { readRecorderContentPage } from '../shared/recorder/content-store'
+import { assertSideChatSnapshotDescriptor, type SideChatSnapshotDescriptor } from './conversation-side-chat-schema'
+import { readRecorderContentPage } from '../shared/turn-capture/content-store'
 import { isToolContentRef } from '../shared/tool-content'
 import {
   conversationCoverage, conversationItemKey, sideChatSnapshotIndexOf, sideChatSnapshotRunId,

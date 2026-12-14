@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, renameSync, rmSync, statSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 
 // supervisor (the App, or the login service, P5 §2.1) points its output here, so the
@@ -43,4 +43,15 @@ export function openDaemonLog(userDataDir: string): number {
 export function precreateDaemonLog(userDataDir: string): string {
   closeSync(openDaemonLog(userDataDir))
   return daemonLogPath(userDataDir)
+}
+
+// The daemon host runs detached from the App (P5 §2.1), so its own output has no reader: the
+// supervisor starts it with stdout ignored. Anything the host wants kept must be appended to the
+// same file the launcher already pointed at, or it is lost.
+export function createDaemonLogSink(userDataDir: string): (line: string) => void {
+  mkdirSync(join(userDataDir, 'logs'), { recursive: true, mode: 0o700 })
+  const fd = openSync(daemonLogPath(userDataDir), 'a', 0o600)
+  return (line: string) => {
+    try { writeSync(fd, `${line}\n`) } catch { /* a failed log write must not stop the daemon */ }
+  }
 }

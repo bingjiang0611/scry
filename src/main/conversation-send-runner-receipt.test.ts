@@ -28,7 +28,6 @@ const request = (conversationId: string, revision: number, commandId: string): C
   prompt: 'hello',
   providerId: 'codex',
   selectedItems: [],
-  confirmFresh: true,
   permissionMode: 'default'
 })
 

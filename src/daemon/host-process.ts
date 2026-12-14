@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { AgentDataUpdated } from '../shared/runtime'
 import { configureStorage, initDb } from '../main/db'
-import { createSessionState, createMirrorSessionTranscript } from '../main/bootstrap/session-state'
+import { createMirrorSessionTranscript } from '../main/bootstrap/session-state'
 import { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
+import { createQueuedSteer } from './queued-steer'
 import { createSessionCatalog } from '../main/bootstrap/session-catalog'
+import { readHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
 import { createPiProfileRuntime } from '../main/bootstrap/pi-profiles'
 import { createDaemonProviderRuntime } from './host-provider-runtime'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
@@ -13,6 +15,7 @@ import { warmShellEnv } from '../main/claude-locate'
 import { configureRunStageTiming } from '../main/run-stage-timing'
 import { startRun } from '../main/bootstrap/run-execution'
 import { createHostCheckpointService } from './checkpoint-service'
+import { createHostRewind } from './rewind-host'
 import { startWorkspaceRun } from '../main/bootstrap/workspace-start'
 import { SourceControlService } from '../main/source-control/service'
 import { createRemoteHistoryHandlers } from '../main/bootstrap/remote-history'
@@ -25,25 +28,26 @@ import { RunOutputWorkerStore } from '../main/remote/run-output-worker'
 import { createDaemonConversationSend } from './conversation-send'
 import { daemonLocalEndpoint } from './local-endpoint'
 import { SUBSCRIBE_RETAINED_WINDOW_NOTICES } from '../shared/orchestration-subscribe'
-import type { AppHint } from './orchestration-authority-subscribe'
 import type { createForkOperations } from '../main/bootstrap/run-fork'
-import { createDaemonTerminalService } from './terminal-service'
 import type { DaemonOrchestrationAuthority } from './orchestration-authority'
-import { bridgedWorkbenchShellInputs, createDaemonRemoteAssembly } from './host-process-assembly'
+import { bridgedWorkbenchShellInputs, createDaemonHintChannel, createDaemonRemoteAssembly, createDaemonTerminalFrom } from './host-process-assembly'
 import { authoritySubscribeDeps, createAuthorityDetailReader } from './orchestration-authority-subscribe'
 import { createDaemonCatalogScans } from './orchestration-catalog-scan'
 import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
 import { attachHostProcessOrchestration, disposeProviderRegistryBounded } from './host-process-dispose'
+import { createDaemonInjection } from './mcp/injection-service'
+import { sessionAuthorityFrom } from './mcp/session-messaging-wiring'
 import type { DaemonSessionLinks } from './local-ops/deps'
 import { createAppExecutionTargetBridge } from './app-execution-target-bridge'
 import { HostAdminStore } from './host-admin-store'
 import { attachDaemonEndpoints } from './host-process-endpoints'
-import { remoteHostEnabled } from '../main/remote/remote-defaults'
+import { remoteHostEnabled, remoteNetworkEnv } from '../shared/remote-host-policy'
 import { isHostCliExperimentalEnabled } from '../shared/experimental-host-cli'
 import type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process-types'
 import { buildIdentity } from '../shared/build-identity'
 import { HostMetricsSampler, createHostMetricsSources } from './host-metrics'
 import { rememberPiCatalogPrices } from '../main/db-model-prices'
+import { createSessionMessagingAdmin } from './session-messaging-admin'
 
 export type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process-types'
 
@@ -59,38 +63,36 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   let startupManagedRecovery: Promise<void> = Promise.resolve()
   let pipeline!: ReturnType<typeof createRunPipeline>
   let remoteHostService: RemoteHostService | null = null
+  const networkEnv = remoteNetworkEnv(process.env)
+  const enabled = remoteHostEnabled(networkEnv.SCRY_REMOTE_HOST, options.isPackaged)
+  const remoteHost = () => enabled ? remoteHostService : null
 
   const mirrorSessionTranscript = createMirrorSessionTranscript(options.userDataDir)
   // New and resynchronizing Apps receive the full unread set (E1b).
   let orchestrationAuthority: DaemonOrchestrationAuthority | undefined
-  const publishHint = (hint: AppHint): void => orchestrationAuthority?.publishHint(hint)
-  const publishData = (event: AgentDataUpdated): void => publishHint({ kind: 'data', event })
-  const session = createSessionState({
-    setBadgeCount: () => true,
-    publishUnreadSessions: (snapshot) => publishHint({ kind: 'attention', snapshot })
-  })
+  const { publishHint, publishData, session } = createDaemonHintChannel(() => orchestrationAuthority)
 
   let loadSessions = (): Array<{ cwd?: string }> => []
   const workspace = createWorkspaceRuntime({
     appUserDataDir: options.userDataDir,
     loadSessions: () => loadSessions()
   })
-  // 启动时缓存本机 Pi 目录中可用的单价，供读取历史轮次时估算费用，无需先跑一轮。
+  // 启动时缓存本机 Pi 单价，供历史轮次估算费用。
   rememberPiCatalogPrices(workspace.homeDir)
   const catalogProjection = createOrchestrationCatalogAccess(() => orchestrationAuthority?.sink, log)
-  const terminal = createDaemonTerminalService({
-    userDataDir: options.userDataDir,
-    homeDir: workspace.homeDir,
-    recordingWorkerUrl: new URL('./terminal-recording-worker.js', import.meta.url),
-    resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
+  const terminal = createDaemonTerminalFrom(options, workspace, {
     notify: () => publishHint({ kind: 'terminal' }),
     idleMs: () => orchestrationAuthority?.subscribeHub.idleMs() ?? 0,
-    log,
-    ...options.terminal
+    log
   })
   const pi = createPiProfileRuntime({ userDataDir: options.userDataDir })
   // C1: session lifetime is daemon-owned so the release reason can be stored.
   let userDataAuthority: EventSink | undefined
+  const injection = await createDaemonInjection(
+    sessionAuthorityFrom({ orchestration: () => orchestrationAuthority, runs: () => pipeline.runs, requestRunStop: (runId) => requestRunStop(runId) }),
+    options.userDataDir,
+    log
+  )
   const providers = createDaemonProviderRuntime({
     homeDir: workspace.homeDir,
     userDataDir: options.userDataDir,
@@ -100,7 +102,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     isPackaged: options.isPackaged,
     listPiProfiles: pi.listPiProfiles,
     resolvePiProfile: pi.resolvePiProfile,
-    authority: () => userDataAuthority
+    authority: () => userDataAuthority,
+    injection
   })
 
   const conversationSend = createDaemonConversationSend({
@@ -127,7 +130,17 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       : Promise.reject(new Error('daemon_catalog_start_requires_conversation')),
     homeDir: workspace.homeDir,
     resolveKnownProjectDirectory: workspace.resolveKnownProjectDirectory,
-    projection: catalogProjection
+    projection: catalogProjection,
+    // F: the handoff cursor is a host fact. The daemon holds the orchestration store, so it answers
+    // directly; a session the store has never seen answers "no cursor", which hands over everything.
+    handoffCursor: async (input) => {
+      const sink = userDataAuthority
+      if (!sink) return null
+      return readHandoffSynced(sink.handle.db, {
+        provider: input.providerId,
+        nativeSessionId: input.nativeSessionId ?? null
+      })
+    }
   })
   loadSessions = () => catalog.appSessionStore().load()
 
@@ -138,7 +151,26 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     registeredWorkspaceRun: (runId, cwd) => pipeline.runs.get(runId)?.state.cwd === cwd
   })
 
-  const checkpoints = createHostCheckpointService({ sink: () => userDataAuthority, userDataDir: options.userDataDir, sourceControl, log })
+  const rewind = createHostRewind({
+    userDataDir: options.userDataDir,
+    isPackaged: options.isPackaged,
+    sink: () => userDataAuthority,
+    conversations: () => catalog.conversationStore(),
+    adapter: (provider) => {
+      try { return providers.providerRegistry.get(provider as never) }
+      catch { return undefined }
+    },
+    pump: () => remoteHostService?.controller.pump(),
+    useOutbox: () => enabled,
+    log
+  })
+  const checkpoints = createHostCheckpointService({
+    sink: () => userDataAuthority,
+    userDataDir: options.userDataDir,
+    sourceControl,
+    log,
+    rewindNative: rewind.rewindNative
+  })
 
   const remoteRunIds = new Set<string>()
   const remoteRunLedgerIds = new Map<string, string>()
@@ -244,7 +276,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     stateDirectory: remoteStateDirectory,
     onNotice: (notice) => publishHint({ kind: 'hostNotice', notice })
   })
-  const relay = await resolveRemoteRelay(remoteStateDirectory)
+  const relay = enabled ? await resolveRemoteRelay(remoteStateDirectory, networkEnv) : {}
   // P8 §4: sampled only when asked. Providers stay 「其他」 until per-session roots exist.
   const hostMetrics = new HostMetricsSampler(createHostMetricsSources({
     platform: process.platform,
@@ -261,7 +293,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     userDataDir: options.userDataDir,
     relay,
     gatewayLabel: options.gatewayLabel ?? 'Scry daemon',
-    ...remoteLanConfig(process.env),
+    ...(enabled ? remoteLanConfig(networkEnv) : {}),
     shellEnvironment: warmShellEnv,
     ...bridgedWorkbenchShellInputs(targetBridge.shellOps),
     historyHandlers: createRemoteHistoryHandlers(runtime, options.userDataDir),
@@ -271,25 +303,39 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     orchestration: authority.hooks,
     ...(listHostAdminNotices ? { listHostAdminNotices } : {}),
     readHostMetrics: () => hostMetrics.read('remote'),
+    rewindThread: rewind.rewindThread,
     localEndpoint: daemonLocalEndpoint({
       catalog, workspace, providers, pi, session, history, historyChannels, conversationSend, publishHint, terminal,
       runs: () => pipeline.runs,
       requestRunStop,
       forkSessionWithAuthority: (request) => forkOperations!.forkSessionWithAuthority(request),
-      remoteHost: () => remoteHostEnabled(process.env.SCRY_REMOTE_HOST, options.isPackaged) ? remoteHostService : null,
-      getOrchestrationAuthority: () => orchestrationAuthority,
+      remoteHost,
+      getOrchestrationAuthority: () => orchestrationAuthority ? {
+        recordSessionMetadata: (input) => orchestrationAuthority!.recordSessionMetadata(input),
+        submitSync: orchestrationAuthority.hooks.submitSync
+      } : undefined,
       startupManagedRecovery: () => startupManagedRecovery,
       userDataDir: options.userDataDir,
       appVersion: options.appVersion,
       isPackaged: options.isPackaged,
       sourceControl, checkpoints, providerDiscovery,
       orchestrationReader: () => userDataAuthority,
+      steerQueuedRun: createQueuedSteer({
+        sink: () => userDataAuthority,
+        // The projection keys runs by the id in the intent; this process's live registry keys them
+        // by the canonical id the trace carries. A steer has to find the live run through both.
+        run: (runId) => pipeline.runs.get(runId) ?? (() => {
+          const appRunId = userDataAuthority?.getRun?.(runId)?.appRunId
+          return appRunId ? pipeline.runs.get(appRunId) : undefined
+        })()
+      }),
       pumpOrchestration: () => remoteHostService?.controller.pump(),
       executionTargetBridge: targetBridge.localHandlers,
       hostAdmin,
       links: sessionLinks,
       orchestrationStatus: () => authority.status(),
       hostMetrics: () => hostMetrics.read('local'),
+      sessionMessaging: createSessionMessagingAdmin({ sink: () => orchestrationAuthority?.sink, log }),
       subscribe: authority.createSubscribeHandler({
         ...authoritySubscribeDeps(() => remoteHostService!, workspace.remoteProjectRoots),
         remoteHostNotices: listHostAdminNotices,
@@ -309,7 +355,9 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     ))
   })
   remoteHostService = service
-  await service.start()
+  // The local socket shares the controller. Only start() binds network
+  // listeners, including SSH ports saved by a previously enabled host.
+  if (enabled) await service.start()
   const identity = buildIdentity(options.appVersion)
   authority.startImport()
   void authority.importComplete.then(() => {
@@ -324,7 +372,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     targetBridge,
     activeRuns: () => pipeline.runs.unsettledStates().length,
     hostAdmin,
-    remoteHostService: () => remoteHostService,
+    remoteHost,
     orchestrationStatus: () => authority.status(),
     log
   })
@@ -351,6 +399,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       await channel.close()
       await localHost.close()
       await service.dispose()
+      await injection.shutdown()
       await authority.close()
       await providers.providerSessions.closeAll()
       await disposeProviderRegistryBounded(providers.providerRegistry, options.providerDisposeTimeoutMs ?? 5_000, log)

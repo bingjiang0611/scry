@@ -258,3 +258,31 @@ describe('R9: checkpoints are bounded and never rewrite an unmanaged checkout', 
     } finally { handle.close() }
   })
 })
+
+// D5: the App asks before offering the rollback. The answer is the projection's, and every refusal
+// names the reason the App can show instead of a button that fails on press.
+describe('checkpoint availability', () => {
+  it('reports available only for a settled run with a captured ref in a managed worktree', async () => {
+    const cwd = repo()
+    const handle = sink()
+    try {
+      settledRun(handle, 'run-1', cwd)
+      const unmanaged = createCheckpointService({ sink: () => handle, git, isManagedWorktree: () => false })
+      expect(unmanaged.hasCheckpoint({ runId: 'run-1' })).toEqual({ available: false, reason: 'checkpoint_missing' })
+      expect(unmanaged.hasCheckpoint({ runId: 'run-unknown' })).toEqual({ available: false, reason: 'checkpoint_run_unknown' })
+      expect(createCheckpointService({ sink: () => undefined, git, isManagedWorktree: () => true }).hasCheckpoint({ runId: 'run-1' }))
+        .toEqual({ available: false, reason: 'orchestration_unavailable' })
+
+      const managed = createCheckpointService({ sink: () => handle, git, isManagedWorktree: () => true })
+      expect(managed.hasCheckpoint({ runId: 'run-1' })).toEqual({ available: false, reason: 'checkpoint_missing' })
+      await recordRunCheckpoint(handle, git, { runId: 'run-1', cwd }, 100)
+      expect(managed.hasCheckpoint({ runId: 'run-1' })).toEqual({ available: true })
+      expect(unmanaged.hasCheckpoint({ runId: 'run-1' }))
+        .toEqual({ available: false, reason: 'checkpoint_unmanaged_worktree' })
+
+      await applyRunRollback(handle, git, { runId: 'run-1', cwd, managed: true }, 200)
+      expect(managed.hasCheckpoint({ runId: 'run-1' }))
+        .toEqual({ available: false, reason: 'checkpoint_already_rolled_back' })
+    } finally { handle.close() }
+  })
+})

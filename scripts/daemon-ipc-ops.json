@@ -281,6 +281,16 @@
         "local"
       ]
     },
+    "handoffCursor": {
+      "path": "navigation",
+      "request": "{ op:'handoffCursor', method:'handoffCursor', args:[{ sessionId, providerId?, nativeSessionId? }] }",
+      "response": "该会话已交接到的最高轮次（syncedThroughOrdinal），没有游标时为 null；resolved 表示宿主是否认识这个会话",
+      "authorize": "本机 grant；只读，不授权任何写",
+      "why": "F 增量交接：游标在宿主，App 换 Provider 或原生续接失败时只补增量",
+      "scopes": [
+        "local"
+      ]
+    },
     "hostQueue": {
       "path": "hostQueue",
       "request": "{ op:'hostQueue', method:'hostQueue', args:[{ sessionId, providerId?, agentProfileId?, cwd? }] }",
@@ -293,8 +303,8 @@
     },
     "checkpoints": {
       "path": "controls",
-      "request": "{ op:'checkpoints', method:'rollbackRun', args:[{ runId, reason? }] } | { op:'checkpoints', method:'releaseQueuedRun', args:[{ runId }] }",
-      "response": "rollbackRun：倒回结果——恢复到的检查点、重置了哪些工作树，或拒绝原因；releaseQueuedRun：解除挂起的结果",
+      "request": "{ op:'checkpoints', method:'rollbackRun', args:[{ runId, reason? }] } | { op:'checkpoints', method:'releaseQueuedRun', args:[{ runId }] } | { op:'checkpoints', method:'runCheckpoint', args:[{ runId }] }",
+      "response": "rollbackRun：倒回结果——恢复到的检查点、重置了哪些工作树，或拒绝原因；releaseQueuedRun：解除挂起的结果；runCheckpoint：该轮是否还有可倒回的检查点，没有时带宿主原因",
       "authorize": "本机 grant；只接受纯 run id，工作树是否可重置由检查点服务判定",
       "why": "D5 检查点与 git ref 在宿主，工作树也在宿主",
       "scopes": [
@@ -307,6 +317,16 @@
       "response": "HostMetricsSnapshot（P8 §5）：sampledAt、uptimeSec、cpu{percent,cores,load1}、memory{totalBytes,usedBytes,pressure,swapUsedBytes}、disks[{role,totalBytes,freeBytes}]、scry{daemon{cpuPercent,rssBytes,pid?},providers[]|null}、runs{active,queued}。采不到的字段为 null；remote scope 不含 PID",
       "authorize": "本机 grant（scope: local），每次请求重验；每 2 秒最多真正采样一次，其余返回 5 秒缓存。设备与 Desktop 走只读设备 op `hostMetrics`，不是这个 local op",
       "why": "ps 只能在 daemon 里跑（App 主进程禁止 child_process），而机器页需要后台服务及其 Provider 子进程的真实占用",
+      "scopes": [
+        "local"
+      ]
+    },
+    "sessionMessaging": {
+      "path": "session-messaging",
+      "request": "{ op:'sessionMessaging', method, args: [{ sessionKey } | { callerSessionKey, targetSessionKey, choice } | { grantId } | { sessionKey, enabled }] }",
+      "response": "grants 列出仍有效的授权；grantDecision 回 { granted, grantId?, reason? }（`once` 不落持久授权）；revoke/setEnabled/stopAll 各回自己的结果对象",
+      "authorize": "本机 grant（scope: local）；只有用户能写 grant，agent 不能扩权；撤销后即回归无授权拒绝",
+      "why": "授权、撤销、开关与一键停都是编排库命令，main 无第二份状态",
       "scopes": [
         "local"
       ]

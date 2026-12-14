@@ -23,6 +23,7 @@ import {
 import {
   listAllEventsRaw,
   listAllOutboxRaw,
+  listSessionRunsAfterRaw,
   readInteractionRaw,
   readNextTurnOrdinalRaw,
   readReceiptRaw,
@@ -36,7 +37,9 @@ import { WalCheckpointController } from './wal-checkpoint-controller'
 import { prepareEventSinkStatements, type EventSinkStatements } from './event-sink-statements'
 import { createOrchestratorReadView } from './read-view'
 import { buildRollbackRejection, isFatalOrchestrationStoreError, isRetryableOrchestrationStoreError } from './store-fault'
+import { executeSessionDeleteCommand } from './session-delete-command'
 import { decide, type DecisionResult, type OrchestrationCommand, type OrchestratorReadView } from './orchestrator'
+import { acceptDecision } from './orchestrator-handlers'
 import { applyEventToProjection } from './projection'
 import {
   LOCAL_USER_ACTOR,
@@ -156,10 +159,6 @@ export class EventSink {
     return this.#writeIndeterminate
   }
 
-  /**
-   * A2 (R13): a fatal store failure found outside a command path still has to stop writes. Retention
-   * prune and other maintenance passes call this so the fence is not limited to command handling.
-   */
   fenceOnFatal(error: unknown): boolean {
     if (!isFatalOrchestrationStoreError(error)) return false
     this.#writeIndeterminate = true
@@ -182,6 +181,8 @@ export class EventSink {
     throw new OrchestrationStoreError('orchestration_write_indeterminate', message)
   }
 
+  readView(): OrchestratorReadView { return this.createReadView() }
+
   private createReadView(): OrchestratorReadView {
     return createOrchestratorReadView({
       stmts: this.#stmts,
@@ -200,6 +201,23 @@ export class EventSink {
         sticky: false,
         writeReceipt: false
       }
+    }
+    if (command.type === 'session.delete') {
+      const receipt = this.getReceipt(command.commandId, command.actor)
+      if (receipt) {
+        if (receipt.payloadSha256 !== command.payloadSha256) {
+          return { kind: 'rejected', reason: 'command_payload_conflict', sticky: true, writeReceipt: false }
+        }
+        return { kind: 'duplicate', receipt }
+      }
+      if (!this.#authorizedActors.has(command.actor)) {
+        return { kind: 'rejected', reason: 'invalid_target', sticky: true, writeReceipt: false }
+      }
+      const outcome = executeSessionDeleteCommand(this, command)
+      if (outcome.status === 'unavailable') {
+        return { kind: 'rejected', reason: 'orchestration_write_indeterminate', sticky: false, writeReceipt: false }
+      }
+      return acceptDecision(command, [], [], { sessionKey: command.payload.sessionKey, ...outcome })
     }
     if (command.type === 'run.submit') {
       const body = command.payload.body
@@ -306,8 +324,7 @@ export class EventSink {
           })()
       }
     })
-    // A2: a fatal failure while persisting the receipt is a fence, and `buildRollbackRejection`
-    // rethrows it; this function is never reached with a fatal error, so there is nothing to re-check.
+    // A2: a fatal receipt failure is rethrown by `buildRollbackRejection` before here.
     return {
       kind: 'rejected',
       reason,
@@ -355,8 +372,7 @@ export class EventSink {
             this.#stmts.voidQueuedStart.run(pending.at, pending.runId)
           }
           applyEventToProjection(db, { ...pending, seq })
-          // B2: the projection applied position is recorded in the same transaction, so
-          // retention can never delete an event a projection has not consumed.
+          // B2: same transaction as the projection, so retention cannot outrun what it applied.
           db.prepare("INSERT OR REPLACE INTO orch_meta (key, value) VALUES ('projection_applied_seq', ?)").run(
             String(seq)
           )
@@ -429,7 +445,7 @@ export class EventSink {
       if (error instanceof OrchestrationStoreError && error.code !== 'orchestration_write_indeterminate') {
         throw error
       }
-      // R8: the lock said nothing about this command, so it must not be recorded as refused.
+      // R8: nothing said here.
       if (isRetryableOrchestrationStoreError(error)) {
         throw error instanceof OrchestrationStoreError
           ? error
@@ -530,6 +546,12 @@ export class EventSink {
   getTurn(sessionKey: string, ordinal: number): TurnProjectionRow | undefined {
     this.assertDeterminate()
     return readTurnRaw(this.handle.db, sessionKey, ordinal)
+  }
+
+  /** G6: the runs a rewind would discard, so the refusal is decided before any file is rewritten. */
+  listSessionRunsAfter(sessionKey: string, intentSeq: number): RunProjectionRow[] {
+    this.assertDeterminate()
+    return listSessionRunsAfterRaw(this.#stmts, sessionKey, intentSeq)
   }
 
   getTurnByRunId(runId: string): TurnProjectionRow | undefined {

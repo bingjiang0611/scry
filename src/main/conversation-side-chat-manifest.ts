@@ -1,29 +1,18 @@
 import { createHash } from 'node:crypto'
-import { readRecorderContent, writeRecorderContent } from '../shared/recorder/content-store'
+import { readRecorderContent, writeRecorderContent } from '../shared/turn-capture/content-store'
 import type { ToolContentRef } from '../shared/tool-content'
 import { sideChatSnapshotRunId } from '../shared/conversation'
+import { assertSideChatSnapshotDescriptor, SIDE_CHAT_SNAPSHOT_FORMAT, hashPattern, type SideChatSnapshotDescriptor } from './conversation-side-chat-schema'
 import { Utf8ChunkNormalizer } from './utf8-chunks'
 import {
   isManifestRef, manifestBinding, readManifestByteRange, readManifestEntry, readManifestRange,
   ManifestWriter, type ManifestEntry, type ManifestRef
 } from './content-manifest'
 
-/**
- * Format 4 of a side-chat snapshot: the item list and every message body live outside
- * the conversation record in content-addressed manifests.
- *
- * Format 3 stored one JSON artifact holding every message, which forced byte and item
- * caps so that artifact and its parser stayed affordable. Here the record keeps only a
- * descriptor (root reference, counts, byte totals), a message body is a manifest of
- * bounded UTF-8 parts written while the source is streamed, and one item lookup reads
- * O(height + fanout) nodes instead of the whole history.
- */
-export const SIDE_CHAT_SNAPSHOT_FORMAT = 4
 /** One stored text part: at most one bounded reader page, never one whole history. */
 export const SIDE_CHAT_PART_BYTES = 256 * 1024
 /** Messages at or below this size live inside their item entry instead of a part manifest. */
 export const SIDE_CHAT_INLINE_BYTES = 2048
-const hashPattern = /^[a-f0-9]{64}$/
 
 export interface SideChatMessageRef {
   runId: string
@@ -50,18 +39,6 @@ export interface SideChatManifestItem extends ManifestEntry {
   nativeSessionId?: string
   providerTurnId?: string
   body: SideChatMessageBody
-}
-
-export interface SideChatSnapshotDescriptor {
-  format: typeof SIDE_CHAT_SNAPSHOT_FORMAT
-  id: string
-  prefixFingerprint: string
-  throughOrdinal: number
-  throughRunId: string
-  capturedAt: number
-  messageCount: number
-  bodyBytes: number
-  items: ManifestRef
 }
 
 function requireValue(condition: unknown, message: string): asserts condition {
@@ -248,25 +225,6 @@ export class SideChatSnapshotWriter {
       items: await this.items.seal()
     }
   }
-}
-
-export function assertSideChatSnapshotDescriptor(value: unknown): asserts value is SideChatSnapshotDescriptor {
-  const descriptor = object(value)
-  requireValue(Object.keys(descriptor).every(key => [
-    'format', 'id', 'prefixFingerprint', 'throughOrdinal', 'throughRunId', 'capturedAt',
-    'messageCount', 'bodyBytes', 'items'
-  ].includes(key)), '侧聊快照字段不受支持')
-  requireValue(descriptor.format === SIDE_CHAT_SNAPSHOT_FORMAT, '侧聊快照格式不受支持')
-  requireValue(typeof descriptor.id === 'string' && /^[a-f0-9-]{36}$/i.test(descriptor.id), '侧聊快照 ID 无效')
-  requireValue(typeof descriptor.prefixFingerprint === 'string' && hashPattern.test(descriptor.prefixFingerprint), '侧聊前缀指纹无效')
-  requireValue(isCount(descriptor.throughOrdinal) && descriptor.throughOrdinal > 0, '侧聊快照截止轮次无效')
-  requireValue(typeof descriptor.throughRunId === 'string' && descriptor.throughRunId.length > 0, '侧聊快照截止轮次缺少运行身份')
-  requireValue(isCount(descriptor.capturedAt) && descriptor.capturedAt > 0, '侧聊快照冻结时间无效')
-  requireValue(isCount(descriptor.messageCount) && descriptor.messageCount > 0, '侧聊快照消息数量无效')
-  requireValue(isCount(descriptor.bodyBytes) && descriptor.bodyBytes > 0, '侧聊快照正文字节数无效')
-  requireValue(isManifestRef(descriptor.items), '侧聊快照清单引用无效')
-  requireValue(descriptor.items.count === descriptor.messageCount, '侧聊快照清单条目数与消息数量不一致')
-  requireValue(descriptor.items.bytes === descriptor.bodyBytes, '侧聊快照清单字节数与正文字节数不一致')
 }
 
 function bindingOf(descriptor: SideChatSnapshotDescriptor): string {

@@ -64,6 +64,9 @@ struct RemoteRunClient {
     // The Provider session id to CONTINUE (resume) instead of starting fresh.
     // nil for a new session; set when sending a follow-up into an opened session.
     var resume: String? = nil
+    // D2: the hash-free host run this message queues behind. The host resolves the session from it,
+    // so a queued claim cannot land in a second copy of the same conversation.
+    var queueBehindRunId: String? = nil
     var attachments: [Attachment] = []
   }
 
@@ -122,11 +125,14 @@ struct RemoteRunClient {
   // newly recorded or a duplicate of a prior intentId (idempotent submit).
   // intentId defaults to a fresh lowercase v4 UUID — the host ledger requires the
   // canonical lowercase form (Foundation's uuidString is uppercase).
-  func submit(routing: Routing, intentId: String = UUID().uuidString.lowercased()) async throws -> G0Transport.RunSubmitOutcome {
+  /// `queue: true` states that the session already has a run in flight, so the host must wait instead
+  /// of refusing the send — the same contract the desktop remote uses (`mode: "queue"`).
+  func submit(routing: Routing, intentId: String = UUID().uuidString.lowercased(), queue: Bool = false) async throws -> G0Transport.RunSubmitOutcome {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     let detail = String(decoding: try encoder.encode(routing), as: UTF8.self)
-    return try await G0Transport.relayRunSubmit(endpoint: endpoint(), identity: try identity(), intentId: intentId, detail: detail)
+    return try await G0Transport.relayRunSubmit(endpoint: endpoint(), identity: try identity(), intentId: intentId,
+                                               detail: detail, mode: queue ? "queue" : nil)
   }
 
   // nil: the host never recorded this intent (safe to resend). Non-nil: it did,
@@ -263,6 +269,19 @@ struct RemoteRunClient {
 
   func historyPreview(providerId: String, cwd: String, externalSessionId: String, agentProfileId: String? = nil) async throws -> G0Transport.RunHistoryPreview {
     try await G0Transport.relayRunHistoryPreview(endpoint: endpoint(), identity: try identity(), providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, agentProfileId: agentProfileId)
+  }
+
+  /// D6: the newest page plus the host's cursor for the page before it.
+  func historyFirstPage(providerId: String, cwd: String, externalSessionId: String, agentProfileId: String? = nil) async throws -> (page: G0Transport.RunHistoryTurnsPage, nextCursor: String?)? {
+    try await G0Transport.relayRunHistoryFirstPage(endpoint: endpoint(), identity: try identity(), providerId: providerId,
+                                                   cwd: cwd, externalSessionId: externalSessionId, agentProfileId: agentProfileId)
+  }
+
+  /// D6: an older page by the host's detail cursor, plus the cursor for the page before it.
+  func historyDetailPage(providerId: String, cwd: String, externalSessionId: String, detailCursor: String, agentProfileId: String? = nil) async throws -> (page: G0Transport.RunHistoryTurnsPage, nextCursor: String?)? {
+    try await G0Transport.relayRunHistoryDetailPage(endpoint: endpoint(), identity: try identity(), providerId: providerId,
+                                                    cwd: cwd, externalSessionId: externalSessionId, detailCursor: detailCursor,
+                                                    agentProfileId: agentProfileId)
   }
 
   func historyTurnsPage(providerId: String, cwd: String, externalSessionId: String, before: Int?, limit: Int = 3, snapshot: String?, agentProfileId: String? = nil) async throws -> G0Transport.RunHistoryTurnsPage {

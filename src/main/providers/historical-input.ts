@@ -22,6 +22,12 @@ export function historicalInputPrefix(context: ProviderHistoricalContext): strin
  * Keep native dispatch on request.prompt. Only the adapter's model-input boundary
  * may prepend history. The wrapper labels untrusted history; it is not a sandbox.
  */
+/**
+ * C4: the reason a receipt carries before anything was dispatched. It is a placeholder, not a
+ * diagnosis, so the run boundary replaces it with the Provider's own words when a run fails.
+ */
+export const INPUT_NOT_ATTEMPTED_REASON = '尚未尝试投递输入'
+
 export class HistoricalInput {
   private readonly prefix: string | undefined
   private receipt: ProviderInputReceipt | undefined
@@ -31,7 +37,7 @@ export class HistoricalInput {
     if (context?.requiresReader && !request.historyReader) throw new Error('省略的历史缺少真实检索工具，输入未投递')
     if (!context && !request.trackInputReceipt) return
     this.prefix = context ? historicalInputPrefix(context) : undefined
-    this.receipt = { contextHash: context?.contentHash ?? null, status: 'not_sent', reason: '尚未尝试投递输入' }
+    this.receipt = { contextHash: context?.contentHash ?? null, status: 'not_sent', reason: INPUT_NOT_ATTEMPTED_REASON }
   }
 
   text(prompt: string, nativeSkill = false): string {
@@ -99,6 +105,19 @@ export class HistoricalInput {
         ...(providerTurnId ? { providerTurnId } : {})
       }
     }
+    this.emit()
+  }
+
+  /**
+   * The Provider refused the turn before any input was dispatched, in its own words. Without this
+   * the receipt keeps the constructor placeholder and a resume failure reads as "nothing happened",
+   * which is not a reason any caller can act on.
+   */
+  refusal(reason: string): void {
+    if (!this.receipt || this.receipt.status !== 'not_sent') return
+    const text = reason.trim()
+    if (!text) return
+    this.receipt = { ...this.receipt, reason: text }
     this.emit()
   }
 

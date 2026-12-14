@@ -41,8 +41,9 @@ describe('AnalyticsView 渲染：成本与用量', () => {
     // 核对页面通过 aria-labelledby 引用标题作为可访问名。
     expect(html).toContain('aria-labelledby="analytics-title"')
     expect(html).toContain('role="tablist" aria-label="分析视图"')
-    expect(html).toContain('>LLM 性能</button>')
-    expect(html).toContain('<button type="button" role="tab" aria-selected="true" tabindex="0">成本与用量</button>')
+    // 标签外层带 data-label：选中态加粗时按粗体宽度预留，切换标签不会把后面的标签推走。
+    expect(html).toContain('<span class="tab-label" data-label="LLM 性能">LLM 性能</span></button>')
+    expect(html).toContain('<button type="button" role="tab" aria-selected="true" tabindex="0"><span class="tab-label" data-label="成本与用量">成本与用量</span></button>')
     expect(html).toContain('<label class="analytics-filter"><span>Agent</span><select>')
     expect(html).toContain('aria-label="时间范围"')
     expect(html).toContain('aria-label="度量"')

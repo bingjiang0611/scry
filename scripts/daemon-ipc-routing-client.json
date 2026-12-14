@@ -88,6 +88,11 @@
       "why": "DesktopRemoteClient：本 App 连接其他宿主的客户端"
     },
     {
+      "channel": "desktopRemote:queue",
+      "route": "main",
+      "why": "DesktopRemoteClient：本 App 连接其他宿主的客户端"
+    },
+    {
       "channel": "desktopRemote:pair",
       "route": "main",
       "why": "DesktopRemoteClient：本 App 连接其他宿主的客户端"

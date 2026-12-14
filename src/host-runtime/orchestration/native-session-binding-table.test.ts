@@ -150,6 +150,10 @@ describe('B3: native identity binding table', () => {
       )
       expect(findNativeSession(sink, identity)).toBeUndefined()
       expect(wasNativeSourceDeleted(sink, identity)).toBe(true)
+
+      sink.handle.db.prepare('DELETE FROM orch_binding WHERE session_key = ?').run(key)
+      expect(deletedNativeSessionKey(sink, identity)).toBeUndefined()
+      expect(wasNativeSourceDeleted(sink, identity)).toBe(false)
     })
   })
 })

@@ -33,14 +33,21 @@ export function promoteLastRunOutcomeToExact(
   if (!evidence?.length) return
   const row = db
     .prepare(
-      `SELECT s.session_key AS sessionKey, s.last_run_id AS lastRunId, s.last_run_outcome AS outcome
+      `SELECT s.session_key AS sessionKey, s.last_run_id AS lastRunId, s.last_run_outcome AS outcome,
+              r.content_gap_reason AS contentGap
        FROM orch_p_run r JOIN orch_p_session s ON s.session_key = r.session_key
        WHERE r.run_id = ?`
     )
-    .get(runId) as { sessionKey: string; lastRunId: string | null; outcome: string | null } | undefined
+    .get(runId) as
+    | { sessionKey: string; lastRunId: string | null; outcome: string | null; contentGap: string | null }
+    | undefined
   if (!row || row.lastRunId !== runId || !row.outcome) return
   const { omissionReason: _omitted, ...rest } = JSON.parse(row.outcome) as Record<string, unknown>
-  const upgraded = { ...rest, status: 'available', quality: 'exact', source: evidence }
+  // A3: the archive is durable, but a run whose output capture failed does not cover its own content.
+  // Its evidence stays usable and is recorded; the session outcome may not claim `exact` for it.
+  const upgraded = row.contentGap
+    ? { ...rest, status: 'available', quality: 'inferred', source: evidence, omissionReason: row.contentGap }
+    : { ...rest, status: 'available', quality: 'exact', source: evidence }
   db.prepare('UPDATE orch_p_session SET last_run_outcome = ?, rev_seq = ? WHERE session_key = ?').run(
     canonicalJson(upgraded),
     seq,

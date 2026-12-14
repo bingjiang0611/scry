@@ -8,7 +8,7 @@ import { ConversationService } from './conversation-service'
 import { parseConversationLegacySource, prepareConversationAdoption } from './conversation-adoption'
 import { planConversationContinuation } from '../shared/conversation'
 import { traceArchiveTurnPath, upsertTraceArchiveTurn } from './transcript-archive'
-import * as io from '../shared/recorder/io'
+import * as io from '../shared/turn-capture/io'
 import type { TraceEvent } from '../shared/trace'
 import type { ConversationLegacySource } from '../shared/conversation-api'
 

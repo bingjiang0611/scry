@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ActiveRun, TraceEvent } from '../src/shared/trace'
-import { sanitizeToolEvents } from '../src/core/turn-recorder/tool-content'
+import { sanitizeToolEvents } from '../src/shared/turn-capture/tool-content'
 import { applyWorkloadStep, createWorkloadRun, WORKLOAD_STEPS, type WorkloadStep } from './fixtures/concurrency-trace-workload'
 
 // Mirrors the live policy in src/main/bootstrap/trace-runtime.ts:119-123 (8 KiB field,

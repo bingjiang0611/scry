@@ -1,6 +1,7 @@
 /* 置顶分组跨项目平铺，行内补项目名，否则会丢掉工作目录上下文。 */
 .sb-sess-proj {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 92px;
   overflow: hidden;
   color: var(--dim3);

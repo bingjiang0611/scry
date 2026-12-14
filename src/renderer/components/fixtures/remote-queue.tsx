@@ -86,7 +86,6 @@ function Fixture() {
           if (!prompt) return
           if (queue.claimed === messageId) return
           setEditingId(messageId)
-          setMovedId(null)
           writeDraft(prompt.text)
           window.setTimeout(() => textareaRef.current?.focus(), 0)
         }}

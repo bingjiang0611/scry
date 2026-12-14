@@ -27,8 +27,8 @@ vi.mock('./fixtures/concurrency-trace-host', async (importOriginal) => {
 // Call-through spy on the real projection: the sanitizer still runs, and the counter proves
 // whether a cell built oracles that nobody could read. Also file-wide and call-through.
 const sanitizeCalls = vi.hoisted(() => ({ calls: 0 }))
-vi.mock('../src/core/turn-recorder/tool-content', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/core/turn-recorder/tool-content')>()
+vi.mock('../src/shared/turn-capture/tool-content', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/shared/turn-capture/tool-content')>()
   return {
     ...actual,
     sanitizeToolEvents: (...args: Parameters<typeof actual.sanitizeToolEvents>) => {

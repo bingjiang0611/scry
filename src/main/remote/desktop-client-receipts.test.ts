@@ -214,3 +214,43 @@ describe('DesktopRemoteClient receipt and mobile delivery', () => {
   })
 
 })
+
+// D2: the desktop remote's "queue" send states its mode on the wire. A plain send keeps the host's
+// own choice, so the request stays byte-identical to what older hosts already accept.
+describe('DesktopRemoteClient submit dispatch mode', () => {
+  async function connected(submitResponse: () => unknown) {
+    const fixture = await setup({ submitResponse })
+    const paired = await fixture.client.pair({ label: 'remote', ssh, invitation: fixture.invitation })
+    const id = paired.connection.id
+    await fixture.client.finishPairing(id)
+    await fixture.client.connect(id)
+    return { fixture, id }
+  }
+
+  it('sends mode queue when the caller asked to wait behind the live run', async () => {
+    const { fixture, id } = await connected(() => ({ runId: randomUUID(), status: 'recorded' }))
+    try {
+      const receipt = await fixture.client.submit(id, {
+        context: { cwd: '/project-a', providerId: 'pi' }, prompt: 'queued task', mode: 'queue'
+      })
+      expect(receipt.status).toBe('recorded')
+      const submits = fixture.tlsRequest.mock.calls
+        .map(([call]) => call.request as { op?: string; mode?: string })
+        .filter((request) => request.op === 'submit')
+      expect(submits).toHaveLength(1)
+      expect(submits[0]!.mode).toBe('queue')
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('keeps a plain send free of a mode field', async () => {
+    const { fixture, id } = await connected(() => ({ runId: randomUUID(), status: 'recorded' }))
+    try {
+      await fixture.client.submit(id, { context: { cwd: '/project-a', providerId: 'pi' }, prompt: 'plain' })
+      const submit = fixture.tlsRequest.mock.calls
+        .map(([call]) => call.request as { op?: string; mode?: string })
+        .find((request) => request.op === 'submit')
+      expect(submit).toBeDefined()
+      expect(submit).not.toHaveProperty('mode')
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+})

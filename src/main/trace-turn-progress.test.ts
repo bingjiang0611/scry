@@ -10,7 +10,7 @@ import {
   traceProgressSessionRunIds
 } from './trace-turn-progress'
 import { mergeSessionTurns } from './session-history'
-import { safeKey } from '../shared/recorder/store-index'
+import { safeKey } from '../shared/turn-capture/store-index'
 import { readTraceArchive, upsertTraceArchiveTurn } from './transcript-archive'
 
 // A legacy unresolved-progress file is still produced by App versions that ran managed

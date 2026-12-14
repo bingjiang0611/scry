@@ -46,9 +46,9 @@ function makeIo(overrides: Partial<HostCliIo> & { answers?: string[] } = {}) {
 
 describe('W11 P5-6: scry-host CLI commands, security gates, restart & login-start', () => {
   it('derives default userDataDir & bundle layout byte-for-byte identical to main login-start', () => {
-    expect(defaultHostUserDataDir('darwin', '/Users/alice', {})).toBe('/Users/alice/Library/Application Support/Scry')
-    expect(defaultHostUserDataDir('linux', '/home/alice', {})).toBe('/home/alice/.config/Scry')
-    expect(defaultHostUserDataDir('linux', '/home/alice', { XDG_CONFIG_HOME: '/srv/xdg' })).toBe('/srv/xdg/Scry')
+    expect(defaultHostUserDataDir('darwin', '/Users/alice', {})).toBe('/Users/alice/Library/Application Support/scry')
+    expect(defaultHostUserDataDir('linux', '/home/alice', {})).toBe('/home/alice/.config/scry')
+    expect(defaultHostUserDataDir('linux', '/home/alice', { XDG_CONFIG_HOME: '/srv/xdg' })).toBe('/srv/xdg/scry')
 
     const macBundle = resolveHostCliTarget({
       executable: '/Applications/Scry.app/Contents/MacOS/Scry',
@@ -58,7 +58,7 @@ describe('W11 P5-6: scry-host CLI commands, security gates, restart & login-star
     })
     expect(macBundle).toEqual(loginStartTargetFromBundle(
       '/Applications/Scry.app/Contents/MacOS/Scry',
-      '/Users/alice/Library/Application Support/Scry',
+      '/Users/alice/Library/Application Support/scry',
       'darwin'
     ))
   })
@@ -80,7 +80,7 @@ describe('W11 P5-6: scry-host CLI commands, security gates, restart & login-star
     expect(existsSync(join(userDataDir, 'daemon', 'daemon.lock'))).toBe(false)
   })
 
-  it('refuses non-TTY (piped) invite/approve and refuses inside SCRY_HOST_CHILD / SCRY_MANAGED_RUN_ID', async () => {
+  it('refuses non-TTY (piped) invite/approve and refuses inside SCRY_HOST_CHILD', async () => {
     const root = makeShortRoot()
     const userDataDir = join(root, 'userData')
 
@@ -99,8 +99,7 @@ describe('W11 P5-6: scry-host CLI commands, security gates, restart & login-star
 
     for (const markerEnv of [
       { SCRY_EXPERIMENTAL_HOST_CLI: '1', SCRY_HOST_CHILD: 'run' },
-      { SCRY_EXPERIMENTAL_HOST_CLI: '1', SCRY_HOST_CHILD: 'terminal' },
-      { SCRY_EXPERIMENTAL_HOST_CLI: '1', SCRY_MANAGED_RUN_ID: 'run-123' }
+      { SCRY_EXPERIMENTAL_HOST_CLI: '1', SCRY_HOST_CHILD: 'terminal' }
     ]) {
       for (const cmd of [['invite', 'phone'], ['approve'], ['login-start', 'enable']]) {
         const res = makeIo({ userDataDir, env: markerEnv })

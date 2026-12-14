@@ -1,25 +1,15 @@
 // Writing a turn into SQLite, plus the session-scoped deletes and ownership reads
 // that share its tables. Caches and the connection live in db-connection.ts.
-import { protectToolContent } from '../shared/recorder/content-policy.js'
 import { basename } from 'node:path'
-import { readFileSync } from 'node:fs'
 import { SPAN_COLS, MODEL_USAGE_COLS, DELETE_MODEL_USAGE_FOR_SPAN_SQL, FILE_OP_COLS, HUMAN_INTERVENTION_COLS, USAGE_LEDGER_COLS, UPSERT_SESSION_REF_SQL, sqlInsert, spanRowsFromItems } from './span-ledger'
 import { billingRowsFromItems, type LocalModelPriceVersion } from './billing-ledger'
 import { scrySessionId } from './session-id'
 import { billingEnvProvider, db, invalidateQueryCaches } from './db-connection'
-import { queueTurnForDatabase, turnOutboxPath } from './db-outbox'
+import { queueTurnForDatabase } from './db-outbox'
 import type { RecordTurnArgs } from './db-types'
 import { gatewayAccountLabel } from './db-billing-state'
 
 export function recordTurn(args: RecordTurnArgs, options: { queueOnFailure?: boolean } = {}): boolean {
-  try {
-    let previous: RecordTurnArgs | undefined
-    try { previous = JSON.parse(readFileSync(turnOutboxPath(args.runId), 'utf8')) as RecordTurnArgs } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false
-    }
-    const policy = previous?.runId === args.runId && previous.cwd === args.cwd ? previous.toolContentPolicy : undefined
-    args = protectToolContent({ ...args, ...(policy ? { toolContentPolicy: policy } : {}) }, args.cwd ?? '')
-  } catch { return false }
   if (!db) {
     if (options.queueOnFailure !== false) queueTurnForDatabase(args)
     return false

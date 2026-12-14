@@ -22,6 +22,8 @@ const ROUTING_WORKBENCH = join(root, 'scripts/daemon-ipc-routing-workbench.json'
 const ROUTING_QUEUE = join(root, 'scripts/daemon-ipc-routing-queue.json')
 const ROUTING_CLIENT = join(root, 'scripts/daemon-ipc-routing-client.json')
 const ROUTING_SERVICE = join(root, 'scripts/daemon-ipc-routing-service.json')
+// W32-C cross-session controls; one namespace, its own file for the same size limit.
+const ROUTING_SESSION_MESSAGING = join(root, 'scripts/daemon-ipc-routing-session-messaging.json')
 const OPS = join(root, 'scripts/daemon-ipc-ops.json')
 const DIFFERENCES = join(root, 'scripts/daemon-ipc-differences.json')
 const APPROVALS = join(root, 'scripts/daemon-ipc-remote-approvals.json')
@@ -161,22 +163,23 @@ export function performancePaths() {
  * new op looks like, how each forwarded op differs from the device protocol, and which
  * new ops a remote device may reach. Each file stays under the staged size budget.
  */
-export function loadRouting(routingPath = ROUTING, opsPath = OPS, differencesPath = DIFFERENCES, approvalsPath = APPROVALS, workbenchPath = ROUTING_WORKBENCH, clientPath = ROUTING_CLIENT, servicePath = ROUTING_SERVICE, queuePath = ROUTING_QUEUE) {
+export function loadRouting(routingPath = ROUTING, opsPath = OPS, differencesPath = DIFFERENCES, approvalsPath = APPROVALS, workbenchPath = ROUTING_WORKBENCH, clientPath = ROUTING_CLIENT, servicePath = ROUTING_SERVICE, queuePath = ROUTING_QUEUE, sessionMessagingPath = ROUTING_SESSION_MESSAGING) {
   const routing = JSON.parse(readFileSync(routingPath, 'utf8'))
   const workbench = JSON.parse(readFileSync(workbenchPath, 'utf8'))
   const queue = JSON.parse(readFileSync(queuePath, 'utf8'))
   const client = JSON.parse(readFileSync(clientPath, 'utf8'))
   const service = JSON.parse(readFileSync(servicePath, 'utf8'))
+  const sessionMessaging = JSON.parse(readFileSync(sessionMessagingPath, 'utf8'))
   const ops = JSON.parse(readFileSync(opsPath, 'utf8'))
   const differences = JSON.parse(readFileSync(differencesPath, 'utf8'))
   const approvals = JSON.parse(readFileSync(approvalsPath, 'utf8'))
-  for (const [name, data] of [['routing', routing], ['queue routing', queue], ['workbench routing', workbench], ['client routing', client], ['service routing', service], ['ops', ops], ['differences', differences], ['approvals', approvals]]) {
+  for (const [name, data] of [['routing', routing], ['queue routing', queue], ['workbench routing', workbench], ['client routing', client], ['service routing', service], ['session messaging routing', sessionMessaging], ['ops', ops], ['differences', differences], ['approvals', approvals]]) {
     if (data.schema !== 1) throw new Error(`${name} schema must be 1`)
   }
-  if (!Array.isArray(routing.channels) || !Array.isArray(queue.channels) || !Array.isArray(workbench.channels) || !Array.isArray(client.channels) || !Array.isArray(service.channels) || !ops.ops || !differences.differences || !Array.isArray(approvals.approved)) {
+  if (!Array.isArray(routing.channels) || !Array.isArray(queue.channels) || !Array.isArray(workbench.channels) || !Array.isArray(client.channels) || !Array.isArray(service.channels) || !Array.isArray(sessionMessaging.channels) || !ops.ops || !differences.differences || !Array.isArray(approvals.approved)) {
     throw new Error('routing inputs are incomplete')
   }
-  return { schema: 1, channels: [...routing.channels, ...queue.channels, ...workbench.channels, ...client.channels, ...service.channels], ops: ops.ops, differences: differences.differences, approved: new Set(approvals.approved) }
+  return { schema: 1, channels: [...routing.channels, ...queue.channels, ...workbench.channels, ...client.channels, ...service.channels, ...sessionMessaging.channels], ops: ops.ops, differences: differences.differences, approved: new Set(approvals.approved) }
 }
 
 /**
@@ -261,15 +264,17 @@ export function buildMatrix(routing = loadRouting(), dir = MAIN_DIR, invoked = d
 }
 
 export const OPS_DOC = join(root, 'docs/plans/remote-runtime-v2/P3-ipc-ops.md')
+export const SESSION_MESSAGING_MATRIX_DOC = join(root, 'docs/plans/remote-runtime-v2/P3-ipc-matrix-session-messaging.md')
 
-import { renderClientMatrix, renderConversationMatrix, renderMatrix, renderOps, renderWorkbenchMatrix } from './daemon-ipc-matrix-render.mjs'
-export { renderClientMatrix, renderConversationMatrix, renderMatrix, renderOps, renderWorkbenchMatrix } from './daemon-ipc-matrix-render.mjs'
+import { renderClientMatrix, renderConversationMatrix, renderMatrix, renderOps, renderSessionMessagingMatrix, renderWorkbenchMatrix } from './daemon-ipc-matrix-render.mjs'
+export { renderClientMatrix, renderConversationMatrix, renderMatrix, renderOps, renderSessionMessagingMatrix, renderWorkbenchMatrix } from './daemon-ipc-matrix-render.mjs'
 
 const DOCS = [
   [MATRIX_DOC, renderMatrix],
   [WORKBENCH_MATRIX_DOC, renderWorkbenchMatrix],
   [CONVERSATION_MATRIX_DOC, renderConversationMatrix],
   [CLIENT_MATRIX_DOC, renderClientMatrix],
+  [SESSION_MESSAGING_MATRIX_DOC, renderSessionMessagingMatrix],
   [OPS_DOC, (matrix) => renderOps(matrix, loadRouting())]
 ]
 

@@ -1,3 +1,4 @@
+import { endTruncate } from './components/primitives/truncate'
 import type { TraceEvent } from '@shared/trace'
 import type { Turn } from './format'
 
@@ -117,7 +118,7 @@ function targetIds(event: TraceEvent): string[] {
 }
 
 function meaningfulName(value: string | undefined): string | undefined {
-  const name = value?.replace(/\s+/g, ' ').trim().slice(0, 80)
+  const name = endTruncate(value?.replace(/\s+/g, ' ').trim() ?? '', 80) || undefined
   if (!name || /^(agent|task|subagent|子 agent)$/i.test(name)) return undefined
   return name
 }
@@ -192,14 +193,14 @@ function toolDetail(event: TraceEvent): string | undefined {
     const value = input[key]
     if (typeof value !== 'string' || !value.trim()) continue
     const firstLine = value.trim().split(/\r?\n/, 1)[0]
-    return firstLine.slice(0, 88)
+    return endTruncate(firstLine, 88)
   }
   return undefined
 }
 
 function textDetail(value: string | undefined): string | undefined {
   const compact = value?.replace(/\s+/g, ' ').trim()
-  return compact ? compact.slice(0, 88) : undefined
+  return compact ? endTruncate(compact, 88) : undefined
 }
 
 function activityFor(indexed: IndexedEvent, terminal: boolean): AgentRowActivity | undefined {

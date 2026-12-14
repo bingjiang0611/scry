@@ -1,3 +1,4 @@
+import { endTruncate } from '../primitives/truncate'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Turn } from '../../format'
 import { transcriptGrowthAboveEdge } from '../../chat-scroll'
@@ -6,7 +7,8 @@ import { WorktreeSetupCard } from '../WorktreeSetupCard'
 import type { ChatViewProps } from './types'
 
 type TranscriptProps = Pick<ChatViewProps, 'turns' | 'selectedId' | 'focusedTurnRunId' | 'onTurnRef' | 'onSelect' |
-  'onOpenDiff' | 'onForkTurn' | 'forkableRunIds' | 'pendingQuestions' | 'onAnswerQuestion' | 'workspaceSetup'> & {
+  'onOpenDiff' | 'onForkTurn' | 'forkableRunIds' | 'pendingQuestions' | 'onAnswerQuestion' | 'workspaceSetup' |
+  'rewindAvailable' | 'rewindRunIds' | 'rewindBusy'> & {
   remote?: boolean
   liveRunId?: string | null
   completedLiveRunId?: string | null
@@ -75,6 +77,7 @@ export const ChatTranscriptTurns = memo(function ChatTranscriptTurns({ turns, fo
 const TranscriptTurn = memo(function TranscriptTurn({
   turn, index, total, windowed, initiallyVisible, focused, observeVisibility, observeSelection,
   selectedId, onTurnRef, onSelect, onOpenDiff, onForkTurn, forkableRunIds, pendingQuestions = [], onAnswerQuestion, remote = false,
+  rewindAvailable = false, rewindRunIds, rewindBusy = false,
   liveRunId, completedLiveRunId, liveArrivalResetKey, workspaceSetup
 }: Omit<TranscriptProps, 'turns' | 'focusedTurnRunId'> & {
   turn: Turn; index: number; total: number; windowed: boolean; initiallyVisible: boolean; focused: boolean
@@ -88,7 +91,7 @@ const TranscriptTurn = memo(function TranscriptTurn({
   const [visible, setVisible] = useState(initiallyVisible)
   const pinned = focused || selected || !turn.done || pendingQuestions.some(question => question.runId === turn.runId)
   const mounted = !windowed || visible || pinned
-  const labelPreview = turn.userText.length > 80 ? `${turn.userText.slice(0, 80)}…` : turn.userText
+  const labelPreview = endTruncate(turn.userText, 81)
   const setShell = useCallback((element: HTMLDivElement | null) => {
     shell.current = element
     onTurnRef?.(turn.runId, element)
@@ -186,6 +189,7 @@ const TranscriptTurn = memo(function TranscriptTurn({
       ) : (
         <AssistantTurn turn={turn} selectedId={selectedId} onSelect={onSelect} onOpenDiff={onOpenDiff}
           onForkTurn={!forkableRunIds || forkableRunIds.has(turn.runId) ? onForkTurn : undefined} pendingQuestions={pendingQuestions} onAnswerQuestion={onAnswerQuestion} remote={remote}
+          rewindAvailable={rewindAvailable && (!rewindRunIds || rewindRunIds.has(turn.runId))} rewindBusy={rewindBusy}
           liveArrivalEligible={turn.runId === liveRunId}
           footerArrivalEligible={turn.runId === liveRunId || turn.runId === completedLiveRunId} liveArrivalResetKey={liveArrivalResetKey} />
       )}

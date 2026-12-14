@@ -4,6 +4,7 @@ import type { HostController } from './host-controller'
 import { executionTargetError, type ExecutionTargetRouter } from './execution-targets'
 import { dispatchHistoryRequest } from './inner-mtls-history-dispatch'
 import { protocolMismatch } from './remote-protocol'
+import { claimModeOf, dispatchMessage } from '../../host-runtime/orchestration/dispatch-mode'
 import type { LanAdvertisement } from './remote-lan-listener'
 import { HOST_TRANSPORT_CAPABILITIES, INNER_IDLE_TIMEOUT_MS } from './inner-mtls-protocol'
 
@@ -127,13 +128,23 @@ export async function dispatchRemoteRequest(
       }
       // D2: a device may pick the queue mode; steer and restart stay host-local because they
       // need the live run's control object, which the network endpoint does not own.
-      const claimMode = request.mode === undefined ? undefined
-        : request.mode === 'queue' ? 'queued'
-          : request.mode === 'immediate' ? 'immediate'
-            : 'invalid'
+      const claimMode = claimModeOf(request.mode)
       if (claimMode === 'invalid') return { error: 'invalid_request' }
       if (request.op === 'submit' || request.op === 'submitAtLog') {
-        return await controller.submitReceivedIntent(fingerprint, { intentId, detail: request.detail, knownLogId, ...(claimMode ? { claimMode } : {}) })
+        // D2: the device states how its message reaches the session and one decision function turns
+        // that into the claim mode the authority records. Steer and restart are refused above because
+        // they need the live run's control object, which this endpoint does not own.
+        const dispatched = await dispatchMessage(claimMode === 'queued' ? 'queue' : 'immediate', {
+          submit: (mode) => controller.submitReceivedIntent(fingerprint, {
+            intentId, detail: request.detail, knownLogId,
+            ...(mode === 'queued' ? { claimMode: 'queued' as const } : claimMode ? { claimMode: 'immediate' as const } : {})
+          }),
+          liveRunId: () => undefined,
+          steer: async () => ({ status: 'unavailable', message: 'device endpoints do not steer' }),
+          stop: () => false
+        })
+        if (dispatched.status !== 'submitted') return { error: 'invalid_request' }
+        return dispatched.receipt
       }
       return { intent: controller.intentStatus(fingerprint, { intentId, knownLogId }) }
     }

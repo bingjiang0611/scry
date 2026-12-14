@@ -62,7 +62,7 @@ describe('OpenCode server pool sessions', () => {
     expect(opened).toHaveLength(1)
     expect(opened[0]?.[1]).toBe('opencode')
     await pool.dispose()
-    expect(released).toEqual([[cwd, 'dispose']])
+    expect(released).toEqual([[cwd, 'shutdown']])
   })
 
   it('releases an idle server after the C1 window and says why', async () => {

@@ -1,4 +1,5 @@
 import { SessionLedger, type RunLifecycle } from './session-ledger'
+import { settleEffectRow, type RemoteEffectOutcome } from './effect-settlement'
 import { recordRunStage } from '../run-stage-timing'
 
 //   - Exactly one dispatch per intent. The durable recorded->dispatched ledger
@@ -26,6 +27,8 @@ export interface RemoteExecutorInput {
   // Stream real output content for the device. Always defined; a no-op when no
   // output sink is configured.
   output(chunk: { kind: 'output' | 'reasoning' | 'tool' | 'tool_result'; text: string }): void
+  // The Provider or its subscription accepted the start. Until this fires, the durable effect stays running.
+  accepted(): void
 }
 
 export type RemoteExecutionOutcome = 'cancelled' | void
@@ -61,13 +64,20 @@ export interface RemoteDispatcherOutbox {
  * daemon through this hook. Returning `undefined` means this build cannot run that kind, so the
  * row is failed with a reason instead of blocking its session queue forever.
  */
+
+
+/**
+ * G6: most control effects are settled in memory and answer immediately. One — 倒回对话, which must
+ * reach the Provider's own conversation — is slow and fallible, so it answers with a promise that the
+ * dispatcher settles when it lands. The claim stays held meanwhile, and the row's lease still bounds it.
+ */
 export type RemoteEffectExecutor = (effect: {
   effectId: string
   kind: string
   runId: string | null
   payload: string
   attempts: number
-}) => 'done' | 'retry' | 'failed'
+}) => RemoteEffectOutcome | Promise<RemoteEffectOutcome>
 
 export interface RemoteDispatcherDependencies {
   ledger: SessionLedger
@@ -96,6 +106,11 @@ export interface RemoteDispatcherDependencies {
    * previous process cancelled. The hook returns the detail to execute, or the original one.
    */
   rewriteDetail?(runId: string, detail: string | undefined): string | undefined
+  /**
+   * B1: the dispatch reads the request it will execute from the outbox payload, not from the legacy
+   * ledger. An external body is read through this hook; absent means the row carries it inline.
+   */
+  readOutboxBody?(descriptor: { storage: 'inline' | 'external'; sha256: string; bytes: number; inline?: string }): string | undefined
 }
 
 export class RemoteDispatcher {
@@ -125,6 +140,23 @@ export class RemoteDispatcher {
     this.#onSettled = deps.onSettled
     this.#rewriteDetail = deps.rewriteDetail
     this.#ledgerIdForRun = deps.ledgerIdForRun
+    this.#readOutboxBody = deps.readOutboxBody
+  }
+
+  #readOutboxBody?: RemoteDispatcherDependencies['readOutboxBody']
+
+  /**
+   * B1: the request lives in the outbox row. An inline body is the detail itself; an external one is
+   * read from the body store. A row whose payload cannot be read is not dispatched — the caller fails
+   * it by name, because guessing a prompt is worse than admitting the row is unreadable.
+   */
+  #outboxDetail(payloadJson: string, readBody?: RemoteDispatcherDependencies['readOutboxBody']): string | undefined {
+    let payload: { body?: { storage?: string; sha256?: string; bytes?: number; inline?: string } }
+    try { payload = JSON.parse(payloadJson) as typeof payload } catch { return undefined }
+    const body = payload.body
+    if (!body || typeof body.sha256 !== 'string' || typeof body.bytes !== 'number') return undefined
+    if (body.storage === 'inline') return typeof body.inline === 'string' ? body.inline : undefined
+    return readBody?.({ storage: 'external', sha256: body.sha256, bytes: body.bytes })
   }
 
   /** The ledger's key for a canonical run id. Identity when no mapping is configured or readable. */
@@ -166,18 +198,6 @@ export class RemoteDispatcher {
       if (!this.#disposed) this.pump()
     }, Math.max(1, at - Date.now()))
     this.#retryTimer.unref?.()
-  }
-
-  /** The ledger's own view of the run, read without mutating it. */
-  #ledgerSettledOrDispatched(runId: string): boolean {
-    let state: string | undefined
-    try { state = this.#ledger.runState(runId) } catch { return false }
-    return state === 'dispatched' || state === 'settled' || state === 'failed' || state === 'cancelled'
-  }
-
-  /** Whether the ledger holds any state for the run at all (as opposed to refusing a transition). */
-  #ledgerKnows(runId: string): boolean {
-    try { return this.#ledger.runState(runId) !== undefined } catch { return false }
   }
 
   /** Clears backoffs so a "conditions changed" pump sees rows it deferred earlier. */
@@ -228,8 +248,8 @@ export class RemoteDispatcher {
   }
 
   /**
-   * B1: claims effects from the durable outbox. The claim itself is the exactly-once fence, so
-   * this replaces the "scan every recorded intent" loop; the ledger still owns intent detail.
+   * B1: claims effects from the durable outbox. The claim itself is the exactly-once fence, and the
+   * row carries the request; this replaces the "scan every recorded intent" loop.
    */
   #pumpOutbox(): string[] {
     const started: string[] = []
@@ -258,10 +278,13 @@ export class RemoteDispatcher {
         continue
       }
       const ledgerRunId = this.#ledgerKey(runId)
-      let detail: string | undefined
-      try {
-        detail = this.#ledger.intentDetail?.(ledgerRunId)
-      } catch { detail = undefined }
+      // B1: the claimed row is the only source of the request. A missing body is an explicit failure;
+      // consulting the ledger here would restore the second source that can disagree with the outbox.
+      const detail = this.#outboxDetail(effect.payload, this.#readOutboxBody)
+      if (detail === undefined) {
+        outbox.fail(effect.effectId, this.#leaseOwner, Date.now(), 'outbox_request_unreadable')
+        continue
+      }
       if (this.#beforeDispatch) {
         // R6: the row is already claimed here. A throwing authority used to escape pump() and leave
         // the claim `running` under a lease nothing would ever settle, so the intent vanished.
@@ -293,35 +316,16 @@ export class RemoteDispatcher {
           continue
         }
       }
-      // The durable ledger transition is the second fence. It only throws when this ledger refuses
-      // the transition, so the reason decides the outcome: another dispatch already won (nothing to
-      // do) versus a ledger that thinks the run is still recorded while the authority admitted it —
-      // the restart case (R2). Succeeding on that second case left the run in `dispatched` forever.
-      try {
-        this.#ledger.markDispatched(ledgerRunId)
-      } catch {
-        // R5: the outbox row is committed before the submit writes the ledger intent. A ledger that
-        // has never heard of this run is not a fence conflict — the submit is still landing — so the
-        // row goes back to pending instead of being failed and losing the intent.
-        if (!this.#ledgerKnows(ledgerRunId)) {
-          const retried = outbox.retry(effect.effectId, this.#leaseOwner, Date.now(), 'ledger_intent_pending')
-          this.#scheduleRetry(retried.delayMs ?? 100)
-          continue
-        }
-        if (this.#ledgerSettledOrDispatched(ledgerRunId)) {
-          outbox.succeed(effect.effectId, this.#leaseOwner, Date.now())
-          continue
-        }
-        // The authority already wrote `admitted_and_dispatched`; make the run terminal instead of
-        // leaving a dispatch nobody will execute.
-        try { this.#onSettled?.(runId, 'failed', 'dispatch_fence_conflict') } catch { /* recorded below */ }
-        outbox.fail(effect.effectId, this.#leaseOwner, Date.now(), 'dispatch_fence_conflict')
-        continue
-      }
+      // B1: the outbox claim is the exactly-once fence. The ledger is a downstream mirror: it is
+      // told what happened, but it cannot veto a dispatch the authority already recorded. Keeping it
+      // as the second fence is what left a queued entry `dispatched` forever when the two disagreed.
+      try { this.#ledger.markDispatched(ledgerRunId) } catch { /* mirror only, never a veto */ }
       this.#inflight.add(runId)
       started.push(runId)
-      this.#run(runId, detail, ledgerRunId)
-      outbox.succeed(effect.effectId, this.#leaseOwner, Date.now())
+      this.#run(runId, detail, ledgerRunId, {
+        accepted: () => { outbox.succeed(effect.effectId, this.#leaseOwner, Date.now()) },
+        failed: (reason) => { outbox.fail(effect.effectId, this.#leaseOwner, Date.now(), reason) }
+      })
     }
     return started
   }
@@ -335,25 +339,36 @@ export class RemoteDispatcher {
     effect: { effectId: string; kind: string; runId: string | null; payload: string; attempts: number }
   ): void {
     const outcome = this.#effectExecutor?.(effect) ?? 'failed'
-    const now = Date.now()
-    if (outcome === 'done') {
-      outbox.succeed(effect.effectId, this.#leaseOwner, now)
+    if (typeof (outcome as Promise<RemoteEffectOutcome>).then === 'function') {
+      // The claim is already held, so the row cannot be picked up twice while this settles.
+      void (outcome as Promise<RemoteEffectOutcome>).then(
+        (settled) => this.#settleEffect(outbox, effect, settled),
+        () => this.#settleEffect(outbox, effect, 'failed')
+      )
       return
     }
-    if (outcome === 'retry') {
-      const retried = outbox.retry(effect.effectId, this.#leaseOwner, now, 'effect_retry')
-      if (retried.delayMs !== undefined) this.#scheduleRetry(retried.delayMs)
-      return
-    }
-    outbox.fail(
-      effect.effectId,
-      this.#leaseOwner,
-      now,
-      this.#effectExecutor ? 'effect_failed' : `unhandled_effect_kind:${effect.kind}`
-    )
+    this.#settleEffect(outbox, effect, outcome as RemoteEffectOutcome)
   }
 
-  #run(runId: string, detail?: string, ledgerRunId = runId): void {
+  #settleEffect(
+    outbox: RemoteDispatcherOutbox,
+    effect: { effectId: string; kind: string },
+    outcome: RemoteEffectOutcome
+  ): void {
+    if (this.#disposed) return
+    settleEffectRow(outbox, effect, outcome, {
+      leaseOwner: this.#leaseOwner,
+      hasExecutor: this.#effectExecutor !== undefined,
+      scheduleRetry: (delayMs) => this.#scheduleRetry(delayMs)
+    })
+  }
+
+  #run(
+    runId: string,
+    detail?: string,
+    ledgerRunId = runId,
+    admission?: { accepted(): void; failed(reason: string): void }
+  ): void {
     const progress = (mark?: string): void => {
       // Best-effort progress: never fail execution because a marker could not
       // be recorded, but never fabricate one either.
@@ -383,17 +398,35 @@ export class RemoteDispatcher {
     if (this.#rewriteDetail) {
       try { effectiveDetail = this.#rewriteDetail(runId, detail) } catch { /* a note never blocks dispatch */ }
     }
+    let providerAccepted = false
+    const accepted = (): void => {
+      if (providerAccepted) return
+      providerAccepted = true
+      admission?.accepted()
+    }
+    const failAdmission = (reason: string): void => {
+      if (!providerAccepted) admission?.failed(reason)
+    }
     try {
-      pending = this.#executor.execute({ runId, detail: effectiveDetail, progress, output })
+      pending = this.#executor.execute({ runId, detail: effectiveDetail, progress, output, accepted })
     } catch (error) {
-      void flushOutput().finally(() => {
-        this.#settle(runId, ledgerRunId, 'failed', String((error as Error)?.message ?? error).slice(0, 4096))
-      })
+      const detail = String((error as Error)?.message ?? error).slice(0, 4096)
+      failAdmission(detail || 'provider_start_failed')
+      void flushOutput().finally(() => { this.#settle(runId, ledgerRunId, 'failed', detail) })
       return
     }
     void Promise.resolve(pending).then(
-      async (outcome) => { await flushOutput(); this.#settle(runId, ledgerRunId, outcome ?? 'settled') },
-      async (error) => { await flushOutput(); this.#settle(runId, ledgerRunId, 'failed', String((error as Error)?.message ?? error).slice(0, 4096)) }
+      async (outcome) => {
+        failAdmission('provider_start_not_accepted')
+        await flushOutput()
+        this.#settle(runId, ledgerRunId, outcome ?? 'settled')
+      },
+      async (error) => {
+        const detail = String((error as Error)?.message ?? error).slice(0, 4096)
+        failAdmission(detail || 'provider_start_failed')
+        await flushOutput()
+        this.#settle(runId, ledgerRunId, 'failed', detail)
+      }
     )
   }
 

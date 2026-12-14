@@ -22,6 +22,8 @@ import type { ContentRef, RecorderContentPage } from '@shared/tool-content'
 
 
 export const CONTENT_PAGE_BYTES = 64 * 1024
+/** Bodies the App archived itself; the only ones it can page. */
+export const APP_TRACE_SOURCE = 'scry_app_trace'
 const CONTENT_PAGE_CACHE = 8
 
 type DisplayContentPage = RecorderContentPage & { text: string }
@@ -53,8 +55,7 @@ export function RecorderContentPager({ label, contentRef, source, remote = false
     setLoading(true)
     setError(undefined)
     try {
-      const page = await window.scry.recorderContentPage({ ref: contentRef, offset, limit: CONTENT_PAGE_BYTES,
-        ...(source === 'scry_app_trace' ? { source: 'app-trace' as const } : {}) })
+      const page = await window.scry.recorderContentPage({ source: 'app-trace', ref: contentRef, offset, limit: CONTENT_PAGE_BYTES })
       if (generation !== generationRef.current) return
       const text = decoderRef.current.decode(bytesFromBase64(page.dataBase64), { stream: page.hasMore })
       setPages((current) => {
@@ -71,6 +72,7 @@ export function RecorderContentPager({ label, contentRef, source, remote = false
 
   const page = pages[cursor]
   if (remote) return <div className="recorder-content-page" role="note">远程正文引用不可在本机读取。</div>
+  if (source !== APP_TRACE_SOURCE) return <div className="recorder-content-page" role="note">这段正文不在 Scry 的存档里，无法读取。</div>
   return (
     <div className="recorder-content-page">
       {!page ? (

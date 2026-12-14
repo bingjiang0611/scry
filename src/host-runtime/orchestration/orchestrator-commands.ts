@@ -1,7 +1,9 @@
 import type { Evidence } from '../../shared/turn-record-contracts'
 import type { SessionCatalogMetadata } from '../../shared/orchestration-subscribe'
+import type { AgentPermissionMode } from '../../shared/runtime-types'
 import {
   ORCHESTRATION_EVENT_TYPES,
+  type AgentCommandIdentity,
   type OrchestrationEventType,
   type OrchestrationScope,
   type OrdinalOrigin,
@@ -19,6 +21,8 @@ export interface BaseCommand {
   at: number
   payloadSha256: string
   idPrefix?: string
+  /** Cross-session authority. Local artifact authorization carries its own scoped identity. */
+  agent?: AgentCommandIdentity
 }
 
 export interface RunSubmitPayload {
@@ -38,6 +42,16 @@ export interface RunSubmitPayload {
   pendingTtlMs?: number
   /** C3: `agent` marks a run the host started to wake the session after background work. */
   origin?: 'local' | 'remote' | 'system' | 'agent'
+  /** The tier the target run is asked to start with; decide() checks it against the caller's run. */
+  permissionMode?: AgentPermissionMode
+  /** Envelope hop this run's message carries: 0 for a user-started message, +1 per agent forward. */
+  hop?: number
+  /** V24: the grant that admitted this run; absent for a user-started run. */
+  grantId?: string
+  /** W32-A P2: the run whose agent started this one, so the chain is walkable at stop time. */
+  parentRunId?: string | null
+  /** Project key of the target workspace, resolved by the host for the cross-session check. */
+  workspaceKey?: string
   isConversationRun?: boolean
   shadowOnly?: boolean
   historicalBackfill?: boolean
@@ -63,6 +77,18 @@ export interface SessionStopSubtasksPayload {
   shadowOnly?: boolean
 }
 
+/** The user records a grant for one ordered session pair; absent means deny. */
+export interface SessionMessageGrantPayload {
+  /** Projected as `grant_id`; revoke matches on this value, so it must be the id the ui holds. */
+  grantId: string
+  callerSessionKey: string
+  targetSessionKey: string
+}
+
+export interface SessionMessageRevokePayload {
+  grantId: string
+}
+
 /** D5: the host records a captured checkpoint; the git ref is the evidence, this is the row. */
 export interface RunCheckpointPayload {
   runId: string
@@ -85,6 +111,69 @@ export interface RunCheckpointForgottenPayload {
 export interface RunReleaseQueuePayload {
   runId: string
   reason?: string
+  /** D1: releasing an entry whose steer receipt was unknown also clears that state. */
+  clearSteer?: boolean
+}
+
+/**
+ * D1: the user reorders their own queue. The payload carries the whole order so the decision is a
+ * single comparison — either it names exactly the session's queued runs, or it is refused.
+ */
+export interface RunQueueReorderPayload {
+  sessionKey: string
+  order: string[]
+}
+
+/**
+ * D1: editing a queued message. The content is replaced, not appended: the run has not been
+ * dispatched, so the edited prompt is what the Provider will receive.
+ */
+export interface RunQueueSteerPayload {
+  /** The queued run that stops being queued. */
+  runId: string
+  /** The live run the text is delivered into. */
+  liveRunId: string
+  messageId: string
+  promptDigest: string
+}
+
+export interface RunQueueSteerResultPayload {
+  runId: string
+  messageId: string
+  liveRunId?: string
+  outcome: 'accepted' | 'consumed' | 'rejected' | 'unknown'
+  reason?: string
+}
+
+export interface RunQueueEditPayload {
+  runId: string
+  promptPreview?: string
+  userTextPreview?: string
+  body?: PreparedBody
+  intentDetailSha256?: string
+}
+
+/** G6: a user asked to discard this turn and every later one in the session. */
+/**
+ * G6: 倒回对话 is two recorded steps when the Provider keeps its own conversation.
+ * - the first names the native boundary: the decision enqueues `provider.thread.rollback` and writes
+ *   nothing else, so a Provider that cannot revert leaves the conversation exactly as it was;
+ * - `applied` is the effect's own report after the Provider agreed: only then do the discarded turns
+ *   and runs move. A payload with neither form is the no-native path and applies immediately.
+ */
+export interface RunRewindPayload {
+  runId: string
+  /** The Provider-side boundary. `discardedTurns` is the fallback when no native turn id is known. */
+  native?: { keptNativeTurnId?: string; discardedTurns: number; provider: string; externalSessionId: string }
+  /**
+   * The caller runs the Provider call itself because no dispatcher will claim an effect here. The
+   * request is still recorded; nothing is queued that nobody would ever pick up.
+   */
+  inline?: true
+  /** The Provider agreed; this is the pass that discards. */
+  applied?: true
+  /** The Provider refused or could not revert: nothing is discarded and this is the only record. */
+  failed?: string
 }
 
 /** D5: a user asked to put the worktree back to a captured checkpoint. */
@@ -130,7 +219,6 @@ export interface RunEffectResultPayload {
   evidence?: string[]
   outcome?: Evidence<string>
   delivery?: Exclude<TurnDeliveryState, 'pending'>
-  gapReason?: 'output_capture_failed' | 'history_capture_failed'
   settledAt?: number | null
   recoveredAt?: number | null
   historicalBackfill?: boolean
@@ -166,6 +254,14 @@ export interface SessionRenamePayload {
 
 export interface SessionTogglePayload {
   sessionKey: string
+}
+
+export interface SessionDeletePayload {
+  sessionKey: string
+  cwd: string
+  unboundRunIds?: string[]
+  nativeIdentity?: string
+  nativeSource?: string
 }
 
 export interface SessionForkPayload {
@@ -243,15 +339,39 @@ export interface TurnRecordDeliveryPayload {
   settledAt?: number | null
 }
 
+/** W32-A: a steered delivery has no run to submit, so its ceiling rows are recorded by command. */
+export interface SessionMessageSentPayload {
+  runId: string
+  targetSessionKey: string
+  hop: number
+}
+
 export type OrchestrationCommand =
+  | (BaseCommand & { type: 'artifact.authorize_publish'; payload: {
+    sessionKey: string
+    appSessionKey: string
+    appRunId: string
+    providerId: string
+    providerSessionKey: string
+    cwd: string
+    inputSha256: string
+  } })
   | (BaseCommand & { type: 'run.submit'; payload: RunSubmitPayload })
   | (BaseCommand & { type: 'run.resolve_intent'; payload: RunResolveIntentPayload })
   | (BaseCommand & { type: 'run.stop'; payload: RunStopPayload })
   | (BaseCommand & { type: 'run.checkpoint'; payload: RunCheckpointPayload })
   | (BaseCommand & { type: 'run.checkpoint_forgotten'; payload: RunCheckpointForgottenPayload })
   | (BaseCommand & { type: 'run.rollback'; payload: RunRollbackPayload })
+  | (BaseCommand & { type: 'run.rewind'; payload: RunRewindPayload })
   | (BaseCommand & { type: 'run.release_queue'; payload: RunReleaseQueuePayload })
+  | (BaseCommand & { type: 'run.queue_reorder'; payload: RunQueueReorderPayload })
+  | (BaseCommand & { type: 'run.queue_edit'; payload: RunQueueEditPayload })
+  | (BaseCommand & { type: 'run.queue_steer'; payload: RunQueueSteerPayload })
+  | (BaseCommand & { type: 'run.queue_steer_result'; payload: RunQueueSteerResultPayload })
   | (BaseCommand & { type: 'session.stop_subtasks'; payload: SessionStopSubtasksPayload })
+  | (BaseCommand & { type: 'session_message.grant'; payload: SessionMessageGrantPayload })
+  | (BaseCommand & { type: 'session_message.revoke'; payload: SessionMessageRevokePayload })
+  | (BaseCommand & { type: 'session_message.sent'; payload: SessionMessageSentPayload })
   | (BaseCommand & { type: 'run.effect_result'; payload: RunEffectResultPayload })
   | (BaseCommand & { type: 'turn.record_delivery'; payload: TurnRecordDeliveryPayload })
   | (BaseCommand & { type: 'question.answer'; payload: QuestionAnswerPayload })
@@ -261,6 +381,7 @@ export type OrchestrationCommand =
   | (BaseCommand & { type: 'session.unpin'; payload: SessionTogglePayload })
   | (BaseCommand & { type: 'session.archive'; payload: SessionTogglePayload })
   | (BaseCommand & { type: 'session.restore'; payload: SessionTogglePayload })
+  | (BaseCommand & { type: 'session.delete'; payload: SessionDeletePayload })
   | (BaseCommand & { type: 'session.fork'; payload: SessionForkPayload })
   | (BaseCommand & { type: 'session.discover'; payload: SessionDiscoverPayload })
   | (BaseCommand & { type: 'session.withdraw'; payload: { sessionKey: string } })

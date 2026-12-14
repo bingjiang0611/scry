@@ -27,7 +27,7 @@ function ownsNativeSession(conversation: Conversation, turn: ConversationTurn, s
 
 export function createSessionCatalog({
   recentStore, projectStore, userDataDir, publishDataUpdated, unsettledRuns, getProviderRegistry,
-  forkManagedConversation, startAppRun, homeDir, resolveKnownProjectDirectory, projection
+  forkManagedConversation, startAppRun, homeDir, resolveKnownProjectDirectory, projection, handoffCursor
 }: {
   recentStore: ReturnType<typeof createWorkspaceRuntime>['recentStore']
   projectStore: ReturnType<typeof createWorkspaceRuntime>['projectStore']
@@ -40,6 +40,8 @@ export function createSessionCatalog({
   homeDir: string
   /** Known-project authority; a read-only native source still needs an authorized cwd. */
   resolveKnownProjectDirectory: (cwd: string) => string
+  /** F: the handoff cursor reader the daemon supplies; absent in builds without an orchestration store. */
+  handoffCursor?: ConversationServiceDeps['handoffCursor']
   projection?: {
     read(): AppSession[] | undefined
     beforeMirrorWrite(previous: readonly AppSession[], next: readonly AppSession[]): void
@@ -116,6 +118,7 @@ export function createSessionCatalog({
     resolveContinuationKey: (context) => getProviderRegistry().continuationKey(context),
     forkNative: forkManagedConversation,
     supportsHistoricalInput: (providerId) => getProviderRegistry().get(providerId).historicalContext === true,
+    ...(handoffCursor === undefined ? {} : { handoffCursor }),
     supportsHistoryReader: (providerId) => getProviderRegistry().get(providerId).historyReader === true,
     startAppRun: async (request, options) => {
       const result = await startAppRun(request, options)

@@ -1,8 +1,8 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { forwardRef, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { prefersReducedMotion } from '../../motion'
+import { useBrowserLayoutEffect } from '../../hooks/usePresence'
 import { Icon } from './Icon'
 
-const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 /**
  * Command menus (WAI-ARIA menu pattern). The primitive owns the surface, the item
@@ -90,37 +90,71 @@ function stagger(node: HTMLDivElement): void {
   })
 }
 
+/**
+ * Marks the labels this menu had to clip, so a row can fade into its edge instead of
+ * ending in an ellipsis, and keeps the full text reachable on that row. One pass per
+ * open and per resize, never per frame or per row.
+ */
+function useClippedLabels(ref: RefObject<HTMLElement | null>): void {
+  useBrowserLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const mark = (): void => {
+      for (const label of node.querySelectorAll<HTMLElement>('.mitem-label')) {
+        const clipped = label.scrollWidth > label.clientWidth + 1
+        label.toggleAttribute('data-cut', clipped)
+        const item = label.closest<HTMLElement>('.mitem')
+        if (!item) continue
+        if (!clipped) {
+          if (item.dataset.menuTitle !== 'true') continue
+          item.removeAttribute('title')
+          delete item.dataset.menuTitle
+        } else if (!item.title) {
+          item.title = label.textContent ?? ''
+          item.dataset.menuTitle = 'true'
+        }
+      }
+    }
+    mark()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(mark)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [ref])
+}
+
 /** The menu surface. `className` carries placement and test hooks only. */
 export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu({ label, className, onKeyDown, children, ...rest }, ref) {
-  const surfaceRef = useRef<HTMLDivElement | null>(null)
+  const surface = useRef<HTMLDivElement | null>(null)
   const spotlightRef = useRef<HTMLSpanElement | null>(null)
+  useClippedLabels(surface)
   const attach = (node: HTMLDivElement | null): void => {
-    surfaceRef.current = node
+    surface.current = node
     if (typeof ref === 'function') ref(node)
     else if (ref) ref.current = node
   }
   // Origin and stagger are read before paint: the entry keyframes then start from the
   // trigger's corner with every item still hidden.
   useBrowserLayoutEffect(() => {
-    const node = surfaceRef.current
+    const node = surface.current
     if (!node || prefersReducedMotion()) return
     alignOrigin(node)
     stagger(node)
   }, [])
   const moveSpotlight = (target: EventTarget | null): void => {
-    const node = surfaceRef.current
+    const node = surface.current
     const spotlight = spotlightRef.current
     if (!node || !spotlight || prefersReducedMotion()) return
     const item = target instanceof Element ? target.closest(ITEM_SELECTOR) : null
     if (!(item instanceof HTMLElement) || !node.contains(item)) return
     const box = item.getBoundingClientRect()
-    const surface = node.getBoundingClientRect()
+    const surfaceBox = node.getBoundingClientRect()
     spotlight.style.width = `${box.width}px`
     spotlight.style.height = `${box.height}px`
-    spotlight.style.transform = `translate(${box.left - surface.left}px, ${box.top - surface.top}px)`
+    spotlight.style.transform = `translate(${box.left - surfaceBox.left}px, ${box.top - surfaceBox.top}px)`
     node.dataset.spotlight = 'on'
   }
-  const hideSpotlight = (): void => { delete surfaceRef.current?.dataset.spotlight }
+  const hideSpotlight = (): void => { delete surface.current?.dataset.spotlight }
   const keyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     onKeyDown?.(event)
     if (event.defaultPrevented) return
@@ -160,7 +194,7 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
   return <button ref={ref} type={type} role={checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={checked} className={classes} {...rest}>
     {checked !== undefined && <MenuCheck selected={checked} />}
     {icon}
-    {children}
+    <span className="mitem-label">{children}</span>
     {trailing !== undefined && trailing !== null && <span className="mitem-trailing">{trailing}</span>}
   </button>
 })

@@ -7,7 +7,7 @@ import type { useIntegrations } from './hooks/useIntegrations'
 import type { useAgentSession } from './hooks/useAgentSession'
 import type { useSessionRightSurfaces } from './hooks/useSessionRightSurfaces'
 import type { RightSurfaceAction } from './right-surface'
-import type { DraftAttachment, QueuedPrompt, SessionComposerDraft } from './app-model'
+import type { DraftAttachment, SessionComposerDraft } from './app-model'
 import type { ComposerDraftStore } from './composer-drafts'
 import type { AppTheme } from './theme'
 
@@ -32,7 +32,8 @@ export interface AppViewContext {
   setSwitchingAgent: Dispatch<SetStateAction<boolean>>
   setComposerError: Dispatch<SetStateAction<string | null>>
   draftAttachments: DraftAttachment[]
-  queuedPrompts: QueuedPrompt[]
+  /** D1: how many entries the host holds for this session; switching must not strand them. */
+  queuedCount: number
   draftKey: string
   draftStore: ComposerDraftStore
   setInput: Dispatch<SetStateAction<string>>

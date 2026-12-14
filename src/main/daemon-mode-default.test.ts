@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { applyAppStartupGuards, assertIsolatedTestUserData, isDefaultAppUserDataDir, retiredDaemonModeWarning } from './daemon-mode-default'
 import { createLoginStartManager, resolveLoginStartOverrides } from '../daemon/login-start'
+import { readDaemonIdentity } from '../daemon/ledger-lock'
 
 const electronMock = vi.hoisted(() => ({
   userData: '/tmp/scry-w15-isolated-userdata',
@@ -61,6 +62,32 @@ describe('the retired in-process switch (S3)', () => {
 })
 
 describe('SCRY_TEST_APP=1 fail-closed isolation (W15 S3)', () => {
+  it('waits for a live system job and never races a verified lock holder with another supervisor', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'scry-launch-'))
+    dirs.push(root)
+    electronMock.userData = root
+    mkdirSync(join(root, 'daemon'))
+    mkdirSync(join(root, 'logs'))
+    const loginStart = {
+      ...createAppLoginStartManager({ env: { SCRY_TEST_APP: '1' } }),
+      canLaunchViaService: () => true,
+      startViaService: async () => ({ ok: true as const }),
+      isServiceRunning: async () => true
+    }
+    const onServiceLaunchFallback = vi.fn()
+    const deps = appDaemonModeDeps({ loginStart, onServiceLaunchFallback, send: () => {}, currentCwd: () => undefined })
+    expect(await deps.launch!()).toEqual({ status: 'started' })
+    expect(await deps.launchInProgress!()).toBe(true)
+    writeFileSync(join(root, 'daemon', 'daemon.lock'), JSON.stringify(readDaemonIdentity(process.pid)))
+    expect(await deps.launchFallback!()).toEqual({ status: 'failed', reason: 'daemon_ready_timeout' })
+    expect(onServiceLaunchFallback).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      const log = readFileSync(join(root, 'logs', 'daemon.log'), 'utf8')
+      expect(log).toContain('waiting=service_job')
+      expect(log).toContain('fallback=blocked_by_daemon_lock')
+    })
+  })
+
   it('refuses default appData/<name> userData at startup when SCRY_TEST_APP=1 (fail closed)', () => {
     const macAppData = '/Users/tester/Library/Application Support'
     expect(isDefaultAppUserDataDir({

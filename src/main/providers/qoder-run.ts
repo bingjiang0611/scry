@@ -29,6 +29,7 @@ import { livePrompt, QoderStderrTail, qoderExecutable, qoderMcpLaunch, qoderOpti
 import { expandQoderProjectCommand, projectCommandMatch } from './qoder-commands'
 import { qoderMcpSnapshot } from './qoder-mcp'
 import { qoderCanUseTool } from './qoder-run-permissions'
+import { permissionAllowEntries } from './session-permission-rules'
 import { applyQoderLogFallback } from './qoder-log-fallback'
 import { settleQoderTurn } from './qoder-turn-settlement'
 import { createQoderAgentTracker } from './qoder-agent-tracker'
@@ -89,10 +90,17 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
   let stopBackgroundWatch: (() => void) | undefined
   // Registered before the turn ends: a fast child reports immediately afterwards.
   const watchSettledBackground = (session: QoderSessionLease): void => {
+    const taskIds = backgroundTasks.pendingTaskIds
     stopBackgroundWatch = watchSettledQoderBackground({
-      session, tasks: backgroundTasks, taskIds: backgroundTasks.pendingTaskIds, cwd: request.cwd,
-      onWake: (wake) => request.onBackgroundWake?.(wake)
+      session, tasks: backgroundTasks, taskIds, cwd: request.cwd,
+      onWake: (wake) => {
+        // G5: the report arrived, so this session no longer owes those tasks.
+        session.noteBackgroundTasks([])
+        request.onBackgroundWake?.(wake)
+      }
     })
+    // G5: the watcher lives in the kept process; if the process is released, the wake cannot come.
+    session.noteBackgroundTasks(taskIds)
   }
   const backgroundMonitor = new QoderBackgroundMonitor(backgroundTasks, () => !stopped && !streamSettled && taskControl?.canStopTask === true, (backgroundWork) => {
     request.emit({
@@ -146,7 +154,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       : request.prompt
     const outgoingText = history.text(providerPrompt)
     // Written before the attempt is recorded: a failed write sends nothing.
-    const mcp = qoderMcpLaunch(request.mcpExecution)
+    const mcp = qoderMcpLaunch(request.mcpExecution, request.orchestration)
     mcpLaunch = mcp
     // The CLI consumes this stream as soon as the transport starts, so the
     // attempt observation must precede query(), not the transcript read.
@@ -155,7 +163,9 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     // the second turn's permission questions are answered by the finished first turn. Without a pool
     // the run still owns a slot: one process, one turn, the same indirection.
     const bindings: QoderTurnBindings = {
-      canUseTool: request.requestUserInput ? qoderCanUseTool(request, waitForUser) : undefined,
+      canUseTool: request.requestUserInput
+        ? qoderCanUseTool(request, waitForUser, () => externalSessionId)
+        : undefined,
       onExit: (code, signal) => {
         // R12: the pool must not hand this process to the next turn.
         lease?.markExited()
@@ -170,14 +180,6 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     const openQuery = (promptStream: AsyncIterable<SDKUserMessage>): Query => query({
       prompt: promptStream,
       options: {
-        transport: {
-          create(options: QueryTransportCreateOptions) {
-            const transport = new QoderTaskControlTransport(new ProcessTransport(options))
-            turnSlot.transport = transport
-            taskControl = transport
-            return transport
-          }
-        },
         ...qoderOptions(
           request.cwd,
           request.resume,
@@ -192,8 +194,19 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
           },
           request.permissionMode,
           mcp.options,
-          stderrTail
+          stderrTail,
+          // A2: the rules the user accepted for this session, re-sent so a recreated process does
+          // not ask again.
+          permissionAllowEntries(request.sessionPermissionRules?.rules(request.resume) ?? [])
         ),
+        transport: {
+          create(options: QueryTransportCreateOptions) {
+            const transport = new QoderTaskControlTransport(new ProcessTransport(options))
+            turnSlot.transport = transport
+            taskControl = transport
+            return transport
+          }
+        },
         ...(request.model && !request.effort ? { model: request.model.id } : {}),
         ...(request.model && request.effort
           ? {
@@ -216,7 +229,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     let turnChannel: QoderTurnChannel | undefined
     const sessions = deps.qoderSessions
     const lease = sessions
-      ? sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
+      ? await sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
           turnSlot = slot
           return { query: openQuery(promptStream as AsyncIterable<SDKUserMessage>) }
         })

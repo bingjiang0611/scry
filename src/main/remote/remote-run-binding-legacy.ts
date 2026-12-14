@@ -10,7 +10,7 @@ import type { RemoteRunBindingDependencies, RemoteRunInput, RemoteRunTrace } fro
 // binding stays readable.
 const marker = (value: Record<string, unknown>): string => JSON.stringify(value)
 
-export async function startLegacyRemoteRun(deps: RemoteRunBindingDependencies, scryRunId: string, { runId: ledgerRunId, routing, progress, output, requestUserInput, stopSignal }: RemoteRunInput): Promise<void> {
+export async function startLegacyRemoteRun(deps: RemoteRunBindingDependencies, scryRunId: string, { runId: ledgerRunId, routing, progress, output, accepted, requestUserInput, stopSignal }: RemoteRunInput): Promise<void> {
   // A managed worktree is prepared only by the canonical App runtime; this seam cannot.
   if (routing.workspace) throw new Error('remote_workspace_requires_canonical_runtime')
   const prompt = typeof routing.prompt === 'string' ? routing.prompt.trim() : ''
@@ -236,6 +236,7 @@ export async function startLegacyRemoteRun(deps: RemoteRunBindingDependencies, s
     })
     const handle = deps.run!(routing.providerId, request)
     providerHandle = handle
+    accepted?.()
     observer?.attach(handle)
     const interrupt = (): void => { handle.interrupt() }
     if (stopSignal?.aborted) interrupt()

@@ -1,8 +1,14 @@
-import { useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
+import { ScrollRowArrow, scrollEdgeProps, useScrollRow } from './ScrollRow'
 
 export type TabItem<T extends string> = {
   value: T
   label: ReactNode
+  /**
+   * Same text as `label` when the label is plain text. Passing it reserves the
+   * bold width, so a selected tab that is heavier does not widen the tablist.
+   */
+  labelText?: string
   /** Rendered after the label in the tabular count style; omit while unknown instead of passing 0. */
   count?: ReactNode
   /** DOM id of the tab, kept stable for aria-labelledby and UI checks. */
@@ -43,6 +49,15 @@ export function nextTabIndex(key: string, current: number, count: number): numbe
  */
 export function Tabs<T extends string>({ label, value, onChange, items, className, orientation = 'horizontal', listRef, tabRef, children }: TabsProps<T>) {
   const nodes = useRef(new Map<T, HTMLButtonElement>())
+  const list = useRef<HTMLDivElement | null>(null)
+  const { edges, reveal, scrollBy } = useScrollRow(list as RefObject<HTMLDivElement | null>)
+  const attachList = (node: HTMLDivElement | null): void => {
+    list.current = node
+    if (typeof listRef === 'function') listRef(node)
+    else if (listRef) (listRef as { current: HTMLDivElement | null }).current = node
+  }
+  // The chosen tab stays fully in view and clear of the edge fade.
+  useEffect(() => { reveal(nodes.current.get(value)) }, [value])
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const key = orientation === 'vertical'
       ? ({ ArrowUp: 'ArrowLeft', ArrowDown: 'ArrowRight', Home: 'Home', End: 'End' } as Record<string, string>)[event.key]
@@ -56,7 +71,8 @@ export function Tabs<T extends string>({ label, value, onChange, items, classNam
     nodes.current.get(next)?.focus()
   }
   return (
-    <div ref={listRef} className={className ? `tabs ${className}` : 'tabs'} role="tablist" aria-label={label} aria-orientation={orientation === 'vertical' ? orientation : undefined} onKeyDown={move}>
+    <div className="scroll-row">
+    <div ref={attachList} className={className ? `tabs ${className}` : 'tabs'} role="tablist" aria-label={label} aria-orientation={orientation === 'vertical' ? orientation : undefined} onKeyDown={move} {...scrollEdgeProps(edges)}>
       {items.map(item => (
         <button
           key={item.value}
@@ -74,11 +90,16 @@ export function Tabs<T extends string>({ label, value, onChange, items, classNam
           }}
           onClick={() => onChange(item.value)}
         >
-          {item.label}
+          {item.labelText === undefined
+            ? item.label
+            : <span className="tab-label" data-label={item.labelText}>{item.label}</span>}
           {item.count !== undefined && item.count !== null && <span className="tab-count">{item.count}</span>}
         </button>
       ))}
       {children}
+    </div>
+    <ScrollRowArrow direction="start" visible={edges.start} label="向左滚动标签页" onScroll={scrollBy} />
+    <ScrollRowArrow direction="end" visible={edges.end} label="向右滚动标签页" onScroll={scrollBy} />
     </div>
   )
 }

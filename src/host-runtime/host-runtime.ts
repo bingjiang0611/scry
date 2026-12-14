@@ -68,6 +68,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     ...(runtime.desktopRemoteClient ? { desktopRemoteClient: runtime.desktopRemoteClient } : {}),
     gatewayLabel,
     ...(inputs.readHostMetrics ? { readHostMetrics: inputs.readHostMetrics } : {}),
+    ...(inputs.rewindThread ? { rewindThread: inputs.rewindThread } : {}),
     ...(inputs.onRunActivity ? { onRunActivity: inputs.onRunActivity } : {}),
     ...(inputs.onLedgerEvent ? { onLedgerEvent: inputs.onLedgerEvent } : {}),
     orchestration: inputs.orchestration,
@@ -165,6 +166,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
           if (!current?.archivedAt) throw new Error('远程删除只允许已存档会话')
         }
         authorizeArchived()
+        if (actor) runtime.authorizeOrchestrationActor?.(actor)
         return runtime.deleteOneSession!(ref, { confirm: false, notifyFailure: false, authorize: authorizeArchived, ...(actor ? { actor } : {}) })
       }
     } : {}),

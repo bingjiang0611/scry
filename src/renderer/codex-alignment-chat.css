@@ -341,7 +341,8 @@
 }
 
 .runtime-composer .model-effort-model {
-  max-width: min(150px, 24cqi);
+  /* 限定符（provider / model）比裸模型名长；底栏中间留白足够，不靠截断省空间。 */
+  max-width: min(260px, 38cqi);
   color: var(--fg);
 }
 
@@ -464,15 +465,9 @@
   overflow: hidden;
 }
 
-.runtime-composer .model-effort-popover[data-state='enter'],
-.runtime-composer .permission-mode-popover[data-state='enter'] {
-  animation: overlay-menu-in var(--duration-sm) var(--ease-out) backwards;
-}
-
 .runtime-composer .model-effort-popover[data-state='exit'],
 .runtime-composer .permission-mode-popover[data-state='exit'] {
   pointer-events: none;
-  animation: overlay-menu-out var(--duration-exit-sm) var(--ease-in) both;
 }
 
 .runtime-composer .model-effort-summary {
@@ -546,6 +541,7 @@ select.model-effort-current-effort {
   max-height: 300px;
   display: grid;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   scrollbar-width: none;
 }
 

@@ -19,7 +19,7 @@ export async function exerciseConcurrentDiffDemand({ evaluate, activate, wait, c
     await activate('#main-pane .topbar button[aria-label="右侧工作区"]')
     if (mode === 'narrow-files') {
       await activate('#right-surface-pane button[aria-label="添加 Surface"]')
-      const menu = '#right-surface-pane .surface-menu button[role="menuitem"]'
+      const menu = '.surface-menu button[role="menuitem"]'
       const index = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(menu)})).findIndex(node => node.querySelector('span')?.textContent === '文件')`)
       assert.ok(index >= 0, 'Native workbench menu must expose the Files surface')
       await activate(`${menu}:nth-of-type(${index + 1})`)

@@ -8,6 +8,8 @@ import { dirname, join, resolve } from 'node:path'
 import { stopOwnedApp } from './owned-app-processes.mjs'
 import { stopOwnedDaemonApp } from './owned-daemon-app.mjs'
 import { exerciseUnified } from './electron-security-unified.mjs'
+import { exerciseArtifacts } from './artifact-ui-smoke.mjs'
+import { exerciseOpenArtifacts } from './open-artifacts-ui-smoke.mjs'
 import { exerciseTerminalSteer } from './terminal-steer-queue-smoke.mjs'
 import { exerciseOwnership } from './electron-security-ownership.mjs'
 import { exerciseMeta } from './electron-security-meta.mjs'
@@ -39,8 +41,11 @@ import { electronSecurityModes, electronSecurityTestEnvironment } from './electr
 const {
   steerOnly, structureOnly, sideChatOnly, largeHistoryOnly, sourceControlOnly, conversationOwnershipOnly, unifiedConversationOnly, performanceOnly, nativeHistoryPerformanceOnly, nativeHistoryOnly, fileHistoryOnly, sourceFileHistory: replaySource, devMetaPromptsOnly, devTerminalOnly, devQuestionOnly, foreground, devFilesOnly, filesOnly, devApp, instrumentedPackage, packagedAppArgument
 } = electronSecurityModes(process.argv)
+const artifactsOnly = unifiedConversationOnly && process.argv.includes('--artifacts')
+const packagedOpenArtifacts = process.argv[2] === '--open-artifacts-packaged'
+const openArtifactsOnly = packagedOpenArtifacts || (artifactsOnly && process.argv.includes('--open-artifacts'))
 const dev = devApp ? electronDevLayout() : null
-const appPath = resolve(dev?.appPath || packagedAppArgument || defaultPackagedAppPath())
+const appPath = resolve(dev?.appPath || (packagedOpenArtifacts ? undefined : packagedAppArgument) || defaultPackagedAppPath())
 if (!dev) assertArtifactMatchesSource(appPath)
 let executable = dev ? resolve(dev.executable) : packagedAppLayout(appPath).executable
 // Keep unix socket paths under macOS's 104-byte sun_path limit in default daemon mode.
@@ -64,7 +69,7 @@ async function main() {
   const sourceFileHistory = replaySource ?? (fileHistoryOnly ? seedFileHistorySource(canonicalHome) : null)
   const canonicalWorkspace = realpathSync(workspace)
   const secondWorkspace = join(home, 'performance-second-project')
-  if (performanceOnly || sourceControlOnly || conversationOwnershipOnly || unifiedConversationOnly) {
+  if (performanceOnly || sourceControlOnly || conversationOwnershipOnly || unifiedConversationOnly || packagedOpenArtifacts) {
     mkdirSync(secondWorkspace, { recursive: true })
     writeFileSync(join(userDataDir, 'recent-folders.json'), JSON.stringify([canonicalWorkspace, realpathSync(secondWorkspace)]))
   }
@@ -130,9 +135,10 @@ async function main() {
   // Every temp entry has its own app directory: the daemon supervisor refuses an App that
   // announces Electron's version instead of the build's (smoke-app-entries.mjs).
   const conversationEntry = join(temp, 'conversation-app', 'conversation-main.mjs')
-  const fixtureAppPath = instrumentedPackage ? join(temp, 'Scry.app') : null
+  // Artifacts needs no fault injection. Keep the signed package intact on macOS.
+  const fixtureAppPath = instrumentedPackage && !artifactsOnly ? join(temp, 'Scry.app') : null
   const fixtureEntryRoot = fixtureAppPath ? join(packagedAppLayout(fixtureAppPath).resources, 'app.asar') : undefined
-  if (unifiedConversationOnly) writeConversationFaultEntry(conversationEntry, join(temp, 'fork-reply-lost'), fixtureEntryRoot)
+  if (unifiedConversationOnly && !artifactsOnly) writeConversationFaultEntry(conversationEntry, join(temp, 'fork-reply-lost'), fixtureEntryRoot)
   const structureEntry = join(temp, 'structure-app', 'structure-main.mjs')
   const structureIpc = join(temp, 'structure-ipc-counts.json')
   if (structureOnly) writeIpcCountEntry(structureEntry, structureIpc, undefined, undefined, fixtureEntryRoot)
@@ -149,11 +155,11 @@ async function main() {
   // (src/daemon/supervisor.ts smokeFixtureEnvironment).
   const launchApp = () => {
     child = spawn(executable, [
-      ...(devApp ? [devQuestionOnly ? dirname(questionEntry) : devFilesOnly ? dirname(filesEntry) : unifiedConversationOnly ? dirname(conversationEntry) : (structureOnly || sideChatOnly || largeHistoryOnly) ? dirname(structureEntry) : resolve('.')] : []),
+      ...(devApp ? [devQuestionOnly ? dirname(questionEntry) : devFilesOnly ? dirname(filesEntry) : unifiedConversationOnly && !artifactsOnly ? dirname(conversationEntry) : (structureOnly || sideChatOnly || largeHistoryOnly) ? dirname(structureEntry) : resolve('.')] : []),
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${userDataDir}`,
-      // Both suites measure native modal exit with the production compositor.
-      ...(structureOnly || performanceOnly ? [] : ['--disable-gpu']),
+      // Native modal exit and the WebGL artboard need the production compositor.
+      ...(structureOnly || performanceOnly || openArtifactsOnly ? [] : ['--disable-gpu']),
       // An occluded fixture keeps bounded UI waits immune to Chromium background throttling.
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
@@ -208,6 +214,8 @@ async function main() {
     console.log(JSON.stringify(result))
     return
   }
+  if (openArtifactsOnly) return exerciseOpenArtifacts(context())
+  if (artifactsOnly) return exerciseArtifacts(context())
   if (unifiedConversationOnly) return process.argv.includes('--workspace-start') ? exerciseWorkspaceSessions(context()) : exerciseUnified(context())
   if (devMetaPromptsOnly) return exerciseMeta(context())
   const boundary = await evaluate(`(() => ({
@@ -294,6 +302,10 @@ try {
   failed = true
   // Keep the primary assertion and App logs visible even if cleanup independently fails.
   console.error('[scry] smoke failure:', error, stderr.slice(-8000))
+  // The daemon writes its own stderr to userData; without it a daemon-side failure shows only as an App symptom.
+  let daemonLog = ''
+  try { daemonLog = readFileSync(join(temp, 'userData', 'logs', 'daemon.log'), 'utf8') } catch { /* daemon never started */ }
+  if (daemonLog) console.error('[scry] daemon log tail:\n' + daemonLog.slice(-8000))
   throw error
 } finally {
   try { await stopOwnedDaemonApp(child, join(temp, 'userData')) } catch (error) {

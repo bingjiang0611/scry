@@ -7,7 +7,6 @@ import { electronDependents } from '../value-import-graph'
 const REPO_ROOT = resolve(__dirname, '../../..')
 const MAIN_ENTRY = resolve(REPO_ROOT, 'src/main/index.ts')
 const ORCH_DIR = resolve(REPO_ROOT, 'src/host-runtime/orchestration')
-const RECORDER_DIR = resolve(REPO_ROOT, 'src/core/turn-recorder')
 
 const IMPORT_RE = /import\s+(type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g
 const EXPORT_FROM_RE = /export\s+(type\s+)?(\*|\{[\s\S]*?\})\s+from\s+['"]([^'"]+)['"]/g
@@ -108,7 +107,7 @@ function findReachableModules(entry: string, predicate: (target: string, specifi
   return hits
 }
 
-describe('P4-0 static single-writer and Recorder Core import boundaries', () => {
+describe('P4-0 static single-writer and orchestration import boundaries', () => {
   it('Electron main never imports src/host-runtime/orchestration/ (Layer 3 single-writer)', () => {
     const violations = findReachableModules(
       MAIN_ENTRY,
@@ -132,32 +131,6 @@ describe('P4-0 static single-writer and Recorder Core import boundaries', () => 
           target.startsWith(`${ORCH_DIR}/`) || specifier.includes('host-runtime/orchestration')
       )
       expect(detected.length).toBeGreaterThan(0)
-    } finally {
-      rmSync(tmp, { recursive: true, force: true })
-    }
-  })
-
-  it('Recorder Core never transitively imports better-sqlite3 or orchestration modules (data §3.4)', () => {
-    const files = listTsFiles(RECORDER_DIR)
-    expect(files.length).toBeGreaterThan(0)
-    const isForbidden = (target: string, specifier: string): boolean =>
-      specifier === 'better-sqlite3' ||
-      target.startsWith(`${ORCH_DIR}/`) ||
-      specifier.includes('host-runtime/orchestration') ||
-      specifier.includes('orchestration/')
-    const violations: string[] = []
-    for (const file of files) {
-      violations.push(...findReachableModules(file, isForbidden))
-    }
-    expect(violations).toEqual([])
-
-    const tmp = mkdtempSync(join(tmpdir(), 'scry-recorder-neg-'))
-    try {
-      const leaf = join(tmp, 'leaf.ts')
-      const fakeRecorder = join(tmp, 'fake-recorder.ts')
-      writeFileSync(leaf, `import Database from 'better-sqlite3'\nexport const db = Database\n`)
-      writeFileSync(fakeRecorder, `export { db } from './leaf.js'\n`)
-      expect(findReachableModules(fakeRecorder, isForbidden).length).toBeGreaterThan(0)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

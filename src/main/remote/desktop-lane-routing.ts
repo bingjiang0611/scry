@@ -44,6 +44,7 @@ export function laneForRequest(request: unknown, transport: 'local' | 'network' 
   // short control lane while the snapshot holds `long`.
   if (op === 'mcp') return (request as { method?: unknown }).method === 'cancelMcpSnapshot' ? 'control' : 'long'
   if (op === 'billing' && (request as { method?: unknown }).method === 'syncBillingAdmin') return 'long'
+  if (transport === 'local' && op === 'usage' && (request as { method?: unknown }).method === 'quotas') return 'status'
   // Cancelling a running push/fetch must not queue behind it on the workbench lane.
   if (op === 'desktopWorkbench' && (request as { query?: { method?: unknown } }).query?.method === 'cancel') return 'control'
   if (workbenchWrite(op, request)) return 'workbench'

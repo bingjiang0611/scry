@@ -10,6 +10,7 @@ import type { TraceLiveHealth } from '../hooks/useAgentSession-helpers'
 import type { ConversationHostChatProps } from '../conversation-chat-props'
 import { SessionChatView } from './ChatView'
 import { ConversationDeleteDialog } from './ConversationDeleteDialog'
+import { SessionMessagingHeaderContainer } from './SessionMessagingHeaderContainer'
 import { PendingSubmissionDialog } from './PendingSubmissionDialog'
 import { SessionRenameDialog } from './SessionRename'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
@@ -19,7 +20,7 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, embedded, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, forkAttempt, renaming, deleting, activeRunId, inherited, firstHandoff, limitation, drafts, live, forkableRunIds, forkUnsupported, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setRenaming, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
+  conversation, embedded, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, forkAttempt, renaming, deleting, activeRunId, inherited, firstHandoff, limitation, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setRenaming, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
 }: {
   conversation: ConversationSummary; embedded?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
   missing: ConversationPage['turns']; working: boolean; managing: boolean
@@ -27,7 +28,7 @@ export function ConversationViewBody({
   onCheckPending: () => void; onResendPending: () => void
   forkAttempt?: ConversationForkRequest; renaming: boolean; deleting: boolean
   activeRunId?: string; inherited?: boolean; firstHandoff?: boolean; limitation: string
-  drafts: ReadonlyMap<string, ComposerDraft>; draftStore: ComposerDraftStore; turns: Turn[]; blockedReason: string | null; setInput: (value: string) => void; live?: ActiveRun; forkableRunIds: ReadonlySet<string>
+  drafts: ReadonlyMap<string, ComposerDraft>; draftStore: ComposerDraftStore; turns: Turn[]; blockedReason: string | null; setInput: (value: string) => void; live?: ActiveRun; forkableRunIds: ReadonlySet<string>; rewindRunIds?: ReadonlySet<string>
   addPastedImages: (files: File[]) => Promise<void>; addClipboardImage: () => Promise<void>; removeDraftAttachment: (id: string) => void
   /** Side chats have no native fork; the action is hidden instead of failing on click. */
   forkUnsupported: boolean
@@ -56,6 +57,7 @@ export function ConversationViewBody({
         cramped copy of that chrome inside the child. */}
     {!embedded && <div className="conversation-toolbar">
       <strong className="conversation-title" title={conversation.cwd}>{page?.summary.title ?? conversation.title}</strong>
+      {page?.projection?.sessionKey && <SessionMessagingHeaderContainer sessionKey={page.projection.sessionKey} />}
       <Button size="sm" ref={refreshButton} onClick={() => { setError(undefined); setReload(value => value + 1) }}>刷新状态</Button>
       <details className="conversation-options"><summary>对话选项</summary><div className="unified-management">
         <Button size="sm" aria-label="重命名统一对话" disabled={!page || managing || working || Boolean(page?.summary.deletion)} onClick={() => setRenaming(true)}>重命名</Button>
@@ -106,10 +108,10 @@ export function ConversationViewBody({
       onPasteImages={files => { void addPastedImages(files) }} onPasteClipboardImage={() => { void addClipboardImage() }}
       onRemoveDraftAttachment={removeDraftAttachment}
       composerNotice={blockedReason && !activeRunId ? { text: blockedReason, tone: 'blocked' } : notice ? { text: notice, tone: 'blocked' } : firstHandoff ? { text: '旧 Agent 的接续身份无法验证。文字历史已保留，将在新上下文继续。', tone: 'blocked' } : null}
-      draftAttachments={drafts.get(draftKey)?.attachments ?? []} queuedPrompts={[]} steerCapability={null} onSteerQueuedPrompt={undefined}
+      draftAttachments={drafts.get(draftKey)?.attachments ?? []}
       slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null} onLoadOlderTurns={undefined}
       pendingQuestions={live?.pendingQuestions ?? []} stopStates={live?.stopState ? { [live.runId]: live.stopState } : {}}
-      traceHealth={liveHealth} forkableRunIds={forkableRunIds} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? turn => fork(turn) : undefined} renderLocationPicker={chatProps.renderLocationPicker}
+      traceHealth={liveHealth} forkableRunIds={forkableRunIds} rewindAvailable={!forkUnsupported} rewindRunIds={rewindRunIds} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? turn => fork(turn) : undefined} renderLocationPicker={chatProps.renderLocationPicker}
       agentScopeLabel={chatProps.agentScopeLabel ?? '切换只影响下一条消息；发送时自动补齐缺失历史'}
       onAnswerQuestion={async response => { if (!await window.scry.answerQuestion(response)) throw new Error('问题已关闭或不再属于本轮'); await refresh() }}
       onStop={() => {

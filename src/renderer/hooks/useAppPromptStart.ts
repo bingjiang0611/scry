@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import type { AgentInputAttachment, AgentStartRequest } from '@shared/runtime'
 import type { AppComposerContext } from '../app-composer'
-import { migrateSessionPromptQueue, sessionComposerDraftKey } from '../app-model'
+import { sessionComposerDraftKey } from '../app-model'
 import { consumeWorkspaceDraft, workspaceForFirstSend, workspaceRunSession } from '../workspace-drafts'
 import { workspaceCopy } from '../constants/workspace-copy'
 
@@ -13,7 +13,7 @@ export function useAppPromptStart(
     chatNavigation, draftStore, draftKey, draftContextRef, sessionSelectionSeqRef,
     session, integrations, cwdRef, activeSessionIdRef, selectSessionId, setCwd, loadProjects,
     localDraftOwnersRef, localRunIdsRef, localStartsRef, migrateRightSurface,
-    setSessionPromptQueues, setComposerError, openWorkspaceRun
+    setComposerError, openWorkspaceRun
   } = context
 
   return useCallback(async (
@@ -84,9 +84,6 @@ export function useAppPromptStart(
     draftStore.update(current => consumeWorkspaceDraft(
       current, sourceDraftKey, prepared.operationId, ownsSelection ? draftOwner.key : undefined, submittedDraft
     ))
-    setSessionPromptQueues(current => migrateSessionPromptQueue(current, sourceDraftKey, draftOwner.key, {
-      runId, externalSessionId: ownerSessionId, cwd: prepared.cwd
-    }))
     if (!ownsSelection) return
 
     migrateRightSurface(sourceDraftKey, draftOwner.key)
@@ -116,9 +113,6 @@ export function useAppPromptStart(
           next.set(key, draft)
           return next
         })
-        setSessionPromptQueues(current => migrateSessionPromptQueue(current, draftOwner.key, key, {
-          runId, externalSessionId, cwd: prepared.cwd
-        }))
         localDraftOwnersRef.current.set(runId, { ...draftOwner, key })
         selectSessionId(externalSessionId)
       }
@@ -130,6 +124,6 @@ export function useAppPromptStart(
     chatNavigation.cancel, currentRunRequest, draftKey, draftStore, draftContextRef, sessionSelectionSeqRef,
     session.send, session.adoptStartedRun, integrations.rememberSessionModel, integrations.migrateSessionModel,
     cwdRef, activeSessionIdRef, selectSessionId, setCwd, loadProjects, localDraftOwnersRef, localRunIdsRef, localStartsRef,
-    migrateRightSurface, setSessionPromptQueues, setComposerError, openWorkspaceRun
+    migrateRightSurface, setComposerError, openWorkspaceRun
   ])
 }

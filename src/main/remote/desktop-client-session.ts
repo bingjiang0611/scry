@@ -14,12 +14,11 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
   async executionTargets(): Promise<import('../../shared/desktop-remote').ExecutionTargetRef[]> {
     const state = await this.state()
     const targets = state.connections.filter((item) => !item.pending).map((item) => {
-      const active = this.active.get(item.id)
-      const connected = active?.tunnel.alive === true
+      const active = this.connectedHost(item.id)
       return {
         id: item.id, binding: targetBinding(item), hostId: item.hostId, label: item.label,
-        state: connected ? 'connected' as const : 'disconnected' as const,
-        ...(connected && active.subscribe === 1 ? { subscribe: 1 as const } : {})
+        state: active ? 'connected' as const : 'disconnected' as const,
+        ...(active?.subscribe === 1 ? { subscribe: 1 as const } : {})
       }
     })
     if (targets.length > 32) fail('execution_target_capacity_exceeded')
@@ -152,7 +151,11 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
     const detail = canonicalJson({ cwd: input.context.cwd, providerId: input.context.providerId, ...(input.context.agentProfileId ? { agentProfileId: input.context.agentProfileId } : {}), prompt: input.prompt,
       ...(input.modelId ? { modelId: input.modelId } : {}), ...(input.modelProviderId ? { modelProviderId: input.modelProviderId } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}), ...(input.context.externalSessionId ? { resume: input.context.externalSessionId } : {}), ...(input.workspace ? { workspace: input.workspace } : {}), ...(attachmentEntries.length > 0 ? { attachments: attachmentEntries } : {}) })
     let response: unknown
-    try { response = await this.write(connectionIdValue, { op: 'submit', intentId: intent.intentId, detail }) }
+    try {
+      response = await this.write(connectionIdValue, {
+        op: 'submit', intentId: intent.intentId, detail, ...(input.mode === 'queue' ? { mode: 'queue' } : {})
+      })
+    }
     catch (error) {
       if (!isPreDispatchRejection(error)) {
         intent.failure = submitFailure(error)

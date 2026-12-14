@@ -9,7 +9,7 @@ import { Sidebar } from '../../src/renderer/components/Sidebar'
 import { RightSurfacePanel } from '../../src/renderer/components/RightSurfacePanel'
 import { writeMetaPrompts } from '../../src/renderer/meta-prompts'
 import type { RightSurfaceKind } from '../../src/renderer/right-surface'
-import type { QueuedPrompt } from '../../src/renderer/App'
+import type { RemoteQueuedPrompt } from '../../src/renderer/remote-prompt-queue'
 import type { Turn } from '../../src/renderer/format'
 import type { ProjectMeta, SessionMeta } from '../../src/renderer/env'
 import type { UsageAnalytics, UsageAnalyticsAggregate, TraceEvent, ActiveRun } from '../../src/shared/trace'
@@ -118,7 +118,7 @@ function Fixture() {
   const [loading, setLoading] = useState(false)
   const [scope, setScope] = useState('lists-session')
   const [modal, setModal] = useState<'skills' | 'mcp' | null>(null)
-  const [queued, setQueued] = useState<QueuedPrompt[]>([])
+  const [queued, setQueued] = useState<RemoteQueuedPrompt[]>([])
   const [tasks, setTasks] = useState<BackgroundWork['tasks']>([])
   const [surfaceIds, setSurfaceIds] = useState<RightSurfaceKind[]>(['overview', 'files'])
   const [activeSurface, setActiveSurface] = useState<RightSurfaceKind>('overview')

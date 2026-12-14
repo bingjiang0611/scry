@@ -4,6 +4,7 @@ import { completedPiTurnForkTarget } from './session-fork-boundary'
 import { HistoricalInput } from './historical-input'
 import type { ProviderAdapter, ProviderRunHandle, ProviderRunRequest, ProviderRunResult } from './types'
 import type { ProviderContext, ProviderDescriptor } from '../../shared/provider'
+import type { ProviderBackgroundLostRecord } from '../../host-runtime/provider-sessions/session-registry'
 import { capabilityReady, capabilityUnavailable } from '../../shared/provider'
 import { PerformanceTrace, performanceRecordingEnabled } from '../performance-timing'
 import { piContinuationKey, piRpcEnvironment, PI_RPC_STARTUP_TIMEOUT_MS } from './pi-runtime'
@@ -31,6 +32,8 @@ export function createPiAdapter(options: {
     onOpened?: (key: string, provider: 'pi', at: number) => void
     onNativeSessionId?: (key: string, nativeSessionId: string) => void
     onReleased?: (key: string, reason: string, at: number) => void
+    /** G5: the kept process ended while it still owed the conversation a background result. */
+    onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
   }
 }): ProviderAdapter {
   const rotomPool = new RotomRpcPool({
@@ -39,7 +42,8 @@ export function createPiAdapter(options: {
       options.sessions?.onOpened?.(key, 'pi', at)
       options.sessions?.onNativeSessionId?.(key, sessionId)
     },
-    onReleased: (sessionId, reason) => options.sessions?.onReleased?.(`pi:${sessionId}`, reason, Date.now())
+    onReleased: (sessionId, reason) => options.sessions?.onReleased?.(`pi:${sessionId}`, reason, Date.now()),
+    onBackgroundLost: (record) => options.sessions?.onBackgroundLost?.(record)
   })
   const profileForContext = async (context: ProviderContext): Promise<PiAgentProfile> => {
     if (!context.agentProfileId) throw new Error('Pi Provider 缺少 agentProfileId')

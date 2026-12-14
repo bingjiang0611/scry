@@ -5,6 +5,14 @@ import type { ProviderContext } from '../../shared/provider'
 import type { TraceEvent } from '../../shared/trace'
 import { createPiRpcDecoder } from './pi-rpc-decoder'
 import { PI_RPC_COMMAND_TIMEOUT_MS, PI_RPC_MAX_FRAME_BYTES } from './pi-runtime'
+import {
+  ProviderSessionRegistry,
+  type ProviderBackgroundLostRecord,
+  type ProviderSessionReleaseReason,
+  type RegistrySession
+} from '../../host-runtime/provider-sessions/session-registry'
+import { idleWindowFor } from './session-pool-policy'
+import { providerResumesSession } from './session-capabilities'
 import { type JsonRecord } from './pi-shared'
 import type { PiAgentProfile } from '../pi-agent-profiles'
 import { PerformanceTrace } from '../performance-timing'
@@ -218,54 +226,52 @@ export class PiRpcProcess {
   }
 }
 
-/** C1: an idle Pi process is worth keeping for minutes, not seconds; the pool cap keeps it bounded. */
-const ROTOM_RPC_IDLE_MS = 20 * 60_000
-const ROTOM_RPC_IDLE_MIN_MS = 15 * 60_000
-const ROTOM_RPC_IDLE_MAX_MS = 30 * 60_000
-const ROTOM_RPC_MAX_IDLE = 8
-
-interface IdleRotomRpc {
+/**
+ * C1: a kept Pi process is a session inside the shared registry: reuse, the idle window and the
+ * recorded release reason are the same decisions every other Provider's pool makes. There is no
+ * global cap, so a machine with many conversations keeps one process each instead of evicting.
+ */
+interface KeptRotomRpc {
   rpc: PiRpcProcess
   env: Record<string, string>
   profileId: string
   executable: string
   cwd: string
   sessionId: string
-  timer: ReturnType<typeof setTimeout>
 }
 
-/**
- * C1: the pool already releases by idle time, cap and replacement. Reporting those moments lets the
- * host store a release reason instead of leaving the App to infer why a process went away.
- */
-export type RotomReleaseReason = 'idle' | 'evicted' | 'replaced' | 'shutdown'
+/** A pooled process reports why it went away, in the shared vocabulary. */
+export type RotomReleaseReason = ProviderSessionReleaseReason
 
 export interface RotomRpcPoolOptions {
   idleMs?: number
-  maxIdle?: number
   /** The first time a session becomes reusable, so the host can record the open session. */
   onOpened?: (sessionId: string, at: number) => void
   onReleased?: (sessionId: string, reason: RotomReleaseReason) => void
+  /** G5: the kept process ended while it was still watching background tasks. */
+  onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }
 
 export class RotomRpcPool {
-  private readonly idle = new Map<string, IdleRotomRpc>()
-  private readonly idleMs: number
-  private readonly maxIdle: number
-  private readonly onReleased?: (sessionId: string, reason: RotomReleaseReason) => void
-  private readonly onOpened?: (sessionId: string, at: number) => void
-  /** Session ids already reported as opened; a re-keep of the same session is not a new open. */
-  private readonly opened = new Set<string>()
+  private readonly registry: ProviderSessionRegistry<KeptRotomRpc>
 
   get size(): number {
-    return this.idle.size
+    return this.registry.size
   }
 
   constructor(options: RotomRpcPoolOptions = {}) {
-    this.idleMs = Math.min(ROTOM_RPC_IDLE_MAX_MS, Math.max(ROTOM_RPC_IDLE_MIN_MS, options.idleMs ?? ROTOM_RPC_IDLE_MS))
-    this.maxIdle = Math.max(1, options.maxIdle ?? ROTOM_RPC_MAX_IDLE)
-    this.onReleased = options.onReleased
-    this.onOpened = options.onOpened
+    const idleMs = options.idleMs ?? idleWindowFor('pi', process.env, 'SCRY_PI_IDLE_MS')
+    this.registry = new ProviderSessionRegistry<KeptRotomRpc>({
+      provider: 'pi',
+      resumable: providerResumesSession('pi'),
+      resumableIdleMs: idleMs,
+      noResumeIdleMs: idleMs,
+      lifecycle: {
+        onOpened: (record) => options.onOpened?.(record.sessionId, record.at),
+        onReleased: (record) => options.onReleased?.(record.sessionId, record.reason),
+        onBackgroundLost: (record) => options.onBackgroundLost?.(record)
+      }
+    })
   }
 
   private key(profile: PiAgentProfile, cwd: string | undefined, sessionId: string, continuationKey?: string): string {
@@ -274,16 +280,17 @@ export class RotomRpcPool {
 
   async take(profile: PiAgentProfile, cwd: string | undefined, sessionId: string | undefined, env: Record<string, string>, continuationKey?: string): Promise<PiRpcProcess | undefined> {
     if (!sessionId) return undefined
-    const key = this.key(profile, cwd, sessionId, continuationKey)
-    const entry = this.idle.get(key)
+    const entry = this.registry.get(this.key(profile, cwd, sessionId, continuationKey))
     if (!entry) return undefined
-    this.idle.delete(key)
-    clearTimeout(entry.timer)
+    const kept = entry.value
     // A live process cannot inherit a recovered proxy/PATH. Compare the sanitized
     // launch environment in memory only; never persist or log credential values.
-    if (entry.rpc.reusable() && isDeepStrictEqual(entry.env, env)) return entry.rpc
+    if (kept.rpc.reusable() && isDeepStrictEqual(kept.env, env)) {
+      this.registry.begin(entry)
+      return kept.rpc
+    }
     // Confirm the previous writer has exited before reopening the same native session.
-    await entry.rpc.close()
+    await this.registry.release(entry.key, 'error', entry.generation)
     return undefined
   }
 
@@ -293,76 +300,57 @@ export class RotomRpcPool {
       return
     }
     const key = this.key(profile, cwd, sessionId, continuationKey)
-    const previous = this.idle.get(key)
+    const previous = this.registry.get(key)
+    if (previous?.value.rpc === rpc) {
+      // The same process came back: this turn reused the session, so it stays one generation.
+      previous.value.env = env
+      void this.registry.settle(previous, { reusable: true })
+      return
+    }
     if (previous) {
-      clearTimeout(previous.timer)
-      this.onReleased?.(previous.sessionId, 'replaced')
-      void previous.rpc.close().catch(() => undefined)
+      // A different process under the same key replaces the old one, which is reported as replaced.
+      void this.registry.release(key, 'replaced', previous.generation)
     }
-    const entry: IdleRotomRpc = {
-      rpc,
-      env,
-      profileId: profile.id,
-      executable: profile.executable,
-      cwd: cwd ?? '',
+    const entry = this.registry.adopt(key, {
+      value: { rpc, env, profileId: profile.id, executable: profile.executable, cwd: cwd ?? '', sessionId },
       sessionId,
-      timer: setTimeout(() => {
-        if (this.idle.get(key) !== entry) return
-        this.idle.delete(key)
-        this.onReleased?.(entry.sessionId, 'idle')
-        void rpc.close().catch(() => undefined)
-      }, this.idleMs)
-    }
-    entry.timer.unref()
-    this.idle.set(key, entry)
-    if (!this.opened.has(sessionId)) {
-      this.opened.add(sessionId)
-      this.onOpened?.(sessionId, Date.now())
-    }
-    while (this.idle.size > this.maxIdle) {
-      const oldest = this.idle.keys().next()
-      if (oldest.done) break
-      const evicted = this.idle.get(oldest.value)
-      this.idle.delete(oldest.value)
-      if (evicted) {
-        clearTimeout(evicted.timer)
-        this.onReleased?.(evicted.sessionId, 'evicted')
-        void evicted.rpc.close().catch(() => undefined)
-      }
+      close: () => rpc.close()
+    })
+    void this.registry.settle(entry, { reusable: true })
+  }
+
+  /**
+   * G5: the child tasks this kept process still owes. The work ends with the process, so a release
+   * while it owes them loses them; the note names them for the conversation that was waiting.
+   */
+  noteBackgroundTasks(sessionId: string, taskIds: readonly string[]): void {
+    for (const entry of this.registry.entries()) {
+      if (entry.value.sessionId === sessionId) this.registry.noteBackgroundTasks(entry, taskIds, { endsWithProcess: true })
     }
   }
 
   /** A kept process that failed is not a session: drop it without waiting on a dead child. */
   forget(sessionId: string): void {
-    for (const [key, entry] of this.idle) {
-      if (entry.sessionId !== sessionId) continue
-      this.idle.delete(key)
-      clearTimeout(entry.timer)
-      this.onReleased?.(entry.sessionId, 'evicted')
+    for (const entry of this.registry.entries()) {
+      if (entry.value.sessionId === sessionId) void this.registry.release(entry.key, 'error', entry.generation)
     }
   }
 
   async invalidate(context: ProviderContext): Promise<void> {
-    const matches = [...this.idle.entries()].filter(([, entry]) =>
-      entry.cwd === (context.cwd ?? '') &&
-      (!context.agentProfileId || entry.profileId === context.agentProfileId) &&
-      (!context.externalSessionId || entry.sessionId === context.externalSessionId)
+    const matches = this.entriesFor(context)
+    await Promise.all(matches.map((entry) => this.registry.release(entry.key, 'error', entry.generation)))
+  }
+
+  private entriesFor(context: ProviderContext): RegistrySession<KeptRotomRpc>[] {
+    return this.registry.entries().filter((entry) =>
+      entry.value.cwd === (context.cwd ?? '') &&
+      (!context.agentProfileId || entry.value.profileId === context.agentProfileId) &&
+      (!context.externalSessionId || entry.value.sessionId === context.externalSessionId)
     )
-    await Promise.all(matches.map(async ([key, entry]) => {
-      this.idle.delete(key)
-      clearTimeout(entry.timer)
-      await entry.rpc.close()
-    }))
   }
 
   async dispose(): Promise<void> {
-    const entries = [...this.idle.values()]
-    this.idle.clear()
-    await Promise.all(entries.map(async (entry) => {
-      clearTimeout(entry.timer)
-      this.onReleased?.(entry.sessionId, 'shutdown')
-      await entry.rpc.close()
-    }))
+    await this.registry.closeAll('shutdown')
   }
 }
 

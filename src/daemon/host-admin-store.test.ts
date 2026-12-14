@@ -70,7 +70,6 @@ describe('W11 P5-5b: experimental switch & running marker', () => {
     manager.start({ cols: 80, rows: 24, cwd: ws })
     expect(spawnedEnv?.SCRY_HOST_CHILD).toBe('terminal')
     expect(isInsideHostChild(spawnedEnv ?? {})).toBe(true)
-    expect(isInsideHostChild({ SCRY_MANAGED_RUN_ID: 'run-1' })).toBe(true)
     expect(isInsideHostChild({ PATH: '/usr/bin' })).toBe(false)
   })
 })

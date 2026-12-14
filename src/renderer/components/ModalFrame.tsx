@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import { useEntrance } from '../hooks/useEntrance'
 import { usePresence, flushPresenceExits, type PresenceCloseReason } from '../hooks/usePresence'
 import { MOTION, prefersReducedMotion } from '../motion'
 import { animateFromOrigin, originOf, type MotionOrigin } from '../shared-element'
@@ -69,6 +70,8 @@ export function ModalFrame({
     if (!disabledRef.current && canCloseRef.current?.(reason) !== false) presence.requestClose(reason)
   }, [presence.requestClose])
 
+  useEntrance(dialogRef, presence.state === 'enter', 'panel')
+
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
@@ -76,10 +79,12 @@ export function ModalFrame({
     const entry: ModalEntry = { element: dialog, active: true, requestClose }
     entryRef.current = entry
     activeModals.push(entry)
+    document.documentElement.dataset.modalLayer = 'modal'
     return () => {
       const index = activeModals.indexOf(entry)
       if (index >= 0) activeModals.splice(index, 1)
       entryRef.current = null
+      if (activeModals.length === 0) delete document.documentElement.dataset.modalLayer
     }
   }, [requestClose])
 

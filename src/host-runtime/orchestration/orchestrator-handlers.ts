@@ -16,6 +16,7 @@ import {
   type RetryableRejectionReason,
   type RunLifecycleState,
   type RunProjectionRow,
+  type SessionMessageGrantRow,
   type SessionProjectionRow,
   type StickyRejectionReason,
   type TurnProjectionRow
@@ -38,9 +39,17 @@ export interface OrchestratorReadView {
   nextQueuePosition?(sessionKey: string): number
   /** D1: runs waiting in a session's queue, in release order. */
   listQueuedRuns?(sessionKey: string): RunProjectionRow[]
+  /** G6: every run of the session from `intentSeq` on, which is what a rewind discards. */
+  listSessionRunsAfter?(sessionKey: string, intentSeq: number): RunProjectionRow[]
   activeRunCount(): number
   maxActiveRuns(): number
   isProviderAuthenticating(provider: string, profile: string | null): boolean
+  /** W32-A: the grant row a caller names. Absent means the view cannot prove a grant, so it denies. */
+  getGrant?(grantId: string): SessionMessageGrantRow | undefined
+  /** W32-A: the live grant for one ordered session pair. */
+  findActiveGrant?(callerSessionKey: string, targetSessionKey: string): SessionMessageGrantRow | undefined
+  /** W32-A: how many times this ceiling was consumed from `since` on. */
+  getLimitCount?(kind: string, scopeKey: string, since: number): number
 }
 
 export type DecisionResult =
@@ -197,6 +206,34 @@ export function retryableReject(reason: RetryableRejectionReason): DecisionResul
   return { kind: 'rejected', reason, sticky: false, writeReceipt: false }
 }
 
+/** D1: the head left; the host re-announces the slots behind it. */
+export function renumberedQueueEvents(
+  cmd: OrchestrationCommand,
+  removedRunId: string,
+  sessionKey: string | null,
+  view: OrchestratorReadView,
+  startIndex = 0
+): PendingOrchestrationEvent[] {
+  if (!sessionKey) return []
+  const remaining = (view.listQueuedRuns?.(sessionKey) ?? []).filter((run) => run.runId !== removedRunId)
+  const events: PendingOrchestrationEvent[] = []
+  remaining.forEach((run, index) => {
+    const position = index + 1
+    if (run.queuePosition === position) return
+    events.push(
+      makeEvent(cmd, startIndex + events.length, {
+        type: 'run.queued',
+        stream: `run:${run.runId}`,
+        sessionKey: run.sessionKey,
+        runId: run.runId,
+        cwd: run.cwd,
+        payload: { runId: run.runId, queuePosition: position, renumbered: true }
+      })
+    )
+  })
+  return events
+}
+
 export function decideRunEffectResult(
   cmd: Extract<OrchestrationCommand, { type: 'run.effect_result' }>,
   view: OrchestratorReadView
@@ -238,25 +275,26 @@ export function decideRunEffectResult(
     case 'dispatched': {
       if (!canTransitionRun(run.lifecycle, 'dispatched')) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
       events.push(makeEvent(cmd, 0, { ...common, type: 'run.dispatched', payload: { runId: run.runId } }))
+      events.push(...renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length))
       return acceptDecision(cmd, events, [], { runId: run.runId, lifecycle: 'dispatched' })
     }
     case 'admitted_and_dispatched': {
       if (!canTransitionRun(run.lifecycle, 'admitted')) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
       events.push(makeEvent(cmd, 0, { ...common, type: 'run.admitted', payload: { runId: run.runId } }))
       events.push(makeEvent(cmd, 1, { ...common, type: 'run.dispatched', payload: { runId: run.runId } }))
+      events.push(...renumberedQueueEvents(cmd, run.runId, run.sessionKey, view, events.length))
       return acceptDecision(cmd, events, [], { runId: run.runId, lifecycle: 'dispatched' })
     }
     case 'session_bound': {
       if (run.lifecycle !== 'dispatched') return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
-      const identity = p.attachNative && !run.sessionKey && p.nativeSessionId && run.provider && run.cwd !== null
+      const identity = p.attachNative && p.nativeSessionId && run.provider && run.cwd !== null
         ? { sessionId: p.nativeSessionId, provider: run.provider, profile: run.profile, cwd: run.cwd }
         : undefined
       const existing = identity ? view.getNativeSession?.(identity) ??
         (p.catalogRunId ? view.getNativeSession?.({ ...identity, sessionId: p.catalogRunId }) : undefined) : undefined
       const attach = identity && (!existing?.activeRunId || existing.activeRunId === run.runId)
-      const sessionKey = attach
-        ? existing?.sessionKey ?? (view.getSession(identity.sessionId) ? scopedNativeSessionKey(identity) : identity.sessionId)
-        : run.sessionKey
+      const sessionKey = run.sessionKey ?? existing?.sessionKey ?? p.catalogRunId ??
+        (identity ? scopedNativeSessionKey(identity) : null)
       events.push(
         makeEvent(cmd, 0, {
           ...common,
@@ -269,13 +307,14 @@ export function decideRunEffectResult(
           }
         })
       )
-      if (attach && sessionKey) {
+      if (sessionKey && !run.sessionKey) {
         events.push(makeEvent(cmd, 1, {
           type: 'turn.began', stream: `session:${sessionKey}`, runId: run.runId, sessionKey, cwd: run.cwd,
           payload: {
             sessionKey, runId: run.runId, ordinal: view.getNextTurnOrdinal?.(sessionKey) ?? 1,
             ordinalOrigin: existing?.legacy ? 'since_import' : 'native',
-            userTextPreview: run.promptPreview, author: 'user'
+            userTextPreview: run.promptPreview,
+            author: run.origin === 'agent' ? 'agent' : 'user'
           }
         }))
       }
@@ -354,11 +393,14 @@ export function decideRunEffectResult(
     }
     case 'content_gap': {
       if (run.lifecycle !== 'dispatched') return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
+      // Producers report every progress step's marker in `reason`; a gap that cannot name what
+      // it lost is rejected instead of being recorded as the first marker that comes to mind.
+      if (p.reason !== 'output_capture_failed' && p.reason !== 'history_capture_failed') return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
       events.push(
         makeEvent(cmd, 0, {
           ...common,
           type: 'run.content_gap',
-          payload: { runId: run.runId, status: 'partial', reason: p.gapReason ?? 'output_capture_failed' }
+          payload: { runId: run.runId, status: 'partial', reason: p.reason }
         })
       )
       return acceptDecision(cmd, events, [], { runId: run.runId })
@@ -450,31 +492,3 @@ export function isWithdrawableSession(session: SessionProjectionRow): boolean {
   return !session.catalog.preview && session.lastRunId === null && session.title === null &&
     session.pinnedAt === null && session.archivedAt === null && session.conversationId === null
 }
-/** D4: rename, pin and archive are decisions over an existing session, not new rows. */
-export function decideSessionMetadata(
-  cmd: Extract<OrchestrationCommand, {
-    type: 'session.rename' | 'session.pin' | 'session.unpin' | 'session.archive' | 'session.restore'
-  }>,
-  view: OrchestratorReadView
-): DecisionResult {
-  const existing = view.getSession(cmd.payload.sessionKey)
-  if (!existing) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
-  const type = cmd.type === 'session.rename' ? 'session.renamed' : SESSION_TOGGLE_EVENT[cmd.type]
-  const event = makeEvent(cmd, 0, {
-    type,
-    stream: `session:${existing.sessionKey}`,
-    sessionKey: existing.sessionKey,
-    cwd: existing.cwd,
-    payload: cmd.type === 'session.rename'
-      ? { sessionKey: existing.sessionKey, title: cmd.payload.title }
-      : { sessionKey: existing.sessionKey }
-  })
-  return acceptDecision(cmd, [event], [], { sessionKey: existing.sessionKey })
-}
-
-const SESSION_TOGGLE_EVENT = {
-  'session.pin': 'session.pinned',
-  'session.unpin': 'session.unpinned',
-  'session.archive': 'session.archived',
-  'session.restore': 'session.restored'
-} as const

@@ -95,6 +95,7 @@ body.pane-resizing * {
   flex: 1;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior-x: none;
   touch-action: pan-y;
   scrollbar-width: none;

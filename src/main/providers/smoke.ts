@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import type { ProviderAdapter } from './types'
 import { runtimeProviderForProviderId, type AgentSteerInput } from '../../shared/runtime'
 import { HistoricalInput } from './historical-input'
+import { ProviderResumeFailure } from './provider-resume-failure'
 import { smokeHistoryReaderFacet, smokeReaderRead } from './smoke-history-reader'
 import { emitLargeTrace, emitLongStream, emitPacedStream, isLargeTracePrompt, isLongStreamPrompt, isPacedStreamPrompt } from './smoke-paced-stream'
 import { runSmokePostToolScenarios, runSmokePromptScenarios } from './smoke-scenarios'
@@ -61,6 +62,37 @@ export function createSmokeProviderAdapter(providerId: SmokeFixtureProviderId = 
         const startedAt = Date.now()
         // The retrieval runs before the provider claims acceptance of the input.
         await readerRead
+        if (request.prompt === '发布首页设计稿，桌面和手机并排展示') {
+          const connection = request.orchestration
+          if (!connection) throw new Error('Missing artifact MCP connection')
+          const response = await fetch(connection.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connection.credential}` },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+              name: 'scry_artifact_publish',
+              arguments: { kind: 'design', title: 'AI Radar · 首页改版', frames: [
+                { title: '首页 · 桌面', path: 'prototype.html', width: 1280, height: 840 },
+                { title: '首页 · 手机', path: 'prototype.html', width: 390, height: 844 }
+              ] }
+            } })
+          })
+          const reply = await response.json() as { result?: { isError?: boolean } }
+          if (!response.ok || !reply.result || reply.result.isError) throw new Error('Artifact MCP publication failed')
+        }
+        // C4 fixture: a resumed turn whose native session is gone. It fails before the input is
+        // claimed, so the host sees a not-sent receipt and the fallback is decided from real words.
+        if (request.resume && request.prompt.startsWith('resume failure smoke')) {
+          // The fixture is a Provider, so it answers with the code. The prose after it is free to
+          // change: one case uses different words to prove the decision does not read them.
+          const wording = request.prompt.endsWith(' other words')
+            ? 'the native conversation is no longer on this machine'
+            : `原生会话不存在：${request.resume}`
+          const failure = new ProviderResumeFailure(wording)
+          // The refusal is recorded before the throw, exactly as the real adapters do: without it
+          // the turn reads as an unknown outcome, which is never retried.
+          history.refusal(failure.message)
+          throw failure
+        }
         if (!deferredNativeTurn) request.onExternalSessionId?.(sessionId)
         if (inputsFile) request.emit({ id: `${request.runId}:steer-capability`, runId: request.runId, ts: new Date().toISOString(),
           kind: 'harness', stage: 'runtime:steer_capability', steerCapability: { status: 'available', attachments: false } })

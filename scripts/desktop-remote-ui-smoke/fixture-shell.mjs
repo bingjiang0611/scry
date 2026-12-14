@@ -31,7 +31,7 @@ window.scry = {
     await holdVisibilityRead('remoteStatus')
     if (state.phoneStatusFailure) throw new Error('fixture phone status unavailable')
     return state.phoneEnabled ? { enabled: true, hostId: 'local-host', anchorSHA256: 'local-anchor', relayConfigured: state.relayConfigured,
-      pending: [], devices: [{ deviceId: 'phone', deviceLabel: 'Fixture iPhone', confirmedAt: 1, expiresAt: 4102444800000, revoked: false }] } : { enabled: false }
+      relay: state.relay, pending: [], devices: [{ deviceId: 'phone', deviceLabel: 'Fixture iPhone', confirmedAt: 1, expiresAt: 4102444800000, revoked: false }] } : { enabled: false }
   },
   async hostMetricsRead() {
     if (state.localMetricsFailure) throw new Error("Error invoking remote method 'hostMetrics:read': Error: fixture metrics unavailable")

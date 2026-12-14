@@ -16,7 +16,7 @@ let observation
 try {
   await build({ stdin: { contents: `
     export { persistTraceToolEvents, readAppTraceContentPage } from './src/main/trace-tool-content'
-    export { readRecorderContent } from './src/core/turn-recorder/content-store'
+    export { readRecorderContent } from './src/shared/turn-capture/content-store'
   `, resolveDir: root }, bundle: true, platform: 'node', format: 'cjs', outfile: join(temp, 'content.cjs') })
   crypto.createHash = function (...args) {
     const hash = nativeHash.apply(this, args)

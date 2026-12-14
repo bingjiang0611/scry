@@ -42,13 +42,14 @@ describe('native output timing provenance', () => {
   it('fails a receipt regression even when a renderer snapshot arrived earlier on the candidate', () => {
     const baseline = report()
     const candidate = structuredClone(baseline)
-    const sample = candidate.results.short.composerSamples.find(sample => sample.mode === 'complete')!
-    sample.sendToOutputReceiptMs = 8
-    sample.sendToTraceOutputReceiptMs = 400
+    for (const sample of candidate.results.short.composerSamples.filter(sample => sample.mode === 'complete')) {
+      sample.sendToOutputReceiptMs = 8
+      sample.sendToTraceOutputReceiptMs = 400
+    }
 
     const comparison = compareNative(baseline, candidate)
     expect(comparison.rows).toContainEqual({
-      scenario: 'short.button.complete', metric: 'sendToTraceOutputReceiptMs.3RunMax',
+      scenario: 'short.button.complete', metric: 'sendToTraceOutputReceiptMs.3RunMedian',
       baseline: 10, candidate: 400, ceiling: 260, status: 'regressed'
     })
     expect(comparison.passed).toBe(false)
@@ -61,25 +62,76 @@ describe('native output timing provenance', () => {
   })
 })
 
+const completeRuns = (value: ReturnType<typeof report>) => value.results.short.lifecycleSamples.filter(sample => !sample.stopped)
+
 describe('same-artifact diagnostic identity', () => {
   it('accepts a complete repeated artifact and leaves the primary comparison unchanged', () => {
     const first = report()
     const repeated = structuredClone(first)
-    first.results.short.lifecycleSamples[0].startToTerminalMs = 400
+    for (const sample of completeRuns(first)) sample.startToTerminalMs = 400
     expect(() => assertSameNativeArtifact(first, repeated)).not.toThrow()
     expect(compareNative(first, repeated).passed).toBe(true)
     expect(compareNative(repeated, first).passed).toBe(false)
-    expect(first.results.short.lifecycleSamples[0].startToTerminalMs).toBe(400)
+    expect(completeRuns(first).map(sample => sample.startToTerminalMs)).toEqual([400, 400, 400])
   })
 
-  it('keeps the documented run-maximum noise allowance and no more', () => {
-    const first = report()
-    const repeated = structuredClone(first)
-    // Fixture value is 50 ms, so 250 ms of fixed noise versus the 1.5x ratio gives a 300 ms ceiling.
-    first.results.short.lifecycleSamples[0].startToTerminalMs = 300
-    expect(compareNative(first, repeated).passed).toBe(true)
-    first.results.short.lifecycleSamples[0].startToTerminalMs = 301
-    expect(compareNative(repeated, first).passed).toBe(false)
+  it('keeps the documented 250 ms allowance on the run median and no more', () => {
+    const baseline = report()
+    const candidate = structuredClone(baseline)
+    // Fixture runs take 30 ms, so 250 ms of fixed noise versus the 1.5x ratio gives a 280 ms ceiling.
+    // Two slow runs of three move the median, so they fail as soon as both exceed it.
+    const [first, second] = completeRuns(candidate)
+    first.startToTerminalMs = second.startToTerminalMs = 280
+    expect(compareNative(baseline, candidate).passed).toBe(true)
+    first.startToTerminalMs = second.startToTerminalMs = 281
+    const comparison = compareNative(baseline, candidate)
+    expect(comparison.passed).toBe(false)
+    expect(comparison.rows.filter(row => row.status === 'regressed')).toEqual([{
+      scenario: 'short.complete', metric: 'startToTerminalMs.3RunMedian', baseline: 30, candidate: 281, ceiling: 280, status: 'regressed'
+    }])
+  })
+
+  it('ignores one stalled run in three and two in six, but holds every run to the absolute cap', () => {
+    const baseline = report()
+    const candidate = structuredClone(baseline)
+    completeRuns(candidate)[1].startToTerminalMs = 2000
+    const stopImmediate = candidate.results.short.composerSamples.filter(sample => sample.mode === 'stop-immediate')
+    expect(stopImmediate).toHaveLength(6)
+    const stall = (sample: typeof stopImmediate[number], ms: number) => { sample.sendToTerminalMs = ms; sample.sendToSettledVisibleMs = ms + 10 }
+    stall(stopImmediate[0], 980)
+    stall(stopImmediate[4], 980)
+    expect(compareNative(baseline, candidate).passed).toBe(true)
+
+    // A third stalled run of six moves the median halfway towards it.
+    stall(stopImmediate[2], 980)
+    expect(compareNative(baseline, candidate).rows.filter(row => row.status === 'regressed')).toEqual([
+      { scenario: 'short.button.stop-immediate', metric: 'sendToTerminalMs.6RunMedian', baseline: 50, candidate: 515, ceiling: 300, status: 'regressed' },
+      { scenario: 'short.button.stop-immediate', metric: 'sendToSettledVisibleMs.6RunMedian', baseline: 60, candidate: 525, ceiling: 310, status: 'regressed' }
+    ])
+
+    stall(stopImmediate[2], 50)
+    stopImmediate[2].sendToSettledVisibleMs = 60
+    completeRuns(candidate)[1].startToTerminalMs = 2001
+    expect(compareNative(baseline, candidate).rows.filter(row => row.status === 'regressed')).toEqual([{
+      scenario: 'short.complete', metric: 'startToTerminalMs.3RunMax', baseline: 30, candidate: 2001, ceiling: 2000, status: 'regressed'
+    }])
+  })
+
+  it('compares the twelve history samples by median and holds their maximum to the absolute cap', () => {
+    const baseline = report()
+    const candidate = structuredClone(baseline)
+    const regressed = () => compareNative(baseline, candidate).rows.filter(row => row.status === 'regressed')
+    const samples = candidate.results.short.samples
+    // Five stalled samples of twelve leave the median at the fixture's 40 ms.
+    for (const sample of samples.slice(0, 5)) sample.nativeOpenMs = 480
+    expect(regressed()).toEqual([])
+    samples[4].nativeOpenMs = 501
+    expect(regressed()).toEqual([{ scenario: 'short', metric: 'nativeOpenMs.fixtureMax', baseline: 40, candidate: 501, ceiling: 500, status: 'regressed' }])
+    // With a 40 ms baseline the median ceiling is 40 + max(50, 20) = 90 ms.
+    for (const sample of samples) sample.nativeOpenMs = 90
+    expect(regressed()).toEqual([])
+    for (const sample of samples) sample.nativeOpenMs = 91
+    expect(regressed()).toEqual([{ scenario: 'short', metric: 'nativeOpenMs.fixtureMedian', baseline: 40, candidate: 91, ceiling: 90, status: 'regressed' }])
   })
 
   it('rejects a different revision, environment, harness, driver or compiled artifact', () => {
@@ -147,7 +199,7 @@ describe('interleaved scenario shards', () => {
     expect(() => combineNativeShards(missing)).toThrow('native lane coverage differs')
     const failed = shards()
     failed[1].errors.push({ scenario: 'short', message: 'boom' })
-    expect(() => combineNativeShards(failed)).toThrow('failed native lanes cannot pass')
+    expect(() => combineNativeShards(failed)).toThrow('failed native lanes cannot pass: [{"scenario":"short","message":"boom"}]')
   })
 
   it('reports failed execution when all native shards lack results', () => {

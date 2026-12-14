@@ -8,7 +8,9 @@ const routing = [
   ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-client.json', import.meta.url), 'utf8')).channels,
   ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-service.json', import.meta.url), 'utf8')).channels,
   // D1/D5/C4 host-authority channels; the file exists because the main routing table hit its limit.
-  ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-queue.json', import.meta.url), 'utf8')).channels
+  ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-queue.json', import.meta.url), 'utf8')).channels,
+  // P6 cross-session messaging; split for the same reason as the queue table above.
+  ...JSON.parse(readFileSync(new URL('../../scripts/daemon-ipc-routing-session-messaging.json', import.meta.url), 'utf8')).channels
 ] as Array<{ channel: string; route: string; op?: string; method?: string }>
 const routeOf = (channel: string) => routing.find((row) => row.channel === channel)?.route
 

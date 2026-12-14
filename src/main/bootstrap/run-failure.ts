@@ -173,6 +173,9 @@ export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Pr
     await turnDiffDone
     persistRunData(storageSessionId)
     finishRemote(stopped ? 'interrupted' : 'failed', recordingMessage)
+    // C4: this exit is still a failed run with no delivered input, so it owes the conversation the
+    // same reason as the normal failure path; skipping it left the placeholder and no fallback.
+    await settleManagedConversation(stopped ? 'interrupted' : 'failed', stopped ? undefined : message)
     return
   }
   try {
@@ -213,7 +216,9 @@ export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Pr
     await archiveTraceTurn(state.terminalArchiveArgs)
     state.terminalArchiveCommitted = true
     recordingBlockedSessions.delete(scopedSessionKey(storageSessionId))
-    await settleManagedConversation(stopped ? 'interrupted' : 'failed')
+    // C4: a Provider that never received the input must settle with why, or the conversation layer
+    // reads the placeholder and never opens a fresh session on a broken resume.
+    await settleManagedConversation(stopped ? 'interrupted' : 'failed', stopped ? undefined : message)
   } catch (archiveError) {
     if (isRemoteRun) state.remoteRecordingFailed = true
     exactRecorded = false

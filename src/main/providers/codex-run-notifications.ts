@@ -76,6 +76,8 @@ export interface CodexNotificationDeps {
   notificationAt: (envelope?: CodexNotificationEnvelope) => number
   timingState: (threadId: string, fallbackBoundaryMs?: number) => ResponseTimingState
   advanceTimingBoundary: (threadId: string | undefined, atMs: number) => void
+  onSteerRecorded: (clientUserMessageId: string) => void
+  onTurnCompleted: () => void
   emitObservedResponse: (
     threadId: string,
     responseId: string,
@@ -151,6 +153,9 @@ export function createCodexNotificationHandler(deps: CodexNotificationDeps) {
             if (state.llmCallPendingToolHooks > 0) state.llmCallPendingToolHooks -= 1
             else deps.observeLlmOutput(observedAtMs, false)
           }
+        }
+        if (isRoot && item.type === 'userMessage' && typeof item.clientId === 'string') {
+          deps.onSteerRecorded(item.clientId)
         }
         if (item.type === 'collabAgentToolCall' && item.tool === 'spawnAgent') {
           const receiverThreadIds = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds.map(String) : []
@@ -325,6 +330,7 @@ export function createCodexNotificationHandler(deps: CodexNotificationDeps) {
           return
         }
         state.turnCompleted = true
+        deps.onTurnCompleted()
         const turn = record(params.turn)
         const turnError = record(turn.error)
         const effectiveError = Object.keys(turnError).length > 0 ? turnError : state.lastTurnError

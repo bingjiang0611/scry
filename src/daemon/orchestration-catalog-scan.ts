@@ -11,7 +11,9 @@ import { matchesPiIdentity } from './orchestration-native-source'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { CatalogSubscriptionScans } from '../host-runtime/orchestration/catalog-subscription-scans'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { lookupBoundSessionKey } from '../host-runtime/orchestration/native-session-bindings'
 import type { SessionDiscoverPayload } from '../host-runtime/orchestration/orchestrator-commands'
+import { readBoundNativeSession } from '../host-runtime/orchestration/provider-session-records'
 import {
   captureTranscriptInterval, catalogFrontierKey, readTranscriptExtent, resolveTranscriptInterval,
   type TranscriptExtent, type TranscriptSource
@@ -86,10 +88,16 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
     options.log(`daemon.catalog-scan ${error instanceof Error ? error.message : String(error)}`)
   }
   const getKey = (provider: string, cwd: string, nativeSessionId: string): string => {
+    // A conversation owns this native transcript under its App key; the binding table says which key.
+    const bound = lookupBoundSessionKey(sink, { sessionId: nativeSessionId, provider, profile: null, cwd })
+    if (bound && sink.getSession(bound)) return bound
+    // A profile-owned session already owns this native transcript; a second key would publish it twice.
+    // The unprofiled row still wins when both exist, so a scan keeps writing to the key it created.
     const selected = sink.handle.db.prepare(
       `SELECT session_key AS key FROM orch_p_session
-       WHERE provider = ? AND cwd = ? AND profile IS NULL AND conversation_id IS NULL
+       WHERE provider = ? AND cwd = ? AND conversation_id IS NULL
          AND (json_extract(catalog, '$.nativeSessionId') = ? OR (catalog IS NULL AND session_key = ?))
+       ORDER BY profile IS NOT NULL
        LIMIT 1`
     ).get(provider, cwd, nativeSessionId, nativeSessionId) as { key: string } | undefined
     return selected?.key ?? `native:${sha256Hex(canonicalJson([provider, cwd, nativeSessionId]))}`
@@ -179,7 +187,8 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
     if (!session || !session.cwd || session.conversationId || (!opening && options.isActive(session))) return
     const { cwd, provider, profile } = session
     if (provider !== 'claude' && provider !== 'pi') return
-    const nativeSessionId = session.catalog ? session.catalog.nativeSessionId : session.sessionKey
+    const nativeSessionId = readBoundNativeSession(sink.handle.db, sessionKey)?.nativeSessionId ??
+      (session.catalog ? session.catalog.nativeSessionId : session.sessionKey)
     if (!nativeSessionId) return
     if (![...options.workspaces()].includes(cwd)) return
     const observed = lastObservation(sessionKey)
@@ -192,7 +201,7 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
   }
 
   // The legacy app catalog mirrored a scan's null preview as an empty string.
-  // Check the creating event so an unrelated blank App row cannot be withdrawn.
+  // Require scan evidence without assuming discovery was the session's first event.
   function withdrawExternalOnly(): void {
     if (!sink.handle.db.open || sink.isWriteIndeterminate()) return
     const rows = sink.handle.db.prepare(
@@ -202,10 +211,10 @@ export function createCatalogScanWork(options: CatalogScanOptions) {
          AND COALESCE(json_extract(session.catalog, '$.preview'), '') = ''
          AND session.last_run_id IS NULL AND session.active_run_id IS NULL AND session.title IS NULL
          AND session.pinned_at IS NULL AND session.archived_at IS NULL
-         AND (SELECT event.type = 'session.discovered' AND event.command_id GLOB 'catalog-scan:*'
-                  AND json_type(event.payload, '$.catalog.preview') = 'null'
-              FROM orch_event AS event WHERE event.session_key = session.session_key
-              ORDER BY event.seq LIMIT 1)
+         AND EXISTS (SELECT 1 FROM orch_event AS event
+              WHERE event.session_key = session.session_key
+                AND event.type = 'session.discovered' AND event.command_id GLOB 'catalog-scan:*'
+                AND json_type(event.payload, '$.catalog.preview') = 'null')
          AND NOT EXISTS (SELECT 1 FROM orch_p_run AS run WHERE run.session_key = session.session_key)
          AND NOT EXISTS (SELECT 1 FROM orch_event AS event
            WHERE event.session_key = session.session_key AND event.type = 'session.imported')`
@@ -290,8 +299,9 @@ export function createDaemonCatalogScans(
       if (!catalog?.nativeSessionId || !catalog.runtimeProvider ||
           !isSessionProviderId(provider) || provider === 'legacy_unknown') return
       const externalSessionId = catalog.nativeSessionId
+      // A row that already owns this native session is enough, whichever Agent profile it names.
       if (!store().load().some((row) => row.providerId === provider && row.cwd === cwd &&
-          row.agentProfileId === undefined && row.externalSessionId === externalSessionId)) {
+          row.externalSessionId === externalSessionId)) {
         // This catalog is still the source served by the existing history readers.
         store().record({
           providerId: provider,

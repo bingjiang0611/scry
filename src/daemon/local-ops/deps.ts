@@ -18,6 +18,7 @@ import type { Conversation } from '../../shared/conversation'
 import type { ConversationDeletionPreview } from '../../shared/conversation-api'
 import type { SourceControlService } from '../../main/source-control/service'
 import type { createProviderDiscovery } from '../../main/remote/provider-discovery'
+import type { OrchestrationAuthorityHooks } from '../../main/remote/orchestration-seam'
 import type { SideChatCascade } from '../../main/bootstrap/conversation-delete'
 
 
@@ -46,24 +47,21 @@ export interface DaemonLocalEndpointDeps {
   hostAdmin?: import('../host-admin-store').HostAdminStore
   // P8 host metrics: the daemon's own sampler, local scope (may carry the PID).
   hostMetrics?: () => Promise<import('../../shared/host-metrics').HostMetricsSnapshot>
+  /** W32-C: the cross-session controls, which write grants and stops as orchestration commands. */
+  sessionMessaging?: import('../session-messaging-admin').SessionMessagingAdmin
   orchestrationStatus?: () => import('../../shared/background-service').BackgroundServiceOrchestrationStatus
-  /** D4: the authority records metadata changes; it is attached after the local ops are built. */
-  getOrchestrationAuthority?: () => {
-    recordSessionMetadata?: (input: {
-      externalSessionId: string
-      providerId: string
-      agentProfileId?: string | undefined
-      cwd: string
-      change: { kind: 'rename'; title: string } | { kind: 'pin'; pinned: boolean } | { kind: 'archive'; archived: boolean }
-      actor: string
-    }) => unknown
-  } | undefined
+  /** Authority hooks attached after local ops are built. */
+  getOrchestrationAuthority?: () => Pick<OrchestrationAuthorityHooks, 'recordSessionMetadata' | 'submitSync'> | undefined
   links?: DaemonSessionLinks
   subscribe?: NonNullable<import('../../main/remote/host-local-ops').LocalEndpointHandlers['subscribe']>
   /** D1: the projection read, plus the one session lookup, so the App can show the host's queue. */
   orchestrationReader?: () => import('../../host-runtime/orchestration/native-session-lookup').SessionReader | undefined
   /** C4: the explicit "继续" is an outbox write, so its handler needs the dispatcher's pump. */
   pumpOrchestration?: () => void
+  /** D1: hold a queued entry, ask the live run, then apply its answer — two host transactions. */
+  steerQueuedRun?: (input: {
+    runId: string; liveRunId: string; messageId: string
+  }) => Promise<{ ok: true; outcome: 'accepted' } | { ok: false; reason: string; outcome: 'rejected' | 'unknown' | 'refused' }>
   /** D5: checkpoint capture and rollback; the host owns the git side. */
   checkpoints?: import('../checkpoint-service').CheckpointService
   log?: (line: string) => void

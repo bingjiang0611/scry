@@ -95,6 +95,8 @@ describe('Pi RPC Provider', () => {
       expect(result).toMatchObject({ stopped: false, status: 'completed' })
       expect(questionAborted).toBe(true)
       await new Promise((resolve) => setImmediate(resolve))
+      // C1: every Pi configuration keeps its process after the turn, so the test must close it.
+      await adapter.dispose?.()
     })
   })
 

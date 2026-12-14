@@ -91,6 +91,7 @@ interface WorkspacePanelProps {
   openRequest?: WorkspaceOpenRequest | null
   onClose: () => void
   onAddReference: (entry: WorkspaceEntry) => void
+  onAddArtifact?: (path: string) => void
   onDirtyChange?: (dirty: boolean) => void
   readOnlySource?: ReadOnlyWorkspaceSource
   api?: WorkspaceApi
@@ -109,7 +110,7 @@ type ItemDialog =
 // previous listing until a later refresh reaches them.
 const MAX_REFRESHED_DIRECTORIES = 16
 
-export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest, onClose, onAddReference, onDirtyChange, readOnlySource, api: injectedApi, ops, hostLabel }: WorkspacePanelProps) {
+export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest, onClose, onAddReference, onAddArtifact, onDirtyChange, readOnlySource, api: injectedApi, ops, hostLabel }: WorkspacePanelProps) {
   const api = useMemo<WorkspaceApi>(() => injectedApi ?? defaultWorkspaceApi, [injectedApi])
   const capabilities = useMemo(() => resolveWorkspaceOps(ops, hostLabel), [ops, hostLabel])
   const [children, setChildren] = useState<Record<string, WorkspaceEntry[]>>({})
@@ -123,7 +124,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
   const [error, setError] = useState<string | null>(null)
   const [rootReadFailed, setRootReadFailed] = useState<{ cwd: string; cursor?: string } | null>(null)
   const currentRootReadFailure = rootReadFailed?.cwd === cwd ? rootReadFailed : null
-  const [context, setContext] = useState<{ x: number; y: number; entry?: WorkspaceEntry } | null>(null)
+  const [context, setContext] = useState<{ x: number; y: number; element: Element; entry?: WorkspaceEntry } | null>(null)
   const [itemDialog, setItemDialog] = useState<ItemDialog | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceEntry | null>(null)
   const [mutating, setMutating] = useState(false)
@@ -340,11 +341,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
     event.preventDefault()
     event.stopPropagation()
     if (readOnlySource) return
-    setContext({
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 200)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 260)),
-      entry
-    })
+    setContext({ x: event.clientX, y: event.clientY, element: event.currentTarget, entry })
   }
 
   const startCreate = (entryKind: WorkspaceEntryKind, parent = ''): void => {
@@ -389,7 +386,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
       </header>
 
       {error && (
-        <div className="workspace-error" role="alert">
+        <div className="workspace-error motion-grow" role="alert">
           <Icon name="alert" /> {error}
           <button type="button" onClick={() => setError(null)} title={copy.closeError}>
             <Icon name="x" />
@@ -458,6 +455,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
         onClose={() => setContext(null)}
         onOpenFile={openFile}
         onAddReference={onAddReference}
+        {...(onAddArtifact ? { onAddArtifact } : {})}
         onStartCreate={startCreate}
         onMove={(entry) => setItemDialog({ kind: 'move', entry, value: '.' })}
         onRename={(entry) => setItemDialog({ kind: 'rename', entry, value: entry.name })}

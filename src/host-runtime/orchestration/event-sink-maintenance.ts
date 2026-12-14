@@ -22,6 +22,8 @@ export interface DeleteSessionInput {
   unboundRunIds?: readonly string[]
   nativeIdentity?: string
   nativeSource?: string
+  commandId?: string
+  payloadSha256?: string
 }
 
 export type DeleteSessionOutcome =
@@ -43,6 +45,23 @@ export function deleteSessionInDb(
   let existed = false
 
   const tx = db.transaction(() => {
+    const recordReceipt = (status: 'deleted' | 'not_present', resultSeq: number | null): void => {
+      if (!input.commandId || !input.payloadSha256) return
+      db.prepare(
+        `INSERT INTO orch_command (
+          command_id, actor, type, payload_sha256, accepted_at, status,
+          reason, result, result_seq, principal, via, actor_run_id
+        ) VALUES (?, ?, 'session.delete', ?, ?, 'accepted', NULL, ?, ?, ?, NULL, NULL)`
+      ).run(
+        input.commandId,
+        input.actor,
+        input.payloadSha256,
+        input.at,
+        canonicalJson({ sessionKey: input.sessionKey, status }),
+        resultSeq,
+        input.actor
+      )
+    }
     const sessionRow = db
       .prepare('SELECT provider, profile, cwd FROM orch_p_session WHERE session_key = ?')
       .get(input.sessionKey) as { provider: string | null; profile: string | null; cwd: string | null } | undefined
@@ -50,7 +69,10 @@ export function deleteSessionInDb(
       .prepare(`SELECT 1 FROM orch_event WHERE session_key = ? AND type != 'session.deleted'
                 AND json_extract(payload, '$.redacted') IS NOT 1 LIMIT 1`)
       .get(input.sessionKey)
-    if (!sessionRow && !eventRow) return
+    if (!sessionRow && !eventRow) {
+      recordReceipt('not_present', null)
+      return
+    }
     existed = true
     db.prepare('DELETE FROM orch_meta WHERE key = ?').run(catalogFrontierKey(input.sessionKey))
     db.prepare('DELETE FROM orch_meta WHERE key = ?').run(`conversation_catalog:${input.sessionKey}`)
@@ -98,7 +120,7 @@ export function deleteSessionInDb(
         `INSERT INTO orch_event (
           event_id, at, type, stream, session_key, run_id, cwd, command_id,
           actor, scope, payload, evidence, principal, via, actor_run_id
-        ) VALUES (?, ?, 'session.deleted', ?, ?, NULL, ?, NULL, ?, ?, ?, NULL, ?, NULL, NULL)`
+        ) VALUES (?, ?, 'session.deleted', ?, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL)`
       )
       .run(
         randomUUID(),
@@ -106,13 +128,15 @@ export function deleteSessionInDb(
         `session:${input.sessionKey}`,
         input.sessionKey,
         input.cwd,
+        input.commandId ?? null,
         input.actor,
         input.scope,
         tombstonePayload,
         input.actor
       )
+    const eventSeq = Number(info.lastInsertRowid)
     applyEventToProjection(db, {
-      seq: Number(info.lastInsertRowid),
+      seq: eventSeq,
       eventId: '',
       at: input.at,
       type: 'session.deleted',
@@ -120,7 +144,7 @@ export function deleteSessionInDb(
       sessionKey: input.sessionKey,
       runId: null,
       cwd: input.cwd,
-      commandId: null,
+      commandId: input.commandId ?? null,
       actor: input.actor,
       scope: input.scope,
       payload: tombstone,
@@ -129,6 +153,7 @@ export function deleteSessionInDb(
       via: null,
       actorRunId: null
     })
+    recordReceipt('deleted', eventSeq)
 
     const stillReferenced = new Set<string>()
     if (candidateShas.size > 0) {

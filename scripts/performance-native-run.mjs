@@ -20,7 +20,7 @@ async function bench(output, scenarios = Object.keys(nativeWorkloads)) {
     const run = spawnSync(process.execPath, ['scripts/session-open-bench.mjs', scenario], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     writeFileSync(`${output}.${scenario}.log`, `${run.stdout ?? ''}\n${run.stderr ?? ''}`)
     try {
-      assert.equal(run.status, 0, `native ${scenario} failed (${run.error?.message ?? run.signal ?? run.status}); see retained log`)
+      assert.equal(run.status, 0, `native ${scenario} failed (${run.error?.message ?? run.signal ?? run.status}); retained log ends:\n${(run.stderr ?? '').slice(-8000)}`)
       report.results[scenario] = JSON.parse(run.stdout)
     } catch (error) { report.errors.push({ scenario, message: error.message }) }
     report.counters = exportNativeCounters(report)

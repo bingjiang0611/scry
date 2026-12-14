@@ -1,10 +1,13 @@
 import { useRef } from 'react'
 import { useTabIndicator } from '../hooks/useTabIndicator'
 import { Icon } from './primitives/Icon'
+import { QUOTA_COPY } from '../constants/quota-copy'
 
 export interface SidebarNavProps {
   onAnalytics?: () => void
   analyticsActive?: boolean
+  onQuota?: () => void
+  quotaActive?: boolean
   onMachines?: () => void
   machinesActive?: boolean
   onSkills?: () => void
@@ -24,13 +27,14 @@ type NavEntry = {
 }
 
 export function SidebarNav({
-  onAnalytics, analyticsActive = false, onMachines, machinesActive = false,
+  onAnalytics, analyticsActive = false, onQuota, quotaActive = false, onMachines, machinesActive = false,
   onSkills, onMcp, onMetaPrompts, metaPromptsActive = false
 }: SidebarNavProps): JSX.Element | null {
   const listRef = useRef<HTMLElement>(null)
   const itemRefs = useRef(new Map<string, HTMLElement | null>())
   const entries: NavEntry[] = []
   if (onAnalytics) entries.push({ key: 'analytics', label: '分析', icon: 'overview', active: analyticsActive, onSelect: onAnalytics })
+  if (onQuota) entries.push({ key: 'quota', label: QUOTA_COPY.nav, icon: 'chart', active: quotaActive, onSelect: onQuota })
   if (onMachines) entries.push({ key: 'machines', label: '机器', icon: 'server', active: machinesActive, onSelect: onMachines })
   if (onSkills) entries.push({ key: 'skills', label: '技能', icon: 'box', onSelect: onSkills, dialog: { title: 'Skills' } })
   if (onMcp) entries.push({ key: 'mcp', label: 'MCP', icon: 'cube', onSelect: onMcp, dialog: { title: 'MCP', label: 'MCP' } })

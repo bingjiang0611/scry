@@ -5,6 +5,10 @@ import {
   recordProviderSessionReleased
 } from '../host-runtime/orchestration/provider-session-records'
 import { ProviderSessionHost } from '../host-runtime/provider-sessions/session-host'
+import type { ProviderBackgroundLostRecord } from '../host-runtime/provider-sessions/session-registry'
+import { storeProviderBackgroundLossNote } from './provider-background-loss-note'
+import { releaseProviderSessionInjection } from './mcp/injection-service'
+import { providerResumesSession } from '../main/providers/session-capabilities'
 import type { AntigravityProcessSession } from '../main/providers/antigravity-session'
 
 /**
@@ -24,9 +28,10 @@ import type { AntigravityProcessSession } from '../main/providers/antigravity-se
 export function createProcessSessionObserver(
   getSink: () => Pick<EventSink, 'handle' | 'isWriteIndeterminate'> | undefined
 ): {
-  onOpened: (key: string, provider: string, at: number) => void
-  onNativeSessionId: (key: string, nativeSessionId: string) => void
-  onReleased: (key: string, reason: string, at: number) => void
+  onOpened: (key: string, provider: string, at: number, generation?: number) => void
+  onNativeSessionId: (key: string, nativeSessionId: string, generation?: number) => void
+  onReleased: (key: string, reason: string, at: number, generation?: number, orchestrationKey?: string) => void
+  onBackgroundLost: (record: ProviderBackgroundLostRecord) => void
 } {
   const db = () => {
     const sink = getSink()
@@ -34,17 +39,30 @@ export function createProcessSessionObserver(
     return sink.handle.db
   }
   return {
-    onOpened: (key, provider, at) => {
+    onOpened: (key, provider, at, generation) => {
       const live = db()
-      if (live) recordProviderSessionOpened(live, { key, provider, at })
+      if (live) recordProviderSessionOpened(live, { key, provider, at, ...(generation === undefined ? {} : { generation }) })
     },
-    onNativeSessionId: (key, nativeSessionId) => {
+    onNativeSessionId: (key, nativeSessionId, generation) => {
       const live = db()
-      if (live) recordProviderSessionNativeId(live, key, nativeSessionId)
+      if (live) recordProviderSessionNativeId(live, key, nativeSessionId, generation)
     },
-    onReleased: (key, reason, at) => {
+    onReleased: (key, reason, at, generation, orchestrationKey) => {
       const live = db()
-      if (live) recordProviderSessionReleased(live, key, reason, at)
+      if (live) recordProviderSessionReleased(live, key, reason, at, generation)
+      // The Provider session that carried the endpoint credential is gone: revoke it and drop any
+      // 0600 file, so a released process leaves no usable secret behind.
+      if (orchestrationKey) void releaseProviderSessionInjection(orchestrationKey).catch(() => 0)
+    },
+    onBackgroundLost: (record) => {
+      const live = db()
+      if (!live || !record.sessionId) return
+      storeProviderBackgroundLossNote(live, {
+        provider: record.provider,
+        nativeSessionId: record.sessionId,
+        taskIds: record.taskIds,
+        reason: record.reason
+      })
     }
   }
 }
@@ -58,17 +76,30 @@ export function createDaemonProviderSessions(
     return sink.handle.db
   }
   return new ProviderSessionHost<AntigravityProcessSession>({
+    provider: 'antigravity',
+    // G4: the idle window comes from the capability table, not from this file.
+    resumable: providerResumesSession('antigravity'),
     onOpened: (record) => {
       const live = db()
       if (live) recordProviderSessionOpened(live, record)
     },
     onNativeSessionId: (record) => {
       const live = db()
-      if (live) recordProviderSessionNativeId(live, record.key, record.nativeSessionId)
+      if (live) recordProviderSessionNativeId(live, record.key, record.nativeSessionId, record.generation)
     },
     onReleased: (record) => {
       const live = db()
-      if (live) recordProviderSessionReleased(live, record.key, record.reason, record.at)
+      if (live) recordProviderSessionReleased(live, record.key, record.reason, record.at, record.generation)
+    },
+    onBackgroundLost: (record) => {
+      const live = db()
+      if (!live || !record.sessionId) return
+      storeProviderBackgroundLossNote(live, {
+        provider: record.provider,
+        nativeSessionId: record.sessionId,
+        taskIds: record.taskIds,
+        reason: record.reason
+      })
     }
   })
 }

@@ -109,8 +109,16 @@ describe('native comparison scope', () => {
     expect(gate({ ...app, native: { result } })).not.toBe(0)
   })
 
-  it.each(['skipped', 'failure', 'cancelled'])('rejects native %s on a main push', result => {
+  it.each(['skipped', 'cancelled'])('rejects native %s on a main push', result => {
     expect(gate({ ...push, native: { result } })).not.toBe(0)
+  })
+
+  // Maintainer decision (docs/performance-native.md): on the hosted runner native is reported, not gating.
+  it('reports a completed native failure without blocking, but still requires native to run', () => {
+    expect(gate({ ...push, native: { result: 'failure' } })).toBe(0)
+    const missing: Record<string, unknown> = { ...push }
+    delete missing.native
+    expect(gate(missing)).not.toBe(0)
   })
 
   it.each(['success', 'failure', 'cancelled'])('rejects compare %s on a main push', result => {

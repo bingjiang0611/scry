@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import { writeJsonAtomic } from '../../shared/recorder/io'
+import { writeJsonAtomic } from '../../shared/turn-capture/io'
 import type { ScCommitDraft, ScOperation, ScPrRef, ScReviewDraft } from '../../shared/source-control'
 import { workspaceOperationIdPattern } from '../../shared/workspace-selection-input'
 import { assertWorkspaceJournal, type WorkspaceJournal } from './workspace-journal'

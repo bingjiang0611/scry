@@ -1,0 +1,381 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { deliveryGateReads } from '../host-runtime/orchestration/session-messaging-gate'
+import { SESSION_MESSAGING_LIMITS } from '../shared/session-messaging-limits'
+import type { AgentCallerIdentity } from '../shared/session-messaging'
+import type { AgentPermissionMode } from '../shared/runtime-types'
+import { sendSessionMessage, type SessionMessagingDeps } from './session-messaging'
+
+const PEER = `peer:${'a'.repeat(64)}`
+const CALLER = 'sess-a'
+const TARGET = 'sess-b'
+const CALLER_RUN = 'run-a'
+const GRANT_ID = 'grant:g1'
+const AT = 1_700_000_000_000
+
+function open() {
+  const userData = mkdtempSync(join(tmpdir(), 'scry-session-messaging-'))
+  return { sink: EventSink.open({ userDataDir: userData, authorizedActors: [PEER] }), userData }
+}
+
+function exec(sink: EventSink, type: string, commandId: string, payload: Record<string, unknown>) {
+  return sink.execute({
+    type,
+    commandId,
+    actor: PEER,
+    scope: 'local',
+    at: AT,
+    payload,
+    payloadSha256: sha256Hex(canonicalJson(payload))
+  } as never)
+}
+
+function seed(sink: EventSink, options: { callerMode?: AgentPermissionMode; targetProvider?: string } = {}): void {
+  expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+  expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET, provider: options.targetProvider ?? 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+  expect(
+    exec(sink, 'run.submit', 'submit-a', {
+      runId: CALLER_RUN,
+      sessionKey: CALLER,
+      provider: 'claude',
+      profile: null,
+      cwd: '/w',
+      claimMode: 'immediate',
+      dispatchImmediately: true,
+      permissionMode: options.callerMode ?? 'auto_accept_edits'
+    }).kind
+  ).toBe('accepted')
+  expect(
+    exec(sink, 'session_message.grant', 'g1', { callerSessionKey: CALLER, targetSessionKey: TARGET }).kind
+  ).toBe('accepted')
+}
+
+function caller(overrides: Partial<AgentCallerIdentity> = {}): AgentCallerIdentity {
+  return {
+    sessionKey: CALLER,
+    providerSessionKey: 'psess-caller',
+    runId: CALLER_RUN,
+    hop: 0,
+    grantId: GRANT_ID,
+    ...overrides
+  }
+}
+
+function deps(sink: EventSink, modes: Record<string, AgentPermissionMode> = {}, targetMode: { target: AgentPermissionMode | null } = { target: null }): SessionMessagingDeps {
+  let counter = 0
+  return {
+    sink,
+    now: () => AT,
+    newRunId: () => `run-target-${(counter += 1)}`,
+    callerPermissionMode: (runId) => modes[runId] ?? (sink.getRun(runId)?.permissionMode ?? 'default'),
+    workspaceKeyFor: (cwd) => `git:${cwd}`,
+    steer: async () => ({ status: 'accepted' }),
+    steerSupported: () => false,
+    stop: () => false,
+    targetPermissionMode: () => targetMode.target
+  }
+}
+
+/** The daemon entry, not the pure decision: a send goes through EventSink like any other command. */
+function send(sink: EventSink, request: { clientRequestId: string; message?: string } = { clientRequestId: 'req-1' }) {
+  return sendSessionMessage(
+    { caller: caller(), request: { targetSessionKey: TARGET, message: request.message ?? '看看进展', clientRequestId: request.clientRequestId } },
+    deps(sink)
+  )
+}
+
+describe('W32-A: a steered delivery is gated and reported honestly', () => {
+  function liveSteerable(sink: EventSink) {
+    expect(
+      exec(sink, 'run.submit', 'target-live', {
+        runId: 'run-b-live', sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true
+      }).kind
+    ).toBe('accepted')
+    return { ...deps(sink), steerSupported: () => true }
+  }
+
+  it('refuses to steer when the grant was revoked', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      let steered = 0
+      const base = liveSteerable(sink)
+      expect(exec(sink, 'session_message.revoke', 'revoke', { grantId: GRANT_ID }).kind).toBe('accepted')
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-steer-revoked' } },
+        { ...base, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'target_not_allowed' })
+      expect(steered).toBe(0)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a restarted steer as restarted, not as delivered into the turn', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = liveSteerable(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-steer-restart' } },
+        { ...base, steer: async () => ({ status: 'restarted' }) as never }
+      )
+      expect(result).toMatchObject({ status: 'accepted', delivery: 'restarted' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a refused steer as a rejection instead of claiming delivery', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = liveSteerable(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-steer-refused' } },
+        { ...base, steer: async () => ({ status: 'rejected', message: 'Provider 拒绝插话' }) as never }
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('does not steer twice for the same client request id', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      let steered = 0
+      const base = liveSteerable(sink)
+      const run = () => sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-dedupe' } },
+        { ...base, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
+      )
+      expect(await run()).toMatchObject({ status: 'accepted', delivery: 'steered' })
+      expect(await run()).toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
+      expect(steered).toBe(1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('records an unknown steer, so a retry cannot deliver it twice', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      let steered = 0
+      const base = liveSteerable(sink)
+      const run = () => sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-unknown' } },
+        { ...base, steer: async () => { steered += 1; return { status: 'unknown' } as never } }
+      )
+      expect(await run()).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
+      expect(await run()).toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
+      expect(steered).toBe(1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('counts a steered delivery, so the ceiling sees it', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = liveSteerable(sink)
+      const reads = deliveryGateReads(sink.handle)
+      const before = reads.getLimitCount('per_pair_per_minute', `${CALLER}>${TARGET}`, 0)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-steer-count' } },
+        { ...base, steer: async () => ({ status: 'accepted' }) as never }
+      )
+      expect(result).toMatchObject({ status: 'accepted', delivery: 'steered' })
+      expect(reads.getLimitCount('per_pair_per_minute', `${CALLER}>${TARGET}`, 0)).toBe(before + 1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('W32-A: the daemon resolves workspaces itself when the host does not inject a key', () => {
+  it('refuses two sessions that live in different directories', async () => {
+    const { sink, userData } = open()
+    const callerDir = mkdtempSync(join(tmpdir(), 'scry-wk-caller-'))
+    const targetDir = mkdtempSync(join(tmpdir(), 'scry-wk-target-'))
+    try {
+      expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: callerDir }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET, provider: 'claude', profile: null, cwd: targetDir }).kind).toBe('accepted')
+      expect(
+        exec(sink, 'run.submit', 'submit-a', {
+          runId: CALLER_RUN, sessionKey: CALLER, provider: 'claude', profile: null, cwd: callerDir,
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'auto_accept_edits'
+        }).kind
+      ).toBe('accepted')
+      expect(exec(sink, 'session_message.grant', 'g1', { callerSessionKey: CALLER, targetSessionKey: TARGET }).kind).toBe('accepted')
+      const { workspaceKeyFor: _omitted, ...rest } = deps(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '看看进展', clientRequestId: 'req-ws' } },
+        rest
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'target_workspace_mismatch' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+      rmSync(callerDir, { recursive: true, force: true })
+      rmSync(targetDir, { recursive: true, force: true })
+    }
+  })
+
+  it('accepts two sessions that live in the same directory', async () => {
+    const { sink, userData } = open()
+    const shared = mkdtempSync(join(tmpdir(), 'scry-wk-shared-'))
+    try {
+      for (const sessionKey of [CALLER, TARGET]) {
+        expect(exec(sink, 'session.create', `create-${sessionKey}`, { sessionKey, provider: 'claude', profile: null, cwd: shared }).kind).toBe('accepted')
+      }
+      expect(
+        exec(sink, 'run.submit', 'submit-a', {
+          runId: CALLER_RUN, sessionKey: CALLER, provider: 'claude', profile: null, cwd: shared,
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'auto_accept_edits'
+        }).kind
+      ).toBe('accepted')
+      expect(exec(sink, 'session_message.grant', 'g1', { callerSessionKey: CALLER, targetSessionKey: TARGET }).kind).toBe('accepted')
+      const { workspaceKeyFor: _omitted, ...rest } = deps(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '看看进展', clientRequestId: 'req-ws-ok' } },
+        rest
+      )
+      expect(result.status).toBe('accepted')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+      rmSync(shared, { recursive: true, force: true })
+    }
+  })
+  it('refuses before steering when the caller session has no workspace', async () => {
+    const { sink, userData } = open()
+    try {
+      expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: null }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+      expect(
+        exec(sink, 'run.submit', 'submit-a', {
+          runId: CALLER_RUN, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '',
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'auto_accept_edits'
+        }).kind
+      ).toBe('accepted')
+      expect(exec(sink, 'session_message.grant', 'g1', { callerSessionKey: CALLER, targetSessionKey: TARGET }).kind).toBe('accepted')
+      let steered = 0
+      const base = deps(sink)
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '继续', clientRequestId: 'req-no-cwd' } },
+        { ...base, workspaceKeyFor: undefined, steerSupported: () => true, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'invalid_request' })
+      expect(steered).toBe(0)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+})
+
+describe('W32-A: agent to target session through the daemon entry', () => {
+  it('starts the target when it is idle', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const result = await send(sink)
+      expect(result).toMatchObject({ status: 'accepted', delivery: 'started', hop: 1 })
+      const run = sink.getRun(result.status === 'accepted' ? result.runId : '')
+      expect(run?.lifecycle).not.toBe('queued')
+      expect(run?.origin).toBe('agent')
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('queues behind a running target that cannot steer', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      expect(
+        exec(sink, 'run.submit', 'target-live', {
+          runId: 'run-b-live', sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w', claimMode: 'immediate', dispatchImmediately: true
+        }).kind
+      ).toBe('accepted')
+      const result = await send(sink)
+      expect(result).toMatchObject({ status: 'accepted', delivery: 'queued' })
+      expect(result.status === 'accepted' ? result.queuePosition : undefined).toBe(1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a target session wider than the caller', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerMode: 'default' })
+      // The target's own last run used full access; the caller runs at the lowest tier.
+      expect(
+        exec(sink, 'run.submit', 'target-wide', {
+          runId: 'run-b-wide', sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w', claimMode: 'immediate', permissionMode: 'full_access'
+        }).kind
+      ).toBe('accepted')
+      const result = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '看看进展', clientRequestId: 'req-wide' } },
+        deps(sink, {}, { target: 'full_access' })
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'permission_wider_than_caller' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses an unauthorized pair by default', async () => {
+    const { sink, userData } = open()
+    try {
+      expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'sess-b', { sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+      expect(
+        exec(sink, 'run.submit', 'submit-a', {
+          runId: CALLER_RUN, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w', claimMode: 'immediate', permissionMode: 'default'
+        }).kind
+      ).toBe('accepted')
+      const result = await send(sink)
+      expect(result).toMatchObject({ status: 'rejected', code: 'target_not_allowed' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a message that would exceed the hop ceiling', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const result = await sendSessionMessage(
+        { caller: caller({ hop: SESSION_MESSAGING_LIMITS.maxHop }), request: { targetSessionKey: TARGET, message: '转发', clientRequestId: 'req-hop' } },
+        deps(sink)
+      )
+      expect(result).toMatchObject({ status: 'rejected', code: 'hop_limit_exceeded' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+})

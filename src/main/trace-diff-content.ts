@@ -8,7 +8,7 @@
 import { SESSION_DIFF_PREVIEW_STAGE, SESSION_DIFF_STAGE, TURN_DIFF_PREVIEW_STAGE, TURN_DIFF_STAGE, type DiffFile } from '../shared/turn-diff'
 import type { ToolContent } from '../shared/tool-content'
 import type { TraceEvent } from '../shared/trace'
-import { readRecorderContent, writeRecorderContentBatch } from '../shared/recorder/content-store'
+import { readRecorderContent, writeRecorderContentBatch } from '../shared/turn-capture/content-store'
 import { APP_TRACE_CONTENT_SOURCE, appTraceContentRoot } from './trace-tool-content'
 import type { TraceArchiveTurn } from './transcript-archive'
 

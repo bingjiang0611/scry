@@ -9,9 +9,9 @@ import { prepareRunAttachments, storeAttachmentReference, deleteRunAttachments }
 import { isDiffPreviewStage, type TraceEvent } from '../../shared/trace'
 import type { AgentInputAttachment, RuntimeProvider } from '../../shared/runtime'
 import type { ProviderId } from '../../shared/provider'
-import { aggregateTurnEvidence } from '../../shared/recorder/aggregate'
+import { aggregateTurnEvidence } from '../../shared/turn-capture/aggregate'
 import { persistTraceTurnProgress, isProviderlessTerminalTurn } from '../trace-turn-progress'
-import { canonicalOrObservedTurnTiming, type TurnTiming } from '../../shared/recorder/turn-timing'
+import { canonicalOrObservedTurnTiming, type TurnTiming } from '../../shared/turn-capture/turn-timing'
 import { deleteTraceTurnProgress } from '../trace-turn-progress'
 import { storageUserDataDir } from '../storage-paths'
 

@@ -37,6 +37,33 @@ final class HistoryTurnsPageTests: XCTestCase {
       completeness: "complete").validate())
   }
 
+  // G6: a discarded turn is marked on the wire, not deleted, so the host's offsets keep counting it. The
+  // device paints only the kept turns, and a host that predates the field still decodes.
+  func testDiscardedTurnKeepsItsSlotAndIsNotShown() throws {
+    let page = G0Transport.RunHistoryTurnsPage(
+      turns: [.init(userText: "kept", items: [.init(kind: "output", text: "a")]),
+              .init(userText: "gone", items: [.init(kind: "output", text: "b")], discardedAt: 50)],
+      offset: 0, totalTurns: 2, hasOlder: false, snapshot: "source-version",
+      source: "indexed_archive", completeness: "complete")
+    XCTAssertNoThrow(try page.validate())
+    XCTAssertEqual(page.turns.count, 2)
+    XCTAssertEqual(page.visibleTurns.map(\.userText), ["kept"])
+    XCTAssertThrowsError(try G0Transport.RunHistoryTurnsPage(
+      turns: [.init(userText: "gone", items: [], discardedAt: -1)], offset: 0, totalTurns: 1,
+      hasOlder: false, snapshot: "source-version", source: "indexed_archive",
+      completeness: "complete").validate())
+  }
+
+  func testAHostThatPredatesTheDiscardFieldStillDecodes() throws {
+    // Exactly what an older host sends: no `discardedAt` key anywhere.
+    let json = #"{"turns":[{"userText":"real question","items":[{"kind":"output","text":"real answer"}]}],"# +
+      #""offset":0,"totalTurns":1,"hasOlder":false,"snapshot":"source-version","source":"indexed_archive","# +
+      #""completeness":"complete"}"#
+    let decoded = try JSONDecoder().decode(G0Transport.RunHistoryTurnsPage.self, from: Data(json.utf8))
+    XCTAssertEqual(decoded.visibleTurns.count, 1)
+    XCTAssertNil(decoded.turns[0].discardedAt)
+  }
+
   func testInvalidBoundsAndProvenanceFailClosed() throws {
     XCTAssertThrowsError(try page(offset: -1).validate())
     XCTAssertThrowsError(try page(total: 0).validate())

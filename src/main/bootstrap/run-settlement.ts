@@ -2,16 +2,37 @@ import type { RunRendererSink } from './trace-runtime'
 import type { ActiveRun } from '../../shared/trace'
 import type { ProviderId } from '../../shared/provider'
 import type { ManagedConversationStart } from '../conversation-service'
-import type { ProviderRunHandle } from '../providers/types'
+import type { ConversationTerminal } from '../conversation-service-deps'
+import type { ProviderRunHandle, ProviderInputReceipt } from '../providers/types'
 import type { PiRunDiagnostics } from '../providers/pi-run-diagnostics'
+import { withResumeFailureCode } from '../providers/provider-resume-failure'
 import type { PerformanceTrace } from '../performance-timing'
 import { conversationItemsFromTrace } from '../conversation-history'
+import { INPUT_NOT_ATTEMPTED_REASON } from '../providers/historical-input'
 import { archiveTraceTurn, type ArchiveTraceTurnArgs } from './archive'
 import { createRemoteRunState } from './run-remote-state'
 
 type SettlementState = { terminalArchiveArgs?: ArchiveTraceTurnArgs; terminalArchiveCommitted: boolean; managedSettlementAttempted: boolean }
+
+/**
+ * C4: a run that failed before dispatching input has to settle with the Provider's own words. The
+ * placeholder means "nothing was tried", which no caller can act on; a reason the adapter already
+ * recorded is kept as it is. Doing it at this one seam keeps every Provider honest without asking
+ * each adapter to know how its failure will be read.
+ */
+function withFailureReason(
+  receipt: ProviderInputReceipt | undefined,
+  failureReason: string | undefined
+): ProviderInputReceipt | undefined {
+  if (!receipt || receipt.status !== 'not_sent' || receipt.reason !== INPUT_NOT_ATTEMPTED_REASON) return receipt
+  const text = failureReason?.trim()
+  return text ? { ...receipt, reason: text } : receipt
+}
 export function createManagedConversationSettlement(deps: {
   state: SettlementState
+  /** C4: which Provider ran, and whether this turn asked to continue a stored native session. */
+  providerId: ProviderId
+  resumed: boolean
   managedConversation?: ManagedConversationStart
   handle: { current: ProviderRunHandle | null }
   cwd: string | undefined
@@ -20,10 +41,26 @@ export function createManagedConversationSettlement(deps: {
   runState: ActiveRun
   userDataDir: string
 }) {
-  const settleManagedConversation = async (status: 'completed' | 'failed' | 'cancelled' | 'interrupted'): Promise<void> => {
+  const settleManagedConversation = async (
+    status: 'completed' | 'failed' | 'cancelled' | 'interrupted',
+    failureReason?: string
+  ): Promise<void> => {
     if (!deps.managedConversation || deps.state.managedSettlementAttempted) return
     deps.state.managedSettlementAttempted = true
-    const receipt = deps.handle.current?.getInputReceipt?.()
+    const receipt = withFailureReason(deps.handle.current?.getInputReceipt?.(), failureReason)
+    // The failure text is not acceptance evidence: the receipt stays whatever the Provider proved,
+    // and this separate field is what the settlement records as the reason a turn was not sent.
+    // C4: only a resumed turn can lose its native session, so only there does the seam add the code.
+    const reportedText = failureReason?.trim()
+    const reported = reportedText && deps.resumed && status === 'failed'
+      ? withResumeFailureCode(deps.providerId, reportedText)
+      : reportedText
+    const terminal = (extra: { finalItems: ConversationTerminal['finalItems']; archive?: ConversationTerminal['archive'] }): ConversationTerminal => ({
+      status,
+      ...extra,
+      receipt,
+      ...(reported ? { failureReason: reported } : {})
+    })
     try {
       if (deps.state.terminalArchiveCommitted && deps.state.terminalArchiveArgs?.sessionId && deps.cwd) {
         const finalItems = await conversationItemsFromTrace({
@@ -33,26 +70,24 @@ export function createManagedConversationSettlement(deps: {
           userText: deps.displayPrompt,
           items: deps.runState.items
         })
-        await deps.managedConversation.onTerminal({
-          status,
+        await deps.managedConversation.onTerminal(terminal({
           finalItems,
           archive: {
             sessionId: deps.state.terminalArchiveArgs.sessionId,
             ...(deps.state.terminalArchiveArgs.providerTurnId ? { providerTurnId: deps.state.terminalArchiveArgs.providerTurnId } : {})
-          },
-          receipt
-        })
+          }
+        }))
       } else {
         // A Provider terminal without an authoritative archive is still an
         // attempted delivery. Settle it as unknown; never leave active state
         // or a pending ledger that could be mistaken for a live owner.
-        await deps.managedConversation.onTerminal({ status, finalItems: [], receipt })
+        await deps.managedConversation.onTerminal(terminal({ finalItems: [] }))
       }
     } catch (error) {
       // Even archive extraction/receipt validation failures need a durable
       // terminal outcome. Omit archive evidence so the service records unknown.
       try {
-        await deps.managedConversation.onTerminal({ status, finalItems: [], receipt })
+        await deps.managedConversation.onTerminal(terminal({ finalItems: [] }))
       } catch (fallbackError) {
         console.error('[scry] managed conversation settlement failed:', deps.runId, error, fallbackError)
       }
@@ -76,7 +111,7 @@ export type RunSettlementDeps = {
   providerId: ProviderId
   isRemoteRun: boolean
   remote: SettlementRemote
-  settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted') => Promise<void>
+  settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted', failureReason?: string) => Promise<void>
   interrupted: () => boolean
   flushTraceSend: () => void
   // The run's renderer sink (main: its window; the daemon: the App event feed).
@@ -85,6 +120,8 @@ export type RunSettlementDeps = {
   scopedSessionKey: (sessionId: string) => string
   recordingRecoveryHint: string
   getObservedSessionId: () => string | undefined
+  /** Publish this run's catalog row; idempotent, and called before the run stops being unsettled. */
+  recordCatalogRow: () => void
   resume: string | undefined
   piRunDiagnostics: PiRunDiagnostics
   lifecycle: {
@@ -165,7 +202,7 @@ async function finalizeSettlementFailure(error: unknown, deps: RunSettlementDeps
     runId: deps.runId,
     message: `Scry 处理 Provider 终态失败：${String((error as Error).message)}`,
     category: 'recording',
-    hint: '保留 userData 与 workspace/.scry 后重启 Scry 检查归档'
+    hint: '保留 userData 后重启 Scry 检查归档'
   })
   if (deps.isRemoteRun) state.remoteRecordingFailed = true
   deps.remote.markTerminalAttention(
@@ -190,6 +227,7 @@ async function finalizeSettledRun(deps: RunSettlementDeps): Promise<void> {
     if (!runState.providerSettled) deps.onProviderSettled()
     deps.firstTracePerf.finish(undefined, interrupted ? 'cancelled' : 'unavailable')
     deps.firstTextPerf.finish(undefined, interrupted ? 'cancelled' : 'unavailable')
+    deps.recordCatalogRow()
     lifecycle.runStopLifecycle.settle(deps.runId)
     lifecycle.userQuestionBroker.cancelRun(deps.runId)
     lifecycle.clearDiffPreviewDemand()

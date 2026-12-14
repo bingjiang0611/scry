@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises'
 import type { IpcMainInvokeEvent } from 'electron'
 import { DIFF_COMMIT_LIMIT, type DiffCommitPage, type DiffCommitSnapshot, type DiffRangeRequest } from '../shared/diff-history.js'
 import { workspaceDiffCopy } from '../shared/constants/copy.js'
-import { readDiffCommits, readDiffCommitSnapshot } from '../shared/recorder/git-diff-history.js'
+import { readDiffCommits, readDiffCommitSnapshot } from '../shared/turn-capture/git-diff-history.js'
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 function range(input: unknown): DiffRangeRequest & Record<string, unknown> {

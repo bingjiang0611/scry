@@ -1,4 +1,4 @@
-import { maskSecrets } from './trace.js'
+import { maskSecrets } from './secret-mask.js'
 import type { AgentImageMimeType, AgentInputAttachment, AgentQuestionOption, AgentQuestionPrompt, AgentQuestionRequest, AgentQuestionResponse, AgentSteerRequest } from './runtime-types.js'
 
 export function normalizeAgentSteerRequest(payload: unknown): AgentSteerRequest {

@@ -9,13 +9,15 @@ import {
   OpenCodeProjectPluginSecurityError,
   type OpenCodeServerState
 } from './opencode-server'
+import { openCodeServerFingerprint, withSessionEndpoint } from './opencode-orchestration'
+import type { OrchestrationInjection } from './orchestration-injection'
 import type { AuthorizedMcpExecution } from './types'
 import {
-  SESSION_POOL_CAP,
-  sessionIdleWindowMs,
-  type SessionLifecycleObserver,
-  type SessionReleaseReason
-} from './session-pool-policy'
+  ProviderSessionRegistry,
+  type RegistrySession
+} from '../../host-runtime/provider-sessions/session-registry'
+import { idleWindowFor, type SessionLifecycleObserver } from './session-pool-policy'
+import { providerResumesSession } from './session-capabilities'
 
 /**
  * One OpenCode server per canonical cwd, shared by every conversation in that
@@ -42,17 +44,18 @@ export interface OpenCodeServerPool {
   serverFor(
     context: ProviderContext,
     mcpExecution?: AuthorizedMcpExecution,
-    pluginTrust?: OpenCodeProjectPluginAuthorization
+    pluginTrust?: OpenCodeProjectPluginAuthorization,
+    orchestration?: OrchestrationInjection
   ): Promise<OpenCodeServerState>
   withClient<T>(
     context: ProviderContext,
     mcpExecution: AuthorizedMcpExecution | undefined,
     action: (client: OpencodeClient) => Promise<T>
   ): Promise<T>
-  lease(cwd: string | undefined): OpenCodeServerLease | undefined
+  lease(cwd: string | undefined, orchestration?: OrchestrationInjection): OpenCodeServerLease | undefined
   recordOk(): void
   recordFailure(error: unknown): void
-  diagnosticHandle(cwd: string | undefined): Pick<OpenCodeServerManager, 'diagnostic'> | undefined
+  diagnosticHandle(cwd: string | undefined, orchestration?: OrchestrationInjection): Pick<OpenCodeServerManager, 'diagnostic'> | undefined
   health(): OpenCodeServerHealth
   /** A private manager for one MCP OAuth flow; released by the caller. */
   authManager(): OpenCodeServerManager
@@ -66,91 +69,72 @@ export function createOpenCodeServerPool(
   privateMcpAuthDirectory?: string,
   sessionStateRoot?: string,
   sessions?: SessionLifecycleObserver,
-  options: { sessionIdleMs?: number; metadataIdleMs?: number; maxServers?: number } = {}
+  options: { sessionIdleMs?: number; metadataIdleMs?: number } = {}
 ): OpenCodeServerPool {
-  // A session keeps its server for the C1 window; a metadata read only leases it briefly, because a
-  // 20-minute retention for one config read would pin a server nobody is using.
-  const SESSION_IDLE_MS = options.sessionIdleMs ?? sessionIdleWindowMs(process.env, 'SCRY_OPENCODE_IDLE_MS')
+  // C1: the shared registry owns the server's lifetime. A session keeps its server for the idle
+  // window; a metadata read only leases it briefly, because the idle window would pin a server
+  // nobody is using for one config read.
+  const SESSION_IDLE_MS = options.sessionIdleMs ?? idleWindowFor('opencode', process.env, 'SCRY_OPENCODE_IDLE_MS')
   const METADATA_IDLE_MS = options.metadataIdleMs ?? 90_000
-  const SERVER_CAP = options.maxServers ?? SESSION_POOL_CAP
-  const managers = new Map<string, OpenCodeServerManager>()
+  // W32-B: the pool is created once while the injection is per server, so the release key rides a
+  // side table keyed by the pool key; the registry release reads it to revoke the credential.
+  const releaseKeys = new Map<string, string>()
+  const registry = new ProviderSessionRegistry<OpenCodeServerManager>({
+    provider: 'opencode',
+    resumable: providerResumesSession('opencode'),
+    resumableIdleMs: SESSION_IDLE_MS,
+    noResumeIdleMs: SESSION_IDLE_MS,
+    lifecycle: {
+      onOpened: (record) => sessions?.onOpened?.(record.key, 'opencode', record.at, record.generation),
+      onReleased: (record) => {
+        const orchestrationKey = releaseKeys.get(record.key)
+        releaseKeys.delete(record.key)
+        sessions?.onReleased?.(record.key, record.reason, record.at, record.generation, orchestrationKey)
+      }
+    }
+  })
   const ownedManagers = new Set<OpenCodeServerManager>()
   let disposed = false
   const closeManager = async (manager: OpenCodeServerManager): Promise<void> => {
     await manager.close()
     ownedManagers.delete(manager)
   }
-  const releaseReason = new WeakMap<OpenCodeServerManager, SessionReleaseReason>()
-  const keyOfManager = (manager: OpenCodeServerManager): string | undefined => {
-    for (const [key, cached] of managers) if (cached === manager) return key
+  const sessionOf = (manager: OpenCodeServerManager): RegistrySession<OpenCodeServerManager> | undefined => {
+    for (const entry of registry.entries()) if (entry.value === manager) return entry
     return undefined
   }
-  const retireManager = (manager: OpenCodeServerManager, reason: SessionReleaseReason = 'dispose'): void => {
-    const key = keyOfManager(manager)
-    releaseReason.set(manager, releaseReason.get(manager) ?? reason)
+  const retireManager = (manager: OpenCodeServerManager): void => {
     // Failed cleanup retains ownership for shutdown/escalation; a sent signal is not exit.
-    void closeManager(manager)
-      .then(() => {
-        // Idle and LRU already reported their reason when they left the map; only dispose reports here.
-        if (reason === 'dispose' && key !== undefined) {
-          sessions?.onReleased?.(key, releaseReason.get(manager) ?? reason, Date.now())
-        }
-      })
-      .catch((error) => console.warn('[scry] OpenCode cleanup failed:', error))
+    void closeManager(manager).catch((error) => console.warn('[scry] OpenCode cleanup failed:', error))
   }
   const managerActivity = new Map<OpenCodeServerManager, number>()
-  const managerLastUsed = new Map<OpenCodeServerManager, number>()
-  const managerIdleTimers = new Map<OpenCodeServerManager, ReturnType<typeof setTimeout>>()
-  const evictIdleManagers = (protectedManager?: OpenCodeServerManager): void => {
-    if (managers.size <= SERVER_CAP) return
-    const idle = [...managers.entries()]
-      .filter(([, manager]) => manager !== protectedManager && (managerActivity.get(manager) ?? 0) === 0)
-      .sort(([, left], [, right]) => (managerLastUsed.get(left) ?? 0) - (managerLastUsed.get(right) ?? 0))
-    for (const [cwd, manager] of idle.slice(0, Math.max(0, managers.size - SERVER_CAP))) {
-      managers.delete(cwd)
-      managerLastUsed.delete(manager)
-      const timer = managerIdleTimers.get(manager)
-      if (timer) clearTimeout(timer)
-      managerIdleTimers.delete(manager)
-      sessions?.onReleased?.(cwd, 'lru', Date.now())
-      retireManager(manager, 'lru')
+  const settleManager = (manager: OpenCodeServerManager, idleMs?: number): void => {
+    // A caller still holds the server: the last one to release arms the idle window.
+    if (disposed || (managerActivity.get(manager) ?? 0) > 0) return
+    const entry = sessionOf(manager)
+    if (!entry) {
+      retireManager(manager)
+      return
     }
+    void registry.settle(entry, { reusable: true, ...(idleMs === undefined ? {} : { idleMs }) })
   }
-  const scheduleManagerClose = (cwd: string, manager: OpenCodeServerManager, idleMs: number): void => {
-    if (disposed) return
-    const previous = managerIdleTimers.get(manager)
-    if (previous) clearTimeout(previous)
-    const timer = setTimeout(() => {
-      managerIdleTimers.delete(manager)
-      if ((managerActivity.get(manager) ?? 0) > 0 || managers.get(cwd) !== manager) {
-        if (managers.get(cwd) === manager) scheduleManagerClose(cwd, manager, idleMs)
-        return
-      }
-      const key = keyOfManager(manager) ?? cwd
-      managers.delete(cwd)
-      managerActivity.delete(manager)
-      managerLastUsed.delete(manager)
-      releaseReason.set(manager, 'idle')
-      sessions?.onReleased?.(key, 'idle', Date.now())
-      retireManager(manager, 'idle')
-    }, idleMs)
-    timer.unref()
-    managerIdleTimers.set(manager, timer)
-  }
-  const managerFor = (cwd: string): OpenCodeServerManager => {
+  const managerKey = (cwd: string, orchestration?: OrchestrationInjection): string =>
+    orchestration ? `${cwd}\u0000${openCodeServerFingerprint(undefined, orchestration)}` : cwd
+  const managerFor = (cwd: string, orchestration?: OrchestrationInjection): OpenCodeServerManager => {
     if (disposed) throw new Error('OpenCode adapter 已关闭')
-    let manager = managers.get(cwd)
-    if (!manager) {
-      manager = new OpenCodeServerManager(executable, privateMcpAuthDirectory, {}, sessionStateRoot)
-      managers.set(cwd, manager)
-      sessions?.onOpened?.(cwd, 'opencode', Date.now())
-      ownedManagers.add(manager)
+    // W32-B: a session endpoint lives in the server's start-up config, so two sessions in
+    // one workspace cannot share a server. The session credential is the key component;
+    // without an injection the workspace key is unchanged.
+    const key = managerKey(cwd, orchestration)
+    if (orchestration) releaseKeys.set(key, orchestration.releaseKey())
+    const existing = registry.get(key)
+    if (existing) {
+      registry.begin(existing)
+      return existing.value
     }
-    const timer = managerIdleTimers.get(manager)
-    if (timer) clearTimeout(timer)
-    managerIdleTimers.delete(manager)
-    managerLastUsed.set(manager, Date.now())
-    evictIdleManagers(manager)
+    const manager = new OpenCodeServerManager(executable, privateMcpAuthDirectory, {}, sessionStateRoot)
+    ownedManagers.add(manager)
+    registry.adopt(key, { value: manager, sessionId: cwd, close: () => closeManager(manager) })
     return manager
   }
   let lastOkAt: number | undefined
@@ -166,12 +150,13 @@ export function createOpenCodeServerPool(
   const serverFor = async (
     context: ProviderContext,
     mcpExecution?: AuthorizedMcpExecution,
-    pluginTrust?: OpenCodeProjectPluginAuthorization
+    pluginTrust?: OpenCodeProjectPluginAuthorization,
+    orchestration?: OrchestrationInjection
   ): Promise<OpenCodeServerState> => {
     if (!context.cwd) throw new Error('OpenCode 需要工作目录')
-    const manager = managerFor(context.cwd)
+    const manager = managerFor(context.cwd, orchestration)
     try {
-      const state = await manager.ensure(context.cwd, mcpExecution, pluginTrust)
+      const state = await manager.ensure(context.cwd, withSessionEndpoint(context.cwd, mcpExecution, orchestration), pluginTrust)
       lastOkAt = Date.now()
       lastError = undefined
       return state
@@ -187,7 +172,7 @@ export function createOpenCodeServerPool(
       }
       throw error
     } finally {
-      scheduleManagerClose(context.cwd, manager, METADATA_IDLE_MS)
+      settleManager(manager, METADATA_IDLE_MS)
     }
   }
 
@@ -207,14 +192,12 @@ export function createOpenCodeServerPool(
         const active = Math.max(0, (managerActivity.get(manager) ?? 1) - 1)
         if (active > 0) managerActivity.set(manager, active)
         else managerActivity.delete(manager)
-        managerLastUsed.set(manager, Date.now())
-        scheduleManagerClose(context.cwd, manager, METADATA_IDLE_MS)
-        evictIdleManagers()
+        settleManager(manager, METADATA_IDLE_MS)
       }
     },
-    lease: (cwd) => {
+    lease: (cwd, orchestration) => {
       if (!cwd) return undefined
-      const manager = managerFor(cwd)
+      const manager = managerFor(cwd, orchestration)
       managerActivity.set(manager, (managerActivity.get(manager) ?? 0) + 1)
       let released = false
       return {
@@ -226,8 +209,7 @@ export function createOpenCodeServerPool(
           const active = Math.max(0, (managerActivity.get(manager) ?? 1) - 1)
           if (active > 0) managerActivity.set(manager, active)
           else managerActivity.delete(manager)
-          managerLastUsed.set(manager, Date.now())
-          scheduleManagerClose(cwd, manager, SESSION_IDLE_MS)
+          settleManager(manager)
         }
       }
     },
@@ -236,10 +218,10 @@ export function createOpenCodeServerPool(
       lastError = undefined
     },
     recordFailure: rememberFailure,
-    diagnosticHandle: (cwd) => managers.get(cwd ?? ''),
+    diagnosticHandle: (cwd, orchestration) => (cwd === undefined ? undefined : registry.get(managerKey(cwd, orchestration))?.value),
     health: () => {
-      const current = [...managers.values()].map((manager) => manager.state).find((state) => state != null)
-      const unexpectedExit = [...managers.values()]
+      const current = registry.entries().map((entry) => entry.value.state).find((state) => state != null)
+      const unexpectedExit = registry.entries().map((entry) => entry.value)
         .map((manager) => manager.diagnostic.lastExit)
         .filter((exit) => exit && !exit.expected)
         .sort((left, right) => (right?.at ?? 0) - (left?.at ?? 0))[0]
@@ -263,20 +245,17 @@ export function createOpenCodeServerPool(
     releaseManager: closeManager,
     dispose: async () => {
       disposed = true
-      for (const timer of managerIdleTimers.values()) clearTimeout(timer)
-      managerIdleTimers.clear()
       managerActivity.clear()
-      managerLastUsed.clear()
-      // The release record needs the key, and the map is the only place that knows it.
-      const closing = [...ownedManagers].map((manager) => ({ manager, key: keyOfManager(manager) }))
-      managers.clear()
-      const results = await Promise.allSettled(closing.map(({ manager }) => manager.close()))
-      for (const { manager, key } of closing) {
-        ownedManagers.delete(manager)
-        if (key !== undefined) sessions?.onReleased?.(key, releaseReason.get(manager) ?? 'dispose', Date.now())
+      const failures: unknown[] = []
+      try {
+        await registry.closeAll('shutdown')
+      } catch (error) {
+        failures.push(error)
       }
-      const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-      if (failures.length) throw new AggregateError(failures.map((result) => result.reason), 'OpenCode cleanup incomplete')
+      // A manager created for an MCP OAuth flow never entered the registry; close it here too.
+      const results = await Promise.allSettled([...ownedManagers].map((manager) => manager.close()))
+      failures.push(...results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []))
+      if (failures.length) throw new AggregateError(failures, 'OpenCode cleanup incomplete')
     },
     get closed() {
       return disposed

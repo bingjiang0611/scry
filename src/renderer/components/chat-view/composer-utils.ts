@@ -1,5 +1,5 @@
 import type { SlashCmd } from '@shared/trace'
-import type { QueuedPrompt } from '../../App'
+import type { RemoteQueuedPrompt } from '../../remote-prompt-queue'
 import type { Turn } from '../../format'
 
 interface ClipboardDataLike {
@@ -52,7 +52,7 @@ export interface ComposerHistoryNavigation {
   value: string
 }
 
-export function composerPromptHistory(turns: Turn[], queuedPrompts: QueuedPrompt[]): string[] {
+export function composerPromptHistory(turns: Turn[], queuedPrompts: readonly Pick<RemoteQueuedPrompt, 'text'>[]): string[] {
   const history: string[] = []
   for (const value of [...turns.map((turn) => turn.userText), ...queuedPrompts.map((prompt) => prompt.text)]) {
     if (!value.trim() || history.at(-1) === value) continue

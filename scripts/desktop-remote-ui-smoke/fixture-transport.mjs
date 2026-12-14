@@ -52,7 +52,7 @@ const api = {
     if (state.targetMetricsFailure) throw new Error('请求超时（2 秒）')
     return machineSnapshot(Date.now() - 3000)
   },
-  async list() { state.listCalls++; await holdVisibilityRead('list'); if (state.listFailure) throw new Error('fixture connection read failed'); return [{ ...connection, state: state.connected ? 'connected' : 'disconnected' }] },
+  async list() { state.listCalls++; await holdVisibilityRead('list'); if (state.listFailure) throw new Error('fixture connection read failed'); return [{ ...connection, state: state.connected ? 'connected' : 'disconnected', reconnecting: state.reconnecting }] },
   async pair() { throw new Error('pairing is outside this fixture') },
   async finishPairing() { throw new Error('pairing is outside this fixture') },
   async updateSsh(id, ssh) {
@@ -67,7 +67,7 @@ const api = {
     if (state.connectFailure) throw new Error("Error invoking remote method 'desktopRemote:connect': Error: desktop_ssh_target_unreachable")
     state.connected = true
   },
-  async disconnect() { state.connected = false; state.unreadRemote = false },
+  async disconnect() { state.connected = false; state.reconnecting = false; state.unreadRemote = false },
   async forget() {},
   async catalog() {
     state.catalogCalls++
@@ -186,6 +186,13 @@ const api = {
   },
   async submit(_id, input) {
     state.submitInputs.push(input)
+    // D1: a submit while this session is busy is the host's queue entry, and the device reads it
+    // back from the host instead of keeping a list of its own.
+    if (state.runState !== 'idle') {
+      state.queueRows = [{ runId: 'run-queued-' + state.submitInputs.length, lifecycle: 'queued', queuePosition: 1,
+        intentSeq: state.submitInputs.length, queueHeld: false, promptPreview: input.prompt }]
+      window.publishFixtureRemoteUpdate({ runs: true })
+    }
     state.workspaceExecutionCwd = input.workspace ? '/fixture/project-a-worktrees/alternate' : null
     if (state.autoResetOnSubmit) state.runState = 'dispatched'
     if (state.holdSubmit) await new Promise(resolve => { window.releaseSubmit = resolve })
@@ -229,11 +236,17 @@ const api = {
     return { state: 'dispatched', scryRunId: secondScryRun, externalSessionId: 'native-session', ...(state.workspaceExecutionCwd ? { cwd: state.workspaceExecutionCwd } : {}), detail: 'fixture background work' }
   },
   // Host-UI run on old-native: present only while the catalog marks it active.
+  async queue(_id, context) {
+    state.queueCalls.push(context)
+    // D1: the device reads the host's queue; the fixture's host holds one queued entry.
+    return { rows: state.queueRows.map(row => ({ ...row, sessionKey: context.externalSessionId })) }
+  },
   async liveRun(_id, context) {
     state.liveRunCalls++
     if (state.holdOpeningLive) {
       await new Promise(resolve => { window.releaseOpeningLive = resolve })
     }
+    if (state.nativeSessionRunning && context.externalSessionId === 'native-session') return { runId: 'run-native-1', origin: 'mac', state: 'running', scryRunId: 'run-native-1' }
     return state.sessionActive && context.externalSessionId === 'old-native' ? { runId: 'run-hostui-1', origin: 'mac', state: 'running', scryRunId: 'run-hostui-1' } : null
   },
   async stop(_id, runId) { state.stopCalls.push(runId) },

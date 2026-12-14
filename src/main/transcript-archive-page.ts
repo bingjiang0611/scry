@@ -40,7 +40,8 @@ function selectArchiveProfile<T extends { agentProfileId?: string | null }>(turn
 
 function profileArchive(archive: TraceArchive | null, request: TraceArchivePageRequest): TraceArchive | null {
   if (!archive) return null
-  const turns = selectArchiveProfile(archive.turns, request)
+  // G6: discarded turns stay in the archive and leave every page, so an offset counts kept turns only.
+  const turns = selectArchiveProfile(archive.turns, request).filter((turn) => turn.discardedAt === undefined)
   return Object.hasOwn(request, 'agentProfileId') && !turns.length ? null : { ...archive, turns }
 }
 

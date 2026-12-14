@@ -26,7 +26,7 @@ const persistEntries = () => require('node:fs').writeFileSync(sessionFile, [
 // This fixture starts with native conversation entries, so its session is already on disk.
 persistEntries()
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\\n')
-if (process.env.SCRY_HISTORY_READER_SNAPSHOT) require('node:fs').writeFileSync(process.cwd() + '/history-launch.json', JSON.stringify({ args: process.argv, snapshotId: process.env.SCRY_HISTORY_READER_SNAPSHOT }))
+if (process.env.SCRY_HISTORY_READER_SNAPSHOT) require('node:fs').writeFileSync(process.cwd() + '/history-launch.json', JSON.stringify({ args: process.argv, snapshotId: process.env.SCRY_HISTORY_READER_SNAPSHOT, sessionChannel: Boolean(process.env.SCRY_MCP_URL) }))
 let finishStartupUi
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => {

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
 import { RIGHT_SURFACE_DEFINITIONS, rightSurfaceTabKey, type RightSurfaceDefinition, type RightSurfaceTab } from '../right-surface'
 import { Icon } from './primitives/Icon'
+import { ScrollRowArrow, scrollEdgeProps, useScrollRow } from './primitives/ScrollRow'
 import { useTabIndicator } from '../hooks/useTabIndicator'
 
 export interface RightSurfaceTabStripProps {
@@ -44,6 +45,12 @@ export function RightSurfaceTabStrip({
   const pendingCloseFocusRef = useRef<{ closingKey: string; targetKey: string | null } | null>(null)
   const keys = tabs.map(rightSurfaceTabKey)
   const { indicatorRef } = useTabIndicator(listRef, activeKey, itemRefs.current, keys)
+  const { edges, reveal, scrollBy } = useScrollRow(listRef)
+
+  // The chosen tab stays fully in view and clear of the edge fade.
+  useEffect(() => {
+    reveal(activeKey ? itemRefs.current.get(activeKey) : null)
+  }, [activeKey, keys.join('\u0000')])
 
   useEffect(() => {
     const pending = pendingCloseFocusRef.current
@@ -80,7 +87,8 @@ export function RightSurfaceTabStrip({
     onClose(tab)
   }
 
-  return <div className="surface-tabs" ref={listRef} role="tablist" aria-label="已打开的 Surface">
+  return <div className="scroll-row">
+  <div className="surface-tabs" ref={listRef} role="tablist" aria-label="已打开的 Surface" {...scrollEdgeProps(edges)}>
     {tabs.map((tab) => {
       const key = rightSurfaceTabKey(tab)
       const selected = activeKey === key
@@ -119,6 +127,9 @@ export function RightSurfaceTabStrip({
       )
     })}
     <span ref={indicatorRef} className="motion-tab-indicator" aria-hidden="true" />
+  </div>
+  <ScrollRowArrow direction="start" visible={edges.start} label="向左滚动标签" onScroll={scrollBy} />
+  <ScrollRowArrow direction="end" visible={edges.end} label="向右滚动标签" onScroll={scrollBy} />
   </div>
 }
 

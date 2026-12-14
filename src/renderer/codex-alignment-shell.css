@@ -354,6 +354,14 @@ select:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 
+/* A relative time goes 9m -> 10m -> 1h. Reserving the widest value it can reach
+   ("12mo") keeps the truncating title from being re-cut as it ticks. */
+.sb-sesstime,
+.sb-count {
+  min-width: 4ch;
+  text-align: right;
+}
+
 .sb-footer {
   height: 44px;
   border-top-color: var(--border3);

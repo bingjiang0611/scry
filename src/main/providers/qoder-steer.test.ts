@@ -1,15 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import { qoderSteerCapability, steerQoderRun } from './qoder-steer'
 import { steerKeptQoderSession } from './qoder-session'
+import { providerSteerConsumption } from '../../shared/steer-consumption'
 
 // C2: Qoder's kept session takes mid-turn input. These tests prove what Scry admits and what it claims;
 // whether the CLI injects it at a boundary is the SDK's documented behaviour, not something a fake says.
 
 describe('Qoder native steer', () => {
-  it('puts the message on the live session stream as next-turn input, never as a new turn', () => {
-    const send = vi.fn()
+  it('puts the message on the live session stream and exposes when the SDK pulls it', async () => {
+    const send = vi.fn(async (_message: unknown) => true)
     const result = steerKeptQoderSession({ send }, { messageId: 'msg-1', prompt: 'also fix the test', attachments: [] })
     expect(result).toEqual({ status: 'accepted' })
+    await expect(providerSteerConsumption(result)).resolves.toBe(true)
     expect(send).toHaveBeenCalledTimes(1)
     expect(send.mock.calls[0][0]).toMatchObject({
       type: 'user',
@@ -21,7 +23,7 @@ describe('Qoder native steer', () => {
   })
 
   it('refuses to admit anything once the turn is over, instead of claiming success', () => {
-    const send = vi.fn()
+    const send = vi.fn(async (_message: unknown) => true)
     // No session at all: nothing can be admitted.
     expect(steerQoderRun(undefined, { messageId: 'm', prompt: 'p', attachments: [] }, true))
       .toEqual({ status: 'unavailable', message: '当前这一轮已结束，消息未作为 Steer 发送。' })

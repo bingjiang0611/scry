@@ -1,7 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import {
-  ProviderSessionCapExceededError,
-  ProviderSessionHost
+  ProviderSessionHost,
+  SESSION_BACKGROUND_HOLD_MS,
+  SESSION_IDLE_NO_RESUME_MS,
+  SESSION_IDLE_RESUMABLE_MS
 } from './session-host'
 import { environmentFingerprint, mcpFingerprint, providerSessionKey } from './session-key'
 
@@ -43,34 +45,43 @@ it('opens a new session when the key changed and releases the old one', async ()
   expect(closed).toEqual(['a', 'b'])
 })
 
-it('evicts the least recently used idle session when the cap is reached', async () => {
-  const host = new ProviderSessionHost<{ name: string }>({ now: () => 1_000, maxSessions: 2 })
+// G4: the baseline has no global cap. A ninth live session must open, and no idle session may be
+// evicted to make room for it.
+it('G4: opens past eight live sessions instead of evicting the least recently used', async () => {
+  const host = new ProviderSessionHost<{ name: string }>({ now: () => 1_000 })
   const { open, closed } = fakeSessions()
-  await host.acquire('k1', () => open('a'))
-  await host.settle('k1', { reusable: true })
-  await host.acquire('k2', () => open('b'))
-  await host.settle('k2', { reusable: true })
-  await host.acquire('k3', () => open('c'))
-  expect(closed).toEqual(['a'])
-  expect(host.size).toBe(2)
+  for (let index = 0; index < 9; index += 1) {
+    await host.acquire(`k${index}`, () => open(`s${index}`))
+  }
+  expect(host.size).toBe(9)
+  expect(closed).toEqual([])
+  await host.closeAll()
 })
 
-it('refuses to open past the cap when every session is busy', async () => {
-  const host = new ProviderSessionHost<{ name: string }>({ now: () => 1_000, maxSessions: 1 })
-  const { open } = fakeSessions()
-  await host.acquire('k1', () => open('a'))
-  await expect(host.acquire('k2', () => open('b'))).rejects.toBeInstanceOf(ProviderSessionCapExceededError)
+// G5: the host declares onBackgroundLost at the top level, so the option has to reach the registry.
+// Dropped in the constructor rebuild, it left Antigravity's hook wired to nothing while the type
+// said otherwise.
+it('G5: forwards the top-level background-loss hook instead of dropping it', async () => {
+  const lost: string[] = []
+  const host = new ProviderSessionHost<{ name: string }>({
+    now: () => 1_000,
+    onBackgroundLost: (record) => { lost.push(`${record.key}:${record.taskIds.join(',')}`) }
+  })
+  await host.acquire('k1', async () => ({ value: { name: 'a' }, sessionId: 'native-a', close: () => {} }))
+  host.noteBackgroundTasks('k1', ['t1'])
+  await host.release('k1', 'idle')
+  expect(lost).toEqual(['k1:t1'])
 })
 
-it('keeps a session with background tasks past the idle window, up to four hours', async () => {
+it('G4: keeps a session with background tasks for four hours from the last activity', async () => {
   vi.useFakeTimers()
   try {
-    let released: string | undefined
+    const released: string[] = []
     const host = new ProviderSessionHost<{ name: string }>({
       now: () => Date.now(),
-      idleMs: 15 * 60_000,
+      resumable: true,
       onReleased: (record) => {
-        released = `${record.key}:${record.reason}`
+        released.push(`${record.key}:${record.reason}`)
       }
     })
     const { closed } = fakeSessions()
@@ -79,35 +90,64 @@ it('keeps a session with background tasks past the idle window, up to four hours
       sessionId: 'native-a',
       close: () => {
         closed.push('a')
-        return undefined
       }
     }))
     await host.settle('k1', { reusable: true, keepForBackground: true })
-    await vi.advanceTimersByTimeAsync(16 * 60_000)
+    // Four hours from the task appearing, with no further activity yet: not expired.
+    await vi.advanceTimersByTimeAsync(SESSION_BACKGROUND_HOLD_MS - 60_000)
     expect(closed).toEqual([])
-    await vi.advanceTimersByTimeAsync(4 * 3_600_000)
+    // Provider activity restarts the four-hour budget.
+    host.noteBackgroundTasks('k1', ['task-1'])
+    await vi.advanceTimersByTimeAsync(SESSION_BACKGROUND_HOLD_MS - 60_000)
+    expect(closed).toEqual([])
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
     expect(closed).toEqual(['a'])
-    expect(released).toBe('k1:background_expired')
+    expect(released).toEqual(['k1:background_expired'])
   } finally {
     vi.useRealTimers()
   }
 })
 
-it('releases an idle session after the idle window', async () => {
+// G4: work that ends with the process is never expired, because closing the session would kill it.
+it('G4: never expires a session held by process-bound background work', async () => {
   vi.useFakeTimers()
   try {
-    const host = new ProviderSessionHost<{ name: string }>({ now: () => Date.now(), idleMs: 15 * 60_000 })
+    const host = new ProviderSessionHost<{ name: string }>({ now: () => Date.now() })
     const { closed } = fakeSessions()
     await host.acquire('k1', async () => ({
       value: { name: 'a' },
       sessionId: 'native-a',
       close: () => {
         closed.push('a')
-        return undefined
+      }
+    }))
+    await host.settle('k1', { reusable: true, keepForBackground: true })
+    host.noteBackgroundTasks('k1', ['task-1'], { endsWithProcess: true })
+    await vi.advanceTimersByTimeAsync(6 * 3_600_000)
+    expect(closed).toEqual([])
+    expect(host.size).toBe(1)
+    await host.closeAll()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('G4: releases an idle session after two minutes when it can resume', async () => {
+  vi.useFakeTimers()
+  try {
+    const host = new ProviderSessionHost<{ name: string }>({ now: () => Date.now(), resumable: true })
+    const { closed } = fakeSessions()
+    await host.acquire('k1', async () => ({
+      value: { name: 'a' },
+      sessionId: 'native-a',
+      close: () => {
+        closed.push('a')
       }
     }))
     await host.settle('k1', { reusable: true })
-    await vi.advanceTimersByTimeAsync(15 * 60_000 + 1)
+    await vi.advanceTimersByTimeAsync(SESSION_IDLE_RESUMABLE_MS - 1_000)
+    expect(closed).toEqual([])
+    await vi.advanceTimersByTimeAsync(2_000)
     expect(closed).toEqual(['a'])
     expect(host.size).toBe(0)
   } finally {
@@ -115,20 +155,80 @@ it('releases an idle session after the idle window', async () => {
   }
 })
 
-// R4: two conversations can want the same key at the same time. The host used to close the live
-// process to make room, so the first conversation died mid-turn.
+it('G4: keeps a session that cannot resume for thirty minutes', async () => {
+  vi.useFakeTimers()
+  try {
+    const host = new ProviderSessionHost<{ name: string }>({ now: () => Date.now(), resumable: false })
+    const { closed } = fakeSessions()
+    await host.acquire('k1', async () => ({
+      value: { name: 'a' },
+      sessionId: 'native-a',
+      close: () => {
+        closed.push('a')
+      }
+    }))
+    await host.settle('k1', { reusable: true })
+    await vi.advanceTimersByTimeAsync(SESSION_IDLE_RESUMABLE_MS + 1_000)
+    expect(closed).toEqual([])
+    await vi.advanceTimersByTimeAsync(SESSION_IDLE_NO_RESUME_MS)
+    expect(closed).toEqual(['a'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// G1: a release derived from an open this key already replaced must not stop the successor.
+it('G1: ignores a release that names an older generation', async () => {
+  const host = new ProviderSessionHost<{ name: string }>({ now: () => 1_000 })
+  const { open, closed } = fakeSessions()
+  const first = await host.acquire('k1', () => open('a'))
+  await host.settle('k1', { reusable: true })
+  await host.release('k1', 'idle', first.generation)
+  expect(closed).toEqual(['a'])
+  const second = await host.acquire('k1', () => open('b'))
+  expect(second.generation).toBeGreaterThan(first.generation)
+  await host.settle('k1', { reusable: true })
+  await host.release('k1', 'idle', first.generation)
+  expect(closed).toEqual(['a'])
+  expect(await host.acquire('k1', () => open('c'))).toMatchObject({ sessionId: 'native-b', reused: true })
+  await host.closeAll()
+})
+
+it('G1: reports the generation of every open, native id and release', async () => {
+  const opened: number[] = []
+  const natives: Array<string> = []
+  const released: number[] = []
+  const host = new ProviderSessionHost<{ name: string }>({
+    now: () => 1_000,
+    provider: 'pi',
+    onOpened: (record) => opened.push(record.generation),
+    onNativeSessionId: (record) => natives.push(`${record.generation}:${record.nativeSessionId}`),
+    onReleased: (record) => released.push(record.generation)
+  })
+  const { open } = fakeSessions()
+  const first = await host.acquire('k1', () => open('a'))
+  host.noteNativeSessionId('k1', 'native-a')
+  await host.release('k1', 'idle', first.generation)
+  const second = await host.acquire('k1', () => open('b'))
+  host.noteNativeSessionId('k1', 'native-b')
+  await host.closeAll()
+  expect(opened).toEqual([first.generation, second.generation])
+  expect(natives).toEqual([`${first.generation}:native-a`, `${second.generation}:native-b`])
+  expect(released).toEqual([first.generation, second.generation])
+})
+
+// R4: two conversations can want the same key at the same time. The host must never close the live
+// process to make room, because the first conversation is still running on it.
 it('R4: a concurrent acquire for a busy key never closes the live session', async () => {
-  const host = new ProviderSessionHost<{ name: string }>({ now: () => 1_000, maxSessions: 4 })
+  const host = new ProviderSessionHost<{ name: string }>({ now: () => 1_000 })
   const { open, closed, counts } = fakeSessions()
   const first = await host.acquire('k1', () => open('a'))
   expect(first.reused).toBe(false)
 
   const secondPromise = host.acquire('k1', () => open('b'))
-  // The live session is still the first one: nothing was closed to make room.
   expect(closed).toEqual([])
   await host.settle('k1', { reusable: true })
   const second = await secondPromise
-  // Once the turn ended the entry is idle, so the second turn reuses it instead of a second spawn.
   expect(second).toMatchObject({ sessionId: 'native-a', reused: true })
   expect(counts.b).toBeUndefined()
   expect(closed).toEqual([])
@@ -177,9 +277,31 @@ it('reuses a session through the alias derived from the native id it just opened
   expect(first.sessionId).toBe('native-a')
 })
 
-// R14 small issue: an alias is the same session under a second key. Counting both keys against the cap
-// made a host with two live sessions believe it held four and evict one to make room for the third.
-it('wakes a native alias waiter when the fresh owner settles', async () => {
+// G4: an idle thread is unbound from a process that outlives it, so the shared session no longer
+// holds a key whose turn already ended. The primary key still reuses the process.
+it('G4: unbinds an idle alias while background work keeps the process', async () => {
+  vi.useFakeTimers()
+  try {
+    const host = new ProviderSessionHost<{ name: string }>({ now: () => Date.now() })
+    const { open, counts } = fakeSessions()
+    await host.acquire('fresh', () => open('a'))
+    host.alias('fresh', 'native-a')
+    host.noteBackgroundTasks('fresh', ['task-1'], { endsWithProcess: true })
+    await host.settle('fresh', { reusable: true })
+    await vi.advanceTimersByTimeAsync(SESSION_IDLE_RESUMABLE_MS)
+    // The alias turn re-opens instead of attaching to the shared process again.
+    const resumed = await host.acquire('native-a', () => open('b'))
+    expect(resumed).toMatchObject({ sessionId: 'native-b', reused: false })
+    expect(counts).toEqual({ a: 1, b: 1 })
+    await host.settle('native-a', { reusable: true })
+    expect(await host.acquire('fresh', () => open('c'))).toMatchObject({ sessionId: 'native-a', reused: true })
+    await host.closeAll()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('G4: re-checks a shared alias waiter when the fresh owner settles', async () => {
   const host = new ProviderSessionHost<{ name: string }>()
   const { open, counts } = fakeSessions()
   await host.acquire('fresh', () => open('shared'))
@@ -218,22 +340,4 @@ it('cancels a waiter without settling or closing the active turn', async () => {
   await host.settle('key', { reusable: true })
   expect(await host.acquire('key', () => open('unexpected'))).toMatchObject({ reused: true })
   await host.closeAll()
-})
-
-it('does not count an alias toward the session cap', async () => {
-  const host = new ProviderSessionHost<{ name: string }>({ now: () => 1_000, maxSessions: 2 })
-  const { open, closed } = fakeSessions()
-  await host.acquire('k1', () => open('a'))
-  expect(host.alias('k1', 'native-a')).toBe(true)
-  await host.settle('k1', { reusable: true })
-  await host.acquire('k2', () => open('b'))
-  expect(host.alias('k2', 'native-b')).toBe(true)
-  await host.settle('k2', { reusable: true })
-  expect(host.size).toBe(2)
-
-  const third = await host.acquire('k3', () => open('c'))
-  expect(third).toMatchObject({ sessionId: 'native-c', reused: false })
-  // Room came from the cap itself, not from closing a live session.
-  expect(closed).toEqual(['a'])
-  expect(host.size).toBe(2)
 })

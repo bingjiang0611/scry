@@ -56,7 +56,7 @@ export type RunCompletionContext = {
   ingestion: Pick<LiveTraceIngestion, 'idle' | 'liveIdle'>
   flushTraceSend: () => void
   persistRunData: (sessionId?: string) => void
-  settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted') => Promise<void>
+  settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted', failureReason?: string) => Promise<void>
   finishRemote: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted', error?: string) => void
   markTerminalAttention: (sessionId: string, needsAttention: boolean) => void
   firstTextPerf: PerformanceTrace
@@ -147,6 +147,7 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
       prompt: displayPrompt
     })
   } catch (error) {
+    console.warn('[scry] terminal catalog update failed:', runId, error)
     renderer.send('agent:error', {
       runId,
       message: `${terminalOutcomeLabel(completionStatus)}，但会话 catalog 更新失败：${String((error as Error).message)}`,

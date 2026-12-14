@@ -260,6 +260,10 @@ jobs:
 
   check:
     name: Performance Check
+    # The native comparison is advisory on the hosted 3-core macOS runner: its load (12–21 throughout
+    # a run) moves medians and absolute caps on identical App code. The maintainer moved native
+    # acceptance to the dedicated Mac (scripts/performance-native-local.sh). This job still requires
+    # native to run and to finish, so a cancelled or skipped measurement is not mistaken for a pass.
     if: ${{ always() }}
     needs: [changes, compare, native]
     runs-on: ubuntu-latest
@@ -279,10 +283,13 @@ jobs:
                   or ($out.required == "true" and $out.desktop == "true" and $out.node_performance == "false" and $out.native_performance == "true")
                   or (($out.required == "true" or $out.required == "false") and $out.desktop == "false" and $out.node_performance == "false"))) and
             (.changes.outputs as $out | del(.changes) | to_entries | all(.[];
-              .key as $job | .value.result == (
+              .key as $job | .value.result as $result |
                 if ($job == "native" and $out.native_performance == "false")
                   or ($job == "compare" and $out.node_performance == "false")
-                then "skipped" else "success" end)))' > /dev/null
+                then $result == "skipped"
+                # Advisory: native must run, but its verdict does not gate (see docs/performance-native.md).
+                elif $job == "native" then $result == "success" or $result == "failure"
+                else $result == "success" end))' > /dev/null
 
   comment:
     # Fork PRs retain a read-only summary/artifact. Never run PR code with a write token.

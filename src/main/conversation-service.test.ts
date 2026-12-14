@@ -19,7 +19,6 @@ function request(conversationId: string, revision: number, commandId: string, pr
     prompt,
     providerId: 'codex',
     selectedItems: [],
-    confirmFresh: true,
     permissionMode: 'default'
   }
 }
@@ -86,7 +85,7 @@ describe('conversation backend lane', () => {
     const valid = request(created.id, created.revision, 'schema-command')
     for (const invalid of [null, [], { ...valid, attachments: [{}] }, { ...valid, attachments: 'not-an-array' },
       { ...valid, historyReader: { url: 'http://127.0.0.1/mcp' } }, { ...valid, resume: 'foreign-native' },
-      { ...valid, confirmFresh: 'yes' }, { ...valid, permissionMode: 'invalid-mode' },
+      { ...valid, permissionMode: 'invalid-mode' },
       { ...valid, agentProfileId: 'unimplemented-profile' }, { ...valid, providerId: 'cursor' },
       { ...valid, model: { id: 42 } }, { ...valid, selectedItems: [{ runId: 'r', itemId: 'user', contentHash: hash('body'), text: 'untrusted history' }] }]) {
       await expect(service.send(invalid)).rejects.toThrow()
@@ -255,12 +254,12 @@ describe('conversation backend lane', () => {
     if (first.status !== 'accepted') throw new Error('the first attempt must be accepted')
     // A pending attempt is not evidence of delivery: the retry is answered as unknown and
     // never re-dispatched, even though the revision advanced.
-    await expect(service.send({ ...request(created.id, 999, 'command-retry-1'), confirmFresh: false }))
+    await expect(service.send({ ...request(created.id, 999, 'command-retry-1'), }))
       .rejects.toThrow('该命令的投递结果尚未确认')
     expect(dispatches).toBe(1)
     await terminal!({ status: 'failed', finalItems: [], receipt: { contextHash: null, status: 'accepted', textHash: hash('hello'), nativeSessionId: 'native-a', source: 'codex_turn_start_response' } })
     expect((await store.read(created.id))?.turns.find((turn) => turn.origin === 'dispatch')?.delivery).toMatchObject({ status: 'unknown' })
-    await expect(service.send({ ...request(created.id, 999, 'command-retry-1'), confirmFresh: false }))
+    await expect(service.send({ ...request(created.id, 999, 'command-retry-1'), }))
       .rejects.toThrow('该命令的投递结果尚未确认')
     expect(dispatches).toBe(1)
 
@@ -274,7 +273,7 @@ describe('conversation backend lane', () => {
       receipt: { contextHash: null, status: 'accepted', textHash: hash('hello'), nativeSessionId: 'native-a', source: 'codex_turn_start_response' },
       archive: { sessionId: 'archive-complete' }
     })
-    const completeDuplicate = await service.send({ ...request(second.id, 999, 'command-complete-1'), confirmFresh: false })
+    const completeDuplicate = await service.send({ ...request(second.id, 999, 'command-complete-1'), })
     expect(completeDuplicate).toEqual({ status: 'accepted', runId: completed.runId, disposition: 'duplicate' })
   })
 

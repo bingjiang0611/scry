@@ -1,3 +1,4 @@
+import { CutText } from './primitives/CutText'
 import { useState } from 'react'
 
 import type { SkillMeta } from '../env'
@@ -94,10 +95,10 @@ export function InventoryContext({
       <i className="inventory-context__divider" aria-hidden="true" />
       <div className="inventory-context__item inventory-context__cwd">
         <span>工作目录</span>
-        <code title={cwd}>{cwd}</code>
+        <CutText className="inventory-context__cwd-path" mode="middle" text={cwd} />
       </div>
       <span className="inventory-context__spacer" />
-      <b className="inventory-context__summary">{summary}</b>
+      <CutText className="inventory-context__summary" text={summary} />
       <time className="inventory-context__time" dateTime={capability?.observedAt ? new Date(capability.observedAt).toISOString() : undefined}>
         {observedTime(capability?.observedAt)}
       </time>

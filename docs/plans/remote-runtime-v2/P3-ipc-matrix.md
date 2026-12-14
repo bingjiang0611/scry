@@ -1,13 +1,14 @@
 # P3 附录 · IPC channel 路由矩阵（生成文件）
 
-本文件由 `node scripts/daemon-ipc-matrix.mjs --write` 从源码生成，`scripts/daemon-ipc-matrix.test.ts` 在漂移时失败。不要手工编辑；改 `scripts/daemon-ipc-routing.json` 后重新生成。
+勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：192 个（`src/main/**` 经 `handleTrusted` 注册，不含测试；含 `handle(` 参数名与 `sourceControl:${method}` 这类按表展开的注册）
-- 留在 main：69，一半 main 一半 daemon（`split`）：8，转发到现有 op：23，需要新增 op：92
+- 生产特权 IPC channel：216 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 80，split 8，forward 23，new-op 105
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 18 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
-- 桌面远程客户端（`desktopRemote:*`，共 33 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
+- 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
 - 工作台行（`desktopWorkbench` 转发的 workspace / sourceControl，与 App 终端 op `terminal`，共 31 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)
+- 跨会话消息（`sessionMessaging:*`，共 5 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)
 
 ## 判定规则
 
@@ -16,13 +17,13 @@
 | `main` | 窗口、菜单、原生对话框、剪贴板、本机只读文件引用，以及连接别的宿主的 `DesktopRemoteClient`。 |
 | `forward` | 能力已在 daemon 里且有现成协议 op；迁移只做转发与 envelope 转换。 |
 | `new-op` | 能力在 daemon 侧已存在或必须存在，但设备协议里还没有对应 op。 |
-| `split` | 一半留 main 一半走 daemon：原生选择框之类只能窗口做，但落盘的是 daemon 的授权输入，必须由 daemon 写。 |
+| `split` | 一半留 main 一半走 daemon：原生选择框只能窗口做，落盘的是 daemon 的授权输入。 |
 
-`forward` 沿用该 op 现有鉴权（已验证 peer + 该 op 自己的 payload/cwd 校验），但语义不一定等价，逐行见「差异与分工」。`new-op` 与 `split` 的 op 按 [P3-ipc-ops](P3-ipc-ops.md) 实现，调用方范围由 `scopes` 决定（默认只有 `local`）。都不因「本机」放宽。
+`forward` 沿用该 op 现有鉴权，但语义不一定等价，逐行见「差异与分工」。`new-op` 与 `split` 的 op 按 [P3-ipc-ops](P3-ipc-ops.md) 实现，调用方范围由 `scopes` 决定（默认只有 `local`），都不因「本机」放宽。
 
 ## 矩阵
 
-「差异与分工」列：`forward` 行写与设备协议的语义差异（等价也要写），`split` 行写 main 侧做什么，`main` 行写它依赖的 daemon 数据来源。
+「差异与分工」列：`forward` 写与设备协议的语义差异（等价也要写），`split` 写 main 侧做什么，`main` 写它依赖的 daemon 数据来源。
 
 | channel | 去向 | op(method) | 用户路径 | 差异与分工 | 依据 |
 |---|---|---|---|---|---|
@@ -41,6 +42,7 @@
 | `agent:deleteSession` | new-op | `sessionLifecycle:deleteSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
 | `agent:detect` | new-op | `providerCatalog:detect` | providers | — | 本机要安装路径、版本与兼容判定；远程设备的 providers 元数据不变 |
 | `agent:detectFast` | new-op | `providerCatalog:detectFast` | providers | — | 快探测只给本机 |
+| `agent:editQueuedRun` | new-op | `hostQueue:editQueuedRun` | controls | — | D1 改队列正文要替换宿主里待派发的载荷，只有宿主能做 |
 | `agent:focusedRunSnapshot` | main | `—` | — | — | 按窗口焦点读取 main 持有的 daemon 订阅投影 |
 | `agent:focusRun` | main | `—` | — | — | 窗口级焦点书签 |
 | `agent:forkSession` | new-op | `sessionLifecycle:forkSession` | navigation | — | App 语义：没有 cwd 时用窗口当前工作区，空 cwd 会话照旧；设备的 sessionFork 要求非空 cwd，不复用 |
@@ -48,6 +50,7 @@
 | `agent:gitDiff` | new-op | `workspaceDiff:gitDiff` | source-control | — | 项目授权归 daemon；git 读取跟随授权 |
 | `agent:gitDiffCommits` | new-op | `workspaceDiff:gitDiffCommits` | source-control | — | 项目授权归 daemon；git 读取跟随授权 |
 | `agent:gitDiffSnapshot` | new-op | `workspaceDiff:gitDiffSnapshot` | source-control | — | 项目授权归 daemon；git 读取跟随授权 |
+| `agent:handoffCursor` | new-op | `handoffCursor:handoffCursor` | navigation | — | F 增量交接：已同步到的轮次在宿主，App 只在换 Provider 时读它 |
 | `agent:hostQueue` | new-op | `hostQueue:hostQueue` | navigation | — | D1 队列在宿主：App 读宿主持有的队列，而不是自己重建 |
 | `agent:importBillingFixture` | new-op | `billing:importBillingFixture` | analytics | — | 计费账本在 daemon 持有的 scry.db 里 |
 | `agent:invalidateProviderContext` | new-op | `providerContext:invalidateProviderContext` | providers | — | Provider 运行时在 daemon |
@@ -64,18 +67,23 @@
 | `agent:mcpSnapshot` | new-op | `mcp:mcpSnapshot` | providers | — | MCP 与 trust gate 都在 daemon；Provider 认证队列也在 daemon，App 不能在自己进程里另行认证 |
 | `agent:newSession` | new-op | `providerContext:newSession` | providers | — | Provider 运行时在 daemon |
 | `agent:providerDescriptors` | new-op | `providerCatalog:providerDescriptors` | providers | — | 本机要完整 descriptors（含 controls 与默认模型） |
+| `agent:quotas` | new-op | `usage:quotas` | analytics | — | 本机后台服务按各 Agent 的登录身份读取额度，不接受渲染端提供的路径或凭据 |
 | `agent:reauthenticateMcp` | new-op | `mcp:reauthenticateMcp` | providers | — | MCP 与 trust gate 都在 daemon；Provider 认证队列也在 daemon，App 不能在自己进程里另行认证 |
 | `agent:recentFolders` | split | `projectStore:recentFolders` | navigation | main: 窗口只渲染；列表来自 daemon 的授权输入，main 不打开该 store | 授权输入单一写者 |
 | `agent:recorderContentPage` | new-op | `recorderContent:recorderContentPage` | evidence | — | recorder 记录写在工作区里，由 daemon 读 |
 | `agent:releaseQueuedRun` | new-op | `checkpoints:releaseQueuedRun` | controls | — | D1 挂起的队列只能由宿主放行；是否可放行由权威判定 |
 | `agent:removePiProfile` | new-op | `piProfile:removePiProfile` | providers | — | Provider 配置随 adapter 一起迁移 |
 | `agent:removeProject` | new-op | `projectStore:removeProject` | navigation | — | 设备也读项目目录，必须单一写者 |
+| `agent:removeQueuedRun` | new-op | `hostQueue:removeQueuedRun` | controls | — | D1 删除队列条目是宿主的写：设备 stop 只认台账里的 run，排队条目会被当成没在跑 |
 | `agent:removeRecentFolder` | split | `projectStore:removeRecentFolder` | navigation | main: 窗口只发请求；删除由 daemon 执行并回新的最近目录列表 | 授权输入单一写者 |
 | `agent:renameProject` | new-op | `projectStore:renameProject` | navigation | — | 设备也读项目目录，必须单一写者 |
 | `agent:renameSession` | new-op | `sessionLifecycle:renameSession` | navigation | — | App 语义：空 cwd 会话、确认后可删未存档会话、确认框在 App；设备的 sessionAction/sessionDelete 规则不同，不复用 |
+| `agent:reorderQueuedRun` | new-op | `hostQueue:reorderQueuedRun` | controls | — | D1 队列在宿主：调序是一次带 receipt 的宿主写入，App 不能只改本地列表 |
 | `agent:restartNote` | new-op | `restartNote:restartNote` | navigation | — | C4 重启提示存在宿主：App 只问有没有待续做的后台任务 |
 | `agent:revealProject` | main | `—` | — | — | 原生 showItemInFolder |
+| `agent:rewindRun` | new-op | `checkpoints:rewindRun` | controls | — | G6 倒回对话会作废这一轮及之后的运行，只能由持有投影与交接游标的宿主执行 |
 | `agent:rollbackRun` | new-op | `checkpoints:rollbackRun` | controls | — | D5 倒回会改工作树，只能由持有 git 与检查点的宿主执行 |
+| `agent:runCheckpoint` | new-op | `checkpoints:runCheckpoint` | controls | — | D5 有没有可倒回的检查点由宿主回答；App 不能再靠猜，宿主拒绝时才给原因 |
 | `agent:runControls` | new-op | `providerCatalog:runControls` | providers | — | 本机按用户权限模式取 run controls；远程设备受 SCRY_REMOTE_PERMISSION_MODE 约束的路径不变 |
 | `agent:setCwd` | split | `workspaceSelection:setCwd` | navigation | main: 窗口选择留在 main，按发出顺序生效；daemon 按自己的已知项目校验目录、回 canonical 路径，不落盘 | 窗口选择与已知项目授权分开 |
 | `agent:setProjectPinned` | new-op | `projectStore:setProjectPinned` | navigation | — | 设备也读项目目录，必须单一写者 |
@@ -84,6 +92,7 @@
 | `agent:start` | forward | `submit` | — | 不同：远程用 SCRY_REMOTE_PERMISSION_MODE、走 resolveRemoteProjectDirectory、detail 字段更少；本机用用户权限模式（含 full_access）并允许空 cwd 会话。按 grant scope 选策略，两者都不缩水 | 既有 submit（带 intentId） |
 | `agent:stats` | new-op | `usage:stats` | analytics | — | usage 来自 daemon 持有的 SQLite 与 usage JSONL |
 | `agent:steer` | new-op | `runControl:steer` | controls | — | run 登记表在 daemon |
+| `agent:steerQueuedRun` | new-op | `hostQueue:steerQueuedRun` | controls | — | D1：插话要在宿主同一事务里移出队列并记录插话，条目之后不得再被派发 |
 | `agent:stop` | forward | `stop` | — | 等价 | 既有 stop |
 | `agent:stopBackgroundTask` | new-op | `runControl:stopBackgroundTask` | controls | — | run 登记表在 daemon |
 | `agent:syncBillingAdmin` | new-op | `billing:syncBillingAdmin` | analytics | — | 计费账本在 daemon 持有的 scry.db 里 |
@@ -102,6 +111,16 @@
 | `app:rendererRestart` | main | `—` | — | — | 窗口行为 |
 | `app:reportRendererPerformance` | main | `—` | — | — | renderer 自报指标 |
 | `app:setTheme` | main | `—` | — | — | 窗口主题 |
+| `artifact:add` | main | `—` | — | — | 在窗口选择的会话项目中保存文件快照 |
+| `artifact:capture` | main | `—` | — | — | 在独立 Electron 视图中截取画板 |
+| `artifact:hide` | main | `—` | — | — | 关闭窗口内的网页预览 |
+| `artifact:list` | main | `—` | — | — | 读取本机托管会话的作品目录 |
+| `artifact:move` | main | `—` | — | — | 同步窗口内的预览位置 |
+| `artifact:read` | main | `—` | — | — | 读取会话作品快照 |
+| `artifact:show` | main | `—` | — | — | 在窗口内创建隔离网页预览 |
+| `editor:create` | main | `—` | — | — | 为当前会话创建本机可编辑作品 |
+| `editor:list` | main | `—` | — | — | 读取当前会话的本机可编辑作品列表 |
+| `editor:show` | main | `—` | — | — | 在独立视图中打开当前会话的本机编辑器 |
 | `hostMetrics:read` | new-op | `localHostMetrics:read` | resources-shell | — | 机器页「本机」资源（P8 §5）：只有 daemon 能跑 ps，main 不允许引入 child_process；返回值含 PID，只在本机 grant 下发 |
 | `remote:backgroundService:quit` | main | `—` | — | — | 原生二次确认框、向 daemon.lock 登记且身份复核一致的进程发 SIGTERM、app.quit；撤销或停止中 App 无法调用 daemon op |
 | `remote:backgroundService:reconnect` | main | `—` | — | — | §13.2 链路：本机 grant 已被撤销，App 不能再调用 daemon 的任何 op；确认框、按身份停止、删除被拒的本机凭据、重新入网都在 App |

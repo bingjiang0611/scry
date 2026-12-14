@@ -109,8 +109,7 @@ describe('same-composer Agent handoff', () => {
     expect(result).toEqual({
       conversationId: 'conversation', providerId: 'codex', permissionMode: 'default',
       expectedRevision: 7, expectedContinuationKey: 'verified-codex',
-      commandId: 'one-command', prompt: 'continue', confirmFresh: true,
-      selectedItems: preview.missingItems.map(item => item.ref)
+      commandId: 'one-command', prompt: 'continue', selectedItems: preview.missingItems.map(item => item.ref)
     })
   })
 

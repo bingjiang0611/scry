@@ -143,11 +143,11 @@ export function usePresence({ onClose, exitMs, onExitStart }: PresenceOptions): 
  * still gets its DOM. Parent-driven closes are covered because the effect watches
  * the flag, not the event that changed it.
  */
-export function useOpenPresence(open: boolean) {
+export function useOpenPresence(open: boolean, exitMs: number = MOTION.durationExitSm) {
   const [present, setPresent] = useState(open)
   const latestOpen = useRef(open)
   latestOpen.current = open
-  const presence = usePresence({ exitMs: MOTION.durationExitSm, onClose: () => { if (!latestOpen.current) setPresent(false) } })
+  const presence = usePresence({ exitMs, onClose: () => { if (!latestOpen.current) setPresent(false) } })
   useBrowserLayoutEffect(() => {
     if (open) { presence.reset(); setPresent(true) }
     else if (present) presence.requestClose('replace')

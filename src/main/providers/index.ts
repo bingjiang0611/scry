@@ -45,7 +45,7 @@ export function createBuiltInProviderAdapters(
     createClaudeAdapter(homeDir),
     createCodexAdapter(codexHomeDir, homeDir, codexSessions),
     createQoderAdapter(homeDir, qoderSessions
-      ? { qoderSessions: createQoderSessionPool({ provider: 'qoder_cli', observer: qoderSessions }) }
+      ? { qoderSessions: createQoderSessionPool({ observer: qoderSessions }) }
       : {}),
     createOpenCodeAdapter(homeDir, openCodeMcpAuthDirectory, openCodeSessionStateDirectory, openCodeSessions),
     ...(piProfiles ? [createPiAdapter(piProfiles)] : []),

@@ -1,6 +1,12 @@
 import type { DesktopRemoteIntent, DesktopRemoteSubmit } from '@shared/desktop-remote'
 import type { AgentInputAttachment } from '@shared/runtime'
 
+/**
+ * D1: the host owns the queue, so a message that cannot run yet is a host queue entry — this store is
+ * only the outbox for messages the host has not receipted. It holds no dispatch order, no waiting for
+ * a free session and no claim on the shared queue: those are the host's, and a local copy of them is
+ * exactly what made the device and the Mac disagree about what was queued.
+ */
 export interface RemoteQueuedPrompt {
   messageId: string
   text: string
@@ -10,8 +16,8 @@ export interface RemoteQueuedPrompt {
 }
 interface Queue {
   connectionId: string | null
+  /** Drafts still owed to the host. An acknowledged message is the host's entry, not a draft. */
   prompts: RemoteQueuedPrompt[]
-  waitingFor?: string
   sending: boolean
   claimed?: string
   paused: boolean
@@ -32,11 +38,20 @@ export class RemotePromptQueueStore {
     else this.queues.set(key, queue)
     for (const listener of this.listeners) listener()
   }
-  enqueue(key: string, connectionId: string, submission: DesktopRemoteSubmit, waitingFor?: string): void {
+  enqueue(key: string, connectionId: string, submission: DesktopRemoteSubmit): void {
     const queue = this.get(key)
     if (queue.prompts.length >= 32) throw new Error('队列最多保留 32 条消息，请先处理已有消息。')
-    this.set(key, { ...queue, connectionId, waitingFor: queue.waitingFor ?? waitingFor,
-      prompts: [...queue.prompts, { messageId: crypto.randomUUID(), text: submission.prompt, attachments: submission.attachments?.map(attachment => ({ ...attachment })) ?? [], request: {}, submission }] })
+    this.set(key, { ...queue, connectionId, prompts: [...queue.prompts, this.draft(submission)] })
+  }
+  /** D1: every held draft states the host-queue mode, so the send lands in the host's queue, not beside it. */
+  private draft(submission: DesktopRemoteSubmit): RemoteQueuedPrompt {
+    return {
+      messageId: crypto.randomUUID(),
+      text: submission.prompt,
+      attachments: submission.attachments?.map(attachment => ({ ...attachment })) ?? [],
+      request: {},
+      submission: { ...submission, mode: 'queue' }
+    }
   }
   remove(key: string, messageId: string): void {
     const queue = this.get(key)
@@ -44,13 +59,11 @@ export class RemotePromptQueueStore {
     this.set(key, { ...queue, prompts: queue.prompts.filter(prompt => prompt.messageId !== messageId),
       ...(queue.claimed === messageId ? { writeUnknown: false, claimed: undefined } : {}) })
   }
-  settle(key: string, intentId: string): void {
-    const queue = this.get(key)
-    if (queue.waitingFor === intentId) this.set(key, { ...queue, waitingFor: undefined })
-  }
   claim(key: string, skipMessageId?: string): RemoteQueuedPrompt | undefined {
     const queue = this.get(key)
-    if (queue.sending || queue.paused || queue.waitingFor) return
+    // No receipt gate: the host orders everything it accepts, so one unacknowledged draft must not
+    // hold back the next one — that serialisation was the local queue claiming authority.
+    if (queue.sending || queue.paused) return
     const target = queue.prompts.find(prompt => prompt.messageId !== skipMessageId)
     if (!target) return
     this.set(key, { ...queue, sending: true, claimed: target.messageId })
@@ -58,21 +71,16 @@ export class RemotePromptQueueStore {
   }
   submitted(key: string, intent: DesktopRemoteIntent): void {
     const queue = this.get(key)
+    // The host holds the entry now; the draft is gone. An unknown receipt keeps the store paused so no
+    // later write is sent behind a message whose fate is unknown.
     this.set(key, { ...queue, prompts: queue.prompts.filter(prompt => prompt.messageId !== queue.claimed),
-      sending: false, claimed: undefined, waitingFor: intent.intentId,
-      paused: intent.status === 'unknown' })
+      sending: false, claimed: undefined, paused: intent.status === 'unknown' })
   }
-  enqueueEdited(key: string, connectionId: string, messageId: string, submission: DesktopRemoteSubmit, waitingFor?: string): RemoteQueuedPrompt | null {
+  enqueueEdited(key: string, connectionId: string, messageId: string, submission: DesktopRemoteSubmit): RemoteQueuedPrompt | null {
     const queue = this.get(key)
     if (!queue.prompts.some(prompt => prompt.messageId === messageId)) return null
-    const next: RemoteQueuedPrompt = {
-      messageId: crypto.randomUUID(),
-      text: submission.prompt,
-      attachments: submission.attachments?.map(attachment => ({ ...attachment })) ?? [],
-      request: {},
-      submission
-    }
-    this.set(key, { ...queue, connectionId, waitingFor: queue.waitingFor ?? waitingFor,
+    const next = this.draft(submission)
+    this.set(key, { ...queue, connectionId,
       prompts: [...queue.prompts.filter(prompt => prompt.messageId !== messageId), next] })
     return next
   }

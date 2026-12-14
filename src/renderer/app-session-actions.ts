@@ -6,7 +6,7 @@ import { runStructuralTransition } from './structural-motion'
 import { browserStorage } from './browser-storage'
 import { persistSessionSelection, readStoredSessionSelection } from './session-restore'
 import { workspaceRunSession } from './workspace-drafts'
-import type { ProviderContext, ProviderId, SessionProviderId } from '@shared/provider'
+import type { ProviderContext, SessionProviderId } from '@shared/provider'
 import type { ProjectMeta, SessionMeta, SessionRef } from './env'
 import type { Turn } from './format'
 import type { AppView } from './app-types'
@@ -18,8 +18,8 @@ import { sessionMatchesSelection, sessionSelectionChanged } from './session-sele
 import { sessionPreviewPage } from './session-preview'
 import {
   activeRunForSession, applyNewConversationEffects, applySessionArchiveEffects, restoreActiveSessionSelection,
-  buildForkSessionRequest, sessionEvidenceGapAfterLoad, sessionComposerDraftKey,
-  type SessionEvidenceGap, type SessionPromptQueues
+  buildForkSessionRequest, sessionEvidenceGapAfterLoad,
+  type SessionEvidenceGap
 } from './app-model'
 import { focusComposerUnlessFocusMoved } from './composer-focus'
 
@@ -27,11 +27,11 @@ const SAVED_STATUS_MS = 1200
 
 export function createSessionActions({
   workspace, session, integrations, setSessionLoading, sessionSelectionSeqRef, sessionNavigationSeqRef,
-  resetPromptQueueControl, shouldStickToBottomRef, selectSessionId, setView, taRef,
-  draftContextRef, setSessionEvidenceGap, setMissingWorkspaceSessionId, setSessionPromptQueues, setComposerError,
+  shouldStickToBottomRef, selectSessionId, setView, taRef,
+  setSessionEvidenceGap, setMissingWorkspaceSessionId, setComposerError,
   confirmWorkspaceTransition, cwdRef, activeSessionIdRef, sessionLoading, sessionSnapshots,
-  setSessionCacheVisible, requestChatBottom, selectedProviderSessionId, clearSessionPromptQueue,
-  queueKeyRef, setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves
+  setSessionCacheVisible, requestChatBottom, selectedProviderSessionId,
+  setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves
 }: {
   workspace: ReturnType<typeof useWorkspaceState>
   session: ReturnType<typeof useAppSessionRuntime>['session']
@@ -39,15 +39,12 @@ export function createSessionActions({
   setSessionLoading: Dispatch<SetStateAction<boolean>>
   sessionSelectionSeqRef: MutableRefObject<number>
   sessionNavigationSeqRef: MutableRefObject<number>
-  resetPromptQueueControl: () => void
   shouldStickToBottomRef: MutableRefObject<boolean>
   selectSessionId: (id: string | null) => void
   setView: Dispatch<SetStateAction<AppView>>
   taRef: RefObject<HTMLTextAreaElement>
-  draftContextRef: MutableRefObject<{ providerId: ProviderId; agentProfileId: string | undefined; cwd: string | null }>
   setSessionEvidenceGap: Dispatch<SetStateAction<SessionEvidenceGap | null>>
   setMissingWorkspaceSessionId: (sessionId: string | null) => void
-  setSessionPromptQueues: Dispatch<SetStateAction<SessionPromptQueues>>
   setComposerError: Dispatch<SetStateAction<string | null>>
   confirmWorkspaceTransition: () => boolean
   cwdRef: MutableRefObject<string | null>
@@ -57,8 +54,6 @@ export function createSessionActions({
   setSessionCacheVisible: Dispatch<SetStateAction<boolean>>
   requestChatBottom: (preserveDuringSessionOpen?: boolean) => void
   selectedProviderSessionId: string | null
-  clearSessionPromptQueue: (key?: string) => void
-  queueKeyRef: MutableRefObject<string>
   setArchiveUndo: Dispatch<SetStateAction<{ ref: SessionRef; preview: string } | null>>
   archiveUndo: { ref: SessionRef; preview: string } | null
   setSessionSaves: Dispatch<SetStateAction<ReadonlyMap<string, SessionSaveState>>>
@@ -82,7 +77,6 @@ export function createSessionActions({
     if (!isCurrent()) return
     setCwd(dir)
     session.clearTurns()
-    resetPromptQueueControl()
     shouldStickToBottomRef.current = true
     selectSessionId(null)
     setView('chat')
@@ -101,7 +95,6 @@ export function createSessionActions({
     if (!isCurrent()) return
     setCwd(null)
     session.clearTurns()
-    resetPromptQueueControl()
     shouldStickToBottomRef.current = true
     selectSessionId(null)
     setView('chat')
@@ -113,20 +106,12 @@ export function createSessionActions({
     const focusBefore = document.activeElement
     const seq = ++sessionSelectionSeqRef.current
     const isCurrent = (): boolean => seq === sessionSelectionSeqRef.current
-    resetPromptQueueControl()
     shouldStickToBottomRef.current = true
-    const pendingDraftKey = sessionComposerDraftKey({ ...draftContextRef.current, sessionId: null })
     runStructuralTransition('session', () => {
       setSessionLoading(true)
       setSessionCacheVisible(false)
       setSessionEvidenceGap(null)
       selectSessionId(null)
-      setSessionPromptQueues((current) => {
-        if (!current.has(pendingDraftKey)) return current
-        const next = new Map(current)
-        next.delete(pendingDraftKey)
-        return next
-      })
       session.clearTurns()
       setView('chat')
       rememberWorkspaceOnly(cwd)
@@ -219,7 +204,6 @@ export function createSessionActions({
       if (presentationPage) session.replaceWithParsedSession(sessionId, presentationPage.turns, { activeRun: null, page: presentationPage, source: 'cache' })
       else session.clearTurns()
     }
-    resetPromptQueueControl()
     requestChatBottom(true)
     selectSessionId(sessionId)
     setCwd(projectCwd || null)
@@ -425,9 +409,6 @@ export function createSessionActions({
       providerId: integrations.selectedProviderId,
       agentProfileId: integrations.providerContext.agentProfileId
     })
-    if (ref.providerId !== 'legacy_unknown') clearSessionPromptQueue(archivingActiveSession ? queueKeyRef.current : sessionComposerDraftKey({
-      providerId: ref.providerId, agentProfileId: ref.agentProfileId, cwd, sessionId: meta.sessionId
-    }))
     const key = sessionRowKey(cwd, meta)
     workspace.setProjects((current) => patchProjectSession(current, cwd, meta, null))
     markSave(key, { status: 'saving', action: 'archive' })

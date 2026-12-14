@@ -129,7 +129,7 @@ describe.runIf(output)('work-counter correlation evidence', () => {
   it('measures the share of operation time spent in counted work', async () => {
     const results = []
     results.push(await correlate('source-control.diff/subprocess.git', 'subprocess', async () => {
-      const { readWorkspaceGitDiff } = await import('../src/core/turn-recorder/git')
+      const { readWorkspaceGitDiff } = await import('../src/shared/turn-capture/git')
       const git = await gitRepository()
       return {
         run: async () => { const diff = await readWorkspaceGitDiff(git.repo); expect(diff.patch).toContain('changed = true') },

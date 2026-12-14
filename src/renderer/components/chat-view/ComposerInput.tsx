@@ -50,6 +50,8 @@ type ComposerInputProps = Pick<ChatViewProps,
   backgroundStatus?: ReturnType<typeof import('../../background-work-status').backgroundWorkStatus>
   runStartedAt: number
   editingQueuedIndex: number
+  /** The hint for the entry being edited; it names whichever queue owns that entry. */
+  editingHint: string | null
   resetPromptHistory: () => void
   onSend: () => void
   slashOpen: boolean
@@ -99,6 +101,7 @@ export function ComposerInput({
   backgroundStatus,
   runStartedAt,
   editingQueuedIndex,
+  editingHint,
   resetPromptHistory,
   onSend,
   slashOpen,
@@ -120,7 +123,7 @@ export function ComposerInput({
           <div className="draft-attachments" aria-label="已粘贴图片">
             {draftAttachments.map((attachment) => (
               <div className="draft-attachment" key={attachment.id} title={attachment.name}>
-                <img src={attachment.previewUrl} alt="" loading="lazy" decoding="async" />
+                <img src={attachment.previewUrl} alt="" width={attachment.width} height={attachment.height} loading="lazy" decoding="async" />
                 <span>{attachment.name}</span>
                 <button type="button" onClick={() => onRemoveDraftAttachment(attachment.id)} title="移除图片">
                   <Icon name="x" />
@@ -185,10 +188,10 @@ export function ComposerInput({
             </span>
           </div>
         )}
-        {editingQueuedIndex >= 0 && (
+        {editingHint !== null && (
           <div className="composer-edit-hint" role="status">
             <Icon name="edit" />
-            <span>{QUEUE_COPY.editingHint(editingQueuedIndex + 1)}</span>
+            <span>{editingHint}</span>
             <button type="button" className="composer-edit-cancel" onClick={() => onCancelQueuedPromptEdit?.()}>
               {QUEUE_COPY.cancelEdit}
             </button>

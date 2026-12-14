@@ -1,6 +1,6 @@
 import { fileOpOf, mcpCallsForEvent, mcpPayloadFailed, type TraceEvent } from '../shared/trace'
 import type { LoadedSessionTurn } from '../shared/session-history'
-import { sanitizeToolEvents } from '../shared/recorder/tool-content'
+import { sanitizeToolEvents } from '../shared/turn-capture/tool-content'
 
 function traceEventKey(event: TraceEvent): string {
   if (event.kind === 'harness' && event.stage === 'turn_diff') return `turn_diff:${event.runId}`

@@ -12,12 +12,15 @@ import { createRunDiffLifecycle, createRunDiffPreviewer } from './run-diff'
 import { createSessionPublisher } from './run-session'
 import { startRunProviderAndRegister, startProviderAfterBaseline } from './run-startup'
 import { SessionPermissionRuleStore } from '../providers/session-permission-rules'
+import { providerSteersNatively } from '../providers/session-capabilities'
 import { createRemoteRunState } from './run-remote-state'
 import { attachRunSettlement, createManagedConversationSettlement, type RunSettlementDeps } from './run-settlement'
 import { handleRunCompletion } from './run-completion'
 import { handleRunFailure } from './run-failure'
 import { storageUserDataDir } from '../storage-paths'
 import type { RunHost } from './run-host'
+import { orchestrationFor, adoptProviderSessionInjection } from '../../daemon/mcp/injection-service'
+import { conversationAttentionKey } from '../../shared/session-attention'
 
 
 export async function startRun(
@@ -68,17 +71,38 @@ export async function startRun(
       })
       let { runId, diffContextKey, finishTurnWallTiming, turnChangeJournal, attachments, managedInputTextHash,
         displayPrompt, runtimePrompt, runState, persistRunData, cleanupProvisional, notifyDiffChangeRef,
-        ingestion, emit, persistLlmPerformance, turnDiffCapture, patchExcludeBasenames,
+        ingestion, emit, persistLlmPerformance, turnDiffCapture,
         sessionBaselineReady, sessionBaselineOrigin, sessionBaselineCapture, releaseSessionBaseline } = liveRunState
       if (providerId === 'pi') host.piRunDiagnostics.record(runId, 'main_preparing', { mainDone: false, mainSettled: false })
       const diffPreviewer = createRunDiffPreviewer({
         runId, providerId, runtimeProvider, cwd, turnCapture: turnDiffCapture,
         sessionCapture: sessionBaselineCapture, sessionBaselineOrigin, turnChangeJournal,
-        patchExcludeBasenames, runState, publishTrace
+        runState, publishTrace
       })
       notifyDiffChangeRef.current = () => void diffPreviewer.notifyChange()
-      const diffLifecycle = createRunDiffLifecycle({ appSemantics, diffPreviewer, turnDiffCapture, turnChangeJournal, patchExcludeBasenames, cwd, contextKey, runId, providerId, runtimeProvider, runState, sessionDiffBaselines, getDiffContextKey: () => diffContextKey, getObservedSessionId: () => liveRunState.observedSessionId, getResume: () => resume, getContextRevision: () => contextRevision, mainEventId, appendCoalescedTrace, publishTrace })
+      const diffLifecycle = createRunDiffLifecycle({ appSemantics, diffPreviewer, turnDiffCapture, turnChangeJournal, cwd, contextKey, runId, providerId, runtimeProvider, runState, sessionDiffBaselines, getDiffContextKey: () => diffContextKey, getObservedSessionId: () => liveRunState.observedSessionId, getResume: () => resume, getContextRevision: () => contextRevision, mainEventId, appendCoalescedTrace, publishTrace })
       const { setDiffPreviewDemand, finalizeTurnDiff, cancelTurnDiff, finalizeSessionDiff } = diffLifecycle
+      // The catalog row is the only record a migrated or suspended session leaves behind, so it
+      // must exist before this run stops being unsettled: otherwise an observer that waits for the
+      // run to converge reads "not a registered App session" for a session that just ran.
+      const recordCatalogRow = (): void => {
+        const sessionId = liveRunState.observedSessionId
+        if (!sessionId) return
+        try {
+          appSessionStore().record({
+            providerId, agentProfileId, runtimeProvider, runId,
+            externalSessionId: sessionId, cwd: catalogCwd, prompt: displayPrompt
+          })
+        } catch (error) {
+          console.warn('[scry] native session catalog update deferred:', runId, error)
+        }
+      }
+      // W32-B: a Provider names its own session mid-run, after the endpoint was already asked for
+      // an injection under the provisional name (a fresh run has no native id yet). Adoption
+      // moves that injection onto the name the Provider chose, so the next turn computes the same
+      // scope and reuses this app-server instead of opening a second one that would collide with
+      // the thread's writer lock.
+      let adoptInjection: ((nativeSessionId: string) => void) | undefined
       const publishSessionId = createSessionPublisher({
         runState,
         providerId,
@@ -96,7 +120,10 @@ export async function startRun(
         getContextRevision: () => contextRevision,
         getDiffContextKey: () => diffContextKey,
         setDiffContextKey: (value) => { diffContextKey = value },
-        setObservedSessionId: (value) => { liveRunState.observedSessionId = value },
+        setObservedSessionId: (value) => {
+          liveRunState.observedSessionId = value
+          adoptInjection?.(value)
+        },
         sessionBaselineKey,
         sessionDiffBaselines,
         sessionByContext,
@@ -112,13 +139,60 @@ export async function startRun(
       const handle = { current: null as ProviderRunHandle | null }
       const steering = new RunSteering(
         runState,
-        () => handle.current?.steer,
+        // C2: the capability table decides whether this Provider admits input into a live turn. A
+        // handle that offers steer without the declaration is not a claim the App can show.
+        () => providerSteersNatively(providerId) ? handle.current?.steer : undefined,
         (input) => prepareRunAttachments(storageUserDataDir(), runId, input.attachments,
           cwd ? { providerId, cwd, sessionId: runState.externalSessionId } : undefined, input.messageId),
         emit
       )
       const interruptedState = { value: options.stopSignal?.aborted === true }
+      // W32-B: the endpoint hands this Provider session its tools. Absent means the endpoint is
+      // off, which never blocks the run.
+      //
+      // Attribution needs the key the orchestrator filed the session under, which is not always
+      // the endpoint's own session key: a managed conversation is filed under the bare
+      // conversation id, a fresh run under the App run id, and a resumed session under a native
+      // digest. The first two are named here; the digest is resolved from the Provider identity.
+      const projectionKeys = managedConversation?.conversationId
+        ? [managedConversation.conversationId]
+        : [runId]
+      const sessionScope = (sessionId: string) => ({
+        sessionKey: managedConversation?.conversationId
+          ? conversationAttentionKey(managedConversation.conversationId)
+          : scopedSessionKey(sessionId),
+        providerSessionKey: providerSessionKey(providerId, cwd ?? '', sessionId, agentProfileId),
+        identity: {
+          sessionId,
+          provider: providerId,
+          profile: agentProfileId ?? null,
+          cwd: cwd ?? undefined
+        }
+      })
+      const provisionalScope = sessionScope(resume ?? runId)
+      const orchestration = await orchestrationFor({
+        ...provisionalScope,
+        providerId,
+        projectionKeys,
+        ...(managedConversation?.historyItems?.length && managedConversation.historySnapshotId
+          ? {
+              history: {
+                runId,
+                snapshotId: managedConversation.historySnapshotId,
+                items: managedConversation.historyItems
+              }
+            }
+          : {})
+      }).catch(() => undefined)
+      if (orchestration) {
+        adoptInjection = (nativeSessionId) => {
+          adoptInjection = undefined
+          if (nativeSessionId === provisionalScope.identity.sessionId) return
+          adoptProviderSessionInjection(provisionalScope, sessionScope(nativeSessionId))
+        }
+      }
       const runtimeStartup = await startRunProviderAndRegister({
+        ...(orchestration ? { orchestration } : {}),
         options,
         providerId,
         runtimeProvider,
@@ -152,8 +226,9 @@ export async function startRun(
         appSemantics,
         mcpExecutionSnapshot,
         conversationStore,
-        // A2：本会话已接受的规则保存在 userData 下，重开 Provider 进程时重新带上。
-        sessionPermissionRules: SessionPermissionRuleStore.inUserData(storageUserDataDir()),
+        // A2：本会话已接受的规则按 sessionKey 保存在 userData 下，重开 Provider 进程时重新带上；
+        // 同一个原生 id 换到别的 Provider／cwd／profile 下不会继承这次授权的规则。
+        sessionPermissionRules: SessionPermissionRuleStore.inUserData(storageUserDataDir()).scopedBy(scopedSessionKey),
         catalogCwd,
         publishQuestionOpened,
         publishQuestionClosed,
@@ -193,7 +268,7 @@ export async function startRun(
       const runTerminalState = remoteState.state
       remoteResult = remoteState.remoteResult
       const { finishRemote, markTerminalAttention } = remoteState
-      const settleManagedConversation = createManagedConversationSettlement({ state: runTerminalState, managedConversation, handle, cwd, runId, displayPrompt, runState, userDataDir: storageUserDataDir() })
+      const settleManagedConversation = createManagedConversationSettlement({ state: runTerminalState, providerId, resumed: Boolean(resume), managedConversation, handle, cwd, runId, displayPrompt, runState, userDataDir: storageUserDataDir() })
       const runtimePromise = startProviderAfterBaseline({
         turnDiffCapture, sessionBaselineReady, markReady: () => firstTextPerf.mark('git_baseline_ready'),
         runProvider: async () => {
@@ -270,6 +345,7 @@ export async function startRun(
         scopedSessionKey,
         recordingRecoveryHint,
         getObservedSessionId: () => liveRunState.observedSessionId,
+        recordCatalogRow,
         resume,
         piRunDiagnostics: host.piRunDiagnostics,
         lifecycle: {

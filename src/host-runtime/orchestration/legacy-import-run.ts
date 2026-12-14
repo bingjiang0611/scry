@@ -5,7 +5,7 @@ import type { TurnOrdinalResolver } from './conversation-ordinal-lookup'
 import type { EventSink } from './event-sink'
 import type { LegacyRunState } from './legacy-ledger-reader'
 import { deletedNativeSessionKey, findNativeSession, scopedNativeSessionKey } from './native-session-lookup'
-import { parseLedgerIntentRouting, type ParsedIntentRouting } from './shadow-routing'
+import { parseIntentRouting, type ParsedIntentRouting } from './intent-routing'
 
 function legacyImportSessionKey(sink: EventSink, routing: ParsedIntentRouting): string | null | undefined {
   const { sessionKey, cwd, provider, profile, isConversationRun } = routing
@@ -46,7 +46,7 @@ export function importSingleRun(
     if (res.kind === 'rejected') rejected += 1
   }
 
-  const routing = parseLedgerIntentRouting(run.ledgerRunId, run.detail)
+  const routing = parseIntentRouting(run.ledgerRunId, run.detail)
   const sessionKey = legacyImportSessionKey(sink, routing)
   if (sessionKey === undefined) return { imported, rejected }
   const existingMapping = stmtLegacyMapping.get(run.ledgerRunId) as { run_id: string } | undefined

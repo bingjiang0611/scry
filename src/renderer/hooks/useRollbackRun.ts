@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { rollbackDecision, rollbackOutcome, type RollbackContext } from '../rollback-action'
+import { checkpointSupport, rollbackDecision, rollbackOutcome, type RollbackContext } from '../rollback-action'
 import { ROLLBACK_COPY } from '../constants/rollback-copy'
 
 /**
@@ -35,12 +35,30 @@ export interface RollbackRunActions {
  * we cannot read is reported as unknown — never retried, because a second rollback would rewrite the
  * tree again.
  */
-export function useRollbackRun(context: RollbackContext): RollbackRunActions {
+export function useRollbackRun(
+  context: Omit<RollbackContext, 'hasCheckpoint'> & { hasCheckpoint?: RollbackContext['hasCheckpoint'] }
+): RollbackRunActions {
   const [stored, setStored] = useState<RollbackRunState>({ phase: 'idle' })
   const runId = context.runId
+  // D5: the host already answers whether this run has a checkpoint. Ask it instead of assuming
+  // `unknown`, which used to mean the entry could only fail on press.
+  const [hostCheckpoint, setHostCheckpoint] = useState<RollbackContext['hasCheckpoint']>('unknown')
+  useEffect(() => {
+    setHostCheckpoint('unknown')
+    if (context.hasCheckpoint !== undefined || !runId) return
+    const readCheckpoint = window.scry?.runCheckpoint
+    if (typeof readCheckpoint !== 'function') return
+    let live = true
+    void readCheckpoint(runId).then(
+      (answer) => { if (live) setHostCheckpoint(checkpointSupport(answer)) },
+      // A failed read proves nothing about the checkpoint; the entry keeps the host's refusal path.
+      () => { if (live) setHostCheckpoint('unknown') }
+    )
+    return () => { live = false }
+  }, [runId, context.hasCheckpoint])
   // Switching runs hides the previous run's dialog and result instead of re-labelling them.
   useEffect(() => { setStored((current) => (current.phase === 'idle' || current.runId === runId ? current : { phase: 'idle' })) }, [runId])
-  const decision = rollbackDecision(context)
+  const decision = rollbackDecision({ ...context, hasCheckpoint: context.hasCheckpoint ?? hostCheckpoint })
   const ask = useCallback(() => {
     if (runId) setStored({ phase: 'confirm', runId })
   }, [runId])

@@ -16,7 +16,7 @@
 // the fixed-contract reconciliation of its wave.
 import { performance } from 'node:perf_hooks'
 import { isDeepStrictEqual } from 'node:util'
-import { sanitizeToolEvents } from '../../src/core/turn-recorder/tool-content'
+import { sanitizeToolEvents } from '../../src/shared/turn-capture/tool-content'
 import { mergeRemoteTrace, type RemoteTraceView } from '../../src/renderer/remote-trace'
 import type { ActiveRun } from '../../src/shared/trace'
 import type { DesktopRemoteTraceRead, DesktopTraceCursor } from '../../src/shared/desktop-remote'

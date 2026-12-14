@@ -250,6 +250,24 @@ iOS 为原生单列流程。RemoteHeader 最小高度 56pt；列表常用 19pt �
 
 iOS 使用 Circle、Capsule 与 continuous RoundedRectangle。Notice 为 12pt 圆角；底部搜索区为 24pt 圆角、48pt 高。两端圆角语言相近，但没有共用尺寸合同。
 
+### 图标 keyline
+
+应用内图标集中在 `src/renderer/components/primitives/Icon.tsx`，48 个 name 共用一套几何，不按来源分别照搬：
+
+| 规则 | 值 |
+| --- | --- |
+| 画布 | `viewBox 0 0 24 24` |
+| 描边 | `1.5`，round cap + round join（写在 `styles-theme-shell.css`，图标内不覆写） |
+| live area | `2..22` |
+| 闭合箱体 | `3..21`（18px），圆角 `r2` |
+| 圆 | `r9`（`3..21`） |
+| 开放符号（plus／check／x） | 横向 14px |
+| caret | `6 × 12` |
+| 11px 尺寸 | 最多 3 笔画，更细的结构改用 `ico-lg`（18px） |
+| 填充 | 只有停止符 `square` 实心，其余纯描边 |
+
+这些值是断言，不是建议：`icon-geometry.test.tsx` 逐个渲染后校验坐标不越 live area、无内联 `stroke-width`、只有 `square` 带 fill。新增图标先读那份测试。设计过程与逐图标取舍见 `experiments/ui-icon-redesign/`。
+
 ## Elevation & Motion
 
 **分层为主，阴影辅助。** 弹窗使用 panel、细边框、`--shadow-pop` 与带 blur 的遮罩；卡片使用 `--shadow-card`。composer、消息和指标有各自的局部反馈，不要把它们压成一种通用卡片，也不要把 `--shadow-pop` 用在非浮层元素上，否则会读成弹窗。
@@ -262,11 +280,17 @@ iOS 使用 Circle、Capsule 与 continuous RoundedRectangle。Notice 为 12pt �
 | `--layer-dropdown` | 200 | 菜单、选择器、弹出面板、悬停卡片、右键菜单遮罩。高于抽屉，因为菜单会从抽屉里打开 |
 | `--layer-modal` | 300 | 弹窗遮罩与弹窗；打开弹窗时盖住所有菜单 |
 | `--layer-modal-dropdown` | 400 | 预留：从弹窗里打开并渲染到根节点的菜单 |
-| `--layer-tooltip` | 500 | 预留：需要盖过弹窗的 tooltip |
+| `--layer-tooltip` | 500 | 侧栏会话 tooltip：需要盖过弹窗 |
 
 同一层级按打开顺序叠放（后渲染的在上）。组件内部的叠放（吸顶表头、输入框、分隔条、图表提示）用小于 20 的字面值，只在本组件内比较；`design:audit` 拒绝 20 及以上的字面值。
 
 动效 token 在 `motion.css`：hover 用 `--duration-hover`（120ms），进入／退出按 sm／md／lg 档位，缓动只引用 `--ease-*`。所有位移和缩放动效必须有 `prefers-reduced-motion` 回退。焦点环是可操作性提示，不作为装饰光晕扩散。
+
+浮层入场读 `--enter-<kind>-*`（menu／submenu／tooltip：时长、曲线、透明度预算、回位距离、起手挤压）。方向规则只决定轴与原点，所以翻转的菜单照同一套数值回位与挤压，不另写一份。入场是两条动画：`enter-pop` 管形变，`enter-fade` 管透明度且约为形变一半时长，元素在落位前已完全显示；出场统一用 `enter-out`（`--enter-exit-duration` + `--ease-in`），不回弹。关键帧与方向类只在 `motion.css` 定义，其他样式表只写选择器。开发环境的调参面板写同一批属性，并把结果按这个格式复制回代码。
+
+居中弹窗读同一批 token，但由 `useEntrance` 用 Web Animations API 驱动：入场形变用 `composite: 'add'` 叠在元素原有 transform 上，关闭时先取当前帧再生成出场，所以开通中关闭从当前位置打断、重开从当前值继续；触发到挂载超过 280ms 时直接显示不放入场。`linear()` 采样只有引擎能解析时才用，否则退回普通曲线。弹窗打开期间根元素带 `data-modal-layer`，`.app` 按 `--enter-recede-*` 缩到 0.95 并模糊 4px，reduced motion 下不缩放不模糊。
+
+折叠区、列表与页面切换共用 `--enter-content-*`、`--enter-list-*`、`--enter-view-*`：容器先动、内容晚 `--enter-content-lag` 跟进；行按 `--enter-list-stagger` 错峰并在 `--enter-list-cap` 后一起入场；通知从它所在的边缘进入并落在 600/30 的 `linear()` 采样上。`Disclosure` 的退出时长写进 `ENTRANCE.contentExitMs`，与 `--enter-content-exit-duration` 由 `motion.test.ts` 对齐，否则 presence 会在动画未完时卸载节点。
 
 退出中的浮层只保留动效，立即停止命中。原生动画事件或兜底计时器结束时同步提交关闭，否则下一次点击可能先提交重新打开，把上一份 inert 节点留在原位。macOS CI 的删除弹窗曾触发这条路径（jobs 131767009947、131460326299）。同一元素有多个有限动画时不能在第一个结束事件就卸载。兜底随实际开始调整，但始终受关闭请求的截止时间限制；软件合成的 CI 曾在关闭后约 165ms 才收到开始事件，约 296ms 结束。测试计时不是生产机器的延迟承诺。
 
@@ -314,6 +338,7 @@ iOS 的 GlassBackground 实际是 96% 不透明度的固定颜色、continuous �
 | 就近反馈 | ~~`.mp-notice`（浮动 toast）~~；`.overview-session-notice`、`.surface-chooser-notice`、`.desktop-remote__copy-status`（按钮旁的状态字） | **已确定（2026-11-16）**：不做通用 toast，结果就近显示；复制反馈用 `useCopyFeedback` |
 | 菜单 | ~~`.climenu`、`.arch-provider-menu`、`.sb-session-menu`、`.sb-project-menu`、`.ctxmenu`、`.surface-menu` 各自的容器与条目样式~~ | **已完成（2026-11-16）**：`Menu` + `styles-menus.css`；定位、开关与动效仍由调用方负责 |
 | 不并入菜单 | `.diff-scope-menu`／`.diff-turn-menu`（虚拟列表子菜单，`aria-activedescendant`）、`.workspace-picker`（带搜索的列表）、`.wdmenu`／`.location-menu`（`role="dialog"` 的选择面板，行内有移除按钮）、`.slash-menu`、模型与权限弹出面板 | 弹出面板，不用 `role="menu"`；选择面板复用 `.menu-surface` 与 `.mitem` 的外观 |
+| 浮层定位 | 各菜单、选择器、tooltip 各自算一次 `left/top`，夹 8px 与猜测的盒尺寸，不翻转、不重算 | **已完成（2026-12-08）**：`useOverlayPosition` + `OverlayPortal`（`src/renderer/hooks/`、`components/OverlayPortal.tsx`）；间距 8px、房间 16px、flip/shift/size + autoUpdate，见[决策记录](docs/design/decisions.md) |
 
 ### 已有 primitive
 
@@ -323,7 +348,8 @@ iOS 的 GlassBackground 实际是 96% 不透明度的固定颜色、continuous �
 | `src/renderer/components/primitives/IconButton.tsx` | `label` 必填，同时生成 `aria-label` 与 `title`；size：md（32px，图标 16px）/ sm（28px，图标 14px）；`active` 只控制视觉，`aria-pressed`／`aria-expanded` 仍由调用方给出 |
 | `src/renderer/components/primitives/EmptyState.tsx` | `page` 用于大面板；`card` 用于局部卡片；`row` 继承列表密度；`menu` 只显示不可选的提示。调用方区分确认为空、无匹配、失败、无权及未取得证据；仅页面用说明。配图隐藏于读屏；搜索的无匹配可用 polite 播报。操作最多两个，紧凑区块使用 quiet。`EmptyStateSlot` 让内容立即替换空态，退出层不接收焦点或指针事件。 |
 | `src/renderer/components/primitives/Notice.tsx` | tone：info（默认）／warn／bad；layout：box／strip；size：md／sm；`action` 放一两个 sm 按钮。图标随 tone 自动给出；`role`（status／alert）由调用方决定，primitive 不隐式添加。正文里的 `<b>` 是标题样式 |
-| `src/renderer/components/primitives/Tabs.tsx` | `items` 的 `id`／`controls`／`title`／`count` 保持原 DOM 合同；自动激活，只有选中项在 Tab 顺序中；`tabRef`／`listRef`／`children` 支持动效指示条。颜色在 `aria-selected` 同一帧切换，不做颜色过渡 |
+| `src/renderer/components/primitives/Tabs.tsx` | `items` 的 `id`／`controls`／`title`／`count` 保持原 DOM 合同；`labelText` 在标签是纯文本时给出，按粗体宽度预留位置，选中态加粗不会推动后面的标签；自动激活，只有选中项在 Tab 顺序中；`tabRef`／`listRef`／`children` 支持动效指示条。颜色在 `aria-selected` 同一帧切换，不做颜色过渡 |
+| `src/renderer/components/primitives/FieldMessage.tsx` | 字段或表单下一行的提示／错误位：无论空、提示还是错误都占用同一行，消息出现不会推动下面的控件；tone：hint／error；`role` 只由因用户操作而出现的消息给出 |
 | `src/renderer/components/primitives/Segmented.tsx` | `role="group"` + `aria-pressed`；`value` 可为字符串或数字 |
 | `src/renderer/components/primitives/Menu.tsx` | `Menu`（`role="menu"`、`aria-label` 必填，`className` 只放定位与测试钩子）、`MenuItem`（`checked` 给出对勾列与 `menuitemradio`，`danger`、`icon`、`trailing`）、`MenuSeparator`、`MenuLabel`。键盘：上下方向键循环、Home／End、按首字母跳转，只在启用的菜单项之间移动；打开时聚焦第一项、Esc 与 Tab 关闭由调用方处理。条目 32px，图标要么全有、要么全无 |
 | `src/renderer/components/primitives/ModalCloseButton.tsx` | 必填 `aria-label`，引用集中文案；固定 `type="button"`，保留 `disabled`、点击回调、DOM ref 和附加 class。不承担焦点陷阱或确认关闭逻辑 |

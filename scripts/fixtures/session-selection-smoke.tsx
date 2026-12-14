@@ -56,7 +56,15 @@ const update = () => {
   status.textContent = JSON.stringify({ cwd, activeReads, activeListReads, adoptedRuns, historyReads, historyOperations, cancelledLoads, newSessions, starts, snapshots: pendingSnapshots.length })
 }
 const bridge = {
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   setLegacyDiffPreviewDemand: async () => true,
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
+  continueAfterRestart: async () => ({ ok: true }),
+  releaseQueuedRun: async () => ({ ok: true }),
   workspaceSelection: unavailableWorkspaceSelection,
   activeRun: () => {
     activeReads += 1

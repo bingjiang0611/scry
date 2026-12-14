@@ -1,38 +1,61 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { AssistantTurn, SteerEvidenceMessage } from './components/ChatTurn'
-import { ComposerQueue } from './components/chat-view/ComposerQueue'
-import { latestSteerEvidenceForTurns } from './steer'
-import { QUEUE_COPY } from './constants/queue-copy'
+import { HostQueuePanel, type HostQueueActions } from './components/chat-view/HostQueuePanel'
+import type { HostQueueItem } from './hooks/host-queue-model'
+import { HOST_QUEUE_COPY } from './constants/host-queue-copy'
 
+const actions: HostQueueActions = {
+  busyRunId: null,
+  entryText: () => 'follow up',
+  move: () => {},
+  edit: () => {},
+  steer: () => {},
+  remove: () => {},
+  requeue: () => {}
+}
+
+function queueItem(over: Partial<HostQueueItem> = {}): HostQueueItem {
+  return {
+    runId: 'unknown', position: 1, positionLabel: HOST_QUEUE_COPY.position(1), text: 'follow up',
+    promptText: 'follow up', note: null, held: false, steerState: null, steerEvidence: null, steerReason: null,
+    attachmentCount: 0, blocksLaterEntries: false, ...over
+  }
+}
+
+const removeTag = (html: string) => html.match(/<button[^>]*queue-remove[^>]*>/)?.[0] ?? ''
+
+/**
+ * D1: the receipt lives on the host, so the panel decides what the user may still do with the entry.
+ * A settled unknown receipt is deletable — the delete refuses to retract or resend, and says so —
+ * while a steer still in flight owns the entry until it answers.
+ */
 describe('Steer renderer evidence', () => {
   it.each([
-    { done: false, busy: false, inFlight: false, removable: false },
-    { done: true, busy: false, inFlight: false, removable: true },
-    { done: true, busy: true, inFlight: false, removable: true },
-    { done: true, busy: false, inFlight: true, removable: false }
-  ])('gates unknown queue dismissal on its own terminal receipt: %j', ({ done, busy, inFlight, removable }) => {
-    const evidence = {
-      messageId: 'unknown', prompt: 'follow up', attachments: [], status: 'unknown' as const, message: 'IPC timeout'
-    }
-    const html = renderToStaticMarkup(<ComposerQueue
-      queuedPrompts={[{ messageId: 'unknown', text: 'follow up', attachments: [], request: { providerId: 'pi' }, steer: { status: 'unknown' } }]}
-      steerEvidenceByMessageId={latestSteerEvidenceForTurns([{
-        done, items: [{ id: 'receipt', ts: '1', runId: 'run', kind: 'human', stage: 'steer', steer: evidence }]
-      }])}
-      steerInFlightMessageIds={new Set(inFlight ? ['unknown'] : [])}
-      onRemoveQueuedPrompt={() => {}}
-      onSteerQueuedPrompt={() => {}}
-      onEditQueuedPrompt={() => {}}
-      input="" draftAttachments={[]} nextQueuedMessageId="unknown" busy={busy}
+    { state: 'pending', steerState: 'pending' as const, evidence: { status: 'pending' as const }, busyRunId: null, removable: false, steer: 'disabled' },
+    { state: 'unknown settled', steerState: 'unknown' as const, evidence: { status: 'unknown' as const }, busyRunId: null, removable: true, steer: 'absent' },
+    { state: 'unknown with a write in flight', steerState: 'unknown' as const, evidence: { status: 'unknown' as const }, busyRunId: 'unknown', removable: false, steer: 'absent' },
+    { state: 'ordinary entry', steerState: null, evidence: null, busyRunId: null, removable: true, steer: 'enabled' }
+  ])('decides what a $state entry still allows', ({ steerState, evidence, busyRunId, removable, steer }) => {
+    const html = renderToStaticMarkup(<HostQueuePanel
+      actions={{ ...actions, busyRunId }}
+      state={{ status: 'ready', items: [queueItem({
+        steerState,
+        steerEvidence: evidence === null ? null : { ...evidence, messageId: 'unknown', message: 'IPC timeout' }
+      })] }}
     />)
-    const remove = html.match(/<button[^>]*class="queue-remove"[^>]*>/)?.[0]
-    expect(remove).toBeDefined()
-    expect(remove?.includes('disabled')).toBe(!removable)
-    expect(html.match(/<button[^>]*class="queue-steer"[^>]*>/)?.[0]).toContain('disabled')
-    expect(html.match(/<button[^>]*class="queue-edit"[^>]*>/)?.[0]).toContain('disabled')
-    if (done) expect(remove).toContain(QUEUE_COPY.dismissUnknown)
-    expect(evidence.status).toBe('unknown')
+    const remove = removeTag(html)
+    expect(remove).not.toBe('')
+    expect(remove.includes('disabled')).toBe(!removable)
+    // An unsettled receipt is never offered a second steer: only requeue and delete.
+    const steerButton = html.match(/<button[^>]*queue-steer[^>]*>/)?.[0]
+    if (steer === 'absent') expect(steerButton).toBeUndefined()
+    else expect(steerButton?.includes('disabled')).toBe(steer === 'disabled')
+    if (steerState === 'unknown') {
+      expect(html).toContain(HOST_QUEUE_COPY.requeue)
+      expect(html).toContain(HOST_QUEUE_COPY.removeUnknown)
+      expect(html).toContain('IPC timeout')
+    }
   })
 
   it('corrects the retry hint on existing account-binding failures without rewriting the archived turn', () => {

@@ -129,6 +129,8 @@ export interface ProviderRunRequest {
   historicalContext?: ProviderHistoricalContext
   /** Main-owned, run-scoped retrieval authority; never accepted from renderer input. */
   historyReader?: import('../conversation-history-reader').HistoryReaderConnection
+  /** Session-scoped base-server tools; absent when the endpoint is unavailable. */
+  orchestration?: import('./orchestration-injection').OrchestrationInjection
   historyBudget?: Pick<import('../conversation-handoff-budget').HandoffBudgetInput, 'contextUsage' | 'modelContextWindow'>
   /** Main opt-in for native receipts on first / history-free inputs as well. */
   trackInputReceipt?: true
@@ -203,6 +205,38 @@ export interface ForkSessionFacet {
   fork(request: ProviderForkSessionRequest): Promise<{ externalSessionId?: string }>
 }
 
+/**
+ * G6: what this Provider can do about turns the user throws away. Declaring the facet is the whole
+ * capability: a Provider without it never shows 倒回对话, and the host refuses the op by name instead
+ * of discarding turns the Provider still remembers.
+ */
+export interface RewindThreadFacet {
+  /**
+   * Remove every turn after `keptNativeTurnId` from the Provider's own conversation, or the last
+   * `discardedTurns` when the kept turn has no native id (the whole conversation is discarded).
+   * Idempotent: calling it again after it already applied reverts nothing further.
+   */
+  rewind(request: ProviderRewindThreadRequest): Promise<ProviderRewindThreadResult>
+}
+
+export interface ProviderRewindThreadRequest {
+  externalSessionId: string
+  cwd: string
+  /** Absent means the request only moves the conversation; no run or file access is requested. */
+  permissionMode?: AgentPermissionMode
+  /** Native id of the turn that stays. Absent means nothing is kept. */
+  keptNativeTurnId?: string
+  /** Terminal turns after the boundary; the fallback when no native id is known. */
+  discardedTurns: number
+  codexHookTrust?: CodexHookTrustGrant[]
+  mcpExecution?: AuthorizedMcpExecution
+}
+
+export type ProviderRewindThreadResult =
+  | { status: 'rewound' }
+  /** The Provider cannot rewind this conversation; the host keeps the discard unchanged. */
+  | { status: 'unsupported'; reason: string }
+
 export interface SkillsFacet {
   list(context: ProviderContext): Promise<CapabilityEnvelope<SkillMeta[]>>
 }
@@ -245,14 +279,29 @@ export interface SessionEvidenceFacet {
 }
 
 export interface ProviderSessionCapabilities {
-  /** A second turn can reuse the running process instead of starting a new one. */
-  persistentProcess: boolean
   /** Input can be injected into a running turn without interrupting it. */
   nativeSteer: boolean
-  /** Model and effort can change on the live process without a restart. */
-  onlineModelSwitch: boolean
-  /** The permission mode is a launch flag, so a change requires a new process. */
-  permissionModeInLaunchFlags: boolean
+  /**
+   * G4: a released session can still be continued by its native id. False means releasing the
+   * process throws the conversation away, so the session is kept for the long idle window instead.
+   */
+  nativeResume: boolean
+  /**
+   * C4: a resume failure from the real CLI is recognizable, so the host can emit the fixed code
+   * `provider_resume_unavailable` and open a fresh session. False means the CLI reports the loss
+   * without anything Scry can attribute, so automatic fallback cannot trigger for that Provider.
+   */
+  resumeFailureVerified: boolean
+  /**
+   * A2: an accepted "本次会话允许" rule survives the Provider process. True only where the Provider
+   * takes a settings allow list Scry can send again on the next launch; a Provider that keeps the rule
+   * in its own memory alone loses it when the process is recreated, so the App must not offer it.
+   */
+  sessionPermissionRules: boolean
+  /** G5: whether the Provider has background work Scry tracks. A Provider without it says `none`. */
+  backgroundWork: 'native' | 'none'
+  /** C3(b): whether finished background work wakes the run that started it. */
+  backgroundWake: boolean
 }
 
 export interface ProviderAdapter {
@@ -279,6 +328,8 @@ export interface ProviderAdapter {
   readonly historyReader?: true
   readonly forkLastTurn?: ForkLastTurnFacet
   readonly forkSession?: ForkSessionFacet
+  /** G6: 倒回对话 removes the discarded turns from the Provider's own conversation. */
+  readonly rewindThread?: RewindThreadFacet
   readonly skills?: SkillsFacet
   readonly mcp?: McpFacet
   readonly commands?: CommandsFacet

@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import type { EventSink } from './event-sink'
 import { evaluatePreDispatchRecheck, type OrchestrationCommand } from './orchestrator-commands'
-import { parseLedgerIntentRouting } from './shadow-routing'
+import { parseIntentRouting } from './intent-routing'
 import { INLINE_BODY_MAX_BYTES, type PreparedBody } from './types'
 
 export function h1DetailDigest(detail: string | undefined): string {
@@ -70,7 +70,7 @@ export function buildSubmitCommandForAuthority(options: {
 } {
   const { sink, actor, leaseOwner, pendingTtlMs, now, resolveTurnOrdinal, sessionKey, input, preparedBody } = options
   const fallbackRunId = input.runId ?? randomUUID()
-  const routing = parseLedgerIntentRouting(fallbackRunId, input.detail)
+  const routing = parseIntentRouting(fallbackRunId, input.detail)
   const runId = input.runId ?? routing.canonicalRunId
   const preparedRealCwd = tryRealpath(routing.cwd)
   const ordinal = sessionKey
@@ -102,9 +102,12 @@ export function buildSubmitCommandForAuthority(options: {
     if (check.ok) dispatchImmediately = true
     else if (check.action === 'requeue') claimMode = 'queued'
   }
+  // B1: the outbox row is the dispatch's source of the request, so every run start carries its
+  // detail there — an immediate run included. Leaving it out made the worker depend on the legacy
+  // ledger for the prompt, which is the second copy this change removes.
   const effectiveBody: PreparedBody | undefined =
     preparedBody ??
-    (!dispatchImmediately && input.detail !== undefined && detailBytes <= INLINE_BODY_MAX_BYTES
+    (input.detail !== undefined && detailBytes <= INLINE_BODY_MAX_BYTES
       ? {
           storage: 'inline',
           sha256: sha256Hex(Buffer.from(input.detail, 'utf8')),

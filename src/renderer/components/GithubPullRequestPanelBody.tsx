@@ -289,7 +289,9 @@ export function GithubPullRequestPanelBody({
                     </button>
                   </div>
                 ))}
-                <small role="status">{draftState}</small>
+                {/* One reserved line: a longer save message truncates instead of
+                    pushing the submit button below it. */}
+                <small className="sc-draft-state" role="status" title={draftState || undefined}>{draftState}</small>
                 <button
                   disabled={
                     busy ||

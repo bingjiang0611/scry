@@ -12,12 +12,7 @@ export function App() {
 
 export {
   applySessionArchiveEffects,
-  enqueuePrompt,
-  editedPromptToTail,
   migrateSessionComposerDraft,
-  migrateSessionPromptQueue,
-  nextDrainableQueuedPrompt,
-  updateSessionComposerDraft,
-  type QueuedPrompt
+  updateSessionComposerDraft
 } from './app-model'
 export * from './app-model'

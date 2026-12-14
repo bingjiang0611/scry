@@ -45,7 +45,7 @@
 
 .modal {
   width: min(760px, 92vw);
-  max-height: 82vh;
+  max-height: calc(100dvh - var(--space-8));
 }
 
 .modal-search {

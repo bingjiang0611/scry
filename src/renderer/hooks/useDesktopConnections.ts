@@ -53,5 +53,5 @@ export function useDesktopConnections(): Snapshot {
 }
 
 export function desktopConnectionLabel(connection: DesktopRemoteConnection, error: string | null, refreshing = false): string {
-  return refreshing ? copy.loadingDesktopStatus : error ? copy.status.unknown : copy.status[connection.state]
+  return refreshing ? copy.loadingDesktopStatus : error ? copy.status.unknown : connection.reconnecting ? copy.reconnecting : copy.status[connection.state]
 }

@@ -9,7 +9,7 @@ import { deleteConversationHistory } from './conversation-history'
 import { planConversationDeletion, resolveConversationDeletionRuns } from './conversation-deletion'
 import { planConversationContinuation } from '../shared/conversation'
 import type { Conversation, ConversationDeletionResult } from '../shared/conversation'
-import * as io from '../shared/recorder/io'
+import * as io from '../shared/turn-capture/io'
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 let directory: string
@@ -149,7 +149,7 @@ describe('logical deletion scope and durable fence', () => {
     await expect(service.readItem(conversation.id, conversation.turns[0].items[0])).rejects.toThrow('正文不可用')
     await expect(service.send({ conversationId: conversation.id, expectedRevision: 0, providerId: 'codex',
       expectedContinuationKey: 'identity', commandId: 'deleted-command', prompt: 'never execute',
-      selectedItems: [], confirmFresh: false })).resolves.toEqual({
+      selectedItems: [], })).resolves.toEqual({
       status: 'not_sent', reason: '统一对话正在删除或已删除，不能发送'
     })
     expect(loadItemText).not.toHaveBeenCalled()
@@ -158,16 +158,16 @@ describe('logical deletion scope and durable fence', () => {
 })
 
 describe('private frozen handoff deletion', () => {
-  it('removes only the owned conversation directory and leaves workspace canonical evidence untouched', async () => {
+  it('removes only the owned conversation directory and leaves workspace files untouched', async () => {
     const conversation = await seed('native')
     const target = cachePath(conversation)
     await mkdir(target, { recursive: true })
-    await mkdir(join(cwd, '.scry'))
+    await mkdir(join(cwd, 'notes'))
     await writeFile(join(target, 'body'), 'private context')
-    await writeFile(join(cwd, '.scry', 'canonical'), 'keep')
+    await writeFile(join(cwd, 'notes', 'kept.md'), 'keep')
     await deleteConversationHistory(userData, conversation)
     await expect(readFile(join(target, 'body'))).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(await readFile(join(cwd, '.scry', 'canonical'), 'utf8')).toBe('keep')
+    expect(await readFile(join(cwd, 'notes', 'kept.md'), 'utf8')).toBe('keep')
     await expect(deleteConversationHistory(userData, conversation)).resolves.toBeUndefined()
   })
 

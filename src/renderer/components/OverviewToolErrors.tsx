@@ -1,10 +1,11 @@
+import { endTruncate } from './primitives/truncate'
 // 总览里的工具报错证据：只展示已捕获的输入/输出，缺正文时读存档引用，而不是断言 Provider 未上报。
 import { useEffect, useState, type ReactNode } from 'react'
 import type { TraceEvent } from '@shared/trace'
 import { isOverviewToolErrorEvent } from '@shared/logical-calls'
 import type { ToolContent } from '@shared/tool-content'
 import { OVERVIEW_TOOL_ERROR_COPY } from '../constants/copy'
-import { CONTENT_PAGE_BYTES, RecorderContentPager, bytesFromBase64 } from './ChatTurnPager'
+import { APP_TRACE_SOURCE, CONTENT_PAGE_BYTES, RecorderContentPager, bytesFromBase64 } from './ChatTurnPager'
 import { Icon } from './primitives/Icon'
 
 // 归档正文按 sha256 内容寻址且不可变，按引用缓存摘要不会读到过期内容。
@@ -55,7 +56,7 @@ function errorMessageFromOutput(output: string | undefined, content?: ToolConten
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-  return normalized ? `${normalized.slice(0, 280)}${normalized.length > 280 ? '…' : ''}` : OVERVIEW_TOOL_ERROR_COPY.noDetail
+  return normalized ? endTruncate(normalized, 281) : OVERVIEW_TOOL_ERROR_COPY.noDetail
 }
 
 export function overviewToolErrors(events: TraceEvent[]): OverviewToolError[] {
@@ -159,7 +160,7 @@ function ToolErrorCard({
 }): ReactNode {
   const outputRef = error.outputContent?.contentRef
   const outputSource = error.outputContent?.source
-  const needsArchivedMessage = error.output == null && outputRef != null && !remote
+  const needsArchivedMessage = error.output == null && outputRef != null && !remote && outputSource === APP_TRACE_SOURCE
   const [archivedMessage, setArchivedMessage] = useState<string | undefined>(
     () => (outputRef ? archivedMessageCache.get(outputRef.sha256) : undefined)
   )
@@ -170,10 +171,10 @@ function ToolErrorCard({
     void (async () => {
       try {
         const page = await window.scry.recorderContentPage({
+          source: 'app-trace',
           ref: outputRef,
           offset: 0,
-          limit: CONTENT_PAGE_BYTES,
-          ...(outputSource === 'scry_app_trace' ? { source: 'app-trace' as const } : {})
+          limit: CONTENT_PAGE_BYTES
         })
         // 跨页正文无法可靠解析成一条错误摘要，保留诚实的存档提示。
         if (page.hasMore) return

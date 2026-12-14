@@ -1,9 +1,13 @@
 import type { EventSinkStatements } from './event-sink-statements'
 import {
+  findActiveGrantRaw,
   listQueuedRunsRaw,
+  listSessionRunsAfterRaw,
   listNonTerminalChildRunsBySessionRaw,
   listNonTerminalChildRunsRaw,
+  readGrantRaw,
   readInteractionRaw,
+  readLimitCountRaw,
   readNextTurnOrdinalRaw,
   readReceiptRaw,
   readRunRaw,
@@ -42,8 +46,12 @@ export function createOrchestratorReadView(input: OrchestratorReadViewInput): Or
     nextQueuePosition: (sessionKey) =>
       Number((stmts.nextQueuePosition.get(sessionKey) as { next_position?: number } | undefined)?.next_position ?? 1),
     listQueuedRuns: (sessionKey) => listQueuedRunsRaw(stmts, sessionKey),
+    listSessionRunsAfter: (sessionKey, intentSeq) => listSessionRunsAfterRaw(stmts, sessionKey, intentSeq),
     activeRunCount: () => (stmts.activeRunCount.get() as { count: number }).count,
     maxActiveRuns: () => input.maxActiveRuns,
-    isProviderAuthenticating: (provider, profile) => input.isProviderAuthenticating(provider, profile)
+    isProviderAuthenticating: (provider, profile) => input.isProviderAuthenticating(provider, profile),
+    getGrant: (grantId) => readGrantRaw(stmts, grantId),
+    findActiveGrant: (caller, target) => findActiveGrantRaw(stmts, caller, target),
+    getLimitCount: (kind, scopeKey, since) => readLimitCountRaw(stmts, kind, scopeKey, since)
   }
 }

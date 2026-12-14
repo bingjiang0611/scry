@@ -4,6 +4,7 @@ import type { OrchestrationAuthorityHooks, OrchestrationImmediateDispatchChecks 
 import type { RemoteGateway, scopedIntentId as ScopedIntentId } from './remote-gateway'
 import type { RemoteDispatcher } from './remote-dispatcher'
 import type { RunLifecycle, SessionLedger } from './session-ledger'
+import { claimModeOf } from '../../host-runtime/orchestration/dispatch-mode'
 
 // Intent submission. A device submission is a durable intent: recording it is not
 // executing it, and a resent intent with the same id stays idempotent even after
@@ -23,8 +24,17 @@ export interface SubmitResult { runId: string; status: 'recorded' | 'duplicate';
 
 // Called before the peer is authorized: an attachment-bearing intent only arrives
 // through the validated submit path, where the peer is known.
-export function submitIntent(deps: SubmitDeps, peerCertSHA256: string, input: { intentId: string; detail?: string }): SubmitResult {
+export function submitIntent(
+  deps: SubmitDeps,
+  peerCertSHA256: string,
+  input: { intentId: string; detail?: string; mode?: 'immediate' | 'queue' }
+): SubmitResult {
   if (stampAttachmentPeer(peerCertSHA256, input.detail).referenced) throw new Error('attachment_requires_validated_submit')
+  // D1/D2: a managed conversation is a session like any other, so the App's stated mode reaches the
+  // authority here too. Dropping it made a queue claim arrive as an immediate dispatch and be
+  // refused as `session_run_active`.
+  const claimMode = claimModeOf(input.mode)
+  if (claimMode === 'invalid') throw new Error('invalid_claim_mode')
   if (deps.orchestration) {
     deps.authorizeDevice(peerCertSHA256)
     const scoped = deps.scopedIntentId(peerCertSHA256, input.intentId)
@@ -33,6 +43,7 @@ export function submitIntent(deps: SubmitDeps, peerCertSHA256: string, input: { 
       grantScope: deps.gateway.grantScope(peerCertSHA256),
       scopedIntentId: scoped,
       detail: input.detail,
+      ...(claimMode ? { claimMode } : {}),
       ...(deps.immediateDispatch ? { immediateDispatch: deps.immediateDispatch } : {})
     })
     if (auth.status === 'duplicate') return auth

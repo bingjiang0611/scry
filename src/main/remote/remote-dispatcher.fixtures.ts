@@ -13,12 +13,13 @@ export class MemoryLedgerStore implements LedgerStore {
 }
 
 // A controllable executor whose completion the test resolves explicitly.
-export function deferredExecutor() {
+export function deferredExecutor(options: { autoAccept?: boolean } = {}) {
   const calls: string[] = []
   const gates = new Map<string, { resolve(): void; reject(e: Error): void; input: RemoteExecutorInput }>()
   const executor: RemoteExecutor = {
     execute(input) {
       calls.push(input.runId)
+      if (options.autoAccept !== false) input.accepted()
       return new Promise<void>((resolve, reject) => gates.set(input.runId, { resolve, reject, input }))
     }
   }
@@ -30,7 +31,8 @@ export function memoryOutbox(seed: Array<{ effectId: string; runId: string | nul
     effectId: row.effectId,
     kind: row.kind ?? 'provider.run.start',
     runId: row.runId,
-    payload: JSON.stringify({ runId: row.runId }),
+    // B1: the row carries the request it will execute, like the real outbox does.
+    payload: JSON.stringify({ runId: row.runId, body: { storage: 'inline', sha256: 'a'.repeat(64), bytes: 2, inline: '{}' } }),
     attempts: 0,
     state: 'pending' as 'pending' | 'done' | 'failed' | 'voided',
     expiresAt: row.expiresAt,
@@ -61,6 +63,8 @@ export function memoryOutbox(seed: Array<{ effectId: string; runId: string | nul
       return true
     },
     fail(effectId: string) {
+      const row = rows.find((item) => item.effectId === effectId)
+      if (row) row.state = 'failed'
       settled.push(`fail:${effectId}`)
       return true
     },

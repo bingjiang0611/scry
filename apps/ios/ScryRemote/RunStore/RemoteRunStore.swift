@@ -188,6 +188,11 @@ final class RemoteRunStore {
   var sentAttachments: [SentAttachment] = []
   var runId: String?
   var submitError: String?
+  // D2: this phone handed a message to the host queue while the conversation's run was live.
+  // Said out loud because the message is not in this transcript yet: the Mac sends it later.
+  // It belongs to that conversation, so another session's screen must not inherit it.
+  var queuedSendNotice: String?
+  var queuedSendNoticeIdentity: SessionIdentity?
   var truncated = false
   // Provider-canonical result evidence, surfaced verbatim from the ledger
   // `result` marker only. nil until the host reports it; never a fabricated 0.
@@ -278,6 +283,9 @@ final class RemoteRunStore {
   var historyFollowingLatest = true
   var historyWindow: G0Transport.RunHistoryTurnsPage?
   var historyWindowKey: String?
+  /// D6: the host's cursor (`d6:<n>`) for the page older than the loaded window. The detail cursor
+  /// wins over the archive offset when present: appended turns never repeat or skip with it.
+  var historyDetailCursor: String?
   var historyRequestGeneration = 0
   var historyPreviewKey: String?
   var pendingSubmission: PendingSubmission?

@@ -28,6 +28,16 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 describe('daemon query local ops', () => {
+  it('keeps quota reads local, with no caller-specified executable, account or directory', async () => {
+    await withDaemon(async (daemon) => {
+      expect(await daemon.localOp('usage', 'quotas', [{ cwd: daemon.workspace }])).toEqual({ error: 'invalid_request' })
+      const { result } = await daemon.localOp('usage', 'quotas', [])
+      expect(result).toEqual(['antigravity', 'codex', 'claude', 'qoder', 'opencode', 'pi'].map(providerId => ({
+        providerId, status: 'unavailable', reason: expect.stringContaining('测试')
+      })))
+    })
+  })
+
   it('answers usage from the daemon userData and keeps missing totals null', async () => {
     await withDaemon(async (daemon) => {
       const ts = new Date().toISOString()

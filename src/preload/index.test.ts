@@ -37,7 +37,7 @@ const desktopChannels = {
   catalog: 'desktopRemote:catalog', setViewedSession: 'desktopRemote:setViewedSession', providerControls: 'desktopRemote:providerControls', commands: 'desktopRemote:commands', workspaceChoices: 'desktopRemote:workspaceChoices', validateWorkspaceBranch: 'desktopRemote:validateWorkspaceBranch', sessionAction: 'desktopRemote:sessionAction', directories: 'desktopRemote:directories', selectDirectory: 'desktopRemote:selectDirectory', history: 'desktopRemote:history', trace: 'desktopRemote:trace', traceDelta: 'desktopRemote:traceDelta',
   forkSession: 'desktopRemote:forkSession', deleteSession: 'desktopRemote:deleteSession',
   intents: 'desktopRemote:intents', submit: 'desktopRemote:submit', intentStatus: 'desktopRemote:intentStatus', resolveIntent: 'desktopRemote:resolveIntent',
-  runStatus: 'desktopRemote:runStatus', liveRun: 'desktopRemote:liveRun', stop: 'desktopRemote:stop', answer: 'desktopRemote:answer',
+  runStatus: 'desktopRemote:runStatus', liveRun: 'desktopRemote:liveRun', queue: 'desktopRemote:queue', stop: 'desktopRemote:stop', answer: 'desktopRemote:answer',
   files: 'desktopRemote:files', file: 'desktopRemote:file', workbench: 'desktopRemote:workbench', hostMetrics: 'desktopRemote:hostMetrics'
 } as const satisfies Record<keyof ScryApi['desktopRemote'], string>
 
@@ -188,8 +188,8 @@ describe('preload IPC boundary', () => {
     expect(electron.invoke).toHaveBeenLastCalledWith('terminal:recordingRead', { id: 'terminal-1', offset: 4, limit: 65536 })
 
     const contentRef = { storage: 'recorder-content-v1' as const, sha256: 'a'.repeat(64), bytes: 7, encoding: 'utf8' as const }
-    await api.recorderContentPage({ ref: contentRef, offset: 2, limit: 4 })
-    expect(electron.invoke).toHaveBeenLastCalledWith('agent:recorderContentPage', { ref: contentRef, offset: 2, limit: 4 })
+    await api.recorderContentPage({ source: 'app-trace', ref: contentRef, offset: 2, limit: 4 })
+    expect(electron.invoke).toHaveBeenLastCalledWith('agent:recorderContentPage', { source: 'app-trace', ref: contentRef, offset: 2, limit: 4 })
     await api.terminalRecordingDelete('terminal-1')
     expect(electron.invoke).toHaveBeenLastCalledWith('terminal:recordingDelete', { id: 'terminal-1' })
 

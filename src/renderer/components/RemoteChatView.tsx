@@ -5,6 +5,7 @@ import { lazy, Suspense } from 'react'
 import { providerIdForAgentId, runtimeProviderForAgentId } from '@shared/runtime'
 import type { AgentModelRef, AgentPermissionMode } from '@shared/runtime'
 import { createPortal } from 'react-dom'
+import { ARTIFACT_COPY } from '../constants/artifact-copy'
 import { RightSurfacePanel } from './RightSurfacePanel'
 import { OverviewPanel } from './OverviewPanel'
 import { WorkspacePanel, workspaceOpsHostLabel, workspaceReferenceToken } from './WorkspacePanel'
@@ -16,6 +17,7 @@ import { TERMINAL_EMPTY_COPY } from '../constants/copy'
 import { QUEUE_COPY } from '../constants/queue-copy'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
 import { refreshRemoteCatalog } from '../hooks/useRemoteCatalogs'
+import { useRemoteHostQueue } from '../hooks/useRemoteHostQueue'
 import { ChatView } from './ChatView'
 import { defaultOption, desktopProviderKey, RemoteFiles } from './DesktopRemote'
 import { writeRemoteProviderKey } from '../remote-run-controls'
@@ -40,6 +42,9 @@ export type RemoteChatViewProps = FoundationState & ControlsState & Presentation
 
 export function RemoteChatView(props: RemoteChatViewProps) {
   const { api, workbench, fileRequest, setFileRequest, setWorkspaceDirty, dispatchSurface, connected, host, catalog, setProviderSelection, sessionId, setSessionId, controls, providerControlsError, setProviderControlsRevision, selected, setSelected, historyEvidence, historyLoading, historyOlderLoading, activeRun, setError, pollFresh, submitting, generation, provider, providerId, context, draftKey, input, draftAttachments, releaseAttachments, updateDraft, queueKey, queue, editingMessageId, setEditingMessageId, movedMessageId, setMovedMessageId, slashCmds, slashReason, slashLoading, setSlashRevision, slashSel, setSlashSel, setSlashHidden, slashOpen, controlProvider, updateControls, runControlCatalog, validPermissionMode, displayTurns, chatNavigation, openTurnInChat, runActive, controlRunId, sessionArchived, sendBlockedReason, submit, stop, answer, loadOlderHistory, agents, unavailableAgentIds, selectedAgentId, notice, diffReview, workspaceAvailable, upgradeWorkbench, connectionId, cwd, queueStore, onDraftInput, scrollRef, textareaRef, renderLocationPicker, onSessionAdopted, surface, workspaceSelection, workspaceSetup } = props
+  // D1: the queue panel shows the host's queue, read over the runs the host already publishes. It is
+  // read-only here: releasing or reordering an entry is the host owner's decision.
+  const hostQueue = useRemoteHostQueue(connectionId, context, connected && Boolean(sessionId))
   const waitingForRun = Boolean(sessionId && connected && !props.pollError && !props.catalogEntry?.error &&
     (!pollFresh || props.foreignRun || props.currentRunStatus?.state === 'dispatched' || props.currentRunStatus?.state === 'recorded'))
   const historyFailed = Boolean(sessionId && displayTurns.length === 0 && props.historyError !== null && (!waitingForRun || historyLoading))
@@ -83,8 +88,8 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         busy={pollFresh && runActive && Boolean(controlRunId)}
         draftAttachments={draftAttachments}
         queuedPrompts={queue.prompts}
-        editingQueuedId={editingMessageId}
-        movedQueuedId={movedMessageId}
+        hostQueue={hostQueue}
+        editingQueuedId={editingMessageId} movedQueuedId={movedMessageId}
         onEditQueuedPrompt={(messageId) => {
           const prompt = queue.prompts.find(candidate => candidate.messageId === messageId)
           if (!prompt) return
@@ -213,7 +218,9 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           onClose={(kind) => dispatchSurface({ type: 'close', kind })}
           onHide={() => surface.onAction({ type: 'hide' })}
           onToggleMaximized={() => surface.onAction({ type: 'toggle-maximized' })}
+          unavailable={{ artifacts: ARTIFACT_COPY.unavailable }}
           contents={{
+            artifacts: <EmptyState size="card" picture="box" title={ARTIFACT_COPY.unavailable} />,
             overview: archiveUnavailable
               ? <EmptyState size="card" picture="overview" title={WORKBENCH_EMPTY_COPY.historyUnavailable} />
               : <OverviewPanel

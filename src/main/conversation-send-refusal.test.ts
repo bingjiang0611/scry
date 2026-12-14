@@ -59,7 +59,7 @@ class FaultyStore extends ConversationStore {
 function request(conversationId: string, revision: number, commandId: string, prompt = 'question'): ConversationSendRequest {
   return {
     conversationId, expectedRevision: revision, expectedContinuationKey: 'identity-a', commandId, prompt,
-    providerId: 'codex', selectedItems: [], confirmFresh: true, permissionMode: 'default'
+    providerId: 'codex', selectedItems: [], permissionMode: 'default'
   }
 }
 

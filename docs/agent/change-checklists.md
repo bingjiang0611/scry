@@ -103,6 +103,19 @@ Claude 是主要路径；Codex、Qoder、OpenCode、Pi 仍是实验性路径。�
 - Hook 记录失败是否 fail open，而执行授权失败是否 fail closed？
 - Pi/OpenCode/Codex/Claude 的配置格式差异是否由 adapter 吸收？
 
+### 编排 / daemon / 内置 MCP 改动
+
+背景见 [架构 · daemon、编排与内置 MCP](architecture.md#daemon编排与内置-mcp)。
+
+- `decide()` 是否仍不做 I/O？新命令是否同时有 actor 判定和拒绝回执，没把授权挪进 effect 或 handler 里补做？
+- 迁移是否只追加新的 `ORCH_DDL_V<n>`、不改旧版本？并行任务开工前由协调方分配版本号，合入前对照 main 复核；撞号时后合入的顺延。
+- 凭据是否只存哈希，没有进 argv、日志、错误信息、快照或测试输出？新 Provider 通道是否按 `INJECTION_TIER` 定档，并用 `*-mcp-argv.test.ts` 的参数记录器核对？
+- 撤销是否覆盖每条释放路径（Provider 会话释放、会话删除、daemon 退出、改键后的 adopt）？释放时是否读当前 key，而不是用缓存的旧 key？0600 文件是否随之删除？
+- 新工具组是否是 `groups/` 下一个模块、并在 `injection-service.ts` 登记？是否不碰凭据、写操作经编排命令而不直接写库、处理里不按 Provider 分支，并声明上限与超时？加进默认组时是否报告了每轮多出的工具清单字节？归属是否只用端点解析出的调用方，不信任参数？
+- 会话消息是否仍逐条重查 grant、hop 与上限？新增投递路径（含 steer）是否走 `decide()` 或 `session-messaging-gate.ts`，没有旁路？拒绝是否有回执、审计是否带 `origin='agent'`？
+- 端点或注入失败时 run 是否照常执行、只是没有工具，而不是整轮失败？
+- 测试是否经 daemon harness（临时 userData + fixture Provider，见 `host-process-*.test.ts`）走真实入口？改授权、归属或撤销时，是否做过去掉检查后测试变红的反向对照？
+
 ### IPC / Workspace / Terminal 改动
 
 - preload 类型、main handler、renderer 调用和测试是否一起更新？
@@ -116,8 +129,8 @@ Claude 是主要路径；Codex、Qoder、OpenCode、Pi 仍是实验性路径。�
 `src/core/turn-recorder/` 与 `scry-turn-recorder` 必须保持无 Electron、无 SQLite、无 Provider SDK、无原生依赖。CLI 在 macOS/Linux Node 20/22/24 上独立运行，并只写工作区 `.scry/`。
 
 - `.scry/records` 是 recorder 的 canonical 一轮一文件事实源；runtime/state/health 是恢复或观测状态。
-- App 与记录器只有一条边界：App 启动 Provider 时设 `SCRY_LAUNCH_CLIENT=scry-app`，其余记录由工作区 hook 自己完成。托管两阶段提交、托管恢复和提交回调重投都已从 App 删除，不要重新引入。
-- 已 `scry init` 的工作区由工作区自己记录 `.scry/cli-path`；App 不再注入 `SCRY_CLI_PATH`，也不读写工作区的记录器配置。
+- App 和 CLI 没有边界协议（W23-C）：App 不设置任何记录器环境变量，不读 `scry.config.json`、`.scry/` 或 CLI 的正文存档，turn diff 也不排除 `.scry/`。用户在工作区装了 CLI，它的 hook 自己记录；App 不知道也不关心。不要在 App 里重新加入针对 CLI 的特判。
+- 已 `scry init` 的工作区由工作区自己记录 `.scry/cli-path`；`scry init` 把 `.scry/` 写进 `.git/info/exclude`，所以 App 的 diff 里通常看不到它。
 
 - Core 是否仍可在无 Electron/native module 环境构建？
 - Node 20/22/24、macOS/Linux 是否都在支持范围？

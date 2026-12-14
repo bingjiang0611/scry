@@ -38,7 +38,8 @@ it('C1: an opened session is stored, and its release reason is readable afterwar
         openedAt: 1_000,
         lastUsedAt: 1_000,
         releasedAt: null,
-        releaseReason: null
+        releaseReason: null,
+        generation: 0
       }
     ])
     recordProviderSessionReleased(db, 'psession:a', 'idle', 2_000)
@@ -46,27 +47,69 @@ it('C1: an opened session is stored, and its release reason is readable afterwar
   })
 })
 
-it('C1: reopening the same key keeps the first open time and clears nothing', () => {
+// G1: reusing a key after a release starts a new session. The row must stop claiming it was released
+// and must not keep the previous process's native id, which the new process never reported.
+it('G1: reopening a released key clears the released marker and the previous native id', () => {
   withDb((db) => {
     recordProviderSessionOpened(db, {
-      key: 'psession:a', provider: 'antigravity', nativeSessionId: 'n', at: 1_000
+      key: 'psession:a', provider: 'antigravity', nativeSessionId: 'old', at: 1_000
     })
+    recordProviderSessionReleased(db, 'psession:a', 'idle', 2_000)
     recordProviderSessionOpened(db, {
-      key: 'psession:a', provider: 'antigravity', nativeSessionId: 'n', at: 5_000
+      key: 'psession:a', provider: 'antigravity', at: 5_000, generation: 2
     })
     const rows = readProviderSessions(db)
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ openedAt: 1_000, lastUsedAt: 5_000, releasedAt: null })
+    expect(rows[0]).toMatchObject({
+      openedAt: 5_000, lastUsedAt: 5_000, releasedAt: null, releaseReason: null,
+      nativeSessionId: null, generation: 2
+    })
   })
 })
 
-it('C1: the native session id is recorded once, after the Provider reports it', () => {
+// G1: the late release of the session this key replaced must not mark the replacement released.
+it('G1: a release that names an older generation does not touch the newer open', () => {
+  withDb((db) => {
+    recordProviderSessionOpened(db, {
+      key: 'psession:a', provider: 'codex', nativeSessionId: 'old', at: 1_000, generation: 1
+    })
+    recordProviderSessionReleased(db, 'psession:a', 'idle', 2_000, 1)
+    recordProviderSessionOpened(db, {
+      key: 'psession:a', provider: 'codex', nativeSessionId: 'new', at: 3_000, generation: 2
+    })
+    recordProviderSessionReleased(db, 'psession:a', 'idle', 4_000, 1)
+    expect(readProviderSessions(db)[0]).toMatchObject({
+      generation: 2, releasedAt: null, nativeSessionId: 'new'
+    })
+    recordProviderSessionReleased(db, 'psession:a', 'idle', 5_000, 2)
+    expect(readProviderSessions(db)[0]).toMatchObject({ generation: 2, releasedAt: 5_000 })
+  })
+})
+
+it('G1: a native id reported by an older generation is ignored', () => {
+  withDb((db) => {
+    recordProviderSessionOpened(db, {
+      key: 'psession:a', provider: 'codex', at: 1_000, generation: 1
+    })
+    recordProviderSessionOpened(db, {
+      key: 'psession:a', provider: 'codex', at: 2_000, generation: 2
+    })
+    recordProviderSessionNativeId(db, 'psession:a', 'late-old', 1)
+    expect(readProviderSessions(db)[0].nativeSessionId).toBeNull()
+    recordProviderSessionNativeId(db, 'psession:a', 'current', 2)
+    expect(readProviderSessions(db)[0].nativeSessionId).toBe('current')
+  })
+})
+
+// G1: the previous `native_session_id IS NULL` guard dropped the id of a reopened session, so the
+// row kept naming a process that no longer existed.
+it('C1: the native session id is recorded after the Provider reports it, including a new one', () => {
   withDb((db) => {
     recordProviderSessionOpened(db, { key: 'psession:a', provider: 'antigravity', at: 1_000 })
     expect(readProviderSessions(db)[0].nativeSessionId).toBeNull()
     recordProviderSessionNativeId(db, 'psession:a', 'native-1')
     recordProviderSessionNativeId(db, 'psession:a', 'native-2')
-    expect(readProviderSessions(db)[0].nativeSessionId).toBe('native-1')
+    expect(readProviderSessions(db)[0].nativeSessionId).toBe('native-2')
   })
 })
 
@@ -76,7 +119,7 @@ it('C1: the first release reason wins, so a later eviction cannot rewrite histor
       key: 'psession:a', provider: 'pi', nativeSessionId: 'n', at: 1_000
     })
     recordProviderSessionReleased(db, 'psession:a', 'idle', 2_000)
-    recordProviderSessionReleased(db, 'psession:a', 'evicted', 3_000)
+    recordProviderSessionReleased(db, 'psession:a', 'error', 3_000)
     expect(readProviderSessions(db)[0]).toMatchObject({ releasedAt: 2_000, releaseReason: 'idle' })
   })
 })

@@ -58,6 +58,9 @@ export function findRestartBackgroundNotes(db: SqliteDb): RestartBackgroundNote[
 
 const NOTE_KEY = (sessionKey: string): string => `restart_background_note:${sessionKey}`
 
+/** G5 shares the one-shot slot: a session can be told one thing before its next turn, not two. */
+export const restartBackgroundNoteKey = NOTE_KEY
+
 /** Stores each note once, so a second restart does not stack another copy on the same session. */
 export function storeRestartBackgroundNotes(db: SqliteDb, notes: readonly RestartBackgroundNote[]): number {
   const insert = db.prepare(

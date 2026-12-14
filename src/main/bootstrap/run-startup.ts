@@ -28,6 +28,7 @@ type StartSourceControl = { admitRun: (cwd: string | undefined, callback: () => 
 type StartHandle = { current: ProviderRunHandle | null }
 export type { RunControl } from './run-control'
 export type RunStartupDeps = {
+  orchestration?: import('../providers/orchestration-injection').OrchestrationInjection
   piRunDiagnostics: PiRunDiagnostics
   options: AppRunStartOptions; providerId: ProviderId; runtimeProvider: RuntimeProvider; providerRegistry: ProviderRegistry
   adapter: ReturnType<ProviderRegistry['get']>; request: NormalizedAgentStartRequest; runtimePrompt: string
@@ -154,6 +155,7 @@ export async function startRunProviderAndRegister(deps: RunStartupDeps) {
   if (options.stopSignal && !options.stopSignal.aborted) options.stopSignal.addEventListener('abort', requestRemoteStop)
   let observedProviderStartedAt: string | undefined
   const runProvider = createRunProvider({
+    ...(deps.orchestration ? { orchestration: deps.orchestration } : {}),
     providerId, runtimeProvider, providerRegistry, piRunDiagnostics, adapter, request, runtimePrompt, managedConversation, runId, cwd, agentProfileId, resume, attachments, codexHookTrust, openCodePluginTrust, managedInputTextHash, displayPrompt, eventLog, handle, steering, interrupted: () => interrupted, requestStop, stopLatch, stopSignal: options.stopSignal, requestUserInput: options.requestUserInput ?? (async (request, signal) => userQuestionBroker.request(request, signal)), ...(sessionPermissionRules ? { sessionPermissionRules } : {}), ...(deps.onBackgroundWake ? { onBackgroundWake: deps.onBackgroundWake } : {}), askWindow: questionsGoToWindow({ appSemantics, windowCanReceive, hasLedgerInput: Boolean(options.requestUserInput) }), publishSessionId, emit, runState, ingestion, firstTracePerf, firstTextPerf, mainEventId, userQuestionBroker, permissionModeOverride: options.permissionModeOverride, mcpExecutionSnapshot, conversationStore: conversationStore(), catalogCwd, assertLegacyConversationWriteAllowed: (scope) => assertLegacyConversationWriteAllowed(scope as NativeSessionScope), authorizeMcpExecution: (snapshot) => authorizedMcpExecution(snapshot as McpExecutionSnapshot | null), publishQuestionOpened, publishQuestionClosed, setProviderStartedAt: (value) => { observedProviderStartedAt = value }
   })
 

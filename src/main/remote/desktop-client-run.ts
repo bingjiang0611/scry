@@ -1,8 +1,37 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentQuestionResponse } from '../../shared/runtime'
-import type { DesktopRemoteContext, DesktopRemoteRunStatus, DesktopRemoteLiveRun } from '../../shared/desktop-remote'
+import type { DesktopRemoteContext, DesktopRemoteQueue, DesktopRemoteQueueRow, DesktopRemoteRunStatus, DesktopRemoteLiveRun } from '../../shared/desktop-remote'
+import type { SubscribeActiveRunRow } from '../../shared/orchestration-subscribe'
 import { DesktopRemoteClientSession } from './desktop-client-session'
 import { context, fail, parseWorkspacePrepareProgress, record, text, validRunId } from './desktop-client-validation'
+
+/**
+ * D1: the desktop remote shows the host's queue, not one of its own. The host already publishes every
+ * run row it holds, so the queue is a read over that stream: no separate queue state exists that
+ * could disagree with the Mac App.
+ *
+ * A row belongs to the session when the verified context matches; a lifecycle other than `queued` is
+ * a run that already left the queue, and reporting it would show work that is not waiting.
+ */
+export function sessionQueueRows(rows: Iterable<SubscribeActiveRunRow>, scope: DesktopRemoteContext): DesktopRemoteQueueRow[] {
+  const matching = [...rows].filter(row =>
+    row.lifecycle === 'queued' &&
+    row.cwd === scope.cwd &&
+    row.provider === scope.providerId &&
+    (row.profile ?? undefined) === scope.agentProfileId &&
+    row.externalSessionId === scope.externalSessionId)
+  matching.sort((left, right) => (left.intentSeq ?? 0) - (right.intentSeq ?? 0))
+  return matching.map(row => ({
+    runId: row.runId,
+    sessionKey: row.sessionKey,
+    lifecycle: row.lifecycle,
+    ...(row.queuePosition === undefined ? {} : { queuePosition: row.queuePosition }),
+    ...(row.queueHeld === undefined ? {} : { queueHeld: row.queueHeld }),
+    intentSeq: row.intentSeq ?? 0,
+    ...(row.promptPreview === undefined ? {} : { promptPreview: row.promptPreview }),
+    ...(row.origin === undefined ? {} : { origin: row.origin })
+  }))
+}
 
 export class DesktopRemoteClientRun extends DesktopRemoteClientSession {
   async runStatus(connectionIdValue: string, runIdValue: string): Promise<DesktopRemoteRunStatus> {
@@ -79,6 +108,12 @@ export class DesktopRemoteClientRun extends DesktopRemoteClientSession {
       ...(row.traceRunId ? { scryRunId: row.traceRunId } : {}),
       state: row.stopState === 'requested' ? 'stopping' : waiting ? 'waiting' : 'running',
       ...(row.outputSeq !== null ? { outputSeq: row.outputSeq } : {}) }
+  }
+
+  async queue(connectionIdValue: string, value: DesktopRemoteContext): Promise<DesktopRemoteQueue> {
+    const scope = context(value)
+    const subscription = await this.statusSubscription(connectionIdValue)
+    return { rows: sessionQueueRows(subscription.runs().values(), scope) }
   }
 
   async stop(connectionIdValue: string, runId: string): Promise<void> { if (!validRunId(runId)) fail('invalid_run_id'); const response = await this.write(connectionIdValue, { op: 'stop', runId }); if (!record(response) || !record(response.stop) || (response.stop.status !== 'requested' && response.stop.status !== 'already_requested')) fail('stop_not_confirmed') }

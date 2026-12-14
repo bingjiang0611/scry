@@ -2,7 +2,9 @@ import {
   type AgentSteerInput,
   type AgentSteerResult
 } from '../../shared/runtime'
-import { HISTORY_READER_SERVER, HISTORY_READER_TOOL, type HistoryReaderConnection } from '../conversation-history-reader'
+import type { HistoryReaderConnection } from '../conversation-history-reader'
+import type { OrchestrationInjection } from './orchestration-injection'
+import { openCodexThread } from './codex-client-pool'
 import type { CodexHookTrustGrant } from '../codex-hook-trust'
 import type { CodexAppServerClient, CodexNotificationEnvelope } from './codex-app-server'
 import { CodexAppServerResponseError } from './codex-app-server'
@@ -16,6 +18,7 @@ import {
 import type { ProviderRunHandle, ProviderRunRequest, ProviderRunResult } from './types'
 import type { AuthorizedMcpExecution } from './types'
 import type { CapabilityEnvelope, ProviderContext, SkillMeta } from '../../shared/provider'
+import { markProviderSteerConsumption } from '../../shared/steer-consumption'
 import {
   newEvent,
   newEventAt,
@@ -25,7 +28,6 @@ import {
 import {
   codexAccess,
   codexInput,
-  codexMcpStatus,
   epochMilliseconds,
   explicitSkillMention,
   type CodexThreadResponse,
@@ -45,19 +47,23 @@ export interface CodexRunDeps {
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => Promise<T>
   getClient: (
     cwd?: string,
     hookTrust?: CodexHookTrustGrant[],
     mcpExecution?: AuthorizedMcpExecution,
     expectedContinuationKey?: string,
-    historyReader?: HistoryReaderConnection
+    historyReader?: HistoryReaderConnection,
+    orchestration?: OrchestrationInjection
   ) => CodexAppServerClient
   shutdownClient: (client: CodexAppServerClient) => Promise<void>
   scheduleClientShutdown: (client: CodexAppServerClient) => void
   clientActivity: Map<CodexAppServerClient, number>
   clientActiveRuns: Map<CodexAppServerClient, number>
+  hasLoadedThread: (client: CodexAppServerClient, threadId: string) => boolean
+  noteLoadedThread: (client: CodexAppServerClient, threadId: string) => void
   modelCache: Map<string, { data: unknown; observedAt: number }>
   onNativeThread?: (client: CodexAppServerClient, threadId: string) => void
   skills: {
@@ -70,7 +76,7 @@ export interface CodexRunDeps {
 }
 
 export function createCodexRun(deps: CodexRunDeps) {
-  const { request, getClient, shutdownClient, scheduleClientShutdown, clientActivity, clientActiveRuns, skills, onNativeThread } = deps
+  const { request, getClient, shutdownClient, scheduleClientShutdown, clientActivity, clientActiveRuns, hasLoadedThread, noteLoadedThread, skills, onNativeThread } = deps
   return (runRequest: ProviderRunRequest): ProviderRunHandle => {
     const history = new HistoricalInput(runRequest)
     const state: CodexTurnState = {
@@ -119,6 +125,11 @@ export function createCodexRun(deps: CodexRunDeps) {
     const timingByThread = new Map<string, ResponseTimingState>()
     let finish: ((value: ProviderRunResult) => void) | undefined
     let accountReadError: string | undefined
+    const pendingSteers = new Map<string, (consumed: boolean) => void>()
+    const settlePendingSteers = (): void => {
+      for (const resolve of pendingSteers.values()) resolve(false)
+      pendingSteers.clear()
+    }
     let interruptDispatched = false
     const dispatchInterrupt = (): void => {
       if (interruptDispatched || !state.externalSessionId || !state.turnId) return
@@ -205,7 +216,8 @@ export function createCodexRun(deps: CodexRunDeps) {
           runRequest.codexHookTrust,
           runRequest.mcpExecution,
           runRequest.expectedContinuationKey,
-          runRequest.historyReader
+          runRequest.historyReader,
+          runRequest.orchestration
         )
         activeClient = appServer
         clientActivity.set(appServer, (clientActivity.get(appServer) ?? 0) + 1)
@@ -228,53 +240,31 @@ export function createCodexRun(deps: CodexRunDeps) {
           notificationAt,
           timingState,
           advanceTimingBoundary,
+          onSteerRecorded: (messageId) => {
+            const resolve = pendingSteers.get(messageId)
+            if (!resolve) return
+            pendingSteers.delete(messageId)
+            resolve(true)
+          },
+          onTurnCompleted: settlePendingSteers,
           emitObservedResponse
         }))
 
-        const access = codexAccess(runRequest.permissionMode)
-        const thread = runRequest.resume
-          ? await request<CodexThreadResponse>(
-              'thread/resume',
-              {
-                threadId: runRequest.resume,
-                cwd: runRequest.cwd,
-                excludeTurns: true,
-                ...access,
-                ...(runRequest.model ? { model: runRequest.model.id } : {})
-              },
-              runRequest.cwd,
-              runRequest.codexHookTrust,
-              runRequest.mcpExecution,
-              runRequest.expectedContinuationKey,
-              runRequest.historyReader
-            )
-          : await request<CodexThreadResponse>(
-              'thread/start',
-              {
-                cwd: runRequest.cwd,
-                ...access,
-                ...(runRequest.model ? { model: runRequest.model.id } : {})
-              },
-              runRequest.cwd,
-              runRequest.codexHookTrust,
-              runRequest.mcpExecution,
-              runRequest.expectedContinuationKey,
-              runRequest.historyReader
-            )
-        state.externalSessionId = thread.thread.id
-        // C1: this client now carries a named thread; the pool reports it as the session's native id.
-        onNativeThread?.(appServer, thread.thread.id)
-        history.verifySession(state.externalSessionId)
-        if (runRequest.historyReader) {
-          const statuses = codexMcpStatus(await appServer.request('mcpServerStatus/list', { threadId: state.externalSessionId, detail: 'full' }))
-          const reader = statuses.find(server => server.name === HISTORY_READER_SERVER)
-          if (!reader?.toolNames?.includes(HISTORY_READER_TOOL) || reader.status === 'failed' || reader.status === 'needs-auth') {
-            throw new Error('Codex 未确认历史检索工具可用，输入未投递')
-          }
-        }
-        state.model = thread.model
-        state.modelProvider = thread.modelProvider
-        state.serviceTier = thread.serviceTier
+        const { externalSessionId: openedSessionId, thread } = await openCodexThread({
+          appServer,
+          runRequest,
+          request: (method, params) => request<CodexThreadResponse>(method, params, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader, runRequest.orchestration),
+          onNativeThread,
+          history,
+          hasLoadedThread,
+          noteLoadedThread
+        })
+        state.externalSessionId = openedSessionId
+        // A thread this process already loaded does not answer with its metadata again; the turn
+        // itself carries the model and effort it must use.
+        state.model = thread ? thread.model : runRequest.model?.id
+        state.modelProvider = thread?.modelProvider
+        state.serviceTier = thread?.serviceTier
         const accountResponse = await accountPromise
         const account = record(accountResponse && record(accountResponse).account)
         state.authMode = typeof account.type === 'string' ? account.type : undefined
@@ -317,15 +307,19 @@ export function createCodexRun(deps: CodexRunDeps) {
         history.attempting(text)
         // Notifications can arrive before the turn/start response supplies the native turn ID.
         state.turnStartRequested = true
+        const access = codexAccess(runRequest.permissionMode)
         const turn = await request<CodexTurnResponse>('turn/start', {
           threadId: state.externalSessionId,
           input,
           cwd: runRequest.cwd,
           approvalPolicy: access.approvalPolicy,
           ...(access.approvalsReviewer ? { approvalsReviewer: access.approvalsReviewer } : {}),
+          // C1: the thread keeps the sandbox it was started with, so the turn states its own and a
+          // permission change is never lost just because the process already holds the thread.
+          sandboxPolicy: access.sandboxPolicy,
           ...(runRequest.model ? { model: runRequest.model.id } : {}),
           ...(runRequest.effort ? { effort: runRequest.effort } : {})
-        }, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader)
+        }, runRequest.cwd, runRequest.codexHookTrust, runRequest.mcpExecution, runRequest.expectedContinuationKey, runRequest.historyReader, runRequest.orchestration)
         state.turnId = turn.turn.id
         if (state.turnId) history.accepted(state.externalSessionId, 'codex_turn_start_response', state.turnId)
         runRequest.emit(newEvent(runRequest.runId, {
@@ -346,7 +340,13 @@ export function createCodexRun(deps: CodexRunDeps) {
           done,
           generationFailure.then((error) => Promise.reject(error))
         ])
+      } catch (error) {
+        // Nothing reached the Provider, so the receipt must carry the reason it gave: a resume
+        // failure is what tells the host to open a fresh session instead of stopping the turn.
+        history.refusal(error instanceof Error ? error.message : String(error))
+        throw error
       } finally {
+        settlePendingSteers()
         unsubscribe()
         unsubscribeRequest()
         for (const controller of approvalControllers) controller.abort()
@@ -381,6 +381,9 @@ export function createCodexRun(deps: CodexRunDeps) {
       // Do not let client.request() auto-start a new generation after this run lost its
       // transport; steering is same-turn admission, never a restart path.
       if (!client || client.pid == null) return { status: 'unknown', message: 'Codex app-server transport is unavailable' }
+      let resolveRecorded!: (consumed: boolean) => void
+      const recorded = new Promise<boolean>((resolve) => { resolveRecorded = resolve })
+      pendingSteers.set(input.messageId, resolveRecorded)
       try {
         const response = await client.requestRunning<{ turnId?: unknown }>('turn/steer', {
           threadId,
@@ -388,9 +391,13 @@ export function createCodexRun(deps: CodexRunDeps) {
           clientUserMessageId: input.messageId,
           input: codexInput(input.prompt, input.attachments)
         })
-        if (response?.turnId !== expectedTurnId) return { status: 'unknown', message: 'Codex Steer 回执缺少匹配的原生 turn 身份，不能确认接收。' }
-        return { status: 'accepted', providerTurnId: response.turnId }
+        if (response?.turnId !== expectedTurnId) {
+          pendingSteers.delete(input.messageId)
+          return { status: 'unknown', message: 'Codex Steer 回执缺少匹配的原生 turn 身份，不能确认接收。' }
+        }
+        return markProviderSteerConsumption({ status: 'accepted', providerTurnId: response.turnId }, recorded)
       } catch (error) {
+        pendingSteers.delete(input.messageId)
         if (error instanceof CodexAppServerResponseError) {
           if (error.code === -32601) return { status: 'unavailable', message: error.message }
           if (error.code === undefined || error.code === -32603) return { status: 'unknown', message: error.message }

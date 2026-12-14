@@ -16,6 +16,7 @@ import {
 import { createRecorderEvidenceFinder } from '../host-runtime/orchestration/recorder-evidence'
 import { recordSessionLineage } from './orchestration-lineage'
 import { sideChatLineageInput } from './orchestration-side-chat-lineage'
+import { reconcileCatalogMetadataFromProjection } from './orchestration-catalog-reconcile'
 
 export const LEGACY_H1_IMPORT_COMPLETE = 'legacy_h1_import_complete'
 
@@ -148,6 +149,12 @@ export async function runAuthorityStartupSequence(options: {
   await reconcileTwoLedgersOnStartup({ sink, conversationStore: managed })
   const conversations = await managed.loadOwnership()
   if (conversations.size) createConversationProjectionAccess(() => sink, log).importExisting(conversations.values())
+  try {
+    const reconciled = reconcileCatalogMetadataFromProjection(sink, userDataDir)
+    if (reconciled.updated > 0) log(`daemon.catalog-metadata-reconciled updated=${reconciled.updated} source=startup`)
+  } catch (error) {
+    log(`daemon.catalog-metadata-reconcile-failed source=startup ${error instanceof Error ? error.message : String(error)}`)
+  }
 
   return { recovery, deferredPlan, importComplete, resolveImportComplete }
 }

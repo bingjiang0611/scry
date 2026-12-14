@@ -1,11 +1,10 @@
 import { lstatSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { protectToolContent } from '../shared/recorder/content-policy.js'
 import { basename, dirname, join } from 'node:path'
 import type { ProviderId } from '../shared/provider.js'
 import type { RuntimeProvider } from '../shared/runtime.js'
-import { listFiles, readJson, writeJsonAtomic } from '../shared/recorder/io.js'
-import { safeKey, stableHash } from '../shared/recorder/store-index.js'
+import { listFiles, readJson, writeJsonAtomic } from '../shared/turn-capture/io.js'
+import { safeKey, stableHash } from '../shared/turn-capture/store-index.js'
 import {
   findTraceArchiveTurnMatches,
   upsertTraceArchiveTurnAsync,
@@ -160,10 +159,9 @@ export async function persistTraceTurnCheckpoint(args: TraceProgressRequest): Pr
   }
   const { userDataDir: _userDataDir, ...request } = args
   const { status: _status, error: _error, completedAt: _completedAt, durationMs: _durationMs, ...turn } = request.turn
-  const policy = existing?.request.turn.toolContentPolicy
   const next: TraceTurnProgress = {
     schemaVersion: 1, state: 'running', persistedAt: new Date().toISOString(),
-    request: { ...request, turn: protectToolContent({ ...turn, ...(policy ? { toolContentPolicy: policy } : {}), done: false }, args.cwd) }
+    request: { ...request, turn: { ...turn, done: false } }
   }
   await writeJsonAtomic(path, next)
 }
@@ -171,8 +169,6 @@ export async function persistTraceTurnCheckpoint(args: TraceProgressRequest): Pr
 export async function persistTraceTurnProgress(args: TraceProgressRequest): Promise<void> {
   const path = progressPath(args.userDataDir, args.turn.runId)
   const existing = await readJson<TraceTurnProgress>(path)
-  const policy = existing?.request.turn.toolContentPolicy
-  args = { ...args, turn: protectToolContent({ ...args.turn, ...(policy ? { toolContentPolicy: policy } : {}) }, args.cwd) }
   const { userDataDir: _userDataDir, ...request } = args
   if (existing) {
     if (!validProgress(existing) || (existing.state === 'running'

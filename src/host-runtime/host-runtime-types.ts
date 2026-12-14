@@ -57,6 +57,7 @@ export type RemoteHostRuntime = {
   requestRunStop: (runId: string) => boolean
   forkSessionWithAuthority?: (request: DesktopRemoteForkSessionRequest, authorize?: () => void) => Promise<AgentForkSessionResult>
   deleteOneSession?: (request: SessionDeletionRequest, options: DeleteOptions) => Promise<DeleteSessionResult>
+  authorizeOrchestrationActor?: (actor: string) => void
   sessionRefFromRequest?: (value: unknown) => AppSessionRef | null
   changeLegacySessionMetadata?: (
     ref: AppSessionRef,
@@ -107,6 +108,8 @@ export interface HostRuntimeInputs {
   listHostAdminNotices?: HostControllerFactoryDependencies['listHostAdminNotices']
   // P8 §5: daemon-side sampler, already scoped to what a remote reader may see.
   readHostMetrics?: HostControllerFactoryDependencies['readHostMetrics']
+  /** G6: 倒回对话 executes as the durable outbox effect `provider.thread.rollback`. */
+  rewindThread?: HostControllerFactoryDependencies['rewindThread']
   managedLaunches?: Pick<import('../main/remote/managed-launches').ManagedLaunches<import('../main/conversation-service-deps').ManagedConversationStart>, 'take' | 'abandon'>
 }
 

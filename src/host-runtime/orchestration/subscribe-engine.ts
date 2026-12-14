@@ -14,7 +14,7 @@ import type { HostAdminNotice } from '../../shared/host-admin'
 import type { EventSink } from './event-sink'
 import type { CatalogSubscriptionScans } from './catalog-subscription-scans'
 import { mapEventRow } from './event-sink-statements'
-import { readDetailPage } from './subscribe-detail-page'
+import { applyServedPageCursor, readDetailPage } from './subscribe-detail-page'
 import { mapTurnRow } from './projection-mappers'
 import type { SubscribeHub } from './subscribe-hub'
 import { deviceEventPayload, deviceHintKey, deviceOutcome, deviceTurn } from './subscribe-device-fields'
@@ -38,7 +38,7 @@ export interface SubscribeEngineOptions {
   remoteCwdAuthorizer?: () => (canonicalCwd: string) => boolean
   remoteHostNotices?: () => HostAdminNotice[]
   readFirstPage?: (session: SessionProjectionRow, signal?: AbortSignal) => Promise<SubscribeHistoryPage | null>
-  readRemoteFirstPage?: (peer: string, session: SessionProjectionRow, format?: SubscribeRequest['historyFormat'], signal?: AbortSignal) => Promise<SubscribeHistoryPage | null>
+  readRemoteFirstPage?: (peer: string, session: SessionProjectionRow, format: SubscribeRequest['historyFormat'] | undefined, signal: AbortSignal | undefined, detailCursor: string | undefined) => Promise<SubscribeHistoryPage | null>
   runQuestions?: (runId: string) => AgentQuestionRequest[] | undefined
   scans?: CatalogSubscriptionScans
   sessionsPageSize?: number
@@ -114,7 +114,7 @@ export class SubscribeEngine {
           const session = this.#detailSession(access, request.session)
           if (!session) return reply
           const firstPage = access.scope === 'local' ? await this.#readFirstPage!(session, signal)
-            : await this.#readRemoteFirstPage!(peer, session, request.historyFormat, signal)
+            : await this.#readRemoteFirstPage!(peer, session, request.historyFormat, signal, request.detailCursor)
           signal?.throwIfAborted()
           const currentAccess = this.#accessFor(peer)
           const current = this.#detailSession(currentAccess, request.session)
@@ -123,7 +123,10 @@ export class SubscribeEngine {
               current.catalog?.nativeSessionId !== session.catalog?.nativeSessionId) {
             return this.#evaluateOnce(hintPeer, currentAccess, views, { ...request, known: undefined })
           }
-          if (firstPage) reply.snapshot.detail.firstPage = firstPage
+          if (firstPage) {
+            reply.snapshot.detail.firstPage = firstPage
+            applyServedPageCursor(reply.snapshot.detail, this.#sink.handle.db, session.sessionKey, firstPage, access.scope === 'remote')
+          }
           return reply
         }
         if (reply.mode !== 'idle' || (reply.hints && reply.hints.length > 0)) return reply

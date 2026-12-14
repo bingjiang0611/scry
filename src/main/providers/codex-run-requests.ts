@@ -1,5 +1,6 @@
 import { agentPermissionDecision, agentPermissionQuestion, normalizeAgentQuestionRequest } from '../../shared/runtime'
 import { record } from './codex-trace'
+import { providerKeepsSessionRules } from './session-capabilities'
 import type { CodexTurnState } from './codex-run-notifications'
 import type { ProviderRunRequest } from './types'
 
@@ -86,7 +87,10 @@ export function createServerRequestHandler(options: {
         ? '允许 Codex 修改工作区文件吗？'
         : '允许 Codex 获取额外权限吗？'
     const available = Array.isArray(params.availableDecisions) ? params.availableDecisions : []
-    const allowSession = method !== 'item/commandExecution/requestApproval' || available.includes('acceptForSession')
+    // A2: the session-scoped choice is only offered where Scry can re-send the accepted rule after
+    // the process is recreated. Codex has no such list, so the rule would die with the process.
+    const allowSession = providerKeepsSessionRules('codex') &&
+      (method !== 'item/commandExecution/requestApproval' || available.includes('acceptForSession'))
     const question = agentPermissionQuestion(
       runRequest.runId,
       `codex:${method}:${itemId}`,

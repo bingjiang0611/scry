@@ -8,6 +8,7 @@ import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
 import { SESSION_SAVE_COPY, SIDEBAR_SESSION_COPY as copy } from '../constants/copy'
 import type { SessionSaveState } from '../session-save-state'
 import { Icon } from './primitives/Icon'
+import { CutText } from './primitives/CutText'
 import { ProviderGlyph } from './ProviderGlyph'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { useSessionHoverCard } from './SessionHoverCard'
@@ -60,6 +61,7 @@ export const SessionRow = memo(function SessionRow({
         type="button"
         className={['sb-sess', active && 'active', running && 'running', waitingForAnswer && 'waiting-answer', unread && 'unread'].filter(Boolean).join(' ')}
         data-provider={session.providerId}
+        data-tooltip="own"
         {...hover.triggerProps}
         aria-current={active ? 'true' : undefined}
         onContextMenu={onMenu ? (event) => { hover.dismiss(); onMenu(event, cwd, session) } : undefined}
@@ -107,13 +109,13 @@ export const SessionRow = memo(function SessionRow({
               <Icon name="message" /> {copy.answer}
             </span>
           )}
-          {showProjectName && projectName && <span className="sb-sess-proj">{projectName}</span>}
+          {showProjectName && projectName && <CutText text={projectName} mode="middle" className="sb-sess-proj" tooltip={false} />}
         </span>
         {running && !waitingForAnswer && <span className="sb-running" role="status" data-background-waiting={status?.waiting || undefined} aria-label={status?.label ?? copy.running} title={status?.label ?? copy.running} />}
       </button>
       {hover.tooltip}
       {saveState?.status === 'failed' && (
-        <div className="sb-sess-save-error" role="alert">
+        <div className="sb-sess-save-error motion-grow" role="alert">
           <span>{SESSION_SAVE_COPY.failed(saveState.action, saveState.reason)}</span>
           <button type="button" onClick={() => (saveState.action === 'pin' ? onTogglePin : onArchive)(cwd, session)}>{SESSION_SAVE_COPY.retry}</button>
         </div>

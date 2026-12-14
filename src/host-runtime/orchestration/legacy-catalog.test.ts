@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import { EventSink } from './event-sink'
 import { importCatalogEntries } from './legacy-catalog-and-repair'
+import { bindNativeSession } from './native-session-bindings'
 
 function withCatalogTest(run: (sink: EventSink, dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'scry-legacy-catalog-test-'))
@@ -97,6 +98,33 @@ describe('incremental app session metadata', () => {
       expect(importCatalogEntries(sink, dir, entry.ts + 2, 1).importedSessions).toBe(1)
       expect(sink.getSession('legacy')?.title).toBe('新标题')
       expect(sink.getSession('other')?.lastRunOutcome).toMatchObject({ status: 'unavailable', quality: 'unavailable' })
+    })
+  })
+
+  it('never imports the App catalog file onto a unified conversation row', () => {
+    withCatalogTest((sink, dir) => {
+      const conversation = 'conversation-1'
+      const nativeSessionId = 'native-conversation-1'
+      const seed = {
+        sessionKey: conversation, conversationId: conversation, provider: 'codex', profile: null, cwd: entry.cwd,
+        title: '用户改名',
+        catalog: { nativeSessionId, projectCwd: null, preview: '对话预览', runtimeProvider: null },
+        display: { title: '用户改名', pinnedAt: 123, archivedAt: null, lastRunId: null, lastRunOutcome: null }
+      }
+      expect(sink.execute({
+        type: 'session.discover', commandId: 'seed-conversation', actor: 'system', scope: 'system', at: 1,
+        payload: seed, payloadSha256: sha256Hex(canonicalJson(seed))
+      }).kind).toBe('accepted')
+      bindNativeSession(sink, { sessionId: nativeSessionId, provider: 'codex', profile: null, cwd: entry.cwd }, conversation)
+
+      writeFileSync(join(dir, 'app-sessions.json'), JSON.stringify([{
+        ...entry, agentProfileId: null, sessionId: nativeSessionId, externalSessionId: nativeSessionId, title: '第一条消息'
+      }]))
+      expect(importCatalogEntries(sink, dir, entry.ts, 1).importedSessions).toBe(0)
+      expect(sink.listEvents().some((event) => event.type === 'session.imported' && event.sessionKey === conversation)).toBe(false)
+      expect(sink.getSession(conversation)).toMatchObject({
+        conversationId: conversation, title: '用户改名', pinnedAt: 123, archivedAt: null, legacy: false
+      })
     })
   })
 })

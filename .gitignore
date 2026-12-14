@@ -5,7 +5,6 @@ __pycache__/
 out/
 dist/
 dist-electron/
-packages/turn-recorder-cli/dist/
 *.log
 .DS_Store
 .claude/*

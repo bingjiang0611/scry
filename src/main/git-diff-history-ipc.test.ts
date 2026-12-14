@@ -6,9 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerGitDiffIpc } from './git'
 import { registerTrustCheckedListener } from './ipc-trust'
 import { knownProjectDirectory } from './workspace-authorization'
-import { readDiffCommits, readDiffCommitSnapshot } from '../shared/recorder/git-diff-history'
+import { readDiffCommits, readDiffCommitSnapshot } from '../shared/turn-capture/git-diff-history'
 
-vi.mock('../shared/recorder/git-diff-history.js', () => ({ readDiffCommits: vi.fn(), readDiffCommitSnapshot: vi.fn() }))
+vi.mock('../shared/turn-capture/git-diff-history.js', () => ({ readDiffCommits: vi.fn(), readDiffCommitSnapshot: vi.fn() }))
 const roots: string[] = []
 afterEach(async () => { vi.resetAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 const hash = (value: string) => value.repeat(40)

@@ -70,8 +70,7 @@ describe('side-chat attention owner', () => {
     current.store.list = async () => { throw new Error('store unavailable') }
     const result = await current.service.send({ conversationId: child.id, providerId: 'codex',
       expectedRevision: before.revision, expectedContinuationKey: preview.target.continuationKey,
-      commandId: 'attention-unreadable-send', prompt: 'child question', selectedItems: preview.continuation.missingItems,
-      confirmFresh: true, permissionMode: 'default' })
+      commandId: 'attention-unreadable-send', prompt: 'child question', selectedItems: preview.continuation.missingItems, permissionMode: 'default' })
     current.store.list = list
     expect(result).toMatchObject({ status: 'not_sent', reason: expect.stringContaining('store unavailable') })
     const after = (await current.store.read(child.id))!

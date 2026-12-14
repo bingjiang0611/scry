@@ -122,6 +122,8 @@ export interface HostControllerDependencies {
     routing: RemoteIntentRouting
     progress(detail?: string): void
     output(chunk: { kind: 'output' | 'reasoning' | 'tool' | 'tool_result'; text: string }): void
+    /** The Provider start or subscription has been accepted and can own the durable start effect. */
+    accepted(): void
     // The run's trace changed with neither output nor a ledger marker: a notice for the
     // App event feed (onRunActivity), never content.
     activity?(): void
@@ -188,6 +190,11 @@ export interface HostControllerDependencies {
   // Metadata-only source stamp used by refresh; it must not materialize history.
   readHistoryVersion?(query: RemoteHistoryQuery): Promise<RemoteHistoryVersion>
   readHistoryTurnsPage?(query: RemoteHistoryTurnsPageQuery): Promise<RemoteHistoryTurnsPage>
+  /**
+   * G6: executes one queued 倒回对话 — the Provider reverts its own conversation, then the discard is
+   * recorded. Absent means this host cannot rewind natively and the effect fails by name.
+   */
+  rewindThread?(runId: string): Promise<'done' | 'retry' | 'failed'>
   // Optional shared operation gate (auth vs run mutual exclusion). A fresh one
   // is created when omitted; production passes the app-wide gate.
   gate?: ProviderOperationGate

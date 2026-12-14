@@ -145,19 +145,23 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
       return
     }
     if (runActive || queue.prompts.length > 0) {
+      // D1: the host owns the queue. A message sent while the session is busy goes to the host's queue
+      // with `mode: 'queue'`, so the Mac App and every other client show the same entry and dispatch
+      // order. The local store only holds it until the host receipts it: an unacknowledged send stays
+      // as a draft the user can resend, instead of a queue that silently disagrees with the host.
       try {
         if (editingMessageId) {
           const edited = editingMessageId
-          const moved = queueStore.enqueueEdited(queueKey, connectionId, edited, request, currentIntent?.intentId)
+          const moved = queueStore.enqueueEdited(queueKey, connectionId, edited, request)
           if (moved) {
             setMovedMessageId(moved.messageId)
           } else {
             setError(QUEUE_COPY.editMissing)
-            queueStore.enqueue(queueKey, connectionId, request, currentIntent?.intentId)
+            queueStore.enqueue(queueKey, connectionId, request)
           }
           setEditingMessageId(null)
         } else {
-          queueStore.enqueue(queueKey, connectionId, request, currentIntent?.intentId)
+          queueStore.enqueue(queueKey, connectionId, request)
         }
         updateDraft(draftKey, () => ({ input: '', attachments: [] }))
         releaseAttachments(submittedAttachments)
@@ -167,10 +171,13 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
     await execute(request, false, submittedAttachments)
   }
   useEffect(() => {
-    if (!contextAvailable || unknownReceiptBlocked || runActive || submitting || pollError || submissionInFlight.current) return
+    // D1: a held draft is a message the host has not receipted yet, not a queue entry waiting for a
+    // free session. It goes out immediately with `mode: 'queue'`, busy or not, so nothing here waits on
+    // `runActive` — that wait is the host's, and it is the one every client can see.
+    if (!contextAvailable || unknownReceiptBlocked || submitting || pollError || submissionInFlight.current) return
     const next = queueStore.claim(queueKey, editingMessageId ?? undefined)
     if (next) void execute(next.submission, true)
-  }, [queue, contextAvailable, unknownReceiptBlocked, runActive, submitting, pollError, queueKey, editingMessageId])
+  }, [queue, contextAvailable, unknownReceiptBlocked, submitting, pollError, queueKey, editingMessageId])
 
   useEffect(() => {
     if (!editingMessageId) return

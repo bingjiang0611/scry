@@ -69,7 +69,7 @@ Scry 不只是聊天外壳，也不是安全沙箱。它把本机 Agent 的运�
 - `src/renderer/`：桌面端现有实现；涉及文案优先复用 `src/renderer/constants/copy.ts` 与 `src/shared/constants/copy.ts`。
 - `apps/ios/README.md`、`apps/ios/ScryRemote/`：原生配套端的实现、合同与验证记录。ScryRemoteG0 是隔离验证应用，不是产品。
 - `build/icon.png`：现有桌面应用图标。
-- `src/shared/turn-record.ts`、`packages/turn-recorder-cli/README.md`：轮次记录合同与独立 CLI 边界。
+- `src/shared/turn-record.ts` 与独立仓库 `bingjiang0611/scry-turn-recorder`：轮次记录合同与独立 CLI 边界。
 
 这些材料是产品与实现依据，不是客户背书或效果基准。本次未建立用户规模、提效比例、客户评价或公开部署的证据，不得补写此类宣称。
 

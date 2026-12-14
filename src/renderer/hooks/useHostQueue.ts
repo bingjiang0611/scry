@@ -146,6 +146,7 @@ export function useRestartContinue(session: {
 export function useSessionHostQueueWithRelease(session: {
   sessionId: string | null
   providerId?: string | null
+  agentProfileId?: string | null
   cwd?: string | null
 }, refreshKey: string | number | undefined = 0): {
   state: HostQueueState
@@ -161,7 +162,7 @@ export function useSessionHostQueueWithRelease(session: {
 }
 
 /** The wiring the App needs: the queue for whatever session is on screen. */
-export function useSessionHostQueue(session: { sessionId: string | null; providerId?: string | null; cwd?: string | null }, refreshKey: string | number = 0): HostQueueState {
+export function useSessionHostQueue(session: { sessionId: string | null; providerId?: string | null; agentProfileId?: string | null; cwd?: string | null }, refreshKey: string | number = 0): HostQueueState {
   const request = hostQueueRequestFor(session)
   return useHostQueue(request, refreshKey)
 }

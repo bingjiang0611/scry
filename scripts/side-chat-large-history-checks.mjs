@@ -99,7 +99,7 @@ export async function exerciseSideChatLargeHistory({ cdp, evaluate, check, ipcCo
     if (plan.continuation.kind === 'blocked') throw new Error(plan.continuation.reason)
     await window.scry.conversations.send({ ...target, conversationId: id, expectedRevision: plan.revision,
       expectedContinuationKey: plan.target.continuationKey, commandId: crypto.randomUUID(),
-      prompt: 'large history first send', selectedItems: plan.missingItems.map(item => item.ref), confirmFresh: true })
+      prompt: 'large history first send', selectedItems: plan.missingItems.map(item => item.ref) })
     return { missingItems: plan.missingItems.length, continuationItems: plan.continuation.missingItems.length }
   })()`)
   check(planShape.missingItems > 0 && planShape.missingItems <= 400 &&

@@ -6,6 +6,7 @@ import {
   type AgentPermissionMode
 } from '../../shared/runtime'
 import { unsupportedPermissionMode } from './run-controls'
+import { providerKeepsSessionRules } from './session-capabilities'
 import { unwrap } from './opencode-errors'
 import { record } from './opencode-records'
 import type { ProviderRunRequest } from './types'
@@ -48,7 +49,8 @@ export async function handleOpenCodePermission(
     'OpenCode 权限',
     `是否允许 ${operation}？`,
     patterns || 'OpenCode 请求执行此操作',
-    true,
+    // A2: OpenCode's `always` lives in the server process; Scry cannot re-send it after a restart.
+    providerKeepsSessionRules('opencode'),
     `opencode:${String(event.type)}`
   )
   const response = request.requestUserInput

@@ -15,6 +15,16 @@ export const MCP_LIVE_CHECK_CANCEL: Record<ProviderId, { cancellable: true } | {
   antigravity: { cancellable: false, reason: 'Antigravity 的 MCP 运行状态仅读取配置快照，不单独发起探活' }
 }
 
+export const PROVIDER_REWIND_SUPPORT: Record<ProviderId, boolean> = {
+  codex: true,
+  opencode: false,
+  qoder: false,
+  antigravity: false,
+  pi: false,
+  claude: false
+}
+export const REWIND_UNSUPPORTED_PROVIDER = '该 Provider 不支持原生回退，倒回对话不会丢弃它仍会回答的轮次'
+
 export const MCP_CHECK_CANCELLED = '已取消检测；没有取得 MCP 运行状态'
 export type CapabilityMode = 'manage' | 'read' | 'none'
 export type CapabilityState = 'ready' | 'degraded' | 'unknown' | 'unsupported'

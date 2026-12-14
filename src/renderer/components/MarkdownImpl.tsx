@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -6,7 +6,9 @@ import { canOpenWorkspaceFileExternally } from '@shared/workspace'
 import { remarkWorkspaceFileDirectories, resolveWorkspaceFileTargets, type WorkspaceFileTarget } from '../workspace-links'
 import { Icon } from './primitives/Icon'
 import { Menu, MenuItem } from './primitives/Menu'
+import { OverlayPortal } from './OverlayPortal'
 import { useMenuDismiss } from './picker-state'
+import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { createIncrementalMarkdownPlugin } from '../markdown-incremental'
 import { ChineseHeadingText, TypographyText, hasChineseText, isChineseProse } from '../typography'
 
@@ -22,6 +24,22 @@ function safeExternalHref(href: string | undefined): string | undefined {
 
 function safeImageSrc(src: string | undefined): string | undefined {
   return src?.startsWith('data:image/') || src?.startsWith('blob:') ? src : undefined
+}
+
+// 已经解码过的内联图片尺寸，按 src 记住。一次会话里同一张图会被反复重渲染（流式输出、
+// 虚拟滚动回滚）；记住尺寸后，重新挂载时按同样大小预留，不会从零高度再长一次。
+const imageSizeCache = new Map<string, { width: number, height: number }>()
+
+function MarkdownImage({ src, alt }: { src: string, alt: string }) {
+  const [size, setSize] = useState(() => imageSizeCache.get(src))
+  const remember = (event: SyntheticEvent<HTMLImageElement>): void => {
+    const image = event.currentTarget
+    if (!image.naturalWidth || !image.naturalHeight) return
+    const next = { width: image.naturalWidth, height: image.naturalHeight }
+    imageSizeCache.set(src, next)
+    setSize(current => current && current.width === next.width && current.height === next.height ? current : next)
+  }
+  return <img src={src} alt={alt} width={size?.width} height={size?.height} loading="lazy" decoding="async" onLoad={remember} />
 }
 
 function linkedCodeText(node: unknown): string | null {
@@ -118,7 +136,8 @@ function WorkspaceFileChoices({ targets, reference, onOpen, children }: {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const menu = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDivElement | null>(null)
+  const position = useOverlayPosition({ open, anchor: trigger.current, capHeight: true })
   useMenuDismiss({ open, close: () => setOpen(false), rootRef: root, triggerRef: trigger, menuRef: menu })
   const label = `${reference} · 打开匹配的文件`
     return <span className="md-file-choices" ref={root}>
@@ -126,15 +145,18 @@ function WorkspaceFileChoices({ targets, reference, onOpen, children }: {
         ref={trigger} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         {children}<Icon name="chevronDown" />
       </button>
-      {open && <Menu ref={menu} className="md-file-choice-menu" label={label} onBlur={event => {
-        if (!root.current?.contains(event.relatedTarget)) setOpen(false)
-      }}>
-        {targets.map((target, index) => (
-          <MenuItem key={index} onClick={() => { setOpen(false); trigger.current?.focus(); onOpen(target) }}>
-            {target.path.startsWith('/') ? target.path : `${target.cwd}/${target.path}`}
-          </MenuItem>
-        ))}
-      </Menu>}
+      {open && <OverlayPortal>
+        <Menu ref={(node) => { menu.current = node; position.setFloating(node) }} className="md-file-choice-menu"
+          style={{ ...position.floatingStyles, transformOrigin: 'top left' }} label={label} onBlur={event => {
+            if (!root.current?.contains(event.relatedTarget) && !menu.current?.contains(event.relatedTarget as Node | null)) setOpen(false)
+          }}>
+          {targets.map((target, index) => (
+            <MenuItem key={index} onClick={() => { setOpen(false); trigger.current?.focus(); onOpen(target) }}>
+              {target.path.startsWith('/') ? target.path : `${target.cwd}/${target.path}`}
+            </MenuItem>
+          ))}
+        </Menu>
+      </OverlayPortal>}
     </span>
 }
 
@@ -193,7 +215,7 @@ const baseComponents: Components = {
     // 一次性解码所有历史图片阻塞主线程。
     const safe = safeImageSrc(typeof src === 'string' ? src : undefined)
     return safe
-      ? <img src={safe} alt={alt ?? ''} loading="lazy" decoding="async" />
+      ? <MarkdownImage src={safe} alt={alt ?? ''} />
       : <span role="img" aria-label={alt ? `已阻止远程图片：${alt}` : '已阻止远程图片'}>[远程图片已阻止]</span>
   },
   table: ({ node: _node, children, ...props }) => (

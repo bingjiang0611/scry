@@ -54,7 +54,7 @@ export function PendingSubmissionDialog({ pending, state, onClose }: {
                 <button type="button" className="user-attachment" data-pending-content-image={attachment.name}
                   onClick={() => setPreview(attachment)} title={attachment.name}
                   aria-haspopup="dialog" aria-expanded={preview === attachment}>
-                  <img src={attachmentSrc(attachment)} alt={attachment.name} loading="lazy" decoding="async" />
+                  <img src={attachmentSrc(attachment)} alt={attachment.name} width={attachment.width} height={attachment.height} loading="lazy" decoding="async" />
                 </button>
                 <figcaption title={attachment.name}>{attachment.name}</figcaption>
               </figure>)}

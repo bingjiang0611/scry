@@ -202,6 +202,7 @@ extension RemoteRunStore {
     historyProgress = nil; historyRefreshError = nil; historyStorageNotice = nil
     lifecycle = .unknown; output = []; seenOutputSequences = []; prompt = nil; sentAttachments = []
     runId = nil; submitError = nil; truncated = false; resultSummary = nil
+    queuedSendNotice = nil; queuedSendNoticeIdentity = nil
     liveExternalSessionId = nil; liveHostRunId = nil; activeSessionIdentity = nil
     observationInterrupted = false; observationReconnecting = false; stopRequesting = false; stopRequested = false; stopError = nil; terminalDrainCompleted = false
     pendingQuestions = []; pendingQuestionAnswerId = nil; questionAnswering = false; questionError = nil

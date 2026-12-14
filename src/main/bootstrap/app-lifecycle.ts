@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron'
+import { app, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveRendererEntryUrl } from '../renderer-security'
@@ -74,13 +74,16 @@ export function initializeAppEnvironment(__dirname: string, getWindow: () => Bro
 }
 
 export function registerAppLifecycle({
-  primaryInstance, useDevelopmentRenderer, dockBadge, createWindow, traceOutput, runs,
+  closeEditors,
+  primaryInstance, useDevelopmentRenderer, dockBadge, createWindow, getWindow, traceOutput, runs,
   requireDesktopRemoteClient, beginShutdown, getDesktopRemoteClient, runStopLifecycle, runTraces
 }: {
+  closeEditors: () => Promise<void>
   primaryInstance: boolean
   useDevelopmentRenderer: boolean
   dockBadge: DockBadgeState
   createWindow: () => void
+  getWindow: () => BrowserWindow | null
   traceOutput: TraceOutputBridge
   runs: RunRegistry<ActiveRun, RunControl>
   requireDesktopRemoteClient: () => DesktopRemoteClient
@@ -130,7 +133,7 @@ export function registerAppLifecycle({
     startupPerf.mark('recovery_owned_by_daemon')
     startupPerf.finish()
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      if (!getWindow()) createWindow()
     })
   })
 
@@ -152,7 +155,7 @@ export function registerAppLifecycle({
     runTraces.close()
     performanceResourceMonitor?.stop()
     performanceResourceMonitor = null
-    const cleanup = Promise.all([terminalCleanup, remoteCleanup]).then(() => stopPerformanceRecording())
+    const cleanup = Promise.all([terminalCleanup, remoteCleanup, closeEditors()]).then(() => stopPerformanceRecording())
     void enforceShutdownDeadline(cleanup, [], () => undefined).finally(() => {
       quitCleanupFinished = true
       app.quit()

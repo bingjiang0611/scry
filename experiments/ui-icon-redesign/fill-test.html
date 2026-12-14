@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;padding:20px;background:#151515;color:#f1f1ef;font:12px system-ui}
+p{margin:0 0 6px;color:#b5b5af}
+.w{display:flex;gap:24px;align-items:center;margin-bottom:18px}
+/* same declaration the app has in styles-theme-shell.css */
+svg.ico{stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+</style></head><body>
+<p>solid stop: element fill attr vs svg-level CSS fill:none</p>
+<div class="w">
+<svg class="ico" style="width:14px;height:14px" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg>
+<svg class="ico" style="width:56px;height:56px" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg>
+<svg class="ico" style="width:56px;height:56px" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
+</div>
+<p>control: same rect with no fill attr (should be outline only)</p>
+<div class="w">
+<svg class="ico" style="width:56px;height:56px" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3"/></svg>
+</div>
+</body></html>

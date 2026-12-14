@@ -16,6 +16,8 @@
 .diff-scope-trigger .ico { width: 14px; height: 14px; flex-shrink: 0; color: var(--muted); }
 .diff-scope-menu {
   position: fixed;
+  width: 240px;
+  max-width: calc(100vw - var(--space-8));
   z-index: var(--layer-dropdown);
   box-sizing: border-box;
   display: flex;

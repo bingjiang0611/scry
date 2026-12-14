@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { ConversationStore } from '../main/conversation-store'
+import { sideChatSnapshotRunId } from '../shared/conversation'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { recordSessionLineage } from './orchestration-lineage'
 import { sideChatLineageInput } from './orchestration-side-chat-lineage'
@@ -103,15 +105,73 @@ describe('D3: side chat lineage is attached when the session first exists', () =
         parentSessionKeyOf: (id) => handle.getSessionByConversation(id)?.sessionKey
       })
       expect(recordSessionLineage(handle, input!, 10)).toEqual({ status: 'recorded' })
-      expect(handle.getSession('native-child')).toMatchObject({
+      expect(handle.getSession(input!.sessionKey)).toMatchObject({
         parentSessionKey: 'native-parent',
         rootSessionKey: 'native-parent',
         lineage: { kind: 'side_chat', source: { sessionKey: 'native-parent' } }
       })
       // Re-recording the same edge is a duplicate, not a second row.
       expect(recordSessionLineage(handle, input!, 11)).toEqual({ status: 'recorded' })
-      expect(handle.getSession('native-child')?.lineage).toEqual({ kind: 'side_chat', source: { sessionKey: 'native-parent' } })
+      expect(handle.getSession(input!.sessionKey)?.lineage).toEqual({ kind: 'side_chat', source: { sessionKey: 'native-parent' } })
     } finally { handle.close() }
+  })
+
+  it('keeps projected lineage consistent with the persisted conversation file', async () => {
+    const userData = mkdtempSync(join(tmpdir(), 'scry-lineage-file-'))
+    dirs.push(userData)
+    const cwd = join(userData, 'workspace')
+    mkdirSync(cwd)
+    const store = new ConversationStore(userData)
+    const conversationId = '11111111-1111-4111-8111-111111111111'
+    const snapshotId = '22222222-2222-4222-8222-222222222222'
+    const conversation = store.checked({
+      version: 1,
+      id: conversationId,
+      cwd,
+      revision: 0,
+      bindings: [{
+        id: '33333333-3333-4333-8333-333333333333', providerId: 'pi', agentProfileId: 'p1',
+        continuationKey: 'k1', nativeSessionId: 'native-file-child'
+      }],
+      turns: [],
+      sideChat: {
+        source: { kind: 'native-session', providerId: 'pi', agentProfileId: 'p1', cwd, nativeSessionId: 'native-file-parent' },
+        parentTitleAtCapture: 'parent',
+        initialTarget: { providerId: 'pi', agentProfileId: 'p1' },
+        snapshot: {
+          id: snapshotId,
+          prefixFingerprint: 'a'.repeat(64),
+          throughOrdinal: 1,
+          throughRunId: 'run-parent',
+          capturedAt: 1,
+          content: { storage: 'recorder-content-v1', sha256: 'b'.repeat(64), bytes: 2, encoding: 'json' },
+          items: [{
+            ref: { runId: sideChatSnapshotRunId(snapshotId, 0), itemId: 'user', contentHash: 'c'.repeat(64) },
+            sourceOrdinal: 1,
+            providerId: 'pi',
+            role: 'user'
+          }]
+        },
+        commandId: 'side-chat-file',
+        intentHash: 'd'.repeat(64)
+      }
+    })
+    await store.persist(conversation, true)
+    const fromFile = await new ConversationStore(userData).required(conversation.id)
+    const input = sideChatLineageInput(fromFile, 'native-file-child', { parentSessionKeyOf: () => undefined })!
+    const handle = EventSink.open({ userDataDir: userData })
+    try {
+      expect(recordSessionLineage(handle, input, 10)).toEqual({ status: 'recorded' })
+      expect(handle.getSession(input.sessionKey)).toMatchObject({
+        conversationId: fromFile.id,
+        parentSessionKey: fromFile.sideChat?.source.kind === 'native-session'
+          ? fromFile.sideChat.source.nativeSessionId
+          : undefined,
+        lineage: { kind: 'side_chat', source: { sessionKey: 'native-file-parent' } }
+      })
+    } finally {
+      handle.close()
+    }
   })
 
   it('finds a parent session by conversation', () => {

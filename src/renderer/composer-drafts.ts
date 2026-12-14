@@ -25,6 +25,9 @@ export interface ComposerDraftAttachment extends AgentInputAttachment {
 export async function fileToDraftAttachment(file: File, index = 0): Promise<ComposerDraftAttachment | null> {
   if (!isSupportedImageMimeType(file.type)) return null
   const bytes = new Uint8Array(await file.arrayBuffer())
+  // 粘贴时就把像素尺寸记在附件上：消息里的图片按同样大小预留位置，解码完成时不会再顶开
+  // 后面的文字。量不出来（解码失败）就不写，不留猜测的值。
+  const measured = await imagePixelSize(file)
   return {
     id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${index}`,
     kind: 'image',
@@ -32,7 +35,20 @@ export async function fileToDraftAttachment(file: File, index = 0): Promise<Comp
     mimeType: file.type,
     dataBase64: bytesToBase64(bytes),
     size: file.size,
+    ...(measured ?? {}),
     previewUrl: URL.createObjectURL(file)
+  }
+}
+
+async function imagePixelSize(file: File): Promise<{ width: number, height: number } | null> {
+  if (typeof createImageBitmap !== 'function') return null
+  try {
+    const bitmap = await createImageBitmap(file)
+    const size = { width: bitmap.width, height: bitmap.height }
+    bitmap.close()
+    return size.width > 0 && size.height > 0 ? size : null
+  } catch {
+    return null
   }
 }
 

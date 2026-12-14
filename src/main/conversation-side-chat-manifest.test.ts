@@ -3,14 +3,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { readRecorderContent } from '../core/turn-recorder/content-store'
+import { readRecorderContent } from '../shared/turn-capture/content-store'
 import { sideChatSnapshotRunId } from '../shared/conversation'
 import { MANIFEST_FANOUT, MANIFEST_NODE_BYTES, type ManifestRef } from './content-manifest'
 import {
-  SIDE_CHAT_PART_BYTES, SideChatSnapshotWriter, assertSideChatSnapshotDescriptor,
-  readSideChatManifestItem, readSideChatManifestItems, readSideChatMessagePage,
-  type SideChatSnapshotDescriptor
+  SIDE_CHAT_PART_BYTES, SideChatSnapshotWriter,
+  readSideChatManifestItem, readSideChatManifestItems, readSideChatMessagePage
 } from './conversation-side-chat-manifest'
+import { assertSideChatSnapshotDescriptor, type SideChatSnapshotDescriptor } from './conversation-side-chat-schema'
 
 const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const snapshotId = '11111111-1111-4111-8111-111111111111'

@@ -184,7 +184,7 @@ export function sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath
           if (preview.continuation.kind === 'blocked') throw new Error('seed blocked: ' + preview.continuation.reason)
           await window.scry.conversations.send({ ...target, conversationId: id,
             expectedRevision: preview.revision, expectedContinuationKey: preview.target.continuationKey,
-            commandId: crypto.randomUUID(), prompt, selectedItems: preview.missingItems.map(item => item.ref), confirmFresh: true })
+            commandId: crypto.randomUUID(), prompt, selectedItems: preview.missingItems.map(item => item.ref) })
           let settled = false
           for (let attempt = 0; attempt < 300; attempt += 1) {
             const summary = (await window.scry.conversations.read(id)).summary
@@ -245,7 +245,7 @@ export function sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath
     const historyAction = chooserShown
       ? `[...document.querySelectorAll('${SIDE_CHAT_SURFACE} .surface-chooser-footer button')]
         .find(node => node.textContent.trim() === '历史侧边会话')`
-      : `[...document.querySelectorAll('#right-surface-pane .surface-menu [role="menuitem"]')]
+      : `[...document.querySelectorAll('.surface-menu [role="menuitem"]')]
         .find(node => node.textContent.trim() === '历史侧边会话')`
     // The chooser card states the scope this panel would create in; its own text is the
     // only honest proof of what the history action will ask the host for.
@@ -253,7 +253,7 @@ export function sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath
       return entry ? { text: entry.textContent, title: entry.getAttribute('title'), disabled: entry.disabled } : null })()`)
     if (!chooserShown) {
       await click(`${SIDE_CHAT_SURFACE} button[aria-label="添加 Surface"]`)
-      await wait(`document.querySelector('#right-surface-pane .surface-menu') != null`, 5000)
+      await wait(`document.querySelector('.surface-menu') != null`, 5000)
     }
     // The action stays disabled while the chooser loads; a click on it would be
     // a silent no-op, so the real enabled state is the precondition.

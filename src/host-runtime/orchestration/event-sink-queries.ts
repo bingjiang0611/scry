@@ -7,6 +7,7 @@ import type {
   OrchestrationEventRow,
   OutboxEffectRow,
   RunProjectionRow,
+  SessionMessageGrantRow,
   SessionProjectionRow,
   TurnProjectionRow
 } from './types'
@@ -89,8 +90,43 @@ export function listAllOutboxRaw(db: Database.Database): OutboxEffectRow[] {
   return rows.map(mapOutboxRow)
 }
 
+/** G6: the runs a rewind discards: this session from the target's intent sequence on. */
+export function listSessionRunsAfterRaw(stmts: EventSinkStatements, sessionKey: string, intentSeq: number): RunProjectionRow[] {
+  const rows = stmts.listSessionRunsAfter.all(sessionKey, intentSeq) as Array<Record<string, unknown>>
+  return rows.map(mapRunRow)
+}
+
 /** D1: the session's queued runs in release order: held ones last, then by position. */
 export function listQueuedRunsRaw(stmts: EventSinkStatements, sessionKey: string): RunProjectionRow[] {
   const rows = stmts.listQueuedRuns.all(sessionKey) as Array<Record<string, unknown>>
   return rows.map(mapRunRow)
+}
+
+function mapGrantRow(row: Record<string, unknown>): SessionMessageGrantRow {
+  return {
+    grantId: String(row.grant_id),
+    callerSessionKey: String(row.caller_session_key),
+    targetSessionKey: String(row.target_session_key),
+    createdAt: Number(row.created_at),
+    revokedAt: row.revoked_at === null || row.revoked_at === undefined ? null : Number(row.revoked_at)
+  }
+}
+
+export function readGrantRaw(stmts: EventSinkStatements, grantId: string): SessionMessageGrantRow | undefined {
+  const row = stmts.readGrant.get(grantId) as Record<string, unknown> | undefined
+  return row ? mapGrantRow(row) : undefined
+}
+
+export function findActiveGrantRaw(
+  stmts: EventSinkStatements,
+  callerSessionKey: string,
+  targetSessionKey: string
+): SessionMessageGrantRow | undefined {
+  const row = stmts.findActiveGrant.get(callerSessionKey, targetSessionKey) as Record<string, unknown> | undefined
+  return row ? mapGrantRow(row) : undefined
+}
+
+export function readLimitCountRaw(stmts: EventSinkStatements, kind: string, scopeKey: string, since: number): number {
+  const row = stmts.readLimitCount.get(kind, scopeKey, since) as { count?: number } | undefined
+  return Number(row?.count ?? 0)
 }

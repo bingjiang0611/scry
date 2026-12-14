@@ -31,6 +31,9 @@ vi.mock('./codex-app-server', () => ({
     failureForCurrentGeneration = appServer.failureForCurrentGeneration
     shutdown = appServer.shutdown
     pid = 123
+    private readonly loadedThreads = new Set<string>()
+    noteLoadedThread(threadId: string) { this.loadedThreads.add(threadId) }
+    hasLoadedThread(threadId: string) { return this.loadedThreads.has(threadId) }
     constructor(options: Record<string, unknown>) {
       appServer.options.push(options)
     }

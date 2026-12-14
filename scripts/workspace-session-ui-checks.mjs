@@ -12,7 +12,7 @@ import { assertPickerAnchored, assertNewWorktreeDefaults, assertCompactMenus } f
 import { wait, sendWorkspacePrompt } from './workspace-session-ui-run.mjs'
 import { selectDiffScope, exerciseTurnMenu } from './diff-inspector-ui.mjs'
 import { assertHooksIdle, installHookTraps } from './workspace-session-ui-hooks.mjs'
-import { providerInputs, appRunEvidence, assertNoAppRecorderRecords } from './workspace-session-ui-evidence.mjs'
+import { providerInputs, appRunEvidence } from './workspace-session-ui-evidence.mjs'
 import { openWorktreeSession } from './workspace-session-ui-open.mjs'
 
 const json = JSON.stringify
@@ -170,7 +170,6 @@ export async function exerciseWorkspaceSessions(context) {
     assert.deepEqual(readFileSync(join(workspace, 'remote-first.txt')), sourceDirt)
     assert.deepEqual(readFileSync(join(workspace, '.git/index')), sourceIndex)
     assert.equal(statSync(join(workspace, '.git/index')).mtimeMs, sourceMtime)
-    assertNoAppRecorderRecords(target)
     const firstRecord = await archive(target, created.run.runId)
     git(target, 'add', '--', 'remote-first.txt')
     git(target, 'commit', '-m', 'separate workspace from session baseline')
@@ -221,7 +220,6 @@ export async function exerciseWorkspaceSessions(context) {
     const reused = await send('desktop remote write three')
     assert.equal(reused.run.cwd, existingCanonical)
     assert.equal(git(workspace, 'worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 3)
-    assertNoAppRecorderRecords(existingCanonical)
     const reusedRecord = await archive(existingCanonical, reused.run.runId)
     await newDraft(realpathSync(secondWorkspace))
     if (!await evaluate(`Boolean(document.querySelector('button.pinned-summary-row'))`)) await click('[data-pinned-summary-toggle]')
@@ -243,7 +241,6 @@ export async function exerciseWorkspaceSessions(context) {
     const failed = await send('remote provider failure smoke', false, 'fixture_provider_failure')
     const failedRecord = await archive(failed.run.cwd, failed.run.runId)
     assert.equal(failedRecord.status, 'failed')
-    assertNoAppRecorderRecords(failed.run.cwd, workspace)
     assert.equal(git(failed.run.cwd, 'branch', '--show-current'), failedBranch)
     assert.ok(existsSync(failed.run.cwd), 'Provider failure must not delete the prepared worktree')
     await exerciseWorkspaceDiffBounds({ target, openWorkspace: openWorktree, click, evaluate, key, wait, screenshot, cdp })

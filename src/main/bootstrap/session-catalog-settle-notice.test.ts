@@ -68,7 +68,7 @@ async function fixture(): Promise<Fixture> {
 function send(conversationId: string, revision: number, commandId: string): ConversationSendRequest {
   return {
     conversationId, expectedRevision: revision, expectedContinuationKey: 'identity-a', commandId,
-    prompt: 'hello', providerId: 'codex', selectedItems: [], confirmFresh: true, permissionMode: 'default'
+    prompt: 'hello', providerId: 'codex', selectedItems: [], permissionMode: 'default'
   }
 }
 

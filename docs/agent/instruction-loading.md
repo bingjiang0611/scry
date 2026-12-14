@@ -8,6 +8,13 @@
 - **维护者 2026-11-15 明确确认**：本机不使用 Claude，不保留它的项目规则或技能副本。已移除根 `CLAUDE.md` 和 `.claude/skills/`；不再以恢复 Claude CLI 作为此次迁移的前置条件。
 - 代码示例、测试夹具、Provider 合同或历史记录中的 `CLAUDE.md` 不等于本仓库规则副本，不作机械改名。`.claude/company-context.local.md` 是既有私有资料路径，仍保持忽略，不随删除技能副本而公开。
 
+## Web tools
+
+新机器或更新依赖后，在仓库根用 Node.js 22.12+ 执行 `npm ci --include=dev`，再重新加载受信任项目的 Agent 会话。无需全局安装，无需启用 MCP 服务。
+
+- [Modern Web Guidance](../../.agents/skills/modern-web-guidance/SKILL.md)：查询 HTML、CSS 和 Web API 指南。
+- [Chrome DevTools CLI](../../.agents/skills/chrome-devtools-cli/SKILL.md)：按需调试隔离的测试页面。`chrome-devtools-mcp` 包提供 CLI；安装依赖不会启动浏览器或连接 Electron。
+
 ## 全局维护规则
 
 全局规则与用户技能同样以 `.agents` 为唯一来源。Pi/Codex 需要固定规则发现路径时可以保留符号链接，但不能另存正文。解析规则内的相对引用时以 canonical realpath 为准，不能以客户端入口别名为准。

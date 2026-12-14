@@ -18,10 +18,11 @@ export function restoreSessionTurns(
   page: OlderSessionPage | null | undefined,
   traceDeltas: TraceEvent[],
   lifecycleDeltas: RunLifecycleDelta[],
-  clearedRuns: Set<string>
+  clearedRuns: Set<string>,
+  followedRunId: string | null = null
 ): Turn[] {
   const snapshot = sessionTurnsWithActiveRun(sessionId, parsed, activeRun, page?.offset ?? 0)
-  if (!activeRun) return snapshot
+  if (!activeRun) return keepFollowedRun(previous, snapshot, followedRunId, clearedRuns)
   if (page?.projection) {
     const items = new Map(activeRun.items.map((item) => [item.id, item]))
     const fresh = traceDeltas.filter((item) => {
@@ -36,6 +37,18 @@ export function restoreSessionTurns(
     snapshot.map((turn) => (turn.runId === activeRun.runId ? merged : turn)),
     lifecycleDeltas
   )
+}
+
+// A history page is read before its active-run check, so a run that ends in between is in
+// neither: not yet archived, no longer active. The renderer already holds that run's live turn;
+// dropping it would leave only the trace that arrives afterwards, a turn with no prompt or reply.
+// Keep the followed run's local turn until a page carries it. A last page turn with the same
+// prompt may be that run archived under a provider id, so it is not duplicated.
+function keepFollowedRun(previous: Turn[], snapshot: Turn[], followedRunId: string | null, clearedRuns: Set<string>): Turn[] {
+  if (!followedRunId || clearedRuns.has(followedRunId) || snapshot.some((turn) => turn.runId === followedRunId)) return snapshot
+  const local = previous.find((turn) => turn.runId === followedRunId)
+  if (!local || snapshot.at(-1)?.userText === local.userText) return snapshot
+  return [...snapshot, local]
 }
 
 export async function readTerminalEvidence(turn: Turn): Promise<TraceEvent[]> {

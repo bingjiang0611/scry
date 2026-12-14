@@ -29,7 +29,7 @@ export async function runWorkbench({ driver }) {
   await wait('!document.querySelector(".app.right-panel-maximized")', 'remote columns restored before file checks')
   const addSurface = async (label) => {
     await click(remotePanel + ' button[aria-label="添加 Surface"]')
-    await click(remotePanel + ' [role=menuitem]', label)
+    await click('.surface-menu [role=menuitem]', label)
   }
   await addSurface('文件')
   await wait(`document.querySelector('${remotePanel} file-tree-container')?.shadowRoot.querySelector('[data-item-path="README.md"]') != null`, 'remote shared file tree loaded')

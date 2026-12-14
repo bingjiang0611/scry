@@ -76,6 +76,7 @@ export interface HostControllerFactoryDependencies {
   hasCatalogWarmPool?(providerId: string): boolean
   readHistoryTurnsPage?(query: import('./remote-gateway').RemoteHistoryTurnsPageQuery): Promise<import('./remote-gateway').RemoteHistoryTurnsPage>
   listHostAdminNotices?: HostControllerDependencies['listHostAdminNotices']
+  rewindThread?: HostControllerDependencies['rewindThread']
 }
 
 // The file stores require a pre-existing private (0700) directory; create it
@@ -157,7 +158,9 @@ export async function createHostController(deps: HostControllerFactoryDependenci
     ...(deps.readHistoryPreview ? { readHistoryPreview: deps.readHistoryPreview } : {}),
     ...(deps.readHistoryVersion ? { readHistoryVersion: deps.readHistoryVersion } : {}),
     ...(deps.readHistoryTurnsPage ? { readHistoryTurnsPage: deps.readHistoryTurnsPage } : {}),
-    ...(deps.listHostAdminNotices ? { listHostAdminNotices: deps.listHostAdminNotices } : {})  }
+    ...(deps.listHostAdminNotices ? { listHostAdminNotices: deps.listHostAdminNotices } : {}),
+    ...(deps.rewindThread ? { rewindThread: deps.rewindThread } : {})
+  }
 
   let controller: HostController
   try {

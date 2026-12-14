@@ -28,7 +28,7 @@ describe('owned session deletion', () => {
     expect(order.at(-1)).toBe('catalog')
     expect(order.indexOf('transcripts')).toBeLessThan(order.indexOf('database'))
     expect(order).toEqual(expect.arrayContaining(['attachments:run-archive', 'attachments:run-db']))
-    expect(result.retained).toContain('workspace .scry/ canonical turn evidence')
+    expect(result.retained).toContain('workspace files')
   })
 
   it('deletes the database turn outbox before other replayable projections', async () => {

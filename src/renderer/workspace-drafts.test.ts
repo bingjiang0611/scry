@@ -4,7 +4,6 @@ import type { WorkspaceStartSelection, WorkspaceStartStatus } from '@shared/work
 import type { ScRead } from '@shared/source-control'
 import { composerDraftKey, readComposerDrafts, writeComposerDrafts, type ComposerDraft } from './composer-drafts'
 import { consumeWorkspaceDraft, readWorkspaceDraft, startWithWorkspaceReceipt, workspaceForFirstSend, workspaceRunSession } from './workspace-drafts'
-import { migrateSessionPromptQueue, type QueuedPrompt } from './app-model'
 import { workspaceSendLabel } from './workspace-drafts'
 import { workspaceCopy } from './constants/workspace-copy'
 
@@ -88,17 +87,6 @@ describe('workspace draft intent and exact start receipts', () => {
     expect(workspaceSendLabel({ ...selection, intent: { kind: 'existingWorktree',
       repositoryId: prepared.repositoryId, expectedRevision: 'b'.repeat(64), worktreeId: prepared.worktreeId } })).toBe(workspaceCopy.reuseSend)
     expect(workspaceSendLabel()).toBeUndefined()
-  })
-
-  it('retargets queued follow-ups to the authoritative cwd without adding another preparation intent', () => {
-    const queued: QueuedPrompt = { messageId: 'message', text: 'follow up', attachments: [],
-      request: { cwd: '/source', providerId: 'claude', expectedExternalSessionId: null } }
-    const queues = migrateSessionPromptQueue(new Map([['source', [queued]]]), 'source', 'bound', {
-      runId: 'run-1', externalSessionId: 'native-1', cwd: prepared.cwd
-    })
-    expect(queues.has('source')).toBe(false)
-    expect(queues.get('bound')?.[0].request).toMatchObject({ cwd: prepared.cwd, expectedExternalSessionId: 'native-1' })
-    expect(queues.get('bound')?.[0].request.workspace).toBeUndefined()
   })
 
   it('resolves a late ACK by the exact run alias, never another session in the same cwd', async () => {

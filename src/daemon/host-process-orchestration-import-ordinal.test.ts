@@ -42,8 +42,7 @@ async function sendConversationTurn(
   host: Awaited<ReturnType<typeof createDaemonHostProcess>>,
   device: Awaited<ReturnType<typeof enrollLocal>>,
   conversationId: string,
-  prompt: string,
-  confirmFresh: boolean
+  prompt: string
 ): Promise<{ ledgerRunId: string; canonicalRunId: string; state: string }> {
   const preview = await call(host.channel.socketPath, host.service.caCertificatePEM, device.certPEM, device.keyPEM, {
     op: 'conversation',
@@ -61,8 +60,7 @@ async function sendConversationTurn(
         expectedContinuationKey: preview.result.target.continuationKey,
         commandId: randomUUID(),
         prompt,
-        selectedItems: [],
-        confirmFresh
+        selectedItems: []
       }
     ]
   })
@@ -259,7 +257,7 @@ describe('P4-1 B1: legacy sync import and deferred backfill resolve true H3 ordi
         const authority = host.orchestrationAuthority!
         const device = await enrollLocal(host.service)
 
-        const turn4 = await sendConversationTurn(host, device, conv.id, 'live turn 4 during backfill', true)
+        const turn4 = await sendConversationTurn(host, device, conv.id, 'live turn 4 during backfill')
         expect(turn4.state).toBe('settled')
         expect(authority.sink.getTurn(conv.id, 1)).toBeUndefined()
         expect(authority.sink.getTurn(conv.id, 4)?.runId).toBe(turn4.canonicalRunId)
@@ -269,7 +267,7 @@ describe('P4-1 B1: legacy sync import and deferred backfill resolve true H3 ordi
 
         expect(authority.sink.getSession(conv.id)?.lastRunId).toBe(turn4.canonicalRunId)
 
-        const turn5 = await sendConversationTurn(host, device, conv.id, 'live turn 5 after backfill', false)
+        const turn5 = await sendConversationTurn(host, device, conv.id, 'live turn 5 after backfill')
         expect(turn5.state).toBe('settled')
 
         expect(authority.sink.isWriteIndeterminate()).toBe(false)

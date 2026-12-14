@@ -30,6 +30,9 @@ export function installOverflowTitles(doc: Document): () => void {
     const scanDescendants = event.type === 'focusin' && eventElement?.matches(FOCUS_DESCENDANT_HOST) === true
     const element = ellipsisTarget(event.target, doc, doc.defaultView ?? window, scanDescendants)
     if (!element) return
+    // A component that owns its reveal (CutText, the sidebar hover card) must not also get
+    // a native title: two reveals for one cut text is worse than one.
+    if (element.closest('[data-tooltip="own"]')) return
     const text = element.textContent?.trim()
     if (!text) return
     const titleHost = scanDescendants && eventElement?.contains(element) ? eventElement : element

@@ -14,6 +14,9 @@ import { usageSessionRunIds, deleteUsageSessionRows } from '../usage-jsonl'
 import { attachmentSessionRunIds, deleteRunAttachments } from '../attachment-store'
 import { traceProgressSessionRunIds, deleteTraceTurnProgressArtifacts } from '../trace-turn-progress'
 import { deleteOwnedSessionData } from '../session-deletion'
+import { releaseProviderSessionInjection, releaseSessionInjection } from '../../daemon/mcp/injection-service'
+import { conversationAttentionKey } from '../../shared/session-attention'
+import { SessionPermissionRuleStore } from '../providers/session-permission-rules'
 import type { SideChatCascade } from './conversation-delete'
 import { createSessionSideChats } from './session-side-chats'
 import { createSessionMetadataOps, sessionRefFromRequest } from './session-lifecycle-metadata'
@@ -59,7 +62,8 @@ export interface SessionLifecycleDependencies {
     cwd: string
     change: { kind: 'rename'; title: string } | { kind: 'pin'; pinned: boolean } | { kind: 'archive'; archived: boolean }
     actor: string
-  }) => unknown
+    catalogSession?: import('../app-store').AppSession
+  }) => { status: 'recorded' | 'unavailable'; reason?: string } | Promise<{ status: 'recorded' | 'unavailable'; reason?: string }>
   warnSessionMetadata?: (message: string, error: unknown) => void
   publishDataUpdated: (event: AgentDataUpdated) => void
   publishDeleteProgress?: (progress: DeleteArchivedProgress) => void
@@ -74,8 +78,6 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
   const { getRuns, appSessionStore, conversationStore, contextAdmission, getStartupManagedRecovery, providerContextKey, providerSessionKey, deletingSessions, sessionDiffBaselines, sessionBaselineKey, recordingBlockedSessions, appUserDataDir, requestRunStop, prepareConversationDeletion, assertLegacyConversationWriteAllowed, sessionByContext, adoptingSessionKeys, dockBadge, publishDataUpdated, sideChatCascade } = deps
   const sessionSideChats = createSessionSideChats({ appSessionStore, sideChatCascade, notifyFailure: deps.notifyFailure })
   const { deleteNativeProjection } = deps
-  // R10: the catalog file is already written when the event is attempted, so a failed event is logged,
-  // queued and replayed instead of turning the user's change into a failed call.
   const metadataRecorder = createSessionMetadataRecorder({
     file: join(appUserDataDir, 'session-metadata-pending.json'),
     warn: deps.warnSessionMetadata,
@@ -91,10 +93,10 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
     getRuns: () => ({ activeStates: () => getRuns().activeStates() }),
     requestRunStop,
     dockBadge,
-    ...(deps.recordSessionMetadata ? { recordSessionMetadata: (input) => metadataRecorder.record(input) } : {})
+    ...(deps.recordSessionMetadata ? { recordSessionMetadata: deps.recordSessionMetadata } : {})
   })
 
-  // 删除一个历史会话。工作区 .scry/ 是独立 canonical evidence，明确保留。
+  // 删除一个历史会话。工作区里的文件不动。
   // confirm / notifyFailure 由调用方决定：单条删除各弹一次系统弹窗，批量删除只在批次首尾各弹一次。
   async function deleteOneSession(
     p: SessionDeletionRequest,
@@ -251,6 +253,17 @@ export function createSessionLifecycle(deps: SessionLifecycleDependencies) {
         if (sessionByContext.get(key) === externalSessionId) sessionByContext.delete(key)
         sessionDiffBaselines.discard(sessionBaselineKey(key, externalSessionId))
         recordingBlockedSessions.delete(deletionKey)
+        // A2: the session's accepted rules die with it, so a later session that reuses the key
+        // cannot inherit a permission the user granted to this one. Best effort: the deletion above
+        // already happened, so a busy lock must not turn it into a reported failure.
+        // W32-B: the Provider session's endpoint credential goes with it, and so does any 0600 file.
+        await releaseProviderSessionInjection(deletionKey).catch(() => 0)
+        if (options.conversationId) {
+          await releaseSessionInjection(conversationAttentionKey(options.conversationId)).catch(() => 0)
+        }
+        await SessionPermissionRuleStore.inUserData(appUserDataDir).clear(deletionKey).catch((error: unknown) => {
+          console.warn('[scry] session permission rules could not be cleared:', deletionKey, error)
+        })
         dockBadge.remove(deletionKey)
         publishDataUpdated({ runId: catalogRunId ?? externalSessionId, kind: 'session_deleted' })
         return result

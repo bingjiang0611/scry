@@ -1,5 +1,5 @@
 import type { ConversationArchiveRef, ConversationBinding, Conversation, ConversationItemRef, ConversationTarget } from '../shared/conversation'
-import type { HistoryReaderConnection } from './conversation-history-reader'
+import type { HistoryReaderConnection, HistoryReaderItem } from './conversation-history-reader'
 import type { PreparedAttachment } from './attachment-store'
 import type { ProviderHistoricalContext, ProviderInputReceipt } from './providers/types'
 import type { AgentStartRequest } from '../shared/runtime'
@@ -55,6 +55,12 @@ export type SideChatServiceDeps = Pick<ConversationServiceDeps,
 export interface ConversationTerminal {
   status: 'completed' | 'failed' | 'cancelled' | 'interrupted'
   receipt?: ProviderInputReceipt
+  /**
+   * The failure the run reported. It is not a receipt: a Provider that throws before it can claim
+   * or refuse the input leaves no acceptance evidence, and the settlement records this text as the
+   * reason the turn was not sent.
+   */
+  failureReason?: string
   finalItems: ConversationItemRef[]
   archive?: ConversationArchiveRef
 }
@@ -68,8 +74,16 @@ export interface ManagedConversationStart {
   runId: string
   target: ConversationTarget
   resumeSessionId: string | null
+  /**
+   * C4: this turn continues a conversation whose native session could not be resumed. The run
+   * records the fallback with what the new session was given, so the App can say so.
+   */
+  resumeFallback?: { fromNativeSessionId: string; handedItems: number; coveredThroughOrdinal: number }
   historicalContext?: ProviderHistoricalContext
   historyReader?: HistoryReaderConnection
+  /** Data form of the same frozen items; absent means the endpoint answers "no snapshot". */
+  historyItems?: HistoryReaderItem[]
+  historySnapshotId?: string
   historyBudget?: import('./providers/types').ProviderRunRequest['historyBudget']
   /** Main calls this after materializing native attachments, before dispatch. */
   prepareInput: (attachments: PreparedAttachment[]) => { prompt: string; inputTextHash: string }
@@ -87,6 +101,17 @@ export interface ConversationServiceDeps {
   readProjection?: ReadConversationProjection
   resolveContinuationKey: (context: { providerId: ProviderId; cwd: string; agentProfileId?: string }) => Promise<string>
   supportsHistoricalInput: (providerId: ProviderId) => boolean
+  /**
+   * F: how far a native session already received this conversation. Absent, or a reader that cannot
+   * answer, means "no cursor": the handoff hands over the whole visible history, as it did before.
+   */
+  handoffCursor?: (input: {
+    conversationId: string
+    providerId: string
+    agentProfileId?: string
+    cwd: string
+    nativeSessionId?: string
+  }) => Promise<number | null>
   supportsHistoryReader?: (providerId: ProviderId) => boolean
   startAppRun: (request: AgentStartRequest, options: { managedConversation: ManagedConversationStart }) => Promise<{ runId: string }>
   forkNative?: (request: { source: Conversation; binding: ConversationBinding; turn: Conversation['turns'][number]; permissionMode: AgentStartRequest['permissionMode']; beforeFork: () => Promise<void> }) => Promise<string>

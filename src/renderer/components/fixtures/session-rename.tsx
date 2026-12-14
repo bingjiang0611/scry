@@ -92,15 +92,24 @@ async function run(): Promise<void> {
   const ageBox = tip.querySelector('.session-hover-age')!.getBoundingClientRect()
   assert(ageBox.top >= titleBox.bottom, 'timestamp must not compete with the full title for width')
   assert(box.width <= 340 && box.height < 180, `long titles remain compact (${box.width} × ${box.height})`)
-  assert(box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, 'tooltip stays in viewport')
+  assert(box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, `tooltip stays in viewport ${JSON.stringify({ left: box.left, top: box.top, right: box.right, bottom: box.bottom, w: innerWidth, h: innerHeight })}`)
   row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: tip }))
   tip.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: row }))
   escape()
   await wait(() => !document.querySelector('[role="tooltip"]'))
   focusRow(row)
   await wait(() => !!document.querySelector('[role="tooltip"]'), 'keyboard focus after escape')
+  // Scrolling re-places the card instead of closing it; it closes once its row leaves the room.
+  const beforeScroll = document.querySelector('[role="tooltip"]')!.getBoundingClientRect().top
   document.querySelector('.sb-list')!.dispatchEvent(new Event('scroll'))
-  await wait(() => !document.querySelector('[role="tooltip"]'))
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  const afterScroll = document.querySelector('[role="tooltip"]')?.getBoundingClientRect().top
+  assert(afterScroll !== undefined, 'card survives a scroll that keeps its row in the room')
+  assert(Math.abs(afterScroll! - beforeScroll) <= 1, `card stays on its row while scrolling (${beforeScroll} → ${afterScroll})`)
+  row.style.transform = 'translateY(-2000px)'
+  document.querySelector('.sb-list')!.dispatchEvent(new Event('scroll'))
+  await wait(() => !document.querySelector('[role="tooltip"]'), 'hides once the row leaves the room')
+  row.style.transform = ''
   const pinnedRow = document.querySelector<HTMLButtonElement>('.sb-sess[data-provider="pi"]')!
   focusRow(pinnedRow)
   await wait(() => document.querySelector('[role="tooltip"]')?.textContent?.includes('置顶标题') === true)

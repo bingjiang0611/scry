@@ -10,7 +10,7 @@ export interface ToolContentRef {
 export type ContentRef = ToolContentRef
 
 export interface RecorderContentPageRequest {
-  source?: 'app-trace'
+  source: 'app-trace'
   ref: ContentRef
   offset?: number
   limit?: number

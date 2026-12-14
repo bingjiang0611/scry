@@ -75,7 +75,8 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
     applySelection,
     reportSelection
   } = deps
-  handleTrusted('agent:loadSession', async (_e, payload: ProviderContext, request?: SessionHistoryPageRequest) => {
+  handleTrusted('agent:loadSession', (_e, payload: ProviderContext, request?: SessionHistoryPageRequest) => load(payload, request, true))
+  async function load(payload: ProviderContext, request: SessionHistoryPageRequest | undefined, reread: boolean): Promise<SessionHistoryPage | { page: SessionHistoryPage; selection: SessionSelection } | null> {
     if (!payload.externalSessionId) return null
     const perf = new PerformanceTraceImpl('session_history.load', { provider: payload.providerId })
     getLoadSessionAbortController()?.abort(new Error('session history request superseded'))
@@ -106,7 +107,7 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
           providerId: payload.providerId, agentProfileId: payload.agentProfileId, cwd,
           externalSessionId: payload.externalSessionId
         }))
-        .map((run) => ({ done: run.done, settled: getRuns().get(run.runId)!.control.settled }))
+        .map((run) => ({ runId: run.runId, done: run.done, settled: getRuns().get(run.runId)!.control.settled }))
       const { archivePage, archived } = await readSessionArchive({
         userDataDir, cwd, sessionId: payload.externalSessionId, providerId: payload.providerId,
         agentProfileId: payload.agentProfileId, request, transcriptPath: fp, runs: matchingRuns, signal
@@ -366,6 +367,14 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
           providerId: payload.providerId, agentProfileId: payload.agentProfileId, cwd,
           externalSessionId: payload.externalSessionId
         }))
+        // Turns were read before this check: a run that ended in between is in neither. Read again once it is archived.
+        const ended = matchingRuns.filter((run) => !run.done && run.runId !== active?.runId && !result.turns.some((turn) => turn.runId === run.runId))
+        if (reread && ended.length) {
+          await Promise.all(ended.map((run) => run.settled))
+          perf.finish({ endedDuringRead: ended.length }, 'cancelled')
+          signal.throwIfAborted()
+          return load(payload, request, false)
+        }
         result.projection = { ...projection, activeRun: active ? deps.boundedActiveRun?.(active) ?? active : null }
       }
       perf.finish({ totalTurns: page.totalTurns, returnedTurns: result.turns.length })
@@ -377,7 +386,7 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
     } finally {
       perf.finish(undefined, 'unavailable')
     }
-  })
+  }
 
 
 }

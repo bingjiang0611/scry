@@ -6,6 +6,8 @@ import { projectSessionBinding } from './native-session-bindings'
 import { upsertSessionRow } from './projection-session-create'
 import type { OrchestrationEventRow } from './types'
 import { applyQueueEvent } from './projection-queue'
+import { applySessionMessageProjection } from './projection-session-messaging'
+import { ensureSessionForRun } from './projection-session-run'
 
 export {
   mapInteractionRow,
@@ -15,43 +17,10 @@ export {
   mapTurnRow
 } from './projection-mappers'
 
-function ensureSessionForRun(db: Database.Database, event: OrchestrationEventRow, p: Record<string, unknown>): void {
-  if (!event.sessionKey) return
-  const isHistorical = p.historicalBackfill === true
-  const histFlag = isHistorical ? 1 : 0
-  db.prepare(
-    `INSERT INTO orch_p_session (
-      session_key, provider, profile, cwd, ts, last_run_id, active_run_id, rev_seq, created_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(session_key) DO UPDATE SET
-      provider = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.provider, excluded.provider) ELSE COALESCE(excluded.provider, orch_p_session.provider) END,
-      profile = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.profile, excluded.profile) ELSE COALESCE(excluded.profile, orch_p_session.profile) END,
-      cwd = CASE WHEN ? = 1 THEN COALESCE(orch_p_session.cwd, excluded.cwd) ELSE COALESCE(excluded.cwd, orch_p_session.cwd) END,
-      ts = MAX(orch_p_session.ts, excluded.ts),
-      last_run_id = CASE WHEN ? = 1 AND orch_p_session.last_run_id IS NOT NULL AND excluded.ts <= orch_p_session.ts THEN orch_p_session.last_run_id ELSE excluded.last_run_id END,
-      active_run_id = CASE WHEN ? = 1 THEN orch_p_session.active_run_id ELSE excluded.active_run_id END,
-      rev_seq = excluded.rev_seq`
-  ).run(
-    event.sessionKey,
-    (p.provider as string | null) ?? null,
-    (p.profile as string | null) ?? null,
-    event.cwd,
-    event.at,
-    event.runId,
-    isHistorical ? null : event.runId,
-    event.seq,
-    event.actor,
-    histFlag,
-    histFlag,
-    histFlag,
-    histFlag,
-    histFlag
-  )
-}
-
 export function applyEventToProjection(db: Database.Database, event: OrchestrationEventRow): void {
   const p = event.payload
   if (p.redacted === true) return
+  if (applySessionMessageProjection(db, event)) return
   switch (event.type) {
     case 'run.intent_recorded': {
       db.prepare(
@@ -59,8 +28,8 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
           run_id, session_key, owner_actor, scope, origin, provider, profile, cwd,
           prompt_preview, lifecycle, stop_state, output_seq, intent_seq, body,
           settled_at, recovered_at, outcome, rev_seq, parent_run_id,
-          intent_command_id, intent_at, intent_detail_sha256
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)`
+          intent_command_id, intent_at, intent_detail_sha256, permission_mode, hop, grant_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', NULL, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         event.runId,
         event.sessionKey,
@@ -77,13 +46,21 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         (p.parentRunId as string | null) ?? null,
         event.commandId,
         event.at,
-        typeof p.intentDetailSha256 === 'string' ? p.intentDetailSha256 : null
+        typeof p.intentDetailSha256 === 'string' ? p.intentDetailSha256 : null,
+        typeof p.permissionMode === 'string' ? p.permissionMode : null,
+        // V24: the chain travels with the run, so attribution reads it instead of guessing.
+        typeof p.hop === 'number' && Number.isSafeInteger(p.hop) && p.hop >= 0 ? p.hop : 0,
+        typeof p.grantId === 'string' && p.grantId.length > 0 ? p.grantId : null
       )
       ensureSessionForRun(db, event, p)
       return
     }
 
     case 'run.queued':
+    case 'run.queue_edited':
+    case 'run.queue_steering':
+    case 'run.queue_steer_restored':
+    case 'run.queue_steer_unknown':
     case 'run.queue_held':
     case 'run.queue_released': {
       applyQueueEvent(db, event)
@@ -278,6 +255,14 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       return
     }
 
+    // G6: the turn stays in the audit record; the marker is what makes every reader skip it.
+    case 'turn.discarded': {
+      db.prepare(
+        `UPDATE orch_p_turn SET discarded_at = ?, rev_seq = ? WHERE run_id = ?`
+      ).run(Number(p.discardedAt ?? event.at), event.seq, String(p.runId ?? event.runId))
+      return
+    }
+
     case 'turn.delivery': {
       db.prepare(
         `UPDATE orch_p_turn
@@ -434,7 +419,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       )
       return
     case 'session.archived':
-      db.prepare('UPDATE orch_p_session SET archived_at = ?, rev_seq = ? WHERE session_key = ?').run(
+      db.prepare('UPDATE orch_p_session SET archived_at = ?, pinned_at = NULL, rev_seq = ? WHERE session_key = ?').run(
         event.at,
         event.seq,
         event.sessionKey
@@ -459,7 +444,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
       return
     case 'run.session_bound':
       if (event.runId) {
-        const sessionKey = p.attachNative === true ? event.sessionKey : null
+        const sessionKey = event.sessionKey
         const appRunId = typeof p.appRunId === 'string' ? p.appRunId : null
         if (sessionKey || appRunId) {
           db.prepare(`UPDATE orch_p_run SET session_key = COALESCE(?, session_key),
@@ -468,10 +453,31 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
           )
         }
         if (sessionKey) ensureSessionForRun(db, event, p)
+        if (sessionKey && p.attachNative === true && typeof p.nativeSessionId === 'string') {
+          db.prepare(
+            `UPDATE orch_p_session SET catalog = json_set(COALESCE(catalog, '{}'), '$.nativeSessionId', ?), rev_seq = ?
+             WHERE session_key = ? AND json_extract(catalog, '$.nativeSessionId') IS NULL`
+          ).run(p.nativeSessionId, event.seq, sessionKey)
+          projectSessionBinding(db, {
+            sessionKey, provider: typeof p.provider === 'string' ? p.provider : null,
+            profile: typeof p.profile === 'string' ? p.profile : null, cwd: event.cwd ?? null,
+            catalog: { nativeSessionId: p.nativeSessionId }, at: event.at
+          })
+        }
       }
       return
+    case 'run.content_gap': {
+      // A3: the run's content coverage is partial. Recorded here so the reader can tell, and so
+      // `run.finalized` cannot promote a run whose output was never captured to `exact`.
+      const reason = typeof p.reason === 'string' ? p.reason : 'output_capture_failed'
+      db.prepare('UPDATE orch_p_run SET content_gap_reason = ?, rev_seq = ? WHERE run_id = ?').run(
+        reason,
+        event.seq,
+        event.runId
+      )
+      return
+    }
     case 'run.provider_settled':
-    case 'run.content_gap':
     case 'effect.voided':
     case 'host.started':
       return

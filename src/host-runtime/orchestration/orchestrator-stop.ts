@@ -3,6 +3,7 @@ import {
   acceptDecision,
   makeEffect,
   makeEvent,
+  renumberedQueueEvents,
   stickyReject,
   type DecisionResult,
   type OrchestratorReadView
@@ -19,7 +20,9 @@ import type { PendingOrchestrationEvent, PendingOutboxEffect } from './types'
 export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.stop' }>, view: OrchestratorReadView): DecisionResult {
   const target = view.getRun(cmd.payload.runId)
   if (!target) return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
-  if (isTerminalRunLifecycle(target.lifecycle)) return stickyReject(cmd, 'illegal_transition', { writeReceipt: true })
+  if (isTerminalRunLifecycle(target.lifecycle)) {
+    return acceptDecision(cmd, [], [], { runId: target.runId, lifecycle: target.lifecycle })
+  }
   // R11: a run that never started has no process to stop. Cancelling it is the whole stop, and it
   // must not hold the session queue: the stop named one entry, not the queue behind it.
   const queuedStop = target.lifecycle === 'queued'
@@ -51,7 +54,7 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
         }
       }
     })
-    return acceptDecision(cmd, [stopEvent(0), cancelled], [], {
+    return acceptDecision(cmd, [stopEvent(0), cancelled, ...renumberedQueueEvents(cmd, target.runId, target.sessionKey, view, 2)], [], {
       runId: target.runId,
       lifecycle: 'cancelled',
       cascadedCount: 0
@@ -107,4 +110,41 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
     }
   }
   return acceptDecision(cmd, events, effects, { runId: target.runId, cascadedCount: events.length - 1 })
+}
+
+/**
+ * W32-A P2: the user's session-wide stop. It stops every non-terminal child run of the session, and
+ * each stop names the chain it belongs to so the host can escalate it to that chain's root.
+ */
+export function decideSessionStopSubtasks(
+  cmd: Extract<OrchestrationCommand, { type: 'session.stop_subtasks' }>,
+  view: OrchestratorReadView
+): DecisionResult {
+  const children = view.listNonTerminalChildRunsBySession(cmd.payload.sessionKey)
+  const events: PendingOrchestrationEvent[] = []
+  const effects: PendingOutboxEffect[] = []
+  for (const child of children) {
+    events.push(
+      makeEvent(cmd, events.length, {
+        type: 'run.stop_requested',
+        stream: `run:${child.runId}`,
+        sessionKey: child.sessionKey,
+        runId: child.runId,
+        cwd: child.cwd,
+        payload: { runId: child.runId, cascadeRoot: child.parentRunId ?? cmd.payload.sessionKey }
+      })
+    )
+    effects.push(
+      makeEffect(cmd, effects.length, {
+        kind: 'provider.run.stop',
+        runId: child.runId,
+        payload: { runId: child.runId },
+        state: 'pending'
+      })
+    )
+  }
+  return acceptDecision(cmd, events, effects, {
+    sessionKey: cmd.payload.sessionKey,
+    stoppedCount: events.length
+  })
 }

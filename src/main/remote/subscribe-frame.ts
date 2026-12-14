@@ -9,6 +9,8 @@ function text(value: unknown, maximum: number): value is string {
 }
 
 /** Shared by the network endpoint and execution target forwarding. */
+const DETAIL_CURSOR = /^d6:h?\d{1,15}$/
+
 export function parseSubscribeFrame(
   request: Record<string, unknown>,
   transport: 'local' | 'network' | 'desktop' | 'target'
@@ -30,8 +32,10 @@ export function parseSubscribeFrame(
     return undefined
   }
   // D6: continuing the detail page is only meaningful while reading detail, and the cursor is
-  // the engine's own opaque form, so an unparseable value is rejected instead of ignored.
-  if (detailCursor !== undefined && (typeof detailCursor !== 'string' || !/^d6:\d{1,15}$/.test(detailCursor) ||
+  // the engine's own opaque form, so an unparseable value is rejected instead of ignored. Both
+  // families are the engine's: `d6:<ordinal>` for the projection window and `d6:h<offset>` for a
+  // history page.
+  if (detailCursor !== undefined && (typeof detailCursor !== 'string' || !DETAIL_CURSOR.test(detailCursor) ||
       !views.includes('detail'))) return undefined
   if (trackedRunIds !== undefined && (views.length !== 1 || views[0] !== 'activeRuns' || waitMs !== 0 ||
       known !== undefined || sessionsCursor !== undefined || !Array.isArray(trackedRunIds) || trackedRunIds.length === 0 ||

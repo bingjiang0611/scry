@@ -85,9 +85,11 @@ export interface OrchestrationAuthorityHooks {
   ledgerIdForRun(runId: string): string
   /** B1: dispatch claims come from the durable outbox, not from in-memory bookkeeping. */
   outbox(): OrchestrationOutboxGate
+  /** B1: reads a durable external request body claimed from the outbox. */
+  readBody?(descriptor: { storage: 'inline' | 'external'; sha256: string; bytes: number; inline?: string }): string | undefined
   /** Authoritative async submit (durable >16 KiB body written BEFORE SQLite commit). */
   submitAsync(input: {
-    peerCertSHA256: string
+    peerCertSHA256?: string
     grantScope: 'local' | 'remote'
     scopedIntentId: string
     detail?: string
@@ -97,10 +99,11 @@ export interface OrchestrationAuthorityHooks {
   }, indexCommittedIntent: (ledgerRunId: string) => void): Promise<{ runId: string; status: 'recorded' | 'duplicate'; seq: number }>
   /** Authoritative sync submit (non-attachment path, durable >16 KiB body BEFORE commit). */
   submitSync(input: {
-    peerCertSHA256: string
+    peerCertSHA256?: string
     grantScope: 'local' | 'remote'
     scopedIntentId: string
     detail?: string
+    claimMode?: 'immediate' | 'queued'
     immediateDispatch?: OrchestrationImmediateDispatchChecks
   }): { runId: string; status: 'recorded' | 'duplicate'; seq: number }
   hasSubmitReceipt(peerCertSHA256: string, scopedIntentId: string): boolean

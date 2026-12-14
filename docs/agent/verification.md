@@ -196,7 +196,7 @@ npm run publish:cli:internal -- --promote --expected-sha256 <hex>              #
 
 前置条件：`npm run build:cli` 已经跑过（`dist` 缺失或陈旧时脚本拒绝发布），`check:cli-release`
 已在 CI 与本地各跑一次（脚本用 `--ignore-scripts`，不会再跑生命周期门禁），目标版本在 registry
-上尚不存在（`--force` 才允许重发同版本）。默认 `--registry https://registry.anpm.alibaba-inc.com/`，
+上尚不存在（`--force` 才允许重发同版本）。通过环境变量 `SCRY_INTERNAL_REGISTRY` 指定内部 npm 源，
 可用 `--registry` 覆盖。发布后必须回读 `npm view <包名>@<版本> version` 与 `dist-tags`。
 不要从陈旧 `dist` 手工 `npm publish`。
 

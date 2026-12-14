@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import * as io from '../shared/recorder/io'
+import * as io from '../shared/turn-capture/io'
 import { ConversationStore, type NativeSessionScope } from './conversation-store'
 import type { Conversation, ConversationTarget } from '../shared/conversation'
 

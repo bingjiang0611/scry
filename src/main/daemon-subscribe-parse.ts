@@ -25,6 +25,8 @@ export const KNOWN_SUBSCRIBE_EVENT_TYPES: ReadonlySet<string> = new Set([
   'run.intent_recorded',
   'run.admitted',
   'run.dispatched',
+  'run.queue_edited',
+  'run.steer_recorded',
   'run.session_bound',
   'run.stop_requested',
   'run.question_opened',

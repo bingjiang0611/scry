@@ -1,5 +1,6 @@
 import type { Evidence } from '../../shared/turn-record-contracts'
 import type { SessionCatalogMetadata } from '../../shared/orchestration-subscribe'
+import type { HostSteerEvidence } from '../../shared/host-queue'
 import type {
   BodyDescriptor,
   CommandReceiptRow,
@@ -19,6 +20,16 @@ import type {
 function parseJson<T>(raw: string | null): T | null {
   if (!raw) return null
   return JSON.parse(raw) as T
+}
+
+function mapSteerEvidence(raw: string | null): HostSteerEvidence | null {
+  const value = parseJson<HostSteerEvidence>(raw)
+  if (!value) return null
+  return {
+    status: value.status,
+    ...(value.messageId ? { messageId: value.messageId } : {}),
+    ...(value.message ? { message: value.message } : {})
+  }
 }
 
 export function mapSessionRow(row: Record<string, unknown>): SessionProjectionRow {
@@ -60,6 +71,7 @@ export function mapTurnRow(row: Record<string, unknown>): TurnProjectionRow {
     recoveredAt: row.recovered_at === null ? null : Number(row.recovered_at),
     contentRef: (row.content_ref as string | null) ?? null,
     evidence: parseJson<string[]>(row.evidence as string | null),
+    discardedAt: row.discarded_at === null || row.discarded_at === undefined ? null : Number(row.discarded_at),
     revSeq: Number(row.rev_seq),
     author: String(row.author) as TurnAuthor
   }
@@ -87,12 +99,19 @@ export function mapRunRow(row: Record<string, unknown>): RunProjectionRow {
     outcome: parseJson<Evidence<string>>(row.outcome as string | null),
     revSeq: Number(row.rev_seq),
     parentRunId: (row.parent_run_id as string | null) ?? null,
+    // A pre-V24 run has no chain columns; 0 / null is what it really is, not a guess.
+    hop: Number(row.hop ?? 0),
+    grantId: (row.grant_id as string | null) ?? null,
     ...(row.queue_position === null || row.queue_position === undefined
       ? {}
       : { queuePosition: Number(row.queue_position) }),
     ...(row.queue_held ? { queueHeld: true } : {}),
     checkpointRef: (row.checkpoint_ref as string | null) ?? null,
-    rolledBackAt: row.rolled_back_at === null || row.rolled_back_at === undefined ? null : Number(row.rolled_back_at)
+    rolledBackAt: row.rolled_back_at === null || row.rolled_back_at === undefined ? null : Number(row.rolled_back_at),
+    contentGapReason: (row.content_gap_reason as string | null) ?? null,
+    queueSteerState: (row.queue_steer_state as 'pending' | 'unknown' | null) ?? null,
+    queueSteerEvidence: mapSteerEvidence(row.queue_steer_evidence as string | null),
+    permissionMode: (row.permission_mode as RunProjectionRow['permissionMode']) ?? null
   }
 }
 

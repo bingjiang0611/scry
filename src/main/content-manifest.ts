@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isToolContentRef, type ToolContentRef } from '../shared/tool-content'
 import { MANIFEST_FANOUT, isManifestRef, type ManifestRef } from '../shared/content-manifest'
-import { readRecorderContent, writeRecorderContent } from '../shared/recorder/content-store'
+import { readRecorderContent, writeRecorderContent } from '../shared/turn-capture/content-store'
 
 /**
  * Content-addressed manifest tree: a bounded-fanout index over an unbounded item list.

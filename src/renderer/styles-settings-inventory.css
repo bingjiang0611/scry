@@ -33,6 +33,7 @@
 .settings-pane .settings-body {
   align-content: start;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .arch-head {
@@ -131,6 +132,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 0 16px 16px;
 }
 
