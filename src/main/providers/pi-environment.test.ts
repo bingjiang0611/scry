@@ -100,7 +100,7 @@ describe('Pi launcher environment', () => {
     })
   })
 
-  it('enables Node env-proxy support only for Rotom when a proxy is configured', async () => {
+  it('enables Node env-proxy support for every Pi launcher when a proxy is configured', async () => {
     await withNodes(async (cwd, path) => {
       const pi = { id: 'pi:default', label: 'Pi', executable: join(cwd, 'pi') }
       const rotom = { id: 'pi:rotom', label: 'Rotom', executable: join(cwd, 'rotom') }
@@ -114,7 +114,34 @@ describe('Pi launcher environment', () => {
         .toMatchObject({ NODE_USE_ENV_PROXY: '0' })
       expect(await piRpcEnvironment(rotom, base)).not.toHaveProperty('NODE_USE_ENV_PROXY')
       expect(await piRpcEnvironment(pi, { ...base, HTTPS_PROXY: 'http://127.0.0.1:10808' }))
-        .not.toHaveProperty('NODE_USE_ENV_PROXY')
+        .toMatchObject({ HTTPS_PROXY: 'http://127.0.0.1:10808', NODE_USE_ENV_PROXY: '1' })
+      expect(await piRpcEnvironment(pi, { ...base, HTTPS_PROXY: 'http://127.0.0.1:10808', NODE_USE_ENV_PROXY: '0' }))
+        .toMatchObject({ NODE_USE_ENV_PROXY: '0' })
+      expect(await piRpcEnvironment(pi, base)).not.toHaveProperty('NODE_USE_ENV_PROXY')
+    })
+  })
+
+  it('keeps loopback gateways reachable when Scry enables the env proxy itself', async () => {
+    await withNodes(async (cwd, path) => {
+      const pi = { id: 'pi:default', label: 'Pi', executable: join(cwd, 'pi') }
+      const base = { PATH: path, HOME: cwd, HTTPS_PROXY: 'http://127.0.0.1:10808' }
+
+      expect(await piRpcEnvironment(pi, base))
+        .toMatchObject({ NODE_USE_ENV_PROXY: '1', NO_PROXY: 'localhost,127.0.0.1,::1' })
+      expect(await piRpcEnvironment(pi, { ...base, NO_PROXY: 'example.com' }))
+        .toMatchObject({ NODE_USE_ENV_PROXY: '1', NO_PROXY: 'example.com,localhost,127.0.0.1,::1' })
+      expect(await piRpcEnvironment(pi, { ...base, no_proxy: 'example.com' }))
+        .toMatchObject({ NODE_USE_ENV_PROXY: '1', no_proxy: 'example.com,localhost,127.0.0.1,::1' })
+      expect(await piRpcEnvironment(pi, { ...base, NO_PROXY: 'example.com,localhost,127.0.0.1,::1' }))
+        .toMatchObject({ NO_PROXY: 'example.com,localhost,127.0.0.1,::1' })
+      expect(await piRpcEnvironment(pi, { ...base, NO_PROXY: 'localhost, 127.0.0.1 , ::1' }))
+        .toMatchObject({ NO_PROXY: 'localhost, 127.0.0.1 , ::1' })
+      expect(await piRpcEnvironment(pi, { ...base, NODE_USE_ENV_PROXY: '0' }))
+        .not.toHaveProperty('NO_PROXY')
+      expect(await piRpcEnvironment(pi, { ...base, NODE_USE_ENV_PROXY: '1', NO_PROXY: 'example.com' }))
+        .toMatchObject({ NO_PROXY: 'example.com' })
+      expect(await piRpcEnvironment(pi, { PATH: path, HOME: cwd }))
+        .not.toHaveProperty('NO_PROXY')
     })
   })
 

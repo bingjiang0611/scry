@@ -332,12 +332,39 @@ const PROXY_ENV_NAMES = [
   'HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'
 ] as const
 
-function enableRotomNodeEnvProxy(profile: PiAgentProfile, env: Record<string, string>): void {
-  if (!isRotomLauncher(profile) || Object.hasOwn(env, 'NODE_USE_ENV_PROXY')) return
+const LOOPBACK_NO_PROXY = ['localhost', '127.0.0.1', '::1'] as const
+
+function bypassEntries(value: string | undefined): string[] {
+  return (value ?? '').split(',').map((entry) => entry.trim()).filter(Boolean)
+}
+
+// Scry only opens the switch itself; a child that inherits a proxy but no bypass list would send
+// loopback gateway traffic (local model proxies) through the proxy and fail. Complete the bypass
+// list in the child's own environment instead of rewriting the user's shell configuration.
+function completeLoopbackBypass(env: Record<string, string>): void {
+  const covers = (list: string[], entry: string) =>
+    list.some((candidate) => candidate.toLowerCase() === entry)
+  const upper = bypassEntries(env.NO_PROXY)
+  const lower = bypassEntries(env.no_proxy)
+  const covered = LOOPBACK_NO_PROXY.every((entry) => covers(upper, entry) || covers(lower, entry))
+  if (covered) return
+  const key = upper.length > 0 ? 'NO_PROXY' : lower.length > 0 ? 'no_proxy' : 'NO_PROXY'
+  const existing = key === 'NO_PROXY' ? upper : lower
+  const known = new Set([...upper, ...lower].map((entry) => entry.toLowerCase()))
+  const missing = LOOPBACK_NO_PROXY.filter((entry) => !known.has(entry))
+  env[key] = [...existing, ...missing].join(',')
+}
+
+function enableNodeEnvProxy(env: Record<string, string>): void {
+  // An explicit value, including `0`, means the user already decided who listens to the proxy.
+  if (Object.hasOwn(env, 'NODE_USE_ENV_PROXY')) return
   // Node's built-in fetch/WebSocket stack does not consume HTTP(S)_PROXY merely because the
-  // variables exist. Rotom's OpenAI Codex transport falls back from WebSocket to fetch/SSE, so
-  // opt its Node >=24 runtime into the env-proxy dispatcher whenever a usable proxy is present.
-  if (PROXY_ENV_NAMES.some((name) => Boolean(env[name]?.trim()))) env.NODE_USE_ENV_PROXY = '1'
+  // variables exist. Every Pi launcher is a Node program whose OpenAI Codex transport falls back
+  // from WebSocket to fetch/SSE, so opt the runtime into the env-proxy dispatcher whenever a
+  // usable proxy is present.
+  if (!PROXY_ENV_NAMES.some((name) => Boolean(env[name]?.trim()))) return
+  env.NODE_USE_ENV_PROXY = '1'
+  completeLoopbackBypass(env)
 }
 
 export async function piRpcEnvironment(
@@ -351,7 +378,7 @@ export async function piRpcEnvironment(
   const configuredNode = rotom ? env.ROTOM_NODE : env.PI_AGENT_NODE
   const compatibleNode = configuredNode ?? await compatiblePiNode(env, rotom)
   pinPiLauncherNode(profile, env, compatibleNode)
-  enableRotomNodeEnvProxy(profile, env)
+  enableNodeEnvProxy(env)
   // P5-host-security §4.2: marks Pi Provider child processes so compliant Agents cannot run `scry-host approve`.
   env.SCRY_HOST_CHILD = 'run'
   return completePiEnvironment(profile, env)
