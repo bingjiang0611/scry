@@ -112,7 +112,7 @@ export interface SessionToolSource {
   readSession(query: SessionReadQuery): SessionReadPage | undefined
   /** One item, resolved from a `read` response's own `itemId`. */
   readItem(query: SessionItemQuery): SessionReadItemRow | undefined
-  readState(sessionKey: string): SessionWaitState | undefined
+  readState(sessionKey: string, callerSessionKey?: string): SessionWaitState | undefined
   /** Monotonic orchestration commit sequence the next read observes. */
   commitSeq(): number
   /** Resolves on the next orchestration commit, or when the budget/abort fires. Never polls. */

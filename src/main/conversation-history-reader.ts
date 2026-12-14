@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
 import { conversationItemKey, conversationItemRole, type ConversationItemRef } from '../shared/conversation'
-import type { HistoryMessage } from './conversation-history'
+import type { HistoryMessage } from './conversation-history-content'
 
 export const HISTORY_READER_SERVER = 'scry_history'
 export const HISTORY_READER_TOOL = 'scry_thread_read'

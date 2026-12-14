@@ -2,12 +2,14 @@ import type { ProviderId } from '../../shared/provider'
 import type { RuntimeProvider } from '../../shared/runtime'
 import type { ActiveRun } from '../../shared/trace'
 import type { PreparedAttachment } from '../attachment-store'
-import { persistTraceTurnCheckpoint } from '../trace-turn-progress'
+import { clearTraceTurnCheckpoint, persistTraceTurnCheckpoint } from '../trace-turn-progress'
 import { buildTraceArchiveTurn } from './archive'
 
 export interface LiveTurnCheckpointer {
+  arm(sessionId: string | undefined): void
   notify(sessionId: string | undefined): void
   stop(): Promise<void>
+  clear(ifSessionNot?: string): Promise<void>
 }
 
 export interface LiveTurnCheckpointerDeps {
@@ -30,9 +32,11 @@ export interface LiveTurnCheckpointerDeps {
  */
 export function createLiveTurnCheckpointer(deps: LiveTurnCheckpointerDeps): LiveTurnCheckpointer {
   const intervalMs = deps.intervalMs ?? 1000
+  let armed = false
   let stopped = false
   let hasWritten = false
   let hasWrittenContent = false
+  let writtenSessionId: string | undefined
   let pendingSessionId: string | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let chain: Promise<void> = Promise.resolve()
@@ -41,8 +45,10 @@ export function createLiveTurnCheckpointer(deps: LiveTurnCheckpointerDeps): Live
     deps.runState.items.some((item) => item.kind === 'model' || item.kind === 'tool')
 
   const writeSnapshot = (sessionId: string): void => {
-    if (stopped || !sessionId) return
+    if (!armed || stopped || !sessionId) return
+    const previousSessionId = writtenSessionId
     hasWritten = true
+    writtenSessionId = sessionId
     if (hasContent()) hasWrittenContent = true
     const { turn } = buildTraceArchiveTurn({
       cwd: deps.cwd,
@@ -60,6 +66,9 @@ export function createLiveTurnCheckpointer(deps: LiveTurnCheckpointerDeps): Live
     chain = chain
       .then(async () => {
         if (stopped) return
+        if (previousSessionId && previousSessionId !== sessionId) {
+          await clearTraceTurnCheckpoint(deps.userDataDir, deps.runId)
+        }
         await persistTraceTurnCheckpoint({
           userDataDir: deps.userDataDir,
           cwd: deps.cwd ?? '',
@@ -75,9 +84,9 @@ export function createLiveTurnCheckpointer(deps: LiveTurnCheckpointerDeps): Live
   }
 
   const notify = (sessionId: string | undefined): void => {
-    if (stopped || !sessionId) return
+    if (!armed || stopped || !sessionId) return
     pendingSessionId = sessionId
-    if (!hasWritten || (!hasWrittenContent && hasContent())) {
+    if (!hasWritten || (!hasWrittenContent && hasContent()) || (writtenSessionId && writtenSessionId !== sessionId)) {
       if (timer) {
         clearTimeout(timer)
         timer = undefined
@@ -88,10 +97,15 @@ export function createLiveTurnCheckpointer(deps: LiveTurnCheckpointerDeps): Live
     if (timer) return
     timer = setTimeout(() => {
       timer = undefined
-      if (stopped || !pendingSessionId) return
-      writeSnapshot(pendingSessionId)
+      if (pendingSessionId) writeSnapshot(pendingSessionId)
     }, intervalMs)
     timer.unref?.()
+  }
+
+  const arm = (sessionId: string | undefined): void => {
+    if (stopped || armed) return
+    armed = true
+    if (sessionId) notify(sessionId)
   }
 
   const stop = async (): Promise<void> => {
@@ -103,5 +117,16 @@ export function createLiveTurnCheckpointer(deps: LiveTurnCheckpointerDeps): Live
     await chain
   }
 
-  return { notify, stop }
+  const clear = async (ifSessionNot?: string): Promise<void> => {
+    await stop()
+    if (!hasWritten) return
+    if (ifSessionNot !== undefined && writtenSessionId === ifSessionNot) return
+    try {
+      await clearTraceTurnCheckpoint(deps.userDataDir, deps.runId)
+    } catch (error) {
+      console.warn('[scry] clear live trace turn checkpoint failed:', deps.runId, error)
+    }
+  }
+
+  return { arm, notify, stop, clear }
 }

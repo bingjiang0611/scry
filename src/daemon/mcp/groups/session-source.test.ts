@@ -218,19 +218,23 @@ describe('session tool source', () => {
     expect(source.readItem({ callerSessionKey: 'b', sessionKey: 'b', itemId: 'b:99', limit: 2000 })).toBeUndefined()
   })
 
-  it('reports the newest of the session and its active run as the wait sequence', () => {
+  it('reports the newest of the session and its active run as the wait sequence and enforces caller workspace frame', () => {
     const { db, commit } = fixture()
-    session(db, { sessionKey: 'b', ts: 1, revSeq: 5, activeRunId: 'run-1', pendingQuestions: 2 })
+    session(db, { sessionKey: 'a', cwd: '/repo/one', ts: 1, revSeq: 2 })
+    session(db, { sessionKey: 'b', cwd: '/repo/one', ts: 1, revSeq: 5, activeRunId: 'run-1', pendingQuestions: 2 })
+    session(db, { sessionKey: 'other', cwd: '/repo/two', ts: 1, revSeq: 9, activeRunId: 'run-2', pendingQuestions: 1 })
     run(db, { runId: 'run-1', sessionKey: 'b', revSeq: 12, lifecycle: 'dispatched' })
+    run(db, { runId: 'run-2', sessionKey: 'other', revSeq: 15, lifecycle: 'dispatched' })
     const source = createSessionToolSource({ db, commit })
-    expect(source.readState('b')).toMatchObject({
+    expect(source.readState('b', 'a')).toMatchObject({
       runId: 'run-1',
       state: 'dispatched',
       seq: 12,
       activeRunId: 'run-1',
       pendingQuestions: 2
     })
-    expect(source.readState('missing')).toBeUndefined()
+    expect(source.readState('other', 'a')).toBeUndefined()
+    expect(source.readState('missing', 'a')).toBeUndefined()
     expect(source.commitSeq()).toBe(100)
   })
 })

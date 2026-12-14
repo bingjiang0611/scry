@@ -231,7 +231,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     const startSeq = sinceSeq ?? deps.source.commitSeq()
     const deadline = now() + timeoutMs
     for (;;) {
-      const state = deps.source.readState(sessionKey)
+      const state = deps.source.readState(sessionKey, call.caller.sessionKey)
       if (!state) return toolError('session_not_found', 'no session matches this key')
       const changed = state.seq > startSeq
       if (changed && conditionMet(state, until as SessionWaitUntil | undefined, runId)) {

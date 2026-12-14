@@ -232,9 +232,10 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     const lease = sessions
       ? await sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
           turnSlot = slot
+          const query = openQuery(promptStream as AsyncIterable<SDKUserMessage>)
           mcpOwnedBySession = true
           request.orchestration?.onDispose?.(mcp.dispose)
-          return { query: openQuery(promptStream as AsyncIterable<SDKUserMessage>), dispose: mcp.dispose }
+          return { query, dispose: mcp.dispose }
         })
       : undefined
     if (lease) {

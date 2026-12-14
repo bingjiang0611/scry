@@ -10,7 +10,6 @@ import { createOpencodeClient, type OpencodeClient } from '@opencode-ai/sdk/v2'
 import { Agent as UndiciAgent, type Dispatcher } from 'undici'
 import { runtimeCliEnv } from '../claude-locate'
 import { authorizedMcpServers, isRemoteMcpConfig } from '../mcp-config'
-import { orchestrationForExecution } from './opencode-orchestration'
 import type { AuthorizedMcpExecution } from './types'
 import {
   openCodeProjectPluginFingerprint,
@@ -1141,7 +1140,6 @@ export class OpenCodeServerManager {
       )
       await assertOpenCodeProjectProjection(projection)
       if (generation !== this.startGeneration) throw new Error('OpenCode server 启动已取消')
-      orchestrationForExecution(mcpExecution)?.onDispose?.(() => this.close())
     } catch (error) {
       const dir = this.hookConfigDir
       this.hookConfigDir = null

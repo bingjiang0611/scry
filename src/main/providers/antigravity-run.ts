@@ -318,6 +318,9 @@ export function runAntigravity(
       const init = session.init
       const allowedEnv = explicitlyAllowedProviderEnvKeys(rawEnv.SCRY_PROVIDER_ENV_ALLOW, 'antigravity')
 
+      await verifyAntigravityInput(request, homeDir, sanitizedEnv)
+      const text = history.text(request.prompt)
+
       const active = session
       const sid = await openAntigravityNativeSession({
         session: active,
@@ -364,8 +367,6 @@ export function runAntigravity(
         await client.request('session/set_mode', { sessionId: sid, modeId: nativeMode })
       }
 
-      await verifyAntigravityInput(request, homeDir, sanitizedEnv)
-      const text = history.text(request.prompt)
       const blocks = buildPromptBlocks(text, request.attachments, init)
       const cancelledResult = (stopReason: string): ProviderRunResult => {
         request.emit(buildAntigravityResultEvent({
@@ -441,7 +442,9 @@ export function runAntigravity(
       if (error === queueAbort.signal.reason && queueAbort.signal.aborted) return emitPreSpawnCancelled()
       if (isAuthFailure(error, client?.loginPromptDetected === true)) {
         await forceKillAntigravityProcess(activeIdentityPromise)
-        throw new Error(formatAntigravityUnauthenticatedError(rawEnv))
+        const authMessage = formatAntigravityUnauthenticatedError(rawEnv)
+        history.refusal(authMessage)
+        throw new Error(authMessage)
       }
       const wrapped = error instanceof Error ? error : new Error(String(error))
       wrapped.message = maskSecrets(wrapped.message) ?? wrapped.message

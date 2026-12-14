@@ -350,7 +350,8 @@ export function createSessionToolSource(options: SessionSourceOptions): SessionT
     return run ? { ...runItem(run), sessionKey } : undefined
   }
 
-  function readState(sessionKey: string): SessionWaitState | undefined {
+  function readState(sessionKey: string, callerSessionKey?: string): SessionWaitState | undefined {
+    if (callerSessionKey !== undefined && !inWorkspace(sessionKey, callerSessionKey)) return undefined
     const row = db
       .prepare(
         `SELECT s.session_key, s.active_run_id, s.pending_questions, s.rev_seq AS session_rev,

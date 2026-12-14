@@ -157,6 +157,7 @@ export async function startDaemonInjectionService(input: {
     ensure: async (scope) => {
       const live = scope.liveHistory
       if (live && !live.signal.aborted) {
+        histories.release(scope.providerSessionKey)
         const { runId, source, snapshotId } = live
         const entry = { source, snapshotId }
         snapshots.keep(runId, entry)
@@ -193,7 +194,15 @@ export async function startDaemonInjectionService(input: {
     },
     releaseSession: async (sessionKey) => {
       const revoked = await host.releaseSession(sessionKey)
-      if (revoked > 0) log(`daemon.mcp-revoke scope=session session=${sessionKey} revoked=${revoked}`)
+      if (revoked > 0) {
+        const parts = sessionKey.split('\0')
+        const ids = parts.length >= 2 && parts[0] && parts[parts.length - 1]
+          ? ` provider=${parts[0]} session=${parts[parts.length - 1]}`
+          : parts.length === 1 && sessionKey
+            ? ` session=${sessionKey}`
+            : ''
+        log(`daemon.mcp-revoke scope=session${ids} revoked=${revoked}`)
+      }
       return revoked
     },
     shutdown: async () => { if (current === service) current = undefined; await host.shutdown() },

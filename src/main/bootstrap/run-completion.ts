@@ -56,6 +56,7 @@ export type RunCompletionContext = {
   ingestion: Pick<LiveTraceIngestion, 'idle' | 'liveIdle'>
   flushTraceSend: () => void
   persistRunData: (sessionId?: string) => void
+  clearCheckpoint?: (ifSessionNot?: string) => Promise<void>
   settleManagedConversation: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted', failureReason?: string) => Promise<void>
   finishRemote: (status: 'completed' | 'failed' | 'cancelled' | 'interrupted', error?: string) => void
   markTerminalAttention: (sessionId: string, needsAttention: boolean) => void
@@ -164,6 +165,7 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
   flushTraceSend() // 先把模型/工具事件发完，再发 turnDone；turn_diff 可稍后增量到达
   const recordingPolicy = providerRecordingPolicy('completed', r.recordingFailure)
   if (!recordingPolicy.allowCanonicalCommit) {
+    await ctx.clearCheckpoint?.()
     if (isRemoteRun) ctx.state.remoteRecordingFailed = true
     const { message, category } = recordingPolicy.rendererError
     runState.error = message
@@ -187,6 +189,7 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
   }
   ctx.state.terminalArchiveArgs = completionArchiveArgs
   try {
+    await ctx.clearCheckpoint?.(storageSessionId)
     await persistTerminalProgress(completionArchiveArgs)
   } catch (error) {
     if (isRemoteRun) ctx.state.remoteRecordingFailed = true

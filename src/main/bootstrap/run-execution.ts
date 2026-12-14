@@ -264,6 +264,7 @@ export async function startRun(
       })
       runtimeStartup.control.setDiffPreviewDemand = setDiffPreviewDemand
       setDiffPreviewDemand?.(runTraces.hasDemand(runId))
+      liveRunState.armCheckpoint(liveRunState.observedSessionId)
       const { runProvider, requestRemoteStop, eventLog, getObservedProviderStartedAt, resolveSettled } = runtimeStartup
       const remoteState = createRemoteRunState({ isRemoteRun, runId, providerId, runtimeProvider, runState, getObservedSessionId: () => liveRunState.observedSessionId, isWindowFocused: () => renderer.isFocused(), dockBadge, scopedSessionKey, runs })
       const runTerminalState = remoteState.state
@@ -318,6 +319,7 @@ export async function startRun(
         ingestion,
         flushTraceSend,
         persistRunData,
+        clearCheckpoint: liveRunState.clearCheckpoint,
         settleManagedConversation,
         finishRemote,
         markTerminalAttention,

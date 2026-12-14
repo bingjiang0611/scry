@@ -66,7 +66,9 @@ describe('R1 live running turn checkpoint and daemon restart recovery', () => {
       sessionBaselineKey: (context, id) => `${context}:${id}`
     })
 
-    // Simulate Codex naming its native session and streaming partial output before SIGKILL.
+    // Arm after dispatch (mirrors run-execution after startRunProviderAndRegister succeeds),
+    // then simulate Codex naming its native session and streaming partial output before SIGKILL.
+    live.armCheckpoint(live.observedSessionId)
     live.observedSessionId = 'native-codex-r1'
     live.emit({
       id: 'text-1',
@@ -178,6 +180,62 @@ describe('R1 live running turn checkpoint and daemon restart recovery', () => {
       text: 'late'
     })
     await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(await recoverTraceTurnProgress(dir, { isLiveManagedRun: () => false })).toEqual({ recovered: 0, pending: 0, errors: [] })
+  })
+
+  it('does not write a running checkpoint before dispatch is armed, and clears on session change or !allowCanonicalCommit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scry-r1-checkpoint-guard-'))
+    roots.push(dir)
+    configureStorage({ userDataDir: dir })
+    const cwd = join(dir, 'repo')
+    const store = createAppSessionStore(dir)
+
+    const live = await createLiveRunState({
+      options: { runId: 'remote-run-r1-guard' },
+      providerId: 'codex',
+      runtimeProvider: 'codex_cli',
+      request: {
+        prompt: 'pre-dispatch check',
+        cwd,
+        providerId: 'codex',
+        agentId: 'codex',
+        backend: 'local',
+        permissionMode: 'default',
+        attachments: []
+      },
+      resume: 'resumed-session-1',
+      cwd,
+      catalogCwd: cwd,
+      contextKey: `codex\0\0${cwd}`,
+      codexHookTrust: [],
+      openCodePluginTrust: undefined,
+      homeDir: dir,
+      createRunId: () => 'remote-run-r1-guard',
+      llmNetworkConfiguration: { read: async () => undefined },
+      sessionDiffBaselines: new SessionDiffBaselineRegistry(),
+      appSessionStore: () => store,
+      recordingBlockedSessions: new Map(),
+      renderer: { send: vi.fn(), isFocused: () => true },
+      publishTrace: vi.fn(),
+      rendererCanReceive: () => true,
+      mainEventId: (prefix, runId) => `${prefix}-${runId}`,
+      LIVE_TOOL_CONTENT_POLICY: LIVE_POLICY,
+      recordingRecoveryHint: 'hint',
+      userDataDir: dir,
+      scopedSessionKey: (id) => `codex\0\0${cwd}\0${id}`,
+      isRemoteRun: true,
+      deleteRunAttachments: vi.fn(),
+      sessionBaselineKey: (context, id) => `${context}:${id}`
+    })
+
+    // Unarmed resumed run must not create a ghost running checkpoint on pre-dispatch errors.
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(await recoverTraceTurnProgress(dir, { isLiveManagedRun: () => false })).toEqual({ recovered: 0, pending: 0, errors: [] })
+
+    // Once armed and written under resumed-session-1, clearCheckpoint removes it (e.g. !allowCanonicalCommit or fork).
+    live.armCheckpoint(live.observedSessionId)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await live.clearCheckpoint()
     expect(await recoverTraceTurnProgress(dir, { isLiveManagedRun: () => false })).toEqual({ recovered: 0, pending: 0, errors: [] })
   })
 })
