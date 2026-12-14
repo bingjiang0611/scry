@@ -38,6 +38,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 | 编排、daemon、内置 MCP、会话间消息 | [架构 · daemon、编排与内置 MCP](../docs/agent/architecture.md#daemon编排与内置-mcp)、[对应检查清单](../docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动) |
 | 领域概念与命名 | [GLOSSARY.md](../GLOSSARY.md)：沿用规范名；需求与词汇表冲突先说明差异，概念确认后同变更更新词汇表 |
 | 验证范围与交付 | [验证与交付](../docs/agent/verification.md) |
+| 多执行方协作、test 实例真机验收、核验与交接 | [协作与验收经验](../docs/agent/acceptance-and-handoff.md)、[交接工作单](../docs/plans/remote-runtime-v2/handoff/README.md)；核验方接手先读 [核验方交接](../docs/plans/remote-runtime-v2/handoff/VERIFIER-HANDOFF.md) |
 | PR、分诊、评审与门禁 | [贡献指南](../CONTRIBUTING.md)、[PR 工作流](../docs/agent/pr-workflow.md)、[CI 接线](../docs/agent/validation-workflows.md)；分诊用 `contribution-triage` |
 | 界面样式与 UX 文案 | [设计系统](../DESIGN.md)、`scry-design-system` skill |
 | 性能分析、指标与门限 | [性能闭环](../docs/performance-loop.md)、`scry-performance-climb` skill |
@@ -59,6 +60,8 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 - **构建安装按需**：默认不打包不安装；用户要求安装或发布时按 [验证与交付](../docs/agent/verification.md) 执行，不绕过打包校验。验证 App 行为用当前代码、独立 `userData` 与临时工作区的 test 实例，不干扰用户正在用的实例。
 - **长跑**：先跑 `python3 -B ~/.config/agent-config/preflight.py`；1 分钟负载超过逻辑核数 1.5 倍或有陌生进程占核就先报告。后台长跑把 stdout/stderr 同时 `tee` 到独立日志并 `set -o pipefail`；先停掉自己上一轮测试留下的进程，按 PID 与归属核实，不用模糊 pkill。
 - **推送**：`bash ~/.config/agent-config/git-push.sh origin <分支>`（新分支加第三参数 `main`）；先核对远端、基线与全部待推提交，不强推。
+- **真机验收**：test 实例加 `SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1`，避免卡在钥匙串弹窗。需要组合键、重载页面、调窗口尺寸时，用 `--remote-debugging-port` 加 CDP，不用 osascript，也不请维护者动手。判 pass 要有「效果真的发生了」的证据。证据只放草稿 release，不进仓库。详见 [协作与验收经验](../docs/agent/acceptance-and-handoff.md)。
+- **并行分支**：PR 和 main 冲突时 CI 不会触发，先解决冲突，用 merge，不用 rebase。代码在证据之后又改过，就在最终 SHA 上重跑受影响的场景。
 - **等 CI**：`bash scripts/wait-ci.sh <run-id> [owner/repo]`，放进有完成通知的后台任务；不在回合间固定 sleep 轮询。
 
 ## 提交身份
