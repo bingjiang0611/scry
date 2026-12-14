@@ -333,7 +333,9 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
         const kept = new Set(next.map(identityKey))
         for (const pending of pendingByRun.values()) {
           if (kept.has(identityKey(pending))) continue
-          const session = findProjectedNativeSession(sink, pending)
+          // A pending row now binds to the session under its own run id, so a withdrawn conversation
+          // has to resolve there too; otherwise the deleted row would come back as a ghost.
+          const session = findProjectedNativeSession(sink, pending) ?? sessionForAppRun(sink, pending)
           if (session?.catalog?.nativeSessionId !== null || session.activeRunId) continue
           const payload = { sessionKey: session.sessionKey }
           const updated = sink.execute({
