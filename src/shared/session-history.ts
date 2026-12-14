@@ -21,7 +21,6 @@ export function historyPageBudget(older: boolean): HistoryPageBudget {
 
 export interface LoadedSessionTurn {
   runId?: string
-  /** Provider the record names for this turn; history items may carry no identity of their own. */
   providerId?: ProviderId
   providerTurnId?: string
   forkTurnId?: string
