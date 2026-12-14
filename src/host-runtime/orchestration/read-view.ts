@@ -34,6 +34,10 @@ export function createOrchestratorReadView(input: OrchestratorReadViewInput): Or
     isActorAuthorized: (actor) => actor.startsWith('effect:') || input.authorizedActors.has(actor),
     getReceipt: (commandId, actor) => readReceiptRaw(stmts, commandId, actor),
     getRun: (runId) => readRunRaw(stmts, runId),
+    pendingMessage: (requestId) => input.nativeSessionSource.handle.db.prepare(
+      `SELECT caller, target, run_id AS runId, expires_at AS expiresAt, provider_key AS providerKey
+       FROM orch_p_message_request WHERE request_id=? AND status='awaiting_approval'`
+    ).get(requestId) as ReturnType<NonNullable<OrchestratorReadView['pendingMessage']>>,
     getSession: (sessionKey) => readSessionRaw(stmts, sessionKey),
     getNativeSession: (identity) => findNativeSession(input.nativeSessionSource, identity),
     getTurnByRunId: (runId) => readTurnByRunIdRaw(stmts, runId),

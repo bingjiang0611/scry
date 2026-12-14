@@ -35,6 +35,7 @@ export type SessionMessageErrorCode =
 export type SessionMessageDelivery = 'started' | 'queued' | 'steered' | 'restarted'
 
 export type SessionMessageResult =
+  | { status: 'awaiting_approval'; requestId: string }
   | {
       status: 'accepted'
       runId: string

@@ -33,6 +33,8 @@ export const sessionMessagingLocalOps: DaemonLocalOpGroup = (deps) => {
   return {
     'sessionMessaging:grants': (async (...args: unknown[]) => {
       const input = objectArg(args)
+      if (input.pendingCallers === true) return admin().pendingCallers()
+      if ('runId' in input) return admin().grants({ runId: string(input, 'runId') })
       return admin().grants(string(input, 'sessionKey'))
     }) as LocalOpHandler,
 
@@ -41,11 +43,14 @@ export const sessionMessagingLocalOps: DaemonLocalOpGroup = (deps) => {
       const choice = string(input, 'choice', 16)
       if (choice !== 'once' && choice !== 'session' && choice !== 'deny') throw new Error('invalid_request')
       const decision: SessionMessageGrantDecisionInput = {
+        requestId: string(input, 'requestId', 128),
         callerSessionKey: string(input, 'callerSessionKey'),
         targetSessionKey: string(input, 'targetSessionKey'),
         choice
       }
-      return admin().decideGrant(decision)
+      const result = admin().decideGrant(decision)
+      if (result.granted) deps.pumpOrchestration?.()
+      return result
     }) as LocalOpHandler,
 
     'sessionMessaging:revoke': (async (...args: unknown[]) => {

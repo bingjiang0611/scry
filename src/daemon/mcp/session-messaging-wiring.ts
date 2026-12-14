@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { EventSink } from '../../host-runtime/orchestration/event-sink'
 import type { SubscribeHub } from '../../host-runtime/orchestration/subscribe-hub'
 import type { AgentPermissionMode, AgentSteerResult } from '../../shared/runtime'
+import { messageHistory } from '../message-approval'
 import { sendSessionMessage } from '../session-messaging'
 import { createCapabilitiesToolGroup } from './groups/capabilities'
 import { createSessionToolGroup } from './groups/session'
@@ -21,6 +22,7 @@ import { isTerminalRunLifecycle } from '../../host-runtime/orchestration/run-tra
  * the injection service retries until the authority is there, not a construction-time constant.
  */
 export interface SessionMessagingAuthority {
+  pump?: () => void
   sink: EventSink
   subscribeHub: Pick<SubscribeHub, 'commitSeq' | 'waitForWake'>
   /**
@@ -54,7 +56,8 @@ export function registerSessionMessagingGroups(
       waitForWake: (timeoutMs, signal) => live.subscribeHub.waitForWake(timeoutMs, signal)
     }
   })
-  groups.register(createSessionToolGroup({ source, commands: sessionMessageCommands(authority) }))
+  groups.register(createSessionToolGroup({ source, commands: sessionMessageCommands(authority),
+    requests: (caller, key) => messageHistory(live.sink, caller, key) }))
   groups.register(
     createCapabilitiesToolGroup({
       orchestration: () => ({ available: true }),
@@ -87,6 +90,7 @@ function sessionMessageCommands(authority: () => SessionMessagingAuthority | und
           sink: sinkOf(),
           now: () => Date.now(),
           newRunId: () => randomUUID(),
+          pump: () => live().pump?.(),
           callerPermissionMode: permissionModeOf,
           steer: async (runId, prompt) => {
             const port = live().liveRun?.(runId)
@@ -199,6 +203,7 @@ function interruptWithRunControl(
 
 /** What the daemon must hand over for an agent to reach the same run-control a user does. */
 export interface DaemonRunControlSource {
+  pump?: () => void
   orchestration: () => { sink: EventSink; subscribeHub: Pick<SubscribeHub, 'commitSeq' | 'waitForWake'> } | undefined
   runs: () => {
     get(runId: string): {
@@ -235,6 +240,7 @@ export function sessionAuthorityFrom(source: DaemonRunControlSource): () => Sess
           steerSupported: () => capability?.status === 'available'
         }
       },
+      pump: () => source.pump?.(),
       requestRunStop: (runId) => source.requestRunStop(liveId(runId))
     }
   }

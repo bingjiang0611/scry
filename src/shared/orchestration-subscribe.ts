@@ -73,6 +73,7 @@ export interface SubscribeSessionRow {
   lastRunOutcome: unknown | null
   activeRunId: string | null
   pendingQuestions: number
+  needsDesktopApproval?: boolean
   legacy: boolean
   revSeq: number
   catalog?: SessionCatalogMetadata

@@ -78,7 +78,7 @@ export function createOpenCodeServerPool(
   const METADATA_IDLE_MS = options.metadataIdleMs ?? 90_000
   // W32-B: the pool is created once while the injection is per server, so the release key rides a
   // side table keyed by the pool key; the registry release reads it to revoke the credential.
-  const releaseKeys = new Map<string, string>()
+  const releaseKeys = new Map<string, OrchestrationInjection['releaseKey']>()
   const registry = new ProviderSessionRegistry<OpenCodeServerManager>({
     provider: 'opencode',
     resumable: providerResumesSession('opencode'),
@@ -87,7 +87,7 @@ export function createOpenCodeServerPool(
     lifecycle: {
       onOpened: (record) => sessions?.onOpened?.(record.key, 'opencode', record.at, record.generation),
       onReleased: (record) => {
-        const orchestrationKey = releaseKeys.get(record.key)
+        const orchestrationKey = releaseKeys.get(record.key)?.()
         releaseKeys.delete(record.key)
         sessions?.onReleased?.(record.key, record.reason, record.at, record.generation, orchestrationKey)
       }
@@ -126,7 +126,7 @@ export function createOpenCodeServerPool(
     // one workspace cannot share a server. The session credential is the key component;
     // without an injection the workspace key is unchanged.
     const key = managerKey(cwd, orchestration)
-    if (orchestration) releaseKeys.set(key, orchestration.releaseKey())
+    if (orchestration) releaseKeys.set(key, orchestration.releaseKey)
     const existing = registry.get(key)
     if (existing) {
       registry.begin(existing)

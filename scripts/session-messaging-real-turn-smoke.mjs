@@ -7,9 +7,6 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import electron from 'electron'
 import { stopOwnedApp } from './owned-app-processes.mjs'
 
-// 真机验收：在 dev App 里让真实 Codex 跑一轮，然后读编排投影。
-// 不经侧栏：侧栏项目在 daemon 模式下不由 app-sessions.json 派生（见报告 §1.24），
-// 所以这里直接用 App 自己的会话 API 建会话并发提示。
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const entry = join(root, 'out/main/index.js')
 
@@ -55,11 +52,17 @@ async function exercise(window, workspace) {
       if (!yKey) return { stage: 'y-key', message: 'Y has no projection session key' }
       // X is the caller: a real agent session whose Codex gets the session tools injected.
       const x = await api.create(${JSON.stringify(workspace)})
-      await send(x.id, 'Reply with exactly: X_READY', 'x-1')
+      await send(x.id, 'Call scry_session_send once with ' + JSON.stringify({
+        sessionKey: yKey, message: 'Reply with exactly Y_APPROVED', clientRequestId: 'x-first'
+      }) + '. Report the request status, then stop.', 'x-1')
       const xPage = await settle(x.id, 'x-1')
       const xKey = xPage.projection && xPage.projection.sessionKey
       if (!xKey) return { stage: 'x-key', message: 'X has no projection session key' }
+      const pending = (await scry.sessionMessagingGrants(xKey)).requests.find(row =>
+        row.targetSessionKey === yKey && row.message === 'Reply with exactly Y_APPROVED')
+      if (!pending) return { stage: 'request', message: 'no matching approval request', xKey, yKey }
       const grant = await scry.sessionMessagingGrantDecision({
+        requestId: pending.requestId,
         callerSessionKey: xKey,
         targetSessionKey: yKey,
         choice: 'session'
@@ -72,10 +75,6 @@ async function exercise(window, workspace) {
         const word = /\b(steered|queued|started|immediate)\b/.exec(JSON.stringify(page))
         return word ? word[1] : null
       }
-      // Interject first: Y gets a slow user turn while it is still fresh, then X sends.
-      // Y busy, X sends again: the delivery must match what the provider can do, never a lie.
-      // Best effort and never faked: if the provider or the state machine refuses the second
-      // turn, the reason is carried out instead of being turned into a pass.
       let interjectDelivery = null
       let interjectError = null
       let yRunningAtSend = false

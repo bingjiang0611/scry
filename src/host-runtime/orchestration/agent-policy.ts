@@ -19,6 +19,7 @@ import {
 import { isTerminalRunLifecycle } from './run-transitions'
 import {
   isAgentActor,
+  LOCAL_USER_ACTOR,
   type AgentCommandIdentity,
   type PendingOrchestrationEvent,
   type PendingOutboxEffect,
@@ -361,7 +362,8 @@ function decideSessionStopSubtasks(
  * refusal carries a receipt, so an agent's rejected attempt is auditable instead of silent.
  */
 export function decideAgentActor(cmd: OrchestrationCommand, view: OrchestratorReadView): AgentDecision {
-  if (!isAgentActor(cmd.actor)) return { kind: 'none' }
+  const approved = cmd.actor === LOCAL_USER_ACTOR && cmd.type === 'run.submit'
+  if (!approved && !isAgentActor(cmd.actor)) return { kind: 'none' }
   const identity = cmd.agent
   // An agent command with no identity at all is the pre-W32-A shape: refuse it the same retryable
   // way as before. A command that claims an identity but omits a field is a distinct, sticky refusal.
@@ -373,7 +375,17 @@ export function decideAgentActor(cmd: OrchestrationCommand, view: OrchestratorRe
     })
   }
   const callerRun = view.getRun(identity.runId)
-  if (!callerRun || callerRun.sessionKey !== identity.sessionKey || isTerminalRunLifecycle(callerRun.lifecycle)) {
+  if (approved) {
+    const requestId = cmd.commandId.split(':')[0] ?? ''
+    const row = view.pendingMessage?.(requestId)
+    if (!row || row.expiresAt <= cmd.at || row.caller !== identity.sessionKey ||
+        row.target !== cmd.payload.sessionKey || row.runId !== identity.runId ||
+        row.providerKey !== identity.providerSessionKey || identity.hop !== (callerRun?.hop ?? 0) ||
+        ![`grant:${requestId}`, `grant:once:${requestId}`].includes(identity.grantId) || cmd.commandId !== `${requestId}:send`) {
+      return agentReject(cmd, 'invalid_target', 'target_not_allowed', '确认请求无效', true)
+    }
+  }
+  if (!callerRun || callerRun.sessionKey !== identity.sessionKey || (!approved && isTerminalRunLifecycle(callerRun.lifecycle))) {
     return agentReject(cmd, 'agent_run_not_active', 'invalid_request', '发起 run 已结束或不属于该会话', false)
   }
   const targetSessionKey =

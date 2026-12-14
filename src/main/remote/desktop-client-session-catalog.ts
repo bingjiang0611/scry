@@ -29,6 +29,7 @@ function sessionFromRow(raw: unknown): { key: string; session: RemoteSessionRef;
     ...(typeof raw.profile === 'string' ? { agentProfileId: raw.profile } : {}),
     ...(raw.pinnedAt !== null ? { pinnedAt: raw.pinnedAt } : {}),
     ...(raw.archivedAt !== null ? { archivedAt: raw.archivedAt } : {}),
+    ...(raw.needsDesktopApproval === true ? { needsDesktopApproval: true } : {}),
     isActive: typeof raw.activeRunId === 'string', pendingQuestions: raw.pendingQuestions,
     ...(typeof raw.lastRunId === 'string' ? { lastRunId: raw.lastRunId } : {}),
     ...(typeof outcome === 'string' ? { lastRunOutcome: outcome } : {})

@@ -3,6 +3,7 @@
 // Session actions execute on the owning host; cached/offline rows cannot mutate it.
 import { useMemo, useRef, useState, type MouseEvent } from 'react'
 import type { DesktopRemoteAPI, RemoteSessionRef } from '@shared/desktop-remote'
+import { SESSION_MESSAGING_COPY } from '../constants/session-messaging-copy'
 import { REMOTE_SESSION_COPY as copy } from '../constants/copy'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
 import { providerIdForAgentId } from '@shared/runtime'
@@ -187,7 +188,9 @@ export function SidebarRemoteProjects({
                         </span>
                         <span className="sb-session-meta">
                           {Boolean(session.pinnedAt) && <Icon name="pin" />}
-                          <span className="sb-sesstime">{relTime(session.ts)}</span>
+                          {session.needsDesktopApproval && group.state === 'connected'
+                            ? <span className="sb-question-pending" role="status">{SESSION_MESSAGING_COPY.grant.desktop}</span>
+                            : <span className="sb-sesstime">{relTime(session.ts)}</span>}
                         </span>
                         {running && <span className="sb-running" role="status"
                           aria-label={waitingAnswer > 0 ? copy.waitingAnswerLabel(waitingAnswer) : copy.runningLabel}

@@ -21,7 +21,8 @@ export interface BaseCommand {
   at: number
   payloadSha256: string
   idPrefix?: string
-  /** Cross-session authority. Local artifact authorization carries its own scoped identity. */
+  /** Cross-session authority; a local user's approval of a saved message carries it too.
+   * Local artifact authorization carries its own scoped identity. */
   agent?: AgentCommandIdentity
 }
 
@@ -87,6 +88,7 @@ export interface SessionMessageGrantPayload {
 
 export interface SessionMessageRevokePayload {
   grantId: string
+  automatic?: boolean
 }
 
 /** D5: the host records a captured checkpoint; the git ref is the evidence, this is the row. */
@@ -346,7 +348,14 @@ export interface SessionMessageSentPayload {
   hop: number
 }
 
+export type MessageApproval =
+  | { action: 'request'; caller: string; target: string; requestId: string; runId: string; providerKey: string;
+      clientId: string; expiresAt: number; message: string; mode: string }
+  | { action: 'resolve'; caller: string; requestId: string; status: 'denied' | 'expired' | 'delivered' }
+  | { action: 'toggle'; caller: string; enabled: boolean }
+
 export type OrchestrationCommand =
+  | (BaseCommand & { type: 'session_message.approval'; payload: MessageApproval })
   | (BaseCommand & { type: 'artifact.authorize_publish'; payload: {
     sessionKey: string
     appSessionKey: string

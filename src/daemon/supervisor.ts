@@ -155,6 +155,12 @@ export function daemonLaunchEnvironment(input: {
   const source = remoteNetworkEnv(input.source ?? process.env)
   const env: NodeJS.ProcessEnv = {}
   for (const key of FORWARDED_ENV) if (source[key] !== undefined) env[key] = source[key]
+  const approvalMs = Number(source.SCRY_TEST_APPROVAL_MS)
+  const test = input.hop === 'supervisor' ? source.SCRY_APPROVAL_TEST_HOP : source.SCRY_TEST_APP
+  if (test === '1' && Number.isSafeInteger(approvalMs) && approvalMs > 0 && approvalMs < 600_000) {
+    env.SCRY_TEST_APPROVAL_MS = String(approvalMs)
+    env.SCRY_APPROVAL_TEST_HOP = '1'
+  }
   return {
     ...env,
     ...smokeFixtureEnvironment(source, input.hop),

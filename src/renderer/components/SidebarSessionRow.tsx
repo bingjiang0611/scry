@@ -1,6 +1,7 @@
 import { memo, type MouseEvent as ReactMouseEvent } from 'react'
 import type { BackgroundWork } from '@shared/background-work'
 import type { SessionProviderId } from '@shared/provider'
+import { SESSION_MESSAGING_COPY } from '../constants/session-messaging-copy'
 import type { SessionMeta } from '../env'
 import { relTime } from '../format'
 import { backgroundWorkStatus } from '../background-work-status'
@@ -23,6 +24,7 @@ export const SessionRow = memo(function SessionRow({
   motionKey,
   active,
   running,
+  pendingMessage,
   waitingForAnswer,
   unread,
   backgroundWork,
@@ -42,6 +44,7 @@ export const SessionRow = memo(function SessionRow({
   motionKey?: string
   active: boolean
   running: boolean
+  pendingMessage?: boolean
   waitingForAnswer: boolean
   unread: boolean
   backgroundWork?: BackgroundWork
@@ -98,7 +101,8 @@ export const SessionRow = memo(function SessionRow({
           <span className="sb-sesstext">{session.preview || copy.noPreview}</span>
         </span>
         <span className="sb-session-meta">
-          {!waitingForAnswer && (saveState?.status === 'saving' || saveState?.status === 'saved'
+          {pendingMessage && <span className="sb-question-pending" role="status">{SESSION_MESSAGING_COPY.grant.waiting}</span>}
+          {!pendingMessage && !waitingForAnswer && (saveState?.status === 'saving' || saveState?.status === 'saved'
             ? <span className="sb-sesstime sb-sess-save" data-save={saveState.status} role="status">
               {saveState.status === 'saving' ? SESSION_SAVE_COPY.saving : <><Icon name="check" /> {SESSION_SAVE_COPY.saved}</>}
             </span>

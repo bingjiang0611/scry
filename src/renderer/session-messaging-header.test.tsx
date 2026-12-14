@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { renderWelcome } from './components/render-tests/shared'
 import { SessionMessagingHeader } from './components/SessionMessagingHeader'
-import { SessionMessagingHeaderContainer, switchIntent } from './components/SessionMessagingHeaderContainer'
+import { SessionMessagingHeaderContainer } from './components/SessionMessagingHeaderContainer'
 import { SESSION_MESSAGING_COPY as COPY } from './constants/session-messaging-copy'
 
 /**
@@ -11,6 +12,14 @@ import { SESSION_MESSAGING_COPY as COPY } from './constants/session-messaging-co
  * channels' own tests and the preload namespace's channel names being literal.
  */
 describe('session messaging header container', () => {
+  it('offers confirmation on a new local turn before a history page exists, not on a stale cached page', () => {
+    const turns = [{ runId: 'app-x', userText: 'send', done: true, items: [] }]
+    expect(renderWelcome({ turns })).toContain(COPY.header.toggle)
+    expect(renderWelcome({ turns, sessionCacheVisible: true })).not.toContain(COPY.header.toggle)
+    expect(renderWelcome({ turns, sessionLoading: true })).not.toContain(COPY.header.toggle)
+    expect(renderWelcome()).not.toContain(COPY.header.toggle)
+  })
+
   it('renders the cross-session switch and the stop-all action for a session', () => {
     const html = renderToStaticMarkup(<SessionMessagingHeaderContainer sessionKey="sess-a" />)
     expect(html).toContain(COPY.header.toggle)
@@ -39,12 +48,10 @@ describe('session messaging header container', () => {
     expect(html).toContain(COPY.header.stopped)
   })
 
-  it('never turns the switch on by itself: there is nothing to persist', () => {
-    // The daemon has no per-session switch; on means "this session has standing grants". A click
-    // that asks for on can only explain how a grant appears, never report an unobserved on.
-    expect(switchIntent(false, true)).toBe('explain')
-    expect(switchIntent(false, false)).toBe('revoke')
-    expect(switchIntent(true, false)).toBe('revoke')
+  it('does not claim the switch is on before the daemon has answered', () => {
+    const html = renderToStaticMarkup(<SessionMessagingHeaderContainer sessionKey="sess-a" />)
+    expect(html).toContain('aria-checked="false"')
+    expect(html).not.toContain('aria-checked="true"')
   })
 
   it('does not render a grant list before the first read answers', () => {

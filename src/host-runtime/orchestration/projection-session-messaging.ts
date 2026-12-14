@@ -27,6 +27,38 @@ function counterIncrements(payload: Record<string, unknown>): CounterIncrement[]
 export function applySessionMessageProjection(db: Database.Database, event: OrchestrationEventRow): boolean {
   const p = event.payload
   switch (event.type) {
+    case 'session.deleted':
+    case 'session.withdrawn':
+      db.prepare('DELETE FROM orch_p_message_request WHERE caller=? OR target=?').run(event.sessionKey, event.sessionKey)
+      db.prepare('DELETE FROM orch_p_messaging_disabled WHERE caller=?').run(event.sessionKey)
+      db.prepare('DELETE FROM orch_p_session_message_grant WHERE caller_session_key=? OR target_session_key=?')
+        .run(event.sessionKey, event.sessionKey)
+      return false
+    case 'session_message.approval': {
+      db.prepare('UPDATE orch_p_session SET rev_seq=? WHERE session_key=?').run(event.seq, event.sessionKey)
+      if (p.action === 'request') {
+        db.prepare(`INSERT INTO orch_p_message_request
+          (request_id,caller,target,client_id,run_id,provider_key,expires_at,status,message,mode)
+          VALUES (?,?,?,?,?,?,?,'awaiting_approval','',?)`)
+          .run(p.requestId, p.caller, p.target, p.clientId, p.runId, p.providerKey, p.expiresAt, p.mode)
+      } else if (p.action === 'text') {
+        db.prepare('UPDATE orch_p_message_request SET message=message || ? WHERE request_id=?').run(p.text, p.requestId)
+      } else if (p.action === 'resolve') {
+        db.prepare("UPDATE orch_p_message_request SET status=?,message=NULL WHERE request_id=? AND status='awaiting_approval'")
+          .run(p.status, p.requestId)
+      } else if (p.action === 'toggle') {
+        if (p.enabled) {
+          db.prepare('DELETE FROM orch_p_messaging_disabled WHERE caller=?').run(p.caller)
+          db.prepare('UPDATE orch_p_session_message_grant SET block_requests=0 WHERE caller_session_key=?').run(p.caller)
+        } else {
+          db.prepare('INSERT OR IGNORE INTO orch_p_messaging_disabled VALUES (?)').run(p.caller)
+          db.prepare(`UPDATE orch_p_message_request SET message=NULL,
+            status=CASE WHEN expires_at<=? THEN 'expired' ELSE 'denied' END
+            WHERE (caller=? OR target=?) AND status='awaiting_approval'`).run(event.at, p.caller, p.caller)
+        }
+      }
+      return true
+    }
     case 'session_message.grant_recorded': {
       db.prepare(
         `INSERT INTO orch_p_session_message_grant (grant_id, caller_session_key, target_session_key, created_at, revoked_at)
@@ -40,8 +72,8 @@ export function applySessionMessageProjection(db: Database.Database, event: Orch
 
     case 'session_message.grant_revoked': {
       db.prepare(
-        'UPDATE orch_p_session_message_grant SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL'
-      ).run(Number(p.revokedAt ?? event.at), String(p.grantId))
+        'UPDATE orch_p_session_message_grant SET revoked_at=?, block_requests=? WHERE grant_id=? AND revoked_at IS NULL'
+      ).run(Number(p.revokedAt ?? event.at), p.automatic ? 0 : 1, String(p.grantId))
       return true
     }
 

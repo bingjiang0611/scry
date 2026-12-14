@@ -48,7 +48,7 @@ it('loads the remote catalog through the status lane and keeps the first keyset 
     if (request.sessionsCursor === 'next') return { subscribe: { ...base, seq: 15, mode: 'snapshot',
       snapshot: { sessions: { rows: [row('two', 5)], total: 3 } } } }
     if (!request.known) return { subscribe: { ...base, mode: 'snapshot', snapshot: {
-      sessions: { total: 2, rows: [row('one', 10)], nextCursor: 'next' }, activeRuns: { rows: [] }
+      sessions: { total: 2, rows: [{ ...row('one', 10), needsDesktopApproval: true }], nextCursor: 'next' }, activeRuns: { rows: [] }
     } } }
     return new Promise(() => {})
   } })
@@ -61,6 +61,8 @@ it('loads the remote catalog through the status lane and keeps the first keyset 
     expect(catalog.sessions).toMatchObject([
       { sessionId: 'one', externalSessionId: 'one' }, { sessionId: 'two', externalSessionId: 'two' }
     ])
+    expect(catalog.sessions[0].needsDesktopApproval).toBe(true)
+    expect(catalog.sessions[1].needsDesktopApproval).toBeUndefined()
     await expect.poll(() => calls.length).toBe(3)
     expect(calls[2]?.known).toEqual({ hostId: fixture.host.hostId, logId: 'stable-log', seq: 10 })
     const frames = fixture.tlsRequest.mock.calls.map(([value]) => value.request as Record<string, unknown>)

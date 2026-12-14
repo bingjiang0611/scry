@@ -2,6 +2,39 @@ import type { OrchestrationCommand } from './orchestrator-commands'
 import { acceptDecision, makeEvent, stickyReject, type DecisionResult, type OrchestratorReadView } from './orchestrator-handlers'
 import { LOCAL_USER_ACTOR, isPeerActor } from './types'
 
+export function decideApproval(
+  cmd: Extract<OrchestrationCommand, { type: 'session_message.approval' }>,
+  view: OrchestratorReadView
+): DecisionResult {
+  const p = cmd.payload
+  const reject = () => stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+  const hostAction = p.action === 'request' || (p.action === 'resolve' && p.status === 'expired')
+  if (cmd.actor !== (hostAction ? 'system' : LOCAL_USER_ACTOR)) return reject()
+  const event = (payload: Record<string, unknown>, index = 0) => makeEvent(cmd, index, {
+    type: 'session_message.approval', stream: `session:${p.caller}`, sessionKey: p.caller,
+    cwd: view.getSession(p.caller)?.cwd, payload
+  })
+  if (p.action === 'request') {
+    const caller = view.getSession(p.caller)
+    const run = view.getRun(p.runId)
+    if (!run || run.sessionKey !== p.caller || caller?.activeRunId !== p.runId ||
+        p.caller === p.target || view.getSession(p.target)?.archivedAt !== null ||
+        !p.message || !p.requestId || p.expiresAt <= cmd.at || p.expiresAt > cmd.at + 600_000) return reject()
+    const { message, ...meta } = p
+    const events = [event(meta)]
+    // Bound each JSON event even when every input character requires a six-byte escape.
+    for (const text of message.match(/[\s\S]{1,2000}/gu) ?? []) {
+      events.push(event({ action: 'text', requestId: p.requestId, text }, events.length))
+    }
+    return acceptDecision(cmd, events, [], { requestId: p.requestId })
+  }
+  if (p.action === 'resolve') {
+    const row = view.pendingMessage?.(p.requestId)
+    if (!row || row.caller !== p.caller || (row.expiresAt <= cmd.at) !== (p.status === 'expired')) return reject()
+  } else if (!view.getSession(p.caller)) return reject()
+  return acceptDecision(cmd, [event(p)], [], { action: p.action })
+}
+
 function userAuthorized(actor: string): boolean {
   return actor === LOCAL_USER_ACTOR || isPeerActor(actor)
 }
@@ -61,7 +94,7 @@ export function decideSessionMessageRevoke(
         type: 'session_message.grant_revoked',
         stream: `session:${grant.callerSessionKey}`,
         sessionKey: grant.callerSessionKey,
-        payload: { grantId: grant.grantId, revokedAt: cmd.at }
+        payload: { grantId: grant.grantId, revokedAt: cmd.at, ...(cmd.payload.automatic ? { automatic: true } : {}) }
       })
     ],
     [],

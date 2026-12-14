@@ -44,7 +44,7 @@ export interface OrchestratorReadView {
   activeRunCount(): number
   maxActiveRuns(): number
   isProviderAuthenticating(provider: string, profile: string | null): boolean
-  /** W32-A: the grant row a caller names. Absent means the view cannot prove a grant, so it denies. */
+  pendingMessage?(requestId: string): { caller: string; target: string; runId: string; expiresAt: number; providerKey: string } | undefined
   getGrant?(grantId: string): SessionMessageGrantRow | undefined
   /** W32-A: the live grant for one ordered session pair. */
   findActiveGrant?(callerSessionKey: string, targetSessionKey: string): SessionMessageGrantRow | undefined

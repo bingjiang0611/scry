@@ -8,12 +8,14 @@ import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import { SESSION_MESSAGING_LIMITS, SESSION_MESSAGING_LIMIT_WINDOWS_MS } from '../shared/session-messaging-limits'
+import { messagingEnabled, requestMessage, submitCommand } from './message-approval'
 import { workspaceKeyForCwd } from './workspace-key'
 
 export interface SessionMessagingDeps {
   sink: EventSink
   now: () => number
   newRunId: () => string
+  pump?: () => void
   /** The caller run's own tier, resolved by the daemon from the run it started. */
   callerPermissionMode: (runId: string) => AgentPermissionMode
   /** Project key for a cwd: canonical path, and the git common dir for a managed worktree. */
@@ -55,61 +57,6 @@ function agentActor(identity: AgentCallerIdentity): string {
   return `agent:${identity.providerSessionKey}`
 }
 
-function submitCommand(input: {
-  runId: string
-  identity: AgentCallerIdentity
-  permissionMode: AgentPermissionMode
-  request: SessionMessageRequest
-  target: { provider: string | null; profile: string | null; cwd: string | null }
-  targetWorkspaceKey: string
-  callerWorkspaceKey: string
-  /** The grant this hop is admitted by: the pair's active grant, read now, never the caller's word. */
-  grantId: string
-  at: number
-}): Extract<OrchestrationCommand, { type: 'run.submit' }> {
-  const hop = nextHop(input.identity.hop)
-  const payload = {
-    runId: input.runId,
-    sessionKey: input.request.targetSessionKey,
-    provider: input.target.provider ?? 'unknown',
-    profile: input.target.profile,
-    cwd: input.target.cwd ?? '',
-    promptPreview: input.request.message.slice(0, 200),
-    userTextPreview: input.request.message.slice(0, 512),
-    claimMode: 'immediate' as const,
-    origin: 'agent' as const,
-    parentRunId: input.identity.runId,
-    permissionMode: input.permissionMode,
-    hop,
-    grantId: input.grantId,
-    workspaceKey: input.targetWorkspaceKey,
-    body: {
-      storage: 'inline' as const,
-      sha256: sha256Hex(Buffer.from(input.request.message, 'utf8')),
-      bytes: Buffer.byteLength(input.request.message, 'utf8'),
-      inline: input.request.message
-    }
-  }
-  return {
-    type: 'run.submit',
-    commandId: `session-message:${input.identity.sessionKey}:${input.request.clientRequestId}`,
-    actor: agentActor(input.identity),
-    scope: 'system',
-    at: input.at,
-    payloadSha256: sha256Hex(canonicalJson(payload)),
-    payload,
-    agent: {
-      sessionKey: input.identity.sessionKey,
-      providerSessionKey: input.identity.providerSessionKey,
-      runId: input.identity.runId,
-      hop: input.identity.hop,
-      grantId: input.grantId,
-      permissionMode: input.permissionMode,
-      workspaceKey: input.callerWorkspaceKey
-    }
-  } as Extract<OrchestrationCommand, { type: 'run.submit' }>
-}
-
 /**
  * W32-A: the daemon's send entry. It resolves the caller's run and workspace itself, then hands the
  * decision to `dispatchMessage('auto')`: an idle target starts, a steerable live run gets the text,
@@ -119,7 +66,10 @@ export async function sendSessionMessage(
   input: { caller: AgentCallerIdentity; request: SessionMessageRequest },
   deps: SessionMessagingDeps
 ): Promise<SessionMessageResult> {
-  const { caller, request } = input
+  const { request } = input
+  const active = deps.sink.getSession(input.caller.sessionKey)?.activeRunId
+  const caller = active && deps.sink.getRun(active)?.appRunId === input.caller.runId
+    ? { ...input.caller, runId: active } : input.caller
   if (!request.message || !request.clientRequestId) {
     return { status: 'rejected', code: 'invalid_request', message: '消息与幂等键必填' }
   }
@@ -145,7 +95,24 @@ export async function sendSessionMessage(
   const targetMode: AgentPermissionMode = crossProvider ? 'default' : (recorded ?? callerMode)
 
   const at = deps.now()
+  const db = deps.sink.handle.db
+  if (!messagingEnabled(deps.sink, caller.sessionKey) || !messagingEnabled(deps.sink, target.sessionKey)) {
+    return { status: 'rejected', code: 'target_not_allowed', message: '会话消息已关闭' }
+  }
+  const prior = db.prepare('SELECT request_id,target,status,expires_at FROM orch_p_message_request WHERE caller=? AND client_id=?')
+    .get(caller.sessionKey, request.clientRequestId) as { request_id: string; target: string; status: string; expires_at: number } | undefined
+  if (prior) {
+    if (prior.target === target.sessionKey && prior.status === 'awaiting_approval' && prior.expires_at > at) {
+      return { status: 'awaiting_approval', requestId: prior.request_id }
+    }
+    return { status: 'rejected', code: 'duplicate_client_request_id', message: '该 clientRequestId 已使用' }
+  }
   const gate = deliveryGate(deps, caller, request, callerSession?.cwd ?? null, at)
+  if (gate?.status === 'rejected' && gate.code === 'target_not_allowed' &&
+      !db.prepare(`SELECT 1 FROM orch_p_session_message_grant WHERE caller_session_key=? AND target_session_key=?
+        AND block_requests=1`).get(caller.sessionKey, target.sessionKey)) {
+    return requestMessage(deps.sink, caller, request, at, targetMode)
+  }
   if (gate) return gate
   // W32-C: every hop reports the grant that admitted it, resolved now — never the caller's echo.
   const hopGrantId =
@@ -162,7 +129,7 @@ export async function sendSessionMessage(
       stop: (runId) => deps.stop(runId),
       submit: async (claimMode) => {
         const runId = deps.newRunId()
-        const command = submitCommand({
+        const command = submitCommand(deps.sink, {
           runId,
           identity: caller,
           permissionMode: targetMode,
@@ -180,6 +147,7 @@ export async function sendSessionMessage(
         } as OrchestrationCommand)
         if (decision.kind === 'duplicate') return { runId }
         if (decision.kind === 'rejected') throw new SessionMessageRejection(decision.reason, decision.result ?? null)
+        deps.pump?.()
         const accepted = decision.receipt.result as { runId?: string } | null
         return { runId: accepted?.runId ?? runId }
       }

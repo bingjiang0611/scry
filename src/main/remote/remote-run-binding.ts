@@ -74,6 +74,10 @@ export interface RemoteRunBindingDependencies<M extends ConversationRunMarker = 
   }): Promise<RemoteRunCompletion>
   // Daemon mode: claims the launch a conversation intent names (managed-launches.ts).
   managedLaunch?(runId: string): ManagedLaunch<M> | undefined
+  messageLaunch?(runId: string, routing: RemoteIntentRouting): Promise<{
+    permissionMode: NonNullable<AgentStartRequest['permissionMode']>
+    launch?: ManagedLaunch<M>
+  } | undefined>
   run?(providerId: string, request: ProviderRunRequest): ProviderRunHandle
   permissionModeOverride?: AgentStartRequest['permissionMode']
   // scry runId minting; overridable for deterministic tests.
@@ -157,7 +161,8 @@ export function createRemoteRunBinding<M extends ConversationRunMarker = Convers
 
   async function startCanonicalRemoteRun({ runId: ledgerRunId, routing, progress, output, accepted, activity, requestUserInput, stopSignal, grantScope }: RemoteRunInput): Promise<RemoteExecutionOutcome> {
     // A conversation run carries only a marker; its request and run id are the launch's.
-    const launch = routing.conversation ? claimConversationLaunch(deps.managedLaunch, routing) : undefined
+    const message = !routing.conversation && deps.messageLaunch ? await deps.messageLaunch(ledgerRunId, routing) : undefined
+    const launch = routing.conversation ? claimConversationLaunch(deps.managedLaunch, routing) : message?.launch
     const prompt = typeof routing.prompt === 'string' ? routing.prompt.trim() : ''
     if (prompt.length === 0 && !launch) throw new Error('remote_run_missing_prompt')
     const scryRunId = launch?.managedConversation.runId ?? nextScryRunId()
@@ -267,7 +272,7 @@ export function createRemoteRunBinding<M extends ConversationRunMarker = Convers
           if (cwd !== routing.cwd) progress(marker({ ...binding, cwd }))
         },
         ...(routing.workspace ? { onWorkspaceProgress } : {}),
-        permissionModeOverride: grantScope === 'local' ? undefined : deps.permissionModeOverride,
+        permissionModeOverride: message?.permissionMode ?? (grantScope === 'local' ? undefined : deps.permissionModeOverride),
         ...(grantScope ? { grantScope } : {})
       })
       if (completion.recording === 'failed') throw new Error(completion.error ?? 'remote_recording_failed')

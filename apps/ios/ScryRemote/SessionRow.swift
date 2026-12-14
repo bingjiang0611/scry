@@ -55,7 +55,9 @@ struct SessionRowView: View {
   }
 
   @ViewBuilder private var stateBadge: some View {
-    if let live = store.liveRun(providerId: session.providerId, cwd: session.cwd,
+    if session.needsDesktopApproval == true {
+      Text("需在桌面确认").font(Typography.meta.weight(.semibold)).foregroundStyle(Palette.warnText)
+    } else if let live = store.liveRun(providerId: session.providerId, cwd: session.cwd,
                                 externalSessionId: session.externalSessionId, agentProfileId: session.agentProfileId) {
       if store.openLiveQuestion(live) != nil {
         Text(ConnectionCopy.homeWaiting).font(Typography.meta.weight(.semibold)).foregroundStyle(Palette.warnText)

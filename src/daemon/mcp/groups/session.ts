@@ -4,7 +4,6 @@ import type { ToolCallContext, ToolGroup, ToolResult } from '../tool-group'
 import { toolError, toolText } from './tool-result'
 import type {
   SessionGroupDeps,
-  SessionListRow,
   SessionReadItem,
   SessionReadItemRow,
   SessionReadPage,
@@ -134,7 +133,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
       ...(cursor !== undefined ? { cursor } : {}),
       limit
     })
-    return toolText(page as { sessions: readonly SessionListRow[] })
+    return toolText({ ...page, requests: deps.requests?.(call.caller.sessionKey) })
   }
 
   async function read(call: ToolCallContext): Promise<ToolResult> {
@@ -163,6 +162,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
       const { sessionKey: _sessionKey, ...rest } = item
       const context = deps.source.readSession({ callerSessionKey, sessionKey, view: 'turns', limit: 1, maxCharsPerItem })
       return toolText({
+        requests: deps.requests?.(call.caller.sessionKey, sessionKey),
         session: firstPageItem(context),
         items: [
           {
@@ -188,7 +188,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
       maxCharsPerItem
     })
     if (!page) return toolError('session_not_found', 'no session matches this key')
-    return toolText({ ...page, items: pageItems(page.items, maxCharsPerItem) })
+    return toolText({ ...page, items: pageItems(page.items, maxCharsPerItem), requests: deps.requests?.(call.caller.sessionKey, sessionKey) })
   }
 
   async function send(call: ToolCallContext): Promise<ToolResult> {
@@ -212,7 +212,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
         clientRequestId
       }
     })
-    return result.status === 'accepted'
+    return result.status !== 'rejected'
       ? toolText(result)
       : toolError(result.code, result.message, result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {})
   }

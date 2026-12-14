@@ -169,6 +169,7 @@ export function sessionRefs(raw: RemoteSessionRef[], limit = MAX_SESSIONS): Remo
       ...(typeof entry.pinnedAt === 'number' && Number.isFinite(entry.pinnedAt) && entry.pinnedAt > 0 ? { pinnedAt: entry.pinnedAt } : {}),
       ...(typeof entry.archivedAt === 'number' && Number.isFinite(entry.archivedAt) && entry.archivedAt > 0 ? { archivedAt: entry.archivedAt } : {}),
       ...(entry.isActive === true ? { isActive: true } : {}),
+      ...(entry.needsDesktopApproval === true ? { needsDesktopApproval: true } : {}),
       ...(Number.isSafeInteger(entry.pendingQuestions) && Number(entry.pendingQuestions) > 0
         ? { pendingQuestions: Math.min(Number(entry.pendingQuestions), 99) } : {}),
       ...(typeof entry.lastRunId === 'string' && entry.lastRunId.length > 0 && entry.lastRunId.length <= 128 ? { lastRunId: entry.lastRunId } : {}),

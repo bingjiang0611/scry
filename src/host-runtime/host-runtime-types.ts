@@ -110,6 +110,7 @@ export interface HostRuntimeInputs {
   readHostMetrics?: HostControllerFactoryDependencies['readHostMetrics']
   /** G6: 倒回对话 executes as the durable outbox effect `provider.thread.rollback`. */
   rewindThread?: HostControllerFactoryDependencies['rewindThread']
+  messageLaunch?: import('../main/remote/remote-run-binding').RemoteRunBindingDependencies<import('../main/conversation-service-deps').ManagedConversationStart>['messageLaunch']
   managedLaunches?: Pick<import('../main/remote/managed-launches').ManagedLaunches<import('../main/conversation-service-deps').ManagedConversationStart>, 'take' | 'abandon'>
 }
 

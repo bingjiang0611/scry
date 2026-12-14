@@ -31,3 +31,17 @@ export const ORCH_DDL_V24: readonly string[] = [
   'ALTER TABLE orch_p_run ADD COLUMN hop INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE orch_p_run ADD COLUMN grant_id TEXT'
 ]
+
+export const ORCH_DDL_V25: readonly string[] = [
+  `CREATE TABLE orch_p_message_request (
+    request_id TEXT PRIMARY KEY, caller TEXT NOT NULL, target TEXT NOT NULL,
+    client_id TEXT NOT NULL, run_id TEXT NOT NULL, provider_key TEXT NOT NULL,
+    expires_at INTEGER NOT NULL, status TEXT NOT NULL, message TEXT,
+    mode TEXT NOT NULL, UNIQUE(caller, client_id)
+  )`,
+  "CREATE UNIQUE INDEX idx_message_pending ON orch_p_message_request(caller, target) WHERE status='awaiting_approval'",
+  'CREATE INDEX idx_message_history ON orch_p_message_request(caller, expires_at DESC)',
+  'CREATE TABLE orch_p_messaging_disabled (caller TEXT PRIMARY KEY)',
+  'ALTER TABLE orch_p_session_message_grant ADD COLUMN block_requests INTEGER NOT NULL DEFAULT 0',
+  'UPDATE orch_p_session_message_grant SET block_requests=1 WHERE revoked_at IS NOT NULL'
+]

@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSessionCredentialRegistry } from '../../daemon/mcp/session-credential-registry'
+import { startDaemonInjectionService } from '../../daemon/mcp/injection-service'
+import { createProcessSessionObserver } from '../../daemon/provider-session-recording'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { once } from 'node:events'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -31,7 +34,13 @@ async function fixture(options: { sessionIdleMs?: number; metadataIdleMs?: numbe
 const http = require('node:http')
 process.on('SIGTERM', () => {})
 const port = Number(process.argv.find(arg => arg.startsWith('--port=')).slice(7))
-http.createServer((req, res) => { res.end('{}') }).listen(port, '127.0.0.1')
+http.createServer((req, res) => {
+  res.setHeader('Content-Type', 'application/json')
+  const path = req.url.split('?')[0]
+  if (req.method === 'POST' && path === '/session') return res.end('{"id":"thread"}')
+  if (req.method === 'POST' && path === '/session/thread/message') return res.end('{"info":{"id":"answer"}}')
+  res.end('{}')
+}).listen(port, '127.0.0.1')
 `)
   await chmod(executable, 0o700)
   const cwd = await mkdtemp(join(root, 'workspace-'))
@@ -41,6 +50,36 @@ http.createServer((req, res) => { res.end('{}') }).listen(port, '127.0.0.1')
 // C1: an OpenCode server is a session. One server serves every conversation in one workspace, and
 // the pool is the only place that knows when it opened and why it closed.
 describe('OpenCode server pool sessions', () => {
+  it('revokes the adopted credential immediately when the pool releases the first turn', async () => {
+    const credentials = createSessionCredentialRegistry({})
+    const log: string[] = []
+    const service = await startDaemonInjectionService({ credentials, log: line => log.push(line) })
+    const sessions = createProcessSessionObserver(() => undefined)
+    const from = { sessionKey: 'run', providerSessionKey: 'temporary', providerId: 'opencode' as const }
+    const { executable, cwd } = await fixture()
+    const pool = createOpenCodeServerPool(() => executable, undefined, undefined, sessions)
+    try {
+      const injection = (await service.ensure(from))!
+      const state = await pool.serverFor({ providerId: 'opencode', cwd }, undefined, undefined, injection)
+      const { data } = await state.client.session.create({ directory: cwd })
+      expect(data?.id).toBe('thread')
+      const turn = await state.client.session.prompt({
+        directory: cwd, sessionID: data!.id, parts: [{ type: 'text', text: 'hello' }]
+      })
+      expect(turn.data?.info.id).toBe('answer')
+      expect(service.adopt(from, { sessionKey: data!.id, providerSessionKey: 'native:' + data!.id })).toBe(1)
+      expect(credentials.peek(injection.credential)?.record.providerSessionKey).toBe('native:thread')
+      await pool.dispose()
+      expect(credentials.peek(injection.credential)).toBeUndefined()
+      await vi.waitFor(() => expect(log.join(' ')).toMatch(/daemon\.mcp-revoke scope=provider.*revoked=1/))
+      expect(log.join(' ')).not.toContain(injection.credential)
+      expect(log.join(' ')).not.toContain(cwd)
+    } finally {
+      await pool.dispose()
+      await service.shutdown()
+    }
+  })
+
   it('opens one server per workspace and reports it once', async () => {
     const { executable, cwd, options } = await fixture()
     const opened: Array<[string, string]> = []

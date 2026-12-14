@@ -19,7 +19,7 @@ import { mapTurnRow } from './projection-mappers'
 import type { SubscribeHub } from './subscribe-hub'
 import { deviceEventPayload, deviceHintKey, deviceOutcome, deviceTurn } from './subscribe-device-fields'
 import { readSubscribedRuns } from './subscribe-active-runs'
-import { projectSubscribeSession, readSessionsSnapshot } from './subscribe-sessions'
+import { pendingDesktopApprovals, projectSubscribeSession, readSessionsSnapshot } from './subscribe-sessions'
 import { matchesViews } from './subscribe-view-match'
 import { ORCHESTRATION_EVENT_TYPES, PROMPT_PREVIEW_MAX_CHARS, type OrchestrationEventRow, type RunProjectionRow, type SessionProjectionRow } from './types'
 
@@ -344,8 +344,6 @@ export class SubscribeEngine {
       // D1: the queue lives on the host, so every client reads the same positions and holds.
       ...(run.queuePosition === null || run.queuePosition === undefined ? {} : { queuePosition: run.queuePosition }),
       ...(run.queueHeld ? { queueHeld: true } : {}),
-      // D5: whether the host can roll this run back, for clients that show the action up front. The
-      // App still asks the host and reports its answer; only a host refusal is authoritative.
       ...(run.checkpointRef ? { hasCheckpoint: true } : {})
     }
   }
@@ -362,7 +360,7 @@ export class SubscribeEngine {
     if (views.has('sessions') && event.sessionKey) {
       const session = this.#sink.getSession(event.sessionKey)
       if (session && access.canReadCwd(session.cwd)) {
-        result.sessionRow = projectSubscribeSession(session, access.canReadCwd, access.scope)
+        result.sessionRow = projectSubscribeSession(session, access.canReadCwd, access.scope, pendingDesktopApprovals(this.#sink.handle.db))
       } else if (event.type === 'session.deleted' || event.type === 'session.withdrawn') {
         result.sessionRow = null
       }

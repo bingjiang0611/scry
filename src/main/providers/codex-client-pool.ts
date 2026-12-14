@@ -102,7 +102,7 @@ export function createCodexClientPool(options: {
   const CLIENT_IDLE_MS = options.idleWindowMs ?? codexIdleWindowMs(process.env)
   // W32-B: the pool is created once while the injection is per run, so the release key rides a
   // side table keyed by the pool key; the registry release reads it to revoke the credential.
-  const releaseKeys = new Map<string, string>()
+  const releaseKeys = new Map<string, OrchestrationInjection['releaseKey']>()
   // C1: the registry owns reuse, idle release and the recorded reason; this pool owns the process.
   const registry = new ProviderSessionRegistry<CodexAppServerClient>({
     provider: 'codex',
@@ -113,7 +113,7 @@ export function createCodexClientPool(options: {
       onOpened: (record) => sessions?.onOpened?.(record.key, 'codex', record.at, record.generation),
       onNativeSessionId: (record) => sessions?.onNativeSessionId?.(record.key, record.nativeSessionId, record.generation),
       onReleased: (record) => {
-        const orchestrationKey = releaseKeys.get(record.key)
+        const orchestrationKey = releaseKeys.get(record.key)?.()
         releaseKeys.delete(record.key)
         sessions?.onReleased?.(record.key, record.reason, record.at, record.generation, orchestrationKey)
       }
@@ -244,7 +244,7 @@ const getClient = (
     ? createHash('sha256').update(orchestration.credential).digest('hex')
     : historyReader ? createHash('sha256').update(JSON.stringify(historyReader)).digest('hex') : 'none'
   const key = `${cwd ?? ''}\0${trustKey}\0${mcpExecution?.fingerprint ?? 'none'}\0${identity}\0${sessionKey}`
-  if (orchestration) releaseKeys.set(key, orchestration.releaseKey())
+  if (orchestration) releaseKeys.set(key, orchestration.releaseKey)
   const existing = registry.get(key)
   if (existing) {
     registry.begin(existing)

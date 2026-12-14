@@ -65,6 +65,7 @@ interface Held {
   groups: string
   /** The key the credential is filed under. Adoption moves it to the Provider's own name. */
   credentialScope: { providerSessionKey: string }
+  projectionKeys?: readonly string[]
   revoked: boolean
 }
 
@@ -140,7 +141,7 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
         releaseKey: () => credentialScope.providerSessionKey,
         ...(options.privateRoot ? { privateRoot: options.privateRoot } : {})
       })
-      const heldEntry: Held = { injection, providerId: scope.providerId, groups, credentialScope, revoked: false }
+      const heldEntry: Held = { injection, providerId: scope.providerId, groups, credentialScope, revoked: false, ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}) }
       entryRef.current = heldEntry
       held.set(key, heldEntry)
       return injection
@@ -175,14 +176,19 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
     async releaseSession(sessionKey) {
       const matching: Held[] = []
       for (const [key, entry] of [...held.entries()]) {
-        if (!key.startsWith(`${sessionKey}\u0000`)) continue
+        if (!key.startsWith(`${sessionKey}\u0000`) && !entry.projectionKeys?.includes(sessionKey)) continue
         held.delete(key)
         entry.revoked = true
         matching.push(entry)
       }
-      const revoked = options.credentials.revokeSession(sessionKey)
+      // Revoke synchronously before awaiting async cleanup so a concurrent ensure()
+      // for the same key cannot have its fresh credential revoked after yielding.
+      // A projection-keyed entry files its credential under the attention key, so the
+      // session key alone does not reach it; revoke each matched entry's own key too.
+      const bySession = options.credentials.revokeSession(sessionKey)
+      const byEntry = matching.reduce((sum, entry) => sum + options.credentials.revokeProviderSession(entry.credentialScope.providerSessionKey), 0)
       for (const entry of matching) await entry.injection.dispose()
-      return Math.max(matching.length, revoked)
+      return Math.max(matching.length, bySession + byEntry)
     },
 
     async shutdown() {

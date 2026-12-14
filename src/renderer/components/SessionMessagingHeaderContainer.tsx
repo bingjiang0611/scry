@@ -1,70 +1,60 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { SessionMessageGrantSummary } from '../../shared/session-messaging-ui'
+import { useCallback, useState } from 'react'
+import type { SessionMessageGrantChoice } from '../../shared/session-messaging-ui'
 import { SESSION_MESSAGING_COPY as COPY } from '../constants/session-messaging-copy'
-import { ipcErrorMessage } from '../constants/ipc-error-copy'
+import { ipcErrorMessage as message } from '../constants/ipc-error-copy'
+import { useSessionMessages } from '../hooks/useSessionMessages'
 import { Button } from './primitives/Button'
 import { SessionMessagingHeader } from './SessionMessagingHeader'
+import { SessionMessageGrantDialog } from './SessionMessageGrantDialog'
 
-const message = ipcErrorMessage
+type Owner = { sessionKey: string } | { runId: string }
 
-/**
- * What a click on the switch can honestly do. The daemon keeps no per-session switch: "on" means
- * this session has standing grants, and only the user's answer in the grant dialog creates one.
- * So asking for on can only explain that, while asking for off really revokes.
- */
-export function switchIntent(current: boolean, request: boolean): 'revoke' | 'explain' {
-  if (!request) return 'revoke'
-  return current ? 'revoke' : 'explain'
+export function SessionMessagingHeaderContainer(owner: Owner) {
+  const id = 'sessionKey' in owner ? owner.sessionKey : owner.runId
+  const byRun = 'runId' in owner
+  return <SessionControls key={byRun + ':' + id} id={id} byRun={byRun} />
 }
 
-/**
- * The session header's cross-session controls (design §8). The session key comes from the
- * conversation page's orchestration projection, so the App never guesses which session the
- * grants belong to. Turning the switch off revokes the standing grants and the credentials in
- * the daemon; the list below it is the same grants, each revocable on its own.
- */
-export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: string }) {
-  const [grants, setGrants] = useState<readonly SessionMessageGrantSummary[]>([])
-  const [enabled, setEnabled] = useState(true)
-  const [pending, setPending] = useState(0)
+function SessionControls({ id, byRun }: { id: string; byRun: boolean }) {
+  const read = useCallback(() => window.scry.sessionMessagingGrants(byRun ? { runId: id } : id), [byRun, id])
+  const { data, reload, error: readError } = useSessionMessages(read)
+  const sessionKey = byRun ? data?.sessionKey : id
+  const { enabled = false, pending = 0, grants = [], requests = [] } = data ?? {}
   const [stopRequested, setStopRequested] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const request = requests.find(row => row.callerSessionKey === sessionKey && row.expiresAt > Date.now())
 
-  const reload = useCallback(async () => {
+  const decide = async (choice: SessionMessageGrantChoice) => {
+    if (!request || busy) return
+    setBusy(true)
     try {
-      const result = await window.scry.sessionMessagingGrants(sessionKey)
-      setGrants(result.grants)
-      setPending(result.pending)
-      setEnabled(result.grants.length > 0)
+      const { requestId, callerSessionKey, targetSessionKey } = request
+      const result = await window.scry.sessionMessagingGrantDecision({ requestId, callerSessionKey, targetSessionKey, choice })
+      setError(result.granted || result.reason === 'denied_by_user' ? undefined
+        : result.reason === 'expired' ? COPY.grant.expired : COPY.grant.failed)
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      await reload()
+      setBusy(false)
+    }
+  }
+
+  const toggle = async (next: boolean) => {
+    if (!sessionKey) return
+    try {
+      const result = await window.scry.sessionMessagingSetEnabled({ sessionKey, enabled: next })
+      setError(result.reason ? message(result.reason) : undefined)
     } catch (cause) {
       setError(message(cause))
     }
-  }, [sessionKey])
-
-  useEffect(() => {
-    void reload()
-  }, [reload])
-
-  const toggle = useCallback(
-    async (next: boolean) => {
-      if (switchIntent(enabled, next) === 'explain') {
-        setError(COPY.header.turnOnHint)
-        return
-      }
-      try {
-        const result = await window.scry.sessionMessagingSetEnabled({ sessionKey, enabled: next })
-        setError(result.reason ? result.reason : undefined)
-      } catch (cause) {
-        setError(message(cause))
-      }
-      // Whatever happened, the switch shows what the daemon now reports, not what was clicked.
-      await reload()
-    },
-    [enabled, reload, sessionKey]
-  )
+    await reload()
+  }
 
   const stopAll = useCallback(async () => {
+    if (!sessionKey) return
     setStopping(true)
     try {
       const result = await window.scry.sessionMessagingStopAll(sessionKey)
@@ -81,7 +71,8 @@ export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: st
   const revoke = useCallback(
     async (grantId: string) => {
       try {
-        await window.scry.sessionMessagingRevoke(grantId)
+        const result = await window.scry.sessionMessagingRevoke(grantId)
+        setError(result.revoked ? undefined : message(result.reason))
         await reload()
       } catch (cause) {
         setError(message(cause))
@@ -103,7 +94,7 @@ export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: st
           {grants.map((grant) => (
             <li className="session-message-grant-row" key={grant.grantId}>
               <span className="session-message-grant-caller">
-                {COPY.card.to}：{grant.targetSessionKey}
+                {COPY.card.to}：{grant.targetTitle || grant.targetSessionKey}
               </span>
               <span className="session-message-grant-since">
                 {COPY.grants.created(new Date(grant.createdAt).toLocaleString())}
@@ -115,7 +106,9 @@ export function SessionMessagingHeaderContainer({ sessionKey }: { sessionKey: st
           ))}
         </ul>
       )}
-      {error && <p className="session-message-card-error" role="status">{error}</p>}
+      {(error || readError) && <p className="session-message-card-error" role="status">{error ?? readError}</p>}
+      {request && <SessionMessageGrantDialog key={request.requestId} request={request} busy={busy}
+        onDecide={choice => void decide(choice)} onClose={() => void decide('deny')} />}
     </div>
   )
 }

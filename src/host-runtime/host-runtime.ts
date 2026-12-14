@@ -75,6 +75,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     ...(inputs.managedLaunches ? { onDispatchRefused: (refused) => abandonRefusedLaunch(inputs.managedLaunches!, refused) } : {}),
     startRun: createRemoteRunBinding<ManagedConversationStart>({
       permissionModeOverride: remotePermissionMode,
+      messageLaunch: inputs.messageLaunch,
       ...(inputs.managedLaunches ? { managedLaunch: (runId) => inputs.managedLaunches!.take(runId) } : {}),
       startAppRun: async (input) => {
         const started = await runtime.startAppRun({

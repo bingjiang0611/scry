@@ -56,8 +56,8 @@ export function initializeAppEnvironment(__dirname: string, getWindow: () => Bro
   }
   const passwordStore = applyLinuxPasswordStore(app.commandLine)
   if (passwordStore) console.info(`[scry] safeStorage: --password-store=${passwordStore} (desktop not recognised by Chromium)`)
-  // Isolated automation stays hidden: showInactive still displays a native window.
-  if (isOwnedTestApp && process.platform === 'darwin') app.setActivationPolicy('prohibited')
+  const visibleTestApp = isOwnedTestApp && !app.isPackaged && process.env.SCRY_TEST_APP_VISIBLE === '1'
+  if (isOwnedTestApp && !visibleTestApp && process.platform === 'darwin') app.setActivationPolicy('prohibited')
   const primaryInstance = isOwnedTestApp || app.requestSingleInstanceLock()
   if (!primaryInstance) {
     app.quit()
@@ -70,7 +70,7 @@ export function initializeAppEnvironment(__dirname: string, getWindow: () => Bro
       win.focus()
     })
   }
-  return { rendererEntryUrl, useDevelopmentRenderer, isOwnedTestApp, primaryInstance }
+  return { rendererEntryUrl, useDevelopmentRenderer, isOwnedTestApp, visibleTestApp, primaryInstance }
 }
 
 export function registerAppLifecycle({

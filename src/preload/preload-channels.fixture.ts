@@ -21,6 +21,7 @@ export const invokeChannels = {
   rendererRestart: 'app:rendererRestart',
   reportRendererPerformance: 'app:reportRendererPerformance',
   // P6 cross-session messaging: reviewed as its own narrow surface.
+  sessionMessagingPendingCallers: 'sessionMessaging:grants',
   sessionMessagingGrants: 'sessionMessaging:grants',
   sessionMessagingGrantDecision: 'sessionMessaging:grantDecision',
   sessionMessagingRevoke: 'sessionMessaging:revoke',

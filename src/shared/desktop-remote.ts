@@ -75,6 +75,7 @@ export interface RemoteSessionRef {
   archivedAt?: number
   isActive?: boolean
   pendingQuestions?: number
+  needsDesktopApproval?: boolean
   lastRunId?: string
   lastRunOutcome?: import('./turn-record').AgentTurnRecord['status']
 }

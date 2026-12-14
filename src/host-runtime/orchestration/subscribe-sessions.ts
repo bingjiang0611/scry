@@ -7,7 +7,8 @@ import type { SessionProjectionRow } from './types'
 export function projectSubscribeSession(
   mapped: SessionProjectionRow,
   canReadCwd: (cwd: string | null) => boolean,
-  scope: 'remote' | 'local'
+  scope: 'remote' | 'local',
+  pending?: ReadonlySet<string>
 ): SubscribeSessionRow {
   return {
     sessionKey: mapped.sessionKey,
@@ -23,6 +24,7 @@ export function projectSubscribeSession(
     lastRunOutcome: scope === 'remote' ? deviceOutcome(mapped.lastRunOutcome) : mapped.lastRunOutcome,
     activeRunId: mapped.activeRunId,
     pendingQuestions: mapped.pendingQuestions,
+    ...(pending?.has(mapped.sessionKey) ? { needsDesktopApproval: true } : {}),
     legacy: mapped.legacy,
     revSeq: mapped.revSeq,
     ...(mapped.catalog ? { catalog: visibleCatalog(mapped.catalog, canReadCwd) } : {})
@@ -51,6 +53,12 @@ function decodeSessionsCursor(raw: string): SessionsKeysetCursor | undefined {
   } catch {
     return undefined
   }
+}
+
+export function pendingDesktopApprovals(db: EventSink['handle']['db']): Set<string> {
+  const rows = db.prepare("SELECT DISTINCT caller FROM orch_p_message_request WHERE status='awaiting_approval' AND expires_at>?")
+    .all(Date.now()) as { caller: string }[]
+  return new Set(rows.map(row => row.caller))
 }
 
 export function readSessionsSnapshot(
@@ -89,6 +97,7 @@ export function readSessionsSnapshot(
             .iterate()
   ) as Iterable<Record<string, unknown>>
 
+  const pending = scope === 'remote' ? pendingDesktopApprovals(db) : undefined
   const visible: SubscribeSessionRow[] = []
   let hasMore = false
   for (const raw of allRows) {
@@ -97,7 +106,7 @@ export function readSessionsSnapshot(
       hasMore = true
       break
     }
-    visible.push(projectSubscribeSession(mapSessionRow(raw), canReadCwd, scope))
+    visible.push(projectSubscribeSession(mapSessionRow(raw), canReadCwd, scope, pending))
   }
 
   let total: number | 'unavailable' = 'unavailable'

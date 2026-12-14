@@ -100,12 +100,12 @@ export class BodyStore {
     return existsSync(this.externalPath(sha256))
   }
 
-  prepareBody(content: string | Buffer): PreparedBody {
+  prepareBody(content: string | Buffer, external = false): PreparedBody {
     const buffer = typeof content === 'string' ? Buffer.from(content, 'utf8') : content
     const bytes = buffer.byteLength
     const sha256 = sha256Hex(buffer)
 
-    if (bytes <= INLINE_BODY_MAX_BYTES) {
+    if (!external && bytes <= INLINE_BODY_MAX_BYTES) {
       return {
         storage: 'inline',
         sha256,

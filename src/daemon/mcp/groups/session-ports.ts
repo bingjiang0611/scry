@@ -146,6 +146,7 @@ export interface SessionMessageCommands {
 }
 
 export interface SessionGroupDeps {
+  requests?: (caller: string, sessionKey?: string) => unknown[]
   source: SessionToolSource
   commands: SessionMessageCommands
   now?: () => number

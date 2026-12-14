@@ -1,5 +1,6 @@
 import { ipcRenderer } from 'electron'
 import type {
+  PendingMessageCaller,
   SessionMessageGrantDecisionInput,
   SessionMessageGrantDecisionResult,
   SessionMessageGrantsResult,
@@ -17,8 +18,11 @@ import type {
  * for the literals, so a constant would hide the channel from that scan.
  */
 export const sessionMessagingApi = {
-  sessionMessagingGrants: (sessionKey: string): Promise<SessionMessageGrantsResult> =>
-    ipcRenderer.invoke('sessionMessaging:grants', { sessionKey }),
+  sessionMessagingPendingCallers: (): Promise<PendingMessageCaller[]> =>
+    ipcRenderer.invoke('sessionMessaging:grants', { pendingCallers: true }),
+
+  sessionMessagingGrants: (owner: string | { runId: string }): Promise<SessionMessageGrantsResult> =>
+    ipcRenderer.invoke('sessionMessaging:grants', typeof owner === 'string' ? { sessionKey: owner } : owner),
 
   sessionMessagingGrantDecision: (
     input: SessionMessageGrantDecisionInput
