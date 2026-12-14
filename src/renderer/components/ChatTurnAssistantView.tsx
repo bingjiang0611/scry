@@ -8,7 +8,9 @@ import type { FileRow, HookSummary, Turn } from '../format'
 import { BackgroundWorkPanel } from './BackgroundWorkPanel'
 import { AskUserQuestionInline, AskUserQuestionResult } from './AskUserQuestionDialog'
 import { WorkspaceFileLinkProvider } from './MarkdownImpl'
-import Markdown from './MarkdownImpl'
+import { StreamingAnswer } from '../streaming/StreamingAnswer'
+import { ThinkingWait } from './ThinkingWait'
+import { STREAM_COPY } from '../constants/copy'
 import { Icon } from './primitives/Icon'
 import { FilesSummary } from './ChatTurnTools'
 import { HooksSummary } from './ChatTurnHooks'
@@ -114,8 +116,9 @@ export function AssistantTurnView({
             />
           )}
           {projection.liveParentToolUseId === null && projection.liveText && (
-            <div className={`model-text md${terminal ? '' : ' streaming'}`} key={projection.liveKey || 'live-tail'}>
-              <Markdown streaming={!terminal}>{projection.liveText}</Markdown>
+            <div className={`model-text md${terminal ? '' : ' streaming'}`} key={projection.liveKey || 'live-tail'}
+              aria-busy={terminal ? undefined : true}>
+              <StreamingAnswer text={projection.liveText} active={!terminal} />
             </div>
           )}
         </div>
@@ -176,18 +179,8 @@ export function AssistantTurnView({
       {/* History/attachment evidence can be partial without a Provider failure. */}
       {!turn.error && turn.errorHint && <div className="errhint" role="note">{turn.errorHint}</div>}
       {backgroundWork && <BackgroundWorkPanel key={turn.runId} runId={turn.runId} work={remote ? { ...backgroundWork, taskStop: 'unavailable' } : backgroundWork} />}
-      {/* A placeholder for the answer only until its first output. After that the
-          header's 运行中, the composer's elapsed time and the streaming caret already
-          say it is working; a second indicator under the text would repeat them and,
-          when it left at the end, pull the turn up. The header carries the status for
-          screen readers, so these shapes are hidden from them. */}
-      {!terminal && !hasVisibleOutput(projection) && (
-        <div className="skeleton" aria-hidden="true">
-          <div className="sk-line" style={{ width: '70%' }} />
-          <div className="sk-line" style={{ width: '92%' }} />
-          <div className="sk-line" style={{ width: '48%' }} />
-        </div>
-      )}
+      {/* 图形占位就放在答案起点，首个 chunk 到达即淡出，不额外占一行高度。 */}
+      <ThinkingWait waiting={!terminal && !hasVisibleOutput(projection)} label={STREAM_COPY.thinking} />
       {hookSummary.groups.length > 0 && <HooksSummary summary={hookSummary} phases={hookPhases} liveArrivalKeys={liveArrivalKeys} />}
       {hasFiles && (
         <FilesSummary

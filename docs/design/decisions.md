@@ -177,3 +177,7 @@ Provider 菜单只显示 Antigravity 名称，不把未知的账号标识当成�
 已知偏差：toast 与 view 只有 Duration、Offset 两行，这两种入场没有错峰语义；Tabs 使用现有 primitive，未接 `useTabIndicator` 的滑动指示块。
 
 验证：`node` 直接执行 `motion-entrance.ts`（Node 剥类型）确认菜单过冲 6.6%、ζ=0.68 弹簧过冲 5.4%、`var()` 时长返回 null；`npm run design:audit` 无发现；`ui-contract-check.mjs` 三节核对。`motion.test.ts`、`motion-entrance.test.ts`、`useEntrance.test.ts` 全部通过，`npm run typecheck` 通过；打包产物中确认没有面板模块（产物 JS/CSS 均无 `EnterTuning`）。面板本身的真实观感未逐项看过。
+
+## 流式回复的节奏与揭示（2026-12-14）
+
+回答不再每个 chunk 落地就整段重排：`streaming/` 里的 pacer 每帧从缓冲按速率放出完整单元，文本保持约 0.4s 落后；主回复按词、代码块与表格单元按字母，只有新到的单元有动效（Blur in / Decode），settled 后回到纯文本，不改变字号、行高与换行。等待首个 chunk 时用 r=cos3θ 图形加「思考中」替代三行骨架；流式期补全未闭合的 `**`、反引号和代码围栏，表格等到表头完整才显示。全程不加依赖，动效放在 `motion.css`，reduced motion 只留 150ms 淡入。验证：新增 `src/renderer/streaming/*.test.ts(x)` 与 `ThinkingWait.test.ts`；`npm run typecheck`、`npm run design:audit`、design-system/motion 守卫、`ui-contract-check.mjs` 通过；三处固定 HTML 断言的渲染测试改为比对可见文本。Electron 内的实际观感、60fps 与读屏未在本机验证。

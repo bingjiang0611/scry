@@ -1,5 +1,5 @@
 import * as shared from './shared'
-const { describe, it, expect, renderToStaticMarkup, AssistantTurn, UserMessage, ev, renderWelcome } = shared
+const { describe, it, expect, renderToStaticMarkup, AssistantTurn, UserMessage, ev, renderWelcome, visibleText } = shared
 type TraceEvent = shared.TraceEvent
 type AgentQuestionRequest = shared.AgentQuestionRequest
 type Turn = shared.Turn
@@ -15,14 +15,15 @@ describe('AssistantTurn 渲染：trace 树 / footer / 文件足迹', () => {
       <AssistantTurn turn={{ runId: 'run-live-tail', userText: '继续', done: false, items }} selectedId={null} onSelect={() => {}} />
     )
     expect(live).toContain('class="model-text md streaming"')
-    expect(live).toContain('正在收敛结论')
-    expect(live.indexOf('npm test')).toBeLessThan(live.indexOf('正在收敛结论'))
+    expect(visibleText(live)).toContain('正在收敛结论')
+    const liveText = visibleText(live)
+    expect(liveText.indexOf('npm test')).toBeLessThan(liveText.indexOf('正在收敛结论'))
 
     const finished = renderToStaticMarkup(
       <AssistantTurn turn={{ runId: 'run-live-tail', userText: '继续', done: true, items }} selectedId={null} onSelect={() => {}} />
     )
     expect(finished).not.toContain('class="model-text md streaming"')
-    expect(finished).toContain('正在收敛结论')
+    expect(visibleText(finished)).toContain('正在收敛结论')
   })
 it('兼容合并旧 Codex text 增量，避免每个 token 各占一行', () => {
     const codexTurn: Turn = {
@@ -39,7 +40,8 @@ it('兼容合并旧 Codex text 增量，避免每个 token 各占一行', () => 
     const html = renderToStaticMarkup(<AssistantTurn turn={codexTurn} selectedId={null} onSelect={() => {}} />)
 
     expect(html.match(/class="model-text md/g)).toHaveLength(1)
-    expect(html).toContain('我将按 <code>rate-workflow</code> 执行。')
+    expect(visibleText(html)).toContain('我将按 rate-workflow 执行。')
+    expect(html).toContain('<code')
   })
 it('Provider 给出孤儿 parent id 时仍展示根 agent 的后续文本和工具', () => {
     const orphanedTurn: Turn = {
@@ -137,7 +139,7 @@ it('子 agent 的 text_delta 在 Task 内合并展示', () => {
       />
     )
 
-    expect(html).toContain('子 agent 已完成')
+    expect(visibleText(html)).toContain('子 agent 已完成')
     expect(html.match(/class="model-text md sub"/g)).toHaveLength(1)
   })
 it('Hook 缺少上游命令时明确标记数据边界', () => {
