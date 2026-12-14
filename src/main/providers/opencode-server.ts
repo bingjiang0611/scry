@@ -333,7 +333,8 @@ export function isolatedOpenCodeChildEnv(
   sessionDatabasePath?: string,
   projectRoot?: string,
   cacheRoot?: string,
-  sharedConfigDir?: string
+  sharedConfigDir?: string,
+  npmEnv?: Record<string, string>
 ): NodeJS.ProcessEnv {
   const inherited = Object.fromEntries(
     Object.entries(sourceEnv).filter(
@@ -366,7 +367,8 @@ export function isolatedOpenCodeChildEnv(
     OPENCODE_SERVER_PASSWORD: serverPassword,
     OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
     OPENCODE_DISABLE_CLAUDE_CODE: 'true',
-    ...(projectRoot ? { SCRY_OPENCODE_PROJECT_ROOT: projectRoot } : {})
+    ...(projectRoot ? { SCRY_OPENCODE_PROJECT_ROOT: projectRoot } : {}),
+    ...(npmEnv ?? {})
   }
 }
 
@@ -407,6 +409,66 @@ export async function openCodeSessionInstallDir(stateRoot: string): Promise<stri
   const install = join(stateRoot, 'install')
   await ensurePrivateOpenCodeDirectory(install)
   return install
+}
+
+/**
+ * OpenCode installs its plugin package into the config directory for every server it starts. The
+ * install tree is already shared, so a warm one only has to be read back; letting npm resolve it
+ * against the registry again is what stalled each new conversation. Reading the warm tree offline
+ * is only safe while the installed plugin matches the running CLI, so an upgrade falls back to the
+ * registry instead of failing.
+ */
+export async function openCodeSessionNpmEnv(
+  stateRoot: string,
+  installDir: string,
+  cliVersion: string | undefined
+): Promise<Record<string, string>> {
+  if (!isAbsolute(stateRoot)) throw new Error('OpenCode session state 根目录必须使用绝对路径')
+  const cache = join(stateRoot, 'npm-cache')
+  await ensurePrivateOpenCodeDirectory(cache)
+  const env: Record<string, string> = {
+    npm_config_cache: cache,
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+    npm_config_update_notifier: 'false',
+    npm_config_prefer_offline: 'true'
+  }
+  const installed = await openCodeInstalledPluginVersion(installDir)
+  if (installed && cliVersion && installed === cliVersion) env.npm_config_offline = 'true'
+  return env
+}
+
+async function openCodeInstalledPluginVersion(installDir: string): Promise<string | undefined> {
+  try {
+    const raw = await readFile(join(installDir, 'node_modules', '@opencode-ai', 'plugin', 'package.json'), 'utf8')
+    const version = (JSON.parse(raw) as { version?: unknown }).version
+    return typeof version === 'string' ? version : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export async function openCodeCliVersion(executable: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn(executable, ['--version'], {
+      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: tmpdir() },
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    let out = ''
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      resolve(undefined)
+    }, 5000)
+    child.stdout?.on('data', (chunk) => { out += String(chunk) })
+    child.once('error', () => {
+      clearTimeout(timer)
+      resolve(undefined)
+    })
+    child.once('exit', () => {
+      clearTimeout(timer)
+      resolve(out.trim().match(/\d+\.\d+\.\d+[0-9A-Za-z.+-]*/)?.[0])
+    })
+  })
 }
 
 export async function openCodeSessionDatabase(stateRoot: string, cwd: string): Promise<string> {
@@ -1147,6 +1209,9 @@ export class OpenCodeServerManager {
     const sessionInstallDir = this.sessionStateRoot
       ? await openCodeSessionInstallDir(this.sessionStateRoot)
       : undefined
+    const sessionNpmEnv = this.sessionStateRoot && sessionInstallDir
+      ? await openCodeSessionNpmEnv(this.sessionStateRoot, sessionInstallDir, await openCodeCliVersion(executable))
+      : undefined
     if (generation !== this.startGeneration) throw new Error('OpenCode server 启动已取消')
     this.hookConfigDir = await mkdtemp(join(tmpdir(), 'scry-opencode-'))
     let isolatedConfigPath: string
@@ -1197,7 +1262,8 @@ export class OpenCodeServerManager {
         sessionDatabasePath,
         cwd,
         sessionCacheRoot,
-        sessionInstallDir
+        sessionInstallDir,
+        sessionNpmEnv
       ),
       stdio: ['pipe', 'pipe', 'pipe']
     })
