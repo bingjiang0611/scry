@@ -70,3 +70,51 @@ export async function emitLargeTrace(input: { runId: string; emit: (event: Trace
   input.emit({ id: `${input.runId}:large:ready`, runId: input.runId, ts: new Date().toISOString(), kind: 'model', stage: 'text', text: 'large trace ready' })
   if (!input.held.aborted) await new Promise<void>((resolve) => input.held.addEventListener('abort', () => resolve(), { once: true }))
 }
+
+// The reveal fixture: a reply that is only valid when whole — prose, a fenced block and a
+// table — delivered in slices, so half-written Markdown is on screen for most of the
+// stream. The leading delay puts the first delta past the wait figure's arm time.
+const MARKDOWN_PROMPT = 'performance paced markdown'
+export const MARKDOWN_HEAD_DELAY_MS = 600
+export const MARKDOWN_CHUNK_CHARS = 8
+export const MARKDOWN_INTERVAL_MS = 120
+
+export const isMarkdownStreamPrompt = (prompt: string): boolean =>
+  prompt === MARKDOWN_PROMPT || prompt.startsWith(`${MARKDOWN_PROMPT}\n\n`)
+
+export const MARKDOWN_STREAM_BODY = [
+  '先说明节奏：正文按词揭示，代码按字母解码。',
+  '',
+  '```ts',
+  'const paced = reveal(units)',
+  'await paced.settle()',
+  '```',
+  '',
+  '| 步骤 | 状态 |',
+  '| --- | --- |',
+  '| 读取 | 完成 |',
+  '| 渲染 | 进行中 |'
+].join('\n')
+
+export function sliceMarkdown(body: string, size = MARKDOWN_CHUNK_CHARS): string[] {
+  const slices: string[] = []
+  for (let index = 0; index < body.length; index += size) slices.push(body.slice(index, index + size))
+  return slices
+}
+
+export async function emitMarkdownStream(input: {
+  runId: string
+  emit: (event: TraceEvent) => void
+  stopped: () => boolean
+  sleep?: (ms: number) => Promise<void>
+}): Promise<void> {
+  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) }))
+  await sleep(MARKDOWN_HEAD_DELAY_MS)
+  const messageId = `${input.runId}:message`
+  for (const [index, text] of sliceMarkdown(MARKDOWN_STREAM_BODY).entries()) {
+    if (input.stopped()) return
+    input.emit({ id: `${input.runId}:markdown:${index}`, runId: input.runId, ts: new Date().toISOString(),
+      kind: 'model', stage: 'text_delta', messageId, text })
+    await sleep(MARKDOWN_INTERVAL_MS)
+  }
+}
