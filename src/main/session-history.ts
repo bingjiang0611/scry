@@ -1,4 +1,5 @@
 import { isSupportedImageMimeType, type AgentInputAttachment, type AgentImageMimeType } from '../shared/runtime'
+import type { TraceEvent } from '../shared/trace'
 import type { ParsedTurn as TranscriptTurn } from './normalize'
 import type { SessionProviderId } from '../shared/provider'
 import type { TraceArchive, TraceArchivePage, TraceArchiveTurn } from './transcript-archive'
@@ -203,6 +204,24 @@ export interface MergeSessionTurnsOptions {
   hydrateAttachments?: boolean
 }
 
+/**
+ * A running snapshot can hold only harness items, written before the Provider named itself in any
+ * event. The archive still records which Provider the turn belongs to, so the restored projection
+ * carries that recorded identity onto items that lack one. An archive with no recorded Provider
+ * stays untouched: an unknown Provider is never guessed.
+ */
+function withRecordedProvider(items: TraceEvent[], archive: TraceArchive): TraceEvent[] {
+  const { providerId, runtimeProvider } = archive
+  if (!providerId && !runtimeProvider) return items
+  return items.map((item) => item.providerId || item.runtimeProvider
+    ? item
+    : {
+        ...item,
+        ...(providerId ? { providerId } : {}),
+        ...(runtimeProvider ? { runtimeProvider } : {})
+      })
+}
+
 export function mergeSessionTurns(
   transcriptTurns: TranscriptTurn[],
   archive: TraceArchive | null,
@@ -221,7 +240,9 @@ export function mergeSessionTurns(
     .map((turn) => restoreTraceArchiveTurn(turn, context, budget, { hydrateAttachments }))
     .map((turn) => ({
       ...turn,
-      items: normalizeHistoricalEvents(keepLastTurnDiff(turn.items))
+      items: archive
+        ? normalizeHistoricalEvents(keepLastTurnDiff(withRecordedProvider(turn.items, archive)))
+        : normalizeHistoricalEvents(keepLastTurnDiff(turn.items))
     }))
   const merged: LoadedSessionTurn[] = transcriptTurns.map((turn) => ({
     providerTurnId: turn.providerTurnId,

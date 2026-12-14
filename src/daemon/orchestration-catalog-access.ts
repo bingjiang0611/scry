@@ -88,13 +88,37 @@ function displayedOutcome(value: string | undefined): AppSession['lastRunOutcome
  * A row with no native id is keyed by an id the App allocated (the host run id), which the Provider
  * never chose. An id another session already owns still allocates a scoped key rather than colliding.
  */
+/** A session the host projected under the App's own run id, when it can be this conversation. */
+function sameAppRunSession(session: SessionProjectionRow, row: AppSession): boolean {
+  return (session.provider === null || session.provider === row.providerId) &&
+    session.profile === (row.agentProfileId ?? null) &&
+    (session.cwd === null || session.cwd === row.cwd) &&
+    (session.catalog?.nativeSessionId == null || session.catalog.nativeSessionId === row.externalSessionId)
+}
+
+/** The session the host opened under the App's own run id, once it proves to be this conversation. */
+function sessionForAppRun(
+  sink: { getSession: (key: string) => SessionProjectionRow | undefined },
+  row: AppSession
+): SessionProjectionRow | undefined {
+  const key = row.runId ?? row.sessionId
+  const session = key ? sink.getSession(key) : undefined
+  return session && sameAppRunSession(session, row) ? session : undefined
+}
+
 function appOwnedSessionKey(
   sink: { getSession: (key: string) => SessionProjectionRow | undefined },
   row: AppSession,
   identity: string
 ): string {
   if (row.externalSessionId) return `native:${sha256Hex(JSON.stringify(['app-catalog', row.externalSessionId, row.providerId ?? null, row.agentProfileId ?? null, row.cwd ?? null]))}`
-  return sink.getSession(row.sessionId) ? `native:${sha256Hex(identity)}` : row.sessionId
+  const existing = sink.getSession(row.sessionId)
+  if (!existing) return row.sessionId
+  // A pending row's id is the App's own run id, never a Provider namespace. The host mirrors that id
+  // as its session key, so a session already there is this conversation even before it records the
+  // Provider; binding to it keeps one row. Only a session with a conflicting identity needs the
+  // App-owned scoped key.
+  return sameAppRunSession(existing, row) ? existing.sessionKey : `native:${sha256Hex(identity)}`
 }
 
 export function projectAppSession(row: SessionProjectionRow, appRunId: string | null): AppSession | undefined {
@@ -133,7 +157,10 @@ export function registerAppCatalogSession(
 ): SessionProjectionRow {
   const identity = identityKey(row)
   const native = row.externalSessionId ? { ...row, sessionId: row.externalSessionId } : row
-  const current = options.current ?? appRunConversation(sink, row.runId) ?? findProjectedNativeSession(sink, native)
+  // The host projects the run's own session before the App mirrors its catalog row, so a row must
+  // resolve against the session under its App run id, not allocate a second row.
+  const current = options.current ?? appRunConversation(sink, row.runId) ??
+    findProjectedNativeSession(sink, native) ?? sessionForAppRun(sink, row)
   const sessionKey = current?.sessionKey ?? appOwnedSessionKey(sink, row, identity)
   const outcome = row.runId ? sink.getRun(row.runId)?.outcome : undefined
   const payload: SessionDiscoverPayload = {
@@ -142,7 +169,9 @@ export function registerAppCatalogSession(
     profile: row.agentProfileId ?? null,
     cwd: row.cwd,
     catalog: {
-      nativeSessionId: row.externalSessionId ?? null,
+      // A pending row has no native id yet; binding to a session that already recorded one must
+      // not erase it, or the App loses the identity the Provider chose.
+      nativeSessionId: row.externalSessionId ?? current?.catalog?.nativeSessionId ?? null,
       projectCwd: row.projectCwd ?? null,
       preview: row.preview,
       runtimeProvider: row.runtimeProvider ?? null
@@ -297,7 +326,8 @@ export function createOrchestrationCatalogAccess(getSink: () => EventSink | unde
           const pending = row.runId ? pendingByRun.get(row.runId) : undefined
           const native = row.externalSessionId ? { ...row, sessionId: row.externalSessionId } : row
           const current = findProjectedNativeSession(sink, native) ??
-            (pending ? findProjectedNativeSession(sink, pending) : undefined)
+            (pending ? findProjectedNativeSession(sink, pending) : undefined) ??
+            sessionForAppRun(sink, row)
           registerAppCatalogSession(sink, row, { prior, current })
         }
         const kept = new Set(next.map(identityKey))

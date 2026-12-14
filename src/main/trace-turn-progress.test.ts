@@ -375,3 +375,31 @@ describe('trace turn progress', () => {
     expect(existsSync(malformed)).toBe(true)
   })
 })
+
+describe('recovered turn provider identity', () => {
+  it('keeps the recorded Provider on a checkpoint that only holds harness items', async () => {
+    const userDataDir = root()
+    const cwd = '/repo'
+    const runId = 'run-early-interrupt'
+    const controls = {
+      id: 'controls', ts: '2026-10-13T00:00:00.000Z', runId,
+      kind: 'harness' as const, stage: 'runtime:controls', input: { model: 'test-model' }
+    }
+    await persistTraceTurnCheckpoint({
+      userDataDir, cwd, sessionId: 'codex-session',
+      providerId: 'codex', runtimeProvider: 'codex_cli',
+      turn: { runId, userText: '只回复 OK', items: [controls], done: false, ts: 1 }
+    })
+    await expect(recoverTraceTurnProgress(userDataDir)).resolves.toEqual({ recovered: 1, pending: 0, errors: [] })
+    const archive = readTraceArchive({ userDataDir, cwd, sessionId: 'codex-session', providerId: 'codex' })!
+    const restored = mergeSessionTurns([], archive)
+    expect(restored).toHaveLength(1)
+    // The snapshot only had a harness item, so the resumed turn must still name the Provider the
+    // record was written with instead of degrading to the "Agent run" fallback.
+    expect(restored[0]!.items.find((item) => item.providerId || item.runtimeProvider))
+      .toMatchObject({ providerId: 'codex' })
+    expect(restored[0]!.items[0]!.providerId).toBe('codex')
+    // The identity comes from the record, not from guessing: an archive without one stays unstamped.
+    expect(archive.providerId).toBe('codex')
+  })
+})
