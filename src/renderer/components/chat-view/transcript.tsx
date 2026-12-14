@@ -1,3 +1,4 @@
+import { endTruncate } from '../primitives/truncate'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Turn } from '../../format'
 import { transcriptGrowthAboveEdge } from '../../chat-scroll'
@@ -90,7 +91,7 @@ const TranscriptTurn = memo(function TranscriptTurn({
   const [visible, setVisible] = useState(initiallyVisible)
   const pinned = focused || selected || !turn.done || pendingQuestions.some(question => question.runId === turn.runId)
   const mounted = !windowed || visible || pinned
-  const labelPreview = turn.userText.length > 80 ? `${turn.userText.slice(0, 80)}…` : turn.userText
+  const labelPreview = endTruncate(turn.userText, 81)
   const setShell = useCallback((element: HTMLDivElement | null) => {
     shell.current = element
     onTurnRef?.(turn.runId, element)

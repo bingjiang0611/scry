@@ -1,3 +1,4 @@
+import { endTruncate } from './primitives/truncate'
 // 总览里的工具报错证据：只展示已捕获的输入/输出，缺正文时读存档引用，而不是断言 Provider 未上报。
 import { useEffect, useState, type ReactNode } from 'react'
 import type { TraceEvent } from '@shared/trace'
@@ -55,7 +56,7 @@ function errorMessageFromOutput(output: string | undefined, content?: ToolConten
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-  return normalized ? `${normalized.slice(0, 280)}${normalized.length > 280 ? '…' : ''}` : OVERVIEW_TOOL_ERROR_COPY.noDetail
+  return normalized ? endTruncate(normalized, 281) : OVERVIEW_TOOL_ERROR_COPY.noDetail
 }
 
 export function overviewToolErrors(events: TraceEvent[]): OverviewToolError[] {

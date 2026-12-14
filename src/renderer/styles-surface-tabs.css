@@ -49,6 +49,11 @@
   border-bottom: 1px solid var(--border3);
 }
 
+.surface-topbar > .scroll-row {
+  flex: 1;
+  min-width: 0;
+}
+
 .surface-tabs {
   min-width: 0;
   display: flex;
