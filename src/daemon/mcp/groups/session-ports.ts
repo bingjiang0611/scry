@@ -39,6 +39,8 @@ export interface SessionListPage {
 }
 
 export interface SessionReadQuery {
+  /** Caller session: its cwd and root session define the same workspace frame `list` uses. */
+  callerSessionKey: string
   sessionKey: string
   view: SessionView
   afterSeq?: number
@@ -47,6 +49,14 @@ export interface SessionReadQuery {
   maxCharsPerItem: number
   itemId?: string
   textOffset?: number
+}
+
+export interface SessionItemQuery {
+  /** Same caller frame as `readSession`: a target outside it reads as missing. */
+  callerSessionKey: string
+  sessionKey: string
+  itemId: string
+  limit: number
 }
 
 export interface SessionReadItemRow {
@@ -101,8 +111,8 @@ export interface SessionToolSource {
   listSessions(query: SessionListQuery): SessionListPage
   readSession(query: SessionReadQuery): SessionReadPage | undefined
   /** One item, resolved from a `read` response's own `itemId`. */
-  readItem(sessionKey: string, itemId: string, limit: number): SessionReadItemRow | undefined
-  readState(sessionKey: string): SessionWaitState | undefined
+  readItem(query: SessionItemQuery): SessionReadItemRow | undefined
+  readState(sessionKey: string, callerSessionKey?: string): SessionWaitState | undefined
   /** Monotonic orchestration commit sequence the next read observes. */
   commitSeq(): number
   /** Resolves on the next orchestration commit, or when the budget/abort fires. Never polls. */

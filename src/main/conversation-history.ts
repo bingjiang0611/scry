@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readRecorderContentPage, writeRecorderContent } from '../shared/turn-capture/content-store'
 import { isToolContentRef, type ContentRef } from '../shared/tool-content'
 import {
-  conversationItemKey, omittedItemCount, sideChatSnapshotIndexOf, splitOmittedItems, type Conversation, type ConversationItemRef,
+  conversationItemKey, conversationItemRole, omittedItemCount, sideChatSnapshotIndexOf, splitOmittedItems, type Conversation, type ConversationItemRef,
   type DispatchedConversationTurn, type OmittedItemRange
 } from '../shared/conversation'
 import { historicalInputBytes, historicalInputPrefix } from './providers/historical-input'
@@ -14,7 +14,7 @@ import { MAX_CONVERSATION_HISTORY_ARTIFACT_BYTES } from './conversation-history-
 import { belongsToSideChatSnapshot, readSideChatSnapshotItem, readSideChatSnapshotMessageAt, sideChatContextPositions } from './conversation-side-chat-snapshot'
 import { readSideChatManifestItems } from './conversation-side-chat-manifest'
 import { sideChatHistoryReaderSource } from './conversation-side-chat-reader'
-import { memoryHistoryReaderSource, type HistoryReaderItem, type HistoryReaderSource } from './conversation-history-reader'
+import { MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_ITEMS, memoryHistoryReaderSource, type HistoryReaderItem, type HistoryReaderSource } from './conversation-history-reader'
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
@@ -57,10 +57,6 @@ export interface PreparedHandoff {
   history?: ContentRef
   omitted?: ConversationItemRef[]
   reader?: HistoryReaderSource
-  /**
-   * The same omitted items the reader was built from, kept as data so the run's endpoint can
-   * answer too. Paths that only hold placeholders leave this out and fail closed instead.
-   */
   historyItems?: HistoryReaderItem[]
   budget: HandoffBudgetInput
 }
@@ -106,6 +102,7 @@ const omittedLedger = (items: readonly ConversationItemRef[], ranges: readonly O
   ranges.length ? { items: items.map(conversationItemKey), ranges } : items.map(conversationItemKey)
 
 interface FrozenCandidate {
+  ref: ConversationItemRef
   index: number
   role: 'user' | 'assistant'
   bytes: number
@@ -134,7 +131,7 @@ async function selectSideChatHistory(
     let end = start + 1
     while (end < positions.length && positions[end] === positions[end - 1] + 1) end++
     const items = await readSideChatManifestItems(root, snapshot, positions[start], end - start)
-    for (const item of items) frozen.push({ index: sideChatSnapshotIndexOf(snapshot, item.ref), role: item.role, bytes: item.bytes })
+    for (const item of items) frozen.push({ ref: item.ref, index: sideChatSnapshotIndexOf(snapshot, item.ref), role: item.role, bytes: item.bytes })
     start = end
   }
   const total = frozen.length + rest.length
@@ -173,24 +170,43 @@ async function selectSideChatHistory(
   await tryAdd(firstOf('user'))
   for (let position = total - 1; position >= 0; position--) await tryAdd(position)
   if (await cost(chosen) > handoffBudget(budget)) throw new Error('当前输入及历史检索说明超出交接预算，输入未投递')
-  const selected: HistoryMessage[] = []
-  const omitted: ConversationItemRef[] = []
-  for (let position = 0; position < total; position++) {
-    const message = await messageAt(position)
-    if (chosen.includes(position)) selected.push(message)
-    else omitted.push(message.ref)
-  }
+  const selected = await Promise.all(chosen.map(messageAt))
+  const included = new Set(chosen)
+  const frozenOmitted = frozen.filter((_, index) => !included.has(index))
+  const ownItems = rest.filter((_, index) => !included.has(frozen.length + index))
+    .map(({ ref, text, role: _role, ...source }) => ({ ref, text, source }))
+  const omitted = [...frozenOmitted, ...ownItems].map(item => item.ref)
   if (omitted.length && !allowOmission) throw new Error('目标 Provider 未提供已验证的历史检索工具，不能省略历史')
   const { items, ranges } = splitOmittedItems(conversation, omitted)
-  const reader = !omitted.length ? undefined
-    : others.length ? memoryHistoryReaderSource(omitted.map(ref => ({ ref, text: '' })))
-    : sideChatHistoryReaderSource(root, snapshot, ranges.flatMap(range => rangeIndexes(range)))
+  const ownKeys = new Set(items.map(conversationItemKey))
+  const own = ownItems.length ? memoryHistoryReaderSource(ownItems) : undefined
+  const omittedBytes = frozenOmitted.reduce((sum, item) => sum + item.bytes, 0) +
+    ownItems.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0)
+  const historyItems: HistoryReaderItem[] = []
+  if (omitted.length <= MAX_SNAPSHOT_ITEMS && omittedBytes <= MAX_SNAPSHOT_BYTES) {
+    for (const candidate of frozenOmitted) {
+      const { ref, text, role: _role, ...source } = candidate.message ??
+        await readSideChatSnapshotMessageAt(userData, conversation, candidate.index)
+      historyItems.push({ ref, text, source })
+    }
+    historyItems.push(...ownItems)
+  }
+  const frozenReader = ranges.length ? sideChatHistoryReaderSource(root, snapshot, ranges.flatMap(rangeIndexes)) : undefined
+  const reader: HistoryReaderSource | undefined = own && frozenReader ? {
+    count: frozenReader.count + own.count,
+    async page(from, limit) {
+      const first = await frozenReader.page(from, limit)
+      return first.concat(await own.page(Math.max(0, from - frozenReader.count), limit - first.length))
+    },
+    read: (id, offset) => ownKeys.has(id) ? own.read(id, offset) : frozenReader.read(id, offset)
+  } : own ?? frozenReader
   return {
     budget,
     selectedItems: selected.map(message => message.ref),
     omitted,
     history: await sealHistory(userData, conversation, selected, items, ranges),
-    ...(reader ? { reader } : {})
+    ...(reader ? { reader } : {}),
+    ...(historyItems.length ? { historyItems } : {})
   }
 }
 
@@ -288,7 +304,7 @@ export async function loadConversationHistory(
     const binding = conversation.bindings.find((candidate) => candidate.id === source?.bindingId)
     if (!source || source.ordinal >= turn.ordinal || message.ordinal !== source.ordinal || message.providerId !== binding?.providerId ||
       (value.version === 2 && (message.nativeSessionId !== binding?.nativeSessionId || message.providerTurnId !== source.archive?.providerTurnId)) ||
-      message.role !== ref.itemId || typeof message.text !== 'string' || hash(message.text) !== ref.contentHash ||
+      message.role !== conversationItemRole(ref.itemId) || typeof message.text !== 'string' || hash(message.text) !== ref.contentHash ||
       !['completed', 'failed', 'cancelled', 'interrupted', 'unavailable'].includes(message.status) ||
       message.delivery !== (source.origin === 'imported' ? 'imported' : source.delivery.status)) throw new Error('交接 artifact 内容引用不匹配')
     messages.push({ ref: { ...ref }, providerId: binding!.providerId,

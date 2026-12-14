@@ -14,7 +14,6 @@ export function openCodeServerFingerprint(
   return orchestration ? `${base}\u0000${createHash('sha256').update(orchestration.credential).digest('hex')}` : base
 }
 
-/** Folds the session endpoint in as one more authorized target, so the config writer stays generic. */
 export function withSessionEndpoint(
   cwd: string,
   mcpExecution: AuthorizedMcpExecution | undefined,

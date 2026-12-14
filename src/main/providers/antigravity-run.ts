@@ -10,7 +10,8 @@ import { antigravitySessionKey } from './antigravity-session-key'
 import { AcpClient, AcpRpcError, type AcpJsonRpcId } from './acp-client'
 import { formatAntigravityUnauthenticatedError } from './antigravity-auth-error'
 import { AntigravityEventTranslator } from './antigravity-events'
-import { buildPromptBlocks } from './antigravity-prompt-blocks'
+import { buildPromptBlocks, verifyAntigravityInput, verifyPromptResponse } from './antigravity-prompt-blocks'
+import { HistoricalInput } from './historical-input'
 import {
   AntigravityStderrTail,
   buildAntigravityLaunchEnv,
@@ -72,6 +73,9 @@ export function runAntigravity(
   request: ProviderRunRequest,
   deps: AntigravityRunDeps = {}
 ): ProviderRunHandle {
+  const history = new HistoricalInput(request.expectedContinuationKey || request.expectedInputTextHash
+    ? { ...request, trackInputReceipt: true }
+    : request)
   const homeDir = deps.homeDir ?? homedir()
   const cwd = request.cwd ?? process.cwd()
   const permissionMode = request.permissionMode ?? 'default'
@@ -314,8 +318,11 @@ export function runAntigravity(
       const init = session.init
       const allowedEnv = explicitlyAllowedProviderEnvKeys(rawEnv.SCRY_PROVIDER_ENV_ALLOW, 'antigravity')
 
+      await verifyAntigravityInput(request, homeDir, sanitizedEnv)
+      const text = history.text(request.prompt)
+
       const active = session
-      const openSession = (): Promise<string> => openAntigravityNativeSession({
+      const sid = await openAntigravityNativeSession({
         session: active,
         cwd,
         resume: request.resume,
@@ -326,26 +333,7 @@ export function runAntigravity(
         isAuthFailure: (error) => isAuthFailure(error, client?.loginPromptDetected === true)
       })
 
-      let sid: string
-      try {
-        sid = await openSession()
-      } catch (err) {
-        if (err instanceof AcpRpcError && err.code === -32000 && !client.loginPromptDetected) {
-          // Only call non-browser `authenticate` when user explicitly allowed API key or ADC env vars (P7 §2.2).
-          if (allowedEnv.has('GEMINI_API_KEY') && rawEnv.GEMINI_API_KEY) {
-            await client.request('authenticate', { methodId: 'gemini-api-key' })
-            sid = await openSession()
-          } else if (allowedEnv.has('AGY_ADC_AUTH') && rawEnv.AGY_ADC_AUTH && (rawEnv.GOOGLE_CLOUD_PROJECT || rawEnv.GCLOUD_PROJECT)) {
-            await client.request('authenticate', { methodId: 'agent-platform' })
-            sid = await openSession()
-          } else {
-            throw err
-          }
-        } else {
-          throw err
-        }
-      }
-
+      history.verifySession(sid)
       externalSessionId = sid
       sessionEstablished = true
       session.sessionId = sid
@@ -379,13 +367,13 @@ export function runAntigravity(
         await client.request('session/set_mode', { sessionId: sid, modeId: nativeMode })
       }
 
-      const blocks = buildPromptBlocks(request.prompt, request.attachments, init)
-      if (cancelRequested) {
+      const blocks = buildPromptBlocks(text, request.attachments, init)
+      const cancelledResult = (stopReason: string): ProviderRunResult => {
         request.emit(buildAntigravityResultEvent({
           runId: request.runId,
           durationMs: Date.now() - startedAt,
           isError: false,
-          stopReason: 'cancelled',
+          stopReason,
           effectivePermissionMode: userPermCheck.effectivePermissionMode,
           userAllowRules: userPermCheck.allowRules,
           userAllowNotice: userPermCheck.userAllowNotice,
@@ -394,15 +382,17 @@ export function runAntigravity(
           cancelled: true,
           failed: false,
           hasSubagentTool: translator.hasSubagentTool,
-          nonJsonLineCount: client.nonJsonLineCount
+          nonJsonLineCount: active.client.nonJsonLineCount
         }))
         return { externalSessionId: sid, stopped: true, status: 'cancelled' }
       }
+      if (cancelRequested) return cancelledResult('cancelled')
 
       inPrompt = true
       resetIdle()
       let promptResult: { stopReason?: string; usage?: AcpPromptUsage } | undefined
       try {
+        history.attempting(text)
         promptResult = await client.request<{ stopReason?: string; usage?: AcpPromptUsage }>(
           'session/prompt',
           { sessionId: sid, prompt: blocks },
@@ -416,22 +406,7 @@ export function runAntigravity(
         }
         if (cancelRequested) {
           const rpcCode = promptErr instanceof AcpRpcError ? promptErr.code : undefined
-          request.emit(buildAntigravityResultEvent({
-            runId: request.runId,
-            durationMs: Date.now() - startedAt,
-            isError: false,
-            stopReason: rpcCode !== undefined ? `cancelled_rpc_${rpcCode}` : 'cancelled',
-            effectivePermissionMode: userPermCheck.effectivePermissionMode,
-            userAllowRules: userPermCheck.allowRules,
-            userAllowNotice: userPermCheck.userAllowNotice,
-            usage: null,
-            contextUsage: translator.contextUsage,
-            cancelled: true,
-            failed: false,
-            hasSubagentTool: translator.hasSubagentTool,
-            nonJsonLineCount: client.nonJsonLineCount
-          }))
-          return { externalSessionId: sid, stopped: true, status: 'cancelled' }
+          return cancelledResult(rpcCode !== undefined ? `cancelled_rpc_${rpcCode}` : 'cancelled')
         }
         throw promptErr
       } finally {
@@ -439,7 +414,8 @@ export function runAntigravity(
         clearIdle()
       }
 
-      const stopReason = promptResult?.stopReason ?? 'end_turn'
+      const stopReason = verifyPromptResponse(promptResult, sid)
+      history.accepted(sid, 'antigravity_prompt_response')
       const cancelled = stopReason === 'cancelled'
       const cancelRequestedBeforeEndTurn = cancelRequested && !cancelled
       request.emit(buildAntigravityResultEvent({
@@ -466,10 +442,13 @@ export function runAntigravity(
       if (error === queueAbort.signal.reason && queueAbort.signal.aborted) return emitPreSpawnCancelled()
       if (isAuthFailure(error, client?.loginPromptDetected === true)) {
         await forceKillAntigravityProcess(activeIdentityPromise)
-        throw new Error(formatAntigravityUnauthenticatedError(rawEnv))
+        const authMessage = formatAntigravityUnauthenticatedError(rawEnv)
+        history.refusal(authMessage)
+        throw new Error(authMessage)
       }
       const wrapped = error instanceof Error ? error : new Error(String(error))
       wrapped.message = maskSecrets(wrapped.message) ?? wrapped.message
+      history.refusal(wrapped.message)
       stderrTail.attach(wrapped)
       throw wrapped
     } finally {
@@ -506,6 +485,7 @@ export function runAntigravity(
     interrupt,
     forceKill,
     forceKillScope: 'run_scoped',
+    getInputReceipt: () => history.snapshot(),
     getExternalSessionId: () => externalSessionId
   }
 }

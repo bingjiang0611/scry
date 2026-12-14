@@ -71,8 +71,9 @@ describe('OpenCode server pool sessions', () => {
       expect(credentials.peek(injection.credential)?.record.providerSessionKey).toBe('native:thread')
       await pool.dispose()
       expect(credentials.peek(injection.credential)).toBeUndefined()
-      await vi.waitFor(() => expect(log).toContain('daemon.mcp-revoked scope=provider count=1'))
+      await vi.waitFor(() => expect(log.join(' ')).toMatch(/daemon\.mcp-revoke scope=provider.*revoked=1/))
       expect(log.join(' ')).not.toContain(injection.credential)
+      expect(log.join(' ')).not.toContain(cwd)
     } finally {
       await pool.dispose()
       await service.shutdown()

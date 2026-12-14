@@ -55,6 +55,30 @@ describe('logical conversation migration and metadata', () => {
     expect((await new ConversationStore(userData).read(conversation.id))?.adoptionFingerprint).toBe(prepared.preview.fingerprint)
   })
 
+  it.each(['accepted', 'pending', 'unknown', 'rejected'] as const)('previews a captured Codex turn with %s steer evidence', async status => {
+    source = { ...source, providerId: 'codex' }
+    const steer = (state: typeof status): TraceEvent => ({
+      id: state, runId: event.runId, ts: event.ts, kind: 'human', stage: 'steer',
+      steer: { status: state, messageId: 'correction', prompt: 'new value', attachments: [] }
+    })
+    const items = [event, steer('pending'), ...(status === 'pending' ? [] : [steer(status)]), { ...event, id: 'last', text: 'after' }]
+    expect(upsertTraceArchiveTurn({ userDataDir: userData, ...source, sessionId: source.externalSessionId,
+      turn: { runId: event.runId, userText: 'start', items, done: true, status: 'completed', ts: 1 } })).toBe(true)
+    const preview = prepareConversationAdoption(userData, source, catalog(), true)
+    if (status === 'pending' || status === 'unknown') {
+      await expect(preview).rejects.toThrow('Steer')
+      expect(await store.list()).toEqual([])
+      return
+    }
+    const { seed } = await preview
+    const conversation = await store.create(source.cwd, seed)
+    const refs = conversation.turns[0].items
+    expect(refs.map(ref => ref.itemId)).toEqual(status === 'accepted'
+      ? ['user', 'assistant:1', 'steer:2', 'assistant:3'] : ['user', 'assistant'])
+    if (status === 'accepted') expect(refs.map(ref => ref.contentHash)).toEqual(['start', 'complete answer', 'new value', 'after'].map(hash))
+    expect(conversation.turns[0]).toMatchObject({ origin: 'imported', nativeItems: [] })
+  })
+
   it('leaves old ownership available if atomic publication fails', async () => {
     const prepared = await prepareConversationAdoption(userData, source, catalog())
     vi.spyOn(io, 'writeFileAtomicExclusive').mockRejectedValueOnce(new Error('disk unavailable'))

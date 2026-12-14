@@ -134,10 +134,11 @@ describe('daemon host process + Antigravity fake ACP agent (不改 host-process.
           }]
         })
         expect(sent.error).toBeUndefined()
-        expect(sent.result).toEqual({
-          status: 'not_sent',
-          reason: 'antigravity 尚未提供可验证的历史输入交接'
-        })
+        expect(sent.result).toMatchObject({ status: 'accepted', disposition: 'created' })
+        expect(await waitForProjectedRun(host.channel.socketPath, host.service.caCertificatePEM,
+          device.certPEM, device.keyPEM, sent.result.runId)).toBe('settled')
+        const delivered = await req({ op: 'output', runId: sent.result.runId, cursor: 0 })
+        expect(JSON.stringify(delivered.output.chunks)).toContain('hello from fake agy')
 
         const submitted = await req({
           op: 'submit',

@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
-import { conversationItemKey, type ConversationItemRef } from '../shared/conversation'
-import type { HistoryMessage } from './conversation-history'
+import { conversationItemKey, conversationItemRole, type ConversationItemRef } from '../shared/conversation'
+import type { HistoryMessage } from './conversation-history-content'
 
 export const HISTORY_READER_SERVER = 'scry_history'
 export const HISTORY_READER_TOOL = 'scry_thread_read'
-const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
+export const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
+export const MAX_SNAPSHOT_ITEMS = 4000
 const MAX_REQUEST_BYTES = 4096
 const PAGE_CHARACTERS = 1024
 const MANIFEST_PAGE_ITEMS = 8
@@ -41,8 +42,15 @@ export interface HistoryReaderPage extends HistoryReaderEntry {
   nextOffset: number | null
 }
 
+export interface LiveHistory {
+  source: HistoryReaderSource
+  snapshotId: string
+  signal: AbortSignal
+}
+
 export interface HistoryReader {
   connection: HistoryReaderConnection
+  live: LiveHistory
   close: () => Promise<void>
 }
 
@@ -81,16 +89,17 @@ async function requestBody(request: IncomingMessage): Promise<Record<string, unk
 
 export function memoryHistoryReaderSource(source: readonly HistoryReaderItem[]): HistoryReaderSource {
   let bytes = 0
-  if (source.length > 4000) throw new Error('History reader exceeds the 2000-turn scope')
+  if (source.length > MAX_SNAPSHOT_ITEMS) throw new Error('History reader exceeds the 2000-turn scope')
   const items = source.map(({ ref, text, source: provenance }) => {
     const id = conversationItemKey(ref)
+    const role = conversationItemRole(ref.itemId)
     bytes += Buffer.byteLength(text, 'utf8')
     if (bytes > MAX_SNAPSHOT_BYTES || Buffer.byteLength(JSON.stringify(id)) > 1024 ||
-      !['user', 'assistant'].includes(ref.itemId) || createHash('sha256').update(text).digest('hex') !== ref.contentHash) {
+      !role || createHash('sha256').update(text).digest('hex') !== ref.contentHash) {
       throw new Error('History reader requires bounded, complete, hash-matching items')
     }
     return {
-      id, role: ref.itemId as 'user' | 'assistant', contentHash: ref.contentHash,
+      id, role, contentHash: ref.contentHash,
       ...(provenance ? { source: { providerId: provenance.providerId, nativeSessionId: provenance.nativeSessionId,
         providerTurnId: provenance.providerTurnId, ordinal: provenance.ordinal, status: provenance.status,
         delivery: provenance.delivery } } : {}),
@@ -156,14 +165,14 @@ export async function openConversationHistoryReader(source: HistoryReaderSource)
   const snapshotId = randomUUID()
   const token = randomBytes(32).toString('hex')
   const authorization = Buffer.from(`Bearer ${token}`)
-  let revoked = false
+  const lifetime = new AbortController()
   let host = ''
 
   const page = (input: unknown): Promise<unknown> => historyReaderPage(source, snapshotId, input)
 
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000 }, async (request, response) => {
     const auth = Buffer.from(request.headers.authorization ?? '')
-    if (revoked || request.headers.host !== host || request.headers.origin ||
+    if (lifetime.signal.aborted || request.headers.host !== host || request.headers.origin ||
       auth.length !== authorization.length || !timingSafeEqual(auth, authorization)) {
       response.writeHead(403).end()
       return
@@ -216,9 +225,10 @@ export async function openConversationHistoryReader(source: HistoryReaderSource)
   let closing: Promise<void> | undefined
   return {
     connection: { url: `http://${host}/mcp`, token, snapshotId },
+    live: { source, snapshotId, signal: lifetime.signal },
     close: () => {
       if (!closing) {
-        revoked = true
+        lifetime.abort()
         closing = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
         server.closeAllConnections()
       }

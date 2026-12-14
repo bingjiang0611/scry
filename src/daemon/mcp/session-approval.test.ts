@@ -273,3 +273,24 @@ it('off revokes standing grants, cancels pending approvals and blocks fresh send
   await admin.setEnabled({ sessionKey: 'x', enabled: true })
   expect((await send('again')).status).toBe('awaiting_approval')
 })
+
+it('hides a session awaiting approval from a session in another workspace', async () => {
+  const { requestId } = await send('cross')
+  expect(turns()).toHaveLength(0)
+  // A different cwd is a different workspace: the workspace frame must hide Y and its pending request.
+  const other = { provider: 'codex', profile: null, cwd: join(dir, 'other-workspace'), sessionKey: 'w' }
+  exec('session.create', 'w', other)
+  exec('run.submit', 'start-w', { ...other, runId: 'rw', claimMode: 'immediate', dispatchImmediately: true })
+  const stranger = (await service.ensure({ providerId: 'codex', providerSessionKey: 'pw', sessionKey: 'w' }))!
+  const strangerRpc = (name: string, args: Record<string, unknown>) => call(stranger.url!, stranger.credential, name, args)
+  expect(await strangerRpc('scry_session_read', { sessionKey: 'y' })).toMatchObject({ code: 'session_not_found' })
+  expect(await strangerRpc('scry_session_wait', { sessionKey: 'y', timeoutMs: 1 })).toMatchObject({ code: 'session_not_found' })
+  const listed = await strangerRpc('scry_session_list', {})
+  expect(listed.requests).toEqual([])
+  expect(JSON.stringify(listed.sessions ?? [])).not.toContain('"y"')
+  // Control: the caller inside the workspace still sees the same pending request.
+  expect(await rpc('scry_session_read', { sessionKey: 'y' })).toMatchObject({
+    requests: [expect.objectContaining({ requestId, status: 'awaiting_approval' })]
+  })
+  expect(turns()).toHaveLength(0)
+})

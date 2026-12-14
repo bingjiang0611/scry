@@ -1,4 +1,7 @@
+import { existsSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { prepareOrchestrationInjection } from './orchestration-injection'
 
 const sdk = vi.hoisted(() => ({
   query: vi.fn(),
@@ -246,5 +249,54 @@ describe('Qoder kept session in the run path', () => {
     await expect(handle.steer?.({ messageId: 'late', prompt: 'too late', attachments: [] }))
       .resolves.toMatchObject({ status: 'unavailable' })
     await pool.disposeAll()
+  })
+
+  it('P5: removes Qoder 0600 mcp.json on session deletion and on pool close without leaking across reused turns', async () => {
+    const configPaths: string[] = []
+    const clis = [fakeCli('native-p5-1'), fakeCli('native-p5-2')]
+    let opened = 0
+    sdk.query.mockImplementation((input: { options?: { extraArgs?: Record<string, string> } }) => {
+      const cfg = input.options?.extraArgs?.['mcp-config']
+      if (cfg) configPaths.push(cfg)
+      return clis[opened++]!.create(input as never)
+    })
+    const pool = createQoderSessionPool({ provider: 'qoder', idleMs: 60_000 })
+    const adapter = createQoderAdapter('/home/test', { qoderSessions: pool })
+
+    const injection1 = await prepareOrchestrationInjection({
+      providerId: 'qoder',
+      providerSessionKey: 'qoder\0\0/repo\0native-p5-1',
+      url: 'http://127.0.0.1:41234/mcp',
+      credential: 'cred-p5-1',
+      revoke: () => 1
+    })
+    await adapter.run({ ...runInput('run-p5-1a', 'turn 1'), orchestration: injection1 } as never).promise
+    expect(configPaths).toHaveLength(1)
+    const firstConfig = configPaths[0]!
+    expect(existsSync(firstConfig)).toBe(true)
+
+    // Reusing the kept session must keep the opened config alive while active,
+    // then disposing the session's orchestration injection removes it immediately.
+    await adapter.run({ ...runInput('run-p5-1b', 'turn 2'), resume: 'native-p5-1', orchestration: injection1 } as never).promise
+    expect(existsSync(firstConfig)).toBe(true)
+    await injection1.dispose()
+    expect(existsSync(firstConfig)).toBe(false)
+    expect(existsSync(dirname(firstConfig))).toBe(false)
+
+    // Control: closing the pool without explicit injection disposal also removes the private file.
+    const injection2 = await prepareOrchestrationInjection({
+      providerId: 'qoder',
+      providerSessionKey: 'qoder\0\0/repo\0native-p5-2',
+      url: 'http://127.0.0.1:41234/mcp',
+      credential: 'cred-p5-2',
+      revoke: () => 1
+    })
+    await adapter.run({ ...runInput('run-p5-2', 'turn 1'), orchestration: injection2 } as never).promise
+    expect(configPaths).toHaveLength(2)
+    const secondConfig = configPaths[1]!
+    expect(existsSync(secondConfig)).toBe(true)
+    await pool.disposeAll()
+    expect(existsSync(secondConfig)).toBe(false)
+    expect(existsSync(dirname(secondConfig))).toBe(false)
   })
 })

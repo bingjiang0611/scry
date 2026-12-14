@@ -154,6 +154,7 @@ export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Pr
   await ingestion.liveIdle()
   const recordingPolicy = providerRecordingPolicy(stopped ? 'interrupted' : 'failed', providerRecordingFailure)
   if (!recordingPolicy.allowCanonicalCommit) {
+    await ctx.clearCheckpoint?.()
     if (isRemoteRun) state.remoteRecordingFailed = true
     const { message: recordingMessage, category } = recordingPolicy.rendererError
     runState.error = recordingMessage
@@ -179,6 +180,7 @@ export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Pr
     return
   }
   try {
+    await ctx.clearCheckpoint?.(storageSessionId)
     await persistTerminalProgress(state.terminalArchiveArgs)
   } catch (progressError) {
     if (isRemoteRun) state.remoteRecordingFailed = true

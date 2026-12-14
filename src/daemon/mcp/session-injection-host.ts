@@ -66,6 +66,7 @@ interface Held {
   /** The key the credential is filed under. Adoption moves it to the Provider's own name. */
   credentialScope: { providerSessionKey: string }
   projectionKeys?: readonly string[]
+  revoked: boolean
 }
 
 const keyOf = (scope: Pick<SessionInjectionScope, 'sessionKey' | 'providerSessionKey'>): string =>
@@ -123,18 +124,26 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
         ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}),
         groups: scope.groups
       })
+      const entryRef: { current?: Held } = {}
       const injection = await prepareOrchestrationInjection({
         providerId: scope.providerId,
         providerSessionKey: scope.providerSessionKey,
         url: server.url,
         credential,
         // Reads the key at dispose time: adoption moves it, and revoking the name the session
-        // no longer holds would leave the credential behind.
-        revoke: () => options.credentials.revokeProviderSession(credentialScope.providerSessionKey),
+        // no longer holds would leave the credential behind. Guarded so a release path that
+        // already revoked synchronously cannot later revoke a freshly ensured credential.
+        revoke: () => {
+          if (entryRef.current?.revoked) return 0
+          if (entryRef.current) entryRef.current.revoked = true
+          return options.credentials.revokeProviderSession(credentialScope.providerSessionKey)
+        },
         releaseKey: () => credentialScope.providerSessionKey,
         ...(options.privateRoot ? { privateRoot: options.privateRoot } : {})
       })
-      held.set(key, { injection, providerId: scope.providerId, groups, credentialScope, projectionKeys: scope.projectionKeys })
+      const heldEntry: Held = { injection, providerId: scope.providerId, groups, credentialScope, revoked: false, ...(scope.projectionKeys ? { projectionKeys: scope.projectionKeys } : {}) }
+      entryRef.current = heldEntry
+      held.set(key, heldEntry)
       return injection
     },
 
@@ -150,26 +159,36 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
     },
 
     async releaseProviderSession(providerSessionKey) {
-      let released = 0
-      for (const key of [...held.keys()]) {
+      const matching: Held[] = []
+      for (const [key, entry] of [...held.entries()]) {
         if (!key.endsWith(`\u0000${providerSessionKey}`)) continue
-        await dispose(key)
-        released++
+        held.delete(key)
+        entry.revoked = true
+        matching.push(entry)
       }
-      // Also drop credentials the registry issued for a session this host no longer holds.
-      released += options.credentials.revokeProviderSession(providerSessionKey)
-      return released
+      // Revoke synchronously before awaiting async cleanup so a concurrent ensure()
+      // for the same key cannot have its fresh credential revoked after yielding.
+      const revoked = options.credentials.revokeProviderSession(providerSessionKey)
+      for (const entry of matching) await entry.injection.dispose()
+      return Math.max(matching.length, revoked)
     },
 
     async releaseSession(sessionKey) {
-      let released = 0
-      for (const key of [...held.keys()]) {
-        if (!key.startsWith(`${sessionKey}\u0000`) && !held.get(key)?.projectionKeys?.includes(sessionKey)) continue
-        await dispose(key)
-        released++
+      const matching: Held[] = []
+      for (const [key, entry] of [...held.entries()]) {
+        if (!key.startsWith(`${sessionKey}\u0000`) && !entry.projectionKeys?.includes(sessionKey)) continue
+        held.delete(key)
+        entry.revoked = true
+        matching.push(entry)
       }
-      released += options.credentials.revokeSession(sessionKey)
-      return released
+      // Revoke synchronously before awaiting async cleanup so a concurrent ensure()
+      // for the same key cannot have its fresh credential revoked after yielding.
+      // A projection-keyed entry files its credential under the attention key, so the
+      // session key alone does not reach it; revoke each matched entry's own key too.
+      const bySession = options.credentials.revokeSession(sessionKey)
+      const byEntry = matching.reduce((sum, entry) => sum + options.credentials.revokeProviderSession(entry.credentialScope.providerSessionKey), 0)
+      for (const entry of matching) await entry.injection.dispose()
+      return Math.max(matching.length, bySession + byEntry)
     },
 
     async shutdown() {

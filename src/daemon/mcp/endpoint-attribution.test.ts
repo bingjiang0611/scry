@@ -3,6 +3,7 @@ import { startDaemonInjectionService, type DaemonInjectionService, type Injectio
 import type { OrchestratorReadView } from '../../host-runtime/orchestration/orchestrator-handlers'
 import type { RunProjectionRow, SessionProjectionRow } from '../../host-runtime/orchestration/types'
 import type { ProviderId } from '../../shared/provider'
+import { hash, sendTurn, sideChatFixture } from '../../main/conversation-side-chat.fixture'
 
 /**
  * The daemon entry, driven the way a Provider drives it: start the endpoint, hand one Provider
@@ -120,6 +121,53 @@ describe('the daemon endpoint attributes a call to the run that is live now', ()
     expect(calls[0]).toContain(`run=${APP_RUN}`)
     expect(calls[0]).not.toContain(credential)
     expect(log.join('\n')).not.toContain(credential)
+  })
+
+  it('pages omitted history above the memory cap during the live side-chat run only', async () => {
+    const fixture = await sideChatFixture()
+    const { service, url, credential } = await started([])
+    try {
+      const parent = await fixture.service.create(fixture.cwd)
+      const original = '旧'.repeat(1500000)
+      await sendTurn(fixture, parent.id, 'large-seed', original)
+      const source = { kind: 'conversation' as const, conversationId: parent.id }
+      const p = await fixture.service.previewSideChat(source)
+      const child = await fixture.service.createSideChat({ source, commandId: 'large-child', expectedThroughOrdinal: p.throughOrdinal,
+        expectedThroughRunId: p.throughRunId, expectedPrefixFingerprint: p.prefixFingerprint,
+        expectedManifestFingerprint: p.manifestFingerprint })
+      fixture.pending = true
+      await sendTurn(fixture, child.id, 'large-handoff', '接续', 'antigravity')
+      const managed = fixture.runs.at(-1)!.managed
+      expect(managed.conversationId).toBe(child.id)
+      try {
+        expect(managed.historyReader).toBeDefined()
+        expect(managed.historyItems).toBeUndefined()
+        await service.ensure({ ...scope, liveHistory: managed.liveHistory && { ...managed.liveHistory, runId: APP_RUN } })
+        const call = async (args: object) => {
+          const response = await post(url, credential, { jsonrpc: '2.0', id: 2, method: 'tools/call',
+            params: { name: 'scry_thread_read', arguments: args } })
+          return (await response.json() as { result: { isError?: boolean; content: { text: string }[] } }).result
+        }
+        const manifest = await call({})
+        expect(manifest.isError, manifest.content[0].text).not.toBe(true)
+        const { items, snapshotId } = JSON.parse(manifest.content[0].text)
+        expect(snapshotId).toBe(managed.historyReader!.snapshotId)
+        expect(items[0].contentHash).toBe(hash(original))
+        const first = JSON.parse((await call({ itemId: items[0].id })).content[0].text)
+        expect(first.nextOffset).toBeGreaterThan(0)
+        const bytes = Buffer.from(original)
+        expect(first.text).toBe(bytes.subarray(0, first.nextOffset).toString())
+        const next = JSON.parse((await call({ itemId: items[0].id, offset: first.nextOffset })).content[0].text)
+        expect(next.nextOffset).toBeGreaterThan(first.nextOffset)
+        expect(next.text).toBe(bytes.subarray(first.nextOffset, next.nextOffset).toString())
+        expect((await call({ itemId: 'foreign' })).isError).toBe(true)
+      } finally {
+        await managed.onTerminal({ status: 'cancelled', finalItems: [] })
+      }
+      const closed = await post(url, credential, { jsonrpc: '2.0', id: 3, method: 'tools/call',
+        params: { name: 'scry_thread_read', arguments: {} } })
+      expect(JSON.stringify(await closed.json())).toContain('Frozen history is not available for this run')
+    } finally { await fixture.cleanup() }
   })
 
   it('stays silent about a call the endpoint refused', async () => {

@@ -213,6 +213,12 @@ interface TraceArchiveTurnRead {
 
 /** Exact, bounded history read. A corrupt canonical turn never falls back to an older copy. */
 export async function readTraceArchiveTurnForHistory(args: TraceArchiveTurnRead): Promise<{ turn: TraceArchiveTurn; bytesRead: number }> {
+  const result = await findHistoryArchiveTurn(args)
+  if (!result) throw new Error('交接源归档不存在')
+  return result
+}
+
+export async function findHistoryArchiveTurn(args: TraceArchiveTurnRead) {
   const paths = [
     traceArchiveTurnPath(args.userDataDir, args.cwd, args.sessionId, args.providerId, args),
     traceArchivePath(args.userDataDir, args.cwd, args.sessionId, args.providerId)
@@ -221,7 +227,7 @@ export async function readTraceArchiveTurnForHistory(args: TraceArchiveTurnRead)
     const result = await readHistoryArchiveTurnFile(path, args)
     if (result) return result
   }
-  throw new Error('交接源归档不存在')
+  return null
 }
 
 /** Terminal recovery reads only a matching segmented body, including when a legacy monolith exists. */

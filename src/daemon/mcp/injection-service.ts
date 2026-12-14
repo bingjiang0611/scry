@@ -2,7 +2,7 @@ import { createHistoryGroup, createHistorySnapshotStore } from './groups/history
 import { conversationAttentionKey } from '../../shared/session-attention'
 import { ARTIFACT_GROUP, createArtifactGroup } from './groups/artifacts'
 import { publishForCaller } from './artifact-publisher'
-import type { HistoryReaderItem } from '../../main/conversation-history-reader'
+import type { HistoryReaderItem, LiveHistory } from '../../main/conversation-history-reader'
 import { createHistorySnapshotRouter } from './history-snapshots'
 import { createSessionCredentialRegistry } from './session-credential-registry'
 import { createToolGroupRegistry } from './tool-group'
@@ -46,10 +46,7 @@ export interface InjectionScope {
   projectionKeys?: readonly string[]
   /** Groups this Provider session may use; the registry decides the endpoint's authorization. */
   groups?: readonly ToolGroupId[]
-  /**
-   * The frozen history this run may be asked about. Absent, oversized or unreadable means the
-   * run keeps running and only its history tool reports that no snapshot exists.
-   */
+  liveHistory?: LiveHistory & { runId: string }
   history?: { runId: string; snapshotId: string; items: HistoryReaderItem[] }
 }
 
@@ -167,7 +164,18 @@ export async function startDaemonInjectionService(input: {
   }
   const service: DaemonInjectionService = {
     ensure: async (scope) => {
-      histories.keep(scope.providerSessionKey, scope.history)
+      const live = scope.liveHistory
+      if (live && !live.signal.aborted) {
+        histories.release(scope.providerSessionKey)
+        const { runId, source, snapshotId } = live
+        const entry = { source, snapshotId }
+        snapshots.keep(runId, entry)
+        live.signal.addEventListener('abort', () => {
+          if (snapshots.get(runId) === entry) snapshots.drop(runId)
+        }, { once: true })
+      } else {
+        histories.keep(scope.providerSessionKey, scope.history)
+      }
       const managed = scope.projectionKeys?.some(key => scope.sessionKey === conversationAttentionKey(key))
       const defaults = scope.groups ?? ['history.read', ...(await sessionGroups())]
       return host.ensure({
@@ -185,14 +193,28 @@ export async function startDaemonInjectionService(input: {
     },
     releaseProviderSession: async (providerSessionKey) => {
       histories.release(providerSessionKey)
-      const count = await host.releaseProviderSession(providerSessionKey)
-      if (count) log(`daemon.mcp-revoked scope=provider count=${count}`)
-      return count
+      const revoked = await host.releaseProviderSession(providerSessionKey)
+      if (revoked > 0) {
+        const parts = providerSessionKey.split('\0')
+        const ids = parts.length >= 4 && parts[0] && parts[parts.length - 1]
+          ? ` provider=${parts[0]} session=${parts[parts.length - 1]}`
+          : ''
+        log(`daemon.mcp-revoke scope=provider${ids} revoked=${revoked}`)
+      }
+      return revoked
     },
     releaseSession: async (sessionKey) => {
-      const count = await host.releaseSession(sessionKey)
-      if (count) log(`daemon.mcp-revoked scope=session count=${count}`)
-      return count
+      const revoked = await host.releaseSession(sessionKey)
+      if (revoked > 0) {
+        const parts = sessionKey.split('\0')
+        const ids = parts.length >= 2 && parts[0] && parts[parts.length - 1]
+          ? ` provider=${parts[0]} session=${parts[parts.length - 1]}`
+          : parts.length === 1 && sessionKey
+            ? ` session=${sessionKey}`
+            : ''
+        log(`daemon.mcp-revoke scope=session${ids} revoked=${revoked}`)
+      }
+      return revoked
     },
     shutdown: async () => { if (current === service) current = undefined; await host.shutdown() },
     isAvailable: () => host.isAvailable()

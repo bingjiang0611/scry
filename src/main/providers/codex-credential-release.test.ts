@@ -37,8 +37,9 @@ it('revokes the adopted credential immediately when the pool releases the first 
     expect(credentials.peek(injection.credential)?.record.providerSessionKey).toBe('native:thread-1')
     await pool.shutdownClient(client)
     expect(credentials.peek(injection.credential)).toBeUndefined()
-    await vi.waitFor(() => expect(log).toContain('daemon.mcp-revoked scope=provider count=1'))
+    await vi.waitFor(() => expect(log.join(' ')).toMatch(/daemon\.mcp-revoke scope=provider.*revoked=1/))
     expect(log.join(' ')).not.toContain(injection.credential)
+    expect(log.join(' ')).not.toContain(cwd)
   } finally {
     vi.unstubAllEnvs()
     await pool.closeAll()
