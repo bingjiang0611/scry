@@ -274,6 +274,12 @@
   font: var(--weight-semibold) var(--text-sm)/1.3 var(--font-mono);
 }
 
+.inventory-state > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .inventory-state > i {
   width: 6px;
   height: 6px;

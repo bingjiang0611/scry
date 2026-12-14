@@ -49,9 +49,8 @@
   color: var(--fg);
   font: var(--weight-semibold) var(--text-md)/1.1 var(--font-mono);
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A cut number reads as a wrong number, so the cell folds instead. */
+  overflow-wrap: anywhere;
 }
 
 .turn-id {
