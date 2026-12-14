@@ -25,7 +25,8 @@ export function heldPrompt(): { stream: AsyncIterable<never>; release: () => voi
 
 export function livePrompt(
   text: string,
-  userMessageUuid: string
+  userMessageUuid: string,
+  onPull?: () => void
 ): { stream: AsyncIterable<SDKUserMessage>; release: () => void } {
   let release = (): void => {}
   const wait = new Promise<void>((resolve) => {
@@ -33,6 +34,8 @@ export function livePrompt(
   })
   return {
     stream: (async function* (): AsyncIterable<SDKUserMessage> {
+      // The SDK pulls the message after its own handshake; callers time this as the sent boundary.
+      onPull?.()
       yield {
         type: 'user',
         message: { role: 'user', content: [{ type: 'text', text }] },

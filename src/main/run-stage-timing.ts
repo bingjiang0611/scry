@@ -31,6 +31,16 @@ export type RunStage =
   // the batch left for the renderer.
   | 'bridgeQueue'
   | 'bridgeFlush'
+  // W33-D: decomposes providerStart → firstOutput. The `mcp*` marks are the daemon
+  // endpoint's own receipts (another process, same clock); `qoder*` marks are the
+  // Provider-side boundaries between the launch and the prompt leaving for the model.
+  | 'mcpInitialize'
+  | 'mcpToolsList'
+  | 'qoderConfigStart'
+  | 'qoderConfigWritten'
+  | 'qoderSpawn'
+  | 'qoderInit'
+  | 'qoderPromptSent'
 
 let target: string | null = null
 let recorded = new Set<string>()

@@ -37,6 +37,7 @@ import type { QoderSessionLease, QoderSessionPool, QoderSessionTurnSlot } from '
 import { createQoderTurnSlot, qoderSessionKey, type QoderTurnBindings } from './qoder-session-identity'
 import type { QoderTurnChannel } from './qoder-session'
 import { newId } from './qoder-shared'
+import { recordRunStage } from '../run-stage-timing'
 import { qoderContinuationKey } from './host-continuation-identity'
 import type { ProviderRunHandle, ProviderRunRequest, ProviderRunResult } from './types'
 
@@ -154,9 +155,11 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       ? await expandQoderProjectCommand(request.prompt, request.cwd)
       : request.prompt
     const outgoingText = history.text(providerPrompt)
+    recordRunStage(request.runId, 'qoderConfigStart')
     // Written before the attempt is recorded: a failed write sends nothing.
     const mcp = qoderMcpLaunch(request.mcpExecution, request.orchestration)
     mcpLaunch = mcp
+    recordRunStage(request.runId, 'qoderConfigWritten')
     // The CLI consumes this stream as soon as the transport starts, so the
     // attempt observation must precede query(), not the transcript read.
     history.attempting(outgoingText)
@@ -186,6 +189,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
           request.resume,
           (pid, identityPromise) => {
             turnSlot.process = { pid, identity: identityPromise }
+            recordRunStage(request.runId, 'qoderSpawn')
           },
           (code, signal) => {
             // R12: the pool must not hand a dead process to the next turn.
@@ -252,7 +256,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
         parent_tool_use_id: null,
         // Scry-owned identity for the submitted message: the native transcript must keep it.
         uuid: submittedUserUuid
-      })
+      }).then(() => recordRunStage(request.runId, 'qoderPromptSent'), () => {})
       // The root result ends the turn, not the session: the channel hands the reader back.
       const turn = lease.beginTurn()
       turnChannel = turn
@@ -260,7 +264,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       // C2: the kept session takes mid-turn input, so steer is native here rather than a restart.
       request.emit(qoderSteerCapability(request.runId, lease.key, newId(), new Date().toISOString()))
     } else {
-      const prompt = livePrompt(outgoingText, submittedUserUuid)
+      const prompt = livePrompt(outgoingText, submittedUserUuid, () => recordRunStage(request.runId, 'qoderPromptSent'))
       releaseProviderPrompt = prompt.release
       q = openQuery(prompt.stream)
     }
@@ -284,6 +288,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
                 lease?.recordNativeSession(raw.session_id)
               }
               if (raw.type === 'system' && raw.subtype === 'init' && Array.isArray(raw.mcp_servers)) {
+                recordRunStage(request.runId, 'qoderInit')
                 statuses = (raw.mcp_servers as Array<{ name: string; status: McpServerStatus['status'] }>).map((server) => ({
                   name: server.name,
                   status: server.status
