@@ -327,6 +327,20 @@ describe('OpenCode provider adapter', () => {
     )
   })
 
+  it('excludes the loopback session endpoint from an inherited proxy and keeps user exclusions', () => {
+    const env = isolatedOpenCodeChildEnv({
+      HOME: '/outside/home',
+      PATH: '/usr/bin',
+      HTTP_PROXY: 'http://proxy.internal:3128',
+      NO_PROXY: 'corp.internal,.example.com',
+      no_proxy: 'corp.internal'
+    }, '/isolated', '/isolated/safe-config.json', '/isolated/config', '{}', 'random-password')
+
+    expect(env.HTTP_PROXY).toBe('http://proxy.internal:3128')
+    expect(env.NO_PROXY?.split(',')).toEqual(expect.arrayContaining(['corp.internal', '.example.com', '127.0.0.1']))
+    expect(env.no_proxy?.split(',')).toEqual(expect.arrayContaining(['corp.internal', '127.0.0.1']))
+  })
+
   it('keeps the OpenCode session database stable per canonical workspace with private permissions', async () => {
     const root = await mkdtemp(join(tmpdir(), 'scry-opencode-session-db-'))
     const stateRoot = join(root, 'provider-state', 'opencode-v1')

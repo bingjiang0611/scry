@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { createOpencodeClient, type OpencodeClient } from '@opencode-ai/sdk/v2'
 import { Agent as UndiciAgent, type Dispatcher } from 'undici'
 import { runtimeCliEnv } from '../claude-locate'
+import { historyReaderEnvironment } from '../conversation-history-reader'
 import { authorizedMcpServers, isRemoteMcpConfig } from '../mcp-config'
 import type { AuthorizedMcpExecution } from './types'
 import {
@@ -338,8 +339,11 @@ export function isolatedOpenCodeChildEnv(
     )
   )
   const openCodeApiKey = sourceEnv.OPENCODE_API_KEY?.trim()
+  // The session endpoint is loopback. An inherited HTTP_PROXY would send those requests to the
+  // proxy, which stalls until its own timeout and repeats on every fresh server.
+  const proxySafe = historyReaderEnvironment(inherited as Record<string, string>)
   return {
-    ...inherited,
+    ...proxySafe,
     HOME: root,
     ...(openCodeApiKey ? { OPENCODE_API_KEY: openCodeApiKey } : {}),
     XDG_CONFIG_HOME: join(root, 'xdg-config'),

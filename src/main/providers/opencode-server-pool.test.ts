@@ -119,4 +119,38 @@ describe('OpenCode server pool sessions', () => {
     expect(released.map((entry) => entry[1])).toContain('idle')
     await pool.dispose()
   })
+
+  it('evicts the oldest idle server at the process cap and revokes only its adopted credential', async () => {
+    const { executable, cwd } = await fixture()
+    const released: Array<[string, string | undefined]> = []
+    const pool = createOpenCodeServerPool(
+      () => executable,
+      undefined,
+      undefined,
+      { onReleased: (_key, reason, _at, _generation, orchestrationKey) => released.push([reason, orchestrationKey]) },
+      { sessionIdleMs: 60_000, maxServers: 1 }
+    )
+    const injection = (credential: string) => ({
+      tier: 'private-file' as const,
+      serverName: 'scry_mcp' as const,
+      url: 'http://127.0.0.1:1/mcp',
+      credential,
+      releaseKey: () => `session:${credential}`,
+      serverConfig: () => ({}),
+      env: () => ({}),
+      extraArgs: () => ({}),
+      configFragment: () => ({ mcp: { scry_mcp: { type: 'http', url: 'http://127.0.0.1:1/mcp' } } }),
+      dispose: async () => {}
+    })
+    try {
+      const first = await pool.serverFor({ providerId: 'opencode', cwd }, undefined, undefined, injection('first'))
+      expect(first.pid).toBeDefined()
+      const second = await pool.serverFor({ providerId: 'opencode', cwd }, undefined, undefined, injection('second'))
+      expect(second.pid).not.toBe(first.pid)
+      await vi.waitFor(() => expect(released).toContainEqual(['idle', 'session:first']))
+      expect(released.some(([, key]) => key === 'session:second')).toBe(false)
+    } finally {
+      await pool.dispose()
+    }
+  })
 })
