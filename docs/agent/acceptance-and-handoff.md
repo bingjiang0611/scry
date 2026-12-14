@@ -4,7 +4,7 @@ W28 到 W33 期间，维护者本机的执行方负责写代码和做真机验�
 
 ## 现行做法（2026-12）
 
-- 一个任务一条分支：`exec/<任务号>`，例如 `exec/W33-A`。每个执行方从最新 main 开自己的 worktree，交付时开 PR。合并 PR 只由维护者做；执行方和核验方都不合并、不 approve、不 rebase、不强推。
+- 一个任务一条分支：`exec/<任务号>`，例如 `exec/W33-A`。每个执行方从最新 main 开自己的 worktree，交付时开 PR。执行方不合并、不 approve、不 rebase、不强推；核验方核验通过后可直接 squash 合并 PR（维护者 2026-12-14 已放开该限制，不再要求维护者手工点击合并），但仍不直推 main、不 rebase、不强推。
 - 同步 main 只能用 merge。PR 一旦和 main 冲突（`mergeable_state=dirty`），GitHub 就不会触发 pull_request 类 CI。所以「CI 没出结论」时，先查 PR 是否可合并，再去等 CI。
 - 并行的几路任务改到同一个热点文件时（例如 `src/daemon/mcp/injection-service.ts`、`session-injection-host.ts`、各 Provider 的进程池），谁后合并谁解决冲突，并在 PR 里逐个文件写清楚冲突是怎么取舍的。任务单里要先写明哪些文件归哪一路独占。
 - 迁移编号由核验方统一分配（例如 V25 给 W33-A），执行方不能自己占号。
@@ -14,7 +14,10 @@ W28 到 W33 期间，维护者本机的执行方负责写代码和做真机验�
 
 - 启动命令：`SCRY_TEST_APP=1 SCRY_REMOTE_HOST=0 SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1 HOME="$SCRY_TEST_HOME" npx electron . --user-data-dir="$TMP_USERDATA"`。
   - 不加 `SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1` 时，开发版 Electron 会卡在 `safeStorage.isEncryptionAvailable()` 等钥匙串弹窗，窗口永远不出来，旧构建会报 `daemon_credential_unavailable:unsafe_credential_storage`。
+  - 严禁通过创建临时钥匙串或切换默认钥匙串（如 `security default-keychain`）来绕开弹窗：既违反不动系统设置和钥匙串的边界，也可能误改宿主真实用户的默认钥匙串。直接用上面的明文开关即可。
   - 报告里要注明：这样跑没有覆盖正式安装首次启动时访问钥匙串的路径。
+- 无需验证「原生文件夹选择对话框」交互本身时，可在隔离 `userData/projects.json` 预置 `[{"cwd":"<工作区绝对路径>","lastOpenedAt":1}]` 实现全自动项目绑定，并在报告里注明未覆盖原生对话框；若任务本身要测选择框交互，先在 `SCRY_TEST_APP=1` 下补齐自动化测试钩子，不转给维护者手动操作。
+- 全自动测试应一口气跑完并自查后再回报，不要中途停下来请示琐碎清理项；遇到脚本/CDP 能力缺口就自己补齐脚本继续。
 - 需要组合键（⌘R、⌘V）、调整窗口尺寸或重载页面时，不用 osascript 或 System Events，也不请维护者动手。做法是启动时加 `--remote-debugging-port=<端口>`，再用 Playwright `chromium.connectOverCDP` 连上：
   - 组合键：`Input.dispatchKeyEvent`，带 `modifiers: 4`（Meta）。粘贴另加 `commands:['paste']`，这样触发的是真实 paste 事件，主进程 `clipboard.readImage()` 那条路径也会走到。
   - 重载：合成的 ⌘R 通常触发不了菜单快捷键。先比较 `performance.timeOrigin` 判断是否真的重载了；没有，就改用 `Page.reload`，并在 `deviation` 里写明。
