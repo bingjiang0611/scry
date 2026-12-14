@@ -70,19 +70,6 @@ type MenuProps = HTMLAttributes<HTMLDivElement> & {
   label: string
 }
 
-/** The menu scales out of the corner that touches the box it was opened from. */
-function alignOrigin(node: HTMLDivElement): void {
-  const box = node.getBoundingClientRect()
-  // offsetParent is the anchor wrapper for anchored menus; the viewport centre stands in
-  // for cursor- and portal-placed menus, which have no anchor element.
-  const anchor = node.offsetParent instanceof HTMLElement ? node.offsetParent.getBoundingClientRect() : null
-  const anchorX = anchor ? anchor.left + anchor.width / 2 : window.innerWidth / 2
-  const anchorY = anchor ? anchor.top + anchor.height / 2 : window.innerHeight / 2
-  const x = anchorX < box.left + box.width / 2 ? 0 : 100
-  const y = anchorY < box.top + box.height / 2 ? 0 : 100
-  node.style.transformOrigin = `${x}% ${y}%`
-}
-
 /** Items fade in with a short interval so the surface reads as one opening, not a swap. */
 function stagger(node: HTMLDivElement): void {
   Array.from(node.querySelectorAll<HTMLElement>(ITEM_SELECTOR)).forEach((item, index) => {
@@ -124,7 +111,9 @@ function useClippedLabels(ref: RefObject<HTMLElement | null>): void {
 }
 
 /** The menu surface. `className` carries placement and test hooks only. */
-export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu({ label, className, onKeyDown, children, ...rest }, ref) {
+export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu(
+  { label, className, onKeyDown, onBlur, onPointerOver, onPointerLeave, children, ...rest }, ref
+) {
   const surface = useRef<HTMLDivElement | null>(null)
   const spotlightRef = useRef<HTMLSpanElement | null>(null)
   useClippedLabels(surface)
@@ -133,12 +122,11 @@ export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu({ label,
     if (typeof ref === 'function') ref(node)
     else if (ref) ref.current = node
   }
-  // Origin and stagger are read before paint: the entry keyframes then start from the
-  // trigger's corner with every item still hidden.
+  // Stagger is read before paint: the entry keyframes then start with every item still
+  // hidden. The entry's origin comes from the placement the caller asked for.
   useBrowserLayoutEffect(() => {
     const node = surface.current
     if (!node || prefersReducedMotion()) return
-    alignOrigin(node)
     stagger(node)
   }, [])
   const moveSpotlight = (target: EventTarget | null): void => {
@@ -151,7 +139,7 @@ export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu({ label,
     const surfaceBox = node.getBoundingClientRect()
     spotlight.style.width = `${box.width}px`
     spotlight.style.height = `${box.height}px`
-    spotlight.style.transform = `translate(${box.left - surfaceBox.left}px, ${box.top - surfaceBox.top}px)`
+    spotlight.style.transform = `translate(${box.left - surfaceBox.left + node.scrollLeft}px, ${box.top - surfaceBox.top + node.scrollTop}px)`
     node.dataset.spotlight = 'on'
   }
   const hideSpotlight = (): void => { delete surface.current?.dataset.spotlight }
@@ -161,7 +149,9 @@ export const Menu = forwardRef<HTMLDivElement, MenuProps>(function Menu({ label,
     if (menuKeyDown(event, event.currentTarget)) moveSpotlight(document.activeElement)
   }
   return <div {...rest} ref={attach} role="menu" aria-label={label} className={className ? `menu-surface ${className}` : 'menu-surface'} onKeyDown={keyDown}
-    onPointerOver={(event) => moveSpotlight(event.target)} onPointerLeave={hideSpotlight} onBlur={hideSpotlight}>
+    onPointerOver={(event) => { onPointerOver?.(event); moveSpotlight(event.target) }}
+    onPointerLeave={(event) => { onPointerLeave?.(event); hideSpotlight() }}
+    onBlur={(event) => { onBlur?.(event); hideSpotlight() }}>
     <span ref={spotlightRef} className="menu-spotlight" aria-hidden="true" />
     {children}
   </div>

@@ -39,11 +39,13 @@ export function SidebarNav({
   if (onSkills) entries.push({ key: 'skills', label: '技能', icon: 'box', onSelect: onSkills, dialog: { title: 'Skills' } })
   if (onMcp) entries.push({ key: 'mcp', label: 'MCP', icon: 'cube', onSelect: onMcp, dialog: { title: 'MCP', label: 'MCP' } })
   if (onMetaPrompts) entries.push({ key: 'meta-prompts', label: 'Meta Prompts', icon: 'terminal', active: metaPromptsActive, onSelect: onMetaPrompts })
-  if (entries.length === 0) return null
   const keys = entries.map((entry) => entry.key)
   const selected = entries.find((entry) => entry.active)?.key ?? null
   // One pill travels between the rows, matching the selection the page switch already made.
+  // Called before the empty return so the hook order does not depend on which nav items a
+  // page passes in.
   const { indicatorRef } = useTabIndicator(listRef, selected, itemRefs.current, keys, 'y')
+  if (entries.length === 0) return null
   return (
     <nav className="sb-nav" aria-label="主要视图" ref={listRef}>
       {entries.map((entry) => (

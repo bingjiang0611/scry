@@ -25,8 +25,8 @@ import { runStructuralTransition } from './structural-motion'
 import { ipcErrorMessage } from './constants/ipc-error-copy'
 import { animatePaneChange, cancelPaneMotion } from './pane-motion'
 
-// Page order the user reads the app in: a switch travels the way the reader moves.
-const VIEW_ORDER: readonly AppView[] = ['chat', 'conversation', 'analytics', 'meta-prompts', 'machines', 'remote']
+// Sidebar order the user reads the app in: a switch travels the way the reader moves.
+const VIEW_ORDER: readonly AppView[] = ['chat', 'conversation', 'analytics', 'quota', 'machines', 'meta-prompts', 'remote']
 
 function viewDirection(from: AppView, to: AppView): 1 | -1 {
   const fromIndex = VIEW_ORDER.indexOf(from)
