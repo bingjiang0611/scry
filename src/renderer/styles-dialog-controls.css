@@ -13,19 +13,6 @@
   pointer-events: none;
   animation: modal-backdrop-out var(--duration-exit-sm) var(--ease-in) both;
 }
-/* A dialog that grows out of the control that opened it: the box is placed by the shared
-   transition, so only its contents fade — they arrive once the box has mostly taken place. */
-.modal-overlay[data-origin='shared'][data-state='enter'] > .modal > * {
-  animation: modal-content-in var(--duration-exit-sm) var(--ease-out) backwards;
-  animation-delay: 90ms;
-}
-@keyframes modal-content-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .modal-overlay[data-origin='shared'][data-state='enter'] > .modal > * { animation-delay: 0ms; }
-}
 .modal-overlay[data-state='exit'] > .modal {
   pointer-events: none;
 }

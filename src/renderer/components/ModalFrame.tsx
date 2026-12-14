@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useEntrance } from '../hooks/useEntrance'
 import { usePresence, flushPresenceExits, type PresenceCloseReason } from '../hooks/usePresence'
-import { MOTION, prefersReducedMotion } from '../motion'
-import { animateFromOrigin, originOf, type MotionOrigin } from '../shared-element'
-
-const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+import { MOTION } from '../motion'
+import { originOf, originTransform, type MotionOrigin } from '../shared-element'
 
 type ModalEntry = { element: HTMLElement; active: boolean; requestClose: (reason: PresenceCloseReason) => void }
 const activeModals: ModalEntry[] = []
@@ -56,7 +54,11 @@ export function ModalFrame({
     originRef.current = typeof document === 'undefined' ? null : originOf(document.activeElement)
   }
   const sharedOrigin = originRef.current
-  const growsFromOrigin = sharedOrigin !== null && !prefersReducedMotion()
+  // One entrance owner: the dialog start frame comes from `useEntrance`, which only swaps
+  // its first transform for the box the dialog grew out of.
+  const startAtOrigin = useCallback(
+    () => originTransform(dialogRef.current, sharedOrigin, origin === undefined ? 'auto' : 'explicit'),
+    [sharedOrigin, origin])
   const presence = usePresence({
     onClose,
     exitMs: MOTION.durationExitSm,
@@ -70,7 +72,7 @@ export function ModalFrame({
     if (!disabledRef.current && canCloseRef.current?.(reason) !== false) presence.requestClose(reason)
   }, [presence.requestClose])
 
-  useEntrance(dialogRef, presence.state === 'enter', 'panel')
+  useEntrance(dialogRef, presence.state === 'enter', 'panel', startAtOrigin)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -157,19 +159,11 @@ export function ModalFrame({
     }
   }, [initialFocusRef, requestClose])
 
-  // The dialog box itself travels; the backdrop still fades. Children arrive after the
-  // box has taken its place, so the two motions never fight over one surface.
-  useBrowserLayoutEffect(() => {
-    if (!growsFromOrigin) return
-    animateFromOrigin(dialogRef.current, sharedOrigin, { duration: MOTION.durationMd })
-  }, [])
-
   const content = (
     <div
       ref={presence.ref}
       className="modal-overlay"
       data-state={presence.state}
-      data-origin={growsFromOrigin ? 'shared' : undefined}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           // The backdrop's native mousedown must not clear the focus restored below.

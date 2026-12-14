@@ -19,6 +19,47 @@ export function originOf(node: Element | null | undefined): MotionOrigin | null 
     : null
 }
 
+/**
+ * The start frame for a surface that grows out of `origin`, or null when the origin says
+ * nothing useful. Callers that own a full entrance animation use this as its first frame
+ * instead of running a second animation on the same element.
+ */
+/**
+ * `explicit` is a caller that knows the two boxes are the same thing (a thumbnail and its
+ * lightbox). `auto` is a guessed origin taken from whatever had focus, so it only travels
+ * when the boxes are near each other and similar in size: a settings dialog opened from a
+ * small sidebar button must keep its own centred entrance instead of flying in from the
+ * corner and leaving its controls outside the viewport mid-animation.
+ */
+export function originTransform(
+  node: HTMLElement | null,
+  origin: MotionOrigin | null,
+  mode: 'auto' | 'explicit' = 'auto'
+): string | null {
+  if (!node || !origin) return null
+  // A container-sized origin (body, a full-bleed panel) says nothing about where the
+  // surface came from; travelling from it would read as a slide in from the page corner.
+  if (origin.width >= window.innerWidth * 0.9 && origin.height >= window.innerHeight * 0.9) return null
+  const target = node.getBoundingClientRect()
+  if (target.width <= 0 || target.height <= 0) return null
+  let dx = origin.left - target.left
+  let dy = origin.top - target.top
+  let sx = origin.width / target.width
+  let sy = origin.height / target.height
+  if (mode === 'auto') {
+    const near = Math.abs(dx) <= target.width * 0.12 && Math.abs(dy) <= target.height * 0.12
+    if (!near || sx < 0.55 || sy < 0.55) return null
+  }
+  // Even an explicit origin stays readable: the box never starts smaller than the floor and
+  // never travels further than its own size.
+  sx = Math.min(1, Math.max(MIN_SCALE, sx))
+  sy = Math.min(1, Math.max(MIN_SCALE, sy))
+  dx = Math.max(-target.width, Math.min(target.width, dx))
+  dy = Math.max(-target.height, Math.min(target.height, dy))
+  if (Math.abs(dx) < 8 && Math.abs(dy) < 8 && Math.abs(sx - 1) < 0.02 && Math.abs(sy - 1) < 0.02) return null
+  return `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`
+}
+
 export function animateFromOrigin(
   node: HTMLElement | null,
   origin: MotionOrigin | null,
