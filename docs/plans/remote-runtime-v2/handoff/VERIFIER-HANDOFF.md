@@ -17,8 +17,8 @@
 
 ## 2. 当前状态
 
-- main 在 `b38775ab5`，W33-B（#312，`323e480dc`）与 W33-A（#313，`b38775ab5`）均已以 squash 方式合入。迁移已到 V25。
-- 迁移号：V25 已随 W33-A 合入（`orch_p_message_request`、`orch_p_messaging_disabled`、`block_requests`）。下一个空号是 V26，预留给 W34 的游标按 binding 改造。
+- main 在 `75fb23018`（及本任务派发 PR），W33-B（#312，`323e480dc`）与 W33-A（#313，`b38775ab5`）均已以 squash 方式合入。迁移已到 V25。
+- 迁移号：V25 已随 W33-A 合入（`orch_p_message_request`、`orch_p_messaging_disabled`、`block_requests`）。**V26 已正式分配给 W34**（`orch_handoff_cursor` 按会话绑定改造）。下一个空号是 **V27**。
 - 内置 MCP：
   - daemon 只有一个端点 `scry_mcp`，别名 `scry_history`；
   - 默认工具组是 `history.read` 加会话消息工具组；受管会话还有 main 新加的 artifacts 组（#306），所以原生会话 7 个工具（5,577 B），受管会话 8 个工具（6,525 B）；
@@ -33,23 +33,16 @@
 | W33-B（#312） | steer 跨 Provider 交接、Antigravity A8、代理两跳透传、R1 中断检查点等。27 项真机验收中 24 项 pass、3 项观察。报告在 `reports/W33-B.md`，证据在草稿 release `evidence-W33-B-969298f7`（id 481078902）。O1 原始数据要留着，W33-C 要用 |
 | W33-A（#313） | 首次发送授权（迁移 V25）、缺陷 03/04、A1–A8 + D1 + 跨工作区负例全部 pass（合并提交 `b38775ab5`）。报告在 `reports/W33-A.md`，最终证据在草稿 release `evidence-W33-A-a72e264e`（id 481705543），核验方独立 3 轮 A/B 复跑确认 `orchestration.pre-first-token` 尾延迟为宿主 `fullfsync` 抖动、非回归 |
 
-## 3. 进行中与待发
+## 3. 进行中（四路并行，文件边界互不重叠）
 
-### W33-C（OpenCode 一会话一进程的开销，可派发）
+- **W33-C（`exec/W33-C`，OpenCode 进程开销）**：提示词 [tasks/W33-C-opencode-process-cost.md](tasks/W33-C-opencode-process-cost.md)。独占 `src/main/providers/opencode-*.ts`；保留 W33-A 的 `releaseKeys` 撤销语义。
+- **W33-D（`exec/W33-D`，Qoder 首次输出变慢）**：提示词 [tasks/W33-D-qoder-first-output.md](tasks/W33-D-qoder-first-output.md)。独占 `src/main/providers/qoder-*.ts`；补分段打点定位 +4.8 秒归属，Scry 侧可控 ≥1.5 秒则优化。
+- **W33-E（`exec/W33-E`，X2 侧栏重复 + 「Agent run」标题 + edge 用例提速）**：提示词 [tasks/W33-E-sidebar-title-edge.md](tasks/W33-E-sidebar-title-edge.md)。独占 `orchestration-catalog-access.ts`、`ChatTurnShared.tsx` / `run-checkpoint.ts` / `trace-turn-progress.ts` / `daemon-run-surface.ts`、`host-process-orchestration-edge.test.ts`。
+- **W34（`exec/W34`，游标 V26 + 乐观路线 ADR 014）**：提示词 [tasks/W34-cursor-binding-and-adr014.md](tasks/W34-cursor-binding-and-adr014.md)。独占迁移 **V26**、`schema.ts`、`provider-session-records.ts`、`native-session-bindings.ts`、`provider-background-loss-note.ts`、`src/main/conversation-*.ts`、`docs/adr/014-*`。
 
-- 背景：W32-B 的 `3bfd3eb79` 把每个会话的凭据哈希算进了 OpenCode 进程池的 key，所以每个新会话都冷启动一个 opencode serve。W33-B 的 O1 测得：隔离 HOME 下每次冷启动超过 80 秒，每个进程约 400–480 MB；对照构建 `606205f00` 的第 3 个会话复用热进程只要 2.9 秒。
-- 提示词：[tasks/W33-C-opencode-process-cost.md](tasks/W33-C-opencode-process-cost.md)，已对照 `b38775ab5` 上的 `opencode-server-pool.ts`（含 W33-A 的 `releaseKeys`）和 `opencode-orchestration.ts` 修订，并核对 `len() <= 4000`，可直接派发给执行方。
+## 4. 待排期的小尾巴（已记录、未立项）
 
-## 4. 待派（维护者知道，尚未立项）
-
-- **X2 侧栏重复**：新建一个会话，侧栏会出现两条。一条是 remote-run-\*，另一条是 `native:<hash>`（0 轮，来自 `src/daemon/orchestration-catalog-access.ts:96`）。基线 `bc9fc83e9` 上就有，证据在 W33-B release 的 X2.zip。
-- **恢复轮标题显示「Agent run」**：会话开头几秒就被中断时，恢复的那一轮标题是「Agent run」，因为 `runtimeTitleForTurn`（`src/renderer/components/ChatTurnShared.tsx`）只从 items 里找 Provider，而恢复的快照没有带 providerId。这是小问题。
-- **edge 用例改快**：`host-process-orchestration-edge.test.ts` 的「defers >2,000」已经多次在 CI 上 5 秒超时（ba2fa3cd4、bc9fc83e9、W33-A）。在 4 核容器里，W33-A 和 main 一样，都是 2.3–2.7 秒，不是回归。应该优化测试本身，不调大超时；调大超时算放宽，需要维护者批准。
-- **Qoder 首次输出变慢**：带上工具清单后慢了 4.8 秒（6.28→11.04 秒，W33-B O2），全部落在 providerStart 到 firstOutput 之间，目前没有拆开 MCP 连接的耗时打点。
-- **W34**：
-  - 架构报告 02：`orch_handoff_cursor` 改为按会话绑定（Provider、Profile、cwd、原生 ID），用迁移 V26；归属不明时整段交接；测试两个 Profile 互不覆盖。
-  - 架构报告 01（选 B，乐观路线）：改写 ADR 014，run 正常结束且原生会话 ID 已知就算已接受；正常发送、回写、恢复三个入口共用一个判断函数；「已接受但未归档」之后切换 Provider 不报错，交接说明里标明内容缺失。
-- **已记录、未处理**：main 上 unknown→rejected 可能重复投递；restart 降级成排队时没有明确信号；手机端和远端的授权提示只验证到协议字段。
+- main 上 `unknown→rejected` 可能重复投递；`restart` 降级成排队时没有明确信号；手机端和远端的授权提示只验证到协议字段；`src/host-runtime/orchestration/orchestrator.ts` 为 `20,196` 字节（main 原本已超过 20KB，后续顺手拆分）。
 
 ## 5. 搁置
 
