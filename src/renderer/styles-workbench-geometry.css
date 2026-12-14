@@ -320,13 +320,32 @@
   margin: 0;
   padding: 0;
   border-left: 0;
+  /* Rows query this to give way in a fixed order instead of cutting the title first. */
+  container-type: inline-size;
+  container-name: sess-list;
 }
 
 .sb-sess {
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* The meta column is capped, so the session title always keeps at least half the row.
+     Before this the meta column took its full content width and left the title 3px. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 50%);
   grid-template-areas: "main meta";
   gap: 8px;
   margin: 0;
+}
+
+/* Give-way order inside one row, as the row narrows: the project name goes first, then
+   the time. The title is the only thing that identifies the session, so it is cut last. */
+@container sess-list (max-width: 210px) {
+  .sb-sess .sb-sess-proj {
+    display: none;
+  }
+}
+
+@container sess-list (max-width: 150px) {
+  .sb-sess .sb-sesstime:not(.sb-sess-save) {
+    display: none;
+  }
 }
 
 .sb-provider {

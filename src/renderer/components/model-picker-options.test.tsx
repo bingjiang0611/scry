@@ -67,6 +67,6 @@ describe('provider-grouped model picker', () => {
       onEffortChange={() => {}}
     />)
     expect(html).toContain('class="model-effort-model">provider-b / Shared Model')
-    expect(html).toContain('class="model-effort-current-model">provider-b / Shared Model')
+    expect(html).toContain('class="model-effort-current-model" data-tooltip="own" data-truncate="">provider-b / Shared Model</span>')
   })
 })

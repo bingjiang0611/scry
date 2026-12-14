@@ -10,6 +10,16 @@
   gap: var(--space-4);
   min-width: 0;
   border-bottom: 1px solid var(--border3);
+  /* The row scrolls as a whole instead of clipping the tabs that do not fit. A 31px
+     tab ending exactly at the padding box keeps the 2px selection line fully inside
+     it, where an overflow container cannot clip it, and the row stays 32px tall. */
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--space-8);
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .tabs [role='tab'] {
@@ -17,8 +27,8 @@
   align-items: center;
   gap: var(--space-1);
   flex: none;
-  height: 32px;
-  margin-bottom: -1px;
+  height: 31px;
+  margin-bottom: 0;
   padding: 0;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -71,7 +81,7 @@
 
 /* A moving indicator (useTabIndicator) replaces the static underline once measured. */
 .tabs > .motion-tab-indicator {
-  bottom: -1px;
+  bottom: 0;
   height: 2px;
   background: var(--selected);
 }

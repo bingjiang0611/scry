@@ -1,3 +1,4 @@
+import { endTruncate } from './primitives/truncate'
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useSampledTurns } from '../hooks/useSampledTurns'
 import type { WorkspaceDiffResult, TraceEvent } from '@shared/trace'
@@ -67,7 +68,7 @@ function webSourceLabel(url: string): string {
   const parsed = new URL(url)
   const path = parsed.pathname === '/' ? '' : parsed.pathname
   const label = `${parsed.hostname}${path}`
-  return label.length > 48 ? `${label.slice(0, 45)}…` : label
+  return endTruncate(label, 48)
 }
 
 interface PinnedWebSourceScan {

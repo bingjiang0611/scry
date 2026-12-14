@@ -312,8 +312,8 @@ describe('Sidebar 项目分组', () => {
     expect(html).toContain('<div class="sb-section">置顶</div>')
     expect(html).toContain('class="sb-pinned"')
     expect(html.indexOf('侧边栏置顶方案')).toBeLessThan(html.indexOf('启动需求交付流程'))
-    expect(html).toContain('<span class="sb-sess-proj">rate-native</span>')
-    expect(html).toContain('<span class="sb-sess-proj">scry</span>')
+    expect(html).toContain('<span class="sb-sess-proj" data-tooltip="own" data-truncate="">rate-native</span>')
+    expect(html).toContain('<span class="sb-sess-proj" data-tooltip="own" data-truncate="">scry</span>')
     // 项目目录独立于会话保留：scry 的会话被置顶后，项目仍显示为“会话已置顶”。
     expect(html).toContain('会话已置顶')
     expect(html).not.toContain('class="cnt"')

@@ -26,6 +26,39 @@
   text-overflow: ellipsis;
 }
 
+/* A middle cut keeps the tail whole and lets the head clip, so the end of the value
+   survives at any width: a file's version and extension, a path's last segment, an
+   id's last digits. The marker and the fade appear only while the head is clipped. */
+[data-truncate][data-truncate='middle'] {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+[data-truncate][data-truncate='middle'] > [data-mid='head'] {
+  min-width: 0;
+  overflow: hidden;
+}
+
+[data-truncate][data-truncate='middle'] > [data-mid='mark'],
+[data-truncate][data-truncate='middle'] > [data-mid='tail'] {
+  flex: none;
+}
+
+[data-truncate][data-truncate='middle'] > [data-mid='mark'] {
+  display: none;
+}
+
+[data-truncate][data-truncate='middle'][data-cut] > [data-mid='mark'] {
+  display: inline;
+}
+
+[data-truncate][data-truncate='middle'][data-cut] > [data-mid='head'] {
+  mask-image: linear-gradient(to right, black 0, black calc(100% - var(--space-4)), transparent 100%);
+}
+
 :where(:lang(zh)) {
   text-autospace: normal;
   text-spacing-trim: trim-start;

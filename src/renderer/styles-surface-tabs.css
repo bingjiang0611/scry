@@ -49,6 +49,11 @@
   border-bottom: 1px solid var(--border3);
 }
 
+.surface-topbar > .scroll-row {
+  flex: 1;
+  min-width: 0;
+}
+
 .surface-tabs {
   min-width: 0;
   display: flex;
@@ -56,6 +61,8 @@
   align-items: center;
   overflow-x: auto;
   scrollbar-width: none;
+  /* Keeps a revealed tab clear of the edge fade and its arrow. */
+  scroll-padding-inline: var(--space-8);
 }
 
 .surface-tabs::-webkit-scrollbar {
@@ -66,7 +73,8 @@
   min-width: 0;
   max-width: 150px;
   display: flex;
-  flex: 0 1 auto;
+  /* Items keep their width and the strip scrolls, instead of every label being cut. */
+  flex: 0 0 auto;
   align-items: center;
   color: var(--dim2);
 }
