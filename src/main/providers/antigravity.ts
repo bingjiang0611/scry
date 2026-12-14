@@ -47,6 +47,7 @@ export function createAntigravityAdapter(
   return {
     id: 'antigravity',
     runtimeProvider: 'antigravity_acp',
+    historicalContext: true,
     historyReader: true,
     continuationKey,
     describe: () => describeAntigravity(),

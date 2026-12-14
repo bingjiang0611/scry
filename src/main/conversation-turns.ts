@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { sideChatContextPositions, sideChatPlanRefs } from './conversation-side-chat-snapshot'
-import { conversationCoverage, conversationItemKey, planConversationContinuation, sameConversationTarget,
+import { sideChatContextPositions } from './conversation-side-chat-snapshot'
+import { conversationCoverage, conversationItemKey, sameConversationTarget,
   splitOmittedItems, sideChatOmittedRanges,
   sideChatSnapshotIndexOf, sideChatSnapshotMessageCount,
   SIDE_CHAT_DEFAULT_TITLE,
@@ -10,6 +10,7 @@ import { captureTitle } from './conversation-side-chat-source'
 import { isCommandId } from '../shared/runtime'
 import type { ProviderHistoricalContext } from './providers/types'
 import { prepareConversationHandoff, prepareConversationHistory, loadConversationHistory } from './conversation-history'
+import { planHistory } from './conversation-history-source'
 import type { NativeHandoffTarget } from './conversation-history'
 import type { HandoffBudgetInput } from './conversation-handoff-budget'
 import { conversationIntentHash, hashPattern, items, requireValue, subset, target, type ConversationLedger } from './conversation-store'
@@ -49,6 +50,7 @@ export interface BeginConversationTurn {
    * compares against the fresh plan instead of a resume plan that would cover everything already.
    */
   freshSession?: boolean
+  syncedThroughOrdinal?: number | null
   /**
    * First user text of this dispatch. A side chat whose title is still unset takes
    * a truncated copy of it in this same transaction; an explicit rename or any
@@ -135,10 +137,7 @@ export async function beginConversationTurn(
     }
     requireValue(!conversation.archivedAt, '对话已存档，请先恢复')
     requireValue(conversation.revision === request.expectedRevision, '对话已变化，请重新预览')
-    const plan = planConversationContinuation(conversation, request.target,
-      conversation.sideChat ? await sideChatPlanRefs(ledger.userData, conversation) : undefined,
-      undefined,
-      request.freshSession === true ? { freshSession: true } : undefined)
+    const plan = await planHistory(ledger.userData, conversation, request.target, request.syncedThroughOrdinal, request.freshSession)
     if (plan.kind === 'blocked') throw new Error(plan.reason)
     const bindingId = plan.kind === 'resume' ? plan.bindingId : undefined
     const snapshot = conversation.sideChat?.snapshot
@@ -164,7 +163,8 @@ export async function beginConversationTurn(
       if (frozen !== undefined && frozen < 0) continue
       const position = order === undefined ? frozen : order.get(conversationItemKey(item))
       requireValue(position !== undefined && position >= 0 && position > previous,
-        '交接选择不属于当前缺失历史，或顺序已变化')
+        conversation.steerProjections?.some(refs => refs[0].runId === item.runId)
+          ? 'Steer 交接条目已拆分，请重新预览' : '交接选择不属于当前缺失历史，或顺序已变化')
       previous = position
     }
     // Publish the exact body first. Failure leaves no dispatch intent and cannot start a Provider.
@@ -174,7 +174,10 @@ export async function beginConversationTurn(
     // omitted message, so a large child's conversation record stays small. A v4 child's
     // ranges cover the whole manifest outside the covered and inline positions.
     const omitted = snapshot?.format === 4 && omittedPositions !== undefined
-      ? { items: [] as ConversationItemRef[], ranges: sideChatOmittedRanges(snapshot, omittedPositions) }
+      ? {
+          items: plan.missingItems.filter(item => sideChatSnapshotIndexOf(snapshot, item) < 0 && !selected.has(conversationItemKey(item))),
+          ranges: sideChatOmittedRanges(snapshot, omittedPositions)
+        }
       : splitOmittedItems(conversation,
         plan.missingItems.filter((item) => !selected.has(conversationItemKey(item))))
     // A sealed artifact exists exactly when something is handed off: inline items or an
@@ -285,7 +288,6 @@ export interface PreparedConversationHandoff {
   history?: import('../shared/tool-content').ContentRef
   reader?: import('./conversation-history-reader').HistoryReaderSource
   budget: HandoffBudgetInput
-  /** Data form of the reader items; absent means the endpoint reports no snapshot. */
   historyItems?: import('./conversation-history-reader').HistoryReaderItem[]
 }
 

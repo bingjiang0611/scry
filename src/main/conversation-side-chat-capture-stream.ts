@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Conversation, ConversationTurn } from '../shared/conversation'
+import { conversationItemRole, type Conversation, type ConversationTurn } from '../shared/conversation'
 import type { ProviderId } from '../shared/provider'
 import { stripAttachmentMetadata } from './session-history'
 import { streamTraceArchiveTurn } from './transcript-archive-capture'
@@ -62,7 +62,7 @@ export async function* capturedConversationMessages(
     const binding = conversation.bindings.find(candidate => candidate.id === turn.bindingId)
     if (!binding) throw new Error('来源轮次缺少原生绑定归属')
     if (!turn.archive) throw new Error('来源轮次缺少已提交的 App 归档，不能创建侧聊')
-    if (turn.items.some(ref => ref.itemId !== 'user' && ref.itemId !== 'assistant')) {
+    if (turn.items.some(ref => !conversationItemRole(ref.itemId))) {
       throw new Error('交接仅支持用户和助手可见文字')
     }
     const userRef = turn.items.find(ref => ref.itemId === 'user')
@@ -79,7 +79,11 @@ export async function* capturedConversationMessages(
       if (streamed.runId !== turn.runId) throw new Error('来源归档分片与轮次不一致')
       if (!streamed.terminal) throw new Error('交接源轮次尚未收敛')
       turnsSeen += 1
-      for (const message of streamed.messages) {
+      const split = turn.items.some(ref => ref.itemId.startsWith('steer:'))
+      if (split && streamed.messages.length !== turn.items.length) throw new Error('Steer 交接条目数量不一致')
+      for (const [index, message] of streamed.messages.entries()) {
+        if (split && index > 0 && (message.role !== conversationItemRole(turn.items[index].itemId) ||
+          message.contentHash !== turn.items[index].contentHash)) throw new Error('Steer 顺序或 hash 不一致')
         const meta: CaptureMessageMeta = {
           role: message.role, sourceRunId: turn.runId, sourceOrdinal: turn.ordinal,
           providerId: binding.providerId as ProviderId, status: streamed.status, delivery: 'snapshot',
@@ -98,7 +102,7 @@ export async function* capturedConversationMessages(
           yield { message: { ...message, text: rechunk(legacy), contentHash: userRef.contentHash }, meta }
           continue
         }
-        if (message.role !== 'assistant') {
+        if (split || message.role !== 'assistant') {
           yield { message, meta }
           continue
         }

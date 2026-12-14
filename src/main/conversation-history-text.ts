@@ -95,31 +95,32 @@ export async function turnMessageProjection(
   userData: string,
   conversation: Pick<Conversation, 'cwd'>,
   turn: { runId: string; userText: string; items: TraceEvent[] },
-  budget: HistoryReadBudget
+  budget: HistoryReadBudget,
+  purpose: 'side-chat' | 'handoff' = 'side-chat'
 ): Promise<ProjectedTurnMessage[]> {
-  const projected = await hydrateVisible(userData, conversation, turn, budget)
+  const render = async (items: TraceEvent[]) => assistantTextOf(await hydrateVisible(userData, conversation, { runId: turn.runId, items }, budget))
   const messages: ProjectedTurnMessage[] = [{ role: 'user', text: turn.userText }]
   let slice: TraceEvent[] = []
   let steers = 0
-  for (const event of projected) {
+  for (const event of turn.items) {
     const steer = event.stage === 'steer' ? event.steer : undefined
-    if (!steer) {
+    if (steer?.status !== 'accepted') {
       slice.push(event)
       continue
     }
-    if (steer.status !== 'accepted') {
-      slice.push(event)
-      continue
+    if (event.runId !== turn.runId || !steer.messageId || typeof steer.prompt !== 'string') {
+      throw new Error('Steer 归属或正文无效，无法确定交接顺序')
     }
-    const settled = assistantTextOf(slice)
+    chargeText(budget, Buffer.byteLength(steer.prompt, 'utf8'))
+    const settled = await render(slice)
     slice = []
     if (settled) messages.push({ role: 'assistant', text: settled })
     steers += 1
     messages.push({ role: 'user', text: steer.prompt, steerMessageId: steer.messageId })
   }
-  const tail = assistantTextOf(slice)
+  const tail = await render(slice)
   if (tail) messages.push({ role: 'assistant', text: tail })
-  if (steers > 0 && messages.at(-1)?.role === 'user') {
+  if (purpose === 'side-chat' && steers > 0 && messages.at(-1)?.role === 'user') {
     throw new Error('该轮最后一条已接受的追加输入没有可见助手回复，不能证明消息顺序与轮次收敛，不能创建侧聊')
   }
   return messages

@@ -41,6 +41,8 @@ export interface OrchestrationInjection {
   extraArgs(): Record<string, string>
   /** Fragment the OpenCode adapter merges into its own 0600 config file. */
   configFragment(): Record<string, unknown>
+  /** Register a session-owned resource (e.g. a 0600 config file) to clean up on revoke. */
+  onDispose?(cleanup: () => void | Promise<void>): void
   dispose(): Promise<void>
 }
 
@@ -73,6 +75,7 @@ export async function prepareOrchestrationInjection(
   const tier = INJECTION_TIER[input.providerId]
   const entry = serverEntry(input.url, input.credential)
   let disposed = false
+  const cleanups: Array<() => void | Promise<void>> = []
   return {
     tier,
     serverName: ORCHESTRATION_SERVER_NAME,
@@ -95,10 +98,18 @@ export async function prepareOrchestrationInjection(
     extraArgs: () => ({}),
     configFragment: () => ({ mcp: { [ORCHESTRATION_SERVER_NAME]: entry } }),
     releaseKey: input.releaseKey ?? (() => input.providerSessionKey),
+    onDispose(cleanup) {
+      if (disposed) {
+        void Promise.resolve().then(cleanup).catch(() => {})
+        return
+      }
+      cleanups.push(cleanup)
+    },
     async dispose() {
       if (disposed) return
       disposed = true
       input.revoke()
+      await Promise.allSettled(cleanups.splice(0).map((cleanup) => Promise.resolve().then(cleanup)))
     }
   }
 }

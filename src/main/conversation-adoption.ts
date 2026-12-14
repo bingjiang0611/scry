@@ -33,11 +33,30 @@ export async function prepareConversationAdoption(userData: string, source: Conv
   const archive = await readTraceArchiveForMigration({ userDataDir: userData, cwd: source.cwd,
     providerId: source.providerId, sessionId: source.externalSessionId })
   if (!archive?.turns.length) throw new Error('没有可完整迁入的 App 捕获归档；旧入口保留')
-  if (archive.turns.some(turn => !turn.done || turn.items.some(event => event.steer))) {
-    throw new Error('迁移仅支持已收敛的捕获；未收敛或 Steer 历史需先核查，旧入口保留')
-  }
   const turns: ConversationSeed['turns'] = []
   for (const turn of archive.turns) {
+    if (!turn.done) throw new Error('捕获尚未收敛，旧入口保留')
+    const pending = new Map<string, string>()
+    const accepted = new Set<string>()
+    for (const event of turn.items) {
+      const receipt = event.steer
+      if (!receipt && event.stage !== 'steer') continue
+      if (!receipt || event.stage !== 'steer' || event.runId !== turn.runId || !receipt.messageId ||
+        typeof receipt.prompt !== 'string' || accepted.has(receipt.messageId) ||
+        (pending.has(receipt.messageId) && pending.get(receipt.messageId) !== receipt.prompt)) {
+        throw new Error('Steer 归属或正文不一致，旧入口保留')
+      }
+      const { messageId, status } = receipt
+      if (status === 'pending') pending.set(messageId, receipt.prompt)
+      else {
+        if (status === 'accepted') accepted.add(messageId)
+        else if (status !== 'rejected' && status !== 'unavailable' && status !== 'restarted') {
+          throw new Error('Steer 回执未知，旧入口保留')
+        }
+        pending.delete(messageId)
+      }
+    }
+    if (pending.size) throw new Error('Steer 回执未收敛，旧入口保留')
     turns.push({ runId: turn.runId,
       items: await conversationItemsFromTrace({ userData, conversation: { cwd: source.cwd }, runId: turn.runId,
         userText: turn.userText, items: turn.items }),

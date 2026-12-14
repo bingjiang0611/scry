@@ -60,13 +60,13 @@ export async function runPiAgent(
     const info = await lstat(historyExtensionPath)
     if (!info.isFile() || info.isSymbolicLink() || info.size > PI_BOOTSTRAP_MAX_BYTES ||
       await fileDigest(historyExtensionPath) !== PI_HISTORY_EXTENSION_SHA256) throw new Error('Pi 历史检索扩展身份不匹配，输入未投递')
-    if (request.resume) await rotomPool?.invalidate({ providerId: 'pi', cwd: request.cwd, agentProfileId: profile.id, externalSessionId: request.resume })
+    if (request.resume && !request.orchestration) await rotomPool?.invalidate({ providerId: 'pi', cwd: request.cwd, agentProfileId: profile.id, externalSessionId: request.resume })
     args.push('--extension', await realpathAsync(historyExtensionPath))
     Object.assign(launchEnv, piExtensionEnv(authority, request.orchestration))
   }
   const mayReuse = piMayReuse(request)
   state.diagnostics?.record(request.runId, 'pool_lookup')
-  const pooledRpc = mayReuse ? await rotomPool?.take(profile, request.cwd, request.resume, env, continuationKey) : undefined
+  const pooledRpc = mayReuse ? await rotomPool?.take(profile, request.cwd, request.resume, launchEnv, continuationKey) : undefined
   if (state.stopped) {
     await pooledRpc?.close()
     return { stopped: true, status: 'interrupted' }
@@ -369,7 +369,7 @@ export async function runPiAgent(
     // holding the run open.
     const watchBackground = backgroundPendingAtSettle && !state.stopped && rpc.reusable()
     if ((retainRpc || watchBackground) && state.sessionId && rotomPool) {
-      rotomPool.keep(profile, request.cwd, state.sessionId, rpc, env, continuationKey)
+      rotomPool.keep(profile, request.cwd, state.sessionId, rpc, launchEnv, continuationKey)
       if (watchBackground) {
         backgroundWatch.attach(rpc, state.sessionId, request.cwd)
         // G5: the watcher lives in the kept process; a release would lose those tasks silently.

@@ -8,6 +8,7 @@ export interface TurnDoneEvent {
   sessionId?: string
   providerTurnId?: string
   forkTurnId?: string
+  stopped?: boolean
 }
 
 export interface TurnErrorEvent {
@@ -76,12 +77,26 @@ export function mergeRecoveredRun(prev: Turn[], run: Turn): Turn[] {
   } : turn)
 }
 
-export const markTurnDone = (prev: Turn[], runId: string, providerTurnId?: string, forkTurnId?: string): Turn[] =>
+const INTERRUPTED_TURN_HINT = '本轮已中断，不代表任务完成。'
+
+function withInterruptedHint(existing: string | undefined): string {
+  if (!existing) return INTERRUPTED_TURN_HINT
+  return existing.includes(INTERRUPTED_TURN_HINT) ? existing : `${INTERRUPTED_TURN_HINT}\n${existing}`
+}
+
+export const markTurnDone = (
+  prev: Turn[],
+  runId: string,
+  providerTurnId?: string,
+  forkTurnId?: string,
+  stopped?: boolean
+): Turn[] =>
   prev.map((turn) => (turn.runId === runId ? {
     ...turn,
     done: true,
     ...(providerTurnId ? { providerTurnId } : {}),
-    ...((forkTurnId ?? providerTurnId) ? { forkTurnId: forkTurnId ?? providerTurnId } : {})
+    ...((forkTurnId ?? providerTurnId) ? { forkTurnId: forkTurnId ?? providerTurnId } : {}),
+    ...(stopped ? { errorHint: withInterruptedHint(turn.errorHint) } : {})
   } : turn))
 
 export const markTurnError = (prev: Turn[], event: TurnErrorEvent): Turn[] =>
@@ -93,7 +108,7 @@ export const replayRunLifecycleDeltas = (prev: Turn[], deltas: RunLifecycleDelta
   deltas.reduce(
     (turns, delta) =>
       delta.kind === 'done'
-        ? markTurnDone(turns, delta.event.runId, delta.event.providerTurnId, delta.event.forkTurnId)
+        ? markTurnDone(turns, delta.event.runId, delta.event.providerTurnId, delta.event.forkTurnId, delta.event.stopped)
         : markTurnError(turns, delta.event),
     prev
   )

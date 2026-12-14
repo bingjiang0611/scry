@@ -88,27 +88,31 @@ export async function openAntigravityNativeSession(args: {
   const { session, cwd, mcpServers } = args
   const open = async (): Promise<string> => {
     if (args.resume) {
+      let result: { sessionId?: unknown }
       try {
-        const resumed = await session.client.request<{ sessionId?: string }>('session/resume', {
+        result = await session.client.request('session/resume', {
           sessionId: args.resume,
           cwd,
           mcpServers
         })
-        return resumed?.sessionId || args.resume
       } catch (resumeErr) {
         if (args.isAuthFailure(resumeErr)) throw resumeErr
         args.translator.suppressReplay = true
         try {
-          const loaded = await session.client.request<{ sessionId?: string }>('session/load', {
+          result = await session.client.request('session/load', {
             sessionId: args.resume,
             cwd,
             mcpServers
           })
-          return loaded?.sessionId || args.resume
         } finally {
           args.translator.suppressReplay = false
         }
       }
+      if (!result || typeof result !== 'object' || Array.isArray(result) ||
+        ('sessionId' in result && result.sessionId !== args.resume)) {
+        throw new Error('交接目标与 Provider 返回的原生 session 不一致')
+      }
+      return args.resume
     }
     const created = await session.client.request<{ sessionId: string }>('session/new', { cwd, mcpServers })
     if (!created?.sessionId) throw new Error('Antigravity ACP session/new 未返回 sessionId')

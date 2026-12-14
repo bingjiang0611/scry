@@ -6,7 +6,7 @@ import { isToolContentRef } from '../shared/tool-content'
 export type { NativeSessionScope } from './conversation-ownership'
 export { checkNativeOwners, nativeOwnerKey } from './conversation-ownership'
 import {
-  conversationItemKey, omittedItemCount, sideChatSnapshotIndexOf,
+  conversationItemKey, conversationItemRole, omittedItemCount, sideChatSnapshotIndexOf,
   type Conversation,
   type ConversationBinding,
   type ConversationItemRef,
@@ -122,6 +122,19 @@ export function decodeConversation(value: unknown): Conversation {
     else requireValue(![...bindings.values()].some((binding) => binding.nativeSessionId === source.nativeSessionId &&
       binding.providerId === source.providerId && binding.agentProfileId === source.agentProfileId), '侧聊不能继承来源原生会话')
   }
+  const projections = new Map<string, ConversationItemRef[]>()
+  if (data.steerProjections !== undefined) {
+    requireValue(Array.isArray(data.steerProjections), 'Steer 投影无效')
+    for (const refs of data.steerProjections) {
+      items(refs)
+      const runId = refs[0]?.runId
+      requireValue(refs.length > 1 && !projections.has(runId) && refs[0].itemId === 'user' &&
+        refs.some(ref => ref.itemId.startsWith('steer:')) &&
+        refs.every((ref, i) => ref.runId === runId && (!i || (conversationItemRole(ref.itemId) && ref.itemId.endsWith(`:${i}`)))),
+      'Steer 投影顺序无效')
+      projections.set(runId, refs)
+    }
+  }
   const runIds = new Set<string>()
   const commandIds = new Set<string>()
   // Frozen snapshot items are ordered context before any real turn; they never
@@ -185,7 +198,16 @@ export function decodeConversation(value: unknown): Conversation {
     }
     runIds.add(turn.runId)
     priorItems.push(...turn.items)
+    const projected = projections.get(turn.runId)
+    if (projected) {
+      requireValue(turn.archive && turn.items.length > 0 && turn.items.length <= 2 &&
+        conversationItemKey(turn.items[0]) === conversationItemKey(projected[0]) &&
+        (!turn.items[1] || turn.items[1].itemId === 'assistant'), 'Steer 投影与来源不匹配')
+      priorItems.push(...projected.slice(1))
+      projections.delete(turn.runId)
+    }
   }
+  requireValue(!projections.size, 'Steer 投影缺少归档轮次')
   if (data.fork !== undefined) {
     const fork = object(data.fork)
     requireValue(typeof fork.commandId === 'string' && isCommandId(fork.commandId) && typeof fork.intentHash === 'string' && hashPattern.test(fork.intentHash), '分支命令无效')

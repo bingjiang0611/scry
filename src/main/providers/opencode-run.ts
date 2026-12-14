@@ -31,6 +31,7 @@ const requestController = new AbortController()
 const eventController = new AbortController()
 const context: ProviderContext = { providerId: 'opencode', cwd: request.cwd, externalSessionId }
 const lease = deps.pool.lease(request.cwd, request.orchestration)
+request.orchestration?.onDispose?.(() => lease?.forceClose())
 const promise: Promise<ProviderRunResult> = (async () => {
   // A refused identity never touches the shared server, so it must not be recorded
   // as a transport failure for this workspace.

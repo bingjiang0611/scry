@@ -172,17 +172,37 @@ describe('session tool source', () => {
       turn(db, { sessionKey: 'b', ordinal, runId: `run-${ordinal}`, revSeq: ordinal * 10 })
     }
     const source = createSessionToolSource({ db, commit })
-    const page = source.readSession({ sessionKey: 'b', view: 'turns', limit: 2, maxCharsPerItem: 2000 })
+    const page = source.readSession({ callerSessionKey: 'b', sessionKey: 'b', view: 'turns', limit: 2, maxCharsPerItem: 2000 })
     expect(page?.items.map((row) => row.seq)).toEqual([10, 20])
     expect(page?.nextSeq).toBe(20)
     expect(page?.hasMore).toBe(true)
-    const after = source.readSession({ sessionKey: 'b', view: 'turns', afterSeq: 20, limit: 2, maxCharsPerItem: 2000 })
+    const after = source.readSession({ callerSessionKey: 'b', sessionKey: 'b', view: 'turns', afterSeq: 20, limit: 2, maxCharsPerItem: 2000 })
     expect(after?.items.map((row) => row.seq)).toEqual([30, 40])
     expect(after?.hasMore).toBe(false)
-    const before = source.readSession({ sessionKey: 'b', view: 'turns', beforeSeq: 40, limit: 2, maxCharsPerItem: 2000 })
+    const before = source.readSession({ callerSessionKey: 'b', sessionKey: 'b', view: 'turns', beforeSeq: 40, limit: 2, maxCharsPerItem: 2000 })
     expect(before?.items.map((row) => row.seq)).toEqual([20, 30])
-    const missing = source.readSession({ sessionKey: 'nope', view: 'turns', limit: 2, maxCharsPerItem: 2000 })
+    const missing = source.readSession({ callerSessionKey: 'b', sessionKey: 'nope', view: 'turns', limit: 2, maxCharsPerItem: 2000 })
     expect(missing).toBeUndefined()
+  })
+
+  it('keeps reads inside the caller workspace frame', () => {
+    const { db, commit } = fixture()
+    session(db, { sessionKey: 'a', ts: 3, revSeq: 1, cwd: '/work', root: 'a' })
+    session(db, { sessionKey: 'far', ts: 2, revSeq: 2, cwd: '/elsewhere' })
+    session(db, { sessionKey: 'wt', ts: 1, revSeq: 3, cwd: '/work/wt', root: 'a' })
+    run(db, { runId: 'run-far', sessionKey: 'far', revSeq: 11, lifecycle: 'settled', prompt: 'outside' })
+    turn(db, { sessionKey: 'far', ordinal: 1, runId: 'run-far', revSeq: 12 })
+    run(db, { runId: 'run-wt', sessionKey: 'wt', revSeq: 21, lifecycle: 'settled', prompt: 'inside' })
+    const source = createSessionToolSource({ db, commit })
+    const read = (callerSessionKey: string, sessionKey: string, view: 'turns' | 'activity' = 'turns') =>
+      source.readSession({ callerSessionKey, sessionKey, view, limit: 2, maxCharsPerItem: 2000 })
+    expect(read('a', 'far')).toBeUndefined()
+    expect(read('a', 'far', 'activity')).toBeUndefined()
+    expect(source.readItem({ callerSessionKey: 'a', sessionKey: 'far', itemId: 'far:12', limit: 2000 })).toBeUndefined()
+    expect(source.readItem({ callerSessionKey: 'a', sessionKey: 'far', itemId: 'far:11', limit: 2000 })).toBeUndefined()
+    expect(read('a', 'wt')?.session.sessionKey).toBe('wt')
+    expect(read('a', 'a')?.session.sessionKey).toBe('a')
+    expect(source.readItem({ callerSessionKey: 'a', sessionKey: 'wt', itemId: 'wt:21', limit: 2000 })).toMatchObject({ text: 'inside' })
   })
 
   it('reads activity from runs and resolves one item back by its revSeq', () => {
@@ -190,27 +210,31 @@ describe('session tool source', () => {
     session(db, { sessionKey: 'b', ts: 1, revSeq: 1 })
     run(db, { runId: 'run-1', sessionKey: 'b', revSeq: 11, lifecycle: 'settled', prompt: 'deploy please', origin: 'agent' })
     const source = createSessionToolSource({ db, commit })
-    const page = source.readSession({ sessionKey: 'b', view: 'activity', limit: 5, maxCharsPerItem: 2000 })
+    const page = source.readSession({ callerSessionKey: 'b', sessionKey: 'b', view: 'activity', limit: 5, maxCharsPerItem: 2000 })
     expect(page?.items).toHaveLength(1)
     expect(page?.items[0]).toMatchObject({ seq: 11, delivery: 'settled', text: 'deploy please', author: 'agent', origin: 'agent' })
-    const item = source.readItem('b', `b:11`, 2000)
+    const item = source.readItem({ callerSessionKey: 'b', sessionKey: 'b', itemId: 'b:11', limit: 2000 })
     expect(item).toMatchObject({ seq: 11, text: 'deploy please' })
-    expect(source.readItem('b', 'b:99', 2000)).toBeUndefined()
+    expect(source.readItem({ callerSessionKey: 'b', sessionKey: 'b', itemId: 'b:99', limit: 2000 })).toBeUndefined()
   })
 
-  it('reports the newest of the session and its active run as the wait sequence', () => {
+  it('reports the newest of the session and its active run as the wait sequence and enforces caller workspace frame', () => {
     const { db, commit } = fixture()
-    session(db, { sessionKey: 'b', ts: 1, revSeq: 5, activeRunId: 'run-1', pendingQuestions: 2 })
+    session(db, { sessionKey: 'a', cwd: '/repo/one', ts: 1, revSeq: 2 })
+    session(db, { sessionKey: 'b', cwd: '/repo/one', ts: 1, revSeq: 5, activeRunId: 'run-1', pendingQuestions: 2 })
+    session(db, { sessionKey: 'other', cwd: '/repo/two', ts: 1, revSeq: 9, activeRunId: 'run-2', pendingQuestions: 1 })
     run(db, { runId: 'run-1', sessionKey: 'b', revSeq: 12, lifecycle: 'dispatched' })
+    run(db, { runId: 'run-2', sessionKey: 'other', revSeq: 15, lifecycle: 'dispatched' })
     const source = createSessionToolSource({ db, commit })
-    expect(source.readState('b')).toMatchObject({
+    expect(source.readState('b', 'a')).toMatchObject({
       runId: 'run-1',
       state: 'dispatched',
       seq: 12,
       activeRunId: 'run-1',
       pendingQuestions: 2
     })
-    expect(source.readState('missing')).toBeUndefined()
+    expect(source.readState('other', 'a')).toBeUndefined()
+    expect(source.readState('missing', 'a')).toBeUndefined()
     expect(source.commitSeq()).toBe(100)
   })
 })

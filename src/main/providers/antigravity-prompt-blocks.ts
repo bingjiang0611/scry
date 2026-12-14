@@ -1,5 +1,25 @@
 import type { AgentInputAttachment } from '../../shared/runtime'
 import type { AcpInitializeResult } from './acp-client'
+import { antigravityExecutable } from './antigravity-launch'
+import { antigravityContinuationKey } from './host-continuation-identity'
+import type { ProviderRunRequest } from './types'
+
+export async function verifyAntigravityInput(request: ProviderRunRequest, home: string, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!request.expectedContinuationKey) return
+  const key = await antigravityContinuationKey(
+    { providerId: 'antigravity', cwd: request.cwd, agentProfileId: request.agentProfileId },
+    home, antigravityExecutable(), env
+  )
+  if (key !== request.expectedContinuationKey) throw new Error('Antigravity 接续身份已变化，输入未投递')
+}
+
+export function verifyPromptResponse(result: unknown, sessionId: string): string {
+  if (result && typeof result === 'object' && 'stopReason' in result &&
+    typeof result.stopReason === 'string' &&
+    ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'].includes(result.stopReason) &&
+    (!('sessionId' in result) || result.sessionId === sessionId)) return result.stopReason
+  throw new Error('Antigravity ACP session/prompt 响应无效，无法确认输入接收')
+}
 
 export function buildPromptBlocks(
   prompt: string,

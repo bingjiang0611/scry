@@ -139,6 +139,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
 
   async function read(call: ToolCallContext): Promise<ToolResult> {
     const args = argsObject(call.args)
+    const callerSessionKey = call.caller.sessionKey
     unknownKeys(args, ['sessionKey', 'view', 'afterSeq', 'beforeSeq', 'limit', 'maxCharsPerItem', 'itemId', 'textOffset'])
     const sessionKey = stringArg(args, 'sessionKey', 512, true) as string
     const view = stringArg(args, 'view', 16)
@@ -156,11 +157,11 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     if (itemId !== undefined) {
       const seq = parseItemId(itemId, sessionKey)
       if (seq === undefined) return toolError('invalid_request', 'itemId does not belong to this session')
-      const item = deps.source.readItem(sessionKey, itemId, maxCharsPerItem)
+      const item = deps.source.readItem({ callerSessionKey, sessionKey, itemId, limit: maxCharsPerItem })
       if (!item) return toolError('session_not_found', 'this item is no longer in the snapshot')
       const sliced = sliceItemText(item.text, textOffset ?? 0, maxCharsPerItem)
       const { sessionKey: _sessionKey, ...rest } = item
-      const context = deps.source.readSession({ sessionKey, view: 'turns', limit: 1, maxCharsPerItem })
+      const context = deps.source.readSession({ callerSessionKey, sessionKey, view: 'turns', limit: 1, maxCharsPerItem })
       return toolText({
         session: firstPageItem(context),
         items: [
@@ -178,6 +179,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     }
 
     const page = deps.source.readSession({
+      callerSessionKey,
       sessionKey,
       view: (view as SessionView | undefined) ?? 'turns',
       ...(afterSeq !== undefined ? { afterSeq } : {}),
@@ -229,7 +231,7 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     const startSeq = sinceSeq ?? deps.source.commitSeq()
     const deadline = now() + timeoutMs
     for (;;) {
-      const state = deps.source.readState(sessionKey)
+      const state = deps.source.readState(sessionKey, call.caller.sessionKey)
       if (!state) return toolError('session_not_found', 'no session matches this key')
       const changed = state.seq > startSeq
       if (changed && conditionMet(state, until as SessionWaitUntil | undefined, runId)) {

@@ -166,6 +166,14 @@ export async function persistTraceTurnCheckpoint(args: TraceProgressRequest): Pr
   await writeJsonAtomic(path, next)
 }
 
+export async function clearTraceTurnCheckpoint(userDataDir: string, runId: string): Promise<void> {
+  const path = progressPath(userDataDir, runId)
+  const existing = await readJson<TraceTurnProgress>(path)
+  if (existing && validProgress(existing) && existing.state === 'running') {
+    await rm(path, { force: true })
+  }
+}
+
 export async function persistTraceTurnProgress(args: TraceProgressRequest): Promise<void> {
   const path = progressPath(args.userDataDir, args.turn.runId)
   const existing = await readJson<TraceTurnProgress>(path)

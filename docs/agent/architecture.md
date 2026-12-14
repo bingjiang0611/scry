@@ -93,7 +93,7 @@ React renderer
 - `src/main/{agent-runner,run-registry,run-outcome}.ts`：执行、活动 run 与结局。
 - `src/daemon/`：daemon 入口、本地通道、host-process 装配与编排接线；`src/daemon/mcp/`：内置 MCP 端点、会话凭据、注入与工具组。
 - `src/host-runtime/orchestration/`：编排的 decide、事件日志、投影、迁移、恢复与会话消息授权。
-- `src/main/conversation-*.ts`：统一会话的发送、交接预算、历史来源与侧边会话。
+- `src/main/conversation-*.ts`：统一会话的发送、交接预算、历史来源与侧边会话。交接按已接受的 steer 切开助手文字；每条 steer 作为独立用户条目参与增量覆盖，省略的正文可用 `scry_thread_read` 分页读回。
 - `src/main/{renderer-security,workspace-authorization}.ts`：renderer 与 workspace 文件信任边界。
 - `src/main/{mcp-execution-trust,commit-hook-trust,codex-hook-trust,opencode-plugin-trust}.ts`：仓库控制执行的指纹授权。
 - `src/main/{db,db-migrations,db-outbox,span-ledger,billing-ledger}.ts`：SQLite、分析与账单。

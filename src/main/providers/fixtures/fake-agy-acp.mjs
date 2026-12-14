@@ -320,7 +320,7 @@ rl.on('line', async (line) => {
       return
     }
     // A fixture that serves two concurrent conversations must not hand out one shared native id.
-    const sessionId = msg.params?.sessionId ?? scenario.sessionId
+    const sessionId = scenario.responseSessionId ?? msg.params?.sessionId ?? scenario.sessionId
       ?? (scenario.sessionIdPerProcess ? `sess-fake-${process.pid}` : 'sess-fake-1')
     if (msg.method === 'session/load' && Array.isArray(scenario.loadReplay)) {
       for (const replay of scenario.loadReplay) {
@@ -331,7 +331,7 @@ rl.on('line', async (line) => {
       jsonrpc: '2.0',
       id: msg.id,
       result: {
-        sessionId,
+        sessionId: scenario.responseSessionId === 'omit' ? undefined : scenario.responseSessionId === null ? null : sessionId,
         configOptions: configOptionsFor(currentModel),
         modes: {
           currentModeId: currentMode,

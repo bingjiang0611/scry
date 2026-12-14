@@ -181,6 +181,22 @@ describe('daemon supervisor', () => {
     expect(daemonLaunchEnvironment({ ...base, source, launchedBy: 'app' }).SCRY_DAEMON_LAUNCHED_BY).toBe('app')
   })
 
+  it('preserves explicit proxy settings at both hops without inheriting arbitrary launcher settings', () => {
+    const base = { stateDirectory: '/s', userDataDir: '/u', appPath: '/a', resourcesPath: '/r', appVersion: '1', isPackaged: true, startedBy: 'x' }
+    const proxy = { HTTP_PROXY: 'http://localhost:8080', HTTPS_PROXY: 'http://localhost:8081', ALL_PROXY: 'socks5://localhost:8082',
+      NO_PROXY: 'localhost,127.0.0.1', http_proxy: 'http://localhost:8083', https_proxy: 'http://localhost:8084',
+      all_proxy: 'socks5://localhost:8085', no_proxy: '::1', NODE_USE_ENV_PROXY: '0' }
+    const source = { ...proxy, NODE_OPTIONS: '--require /x', PROXY_PASSWORD: 'fixture', SCRY_TEST_APP: '1' }
+    const supervisor = daemonLaunchEnvironment({ ...base, source })
+    const daemon = daemonLaunchEnvironment({ ...base, source: supervisor, hop: 'supervisor' })
+    for (const env of [supervisor, daemon]) {
+      expect(env).toMatchObject(proxy)
+      expect(env).not.toHaveProperty('NODE_OPTIONS')
+      expect(env).not.toHaveProperty('PROXY_PASSWORD')
+    }
+    expect(daemonLaunchEnvironment({ ...base, source: {} })).not.toHaveProperty('HTTPS_PROXY')
+  })
+
   it('forwards tunables and drops retired orchestration and relay settings', () => {
     const base = { stateDirectory: '/s', userDataDir: '/u', appPath: '/a', resourcesPath: '/r', appVersion: '1', isPackaged: true, startedBy: 'x' }
     const env = daemonLaunchEnvironment({

@@ -170,4 +170,38 @@ describe('the injection service registers the session group', () => {
     const refused = await callRaw(injection!.url!, injection!.credential, 'scry_session_send')
     expect(refused.error, JSON.stringify(refused)).toBeTruthy()
   })
+
+  it('logs identifier-only revocation records when credentials are revoked and stays silent on no-ops', async () => {
+    const logs: string[] = []
+    const service = await startDaemonInjectionService({ log: (line) => logs.push(line) })
+    services.push(service)
+
+    const pKey = 'qoder\0\0/private/workspace/path\0native-rev-1'
+    const first = await service.ensure({ sessionKey: 'sess-rev-1', providerSessionKey: pKey, providerId: 'qoder' })
+    expect(first?.credential).toBeTruthy()
+    const revokedProvider = await service.releaseProviderSession(pKey)
+    expect(revokedProvider).toBeGreaterThan(0)
+    const providerLines = logs.filter((line) => line.startsWith('daemon.mcp-revoke '))
+    expect(providerLines).toHaveLength(1)
+    expect(providerLines[0]).toContain('scope=provider')
+    expect(providerLines[0]).toContain('provider=qoder')
+    expect(providerLines[0]).toContain('session=native-rev-1')
+    expect(providerLines[0]).not.toContain('/private/workspace/path')
+    expect(providerLines[0]).not.toContain(first!.credential)
+
+    // Negative control: revoking an already-released or unknown key emits no fake revocation log.
+    expect(await service.releaseProviderSession(pKey)).toBe(0)
+    expect(await service.releaseSession('sess-never-held')).toBe(0)
+    expect(logs.filter((line) => line.startsWith('daemon.mcp-revoke '))).toHaveLength(1)
+
+    // Session-scoped revocation also logs only the session identifier.
+    const second = await service.ensure({ sessionKey: 'sess-rev-2', providerSessionKey: 'opencode\0\0/w\0native-rev-2', providerId: 'opencode' })
+    expect(second?.credential).toBeTruthy()
+    expect(await service.releaseSession('sess-rev-2')).toBeGreaterThan(0)
+    const allRevokes = logs.filter((line) => line.startsWith('daemon.mcp-revoke '))
+    expect(allRevokes).toHaveLength(2)
+    expect(allRevokes[1]).toContain('scope=session')
+    expect(allRevokes[1]).toContain('session=sess-rev-2')
+    expect(allRevokes[1]).not.toContain(second!.credential)
+  })
 })

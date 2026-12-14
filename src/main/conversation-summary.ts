@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
-  conversationItemKey,
+  conversationItemKey, conversationItemRole, projectedTurns,
   sideChatSnapshotIndexOf,
   sideChatSnapshotMessageCount,
   SIDE_CHAT_DEFAULT_TITLE,
@@ -115,13 +115,13 @@ export async function missingDetails(
       ? await frozenDetails(userData, conversation, snapshot, continuation.missingItems)
       : snapshot.items.filter(item => missing.has(conversationItemKey(item.ref)))
         .map(item => ({ ref: item.ref, ordinal: item.sourceOrdinal, providerId: item.providerId, role: item.role }))
-  const own = conversation.turns.flatMap((turn) => {
+  const own = projectedTurns(conversation).flatMap((turn) => {
     const binding = conversation.bindings.find((candidate) => candidate.id === turn.bindingId)
     return turn.items.filter((item) => missing.has(conversationItemKey(item))).map((item) => ({
       ref: item,
       ordinal: turn.ordinal,
       providerId: binding?.providerId ?? 'claude',
-      role: item.itemId === 'assistant' ? 'assistant' as const : 'user' as const
+      role: conversationItemRole(item.itemId) ?? 'user'
     }))
   })
   return [...frozen, ...own]
