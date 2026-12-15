@@ -337,7 +337,9 @@ export class RotomRpcPool {
   }
 
   async invalidate(context: ProviderContext): Promise<void> {
-    const matches = this.entriesFor(context)
+    // A busy entry belongs to a turn still using that process. Closing it surfaces in
+    // that turn as "Pi RPC 已关闭"; only idle sessions are disposable warm state.
+    const matches = this.entriesFor(context).filter((entry) => !entry.busy)
     await Promise.all(matches.map((entry) => this.registry.release(entry.key, 'error', entry.generation)))
   }
 

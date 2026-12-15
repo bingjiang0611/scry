@@ -37,6 +37,17 @@ it('G4: Pi keeps every idle process instead of evicting the oldest', async () =>
   expect(c.closed).toEqual(['c'])
 })
 
+it('invalidation does not close a session whose turn is still running', async () => {
+  const pool = new RotomRpcPool()
+  const a = fakeRpc('a')
+  pool.keep(profile, '/w', 's1', a.rpc as never, env)
+  expect(await pool.take(profile, '/w', 's1', env)).toBe(a.rpc)
+  await pool.invalidate({ providerId: 'pi', agentProfileId: profile.id, cwd: '/w' })
+  expect(a.closed).toEqual([])
+  await pool.dispose()
+  expect(a.closed).toEqual(['a'])
+})
+
 it('C1: an idle Pi process lives for the configured window, not 60 seconds', async () => {
   vi.useFakeTimers()
   try {

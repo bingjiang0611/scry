@@ -1,5 +1,5 @@
-// Composer 执行位置：机器 + 目录。没有保存任何主机时退化为原工作目录选择器，
-// 本机用户看到的界面与以前完全一致；有主机时左栏选机器、右栏选该机器的项目。
+// Composer 执行位置：机器 + 目录。没有保存任何主机时退化为原工作目录选择器；
+// 有主机时左栏选机器、右栏选该机器的项目。
 import { useEffect, useId, useRef, useState } from 'react'
 import { OverlayPortal } from './OverlayPortal'
 import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
@@ -7,7 +7,7 @@ import type { DesktopRemoteConnection } from '@shared/desktop-remote'
 import { basename } from '../format'
 import { refreshDesktopConnections, useDesktopConnections } from '../hooks/useDesktopConnections'
 import { refreshRemoteCatalog, useRemoteCatalogs, type RemoteCatalogEntry } from '../hooks/useRemoteCatalogs'
-import { REMOTE_ACCESS_COPY as copy, LOADING_COPY } from '../constants/copy'
+import { REMOTE_ACCESS_COPY as copy, WORKDIR_PICKER_COPY, LOADING_COPY } from '../constants/copy'
 import { DelayedLoadingStatus } from './LoadingStatus'
 import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
@@ -99,7 +99,7 @@ function MachineLocationPicker({
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const currentConnection = connections.find((connection) => connection.id === current.machineId)
-  const machineLabel = current.machineId === LOCAL_MACHINE ? '本机' : currentConnection?.label ?? '远程主机不可用'
+  const machineLabel = current.machineId === LOCAL_MACHINE ? copy.localMachine : currentConnection?.label ?? copy.hostUnavailable
   const shownConnection = connections.find((connection) => connection.id === shown)
   const position = useOverlayPosition({ open, anchor: buttonRef.current, placement: 'top-start', capHeight: true })
   useOverlayDismiss({ open, close: () => setOpen(false), anchor: buttonRef.current, insets: position.insets, floatingRef: menuRef })
@@ -108,7 +108,9 @@ function MachineLocationPicker({
     if (!open) return
     setShown(current.machineId)
     const focusTimer = window.setTimeout(() => {
-      menuRef.current?.querySelector<HTMLSelectElement>('select')?.focus()
+      const selected = menuRef.current?.querySelector<HTMLButtonElement>('.location-machine[aria-selected="true"]')
+      const fallback = menuRef.current?.querySelector<HTMLButtonElement>('.location-machine-list button:not(:disabled)')
+      ;(selected ?? fallback)?.focus()
     }, 0)
     const dismissOnOutsidePointer = (event: PointerEvent): void => {
       if (event.target instanceof Node && !pickerRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) setOpen(false)
@@ -135,11 +137,23 @@ function MachineLocationPicker({
     await refreshRemoteCatalog(connectionId)
   }
 
-  const hostOptionLabel = (connection: DesktopRemoteConnection): string => {
-    const state = hostState(connection, readError, refreshing)
-    const status = state === 'disconnected' ? '未连接' : state === 'pairing' ? '待批准' : state === 'unknown' ? '状态未知' : ''
-    return [connection.label, `${connection.ssh.username}@${connection.ssh.hostname}`, status].filter(Boolean).join(' · ')
-  }
+  const machineRow = (id: string, label: string, detail: string | null, state: HostState, selected: boolean, status: string | null, onSelect: () => void) => (
+    <button
+      key={id}
+      type="button"
+      className="mitem location-machine"
+      role="option"
+      aria-selected={selected}
+      data-machine-id={id}
+      title={detail ? `${label} · ${detail}` : label}
+      onClick={onSelect}
+    >
+      <HostStateDot state={state} />
+      <span className="location-copy"><b>{label}</b>{detail && <code>{detail}</code>}</span>
+      {status && <span className="location-state">{status}</span>}
+      {selected && <span className="ck"><Icon name="check" /></span>}
+    </button>
+  )
 
   return (
     <div className="wdpick location-picker" ref={pickerRef}>
@@ -147,8 +161,8 @@ function MachineLocationPicker({
         ref={buttonRef}
         type="button"
         className="wdbtn location-button"
-        title={`${machineLabel} / ${current.cwd ?? '不绑定项目'}`}
-        aria-label={`执行位置：${machineLabel} / ${current.cwd ?? '不绑定项目'}`}
+        title={`${machineLabel} / ${current.cwd ?? WORKDIR_PICKER_COPY.unbound}`}
+        aria-label={`执行位置：${machineLabel} / ${current.cwd ?? WORKDIR_PICKER_COPY.unbound}`}
         aria-expanded={open}
         aria-controls={menuId}
         aria-haspopup="dialog"
@@ -163,7 +177,7 @@ function MachineLocationPicker({
         <span className="location-machine-label">{machineLabel}</span>
         <span className="location-sep" aria-hidden="true">/</span>
         <Icon name="folder" />
-        <CutText className="workdir-label" mode="middle" text={current.cwd ? basename(current.cwd) : '不绑定项目'} />
+        <CutText className="workdir-label" mode="middle" text={current.cwd ? basename(current.cwd) : WORKDIR_PICKER_COPY.unbound} />
         <Icon name="chevronDown" className="chev" />
       </button>
       {open && <OverlayPortal>
@@ -174,25 +188,40 @@ function MachineLocationPicker({
           role="dialog"
           aria-label="选择执行位置"
           style={{ ...position.floatingStyles, transformOrigin: 'bottom left' }}
-          onKeyDown={event => { if (!(event.target instanceof HTMLSelectElement)) moveMenuFocus(event, menuRef.current) }}
+          onKeyDown={event => moveMenuFocus(event, menuRef.current)}
         >
-          <div className="location-col location-machines" role="group" aria-label="机器">
-            <label className="location-machine-select">
-              <span>机器</span>
-              <select value={shown} onChange={event => setShown(event.currentTarget.value)}>
-                <option value={LOCAL_MACHINE}>本机</option>
-                {connections.map(connection => <option key={connection.id} value={connection.id} data-machine-id={connection.id}>
-                  {hostOptionLabel(connection)}
-                </option>)}
-                {current.machineId !== LOCAL_MACHINE && !currentConnection &&
-                  <option value={current.machineId}>远程主机不可用</option>}
-              </select>
-            </label>
+          <div className="location-col location-machines" role="group" aria-label={copy.machinesLabel}>
+            <div className="mhdr">{copy.machinesLabel}</div>
+            <div className="location-machine-list" role="listbox" aria-label={copy.machinesLabel}>
+              {machineRow(LOCAL_MACHINE, copy.localMachine, null, 'connected', shown === LOCAL_MACHINE, null, () => setShown(LOCAL_MACHINE))}
+              {connections.map(connection => {
+                const state = hostState(connection, readError, refreshing)
+                return machineRow(
+                  connection.id,
+                  connection.label,
+                  `${connection.ssh.username}@${connection.ssh.hostname}`,
+                  state,
+                  shown === connection.id,
+                  state === 'connected' ? null : copy.status[state],
+                  () => setShown(connection.id)
+                )
+              })}
+              {current.machineId !== LOCAL_MACHINE && !currentConnection && machineRow(
+                current.machineId,
+                copy.hostUnavailable,
+                null,
+                'unknown',
+                shown === current.machineId,
+                copy.status.unknown,
+                () => setShown(current.machineId)
+              )}
+            </div>
+            <div className="mdiv" role="separator" />
             <button type="button" className="mitem location-manage" onClick={() => { setOpen(false); buttonRef.current?.focus(); onManageHosts() }}>
               <Icon name="settings" /> {copy.manage}
             </button>
           </div>
-          <div className="location-col location-projects" role="group" aria-label="项目">
+          <div className="location-col location-projects" role="group" aria-label={copy.projectsLabel}>
             {shown === LOCAL_MACHINE ? (
               <WorkdirMenuItems
                 cwd={localCwd}
@@ -289,7 +318,7 @@ function RemoteProjects({
   return (
     <>
       <div className="mhdr">{connection.label} 上的项目</div>
-      <button type="button" className="mitem location-custom-directory" disabled={!entry.catalog.directorySelection} onClick={onCustom}><Icon name="folder" />选择其他目录…</button>
+      <button type="button" className="mitem location-custom-directory location-choose" disabled={!entry.catalog.directorySelection} onClick={onCustom}><Icon name="folder" />选择其他目录…</button>
       {!entry.catalog.directorySelection && <p className="location-empty">{copy.updateHostForDirectories(connection.label)}</p>}
       {projects.length === 0 && !entry.error && !entry.stale && <>
         <EmptyState size="menu" className="location-empty" title={copy.noProjects} />
@@ -309,7 +338,7 @@ function RemoteProjects({
           >
             <Icon name="folder" />
             <span className="wdrecent-copy"><b>{project.label}</b><code>{project.path}</code></span>
-            {currentCwd === project.path && <span className="ck"><Icon name="check" /> 当前</span>}
+            {currentCwd === project.path && <span className="ck"><Icon name="check" /> {WORKDIR_PICKER_COPY.current}</span>}
           </button>
         ))}
       </div>

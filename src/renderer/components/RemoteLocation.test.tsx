@@ -11,7 +11,7 @@ import { MachinesView } from './MachinesView'
 import { SettingsModal } from './Modals'
 import { REMOTE_ACCESS_COPY as copy } from '../constants/copy'
 import { LocationPicker, LOCAL_MACHINE } from './LocationPicker'
-import { WorkdirPicker } from './WorkdirPicker'
+import { WorkdirMenuItems, WorkdirPicker } from './WorkdirPicker'
 import { RemoteChat, remoteDraftKey, remotePermissionOption, remoteRunControlCatalog } from './RemoteChat'
 import { createRightSurfaceState } from '../right-surface'
 import { RightSurfacePanel } from './RightSurfacePanel'
@@ -147,6 +147,15 @@ describe('composer execution location', () => {
     const local = renderToStaticMarkup(<WorkdirPicker cwd="/work/app" recent={['/work/app', '/work/other']}
       onChoose={() => {}} onUnbind={() => {}} onPick={() => {}} onRemove={() => {}} />)
     expect(picker()).toBe(local)
+  })
+
+  it('lists directories as rows with the bound directory selected instead of a native select', () => {
+    const html = renderToStaticMarkup(<WorkdirMenuItems cwd="/work/app" recent={['/work/app', '/work/other']}
+      onClose={() => {}} onChoose={() => {}} onUnbind={() => {}} onPick={() => {}} onRemove={() => {}} />)
+    expect(html).not.toContain('<select')
+    expect(html).toMatch(/aria-selected="true" data-workdir-path="\/work\/app"/)
+    expect(html).toContain('data-workdir-path="/work/other"')
+    expect(html).toContain('data-workdir-option="unbound"')
   })
 
   it('names the machine once a host is saved', async () => {

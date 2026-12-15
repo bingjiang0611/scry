@@ -5,6 +5,11 @@ import { detectRendererPlatform, shortcutModifierLabel } from '../platform'
 const shortcutModifier = shortcutModifierLabel(detectRendererPlatform())
 
 export const WORKDIR_PICKER_COPY = {
+  projectDir: '项目目录',
+  chooseFolder: '选择文件夹',
+  unbound: '不绑定项目',
+  manageRecent: '管理最近使用的目录',
+  current: '当前',
   removeRecentTitle: '从最近文件夹中移除',
   removeRecentLabel: (dir: string) => `从最近文件夹中移除 ${dir}`
 } as const
