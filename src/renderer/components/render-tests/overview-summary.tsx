@@ -3,6 +3,12 @@ const { describe, it, expect, renderToStaticMarkup, OverviewPanel, TurnFileFootp
 type Turn = shared.Turn
 
 describe('OverviewPanel 渲染：verdict 卡 + context + top tools + 文件足迹 + git diff + 累计 + sqlite 分析', () => {
+  it('总览头部只是工作区内部标题，不登记为窗口级浮层带', () => {
+    const plain = renderToStaticMarkup(<OverviewPanel turns={[]} selected={null} onSelect={() => {}} usage={null} stats={null} />)
+    expect(plain).toContain('ov-topbar')
+    expect(plain).not.toContain('data-overlay-band')
+  })
+
   const html = renderToStaticMarkup(
     <OverviewPanel
       turns={[turn]}
