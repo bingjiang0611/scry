@@ -117,9 +117,13 @@ const ROTOM_PUBLIC_ENTRY_HASH = 'c9f1dd3df66d995540c006e8f8cd930ab7bb9a8f0741aaf
 // 0.1.26 ships 89c5d505…; 0.1.27 adds one guard to that same launcher (the argument scan stops
 // at `--`, so a literal `--trace` after it is passed through instead of rejected): still the same
 // product launcher that hands off to runtime/launch-runtime.mjs, no new spawn, download or env read.
+// 0.4.2–0.5.2 ships d7ee64f2…: adds a `helper` subcommand (delegates to runtime/update-helper.mjs)
+// and exports the resolved launcher path as ROTOM_LAUNCHER_PATH; the normal handoff still execs
+// the reviewed runtime/launch-runtime.mjs through a realpath-verified Node >= 24 with unchanged args.
 const ROTOM_PRODUCT_LAUNCHER_HASHES = [
   '89c5d505468726df13ebc87232b56e3d506a5c1c1d2cd989bc122d7e0bcb8bcd',
-  '23b0a67e84c1a90646a4e3a6907faeeb3af4129a06aa960c178f33b8316b4487'
+  '23b0a67e84c1a90646a4e3a6907faeeb3af4129a06aa960c178f33b8316b4487',
+  'd7ee64f2c10a018edcfbbd7191624d1b6e6524c4539eede47c8a7130007a747a'
 ] as const
 
 async function verifyRotomLauncher(profile: PiAgentProfile): Promise<PiPackageIdentity> {
