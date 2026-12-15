@@ -20,6 +20,7 @@ W28 到 W33 期间，维护者本机的执行方负责写代码和做真机验�
 - 全自动测试应一口气跑完并自查后再回报，不要中途停下来请示琐碎清理项；遇到脚本/CDP 能力缺口就自己补齐脚本继续。
 - 多路并行在同一台 Mac 上跑真机验收时，每个场景结束后务必按 PID 清理自己启动的 Electron 与 test daemon，防止孤儿进程堆高内存触发宿主 OOM `SIGKILL`（rc=137，会影响录屏编码或拉起 daemon）；任何时候都不许用 `pkill -f` 代替逐 PID 核实。
 - 测删除会话（如 `deleteSession`）前必须先等该轮真正结算（`activeRuns` 清空），否则 `hasActiveSession()` 按设计返回 `active_session` 拒绝删除。
+- 跑完 Electron test 实例后再在本工作区跑 Node 单测，可能遇到 `better-sqlite3` 按 Electron ABI（如 146）重编译导致与 Node ABI（如 137）不匹配、单测大面积失败；执行 `npm rebuild better-sqlite3 node-pty` 即可恢复，无需怀疑代码回归。
 - 需要组合键（⌘R、⌘V）、调整窗口尺寸或重载页面时，不用 osascript 或 System Events，也不请维护者动手。做法是启动时加 `--remote-debugging-port=<端口>`，再用 Playwright `chromium.connectOverCDP` 连上：
   - 组合键：`Input.dispatchKeyEvent`，带 `modifiers: 4`（Meta）。粘贴另加 `commands:['paste']`，这样触发的是真实 paste 事件，主进程 `clipboard.readImage()` 那条路径也会走到。
   - 重载：合成的 ⌘R 通常触发不了菜单快捷键。先比较 `performance.timeOrigin` 判断是否真的重载了；没有，就改用 `Page.reload`，并在 `deviation` 里写明。
@@ -46,8 +47,11 @@ W28 到 W33 期间，维护者本机的执行方负责写代码和做真机验�
 - 任务单写了停报线，就严格执行：触发就停下来报告，附原始样本，不越界改别人独占的文件。例如 W33-B 的 O1 测出 OpenCode 一会话一进程的开销后停报，正确。
 - 性能对比要在同一台机器上交替跑（A/B/A/B），并记录负载。高负载下的数字不能当结论。长跑和全量测试前先拿 `MEASURING` 锁。
 - CI 的 `Performance compare` 失败时，先看同源对照（candidate 和自己比）是否也失败。如果是，并且同一份代码在别的提交上通过，就判为噪声。
-- `packaged-electron` 在 main 上本来就红：shard 1 是 Meta Prompts DOM 超时和 WebAssembly CSP，shard 3 是 electron-security-smoke。PR 上要逐项和 main 的同一 shard 对比，不能笼统写「和 main 一样」。
-- `host-process-orchestration-edge.test.ts` 的「defers >2,000」一例本地约 2.3–2.7 秒，限时 5 秒，在 CI 上多次超时。按规则只能重跑一次，不能调大超时；该做的是把测试本身改快。
+- `packaged-electron` 在 main 上本来就红：shard 1 是 Meta Prompts DOM 超时和 WebAssembly CSP，shard 2 是 `agentMenu()` listbox 聚焦超时，shard 3 是 `electron-security-smoke`（`assertPickerAnchored`）。PR 上要逐项和 main 的同一 shard 对比，不能笼统写「和 main 一样」。
+- `host-process-orchestration-edge.test.ts` 的「defers >2,000」曾因 `legacy-import.ts` 切片过小（4 ms）在 4 核 CI 多次撞 5 秒超时；W33-E（#317）把 `maxSliceMs` 调到 16 ms 后已压到约 1 秒内（不改 5 秒超时和断言）。类似慢测应通过 profile 改快测试或导入切片，不放宽超时。
+- 已证实的 Provider 性能/架构边界（避免重复排查）：
+  - OpenCode（W33-C #318）：MCP 配置为进程/目录级、无按会话请求头；冷启 80 秒的根因是每进程在 `OPENCODE_CONFIG_DIR` 重装 `@opencode-ai/plugin` 与代理劫持回环 MCP；正确解是共享插件安装目录与模型缓存、隔离单轮 `OPENCODE_CONFIG`（含 bearer token），并限制池上限与空闲回收。
+  - Qoder（W33-D #320）：带内置 MCP 工具清单后多出的约 3–4 秒几乎全在 Qoder CLI 启连与模型消化工具清单，Scry 侧合计 ≤45 ms，后续不在 Scry 侧做无根据优化。
 
 ## 核验方自查
 
