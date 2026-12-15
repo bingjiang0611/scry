@@ -37,11 +37,13 @@
 | W33-C（#318） | OpenCode 进程开销优化（合并提交 `60bf277a8`）。定位根因为每进程重装 `@opencode-ai/plugin`（78–89 s）；方案二实现回环 `NO_PROXY`、模型缓存与插件安装目录共享、版本匹配离线读、空闲 15 s 回收 + 上限 3 且淘汰经 `releaseKeys` 撤销 adopt 凭据。第 2/3 会话首输出中位 3.48→4.39 s（1.26×，过门槛），RSS 增量 ≤110 MB。C1/C2/C4/C5/C6 pass；C3 因测试脚本未等 run 结算即调 `deleteSession` 触发 `active_session` 守卫（已如实记录）。报告 `reports/W33-C.md`，证据 `evidence-W33-C-de4e1619`（id 482043410） |
 | W34（#319） | `orch_handoff_cursor` 迁移 V26 按 `(provider, profile, cwd, native_session_id)` 绑定 + 方案 B 改写 ADR 014 与三入口共用 `classifyTurnDelivery()`、已接受未归档不阻断切 Provider 并在交接说明标明缺失（合并提交 `f697e2b1b`）。报告 `reports/W34.md`；真机已验 V26 建库，双 Profile 点击链路未在真机跑 |
 
-## 3. 进行中
+## 3. 进行中与待发
 
-无（W33-A/B/C/D/E 与 W34 已全部合入 `main`）。
+- **W35（`exec/W35`，新建会话统一走受管对话）**：提示词 [tasks/W35-new-chat-managed-conversation.md](tasks/W35-new-chat-managed-conversation.md)。解决「点击新建会话默认落到旧式 App 会话（`conversation_id=NULL`），导致拿不到 `scry_artifact_publish`、Artifacts 面板提示请先打开本机托管会话」的问题；空草稿不提前落盘，首轮发送统一建受管会话（含 worktree 首轮处理），存量旧会话保留读回与按需 adopt（留待 W36 清存量后删除）。默认不做 DB 迁移（下个空号 V27）。
 
 ## 4. 待排期的小尾巴（已记录、未立项）
+
+- **W36（待 W35 稳后立项）**：存量旧 `app-sessions.json` 会话续聊自动 adopt / 一次性迁移，对齐远端与订阅后彻底移除旧式 App 会话写入与 `agent:start` 新建路径。
 
 - main 上 `unknown→rejected` 可能重复投递；`restart` 降级成排队时没有明确信号；手机端和远端的授权提示只验证到协议字段；`src/host-runtime/orchestration/orchestrator.ts`（`20,196` 字节）与 `src/main/providers/opencode-server.ts`（`59,601` 字节）超过 20KB 单文件线（均在基线已超，后续顺手拆分）。
 - 可选补验项：W33-C 的 C3 在 run 结算后再测真机 `deleteSession`；W34 双 Profile 切 Provider 的真机 UI 点击链路；`packaged-electron` 既有环境红灯是否单独立项。
