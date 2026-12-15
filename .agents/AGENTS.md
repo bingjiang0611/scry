@@ -53,14 +53,14 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 - **合并前**只等 `node`（类型检查 + App build + CLI 编译）与 `unit`+`unit-coverage`（单测）通过，不等 `packaged-electron` 与 `Performance Check`；命令见上面链接。
 - **超时类失败**先看负载并保留原日志，排除负载后只单独重跑一次；仍失败就诊断，不靠重跑碰运气，也不凭一次通过断言 flake。
 - **失败先取证**：先存完整 job 日志、退出码、提交与环境，再区分代码失败、环境故障与未确定原因。
-- **不要直接推 main**：常规交付走任务分支与 PR，合入、发布、关闭他人 PR 须用户明确要求；不用没有 PR 记录的快进合并顶替评审，也不得据此发版。main 的规则集若拒绝直推，不要绕开，开 PR 重走。
+- **不要直接推 main**：常规交付走任务分支与 PR；不用没有 PR 记录的快进合并顶替评审，也不得据此发版。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并 PR（维护者 2026-12-14 已授权）；发布与关闭他人 PR 仍须维护者明确要求。main 的规则集若拒绝直推，不要绕开，开 PR 重走。
 - **先验产物再发布**：用目标提交的候选构件在隔离工作区验证受影响链路，记录提交与校验值；改采集/上传要核对记录落地与完整远端 ACK，入队或回调退出成功都不算交付。
 - **版本一处核对两次**：变更前与发布前各核对远端 main、registry 确切版本、dist-tags 与下游映射；查询不是占号，冲突后同步 pin/lock/文档并重跑受影响预检。
 - **对照脚本入库**：跨版本回归扩展仓库已有 smoke/fixture，不长期依赖一次性脚本；模拟事件或改写时钟只证明受控行为，不冒充真实宿主或真实等待。
 - **构建安装按需**：默认不打包不安装；用户要求安装或发布时按 [验证与交付](../docs/agent/verification.md) 执行，不绕过打包校验。验证 App 行为用当前代码、独立 `userData` 与临时工作区的 test 实例，不干扰用户正在用的实例。
 - **长跑**：先跑 `python3 -B ~/.config/agent-config/preflight.py`；1 分钟负载超过逻辑核数 1.5 倍或有陌生进程占核就先报告。后台长跑把 stdout/stderr 同时 `tee` 到独立日志并 `set -o pipefail`；先停掉自己上一轮测试留下的进程，按 PID 与归属核实，不用模糊 pkill。
 - **推送**：`bash ~/.config/agent-config/git-push.sh origin <分支>`（新分支加第三参数 `main`）；先核对远端、基线与全部待推提交，不强推。
-- **真机验收**：test 实例加 `SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1`，避免卡在钥匙串弹窗。需要组合键、重载页面、调窗口尺寸时，用 `--remote-debugging-port` 加 CDP，不用 osascript，也不请维护者动手。判 pass 要有「效果真的发生了」的证据。证据只放草稿 release，不进仓库。详见 [协作与验收经验](../docs/agent/acceptance-and-handoff.md)。
+- **真机验收**：test 实例加 `SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1`，严禁建临时钥匙串或改默认钥匙串。需要点击、组合键、重载页面、调窗口尺寸时，用 `--remote-debugging-port` 加 CDP，不用 osascript，也不请维护者动手；无需测原生文件夹框时可预置隔离 `userData/projects.json` 并注明。每场景结束按 PID 清理自己启动的 Electron 与 test daemon 防 OOM；跑完 Electron 后若 Node 单测报 `better-sqlite3` ABI 不匹配，先 `npm rebuild better-sqlite3 node-pty`。判 pass 要有「效果真的发生了」的证据。证据只放草稿 release，不进仓库。详见 [协作与验收经验](../docs/agent/acceptance-and-handoff.md)。
 - **并行分支**：PR 和 main 冲突时 CI 不会触发，先解决冲突，用 merge，不用 rebase。代码在证据之后又改过，就在最终 SHA 上重跑受影响的场景。
 - **等 CI**：`bash scripts/wait-ci.sh <run-id> [owner/repo]`，放进有完成通知的后台任务；不在回合间固定 sleep 轮询。
 
