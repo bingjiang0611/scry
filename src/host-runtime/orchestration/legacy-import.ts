@@ -134,7 +134,7 @@ export function startDeferredLegacyImport(
   const reconcileOpenRuns = options.reconcileOpenRuns ?? false
   const shadowOnly = options.shadowOnly ?? !reconcileOpenRuns
   const batchSize = Math.max(1, options.batchSize ?? 100)
-  const maxSliceMs = Math.max(1, options.maxSliceMs ?? 4)
+  const maxSliceMs = Math.max(1, options.maxSliceMs ?? 16)
   const walCheckpointRuns = Math.max(50, options.walCheckpointRuns ?? 200)
   const walCheckpointBytes = Math.max(256 * 1024, options.walCheckpointBytes ?? 12 * 1024 * 1024)
   const walHardCapBytes = Math.max(walCheckpointBytes * 2, options.walHardCapBytes ?? 28 * 1024 * 1024)

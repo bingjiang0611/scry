@@ -102,3 +102,106 @@ it('keeps resolving a native-id row under its App-owned key and never lends it t
     rmSync(userDataDir, { recursive: true, force: true })
   }
 })
+
+it('binds a pending row to the session the host projected under the App run id', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-pending-host-session-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  try {
+    const catalog = createOrchestrationCatalogAccess(() => sink)
+    const store = createAppSessionStore(userDataDir, catalog.beforeMirrorWrite)
+    const cwd = '/tmp/中文工作区'
+    const runId = 'remote-run-x2-0'
+    // The host mirrors the App run id as its session key when the run is accepted. Its turn
+    // events do not name the Provider, so that session exists before the App knows one.
+    const discovered = { sessionKey: runId, provider: null, cwd }
+    expect(sink.execute({
+      type: 'session.discover', commandId: 'host-run-session', actor: 'system', scope: 'system', at: 1,
+      payload: discovered, payloadSha256: sha256Hex(canonicalJson(discovered))
+    }).kind).toBe('accepted')
+
+    store.recordPending({ providerId: 'codex', runtimeProvider: 'codex_cli', cwd, runId, prompt: '第一条问题' })
+    // One conversation is one row: the catalog binds to the run's own session instead of opening
+    // a second row under an App-owned scoped key.
+    expect(catalog.read()).toMatchObject([{ sessionId: runId, externalSessionId: undefined }])
+    expect(store.load()).toMatchObject([{ providerId: 'codex', sessionId: runId, runId }])
+    expect(sink.getSession(runId)?.catalog).toMatchObject({ nativeSessionId: null })
+
+    store.record({
+      providerId: 'codex', runtimeProvider: 'codex_cli', cwd, runId,
+      externalSessionId: 'native-id', prompt: '第一条问题'
+    })
+    const rows = catalog.read()!
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ sessionId: 'native-id', externalSessionId: 'native-id', runId })
+    expect(sink.handle.db.prepare('SELECT COUNT(*) AS n FROM orch_p_session WHERE catalog IS NOT NULL').get()).toEqual({ n: 1 })
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
+it('keeps the App-owned scoped key when the run id already belongs to another session', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-pending-foreign-key-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  try {
+    const catalog = createOrchestrationCatalogAccess(() => sink)
+    const store = createAppSessionStore(userDataDir, catalog.beforeMirrorWrite)
+    const cwd = '/tmp/foreign-workspace'
+    const runId = 'remote-run-foreign-0'
+    const discovered = { sessionKey: runId, provider: 'pi', cwd }
+    expect(sink.execute({
+      type: 'session.discover', commandId: 'foreign-session', actor: 'system', scope: 'system', at: 1,
+      payload: discovered, payloadSha256: sha256Hex(canonicalJson(discovered))
+    }).kind).toBe('accepted')
+
+    store.recordPending({ providerId: 'codex', runtimeProvider: 'codex_cli', cwd, runId, prompt: '第一条问题' })
+    const rows = catalog.read()!
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.sessionId).toMatch(/^native:[0-9a-f]{64}$/)
+    expect(sink.getSession(runId)?.provider).toBe('pi')
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
+it('keeps one row across archive and delete of a pending session', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-pending-archive-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  try {
+    const catalog = createOrchestrationCatalogAccess(() => sink)
+    const store = createAppSessionStore(userDataDir, catalog.beforeMirrorWrite)
+    const cwd = '/tmp/归档工作区'
+    const first = 'remote-run-archive-0'
+    const discovered = { sessionKey: first, provider: null, cwd }
+    expect(sink.execute({
+      type: 'session.discover', commandId: 'first-session', actor: 'system', scope: 'system', at: 1,
+      payload: discovered, payloadSha256: sha256Hex(canonicalJson(discovered))
+    }).kind).toBe('accepted')
+    store.recordPending({ providerId: 'codex', runtimeProvider: 'codex_cli', cwd, runId: first, prompt: '会归档的问题' })
+    expect(catalog.read()).toHaveLength(1)
+
+    store.remove({ providerId: 'codex', cwd, externalSessionId: first })
+    expect(catalog.read()).toEqual([])
+    expect(sink.getSession(first)).toBeUndefined()
+
+    // A deleted conversation must not come back as an App-owned row when the same workspace starts
+    // another one: the new run binds to its own host session, which stays a single row.
+    const second = 'remote-run-archive-1'
+    const nextDiscovered = { sessionKey: second, provider: null, cwd }
+    expect(sink.execute({
+      type: 'session.discover', commandId: 'second-session', actor: 'system', scope: 'system', at: 2,
+      payload: nextDiscovered, payloadSha256: sha256Hex(canonicalJson(nextDiscovered))
+    }).kind).toBe('accepted')
+    store.recordPending({ providerId: 'codex', runtimeProvider: 'codex_cli', cwd, runId: second, prompt: '第二条问题' })
+    const rows = catalog.read()!
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ sessionId: second, runId: second })
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})

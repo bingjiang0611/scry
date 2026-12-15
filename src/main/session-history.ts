@@ -221,7 +221,11 @@ export function mergeSessionTurns(
     .map((turn) => restoreTraceArchiveTurn(turn, context, budget, { hydrateAttachments }))
     .map((turn) => ({
       ...turn,
-      items: normalizeHistoricalEvents(keepLastTurnDiff(turn.items))
+      items: normalizeHistoricalEvents(keepLastTurnDiff(turn.items)),
+      // A running snapshot can hold only harness items, written before the Provider named itself in
+      // any event. The archive still records which Provider the turn belongs to, so the restored turn
+      // carries it as turn identity; an archive with no recorded Provider stays unset, not guessed.
+      ...(archive?.providerId ? { providerId: archive.providerId } : {})
     }))
   const merged: LoadedSessionTurn[] = transcriptTurns.map((turn) => ({
     providerTurnId: turn.providerTurnId,

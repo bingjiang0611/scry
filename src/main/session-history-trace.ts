@@ -221,6 +221,9 @@ export function mergeTurnWithArchive(transcriptTurn: LoadedSessionTurn, archiveT
     : transcriptTurn.items
   return {
     runId: archiveTurn.runId,
+    ...(archiveTurn.providerId ?? transcriptTurn.providerId
+      ? { providerId: archiveTurn.providerId ?? transcriptTurn.providerId }
+      : {}),
     providerTurnId: archiveTurn.providerTurnId ?? transcriptTurn.providerTurnId,
     forkTurnId: archiveTurn.forkTurnId ?? transcriptTurn.forkTurnId ?? archiveTurn.providerTurnId ?? transcriptTurn.providerTurnId,
     userText: transcriptTurn.userText,

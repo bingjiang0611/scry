@@ -1,3 +1,4 @@
+import type { ProviderId } from './provider'
 import type { AgentInputAttachment } from './runtime'
 import type { ActiveRun, TraceEvent } from './trace'
 
@@ -20,6 +21,7 @@ export function historyPageBudget(older: boolean): HistoryPageBudget {
 
 export interface LoadedSessionTurn {
   runId?: string
+  providerId?: ProviderId
   providerTurnId?: string
   forkTurnId?: string
   userText: string
