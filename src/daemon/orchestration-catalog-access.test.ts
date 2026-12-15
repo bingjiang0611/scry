@@ -5,7 +5,8 @@ import { expect, it } from 'vitest'
 import { createAppSessionStore } from '../main/app-store'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
-import { createOrchestrationCatalogAccess } from './orchestration-catalog-access'
+import type { SessionDiscoverPayload } from '../host-runtime/orchestration/orchestrator-commands'
+import { createOrchestrationCatalogAccess, readCatalogProjectionRows, withdrawRunSessionShadows } from './orchestration-catalog-access'
 
 it('promotes the pending catalog row and keeps identical native IDs in separate Profiles', () => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'scry-projected-catalog-'))
@@ -199,6 +200,114 @@ it('keeps one row across archive and delete of a pending session', () => {
     const rows = catalog.read()!
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ sessionId: second, runId: second })
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
+function discover(sink: EventSink, commandId: string, payload: SessionDiscoverPayload, at = 1): void {
+  expect(sink.execute({
+    type: 'session.discover', commandId, actor: 'system', scope: 'system', at,
+    payload, payloadSha256: sha256Hex(canonicalJson(payload))
+  }).kind).toBe('accepted')
+}
+
+it('binds a pending row that names a profile to the run session still missing it', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-pending-profile-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  try {
+    const catalog = createOrchestrationCatalogAccess(() => sink)
+    const store = createAppSessionStore(userDataDir, catalog.beforeMirrorWrite)
+    const cwd = '/tmp/pi-profile-workspace'
+    const runId = 'remote-run-pi-0'
+    // The run's session exists before the Provider names its native session, so it records neither
+    // Provider nor profile yet; the pending catalog row already knows both.
+    discover(sink, 'host-run-session', { sessionKey: runId, provider: null, cwd })
+    store.recordPending({
+      providerId: 'pi', agentProfileId: 'pi:rotom', runtimeProvider: 'pi_rpc', cwd, runId, prompt: 'hello'
+    })
+    expect(catalog.read()).toMatchObject([{ sessionId: runId, agentProfileId: 'pi:rotom', externalSessionId: undefined }])
+    // The host's own discovery and the catalog's registration share the run's key; neither opens a
+    // scoped `native:` copy.
+    expect([...new Set(sink.listEvents().filter((event) => event.type === 'session.discovered')
+      .map((event) => event.sessionKey))]).toEqual([runId])
+
+    store.record({
+      providerId: 'pi', agentProfileId: 'pi:rotom', runtimeProvider: 'pi_rpc', cwd, runId,
+      externalSessionId: 'native-pi-0', prompt: 'hello'
+    })
+    const rows = catalog.read()!
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ sessionId: 'native-pi-0', externalSessionId: 'native-pi-0', runId })
+    expect(sink.handle.db.prepare('SELECT COUNT(*) AS n FROM orch_p_session WHERE catalog IS NOT NULL').get()).toEqual({ n: 1 })
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
+it('lists one row when an older build left a run session shadow behind', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-run-session-shadow-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  try {
+    const catalog = createOrchestrationCatalogAccess(() => sink)
+    const cwd = '/tmp/shadow-workspace'
+    const runId = 'remote-run-shadow-0'
+    const shadow = 'native:shadow-left-behind'
+    const display = { title: null, pinnedAt: null, archivedAt: null, lastRunId: runId, lastRunOutcome: null }
+    discover(sink, 'conversation', {
+      sessionKey: runId, provider: 'pi', profile: 'pi:rotom', cwd, display,
+      catalog: { nativeSessionId: 'native-shadow-id', preview: 'hello', projectCwd: null, runtimeProvider: 'pi_rpc' }
+    })
+    discover(sink, 'shadow', {
+      sessionKey: shadow, provider: 'pi', profile: 'pi:rotom', cwd,
+      display: { ...display, title: '改过的标题', pinnedAt: 7 },
+      catalog: { nativeSessionId: null, preview: 'hello', projectCwd: null, runtimeProvider: 'pi_rpc' }
+    }, 2)
+
+    expect(readCatalogProjectionRows(sink).map((row) => row.sessionKey)).toEqual([runId])
+    expect(catalog.read()).toEqual([expect.objectContaining({ sessionId: 'native-shadow-id', title: '改过的标题', pinnedAt: 7 })])
+    // Idempotent: the metadata keeps living on the shadow until a repair can move it.
+    expect(sink.getSession(shadow)?.title).toBe('改过的标题')
+    expect(readCatalogProjectionRows(sink).map((row) => row.sessionKey)).toEqual([runId])
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
+it('withdraws only the run session shadows that carry no user metadata', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-shadow-withdraw-'))
+  const sink = EventSink.open({ userDataDir, fullfsync: false })
+  try {
+    const catalog = createOrchestrationCatalogAccess(() => sink)
+    const cwd = '/tmp/shadow-withdraw-workspace'
+    const runId = 'remote-run-withdraw-0'
+    const bare = 'native:bare-shadow'
+    const renamed = 'native:renamed-shadow'
+    const display = { lastRunId: runId, lastRunOutcome: null, pinnedAt: null, archivedAt: null }
+    discover(sink, 'conversation', {
+      sessionKey: runId, provider: 'pi', profile: 'pi:rotom', cwd,
+      display: { ...display, title: null },
+      catalog: { nativeSessionId: 'native-withdraw-id', preview: 'hello', projectCwd: null, runtimeProvider: 'pi_rpc' }
+    })
+    discover(sink, bare, {
+      sessionKey: bare, provider: 'pi', profile: 'pi:rotom', cwd, display: { ...display, title: null },
+      catalog: { nativeSessionId: null, preview: 'hello', projectCwd: null, runtimeProvider: 'pi_rpc' }
+    }, 2)
+    discover(sink, renamed, {
+      sessionKey: renamed, provider: 'pi', profile: 'pi:rotom', cwd, display: { ...display, title: '我的标题' },
+      catalog: { nativeSessionId: null, preview: 'hello', projectCwd: null, runtimeProvider: 'pi_rpc' }
+    }, 3)
+
+    expect(withdrawRunSessionShadows(sink)).toBe(1)
+    expect(sink.getSession(bare)).toBeUndefined()
+    expect(sink.getSession(renamed)?.title).toBe('我的标题')
+    expect(readCatalogProjectionRows(sink).map((row) => row.sessionKey)).toEqual([runId])
+    expect(catalog.read()).toEqual([expect.objectContaining({ sessionId: 'native-withdraw-id', title: '我的标题' })])
     expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
   } finally {
     sink.close()

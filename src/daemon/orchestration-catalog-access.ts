@@ -90,8 +90,10 @@ function displayedOutcome(value: string | undefined): AppSession['lastRunOutcome
  */
 /** A session the host projected under the App's own run id, when it can be this conversation. */
 function sameAppRunSession(session: SessionProjectionRow, row: AppSession): boolean {
+  // The run's session exists before the Provider names a native id, and that binding records
+  // provider and profile. Until then a null on either side is unknown, not a conflict.
   return (session.provider === null || session.provider === row.providerId) &&
-    session.profile === (row.agentProfileId ?? null) &&
+    (session.profile === null || session.profile === (row.agentProfileId ?? null)) &&
     (session.cwd === null || session.cwd === row.cwd) &&
     (session.catalog?.nativeSessionId == null || session.catalog.nativeSessionId === row.externalSessionId)
 }
@@ -236,7 +238,64 @@ export function readCatalogProjectionRows(
     const prior = folded.get(ownerKey)
     if (!prior || (!prior.conversationId && mapped.conversationId)) folded.set(ownerKey, mapped)
   }
-  return [...folded.values()]
+  return foldRunSessionShadows(sink, [...folded.values()])
+}
+
+/**
+ * A build that registered the pending catalog row before the run's own session recorded a Provider
+ * left a second row behind, still pointing at the conversation by run id. The run id is the whole
+ * conversation, so that row is a shadow: the conversation lists once, and user metadata recorded on
+ * the shadow fills only what the conversation row leaves empty.
+ */
+function shadowOfRunSession(sink: EventSink, row: SessionProjectionRow): SessionProjectionRow | undefined {
+  if (row.catalog?.nativeSessionId !== null || !row.lastRunId || row.lastRunId === row.sessionKey) return undefined
+  const owner = sink.getSession(row.lastRunId)
+  if (!owner?.catalog) return undefined
+  const agree = (a: string | null, b: string | null): boolean => a === null || b === null || a === b
+  return agree(owner.provider, row.provider) && agree(owner.profile, row.profile) ? owner : undefined
+}
+
+function foldRunSessionShadows<T extends SessionProjectionRow & { appRunId: string | null }>(
+  sink: EventSink,
+  rows: T[]
+): T[] {
+  const byKey = new Map(rows.map((row) => [row.sessionKey, row]))
+  return rows.filter((row) => {
+    const owner = shadowOfRunSession(sink, row)
+    const target = owner ? byKey.get(owner.sessionKey) : undefined
+    if (!target) return true
+    target.title ??= row.title
+    target.pinnedAt ??= row.pinnedAt
+    target.archivedAt ??= row.archivedAt
+    return false
+  })
+}
+
+/** Withdraws the shadows that hold no user metadata; a metadata-bearing shadow is folded, not deleted. */
+export function withdrawRunSessionShadows(sink: EventSink): number {
+  if (sink.isWriteIndeterminate()) return 0
+  const keys = sink.handle.db.prepare(
+    `SELECT session_key FROM orch_p_session
+     WHERE catalog IS NOT NULL AND json_extract(catalog, '$.nativeSessionId') IS NULL`
+  ).pluck().all() as string[]
+  let withdrawn = 0
+  for (const key of keys) {
+    const row = sink.getSession(key)
+    if (!row || row.activeRunId || row.title !== null || row.pinnedAt !== null || row.archivedAt !== null) continue
+    if (!shadowOfRunSession(sink, row)) continue
+    const payload = { sessionKey: key }
+    const result = sink.execute({
+      type: 'session.withdraw',
+      commandId: `app-catalog-withdraw:${key}:${row.revSeq}`,
+      actor: 'system',
+      scope: 'system',
+      at: Date.now(),
+      payload,
+      payloadSha256: sha256Hex(canonicalJson(payload))
+    })
+    if (result.kind === 'accepted') withdrawn += 1
+  }
+  return withdrawn
 }
 
 export function createOrchestrationCatalogAccess(getSink: () => EventSink | undefined, log = console.warn) {
