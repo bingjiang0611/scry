@@ -10,7 +10,6 @@ import type { TraceLiveHealth } from '../hooks/useAgentSession-helpers'
 import type { ConversationHostChatProps } from '../conversation-chat-props'
 import { SessionChatView } from './ChatView'
 import { ConversationDeleteDialog } from './ConversationDeleteDialog'
-import { SessionMessagingHeaderContainer } from './SessionMessagingHeaderContainer'
 import { PendingSubmissionDialog } from './PendingSubmissionDialog'
 import { SessionRenameDialog } from './SessionRename'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
@@ -20,7 +19,7 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, liveVisible, embedded, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, forkAttempt, renaming, deleting, activeRunId, inherited, firstHandoff, limitation, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setRenaming, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
+  conversation, embedded, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, forkAttempt, renaming, deleting, activeRunId, inherited, firstHandoff, limitation, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setRenaming, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
 }: {
   conversation: ConversationSummary; liveVisible?: boolean; embedded?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
   missing: ConversationPage['turns']; working: boolean; managing: boolean
@@ -70,7 +69,6 @@ export function ConversationViewBody({
         {inherited && <p>旧原生会话未记录可验证的接续身份。迁入保留已捕获的文字，不证明恢复了旧原生上下文。</p>}
       </div></details>
     </div>}
-    {liveVisible !== false && <SessionMessagingHeaderContainer sessionKey={page?.projection?.sessionKey ?? conversation.id} />}
     {(page?.nextBeforeOrdinal !== undefined || before !== undefined) && <nav className="unified-pagination" aria-label="历史分页">
       <Button disabled={page?.nextBeforeOrdinal === undefined} onClick={() => setBefore(page?.nextBeforeOrdinal)}>更早记录</Button>
       <span>每页最多 40 轮</span><Button disabled={before === undefined} onClick={showLatest}>最近记录</Button>

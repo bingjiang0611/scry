@@ -34,8 +34,8 @@ export const sessionMessagingLocalOps: DaemonLocalOpGroup = (deps) => {
     'sessionMessaging:grants': (async (...args: unknown[]) => {
       const input = objectArg(args)
       if (input.pendingCallers === true) return admin().pendingCallers()
-      if ('runId' in input) return admin().grants({ runId: string(input, 'runId') })
-      return admin().grants(string(input, 'sessionKey'))
+      const owner = 'runId' in input ? { runId: string(input, 'runId') } : string(input, 'sessionKey')
+      return admin().grants(owner, 'rootId' in input ? string(input, 'rootId') : undefined)
     }) as LocalOpHandler,
 
     'sessionMessaging:grantDecision': (async (...args: unknown[]) => {
@@ -70,7 +70,9 @@ export const sessionMessagingLocalOps: DaemonLocalOpGroup = (deps) => {
 
     'sessionMessaging:stopAll': (async (...args: unknown[]) => {
       const input = objectArg(args)
-      return admin().stopAll(string(input, 'sessionKey'))
+      const result = admin().stopAll(string(input, 'sessionKey'), 'rootId' in input ? string(input, 'rootId') : undefined)
+      if (result.stopped || result.cancelledRunIds.length) deps.pumpOrchestration?.()
+      return result
     }) as LocalOpHandler
   } as Record<string, LocalOpHandler>
 }

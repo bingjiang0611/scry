@@ -68,6 +68,7 @@ export interface RunResolveIntentPayload {
 
 export interface RunStopPayload {
   runId: string
+  scope?: 'collaboration_member'
   reason?: string
   shadowOnly?: boolean
 }
@@ -78,8 +79,9 @@ export interface SessionStopSubtasksPayload {
   shadowOnly?: boolean
 }
 
-/** The user records a grant for one ordered session pair; absent means deny. */
+/** Grants are directional. Only the host may record automatic admission. */
 export interface SessionMessageGrantPayload {
+  source?: 'auto'
   /** Projected as `grant_id`; revoke matches on this value, so it must be the id the ui holds. */
   grantId: string
   callerSessionKey: string
@@ -343,6 +345,7 @@ export interface TurnRecordDeliveryPayload {
 
 /** W32-A: a steered delivery has no run to submit, so its ceiling rows are recorded by command. */
 export interface SessionMessageSentPayload {
+  delivery?: 'steered' | 'restarted' | 'unknown'
   runId: string
   targetSessionKey: string
   hop: number

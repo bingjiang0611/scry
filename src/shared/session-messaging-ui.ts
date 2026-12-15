@@ -47,9 +47,3 @@ export interface SessionMessageGrantSummary {
   targetSessionKey: string
   createdAt: number
 }
-
-export interface SessionMessagingHeaderModel {
-  enabled: boolean
-  pending: number
-  stopRequested?: boolean
-}

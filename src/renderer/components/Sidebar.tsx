@@ -1,5 +1,3 @@
-import { usePendingCallers } from '../hooks/useSessionMessages'
-import { SESSION_MESSAGING_COPY } from '../constants/session-messaging-copy'
 import type { SessionSaveState } from '../session-save-state'
 // 会话行的置顶与存档是行内 hover 按钮；删除只在设置的「已存档会话」里发生，这里没有删除入口。
 import { memo, useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
@@ -160,7 +158,6 @@ export const Sidebar = memo(function Sidebar({
       anchor: context ? pointerAnchor(event.clientX, event.clientY, trigger) : trigger
     })
   }, [])
-  const callers = usePendingCallers()
   const [q, setQ] = useState('')
   const searchInput = useRef<HTMLInputElement>(null)
   const clearSearch = () => { setQ(''); searchInput.current?.focus({ preventScroll: true }) }
@@ -202,9 +199,6 @@ export const Sidebar = memo(function Sidebar({
     key={sessionKey(cwd, session)} cwd={cwd} session={session} projectName={projectName} showProjectName={showProjectName} motionKey={motionKey}
     relativeTime={relTime(session.mtime)} draftStore={draftStore} active={isActive(cwd, session)}
     running={Boolean(session.runId && runningRunIds.has(session.runId))}
-    pendingMessage={callers.some(row => row.cwd === cwd && row.provider === session.providerId &&
-      (row.profile ?? '') === (session.agentProfileId ?? '') &&
-      (row.nativeId ?? row.sessionKey) === (session.externalSessionId ?? session.sessionId))}
     waitingForAnswer={Boolean(session.runId && waitingQuestionRunIds.has(session.runId))}
     unread={unreadSessionKeys.has(sessionAttentionKey({ providerId: session.providerId,
       agentProfileId: session.agentProfileId, cwd, sessionId: session.externalSessionId ?? session.sessionId }))}
@@ -221,9 +215,7 @@ export const Sidebar = memo(function Sidebar({
       </span>
       <span className="sb-session-meta">
         {unreadSessionKeys.has(conversationAttentionKey(conversation.id)) && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />}
-        {callers.some(row => (row.conversationId ?? row.sessionKey) === conversation.id)
-          ? <span className="sb-question-pending" role="status">{SESSION_MESSAGING_COPY.grant.waiting}</span>
-          : conversation.activeRunId ? waitingQuestionRunIds.has(conversation.activeRunId) ? '需回答' : '运行中' : conversation.deletion ? conversation.deletion.status === 'complete' ? '副本待核对' : '删除未完成' : conversation.blockedReason ? '需核对' : `${conversation.turnCount} 轮`}
+        {conversation.activeRunId ? waitingQuestionRunIds.has(conversation.activeRunId) ? '需回答' : '运行中' : conversation.deletion ? conversation.deletion.status === 'complete' ? '副本待核对' : '删除未完成' : conversation.blockedReason ? '需核对' : `${conversation.turnCount} 轮`}
       </span>
     </button>
   </div>

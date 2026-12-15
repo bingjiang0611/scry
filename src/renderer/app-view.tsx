@@ -136,14 +136,15 @@ export function useAppView(context: AppViewContext) {
     if (next === 'analytics') integrations.loadAnalytics()
     return true
   }
-  const pickConversation = (conversation: ConversationSummary): void => {
-    if (!confirmWorkspaceTransition() || !changeView('conversation')) return
+  const pickConversation = (conversation: ConversationSummary): boolean => {
+    if (!confirmWorkspaceTransition() || !changeView('conversation')) return false
     sessionSelectionSeqRef.current += 1
     selectSessionId(null)
     setCwd(conversation.cwd)
     setConversationError(undefined)
     setConversationAgent(undefined)
     setLogicalConversation(conversation)
+    return true
   }
   const selectChatAgent = (agentId: string): void => {
     if (switchingAgentRef.current) return

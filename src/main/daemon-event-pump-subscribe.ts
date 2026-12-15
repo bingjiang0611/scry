@@ -12,6 +12,9 @@ import type {
 import { DaemonRunError } from './daemon-run-transport'
 import { KNOWN_SUBSCRIBE_EVENT_TYPES } from './daemon-subscribe-parse'
 
+const COLLABORATION_LIFECYCLE = new Set([
+  'run.dispatched', 'run.stop_requested', 'run.settled', 'run.failed', 'run.cancelled', 'run.interrupted', 'run.rolled_back'
+])
 const RESYNCHRONIZE: AgentDataUpdated = { kind: 'resynchronize' }
 
 export interface SubscribePumpDeps {
@@ -119,6 +122,9 @@ export async function runSubscribeLoop(deps: SubscribePumpDeps): Promise<void> {
         }
         if (reply.events.some(event => event.type.startsWith('session_message.'))) {
           deps.send('agent:dataUpdated', { kind: 'session_messaging' })
+        } else {
+          const changed = reply.events.filter(event => COLLABORATION_LIFECYCLE.has(event.type))
+          if (changed.length) deps.send('sessionMessaging:changed', [...new Set(changed.map(event => event.sessionKey).filter(Boolean))])
         }
         for (const ev of reply.events) {
           await deps.onSubscribeEvent?.(ev)

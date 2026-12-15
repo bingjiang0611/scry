@@ -8,6 +8,7 @@ import { deliveryGateReads } from '../host-runtime/orchestration/session-messagi
 import { SESSION_MESSAGING_LIMITS } from '../shared/session-messaging-limits'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import type { AgentPermissionMode } from '../shared/runtime-types'
+import { sessionCollaboration } from './session-collaboration'
 import { sendSessionMessage, type SessionMessagingDeps } from './session-messaging'
 
 const PEER = `peer:${'a'.repeat(64)}`
@@ -29,6 +30,19 @@ function exec(sink: EventSink, type: string, commandId: string, payload: Record<
     actor: PEER,
     scope: 'local',
     at: AT,
+    payload,
+    payloadSha256: sha256Hex(canonicalJson(payload))
+  } as never)
+}
+
+function effect(sink: EventSink, commandId: string, runId: string, step: string, at = AT) {
+  const payload: Record<string, unknown> = { runId, step, ...(step === 'settled' ? { settledAt: at } : {}) }
+  return sink.execute({
+    type: 'run.effect_result',
+    commandId,
+    actor: 'effect:provider.run.start',
+    scope: 'system',
+    at,
     payload,
     payloadSha256: sha256Hex(canonicalJson(payload))
   } as never)
@@ -161,6 +175,9 @@ describe('W32-A: a steered delivery is gated and reported honestly', () => {
         { ...base, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
       )
       expect(await run()).toMatchObject({ status: 'accepted', delivery: 'steered' })
+      expect(sessionCollaboration(sink, TARGET)).toMatchObject({
+        owned: [], collaboration: { pending: 0, members: [{ sessionKey: CALLER }, { sessionKey: TARGET, task: null }] }
+      })
       expect(await run()).toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
       expect(steered).toBe(1)
     } finally {
@@ -180,6 +197,7 @@ describe('W32-A: a steered delivery is gated and reported honestly', () => {
         { ...base, steer: async () => { steered += 1; return { status: 'unknown' } as never } }
       )
       expect(await run()).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
+      expect(sessionCollaboration(sink, CALLER)?.collaboration.members[1]?.status).toBe('unknown')
       expect(await run()).toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
       expect(steered).toBe(1)
     } finally {
@@ -346,7 +364,7 @@ describe('W32-A: agent to target session through the daemon entry', () => {
     }
   })
 
-  it('requires approval before sending to an unauthorized pair', async () => {
+  it('automatically admits a same-workspace pair with a host audit event', async () => {
     const { sink, userData } = open()
     try {
       expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
@@ -357,8 +375,10 @@ describe('W32-A: agent to target session through the daemon entry', () => {
         }).kind
       ).toBe('accepted')
       const result = await send(sink)
-      expect(result).toMatchObject({ status: 'awaiting_approval', requestId: expect.any(String) })
-      expect(sink.getSession(TARGET)?.activeRunId).toBeNull()
+      expect(result).toMatchObject({ status: 'accepted' })
+      expect(sink.handle.db.prepare(`SELECT actor, json_extract(payload, '$.source') AS source FROM orch_event
+        WHERE type='session_message.grant_recorded'`).get()).toEqual({ actor: 'system', source: 'auto' })
+      expect(sink.getRun(result.status === 'accepted' ? result.runId : '')).toMatchObject({ origin: 'agent', parentRunId: CALLER_RUN })
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })
@@ -374,6 +394,182 @@ describe('W32-A: agent to target session through the daemon entry', () => {
         deps(sink)
       )
       expect(result).toMatchObject({ status: 'rejected', code: 'hop_limit_exceeded' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('collaboration tree selection and summaries', () => {
+  it('checks the live tier only when steering, not when submitting a new queued run', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerMode: 'default' })
+      expect(
+        exec(sink, 'run.submit', 'target-wide-live', {
+          runId: 'run-b-wide', sessionKey: TARGET, provider: 'claude', profile: null, cwd: '/w',
+          claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'full_access'
+        }).kind
+      ).toBe('accepted')
+      const base = deps(sink, {}, { target: 'default' })
+      const queued = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '排队', clientRequestId: 'req-queue-tier', mode: 'queue' } }, base
+      )
+      expect(queued).toMatchObject({ status: 'accepted', delivery: 'queued' })
+      let steered = 0
+      const refused = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '插话', clientRequestId: 'req-steer-tier', mode: 'steer' } },
+        { ...base, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
+      )
+      expect(refused).toMatchObject({ status: 'rejected', code: 'permission_wider_than_caller' })
+      expect(steered).toBe(0)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a queued member active when an older run settles later', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      const first = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '第一轮', clientRequestId: 'req-first' } }, base
+      )
+      const second = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '第二轮', clientRequestId: 'req-second' } }, base
+      )
+      expect(first).toMatchObject({ status: 'accepted' })
+      expect(second).toMatchObject({ status: 'accepted' })
+      const firstRunId = first.status === 'accepted' ? first.runId : ''
+      const secondRunId = second.status === 'accepted' ? second.runId : ''
+      expect(sink.getRun(secondRunId)).toMatchObject({ lifecycle: 'queued' })
+      expect(effect(sink, 'dispatch-first', firstRunId, 'admitted_and_dispatched', AT + 1).kind).toBe('accepted')
+      expect(effect(sink, 'settle-first', firstRunId, 'settled', AT + 100).kind).toBe('accepted')
+      expect(sessionCollaboration(sink, CALLER)?.collaboration.members.find(member => member.sessionKey === TARGET))
+        .toMatchObject({ status: 'queued' })
+      expect(effect(sink, 'fail-second', secondRunId, 'failed', AT + 101).kind).toBe('accepted')
+      expect(sessionCollaboration(sink, CALLER)?.collaboration.members.find(member => member.sessionKey === TARGET))
+        .toMatchObject({ status: 'failed' })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('prefers an active collaboration root over a newer finished one', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      const first = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '仍然运行', clientRequestId: 'req-active-root' } }, base
+      )
+      expect(first).toMatchObject({ status: 'accepted' })
+      expect(effect(sink, 'settle-root-1', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
+      const secondRoot = 'run-root-2'
+      expect(exec(sink, 'run.submit', 'submit-root-2', {
+        runId: secondRoot, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+      }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'session-c', { sessionKey: 'sess-c', provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+      const newer = await sendSessionMessage(
+        { caller: caller({ runId: secondRoot }), request: { targetSessionKey: 'sess-c', message: '已经完成', clientRequestId: 'req-finished-root' } }, base
+      )
+      expect(newer).toMatchObject({ status: 'accepted' })
+      if (newer.status === 'accepted') expect(effect(sink, 'fail-c', newer.runId, 'failed', AT + 10).kind).toBe('accepted')
+      const active = sessionCollaboration(sink, CALLER)
+      expect(active?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 1 })
+      expect(active?.collaboration.members.map(member => member.sessionKey)).toEqual([CALLER, TARGET])
+      if (first.status === 'accepted') {
+        expect(effect(sink, 'dispatch-target', first.runId, 'admitted_and_dispatched', AT + 20).kind).toBe('accepted')
+        expect(effect(sink, 'settle-target', first.runId, 'settled', AT + 21).kind).toBe('accepted')
+      }
+      const finished = sessionCollaboration(sink, CALLER)
+      expect(finished?.collaboration).toMatchObject({ rootId: secondRoot, pending: 0 })
+      expect(finished?.collaboration.members.map(member => member.sessionKey)).toEqual([CALLER, 'sess-c'])
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('lists every active collaboration root even while pinned to a finished tree', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      const first = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: '旧协作', clientRequestId: 'req-older-active' } }, base
+      )
+      expect(first).toMatchObject({ status: 'accepted' })
+      expect(effect(sink, 'settle-older-root', CALLER_RUN, 'settled', AT + 1).kind).toBe('accepted')
+      const secondRoot = 'run-root-2'
+      expect(exec(sink, 'run.submit', 'submit-second-root', {
+        runId: secondRoot, sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w',
+        claimMode: 'immediate', dispatchImmediately: true, permissionMode: 'default'
+      }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'session-c2', { sessionKey: 'sess-c', provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+      const second = await sendSessionMessage(
+        { caller: caller({ runId: secondRoot }), request: { targetSessionKey: 'sess-c', message: '新协作', clientRequestId: 'req-newer-active' } }, base
+      )
+      expect(second).toMatchObject({ status: 'accepted' })
+      const both = sessionCollaboration(sink, CALLER)
+      expect(both?.collaboration).toMatchObject({ rootId: secondRoot, pending: 1 })
+      expect(both?.collaboration.activeRoots.map(root => [root.rootId, root.pending])).toEqual([
+        [secondRoot, 1], [CALLER_RUN, 1]
+      ])
+      expect(both?.collaboration.activeRoots[0]?.sessionKeys).toEqual(expect.arrayContaining([CALLER, 'sess-c']))
+      const pinnedActive = sessionCollaboration(sink, CALLER, secondRoot)
+      expect(pinnedActive?.collaboration.activeRoots.map(root => root.rootId)).toEqual([secondRoot, CALLER_RUN])
+      if (second.status === 'accepted') expect(effect(sink, 'fail-newer', second.runId, 'failed', AT + 10).kind).toBe('accepted')
+      const pinnedFinished = sessionCollaboration(sink, CALLER, secondRoot)
+      expect(pinnedFinished?.collaboration).toMatchObject({ rootId: secondRoot, pending: 0 })
+      expect(pinnedFinished?.collaboration.activeRoots.map(root => [root.rootId, root.pending])).toEqual([[CALLER_RUN, 1]])
+      expect(sessionCollaboration(sink, CALLER, CALLER_RUN)?.collaboration).toMatchObject({ rootId: CALLER_RUN, pending: 1 })
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps every dispatch task under its own parent row', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = deps(sink)
+      expect(exec(sink, 'session.create', 'session-c', { sessionKey: 'sess-c', provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+      expect(exec(sink, 'session.create', 'session-d', { sessionKey: 'sess-d', provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
+      const toA = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: TARGET, message: 'A 任务', clientRequestId: 'req-a' } }, base
+      )
+      expect(toA).toMatchObject({ status: 'accepted' })
+      const toB = await sendSessionMessage(
+        { caller: caller(), request: { targetSessionKey: 'sess-c', message: 'B 任务', clientRequestId: 'req-b' } }, base
+      )
+      expect(toB).toMatchObject({ status: 'accepted' })
+      if (toA.status !== 'accepted' || toB.status !== 'accepted') return
+      const toCFromA = await sendSessionMessage(
+        { caller: caller({ sessionKey: TARGET, providerSessionKey: 'psess-a', runId: toA.runId, hop: 0 }),
+          request: { targetSessionKey: 'sess-d', message: '来自 A 的任务', clientRequestId: 'req-a-c' } }, base
+      )
+      expect(toCFromA).toMatchObject({ status: 'accepted' })
+      const toCFromB = await sendSessionMessage(
+        { caller: caller({ sessionKey: 'sess-c', providerSessionKey: 'psess-b', runId: toB.runId, hop: 0 }),
+          request: { targetSessionKey: 'sess-d', message: '来自 B 的任务', clientRequestId: 'req-b-c' } }, base
+      )
+      expect(toCFromB).toMatchObject({ status: 'accepted' })
+      const members = sessionCollaboration(sink, CALLER)?.collaboration.members ?? []
+      const rows = members.filter(member => member.sessionKey === 'sess-d')
+      expect(rows).toHaveLength(2)
+      expect(rows.map(row => [row.parentKey, row.task]).sort()).toEqual([
+        [TARGET, '来自 A 的任务'],
+        ['sess-c', '来自 B 的任务']
+      ].sort())
+      expect(new Set(rows.map(row => row.rowId)).size).toBe(2)
+      expect(rows.every(row => row.rowId && row.parentRowId)).toBe(true)
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

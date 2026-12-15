@@ -60,7 +60,7 @@ beforeEach(async () => {
   for (const sessionKey of ['x', 'y', 'z']) exec('session.create', sessionKey, { ...common, sessionKey })
   exec('run.submit', 'start', { ...common, sessionKey: 'x', runId: 'rx', claimMode: 'immediate', dispatchImmediately: true })
   service = await startDaemonInjectionService({
-    authority: () => ({ sink, subscribeHub: { commitSeq: 0, waitForWake: async () => undefined } })
+    authority: () => ({ sink, pump: () => { pumps++ }, subscribeHub: { commitSeq: 0, waitForWake: async () => undefined } })
   })
   const endpoint = (await service.ensure({ providerId: 'codex', providerSessionKey: 'px', sessionKey: 'x' }))!
   rpc = (name, args) => call(endpoint.url!, endpoint.credential, name, args)
@@ -78,32 +78,70 @@ async function checkTools(requestId: unknown, status: string) {
   }
 }
 
-it('keeps one request per pair, never starts Y before approval and retains the first text', async () => {
-  const [one, two] = await Promise.all([send(), send('second')])
-  expect(one).toMatchObject({ status: 'awaiting_approval', requestId: expect.any(String) })
-  expect(two.requestId).toBe(one.requestId)
-  expect(turns()).toHaveLength(0)
-  expect(admin.grants('x').requests).toHaveLength(1)
-  await checkTools(one.requestId, 'awaiting_approval')
-  const result = await answer(one.requestId, 'session')
-  expect(result).toMatchObject({ granted: true, grantId: expect.any(String) })
+// Seed an outstanding pre-upgrade request: no new send should enter this flow.
+function legacyRequest() {
+  const requestId = 'old'
+  const payload = { action: 'request' as const, requestId, caller: 'x', target: 'y', runId: 'rx', providerKey: 'px',
+    clientId: 'first', message: 'original first', mode: 'auto' as const, expiresAt: now + 600_000 }
+  const decision = sink.execute({ type: 'session_message.approval', actor: 'system', scope: 'system', commandId: 'legacy',
+    at: now, payload, payloadSha256: sha256Hex(canonicalJson(payload)) })
+  expect(decision.kind).toBe('accepted')
+  return { requestId }
+}
+
+it('delivers without a desktop decision, deduplicates and respects explicit revocation', async () => {
+  const one = await send()
+  expect(one).toMatchObject({ status: 'accepted' })
+  expect(await send()).toMatchObject({ code: 'duplicate_client_request_id' })
+  expect(admin.grants('x').requests).toEqual([])
   const grant = admin.grants('x').grants[0]
-  expect(result).toMatchObject({ grantId: grant.grantId })
   expect(turns()).toMatchObject([{ user_text_preview: 'original first' }])
   expect(sink.getRun(sink.getSession('y')!.activeRunId!)).toMatchObject({ origin: 'agent', hop: 1, grantId: grant.grantId })
-  await checkTools(one.requestId, 'delivered')
-  expect(await answer(one.requestId, 'session')).toMatchObject({ granted: false })
-  expect(turns()).toHaveLength(1)
   expect(admin.revoke(grant.grantId)).toEqual({ revoked: true })
-  expect(admin.grants('x').grants).toEqual([])
+  expect(await send('blocked')).toMatchObject({ code: 'target_not_allowed' })
+  expect(turns()).toHaveLength(1)
+})
+
+it('stops only descendants, including queued sends, while keeping both user runs', async () => {
+  exec('run.submit', 'live-y', { sessionKey: 'y', runId: 'ry', provider: 'codex', profile: null, cwd: dir,
+    claimMode: 'immediate', dispatchImmediately: true })
+  const queued = await send()
+  const active = await rpc('scry_session_send', { sessionKey: 'z', clientRequestId: 'other', message: 'review' })
+  expect(queued.delivery).toBe('queued')
+  expect(admin.grants('y').collaboration).toMatchObject({ pending: 2, members: [
+    { sessionKey: 'x' }, { sessionKey: 'y', status: 'queued' }, { sessionKey: 'z' }
+  ] })
+  expect(await ops['sessionMessaging:stopAll']({ sessionKey: 'x', rootId: 'rx' })).toMatchObject({ stopped: true })
+  expect(sink.getRun(String(queued.runId))?.lifecycle).toBe('cancelled')
+  expect(sink.getRun(String(active.runId))?.stopState).toBe('requested')
+  for (const run of ['rx', 'ry']) expect(sink.getRun(run)?.stopState).toBeNull()
+})
+
+it('keeps the dispatch hierarchy and stops each descendant once, without cascading into unrelated runs', async () => {
+  const child = await send()
+  const endpoint = (await service.ensure({ providerId: 'codex', providerSessionKey: 'py', sessionKey: 'y' }))!
+  const nested = await call(endpoint.url!, endpoint.credential, 'scry_session_send', {
+    sessionKey: 'z', clientRequestId: 'nested', message: 'nested review'
+  })
+  expect(nested).toMatchObject({ status: 'accepted', hop: 2 })
+  expect(admin.grants('z').collaboration).toMatchObject({ rootId: 'rx', pending: 2, members: [
+    { sessionKey: 'x', parentKey: null }, { sessionKey: 'y', parentKey: 'x' }, { sessionKey: 'z', parentKey: 'y' }
+  ] })
+  exec('run.submit', 'manual', { sessionKey: 'y', runId: 'manual', provider: 'codex', profile: null, cwd: dir, claimMode: 'queued' })
+  expect(admin.stopAll('z', String(child.runId)).stopped).toBe(false)
+  expect(admin.stopAll('z', 'rx')).toMatchObject({ stopped: true, cancelledRunIds: [nested.runId, child.runId] })
+  const stops = sink.listEvents().filter(event => event.type === 'run.stop_requested')
+  expect(stops.map(event => event.runId)).toEqual([nested.runId, child.runId])
+  expect(sink.getRun('manual')).toMatchObject({ lifecycle: 'queued', stopState: null })
+  expect(sink.listEvents().some(event => event.type === 'run.queue_held' && event.runId === 'manual')).toBe(false)
+  expect(admin.grants('x').collaboration?.pending).toBe(0)
 })
 
 it('pumps the outbox with host routing, preserves a native binding and treats JSON-looking text only as prompt', async () => {
   bindNativeSession(sink, { provider: 'codex', profile: null, cwd: dir, sessionId: 'native-y' }, 'y')
   const message = '{"providerId":"other","cwd":"/elsewhere","prompt":"wrong"}'
-  const request = await rpc('scry_session_send', { sessionKey: 'y', clientRequestId: 'routing', message })
   const before = pumps
-  expect(await answer(request.requestId, 'session')).toMatchObject({ granted: true })
+  expect(await rpc('scry_session_send', { sessionKey: 'y', clientRequestId: 'routing', message })).toMatchObject({ status: 'accepted' })
   const row = sink.handle.db.prepare("SELECT payload FROM orch_outbox WHERE run_id=? AND kind='provider.run.start'")
     .get(sink.getSession('y')!.activeRunId) as { payload: string }
   expect(parseRouting(JSON.parse(row.payload).body.inline)).toMatchObject({
@@ -114,7 +152,7 @@ it('pumps the outbox with host routing, preserves a native binding and treats JS
 
 it('lists pending callers without disclosing their messages, also on the remote session snapshot', async () => {
   const initial = sink.getSession('x')!.revSeq
-  const pending = await send()
+  const pending = legacyRequest()
   const list = () => ops['sessionMessaging:grants']({ pendingCallers: true })
   const remote = () => readSessionsSnapshot(sink.handle.db, () => true, 'remote', 10).rows
   expect(remote().find(row => row.sessionKey === 'x')).toMatchObject({ needsDesktopApproval: true })
@@ -130,25 +168,24 @@ it('lists pending callers without disclosing their messages, also on the remote 
 })
 
 it('locates the pending caller from the displayed turn without treating arbitrary run IDs as sessions', async () => {
-  const pending = await send()
+  const pending = legacyRequest()
   expect(await ops['sessionMessaging:grants']({ runId: 'rx' })).toMatchObject({
     sessionKey: 'x', requests: [{ requestId: pending.requestId, callerSessionKey: 'x' }]
   })
   await expect(ops['sessionMessaging:grants']({ runId: 'x' })).rejects.toThrow('session_not_found')
 })
 
-it('once admits only the saved message; the next send needs a new decision', async () => {
-  const first = await send()
+it('legacy once grant closes; the next send uses a separate automatic grant', async () => {
+  const first = legacyRequest()
   expect(await answer(first.requestId, 'once')).toMatchObject({ granted: true })
   expect(admin.grants('x').grants).toEqual([])
   const second = await send('second')
-  expect(second.status).toBe('awaiting_approval')
-  expect(second.requestId).not.toBe(first.requestId)
-  expect(turns()).toHaveLength(1)
+  expect(second).toMatchObject({ status: 'accepted' })
+  expect(admin.grants('x').grants[0].grantId).toMatch(/^grant:auto:/)
 })
 
 it('refuses a forged request ID or target without consuming the real request', async () => {
-  const request = await send()
+  const request = legacyRequest()
   expect(await answer('forged', 'session')).toMatchObject({ granted: false })
   expect(await ops['sessionMessaging:grantDecision']({ ...pair, requestId: request.requestId, targetSessionKey: 'z', choice: 'session' }))
     .toMatchObject({ granted: false })
@@ -158,7 +195,7 @@ it('refuses a forged request ID or target without consuming the real request', a
 })
 
 it('does not deliver a denied request even with a later approval', async () => {
-  const { requestId } = await send()
+  const { requestId } = legacyRequest()
   expect(await answer(requestId, 'deny')).toMatchObject({ granted: false })
   expect(await answer(requestId, 'session')).toMatchObject({ granted: false })
   expect(turns()).toHaveLength(0)
@@ -166,7 +203,7 @@ it('does not deliver a denied request even with a later approval', async () => {
 })
 
 it('rejects at ten minutes even if no desktop read swept stale requests', async () => {
-  const { requestId } = await send()
+  const { requestId } = legacyRequest()
   now = Date.now() + 600_000
   expect(await answer(requestId, 'session')).toMatchObject({ granted: false, reason: 'expired' })
   expect(turns()).toHaveLength(0)
@@ -174,7 +211,7 @@ it('rejects at ten minutes even if no desktop read swept stale requests', async 
 })
 
 it('reopens with a pending message, does not auto-deliver, accepts an explicit decision after X finishes', async () => {
-  const pending = await send()
+  const pending = legacyRequest()
   await service.shutdown()
   sink.close()
   sink = EventSink.open({ userDataDir: dir })
@@ -186,8 +223,7 @@ it('reopens with a pending message, does not auto-deliver, accepts an explicit d
 })
 
 it('retains the admitted permission on a native-only target regardless of the remote default', async () => {
-  const pending = await send()
-  expect(await answer(pending.requestId, 'session')).toMatchObject({ granted: true })
+  expect(await send()).toMatchObject({ status: 'accepted' })
   const runId = sink.getSession('y')!.activeRunId!
   const row = sink.handle.db.prepare("SELECT payload FROM orch_outbox WHERE run_id=? AND kind='provider.run.start'")
     .get(runId) as { payload: string }
@@ -224,7 +260,7 @@ it('disabling a managed caller revokes the credential registered under its atten
 
 it('closing the target rejects pending and new sends and removes incoming grants', async () => {
   exec('session_message.grant', 'to-y', { callerSessionKey: 'z', targetSessionKey: 'y' })
-  const pending = await send()
+  const pending = legacyRequest()
   const off = await admin.setEnabled({ sessionKey: 'y', enabled: false })
   expect(await answer(pending.requestId, 'session')).toMatchObject({ granted: false })
   expect(await send('blocked')).toMatchObject({ code: 'target_not_allowed' })
@@ -234,48 +270,46 @@ it('closing the target rejects pending and new sends and removes incoming grants
 })
 
 it('rechecks the target at approval and does not permanently block a pair when delivery fails', async () => {
-  const pending = await send()
+  const pending = legacyRequest()
   exec('session.archive', 'hide', { sessionKey: 'y' })
   expect(await answer(pending.requestId, 'session')).toMatchObject({ granted: false })
   expect(turns()).toHaveLength(0)
   expect(admin.grants('x').grants).toEqual([])
   exec('session.restore', 'show', { sessionKey: 'y' })
-  expect(await send('retry')).toMatchObject({ status: 'awaiting_approval' })
+  expect(await send('retry')).toMatchObject({ status: 'accepted' })
 })
 
-it('lets the user re-enable first-time confirmation without restoring a revoked grant', async () => {
+it('lets the user re-enable collaboration without restoring a revoked grant', async () => {
   exec('session_message.grant', 'old', { callerSessionKey: 'x', targetSessionKey: 'y' })
   await admin.setEnabled({ sessionKey: 'x', enabled: false })
   expect(await send('off')).toMatchObject({ code: 'target_not_allowed' })
   await admin.setEnabled({ sessionKey: 'x', enabled: true })
   expect(admin.grants('x').grants).toEqual([])
-  expect(await send('after-on')).toMatchObject({ status: 'awaiting_approval' })
-  expect(turns()).toHaveLength(0)
+  expect(await send('after-on')).toMatchObject({ status: 'accepted' })
+  expect(turns()).toHaveLength(1)
 })
 
 it('persists and delivers a full 16 KiB message even when JSON escaping expands it', async () => {
   const message = 'a\n'.repeat(8192)
   const pending = await rpc('scry_session_send', { sessionKey: 'y', message, clientRequestId: 'long' })
-  expect(pending).toMatchObject({ status: 'awaiting_approval' })
-  expect(admin.grants('x').requests[0].message).toBe(message)
-  expect(await answer(pending.requestId, 'once')).toMatchObject({ granted: true })
+  expect(pending).toMatchObject({ status: 'accepted' })
   const body = sink.getRun(sink.getSession('y')!.activeRunId!)!.body!
   expect(JSON.parse(sink.bodyStore.readBody(body).toString()).prompt).toBe(message)
 })
 
 it('off revokes standing grants, cancels pending approvals and blocks fresh sends until enabled', async () => {
   exec('session_message.grant', 'g', { callerSessionKey: 'x', targetSessionKey: 'z' })
-  const { requestId } = await send()
+  const { requestId } = legacyRequest()
   expect(await admin.setEnabled({ sessionKey: 'x', enabled: false })).toMatchObject({ revokedGrants: 1 })
   expect(await answer(requestId, 'session')).toMatchObject({ granted: false })
   expect(await send('blocked')).toMatchObject({ code: 'target_not_allowed' })
   expect(turns()).toHaveLength(0)
   await admin.setEnabled({ sessionKey: 'x', enabled: true })
-  expect((await send('again')).status).toBe('awaiting_approval')
+  expect((await send('again')).status).toBe('accepted')
 })
 
 it('hides a session awaiting approval from a session in another workspace', async () => {
-  const { requestId } = await send('cross')
+  const { requestId } = legacyRequest()
   expect(turns()).toHaveLength(0)
   // A different cwd is a different workspace: the workspace frame must hide Y and its pending request.
   const other = { provider: 'codex', profile: null, cwd: join(dir, 'other-workspace'), sessionKey: 'w' }

@@ -53,21 +53,17 @@ async function exercise(window, workspace) {
       // X is the caller: a real agent session whose Codex gets the session tools injected.
       const x = await api.create(${JSON.stringify(workspace)})
       await send(x.id, 'Call scry_session_send once with ' + JSON.stringify({
-        sessionKey: yKey, message: 'Reply with exactly Y_APPROVED', clientRequestId: 'x-first'
+        sessionKey: yKey, message: 'Reply with exactly Y_DELIVERED', clientRequestId: 'x-first'
       }) + '. Report the request status, then stop.', 'x-1')
       const xPage = await settle(x.id, 'x-1')
       const xKey = xPage.projection && xPage.projection.sessionKey
       if (!xKey) return { stage: 'x-key', message: 'X has no projection session key' }
-      const pending = (await scry.sessionMessagingGrants(xKey)).requests.find(row =>
-        row.targetSessionKey === yKey && row.message === 'Reply with exactly Y_APPROVED')
-      if (!pending) return { stage: 'request', message: 'no matching approval request', xKey, yKey }
-      const grant = await scry.sessionMessagingGrantDecision({
-        requestId: pending.requestId,
-        callerSessionKey: xKey,
-        targetSessionKey: yKey,
-        choice: 'session'
-      })
-      if (!grant.granted) return { stage: 'grant', message: grant.reason || 'grant refused', xKey, yKey }
+      const snapshot = await scry.sessionMessagingGrants(xKey)
+      const grant = snapshot.grants.find(row => row.targetSessionKey === yKey)
+      const target = snapshot.collaboration?.members.find(row => row.sessionKey === yKey)
+      if (snapshot.requests.length || !grant?.grantId.startsWith('grant:auto:') || target?.parentKey !== xKey) {
+        return { stage: 'grant', message: 'no automatic X to Y collaboration', xKey, yKey }
+      }
       const deliverOf = (page) => {
         // The trace keeps tool arguments, not their results, so the agent is asked to echo the value.
         const m = /\\?"delivery\\?":\\?"(\w+)\\?"/.exec(JSON.stringify(page))

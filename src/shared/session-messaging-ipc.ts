@@ -1,3 +1,4 @@
+import type { SessionProviderId } from './provider'
 import type {
   SessionMessageGrantChoice,
   SessionMessageGrantSummary,
@@ -27,7 +28,51 @@ export interface PendingMessageCaller {
   expiresAt: number
 }
 
+export type CollaborationStatus = 'pending' | 'running' | 'queued' | 'completed' | 'failed' | 'stopped' | 'stopping' | 'unknown'
+
+export const COLLABORATION_STATUS_PRIORITY: Readonly<Record<CollaborationStatus, number>> = {
+  running: 4,
+  stopping: 4,
+  queued: 3,
+  pending: 3,
+  unknown: 1,
+  completed: 1,
+  failed: 1,
+  stopped: 1
+}
+
+export interface CollaborationMember {
+  rowId?: string
+  parentRowId?: string | null
+  sessionKey: string
+  parentKey: string | null
+  title: string | null
+  provider: SessionProviderId
+  status: CollaborationStatus
+  task: string | null
+  at: number
+  target:
+    | { kind: 'conversation'; conversationId: string }
+    | { kind: 'native'; cwd: string; sessionId: string; externalSessionId?: string; profile?: string; runId?: string }
+    | null
+}
+
+export interface CollaborationRoot {
+  rootId: string
+  pending: number
+  task: string | null
+  sessionKeys: readonly string[]
+}
+
+export interface SessionCollaboration {
+  rootId: string
+  members: CollaborationMember[]
+  pending: number
+  activeRoots: readonly CollaborationRoot[]
+}
+
 export interface SessionMessageGrantsResult {
+  collaboration?: SessionCollaboration
   sessionKey: string
   grants: readonly SessionMessageGrantSummary[]
   pending: number

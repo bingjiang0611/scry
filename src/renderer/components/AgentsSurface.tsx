@@ -1,4 +1,8 @@
+import { CollaborationTree } from './CollaborationTree'
+import type { CollaborationControls } from '../hooks/useSessionCollaboration'
 import { EmptyState } from './primitives/EmptyState'
+import { Button } from './primitives/Button'
+import { COLLABORATION_COPY as COPY } from '../constants/session-messaging-copy'
 import { OVERVIEW_SESSION_COPY } from '../constants/copy'
 import { useMemo, type CSSProperties } from 'react'
 import type { Turn } from '../format'
@@ -34,7 +38,7 @@ function shortId(id: string): string {
   return id.length > 18 ? `…${id.slice(-12)}` : id
 }
 
-export function AgentsSurface({ turns, busy }: { turns: Turn[]; busy: boolean }) {
+export function AgentsSurface({ turns, busy, collaboration }: { turns: Turn[]; busy: boolean; collaboration?: CollaborationControls }) {
   const rows = useMemo(() => deriveAgentRows(turns, { busy }), [busy, turns])
   const counts = useMemo(() => ({
     running: rows.filter((row) => row.status === 'running').length,
@@ -45,7 +49,7 @@ export function AgentsSurface({ turns, busy }: { turns: Turn[]; busy: boolean })
   }), [rows])
   const byId = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows])
 
-  return (
+  const roster = (
     <section className="agents-surface" aria-label="子 Agent">
       <header className="agents-surface-header">
         <div className="agents-surface-title">
@@ -135,4 +139,18 @@ export function AgentsSurface({ turns, busy }: { turns: Turn[]; busy: boolean })
 
     </section>
   )
+  const enableNotice = collaboration?.disabled ? <section className="collab-disabled" role="status">
+    <div><strong>{COPY.enable.title}</strong><span>{COPY.enable.hint}</span></div>
+    <Button size="sm" disabled={collaboration.enabling} onClick={() => void collaboration.enable()}>
+      {collaboration.enabling ? COPY.enable.pending : COPY.enable.action}
+    </Button>
+  </section> : null
+  if (!collaboration?.tree && !collaboration?.error) {
+    return enableNotice ? <div className="agents-workbench">{enableNotice}{roster}</div> : roster
+  }
+  return <div className="agents-workbench">
+    {enableNotice}
+    <CollaborationTree controls={collaboration} />
+    {(!collaboration.tree || rows.length > 0) && roster}
+  </div>
 }
