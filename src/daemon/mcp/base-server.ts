@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { recordRunStage } from '../../main/run-stage-timing'
 import type { ProviderId } from '../../shared/provider'
 import type { AgentCallerIdentity, ToolGroup, ToolGroupId, ToolGroupRegistry, ToolResult } from './tool-group'
 import { defaultToolGroupRegistry } from './tool-group'
@@ -193,6 +194,9 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     }
     const { caller, hash, granted } = authorized
     if (body.method === 'initialize') {
+      // W33-D: the endpoint's own receipt, so a Provider's launch can be split from the
+      // model's first token: CLI-side connect, tool-list transfer, and prefill are separate.
+      recordRunStage(caller.runId, 'mcpInitialize')
       return { status: 200, payload: { jsonrpc: '2.0', id, result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: {} },
@@ -202,6 +206,7 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     }
     if (body.method === 'ping') return { status: 200, payload: { jsonrpc: '2.0', id, result: {} } }
     if (body.method === 'tools/list') {
+      recordRunStage(caller.runId, 'mcpToolsList')
       const tools = groups.for({ granted, providerId: caller.providerId }).flatMap((group) =>
         group.tools.map((tool) => ({
           name: tool.name,
