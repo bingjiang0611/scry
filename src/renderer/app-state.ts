@@ -145,7 +145,9 @@ export function useAppState() {
   const switchingAgentRef = useRef<string>()
   const viewRef = useRef(view)
   viewRef.current = view
-  const integrations = useIntegrations(cwd, activeSessionId, projects, showMcp ? 'mcp' : showSkills ? 'skills' : null)
+  const activeIntegrationCwd = view === 'conversation' ? logicalConversation?.cwd ?? cwd : cwd
+  const activeIntegrationSessionId = view === 'conversation' ? logicalConversation?.id ?? null : activeSessionId
+  const integrations = useIntegrations(activeIntegrationCwd, activeIntegrationSessionId, projects, showMcp ? 'mcp' : showSkills ? 'skills' : null)
   useEffect(() => {
     const subscribe = window.scry.onDataUpdated
     if (typeof subscribe !== 'function') return

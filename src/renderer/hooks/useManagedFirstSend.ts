@@ -8,7 +8,7 @@ import type { ComposerDraftStore } from '../composer-drafts'
 import type { useIntegrations } from './useIntegrations'
 import { conversationTarget } from '../conversation-handoff'
 import {
-  conversationDraftKey, prepareWorkspaceWithReceipt, runManagedFirstSend
+  conversationDraftKey, conversationModelKey, prepareWorkspaceWithReceipt, runManagedFirstSend
 } from '../managed-first-send'
 import { workspaceForFirstSend } from '../workspace-drafts'
 
@@ -89,7 +89,7 @@ export function useManagedFirstSend(context: ManagedFirstSendContext) {
     }
     const conversation = outcome.conversation
     const key = conversationDraftKey(conversation)
-    integrations.rememberSessionModel(key, { model: input.request.model, effort: input.request.effort })
+    integrations.rememberSessionModel(conversationModelKey(conversation, target), { model: input.request.model, effort: input.request.effort })
     migrateRightSurface(draftKey, key)
     sessionSelectionSeqRef.current += 1
     selectSessionId(null)

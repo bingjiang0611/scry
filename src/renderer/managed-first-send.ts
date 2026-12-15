@@ -22,6 +22,19 @@ export function conversationDraftKey(conversation: Pick<ConversationSummary, 'id
   return composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })
 }
 
+/** Provider-scoped key that matches `useIntegrations`'s per-session model/effort map. */
+export function conversationModelKey(
+  conversation: Pick<ConversationSummary, 'id' | 'cwd'>,
+  target: Pick<ConversationTargetRequest, 'providerId' | 'agentProfileId'>
+): string {
+  return composerDraftKey({
+    providerId: target.providerId,
+    ...(target.agentProfileId ? { agentProfileId: target.agentProfileId } : {}),
+    cwd: conversation.cwd,
+    sessionId: conversation.id
+  })
+}
+
 /** Prepares the chosen worktree cwd without starting a Provider run; retries reuse the journal. */
 export async function prepareWorkspaceWithReceipt(
   cwd: string,

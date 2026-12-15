@@ -4,7 +4,7 @@ import type { PreparedWorkspace, WorkspaceStartSelection } from '@shared/workspa
 import { createComposerDraftStore, composerDraftKey, type ComposerDraftAttachment } from './composer-drafts'
 import { DURABLE_WRITE_FAILED } from './composer-pending'
 import {
-  conversationDraftKey, prepareWorkspaceWithReceipt, runManagedFirstSend
+  conversationDraftKey, conversationModelKey, prepareWorkspaceWithReceipt, runManagedFirstSend
 } from './managed-first-send'
 import { workspaceCopy } from './constants/workspace-copy'
 
@@ -206,5 +206,18 @@ describe('prepareWorkspaceWithReceipt', () => {
       }))
     }
     await expect(prepareWorkspaceWithReceipt(cwd, workspace, api as never)).rejects.toThrow(workspaceCopy.unknown)
+  })
+})
+
+describe('conversationModelKey', () => {
+  it('matches useIntegrations provider-scoped session model keys for managed conversations', () => {
+    const conv = { id: 'conversation-1', cwd }
+    expect(conversationModelKey(conv, { providerId: 'claude' })).toBe(
+      composerDraftKey({ providerId: 'claude', cwd, sessionId: 'conversation-1' })
+    )
+    expect(conversationModelKey(conv, { providerId: 'pi', agentProfileId: 'pi:first' })).toBe(
+      composerDraftKey({ providerId: 'pi', agentProfileId: 'pi:first', cwd, sessionId: 'conversation-1' })
+    )
+    expect(conversationModelKey(conv, { providerId: 'claude' })).not.toBe(conversationDraftKey(conv))
   })
 })
