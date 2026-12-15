@@ -13,6 +13,8 @@ import '../../src/renderer/codex-alignment.css'
 // Production App, isolated bridge: no real Provider, workspace, or user data.
 localStorage.clear()
 const requests: AgentStartRequest[] = []
+const managedAttempts: { commandId: string; prompt: string; expectedRevision: number; imageBytes: number[] }[] = []
+let loseNextManagedSend = false
 const controlRequests: ProviderContext[] = []
 const archived = new Set<string>()
 const stoppedRuns: string[] = []
@@ -41,10 +43,11 @@ let focusedRun: string | null = null
 const status = document.createElement('output')
 status.id = 'model-state'
 status.hidden = true
-const update = () => { status.textContent = JSON.stringify({ requests, capabilityRequests, controlRequests, detectionReads, stoppedRuns, runIds: [...runs.keys()] }) }
+const update = () => { status.textContent = JSON.stringify({ requests, managedAttempts, capabilityRequests, controlRequests, detectionReads, stoppedRuns, runIds: [...runs.keys()] }) }
 const agents = [
   { id: 'claude', name: 'Claude Code', path: '/fixture/claude', bin: 'claude' },
   { id: 'codex', name: 'Codex', path: '/fixture/codex', bin: 'codex' },
+  { id: 'pi:rotom', agentProfileId: 'pi:aaaaaaaaaaaaaaaa', name: 'Pi Rotom', path: '/fixture/rotom', bin: 'rotom' },
   { id: 'pi:first', name: 'Pi first', path: '/fixture/pi', bin: 'pi' },
   { id: 'pi:second', name: 'Pi second', path: '/fixture/pi', bin: 'pi' }
 ]
@@ -166,6 +169,15 @@ Object.defineProperty(window, 'scry', { value: {
     send: async (request: ConversationSendRequest) => {
       const entry = conversations.get(request.conversationId)
       if (!entry) throw new Error(`Missing conversation ${request.conversationId}`)
+      managedAttempts.push({ commandId: request.commandId, prompt: request.prompt, expectedRevision: request.expectedRevision,
+        imageBytes: (request.attachments ?? []).map((image) => image.dataBase64.length) })
+      update()
+      if (loseNextManagedSend) {
+        loseNextManagedSend = false
+        throw new Error('fixture: send response lost before dispatch')
+      }
+      const previous = entry.turns.find((turn) => turn.commandId === request.commandId)
+      if (previous) return { status: 'accepted' as const, runId: previous.runId!, disposition: 'existing' as const }
       const startReq: AgentStartRequest = {
         cwd: entry.summary.cwd,
         prompt: request.prompt,
@@ -269,7 +281,9 @@ Object.defineProperty(window, 'scry', { value: {
         { model: { id: 'internal-42', providerId: 'provider-a' }, label: 'Friendly Name', efforts: [] }
       ] : [])
     ],
-    permissions: [{ id: 'default', label: '默认审批', description: 'fixture' }]
+    permissions: [context.providerId === 'pi'
+      ? { id: 'full_access', label: '本机完全访问', description: 'fixture' }
+      : { id: 'default', label: '默认审批', description: 'fixture' }]
     } }
   },
   start: async (request: AgentStartRequest) => {
@@ -281,8 +295,9 @@ Object.defineProperty(window, 'scry', { value: {
   }
 } })
 const controls = document.createElement('div')
-controls.style.cssText = 'position:fixed;right:0;top:0;z-index:99999;background:white;color:black'
+controls.style.cssText = 'position:fixed;right:0;top:0;max-width:40vw;z-index:99999;background:white;color:black'
 for (const [id, action] of Object.entries({
+  'lose-managed-send': () => { loseNextManagedSend = true },
   'capture-first': () => {
     const run = runs.get('run-1')!
     run.externalSessionId = 'native-1'
@@ -295,7 +310,7 @@ for (const [id, action] of Object.entries({
       conv.bindings[0].nativeSessionId = 'native-1'
       emit('data-updated', { kind: 'conversation_changed', conversationId: 'conv-1' })
     }
-    emit('session', { runId: 'run-1', sessionId: 'native-1', providerId: 'claude' })
+    emit('session', { runId: 'run-1', sessionId: 'native-1', providerId: run.providerId })
   },
   'finish-first': () => {
     runs.get('run-1')!.done = true
@@ -311,7 +326,7 @@ for (const [id, action] of Object.entries({
       conv.summary.revision += 1
       emit('data-updated', { kind: 'conversation_changed', conversationId: 'conv-1' })
     }
-    emit('done', { runId: 'run-1', sessionId: 'native-1', providerId: 'claude' })
+    emit('done', { runId: 'run-1', sessionId: 'native-1', providerId: runs.get('run-1')!.providerId })
     drainQueued('native-1')
   },
   'finish-second': () => {

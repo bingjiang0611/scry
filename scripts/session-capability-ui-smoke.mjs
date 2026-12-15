@@ -25,7 +25,8 @@ const reducedAmbientFixture = motionTokensOnly || sidebarActivityOnly || listsOn
 const selectionOnly = process.argv.includes('--selection-only')
 const piCommandsOnly = process.argv.includes('--pi-commands-only')
 const piPermissionOnly = process.argv.includes('--pi-permission-only')
-const modelsOnly = process.argv.includes('--models-only')
+const managedModelsOnly = process.argv.includes('--managed-models-only')
+const modelsOnly = managedModelsOnly || process.argv.includes('--models-only')
 const terminalsOnly = process.argv.includes('--terminals-only')
 const overviewOnly = process.argv.includes('--overview-only')
 const summaryOnly = process.argv.includes('--summary-only')
@@ -184,7 +185,7 @@ try {
         let sessionModels = null
         if (${!overviewOnly && !selectionOnly && !piCommandsOnly && !terminalsOnly && !piPermissionOnly && !terminalScoped}) {
           await win.loadFile(${JSON.stringify(join(temp, 'session-model.html'))})
-          sessionModels = await (${fixtureSources.exerciseSessionModels})(win.webContents, ${JSON.stringify(process.env.SCRY_CAPABILITIES_UI_SCREENSHOT ?? '')})
+          sessionModels = await (${fixtureSources.exerciseSessionModels})(win.webContents, ${JSON.stringify(process.env.SCRY_CAPABILITIES_UI_SCREENSHOT ?? '')}, ${managedModelsOnly})
         }
         const sessionTerminals = []
         for (const scenario of ${JSON.stringify(overviewOnly || selectionOnly || piCommandsOnly || modelsOnly || piPermissionOnly || skipTerminals ? [] : ['restored', 'pending', 'restore-failure', 'workspace-read-failure'])}) {

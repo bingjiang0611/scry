@@ -1,4 +1,4 @@
-export async function exerciseSessionModels(contents, screenshotPath) {
+export async function exerciseSessionModels(contents, screenshotPath, managedOnly = false) {
   const read = async (expression) => {
     const result = await contents.executeJavaScript(`(async () => {
       try { return { ok: true, value: await (${expression}) }; }
@@ -15,20 +15,22 @@ export async function exerciseSessionModels(contents, screenshotPath) {
     }
   }
   const click = async (selector) => {
-    const point = await read(`(() => {
+    const pointOf = `(() => {
       const node = document.querySelector(${JSON.stringify(selector)});
       if (!node) throw new Error('Missing model control: ' + ${JSON.stringify(selector)});
-      node.scrollIntoView({ block: 'center' });
+      node.scrollIntoView({ block: 'nearest' });
       const rect = node.getBoundingClientRect();
       const x = Math.round(rect.left + rect.width / 2), y = Math.round(rect.top + rect.height / 2);
       return { x, y };
-    })()`)
-    contents.sendInputEvent({ type: 'mouseMove', ...point })
+    })()`
+    contents.sendInputEvent({ type: 'mouseMove', ...await read(pointOf) })
     try {
-      await wait(`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${point.x}, ${point.y}))`)
+      await wait(`(() => { const point = ${pointOf}; return document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(point.x, point.y)) })()`)
     } catch (error) {
-      throw new Error(`${error.message}; hit=${await read(`document.elementFromPoint(${point.x}, ${point.y})?.outerHTML`)}`)
+      throw new Error(`${error.message}; geometry=${JSON.stringify(await read(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return { rect: r.toJSON(), node: node.outerHTML, hit: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.outerHTML } })()`))}`)
     }
+    const point = await read(pointOf)
+    contents.sendInputEvent({ type: 'mouseMove', ...point })
     contents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 })
     contents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 })
   }
@@ -60,6 +62,50 @@ export async function exerciseSessionModels(contents, screenshotPath) {
   await wait(`document.querySelector('.sb-proj-new') != null`)
   await click('.sb-proj-new')
   await wait(`document.querySelector('[aria-label="选择 Model 与 Effort"]')?.disabled === false`)
+  if (managedOnly) {
+    await click('.clibtn')
+    await wait(`document.querySelector('.climenu [data-agent-id="pi:rotom"]') != null`)
+    await click('.climenu [data-agent-id="pi:rotom"]')
+    await wait(`document.querySelector('.clibtn').dataset.agentId === 'pi:rotom'`)
+    await chooseModel('model-1')
+    await send('Managed Pi model memory')
+    await wait(`document.querySelector('.unified-conversation') != null && ${requests}.length === 1`)
+    await wait(modelIs('model-1'))
+    if (!await read(`${requests}[0].model.id === 'model-1' && ${requests}[0].agentProfileId === 'pi:aaaaaaaaaaaaaaaa'`)) {
+      throw new Error('Managed Pi first send lost the selected model or registered profile')
+    }
+    await click('#capture-first')
+    await click('#finish-first')
+    await wait(`document.querySelector('.run-status') == null && ${modelIs('model-1')}`)
+    await read(`(async () => {
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+      const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      const file = new File([png, new Uint8Array(1700000)], 'large.png', { type: 'image/png' });
+      const transfer = new DataTransfer(); transfer.items.add(file);
+      document.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
+    })()`)
+    await wait(`document.querySelector('.draft-attachments img')?.naturalWidth === 1`)
+    await click('#lose-managed-send')
+    await send('Frozen original image request')
+    const attempts = `JSON.parse(document.querySelector('#model-state').textContent).managedAttempts`
+    await wait(`document.querySelector('.conversation-recovery[data-pending-state="unresolved"]') != null`)
+    if (!await read(`${attempts}.length === 2 && ${requests}.length === 1 && ${attempts}[1].imageBytes[0] > 2000000`)) {
+      throw new Error('Unknown image submission was retried automatically or lost its image')
+    }
+    const button = (label) => `(() => { document.querySelectorAll('#pending-action').forEach(node => node.removeAttribute('id')); const node = [...document.querySelectorAll('.conversation-recovery button')].find(node => node.textContent === ${JSON.stringify(label)}); if (node) node.id = 'pending-action'; return Boolean(node) })()`
+    await wait(button('核对状态'))
+    await click('#pending-action')
+    await wait(button('继续原发送'))
+    if (!await read(`${attempts}.length === 2 && ${requests}.length === 1`)) throw new Error('Checking receipt resent the message')
+    await click('textarea[aria-label="描述任务"]')
+    await contents.insertText('Keep my newer draft')
+    await click('#pending-action')
+    await wait(`${attempts}.length === 3 && ${requests}.length === 2 && document.querySelector('.conversation-recovery') == null`)
+    if (!await read(`(() => { const a = ${attempts}; return JSON.stringify(a[1]) === JSON.stringify(a[2]) && document.querySelector('textarea').value === 'Keep my newer draft' && ${requests}[1].model.id === 'model-1' })()`)) {
+      throw new Error('Explicit continuation changed the frozen command, lost model memory, or overwrote the new draft')
+    }
+    return { managedPiModelRetained: true, explicitImageContinuation: true, requests: await read(requests) }
+  }
   await chooseModel('model-1')
   await click('[aria-label="选择 Model 与 Effort"]')
   const effortField = 'select.model-effort-current-effort'

@@ -242,7 +242,6 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     (page.summary.archivedAt ? '对话已存档；恢复后可继续发送' : null)
   const submission = useConversationSubmission({
     api: window.scry.conversations, draftStore, draftKey, mounted,
-    expectedRevision: () => page?.summary.revision,
     prepare: (prompt, attachments, commandId) => prepareConversationSend(window.scry.conversations, conversation.id,
       conversationTarget(chatProps.selectedAgentId, chatProps.runControls, chatProps.agents), prompt, commandId, attachments),
     onError: setError, onNotice: setNotice,
@@ -252,7 +251,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       void refresh().catch(error => { if (mounted.current) setError(`请求已登记，但读取状态失败：${message(error)}`) })
     }
   })
-  const { pending, pendingHealth, working: submitting, checkPending, settlePending } = submission
+  const { pending, pendingHealth, working: submitting, checkPending, continuePending, settlePending } = submission
   // live 只覆盖「本轮仍在运行」的那一格；一旦分页不再报告 activeRunId，归档后的正式轮次接管，
   // 不会把有界的 live 投影当成已完成轮次的正文。
   const turns = useMemo<Turn[]>(() => projectConversationTurns({ pageTurns: page?.turns ?? [], activeRunId, live,
@@ -322,7 +321,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   return <ConversationViewBody
     conversation={conversation} liveVisible={liveVisible} embedded={embedded} draftKey={draftKey} page={page} before={before} input={input} missing={missing}
     working={working || submitting} managing={managing} forkAttempt={forkAttempt}
-    pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }}
+    pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }} onContinuePending={() => { void continuePending() }}
     renaming={renaming} deleting={deleting} activeRunId={activeRunId} inherited={inherited} firstHandoff={firstHandoff}
     limitation={limitation} drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} rewindRunIds={rewindRunIds} error={error} notice={notice}
     refreshButton={refreshButton} chatProps={chatProps} setError={setError} setNotice={setNotice} setBefore={setBefore}

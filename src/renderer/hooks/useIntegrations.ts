@@ -15,6 +15,7 @@ import {
 } from '@shared/runtime'
 import type { DetectedAgent, ProjectMeta } from '../env'
 import { composerDraftKey } from '../composer-drafts'
+import { registeredPiProfileIdOf } from '../conversation-handoff'
 import { selectedExternalSessionId } from '../session-selection'
 import {
   contextKey, isAuthoritativeRunControlCatalog,
@@ -32,7 +33,8 @@ export function useIntegrations(
   cwd: string | null,
   sessionId: string | null,
   projects: ProjectMeta[],
-  capabilityView: 'skills' | 'mcp' | null
+  capabilityView: 'skills' | 'mcp' | null,
+  sessionKind: 'native' | 'conversation' = 'native'
 ) {
   const { sessionModels, rememberSessionModel, restoreSessionModel, migrateSessionModel } = useSessionModels()
   const storedRunControlPreferences = useMemo(readRunControlPreferences, [])
@@ -109,13 +111,16 @@ export function useIntegrations(
   const selectedAgent = agents.find((agent) => agent.id === selectedId)
   const selectedProviderId = providerIdForAgentId(selectedId) ?? 'claude'
   const selectedRuntimeProvider = runtimeProviderForAgentId(selectedId) ?? 'claude_sdk'
+  const selectedProfileId = selectedProviderId === 'pi'
+    ? sessionKind === 'conversation' ? registeredPiProfileIdOf(selectedId, agents) ?? selectedId : selectedId
+    : undefined
   const providerContext = useMemo<ProviderContext>(
     () => ({
       providerId: selectedProviderId,
-      ...(selectedProviderId === 'pi' ? { agentProfileId: selectedId } : {}),
+      ...(selectedProfileId ? { agentProfileId: selectedProfileId } : {}),
       cwd: cwd ?? undefined
     }),
-    [cwd, selectedId, selectedProviderId]
+    [cwd, selectedProfileId, selectedProviderId]
   )
   const externalSessionId = selectedExternalSessionId(projects, { ...providerContext, cwd, sessionId })
   const sessionModelKey = composerDraftKey({ ...providerContext, sessionId: externalSessionId ?? sessionId })

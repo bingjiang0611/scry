@@ -6,7 +6,7 @@ import { updateComposerDraft, type ComposerDraftAttachment, type ComposerDraftSt
   type ComposerPendingSubmission } from '../composer-drafts'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import {
-  clearPendingSubmission, resolvePendingSubmission, runSubmission, settleOwnedPending,
+  clearPendingSubmission, continuePendingSubmission, resolvePendingSubmission, runSubmission, settleOwnedPending,
   type PendingResolution
 } from '../composer-pending'
 
@@ -21,6 +21,7 @@ export interface ConversationSubmission {
   submit: (options?: SubmitOptions) => Promise<void>
   /** Read-only check of the exact command id; never dispatches. */
   checkPending: () => Promise<PendingResolution | undefined>
+  continuePending: () => Promise<void>
   /** Settles against an already-read page for exactly this command id. */
   settlePending: (commandId: string, turns: ConversationPage['turns']) => void
 }
@@ -42,16 +43,15 @@ export function resendContent(pending: ComposerPendingSubmission): SubmitOptions
  *
  * The exact prompt, images and command identity move into the bounded draft entry and
  * must be durable before any send IPC. A lost reply keeps that entry as `unknown` and
- * is resolved only by reading the authoritative record — never by resending the same
- * command id and never by assuming `not_sent`.
+ * is resolved by reading the authoritative record. Explicit continuation reuses the
+ * frozen command and content; it never invents a new command or assumes `not_sent`.
  */
-export function useConversationSubmission({ api, draftStore, draftKey, expectedRevision, prepare,
+export function useConversationSubmission({ api, draftStore, draftKey, prepare,
   mounted, onError, onNotice, onSubmitted }: {
   api: ConversationApi
   draftStore: ComposerDraftStore
   draftKey: string
   /** Revision recorded with the receipt for provenance; the host re-verifies it. */
-  expectedRevision: () => number | undefined
   prepare: (prompt: string, attachments: AgentInputAttachment[], commandId: string) => Promise<ConversationSendRequest>
   mounted: { current: boolean }
   onError: (error: string | undefined) => void
@@ -113,7 +113,6 @@ export function useConversationSubmission({ api, draftStore, draftKey, expectedR
         draftStore, draftKey, prepare,
         send: request => api.send(request),
         input: { ...input, ...(options?.replaceCommandId ? { replaceCommandId: options.replaceCommandId } : {}) },
-        expectedRevision: expectedRevision(),
         isActive: () => mounted.current && sequence.current === mine
       })
       if (!mounted.current || sequence.current !== mine) return
@@ -134,7 +133,30 @@ export function useConversationSubmission({ api, draftStore, draftKey, expectedR
       busy.current = false
       if (mounted.current) setWorking(false)
     }
-  }, [api, draftKey, draftStore, expectedRevision, mounted, onError, onNotice, onSubmitted, prepare])
+  }, [api, draftKey, draftStore, mounted, onError, onNotice, onSubmitted, prepare])
 
-  return { pending, pendingHealth: health, working, submit, checkPending, settlePending }
+  const continuePending = useCallback(async (): Promise<void> => {
+    if (busy.current || !mounted.current || health?.kind !== 'absent') return
+    const mine = ++sequence.current
+    busy.current = true
+    setWorking(true)
+    onError(undefined)
+    onNotice(undefined)
+    try {
+      const result = await continuePendingSubmission({ draftStore, draftKey, send: request => api.send(request) })
+      if (!mounted.current || sequence.current !== mine || result.status === 'aborted') return
+      if (result.status === 'sent') {
+        setHealth(undefined)
+        onSubmitted()
+      } else {
+        onError(result.error)
+        onNotice(CONVERSATION_COPY.pendingDispatchUnknown)
+      }
+    } finally {
+      busy.current = false
+      if (mounted.current) setWorking(false)
+    }
+  }, [api, draftKey, draftStore, health, mounted, onError, onNotice, onSubmitted])
+
+  return { pending, pendingHealth: health, working, submit, checkPending, continuePending, settlePending }
 }
