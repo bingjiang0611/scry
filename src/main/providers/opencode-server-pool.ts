@@ -16,7 +16,7 @@ import {
   ProviderSessionRegistry,
   type RegistrySession
 } from '../../host-runtime/provider-sessions/session-registry'
-import { idleWindowFor, type SessionLifecycleObserver } from './session-pool-policy'
+import { type SessionLifecycleObserver } from './session-pool-policy'
 import { providerResumesSession } from './session-capabilities'
 
 /**
@@ -69,12 +69,13 @@ export function createOpenCodeServerPool(
   privateMcpAuthDirectory?: string,
   sessionStateRoot?: string,
   sessions?: SessionLifecycleObserver,
-  options: { sessionIdleMs?: number; metadataIdleMs?: number } = {}
+  options: { sessionIdleMs?: number; metadataIdleMs?: number; maxServers?: number } = {}
 ): OpenCodeServerPool {
   // C1: the shared registry owns the server's lifetime. A session keeps its server for the idle
   // window; a metadata read only leases it briefly, because the idle window would pin a server
   // nobody is using for one config read.
-  const SESSION_IDLE_MS = options.sessionIdleMs ?? idleWindowFor('opencode', process.env, 'SCRY_OPENCODE_IDLE_MS')
+  const SESSION_IDLE_MS = options.sessionIdleMs ?? openCodeIdleWindow(process.env)
+  const MAX_SERVERS = options.maxServers ?? OPEN_CODE_MAX_SERVERS
   const METADATA_IDLE_MS = options.metadataIdleMs ?? 90_000
   // W32-B: the pool is created once while the injection is per server, so the release key rides a
   // side table keyed by the pool key; the registry release reads it to revoke the credential.
@@ -108,6 +109,19 @@ export function createOpenCodeServerPool(
     void closeManager(manager).catch((error) => console.warn('[scry] OpenCode cleanup failed:', error))
   }
   const managerActivity = new Map<OpenCodeServerManager, number>()
+  const managerLastUsed = new Map<OpenCodeServerManager, number>()
+  const touch = (manager: OpenCodeServerManager): void => { managerLastUsed.set(manager, Date.now()) }
+  /** Evicts least recently used idle servers so the workspace stays under the process cap. */
+  const evictForCap = (): void => {
+    const idle = registry.entries()
+      .map((entry) => ({ entry, activity: managerActivity.get(entry.value) ?? 0, last: managerLastUsed.get(entry.value) ?? 0 }))
+      .filter((row) => row.activity === 0)
+      .sort((left, right) => left.last - right.last)
+    for (const row of idle) {
+      if (registry.entries().length < MAX_SERVERS) return
+      void registry.release(row.entry.key, 'idle', row.entry.generation)
+    }
+  }
   const settleManager = (manager: OpenCodeServerManager, idleMs?: number): void => {
     // A caller still holds the server: the last one to release arms the idle window.
     if (disposed || (managerActivity.get(manager) ?? 0) > 0) return
@@ -130,10 +144,13 @@ export function createOpenCodeServerPool(
     const existing = registry.get(key)
     if (existing) {
       registry.begin(existing)
+      touch(existing.value)
       return existing.value
     }
+    evictForCap()
     const manager = new OpenCodeServerManager(executable, privateMcpAuthDirectory, {}, sessionStateRoot)
     ownedManagers.add(manager)
+    touch(manager)
     registry.adopt(key, { value: manager, sessionId: cwd, close: () => closeManager(manager) })
     return manager
   }
@@ -266,4 +283,18 @@ export function createOpenCodeServerPool(
 /** The CLI path the pool launches; identity checks must hash the same resolution. */
 export function openCodeExecutable(): string | undefined {
   return process.env.SCRY_OPENCODE_PATH?.trim() || resolveRuntimeCliBin('opencode')
+}
+
+/**
+ * An OpenCode server is one conversation's process, so it is reclaimed sooner than the shared
+ * providers: a warm process is cheap to rebuild and a stale one costs several hundred megabytes.
+ */
+export const OPENCODE_SESSION_IDLE_MS = 15_000
+/** Concurrent OpenCode servers one pool keeps; the oldest idle one makes room for a new session. */
+export const OPEN_CODE_MAX_SERVERS = 3
+
+export function openCodeIdleWindow(env: Readonly<Record<string, string | undefined>>): number {
+  const raw = Number(env.SCRY_OPENCODE_IDLE_MS)
+  if (!Number.isFinite(raw) || raw <= 0) return OPENCODE_SESSION_IDLE_MS
+  return Math.max(1, Math.trunc(raw))
 }

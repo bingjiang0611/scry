@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { createOpencodeClient, type OpencodeClient } from '@opencode-ai/sdk/v2'
 import { Agent as UndiciAgent, type Dispatcher } from 'undici'
 import { runtimeCliEnv } from '../claude-locate'
+import { historyReaderEnvironment } from '../conversation-history-reader'
 import { authorizedMcpServers, isRemoteMcpConfig } from '../mcp-config'
 import type { AuthorizedMcpExecution } from './types'
 import {
@@ -330,7 +331,10 @@ export function isolatedOpenCodeChildEnv(
   authContent: string,
   serverPassword: string,
   sessionDatabasePath?: string,
-  projectRoot?: string
+  projectRoot?: string,
+  cacheRoot?: string,
+  sharedConfigDir?: string,
+  npmEnv?: Record<string, string>
 ): NodeJS.ProcessEnv {
   const inherited = Object.fromEntries(
     Object.entries(sourceEnv).filter(
@@ -338,21 +342,24 @@ export function isolatedOpenCodeChildEnv(
     )
   )
   const openCodeApiKey = sourceEnv.OPENCODE_API_KEY?.trim()
+  // The session endpoint is loopback. An inherited HTTP_PROXY would send those requests to the
+  // proxy, which stalls until its own timeout and repeats on every fresh server.
+  const proxySafe = historyReaderEnvironment(inherited as Record<string, string>)
   return {
-    ...inherited,
+    ...proxySafe,
     HOME: root,
     ...(openCodeApiKey ? { OPENCODE_API_KEY: openCodeApiKey } : {}),
     XDG_CONFIG_HOME: join(root, 'xdg-config'),
     XDG_DATA_HOME: join(root, 'data'),
     XDG_STATE_HOME: join(root, 'state'),
-    XDG_CACHE_HOME: join(root, 'cache'),
+    XDG_CACHE_HOME: cacheRoot ?? join(root, 'cache'),
     XDG_RUNTIME_DIR: join(root, 'runtime'),
     XDG_CONFIG_DIRS: join(root, 'config-dirs'),
     XDG_DATA_DIRS: join(root, 'data-dirs'),
     OPENCODE_TEST_HOME: root,
     OPENCODE_TEST_MANAGED_CONFIG_DIR: join(root, 'managed'),
     OPENCODE_CONFIG: configPath,
-    OPENCODE_CONFIG_DIR: configDir,
+    OPENCODE_CONFIG_DIR: sharedConfigDir ?? configDir,
     OPENCODE_CONFIG_CONTENT: '{}',
     OPENCODE_AUTH_CONTENT: authContent,
     OPENCODE_DB: sessionDatabasePath ?? join(root, 'data', 'opencode.db'),
@@ -360,7 +367,8 @@ export function isolatedOpenCodeChildEnv(
     OPENCODE_SERVER_PASSWORD: serverPassword,
     OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
     OPENCODE_DISABLE_CLAUDE_CODE: 'true',
-    ...(projectRoot ? { SCRY_OPENCODE_PROJECT_ROOT: projectRoot } : {})
+    ...(projectRoot ? { SCRY_OPENCODE_PROJECT_ROOT: projectRoot } : {}),
+    ...(npmEnv ?? {})
   }
 }
 
@@ -376,6 +384,91 @@ async function ensurePrivateOpenCodeDirectory(path: string): Promise<void> {
   if (!after.isDirectory() || (after.mode & 0o777) !== 0o700 || (uid !== undefined && after.uid !== uid)) {
     throw new Error(`OpenCode session state 目录权限不安全：${path}`)
   }
+}
+
+/**
+ * The model catalog and downloaded helpers are public, workspace-independent data. One fresh copy
+ * per conversation means every new server re-downloads several megabytes before it can answer;
+ * the cache therefore lives with the session state instead of inside the throwaway home.
+ */
+export async function openCodeSessionCache(stateRoot: string): Promise<string> {
+  if (!isAbsolute(stateRoot)) throw new Error('OpenCode session state 根目录必须使用绝对路径')
+  const cache = join(stateRoot, 'cache')
+  await ensurePrivateOpenCodeDirectory(cache)
+  return cache
+}
+
+/**
+ * OpenCode installs the plugin and provider packages it needs into its config directory. That
+ * directory is derived from HOME, so a throwaway home re-installs them for every conversation,
+ * which dominated start-up. The install target is shared per state root; the configuration file
+ * that carries one conversation's endpoint and credential stays in the per-run private root.
+ */
+export async function openCodeSessionInstallDir(stateRoot: string): Promise<string> {
+  if (!isAbsolute(stateRoot)) throw new Error('OpenCode session state 根目录必须使用绝对路径')
+  const install = join(stateRoot, 'install')
+  await ensurePrivateOpenCodeDirectory(install)
+  return install
+}
+
+/**
+ * OpenCode installs its plugin package into the config directory for every server it starts. The
+ * install tree is already shared, so a warm one only has to be read back; letting npm resolve it
+ * against the registry again is what stalled each new conversation. Reading the warm tree offline
+ * is only safe while the installed plugin matches the running CLI, so an upgrade falls back to the
+ * registry instead of failing.
+ */
+export async function openCodeSessionNpmEnv(
+  stateRoot: string,
+  installDir: string,
+  cliVersion: string | undefined
+): Promise<Record<string, string>> {
+  if (!isAbsolute(stateRoot)) throw new Error('OpenCode session state 根目录必须使用绝对路径')
+  const cache = join(stateRoot, 'npm-cache')
+  await ensurePrivateOpenCodeDirectory(cache)
+  const env: Record<string, string> = {
+    npm_config_cache: cache,
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+    npm_config_update_notifier: 'false',
+    npm_config_prefer_offline: 'true'
+  }
+  const installed = await openCodeInstalledPluginVersion(installDir)
+  if (installed && cliVersion && installed === cliVersion) env.npm_config_offline = 'true'
+  return env
+}
+
+async function openCodeInstalledPluginVersion(installDir: string): Promise<string | undefined> {
+  try {
+    const raw = await readFile(join(installDir, 'node_modules', '@opencode-ai', 'plugin', 'package.json'), 'utf8')
+    const version = (JSON.parse(raw) as { version?: unknown }).version
+    return typeof version === 'string' ? version : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export async function openCodeCliVersion(executable: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn(executable, ['--version'], {
+      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: tmpdir() },
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    let out = ''
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      resolve(undefined)
+    }, 5000)
+    child.stdout?.on('data', (chunk) => { out += String(chunk) })
+    child.once('error', () => {
+      clearTimeout(timer)
+      resolve(undefined)
+    })
+    child.once('exit', () => {
+      clearTimeout(timer)
+      resolve(out.trim().match(/\d+\.\d+\.\d+[0-9A-Za-z.+-]*/)?.[0])
+    })
+  })
 }
 
 export async function openCodeSessionDatabase(stateRoot: string, cwd: string): Promise<string> {
@@ -1110,6 +1203,15 @@ export class OpenCodeServerManager {
     const sessionDatabasePath = this.sessionStateRoot
       ? await openCodeSessionDatabase(this.sessionStateRoot, cwd)
       : undefined
+    const sessionCacheRoot = this.sessionStateRoot
+      ? await openCodeSessionCache(this.sessionStateRoot)
+      : undefined
+    const sessionInstallDir = this.sessionStateRoot
+      ? await openCodeSessionInstallDir(this.sessionStateRoot)
+      : undefined
+    const sessionNpmEnv = this.sessionStateRoot && sessionInstallDir
+      ? await openCodeSessionNpmEnv(this.sessionStateRoot, sessionInstallDir, await openCodeCliVersion(executable))
+      : undefined
     if (generation !== this.startGeneration) throw new Error('OpenCode server 启动已取消')
     this.hookConfigDir = await mkdtemp(join(tmpdir(), 'scry-opencode-'))
     let isolatedConfigPath: string
@@ -1158,7 +1260,10 @@ export class OpenCodeServerManager {
         isolatedAuthContent,
         serverPassword,
         sessionDatabasePath,
-        cwd
+        cwd,
+        sessionCacheRoot,
+        sessionInstallDir,
+        sessionNpmEnv
       ),
       stdio: ['pipe', 'pipe', 'pipe']
     })
