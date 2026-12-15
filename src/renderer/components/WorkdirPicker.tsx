@@ -5,6 +5,7 @@ import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPositi
 import { basename } from '../format'
 import { WORKDIR_PICKER_COPY } from '../constants/copy'
 import { Icon } from './primitives/Icon'
+import { MenuCheck } from './primitives/Menu'
 import { CutText } from './primitives/CutText'
 
 // Arrow/Home/End move between enabled menu buttons. Shared by composer context menus.
@@ -98,8 +99,8 @@ export function WorkdirPicker({
         ref={buttonRef}
         type="button"
         className="wdbtn"
-        title={cwd ?? '不绑定项目'}
-        aria-label={`工作目录：${cwd ?? '不绑定项目'}`}
+        title={cwd ?? WORKDIR_PICKER_COPY.unbound}
+        aria-label={`工作目录：${cwd ?? WORKDIR_PICKER_COPY.unbound}`}
         aria-expanded={open}
         aria-controls={menuId}
         aria-haspopup="dialog"
@@ -111,7 +112,7 @@ export function WorkdirPicker({
         }}
       >
         <Icon name="folder" />
-        <CutText className="workdir-label" mode="middle" text={cwd ? basename(cwd) : '不绑定项目'} />
+        <CutText className="workdir-label" mode="middle" text={cwd ? basename(cwd) : WORKDIR_PICKER_COPY.unbound} />
         <Icon name="chevronDown" className="chev" />
       </button>
       {menu && (typeof document === 'undefined' ? menu : createPortal(menu, document.body))}
@@ -120,7 +121,7 @@ export function WorkdirPicker({
 }
 
 // Local workdir choices. `cwd` is the current local binding; pass `current={false}`
-// when the composer currently targets another machine so nothing is marked current.
+// when the composer currently targets another machine so nothing is selected.
 export function WorkdirMenuItems({
   cwd,
   recent,
@@ -141,36 +142,42 @@ export function WorkdirMenuItems({
   onRemove: (d: string) => void
 }) {
   const listed = recent.filter(dir => !current || dir !== cwd)
-  const paths = current && cwd ? [cwd, ...listed] : listed
+  const currentDir = current && cwd ? cwd : null
+  const pickDir = (dir: string | null): void => {
+    onClose()
+    if (dir === null) onUnbind()
+    else onPick(dir)
+  }
   return (
     <>
-      <label className="workdir-value">
-        <span className="mhdr">项目目录</span>
-        <select value={current ? (cwd ? String(paths.indexOf(cwd)) : 'unbound') : ''}
-          onChange={event => {
-            const value = event.currentTarget.value
-            if (value === '') return
-            onClose()
-            if (value === 'unbound') onUnbind()
-            else if (paths[Number(value)]) onPick(paths[Number(value)])
-          }}>
-          {!current && <option value="" disabled>选择项目目录…</option>}
-          <option value="unbound">不绑定项目</option>
-          {paths.map((path, index) => <option key={path} value={index}>{path}</option>)}
-        </select>
-      </label>
-      <button
-        type="button"
-        className="mitem"
-        onClick={() => {
-          onClose()
-          onChoose()
-        }}
-      >
-        <Icon name="folder" /> 选择文件夹
+      <div className="mhdr">{WORKDIR_PICKER_COPY.projectDir}</div>
+      <div className="wdoptions" role="listbox" aria-label={WORKDIR_PICKER_COPY.projectDir}>
+        {currentDir && (
+          <button type="button" className="mitem wdoption" role="option" aria-selected="true"
+            data-workdir-path={currentDir} title={currentDir} onClick={onClose}>
+            <MenuCheck selected />
+            <span className="wdrecent-copy"><b>{basename(currentDir)}</b><code>{currentDir}</code></span>
+          </button>
+        )}
+        <button type="button" className="mitem wdoption" role="option" aria-selected={current && !cwd}
+          data-workdir-option="unbound" onClick={() => pickDir(null)}>
+          <MenuCheck selected={current && !cwd} />
+          <span className="wdrecent-copy"><b>{WORKDIR_PICKER_COPY.unbound}</b></span>
+        </button>
+        {listed.map(dir => (
+          <button key={dir} type="button" className="mitem wdoption" role="option" aria-selected={false}
+            data-workdir-path={dir} title={dir} onClick={() => pickDir(dir)}>
+            <MenuCheck selected={false} />
+            <span className="wdrecent-copy"><b>{basename(dir)}</b><code>{dir}</code></span>
+          </button>
+        ))}
+      </div>
+      <div className="mdiv" role="separator" />
+      <button type="button" className="mitem wdchoose" onClick={() => { onClose(); onChoose() }}>
+        <Icon name="folder" /> {WORKDIR_PICKER_COPY.chooseFolder}
       </button>
       {listed.length > 0 && <details className="workdir-recent-actions">
-        <summary>管理最近使用的目录</summary>
+        <summary><Icon name="chevronRight" className="wdcaret" />{WORKDIR_PICKER_COPY.manageRecent}</summary>
         <div className="wdrecent-list">
           {listed.map(dir => (
             <button key={dir} type="button" className="mitem" title={dir}

@@ -5,17 +5,8 @@ export async function runHostSettings({ driver, localBefore, submissionsBefore }
   // measuring it, or the transition can move the target before native input.
   await wait('document.querySelector(".unbound-empty.bound") != null && document.querySelector(".location-button") != null', 'remote new draft location picker')
   await click('.location-button')
-  await wait('document.querySelector(\'.location-machine-select option[value="local"]\') != null', 'local machine option')
-  await read(`(() => {
-    const field = document.querySelector('.location-machine-select select')
-    field.value = 'local'
-    field.dispatchEvent(new Event('change', { bubbles: true }))
-  })()`)
-  await read(`(() => {
-    const field = document.querySelector('.workdir-value select')
-    field.value = 'unbound'
-    field.dispatchEvent(new Event('change', { bubbles: true }))
-  })()`)
+  await click('[data-machine-id="local"]')
+  await click('[data-workdir-option="unbound"]')
   await wait(`!(${remoteShown})`, 'local location leaves the remote conversation')
   await click('.sb-new')
   await wait(`window.desktopRemoteFixture.localNewSessions === ${localBefore + 1}`, 'local new-session route remains intact')
