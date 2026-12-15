@@ -1,14 +1,9 @@
 export async function runDirectorySelection({ driver }) {
   const { read, wait, check, click, capture, pointFor, send, insert, key, formEnter, pasteImage, fixture, remoteShown, composerValue } = driver
-  const selectLocation = (selector, value) => read(`(() => {
-    const field = document.querySelector(${JSON.stringify(selector)})
-    field.value = ${JSON.stringify(value)}
-    field.dispatchEvent(new Event('change', { bubbles: true }))
-  })()`)
   await click('.sb-new')
   await click('.location-button')
-  await selectLocation('.location-machine-select select', 'local')
-  await selectLocation('.workdir-value select', 'unbound')
+  await click('[data-machine-id="local"]')
+  await click('[data-workdir-option="unbound"]')
   await wait('document.querySelector(".execution-location.is-remote") == null', 'returned to local composer')
   const localBefore = (await fixture()).localNewSessions
   const historyBeforeNewDraft = (await fixture()).historyCalls.length
@@ -16,7 +11,7 @@ export async function runDirectorySelection({ driver }) {
   await insert('carried draft')
   await click('.location-button')
   await wait('document.querySelector(\'[data-machine-id="fixture-connection"]\') != null', 'location menu machines')
-  await selectLocation('.location-machine-select select', 'fixture-connection')
+  await click('[data-machine-id="fixture-connection"]')
   await wait('document.querySelector(".location-custom-directory") != null', 'selected host loads its projects')
   check((await fixture()).localNewSessions === localBefore && (await fixture()).submitInputs.length === 0, 'Previewing a host started a session or submitted a draft')
   check(await read('document.querySelector(".location-button").getAttribute("aria-label").includes("本机")'), 'Preview committed the execution machine')
@@ -43,7 +38,7 @@ export async function runDirectorySelection({ driver }) {
   await key('Escape')
   await wait('!document.querySelector(".remote-directory-modal") && document.activeElement?.classList.contains("location-button")', 'directory cancel restores composer context focus')
   check((await fixture()).directorySelectCalls.length === 0 && await read(composerValue) === 'carried draft', 'Cancel changed a draft or granted a directory')
-  await click('.location-button'); await selectLocation('.location-machine-select select', 'fixture-connection'); await click('.location-custom-directory')
+  await click('.location-button'); await click('[data-machine-id="fixture-connection"]'); await click('.location-custom-directory')
   await wait('document.querySelector("input[name=remotePath]")?.value === "/fixture/home" && document.querySelector(".remote-directory-body")?.getAttribute("aria-busy") === "false"', 'directory browser reopened')
   await click('input[name=remotePath]'); await read('document.querySelector("input[name=remotePath]").select()'); await insert('/missing-directory'); await formEnter()
   await wait('document.querySelector(".remote-directory-body [role=alert]")?.textContent.includes("没能读取远程文件夹")', 'invalid remote path has a readable error')
@@ -74,7 +69,7 @@ export async function runDirectorySelection({ driver }) {
   await wait('!document.querySelector(".remote-directory-modal") && document.querySelector(".execution-location.is-remote") != null', 'custom selection changes only draft execution location')
   check((await fixture()).directoryGrants.length === 1 && (await fixture()).submitInputs.length === 0 && (await fixture()).localStarts === 0, 'Custom directory selection implicitly submitted or fell back locally')
   check(await read(composerValue) === 'carried draft', 'Custom selection lost the draft')
-  await click('.location-button'); await selectLocation('.location-machine-select select', 'fixture-connection')
+  await click('.location-button'); await click('[data-machine-id="fixture-connection"]')
   await wait('document.querySelector(\'[data-remote-project="/fixture/project-a"]\') != null', 'remote projects for selected machine')
   await click('[data-remote-project="/fixture/project-a"]')
   await wait(remoteShown, 'remote location opens the shared conversation')
