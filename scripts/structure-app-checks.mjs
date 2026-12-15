@@ -110,6 +110,13 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
     check(await evaluate(`document.querySelector('.surface-menu').getAnimations().some(a => a.effect.getTiming().duration === 200)`), 'Surface menu entrance is not 200ms')
     await cdp.send('Page.captureScreenshot', { format: 'png' })
     await wait(`document.querySelector('.surface-menu').getAnimations().every(a => a.playState === 'finished')`)
+    const menuPlacement = await evaluate(`(() => {
+      const menu = document.querySelector('.surface-menu').getBoundingClientRect()
+      const trigger = document.querySelector('#right-surface-pane [data-session-surface-current="true"] [aria-label="添加 Surface"]').getBoundingClientRect()
+      return { gap: Math.round(menu.top - trigger.bottom), right: Math.round(menu.right - trigger.right) }
+    })()`)
+    check(menuPlacement.gap >= 0 && menuPlacement.gap <= 16, 'Surface menu is detached from its trigger: ' + JSON.stringify(menuPlacement))
+    check(Math.abs(menuPlacement.right) <= 1, 'Surface menu is not aligned with its trigger: ' + JSON.stringify(menuPlacement))
     await capture(`${theme}-surface-menu`)
     check(await evaluate(`(() => {
       const items = [...document.querySelectorAll('.surface-menu [role="menuitem"]')]
