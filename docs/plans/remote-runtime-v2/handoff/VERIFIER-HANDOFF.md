@@ -17,7 +17,7 @@
 
 ## 2. 当前状态
 
-- main 在 `f697e2b1b`，W33-B（#312）、W33-A（#313）、W33-D（#320）、W33-E（#317）、W33-C（#318）、W34（#319）均已以 squash 方式合入，合并后 `main-import-boundary --strict` 实测 `reachable=192`。迁移已到 **V26**。
+- main 在 `034faf7f7`，W33-B（#312）、W33-A（#313）、W33-D（#320）、W33-E（#317）、W33-C（#318）、W34（#319）、W35（#328）均已以 squash 方式合入，合并后 `main-import-boundary --strict` 实测 `reachable=192`。迁移已到 **V26**。
 - 迁移号：V25 已随 W33-A 合入，V26 已随 W34 合入（`orch_handoff_cursor` 按会话绑定键重建）。下一个空号是 **V27**。
 - 内置 MCP：
   - daemon 只有一个端点 `scry_mcp`，别名 `scry_history`；
@@ -36,10 +36,11 @@
 | W33-E（#317） | X2 侧栏重复修复（含撤回路径）、恢复轮标题保留真实 `providerId`（不再退化为「Agent run」）、`legacy-import.ts` `maxSliceMs` 4→16 将 edge 用例中位耗时从 1677 ms 压到 954 ms（合并提交 `4bffa4fac`）。报告 `reports/W33-E.md`，证据 `evidence-W33-E-e555f409`（id 481892888） |
 | W33-C（#318） | OpenCode 进程开销优化（合并提交 `60bf277a8`）。定位根因为每进程重装 `@opencode-ai/plugin`（78–89 s）；方案二实现回环 `NO_PROXY`、模型缓存与插件安装目录共享、版本匹配离线读、空闲 15 s 回收 + 上限 3 且淘汰经 `releaseKeys` 撤销 adopt 凭据。第 2/3 会话首输出中位 3.48→4.39 s（1.26×，过门槛），RSS 增量 ≤110 MB。C1/C2/C4/C5/C6 pass；C3 因测试脚本未等 run 结算即调 `deleteSession` 触发 `active_session` 守卫（已如实记录）。报告 `reports/W33-C.md`，证据 `evidence-W33-C-de4e1619`（id 482043410） |
 | W34（#319） | `orch_handoff_cursor` 迁移 V26 按 `(provider, profile, cwd, native_session_id)` 绑定 + 方案 B 改写 ADR 014 与三入口共用 `classifyTurnDelivery()`、已接受未归档不阻断切 Provider 并在交接说明标明缺失（合并提交 `f697e2b1b`）。报告 `reports/W34.md`；真机已验 V26 建库，双 Profile 点击链路未在真机跑 |
+| W35（#328） | 新建本地会话首次发送统一经 `conversations.create` + `conversation:send` 走受管对话（含 `discardEmpty` 与 worktree 首轮准备），默认启用 `scry_artifact_publish` 与 Artifacts 面板；核验方补齐 `session-model-smoke.tsx` fixture 与新建受管会话每会话模型/力度记忆隔离后合入（合并提交 `034faf7f7`）。报告 `reports/W35.md`，证据 `evidence-W35-5b319aef` |
 
 ## 3. 进行中与待发
 
-- **W35（`exec/W35`，新建会话统一走受管对话）**：提示词 [tasks/W35-new-chat-managed-conversation.md](tasks/W35-new-chat-managed-conversation.md)。解决「点击新建会话默认落到旧式 App 会话（`conversation_id=NULL`），导致拿不到 `scry_artifact_publish`、Artifacts 面板提示请先打开本机托管会话」的问题；空草稿不提前落盘，首轮发送统一建受管会话（含 worktree 首轮处理），存量旧会话保留读回与按需 adopt（留待 W36 清存量后删除）。默认不做 DB 迁移（下个空号 V27）。
+- 暂无在途执行方任务（W35 已合入）。
 
 ## 4. 待排期的小尾巴（已记录、未立项）
 
