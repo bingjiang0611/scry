@@ -1,3 +1,4 @@
+import { useSessionCollaboration } from './hooks/useSessionCollaboration'
 import type { AppShellProps } from './app-shell-types'
 import { EmptyState } from './components/primitives/EmptyState'
 import { DelayedSkeletonRows } from './components/primitives/Skeleton'
@@ -90,6 +91,20 @@ export function AppShell(props: AppShellProps) {
     surfacePane.restore()
     handleRightSurfaceAction({ type: 'open', kind: 'artifacts' })
   }
+  const latest = displayedTurns.at(-1)
+  const localChat = view === 'chat' && !chatProps.sessionLoading && !chatProps.sessionCacheVisible
+  const collaboration = useSessionCollaboration({
+    owner: artifactConversation ?? (localChat ? chatProps.historyWindow?.projectionKey : undefined),
+    runId: localChat && !latest?.pendingStart ? latest?.runId : undefined,
+    pickConversation, pickSession: sidebarActions.onPick, runningRunIds, narrow: narrowSingleColumn,
+    hidePanel: () => rightSurfaces.dispatch({ type: 'hide' }),
+    restoreSplit: () => rightSurfaces.dispatch({ type: 'set-maximized', maximized: false }),
+    showAgents: () => {
+      summary.dismiss()
+      surfacePane.restore()
+      rightSurfaces.dispatch({ type: 'open', kind: 'agents' })
+    }
+  })
   const referenceArtifact = (reference: string): void => {
     draftStore.update(drafts => updateComposerDraft(drafts, draftKey, draft => ({
       ...draft, input: draft.input ? `${draft.input}\n${reference}` : reference
@@ -132,7 +147,7 @@ export function AppShell(props: AppShellProps) {
           {view === 'conversation' ? <>
             {conversationError && <p role="alert">{conversationError}</p>}
             {logicalConversation ? <>
-              <ViewChrome cwd={logicalConversation.cwd} artifacts={{ count: artifacts.count, open: openArtifacts }} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
+              <ViewChrome collaboration={collaboration} cwd={logicalConversation.cwd} artifacts={{ count: artifacts.count, open: openArtifacts }} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
               <div className="main-content main-content--single">
                 {/* The sidebar never lists a side chat; a child handed here by another host action still keeps its own controls and snapshot reader. */}                {logicalConversation.sideChat
                   ? <SideChatSurface liveVisible={mainLiveVisible} key={logicalConversation.id} variant="main" conversation={logicalConversation} draftStore={draftStore}
@@ -157,7 +172,7 @@ export function AppShell(props: AppShellProps) {
           </Suspense> : view === 'machines' ? <div className="main-content main-content--single">
             <MachinesView onNewSession={(connectionId, machinesCwd) => openRemoteLocation(connectionId, machinesCwd)} />
           </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnFromMetaPrompts} onInsert={insertMetaPrompt} /></div> : <>
-            <ViewChrome cwd={cwd} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle}
+            <ViewChrome collaboration={collaboration} cwd={cwd} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle}
               onTogglePanel={chatProps.showSendBlockedReason ? undefined : toggleOverviewPanel} />
             <div className="main-content"><SessionChatView {...chatProps} /></div>
           </>}
@@ -172,7 +187,7 @@ export function AppShell(props: AppShellProps) {
             onDismiss={summary.dismiss}
             onOpenChanges={() => { summary.dismiss(); openWorkspaceDiff() }}
             onOpenCall={(runId, event) => { summary.dismiss(); revealTurnInChat(runId, event, 'event') }}
-            onOpenAgents={() => { summary.dismiss(); surfacePane.restore(); rightSurfaces.dispatch({ type: 'open', kind: 'agents' }) }}
+            onOpenAgents={collaboration.showAgents}
           />
         </>
       </div>
@@ -215,7 +230,7 @@ export function AppShell(props: AppShellProps) {
                       history={view === 'chat' && chatProps.onLoadOlderTurns ? { hasOlder: chatProps.historyWindow?.hasOlder ?? false,
                         loading: chatProps.historyOlderLoading ?? false, load: chatProps.onLoadOlderTurns } : undefined} />,
                     terminal: <Suspense fallback={<DelayedSkeletonRows loading rows={4} label={TERMINAL_EMPTY_COPY.restoring} />}><TerminalSurface cwd={surface.cwd} scopeId={surface.id} active={current && panelVisible && surface.state.activeId === 'terminal'} /></Suspense>,
-                    agents: current ? <AgentsSurface turns={displayedTurns} busy={displayedBusy} /> : null
+                    agents: current ? <AgentsSurface collaboration={collaboration} turns={displayedTurns} busy={displayedBusy} /> : null
                   }}
                 />
               </div>

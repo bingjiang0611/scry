@@ -96,7 +96,7 @@ export const SESSION_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'scry_session_send',
     description:
-      'Send a message to another session. Requires a one-time authorization for this session pair; a rejection carries a fixed `code` and a human `message`. `clientRequestId` is the idempotency key and is required. Modes: auto (resolved by the core), immediate, queue, steer, restart.',
+      'Send a message to another session. Same-workspace collaboration is automatic within the caller’s permission tier; a rejection carries a fixed `code` and a human `message`. `clientRequestId` is the idempotency key and is required. Modes: auto (resolved by the core), immediate, queue, steer, restart.',
     inputSchema: sendSchema,
     annotations: WRITE
   },

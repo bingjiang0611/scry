@@ -68,7 +68,7 @@ describe('DaemonEventPump subscribe mode (P4-3 protocol §5.2)', () => {
       syncQuestions: async () => {}
     }
     applyRunHintToRuntime(ctx, { kind: 'run', runId: 'old', scryRunId: 'run-old-1', cwd: '/fixture', providerId: 'codex', admitted: true, outputSeq: 0 })
-    const terminal = { seq: 1, type: 'run.settled', stream: 'run:old', runId: 'old', at: 100, payload: {} }
+    const terminal = { seq: 1, type: 'run.settled', stream: 'run:old', runId: 'old', sessionKey: 'old-session', at: 100, payload: {} }
     const replies: SubscribeReply[] = [
       { hostId: 'h', logId: 'l', seq: 1, mode: 'events', events: [terminal] },
       { hostId: 'h', logId: 'l', seq: 2, mode: 'events', events: [{ ...terminal, seq: 2 }],
@@ -88,9 +88,11 @@ describe('DaemonEventPump subscribe mode (P4-3 protocol §5.2)', () => {
       expect(ctx.runs.get('old')?.stopped).toBe(false)
       expect(send).not.toHaveBeenCalledWith('agent:turnDone', expect.anything())
       releaseTrace()
-      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith('agent:turnDone', expect.objectContaining({ runId: 'run-old-1' })))
       expect(ctx.flushBridge).toHaveBeenCalledTimes(1)
-      expect(send).toHaveBeenCalledWith('agent:turnDone', expect.objectContaining({ runId: 'run-old-1' }))
+      expect(send.mock.calls.filter(([name]) => name === 'agent:turnDone')).toHaveLength(1)
+      expect(send).toHaveBeenCalledWith('sessionMessaging:changed', ['old-session'])
+      expect(send).not.toHaveBeenCalledWith('agent:dataUpdated', expect.anything())
     } finally {
       pump.dispose()
       releaseTrace()

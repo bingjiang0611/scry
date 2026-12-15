@@ -17,6 +17,7 @@ import { createRecorderEvidenceFinder } from '../host-runtime/orchestration/reco
 import { recordSessionLineage } from './orchestration-lineage'
 import { sideChatLineageInput } from './orchestration-side-chat-lineage'
 import { reconcileCatalogMetadataFromProjection } from './orchestration-catalog-reconcile'
+import { withdrawRunSessionShadows } from './orchestration-catalog-access'
 
 export const LEGACY_H1_IMPORT_COMPLETE = 'legacy_h1_import_complete'
 
@@ -154,6 +155,12 @@ export async function runAuthorityStartupSequence(options: {
     if (reconciled.updated > 0) log(`daemon.catalog-metadata-reconciled updated=${reconciled.updated} source=startup`)
   } catch (error) {
     log(`daemon.catalog-metadata-reconcile-failed source=startup ${error instanceof Error ? error.message : String(error)}`)
+  }
+  try {
+    const withdrawn = withdrawRunSessionShadows(sink)
+    if (withdrawn > 0) log(`daemon.catalog-shadow-withdrawn count=${withdrawn} source=startup`)
+  } catch (error) {
+    log(`daemon.catalog-shadow-withdraw-failed source=startup ${error instanceof Error ? error.message : String(error)}`)
   }
 
   return { recovery, deferredPlan, importComplete, resolveImportComplete }

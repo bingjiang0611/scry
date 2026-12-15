@@ -297,6 +297,9 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_key) DO UPDATE SET
           conversation_id = COALESCE(excluded.conversation_id, orch_p_session.conversation_id),
+          -- A catalog row can name the Provider and Profile the run's own binding had not recorded yet.
+          provider = COALESCE(excluded.provider, orch_p_session.provider),
+          profile = COALESCE(excluded.profile, orch_p_session.profile),
           title = COALESCE(excluded.title, orch_p_session.title),
           ts = MAX(orch_p_session.ts, excluded.ts),
           catalog = COALESCE(excluded.catalog, orch_p_session.catalog),

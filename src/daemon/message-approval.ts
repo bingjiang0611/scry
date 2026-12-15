@@ -5,9 +5,8 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { MessageApproval, OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
-import { isTerminalRunLifecycle } from '../host-runtime/orchestration/run-transitions'
-import { isPermissionModeWithin, type AgentPermissionMode } from '../shared/runtime-types'
-import type { AgentCallerIdentity, SessionMessageRequest, SessionMessageResult } from '../shared/session-messaging'
+import type { AgentPermissionMode } from '../shared/runtime-types'
+import type { AgentCallerIdentity, SessionMessageRequest } from '../shared/session-messaging'
 import type { SessionMessageGrantDecisionInput, SessionMessageGrantDecisionResult, SessionMessageGrantsResult } from '../shared/session-messaging-ipc'
 import { workspaceKeyForCwd } from './workspace-key'
 
@@ -108,30 +107,6 @@ export function messageHistory(sink: EventSink, caller: string, sessionKey?: str
   return sink.handle.db.prepare(`SELECT request_id AS requestId, target AS targetSessionKey, status, expires_at AS expiresAt
     FROM orch_p_message_request WHERE caller=? AND (? IS NULL OR ?=caller OR ?=target)
     ORDER BY expires_at DESC, rowid DESC LIMIT 32`).all(caller, sessionKey ?? null, sessionKey ?? null, sessionKey ?? null)
-}
-
-export function requestMessage(sink: EventSink, identity: AgentCallerIdentity, request: SessionMessageRequest,
-  at: number, mode: AgentPermissionMode): SessionMessageResult {
-  const { sessionKey: caller, providerSessionKey: providerKey, runId } = identity
-  const { targetSessionKey: target, message, clientRequestId: clientId } = request
-  const run = sink.getRun(runId)
-  const x = sink.getSession(caller)
-  const y = sink.getSession(target)
-  if (!run || isTerminalRunLifecycle(run.lifecycle) || x?.activeRunId !== runId || x.archivedAt !== null ||
-      caller === target || y?.archivedAt !== null || !x.cwd || workspaceKeyForCwd(x.cwd) !== workspaceKeyForCwd(y.cwd) ||
-      !isPermissionModeWithin(run.permissionMode ?? 'default', mode)) {
-    return { status: 'rejected', code: 'target_not_allowed', message: '当前会话不能向目标发送消息' }
-  }
-  expire(sink, caller, at)
-  const existing = sink.handle.db.prepare(`SELECT request_id FROM orch_p_message_request
-    WHERE caller=? AND target=? AND status='awaiting_approval'`).get(caller, target) as { request_id: string } | undefined
-  if (existing) return { status: 'awaiting_approval', requestId: existing.request_id }
-  const requestId = randomUUID()
-  const testMs = process.env.SCRY_APPROVAL_TEST_HOP === '1' ? Number(process.env.SCRY_TEST_APPROVAL_MS) : 0
-  const ttl = Number.isSafeInteger(testMs) && testMs > 0 ? Math.min(testMs, 600_000) : 600_000
-  record(sink, at, { action: 'request', requestId, caller, target, runId, providerKey, clientId,
-    message, mode: request.mode ?? 'auto', expiresAt: at + ttl })
-  return { status: 'awaiting_approval', requestId }
 }
 
 export function answerMessage(sink: EventSink, input: SessionMessageGrantDecisionInput, at: number): SessionMessageGrantDecisionResult {

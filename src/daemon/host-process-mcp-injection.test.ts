@@ -33,7 +33,7 @@ async function until<T>(read: () => T | undefined, timeoutMs: number): Promise<T
  * endpoint is started by the daemon entry itself; the run must carry it into the Provider.
  */
 describe('a daemon Codex run carries its session tools', () => {
-  it('dispatches the approved original prompt into the target native session through the desktop lane', async () => {
+  it('dispatches the automatically admitted prompt into the target native session through the desktop lane', async () => {
     const spy = vi.spyOn(ProviderRegistry.prototype, 'run')
     const daemon = await startTestDaemon()
     try {
@@ -55,30 +55,32 @@ describe('a daemon Codex run carries its session tools', () => {
       const x = await start('side chat hold X')
       const endpoint = await until(() => spy.mock.calls.find(([, req]) => req.prompt.includes('side chat hold X'))?.[1].orchestration, 20_000)
       expect(Boolean(endpoint)).toBe(true)
-      const message = 'delivered only after desktop approval'
+      const message = 'delivered without desktop approval'
       const res = await fetch(endpoint!.url, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + endpoint!.credential },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'scry_session_send',
           arguments: { sessionKey: y.id, message, clientRequestId: randomUUID() } } })
       })
       const body = await res.json() as { result: { content: { text: string }[] } }
-      const pending = JSON.parse(body.result.content[0].text)
-      expect(pending).toMatchObject({ status: 'awaiting_approval', requestId: expect.any(String) })
-      expect(sink.getSession(y.id)?.lastRunId).toBe(y.runId)
-      const input = { callerSessionKey: x.id, targetSessionKey: y.id, choice: 'session' }
-      const decide = (requestId: string) => daemon.localOp('sessionMessaging', 'grantDecision', [{ ...input, requestId }])
-      expect((await decide(randomUUID())).result).toMatchObject({ granted: false })
-      expect(sink.getSession(y.id)?.lastRunId).toBe(y.runId)
-      const decision = await decide(pending.requestId)
-      expect(decision).toMatchObject({ result: { granted: true, grantId: expect.any(String) } })
-      const runId = sink.getSession(y.id)!.lastRunId!
-      expect(sink.getRun(runId)).toMatchObject({ origin: 'agent', hop: 1, grantId: decision.result.grantId })
+      const delivery = JSON.parse(body.result.content[0].text)
+      expect(delivery).toMatchObject({ status: 'accepted' })
+      const runId = delivery.runId
+      expect(sink.getRun(runId)).toMatchObject({ origin: 'agent', hop: 1, grantId: expect.stringMatching(/^grant:auto:/) })
       await expect.poll(() => {
         const run = sink.getRun(runId)
         return run?.lifecycle === 'failed'
           ? sink.listEvents().filter(event => event.runId === runId).map(event => [event.type, event.payload.reason, event.payload.evidence])
           : run?.lifecycle
       }, { timeout: 20_000 }).toBe('settled')
+      for (const owner of [{ sessionKey: x.id }, { sessionKey: y.id }, { runId }]) {
+        const snapshot = (await daemon.localOp('sessionMessaging', 'grants', [owner])).result
+        expect(snapshot.collaboration).toMatchObject({ pending: 0, members: [
+          { sessionKey: x.id, parentKey: null, target: { kind: 'conversation', conversationId: x.id } },
+          { sessionKey: y.id, parentKey: x.id, target: { kind: 'conversation', conversationId: y.id }, task: message, status: 'completed' }
+        ] })
+      }
+      const page = (await daemon.localOp('conversation', 'read', [y.id])).result
+      expect(page.turns.at(-1)).toMatchObject({ commandId: runId, history: { userText: message } })
       const turn = spy.mock.calls.find(([, req]) => req.prompt === message)?.[1]
       expect(turn?.resume).toBe(native)
       await daemon.request({ op: 'stop', runId: x.runId })

@@ -302,8 +302,11 @@ export function decideRunEffectResult(
           sessionKey,
           payload: {
             runId: run.runId, nativeSessionId: p.nativeSessionId ?? null, bindingId: p.bindingId ?? null,
+            // The run's own Provider and Profile are known here even before the Provider names a
+            // native id; recording them keeps the session's identity complete for catalog rows.
+            provider: run.provider, profile: run.profile,
             ...(p.catalogRunId ? { appRunId: p.catalogRunId } : {}),
-            ...(attach ? { attachNative: true, provider: run.provider, profile: run.profile } : {})
+            ...(attach ? { attachNative: true } : {})
           }
         })
       )

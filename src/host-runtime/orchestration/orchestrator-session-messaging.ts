@@ -43,15 +43,14 @@ function grantIdOf(cmd: OrchestrationCommand): string {
   return `grant:${cmd.commandId}`
 }
 
-/**
- * W32-A: a grant is the user's own decision about one ordered session pair. Only the user (local or
- * paired owner) may write it; an agent cannot widen its own reach, and absent means deny.
- */
 export function decideSessionMessageGrant(
   cmd: Extract<OrchestrationCommand, { type: 'session_message.grant' }>,
   view: OrchestratorReadView
 ): DecisionResult {
-  if (!userAuthorized(cmd.actor)) return { kind: 'rejected', reason: 'device_not_authorized', sticky: false, writeReceipt: false }
+  const automatic = cmd.payload.source === 'auto'
+  if (automatic ? cmd.actor !== 'system' : !userAuthorized(cmd.actor)) {
+    return { kind: 'rejected', reason: 'device_not_authorized', sticky: false, writeReceipt: false }
+  }
   const { callerSessionKey, targetSessionKey } = cmd.payload
   if (!callerSessionKey || !targetSessionKey || callerSessionKey === targetSessionKey) {
     return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
@@ -67,7 +66,7 @@ export function decideSessionMessageGrant(
         type: 'session_message.grant_recorded',
         stream: `session:${callerSessionKey}`,
         sessionKey: callerSessionKey,
-        payload: { grantId, callerSessionKey, targetSessionKey, createdAt: cmd.at }
+        payload: { grantId, callerSessionKey, targetSessionKey, createdAt: cmd.at, ...(automatic ? { source: 'auto' } : {}) }
       })
     ],
     [],

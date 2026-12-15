@@ -52,6 +52,7 @@ const listenerChannels = {
   onUnreadSessions: 'agent:unreadSessions',
   onStopState: 'agent:stopState',
   onDataUpdated: 'agent:dataUpdated',
+  onCollaborationChanged: 'sessionMessaging:changed',
   onDeleteArchivedProgress: 'agent:deleteArchivedProgress',
   onWorkspaceProgress: 'workspaceSelection:progress',
   onSession: 'agent:session',

@@ -60,14 +60,9 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
       cascadedCount: 0
     })
   }
-  const events: PendingOrchestrationEvent[] = [...heldQueueEvents(cmd, target, view), makeEvent(cmd, 0, {
-      type: 'run.stop_requested',
-      stream: `run:${target.runId}`,
-      sessionKey: target.sessionKey,
-      runId: target.runId,
-      cwd: target.cwd,
-      payload: { runId: target.runId, ...(cmd.payload.reason ? { reason: cmd.payload.reason } : {}) }
-    })]
+  const memberOnly = cmd.payload.scope === 'collaboration_member'
+  const events = memberOnly ? [] : heldQueueEvents(cmd, target, view)
+  events.push(stopEvent(events.length))
   const shadowOnly = Boolean(cmd.payload.shadowOnly)
   const effects: PendingOutboxEffect[] = [
     makeEffect(cmd, 0, {
@@ -79,6 +74,7 @@ export function decideRunStop(cmd: Extract<OrchestrationCommand, { type: 'run.st
       claimedAt: shadowOnly ? cmd.at : null
     })
   ]
+  if (memberOnly) return acceptDecision(cmd, events, effects, { runId: target.runId, cascadedCount: 0 })
   const visited = new Set<string>([target.runId])
   const queue = [target.runId]
   while (queue.length > 0) {

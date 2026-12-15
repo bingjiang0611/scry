@@ -45,7 +45,7 @@ export const RIGHT_SURFACE_DEFINITIONS: readonly RightSurfaceDefinition[] = [
   {
     kind: 'agents',
     label: 'Agents',
-    description: '查看子 Agent 的状态、活动与工具调用。',
+    description: '切换协作会话，查看子 Agent 的状态和工具调用。',
     icon: 'agents'
   },
   {
