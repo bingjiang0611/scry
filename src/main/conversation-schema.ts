@@ -173,7 +173,10 @@ export function decodeConversation(value: unknown): Conversation {
       items(turn.omittedItems)
       requireValue(turn.historyPolicy === undefined || turn.historyPolicy === 'retrievable-v1', '未知历史交接策略')
       const omittedRanges = omittedRangesOf(turn.omittedRanges, snapshot)
-      requireValue(turn.importedItems.length > 0 || (turn.historyPolicy === 'retrievable-v1' && omittedItemCount({ omittedItems: turn.omittedItems, omittedRanges }) > 0)
+      const needsHistory = turn.importedItems.length > 0 ||
+        (turn.historyPolicy === 'retrievable-v1' &&
+          (omittedItemCount({ omittedItems: turn.omittedItems, omittedRanges }) > 0 || turn.history !== undefined))
+      requireValue(needsHistory
         ? isToolContentRef(turn.history) && turn.history.encoding === 'json' && turn.history.bytes <= MAX_CONVERSATION_HISTORY_ARTIFACT_BYTES
         : turn.history === undefined, '交接 intent 缺少正文 artifact 或关联了多余正文')
       requireValue(subset(turn.importedItems, priorItems, isPrior) && subset(turn.omittedItems, priorItems, isPrior),

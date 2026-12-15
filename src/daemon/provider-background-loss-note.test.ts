@@ -14,9 +14,10 @@ function database(): Database.Database {
   const db = new Database(':memory:')
   db.exec(`
     CREATE TABLE orch_handoff_cursor (
-      provider TEXT NOT NULL, native_session_id TEXT NOT NULL, session_key TEXT,
+      provider TEXT NOT NULL, profile TEXT NOT NULL DEFAULT '', cwd TEXT NOT NULL DEFAULT '',
+      native_session_id TEXT NOT NULL, session_key TEXT,
       synced_through_ordinal INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-      PRIMARY KEY (provider, native_session_id));
+      PRIMARY KEY (provider, profile, cwd, native_session_id));
     CREATE TABLE orch_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
   databases.push(db)
   return db
@@ -26,10 +27,17 @@ afterEach(() => {
   while (databases.length > 0) databases.pop()!.close()
 })
 
-function bind(db: Database.Database, provider: string, nativeId: string, sessionKey: string): void {
+function bind(
+  db: Database.Database,
+  provider: string,
+  nativeId: string,
+  sessionKey: string,
+  profile = '',
+  cwd = ''
+): void {
   db.prepare(
-    'INSERT INTO orch_handoff_cursor (provider, native_session_id, session_key, synced_through_ordinal, updated_at) VALUES (?, ?, ?, 1, 1)'
-  ).run(provider, nativeId, sessionKey)
+    'INSERT INTO orch_handoff_cursor (provider, profile, cwd, native_session_id, session_key, synced_through_ordinal, updated_at) VALUES (?, ?, ?, ?, ?, 1, 1)'
+  ).run(provider, profile, cwd, nativeId, sessionKey)
 }
 
 describe('G5: background work lost with its Provider session', () => {

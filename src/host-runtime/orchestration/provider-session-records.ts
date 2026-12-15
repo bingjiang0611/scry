@@ -89,23 +89,51 @@ export function recordProviderSessionReleased(
 }
 
 /**
- * F: records how far a Provider session already received its conversation. The identity is the one
- * the production paths can name: the Provider and its native session id. `orch_provider_session.session_key`
- * is written as NULL, so keying on it would never find the row.
+ * W34: the handoff key is the conversation binding, not the Provider alone. Provider plus native id
+ * can be shared by two Agent Profiles or two directories of the same Provider, so every read and
+ * write is keyed on all four parts. Profile and cwd are normalized to the empty string because
+ * SQLite treats NULLs as distinct in a primary key; this helper is the only place that encoding is
+ * decided. A caller that cannot name the Provider and native id gets `null`, and no cursor means the
+ * next handoff hands over the whole visible history.
+ */
+export interface HandoffCursorKey {
+  provider?: string | null
+  profile?: string | null
+  cwd?: string | null
+  nativeSessionId?: string | null
+}
+
+export function handoffCursorKey(key: HandoffCursorKey):
+  { provider: string; profile: string; cwd: string; nativeSessionId: string } | null {
+  if (!key.provider || !key.nativeSessionId) return null
+  return {
+    provider: key.provider,
+    profile: key.profile ?? '',
+    cwd: key.cwd ?? '',
+    nativeSessionId: key.nativeSessionId
+  }
+}
+
+/**
+ * F: records how far a Provider session already received its conversation. The identity is the
+ * verified binding: Provider, Agent Profile, working directory and native session id.
  */
 export function recordHandoffSynced(
   db: SqliteDb,
-  input: { provider: string; nativeSessionId: string; sessionKey?: string | null; syncedThroughOrdinal: number; at?: number }
+  input: HandoffCursorKey & { sessionKey?: string | null; syncedThroughOrdinal: number; at?: number }
 ): void {
+  const key = handoffCursorKey(input)
+  if (!key) return
   const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
   db.prepare(
-    `INSERT INTO orch_handoff_cursor (provider, native_session_id, session_key, synced_through_ordinal, updated_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(provider, native_session_id) DO UPDATE SET
+    `INSERT INTO orch_handoff_cursor
+       (provider, profile, cwd, native_session_id, session_key, synced_through_ordinal, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider, profile, cwd, native_session_id) DO UPDATE SET
        synced_through_ordinal = MAX(orch_handoff_cursor.synced_through_ordinal, excluded.synced_through_ordinal),
        session_key = COALESCE(excluded.session_key, orch_handoff_cursor.session_key),
        updated_at = excluded.updated_at`
-  ).run(input.provider, input.nativeSessionId, input.sessionKey ?? null, ordinal, input.at ?? Date.now())
+  ).run(key.provider, key.profile, key.cwd, key.nativeSessionId, input.sessionKey ?? null, ordinal, input.at ?? Date.now())
 }
 
 /**
@@ -117,35 +145,39 @@ export function recordHandoffSynced(
  */
 export function correctHandoffSynced(
   db: SqliteDb,
-  input: { provider: string; nativeSessionId: string; syncedThroughOrdinal: number; at?: number }
+  input: HandoffCursorKey & { syncedThroughOrdinal: number; at?: number }
 ): void {
+  const key = handoffCursorKey(input)
+  if (!key) return
   const ordinal = Math.max(0, Math.trunc(input.syncedThroughOrdinal))
   if (ordinal === 0) {
-    db.prepare('DELETE FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?')
-      .run(input.provider, input.nativeSessionId)
+    db.prepare(
+      'DELETE FROM orch_handoff_cursor WHERE provider = ? AND profile = ? AND cwd = ? AND native_session_id = ?'
+    ).run(key.provider, key.profile, key.cwd, key.nativeSessionId)
     return
   }
   db.prepare(
-    `INSERT INTO orch_handoff_cursor (provider, native_session_id, session_key, synced_through_ordinal, updated_at)
-     VALUES (?, ?, NULL, ?, ?)
-     ON CONFLICT(provider, native_session_id) DO UPDATE SET
+    `INSERT INTO orch_handoff_cursor
+       (provider, profile, cwd, native_session_id, session_key, synced_through_ordinal, updated_at)
+     VALUES (?, ?, ?, ?, NULL, ?, ?)
+     ON CONFLICT(provider, profile, cwd, native_session_id) DO UPDATE SET
        synced_through_ordinal = excluded.synced_through_ordinal,
        updated_at = excluded.updated_at`
-  ).run(input.provider, input.nativeSessionId, ordinal, input.at ?? Date.now())
+  ).run(key.provider, key.profile, key.cwd, key.nativeSessionId, ordinal, input.at ?? Date.now())
 }
 
 /**
- * F: the highest ordinal this session was already given. Both halves of the identity are required:
- * with either missing the query would widen to other conversations of the Provider.
+ * F: the highest ordinal this binding was already given. All four key parts are required: a missing
+ * profile or cwd would widen the query to another binding of the same Provider, and an unknown
+ * ownership must fall back to a whole handoff instead of skipping a turn.
  */
-export function readHandoffSynced(
-  db: SqliteDb,
-  input: { provider?: string | null; nativeSessionId?: string | null }
-): number | null {
-  if (!input.provider || !input.nativeSessionId) return null
+export function readHandoffSynced(db: SqliteDb, input: HandoffCursorKey): number | null {
+  const key = handoffCursorKey(input)
+  if (!key) return null
   const row = db.prepare(
-    'SELECT synced_through_ordinal AS synced FROM orch_handoff_cursor WHERE provider = ? AND native_session_id = ?'
-  ).get(input.provider, input.nativeSessionId) as { synced: number | null } | undefined
+    `SELECT synced_through_ordinal AS synced FROM orch_handoff_cursor
+     WHERE provider = ? AND profile = ? AND cwd = ? AND native_session_id = ?`
+  ).get(key.provider, key.profile, key.cwd, key.nativeSessionId) as { synced: number | null } | undefined
   const synced = row?.synced
   return typeof synced === 'number' ? synced : null
 }
@@ -158,14 +190,19 @@ export function readHandoffSynced(
 export function readBoundNativeSession(
   db: SqliteDb,
   sessionKey: string
-): { provider: string; nativeSessionId: string } | undefined {
+): { provider: string; profile: string; cwd: string; nativeSessionId: string } | undefined {
   const rows = db.prepare(
-    `SELECT provider, native_id FROM orch_binding
+    `SELECT provider, profile, cwd, native_id FROM orch_binding
      WHERE session_key = ? AND is_current = 1 AND deleted_at IS NULL AND native_id <> session_key
      LIMIT 2`
-  ).all(sessionKey) as Array<{ provider: string; native_id: string }>
+  ).all(sessionKey) as Array<{ provider: string; profile: string; cwd: string; native_id: string }>
   if (rows.length !== 1) return undefined
-  return { provider: rows[0].provider, nativeSessionId: rows[0].native_id }
+  return {
+    provider: rows[0].provider,
+    profile: rows[0].profile ?? '',
+    cwd: rows[0].cwd ?? '',
+    nativeSessionId: rows[0].native_id
+  }
 }
 
 export interface ProviderSessionRow {

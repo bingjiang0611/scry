@@ -20,8 +20,8 @@ function withTempDir(run: (dir: string) => void): void {
 
 describe('W28-C: the discarded-turn column is V22, because V20 can never run again', () => {
   it('keeps V20 as a permanent gap so every later migration keeps its number', () => {
-    expect(ORCHESTRATION_SCHEMA_VERSION).toBe(25)
-    expect(ORCHESTRATION_MIGRATIONS).toHaveLength(25)
+    expect(ORCHESTRATION_SCHEMA_VERSION).toBe(26)
+    expect(ORCHESTRATION_MIGRATIONS).toHaveLength(26)
     expect(ORCHESTRATION_MIGRATIONS[24]?.join(' ')).toContain('orch_p_message_request')
     expect(ORCHESTRATION_MIGRATIONS[19]).toEqual([])
     expect(ORCHESTRATION_MIGRATIONS[21]?.[0]).toContain('discarded_at')
@@ -29,6 +29,8 @@ describe('W28-C: the discarded-turn column is V22, because V20 can never run aga
     expect(ORCHESTRATION_MIGRATIONS[22]?.join(' ')).toContain('orch_p_session_message_grant')
     // W32-C adds V24: hop and grant_id on the run projection.
     expect(ORCHESTRATION_MIGRATIONS[23]?.join(' ')).toMatch(/hop|grant_id/)
+    // W34 adds V26: the handoff cursor keyed by the whole conversation binding.
+    expect(ORCHESTRATION_MIGRATIONS[25]?.join(' ')).toContain('profile TEXT NOT NULL DEFAULT')
   })
 
   it('upgrades a V21 database, leaves the old turns undiscarded, and keeps the bindings as they were', () => {

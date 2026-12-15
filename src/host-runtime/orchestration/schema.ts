@@ -1,4 +1,4 @@
-export const ORCHESTRATION_SCHEMA_VERSION = 25
+export const ORCHESTRATION_SCHEMA_VERSION = 26
 export const ORCHESTRATION_PROJECTION_SCHEMA_VERSION = 6
 
 import { ORCH_DDL_V1 } from './schema-base'
@@ -356,6 +356,41 @@ const ORCH_DDL_V22: readonly string[] = [
   'ALTER TABLE orch_p_turn ADD COLUMN discarded_at INTEGER'
 ]
 
+/**
+ * W34: the handoff cursor is a per-binding fact. Provider plus native session id is not an identity:
+ * the same Provider can run the same native id under two Agent Profiles or two working directories,
+ * and a shared row let the larger ordinal win and told the other identity it had already received
+ * turns it never got. The key is normalized non-empty because SQLite treats NULLs as distinct in a
+ * unique key, which would allow a second "no profile" row. Existing rows are carried over only when
+ * one current binding proves their ownership; an unprovable row is dropped, because no cursor hands
+ * over the whole visible history while a guessed one would silently skip a turn.
+ */
+const ORCH_DDL_V26: readonly string[] = [
+  `CREATE TABLE orch_handoff_cursor_v26 (
+     provider TEXT NOT NULL,
+     profile TEXT NOT NULL DEFAULT '',
+     cwd TEXT NOT NULL DEFAULT '',
+     native_session_id TEXT NOT NULL,
+     session_key TEXT,
+     synced_through_ordinal INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (provider, profile, cwd, native_session_id)
+   )`,
+  `INSERT INTO orch_handoff_cursor_v26 (provider, profile, cwd, native_session_id, session_key, synced_through_ordinal, updated_at)
+   SELECT cursor.provider, binding.profile, binding.cwd, cursor.native_session_id, cursor.session_key,
+          cursor.synced_through_ordinal, cursor.updated_at
+   FROM orch_handoff_cursor AS cursor
+   JOIN orch_binding AS binding
+     ON binding.session_key = cursor.session_key AND binding.provider = cursor.provider
+    AND binding.is_current = 1 AND binding.deleted_at IS NULL
+   WHERE cursor.session_key IS NOT NULL
+     AND (SELECT COUNT(*) FROM orch_binding AS owned
+          WHERE owned.session_key = cursor.session_key AND owned.provider = cursor.provider
+            AND owned.is_current = 1 AND owned.deleted_at IS NULL) = 1`,
+  'DROP TABLE orch_handoff_cursor',
+  'ALTER TABLE orch_handoff_cursor_v26 RENAME TO orch_handoff_cursor'
+]
+
 export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V1, ORCH_DDL_V2, ORCH_DDL_V3, ORCH_DDL_V4, ORCH_DDL_V5, ORCH_DDL_V6, ORCH_DDL_V7, ORCH_DDL_V8,
   ORCH_DDL_V9, ORCH_DDL_V10, ORCH_DDL_V11, ORCH_DDL_V12, ORCH_DDL_V13, ORCH_DDL_V14, ORCH_DDL_V15,
@@ -363,5 +398,6 @@ export const ORCHESTRATION_MIGRATIONS: readonly (readonly string[])[] = [
   ORCH_DDL_V22,
   ORCH_DDL_V23,
   ORCH_DDL_V24,
-  ORCH_DDL_V25
+  ORCH_DDL_V25,
+  ORCH_DDL_V26
 ]

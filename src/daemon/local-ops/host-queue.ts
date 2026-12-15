@@ -106,17 +106,22 @@ function readRequest(input: unknown): HostQueueRequest {
  */
 export const handoffCursorLocalOps: DaemonLocalOpGroup = (deps) => ({
   'agent:handoffCursor': async (input: unknown) => {
-    const value = (input ?? {}) as { providerId?: unknown; nativeSessionId?: unknown }
+    const value = (input ?? {}) as { providerId?: unknown; nativeSessionId?: unknown; profile?: unknown; cwd?: unknown }
     if (typeof value.providerId !== 'string' || value.providerId.length === 0) throw new Error('invalid_provider_id')
     if (typeof value.nativeSessionId !== 'string' || value.nativeSessionId.length === 0) {
       throw new Error('invalid_native_session_id')
     }
+    if (value.profile !== undefined && typeof value.profile !== 'string') throw new Error('invalid_profile')
+    if (value.cwd !== undefined && typeof value.cwd !== 'string') throw new Error('invalid_cwd')
     const reader = deps.orchestrationReader?.()
     if (!reader) throw new Error('orchestration_unavailable')
     const db = (reader as { handle?: { db?: unknown } }).handle?.db
     if (!db) throw new Error('orchestration_unavailable')
     const syncedThroughOrdinal = readHandoffSynced(db as never, {
-      provider: value.providerId, nativeSessionId: value.nativeSessionId
+      provider: value.providerId,
+      profile: value.profile as string | undefined,
+      cwd: value.cwd as string | undefined,
+      nativeSessionId: value.nativeSessionId
     })
     return { resolved: syncedThroughOrdinal !== null, syncedThroughOrdinal }
   }

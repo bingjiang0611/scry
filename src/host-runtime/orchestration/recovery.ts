@@ -4,6 +4,7 @@ import type { ConversationStore } from '../../main/conversation-store'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import { findEffectPolicy } from './effect-policy'
 import type { EventSink } from './event-sink'
+import { classifyTurnDelivery } from '../../main/conversation-delivery-verdict'
 
 export interface RecorderTerminalEvidence {
   outcome: 'settled' | 'failed'
@@ -364,7 +365,12 @@ async function writeBackConversationTurn(input: {
   const orchTurn = sink.getTurnByRunId(turn.runId)
   const orchRun = sink.getRun(turn.runId)
   if (!orchTurn && !orchRun) {
-    await conversationStore.settle(conv.id, turn.runId, { status: 'not_sent', reason: 'orchestration_intent_absent' }, [])
+    const verdict = classifyTurnDelivery({
+      runLifecycle: 'absent', provenNotSent: true, archive: false, reason: 'orchestration_intent_absent'
+    })
+    await conversationStore.settle(conv.id, turn.runId, verdict.status === 'not_sent'
+      ? { status: 'not_sent', reason: verdict.reason }
+      : { status: 'unknown', reason: 'orchestration_intent_absent' }, [])
     return 'not_sent'
   }
   if (!orchRun || !TERMINAL_RUN_LIFECYCLES.has(orchRun.lifecycle)) return 'pending'
@@ -377,24 +383,28 @@ async function writeBackConversationTurn(input: {
     await conversationStore.settle(conv.id, turn.runId, { status: 'unknown', reason: 'conversation_binding_conflict' }, [])
     return 'binding_conflict'
   }
-  if (orchRun.lifecycle === 'settled') {
-    const resolvedNative = boundNative ?? binding?.nativeSessionId
-    if (!resolvedNative) {
-      await conversationStore.settle(conv.id, turn.runId, { status: 'unknown', reason: 'native_session_id_unavailable' }, [])
-      return 'written'
-    }
+  const resolvedNative = boundNative ?? binding?.nativeSessionId
+  // The same verdict the send path and startup recovery use. A settled run plus a known native id
+  // is accepted (plan B) even without an archive; the body is then missing, not empty.
+  const verdict = classifyTurnDelivery({
+    runLifecycle: orchRun.lifecycle === 'settled' ? 'settled'
+      : orchRun.lifecycle === 'cancelled' ? 'cancelled' : 'failed',
+    provenNotSent: orchRun.lifecycle === 'cancelled' && orchTurn?.delivery === 'not_sent',
+    archive: false,
+    nativeSessionId: resolvedNative ?? null,
+    reason: orchRun.outcome?.omissionReason ?? 'host_restarted'
+  })
+  if (verdict.status === 'accepted') {
     await conversationStore.settle(conv.id, turn.runId, {
-      status: 'accepted', nativeSessionId: resolvedNative, outcome: 'completed', nativeItems: []
+      status: 'accepted', nativeSessionId: verdict.nativeSessionId, outcome: verdict.outcome, nativeItems: []
     }, [])
-    return 'written'
+  } else if (verdict.status === 'not_sent') {
+    await conversationStore.settle(conv.id, turn.runId, { status: 'not_sent', reason: verdict.reason }, [])
+  } else {
+    await conversationStore.settle(conv.id, turn.runId, {
+      status: 'unknown', reason: verdict.status === 'unknown' ? verdict.reason : 'host_restarted'
+    }, [])
   }
-  if (orchRun.lifecycle === 'cancelled' && orchTurn?.delivery === 'not_sent') {
-    await conversationStore.settle(conv.id, turn.runId, { status: 'not_sent', reason: orchRun.outcome?.omissionReason ?? 'cancelled' }, [])
-    return 'written'
-  }
-  await conversationStore.settle(conv.id, turn.runId, {
-    status: 'unknown', reason: orchRun.outcome?.omissionReason ?? 'host_restarted'
-  }, [])
   return 'written'
 }
 

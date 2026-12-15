@@ -77,6 +77,10 @@ export interface ResolvedNativeSession {
   /** The App key that owns the conversation, after folding in the rows older runs were recorded under. */
   sessionKey: string
   provider: string
+  /** The binding's Agent Profile, normalized to '' — part of the handoff cursor key. */
+  profile: string
+  /** The binding's working directory, normalized to '' — part of the handoff cursor key. */
+  cwd: string
   nativeSessionId: string
 }
 
@@ -112,14 +116,28 @@ export function resolveConversationNativeSession(
   const sessionKey = conversation?.sessionKey ?? run.sessionKey
   for (const candidate of candidates) {
     const bound = readBoundNativeSession(sink.handle.db, candidate)
-    if (bound) return { sessionKey, provider: run.provider ?? bound.provider, nativeSessionId: bound.nativeSessionId }
+    if (bound) {
+      return {
+        sessionKey,
+        provider: run.provider ?? bound.provider,
+        profile: bound.profile,
+        cwd: bound.cwd,
+        nativeSessionId: bound.nativeSessionId
+      }
+    }
   }
   // Only a database predating the binding backfill still has an identity in the catalog alone.
   for (const candidate of candidates) {
     const session = sink.getSession(candidate)
     const nativeSessionId = session?.catalog?.nativeSessionId
     if (nativeSessionId) {
-      return { sessionKey, provider: run.provider ?? session?.provider ?? 'legacy_unknown', nativeSessionId }
+      return {
+        sessionKey,
+        provider: run.provider ?? session?.provider ?? 'legacy_unknown',
+        profile: session?.profile ?? '',
+        cwd: session?.cwd ?? '',
+        nativeSessionId
+      }
     }
   }
   return undefined

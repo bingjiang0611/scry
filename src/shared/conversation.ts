@@ -128,6 +128,13 @@ export function visibleConversationTurns(conversation: Pick<Conversation, 'turns
   return conversation.turns.filter((turn) => turn.discardedAt === undefined)
 }
 
+export function unarchivedAcceptedTurns(conversation: Pick<Conversation, 'turns'>, beforeOrdinal?: number): number[] {
+  return visibleConversationTurns(conversation)
+    .filter((turn) => turn.origin === 'dispatch' && turn.delivery.status === 'accepted' && turn.archive === undefined &&
+      (beforeOrdinal === undefined || turn.ordinal < beforeOrdinal))
+    .map((turn) => turn.ordinal)
+}
+
 export interface ConversationDeletionResult extends Omit<DeleteSessionResult, 'deleted'> {
   deleted: string[]
   failed: Array<DeleteSessionResult['failed'][number] & { reason?: DeleteSessionResult['reason'] }>

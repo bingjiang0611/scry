@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { historicalInputBytes, historicalInputPrefix } from './providers/historical-input'
+import { classifyTurnDelivery } from './conversation-delivery-verdict'
 import { openConversationHistoryReader } from './conversation-history-reader'
 import { providerAttachmentPrompt } from './attachment-store'
 import type { ConversationDelivery, ConversationTarget } from '../shared/conversation'
@@ -132,29 +133,41 @@ export async function sendConversationMessage(
   let reader: Awaited<ReturnType<typeof openConversationHistoryReader>> | undefined
   let inputPrepared = false
   const settle = async (terminal: ConversationTerminal): Promise<void> => {
+    const verdict = classifyTurnDelivery({
+      runLifecycle: terminal.status === 'completed' || terminal.status === 'failed' ? 'settled'
+        : terminal.status === 'cancelled' ? 'cancelled' : 'failed',
+      provenNotSent: terminal.receipt?.status === 'not_sent' || (!terminal.receipt && !dispatched),
+      ...(terminal.receipt ? { receipt: terminal.receipt } : {}),
+      archive: terminal.archive !== undefined,
+      nativeSessionId: terminal.receipt?.status === 'accepted'
+        ? terminal.receipt.nativeSessionId : begun.turn.resumeSessionId,
+      outcome: terminal.status,
+      reason: terminal.receipt?.status === 'unknown' ? terminal.receipt.reason
+        : terminal.failureReason ?? 'Provider 终态缺少可归属的接收回执或权威归档；不会自动重发'
+    })
+    // A receipt that names the input and an archive that proves the body get the strict hash checks;
+    // plan B still accepts a normal end without them, but records the missing body instead of
+    // pretending the text was read.
     if (terminal.receipt?.status === 'accepted' && terminal.archive) {
       if (terminal.receipt.contextHash !== (context?.contentHash ?? null)) throw new Error('Provider 回执的历史 hash 不匹配')
       if (terminal.receipt.textHash !== inputTextHash) throw new Error('Provider 回执的输入正文 hash 不匹配')
       if (begun.turn.resumeSessionId && terminal.receipt.nativeSessionId !== begun.turn.resumeSessionId) {
         throw new Error('Provider 回执的原生 session 与冻结目标不一致')
       }
+    }
+    if (verdict.status === 'accepted') {
       const delivery: ConversationDelivery = {
         status: 'accepted',
-        nativeSessionId: terminal.receipt.nativeSessionId,
+        nativeSessionId: verdict.nativeSessionId,
         outcome: terminal.status,
         nativeItems: terminal.finalItems
       }
       await deps.store.settle(request.conversationId, runId, delivery, terminal.finalItems, terminal.archive)
       return
     }
-    const notSent = terminal.receipt?.status === 'not_sent' || (!terminal.receipt && !dispatched)
-    const delivery: ConversationDelivery = notSent
-      ? { status: 'not_sent', reason: terminal.receipt?.status === 'not_sent'
-        ? terminal.receipt.reason
-        : terminal.failureReason ?? '在调用 Provider 前已停止，输入未投递' }
-      : { status: 'unknown', reason: terminal.receipt?.status === 'unknown'
-        ? terminal.receipt.reason
-        : 'Provider 终态缺少可归属的接收回执或权威归档；不会自动重发' }
+    const delivery: ConversationDelivery = verdict.status === 'not_sent'
+      ? { status: 'not_sent', reason: verdict.reason }
+      : { status: 'unknown', reason: verdict.status === 'unknown' ? verdict.reason : 'Provider 终态尚未收敛' }
     await deps.store.settle(request.conversationId, runId, delivery, [], terminal.archive)
   }
   /** C4: one retry, and only for a resume the classifier names, so the same message is never sent twice. */
