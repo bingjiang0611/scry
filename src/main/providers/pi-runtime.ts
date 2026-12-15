@@ -1,5 +1,5 @@
 import { accessSync, constants, createReadStream, readFileSync, realpathSync, statSync } from 'node:fs'
-import { access as accessAsync, lstat, readFile as readFileAsync, realpath as realpathAsync, stat as statAsync } from 'node:fs/promises'
+import { access as accessAsync, lstat, readdir, readFile as readFileAsync, realpath as realpathAsync, stat as statAsync } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
@@ -109,43 +109,79 @@ async function piPackageIdentity(executable: string, expectedName: string): Prom
   }
 }
 
-const ROTOM_HANDOFF_RESOURCES = ['bin/rotom-launcher', 'runtime/launch-runtime.mjs', 'runtime/verify-pi-runtime.mjs', 'runtime/resolve-installed-pi.mjs', 'runtime/product-config.mjs']
+const ROTOM_MIN_VERSION = [0, 1, 25] as const
+const ROTOM_MAX_RUNTIME_SCRIPTS = 64
+const ROTOM_RUNTIME_SCRIPT_RE = /\.(?:[cm]?js|ts)$/
 export const isRotomLauncher = (profile: PiAgentProfile): boolean => ['rotom', 'rotom-launcher'].includes(basename(profile.executable))
-// Reviewed public delegation and product launcher contracts from Rotom 0.1.25.
-// A changed shell launcher needs a new contract review, not marker-based trust.
-const ROTOM_PUBLIC_ENTRY_HASH = 'c9f1dd3df66d995540c006e8f8cd930ab7bb9a8f0741aaf71e44c1bd56f15e80'
-// 0.1.26 ships 89c5d505…; 0.1.27 adds one guard to that same launcher (the argument scan stops
-// at `--`, so a literal `--trace` after it is passed through instead of rejected): still the same
-// product launcher that hands off to runtime/launch-runtime.mjs, no new spawn, download or env read.
-const ROTOM_PRODUCT_LAUNCHER_HASHES = [
-  '89c5d505468726df13ebc87232b56e3d506a5c1c1d2cd989bc122d7e0bcb8bcd',
-  '23b0a67e84c1a90646a4e3a6907faeeb3af4129a06aa960c178f33b8316b4487'
-] as const
 
-async function verifyRotomLauncher(profile: PiAgentProfile): Promise<PiPackageIdentity> {
+function parseSemverCore(raw: string): readonly [number, number, number] | undefined {
+  const match = raw.trim().match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/)
+  if (!match) return undefined
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function semverAtLeast(version: string, min: readonly [number, number, number]): boolean {
+  const parsed = parseSemverCore(version)
+  if (!parsed) return false
+  for (let i = 0; i < 3; i++) {
+    if (parsed[i] !== min[i]) return parsed[i] > min[i]
+  }
+  return true
+}
+
+async function verifyRegularPackageFile(root: string, relativePath: string, requireExecutable = false): Promise<void> {
+  const resource = join(root, relativePath)
+  const info = await lstat(resource)
+  if (!info.isFile() || info.isSymbolicLink() || await realpathAsync(resource) !== resource) {
+    throw new Error(`Rotom runtime resource contract 无效：${relativePath}`)
+  }
+  if (requireExecutable) await accessAsync(resource, constants.X_OK)
+}
+
+// Verify package identity, minimum version and non-symlink layout rather than pinning launcher
+// SHA-256 hashes in source: upstream Rotom releases evolve independently, while every launcher
+// and runtime script digest is still hashed into piContinuationKey so upgrades never reuse a
+// stale session or warm-pool identity.
+async function verifyRotomLauncher(profile: PiAgentProfile): Promise<{ launcher: PiPackageIdentity; resources: string[] }> {
   const launcher = await piPackageIdentity(profile.executable, '@bingjiang0611/rotom')
   if (!launcher || !['rotom', 'rotom-launcher'].some(name => launcher.executable === resolve(launcher.root, 'bin', name))) {
     throw new Error('Rotom launcher 不是已验证的产品 launcher')
   }
+  if (!semverAtLeast(launcher.version, ROTOM_MIN_VERSION)) {
+    throw new Error(`Rotom 版本不受支持（${launcher.version}），至少需要 ${ROTOM_MIN_VERSION.join('.')}`)
+  }
+  const resources: string[] = []
   try {
     const manifest = JSON.parse(await readFileAsync(join(launcher.root, 'package.json'), 'utf8')) as { bin?: { rotom?: unknown } }
     if (manifest.bin?.rotom !== 'bin/rotom') throw new Error('Rotom package bin contract 无效')
-    if (basename(launcher.executable) === 'rotom' && await fileDigest(launcher.executable) !== ROTOM_PUBLIC_ENTRY_HASH) {
-      throw new Error('Rotom public entry contract 未验证')
+    const entryRelativePath = join('bin', basename(launcher.executable))
+    await verifyRegularPackageFile(launcher.root, entryRelativePath, true)
+    const productLauncherPath = join(launcher.root, 'bin/rotom-launcher')
+    const productLauncherExists = await lstat(productLauncherPath).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false
+      throw error
+    })
+    if (productLauncherExists) {
+      await verifyRegularPackageFile(launcher.root, 'bin/rotom-launcher', true)
+      resources.push('bin/rotom-launcher')
     }
-    const launcherDigest = await fileDigest(join(launcher.root, 'bin/rotom-launcher'))
-    if (!ROTOM_PRODUCT_LAUNCHER_HASHES.some(digest => digest === launcherDigest)) {
-      throw new Error('Rotom product launcher contract 未验证')
+    const runtimeDir = join(launcher.root, 'runtime')
+    const runtimeInfo = await lstat(runtimeDir)
+    if (!runtimeInfo.isDirectory() || runtimeInfo.isSymbolicLink() || await realpathAsync(runtimeDir) !== runtimeDir) {
+      throw new Error('Rotom runtime 目录 contract 无效')
     }
-    for (const relativePath of ROTOM_HANDOFF_RESOURCES) {
-      const resource = join(launcher.root, relativePath)
-      const info = await lstat(resource)
-      if (!info.isFile() || info.isSymbolicLink() || await realpathAsync(resource) !== resource) throw new Error('Rotom runtime resource contract 无效')
+    const entries = (await readdir(runtimeDir)).filter(name => ROTOM_RUNTIME_SCRIPT_RE.test(name)).sort()
+    if (entries.length === 0) throw new Error('Rotom runtime 缺少可执行脚本')
+    if (entries.length > ROTOM_MAX_RUNTIME_SCRIPTS) throw new Error('Rotom runtime 脚本数量超出可验证上限')
+    for (const name of entries) {
+      const relativePath = `runtime/${name}`
+      await verifyRegularPackageFile(launcher.root, relativePath)
+      resources.push(relativePath)
     }
   } catch (error) {
     throw new Error(`Rotom launcher contract 不可验证：${String((error as Error).message)}`)
   }
-  return launcher
+  return { launcher, resources }
 }
 
 async function bundledPiIdentity(root: string): Promise<PiPackageIdentity | undefined> {
@@ -181,8 +217,9 @@ async function nodeIdentity(env: Record<string, string>, rotom: boolean): Promis
   }
 }
 
-// Runtime binaries are large. Coalesce hashing and retain at most 32 stat-bound
+// Runtime binaries are large. Coalesce hashing and retain at most 64 stat-bound
 // digests; auth/config bytes are always read afresh at the input boundary.
+const PI_BINARY_DIGEST_CACHE_LIMIT = 64
 const piBinaryDigests = new Map<string, { stamp: string; digest: Promise<string> }>()
 export async function fileDigest(path: string): Promise<string> {
   const info = await lstat(path)
@@ -200,7 +237,7 @@ export async function fileDigest(path: string): Promise<string> {
     }
     return hash.digest('hex')
   })()
-  if (piBinaryDigests.size >= 32) piBinaryDigests.delete(piBinaryDigests.keys().next().value!)
+  if (piBinaryDigests.size >= PI_BINARY_DIGEST_CACHE_LIMIT) piBinaryDigests.delete(piBinaryDigests.keys().next().value!)
   piBinaryDigests.set(path, { stamp, digest })
   try { return await digest } catch (error) { piBinaryDigests.delete(path); throw error }
 }
@@ -212,8 +249,9 @@ export async function piContinuationKey(
   env: Record<string, string>
 ): Promise<string> {
   const rotom = isRotomLauncher(profile)
-  const launcher = rotom
-    ? await verifyRotomLauncher(profile)
+  const verifiedRotom = rotom ? await verifyRotomLauncher(profile) : undefined
+  const launcher = verifiedRotom
+    ? verifiedRotom.launcher
     : await piPackageIdentity(profile.executable, '@earendil-works/pi-coding-agent')
   if (!launcher) throw new Error('Pi launcher 不是已知且可验证的 Pi/Rotom runtime；接续身份不可用')
   const runtime = rotom
@@ -248,7 +286,9 @@ export async function piContinuationKey(
   if (!authHash && !env.OPENAI_API_KEY && !env.ANTHROPIC_API_KEY) {
     throw new Error('Pi 缺少可验证的 auth namespace 或认证环境身份；接续身份不可用')
   }
-  const resources = rotom ? await Promise.all(ROTOM_HANDOFF_RESOURCES.map(path => fileDigest(join(launcher.root, path)))) : []
+  const resources = verifiedRotom
+    ? await Promise.all(verifiedRotom.resources.map(async path => `${path}:${await fileDigest(join(launcher.root, path))}`))
+    : []
   const identity = [
     ...resources,
     'scry-pi-continuation-v2', profile.id, helperCwd,

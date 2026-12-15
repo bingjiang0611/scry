@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createPiAdapter, piContinuationKey, piRpcEnvironment } from './pi'
@@ -32,9 +32,65 @@ describe('Pi RPC Provider', () => {
           ROTOM_NODE: process.execPath, PI_AGENT_NODE: '/not-the-rotom-node', HTTPS_PROXY: 'http://127.0.0.1:1' })
         expect(env.ROTOM_NODE).toBe(process.execPath)
         expect(env.NODE_USE_ENV_PROXY).toBe('1')
-        await expect(piContinuationKey(profile, cwd, env)).rejects.toThrow(name === 'rotom' ? 'public entry contract 未验证' : 'product launcher contract 未验证')
+        await expect(piContinuationKey(profile, cwd, env)).rejects.toThrow('Rotom launcher contract 不可验证')
       }
       expect(existsSync(join(cwd, 'fixture-starts'))).toBe(false)
+    })
+  })
+
+  it('accepts upgraded Rotom launchers without hardcoded hashes, updates key on script edits, and rejects low versions or symlinks', async () => {
+    await withFixture(async (_profile, cwd) => {
+      const rotomRoot = join(cwd, 'rotom-pkg')
+      const bundledPiRoot = join(rotomRoot, 'runtime', 'pi', 'node_modules', '@earendil-works', 'pi-coding-agent')
+      mkdirSync(join(rotomRoot, 'bin'), { recursive: true })
+      mkdirSync(join(bundledPiRoot, 'dist', 'bundle'), { recursive: true })
+      mkdirSync(join(cwd, '.pi', 'agent'), { recursive: true })
+      writeFileSync(join(cwd, '.pi', 'agent', 'auth.json'), JSON.stringify({ openai: { type: 'api_key', key: 'synthetic-auth' } }))
+      const writePkg = (version: string) => writeFileSync(join(rotomRoot, 'package.json'),
+        JSON.stringify({ name: '@bingjiang0611/rotom', version, bin: { rotom: 'bin/rotom' } }))
+      writePkg('0.5.2')
+      writeFileSync(join(bundledPiRoot, 'package.json'),
+        JSON.stringify({ name: '@earendil-works/pi-coding-agent', version: '1.10.0-rotom.1', bin: { pi: 'dist/bundle/cli.js' } }))
+      const bundledCli = join(bundledPiRoot, 'dist', 'bundle', 'cli.js')
+      writeFileSync(bundledCli, '#!/bin/sh\nexit 0\n')
+      chmodSync(bundledCli, 0o755)
+      const entry = join(rotomRoot, 'bin', 'rotom')
+      const productLauncher = join(rotomRoot, 'bin', 'rotom-launcher')
+      writeFileSync(entry, '#!/bin/sh\nexec "$(dirname "$0")/rotom-launcher" "$@"\n')
+      writeFileSync(productLauncher, '#!/bin/sh\n# Rotom 0.5.2 launcher\nexit 0\n')
+      chmodSync(entry, 0o755)
+      chmodSync(productLauncher, 0o755)
+      const launchRuntime = join(rotomRoot, 'runtime', 'launch-runtime.mjs')
+      writeFileSync(launchRuntime, 'export const v = 1\n')
+
+      const baseEnv = { HOME: cwd, PATH: dirname(process.execPath), ROTOM_NODE: process.execPath }
+      const entryProfile = piProfileForExecutable(entry)
+      const launcherProfile = piProfileForExecutable(productLauncher)
+      const keyA = await piContinuationKey(entryProfile, cwd, baseEnv)
+      const keyLauncher = await piContinuationKey(launcherProfile, cwd, baseEnv)
+      expect(keyA).toMatch(/^pi:[0-9a-f]{64}$/)
+      expect(keyLauncher).toMatch(/^pi:[0-9a-f]{64}$/)
+      expect(await piContinuationKey(entryProfile, cwd, baseEnv)).toBe(keyA)
+
+      // Upgrading Rotom or modifying a launcher/runtime script changes the key rather than bricking sends.
+      writeFileSync(productLauncher, '#!/bin/sh\n# Rotom 0.6.0 launcher\nexit 0\n')
+      writePkg('0.6.0-beta.1')
+      const keyUpgraded = await piContinuationKey(entryProfile, cwd, baseEnv)
+      expect(keyUpgraded).not.toBe(keyA)
+
+      writeFileSync(launchRuntime, 'export const v = 2\n')
+      expect(await piContinuationKey(entryProfile, cwd, baseEnv)).not.toBe(keyUpgraded)
+
+      // Versions below the minimum supported floor are still rejected.
+      writePkg('0.1.24')
+      await expect(piContinuationKey(entryProfile, cwd, baseEnv)).rejects.toThrow('Rotom 版本不受支持')
+      writePkg('0.5.2')
+
+      // Symlinked runtime scripts escape package containment and must fail closed.
+      const outside = join(cwd, 'outside.mjs')
+      writeFileSync(outside, 'export const escaped = true\n')
+      symlinkSync(outside, join(rotomRoot, 'runtime', 'escaped.mjs'))
+      await expect(piContinuationKey(entryProfile, cwd, baseEnv)).rejects.toThrow('Rotom runtime resource contract 无效')
     })
   })
 
