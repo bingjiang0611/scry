@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { conversationFixtureArchivePath } from './conversation-ownership-smoke.mjs'
+import { clickConversationAction, openConversationContextMenu } from './conversation-row-actions.mjs'
 
 const json = JSON.stringify
 
@@ -9,17 +10,18 @@ const json = JSON.stringify
 export async function exerciseConversationManagement({ cdp, evaluate, fixture, id, click, button, key, wait, read, inputs, ledger, capture, captureNarrow }) {
   const original = ledger(fixture, id)
   const before = inputs(fixture)
-  await click('[aria-label="重命名统一对话"]')
+  await openConversationContextMenu({ cdp, evaluate, wait }, id)
+  await button('重命名')
   await wait(() => evaluate("document.activeElement === document.querySelector('.session-rename-dialog input')"), 'rename dialog autofocus')
   await cdp.send('Input.insertText', { text: 'Managed logical conversation' })
   assert.equal(await evaluate("document.querySelector('.session-rename-dialog input').value"), 'Managed logical conversation')
   await key('Enter', 'Enter', 13)
-  await wait(() => evaluate("!document.querySelector('.session-rename-dialog') && document.querySelector('.conversation-title')?.textContent === 'Managed logical conversation'"), 'renamed logical title')
-  await click('[aria-label="置顶统一对话"]')
+  await wait(() => evaluate(`!document.querySelector('.session-rename-dialog') && document.querySelector('.sidebar [data-conversation-id=${json(id)}] .sb-sesstext')?.textContent === 'Managed logical conversation'`), 'renamed logical title')
+  await clickConversationAction({ cdp, evaluate, wait, click }, id, 'pin')
   await wait(() => evaluate(`Boolean(document.querySelector('.sb-pinned [data-conversation-id="${id}"]'))`), 'logical conversation moves into global pins')
   await click('textarea[aria-label="描述任务"]')
   await cdp.send('Input.insertText', { text: 'draft retained across archival' })
-  await click('[aria-label="存档统一对话"]')
+  await clickConversationAction({ cdp, evaluate, wait, click }, id, 'archive')
   await wait(() => evaluate("Boolean(document.querySelector('.unified-conversation .send')?.disabled && document.querySelector('[aria-label=\"恢复统一对话\"]'))"), 'archived conversation cannot send')
   assert.equal(await evaluate(`Boolean(document.querySelector('.sb-pinned [data-conversation-id="${id}"]'))`), false)
   await wait(() => evaluate(`!document.querySelector('.sidebar [data-conversation-id="${id}"]')`), 'archived conversation leaves the sidebar while its open view remains usable')

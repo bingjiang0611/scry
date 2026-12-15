@@ -53,7 +53,7 @@ export async function exerciseUnifiedConversationContinuation(state) {
   const nativeFork = await exerciseConversationFork({ cdp, evaluate, fixture, click, button, wait, read, preview, settled, sendRequest, inputs, ledger, capture })
   await click(`.sidebar [data-conversation-id=${json(id)}]`)
   await wait(() => evaluate(`document.querySelector('.unified-conversation')?.dataset.conversationId===${json(id)}`), 'return from native fork fixture')
-  await wait(() => evaluate('document.querySelector(\'[aria-label="重命名统一对话"]\')?.disabled===false'), 'returned conversation finished loading')
+  await wait(() => evaluate('document.querySelector(\'.unified-conversation textarea[aria-label="描述任务"]\') != null'), 'returned conversation finished loading')
 
   const management = await exerciseConversationManagement({ cdp, evaluate, fixture, id, click, button, key, wait, read, inputs, ledger, capture, captureNarrow })
 

@@ -1,4 +1,5 @@
 import { json, sideChatDriver } from './side-chat-driving.mjs'
+import { clickConversationAction } from './conversation-row-actions.mjs'
 
 /** Enough completed turns for a real frozen prefix, well inside the readerless budget. */
 const PARENT_TURNS = 3
@@ -60,14 +61,11 @@ export async function exerciseSideChatSourceDeleted({ cdp, evaluate, check, ipcC
   check(parentRow >= 0, `the source is not listed in the sidebar: ${json(rows.map(row => row.text))}`)
   await clickAt(`[...document.querySelectorAll('.sb-sess')][${parentRow}]`)
   await wait(`document.querySelector('#main-pane .chat-body') != null`)
-  // The management actions are disabled until this conversation's own page is loaded; a
-  // click on a disabled button would silently do nothing, so wait for the real enable.
-  await wait(`(() => { const button = document.querySelector('#main-pane [aria-label="存档统一对话"]'); return button != null && button.disabled === false })()`, 30000)
+  // Management lives on the sidebar row now; wait until the row itself is interactive.
+  await wait(`document.querySelector('#main-pane .unified-conversation .composer') != null`, 30000)
   await idle()
-  await click('#main-pane .conversation-options > summary')
-  await wait(`document.querySelector('#main-pane [aria-label="存档统一对话"]') != null`)
   const beforeDelete = counts()
-  await click('#main-pane [aria-label="存档统一对话"]')
+  await clickConversationAction({ cdp, evaluate, wait, click }, parentId, 'archive')
   await wait(`document.querySelector('#main-pane [aria-label="删除统一对话"]') != null`, 15000)
   await click('#main-pane [aria-label="删除统一对话"]')
   await wait(`document.querySelector('.unified-delete') != null`, 15000)

@@ -16,6 +16,9 @@ export interface AppSidebarActionsContext {
   togglePinSession: (...args: Parameters<ReturnType<typeof import('./app-session-actions').createSessionActions>['togglePinSession']>) => Promise<void>
   archiveSession: (...args: Parameters<ReturnType<typeof import('./app-session-actions').createSessionActions>['archiveSession']>) => Promise<void>
   renameSession: (...args: Parameters<ReturnType<typeof import('./app-session-actions').createSessionActions>['renameSession']>) => Promise<void>
+  togglePinConversation: (conversation: import('@shared/conversation-api').ConversationSummary) => Promise<void>
+  archiveConversation: (conversation: import('@shared/conversation-api').ConversationSummary) => Promise<void>
+  renameConversation: (conversation: import('@shared/conversation-api').ConversationSummary, title: string) => Promise<void>
   newConversationInProject: (cwd: string) => Promise<void>
   pickConversation: (conversation: import('@shared/conversation-api').ConversationSummary) => void
   toggleProjectPin: (project: ProjectMeta) => Promise<void>
@@ -31,7 +34,8 @@ export interface AppSidebarActionsContext {
 
 export function useAppSidebarActions(context: AppSidebarActionsContext) {
   const { startNewConversation, openRemoteLocation, remoteQueueStore, view, remoteTarget, remoteAdoptedSession, pickSession,
-    togglePinSession, archiveSession, renameSession, newConversationInProject, pickConversation, toggleProjectPin, renameProject,
+    togglePinSession, archiveSession, renameSession, togglePinConversation, archiveConversation, renameConversation,
+    newConversationInProject, pickConversation, toggleProjectPin, renameProject,
     removeProject, undoArchive, changeView, openSkills, openMcp, openMetaPrompts, setSettingsTab } = context
 
   const sidebarActions = {
@@ -52,6 +56,9 @@ export function useAppSidebarActions(context: AppSidebarActionsContext) {
     onTogglePin: useEventCallback(togglePinSession),
     onArchive: useEventCallback(archiveSession),
     onRenameSession: useEventCallback(renameSession),
+    onTogglePinConversation: useEventCallback(togglePinConversation),
+    onArchiveConversation: useEventCallback(archiveConversation),
+    onRenameConversation: useEventCallback(renameConversation),
     onNewProjectChat: useEventCallback(newConversationInProject),
     onPickConversation: useEventCallback(pickConversation),
     onToggleProjectPin: useEventCallback(toggleProjectPin),
