@@ -140,6 +140,6 @@ export function AgentsSurface({ turns, busy, collaboration }: { turns: Turn[]; b
   if (!collaboration?.tree && !collaboration?.error) return roster
   return <div className="agents-workbench">
     <CollaborationTree controls={collaboration} />
-    {rows.length > 0 && roster}
+    {(!collaboration.tree || rows.length > 0) && roster}
   </div>
 }

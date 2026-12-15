@@ -35,6 +35,13 @@ describe('协作看板', () => {
     expect(renderToStaticMarkup(<CollaborationEntry controls={controls} />)).toContain('返回主会话')
   })
 
+  it('协作读取失败不替换原有子 Agent 面板', () => {
+    const offline = { ...controls, tree: undefined, error: '后台服务不可用' }
+    const html = renderToStaticMarkup(<AgentsSurface turns={[]} busy={false} collaboration={offline} />)
+    expect(html).toContain('后台服务不可用')
+    expect(html).toContain('尚未观测到')
+  })
+
   it('没有可停止任务时隐藏停止操作，主会话没有返回按钮', () => {
     const idle = { ...controls, current: 'a', tree: { ...controls.tree!, pending: 0 } }
     expect(renderToStaticMarkup(<CollaborationTree controls={idle} />)).not.toContain('停止协作')

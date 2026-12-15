@@ -55,7 +55,8 @@ export function useSessionCollaboration({ owner, runId, pickConversation, pickSe
       } catch (error) {
         if (ticket !== sequence) return
         setSnapshot(undefined)
-        setFailure({ key, message: ipcErrorMessage(error) })
+        const message = ipcErrorMessage(error)
+        setFailure(!owner && message === 'session_not_found' ? undefined : { key, message })
       }
     }
     const unsubscribe = window.scry.onDataUpdated?.(event => {
