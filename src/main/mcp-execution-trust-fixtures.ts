@@ -11,8 +11,4 @@ export function fixture(): { root: string; homeDir: string; cwd: string } {
   return { root, homeDir, cwd }
 }
 
-export function displayWidth(value: string): number {
-  return [...value].reduce((width, char) => width + (char.codePointAt(0)! > 0x7f ? 2 : 1), 0)
-}
-
 export { chmodSync, realpathSync, rmSync, writeFileSync, join }
