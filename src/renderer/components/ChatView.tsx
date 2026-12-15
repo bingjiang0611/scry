@@ -23,7 +23,6 @@ const EMPTY_QUEUE: readonly RemoteQueuedPrompt[] = []
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 export type { ChatViewProps } from './chat-view/types'
-import { SessionMessagingHeaderContainer } from './SessionMessagingHeaderContainer'
 export { ChatTranscriptTurns } from './chat-view/transcript'
 
 export { imageFilesFromClipboardData, filterSlashCommands, formatElapsedMs, composerPromptHistory, navigateComposerHistory, composerEnterConfirmsIme } from './chat-view/composer-utils'
@@ -67,10 +66,6 @@ export function ChatView(props: ChatViewProps) {
   } = props
   const remote = remoteHost != null
   const ownerReady = !sessionLoading && !sessionCacheVisible
-  const latest = turns.at(-1)
-  const messaging = !remote && ownerReady && (historyWindow?.projectionKey
-    ? <SessionMessagingHeaderContainer sessionKey={historyWindow.projectionKey} />
-    : latest && !latest.pendingStart && <SessionMessagingHeaderContainer runId={latest.runId} />)
   const workspaceName = cwd?.split('/').filter(Boolean).at(-1) ?? null
   const displayedTurns = !sessionLoading || sessionCacheVisible ? turns : NO_TURNS
   const hasPendingTurnForSetup = Boolean(workspaceSetup && displayedTurns.some(turn => turn.pendingStart))
@@ -115,7 +110,6 @@ export function ChatView(props: ChatViewProps) {
                 picture={<EmptyStateArtwork scene="conversation" />} />
   return (
     <>
-      {messaging}
       <WorkspaceFileLinkProvider workspaces={workspaceRoots} onOpen={onOpenFile}>
         <div className="body chat-body" data-screen-label="对话 · 真实 Turn transcript">
           <div className="chat chat-transcript" ref={scrollRef} tabIndex={-1} aria-label="执行时间线" aria-busy={transcriptLoading && !sessionCacheVisible} data-history-autoload="scroll" data-history-source={sessionCacheVisible ? 'preview' : 'authoritative'}>

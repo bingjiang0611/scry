@@ -1,5 +1,7 @@
 import type { AgentSteerResult } from '../shared/runtime'
-import type { AgentPermissionMode } from '../shared/runtime-types'
+import { isTerminalRunLifecycle } from '../host-runtime/orchestration/run-transitions'
+import { randomUUID } from 'node:crypto'
+import { isPermissionModeWithin, type AgentPermissionMode } from '../shared/runtime-types'
 import type { SessionMessageErrorCode, SessionMessageRequest, SessionMessageResult } from '../shared/session-messaging'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { dispatchMessage, nextHop } from '../host-runtime/orchestration/dispatch-mode'
@@ -8,7 +10,7 @@ import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import type { OrchestrationCommand } from '../host-runtime/orchestration/orchestrator-commands'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import { SESSION_MESSAGING_LIMITS, SESSION_MESSAGING_LIMIT_WINDOWS_MS } from '../shared/session-messaging-limits'
-import { messagingEnabled, requestMessage, submitCommand } from './message-approval'
+import { messagingEnabled, submitCommand } from './message-approval'
 import { workspaceKeyForCwd } from './workspace-key'
 
 export interface SessionMessagingDeps {
@@ -99,24 +101,48 @@ export async function sendSessionMessage(
   if (!messagingEnabled(deps.sink, caller.sessionKey) || !messagingEnabled(deps.sink, target.sessionKey)) {
     return { status: 'rejected', code: 'target_not_allowed', message: '会话消息已关闭' }
   }
-  const prior = db.prepare('SELECT request_id,target,status,expires_at FROM orch_p_message_request WHERE caller=? AND client_id=?')
-    .get(caller.sessionKey, request.clientRequestId) as { request_id: string; target: string; status: string; expires_at: number } | undefined
-  if (prior) {
-    if (prior.target === target.sessionKey && prior.status === 'awaiting_approval' && prior.expires_at > at) {
-      return { status: 'awaiting_approval', requestId: prior.request_id }
-    }
+  if (db.prepare('SELECT 1 FROM orch_p_message_request WHERE caller=? AND client_id=?').get(caller.sessionKey, request.clientRequestId)) {
     return { status: 'rejected', code: 'duplicate_client_request_id', message: '该 clientRequestId 已使用' }
   }
-  const gate = deliveryGate(deps, caller, request, callerSession?.cwd ?? null, at)
-  if (gate?.status === 'rejected' && gate.code === 'target_not_allowed' &&
-      !db.prepare(`SELECT 1 FROM orch_p_session_message_grant WHERE caller_session_key=? AND target_session_key=?
-        AND block_requests=1`).get(caller.sessionKey, target.sessionKey)) {
-    return requestMessage(deps.sink, caller, request, at, targetMode)
+  const source = deps.sink.getRun(caller.runId)
+  if (!source || isTerminalRunLifecycle(source.lifecycle) || source.sessionKey !== caller.sessionKey || active !== caller.runId || callerSession?.archivedAt !== null ||
+      caller.sessionKey === target.sessionKey || target.archivedAt !== null) {
+    return { status: 'rejected', code: 'target_not_allowed', message: '会话不可用' }
   }
+  const workspace = workspaceKey(deps, callerSession.cwd)
+  if (!workspace) return { status: 'rejected', code: 'invalid_request', message: '发起会话没有工作区' }
+  if (workspace !== workspaceKey(deps, target.cwd)) {
+    return { status: 'rejected', code: 'target_workspace_mismatch', message: '目标会话不在同一工作区' }
+  }
+  const live = target.activeRunId ? deps.sink.getRun(target.activeRunId) : null
+  if (target.activeRunId && (!live || live.sessionKey !== target.sessionKey)) {
+    return { status: 'rejected', code: 'target_not_allowed', message: '无法确认目标会话权限' }
+  }
+  if (crossProvider && live?.permissionMode && live.permissionMode !== 'default') {
+    return { status: 'rejected', code: 'cross_provider_permission_unsupported', message: '跨 Provider 发消息只能使用最低权限档位' }
+  }
+  const tier = source.permissionMode ?? 'default'
+  if (!isPermissionModeWithin(tier, targetMode) || (live && !isPermissionModeWithin(tier, live.permissionMode ?? 'default'))) {
+    return { status: 'rejected', code: 'permission_wider_than_caller', message: '目标权限高于发起方' }
+  }
+  const gate = deliveryGate(deps, caller, request, workspace, at)
   if (gate) return gate
+  if (!deliveryGateReads(deps.sink.handle).findActiveGrant(caller.sessionKey, target.sessionKey)) {
+    if (db.prepare(`SELECT 1 FROM orch_p_session_message_grant WHERE caller_session_key=? AND target_session_key=?
+      AND block_requests=1`).get(caller.sessionKey, target.sessionKey)) {
+      return { status: 'rejected', code: 'target_not_allowed', message: '此会话对已撤销授权' }
+    }
+    const id = 'auto:' + randomUUID()
+    const payload = { grantId: 'grant:' + id, callerSessionKey: caller.sessionKey, targetSessionKey: target.sessionKey, source: 'auto' as const }
+    const grant = deps.sink.execute({
+      type: 'session_message.grant', actor: 'system', scope: 'system', at, commandId: id,
+      payload, payloadSha256: sha256Hex(canonicalJson(payload))
+    })
+    if (grant.kind !== 'accepted') return { status: 'rejected', code: 'target_not_allowed', message: '自动授权失败' }
+  }
   // W32-C: every hop reports the grant that admitted it, resolved now — never the caller's echo.
-  const hopGrantId =
-    deliveryGateReads(deps.sink.handle).findActiveGrant(caller.sessionKey, request.targetSessionKey)?.grantId ?? ''
+  const hopGrantId = deliveryGateReads(deps.sink.handle).findActiveGrant(caller.sessionKey, target.sessionKey)?.grantId
+  if (!hopGrantId) return { status: 'rejected', code: 'target_not_allowed', message: '会话授权不可用' }
 
   let result
   try {
@@ -135,9 +161,9 @@ export async function sendSessionMessage(
           permissionMode: targetMode,
           request,
           target: { provider: target.provider, profile: target.profile, cwd: target.cwd },
-          targetWorkspaceKey: workspaceKey(deps, target.cwd),
-          callerWorkspaceKey: workspaceKey(deps, callerSession?.cwd ?? null),
-          grantId: deliveryGateReads(deps.sink.handle).findActiveGrant(caller.sessionKey, request.targetSessionKey)?.grantId ?? '',
+          targetWorkspaceKey: workspace,
+          callerWorkspaceKey: workspace,
+          grantId: hopGrantId,
           at
         })
         const claimed = { ...command, payload: { ...command.payload, claimMode } }
@@ -163,14 +189,14 @@ export async function sendSessionMessage(
       const message = 'message' in steer && typeof steer.message === 'string' ? steer.message : '插话未送达'
       if (steer.status === 'unknown') {
         // It may already be in the turn. Recording it is what stops a retry from delivering twice.
-        recordSteerDelivery(deps, caller, request, target.activeRunId ?? caller.runId, workspaceKey(deps, callerSession?.cwd ?? null), at)
+        recordSteerDelivery(deps, caller, request, target.activeRunId ?? caller.runId, workspace, at, 'unknown')
       }
       return { status: 'rejected', code: 'orchestration_unavailable', message }
     }
     // A `restarted` steer waits for the next turn: the text is queued, not in the live turn.
     const delivery = steer.status === 'restarted' ? 'restarted' : 'steered'
     const runId = target.activeRunId ?? caller.runId
-    const recorded = recordSteerDelivery(deps, caller, request, runId, workspaceKey(deps, callerSession?.cwd ?? null), at)
+    const recorded = recordSteerDelivery(deps, caller, request, runId, workspace, at, delivery)
     if ('status' in recorded) return recorded
     const seq = recorded.seq
     return {
@@ -221,29 +247,13 @@ function deliveryGate(
   deps: SessionMessagingDeps,
   caller: AgentCallerIdentity,
   request: SessionMessageRequest,
-  callerCwd: string | null,
+  workspaceKey: string,
   at: number
 ): SessionMessageResult | null {
   const reads = deliveryGateReads(deps.sink.handle)
-  // W32-C: the pair's grant at send time is the only authority; the caller's carried value is not read.
-  const grant = reads.findActiveGrant(caller.sessionKey, request.targetSessionKey)
-  if (
-    !grant ||
-    grant.revokedAt !== null ||
-    // W32-C: the pair decides, not the value the caller carried. A run keeps the grant that
-    // admitted it as provenance, but the pair's active grant is what authorises this send now.
-    grant.callerSessionKey !== caller.sessionKey ||
-    grant.targetSessionKey !== request.targetSessionKey
-  ) {
-    return { status: 'rejected', code: 'target_not_allowed', message: '没有到目标会话的有效授权' }
-  }
   const hop = nextHop(caller.hop)
   if (hop > SESSION_MESSAGING_LIMITS.maxHop) {
     return { status: 'rejected', code: 'hop_limit_exceeded', message: `跳数 ${hop} 超过上限 ${SESSION_MESSAGING_LIMITS.maxHop}` }
-  }
-  const workspaceKey = workspaceKeyValue(deps, callerCwd)
-  if (!workspaceKey) {
-    return { status: 'rejected', code: 'invalid_request', message: '发起会话没有工作区，无法判定同工作区' }
   }
   const counters = [
     {
@@ -269,10 +279,6 @@ function deliveryGate(
   return null
 }
 
-function workspaceKeyValue(deps: SessionMessagingDeps, cwd: string | null): string {
-  return (deps.workspaceKeyFor ?? workspaceKeyForCwd)(cwd)
-}
-
 /** The steered delivery's ceiling rows: one command, so the counters the gate read are the ones charged. */
 function recordSteerDelivery(
   deps: SessionMessagingDeps,
@@ -280,9 +286,10 @@ function recordSteerDelivery(
   request: SessionMessageRequest,
   runId: string,
   callerWorkspaceKey: string,
-  at: number
+  at: number,
+  delivery: 'steered' | 'restarted' | 'unknown'
 ): { seq: number } | SessionMessageResult {
-  const payload = { runId, targetSessionKey: request.targetSessionKey, hop: nextHop(caller.hop) }
+  const payload = { runId, delivery, targetSessionKey: request.targetSessionKey, hop: nextHop(caller.hop) }
   const hopGrantId =
     deliveryGateReads(deps.sink.handle).findActiveGrant(caller.sessionKey, request.targetSessionKey)?.grantId ?? ''
   const decision = deps.sink.execute({

@@ -8,6 +8,7 @@ import { SESSION_MESSAGING_LIMITS } from '../../shared/session-messaging-limits'
 import { startMcpBaseServer, type McpBaseServer } from './base-server'
 import { createSessionCredentialRegistry } from './session-credential-registry'
 import { resolveAgentCaller } from './agent-caller'
+import { sessionCollaboration } from '../session-collaboration'
 import { sendSessionMessage } from '../session-messaging'
 import { createCapabilitiesToolGroup } from './groups/capabilities'
 import { createSessionToolGroup } from './groups/session'
@@ -180,5 +181,11 @@ describe('the hop chain survives the projection', () => {
     }
     const hops = seen.map((row) => row.hop)
     expect(hops.slice(0, SESSION_MESSAGING_LIMITS.maxHop)).toEqual([1, 2, 3])
+    expect(sessionCollaboration(sink, SESSIONS.b)?.collaboration).toMatchObject({
+      rootId: 'run-a0', pending: 1, members: [
+        { sessionKey: SESSIONS.a, parentKey: null },
+        { sessionKey: SESSIONS.b, parentKey: SESSIONS.a, task: 'hop 3' }
+      ]
+    })
   })
 })

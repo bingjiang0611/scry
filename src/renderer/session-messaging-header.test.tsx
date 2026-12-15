@@ -1,61 +1,43 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { renderWelcome } from './components/render-tests/shared'
-import { SessionMessagingHeader } from './components/SessionMessagingHeader'
-import { SessionMessagingHeaderContainer } from './components/SessionMessagingHeaderContainer'
-import { SESSION_MESSAGING_COPY as COPY } from './constants/session-messaging-copy'
+import { CollaborationEntry, CollaborationTree } from './components/CollaborationTree'
+import { AgentsSurface } from './components/AgentsSurface'
+import type { CollaborationControls } from './hooks/useSessionCollaboration'
 
-/**
- * The container loads its grants in an effect, which a static render does not run. What it proves
- * is that the header (toggle, stop-all, hint) reaches the page with the copy the user sees; the
- * click-through is verified in the dev App. The interaction itself is covered by the daemon
- * channels' own tests and the preload namespace's channel names being literal.
- */
-describe('session messaging header container', () => {
-  it('offers confirmation on a new local turn before a history page exists, not on a stale cached page', () => {
-    const turns = [{ runId: 'app-x', userText: 'send', done: true, items: [] }]
-    expect(renderWelcome({ turns })).toContain(COPY.header.toggle)
-    expect(renderWelcome({ turns, sessionCacheVisible: true })).not.toContain(COPY.header.toggle)
-    expect(renderWelcome({ turns, sessionLoading: true })).not.toContain(COPY.header.toggle)
-    expect(renderWelcome()).not.toContain(COPY.header.toggle)
+const controls: CollaborationControls = {
+  current: 'b', showAgents: vi.fn(), open: vi.fn(), stop: vi.fn(), stopping: false, error: undefined,
+  tree: { rootId: 'r', pending: 1, members: [
+    { sessionKey: 'a', parentKey: null, title: '主任务', provider: 'pi', status: 'running', at: 1, task: null,
+      target: { kind: 'conversation', conversationId: 'a' } },
+    { sessionKey: 'b', parentKey: 'a', title: '排查', provider: 'codex', status: 'queued', at: 2, task: '复现错误',
+      target: { kind: 'native', cwd: '/work', sessionId: 'native-b' } },
+    { sessionKey: 'c', parentKey: 'b', title: '验证', provider: 'claude', status: 'unknown', at: 3, task: null, target: null }
+  ] }
+}
+
+describe('协作看板', () => {
+  it('单人会话没有开关、授权弹窗或停用的停止按钮', () => {
+    const idle = { ...controls, tree: undefined }
+    expect(renderToStaticMarkup(<CollaborationEntry controls={idle} />)).toBe('')
+    expect(renderToStaticMarkup(<CollaborationTree controls={idle} />)).toBe('')
   })
 
-  it('renders the cross-session switch and the stop-all action for a session', () => {
-    const html = renderToStaticMarkup(<SessionMessagingHeaderContainer sessionKey="sess-a" />)
-    expect(html).toContain(COPY.header.toggle)
-    expect(html).toContain(COPY.header.stopAll)
-    expect(html).toContain('role="switch"')
+  it('按派发关系展示，标明当前页和不可跳转的会话，不推断完成', () => {
+    const html = renderToStaticMarkup(<AgentsSurface turns={[]} busy collaboration={controls} />)
+    expect(html).toContain('2 个协作会话')
+    expect(html).toContain('停止协作')
+    expect(html).toContain('复现错误')
+    expect(html).toMatch(/主任务[\s\S]*<ul><li>[\s\S]*aria-current="page"[\s\S]*排查[\s\S]*<ul><li>[\s\S]*验证/)
+    expect(html).toContain('状态未知')
+    expect(html).toContain('无法打开此会话')
+    expect(html).not.toContain('已完成')
+    expect(html).not.toContain('尚未观测到')
+    expect(renderToStaticMarkup(<CollaborationEntry controls={controls} />)).toContain('返回主会话')
   })
 
-  it('does not claim a stop that was never issued', () => {
-    // Nothing was stopped yet: the header must describe what a stop would do, not report one.
-    const html = renderToStaticMarkup(
-      <SessionMessagingHeader model={{ enabled: true, pending: 2 }} stopping={false} onToggle={() => {}} onStopAll={() => {}} />
-    )
-    expect(html).toContain(COPY.header.stopAllHint(2))
-    expect(html).not.toContain(COPY.header.stopped)
-  })
-
-  it('reports the stop only after it was requested', () => {
-    const html = renderToStaticMarkup(
-      <SessionMessagingHeader
-        model={{ enabled: true, pending: 2, stopRequested: true }}
-        stopping={false}
-        onToggle={() => {}}
-        onStopAll={() => {}}
-      />
-    )
-    expect(html).toContain(COPY.header.stopped)
-  })
-
-  it('does not claim the switch is on before the daemon has answered', () => {
-    const html = renderToStaticMarkup(<SessionMessagingHeaderContainer sessionKey="sess-a" />)
-    expect(html).toContain('aria-checked="false"')
-    expect(html).not.toContain('aria-checked="true"')
-  })
-
-  it('does not render a grant list before the first read answers', () => {
-    const html = renderToStaticMarkup(<SessionMessagingHeaderContainer sessionKey="sess-a" />)
-    expect(html).not.toContain(COPY.grants.title)
+  it('没有可停止任务时隐藏停止操作，主会话没有返回按钮', () => {
+    const idle = { ...controls, current: 'a', tree: { ...controls.tree!, pending: 0 } }
+    expect(renderToStaticMarkup(<CollaborationTree controls={idle} />)).not.toContain('停止协作')
+    expect(renderToStaticMarkup(<CollaborationEntry controls={idle} />)).not.toContain('返回主会话')
   })
 })

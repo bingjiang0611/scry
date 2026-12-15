@@ -8,7 +8,7 @@
       "op": "sessionMessaging",
       "method": "grants",
       "path": "compose",
-      "why": "跨会话消息的授权列表（W32-C §8）：grant 只存在于 daemon 的编排库，main 没有第二份状态"
+      "why": "由 daemon 根据实际投递和运行记录读取协作树及授权列表"
     },
     {
       "channel": "sessionMessaging:grantDecision",
@@ -16,7 +16,7 @@
       "op": "sessionMessaging",
       "method": "grantDecision",
       "path": "compose",
-      "why": "首次发消息的授权窗（W32-C §8）：三个选项落成一条 grant 命令，只有用户能写"
+      "why": "兼容升级前的待确认请求；新消息由宿主自动准入"
     },
     {
       "channel": "sessionMessaging:revoke",
@@ -32,7 +32,7 @@
       "op": "sessionMessaging",
       "method": "setEnabled",
       "path": "compose",
-      "why": "会话头部「跨会话消息」开关（W32-C §8）：关闭时撤销该会话的 grant 与凭据"
+      "why": "停用会话消息时撤销该会话的 grant 与凭据"
     },
     {
       "channel": "sessionMessaging:stopAll",
@@ -40,7 +40,7 @@
       "op": "sessionMessaging",
       "method": "stopAll",
       "path": "controls",
-      "why": "会话头部「停止全部」（W32-C §8）：一条 session.stop_subtasks 命令，停掉该会话的 agent 子任务"
+      "why": "Agents 看板按根运行停止协作子任务；未指定根时保留按会话停止的兼容入口"
     }
   ]
 }

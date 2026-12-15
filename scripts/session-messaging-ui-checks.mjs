@@ -22,45 +22,39 @@ function textOf(selector) {
 export const helperSource = `const waitFor = ${waitFor.toString()};const textOf = ${textOf.toString()};`
 
 export async function exerciseContainer() {
-  const header = await waitFor(() => document.querySelector('.session-messaging-header'), 5000)
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  const initial = {
-    switchOn: Boolean(document.querySelector('.session-messaging-toggle.is-on')),
-    hint: textOf('.session-messaging-header-hint'),
-    grants: Array.from(document.querySelectorAll('.session-message-grant-row')).map((n) => (n.textContent || '').trim())
+  const button = label => Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes(label))
+  const select = async label => (await waitFor(() => button(label), 5000)).click()
+  const current = async text => waitFor(() => textOf('.collab-member[aria-current]').includes(text), 5000)
+  await select('Agents')
+  await current('修复重复计数')
+  const tree = document.querySelector('.collab-tree')
+  if (tree.scrollWidth > tree.clientWidth || tree.clientWidth > document.querySelector('[data-owner]').clientWidth) {
+    throw new Error('collaboration tree overflow')
   }
-  // One-click stop: the header may only report it after the host answered the request.
-  const stop = Array.from(header.querySelectorAll('button')).find((b) => (b.textContent || '').includes('停止全部'))
-  stop.click()
-  const afterStop = await waitFor(() => {
-    const hint = textOf('.session-messaging-header-hint')
-    return hint.includes('已发出停止') ? hint : null
-  }, 5000)
-  const revoke = document.querySelector('.session-message-grant-row button')
-  revoke.click()
-  await waitFor(() => (window.__revoked.length > 0 ? true : null), 5000)
-  return { initial, afterStop, revoked: window.__revoked.slice() }
+  for (const row of tree.querySelectorAll('.collab-member')) {
+    const glyph = row.querySelector('.provider-glyph')
+    const name = row.querySelector('.collab-info strong')
+    if (!glyph?.clientWidth || glyph.clientWidth >= name.clientWidth || name.clientWidth < 60 ||
+        row.scrollWidth > row.clientWidth || row.clientHeight > 110) throw new Error('unreadable collaboration member')
+  }
+  await select('检查重试逻辑')
+  await current('检查重试逻辑')
+  await select('补充回归测试')
+  await current('补充回归测试')
+  await select('返回主会话')
+  await current('修复重复计数')
+  await select('停止协作')
+  await waitFor(() => !button('停止协作') && window.__stops.length && textOf('.collab-tree').includes('停止中'), 5000)
+  if (window.__opened.join() !== 'sess-b,native-c,sess-a' || window.__stops.join() !== 'sess-a:root') {
+    throw new Error('wrong navigation or stop target')
+  }
+  return { opened: window.__opened, stopped: window.__stops }
 }
 
 export async function exerciseEmpty() {
-  await waitFor(() => document.querySelector('.session-messaging-toggle'), 5000)
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  const before = { switchOn: Boolean(document.querySelector('.session-messaging-toggle.is-on')), hint: textOf('.session-messaging-header-hint') }
-  document.querySelector('.session-messaging-toggle').click()
-  const after = await waitFor(() => document.querySelector('.session-messaging-toggle.is-on')
-    ? textOf('.session-messaging-header-hint') : null, 5000)
-  return { before, after, switchedOn: Boolean(document.querySelector('.session-messaging-toggle.is-on')) }
-}
-
-export async function exerciseDialog() {
-  await waitFor(() => document.querySelector('[role="dialog"]'), 5000)
-  const title = textOf('#session-message-grant-title')
-  const buttons = Array.from(document.querySelectorAll('[role="dialog"] button'))
-  const labels = buttons.map((b) => (b.textContent || '').trim())
-  const once = buttons.find((b) => (b.textContent || '').trim() === '仅这次')
-  once.click()
-  await waitFor(() => (window.__decisions.length > 0 ? true : null), 5000)
-  return { title, labels, decisions: window.__decisions.slice() }
+  await waitFor(() => document.querySelector('[data-owner]'), 5000)
+  if (document.querySelector('button,[role=dialog],[role=switch]')) throw new Error('solo session must be quiet')
+  return { empty: true }
 }
 
 export async function exerciseBadge() {

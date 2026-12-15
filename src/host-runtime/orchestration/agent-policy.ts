@@ -28,6 +28,7 @@ import {
 } from './types'
 
 export interface AgentSendPlan {
+  caller: AgentCommandIdentity
   hop: number
   counters: SessionMessageLimitIncrement[]
 }
@@ -62,14 +63,16 @@ export function agentSentEvent(
 ): PendingOrchestrationEvent {
   return makeEvent(cmd, index, {
     type: 'session_message.sent',
-    stream: 'session_message',
+    stream: `session_message:${plan.caller.sessionKey}`,
     sessionKey: payload.sessionKey,
     runId: payload.runId,
     payload: {
       runId: payload.runId,
       targetSessionKey: payload.sessionKey,
       hop: plan.hop,
-      grantId: cmd.agent?.grantId ?? null,
+      callerRunId: plan.caller.runId,
+      ...(cmd.type === 'session_message.sent' ? { delivery: cmd.payload.delivery ?? 'unknown' } : {}),
+      grantId: plan.caller.grantId,
       counters: plan.counters
     }
   })
@@ -227,7 +230,7 @@ function decideSessionMessageSent(
     kind: 'decide',
     result: acceptDecision(
       cmd,
-      [agentSentEvent(cmd, 0, { runId: p.runId, sessionKey: p.targetSessionKey }, { hop: p.hop, counters })],
+      [agentSentEvent(cmd, 0, { runId: p.runId, sessionKey: p.targetSessionKey }, { caller: identity, hop: p.hop, counters })],
       [],
       { runId: p.runId, targetSessionKey: p.targetSessionKey, hop: p.hop }
     )
@@ -312,7 +315,7 @@ function decideSend(
       )
     }
   }
-  return { kind: 'allow', send: { hop, counters } }
+  return { kind: 'allow', send: { caller: identity, hop, counters } }
 }
 
 function decideSessionStopSubtasks(

@@ -40,7 +40,7 @@ export interface AppShellProps {
   conversationAgent?: string
   loadProjects: ReturnType<typeof useWorkspaceState>['loadProjects']
   setConversationProjection: (projection: ConversationProjection | undefined) => void
-  pickConversation: (conversation: ConversationSummary) => void
+  pickConversation: (conversation: ConversationSummary) => boolean
   desktopConnections: ReturnType<typeof useDesktopConnections>
   remoteTarget: RemoteTarget | null
   remoteQueueStore: import('./remote-prompt-queue').RemotePromptQueueStore

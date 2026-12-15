@@ -8,6 +8,7 @@ import { deliveryGateReads } from '../host-runtime/orchestration/session-messagi
 import { SESSION_MESSAGING_LIMITS } from '../shared/session-messaging-limits'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import type { AgentPermissionMode } from '../shared/runtime-types'
+import { sessionCollaboration } from './session-collaboration'
 import { sendSessionMessage, type SessionMessagingDeps } from './session-messaging'
 
 const PEER = `peer:${'a'.repeat(64)}`
@@ -161,6 +162,9 @@ describe('W32-A: a steered delivery is gated and reported honestly', () => {
         { ...base, steer: async () => { steered += 1; return { status: 'accepted' } as never } }
       )
       expect(await run()).toMatchObject({ status: 'accepted', delivery: 'steered' })
+      expect(sessionCollaboration(sink, TARGET)).toMatchObject({
+        owned: [], collaboration: { pending: 0, members: [{ sessionKey: CALLER }, { sessionKey: TARGET, task: null }] }
+      })
       expect(await run()).toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
       expect(steered).toBe(1)
     } finally {
@@ -180,6 +184,7 @@ describe('W32-A: a steered delivery is gated and reported honestly', () => {
         { ...base, steer: async () => { steered += 1; return { status: 'unknown' } as never } }
       )
       expect(await run()).toMatchObject({ status: 'rejected', code: 'orchestration_unavailable' })
+      expect(sessionCollaboration(sink, CALLER)?.collaboration.members[1]?.status).toBe('unknown')
       expect(await run()).toMatchObject({ status: 'rejected', code: 'duplicate_client_request_id' })
       expect(steered).toBe(1)
     } finally {
@@ -346,7 +351,7 @@ describe('W32-A: agent to target session through the daemon entry', () => {
     }
   })
 
-  it('requires approval before sending to an unauthorized pair', async () => {
+  it('automatically admits a same-workspace pair with a host audit event', async () => {
     const { sink, userData } = open()
     try {
       expect(exec(sink, 'session.create', 'sess-a', { sessionKey: CALLER, provider: 'claude', profile: null, cwd: '/w' }).kind).toBe('accepted')
@@ -357,8 +362,10 @@ describe('W32-A: agent to target session through the daemon entry', () => {
         }).kind
       ).toBe('accepted')
       const result = await send(sink)
-      expect(result).toMatchObject({ status: 'awaiting_approval', requestId: expect.any(String) })
-      expect(sink.getSession(TARGET)?.activeRunId).toBeNull()
+      expect(result).toMatchObject({ status: 'accepted' })
+      expect(sink.handle.db.prepare(`SELECT actor, json_extract(payload, '$.source') AS source FROM orch_event
+        WHERE type='session_message.grant_recorded'`).get()).toEqual({ actor: 'system', source: 'auto' })
+      expect(sink.getRun(result.status === 'accepted' ? result.runId : '')).toMatchObject({ origin: 'agent', parentRunId: CALLER_RUN })
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

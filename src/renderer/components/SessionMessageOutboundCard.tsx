@@ -1,4 +1,3 @@
-import { Button } from './primitives/Button'
 import type { SessionMessageOutboundCard as OutboundCard } from '../../shared/session-messaging-ui'
 import type { SessionMessageMode } from '../../shared/session-messaging'
 import { SESSION_MESSAGING_COPY as COPY } from '../constants/session-messaging-copy'
@@ -48,27 +47,5 @@ export function SessionMessageOutboundCard({ card }: { card: OutboundCard }) {
         </p>
       ) : null}
     </article>
-  )
-}
-
-/** Grant list row: one remembered pair, revocable at any time. */
-export function SessionMessageGrantRow({
-  grant,
-  revoking,
-  onRevoke
-}: {
-  grant: { grantId: string; callerTitle: string | null; callerSessionKey: string; createdAt: string }
-  revoking: boolean
-  onRevoke: (grantId: string) => void
-}) {
-  const caller = grant.callerTitle ?? grant.callerSessionKey
-  return (
-    <li className="session-message-grant-row">
-      <span className="session-message-grant-caller">{caller}</span>
-      <span className="session-message-grant-since">{COPY.grants.created(grant.createdAt)}</span>
-      <Button variant="quiet" size="sm" disabled={revoking} onClick={() => onRevoke(grant.grantId)}>
-        {COPY.grants.revoke}
-      </Button>
-    </li>
   )
 }

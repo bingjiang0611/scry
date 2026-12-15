@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import electron from 'electron'
-import { exerciseBadge, exerciseCard, exerciseContainer, exerciseDialog, exerciseEmpty, helperSource } from './session-messaging-ui-checks.mjs'
+import { exerciseBadge, exerciseCard, exerciseContainer, exerciseEmpty, helperSource } from './session-messaging-ui-checks.mjs'
 
 /**
  * Clicks through the cross-session messaging UI in a real Electron window. The components are the
@@ -20,8 +20,8 @@ const temp = await mkdtemp(join(tmpdir(), 'scry-session-messaging-ui-'))
 const shotDir = process.env.SCRY_SESSION_MESSAGING_SCREENSHOT_DIR ?? ''
 const modes = [
   ['container', exerciseContainer],
+  ['narrow', exerciseContainer],
   ['empty', exerciseEmpty],
-  ['dialog', exerciseDialog],
   ['badge', exerciseBadge],
   ['card', exerciseCard]
 ]
@@ -88,7 +88,7 @@ try {
   `
   )
   await new Promise((resolve, reject) => {
-    const child = spawn(electron, [join(temp, 'main.cjs'), '--disable-gpu'], {
+    const child = spawn(electron, [join(temp, 'main.cjs')], {
       env: { PATH: process.env.PATH, TMPDIR: tmpdir(), HOME: join(temp, 'home') },
       stdio: ['ignore', 'pipe', 'pipe']
     })

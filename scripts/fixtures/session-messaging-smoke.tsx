@@ -1,30 +1,19 @@
 import { createRoot } from 'react-dom/client'
-import { SessionMessagingHeaderContainer } from '../../src/renderer/components/SessionMessagingHeaderContainer'
+import { useState } from 'react'
+import { CollaborationEntry } from '../../src/renderer/components/CollaborationTree'
+import { AgentsSurface } from '../../src/renderer/components/AgentsSurface'
+import { useSessionCollaboration } from '../../src/renderer/hooks/useSessionCollaboration'
+import '../../src/renderer/styles.css'
+import '../../src/renderer/codex-alignment.css'
 import { SessionMessageSourceBadge } from '../../src/renderer/components/SessionMessageSourceBadge'
 import { SessionMessageOutboundCard } from '../../src/renderer/components/SessionMessageOutboundCard'
 import '../../src/renderer/components/session-messaging.css'
-import type { SessionMessageGrantSummary, SessionMessageOutboundCard as Card } from '../../src/shared/session-messaging-ui'
-
-/**
- * The renderer half of the cross-session messaging UI, mounted the way the conversation view mounts
- * it, so a real Electron window can click through the header, the grant dialog, the source badge and
- * the outbound card. The IPC surface is stubbed here; the components and their logic are the shipped
- * ones, which is what this slice is allowed to prove.
- */
+import type { SessionMessageOutboundCard as Card } from '../../src/shared/session-messaging-ui'
 
 const mode = new URLSearchParams(location.search).get('mode') ?? 'container'
-const state = window as unknown as { __decisions: string[]; __opened: string[]; __revoked: string[] }
-state.__decisions = []
+const state = window as unknown as { __opened: string[]; __stops: string[] }
 state.__opened = []
-state.__revoked = []
-
-const GRANT: SessionMessageGrantSummary = {
-  grantId: 'grant-1',
-  callerSessionKey: 'sess-a',
-  callerTitle: '会话 A',
-  targetSessionKey: 'sess-b',
-  createdAt: 1_700_000_000_000
-}
+state.__stops = []
 
 const CARD: Card = {
   messageId: 'sess-a:7',
@@ -39,41 +28,45 @@ const CARD: Card = {
   createdAt: 1_700_000_000_000
 }
 
-function stubHost(grants: SessionMessageGrantSummary[], pending: number): void {
+function CollaborationFixture() {
+  const [owner, setOwner] = useState('sess-a')
+  const [shown, setShown] = useState(false)
   const host = window as unknown as { scry: Record<string, unknown> }
-  let enabled = mode !== 'empty'
   host.scry = {
-    sessionMessagingGrants: async () => ({ grants, pending, enabled, requests: mode === 'dialog' && !state.__decisions.length
-      ? [{ requestId: 'r', callerSessionKey: 'sess-a', callerTitle: '会话 A', targetSessionKey: 'sess-b',
-        targetTitle: '会话 B', message: '原消息', expiresAt: Date.now() + 600000 }] : [] }),
-    sessionMessagingGrantDecision: async (input: { requestId: string; choice: string }) => {
-      if (input.requestId !== 'r') throw new Error('unknown request')
-      state.__decisions.push(input.choice)
-      return { granted: true }
-    },
-    sessionMessagingSetEnabled: async (input: { enabled: boolean }) => ({
-      enabled: enabled = input.enabled,
-      revokedGrants: 0,
-      revokedCredentials: 0,
-      ...(input.enabled ? {} : { reason: 'credential_release_unavailable' })
+    sessionMessagingGrants: async (key: string) => ({
+      sessionKey: key, enabled: true, requests: [], grants: [], pending: 0,
+      collaboration: mode === 'empty' ? undefined : {
+        rootId: 'root', pending: state.__stops.length ? 0 : 1,
+        members: ['sess-a', 'sess-b', 'sess-c'].map((sessionKey, i) => ({
+          sessionKey, parentKey: i ? 'sess-a' : null, title: ['修复重复计数', '检查重试逻辑', '补充回归测试'][i],
+          provider: ['pi', 'codex', 'claude'][i], status: i === 2 ? 'completed' : state.__stops.length && i ? 'stopping' : 'running', at: Date.now(),
+          task: i === 1 ? '检查消息重复发送时是否会触发多次计费和重复执行任务' : null,
+          target: i === 2 ? { kind: 'native', cwd: '/fixture', sessionId: 'native-c', externalSessionId: 'native-c' }
+            : { kind: 'conversation', conversationId: sessionKey }
+        }))
+      }
     }),
-    sessionMessagingStopAll: async () => ({ stopped: pending }),
-    sessionMessagingRevoke: async (grantId: string) => {
-      state.__revoked.push(grantId)
-      return { revoked: true }
+    conversations: { read: async (id: string) => ({ summary: { id } }) },
+    sessionMessagingStopAll: async (key: string, rootId: string) => {
+      state.__stops.push(key + ':' + rootId)
+      return { stopped: true }
     }
   }
+  window.confirm = () => true
+  const controls = useSessionCollaboration({
+    owner, narrow: false, showAgents: () => setShown(true), runningRunIds: new Set(),
+    pickConversation: summary => { state.__opened.push(summary.id); setOwner(summary.id); return true },
+    pickSession: async (_cwd, sessionId) => { state.__opened.push(sessionId); setOwner('sess-c') }
+  })
+  return <div style={{ width: mode === 'narrow' ? 280 : 360 }} data-owner={owner}>
+    <CollaborationEntry controls={controls} />
+    {shown && <AgentsSurface turns={[]} busy collaboration={controls} />}
+  </div>
 }
 
 function mount(): React.JSX.Element {
-  if (mode === 'container') {
-    stubHost([GRANT], 2)
-    return <SessionMessagingHeaderContainer sessionKey="sess-a" />
-  }
-  if (mode === 'empty' || mode === 'dialog') {
-    stubHost([], 0)
-    return <SessionMessagingHeaderContainer sessionKey="sess-a" />
-  }
+  if (mode === 'narrow') document.documentElement.dataset.theme = 'light'
+  if (mode === 'container' || mode === 'narrow' || mode === 'empty') return <CollaborationFixture />
   if (mode === 'badge') {
     return (
       <SessionMessageSourceBadge

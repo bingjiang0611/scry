@@ -1,9 +1,12 @@
+import { CollaborationEntry } from './CollaborationTree'
+import type { CollaborationControls } from '../hooks/useSessionCollaboration'
 import { ARTIFACT_COPY } from '../constants/artifact-copy'
 import { Button } from './primitives/Button'
 import { Icon } from './primitives/Icon'
 import './remote-location.css'
 
 interface ViewChromeProps {
+  collaboration?: CollaborationControls
   cwd: string | null
   showSummary: boolean
   showPanel: boolean
@@ -25,6 +28,7 @@ export function ViewChrome({
   onTogglePanel,
   machine = { label: '本机', remote: false },
   artifacts,
+  collaboration,
   panelLabel = '右侧工作区'
 }: ViewChromeProps) {
   const workspaceLabel = cwd?.split('/').filter(Boolean).at(-1) ?? '不绑定项目'
@@ -44,6 +48,7 @@ export function ViewChrome({
       </div>
       <div className="tb-spacer" />
       <div className="tb-statusbar" aria-label="会话工具">
+        {collaboration && <CollaborationEntry controls={collaboration} />}
         {artifacts && artifacts.count > 0 && (
           <Button size="sm" variant="quiet" aria-label={ARTIFACT_COPY.open(artifacts.count)} onClick={artifacts.open}>
             <Icon name="box" />{ARTIFACT_COPY.label} {artifacts.count}
