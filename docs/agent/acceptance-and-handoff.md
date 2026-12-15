@@ -18,6 +18,8 @@ W28 到 W33 期间，维护者本机的执行方负责写代码和做真机验�
   - 报告里要注明：这样跑没有覆盖正式安装首次启动时访问钥匙串的路径。
 - 无需验证「原生文件夹选择对话框」交互本身时，可在隔离 `userData/projects.json` 预置 `[{"cwd":"<工作区绝对路径>","lastOpenedAt":1}]` 实现全自动项目绑定，并在报告里注明未覆盖原生对话框；若任务本身要测选择框交互，先在 `SCRY_TEST_APP=1` 下补齐自动化测试钩子，不转给维护者手动操作。
 - 全自动测试应一口气跑完并自查后再回报，不要中途停下来请示琐碎清理项；遇到脚本/CDP 能力缺口就自己补齐脚本继续。
+- 多路并行在同一台 Mac 上跑真机验收时，每个场景结束后务必按 PID 清理自己启动的 Electron 与 test daemon，防止孤儿进程堆高内存触发宿主 OOM `SIGKILL`（rc=137，会影响录屏编码或拉起 daemon）；任何时候都不许用 `pkill -f` 代替逐 PID 核实。
+- 测删除会话（如 `deleteSession`）前必须先等该轮真正结算（`activeRuns` 清空），否则 `hasActiveSession()` 按设计返回 `active_session` 拒绝删除。
 - 需要组合键（⌘R、⌘V）、调整窗口尺寸或重载页面时，不用 osascript 或 System Events，也不请维护者动手。做法是启动时加 `--remote-debugging-port=<端口>`，再用 Playwright `chromium.connectOverCDP` 连上：
   - 组合键：`Input.dispatchKeyEvent`，带 `modifiers: 4`（Meta）。粘贴另加 `commands:['paste']`，这样触发的是真实 paste 事件，主进程 `clipboard.readImage()` 那条路径也会走到。
   - 重载：合成的 ⌘R 通常触发不了菜单快捷键。先比较 `performance.timeOrigin` 判断是否真的重载了；没有，就改用 `Page.reload`，并在 `deviation` 里写明。
