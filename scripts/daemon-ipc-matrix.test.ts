@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { CLIENT_MATRIX_DOC, CONVERSATION_MATRIX_DOC, MATRIX_DOC, OPS_DOC, WORKBENCH_MATRIX_DOC, buildMatrix, collectChannels, gateTableChannels, loadRouting, protocolOps, renderClientMatrix, renderConversationMatrix, renderMatrix, renderOps, preloadChannels, renderWorkbenchMatrix, workbenchMethods } from './daemon-ipc-matrix.mjs'
+import { CLIENT_MATRIX_DOC, CONVERSATION_MATRIX_DOC, MATRIX_DOC, OPS_DOC, WORKBENCH_MATRIX_DOC, WORKSPACE_MATRIX_DOC, buildMatrix, collectChannels, gateTableChannels, loadRouting, protocolOps, renderClientMatrix, renderConversationMatrix, renderMatrix, renderOps, preloadChannels, renderWorkbenchMatrix, renderWorkspaceMatrix, workbenchMethods } from './daemon-ipc-matrix.mjs'
 
 const routing = loadRouting()
 const matrix = buildMatrix(routing)
@@ -12,8 +12,9 @@ describe('daemon IPC routing matrix', () => {
     // that registers it. W25 added four host-authority reads/writes (runCheckpoint, reorder/edit,
     // handoffCursor) and the queue delete (removeQueuedRun). W28-C added the conversation rewind and
     // the device's read of the host queue. W32-C added the five cross-session controls.
+    // W35 added workspaceSelection:prepare and conversation:discardEmpty.
     // Seven snapshot operations and three editor operations are served only by the desktop window.
-    expect(matrix.channels).toBe(216)
+    expect(matrix.channels).toBe(218)
     expect(matrix.defects).toEqual([])
     expect(matrix.rows.filter((row) => row.route === 'main').length).toBeGreaterThan(0)
     expect(matrix.rows.filter((row) => row.route === 'forward').length).toBeGreaterThan(0)
@@ -59,14 +60,14 @@ describe('daemon IPC routing matrix', () => {
 
   it('fails when the preload invokes a channel the registration scan did not find', () => {
     const invoked = preloadChannels()
-    expect(invoked.size).toBe(216)
+    expect(invoked.size).toBe(218)
     const missed = buildMatrix(routing, undefined, new Set([...invoked, 'agent:registeredSomeNewWay']))
     expect(missed.defects).toEqual([{ channel: 'agent:registeredSomeNewWay', problem: expect.stringContaining('registration scan did not find it') }])
   })
 
   it('reads its own inputs instead of trusting an empty scan', () => {
     const channels = collectChannels().map((entry) => entry.channel)
-    expect(channels.length).toBe(216)
+    expect(channels.length).toBe(218)
     // Registered through a handler table and through the `handle(` parameter name; both
     // were missing from the first scan, which only matched handleTrusted('literal').
     expect(channels).toContain('sourceControl:read')
@@ -90,7 +91,7 @@ describe('daemon IPC routing matrix', () => {
     // entry registers none of them in process: each must be a channel the daemon answers
     // (the gate's local-op or forward tables), or a channel the App keeps (route main).
     const gate = gateTableChannels()
-    expect(gate.size).toBe(130)
+    expect(gate.size).toBe(132)
     const kept = new Set(routing.channels.filter((row: { route: string }) => row.route === 'main').map((row: { channel: string }) => row.channel))
     const mainSources = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name)
@@ -111,6 +112,7 @@ describe('daemon IPC routing matrix', () => {
     expect(readFileSync(WORKBENCH_MATRIX_DOC, 'utf8')).toBe(renderWorkbenchMatrix(matrix))
     expect(readFileSync(CONVERSATION_MATRIX_DOC, 'utf8')).toBe(renderConversationMatrix(matrix))
     expect(readFileSync(CLIENT_MATRIX_DOC, 'utf8')).toBe(renderClientMatrix(matrix))
+    expect(readFileSync(WORKSPACE_MATRIX_DOC, 'utf8')).toBe(renderWorkspaceMatrix(matrix))
     expect(readFileSync(OPS_DOC, 'utf8')).toBe(renderOps(matrix, routing))
   })
 

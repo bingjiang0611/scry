@@ -214,6 +214,7 @@ export type ConversationSendResult =
 
 export interface ConversationApi {
   create(cwd: string): Promise<ConversationSummary>
+  discardEmpty(id: string): Promise<boolean>
   fork(request: ConversationForkRequest): Promise<ConversationSummary>
   previewAdoption(source: ConversationLegacySource, target?: ConversationTargetRequest): Promise<ConversationAdoptionPreview>
   adopt(source: ConversationLegacySource, fingerprint: string): Promise<ConversationSummary>

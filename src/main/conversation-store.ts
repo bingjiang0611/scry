@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises'
+import { readdir, unlink } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { ContextAdmission } from './context-admission'
@@ -200,6 +200,30 @@ export class ConversationStore implements ConversationLedger {
       throw error
     }
     this.projectMetadata?.(conversation)
+  }
+
+  /**
+   * Removes a conversation that never received a turn, such as a first send refused
+   * before dispatch. Anything with a turn, binding, side chat, fork, steer projection
+   * or deletion is kept for the normal lifecycle instead of being silently dropped.
+   */
+  async discardEmpty(id: string): Promise<boolean> {
+    return this.admission.run('ownership', async () => {
+      if (this.recoveryFailure) throw this.recoveryFailure
+      const conversation = await this.read(id)
+      if (!conversation) return false
+      if (conversation.revision !== 0 || conversation.turns.length > 0 || conversation.bindings.length > 0 ||
+        conversation.sideChat !== undefined || conversation.fork !== undefined || conversation.deletion !== undefined ||
+        (conversation.steerProjections?.length ?? 0) > 0) return false
+      try {
+        await unlink(this.path(id))
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+      this.ownership?.delete(id)
+      this.ownershipGeneration += 1
+      return true
+    })
   }
 
   /** Main holds context admission and rechecks before effects. Deletion uses the

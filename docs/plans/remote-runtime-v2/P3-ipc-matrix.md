@@ -2,13 +2,14 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：216 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 80，split 8，forward 23，new-op 105
+- 生产特权 IPC channel：218 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 80，split 8，forward 23，new-op 107
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
-- 统一对话（`conversation:*`，共 18 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
+- 统一对话（`conversation:*`，共 19 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
 - 工作台行（`desktopWorkbench` 转发的 workspace / sourceControl，与 App 终端 op `terminal`，共 31 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)
 - 跨会话消息（`sessionMessaging:*`，共 5 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)
+- 工作区文件与选择（`workspace:*` / `workspaceSelection:*`，共 11 行）见 [P3-ipc-matrix-workspace](P3-ipc-matrix-workspace.md)
 
 ## 判定规则
 
@@ -145,13 +146,3 @@
 | `runTraces:setLegacyDemand` | main | `—` | — | — | 窗口焦点决定 |
 | `runTraces:subscribe` | main | `—` | — | — | main 拉流后分发 |
 | `runTraces:unsubscribe` | main | `—` | — | — | main 拉流后分发 |
-| `workspace:openExternal` | main | `—` | — | daemon:projectStore（listProjects + recentFolders） | daemon 没有 shell：留在 App，仍按窗口工作区授权；跨项目回退的已知项目列表向 daemon 取 |
-| `workspace:openKnownExternal` | main | `—` | — | daemon:workspaceSelection:setCwd（每次问 daemon） | main 的只读引用表 |
-| `workspace:readKnown` | main | `—` | — | daemon:workspaceSelection:setCwd（每次问 daemon） | main 的只读引用表 |
-| `workspace:readPageKnown` | main | `—` | — | daemon:workspaceSelection:setCwd（每次问 daemon） | main 的只读引用表 |
-| `workspace:resolveFile` | main | `—` | — | daemon:workspaceSelection:setCwd（每次问 daemon） | main 签发只读引用 |
-| `workspace:trash` | main | `—` | — | — | daemon 没有 shell：留在 App，按窗口工作区授权后交给系统废纸篓 |
-| `workspaceSelection:cancelStart` | new-op | `workspaceSelection:cancelStart` | navigation | — | 取消进行中的 worktree 创建并按宿主边界清理 |
-| `workspaceSelection:inspectStart` | new-op | `workspaceSelection:inspectStart` | navigation | — | 准备工作区前检查仓库 |
-| `workspaceSelection:read` | new-op | `workspaceSelection:read` | navigation | — | worktree 选择读取 git 状态 |
-| `workspaceSelection:validateBranch` | new-op | `workspaceSelection:validateBranch` | navigation | — | 校验新分支名 |

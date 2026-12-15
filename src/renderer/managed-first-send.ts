@@ -1,0 +1,196 @@
+import type { AgentInputAttachment } from '@shared/runtime'
+import type {
+  ConversationApi,
+  ConversationSendRequest,
+  ConversationSummary,
+  ConversationTargetRequest
+} from '@shared/conversation-api'
+import type { PreparedWorkspace, WorkspaceStartSelection } from '@shared/workspace-selection'
+import { isWorkspaceStartCancelledError } from '@shared/workspace-selection'
+import {
+  composerDraftKey,
+  type ComposerDraft,
+  type ComposerDraftAttachment,
+  type ComposerDraftStore,
+  type ComposerPendingSubmission
+} from './composer-drafts'
+import { markPendingNotSent, DURABLE_WRITE_FAILED } from './composer-pending'
+import { prepareConversationSend } from './conversation-handoff'
+import { workspaceCopy } from './constants/workspace-copy'
+
+export function conversationDraftKey(conversation: Pick<ConversationSummary, 'id' | 'cwd'>): string {
+  return composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })
+}
+
+/** Prepares the chosen worktree cwd without starting a Provider run; retries reuse the journal. */
+export async function prepareWorkspaceWithReceipt(
+  cwd: string,
+  selection: WorkspaceStartSelection,
+  api: Pick<Window['scry']['workspaceSelection'], 'prepare' | 'inspectStart'> = window.scry.workspaceSelection
+): Promise<PreparedWorkspace> {
+  try {
+    return await api.prepare({ cwd, workspace: selection })
+  } catch (error) {
+    if (isWorkspaceStartCancelledError(error)) throw error
+    const status = await api.inspectStart({
+      repositoryId: selection.intent.repositoryId,
+      operationId: selection.operationId
+    })
+    if (status.status === 'available' && status.data?.phase === 'prepared' && status.data.workspace)
+      return status.data.workspace
+    if (status.status === 'available' && status.data && ['git_requested', 'start_requested'].includes(status.data.phase))
+      throw new Error(workspaceCopy.unknown, { cause: error })
+    throw error
+  }
+}
+
+export type ManagedFirstSendOutcome =
+  | { status: 'sent'; conversation: ConversationSummary; preparedWorkspace?: PreparedWorkspace }
+  | { status: 'not-sent'; reason: string; preparedWorkspace?: PreparedWorkspace }
+  | { status: 'unknown'; conversation: ConversationSummary; reason: string; preparedWorkspace?: PreparedWorkspace }
+  | { status: 'not-prepared'; reason: string; cancelled?: boolean }
+
+export interface ManagedFirstSendArgs {
+  api: Pick<ConversationApi, 'create' | 'preview' | 'send' | 'discardEmpty'>
+  draftStore: Pick<ComposerDraftStore, 'getSnapshot' | 'update' | 'flushDrafts'>
+  sourceDraftKey: string
+  cwd: string
+  workspace?: WorkspaceStartSelection
+  prepareWorkspace?: (selection: WorkspaceStartSelection, cwd: string) => Promise<PreparedWorkspace>
+  target: ConversationTargetRequest
+  prompt: string
+  attachments: AgentInputAttachment[]
+  draftAttachments: ComposerDraftAttachment[]
+  commandId?: string
+  now?: () => number
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function discardEmptyQuietly(api: Pick<ConversationApi, 'discardEmpty'>, id: string): Promise<boolean> {
+  try {
+    return await api.discardEmpty(id)
+  } catch {
+    return false
+  }
+}
+
+function targetSnapshot(target: ConversationTargetRequest): ComposerPendingSubmission['target'] {
+  return {
+    providerId: target.providerId,
+    ...(target.agentProfileId ? { agentProfileId: target.agentProfileId } : {}),
+    ...(target.model ? { model: { ...target.model } } : {}),
+    ...(target.effort ? { effort: target.effort } : {}),
+    permissionMode: target.permissionMode ?? 'default'
+  }
+}
+
+function withPending(drafts: ReadonlyMap<string, ComposerDraft>, key: string, pending: ComposerPendingSubmission): ReadonlyMap<string, ComposerDraft> {
+  const next = new Map(drafts)
+  next.set(key, { input: '', attachments: [], pending })
+  return next
+}
+
+/**
+ * Runs the first send of a blank local new session as a managed conversation.
+ *
+ * The fresh conversation is created in the prepared cwd, its pending receipt is made
+ * durable before the send IPC, and a proven `not_sent` rolls the empty conversation back
+ * while restoring the exact draft. An unknown outcome keeps the receipt and conversation
+ * so the user can inspect it without an automatic resend.
+ */
+export async function runManagedFirstSend(args: ManagedFirstSendArgs): Promise<ManagedFirstSendOutcome> {
+  let preparedWorkspace: PreparedWorkspace | undefined
+  if (args.workspace) {
+    if (!args.prepareWorkspace) return { status: 'not-prepared', reason: workspaceCopy.unknown }
+    try {
+      preparedWorkspace = await args.prepareWorkspace(args.workspace, args.cwd)
+    } catch (error) {
+      return {
+        status: 'not-prepared',
+        reason: messageOf(error),
+        ...(isWorkspaceStartCancelledError(error) ? { cancelled: true } : {})
+      }
+    }
+  }
+  const targetCwd = preparedWorkspace?.cwd ?? args.cwd
+  let conversation: ConversationSummary
+  try {
+    conversation = await args.api.create(targetCwd)
+  } catch (error) {
+    return { status: 'not-prepared', reason: messageOf(error) }
+  }
+  const commandId = args.commandId ?? globalThis.crypto.randomUUID()
+  let request: ConversationSendRequest
+  try {
+    request = await prepareConversationSend(args.api, conversation.id, args.target, args.prompt, commandId, args.attachments)
+  } catch (error) {
+    await discardEmptyQuietly(args.api, conversation.id)
+    return { status: 'not-prepared', reason: messageOf(error) }
+  }
+  const conversationKey = conversationDraftKey(conversation)
+  const previousDrafts = args.draftStore.getSnapshot()
+  const sourceDraft = previousDrafts.get(args.sourceDraftKey)
+  const pending: ComposerPendingSubmission = {
+    commandId,
+    conversationId: conversation.id,
+    prompt: args.prompt,
+    attachments: args.draftAttachments,
+    target: targetSnapshot(args.target),
+    selectedItems: request.selectedItems.map(item => ({ ...item })),
+    expectedRevision: request.expectedRevision,
+    expectedContinuationKey: request.expectedContinuationKey,
+    phase: 'unknown',
+    submittedAt: args.now?.() ?? Date.now()
+  }
+  args.draftStore.update(drafts => {
+    const next = new Map(withPending(drafts, conversationKey, pending))
+    next.delete(args.sourceDraftKey)
+    return next
+  })
+  if (args.draftStore.flushDrafts() !== true) {
+    args.draftStore.update(() => previousDrafts)
+    await discardEmptyQuietly(args.api, conversation.id)
+    return { status: 'not-prepared', reason: DURABLE_WRITE_FAILED }
+  }
+  try {
+    const result = await args.api.send(request)
+    if (result.status === 'not_sent') {
+      const discarded = await discardEmptyQuietly(args.api, conversation.id)
+      if (discarded) {
+        args.draftStore.update(drafts => {
+          const next = new Map(drafts)
+          next.delete(conversationKey)
+          if (sourceDraft) next.set(args.sourceDraftKey, sourceDraft)
+          return next
+        })
+        args.draftStore.flushDrafts()
+        return { status: 'not-sent', reason: result.reason, ...(preparedWorkspace ? { preparedWorkspace } : {}) }
+      }
+      args.draftStore.update(drafts => {
+        const draft = drafts.get(conversationKey)
+        if (!draft?.pending || draft.pending.commandId !== commandId) return drafts
+        const next = new Map(drafts)
+        next.set(conversationKey, markPendingNotSent(draft, commandId, result.reason))
+        return next
+      })
+      args.draftStore.flushDrafts()
+      return { status: 'unknown', conversation, reason: result.reason, ...(preparedWorkspace ? { preparedWorkspace } : {}) }
+    }
+    args.draftStore.update(drafts => {
+      const draft = drafts.get(conversationKey)
+      if (!draft?.pending || draft.pending.commandId !== commandId) return drafts
+      const { pending: _pending, ...rest } = draft
+      const next = new Map(drafts)
+      next.set(conversationKey, rest)
+      return next
+    })
+    args.draftStore.flushDrafts()
+    return { status: 'sent', conversation, ...(preparedWorkspace ? { preparedWorkspace } : {}) }
+  } catch (error) {
+    args.draftStore.flushDrafts()
+    return { status: 'unknown', conversation, reason: messageOf(error), ...(preparedWorkspace ? { preparedWorkspace } : {}) }
+  }
+}

@@ -14,6 +14,7 @@ import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToB
 import { attachmentsAfterSuccessfulSubmit, fileToDraftAttachment, clipboardAttachmentToDraft, inputAttachments } from './composer-drafts'
 import { requestDockBadgePermission } from './dock-badge-permission'
 import { useAppPromptStart } from './hooks/useAppPromptStart'
+import { useManagedFirstSend } from './hooks/useManagedFirstSend'
 import { buildAgentStartRequest } from './hooks/useAgentSession-helpers'
 import { ipcErrorMessage } from './constants/ipc-error-copy'
 import { QUEUE_COPY } from './constants/queue-copy'
@@ -56,6 +57,9 @@ export interface AppComposerContext {
   localRunIdsRef: MutableRefObject<Set<string>>
   localStartsRef: MutableRefObject<Map<string, string>>
   selectSessionId: (id: string | null) => void
+  setLogicalConversation: (conversation: import('@shared/conversation-api').ConversationSummary) => void
+  setConversationAgent: (agentId: string | undefined) => void
+  setConversationError: Dispatch<SetStateAction<string | undefined>>
   migrateRightSurface: (from: string, to: string) => void
   shouldStickToBottomRef: MutableRefObject<boolean>
   openingSessionBottomRef: MutableRefObject<boolean>
@@ -161,6 +165,13 @@ export function useAppComposer(context: AppComposerContext) {
   )
 
   const startPrompt = useAppPromptStart(context, currentRunRequest)
+  const startManagedFirstSend = useManagedFirstSend({
+    draftStore, draftKey, integrations, setCwd: context.setCwd, setView, viewRef, selectSessionId: context.selectSessionId,
+    setLogicalConversation: context.setLogicalConversation, setConversationAgent: context.setConversationAgent,
+    setConversationError: context.setConversationError, migrateRightSurface: context.migrateRightSurface,
+    loadProjects: context.loadProjects, sessionSelectionSeqRef: context.sessionSelectionSeqRef, cwdRef,
+    setComposerError, taRef
+  })
 
   useEffect(refreshSlashCatalog, [refreshSlashCatalog])
 
@@ -196,6 +207,22 @@ export function useAppComposer(context: AppComposerContext) {
       return
     }
     void requestDockBadgePermission()
+    const firstRequest = currentRunRequest()
+    if (viewRef.current === 'chat' && firstRequest.expectedExternalSessionId === null) {
+      setComposerError(null)
+      draftStartPendingRef.current = true
+      setComposerSubmitting(true)
+      setSlashHidden(true)
+      try {
+        await startManagedFirstSend({ prompt: text, attachments, draftAttachments, request: firstRequest })
+      } catch (error) {
+        setComposerError(ipcErrorMessage(error))
+      } finally {
+        draftStartPendingRef.current = false
+        setComposerSubmitting(false)
+      }
+      return
+    }
     if (shouldQueuePrompt(session.busy, hostQueueDepth)) {
       const request = { ...currentRunRequest(), ...queueBehind(session.currentRunId) }
       setComposerError(null)

@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "note": "工作区文件只读引用与工作区选择（W35：workspaceSelection:prepare 为首轮受管会话准备 worktree cwd）。与 daemon-ipc-routing.json 合并读取；拆出以守 20 KB 门禁。",
+  "channels": [
+    {
+      "channel": "workspace:openKnownExternal",
+      "route": "main",
+      "why": "main 的只读引用表",
+      "source": "daemon:workspaceSelection:setCwd（每次问 daemon）"
+    },
+    {
+      "channel": "workspace:readKnown",
+      "route": "main",
+      "why": "main 的只读引用表",
+      "source": "daemon:workspaceSelection:setCwd（每次问 daemon）"
+    },
+    {
+      "channel": "workspace:readPageKnown",
+      "route": "main",
+      "why": "main 的只读引用表",
+      "source": "daemon:workspaceSelection:setCwd（每次问 daemon）"
+    },
+    {
+      "channel": "workspace:resolveFile",
+      "route": "main",
+      "why": "main 签发只读引用",
+      "source": "daemon:workspaceSelection:setCwd（每次问 daemon）"
+    },
+    {
+      "channel": "workspaceSelection:cancelStart",
+      "route": "new-op",
+      "op": "workspaceSelection",
+      "method": "cancelStart",
+      "why": "取消进行中的 worktree 创建并按宿主边界清理"
+    },
+    {
+      "channel": "workspaceSelection:inspectStart",
+      "route": "new-op",
+      "op": "workspaceSelection",
+      "method": "inspectStart",
+      "why": "准备工作区前检查仓库"
+    },
+    {
+      "channel": "workspaceSelection:read",
+      "route": "new-op",
+      "op": "workspaceSelection",
+      "method": "read",
+      "why": "worktree 选择读取 git 状态"
+    },
+    {
+      "channel": "workspaceSelection:validateBranch",
+      "route": "new-op",
+      "op": "workspaceSelection",
+      "method": "validateBranch",
+      "why": "校验新分支名"
+    },
+    {
+      "channel": "workspaceSelection:prepare",
+      "route": "new-op",
+      "op": "workspaceSelection",
+      "method": "prepare",
+      "why": "首轮新建会话发送前按既有幂等账本准备目标工作区"
+    }
+  ]
+}

@@ -138,7 +138,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     setInput, setDraftAttachments, setSlashHidden, setSlashSel,
     slash: { slashCmds, slashReason, slashLoading, slashSel, setSlashSel, slashHidden, setSlashHidden, slashToken, slashOpen, retrySlash, refreshSlashCatalog },
     draftStartPendingRef, activeSessionIdRef, cwdRef, draftContextRef, localDraftOwnersRef, localRunIdsRef, localStartsRef,
-    selectSessionId, migrateRightSurface, shouldStickToBottomRef, openingSessionBottomRef,
+    selectSessionId, setLogicalConversation, setConversationAgent, setConversationError, migrateRightSurface, shouldStickToBottomRef, openingSessionBottomRef,
     editingQueuedRunId, setEditingQueuedRunId, hostQueueDepth, refreshHostQueue: () => setHostQueueRefresh((n) => n + 1)
   })
   const { pickSlash, addPastedImages, addClipboardImage, send, openTurnInChat } = composer

@@ -1,5 +1,6 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import type { WorkspaceChoicesRequest } from '../../shared/workspace-selection'
+import { parseWorkspaceStartSelection } from '../../shared/workspace-selection-input'
 import { choice, hash, object, text } from './ipc'
 import type { SourceControlService } from './service'
 import { operationIdPattern } from './store'
@@ -32,6 +33,13 @@ export function registerWorkspaceSelectionIpc(
 ): void {
   handle('workspaceSelection:read', (_event, request) =>
     service.workspaceChoices(parseWorkspaceChoicesRequest(request)))
+  handle('workspaceSelection:prepare', (_event, request) => {
+    const input = object(request)
+    return service.prepareWorkspace({
+      cwd: text(input.cwd),
+      workspace: parseWorkspaceStartSelection(input.workspace)
+    })
+  })
   handle('workspaceSelection:inspectStart', (_event, request) => {
     const input = object(request)
     const operationId = text(input.operationId, 36)
