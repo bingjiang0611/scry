@@ -118,11 +118,16 @@ export async function sendSessionMessage(
   if (target.activeRunId && (!live || live.sessionKey !== target.sessionKey)) {
     return { status: 'rejected', code: 'target_not_allowed', message: '无法确认目标会话权限' }
   }
-  if (crossProvider && live?.permissionMode && live.permissionMode !== 'default') {
+  const tier = source.permissionMode ?? 'default'
+  const mode = request.mode ?? 'auto'
+  // A new run uses the target's own tier; only a steer writes into the live run's tier.
+  const willSteer = mode === 'steer' ||
+    (mode === 'auto' && Boolean(target.activeRunId) && deps.steerSupported(target.activeRunId as string))
+  if (willSteer && crossProvider && live?.permissionMode && live.permissionMode !== 'default') {
     return { status: 'rejected', code: 'cross_provider_permission_unsupported', message: '跨 Provider 发消息只能使用最低权限档位' }
   }
-  const tier = source.permissionMode ?? 'default'
-  if (!isPermissionModeWithin(tier, targetMode) || (live && !isPermissionModeWithin(tier, live.permissionMode ?? 'default'))) {
+  if (!isPermissionModeWithin(tier, targetMode) ||
+      (willSteer && live && !isPermissionModeWithin(tier, live.permissionMode ?? 'default'))) {
     return { status: 'rejected', code: 'permission_wider_than_caller', message: '目标权限高于发起方' }
   }
   const gate = deliveryGate(deps, caller, request, workspace, at)

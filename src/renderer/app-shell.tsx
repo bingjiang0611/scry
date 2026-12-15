@@ -97,6 +97,8 @@ export function AppShell(props: AppShellProps) {
     owner: artifactConversation ?? (localChat ? chatProps.historyWindow?.projectionKey : undefined),
     runId: localChat && !latest?.pendingStart ? latest?.runId : undefined,
     pickConversation, pickSession: sidebarActions.onPick, runningRunIds, narrow: narrowSingleColumn,
+    hidePanel: () => rightSurfaces.dispatch({ type: 'hide' }),
+    restoreSplit: () => rightSurfaces.dispatch({ type: 'set-maximized', maximized: false }),
     showAgents: () => {
       summary.dismiss()
       surfacePane.restore()

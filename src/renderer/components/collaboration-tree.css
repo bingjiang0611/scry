@@ -9,6 +9,25 @@
   overflow: visible;
 }
 
+.collab-disabled {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.collab-disabled > div {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.collab-disabled span {
+  color: var(--dim);
+}
+
 .collab-tree {
   padding: var(--space-4);
   font-size: var(--text-md);
@@ -32,6 +51,32 @@
   margin: var(--space-2) 0 var(--space-4);
   font-size: var(--text-sm);
   color: var(--dim);
+}
+
+.collab-roots {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font-size: var(--text-sm);
+}
+
+.collab-roots > strong { color: var(--dim); }
+
+.collab-roots .btn {
+  width: 100%;
+  justify-content: space-between;
+  text-align: start;
+  gap: var(--space-2);
+}
+
+.collab-roots .btn > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .collab-tree ul {

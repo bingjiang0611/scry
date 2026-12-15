@@ -30,7 +30,20 @@ export interface PendingMessageCaller {
 
 export type CollaborationStatus = 'pending' | 'running' | 'queued' | 'completed' | 'failed' | 'stopped' | 'stopping' | 'unknown'
 
+export const COLLABORATION_STATUS_PRIORITY: Readonly<Record<CollaborationStatus, number>> = {
+  running: 4,
+  stopping: 4,
+  queued: 3,
+  pending: 3,
+  unknown: 1,
+  completed: 1,
+  failed: 1,
+  stopped: 1
+}
+
 export interface CollaborationMember {
+  rowId?: string
+  parentRowId?: string | null
   sessionKey: string
   parentKey: string | null
   title: string | null
@@ -44,10 +57,18 @@ export interface CollaborationMember {
     | null
 }
 
+export interface CollaborationRoot {
+  rootId: string
+  pending: number
+  task: string | null
+  sessionKeys: readonly string[]
+}
+
 export interface SessionCollaboration {
   rootId: string
   members: CollaborationMember[]
   pending: number
+  activeRoots: readonly CollaborationRoot[]
 }
 
 export interface SessionMessageGrantsResult {

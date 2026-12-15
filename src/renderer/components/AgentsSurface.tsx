@@ -1,6 +1,8 @@
 import { CollaborationTree } from './CollaborationTree'
 import type { CollaborationControls } from '../hooks/useSessionCollaboration'
 import { EmptyState } from './primitives/EmptyState'
+import { Button } from './primitives/Button'
+import { COLLABORATION_COPY as COPY } from '../constants/session-messaging-copy'
 import { OVERVIEW_SESSION_COPY } from '../constants/copy'
 import { useMemo, type CSSProperties } from 'react'
 import type { Turn } from '../format'
@@ -137,8 +139,17 @@ export function AgentsSurface({ turns, busy, collaboration }: { turns: Turn[]; b
 
     </section>
   )
-  if (!collaboration?.tree && !collaboration?.error) return roster
+  const enableNotice = collaboration?.disabled ? <section className="collab-disabled" role="status">
+    <div><strong>{COPY.enable.title}</strong><span>{COPY.enable.hint}</span></div>
+    <Button size="sm" disabled={collaboration.enabling} onClick={() => void collaboration.enable()}>
+      {collaboration.enabling ? COPY.enable.pending : COPY.enable.action}
+    </Button>
+  </section> : null
+  if (!collaboration?.tree && !collaboration?.error) {
+    return enableNotice ? <div className="agents-workbench">{enableNotice}{roster}</div> : roster
+  }
   return <div className="agents-workbench">
+    {enableNotice}
     <CollaborationTree controls={collaboration} />
     {(!collaboration.tree || rows.length > 0) && roster}
   </div>

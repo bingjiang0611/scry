@@ -181,11 +181,18 @@ describe('the hop chain survives the projection', () => {
     }
     const hops = seen.map((row) => row.hop)
     expect(hops.slice(0, SESSION_MESSAGING_LIMITS.maxHop)).toEqual([1, 2, 3])
-    expect(sessionCollaboration(sink, SESSIONS.b)?.collaboration).toMatchObject({
-      rootId: 'run-a0', pending: 1, members: [
-        { sessionKey: SESSIONS.a, parentKey: null },
-        { sessionKey: SESSIONS.b, parentKey: SESSIONS.a, task: 'hop 3' }
-      ]
-    })
+    const tree = sessionCollaboration(sink, SESSIONS.b)
+    expect(tree?.collaboration).toMatchObject({ rootId: 'run-a0', pending: 1 })
+    const members = tree?.collaboration.members ?? []
+    expect(members).toHaveLength(4)
+    expect(members.map(({ sessionKey, parentKey, task }) => [sessionKey, parentKey, task])).toEqual([
+      [SESSIONS.a, null, 'hello'],
+      [SESSIONS.b, SESSIONS.a, 'hop 1'],
+      [SESSIONS.a, SESSIONS.b, 'hop 2'],
+      [SESSIONS.b, SESSIONS.a, 'hop 3']
+    ])
+    expect(members[0]?.parentRowId).toBeNull()
+    for (let i = 1; i < members.length; i += 1) expect(members[i]?.parentRowId).toBe(members[i - 1]?.rowId)
+    expect(tree?.owned).toHaveLength(1)
   })
 })

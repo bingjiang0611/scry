@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import electron from 'electron'
-import { exerciseBadge, exerciseCard, exerciseContainer, exerciseEmpty, helperSource } from './session-messaging-ui-checks.mjs'
+import { exerciseBadge, exerciseCard, exerciseContainer, exerciseEmpty, exerciseRoots, exerciseSingleColumn, helperSource } from './session-messaging-ui-checks.mjs'
 
 /**
  * Clicks through the cross-session messaging UI in a real Electron window. The components are the
@@ -21,6 +21,8 @@ const shotDir = process.env.SCRY_SESSION_MESSAGING_SCREENSHOT_DIR ?? ''
 const modes = [
   ['container', exerciseContainer],
   ['narrow', exerciseContainer],
+  ['single-column', exerciseSingleColumn],
+  ['roots', exerciseRoots],
   ['empty', exerciseEmpty],
   ['badge', exerciseBadge],
   ['card', exerciseCard]

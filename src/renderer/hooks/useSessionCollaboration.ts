@@ -8,36 +8,52 @@ import { useEventCallback } from './useEventCallback'
 type Navigation = Pick<AppShellProps, 'pickConversation' | 'runningRunIds'> & {
   pickSession: AppShellProps['sidebarActions']['onPick']
   showAgents: () => void
+  hidePanel: () => void
+  restoreSplit: () => void
   narrow: boolean
   owner?: string
   runId?: string
 }
 
-export function useSessionCollaboration({ owner, runId, pickConversation, pickSession, runningRunIds, narrow, showAgents }: Navigation) {
+export function useSessionCollaboration({ owner, runId, pickConversation, pickSession, runningRunIds, narrow, showAgents, hidePanel, restoreSplit }: Navigation) {
   const key = owner ? `session:${owner}` : runId ? `run:${runId}` : undefined
   const [snapshot, setSnapshot] = useState<{ key: string; data: SessionMessageGrantsResult }>()
   const [failure, setFailure] = useState<{ key: string; message: string }>()
   const [refresh, setRefresh] = useState(0)
   const [stopping, setStopping] = useState(false)
+  const [enabling, setEnabling] = useState(false)
+  const [requestedRoot, setRequestedRoot] = useState<{ key: string; rootId: string }>()
   const jump = useRef<{ target: string; rootId: string }>()
   const pin = useRef<{ key: string; rootId: string }>()
   const generation = useRef(0)
   const reveal = useEventCallback(showAgents)
-  const tree = key && snapshot?.key === key ? snapshot.data.collaboration : undefined
-  const current = tree ? snapshot?.data.sessionKey : undefined
+  const hide = useEventCallback(hidePanel)
+  const restore = useEventCallback(restoreSplit)
+  const data = key && snapshot?.key === key ? snapshot.data : undefined
+  const tree = data?.collaboration
+  const current = tree ? data.sessionKey : undefined
+  const disabled = data?.enabled === false
+  const selecting = requestedRoot !== undefined && requestedRoot.key === key && tree?.rootId !== requestedRoot.rootId
 
   useEffect(() => {
     if (pin.current?.key !== key) pin.current = undefined
     if (!key || !window.scry?.sessionMessagingGrants) return
     const address = owner ?? { runId: runId! }
     let sequence = 0
-    let members: Set<string> | undefined
+    let watched: Set<string> | undefined
     let pinned = jump.current && jump.current.target === owner ? jump.current.rootId : pin.current?.rootId
     const read = async () => {
       const ticket = ++sequence
       try {
         let data = await window.scry.sessionMessagingGrants(address, pinned)
         if (ticket !== sequence) return
+        if (pinned && !data.collaboration) {
+          pin.current = undefined
+          setRequestedRoot(undefined)
+          pinned = undefined
+          data = await window.scry.sessionMessagingGrants(address)
+          if (ticket !== sequence) return
+        }
         const pending = jump.current
         if (pending && pending.target === data.sessionKey && pending.rootId !== data.collaboration?.rootId && !pinned) {
           data = await window.scry.sessionMessagingGrants(address, pending.rootId)
@@ -47,13 +63,22 @@ export function useSessionCollaboration({ owner, runId, pickConversation, pickSe
           pinned = data.collaboration?.rootId
           pin.current = pinned ? { key, rootId: pinned } : undefined
           jump.current = undefined
-          if (pinned && !narrow) reveal()
+          setRequestedRoot(undefined)
+          if (narrow) hide()
+          else {
+            restore()
+            if (pinned) reveal()
+          }
         }
-        members = new Set(data.collaboration?.members.map(member => member.sessionKey))
+        watched = data.collaboration ? new Set([
+          ...data.collaboration.members.map(member => member.sessionKey),
+          ...data.collaboration.activeRoots.flatMap(root => root.sessionKeys)
+        ]) : undefined
         setSnapshot({ key, data })
         setFailure(undefined)
       } catch (error) {
         if (ticket !== sequence) return
+        watched = undefined
         setSnapshot(undefined)
         const message = ipcErrorMessage(error)
         setFailure(!owner && message === 'session_not_found' ? undefined : { key, message })
@@ -63,11 +88,11 @@ export function useSessionCollaboration({ owner, runId, pickConversation, pickSe
       if (event.kind === 'session_messaging' || event.kind === 'resynchronize' || event.kind === 'catalog_recovered') void read()
     })
     const off = window.scry.onCollaborationChanged?.(sessions => {
-      if (!members || sessions.some(session => members?.has(session))) void read()
+      if (!watched || sessions.some(session => watched?.has(session))) void read()
     })
     void read()
     return () => { sequence++; generation.current++; unsubscribe?.(); off?.() }
-  }, [key, owner, runId, refresh, narrow, reveal])
+  }, [key, owner, runId, refresh, narrow, reveal, hide, restore])
 
   const open = async (member: CollaborationMember) => {
     if (!key || !tree || !member.target || member.sessionKey === current) return
@@ -91,8 +116,15 @@ export function useSessionCollaboration({ owner, runId, pickConversation, pickSe
       if (token === generation.current) setFailure({ key, message: ipcErrorMessage(error) })
     }
   }
+  const selectRoot = (nextRootId: string) => {
+    if (!key || !tree || nextRootId === tree.rootId) return
+    pin.current = { key, rootId: nextRootId }
+    setRequestedRoot({ key, rootId: nextRootId })
+    setRefresh(n => n + 1)
+  }
   const stop = async () => {
-    if (!tree?.pending || !key || !current || stopping || !window.confirm(COPY.confirm(tree.pending))) return
+    if (!tree?.pending || !key || !current || stopping || selecting || (pin.current?.key === key && pin.current.rootId !== tree.rootId) ||
+        !window.confirm(COPY.confirm(tree.pending))) return
     setStopping(true)
     try {
       const result = await window.scry.sessionMessagingStopAll(current, tree.rootId)
@@ -104,7 +136,21 @@ export function useSessionCollaboration({ owner, runId, pickConversation, pickSe
       setStopping(false)
     }
   }
-  return { tree, current, open, stop, stopping, error: failure?.key === key ? failure?.message : undefined, showAgents }
+  const enable = async () => {
+    if (!key || !data || !disabled || enabling) return
+    setEnabling(true)
+    try {
+      await window.scry.sessionMessagingSetEnabled({ sessionKey: data.sessionKey, enabled: true })
+      setSnapshot(previous => previous?.key === key ? { ...previous, data: { ...previous.data, enabled: true } } : previous)
+      setRefresh(n => n + 1)
+    } catch (error) {
+      setFailure({ key, message: ipcErrorMessage(error) })
+    } finally {
+      setEnabling(false)
+    }
+  }
+  return { tree, current, open, selectRoot, selecting, stop, stopping, disabled, enable, enabling,
+    error: failure?.key === key ? failure?.message : undefined, showAgents }
 }
 
 export type CollaborationControls = ReturnType<typeof useSessionCollaboration>
