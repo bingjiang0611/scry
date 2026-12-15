@@ -11,6 +11,7 @@ export const PROJECT_LOCAL_OPS: DaemonLocalOpTable = {
   'agent:removeProject': { op: 'projectStore', method: 'removeProject', read: false },
   'agent:removeRecentFolder': { op: 'projectStore', method: 'removeRecentFolder', read: false },
   'workspaceSelection:read': { op: 'workspaceSelection', method: 'read', read: true },
+  'workspaceSelection:prepare': { op: 'workspaceSelection', method: 'prepare', read: false },
   'workspaceSelection:validateBranch': { op: 'workspaceSelection', method: 'validateBranch', read: true },
   'workspaceSelection:inspectStart': { op: 'workspaceSelection', method: 'inspectStart', read: false },
   'workspaceSelection:cancelStart': { op: 'workspaceSelection', method: 'cancelStart', read: false },

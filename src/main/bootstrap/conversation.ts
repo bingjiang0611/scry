@@ -165,6 +165,12 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
     publishDataUpdated({ kind: 'conversation_changed', conversationId: conversation.id })
     return conversation
   })
+  handle('conversation:discardEmpty', async (_event, id: unknown) => {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('统一对话 ID 无效')
+    const discarded = await conversationService().discardEmpty(id)
+    if (discarded) publishDataUpdated({ kind: 'conversation_changed', conversationId: id })
+    return discarded
+  })
   handle('conversation:list', (_event, cwd: unknown) => {
     if (typeof cwd !== 'string' || !cwd.trim()) throw new Error('统一对话工作区无效')
     return conversationService().list(resolveKnownProjectDirectory(cwd))

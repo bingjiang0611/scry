@@ -716,58 +716,6 @@
       "why": "在窗口内创建隔离网页预览"
     },
     {
-      "channel": "workspace:openKnownExternal",
-      "route": "main",
-      "why": "main 的只读引用表",
-      "source": "daemon:workspaceSelection:setCwd（每次问 daemon）"
-    },
-    {
-      "channel": "workspace:readKnown",
-      "route": "main",
-      "why": "main 的只读引用表",
-      "source": "daemon:workspaceSelection:setCwd（每次问 daemon）"
-    },
-    {
-      "channel": "workspace:readPageKnown",
-      "route": "main",
-      "why": "main 的只读引用表",
-      "source": "daemon:workspaceSelection:setCwd（每次问 daemon）"
-    },
-    {
-      "channel": "workspace:resolveFile",
-      "route": "main",
-      "why": "main 签发只读引用",
-      "source": "daemon:workspaceSelection:setCwd（每次问 daemon）"
-    },
-    {
-      "channel": "workspaceSelection:cancelStart",
-      "route": "new-op",
-      "op": "workspaceSelection",
-      "method": "cancelStart",
-      "why": "取消进行中的 worktree 创建并按宿主边界清理"
-    },
-    {
-      "channel": "workspaceSelection:inspectStart",
-      "route": "new-op",
-      "op": "workspaceSelection",
-      "method": "inspectStart",
-      "why": "准备工作区前检查仓库"
-    },
-    {
-      "channel": "workspaceSelection:read",
-      "route": "new-op",
-      "op": "workspaceSelection",
-      "method": "read",
-      "why": "worktree 选择读取 git 状态"
-    },
-    {
-      "channel": "workspaceSelection:validateBranch",
-      "route": "new-op",
-      "op": "workspaceSelection",
-      "method": "validateBranch",
-      "why": "校验新分支名"
-    },
-    {
       "channel": "conversation:setViewed",
       "route": "main",
       "why": "badge 由 main 渲染；只读统一对话以校验其项目，不写对话"
@@ -778,6 +726,13 @@
       "op": "localHostMetrics",
       "method": "read",
       "why": "机器页「本机」资源（P8 §5）：只有 daemon 能跑 ps，main 不允许引入 child_process；返回值含 PID，只在本机 grant 下发"
+    },
+    {
+      "channel": "conversation:discardEmpty",
+      "route": "new-op",
+      "op": "conversation",
+      "method": "discardEmpty",
+      "path": "compose"
     }
   ]
 }

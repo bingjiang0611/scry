@@ -3,9 +3,7 @@ import type { AgentStartResult, NormalizedAgentStartRequest } from '../../shared
 import {
   WORKSPACE_START_CANCELLED_CODE,
   type PreparedWorkspace,
-  type WorkspaceCheckoutProgress,
   type WorkspacePrepareProgress,
-  type WorkspacePrepareStage,
   type WorkspaceStartSelection,
   type WorkspaceStartStatus
 } from '../../shared/workspace-selection'
@@ -15,6 +13,7 @@ import type { ScStore, StoredOperation } from './store'
 import { assertWorkspaceJournal, type WorkspaceJournal } from './workspace-journal'
 import { planWorkspace, verifyWorkspaceIntent, verifyWorkspacePlan } from './workspace-plan'
 import { cleanupAbortedWorkspaceWorktree, createWorkspaceWorktree, switchWorkspaceBranch } from './workspace-git'
+import { createWorkspaceProgressReporter } from './workspace-progress'
 
 export class WorkspaceStartCancelledError extends Error {
   readonly code = WORKSPACE_START_CANCELLED_CODE
@@ -34,6 +33,15 @@ export type WorkspaceStartRequest = NormalizedAgentStartRequest & {
   cwd: string
   commandId: string
 }
+
+export interface WorkspacePrepareRequest {
+  workspace: WorkspaceStartSelection
+  cwd: string
+}
+
+type WorkspaceRunOutcome =
+  | { kind: 'prepared'; workspace: PreparedWorkspace }
+  | { kind: 'started'; result: AgentStartResult }
 
 export type StartPreparedWorkspace = (
   workspace: PreparedWorkspace,
@@ -114,107 +122,24 @@ export async function inspectWorkspaceStart(
   return workspaceStartStatus(record)
 }
 
-const MAX_PROGRESS_DETAILS = 40
-const CHECKOUT_EMIT_INTERVAL_MS = 80
-
-function createWorkspaceProgressReporter(
-  identity: GitIdentity,
-  selection: WorkspaceStartSelection,
-  onProgress?: (progress: WorkspacePrepareProgress) => void
-) {
-  if (!onProgress || selection.intent.kind !== 'newWorktree') {
-    return {
-      stage: (_stage: WorkspacePrepareStage, _patch?: Partial<Pick<WorkspacePrepareProgress, 'workspacePrepared' | 'checkout' | 'cancellable' | 'message'>>, _detail?: string) => {},
-      detail: (_line: string) => {},
-      checkout: (_progress: WorkspaceCheckoutProgress) => {}
-    }
-  }
-  const branch = selection.intent.newBranch
-  const baseRef = selection.intent.base.name.replace(/^refs\/(heads|remotes)\//, '')
-  let currentStage: WorkspacePrepareStage = 'preparing'
-  let workspacePrepared = false
-  let checkout: WorkspaceCheckoutProgress | undefined
-  let cancellable = true
-  let message: string | undefined
-  const details: string[] = []
-  let lastCheckoutEmitAt = 0
-  let lastCheckoutPercent = -1
-
-  const pushDetail = (line: string | undefined): void => {
-    const clean = line?.trim()
-    if (!clean) return
-    const bounded = scMessage(clean).slice(0, 300)
-    if (details[details.length - 1] === bounded) return
-    details.push(bounded)
-    if (details.length > MAX_PROGRESS_DETAILS) details.splice(0, details.length - MAX_PROGRESS_DETAILS)
-  }
-
-  const emit = (): void => {
-    try {
-      onProgress({
-        operationId: selection.operationId,
-        repositoryId: identity.id,
-        stage: currentStage,
-        workspacePrepared,
-        ...(checkout ? { checkout: { ...checkout } } : {}),
-        cancellable,
-        details: [...details],
-        branch,
-        baseRef,
-        ...(message ? { message } : {}),
-        updatedAt: Date.now()
-      })
-    } catch { /* progress observer failures must never abort workspace preparation */ }
-  }
-
-  return {
-    stage(
-      next: WorkspacePrepareStage,
-      patch: Partial<Pick<WorkspacePrepareProgress, 'workspacePrepared' | 'checkout' | 'cancellable' | 'message'>> = {},
-      detail?: string
-    ): void {
-      currentStage = next
-      if (patch.workspacePrepared !== undefined) workspacePrepared = patch.workspacePrepared
-      if (patch.checkout !== undefined) checkout = patch.checkout
-      if (patch.cancellable !== undefined) cancellable = patch.cancellable
-      if (patch.message !== undefined) message = patch.message
-      pushDetail(detail)
-      emit()
-    },
-    detail(line: string): void {
-      const before = details.length
-      pushDetail(line)
-      if (details.length !== before) emit()
-    },
-    checkout(next: WorkspaceCheckoutProgress): void {
-      checkout = next
-      const now = Date.now()
-      const first = lastCheckoutPercent < 0
-      const finished = next.percent >= 100
-      if (first || finished || (next.percent !== lastCheckoutPercent && now - lastCheckoutEmitAt >= CHECKOUT_EMIT_INTERVAL_MS)) {
-        lastCheckoutEmitAt = now
-        lastCheckoutPercent = next.percent
-        emit()
-      }
-    }
-  }
-}
-
 /** The caller owns SourceControlService.exclusive for the entire awaited function. */
-export async function startWorkspace(
-  identity: GitIdentity, request: WorkspaceStartRequest,
-  deps: WorkspaceStartDependencies, start: StartPreparedWorkspace, requestedRunId?: string,
-  options: WorkspaceStartOptions = {}
-): Promise<AgentStartResult> {
+async function runWorkspace(
+  identity: GitIdentity, request: WorkspaceStartRequest | WorkspacePrepareRequest,
+  deps: WorkspaceStartDependencies, start: StartPreparedWorkspace | undefined, requestedRunId: string | undefined,
+  options: WorkspaceStartOptions, prepareOnly: boolean
+): Promise<WorkspaceRunOutcome> {
   const { workspace: selection } = request
   const progress = createWorkspaceProgressReporter(identity, selection, options.onProgress)
   if (options.signal?.aborted) {
     progress.stage('cancelled', { cancellable: false, message: '已取消创建 worktree' }, '在执行前已取消')
     throw new WorkspaceStartCancelledError('在执行前已取消')
   }
-  const requestHash = digest({ selection, cwd: request.cwd, providerId: request.providerId, agentProfileId: request.agentProfileId })
+  const launchRequest = request as WorkspaceStartRequest
+  const requestHash = prepareOnly
+    ? digest({ selection, cwd: request.cwd, prepareOnly: true })
+    : digest({ selection, cwd: request.cwd, providerId: launchRequest.providerId, agentProfileId: launchRequest.agentProfileId })
   // Hash the normalized, bounded payload once; do not persist prompt/attachment bodies in the Git journal.
-  const launchHash = digest({ ...request, commandId: undefined })
+  const launchHash = prepareOnly ? '' : digest({ ...launchRequest, commandId: undefined })
   let record = await deps.store.get(selection.operationId)
   if (record && (record.requestHash !== requestHash || record.operation.repositoryId !== identity.id ||
     record.commonDir !== identity.commonDir || record.operation.action !== 'prepareWorkspace'))
@@ -227,8 +152,9 @@ export async function startWorkspace(
     await inspectWorkspaceStart(identity, record, deps)
     const prior = record.intent.workspace!
     if (prior.phase === 'registered') {
+      if (prepareOnly) throw new Error('这个工作区准备请求已经启动了会话；请直接查看原对话')
       if (prior.launch?.requestHash !== launchHash) throw new Error('这个工作区准备请求已经启动了另一条消息；请保留当前草稿并查看原 run')
-      return { runId: prior.launch.runId, workspace: prior.prepared! }
+      return { kind: 'started', result: { runId: prior.launch.runId, workspace: prior.prepared! } }
     }
     if (prior.phase === 'git_requested' || prior.phase === 'start_requested')
       throw new Error('先前准备或启动的结果仍未知；只允许核查，不会重新派发')
@@ -311,6 +237,17 @@ export async function startWorkspace(
     // 登记前仍会在 admit 里重验一次，所以并没有放宽最后一道检查。
     const target = preparedThisCall ?? await verifyWorkspacePlan(deps.git, identity, journal.plan, selection.operationId)
     if (options.signal?.aborted) throw new WorkspaceStartCancelledError()
+    if (prepareOnly) {
+      options.onCancellableChange?.(false)
+      journal.phase = 'prepared'
+      delete journal.launch
+      record.operation.status = 'succeeded'
+      record.operation.message = '工作区已准备；发送将继续'
+      await save(deps.store, record)
+      progress.stage('completed', { workspacePrepared: true, cancellable: false })
+      return { kind: 'prepared', workspace: target }
+    }
+    if (!start) throw new Error('工作区启动缺少启动回调')
     options.onCancellableChange?.(false)
     progress.stage('verifying', { workspacePrepared: true, cancellable: false }, '工作区已就绪，正在启动会话')
     const runId = requestedRunId ?? `run-workspace-${randomUUID()}`
@@ -321,7 +258,7 @@ export async function startWorkspace(
       // 上一行的 verifyWorkspacePlan 已经证明 realpath(plan.cwd) === target.root，所以这里直接用
       // target.cwd 作为 root 判定占用，不再为一个字符串多解析一次仓库身份。
       if (await deps.busy({ kind: 'root', root: target.cwd })) throw new Error('登记前目标工作区已被占用')
-      journal.launch = { commandId: request.commandId, requestHash: launchHash, runId }
+      journal.launch = { commandId: launchRequest.commandId, requestHash: launchHash, runId }
       journal.phase = 'start_requested'
       record!.operation.status = 'running'
       record!.operation.message = '启动意图已保存；等待 run 登记，不重复启动'
@@ -346,7 +283,7 @@ export async function startWorkspace(
       console.warn('[scry] workspace registration journal remains recoverable:', error.message)
     }
     progress.stage('completed', { workspacePrepared: true, cancellable: false })
-    return { ...result, workspace: target }
+    return { kind: 'started', result: { ...result, workspace: target } }
   } catch (error) {
     if (error instanceof JournalPersistenceError) throw error
     if (options.signal?.aborted && !registrationDispatched && journal.phase !== 'start_requested') {
@@ -393,4 +330,23 @@ export async function startWorkspace(
     progress.stage('failed', { cancellable: false, message: record.operation.message })
     throw error
   }
+}
+
+export async function startWorkspace(
+  identity: GitIdentity, request: WorkspaceStartRequest,
+  deps: WorkspaceStartDependencies, start: StartPreparedWorkspace, requestedRunId?: string,
+  options: WorkspaceStartOptions = {}
+): Promise<AgentStartResult> {
+  const outcome = await runWorkspace(identity, request, deps, start, requestedRunId, options, false)
+  if (outcome.kind !== 'started') throw new Error('工作区准备未启动会话')
+  return outcome.result
+}
+
+export async function prepareWorkspace(
+  identity: GitIdentity, request: WorkspacePrepareRequest,
+  deps: WorkspaceStartDependencies, options: WorkspaceStartOptions = {}
+): Promise<PreparedWorkspace> {
+  const outcome = await runWorkspace(identity, request, deps, undefined, undefined, options, true)
+  if (outcome.kind !== 'prepared') throw new Error('工作区准备未返回目标')
+  return outcome.workspace
 }

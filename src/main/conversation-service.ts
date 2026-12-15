@@ -57,6 +57,10 @@ export class ConversationService {
     return conversationSummary(await this.deps.store.create(cwd), this.active)
   }
 
+  async discardEmpty(id: string): Promise<boolean> {
+    return this.deps.store.discardEmpty(id)
+  }
+
   async fork(input: unknown): Promise<ConversationSummary> {
     return forkConversation(this.deps, this.active, parseConversationFork(input))
   }

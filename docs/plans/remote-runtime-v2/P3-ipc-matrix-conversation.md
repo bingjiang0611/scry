@@ -8,6 +8,7 @@
 | `conversation:create` | new-op | `conversation:create` | compose | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:createSideChat` | new-op | `conversation:createSideChat` | compose | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:delete` | new-op | `conversation:delete` | navigation | — | 对话账本在 daemon 的 SQLite 里 |
+| `conversation:discardEmpty` | new-op | `conversation:discardEmpty` | compose | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:findSideChatCommand` | new-op | `conversation:findSideChatCommand` | compose | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:fork` | new-op | `conversation:fork` | navigation | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:list` | new-op | `conversation:list` | navigation | — | 对话账本在 daemon 的 SQLite 里 |

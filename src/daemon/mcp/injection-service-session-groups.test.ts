@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
+import { conversationAttentionKey } from '../../shared/session-attention'
 import { EventSink } from '../../host-runtime/orchestration/event-sink'
 import { startDaemonInjectionService, type DaemonInjectionService } from './injection-service'
 import type { SessionMessagingAuthority } from './session-messaging-wiring'
@@ -89,6 +90,25 @@ describe('the injection service registers the session group', () => {
     expect(JSON.stringify(capabilities)).not.toContain('scry_artifact_publish')
     const refused = await callRaw(injection!.url!, injection!.credential, 'scry_artifact_publish')
     expect(refused.error).toBeTruthy()
+  })
+
+  it('advertises and dispatches scry_artifact_publish for a managed conversation session', async () => {
+    const managedKey = conversationAttentionKey('conversation-artifact')
+    exec('session.create', 'managed-session', { sessionKey: managedKey, provider: 'codex', profile: null, cwd: '/w' })
+    exec('run.submit', 'managed-run', {
+      runId: 'run-managed', sessionKey: managedKey, provider: 'codex', profile: null, cwd: '/w',
+      claimMode: 'immediate', promptPreview: 'design'
+    })
+    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => ({ sink, subscribeHub: hub }) })
+    services.push(service)
+    const injection = await service.ensure({
+      sessionKey: managedKey, projectionKeys: ['conversation-artifact'],
+      providerSessionKey: 'psess-managed', providerId: 'codex'
+    })
+    const capabilities = await call(injection!.url!, injection!.credential, 'scry_capabilities', {})
+    expect(JSON.stringify(capabilities)).toContain('scry_artifact_publish')
+    const published = await call(injection!.url!, injection!.credential, 'scry_artifact_publish', {})
+    expect(published, JSON.stringify(published)).toMatchObject({ code: 'invalid_request' })
   })
 
   it('serves the session tools and sends once the authority is there', async () => {

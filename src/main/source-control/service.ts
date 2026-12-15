@@ -13,9 +13,10 @@ import type {
   ScRepository,
   ScReviewDraft
 } from '../../shared/source-control'
-import type { WorkspaceChoices, WorkspaceChoicesRequest, WorkspaceStartStatus } from '../../shared/workspace-selection'
-import { inspectWorkspaceStart, startWorkspace, type StartPreparedWorkspace, type WorkspaceBusyScope, type WorkspaceStartDependencies, type WorkspaceStartOptions, type WorkspaceStartRequest } from './workspace-start'
+import type { PreparedWorkspace, WorkspaceChoices, WorkspaceChoicesRequest, WorkspacePrepareRequest, WorkspaceStartStatus } from '../../shared/workspace-selection'
+import { inspectWorkspaceStart, prepareWorkspace as prepareWorkspaceTarget, startWorkspace, type StartPreparedWorkspace, type WorkspaceBusyScope, type WorkspaceStartDependencies, type WorkspaceStartOptions, type WorkspaceStartRequest } from './workspace-start'
 import { readWorkspaceChoices, validateWorkspaceBranch } from './workspace-choices'
+import { runWorkspaceOperation, type WorkspaceOperationHost } from './workspace-operation'
 import { ScGit, isNotRepository, type GitIdentity } from './git'
 import { ScGithub, type GithubSession } from './github'
 import { executeMutation } from './mutation'
@@ -217,36 +218,34 @@ export class SourceControlService {
     }
   }
 
+  private workspaceOperationHost(): WorkspaceOperationHost {
+    return {
+      identity: ref => this.identity(ref),
+      authorizeDirectory: cwd => this.options.authorizeDirectory(cwd),
+      gitIdentity: cwd => this.git.identity(cwd),
+      exclusive: (identity, action) => this.exclusive(identity, action),
+      workspaceDependencies: identity => this.workspaceDependencies(identity),
+      workspaceCancels: this.workspaceCancels
+    }
+  }
+
   async startWorkspace(
     request: WorkspaceStartRequest,
     start: StartPreparedWorkspace,
     requestedRunId?: string,
     options: Pick<WorkspaceStartOptions, 'signal' | 'onProgress'> = {}
   ) {
-    const identity = await this.identity(request.workspace.intent)
-    const operationId = request.workspace.operationId
-    const controller = new AbortController()
-    const external = options.signal
-    const forwardAbort = (): void => controller.abort()
-    if (external?.aborted) controller.abort()
-    else external?.addEventListener('abort', forwardAbort, { once: true })
-    const entry = { repositoryId: identity.id, controller, cancellable: true }
-    if (!this.workspaceCancels.has(operationId)) this.workspaceCancels.set(operationId, entry)
-    try {
-      return await this.exclusive(identity, async () => {
-        await this.identity(request.workspace.intent)
-        const cwd = this.options.authorizeDirectory(request.cwd)
-        if ((await this.git.identity(cwd)).id !== identity.id) throw new Error('所选仓库与发送目录不一致')
-        return startWorkspace(identity, { ...request, cwd }, this.workspaceDependencies(identity), start, requestedRunId, {
-          signal: controller.signal,
-          onProgress: options.onProgress,
-          onCancellableChange: (cancellable) => { entry.cancellable = cancellable }
-        })
-      })
-    } finally {
-      external?.removeEventListener('abort', forwardAbort)
-      if (this.workspaceCancels.get(operationId) === entry) this.workspaceCancels.delete(operationId)
-    }
+    return runWorkspaceOperation(this.workspaceOperationHost(), request, options, (identity, prepared, deps, inner) =>
+      startWorkspace(identity, prepared, deps, start, requestedRunId, inner))
+  }
+
+  /** Prepares the selected workspace without starting a Provider run; retries reuse the journal. */
+  async prepareWorkspace(
+    request: WorkspacePrepareRequest,
+    options: Pick<WorkspaceStartOptions, 'signal' | 'onProgress'> = {}
+  ): Promise<PreparedWorkspace> {
+    return runWorkspaceOperation(this.workspaceOperationHost(), request, options, (identity, prepared, deps, inner) =>
+      prepareWorkspaceTarget(identity, prepared, deps, inner))
   }
 
   /**

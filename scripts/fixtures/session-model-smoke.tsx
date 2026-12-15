@@ -4,6 +4,7 @@ import { App } from '../../src/renderer/App'
 import type { ActiveRun } from '../../src/shared/trace'
 import type { AgentStartRequest } from '../../src/shared/runtime'
 import type { ProviderContext } from '../../src/shared/provider'
+import type { ConversationPage, ConversationSendRequest, ConversationSummary, ConversationTargetRequest } from '../../src/shared/conversation-api'
 import type { ProjectMeta } from '../../src/preload'
 import '../../src/renderer/styles.css'
 import '../../src/renderer/motion.css'
@@ -23,7 +24,9 @@ let releaseArchive: (() => void) | null = null
 let detectionReads = 0
 const capabilityRequests: { skills: ProviderContext[]; mcp: ProviderContext[] } = { skills: [], mcp: [] }
 const runs = new Map<string, ActiveRun>()
-const projects: ProjectMeta[] = [{ cwd: '/fixture', name: 'Models', mtime: 1, sessions: [] }]
+const conversations = new Map<string, { summary: ConversationSummary; bindings: ConversationPage['bindings']; turns: ConversationPage['turns'] }>()
+let nextConversationIndex = 0
+const projects: ProjectMeta[] = [{ cwd: '/fixture', name: 'Models', mtime: 1, sessions: [], conversations: [] }]
 const listeners = new Map<string, Set<(event: never) => void>>()
 function subscribe<T>(name: string, callback: (event: T) => void) {
   const set = listeners.get(name) ?? new Set()
@@ -84,9 +87,125 @@ Object.defineProperty(window, 'scry', { value: {
   onTurnDone: (cb: (event: unknown) => void) => subscribe('done', cb),
   onError: () => () => {},
   // Match IPC snapshot identity; never share the mutable fixture catalog with React.
-  listProjects: async () => structuredClone(projects.map((project) => ({ ...project,
-    sessions: project.sessions.filter((session) => !archived.has(session.sessionId))
+  listProjects: async () => structuredClone(projects.map((project) => ({
+    ...project,
+    sessions: project.sessions.filter((session) => !archived.has(session.sessionId)),
+    conversations: [...conversations.values()]
+      .map((entry) => entry.summary)
+      .filter((summary) => summary.cwd === project.cwd && summary.turnCount > 0 && !summary.archivedAt)
   }))), recentFolders: async () => ['/fixture'],
+  onDataUpdated: (cb: (event: unknown) => void) => subscribe('data-updated', cb),
+  artifactList: async () => [],
+  stop: async (runId: string) => {
+    const run = runs.get(runId)
+    if (!run || run.done) return false
+    stoppedRuns.push(runId)
+    run.done = true
+    update()
+    return true
+  },
+  conversations: {
+    create: async (cwd: string): Promise<ConversationSummary> => {
+      const id = `conv-${++nextConversationIndex}`
+      const summary: ConversationSummary = { id, cwd, title: `对话 ${id}`, revision: 0, turnCount: 0 }
+      conversations.set(id, { summary, bindings: [], turns: [] })
+      return structuredClone(summary)
+    },
+    discardEmpty: async (id: string): Promise<boolean> => {
+      const entry = conversations.get(id)
+      if (!entry || entry.summary.turnCount > 0 || entry.summary.revision !== 0) return false
+      conversations.delete(id)
+      return true
+    },
+    preview: async (conversationId: string, target: ConversationTargetRequest) => {
+      const entry = conversations.get(conversationId)
+      if (!entry) throw new Error(`Missing conversation ${conversationId}`)
+      const continuationKey = `${target.providerId}:${target.agentProfileId ?? ''}`
+      return {
+        conversationId,
+        revision: entry.summary.revision,
+        target: { providerId: target.providerId, ...(target.agentProfileId ? { agentProfileId: target.agentProfileId } : {}), continuationKey },
+        continuation: { kind: 'fresh' as const },
+        missingItems: []
+      }
+    },
+    read: async (conversationId: string): Promise<ConversationPage> => {
+      const entry = conversations.get(conversationId)
+      if (!entry) throw new Error(`Missing conversation ${conversationId}`)
+      return structuredClone({ summary: entry.summary, bindings: entry.bindings, turns: entry.turns })
+    },
+    list: async (cwd: string): Promise<ConversationSummary[]> =>
+      structuredClone([...conversations.values()].map((e) => e.summary).filter((s) => s.cwd === cwd && !s.archivedAt)),
+    listSideChats: async () => [],
+    update: async (conversationId: string, _revision: number, change: { kind: string; archived?: boolean; title?: string; pinned?: boolean }): Promise<ConversationSummary> => {
+      const entry = conversations.get(conversationId)
+      if (!entry) throw new Error(`Missing conversation ${conversationId}`)
+      if (change.kind === 'archive') {
+        if (change.archived) {
+          entry.summary.archivedAt = Date.now()
+          if (entry.summary.activeRunId) {
+            const run = runs.get(entry.summary.activeRunId)
+            if (run && !run.done) {
+              stoppedRuns.push(run.runId)
+              run.done = true
+              emit('done', { runId: run.runId, sessionId: run.externalSessionId ?? run.runId, providerId: run.providerId })
+            }
+            entry.summary.activeRunId = undefined
+          }
+          dropQueued(conversationId)
+        } else {
+          entry.summary.archivedAt = undefined
+        }
+        entry.summary.revision += 1
+        update()
+        emit('data-updated', { kind: 'conversation_changed', conversationId })
+        if (holdArchive) await new Promise<void>((resolve) => { releaseArchive = resolve })
+      }
+      return structuredClone(entry.summary)
+    },
+    send: async (request: ConversationSendRequest) => {
+      const entry = conversations.get(request.conversationId)
+      if (!entry) throw new Error(`Missing conversation ${request.conversationId}`)
+      const startReq: AgentStartRequest = {
+        cwd: entry.summary.cwd,
+        prompt: request.prompt,
+        providerId: request.providerId,
+        ...(request.agentProfileId ? { agentProfileId: request.agentProfileId } : {}),
+        ...(request.model ? { model: request.model } : {}),
+        ...(request.effort ? { effort: request.effort } : {}),
+        ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}),
+        expectedExternalSessionId: entry.bindings[0]?.nativeSessionId ?? null
+      }
+      requests.push(startReq)
+      const index = requests.length
+      const runId = `run-${index}`
+      const bindingId = entry.bindings[0]?.id ?? `binding-${entry.summary.id}`
+      if (!entry.bindings.length) {
+        entry.bindings.push({
+          id: bindingId, providerId: request.providerId, cwd: entry.summary.cwd,
+          continuationKey: request.expectedContinuationKey, createdAt: index
+        })
+      }
+      const run: ActiveRun = {
+        runId, providerId: request.providerId, cwd: entry.summary.cwd,
+        externalSessionId: entry.bindings[0]?.nativeSessionId, userText: request.prompt, items: [], done: false
+      }
+      runs.set(runId, run)
+      focusedRun = runId
+      if (entry.summary.turnCount === 0) entry.summary.title = request.prompt
+      entry.summary.turnCount += 1
+      entry.summary.revision += 1
+      entry.summary.activeRunId = runId
+      entry.turns.push({
+        ordinal: entry.summary.turnCount, runId, bindingId, providerId: request.providerId,
+        commandId: request.commandId, delivery: { status: 'pending' },
+        history: { runId, providerId: request.providerId, userText: request.prompt, items: [], done: false }
+      })
+      update()
+      emit('data-updated', { kind: 'conversation_changed', conversationId: entry.summary.id })
+      return { status: 'accepted' as const, runId, disposition: 'created' as const }
+    }
+  },
   catalogHealth: async () => ({ status: 'ready', source: 'empty' }),
   detect: async () => {
     detectionReads++
@@ -167,20 +286,54 @@ for (const [id, action] of Object.entries({
   'capture-first': () => {
     const run = runs.get('run-1')!
     run.externalSessionId = 'native-1'
-    projects[0].sessions[0].sessionId = 'native-1'
-    projects[0].sessions[0].externalSessionId = 'native-1'
+    if (projects[0].sessions[0]) {
+      projects[0].sessions[0].sessionId = 'native-1'
+      projects[0].sessions[0].externalSessionId = 'native-1'
+    }
+    const conv = conversations.get('conv-1')
+    if (conv?.bindings[0]) {
+      conv.bindings[0].nativeSessionId = 'native-1'
+      emit('data-updated', { kind: 'conversation_changed', conversationId: 'conv-1' })
+    }
     emit('session', { runId: 'run-1', sessionId: 'native-1', providerId: 'claude' })
   },
   'finish-first': () => {
     runs.get('run-1')!.done = true
+    const conv = conversations.get('conv-1')
+    if (conv) {
+      conv.summary.activeRunId = undefined
+      conv.summary.lastRunOutcome = 'completed'
+      const t = conv.turns.find((turn) => turn.runId === 'run-1')
+      if (t) {
+        t.delivery = { status: 'accepted', nativeSessionId: 'native-1', outcome: 'completed', nativeItems: [] }
+        if (t.history) t.history.done = true
+      }
+      conv.summary.revision += 1
+      emit('data-updated', { kind: 'conversation_changed', conversationId: 'conv-1' })
+    }
     emit('done', { runId: 'run-1', sessionId: 'native-1', providerId: 'claude' })
     drainQueued('native-1')
   },
   'finish-second': () => {
     runs.get('run-2')!.done = true
     runs.get('run-2')!.externalSessionId = 'native-2'
-    projects[0].sessions[1].sessionId = 'native-2'
-    projects[0].sessions[1].externalSessionId = 'native-2'
+    if (projects[0].sessions[1]) {
+      projects[0].sessions[1].sessionId = 'native-2'
+      projects[0].sessions[1].externalSessionId = 'native-2'
+    }
+    const conv = conversations.get('conv-2')
+    if (conv) {
+      if (conv.bindings[0]) conv.bindings[0].nativeSessionId = 'native-2'
+      conv.summary.activeRunId = undefined
+      conv.summary.lastRunOutcome = 'completed'
+      const t = conv.turns.find((turn) => turn.runId === 'run-2')
+      if (t) {
+        t.delivery = { status: 'accepted', nativeSessionId: 'native-2', outcome: 'completed', nativeItems: [] }
+        if (t.history) t.history.done = true
+      }
+      conv.summary.revision += 1
+      emit('data-updated', { kind: 'conversation_changed', conversationId: 'conv-2' })
+    }
     // Native id first arrives at terminal, while another conversation is selected.
     emit('done', { runId: 'run-2', sessionId: 'native-2', providerId: 'claude' })
   },

@@ -13,6 +13,8 @@ const isClientRow = (row) => !isWorkbenchRow(row) && !isConversationRow(row) && 
 // Cross-session messaging controls (daemon-ipc-routing-session-messaging.json) have their own
 // file for the same 20 KB limit.
 const isSessionMessagingRow = (row) => !isWorkbenchRow(row) && !isConversationRow(row) && !isClientRow(row) && row.channel.startsWith('sessionMessaging:')
+// Workspace file reads and workspace selection controls have their own file.
+const isWorkspaceRow = (row) => !isWorkbenchRow(row) && !isConversationRow(row) && !isClientRow(row) && !isSessionMessagingRow(row) && (row.channel.startsWith('workspace:') || row.channel.startsWith('workspaceSelection:'))
 const matrixRow = (row) => `| \`${row.channel}\` | ${row.route} | \`${row.target}\` | ${row.path} | ${row.note} | ${row.why} |`
 const MATRIX_HEADER = ['| channel | 去向 | op(method) | 用户路径 | 差异与分工 | 依据 |', '|---|---|---|---|---|---|']
 
@@ -30,6 +32,7 @@ export function renderMatrix({ rows, defects, channels }) {
     `- 桌面远程客户端（\`desktopRemote:*\`，共 ${rows.filter(isClientRow).length} 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)`,
     `- 工作台行（\`desktopWorkbench\` 转发的 workspace / sourceControl，与 App 终端 op \`terminal\`，共 ${rows.filter(isWorkbenchRow).length} 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)`,
     `- 跨会话消息（\`sessionMessaging:*\`，共 ${rows.filter(isSessionMessagingRow).length} 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)`,
+    `- 工作区文件与选择（\`workspace:*\` / \`workspaceSelection:*\`，共 ${rows.filter(isWorkspaceRow).length} 行）见 [P3-ipc-matrix-workspace](P3-ipc-matrix-workspace.md)`,
     '',
     '## 判定规则',
     '',
@@ -48,7 +51,7 @@ export function renderMatrix({ rows, defects, channels }) {
     '',
     ...MATRIX_HEADER
   ]
-  for (const row of rows) if (!isWorkbenchRow(row) && !isConversationRow(row) && !isClientRow(row) && !isSessionMessagingRow(row)) lines.push(matrixRow(row))
+  for (const row of rows) if (!isWorkbenchRow(row) && !isConversationRow(row) && !isClientRow(row) && !isSessionMessagingRow(row) && !isWorkspaceRow(row)) lines.push(matrixRow(row))
   if (defects.length > 0) {
     lines.push('', '## 未分类', '')
     for (const defect of defects) lines.push(`- \`${defect.channel}\`：${defect.problem}`)
@@ -101,6 +104,18 @@ export function renderSessionMessagingMatrix({ rows }) {
     ...MATRIX_HEADER
   ]
   for (const row of rows) if (isSessionMessagingRow(row)) lines.push(matrixRow(row))
+  return `${lines.join('\n')}\n`
+}
+
+export function renderWorkspaceMatrix({ rows }) {
+  const lines = [
+    '# P3 附录 · IPC 路由矩阵：工作区文件与选择（生成文件）',
+    '',
+    '本文件由 `node scripts/daemon-ipc-matrix.mjs --write` 从源码生成，`scripts/daemon-ipc-matrix.test.ts` 在漂移时失败。不要手动编辑；改 `scripts/daemon-ipc-routing-workspace.json` 后重新生成。判定规则与其余 channel 见 [P3-ipc-matrix](P3-ipc-matrix.md)。',
+    '',
+    ...MATRIX_HEADER
+  ]
+  for (const row of rows) if (isWorkspaceRow(row)) lines.push(matrixRow(row))
   return `${lines.join('\n')}\n`
 }
 

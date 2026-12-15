@@ -6,12 +6,13 @@ import { runTracesApi } from './run-traces'
 import { backgroundServiceApi } from './background-service'
 import { machinesApi } from './machines'
 import { sessionMessagingApi } from './session-messaging'
+import { terminalApi } from './terminal'
+import { workspaceSelectionApi } from './workspace-selection'
 import type { ArtifactBounds, ArtifactCapture, ArtifactRef, ArtifactSize, ArtifactVersion, EditorArtifact, EditorKind } from '../shared/artifacts'
 import type { GitDiffScope, WorkspaceDiffSnapshotResult } from '../shared/workspace-diff'
 import type { DiffCommitPage, DiffCommitPageRequest, DiffCommitSnapshot, DiffCommitSnapshotRequest } from '../shared/diff-history'
 import type { SourceControlApi } from '../shared/source-control'
 import { createSourceControlBridge } from './source-control-bridge'
-import type { WorkspaceSelectionApi } from '../shared/workspace-selection'
 import type { ConversationSummary } from '../shared/conversation-api'
 import type { BackgroundTaskStopResult } from '../shared/background-work'
 import type { SessionAttentionSnapshot } from '../shared/session-attention'
@@ -77,16 +78,6 @@ import type {
 } from '../shared/workspace'
 import type { ScanReport } from '../shared/mcpguard/index'
 import { isMcpGuardReport } from '../shared/mcpguard-report'
-import type {
-  TerminalRecordingRequest,
-  TerminalRecordingPage,
-  TerminalRecordingListRequest,
-  TerminalRecordingListPage,
-  TerminalSessionDescriptor,
-  TerminalSessionInfo,
-  TerminalAttachInfo,
-  TerminalStartRequest
-} from '../shared/terminal'
 
 export interface SessionMeta {
   sessionId: string
@@ -156,12 +147,7 @@ const api = {
   chooseFolder: (): Promise<string | null> => ipcRenderer.invoke('agent:chooseFolder'),
   clipboardImage: (): Promise<AgentInputAttachment | null> => ipcRenderer.invoke('agent:clipboardImage'),
   sourceControl,
-  workspaceSelection: {
-    read: request => ipcRenderer.invoke('workspaceSelection:read', request),
-    inspectStart: request => ipcRenderer.invoke('workspaceSelection:inspectStart', request),
-    validateBranch: request => ipcRenderer.invoke('workspaceSelection:validateBranch', request),
-    cancelStart: request => ipcRenderer.invoke('workspaceSelection:cancelStart', request)
-  } satisfies WorkspaceSelectionApi,
+  workspaceSelection: workspaceSelectionApi,
   conversations: conversationsApi,
   workspaceList: (request: WorkspaceListRequest): Promise<WorkspaceListResult> => ipcRenderer.invoke('workspace:list', request),
   workspaceResolveFile: (request: WorkspacePathRequest): Promise<WorkspaceFileOpenTarget> => ipcRenderer.invoke('workspace:resolveFile', request),
@@ -176,17 +162,7 @@ const api = {
   workspaceRename: (request: WorkspaceRenameRequest): Promise<WorkspaceEntry> => ipcRenderer.invoke('workspace:rename', request),
   workspaceMove: (request: WorkspaceMoveRequest): Promise<WorkspaceEntry> => ipcRenderer.invoke('workspace:move', request),
   workspaceTrash: (request: WorkspacePathRequest): Promise<true> => ipcRenderer.invoke('workspace:trash', request),
-  terminalStart: (request: TerminalStartRequest): Promise<TerminalSessionInfo> => ipcRenderer.invoke('terminal:start', request),
-  terminalActive: (): Promise<TerminalSessionDescriptor[]> => ipcRenderer.invoke('terminal:active'),
-  terminalAttach: (id: string): Promise<TerminalAttachInfo> => ipcRenderer.invoke('terminal:attach', { id }),
-  terminalWrite: (id: string, ownershipEpoch: number, data: string): Promise<boolean> => ipcRenderer.invoke('terminal:write', { id, ownershipEpoch, data }),
-  terminalResize: (id: string, ownershipEpoch: number, cols: number, rows: number): Promise<boolean> => ipcRenderer.invoke('terminal:resize', { id, ownershipEpoch, cols, rows }),
-  terminalReady: (id: string, ownershipEpoch: number): Promise<boolean> => ipcRenderer.invoke('terminal:ready', { id, ownershipEpoch }),
-  terminalAck: (id: string, ownershipEpoch: number, bytes: number): Promise<boolean> => ipcRenderer.invoke('terminal:ack', { id, ownershipEpoch, bytes }),
-  terminalClose: (id: string, ownershipEpoch: number): Promise<boolean> => ipcRenderer.invoke('terminal:close', { id, ownershipEpoch }),
-  terminalRecordingList: (request: TerminalRecordingListRequest = {}): Promise<TerminalRecordingListPage> => ipcRenderer.invoke('terminal:recordingList', request),
-  terminalRecordingRead: (request: TerminalRecordingRequest): Promise<TerminalRecordingPage> => ipcRenderer.invoke('terminal:recordingRead', request),
-  terminalRecordingDelete: (id: string): Promise<true> => ipcRenderer.invoke('terminal:recordingDelete', { id }),
+  ...terminalApi,
   setCwd: (dir: string | null, clearIfMissing?: boolean): Promise<string | null> =>
     ipcRenderer.invoke('agent:setCwd', ...(clearIfMissing ? [dir, true] : [dir])),
   // D1: the host's queue for one session, in the order it will dispatch them.

@@ -116,8 +116,14 @@ export interface WorkspaceStartStatus {
   runId?: string
 }
 
+export interface WorkspacePrepareRequest {
+  cwd: string
+  workspace: WorkspaceStartSelection
+}
+
 export interface WorkspaceSelectionApi {
   read: (request: WorkspaceChoicesRequest) => Promise<ScRead<WorkspaceChoices>>
+  prepare: (request: WorkspacePrepareRequest) => Promise<PreparedWorkspace>
   validateBranch: (request: { repositoryId: string; name: string }) => Promise<ScRead<{ name: string }>>
   inspectStart: (request: ScRef & { operationId: string }) => Promise<ScRead<WorkspaceStartStatus | null>>
   cancelStart: (request: ScRef & { operationId: string }) => Promise<boolean>
