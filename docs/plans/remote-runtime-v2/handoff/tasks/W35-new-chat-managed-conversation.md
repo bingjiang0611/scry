@@ -17,7 +17,7 @@
 3. **功能齐平检查（逐项核对并补测试）**：
    - 新建受管会话默认拿到 `artifacts` 工具组（`scry_artifact_publish`）且右侧 Artifacts 面板可列出/预览已发布作品；
    - 首轮 Model、Effort、PermissionMode、附件、停止、队列/Steer 与原新建会话齐平；
-   - 跨会话消息首次发送授权弹框与头部开关（W33-A）在新建受管会话中正常工作；
+   - 右侧 Agents 协作树与跨会话消息（`useSessionCollaboration` / `AgentsSurface`，PR #322）在新建受管会话中正常工作；
    - 侧栏只显示 1 条该会话（不出现 X2 重复行，刷新/重启后仍为 1 条受管会话）；
    - 存量旧 `app-sessions.json` 会话与 `view === 'remote'` 远端会话不受破坏，仍可正常打开、续聊和按需 adopt。
 4. **先红后绿**：针对上述每项关键路径（新建首轮进受管会话、空草稿不落盘、worktree 首轮发送、失败保草稿、MCP 注入含 `scry_artifact_publish`、侧栏单行）先写失败测试再实现。
@@ -30,7 +30,7 @@
   3. 右侧 Artifacts 面板直接展示并可预览该设计稿（不再显示「请先打开本机托管会话」）；
   4. 侧栏全程只有 1 条会话，重启 App 后会话与 Artifacts 均完好。
 - A2：点「新建会话」但不发送（或切项目后再切回），确认 `conversations/` 目录未生成空会话文件。
-- A3：在新建受管会话上发第 2 轮（续聊 + 切换另一个 Provider 或核对跨会话授权面板），确认不报错、不丢历史。
+- A3：在新建受管会话上发第 2 轮（续聊 + 切换另一个 Provider 或核对右侧 Agents 协作树），确认不报错、不丢历史。
 - 证据上传草稿 release `evidence-W35-<SHA8>`，不发布、不打 tag。
 
 约束：
