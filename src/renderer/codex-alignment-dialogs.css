@@ -74,13 +74,11 @@
   background: transparent;
 }
 
-
 .surface-card {
   border-color: var(--border);
   border-radius: var(--r-md);
   background: var(--panel2);
 }
-
 
 .modal-overlay {
   padding: var(--space-4);
@@ -337,69 +335,5 @@
   .model-effort-popover {
     right: 0;
     width: min(250px, calc(100cqi - 12px));
-  }
-}
-
-/* A long-content dialog becomes a side drawer on desktop and a bottom sheet on a
-   narrow window. One class; the caller never positions itself, and the extra
-   class compounds so it wins over the caller's own width rules. */
-.modal-overlay:has(> .modal--drawer) {
-  place-items: stretch end;
-}
-
-.modal.modal--drawer {
-  width: min(560px, 100%);
-  max-width: none;
-  height: 100%;
-  max-height: none;
-}
-
-.modal-overlay[data-state='enter'] > .modal--drawer {
-  animation: modal-drawer-in var(--duration-md) var(--ease-out) backwards;
-}
-
-.modal-overlay[data-state='exit'] > .modal--drawer {
-  animation: modal-drawer-out var(--duration-exit-sm) var(--ease-in) both;
-}
-
-@keyframes modal-drawer-in {
-  from { opacity: 0; transform: translateX(16px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes modal-drawer-out {
-  from { opacity: 1; transform: translateX(0); }
-  to { opacity: 0; transform: translateX(16px); }
-}
-
-@media (max-width: 640px) {
-  .modal-overlay:has(> .modal--drawer) {
-    place-items: end stretch;
-    padding: 0;
-  }
-
-  .modal.modal--drawer {
-    width: 100%;
-    height: auto;
-    max-height: 88dvh;
-    border-radius: var(--r-lg) var(--r-lg) 0 0;
-  }
-
-  .modal-overlay[data-state='enter'] > .modal--drawer {
-    animation: modal-sheet-in var(--duration-md) var(--ease-out) backwards;
-  }
-
-  .modal-overlay[data-state='exit'] > .modal--drawer {
-    animation: modal-sheet-out var(--duration-exit-sm) var(--ease-in) both;
-  }
-
-  @keyframes modal-sheet-in {
-    from { opacity: 0; transform: translateY(16px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  @keyframes modal-sheet-out {
-    from { opacity: 1; transform: translateY(0); }
-    to { opacity: 0; transform: translateY(16px); }
   }
 }

@@ -75,8 +75,6 @@ export async function exerciseOverlays(contents) {
     for (const [title, selector] of [['Skills', '.capabilities-modal--skills'], ['MCP', '.capabilities-modal--mcp']]) {
       const trigger = `.sb-nav [title="${title}"]`
       await click(css(trigger))
-      // Skills and MCP render as drawer variants; their slide comes from the CSS keyframes,
-      // so they keep the 250ms token instead of the WAAPI panel entrance.
       await wait(entranceAt(selector, 250))
       await close(selector, trigger)
     }
