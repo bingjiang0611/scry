@@ -224,3 +224,13 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 `scripts/performance-soak.mjs` 新增 `SCRY_SOAK_IDLE_MS` / `SCRY_SOAK_IDLE_SAMPLE_MS`：完成负载循环后继续空闲采样，只在报告里记录空闲阶段 TaskDuration、heap、DOM 节点与 listeners 差值；默认关闭，不改变原 soak 流程。
 
 用当前打包产物运行 `SCRY_SOAK_CYCLES=1 SCRY_SOAK_IDLE_MS=10000 SCRY_SOAK_IDLE_SAMPLE_MS=2000` 通过：空闲阶段约 10 s，5 个空闲样本，空闲 TaskDuration 42.4 ms，heap +0.53 MB，DOM 节点与 listeners 差值均为 0，`mainActiveRuns=0`。这是 10 秒级探针验证，不能替代 2 小时空闲验收；2 小时/8 小时与多模型、网络恢复、休眠唤醒仍未执行。
+
+### 第 15 轮：真实 2 小时空闲 soak 结果（2026-12-17）
+
+使用当前 app 源码构建的打包产物运行 `SCRY_SOAK_CYCLES=1 SCRY_SOAK_IDLE_MS=7200000 SCRY_SOAK_IDLE_SAMPLE_MS=30000 node scripts/performance-soak.mjs`，真实等待 2 小时完成（exit 0，durationMs 7,202,880）：
+
+- 空闲阶段 elapsed 7,202,343 ms，240 个采样。
+- Renderer TaskDuration 增量 52,857.9 ms（约占 2 小时单核的 0.73%）；heap 增量 +1.45 MB；DOM 节点、documents、listeners、mainActiveRuns 差值均为 0；全程 heap plateau 检查（+1.52 MB vs 20 MB 预算）通过。
+- 空闲期间 renderer 报告 299,999 frames、0 slow frames、0 long tasks，maxFrameGap 32.8 ms。
+- 主进程/daemon 资源：最后 5 s 进程窗口 Browser 0.60%、GPU 0.42%、Tab 1.35% of one core；daemon RSS 167.1→45.8 MB，CPU 时间 360→2060 ms；main RSS 66.2 MB，event loop p95 22.1 ms。
+- 仍观察到后台唤醒：2 小时共 761 次 `ipc.desktopRemote:list`、234 次 `remote.client.request`（p50/p95 ≈20 s 长等待）；这不是零后台活动，但内存/DOM/监听/活跃运行数无持续增长。2 小时空闲达标证据成立；8 小时连续仍未执行。
