@@ -57,6 +57,44 @@ export function observeComposer(prompt, mode) {
   // that ends on a half-rebuilt transcript shows whether it converged. Samples never carry this.
   const settledOffsets = [200, 500, 1000, 3000]
   const box = rect => rect && ({ top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right), height: Math.round(rect.height) })
+  // A streamed reply is split across text nodes by inline markup and reveal spans. Match the
+  // exact text over the element's text in document order and map it back to a Range, so the
+  // viewport and occlusion checks cover the glyphs instead of one text node.
+  const exactRange = (element, expected) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    const nodes = []
+    let node
+    let text = ''
+    while ((node = walker.nextNode())) { nodes.push([node, text.length]); text += node.textContent }
+    const index = text.indexOf(expected)
+    if (index < 0) return null
+    const at = offset => {
+      for (let i = nodes.length - 1; i >= 0; i--) if (offset >= nodes[i][1]) return [nodes[i][0], offset - nodes[i][1]]
+      return null
+    }
+    const start = at(index), end = at(index + expected.length)
+    if (!start || !end) return null
+    const range = document.createRange()
+    range.setStart(...start); range.setEnd(...end)
+    return range
+  }
+  // inViewport keeps its meaning: some glyph rect intersects the viewport. `clear` also needs
+  // the point hit test inside the element, so covered or clipped text never reads as visible.
+  const probeRange = (element, range) => {
+    let inViewport = false
+    let clear = false
+    let hit = null
+    for (const rect of range.getClientRects()) {
+      const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right)
+      const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom)
+      if (!(right > left && bottom > top)) continue
+      inViewport = true
+      const point = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+      hit = point && { tag: point.tagName, className: String(point.className).slice(0, 80), insideModelText: element.contains(point) }
+      if (hit?.insideModelText) { clear = true; break }
+    }
+    return { inViewport, clear, hit }
+  }
   const diagnose = (turn, expected) => {
     const chat = document.querySelector('.chat-transcript')
     const all = [...document.querySelectorAll('.transcript-turn')]
@@ -66,28 +104,13 @@ export function observeComposer(prompt, mode) {
     let textRect = null
     let hit = null
     for (const element of models) {
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-      let node
-      while ((node = walker.nextNode())) {
-        const index = node.textContent.indexOf(expected)
-        if (index < 0) continue
-        foundNode = true
-        const range = document.createRange()
-        range.setStart(node, index); range.setEnd(node, index + expected.length)
-        const rects = [...range.getClientRects()]
-        textRect ??= box(rects[0])
-        for (const rect of rects) {
-          const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right)
-          const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom)
-          if (right > left && bottom > top) inViewport = true
-        }
-        const rect = rects[0]
-        if (rect) {
-          const point = document.elementFromPoint((Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2, (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2)
-          hit = point && { tag: point.tagName, className: String(point.className).slice(0, 80), insideModelText: element.contains(point) }
-        }
-        break
-      }
+      const range = exactRange(element, expected)
+      if (!range) continue
+      foundNode = true
+      textRect ??= box(range.getClientRects()[0])
+      const probe = probeRange(element, range)
+      inViewport ||= probe.inViewport
+      hit ??= probe.hit
     }
     return {
       prompt, innerWidth, innerHeight,
@@ -111,19 +134,8 @@ export function observeComposer(prompt, mode) {
     let visible = false
     if (turn) for (const element of turn.querySelectorAll('.model-text')) {
       if (!element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-      let node
-      while ((node = walker.nextNode())) {
-        const index = node.textContent.indexOf(expected)
-        if (index < 0) continue
-        const range = document.createRange()
-        range.setStart(node, index); range.setEnd(node, index + expected.length)
-        for (const rect of range.getClientRects()) {
-          const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right)
-          const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom)
-          if (right > left && bottom > top && element.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) visible = true
-        }
-      }
+      const range = exactRange(element, expected)
+      if (range && probeRange(element, range).clear) visible = true
     }
     state.visibleFrames = visible ? state.visibleFrames + 1 : 0
     if (visible) state.firstVisibleAt ??= performance.now()
