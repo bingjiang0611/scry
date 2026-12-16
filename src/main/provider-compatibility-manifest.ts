@@ -24,43 +24,42 @@ export const MANIFEST_MAX_BYTES = 256 * 1024
  * 会随建议一起暴露，UI 必须按「声明」而非「实测」呈现。没有覆盖到的版本解析为
  * `unknown`，绝不冒充 supported。
  *
- * 当前数据的依据：本机实际安装并由 Scry 真实驱动过的版本标 `supported`；
- * 更高的次版本线尚未验证，按定义标 `unsupported`（未验证，不保证证据完整）；
- * 更低版本没有规则，因此是 `unknown`。远端 manifest 可以在不发版的情况下更新这张表。
+ * 规则只声明**已知事实**：本机实际安装并由 Scry 真实驱动过的版本标 `supported`；
+ * 已知有缺口或已知坏掉的版本标 `graceful`/`broken`/`unsupported`。没有规则的版本
+ * （通常是比已验证版本线更新的 CLI）解析为 `unknown`：它既不冒充已验证，也不产生提示。
+ * 不要用开区间 `unsupported` 行去预测未验证的后续版本，否则每次 CLI 升级都会变成噪音；
+ * 等真实运行验证过再补 `supported` 区间。远端 manifest 可以在不发版的情况下更新这张表。
  */
 export const BUNDLED_PROVIDER_COMPATIBILITY: ProviderCompatibilityManifest = {
   schemaVersion: 1,
-  updatedAt: '2026-12-16T11:04:00.000Z',
+  updatedAt: '2026-12-16T13:51:00.000Z',
   policies: [
     {
       provider: 'codex',
       recommendedRange: '>=0.160.1 <0.161.0',
       rules: [
-        { range: '>=0.160.1 <0.161.0', status: 'supported', note: 'codex-cli 0.160.1：已在本机真实运行中验证 rollout 证据采集' },
-        { range: '>=0.161.0', status: 'unsupported', note: '高于已验证版本线；rollout 字段变化可能让用量或工具证据不完整' }
+        { range: '>=0.160.1 <0.161.0', status: 'supported', note: 'codex-cli 0.160.1：已在本机真实运行中验证 rollout 证据采集' }
       ]
     },
     {
       provider: 'pi',
       recommendedRange: '>=0.85.1 <0.86.0',
       rules: [
-        { range: '>=0.85.1 <0.86.0', status: 'supported', note: 'pi 0.85.1：已在本机真实运行中验证 JSONL RPC 证据采集' },
-        { range: '>=0.86.0', status: 'unsupported', note: '高于已验证版本线；RPC 事件变化可能让证据不完整' }
+        { range: '>=0.85.1 <0.86.0', status: 'supported', note: 'pi 0.85.1：已在本机真实运行中验证 JSONL RPC 证据采集' }
       ]
     },
     {
       provider: 'qoder',
-      recommendedRange: '1.1.93 || 1.1.113',
+      recommendedRange: '1.1.93 || 1.1.113 || 1.1.114',
       rules: [
-        { range: '1.1.93 || 1.1.113', status: 'supported', note: 'SDK 1.0.62：qodercli 1.1.93 已验证首发轮次，1.1.113 已验证首发、续聊与中断；其他版本未测试，按 unknown 处理' }
+        { range: '1.1.93 || 1.1.113 || 1.1.114', status: 'supported', note: 'SDK 1.0.62：qodercli 1.1.93 已验证首发轮次；1.1.113 已验证首发、续聊与中断；1.1.114 已实测首发、续聊、并行、中断与应用重开恢复；其余版本在此 SDK 下未验证，按 unknown 处理' }
       ]
     },
     {
       provider: 'opencode',
       recommendedRange: '>=1.18.31 <1.19.0',
       rules: [
-        { range: '>=1.18.31 <1.19.0', status: 'unsupported', note: 'opencode 1.18.31：仅验证过版本探测，未验证完整轮次证据' },
-        { range: '>=1.19.0', status: 'unsupported', note: '高于已探测版本线；未验证证据完整性' }
+        { range: '>=1.18.31 <1.19.0', status: 'unsupported', note: 'opencode 1.18.31：仅验证过版本探测，未验证完整轮次证据' }
       ]
     },
     {
@@ -68,8 +67,7 @@ export const BUNDLED_PROVIDER_COMPATIBILITY: ProviderCompatibilityManifest = {
       recommendedRange: '>=1.5.12 <1.6.0',
       rules: [
         { range: '>=1.5.12 <1.6.0', status: 'supported', note: 'agy 1.5.12–1.5.13：已在本机 macOS 与 launchd 后台服务真机验收中验证 ACP 证据采集、权限/用户规则与停止边界（不含 Recorder，仅实验开关可用）' },
-        { range: '>=1.6.0', status: 'unsupported', note: '高于已验证版本线；未验证配置面与 ACP 证据完整性（仅实验开关可用）' },
-        { range: '<1.5.12', status: 'unsupported', note: '低于已验证版本线；未验证配置面与 ACP 证据完整性（仅实验开关可用）' }
+        { range: '<1.5.12', status: 'unsupported', note: '低于已知可用版本线；未验证配置面与 ACP 证据完整性（仅实验开关可用）' }
       ]
     }
   ]

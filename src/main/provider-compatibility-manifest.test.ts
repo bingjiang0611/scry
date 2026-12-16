@@ -38,32 +38,47 @@ describe('内置兼容性策略', () => {
     expect(store.advisory('codex', 'codex-cli 0.160.1').status).toBe('supported')
   })
 
-  it('antigravity 在 1.5.12 区间已声明策略，未验证版本标 unsupported', () => {
+  it('antigravity 已声明的区间 supported；更新或更旧但未声明的版本不冒充结论', () => {
     const store = new ProviderCompatibilityStore({ scryVersion: '0.2.250' })
     const pinned = store.advisory('antigravity', '1.5.12')
     expect(pinned.status).toBe('supported')
     expect(pinned.recommendedRange).toBe('>=1.5.12 <1.6.0')
     expect(store.advisory('antigravity', '1.5.13').status).toBe('supported')
-    expect(store.advisory('antigravity', '1.6.0').status).toBe('unsupported')
+    expect(store.advisory('antigravity', '1.5.31').status).toBe('supported')
+    expect(store.advisory('antigravity', '1.6.0').status).toBe('unknown')
     expect(store.advisory('antigravity', '1.5.1').status).toBe('unsupported')
   })
 
-  it('qoder 只声明 1.1.93 和 1.1.113 为已验证版本，其余版本为 unknown', () => {
+  it('qoder 只声明 1.1.93、1.1.113 和 1.1.114 为已验证版本，其余版本为 unknown', () => {
     const store = new ProviderCompatibilityStore({ scryVersion: '0.2.252' })
     const at = (version: string) => store.advisory('qoder', version)
     expect(at('1.1.93')).toMatchObject({
       status: 'supported',
-      recommendedRange: '1.1.93 || 1.1.113',
-      matchedRange: '1.1.93 || 1.1.113'
+      recommendedRange: '1.1.93 || 1.1.113 || 1.1.114',
+      matchedRange: '1.1.93 || 1.1.113 || 1.1.114'
     })
     expect(at('1.1.113').status).toBe('supported')
-    for (const version of ['1.1.92', '1.1.100', '1.1.114', '1.1.60', '1.1.150']) {
+    expect(at('1.1.114').status).toBe('supported')
+    for (const version of ['1.1.92', '1.1.100', '1.1.60', '1.1.115', '1.1.150', '1.2.0']) {
       const advisory = at(version)
       expect(advisory.status).toBe('unknown')
-      expect(advisory.recommendedRange).toBe('1.1.93 || 1.1.113')
+      expect(advisory.recommendedRange).toBe('1.1.93 || 1.1.113 || 1.1.114')
       expect(advisory.matchedRange).toBeNull()
     }
-    expect(BUNDLED_PROVIDER_COMPATIBILITY.updatedAt).toBe('2026-12-16T11:04:00.000Z')
+    expect(BUNDLED_PROVIDER_COMPATIBILITY.updatedAt).toBe('2026-12-16T13:51:00.000Z')
+  })
+
+  it('比已验证版本更新的 CLI 是 unknown，不是要提示的 unsupported', () => {
+    const store = new ProviderCompatibilityStore({ scryVersion: '0.5.2' })
+    for (const [provider, version] of [
+      ['codex', '0.177.3'],
+      ['pi', '1.2.0'],
+      ['opencode', '2.2.6'],
+      ['qoder', '1.1.91']
+    ] as const) {
+      expect(['supported', 'unknown']).toContain(store.advisory(provider, version).status)
+    }
+    expect(store.advisory('codex', '0.177.3').status).toBe('unknown')
   })
 })
 
@@ -91,8 +106,8 @@ describe('remote > 磁盘缓存 > 内置', () => {
     expect(await store.refresh()).toEqual({ outcome: 'adopted', source: 'remote', updatedAt: remote.updatedAt })
     expect(store.source).toBe('remote')
     expect(store.advisory('codex', '9.1.0').status).toBe('supported')
-    // 内置表里 9.1.0 本是 unsupported，证明远端数据真的生效了
-    expect(new ProviderCompatibilityStore({ scryVersion: '0.2.186' }).advisory('codex', '9.1.0').status).toBe('unsupported')
+    // 内置表里 9.1.0 没有任何规则，证明远端数据真的生效了
+    expect(new ProviderCompatibilityStore({ scryVersion: '0.2.186' }).advisory('codex', '9.1.0').status).toBe('unknown')
     expect(parseCompatibilityManifest(JSON.parse(await readFile(cachePath, 'utf8')))).toEqual(remote)
   })
 
