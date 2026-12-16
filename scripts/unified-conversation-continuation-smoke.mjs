@@ -152,8 +152,8 @@ export async function exerciseUnifiedConversationContinuation(state) {
     /投递结果尚未确认/)
   assert.equal(inputs(fixture).length, inputsBeforeUnknownRetry, 'an unresolved retry must not reach the Provider')
   // Block the real per-session archive directory with a fixture file while the
-  // Provider is awaiting input. Native acceptance must not survive as accepted
-  // coverage when production persistence fails (including its terminal cleanup).
+  // Provider is awaiting input. Native acceptance proves delivery, while the
+  // missing archive must remain visible as a gap in the transcript.
   const archiveFailure = await evaluate(`window.scry.conversations.create(${json(fixture.workspace)})`)
   const archiveRequest = sendRequest(await preview(evaluate, archiveFailure.id, 'codex'), 'archive-failure-command', 'dock badge question smoke')
   const archiveStart = await evaluate(`window.scry.conversations.send(${json(archiveRequest)})`)
@@ -169,18 +169,18 @@ export async function exerciseUnifiedConversationContinuation(state) {
     await wait(() => evaluate(`window.scry.activeRuns().then(runs=>runs.find(run=>run.runId===${json(archiveStart.runId)})?.pendingQuestions?.some(question=>question.questionId===${json(questionId)}))`), 'archive-fault question')
     assert.equal(await evaluate(`window.scry.answerQuestion(${json({ runId: archiveStart.runId, questionId, behavior: 'answered', answers: { 'Continue the isolated badge smoke?': 'Continue' } })})`), true)
   }
-  const failedArchive = await settled(evaluate, archiveFailure.id, 1, 'unknown')
-  assert.ok(failedArchive.summary.blockedReason)
+  const failedArchive = await settled(evaluate, archiveFailure.id, 1, 'accepted')
+  assert.equal(failedArchive.summary.blockedReason, undefined)
+  assert.ok(failedArchive.turns[0].unavailableReason)
   assert.equal(failedArchive.turns[0].history, undefined)
   assert.deepEqual(ledger(fixture, archiveFailure.id).turns[0].items, [])
   assert.equal(existsSync(archivePath), false)
-  assert.equal(await evaluate(`window.scry.conversations.preview(${json(archiveFailure.id)},{providerId:'claude'}).then(()=>false,()=>true)`), true)
+  const handoff = await preview(evaluate, archiveFailure.id, 'claude')
+  assert.deepEqual(handoff.missingItems, [], 'unarchived content cannot become handoff text')
   const invocationCount = inputs(fixture).length
-  // The delivery could not be proven from the archive evidence, so a retry reports it as
-  // unresolved instead of replaying it as accepted, and it never re-enters the Provider.
-  assert.match(await evaluate(`window.scry.conversations.send(${json(archiveRequest)}).then(()=>'',error=>String(error))`),
-    /投递结果尚未确认/)
-  assert.equal(inputs(fixture).length, invocationCount, 'an unresolved archive retry must not reach the Provider')
+  assert.deepEqual(await evaluate(`window.scry.conversations.send(${json(archiveRequest)})`),
+    { status: 'accepted', runId: archiveStart.runId, disposition: 'duplicate' })
+  assert.equal(inputs(fixture).length, invocationCount, 'a retry after archive failure must not re-enter the Provider')
   return { test: 'production unified conversation UI and IPC', id, unknownId: unknown.id,
     archiveFailure: { id: archiveFailure.id, runId: archiveStart.runId, nativeReceipt, delivery: failedArchive.turns[0].delivery },
     duplicate, nativeFork, management, deletion, piSwitch, images, runIds: final.turns.map((turn) => turn.runId), receipts: inputs(fixture), screenshots }
