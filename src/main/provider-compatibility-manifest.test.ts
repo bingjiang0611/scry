@@ -47,6 +47,20 @@ describe('内置兼容性策略', () => {
     expect(store.advisory('antigravity', '1.6.0').status).toBe('unsupported')
     expect(store.advisory('antigravity', '1.5.1').status).toBe('unsupported')
   })
+
+  it('qoder 1.1.81 起不再声明 supported，并把旧 SDK worker 移除作为明确原因', () => {
+    const store = new ProviderCompatibilityStore({ scryVersion: '0.2.252' })
+    const at = (version: string) => store.advisory('qoder', version)
+    expect(at('1.1.60')).toMatchObject({ status: 'supported', recommendedRange: '>=1.1.60 <1.1.81' })
+    expect(at('1.1.80').status).toBe('supported')
+    for (const version of ['1.1.81', '1.1.93']) {
+      const advisory = at(version)
+      expect(advisory.status).toBe('unsupported')
+      expect(advisory.recommendedRange).toBe('>=1.1.60 <1.1.81')
+      expect(advisory.reason).toContain('sdk_worker_removed')
+      expect(advisory.reason).toContain('1.1.80')
+    }
+  })
 })
 
 describe('remote > 磁盘缓存 > 内置', () => {
