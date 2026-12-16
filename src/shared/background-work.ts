@@ -4,13 +4,10 @@ export interface BackgroundTask {
   tool: 'Bash' | 'Agent'
   description: string
   observedAt: number
-  /** Public task shape for the detail view; never a path, prompt or result body. */
   kind?: 'subagent' | 'command' | 'workflow' | 'step'
   stopState?: 'requested' | 'unconfirmed'
   status?: 'unconfirmed'
-  /** Per-task capability; a session-wide switch must not imply this task can stop. */
   canStop?: boolean
-  /** Per-task capability for an on-demand, bounded detail read. */
   canInspect?: boolean
 }
 
@@ -48,7 +45,6 @@ export type BackgroundTaskInspectRequest = {
   lines?: number
 }
 
-/** Detail is returned only to the caller's renderer; it is never broadcast or written to trace. */
 export type BackgroundTaskInspectResult =
   | { status: 'ok'; text: string; truncated: boolean }
   | { status: 'unavailable' | 'rejected' | 'unknown'; message: string }
