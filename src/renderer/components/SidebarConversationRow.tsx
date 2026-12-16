@@ -1,0 +1,126 @@
+import { memo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import type { ConversationSummary } from '@shared/conversation-api'
+import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
+import { SIDEBAR_CONVERSATION_COPY as copy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/sidebar-copy'
+import { useAsyncAction } from '../hooks/useAsyncAction'
+import { pointerAnchor, type OverlayAnchor } from '../hooks/useOverlayPosition'
+import { SessionDraftIndicator } from './SessionDraftIndicator'
+import { ConversationRenameMenu } from './SessionRename'
+import { Icon } from './primitives/Icon'
+
+export interface ConversationMenuTargetState {
+  trigger: HTMLElement
+  anchor?: OverlayAnchor
+}
+
+/** Managed conversations reuse the session row shell: the button is the row, actions are its sibling. */
+export const SidebarConversationRow = memo(function SidebarConversationRow({
+  conversation,
+  active,
+  motionKey,
+  draftStore,
+  unread,
+  waitingForAnswer,
+  onPick,
+  onTogglePin,
+  onArchive,
+  onRename
+}: {
+  conversation: ConversationSummary
+  active: boolean
+  motionKey?: string
+  draftStore?: ComposerDraftStore
+  unread: boolean
+  waitingForAnswer: boolean
+  onPick?: (conversation: ConversationSummary) => void
+  onTogglePin?: (conversation: ConversationSummary) => Promise<void>
+  onArchive?: (conversation: ConversationSummary) => Promise<void>
+  onRename?: (conversation: ConversationSummary, title: string) => Promise<void>
+}) {
+  const [menu, setMenu] = useState<ConversationMenuTargetState | null>(null)
+  const action = useAsyncAction<string>()
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  const pinned = Boolean(conversation.pinnedAt)
+  const deleting = Boolean(conversation.deletion)
+  const running = Boolean(conversation.activeRunId)
+  // 删档会把行从侧栏移除；删除中不允许再改元数据；受阻的非 not_sent 分支不能存档。
+  const canRename = Boolean(onRename) && !deleting
+  const canPin = Boolean(onTogglePin) && !deleting
+  const canArchive = Boolean(onArchive) && !deleting && !running &&
+    !(conversation.blockedReason && conversation.fork?.status !== 'not_sent')
+  const busy = action.pending !== null
+  const status = conversation.activeRunId
+    ? waitingForAnswer ? copy.waiting : copy.running
+    : conversation.deletion
+      ? conversation.deletion.status === 'complete' ? copy.copiesToVerify : copy.deleting
+      : conversation.blockedReason ? copy.needsCheck : `${conversation.turnCount} 轮`
+  const openMenu = (event: ReactMouseEvent<HTMLButtonElement>): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    const trigger = anchorRef.current ?? event.currentTarget
+    const context = event.type === 'contextmenu' && (event.clientX !== 0 || event.clientY !== 0)
+    setMenu({ trigger, anchor: context ? pointerAnchor(event.clientX, event.clientY, trigger) : trigger })
+  }
+  return <div className="sb-sess-row" data-motion-key={motionKey}>
+    <button
+      ref={anchorRef}
+      type="button"
+      className={`sb-sess${active ? ' active' : ''}`}
+      data-conversation-id={conversation.id}
+      aria-current={active ? 'true' : undefined}
+      onContextMenu={canRename ? openMenu : undefined}
+      onClick={() => onPick?.(conversation)}
+    >
+      <span className="sb-session-main">
+        <Icon name={pinned ? 'pin' : 'message'} />
+        {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })} />}
+        <span className="sb-sesstext" title={conversation.cwd}>{conversation.title}</span>
+      </span>
+      <span className="sb-session-meta">
+        {unread && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />}
+        {status}
+      </span>
+    </button>
+    {(onTogglePin || onArchive || onRename) && <span className="sb-sess-acts">
+      {canRename && <button type="button" className="sb-act" aria-haspopup="menu"
+        data-conversation-act="menu" data-conversation-action-for={conversation.id}
+        title={copy.actions} aria-label={copy.conversationActions(conversation.title)}
+        onClick={openMenu}>{copy.moreGlyph}</button>}
+      {onTogglePin && <button
+        type="button"
+        className={`sb-act ${pinned ? 'on' : ''}`}
+        data-conversation-act="pin" data-conversation-action-for={conversation.id}
+        title={pinned ? copy.unpin : copy.pin}
+        aria-label={copy.pinConversation(conversation.title, pinned)}
+        aria-pressed={pinned}
+        disabled={!canPin || busy}
+        onClick={() => { if (canPin && !busy) action.run('pin', () => onTogglePin(conversation)) }}
+      >
+        <Icon name="pin" />
+      </button>}
+      {onArchive && <button
+        type="button"
+        className="sb-act"
+        data-conversation-act="archive" data-conversation-action-for={conversation.id}
+        title={running ? copy.running : copy.archive}
+        aria-label={copy.archiveConversation(conversation.title)}
+        disabled={!canArchive || busy}
+        onClick={() => { if (canArchive && !busy) action.run('archive', () => onArchive(conversation)) }}
+      >
+        <Icon name="archive" />
+      </button>}
+    </span>}
+    {action.error && (
+      <div className="sb-sess-save-error motion-grow" role="alert">
+        <span>{action.error.text}</span>
+        <button type="button" onClick={action.retry}>重试</button>
+      </div>
+    )}
+    {menu && onRename && <ConversationRenameMenu target={{ conversation, trigger: menu.trigger, anchor: menu.anchor }}
+      onRename={onRename} onClose={() => {
+        const trigger = menu.trigger
+        setMenu(null)
+        window.requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus() })
+      }} />}
+  </div>
+})

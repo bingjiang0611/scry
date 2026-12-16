@@ -17,6 +17,23 @@ export const SIDEBAR_SESSION_COPY = {
   archiveSession: (preview: string) => `存档会话：${preview || '(无预览)'}`
 } as const
 
+export const SIDEBAR_CONVERSATION_COPY = {
+  actions: '对话操作',
+  conversationActions: (title: string) => `对话操作：${title}`,
+  moreGlyph: '···',
+  pin: '置顶对话',
+  unpin: '取消置顶',
+  pinConversation: (title: string, pinned: boolean) => `${pinned ? '取消置顶' : '置顶对话'}：${title}`,
+  archive: '存档对话（取消排队消息）',
+  archiveConversation: (title: string) => `存档对话：${title}`,
+  rename: '重命名',
+  running: '运行中',
+  waiting: '需回答',
+  copiesToVerify: '副本待核对',
+  deleting: '删除未完成',
+  needsCheck: '需核对'
+} as const
+
 export const SIDEBAR_PROJECT_COPY = {
   searchPlaceholder: '搜索会话或项目',
   pinned: '置顶',

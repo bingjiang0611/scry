@@ -21,6 +21,7 @@ import { applyProviderCatalogRefresh, type DraftAttachment } from './app-model'
 import { focusComposerUnlessFocusMoved } from './composer-focus'
 import { useChatBottom } from './hooks/use-chat-bottom'
 import { useAppSidebarActions } from './app-sidebar-actions'
+import { createConversationActions } from './app-conversation-actions'
 import { useAppSessionRuntime } from './app-session-runtime'
 import { useAppDraftPersistence } from './app-draft-persistence'
 import { useDiffReviewSelection } from './hooks/useDiffReviewSelection'
@@ -198,9 +199,11 @@ export function useAppInteraction(context: AppInteractionContext) {
     renderLocationPicker, retrySlash, removeDraftAttachment, slashHidden
   })
 
+  const conversationActions = createConversationActions()
   const sidebarActions = useAppSidebarActions({
     startNewConversation, openRemoteLocation, remoteQueueStore, view, remoteTarget, remoteAdoptedSession, pickSession,
-    togglePinSession, archiveSession, renameSession, newConversationInProject, pickConversation, toggleProjectPin, renameProject,
+    togglePinSession, archiveSession, renameSession, ...conversationActions,
+    newConversationInProject, pickConversation, toggleProjectPin, renameProject,
     removeProject, undoArchive, changeView, openSkills, openMcp, openMetaPrompts,
     setSettingsTab
   })
