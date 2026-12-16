@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "renderer-isolation-ipc",
+      "question": "是否保持 Renderer 隔离，并由 main 校验新增 IPC 的参数和授权范围，拒绝任意命令、路径或 URL？",
+      "paths": [
+        "src/preload/**",
+        "src/main/**"
+      ],
+      "diff_regex": "contextIsolation|nodeIntegration|webPreferences|contextBridge\\.exposeInMainWorld|ipcMain\\.handle|shell\\.openExternal|sandbox\\s*:\\s*false",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#绝不妥协的事情"
+    },
+    {
+      "id": "execution-trust-fingerprint",
+      "question": "首次执行或指纹变化时，是否独立重验规范工作目录与执行指纹，校验失败即拒绝，且自动放行未冒充用户批准？",
+      "paths": [
+        "src/main/**",
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "trustGate|[Ff]ingerprint|canonical.{0,24}[Cc]wd|full_access|SCRY_COMMIT_HOOK_TRUST",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#已确认的权限策略（改动须维护者同意）"
+    },
+    {
+      "id": "orchestration-run-identity",
+      "question": "会话绑定、转向或中断是否在 App 与账本标识之间定位到同一实际运行，并在停止前核验调用链？",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "runSessionId|appSessionId|ledgerSessionId|pendingSession|interruptRun|steerPort|hopChain",
+      "severity_hint": "important",
+      "incident_ref": "docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动"
+    },
+    {
+      "id": "evidence-quality",
+      "question": "证据从采集到展示是否保留实际来源、精度和可用性，避免将推断、缺失或部分结果标成精确结果？",
+      "paths": [
+        "src/main/**",
+        "src/shared/**",
+        "src/daemon/**",
+        "src/renderer/**"
+      ],
+      "diff_regex": "[\"'](?:exact|estimated|inferred|partial|disabled|unavailable)[\"']\\s*(?:as const|[|,}])|(?:precision|availability|provenance)\\s*:\\s*[\"'](?:exact|estimated|inferred|partial|disabled|unavailable)[\"']",
+      "severity_hint": "important",
+      "incident_ref": "docs/agent/change-checklists.md#trace--usage--evidence-改动"
+    },
+    {
+      "id": "platform-distribution-boundary",
+      "question": "是否保留 Chromium 沙箱、资源白名单及原生模块解包约束，并确保正式产物未启用明文凭据或重新打包记录器 CLI？",
+      "paths": [
+        "scripts/**",
+        "src/main/**",
+        "src/preload/**"
+      ],
+      "diff_regex": "--no-sandbox|disableHardwareAcceleration\\s*\\(|asarUnpack|extraResources|SCRY_DAEMON_CREDENTIAL_PLAINTEXT|bin/scry(?!-host)",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#补充安全边界"
+    },
+    {
+      "id": "governance-permission-drift",
+      "question": "涉及工作流写权限、分诊豁免或执行授权的变动是否有明确维护者决定，且未绕过现有门禁？",
+      "paths": [
+        ".agents/**",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "REVIEW.md",
+        ".github/**",
+        ".githooks/**"
+      ],
+      "diff_regex": "pull_request_target|contents:\\s*write|id-token:\\s*write|permissions:\\s*write-all|TRIAGE_EXEMPTIONS|SCRY_COMMIT_HOOK_TRUST|--no-verify",
+      "severity_hint": "important",
+      "incident_ref": "CONTRIBUTING.md#必须由维护者决定的边界"
+    }
+  ]
+}

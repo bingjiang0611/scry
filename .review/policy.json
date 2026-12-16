@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "mode": "observe",
+  "default_tier": "medium",
+  "tiers": {
+    "low": {
+      "human_approvals": 0
+    },
+    "medium": {
+      "human_approvals": 1
+    },
+    "high": {
+      "human_approvals": 2
+    }
+  },
+  "rules": [
+    {
+      "id": "governance-hooks-ci",
+      "paths": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "REVIEW.md",
+        ".agents/**",
+        ".github/**",
+        ".githooks/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "规则、钩子与工作流能够改变评审依据、执行权限和合并门禁，须优先按高风险处理。"
+    },
+    {
+      "id": "desktop-privileged-boundary",
+      "paths": [
+        "src/main/**",
+        "src/preload/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "主进程与预加载层负责宿主权限、文件访问授权和渲染进程隔离，失守会影响本机资源。"
+    },
+    {
+      "id": "daemon-host-runtime",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "守护进程与宿主运行时控制会话身份、授权和实际执行，错误可能中断其他运行或越权操作。"
+    },
+    {
+      "id": "small-docs-only",
+      "paths": [
+        "docs/**",
+        "*.md",
+        "**/*.md"
+      ],
+      "tier": "low",
+      "all_files_must_match": true,
+      "max_lines": 200,
+      "max_files": 8,
+      "reason": "全部文件均为小范围文档改动时通常不影响运行行为，命中前述治理规则时仍按高风险处理。"
+    }
+  ],
+  "classifier": {
+    "enabled": false,
+    "system_context": "",
+    "allow_downgrade_to_low": false
+  }
+}
