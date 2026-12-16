@@ -1,11 +1,11 @@
-export async function exerciseSidebarActivityContinuation({ contents, screenshotPrefix, read, wait, point, click, check, row, group, layoutAnimations, titleAnimations, projectTypography }) {
+export async function exerciseSidebarActivityContinuation({ contents, screenshotPrefix, read, wait, point, click, check, row, group, layoutAnimations, titleAnimations, projectTypography, sampleRunParticles }) {
   // The activity view owes the list one peak: live rows stay the brightest, running work
-  // keeps a mark in the same right column as attention and completed rows, and the
-  // finished tail runs denser than the work still in flight.
+  // keeps its progress mark in the left gutter, and the finished tail runs denser than
+  // the work still in flight.
   const hierarchy = await read(`(() => {
     const live = document.querySelector('[data-activity-group="working"] .sb-sess')
+    const liveRow = live.closest('.sb-sess-row')
     const done = document.querySelector('[data-activity-group="completed"] .sb-sess')
-    const center = node => { const box = node.getBoundingClientRect(); return Math.round(innerWidth - (box.x + box.width / 2)) }
     const luminance = node => {
       const style = getComputedStyle(node)
       const paint = style.webkitTextFillColor === 'rgba(0, 0, 0, 0)' ? style.backgroundColor : style.color
@@ -13,17 +13,22 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
       const channel = value => value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4
       return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
     }
+    const orb = liveRow.querySelector('.sb-run-orb')
     return {
-      ringColumn: center(live.querySelector('.sb-running')),
-      markColumn: center(done.closest('[data-activity-group]').querySelector('.sb-activity-status')),
+      liveState: liveRow.dataset.live,
+      orb: Boolean(orb),
+      orbGutter: orb ? Math.round(orb.getBoundingClientRect().left - live.getBoundingClientRect().left) : -1,
+      doneMark: Boolean(done.closest('[data-activity-group]').querySelector('.sb-activity-status')),
       liveHeight: live.getBoundingClientRect().height,
       doneHeight: done.getBoundingClientRect().height,
       liveTitle: luminance(live.querySelector('.sb-sesstext')),
       doneTitle: luminance(done.querySelector('.sb-sesstext'))
     }
   })()`)
-  check(Math.abs(hierarchy.ringColumn - hierarchy.markColumn) <= 2, `Running mark left the state column: ${JSON.stringify(hierarchy)}`)
-  check(hierarchy.liveHeight > hierarchy.doneHeight, `Finished rows run as tall as live rows: ${JSON.stringify(hierarchy)}`)
+  check(hierarchy.liveState === 'true' && hierarchy.orb && hierarchy.orbGutter >= 0 && hierarchy.orbGutter <= 16,
+    `Running progress mark left its left gutter: ${JSON.stringify(hierarchy)}`)
+  check(hierarchy.doneMark, `Completed rows lost their state mark: ${JSON.stringify(hierarchy)}`)
+  check(hierarchy.liveHeight === 56 && hierarchy.doneHeight === 36, `Live/history rows do not use 56/36px: ${JSON.stringify(hierarchy)}`)
   check(hierarchy.liveTitle > hierarchy.doneTitle + 0.1, `Live titles are not the peak of the list: ${JSON.stringify(hierarchy)}`)
   check(await read(`!document.querySelector('.sb-activity').textContent.includes('未核实的历史')`), 'Unknown history leaked into completed')
   await read(`window.activityRow = document.querySelector(${JSON.stringify(row)}); window.activityHeading = document.getElementById('sidebar-activity-working'); window.activityFixture.setReversed(true)`)
@@ -62,13 +67,99 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   check(await read(`${group} === 'attention'`), 'Pointer-held row moved before click completed')
   contents.sendInputEvent({ type: 'mouseUp', ...position, button: 'left', clickCount: 1 })
   await wait(`${group} === 'completed' && document.querySelector('#activity-selection').textContent === 'webhook'`)
-  check(await read(`!document.getElementById('sidebar-activity-attention') && document.getElementById('sidebar-activity-completed').textContent === '已完成'`), 'Empty section did not disappear after explicit completion')
   await wait(`${layoutAnimations}.length === 0`)
+  // A run that was waiting on the reader never generated a running -> completed
+  // celebration, so it must not borrow the green check or the 56px settling shape.
+  check(await read(`(() => {
+    const wrapper = window.activityRow.closest('.sb-sess-row')
+    return wrapper.dataset.settled !== 'true' && !wrapper.querySelector('.sb-run-done') &&
+      wrapper.querySelector('.sb-sess').getBoundingClientRect().height === 36
+  })()`), 'Waiting completion replayed the running completion effect')
+  check(await read(`!document.getElementById('sidebar-activity-attention') && document.getElementById('sidebar-activity-completed').textContent === '已完成'`), 'Empty section did not disappear after explicit completion')
   check(await read(`document.querySelector('[data-activity-group="completed"] .sb-sess') === window.activityRow`), 'New completion did not move ahead of an existing completed task')
+  // A real running -> completed transition celebrates once: green check, completed
+  // state and a 56px settling row that immediately exposes data-settled.
+  await read(`window.activityFixture.setPhase('working')`)
+  await wait(`${group} === 'working' && window.activityRow.closest('.sb-sess-row').dataset.runState === 'running' && ${layoutAnimations}.length === 0`)
+  check(await read(`window.activityRow.closest('.sb-sess-row').dataset.settled !== 'true' && !window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done')`), 'Running row kept a stale completion mark')
+  await read(`window.activityFixture.setPhase('completed')`)
+  await wait(`window.activityRow.closest('.sb-sess-row').dataset.settled === 'true' && Boolean(window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done'))`)
+  // A mounted CSS animation can still be pending: playState is 'running' while startTime
+  // is null and currentTime is 0. Wait for the browser to actually play all three, then
+  // sample, so a first-frame animation is never read as a missing one.
+  await wait(`(() => {
+    const names = ['sb-run-glow', 'sb-run-check', 'sb-run-settle']
+    const runAnimations = window.activityRow.closest('.sb-sess-row').getAnimations({ subtree: true }).filter(animation => names.includes(animation.animationName))
+    return names.every(name => runAnimations.some(animation => animation.animationName === name && animation.startTime !== null && animation.currentTime > 0))
+  })()`)
+  const completion = await read(`(() => {
+    const wrapper = window.activityRow.closest('.sb-sess-row')
+    const done = wrapper.querySelector('.sb-run-done')
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--ok)'
+    document.body.append(probe)
+    const ok = getComputedStyle(probe).color
+    probe.remove()
+    return { settled: wrapper.dataset.settled, state: wrapper.dataset.runState, done: Boolean(done), doneColor: done ? getComputedStyle(done).color : null, ok,
+      label: wrapper.querySelector('.sb-run-state')?.textContent,
+      title: wrapper.querySelector('.sb-sesstext')?.textContent, height: wrapper.querySelector('.sb-sess').getBoundingClientRect().height,
+      runAnimations: wrapper.getAnimations({ subtree: true }).map(animation => ({ name: animation.animationName, startTime: animation.startTime, playState: animation.playState })).filter(animation => animation.name?.startsWith('sb-run-')) }
+  })()`)
+  check(completion.settled === 'true' && completion.state === 'completed' && completion.done && completion.doneColor === completion.ok &&
+    completion.label === '已完成' && completion.title?.includes('Retry failed webhook delivery') && completion.height === 56,
+    `Completion did not show a green check and the completed text on a 56px settling row: ${JSON.stringify(completion)}`)
+  // The one-shot celebration must actually start: the halo and settle live on pseudo-elements,
+  // so the subtree query has to see them.
+  check(['sb-run-glow', 'sb-run-check', 'sb-run-settle'].every(name => completion.runAnimations.some(animation => animation.name === name && animation.startTime !== null)),
+    `Completion did not start its check, halo and settle animations: ${JSON.stringify(completion.runAnimations)}`)
+  await wait(`window.activityRow.closest('.sb-sess-row').dataset.settled !== 'true' && !window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done')`)
+  check(await read(`window.activityRow.getBoundingClientRect().height === 36`), 'Settled completed row did not return to the 36px history line')
+  // An unread completion keeps both lines. Read it, pin it and check its promotion before the
+  // view round-trip, which re-sorts the catalog and would hide whether completion itself put
+  // the row first.
+  await read('window.activityFixture.setUnread(true)')
+  await wait(`window.activityRow.classList.contains('unread')`)
+  check(await read(`window.activityRow.getBoundingClientRect().height === 56`), 'Unread completed row did not keep the 56px two-line shape')
+  await click(row)
+  await wait(`!window.activityRow.classList.contains('unread')`)
+  check(await read(`window.activityRow.getBoundingClientRect().height === 36`), 'Read completed row did not return to the 36px history line')
   await click('[aria-label="置顶会话：Retry failed webhook delivery"]')
   await wait(`document.querySelector('#activity-pinned').textContent === 'true'`)
   check(await read(`document.querySelector('#activity-action-cwd').textContent === '/fixture/storefront-worktree'`), 'Pin must use the session worktree')
   check(await read(`document.querySelector('[data-activity-group="completed"] .sb-sess') === window.activityRow`), 'New completion was not first, or metadata refresh lost its position')
+  // Mounting the unread completion again keeps both lines and the static green check, but the
+  // one-shot settlement animation must not replay.
+  await read('window.activityFixture.setUnread(true)')
+  await wait(`window.activityRow.classList.contains('unread')`)
+  check(await read(`window.activityRow.getBoundingClientRect().height === 56`), 'Unread completed row did not return to the 56px two-line shape')
+  await click('#activity-sidebar-view-projects')
+  await wait(`!document.querySelector('.sb-activity')`)
+  await click('#activity-sidebar-view-activity')
+  await wait(`${group} === 'completed' && document.querySelector(${JSON.stringify(row)}).classList.contains('unread')`)
+  await read(`window.activityRow = document.querySelector(${JSON.stringify(row)})`)
+  await wait(`${layoutAnimations}.length === 0`)
+  const replay = await read(`(() => {
+    const wrapper = window.activityRow.closest('.sb-sess-row')
+    const done = wrapper.querySelector('.sb-run-done')
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--ok)'
+    document.body.append(probe)
+    const ok = getComputedStyle(probe).color
+    probe.remove()
+    return { settled: wrapper.dataset.settled, done: Boolean(done), doneColor: done ? getComputedStyle(done).color : null, ok,
+      label: wrapper.querySelector('.sb-run-state')?.textContent,
+      height: window.activityRow.getBoundingClientRect().height,
+      runAnimations: wrapper.getAnimations({ subtree: true }).map(animation => animation.animationName).filter(name => name?.startsWith('sb-run-')) }
+  })()`)
+  check(replay.settled !== 'true' && replay.done && replay.doneColor === replay.ok && replay.label === '已完成' && replay.height === 56 && replay.runAnimations.length === 0,
+    `Unread completed row should mount with a static green check, no settlement animation and both lines: ${JSON.stringify(replay)}`)
+  // Read the remounted completion before the reduced-motion round-trip. Real Electron kept it
+  // unread, which held the 56px two-line shape and the .sb-run-done badge, so the later steps
+  // saw an unknown row instead of the 36px history line.
+  await click(row)
+  await wait(`!window.activityRow.classList.contains('unread')`)
+  check(await read(`window.activityRow.getBoundingClientRect().height === 36 && !window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done')`),
+    'Read completed row did not return to the 36px history line without its completion badge')
 
   try {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
@@ -77,17 +168,21 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
     await read(`window.activityFixture.setPhase('working')`)
     await wait(`${group} === 'working'`)
     const reducedState = await read(`(() => {
+      const wrapper = window.activityRow.closest('.sb-sess-row')
       const title = window.activityRow.querySelector('.sb-sesstext')
+      const dust = wrapper.querySelector('.sb-run-dust')
       getComputedStyle(title).backgroundColor
       title.style.backgroundColor = 'rgb(20, 40, 60)'
       getComputedStyle(title).backgroundColor
       const result = { reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, layout: ${layoutAnimations}.length,
         title: ${titleAnimations}.map(animation => ({ name: animation.animationName, property: animation.transitionProperty })),
-        colorAnimations: title.getAnimations().length, fill: getComputedStyle(title).webkitTextFillColor }
+        colorAnimations: title.getAnimations().length, fill: getComputedStyle(title).webkitTextFillColor,
+        dustMotion: dust ? dust.getAnimations({ subtree: true }).some(animation => animation.playState === 'running' && animation.effect.getComputedTiming().endTime === Infinity) : false,
+        runAnimations: wrapper.getAnimations({ subtree: true }).filter(animation => animation.animationName?.startsWith('sb-run-')).length }
       title.style.backgroundColor = ''
       return result
     })()`)
-    check(reducedState.reduced && reducedState.layout === 0 && reducedState.title.length === 0 && reducedState.colorAnimations === 0 && reducedState.fill !== 'rgba(0, 0, 0, 0)', `Reduced-motion moves/hides the title or adds an undeclared transition: ${JSON.stringify(reducedState)}`)
+    check(reducedState.reduced && reducedState.layout === 0 && reducedState.title.length === 0 && reducedState.colorAnimations === 0 && reducedState.fill !== 'rgba(0, 0, 0, 0)' && !reducedState.dustMotion && reducedState.runAnimations === 0, `Reduced-motion moves/hides the title or keeps continuous run motion: ${JSON.stringify(reducedState)}`)
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }, { name: 'forced-colors', value: 'active' }] })
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     await wait(`matchMedia('(forced-colors: active)').matches`)
@@ -107,7 +202,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   await wait(`!document.querySelector(${JSON.stringify(row)})`)
   await read("window.activityFixture.setPhase('failed')")
   await wait(`${group} === 'updates' && document.querySelector(${JSON.stringify(row)}) != null`)
-  check(await read(`document.querySelector('[data-activity-group="completed"] [data-provider="pi"]') == null`), 'Non-success terminal evidence appeared completed')
+  check(await read(`document.querySelector('[data-activity-group="completed"] .sb-sess[data-provider="pi"]') == null`), 'Non-success terminal evidence appeared completed')
   await read('window.activityFixture.setUnread(true)')
   await wait(`${group} === 'updates' && document.querySelector(${JSON.stringify(row)}).classList.contains('unread') && ${layoutAnimations}.length === 0`)
   await click(row)
@@ -115,13 +210,27 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   await wait(`!document.querySelector(${JSON.stringify(row)}).classList.contains('unread') && ${layoutAnimations}.length === 0`)
   await read("window.activityFixture.setPhase('working')")
   await wait(`${group} === 'working' && ${layoutAnimations}.length === 0`)
+  await read(`(() => {
+    const marker = document.createElement('i');
+    marker.id = 'sidebar-paint-fence';
+    marker.style.cssText = 'position:fixed;left:0;top:0;width:4px;height:4px;z-index:2147483647;pointer-events:none;forced-color-adjust:none';
+    document.body.append(marker);
+  })()`)
   for (const theme of ['dark', 'light']) {
     await read(`document.documentElement.dataset.theme = '${theme}'`)
-    await wait(`${titleAnimations}.some(animation => animation.animationName === 'sb-activity-sweep') && getComputedStyle(document.querySelector('.sidebar')).backgroundColor === '${theme === 'light' ? 'rgb(247, 247, 245)' : 'rgb(24, 24, 24)'}'`)
+    await wait(`(() => {
+      const wrapper = document.querySelector(${JSON.stringify(row)}).closest('.sb-sess-row')
+      const dust = wrapper.querySelector('.sb-run-dust')
+      const animation = dust?.getAnimations().find(item => item.animationName === 'sb-run-dust-drift')
+      return Boolean(animation) && animation.effect.getComputedTiming().endTime === Infinity &&
+        getComputedStyle(document.querySelector('.sidebar')).backgroundColor === '${theme === 'light' ? 'rgb(247, 247, 245)' : 'rgb(24, 24, 24)'}'
+    })()`)
     await wait(`document.querySelector('.sidebar').getAnimations({ subtree: true }).every(animation => animation.effect.getComputedTiming().endTime === Infinity)`)
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    await sampleRunParticles({ theme, title: 'Short', rowSelector: row })
     if (screenshotPrefix) require('node:fs').writeFileSync(`${screenshotPrefix}-working-${theme}.png`, (await contents.capturePage({ x: 0, y: 0, width: 280, height: 650 })).toPNG())
   }
+  await read(`document.querySelector('#sidebar-paint-fence')?.remove()`)
   await click('#activity-sidebar-view-projects')
   await wait(`document.querySelector('.sb-list').textContent.includes('未核实的历史')`)
   await click('#activity-sidebar-view-activity')
@@ -156,8 +265,8 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   await wait(`!document.querySelector('.sidebar')`)
   return { tabsKeyboard: true, nativeSelection: true, worktreeSelectionAndActions: true, worktreeUnread: true, crossGroupIdentityAndFocus: true, animatedLayout: true,
     conditionalSections: true, movingHeadings: true, flatAppearance: true, honestCompletion: true, inGroupReorder: true,
-    stateColumn: true, livePeak: true,
+    leftRunMark: true, livePeak: true,
     pointerHeldTarget: true, pinAndArchive: true, reducedMotion: true, largeActivitySurvivor250: true, boundedHistory: true, searchAndEmpty: true, originalView: true, unmount: true,
-    sharedTypography: true, workingSweep: true, longTitleSweepContrast: true, staticTerminalTitles: true, forcedColors: true,
+    sharedTypography: true, workingMotion: true, longTitleContrast: true, staticTerminalTitles: true, forcedColors: true,
     failedVisibleNotCompleted: true }
 }
