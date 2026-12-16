@@ -11,9 +11,10 @@ import {
   type ProviderSessionReleaseReason,
   type RegistrySession
 } from '../../host-runtime/provider-sessions/session-registry'
-import { idleWindowFor } from './session-pool-policy'
+import { piIdleWindowMs } from './session-pool-policy'
 import { providerResumesSession } from './session-capabilities'
 import { type JsonRecord } from './pi-shared'
+import { PiSessionObserver, type PiSessionBindings } from './pi-session-observer'
 import type { PiAgentProfile } from '../pi-agent-profiles'
 import { PerformanceTrace } from '../performance-timing'
 
@@ -34,6 +35,8 @@ export class PiRpcProcess {
     command: string
   }>()
   private readonly listeners = new Set<(event: JsonRecord) => void>()
+  private readonly sessionListeners = new Set<(event: JsonRecord, foreground: boolean) => boolean>()
+  private sessionMonitorCleanup: (() => void) | undefined
   private readonly failureListeners = new Set<(error: Error) => void>()
   private stderr = ''
   private requestSeq = 0
@@ -43,6 +46,8 @@ export class PiRpcProcess {
   private catalogResponses = 0
   private catalogTrace?: PerformanceTrace
   private readonly exited: Promise<void>
+  /** One observation of this process; it survives turns and dies with the child. */
+  readonly observer = new PiSessionObserver()
 
   private constructor(
     readonly child: ChildProcessWithoutNullStreams,
@@ -75,10 +80,10 @@ export class PiRpcProcess {
     })
   }
 
-  static start(profile: PiAgentProfile, args: string[], env: Record<string, string>, cwd?: string, maxFrameBytes = PI_RPC_MAX_FRAME_BYTES, catalogTrace?: PerformanceTrace): PiRpcProcess {
+  static start(profile: PiAgentProfile, args: string[], env: Record<string, string>, cwd?: string, maxFrameBytes = PI_RPC_MAX_FRAME_BYTES, catalogTrace?: PerformanceTrace, spawnEnv?: Record<string, string>): PiRpcProcess {
     const child = spawn(profile.executable, args, {
       cwd: cwd || homedir(),
-      env,
+      env: spawnEnv ? { ...env, ...spawnEnv } : env,
       detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe']
     })
@@ -104,12 +109,26 @@ export class PiRpcProcess {
         return
       }
     }
+    // Private control frames are consumed before the native recorder and the user log.
+    if (this.observer.observe(message) === 'private') return
+    const foreground = this.listeners.size > 0
+    for (const listener of this.sessionListeners) {
+      if (listener(message, foreground)) return
+    }
     for (const listener of this.listeners) listener(message)
+  }
+
+  /** Attach the turn's trace and session sinks; a reused process replaces them, not its state. */
+  bindObserver(bindings: PiSessionBindings): void {
+    this.observer.bind(bindings)
   }
 
   private fail(error: Error): void {
     if (this.failed) return
     this.failed = error
+    this.sessionMonitorCleanup?.()
+    this.sessionMonitorCleanup = undefined
+    this.observer.dispose()
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
       pending.reject(error)
@@ -121,6 +140,18 @@ export class PiRpcProcess {
   onEvent(listener: (event: JsonRecord) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** Install exactly one monitor for this child process; it dies with the process. */
+  installSessionMonitor(install: () => () => void): void {
+    if (this.sessionMonitorCleanup) return
+    this.sessionMonitorCleanup = install()
+  }
+
+  /** One persistent session router; consumed events never leak to a foreground run. */
+  onSessionEvent(listener: (event: JsonRecord, foreground: boolean) => boolean): () => void {
+    this.sessionListeners.add(listener)
+    return () => this.sessionListeners.delete(listener)
   }
 
   onFailure(listener: (error: Error) => void): () => void {
@@ -238,13 +269,18 @@ interface KeptRotomRpc {
   executable: string
   cwd: string
   sessionId: string
+  /** Stable digest of the loaded Bridge file: a process with a different extension is not reusable. */
+  bridge: string
 }
 
 /** A pooled process reports why it went away, in the shared vocabulary. */
 export type RotomReleaseReason = ProviderSessionReleaseReason
 
 export interface RotomRpcPoolOptions {
-  idleMs?: number
+  /** `never` disables idle expiry only; exit, invalidation, stop and failure still release. */
+  idleMs?: number | 'never'
+  /** Host setting; an explicit positive SCRY_PI_IDLE_MS still wins. */
+  idlePolicy?: 15 | 30 | 60 | 120 | 'never'
   /** The first time a session becomes reusable, so the host can record the open session. */
   onOpened?: (sessionId: string, at: number) => void
   onReleased?: (sessionId: string, reason: RotomReleaseReason) => void
@@ -260,12 +296,24 @@ export class RotomRpcPool {
   }
 
   constructor(options: RotomRpcPoolOptions = {}) {
-    const idleMs = options.idleMs ?? idleWindowFor('pi', process.env, 'SCRY_PI_IDLE_MS')
+    const idleMs = options.idleMs === 'never'
+      ? Number.POSITIVE_INFINITY
+      : options.idleMs ?? piIdleWindowMs(process.env, options.idlePolicy)
     this.registry = new ProviderSessionRegistry<KeptRotomRpc>({
       provider: 'pi',
       resumable: providerResumesSession('pi'),
       resumableIdleMs: idleMs,
       noResumeIdleMs: idleMs,
+      idleConfirm: async (lease) => {
+        const entry = this.registry.entries().find((candidate) => candidate.generation === lease.generation)
+        if (!entry) return 'idle'
+        const observer = entry.value.rpc.observer
+        // A transport without a session observer (catalog doubles, other test doubles) simply has
+        // nothing to probe; ordinary idle policy applies.
+        if (!observer) return 'disabled'
+        const answer = await observer.probeIdle()
+        return answer.status === 'disabled' ? 'disabled' : answer.status
+      },
       lifecycle: {
         onOpened: (record) => options.onOpened?.(record.sessionId, record.at),
         onReleased: (record) => options.onReleased?.(record.sessionId, record.reason),
@@ -278,14 +326,14 @@ export class RotomRpcPool {
     return `${profile.id}\0${profile.executable}\0${cwd ?? ''}\0${sessionId}\0${continuationKey ?? ''}`
   }
 
-  async take(profile: PiAgentProfile, cwd: string | undefined, sessionId: string | undefined, env: Record<string, string>, continuationKey?: string): Promise<PiRpcProcess | undefined> {
+  async take(profile: PiAgentProfile, cwd: string | undefined, sessionId: string | undefined, env: Record<string, string>, continuationKey?: string, bridge = 'none'): Promise<PiRpcProcess | undefined> {
     if (!sessionId) return undefined
     const entry = this.registry.get(this.key(profile, cwd, sessionId, continuationKey))
     if (!entry) return undefined
     const kept = entry.value
     // A live process cannot inherit a recovered proxy/PATH. Compare the sanitized
     // launch environment in memory only; never persist or log credential values.
-    if (kept.rpc.reusable() && isDeepStrictEqual(kept.env, env)) {
+    if (kept.rpc.reusable() && kept.bridge === bridge && isDeepStrictEqual(kept.env, env)) {
       this.registry.begin(entry)
       return kept.rpc
     }
@@ -294,7 +342,7 @@ export class RotomRpcPool {
     return undefined
   }
 
-  keep(profile: PiAgentProfile, cwd: string | undefined, sessionId: string, rpc: PiRpcProcess, env: Record<string, string>, continuationKey?: string): void {
+  keep(profile: PiAgentProfile, cwd: string | undefined, sessionId: string, rpc: PiRpcProcess, env: Record<string, string>, continuationKey?: string, bridge = 'none'): void {
     if (!rpc.reusable()) {
       void rpc.close().catch(() => undefined)
       return
@@ -304,6 +352,7 @@ export class RotomRpcPool {
     if (previous?.value.rpc === rpc) {
       // The same process came back: this turn reused the session, so it stays one generation.
       previous.value.env = env
+      previous.value.bridge = bridge
       void this.registry.settle(previous, { reusable: true })
       return
     }
@@ -312,11 +361,23 @@ export class RotomRpcPool {
       void this.registry.release(key, 'replaced', previous.generation)
     }
     const entry = this.registry.adopt(key, {
-      value: { rpc, env, profileId: profile.id, executable: profile.executable, cwd: cwd ?? '', sessionId },
+      value: { rpc, env, profileId: profile.id, executable: profile.executable, cwd: cwd ?? '', sessionId, bridge },
       sessionId,
       close: () => rpc.close()
     })
     void this.registry.settle(entry, { reusable: true })
+  }
+
+  /** A kept process is still addressable by its native session after the launching run returned. */
+  sessionObserver(context: ProviderContext): PiSessionObserver | undefined {
+    const matches = this.entriesFor(context)
+    return matches.length === 1 ? matches[0]!.value.rpc.observer : undefined
+  }
+
+  /** Exact-entry background sync: no scan by sessionId, so a reused profile cannot keep another entry pinned. */
+  syncBackgroundTasks(profile: PiAgentProfile, cwd: string | undefined, sessionId: string, continuationKey: string | undefined, taskIds: readonly string[]): void {
+    const entry = this.registry.get(this.key(profile, cwd, sessionId, continuationKey))
+    if (entry) this.registry.noteBackgroundTasks(entry, taskIds, { endsWithProcess: true })
   }
 
   /**

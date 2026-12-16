@@ -99,7 +99,7 @@ export async function turnMessageProjection(
   purpose: 'side-chat' | 'handoff' = 'side-chat'
 ): Promise<ProjectedTurnMessage[]> {
   const render = async (items: TraceEvent[]) => assistantTextOf(await hydrateVisible(userData, conversation, { runId: turn.runId, items }, budget))
-  const messages: ProjectedTurnMessage[] = [{ role: 'user', text: turn.userText }]
+  const messages: ProjectedTurnMessage[] = turn.userText ? [{ role: 'user', text: turn.userText }] : []
   let slice: TraceEvent[] = []
   let steers = 0
   for (const event of turn.items) {

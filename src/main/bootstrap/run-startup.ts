@@ -171,7 +171,8 @@ export async function startRunProviderAndRegister(deps: RunStartupDeps) {
     },
     forceKillScope: () => handle.current?.forceKillScope,
     exclusiveKillAvailable: () => handle.current?.exclusiveKillAvailable?.() === true,
-    stopBackgroundTask: (taskId) => handle.current?.stopBackgroundTask?.(taskId) ?? Promise.resolve({ status: 'unavailable', message: '当前 Provider 不支持单任务停止。' }),
+    stopBackgroundTask: (taskId, options) => handle.current?.stopBackgroundTask?.(taskId, options) ?? Promise.resolve({ status: 'unavailable', message: '当前 Provider 不支持单任务停止。' }),
+    inspectBackgroundTask: (taskId, options) => handle.current?.inspectBackgroundTask?.(taskId, options) ?? Promise.resolve({ status: 'unavailable', message: '当前 Provider 不支持任务详情。' }),
     // A managed turn uses the same native steer as any other run: the Provider's own capability
     // decides whether the text is delivered live, and its accepted order is projected by settlement.
     steer: (input) => steering.submit(input),

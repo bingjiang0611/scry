@@ -9,7 +9,8 @@ export interface RunControl {
   providerId: ProviderId
   interrupt: () => void
   forceKill: () => void
-  stopBackgroundTask: (taskId: string) => Promise<BackgroundTaskStopResult>
+  stopBackgroundTask: (taskId: string, options?: { attemptId?: string; childId?: string }) => Promise<BackgroundTaskStopResult>
+  inspectBackgroundTask?: (taskId: string, options?: { attemptId?: string; childId?: string; lines?: number }) => Promise<import('../../shared/background-work').BackgroundTaskInspectResult>
   steer: (input: AgentSteerInput) => Promise<AgentSteerResult>
   /**
    * 硬杀当下的真实作用范围，直接来自 Provider handle。handle 还没创建时返回 undefined：

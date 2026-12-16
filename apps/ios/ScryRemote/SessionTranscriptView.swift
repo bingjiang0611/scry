@@ -80,6 +80,9 @@ struct SessionTranscriptView: View {
         run.historyFollowingLatest = value
         followingLatest = value
       }) {
+        if let piBackground = run.piBackground, run.activeSessionIdentity == sessionIdentity {
+          PiBackgroundSummary(background: piBackground)
+        }
         historyBody(split: splitPlans)
         if hasLiveTurn && !run.liveTurnInHistory {
           ForEach(ConversationTurn.focused(run).withSplitPlans(splitPlans["focused"] ?? [:]).rows(id: "focused")) { $0 }

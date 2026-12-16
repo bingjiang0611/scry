@@ -55,6 +55,20 @@ export interface ProviderSessionLifecycle {
   onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }
 
+/** What an idle probe may use; a newer activity invalidates its answer. */
+export interface ProviderIdleLease {
+  key: string
+  generation: number
+  activity: number
+  sessionId: string
+  resumable: boolean
+  idleWindowMs: number
+  now: number
+}
+
+/** `active` protects, `idle` allows release, `unknown` retries, `disabled` means never probed. */
+export type ProviderIdleDecision = 'active' | 'idle' | 'unknown' | 'disabled'
+
 export interface ProviderSessionRegistryOptions {
   /** Provider id written next to every record. */
   provider: string
@@ -66,6 +80,11 @@ export interface ProviderSessionRegistryOptions {
   noResumeIdleMs?: number
   /** G4: how long a background job that survives the process keeps its session. */
   maxBackgroundHoldMs?: number
+  /**
+   * Optional asynchronous idle confirmation. It runs only when the Provider holds no known
+   * background work; a timeout or error is `unknown`, never `idle`.
+   */
+  idleConfirm?: (lease: ProviderIdleLease) => Promise<ProviderIdleDecision>
   now?: () => number
   lifecycle?: ProviderSessionLifecycle
 }
@@ -90,6 +109,8 @@ export interface RegistrySession<T> {
   backgroundHolds: ProviderBackgroundHold
   /** Last Provider activity: a turn started, ended, or a background job reported progress. */
   lastActivityAt: number
+  /** Monotonic within one open; a probe that straddles any activity change is discarded. */
+  activity: number
   idleTimer?: ReturnType<typeof setTimeout>
   readonly close: () => Promise<void> | void
 }
@@ -113,6 +134,7 @@ export class ProviderSessionRegistry<T> {
   readonly #now: () => number
   readonly #provider: string
   readonly #lifecycle: ProviderSessionLifecycle
+  readonly #idleConfirm?: (lease: ProviderIdleLease) => Promise<ProviderIdleDecision>
   #generation = 0
 
   constructor(options: ProviderSessionRegistryOptions) {
@@ -123,6 +145,7 @@ export class ProviderSessionRegistry<T> {
     this.#now = options.now ?? Date.now
     this.#provider = options.provider
     this.#lifecycle = options.lifecycle ?? {}
+    this.#idleConfirm = options.idleConfirm
   }
 
   get provider(): string {
@@ -158,6 +181,7 @@ export class ProviderSessionRegistry<T> {
       backgroundTaskIds: [],
       backgroundHolds: {},
       lastActivityAt: at,
+      activity: 0,
       close: opened.close
     }
     this.#entries.set(key, entry)
@@ -172,6 +196,7 @@ export class ProviderSessionRegistry<T> {
     if (this.#entries.get(entry.key) !== entry) return
     entry.busy = true
     entry.lastActivityAt = this.#now()
+    entry.activity += 1
     this.#clearIdle(entry)
   }
 
@@ -187,6 +212,7 @@ export class ProviderSessionRegistry<T> {
     if (this.#entries.get(entry.key) !== entry) return
     entry.busy = false
     entry.lastActivityAt = this.#now()
+    entry.activity += 1
     if (options.resumable !== undefined) entry.resumable = options.resumable
     if (options.keepForBackground) entry.backgroundTasks = Math.max(1, entry.backgroundTasks)
     if (!options.reusable) {
@@ -206,6 +232,7 @@ export class ProviderSessionRegistry<T> {
     entry.backgroundTasks = entry.backgroundTaskIds.length
     entry.backgroundHolds = entry.backgroundTasks > 0 ? { ...entry.backgroundHolds, ...hold } : {}
     entry.lastActivityAt = this.#now()
+    entry.activity += 1
     if (entry.backgroundTasks > 0) this.#clearIdle(entry)
     // Provider activity restarts the four-hour budget, so the timer is re-armed either way.
     if (!entry.busy) this.#scheduleIdle(entry)
@@ -216,6 +243,7 @@ export class ProviderSessionRegistry<T> {
     if (this.#entries.get(entry.key) !== entry) return
     entry.sessionId = nativeSessionId
     entry.lastActivityAt = this.#now()
+    entry.activity += 1
     this.#lifecycle.onNativeSessionId?.({
       key: entry.key,
       provider: this.#provider,
@@ -303,22 +331,62 @@ export class ProviderSessionRegistry<T> {
       ? 'idle'
       : 'background_expired'
     const idleWindow = Math.max(1, idleOverrideMs ?? this.#idleWindowMs(entry))
+    // `Infinity` is the explicit "never auto-recycle" policy. It disables only idle expiry:
+    // exit, invalidation, credential revocation, a user stop and process failure still release.
+    if (!Number.isFinite(idleWindow)) return
     const delay = pinned
       ? idleWindow
       : entry.backgroundTasks > 0
         ? Math.max(1, entry.lastActivityAt + this.#maxBackgroundHoldMs - this.#now())
         : idleWindow
-    const timer = setTimeout(() => {
-      if (this.#entries.get(entry.key) !== entry || entry.busy) return
-      // Pinned work ends with the process, so the decision is re-made instead of expiring it.
-      if (pinned && entry.backgroundTasks > 0) {
-        this.#scheduleIdle(entry)
-        return
-      }
-      void this.release(entry.key, releaseReason, entry.generation)
-    }, delay)
+    const timer = setTimeout(() => { void this.#expire(entry, releaseReason, pinned, idleWindow) }, delay)
     timer.unref?.()
     entry.idleTimer = timer
+  }
+
+  /**
+   * The timer only proposes a release. A Provider that can answer "is anything in memory still
+   * active?" gets the final word, and its answer is void if any activity happened while it was
+   * in flight. Without that confirmation ordinary idle policy applies.
+   */
+  async #expire(entry: RegistrySession<T>, releaseReason: ProviderSessionReleaseReason, pinned: boolean, idleWindow: number): Promise<void> {
+    if (this.#entries.get(entry.key) !== entry || entry.busy) return
+    // Pinned work ends with the process, so the decision is re-made instead of expiring it.
+    if (pinned && entry.backgroundTasks > 0) {
+      this.#scheduleIdle(entry)
+      return
+    }
+    if (!this.#idleConfirm || entry.backgroundTasks > 0) {
+      await this.release(entry.key, releaseReason, entry.generation)
+      return
+    }
+    const lease: ProviderIdleLease = {
+      key: entry.key, generation: entry.generation, activity: entry.activity,
+      sessionId: entry.sessionId, resumable: entry.resumable, idleWindowMs: idleWindow, now: this.#now()
+    }
+    let decision: ProviderIdleDecision
+    try {
+      decision = await this.#idleConfirm(lease)
+    } catch {
+      decision = 'unknown'
+    }
+    // Re-check every condition in the same serial decision: a turn or a task may have started
+    // while the probe was waiting, and that newer activity outranks the stale answer.
+    if (this.#entries.get(entry.key) !== entry || entry.generation !== lease.generation ||
+      entry.activity !== lease.activity || entry.busy) {
+      if (this.#entries.get(entry.key) === entry && !entry.busy) this.#scheduleIdle(entry)
+      return
+    }
+    if (decision === 'active') {
+      // Keep the process, but do not invent a task, a count or a wake for it.
+      this.#scheduleIdle(entry)
+      return
+    }
+    if (decision === 'unknown') {
+      this.#scheduleIdle(entry, 60_000)
+      return
+    }
+    await this.release(entry.key, releaseReason, entry.generation)
   }
 
   #detachIdleAliases(entry: RegistrySession<T>): void {

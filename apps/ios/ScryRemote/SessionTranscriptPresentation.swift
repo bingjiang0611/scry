@@ -38,6 +38,23 @@ struct HistoryChunkView: View {
   }
 }
 
+struct PiBackgroundSummary: View {
+  let background: G0Transport.RunHistoryBackground
+  private var text: String {
+    ConversationCopy.piBackground(count: background.count, state: background.state,
+                                   names: background.tasks.map(\.name), truncated: background.truncated)
+  }
+  var body: some View {
+    Text(text)
+      .font(.footnote)
+      .foregroundStyle(Palette.dim)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 16)
+      .padding(.vertical, 6)
+      .accessibilityLabel(text)
+  }
+}
+
 // Browsing another session must not reset an unresolved recovery task. Reuse
 // the history implementation and protected cache, but never restore its run.
 struct ReadOnlySessionTranscriptView: View {

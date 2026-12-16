@@ -107,9 +107,11 @@ describe('Pi run diagnostic integration', () => {
           // The answer settled before the transport died, so the run is a completed result: a later
           // exit belongs to the kept process, not to a promise that already returned.
           await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })
-          expect(events.filter(event => event.backgroundWork).at(-1)?.backgroundWork).toMatchObject({
+          // The exit is external evidence and arrives after the answer; wait for the loss to be
+          // projected instead of reading the last event from before it.
+          await vi.waitFor(() => expect(events.filter(event => event.backgroundWork).at(-1)?.backgroundWork).toMatchObject({
             phase: 'inactive', tasks: [{ taskId: 'child-1', status: 'unconfirmed' }]
-          })
+          }), { timeout: 3_000 })
           // The answer's result was already delivered; the exit cannot take it back or invent one.
           expect(events.filter(event => event.stage === 'result')).toHaveLength(1)
         } else await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })

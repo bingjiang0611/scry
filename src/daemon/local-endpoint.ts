@@ -3,7 +3,8 @@ import { adoptRegisteredRun } from '../main/remote/host-run-control'
 import { steerObservedRun } from '../main/run-steering'
 import { dispatchMessage } from '../host-runtime/orchestration/dispatch-mode'
 import { normalizeAgentSteerRequest } from '../shared/runtime'
-import { stopObservedBackgroundTask } from '../main/background-task-control'
+import { inspectObservedBackgroundTask, stopObservedBackgroundTask } from '../main/background-task-control'
+import type { ProviderContext } from '../shared/provider'
 import type { DaemonLocalEndpointDeps } from './local-ops/deps'
 import { catalogLocalOps } from './local-ops/catalog'
 import { conversationLocalOps } from './local-ops/conversation'
@@ -87,13 +88,51 @@ export function createSteerHandler(deps: DaemonLocalEndpointDeps) {
   }
 }
 
+/** A finished run's background tasks stay controllable only through the exact authorized session. */
+function sessionBackgroundTarget(payload: unknown): { context: ProviderContext; task: { taskId: string; attemptId?: string; childId?: string; lines?: number } } | undefined {
+  if (!payload || typeof payload !== 'object') return undefined
+  const value = payload as Record<string, unknown>
+  if (value.providerId !== 'pi') return undefined
+  const { sessionId, cwd, agentProfileId, taskId, attemptId, childId, lines } = value
+  if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 256) return undefined
+  if (typeof cwd !== 'string' || !cwd || cwd.length > 4096) return undefined
+  if (typeof taskId !== 'string' || !taskId || taskId.length > 256) return undefined
+  if (agentProfileId !== undefined && (typeof agentProfileId !== 'string' || !agentProfileId || agentProfileId.length > 256)) return undefined
+  if (attemptId !== undefined && (typeof attemptId !== 'string' || !attemptId || attemptId.length > 256)) return undefined
+  if (childId !== undefined && (typeof childId !== 'string' || !childId || childId.length > 256)) return undefined
+  if (lines !== undefined && (typeof lines !== 'number' || !Number.isFinite(lines))) return undefined
+  return {
+    context: { providerId: 'pi', cwd, externalSessionId: sessionId, ...(agentProfileId ? { agentProfileId } : {}) },
+    task: { taskId, ...(attemptId ? { attemptId } : {}), ...(childId ? { childId } : {}), ...(lines ? { lines } : {}) }
+  }
+}
+
 export function daemonLocalEndpoint(endpointDeps: DaemonLocalEndpointDeps): LocalEndpointHandlers {
   const deps = { ...endpointDeps, links: endpointDeps.links ?? {} }
   return {
     runControl: {
       // C2/D2: steer is one dispatch mode, so it goes through the same decision entry as a send.
       steer: createSteerHandler(deps),
-      stopBackgroundTask: (payload: unknown) => stopObservedBackgroundTask(payload, (runId) => deps.runs().get(runId)),
+      stopBackgroundTask: async (payload: unknown) => {
+        const target = sessionBackgroundTarget(payload)
+        const runId = payload && typeof payload === 'object' ? (payload as { runId?: unknown }).runId : undefined
+        const run = typeof runId === 'string' ? deps.runs().get(runId) : undefined
+        if (target && (!run || run.state.done)) {
+          const facet = deps.providers.providerRegistry.get('pi').backgroundSession
+          if (facet) return facet.stop(target.context, target.task)
+        }
+        return stopObservedBackgroundTask(payload, (id) => deps.runs().get(id))
+      },
+      inspectBackgroundTask: async (payload: unknown) => {
+        const target = sessionBackgroundTarget(payload)
+        const runId = payload && typeof payload === 'object' ? (payload as { runId?: unknown }).runId : undefined
+        const run = typeof runId === 'string' ? deps.runs().get(runId) : undefined
+        if (target && (!run || run.state.done)) {
+          const facet = deps.providers.providerRegistry.get('pi').backgroundSession
+          if (facet) return facet.inspect(target.context, target.task)
+        }
+        return inspectObservedBackgroundTask(payload, (id) => deps.runs().get(id))
+      },
       // The run's own control refuses a unified conversation's run, as it did in process.
       adopt: (runId: string) => adoptRegisteredRun(deps.runs().get(runId))
     },

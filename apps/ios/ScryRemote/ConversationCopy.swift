@@ -47,4 +47,15 @@ enum ConversationCopy {
   static func liveState(mac: Bool, stopping: Bool, waiting: Bool) -> String {
     (mac ? "Mac · " : "") + (stopping ? "停止中" : waiting ? "等待决定" : "运行中")
   }
+  static func piBackground(count: Int, state: String, names: [String], truncated: Bool) -> String {
+    let stateText: String
+    switch state {
+    case "working": stateText = "运行中"
+    case "waiting": stateText = "等待中"
+    default: stateText = "已停止"
+    }
+    let shown = names.prefix(2).joined(separator: "、")
+    let more = names.count > 2 || truncated ? "…" : ""
+    return "Pi 后台任务 \(count) 个 · \(stateText)" + (shown.isEmpty ? "" : "：\(shown)\(more)")
+  }
 }

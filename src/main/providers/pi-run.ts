@@ -9,17 +9,17 @@ import { AgentRuntimeError } from '../run-outcome'
 import { readPiCreditUsage } from '../pi-credit-projection'
 import { shellEnv, shellEnvError } from '../claude-locate'
 import { HistoricalInput } from './historical-input'
-import { PiBackgroundWork } from './pi-background-work'
 import { PiQuestionnaire } from './pi-questionnaire'
 import { type JsonRecord } from './pi-shared'
 import { PI_BOOTSTRAP_MAX_BYTES, PI_HISTORY_EXTENSION_SHA256, PI_RPC_MAX_FRAME_BYTES, fileDigest, piContinuationKey, piRpcEnvironment } from './pi-runtime'
 import { PiRpcProcess, PiRpcCommandError, PiRecorderError, RotomRpcPool, piEvent } from './pi-rpc'
-import { watchPiBackground } from './pi-background-wake'
 import type { PiRunState } from './pi-types'
 import { attachPiEventHandlers } from './pi-run-events'
+import { attachPiNativeTurns, type PiNativeTurnHost } from './pi-native-turn'
 import { runPiAgentSuccess } from './pi-run-success'
 import { piRpcArgs } from './pi-catalog'
 import { piExtensionEnv, piHistoryAuthority, piMayReuse } from './pi-history-authority'
+import { PiBridgeChannel, piBridgeResource } from './pi-bridge'
 import type { UsageAggregate } from './pi-usage'
 import type { PiRunDiagnosticPhase } from './pi-run-diagnostics'
 
@@ -30,7 +30,9 @@ export async function runPiAgent(
   maxFrameBytes = PI_RPC_MAX_FRAME_BYTES,
   rotomPool?: RotomRpcPool,
   history = new HistoricalInput(request),
-  historyExtensionPath?: string
+  historyExtensionPath?: string,
+  bridgeExtensionPath?: string,
+  nativeHost?: () => PiNativeTurnHost | undefined
 ): Promise<ProviderRunResult> {
   if (request.permissionMode !== 'full_access') {
     throw new AgentRuntimeError('Pi 只支持显式选择“本机完全访问”后运行', {
@@ -54,6 +56,10 @@ export async function runPiAgent(
   if (state.stopped) return { stopped: true, status: 'interrupted' }
   const args = piRpcArgs({ session: request.resume })
   const launchEnv = { ...env }
+  // The Bridge is a Scry-owned extension. A missing or invalid file degrades the bridge, not the
+  // run: standard RPC, questions and tool rendering keep working.
+  const bridgeResource = bridgeExtensionPath ? await piBridgeResource(bridgeExtensionPath) : undefined
+  if (bridgeResource) args.push('--extension', bridgeResource.path)
   const authority = piHistoryAuthority(request)
   if (authority) {
     if (!historyExtensionPath) throw new Error('Pi 历史检索扩展不可用，输入未投递')
@@ -66,13 +72,28 @@ export async function runPiAgent(
   }
   const mayReuse = piMayReuse(request)
   state.diagnostics?.record(request.runId, 'pool_lookup')
-  const pooledRpc = mayReuse ? await rotomPool?.take(profile, request.cwd, request.resume, launchEnv, continuationKey) : undefined
+  const bridgeFingerprint = bridgeResource?.digest ?? 'none'
+  const pooledRpc = mayReuse
+    ? await rotomPool?.take(profile, request.cwd, request.resume, launchEnv, continuationKey, bridgeFingerprint)
+    : undefined
   if (state.stopped) {
     await pooledRpc?.close()
     return { stopped: true, status: 'interrupted' }
   }
-  const rpc = pooledRpc ?? PiRpcProcess.start(profile, args, launchEnv, request.cwd, maxFrameBytes)
+  // A request directory exists only for a process this run actually spawns. A pool hit must not
+  // leave an unused directory or nonce behind.
+  const bridgeChannel = !pooledRpc && bridgeResource ? await PiBridgeChannel.create(request.resume) : undefined
+  const rpc = pooledRpc ?? PiRpcProcess.start(
+    profile, args, launchEnv, request.cwd, maxFrameBytes, undefined, bridgeChannel?.env)
+  if (bridgeChannel) rpc.observer.attachBridge(bridgeChannel)
   state.rpc = rpc
+  const nativeIdentity = {
+    profileId: profile.id,
+    cwd: request.cwd,
+    sessionId: request.resume ?? '',
+    ...(continuationKey ? { continuationKey } : {})
+  }
+  rpc.installSessionMonitor(() => attachPiNativeTurns(rpc, nativeIdentity, nativeHost ?? (() => undefined)))
   let retainRpc = false
   let historyReaderReady = false
   const usage: UsageAggregate = {
@@ -116,15 +137,36 @@ export async function runPiAgent(
   let nativeIdle = false
   /** C3: the run settled at the answer; the kept process still reports a child. */
   let backgroundPendingAtSettle = false
-  const backgroundWatch = watchPiBackground({
-    taskIds: () => background.pendingTaskIds,
-    onWake: (wake) => {
-      // G5: the report arrived, so this session no longer owes those tasks.
-      if (wake.sessionId) rotomPool?.noteBackgroundTasks(wake.sessionId, [])
-      request.onBackgroundWake?.(wake)
-    },
-    onProcessDied: (sessionId) => rotomPool?.forget(sessionId)
-  })
+  const syncBackground = (sessionId: string): void => {
+    if (!sessionId || !rotomPool) return
+    const taskIds = [
+      ...rpc.observer.backgroundPinIds(),
+      ...rpc.observer.tasks.pendingDeliveries().map((delivery) => `delivery:${delivery.deliveryId}`)
+    ]
+    rotomPool.syncBackgroundTasks(profile, request.cwd, sessionId, continuationKey, taskIds)
+  }
+  const bindObserverSession = (sessionId: string): void => {
+    if (!sessionId) return
+    nativeIdentity.sessionId = sessionId
+    bridgeChannel?.bindSession(sessionId)
+    rpc.bindObserver({
+      sessionId,
+      runId: request.runId,
+      emit: (event) => request.emit(event),
+      onTasks: (work) => {
+        emitBackground(work)
+        // Native/intercom/none results never call onWake, so the pin must follow every task
+        // and delivery change instead of waiting for a host wake.
+        syncBackground(sessionId)
+      },
+      onWake: (wake) => {
+        // The result batch was reported on this process. The session no longer owes those tasks.
+        rpc.observer.clearTrackedWork()
+        syncBackground(sessionId)
+        request.onBackgroundWake?.({ taskIds: wake.taskIds, reason: wake.reason, sessionId, cwd: request.cwd })
+      }
+    })
+  }
   let steerCapabilityEmitted = false
   let steerPending = false
   let resolveAgentCycleEnd!: () => void
@@ -135,7 +177,6 @@ export async function runPiAgent(
   const rpcFailure = new Promise<never>((_resolve, reject) => { rpcFailureReject = reject })
   void rpcFailure.catch(() => undefined)
   const offFailure = rpc.onFailure((error) => rpcFailureReject?.(error))
-  const background = new PiBackgroundWork()
   let diagnosticPhase: PiRunDiagnosticPhase = 'initial_state'
   let lastNativeLifecycle: 'agent_start' | 'agent_end' | 'agent_settled' | undefined
   let lastNativeLifecycleAt: string | undefined
@@ -143,24 +184,33 @@ export async function runPiAgent(
     diagnosticPhase = phase
     state.diagnostics?.record(request.runId, phase, {
       rpcPid: rpc.child.pid, agentStarted, agentEnded, agentSettled, nativeIdle,
-      backgroundPending: background.pending, stopRequested: state.stopped,
+      backgroundPending: rpc.observer.tasks.pending, stopRequested: state.stopped,
       lastNativeLifecycle, lastNativeLifecycleAt
     })
   }
-  const emitBackground = (work: ReturnType<PiBackgroundWork['observe']>): void => {
+  let runFinalized = false
+  const emitBackground = (work: ReturnType<typeof rpc.observer.backgroundWork>): void => {
     if (!work) return
-    diagnose()
+    // A wake or a late failure after the run returned is a session fact, not a new run phase;
+    // recording it would overwrite `provider_returned` with stale cleanup state.
+    if (!runFinalized) diagnose()
     request.emit(piEvent(request.runId, {
-      kind: 'harness', stage: 'runtime:background_work', backgroundWork: work,
+      kind: 'harness', stage: 'runtime:background_work', backgroundWork: {
+        ...work,
+        ...(state.sessionId ? { sessionId: state.sessionId } : {}),
+        agentProfileId: profile.id,
+        ...(request.cwd ? { cwd: request.cwd } : {})
+      },
       runtimeMetadata: { source: 'pi_subagents_async_status_v1' }
     }))
   }
+  // Bind after the trace sink exists: a pool hit may already carry task evidence.
+  bindObserverSession(request.resume ?? '')
   const eventContext = {
     rpc,
     request,
     state,
     emitBackground,
-    background,
     get agentEnded() { return agentEnded },
     set agentEnded(value: typeof agentEnded) { agentEnded = value },
     get agentSettled() { return agentSettled },
@@ -175,7 +225,7 @@ export async function runPiAgent(
     set nativeIdle(value: typeof nativeIdle) { nativeIdle = value },
     get backgroundPendingAtSettle() { return backgroundPendingAtSettle },
     set backgroundPendingAtSettle(value: typeof backgroundPendingAtSettle) { backgroundPendingAtSettle = value },
-    backgroundSettled: () => backgroundWatch.attach(rpc, state.sessionId, request.cwd),
+    backgroundSettled: () => bindObserverSession(state.sessionId ?? request.resume ?? ''),
     get agentStarted() { return agentStarted },
     set agentStarted(value: typeof agentStarted) { agentStarted = value },
     get steerCapabilityEmitted() { return steerCapabilityEmitted },
@@ -292,7 +342,7 @@ export async function runPiAgent(
     }))
   }
   try {
-    return await runPiAgentSuccess({
+    const result = await runPiAgentSuccess({
       profile,
       request,
       state,
@@ -318,8 +368,14 @@ export async function runPiAgent(
       toolNames,
       settled,
       rpcFailure,
-      mayReuse
+      mayReuse,
+      bindObserverSession
     })
+    if (rpc.observer.nativeContinuationAt) {
+      backgroundPendingAtSettle = false
+      rpc.observer.clearTrackedWork()
+    }
+    return result
   } catch (error) {
     // Transport failure/stop can bypass agent_settled after completed requests
     // already supplied metering. Keep that observed lower bound, once, without
@@ -360,24 +416,27 @@ export async function runPiAgent(
       }
     }
     diagnose('rpc_cleanup')
+    // One final projection: a cleared/absent child stays visible as unconfirmed, never as success.
+    emitBackground(rpc.observer.backgroundWork())
+    runFinalized = true
     offDiagnostic()
     off()
     offFailure()
-    emitBackground(background.end())
     abortController.abort()
     // C3: an answer that settled while the Provider still reported a child keeps the process instead of
     // holding the run open.
-    const watchBackground = backgroundPendingAtSettle && !state.stopped && rpc.reusable()
+    const backgroundTaskIds = [
+      ...rpc.observer.backgroundPinIds(),
+      ...rpc.observer.tasks.pendingDeliveries().map((delivery) => `delivery:${delivery.deliveryId}`)
+    ]
+    const watchBackground = (backgroundPendingAtSettle || backgroundTaskIds.length > 0) && !state.stopped && rpc.reusable()
     if ((retainRpc || watchBackground) && state.sessionId && rotomPool) {
-      rotomPool.keep(profile, request.cwd, state.sessionId, rpc, launchEnv, continuationKey)
-      if (watchBackground) {
-        backgroundWatch.attach(rpc, state.sessionId, request.cwd)
-        // G5: the watcher lives in the kept process; a release would lose those tasks silently.
-        rotomPool.noteBackgroundTasks(state.sessionId, background.pendingTaskIds)
-      }
+      rotomPool.keep(profile, request.cwd, state.sessionId, rpc, launchEnv, continuationKey, bridgeFingerprint)
+      if (watchBackground) rpc.observer.retainBackgroundControl()
+      syncBackground(state.sessionId)
+      if (watchBackground) emitBackground(rpc.observer.sessionWork())
     } else {
       // Nothing keeps the process, so nothing can report the child: the host is not told of a wake.
-      backgroundWatch.stop()
       await rpc.close()
     }
     if (state.rpc === rpc) state.rpc = undefined

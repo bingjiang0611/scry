@@ -209,6 +209,27 @@ extension G0Transport {
     public static let firstPageTurns = 10
     public static let olderPageTurns = 40
   }
+  public struct RunHistoryBackgroundTask: Sendable, Equatable, Codable {
+    public let name: String; public let kind: String
+    public init(name: String, kind: String) { self.name = name; self.kind = kind }
+  }
+
+  public struct RunHistoryBackground: Sendable, Equatable, Codable {
+    public let source: String; public let state: String; public let count: Int
+    public let tasks: [RunHistoryBackgroundTask]; public let truncated: Bool
+    public init(source: String, state: String, count: Int, tasks: [RunHistoryBackgroundTask], truncated: Bool) {
+      self.source = source; self.state = state; self.count = count; self.tasks = tasks; self.truncated = truncated
+    }
+    public func validate() throws {
+      guard source == "pi", ["working", "waiting", "inactive"].contains(state),
+            count >= 0, count <= 32, count >= tasks.count, tasks.count <= 8 else { throw ProbeError.unexpectedReply }
+      for task in tasks {
+        guard !task.name.isEmpty, task.name.count <= 80,
+              ["subagent", "command", "workflow", "step"].contains(task.kind) else { throw ProbeError.unexpectedReply }
+      }
+    }
+  }
+
   public struct RunHistoryTurnsPage: Sendable, Equatable, Codable {
     // The host's snapshot is a signed source-version token, not a display id:
     // `<archive>:<transcript>:<active 0|1>:<active revision>:<native revision>:<signature>`
@@ -219,15 +240,19 @@ extension G0Transport {
     public let turns: [RunHistoryTurn]; public let offset: Int; public let totalTurns: Int
     public let hasOlder: Bool; public let snapshot: String; public let source: String; public let completeness: String
     public let sourceWarning: String?
+    public let background: RunHistoryBackground?
     public init(turns: [RunHistoryTurn], offset: Int, totalTurns: Int, hasOlder: Bool,
-                snapshot: String, source: String, completeness: String, sourceWarning: String? = nil) {
+                snapshot: String, source: String, completeness: String, sourceWarning: String? = nil,
+                background: RunHistoryBackground? = nil) {
       self.turns = turns; self.offset = offset; self.totalTurns = totalTurns; self.hasOlder = hasOlder
       self.snapshot = snapshot; self.source = source; self.completeness = completeness; self.sourceWarning = sourceWarning
+      self.background = background
     }
     /// G6: what the transcript actually shows. A discarded turn keeps its slot on the wire so the host's
     /// offsets stay stable, and every reader paints only the turns the conversation still has.
     public var visibleTurns: [RunHistoryTurn] { turns.filter { $0.discardedAt == nil } }
     public func validate() throws {
+      try background?.validate()
       guard offset >= 0, totalTurns >= offset, turns.count <= totalTurns - offset,
             !turns.contains(where: { ($0.discardedAt ?? 0) < 0 }),
             hasOlder == (offset > 0), !snapshot.isEmpty, snapshot.utf8.count <= Self.maxHistorySnapshotBytes,

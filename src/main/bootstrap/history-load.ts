@@ -24,6 +24,7 @@ import { readSessionArchive } from './history-archive'
 import { loadClaudeHookConfig, loadCodexHookConfig } from '../hook-config'
 import { rememberSessionProjectAfterLoad } from './history-project-recency'
 import { readHistoryCatalogEntry, type ReadProjectedHistorySession } from './history-catalog'
+import { applyPiTaskStatusToTurns, readPiTaskStatus } from '../pi-task-status-store'
 
 export interface LoadSessionDependencies {
   handleTrusted: <TArgs extends unknown[], TResult>(channel: string, listener: (event: IpcMainInvokeEvent, ...args: TArgs) => TResult) => void
@@ -116,11 +117,19 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
         archiveTurns: archived?.turns.length ?? 0,
         archiveTurnFilesRead: archivePage?.turnFilesRead ?? archived?.turns.length ?? 0
       })
+      const taskStatus = payload.providerId === 'pi'
+        ? await readPiTaskStatus({
+          userDataDir, providerId: 'pi', agentProfileId: payload.agentProfileId,
+          cwd, sessionId: payload.externalSessionId
+        })
+        : null
+      signal.throwIfAborted()
       if (archived) {
         for (const turn of archived.turns) {
           turn.items = await persistTraceToolEvents(userDataDir, cwd, turn.items)
           signal.throwIfAborted()
         }
+        applyPiTaskStatusToTurns(archived.turns, taskStatus)
       }
       perf.mark('archive', {
         archiveTurns: archived?.turns.length ?? 0,
@@ -187,6 +196,7 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
             { userDataDir }, { hydrateAttachments: false }))
         }
         if (nativeSnapshot && nativeTurns === null) nativeTurns = nativeSnapshot.turns
+        if (nativeTurns) applyPiTaskStatusToTurns(nativeTurns, taskStatus)
         if (nativeSnapshot && nativeTurns) {
           const nativeByRunId = new Map(nativeSnapshot.turns.map((turn) => [turn.runId!, turn]))
           const reconciledByRunId = new Map(nativeTurns.map((turn) => [turn.runId!, turn]))
@@ -281,6 +291,7 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
           (missing) => readTraceArchiveTurnsAsync(archiveArgs, missing, signal)
         )
         if (requestRevision !== getLoadSessionRevision()) return null
+        applyPiTaskStatusToTurns(selectedArchiveTurns, taskStatus)
         const selectedArchiveLoaded = mergeSessionTurns([], selectedArchiveTurns.length > 0 ? {
           version: 3,
           cwd,
@@ -303,6 +314,7 @@ export function registerLoadSessionHandler(deps: LoadSessionDependencies): void 
         }
         const hydratedByRunId = new Map(hydratedNative.map((turn) => [turn.runId!, turn]))
         const canonicalFallbackArchive = archivePage?.archive ?? archived
+        if (canonicalFallbackArchive) applyPiTaskStatusToTurns(canonicalFallbackArchive.turns, taskStatus)
         const canonicalFallbackLoaded = mergeSessionTurns([], canonicalFallbackArchive, historyContext, { hydrateAttachments: false })
         selectedPage = nativeHydrationFailed
           ? {

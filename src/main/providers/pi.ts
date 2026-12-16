@@ -13,6 +13,8 @@ import type { PiProbe, PiRunState } from './pi-types'
 import type { PiRunDiagnostics } from './pi-run-diagnostics'
 import { runPiAgent } from './pi-run'
 import { record } from './pi-shared'
+import { boundedInspectText } from './pi-session-observer'
+import type { PiNativeTurnHost } from './pi-native-turn'
 import { piRpcArgs, withPiRpc, probePiAgent, disposePiCatalog, invalidatePiCatalog, commandCatalog, skillCatalog, piModelContextWindows, piHistoryNeedsModelCatalog, enrichPiHistory, runControlCatalog } from './pi-catalog'
 
 
@@ -22,6 +24,8 @@ export function createPiAdapter(options: {
   resolveProfile: (id: string) => Promise<PiAgentProfile | undefined>
   /** Fixed App resource, not a profile/repository/renderer input. */
   historyExtensionPath?: string
+  /** App-owned bridge extension, loaded only into real RPC runs. */
+  bridgeExtensionPath?: string
   /** Tests may lower the frame residency boundary without allocating tens of MiB. */
   rpcMaxFrameBytes?: number
   /**
@@ -36,6 +40,7 @@ export function createPiAdapter(options: {
     onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
   }
 }): ProviderAdapter {
+  let nativeHost: PiNativeTurnHost | undefined
   const rotomPool = new RotomRpcPool({
     onOpened: (sessionId, at) => {
       const key = `pi:${sessionId}`
@@ -152,6 +157,9 @@ export function createPiAdapter(options: {
         )
       }
     },
+    nativeTurns: {
+      setHost(host) { nativeHost = host }
+    },
     run(request: ProviderRunRequest): ProviderRunHandle {
       const state: PiRunState = { stopped: false, diagnostics: options.diagnostics }
       options.diagnostics?.record(request.runId, 'profile_lookup', { stopRequested: false })
@@ -164,7 +172,7 @@ export function createPiAdapter(options: {
         if (!profile) throw new Error(`Pi Agent Profile 不存在：${request.agentProfileId}`)
         let result: ProviderRunResult
         try {
-          result = await runPiAgent(profile, request, state, options.rpcMaxFrameBytes, rotomPool, history, options.historyExtensionPath)
+          result = await runPiAgent(profile, request, state, options.rpcMaxFrameBytes, rotomPool, history, options.historyExtensionPath, options.bridgeExtensionPath, () => nativeHost)
         } finally {
           // Prompt admission can race a stop/transport exit. Recheck after transport
           // cleanup, including failures, so persisted history remains resumable.
@@ -190,6 +198,19 @@ export function createPiAdapter(options: {
         steer: (input) => state.steer?.(input) ?? Promise.resolve({
           status: 'unavailable', message: 'Pi native run 尚未准备好'
         }),
+        stopBackgroundTask: (taskId: string, options?: { attemptId?: string; childId?: string }) => state.rpc?.observer.stop(taskId, options) ?? Promise.resolve({
+          status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法停止后台任务。'
+        }),
+        inspectBackgroundTask: async (taskId: string, options?: { attemptId?: string; childId?: string; lines?: number }) => {
+          const rpc = state.rpc
+          if (!rpc) return { status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法读取任务详情。' }
+          const reply = await rpc.observer.inspect(taskId, options)
+          if (!reply.ok) return {
+            status: reply.code === 'timeout' ? 'unknown' as const : 'unavailable' as const,
+            message: reply.message
+          }
+          return { status: 'ok' as const, ...boundedInspectText(reply.data) }
+        },
         forceKill: () => {
           state.stopped = true
           state.rpc?.forceTerminate()
@@ -219,6 +240,34 @@ export function createPiAdapter(options: {
           return enrichPiHistory(turns, piModelContextWindows(probe.models))
         } catch {
           return turns
+        }
+      }
+    },
+    backgroundSession: {
+      async read(context) {
+        return rotomPool.sessionObserver(context)?.sessionWork()
+      },
+      async stop(context, task) {
+        const observer = rotomPool.sessionObserver(context)
+        if (!observer) return { status: 'unavailable', message: 'Pi 会话已回收，不能停止该后台任务。' }
+        return observer.stop(task.taskId, {
+          ...(task.attemptId ? { attemptId: task.attemptId } : {})
+        })
+      },
+      async inspect(context, task) {
+        const observer = rotomPool.sessionObserver(context)
+        if (!observer) return { status: 'unavailable', message: 'Pi 会话已回收，不能读取该后台任务。' }
+        const reply = await observer.inspect(task.taskId, {
+          ...(task.attemptId ? { attemptId: task.attemptId } : {}),
+          ...(task.childId ? { childId: task.childId } : {}),
+          ...(task.lines ? { lines: task.lines } : {})
+        })
+        if (!reply.ok) return { status: reply.code === 'not_found' || reply.code === 'unavailable' ? 'unavailable' : 'rejected', message: reply.message }
+        const data = reply.data as { text?: unknown; truncated?: unknown } | undefined
+        return {
+          status: 'ok',
+          text: typeof data?.text === 'string' ? data.text : JSON.stringify(reply.data),
+          truncated: data?.truncated === true
         }
       }
     },

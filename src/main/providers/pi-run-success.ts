@@ -41,6 +41,7 @@ export interface PiRunSuccessContext {
   settled: Promise<void>
   rpcFailure: Promise<never>
   mayReuse: boolean
+  bindObserverSession: (sessionId: string) => void
 }
 
 export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<ProviderRunResult> {
@@ -54,6 +55,7 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
       ctx.state.sessionFile = typeof initialState.sessionFile === 'string' ? initialState.sessionFile : undefined
       ctx.history.verifySession(ctx.state.sessionId)
       publishPersistedPiSession(ctx.request, ctx.state)
+      ctx.bindObserverSession(ctx.state.sessionId)
     }
     ctx.request.emit(piEvent(ctx.request.runId, {
       kind: 'harness',
@@ -221,6 +223,7 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
       ctx.state.sessionId = finalState.sessionId
       ctx.state.sessionFile = typeof finalState.sessionFile === 'string' ? finalState.sessionFile : undefined
       publishPersistedPiSession(ctx.request, ctx.state)
+      ctx.bindObserverSession(ctx.state.sessionId)
     }
     const endedByTool = !ctx.state.stopped && ctx.usage.lastStopReason === 'toolUse' &&
       ctx.toolTermination !== undefined && ctx.toolNames.size === 0

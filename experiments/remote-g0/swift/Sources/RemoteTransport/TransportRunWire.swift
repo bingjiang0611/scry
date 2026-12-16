@@ -76,6 +76,7 @@ extension G0Transport {
     var agentProfileId = HistoryProfileValue(value: nil)
     let op = "historyTurnsPage"; let historyScope: String = "session"; let providerId: String; let cwd: String; let externalSessionId: String
     let before: Int?; let limit: Int?; let snapshot: String?
+    var includeBackground: Bool? = nil
     var keepAlive: Bool? = nil
   }
   struct RunHistoryPageRequest: Encodable {

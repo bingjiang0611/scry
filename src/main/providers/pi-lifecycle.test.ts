@@ -112,13 +112,29 @@ describe('Pi startup and probe lifecycle', () => {
         // parent wakeup and a different child's updates must all reach the UI honestly.
         await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })
         const work = events.flatMap(event => event.backgroundWork ? [event.backgroundWork] : [])
-        expect(work.at(-1)).toMatchObject({
-          phase: 'inactive', tasks: [{ taskId: 'child-1', status: 'unconfirmed' }]
-        })
-        const cleared = work.findIndex(snapshot => snapshot.phase === 'inactive')
-        expect(cleared).toBeGreaterThanOrEqual(0)
-        for (const snapshot of work.slice(cleared)) {
-          expect(snapshot.tasks.find(task => task.taskId === 'child-1')?.status).toBe('unconfirmed')
+        if (prompt === 'background-cleared') {
+          // The clear arrives after this run ended. The task is still known to be running at the
+          // boundary, so the honest projection is `waiting`; the later clear must not become success.
+          expect(work.at(-1)).toMatchObject({ phase: 'waiting', tasks: [{ taskId: 'child-1' }] })
+        } else if (prompt === 'background-cleared-new-child') {
+          // The old child is never revived; the newer child is reported separately.
+          expect(work.at(-1)).toMatchObject({ phase: 'inactive' })
+          const tasks = work.at(-1)?.tasks ?? []
+          expect(tasks.find(task => task.taskId === 'child-1')?.status).toBe('unconfirmed')
+          expect(tasks.find(task => task.taskId === 'child-2')?.status).toBeUndefined()
+        } else {
+          expect(work.at(-1)).toMatchObject({
+            phase: 'inactive', tasks: [{ taskId: 'child-1', status: 'unconfirmed' }]
+          })
+          const cleared = work.findIndex(snapshot => snapshot.phase === 'inactive')
+          expect(cleared).toBeGreaterThanOrEqual(0)
+          for (const snapshot of work.slice(cleared)) {
+            if (snapshot.phase !== 'inactive') continue
+            const child = snapshot.tasks.find(task => task.taskId === 'child-1')
+            // The empty snapshot published before the first widget is not about child-1.
+            if (!child) continue
+            expect(child.status).toBe('unconfirmed')
+          }
         }
         expect(events.some(event => event.stage === 'result')).toBe(true)
       } finally {

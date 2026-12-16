@@ -116,6 +116,7 @@ export function createLazyDaemonRunSurface(
     answerQuestion(response: AgentQuestionResponse): Promise<boolean> { return call((value) => value.answerQuestion(response)) },
     steer(payload: unknown) { return call((value) => value.steer(payload)) },
     stopBackgroundTask(payload: unknown) { return call((value) => value.stopBackgroundTask(payload)) },
+    inspectBackgroundTask(payload: unknown) { return call((value) => value.inspectBackgroundTask(payload)) },
     adopt(runId: string) { return call((value) => value.adopt(runId)) },
     follow(ledger: { runId: string; seq?: number }) { return call((value) => value.follow(ledger)) },
     ack(receipt: TraceBatchReceipt): Promise<boolean> { return call((value) => value.ack(receipt)) },

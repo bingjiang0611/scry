@@ -40,3 +40,29 @@ export interface SessionLifecycleObserver {
   /** G5: the session ended while it still owed the conversation a background result. */
   onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }
+/**
+ * Pi keeps a live session by default for thirty minutes. Unlike the shared fallback this does not
+ * depend on whether the native id can be resumed: a kept process is what lets extensions report
+ * work that outlives the answer. Precedence is an explicit positive `SCRY_PI_IDLE_MS`, then the
+ * host setting, then thirty minutes. `SCRY_PI_IDLE_MS=0` stays "unset", as it always did.
+ */
+export type PiIdlePolicy = 15 | 30 | 60 | 120 | 'never'
+export const PI_IDLE_POLICY_MINUTES: readonly PiIdlePolicy[] = [15, 30, 60, 120, 'never']
+export const PI_DEFAULT_IDLE_MS = 30 * 60_000
+
+export function parsePiIdlePolicy(value: unknown): PiIdlePolicy | undefined {
+  if (value === 'never') return 'never'
+  const minutes = Number(value)
+  return PI_IDLE_POLICY_MINUTES.includes(minutes as PiIdlePolicy) ? minutes as PiIdlePolicy : undefined
+}
+
+export function piIdleWindowMs(
+  env: Readonly<Record<string, string | undefined>>,
+  setting?: PiIdlePolicy
+): number {
+  const raw = Number(env.SCRY_PI_IDLE_MS)
+  if (Number.isFinite(raw) && raw > 0) return Math.max(1, Math.trunc(raw))
+  if (setting === 'never') return Number.POSITIVE_INFINITY
+  if (typeof setting === 'number') return setting * 60_000
+  return PI_DEFAULT_IDLE_MS
+}

@@ -161,6 +161,7 @@ export function registerAgentRuntimeHandlers({
   handleTrusted('agent:traceResynchronized', () => daemon.resynchronized())
 
   handleTrusted('agent:stopBackgroundTask', async (_event, payload: unknown) => await daemon.stopBackgroundTask(payload))
+  handleTrusted('agent:inspectBackgroundTask', async (_event, payload: unknown) => await daemon.inspectBackgroundTask(payload))
 
   // 多视图 live 流：每个可见 run 一条自有有界流（上限两个），与 legacy 焦点通道分离。
   registerRunTraceHandlers(handleTrusted, runTraces, runId => runs.isViewed(runId))

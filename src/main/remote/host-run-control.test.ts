@@ -6,7 +6,7 @@ import { dispatchRemoteRequest } from './inner-mtls-dispatch'
 import type { HostController } from './host-controller'
 
 
-const empty = { steer: vi.fn(async () => ({ status: 'rejected' as const, message: 'no run' })), stopBackgroundTask: vi.fn(async () => ({ status: 'rejected' as const, message: 'no task' })), adopt: vi.fn(() => null) }
+const empty = { steer: vi.fn(async () => ({ status: 'rejected' as const, message: 'no run' })), stopBackgroundTask: vi.fn(async () => ({ status: 'rejected' as const, message: 'no task' })), inspectBackgroundTask: vi.fn(async () => ({ status: 'unavailable' as const, message: 'no detail' })), adopt: vi.fn(() => null) }
 
 describe('daemon run control op', () => {
   it('refuses an unknown method instead of picking one', async () => {
@@ -20,12 +20,15 @@ describe('daemon run control op', () => {
     const handlers = {
       steer: vi.fn(async () => ({ status: 'accepted' as const, messageId: 'm-1' })),
       stopBackgroundTask: vi.fn(async () => ({ status: 'requested' as const, message: '' })),
+      inspectBackgroundTask: vi.fn(async () => ({ status: 'ok' as const, text: 'detail', truncated: false })),
       adopt: vi.fn(() => null)
     }
     expect(await handleRunControl(handlers, { method: 'steer', payload: { runId: 'run-1' } })).toEqual({ steer: { status: 'accepted', messageId: 'm-1' } })
     expect(handlers.steer).toHaveBeenCalledWith({ runId: 'run-1' })
     expect(await handleRunControl(handlers, { method: 'stopBackgroundTask', payload: { runId: 'run-1', taskId: 't-1' } }))
       .toEqual({ backgroundTask: { status: 'requested', message: '' } })
+    expect(await handleRunControl(handlers, { method: 'inspectBackgroundTask', payload: { runId: 'run-1', taskId: 't-1' } }))
+      .toEqual({ backgroundInspect: { status: 'ok', text: 'detail', truncated: false } })
   })
 
   it('requires a usable runId to adopt, and answers absence as null', async () => {

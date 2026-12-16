@@ -166,6 +166,8 @@ if (!resolve(scryHostCli).startsWith(resolve(resources) + sep)) throw new Error(
 accessSync(scryHostCli, constants.X_OK)
 const historyExtension = join(resources, 'scry-history', 'pi-history-reader.mjs')
 if (!existsSync(historyExtension) || !lstatSync(historyExtension).isFile()) throw new Error('packaged app 缺少普通文件 Pi history reader')
+const bridgeExtension = join(resources, 'pi-bridge', 'pi-bridge.mjs')
+if (!existsSync(bridgeExtension) || !lstatSync(bridgeExtension).isFile()) throw new Error('packaged app 缺少普通文件 Pi bridge extension')
 const historyExtensionHash = createHash('sha256').update(readFileSync(historyExtension)).digest('hex')
 if (!packagedMainSources.some((source) => source.includes(historyExtensionHash))) {
   throw new Error('packaged Pi history reader 与 main 运行图中固定的扩展指纹不匹配')

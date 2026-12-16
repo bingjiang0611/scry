@@ -91,6 +91,17 @@ it('keeps the approved compact identity and only two evidence fields, without ex
   expect(html).not.toContain('<button')
 })
 
+it('offers a bounded read-only detail read only when the task reports inspect capability', () => {
+  const inspectable = renderToStaticMarkup(<BackgroundWorkPanel runId="run"
+    work={{ ...work, tasks: [{ ...work.tasks[0], canInspect: true }] }}
+    inspectTask={async () => ({ status: 'ok', text: 'line', truncated: false })} />)
+  expect(inspectable).toContain('查看输出')
+  expect(inspectable).toContain('aria-label="查看 append journal 的输出"')
+  expect(inspectable).not.toContain('<pre')
+  const plain = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={work} />)
+  expect(plain).not.toContain('查看输出')
+})
+
 it('marks a task without confirmed runtime state as unknown instead of claiming execution or completion', () => {
   const html = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={{ ...work,
     tasks: [{ ...work.tasks[0], status: 'unconfirmed' }] }} />)
@@ -98,6 +109,19 @@ it('marks a task without confirmed runtime state as unknown instead of claiming 
   expect(html).toContain('状态未知')
   expect(html).not.toContain('执行中')
   expect(html).not.toContain('已完成')
+})
+
+it('renders a provider terminal task as finished even when the last phase is inactive', () => {
+  const terminal: BackgroundWork = { ...work, phase: 'inactive', tasks: [
+    { ...work.tasks[0], state: 'complete' },
+    { ...work.tasks[0], taskId: 'step', toolUseId: 'step', state: 'complete', kind: 'step' }
+  ] }
+  const html = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={terminal} />)
+  expect(html).toContain('已完成')
+  expect(html).not.toContain('等待结果')
+  expect(html).not.toContain('并发任务')
+  expect(html).toContain('data-status="complete"')
+  expect(html).not.toContain('停止任务')
 })
 
 it('keeps quiet warnings and unconfirmed stop evidence visible without claiming termination', () => {
@@ -109,8 +133,10 @@ it('keeps quiet warnings and unconfirmed stop evidence visible without claiming 
   expect(html).toContain('disabled=""')
 })
 
-it('does not render live task cards or controls for an inactive snapshot', () => {
-  expect(renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={{ ...work, phase: 'inactive' }} />)).toBe('')
+it('keeps inactive task evidence visible without inventing a live control', () => {
+  const html = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={{ ...work, phase: 'inactive', taskStop: 'unavailable' }} />)
+  expect(html).toContain('append journal')
+  expect(html).not.toContain('background-work-stop')
 })
 
 it('keeps an unassociated wait honest without inventing task details or controls', () => {

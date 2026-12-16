@@ -23,6 +23,8 @@ export function createBuiltInProviderAdapters(
     listProfiles: () => Promise<PiAgentProfile[]>
     resolveProfile: (id: string) => Promise<PiAgentProfile | undefined>
     historyExtensionPath?: string
+    /** Scry-owned Pi bridge; absent means the optional in-process capabilities stay off. */
+    bridgeExtensionPath?: string
     diagnostics?: PiRunDiagnostics
     /** C1: Pi's pool reports open/release so the host can store the reason. */
     sessions?: {

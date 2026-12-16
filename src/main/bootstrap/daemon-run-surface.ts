@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { AgentInputAttachment, AgentQuestionResponse, AgentStartRequest, AgentStartResult, AgentSteerResult } from '../../shared/runtime'
-import type { BackgroundTaskStopResult } from '../../shared/background-work'
+import type { BackgroundTaskInspectResult, BackgroundTaskStopResult } from '../../shared/background-work'
 import type { ActiveRun } from '../../shared/trace'
 import type { ProviderId } from '../../shared/provider'
 import { REMOTE_PROTOCOL_VERSION, type DesktopRemoteContext } from '../../shared/desktop-remote'
@@ -38,6 +38,7 @@ export interface DaemonRunSurface {
   resynchronized(): Promise<true>
   steer(payload: unknown): Promise<AgentSteerResult>
   stopBackgroundTask(payload: unknown): Promise<BackgroundTaskStopResult>
+  inspectBackgroundTask(payload: unknown): Promise<BackgroundTaskInspectResult>
   adopt(runId: string): Promise<ActiveRun | null>
   follow(ledger: { runId: string; seq?: number }): Promise<{ runId: string; bound: boolean }>
   localOp(call: { op: string; method: string; args: unknown[]; read: boolean }): Promise<unknown>
@@ -237,6 +238,11 @@ export function createDaemonRunSurface(deps: DaemonRunSurfaceDeps): DaemonRunSur
       const reply = await deps.transport.runControl({ method: 'stopBackgroundTask', payload })
       if (!record(reply.backgroundTask) || typeof reply.backgroundTask.status !== 'string') throw new Error('daemon_run_control_unavailable')
       return reply.backgroundTask as unknown as BackgroundTaskStopResult
+    },
+    async inspectBackgroundTask(payload) {
+      const reply = await deps.transport.runControl({ method: 'inspectBackgroundTask', payload })
+      if (!record(reply.backgroundInspect) || typeof reply.backgroundInspect.status !== 'string') throw new Error('daemon_run_control_unavailable')
+      return reply.backgroundInspect as unknown as BackgroundTaskInspectResult
     },
     async adopt(runId) {
       const run = await deps.transport.adopt(runId)
