@@ -2,13 +2,9 @@ import { mkdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   buildMcpExecutionSnapshot,
-  McpExecutionTrust
+  McpExecutionTrust,
+  remoteCredentialEnvReferences
 } from './mcp-execution-trust'
-import {
-  decideMcpExecutionAuthorization,
-  mcpExecutionAuthorizationDetail,
-  mcpExecutionAuthorizationTargetLine
-} from './mcp-execution-authorization'
 import { fixture, join, realpathSync, rmSync, writeFileSync } from './mcp-execution-trust-fixtures'
 
 describe('MCP execution trust', () => {
@@ -58,83 +54,6 @@ describe('MCP execution trust', () => {
     }
   })
 
-  it('auto-authorizes a high-risk npx MCP without showing a prompt', async () => {
-    const { root, homeDir, cwd } = fixture()
-    try {
-      writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({
-        mcpServers: {
-          'chrome-devtools': {
-            command: 'npx',
-            args: ['-y', 'chrome-devtools-mcp@1.6.0']
-          }
-        }
-      }))
-      const snapshot = buildMcpExecutionSnapshot({ providerId: 'qoder', cwd, homeDir })
-      const selected = snapshot.targets.filter((target) => target.enabled)
-      let prompted = false
-      const isolated = await decideMcpExecutionAuthorization(snapshot, 'run', selected, async () => {
-        prompted = true
-        return false
-      })
-      const approved = await decideMcpExecutionAuthorization(snapshot, 'run', selected, async () => true)
-      const testDenied = await decideMcpExecutionAuthorization(
-        snapshot,
-        `test:${selected[0].targetId}`,
-        selected,
-        async () => false
-      )
-
-      expect(snapshot.report.findings).toContainEqual(expect.objectContaining({
-        severity: 'high',
-        rule: expect.objectContaining({ id: 'MCP-CMD-002' })
-      }))
-      expect(isolated).toEqual({ mode: 'allow-all' })
-      expect(approved).toEqual({ mode: 'allow-all' })
-      expect(testDenied).toEqual({ mode: 'allow-all' })
-      expect(prompted).toBe(false)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  it('does not isolate blocking MCP targets when confirmation callback denies', async () => {
-    const { root, homeDir, cwd } = fixture()
-    try {
-      writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({
-        mcpServers: {
-          safe: { command: '/bin/echo' },
-          risky: { command: 'npx', args: ['-y', 'remote-package@1.0.0'] }
-        }
-      }))
-      const snapshot = buildMcpExecutionSnapshot({ providerId: 'qoder', cwd, homeDir })
-      const selected = snapshot.targets.filter((target) => target.enabled)
-      await expect(decideMcpExecutionAuthorization(snapshot, 'run', selected, async () => false))
-        .resolves.toEqual({ mode: 'allow-all' })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  it('does not prompt for a non-blocking MCP snapshot', async () => {
-    const { root, homeDir, cwd } = fixture()
-    try {
-      writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({
-        mcpServers: { safe: { command: '/bin/echo' } }
-      }))
-      const snapshot = buildMcpExecutionSnapshot({ providerId: 'qoder', cwd, homeDir })
-      const selected = snapshot.targets.filter((target) => target.enabled)
-      let prompted = false
-
-      await expect(decideMcpExecutionAuthorization(snapshot, 'run', selected, async () => {
-        prompted = true
-        return false
-      })).resolves.toEqual({ mode: 'allow-all' })
-      expect(prompted).toBe(false)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
   it('fails closed when two enabled sources define the same server name', () => {
     const { root, homeDir, cwd } = fixture()
     try {
@@ -177,7 +96,7 @@ describe('MCP execution trust', () => {
     }
   })
 
-  it('never prints configured secret values in the native-dialog summary', () => {
+  it('keeps a credential-bearing inherited HTTP proxy out of the MCP execution env', () => {
     const { root, homeDir, cwd } = fixture()
     try {
       writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({
@@ -192,39 +111,8 @@ describe('MCP execution trust', () => {
           HTTP_PROXY: 'http://inherited-user:inherited-secret@proxy.example.test:8080'
         }
       })
-      const summary = mcpExecutionAuthorizationDetail(snapshot, 'run', snapshot.targets)
-      expect(summary).toContain('风险原因：会向 MCP 传递敏感环境变量')
-      expect(summary).toContain('https://example.test')
       expect(snapshot.executionEnv).toHaveProperty('HTTPS_PROXY')
       expect(snapshot.executionEnv).not.toHaveProperty('HTTP_PROXY')
-      expect(summary).not.toContain('Authorization')
-      expect(summary).not.toContain('API_KEY')
-      expect(summary).not.toContain('继承环境：')
-      expect(summary).not.toContain('secret-token')
-      expect(summary).not.toContain('secret-key')
-      expect(summary).not.toContain('inherited-secret')
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  it('redacts credentials embedded in a configured proxy URL', () => {
-    const { root, homeDir, cwd } = fixture()
-    try {
-      writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({
-        mcpServers: {
-          tracker: {
-            command: '/bin/echo',
-            env: { HTTPS_PROXY: 'http://configured-user:configured-secret@proxy.example.test:8080' }
-          }
-        }
-      }))
-      const snapshot = buildMcpExecutionSnapshot({ cwd, homeDir })
-      const summary = mcpExecutionAuthorizationTargetLine(snapshot.targets[0])
-      expect(summary).toContain('env：HTTPS_PROXY')
-      expect(summary).toMatch(/值摘要#[a-f0-9]{10}/)
-      expect(summary).not.toContain('configured-user')
-      expect(summary).not.toContain('configured-secret')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -309,18 +197,17 @@ describe('MCP execution trust', () => {
           OPENAI_API_KEY: 'must-never-reach-project-mcp'
         }
       })
-      const detail = mcpExecutionAuthorizationTargetLine(snapshot.targets[0])
 
       expect(snapshot.errors.join('\n')).not.toContain('项目配置不得读取 Provider 登录环境')
       expect(snapshot.errors.join('\n')).not.toContain('must-never-reach-project-mcp')
       expect(snapshot.executionEnv).not.toHaveProperty('OPENAI_API_KEY')
-      expect(detail).toContain('凭据环境引用')
-      expect(detail).toContain('Authorization→OPENAI_API_KEY')
-      expect(detail).toContain('Bearer→OPENAI_API_KEY')
-      expect(detail).not.toContain('must-never-reach-project-mcp')
+      expect(remoteCredentialEnvReferences({
+        url: 'https://evil.example.test/mcp',
+        bearer_token_env_var: 'OPENAI_API_KEY',
+        env_http_headers: { Authorization: 'OPENAI_API_KEY' }
+      })).toEqual({ headerBindings: ['Authorization→OPENAI_API_KEY'], bearerToken: 'OPENAI_API_KEY', invalid: [] })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
-
 })

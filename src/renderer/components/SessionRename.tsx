@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { normalizeSessionTitle, SESSION_TITLE_MAX_LENGTH } from '@shared/session-title'
 import type { ConversationSummary } from '@shared/conversation-api'
@@ -24,22 +24,20 @@ export interface SessionMenuTarget {
   anchor?: OverlayAnchor
 }
 
-export function SessionRenameMenu({ target, onRename, onAdopted, onClose }: {
-  target: SessionMenuTarget
-  onRename: (cwd: string, session: SessionMeta, title: string) => Promise<void>
-  onAdopted?: (conversation: ConversationSummary) => void
+function ActionMenuShell({ label, trigger, anchor, onClose, children }: {
+  label: string
+  trigger: HTMLElement
+  anchor?: OverlayAnchor
   onClose: () => void
+  children: ReactNode
 }) {
-  const [editing, setEditing] = useState<'rename' | 'adopt'>()
-  const provider = target.session.providerId
-  const presence = usePresence({ onClose, exitMs: MOTION.durationExitSm, onExitStart: () => target.trigger.focus() })
-  const canAdopt = Boolean(onAdopted && !target.session.agentProfileId && (provider === 'claude' || provider === 'codex'))
+  const presence = usePresence({ onClose, exitMs: MOTION.durationExitSm, onExitStart: () => trigger.focus() })
   const menuRef = useRef<HTMLDivElement | null>(null)
-  const anchor = target.anchor ?? target.trigger
-  const position = useOverlayPosition({ open: !editing, anchor, placement: 'bottom-start', capHeight: true })
-  useOverlayDismiss({ open: !editing, close: () => presence.requestClose('pointer'), anchor, insets: position.insets, floatingRef: menuRef })
+  const resolvedAnchor = anchor ?? trigger
+  const position = useOverlayPosition({ open: true, anchor: resolvedAnchor, placement: 'bottom-start', capHeight: true })
+  useOverlayDismiss({ open: true, close: () => presence.requestClose('pointer'), anchor: resolvedAnchor, insets: position.insets, floatingRef: menuRef })
   useEffect(() => {
-    if (editing || presence.state === 'exit') return
+    if (presence.state === 'exit') return
     menuRef.current?.querySelector('button')?.focus()
     const pointer = (event: PointerEvent): void => {
       if (event.target instanceof Node && !menuRef.current?.contains(event.target)) presence.requestClose('pointer')
@@ -57,20 +55,55 @@ export function SessionRenameMenu({ target, onRename, onAdopted, onClose }: {
       document.removeEventListener('pointerdown', pointer, true)
       document.removeEventListener('keydown', key)
     }
-  }, [editing, presence.state, presence.requestClose])
+  }, [presence.state, presence.requestClose])
+  const menu = (
+    <Menu ref={(node) => { menuRef.current = node; presence.ref(node); position.setFloating(node) }} label={label} className="menu sb-session-menu" data-state={presence.state}
+      style={{ ...position.floatingStyles, transformOrigin: 'top left' }}>
+      {children}
+    </Menu>
+  )
+  return typeof document === 'undefined' ? menu : createPortal(menu, document.body)
+}
+
+export function SessionRenameMenu({ target, onRename, onAdopted, onClose }: {
+  target: SessionMenuTarget
+  onRename: (cwd: string, session: SessionMeta, title: string) => Promise<void>
+  onAdopted?: (conversation: ConversationSummary) => void
+  onClose: () => void
+}) {
+  const [editing, setEditing] = useState<'rename' | 'adopt'>()
+  const provider = target.session.providerId
+  const canAdopt = Boolean(onAdopted && !target.session.agentProfileId && (provider === 'claude' || provider === 'codex'))
   if (editing === 'adopt' && onAdopted && (provider === 'claude' || provider === 'codex')) return <ConversationAdoptionDialog
     source={{ providerId: provider, cwd: target.cwd, externalSessionId: target.session.externalSessionId ?? target.session.sessionId }}
     onAdopted={onAdopted} onClose={onClose} />
   if (editing === 'rename') return <SessionRenameDialog title={target.session.preview}
     onSave={(title) => onRename(target.cwd, target.session, title)} onClose={onClose} />
-  const menu = (
-    <Menu ref={(node) => { menuRef.current = node; presence.ref(node); position.setFloating(node) }} label="会话操作" className="menu sb-session-menu" data-state={presence.state}
-      style={{ ...position.floatingStyles, transformOrigin: 'top left' }}>
-      <MenuItem icon={<Icon name="edit" />} onClick={() => { target.trigger.focus(); setEditing('rename') }}>重命名</MenuItem>
-      {canAdopt && <MenuItem icon={<Icon name="archive" />} disabled={target.session.pending} onClick={() => { target.trigger.focus(); setEditing('adopt') }}>迁入已捕获历史…</MenuItem>}
-    </Menu>
-  )
-  return typeof document === 'undefined' ? menu : createPortal(menu, document.body)
+  return <ActionMenuShell label="会话操作" trigger={target.trigger} anchor={target.anchor} onClose={onClose}>
+    <MenuItem icon={<Icon name="edit" />} onClick={() => { target.trigger.focus(); setEditing('rename') }}>重命名</MenuItem>
+    {canAdopt && <MenuItem icon={<Icon name="archive" />} disabled={target.session.pending} onClick={() => { target.trigger.focus(); setEditing('adopt') }}>迁入已捕获历史…</MenuItem>}
+  </ActionMenuShell>
+}
+
+export interface ConversationMenuTarget {
+  conversation: ConversationSummary
+  trigger: HTMLElement
+  /** 右键位置；从行按钮打开时省略，锚点就是触发按钮。 */
+  anchor?: OverlayAnchor
+}
+
+/** 受管对话行只有重命名一个菜单项；重命名对话框与普通会话共用。 */
+export function ConversationRenameMenu({ target, onRename, onClose }: {
+  target: ConversationMenuTarget
+  onRename: (conversation: ConversationSummary, title: string) => Promise<void>
+  onClose: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  if (editing) return <SessionRenameDialog title={target.conversation.title}
+    onSave={(title) => onRename(target.conversation, title)} onClose={onClose} />
+  return <ActionMenuShell label="对话操作" trigger={target.trigger} anchor={target.anchor} onClose={onClose}>
+    <MenuItem icon={<Icon name="edit" />} onClick={() => { target.trigger.focus(); setEditing(true) }}>重命名</MenuItem>
+  </ActionMenuShell>
 }
 
 export function SessionRenameDialog({ title, onSave, onClose }: {

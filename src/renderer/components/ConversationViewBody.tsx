@@ -10,8 +10,8 @@ import type { TraceLiveHealth } from '../hooks/useAgentSession-helpers'
 import type { ConversationHostChatProps } from '../conversation-chat-props'
 import { SessionChatView } from './ChatView'
 import { ConversationDeleteDialog } from './ConversationDeleteDialog'
+import { ConversationStatusNotice } from './ConversationStatusNotice'
 import { PendingSubmissionDialog } from './PendingSubmissionDialog'
-import { SessionRenameDialog } from './SessionRename'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import { Button } from './primitives/Button'
 import { Notice } from './primitives/Notice'
@@ -19,14 +19,14 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, embedded, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, renaming, deleting, activeRunId, inherited, firstHandoff, limitation, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setRenaming, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
+  conversation, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
 }: {
-  conversation: ConversationSummary; liveVisible?: boolean; embedded?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
+  conversation: ConversationSummary; liveVisible?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
   missing: ConversationPage['turns']; working: boolean; managing: boolean
   pending?: ComposerPendingSubmission; pendingHealth?: PendingResolution
   onCheckPending: () => void; onResendPending: () => void; onContinuePending: () => void
-  forkAttempt?: ConversationForkRequest; renaming: boolean; deleting: boolean
-  activeRunId?: string; inherited?: boolean; firstHandoff?: boolean; limitation: string
+  forkAttempt?: ConversationForkRequest; deleting: boolean
+  activeRunId?: string; firstHandoff?: boolean
   drafts: ReadonlyMap<string, ComposerDraft>; draftStore: ComposerDraftStore; turns: Turn[]; blockedReason: string | null; setInput: (value: string) => void; live?: ActiveRun; forkableRunIds: ReadonlySet<string>; rewindRunIds?: ReadonlySet<string>
   addPastedImages: (files: File[]) => Promise<void>; addClipboardImage: () => Promise<void>; removeDraftAttachment: (id: string) => void
   /** Side chats have no native fork; the action is hidden instead of failing on click. */
@@ -34,7 +34,7 @@ export function ConversationViewBody({
   error?: string; notice?: string; refreshButton: MutableRefObject<HTMLButtonElement | null>
   chatProps: ConversationHostChatProps; setError: Dispatch<SetStateAction<string | undefined>>
   setNotice: Dispatch<SetStateAction<string | undefined>>; setBefore: Dispatch<SetStateAction<number | undefined>>
-  showLatest: () => void; updateMetadata: (change: ConversationMetadataChange) => Promise<void>; setRenaming: (value: boolean) => void; setDeleting: (value: boolean) => void
+  showLatest: () => void; updateMetadata: (change: ConversationMetadataChange) => Promise<void>; setDeleting: (value: boolean) => void
   send: () => Promise<void>
   fork: (turn?: Turn, original?: ConversationForkRequest) => Promise<void>; refresh: () => Promise<ConversationPage | undefined>; onOpenConversation: (conversation: ConversationSummary) => void
   setReload: Dispatch<SetStateAction<number>>; mounted: MutableRefObject<boolean>; changedRef: MutableRefObject<() => void>
@@ -50,38 +50,21 @@ export function ConversationViewBody({
       ? `${SIDE_CHAT_COPY.pendingStates.notSent}${recoveryState.reason ? `（${recoveryState.reason}）` : ''}`
       : `${SIDE_CHAT_COPY.pendingStates.unresolved}${recoveryState.reason ? `（${recoveryState.reason}）` : ''}`
   } : undefined
+  // A normal chat has no standing refresh: only a failed read, a block, missing turns or a
+  // deletion receipt needs one, and each of those renders its own action.
+  const recheck = (): void => { setError(undefined); setNotice(undefined); setReload(value => value + 1) }
   return <main className="unified-conversation conversation-chat" aria-label="对话" data-conversation-id={conversation.id}>
-    {/* A side chat renders inside its own frame: the tab prints the title, and refresh or
-        conversation management stay in the tab strip and the main pane instead of a second,
-        cramped copy of that chrome inside the child. */}
-    {!embedded && <div className="conversation-toolbar">
-      <strong className="conversation-title" title={conversation.cwd}>{page?.summary.title ?? conversation.title}</strong>
-      <Button size="sm" ref={refreshButton} onClick={() => { setError(undefined); setReload(value => value + 1) }}>刷新状态</Button>
-      <details className="conversation-options"><summary>对话选项</summary><div className="unified-management">
-        <Button size="sm" aria-label="重命名统一对话" disabled={!page || managing || working || Boolean(page?.summary.deletion)} onClick={() => setRenaming(true)}>重命名</Button>
-        <Button size="sm" aria-label={page?.summary.pinnedAt ? '取消置顶统一对话' : '置顶统一对话'} disabled={!page || managing || working || Boolean(page?.summary.deletion)} onClick={() => { void updateMetadata({ kind: 'pin', pinned: !page?.summary.pinnedAt }).catch(error => setError(message(error))) }}>{page?.summary.pinnedAt ? '取消置顶' : '置顶'}</Button>
-        <Button size="sm" aria-label={page?.summary.archivedAt ? '恢复统一对话' : '存档统一对话'} disabled={!page || managing || working || Boolean((page?.summary.blockedReason && page.summary.fork?.status !== 'not_sent') || page?.summary.deletion)} onClick={() => { void updateMetadata({ kind: 'archive', archived: !page?.summary.archivedAt }).catch(error => setError(message(error))) }}>{page?.summary.archivedAt ? '恢复' : '存档'}</Button>
-        {page?.summary.archivedAt && (page.summary.deletion?.status !== 'complete' || page.summary.deletion.retainedCopies) && <Button size="sm" aria-label="删除统一对话" disabled={managing || working || Boolean(activeRunId)} onClick={() => setDeleting(true)}>{page.summary.deletion?.status === 'complete' ? '核对保留副本…' : page.summary.deletion ? '继续清理…' : '删除副本…'}</Button>}
-        <p>{limitation}</p>
-        {forkUnsupported
-          ? <p>{CONVERSATION_COPY.forkUnsupported}</p>
-          : <p>从轮次创建原生分支不发送消息，也不回退文件。共享历史仅供查看；再次从这些轮次分支，请回到源对话。</p>}
-        {inherited && <p>旧原生会话未记录可验证的接续身份。迁入保留已捕获的文字，不证明恢复了旧原生上下文。</p>}
-      </div></details>
-    </div>}
+    <ConversationStatusNotice summary={page?.summary ?? conversation} input={input} busy={managing || working} activeRunId={activeRunId}
+      refreshRef={refreshButton} onRefresh={recheck}
+      onRestore={() => { void updateMetadata({ kind: 'archive', archived: false }).catch(error => setError(message(error))) }}
+      onDelete={() => setDeleting(true)}
+      onCopyDraft={() => { void window.scry.copyText(input).then(() => setNotice(CONVERSATION_COPY.copied)).catch(error => setError(message(error))) }} />
     {(page?.nextBeforeOrdinal !== undefined || before !== undefined) && <nav className="unified-pagination" aria-label="历史分页">
       <Button disabled={page?.nextBeforeOrdinal === undefined} onClick={() => setBefore(page?.nextBeforeOrdinal)}>更早记录</Button>
       <span>每页最多 40 轮</span><Button disabled={before === undefined} onClick={showLatest}>最近记录</Button>
     </nav>}
-    {missing.map(turn => <Notice layout="strip" className="conversation-history-notice" role="status" key={turn.runId}>第 {turn.ordinal} 轮：{turn.unavailableReason ?? '正在等待运行记录'}{turn.delivery.status === 'unknown' || turn.delivery.status === 'not_sent' ? `；${turn.delivery.reason}` : ''}</Notice>)}
-    {page?.summary.deletion && <Notice tone="warn" layout="strip" className="conversation-history-notice" role="status">
-      {page.summary.deletion.status === 'complete' ? page.summary.deletion.retainedCopies ? '逻辑对话已删除；上次保留的共享副本可重新核对' : '对话副本已删除' : '删除未完成'}，正文不可用。草稿仍保留。
-      {input && <Button size="sm" onClick={() => { void window.scry.copyText(input).then(() => setNotice('已复制保留的草稿。')).catch(error => setError(message(error))) }}>复制保留的草稿</Button>}
-      {page.summary.deletion.result && <details><summary>删除回执与保留范围</summary>
-        <ul>{page.summary.deletion.result.retained.map(item => <li key={item}>{item}</li>)}</ul>
-        {page.summary.deletion.result.failed.map((failure, index) => <p key={index}>{failure.store}: {failure.error}</p>)}
-      </details>}
-    </Notice>}
+    {missing.map(turn => <Notice layout="strip" className="conversation-history-notice" role="status" key={turn.runId}
+      action={<Button size="sm" onClick={recheck}>{CONVERSATION_COPY.refresh}</Button>}>第 {turn.ordinal} 轮：{turn.unavailableReason ?? '正在等待运行记录'}{turn.delivery.status === 'unknown' || turn.delivery.status === 'not_sent' ? `；${turn.delivery.reason}` : ''}</Notice>)}
     {page?.summary.fork?.status === 'accepted' && !page.summary.deletion && <Notice layout="strip" className="conversation-history-notice" role="status">
       创建分支不会发送消息或回退文件。分支点之前的历史为共享只读副本。
       <Button size="sm" disabled={working} onClick={() => {
@@ -95,7 +78,7 @@ export function ConversationViewBody({
       agentLocked={!page || working || Boolean(pending || forkAttempt || blockedReason || activeRunId)} hasSelectedSession
       onInput={setInput} onSend={() => { void send() }} submitting={working} sessionLoading={!page} sessionCacheVisible={false} sessionEvidenceGap={null}
       busy={Boolean(activeRunId)} queueWhileBusy={false}
-      sendBlockedReason={blockedReason ?? (forkAttempt ? '请先核对原分支请求' : pending ? SIDE_CHAT_COPY.pendingBlocksSend : chatProps.sendBlockedReason)} composerError={error ?? null}
+      sendBlockedReason={blockedReason ?? (forkAttempt ? '请先核对原分支请求' : pending ? SIDE_CHAT_COPY.pendingBlocksSend : chatProps.sendBlockedReason)} composerError={null}
       emptyState={conversation.sideChat
         ? pending
           // An unresolved first send is not a fresh, never-sent side chat: say so.
@@ -105,7 +88,10 @@ export function ConversationViewBody({
         : null}
       onPasteImages={files => { void addPastedImages(files) }} onPasteClipboardImage={() => { void addClipboardImage() }}
       onRemoveDraftAttachment={removeDraftAttachment}
-      composerNotice={blockedReason && !activeRunId ? { text: blockedReason, tone: 'blocked' } : notice ? { text: notice, tone: 'blocked' } : firstHandoff ? { text: '旧 Agent 的接续身份无法验证。文字历史已保留，将在新上下文继续。', tone: 'blocked' } : null}
+      composerNotice={error ? { text: error, tone: 'error', action: { label: CONVERSATION_COPY.refresh, onClick: recheck } }
+        : blockedReason && !activeRunId ? { text: blockedReason, tone: 'blocked', ...(page?.summary.blockedReason && !page.summary.deletion ? { action: { label: CONVERSATION_COPY.refresh, onClick: recheck } } : {}) }
+        : notice ? { text: notice, tone: 'blocked', ...(notice === CONVERSATION_COPY.stopUnknown ? { action: { label: CONVERSATION_COPY.refresh, onClick: recheck } } : {}) }
+        : firstHandoff ? { text: '旧 Agent 的接续身份无法验证。文字历史已保留，将在新上下文继续。', tone: 'blocked' } : null}
       draftAttachments={drafts.get(draftKey)?.attachments ?? []}
       slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null} onLoadOlderTurns={undefined}
       pendingQuestions={live?.pendingQuestions ?? []} stopStates={live?.stopState ? { [live.runId]: live.stopState } : {}}
@@ -113,7 +99,7 @@ export function ConversationViewBody({
       agentScopeLabel={chatProps.agentScopeLabel ?? '切换只影响下一条消息；发送时自动补齐缺失历史'}
       onAnswerQuestion={async response => { if (!await window.scry.answerQuestion(response)) throw new Error('问题已关闭或不再属于本轮'); await refresh() }}
       onStop={() => {
-        if (activeRunId) void window.scry.stop(activeRunId).then(requested => setNotice(requested ? '已请求停止，等待本轮结束。' : '运行已结束或无法停止，请刷新状态。')).catch(error => setError(message(error)))
+        if (activeRunId) void window.scry.stop(activeRunId).then(requested => setNotice(requested ? '已请求停止，等待本轮结束。' : CONVERSATION_COPY.stopUnknown)).catch(error => setError(message(error)))
       }}
     />
     {forkAttempt && <div className="conversation-recovery" role="status"><Button disabled={working} onClick={() => { void fork(undefined, forkAttempt) }}>核对 / 继续原分支</Button></div>}
@@ -130,7 +116,6 @@ export function ConversationViewBody({
     </div>}
     {pending && recovery && inspectingPending && <PendingSubmissionDialog pending={pending} state={recovery.state}
       onClose={() => setInspectingPending(false)} />}
-    {renaming && page && <SessionRenameDialog title={page.summary.title} onClose={() => setRenaming(false)} onSave={title => updateMetadata({ kind: 'rename', title })} />}
     {deleting && page && <ConversationDeleteDialog id={conversation.id} onChanged={() => { changedRef.current(); void refresh().catch(error => setError(message(error))) }} onClose={attempted => {
       setDeleting(false)
       if (attempted) requestAnimationFrame(() => refreshButton.current?.focus())

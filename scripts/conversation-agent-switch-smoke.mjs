@@ -156,7 +156,7 @@ export async function exerciseConversationImages({ cdp, evaluate, fixture, click
   await cdp.send('Input.insertText', { text: 'retain this draft' })
   const before = inputs(fixture).length
   await click('.conversation-chat .send')
-  await wait(() => evaluate("document.querySelector('.composer-status.is-error')?.textContent.includes('历史检索工具')"), 'unavailable reader refuses before native input')
+  await wait(() => evaluate("document.querySelector('.composer-notice.is-error')?.textContent.includes('历史检索工具')"), 'unavailable reader refuses before native input')
   assert.equal(inputs(fixture).length, before)
   await wait(() => evaluate("document.querySelector('.conversation-chat .conversation-recovery[data-pending-state]') != null"), 'refused send keeps a durable receipt')
   // 统一对话在派发前把已提交的文字与图片移入持久回执（唯一事实源），输入框不再留第二份

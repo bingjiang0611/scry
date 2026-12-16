@@ -37,9 +37,6 @@ const sendRequest = (view, commandId, prompt, selectedItems = view.missingItems.
 export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
   await wait(() => evaluate(`Boolean(window.scry?.conversations && document.querySelector('.sidebar'))`), 'production App ready')
   const click = async (selector) => {
-    if (await evaluate(`Boolean(document.querySelector(${json(selector)})?.closest('.conversation-options:not([open]) .unified-management'))`)) {
-      await click('.conversation-options > summary')
-    }
     await wait(() => evaluate(`Boolean(document.querySelector(${json(selector)}) && !document.querySelector(${json(selector)}).disabled)`), `enabled UI target: ${selector}`)
     const point = await aimNativeUiPointer(cdp, evaluate, selector, 20_000)
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
@@ -217,7 +214,7 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
     }
   }
   await capture('preview')
-  const captureNarrow = async (name, selectors = ['.unified-conversation','.conversation-toolbar','.conversation-chat .composer','textarea[aria-label="描述任务"]','.conversation-chat .clibtn']) => {
+  const captureNarrow = async (name, selectors = ['.unified-conversation','.conversation-history-notice','.conversation-chat .composer','textarea[aria-label="描述任务"]','.conversation-chat .clibtn']) => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 860, height: 800, deviceScaleFactor: 1, mobile: false })
     try {
       await capture(`${name}-narrow`)

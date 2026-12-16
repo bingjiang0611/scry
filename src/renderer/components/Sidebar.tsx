@@ -3,9 +3,10 @@ import type { SessionSaveState } from '../session-save-state'
 import { memo, useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { relTime } from '../format'
 import { sidebarActivity } from '../sidebar-activity'
-import { SIDEBAR_ACTIVITY_COPY as activityCopy, SIDEBAR_PROJECT_COPY as projectCopy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/copy'
+import { SIDEBAR_ACTIVITY_COPY as activityCopy, SIDEBAR_PROJECT_COPY as projectCopy } from '../constants/copy'
 import { SidebarActivity } from './SidebarActivity'
 import { SessionRow } from './SidebarSessionRow'
+import { SidebarConversationRow } from './SidebarConversationRow'
 import { SidebarProjects } from './SidebarProjects'
 import { ProjectDialog } from './SidebarProjectDialog'
 import type { BackgroundWork } from '@shared/background-work'
@@ -22,8 +23,7 @@ import { sessionMatchesSelection } from '../session-selection'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
 import { pointerAnchor } from '../hooks/useOverlayPosition'
 import { SessionHoverProvider } from './SessionHoverCard'
-import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
-import { SessionDraftIndicator } from './SessionDraftIndicator'
+import type { ComposerDraftStore } from '../composer-drafts'
 import type { RemoteSessionRef } from '@shared/desktop-remote'
 import { SidebarRemoteProjects, useRemoteProjectGroups, type ActiveRemoteLocation } from './SidebarRemoteProjects'
 import { SidebarProjectMenu } from './SidebarProjectMenu'
@@ -61,6 +61,9 @@ export const Sidebar = memo(function Sidebar({
   onTogglePin,
   onArchive,
   onRenameSession,
+  onTogglePinConversation,
+  onArchiveConversation,
+  onRenameConversation,
   onNewProjectChat,
   onToggleProjectPin,
   onRenameProject,
@@ -114,6 +117,9 @@ export const Sidebar = memo(function Sidebar({
   onTogglePin: (cwd: string, session: SessionMeta) => void
   onArchive: (cwd: string, session: SessionMeta) => void
   onRenameSession?: (cwd: string, session: SessionMeta, title: string) => Promise<void>
+  onTogglePinConversation?: (conversation: ConversationSummary) => Promise<void>
+  onArchiveConversation?: (conversation: ConversationSummary) => Promise<void>
+  onRenameConversation?: (conversation: ConversationSummary, title: string) => Promise<void>
   onNewProjectChat?: (cwd: string) => void
   onToggleProjectPin?: (project: ProjectMeta) => void
   onRenameProject?: (project: ProjectMeta, name: string) => void | Promise<void>
@@ -206,19 +212,12 @@ export const Sidebar = memo(function Sidebar({
     onPick={onPick} onTogglePin={onTogglePin} onArchive={onArchive}
     saveState={sessionSaves?.get(sessionKey(cwd, session))}
     onMenu={onRenameSession ? openSessionMenu : undefined} />
-  const renderConversation = (conversation: ConversationSummary) => <div className="sb-sess-row" data-motion-key={view === 'projects' ? `conversation:${conversation.id}` : undefined} key={conversation.id}>
-    <button className={`sb-sess${activeConversationId === conversation.id ? ' active' : ''}`} aria-current={activeConversationId === conversation.id ? 'true' : undefined} onClick={() => onPickConversation?.(conversation)} data-conversation-id={conversation.id}>
-      <span className="sb-session-main">
-        <Icon name={conversation.pinnedAt ? 'pin' : 'message'} />
-        {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })} />}
-        <span className="sb-sesstext" title={conversation.cwd}>{conversation.title}</span>
-      </span>
-      <span className="sb-session-meta">
-        {unreadSessionKeys.has(conversationAttentionKey(conversation.id)) && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />}
-        {conversation.activeRunId ? waitingQuestionRunIds.has(conversation.activeRunId) ? '需回答' : '运行中' : conversation.deletion ? conversation.deletion.status === 'complete' ? '副本待核对' : '删除未完成' : conversation.blockedReason ? '需核对' : `${conversation.turnCount} 轮`}
-      </span>
-    </button>
-  </div>
+  const renderConversation = (conversation: ConversationSummary) => <SidebarConversationRow
+    key={conversation.id} conversation={conversation} motionKey={view === 'projects' ? `conversation:${conversation.id}` : undefined}
+    active={activeConversationId === conversation.id} draftStore={draftStore}
+    unread={unreadSessionKeys.has(conversationAttentionKey(conversation.id))}
+    waitingForAnswer={Boolean(conversation.activeRunId && waitingQuestionRunIds.has(conversation.activeRunId))}
+    onPick={onPickConversation} onTogglePin={onTogglePinConversation} onArchive={onArchiveConversation} onRename={onRenameConversation} />
   return (
     <aside className="sidebar" id={id} aria-label="会话导航">
       <div className="sb-brand">

@@ -5,10 +5,21 @@
  * 堆在里面会把它顶出去。语义上仍然是同一份字典的一部分，视图只 import 这里。
  */
 export const CONVERSATION_COPY = {
-  handoffScope: '缺失文字按预算补齐，其余可检索。只发送当前图片，不重放历史图片。原生命令和 Steer 暂不支持。',
+  archived: '对话已存档，不在侧栏列出；恢复后可继续发送。',
+  deletedRetained: '逻辑对话已删除；上次保留的共享副本可重新核对。正文不可用。草稿仍保留。',
+  deleted: '对话副本已删除。正文不可用。草稿仍保留。',
+  deleting: '删除未完成，正文不可用。草稿仍保留。',
+  restore: '恢复',
+  deleteCopies: '删除副本…',
+  continueCleanup: '继续清理…',
+  verifyRetained: '核对保留副本…',
+  refresh: '刷新状态',
+  copyDraft: '复制保留的草稿',
+  copied: '已复制保留的草稿。',
+  stopUnknown: '运行已结束或无法停止。',
+  deletionScope: '删除回执与保留范围',
   // 同时最多两个可见实时流：只能请用户关掉另一个**视图**。运行本身不会被中断，
   // 写成「关闭/停止会话」会让人以为要去打断正在跑的任务。
-  forkUnsupported: '侧聊不属于来源会话的原生上下文，因此不提供从轮次创建原生分支；请在来源会话里操作。',
   // C1a 的降级文案：缺口条数只有在真的丢过事件时才报。
   traceDegraded: (skipped: number): string => skipped > 0 ? `实时视图已降级 · 缺 ${skipped} 条` : '实时视图已降级',
   liveStreamLimited: '同时只能实时显示两个视图的运行输出。请先关闭另一个正在查看运行的视图；两个运行本身都不会被中断。',

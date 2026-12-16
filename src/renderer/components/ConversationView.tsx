@@ -88,7 +88,6 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const [working, setWorking] = useState(false)
-  const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [managing, setManaging] = useState(false)
   const managementPending = useRef(false)
@@ -316,16 +315,14 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   const missing = missingConversationTurns(page?.turns ?? [], activeRunId, live)
   const inherited = page?.bindings.some(binding => binding.retiredReason && binding.continuationKey.startsWith('unverified-legacy:'))
   const firstHandoff = inherited && page?.turns.every(turn => turn.delivery.status === 'imported')
-  const limitation = CONVERSATION_COPY.handoffScope
-
   return <ConversationViewBody
-    conversation={conversation} liveVisible={liveVisible} embedded={embedded} draftKey={draftKey} page={page} before={before} input={input} missing={missing}
+    conversation={conversation} liveVisible={liveVisible} draftKey={draftKey} page={page} before={before} input={input} missing={missing}
     working={working || submitting} managing={managing} forkAttempt={forkAttempt}
     pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }} onContinuePending={() => { void continuePending() }}
-    renaming={renaming} deleting={deleting} activeRunId={activeRunId} inherited={inherited} firstHandoff={firstHandoff}
-    limitation={limitation} drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} rewindRunIds={rewindRunIds} error={error} notice={notice}
+    deleting={deleting} activeRunId={activeRunId} firstHandoff={firstHandoff}
+    drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} rewindRunIds={rewindRunIds} error={error} notice={notice}
     refreshButton={refreshButton} chatProps={chatProps} setError={setError} setNotice={setNotice} setBefore={setBefore}
-    showLatest={showLatest} updateMetadata={updateMetadata} setRenaming={setRenaming} setDeleting={setDeleting}
+    showLatest={showLatest} updateMetadata={updateMetadata} setDeleting={setDeleting}
     send={send} fork={fork} refresh={refresh} onOpenConversation={onOpenConversation}
     liveHealth={stream.health}
     mounted={mounted} changedRef={changedRef} setReload={setReload} draftStore={draftStore} turns={turns} blockedReason={blockedReason}
