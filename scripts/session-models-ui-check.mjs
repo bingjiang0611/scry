@@ -58,6 +58,7 @@ export async function exerciseSessionModels(contents, screenshotPath, managedOnl
     await click('.send')
   }
   const requests = `JSON.parse(document.querySelector('#model-state').textContent).requests`
+  const deliveries = `JSON.parse(document.querySelector('#model-state').textContent).deliveredSessions`
   contents.focus()
   await wait(`document.querySelector('.sb-proj-new') != null`)
   await click('.sb-proj-new')
@@ -138,10 +139,15 @@ export async function exerciseSessionModels(contents, screenshotPath, managedOnl
   if (await read(`${requests}.length !== 3 || ${requests}[2].dispatchMode !== 'queue'`)) {
     throw new Error('Busy session did not queue its continuation on the host')
   }
+  if (!await read(`!('run-3' in ${deliveries})`)) {
+    throw new Error('Queued continuation was delivered before the run it waited behind finished')
+  }
   await click('#finish-first')
+  await wait(`'run-3' in ${deliveries}`)
   const actual = await read(requests)
-  if (actual.map((request) => request.model?.id).join(',') !== 'model-1,model-2,model-1' || actual[2].expectedExternalSessionId !== 'native-1' || actual[0].effort !== 'high' || actual[1].effort != null || actual[2].effort !== 'high') {
-    throw new Error('Wrong per-session request models: ' + JSON.stringify(actual))
+  const queuedDelivery = await read(`${deliveries}['run-3']`)
+  if (actual.map((request) => request.model?.id).join(',') !== 'model-1,model-2,model-1' || actual[2].queueBehindRunId !== 'run-1' || actual[2].expectedExternalSessionId != null || queuedDelivery !== 'native-1' || actual[0].effort !== 'high' || actual[1].effort != null || actual[2].effort !== 'high') {
+    throw new Error('Wrong per-session request models: ' + JSON.stringify({ actual, deliveries: await read(deliveries) }))
   }
   await click('.sb-new')
   await wait(`document.querySelector('.run-status') == null && ${modelIs('model-2')}`)
@@ -152,7 +158,7 @@ export async function exerciseSessionModels(contents, screenshotPath, managedOnl
   await pickSession('Conversation one')
   await wait(modelIs('model-1'))
   await click('#legacy')
-  await wait(`document.querySelectorAll('.sb-sess').length === 3`)
+  await wait(`document.querySelectorAll('.sb-sess').length === 4`)
   await pickSession('Legacy conversation')
   await wait(`${modelIs('model-1')} && document.querySelector('.model-effort-effort')?.textContent === 'High'`)
   await click('.sb-new')
@@ -223,47 +229,60 @@ export async function exerciseSessionModels(contents, screenshotPath, managedOnl
   await click('.composer-retry-detection')
   await wait(`document.querySelector('.composer-retry-detection') == null && !document.querySelector('.send').disabled && ${modelIs('model-1')}`)
   if (!await read(`document.querySelector('textarea').value === 'Draft survives detection timeout' && ${requests}.length === 3 && ${state}.controlRequests.at(-1).providerId === 'claude' && ${state}.controlRequests.at(-1).cwd === '/fixture'`)) throw new Error('Retry lost the draft/runtime/context or sent it automatically')
-  // Queue the retained draft, then archive before it can drain after terminal.
+  // Queue the retained draft, then confirm the managed conversation cannot archive while running.
   await click('.send')
   await wait(`document.querySelector('textarea').value === ''`)
-  await click('[aria-label="存档会话：Conversation one"]')
-  await wait(`document.querySelector('.run-status') == null && !document.querySelector('[aria-label="存档会话：Conversation one"]') && ${state}.stoppedRuns.includes('run-3')`)
-  if (await read(`${requests}.length !== 4 || ${requests}[3].dispatchMode !== 'queue' || ${state}.runIds.includes('run-4')`)) {
-    throw new Error('Archiving current session drained its queue')
+  await wait(`document.querySelector('[aria-label="存档对话：Conversation one"]')?.disabled === true`)
+  if (!await read(`${requests}.length === 4 && ${requests}[3].dispatchMode === 'queue' && ${requests}[3].prompt === 'Draft survives detection timeout' && !${state}.runIds.includes('run-4')`)) {
+    throw new Error('Recovered draft did not stay queued behind the managed conversation')
+  }
+  // Legacy sessions still archive while running; use the dedicated legacy row for that path.
+  await pickSession('Legacy archive')
+  await wait(`document.querySelector('.run-status') == null`)
+  await send('Legacy archive run')
+  await wait(`${requests}.length === 5 && document.querySelector('.run-status') != null`)
+  await send('Queued legacy message must not run')
+  await wait(`document.querySelector('textarea').value === ''`)
+  await click('[aria-label="存档会话：Legacy archive"]')
+  await wait(`document.querySelector('.run-status') == null && !document.querySelector('[aria-label="存档会话：Legacy archive"]') && ${state}.stoppedRuns.includes('run-5')`)
+  if (await read(`${requests}.length !== 6 || ${requests}[5].dispatchMode !== 'queue' || ${state}.runIds.includes('run-6')`)) {
+    throw new Error('Archiving current legacy session drained its queue')
   }
   await click('.sb-undo button')
-  await wait(`document.querySelector('[aria-label="存档会话：Conversation one"]') != null`)
-  await pickSession('Conversation one')
+  await wait(`document.querySelector('[aria-label="存档会话：Legacy archive"]') != null`)
+  await pickSession('Legacy archive')
   await wait(`document.querySelector('.run-status') == null`)
-  if (await read(`${requests}.length`) !== 4) throw new Error('Undo resumed archived execution')
+  if (await read(`${requests}.length`) !== 6) throw new Error('Undo resumed archived execution')
   await send('Run for background archive')
-  await wait(`${requests}.length === 5 && document.querySelector('.run-status') != null`)
+  await wait(`${requests}.length === 7 && document.querySelector('.run-status') != null`)
   await send('Queued background message must not run')
   await wait(`document.querySelector('textarea').value === ''`)
   await pickSession('Conversation two')
   await wait(`document.querySelector('.run-status') == null`)
-  await click('[aria-label="存档会话：Conversation one"]')
-  await wait(`!document.querySelector('[aria-label="存档会话：Conversation one"]') && ${state}.stoppedRuns.includes('run-5')`)
-  if (!await read(`${requests}.length === 6 && ${requests}[5].dispatchMode === 'queue' && !${state}.runIds.includes('run-6') && document.querySelector('.sb-sess[aria-current="true"]').textContent.includes('Conversation two')`)) throw new Error('Background archive changed selection or sent its queue')
+  await click('[aria-label="存档会话：Legacy archive"]')
+  await wait(`!document.querySelector('[aria-label="存档会话：Legacy archive"]') && ${state}.stoppedRuns.includes('run-7')`)
+  if (!await read(`${requests}.length === 8 && ${requests}[7].dispatchMode === 'queue' && !${state}.runIds.includes('run-8') && document.querySelector('.sb-sess[aria-current="true"]').textContent.includes('Conversation two')`)) throw new Error('Background archive changed selection or sent its queue')
   await click('.sb-undo button')
-  await wait(`document.querySelector('[aria-label="存档会话：Conversation one"]') != null`)
-  await pickSession('Conversation one')
+  await wait(`document.querySelector('[aria-label="存档会话：Legacy archive"]') != null`)
+  await pickSession('Legacy archive')
   await wait(`document.querySelector('.run-status') == null && document.querySelector('.prompt-queue') == null`)
-  if (await read(`${requests}.length`) !== 6) throw new Error('Background archive queue resumed after undo')
+  if (await read(`${requests}.length`) !== 8) throw new Error('Background archive queue resumed after undo')
   await click('.sb-new')
   await wait(`document.querySelector('.clibtn').disabled === false`)
-  await send('Provisional archive')
-  await wait(`${requests}.length === 7 && document.querySelector('.run-status') != null`)
+  await click('#legacy-provisional')
+  await wait(`document.querySelector('[aria-label="存档会话：Provisional archive"]') != null`)
+  await pickSession('Provisional archive')
+  await wait(`${requests}.length === 9 && document.querySelector('.run-status') != null`)
   await send('Queued provisional message must not run')
   await wait(`document.querySelector('textarea').value === ''`)
   await click('#hold-archive')
   await click('[aria-label="存档会话：Provisional archive"]')
-  await wait(`${state}.stoppedRuns.includes('run-7')`)
+  await wait(`${state}.stoppedRuns.includes('run-9')`)
   await pickSession('Conversation two')
   await wait(`document.querySelector('.sb-sess[aria-current="true"]')?.textContent.includes('Conversation two')`)
   await click('#release-archive')
   await wait(`document.querySelector('.sb-undo')?.textContent.includes('Provisional archive')`)
-  if (!await read(`${requests}.length === 8 && ${requests}[7].dispatchMode === 'queue' && !${state}.runIds.includes('run-8') && document.querySelector('.sb-sess[aria-current="true"]').textContent.includes('Conversation two')`)) throw new Error('Late archive acknowledgment reset the newer selection or drained a provisional queue')
+  if (!await read(`${requests}.length === 10 && ${requests}[9].dispatchMode === 'queue' && !${state}.runIds.includes('run-10') && document.querySelector('.sb-sess[aria-current="true"]').textContent.includes('Conversation two')`)) throw new Error('Late archive acknowledgment reset the newer selection or drained a provisional queue')
   if (screenshotPath) for (const theme of ['dark', 'light']) {
     await read(`document.documentElement.dataset.theme = '${theme}'; new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`)
     const bounds = await read(`(() => {
@@ -273,5 +292,5 @@ export async function exerciseSessionModels(contents, screenshotPath, managedOnl
     const image = await contents.capturePage(bounds)
     require('node:fs').writeFileSync(screenshotPath + '-' + theme + '.png', image.toPNG())
   }
-  return { retryDetection: { lockedSession: true, failedRetry: true, pendingDisabled: true, draftAndModelPreserved: true, originalContext: true, noAutoSend: true }, archive: { currentRunning: true, backgroundRunning: true, provisionalRun: true, selectionRace: true, queuesCancelled: true, undoDoesNotResume: true }, models: actual.map((request) => request.model.id), newDefault: 'model-2', effortIsolated: true, nativeCapture: true, backgroundTerminalCapture: true, queuedContinuation: true, persisted: true, legacyArchiveRestored: true, lazyInventory: { backgroundRequests: 0, skillsRequests: 3, mcpRequests: 3, providerAndProfileContext: true } }
+  return { retryDetection: { lockedSession: true, failedRetry: true, pendingDisabled: true, draftAndModelPreserved: true, originalContext: true, noAutoSend: true }, archive: { managedDisabledWhileRunning: true, legacyCurrentRunning: true, legacyBackgroundRunning: true, legacyProvisionalRun: true, selectionRace: true, queuesCancelled: true, undoDoesNotResume: true }, models: actual.map((request) => request.model.id), newDefault: 'model-2', effortIsolated: true, nativeCapture: true, backgroundTerminalCapture: true, queuedContinuation: true, persisted: true, legacyArchiveRestored: true, lazyInventory: { backgroundRequests: 0, skillsRequests: 3, mcpRequests: 3, providerAndProfileContext: true } }
 }
