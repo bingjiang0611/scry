@@ -15,6 +15,8 @@ export type ConversationHostChatProps = Omit<ComponentProps<typeof SessionChatVi
   | 'emptyState'
   | 'busy' | 'queueWhileBusy' | 'composerError' | 'composerNotice' | 'draftAttachments'
   | 'queuedPrompts' | 'steerCapability' | 'onSteerQueuedPrompt' | 'slashOpen' | 'slashCmds' | 'slashLoading'
+  | 'hostQueue' | 'hostQueueRelease' | 'hostQueueActions' | 'restartContinue' | 'editingQueuedRunId'
+  | 'onCancelQueuedRunEdit' | 'steerBlockedReason'
   | 'historyWindow' | 'onLoadOlderTurns' | 'pendingQuestions' | 'stopStates' | 'traceHealth' | 'forkableRunIds'
   | 'onForkTurn' | 'onAnswerQuestion' | 'onStop' | 'onPasteImages'
   | 'onPasteClipboardImage' | 'onRemoveDraftAttachment'>

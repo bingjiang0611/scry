@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ConversationForkRequest, ConversationMetadataChange, ConversationPage, ConversationSummary } from '@shared/conversation-api'
 import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
+import { forkableRunIdsOf, rewindRunIdsOf } from '../conversation-view-availability'
+export { forkableRunIdsOf, rewindRunIdsOf } from '../conversation-view-availability'
 import type { ConversationHostChatProps } from '../conversation-chat-props'
 import { createScopedComposerHandlers } from '../composer-attachments'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
 import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToBottomIfNeeded } from '../chat-scroll'
 import type { SideChatViewPosition } from '../side-chat-view-state'
-import { PROVIDER_REWIND_SUPPORT } from '@shared/provider'
 import { applyViewRestore, type PendingViewRestore } from '../conversation-view-restore'
 import { conversationTarget, prepareConversationSend, selectedAgentProfileId } from '../conversation-handoff'
 import type { Turn } from '../format'
 import { resendContent, useConversationSubmission } from '../hooks/useConversationSubmission'
+import { useConversationHostQueue } from '../hooks/useConversationHostQueue'
+import { inputAttachments } from '../composer-drafts'
+import { conversationHardBlockedReason } from '../conversation-blocking'
+import { conversationQueueRequest } from '../conversation-queue-request'
+import { dispatchConversationQueue, editConversationQueueEntry } from '../conversation-queue-actions'
+import { shouldQueuePrompt } from '../app-model'
+import { latestSteerCapability } from '../steer'
 import { pendingRecovery } from '../composer-pending'
 import { runStructuralTransition } from '../structural-motion'
 import { useRunTraceStream } from '../hooks/useRunTraceStream'
@@ -23,34 +31,6 @@ import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import { useConversationSessionsViewed } from '../conversation-viewed-sessions'
 
 const message = ipcErrorMessage
-const NO_FORKABLE_RUNS: ReadonlySet<string> = new Set()
-
-/**
- * Turns that may create a native fork. A side chat owns no native continuation of its
- * source, so it never advertises a fork action that main would reject.
- */
-export function forkableRunIdsOf(
-  conversation: Pick<ConversationSummary, 'sideChat'>,
-  page: ConversationPage | undefined
-): ReadonlySet<string> {
-  if (conversation.sideChat) return NO_FORKABLE_RUNS
-  return new Set((page?.turns ?? []).filter(turn =>
-    turn.delivery.status === 'accepted' &&
-    page?.bindings.some(binding => binding.id === turn.bindingId && binding.nativeSessionId && !binding.retiredReason))
-    .map(turn => turn.runId))
-}
-/**
- * G6: turns whose Provider exposes a native revert. The entry is offered only where the host can actually
- * make the Provider forget the discarded turns; anywhere else it would discard the App's copy alone.
- */
-export function rewindRunIdsOf(page: ConversationPage | undefined): ReadonlySet<string> {
-  const bindings = page?.bindings ?? []
-  return new Set((page?.turns ?? []).filter(turn => {
-    const binding = bindings.find(item => item.id === turn.bindingId)
-    return Boolean(binding && PROVIDER_REWIND_SUPPORT[binding.providerId] && binding.nativeSessionId && !binding.retiredReason)
-  }).map(turn => turn.runId))
-}
-
 export interface ConversationProjection { conversationId: string; turns: Turn[]; busy: boolean; atNewest: boolean }
 
 /** Same chat/composer, separate durable ownership from each native session. */
@@ -90,6 +70,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   const [working, setWorking] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [managing, setManaging] = useState(false)
+  const [queueRefresh, setQueueRefresh] = useState(0)
   const managementPending = useRef(false)
   const followLatest = useRef(true)
   const openingLatest = useRef(true)
@@ -157,17 +138,17 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     let disposed = false
     void refresh().catch(error => { if (!disposed) setError(message(error)) })
     const resume = (): void => { if (!document.hidden) void refresh().catch(() => undefined) }
+    const resync = (): void => {
+      setQueueRefresh(value => value + 1)
+      void refresh().catch(error => { if (!disposed) setError(message(error)) })
+    }
     const off = window.scry.onDataUpdated?.(event => {
       // A resynchronization means notices were lost, possibly about this conversation.
-      if ((event?.kind === 'conversation_changed' && event.conversationId === conversation.id) || event?.kind === 'resynchronize') {
-        void refresh().catch(error => { if (!disposed) setError(message(error)) })
-      }
+      if ((event?.kind === 'conversation_changed' && event.conversationId === conversation.id) || event?.kind === 'resynchronize') resync()
       // 终态可先清除 activeRunId，归档正文随后才可读。本页已结束的轮次仍需
       // 响应落库通知；不因一次缺失正文的分页快照而永久停留在旧时间线。
       if (event?.kind === 'turn_recorded' && (event.runId === activeRunId ||
-        pageRef.current?.turns.some(turn => turn.runId === event.runId))) {
-        void refresh().catch(error => { if (!disposed) setError(message(error)) })
-      }
+        pageRef.current?.turns.some(turn => turn.runId === event.runId))) resync()
     })
     document.addEventListener('visibilitychange', resume)
     return () => {
@@ -225,8 +206,19 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     if (before !== undefined) { setPage(undefined); setBefore(undefined) }
   }
   // Every mutation of this draft goes through one bounded, draft-scoped owner.
-  const { setInput, addPastedImages, addClipboardImage, removeDraftAttachment } =
+  const { setInput, addPastedImages, addClipboardImage, removeDraftAttachment, setAttachments, currentDraft } =
     scopedComposerHandlers.current ??= createScopedComposerHandlers(draftStore, draftKey)
+  const queueTarget = useMemo(() => {
+    try {
+      const target = conversationTarget(chatProps.selectedAgentId, chatProps.runControls, chatProps.agents)
+      return { ...target }
+    } catch { return undefined }
+  }, [chatProps.selectedAgentId, chatProps.runControls, chatProps.agents])
+  const hostQueue = useConversationHostQueue({
+    conversation, providerId: queueTarget?.providerId, agentProfileId: queueTarget?.agentProfileId,
+    activeRunId, refreshKey: `${page?.summary.revision ?? ''}:${activeRunId ?? ''}:${queueRefresh}`,
+    refresh: () => setQueueRefresh((value) => value + 1), setInput, setError: setError ? (value) => setError(value ?? undefined) : () => undefined
+  })
   const updateMetadata = async (change: ConversationMetadataChange): Promise<void> => {
     if (!page || managementPending.current) return
     managementPending.current = true
@@ -237,8 +229,8 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       await refresh()
     } finally { managementPending.current = false; setManaging(false) }
   }
-  const blockedReason = !page ? '正在读取对话…' : page.summary.blockedReason ??
-    (page.summary.archivedAt ? '对话已存档；恢复后可继续发送' : null)
+  // A live turn's "still delivering" is queue-able, not a wall. Every other refusal is.
+  const blockedReason = conversationHardBlockedReason(conversation, page, activeRunId)
   const submission = useConversationSubmission({
     api: window.scry.conversations, draftStore, draftKey, mounted,
     prepare: (prompt, attachments, commandId) => prepareConversationSend(window.scry.conversations, conversation.id,
@@ -251,25 +243,45 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     }
   })
   const { pending, pendingHealth, working: submitting, checkPending, continuePending, settlePending } = submission
-  // live 只覆盖「本轮仍在运行」的那一格；一旦分页不再报告 activeRunId，归档后的正式轮次接管，
-  // 不会把有界的 live 投影当成已完成轮次的正文。
   const turns = useMemo<Turn[]>(() => projectConversationTurns({ pageTurns: page?.turns ?? [], activeRunId, live,
     cwd: conversation.cwd, ...(pending ? { pending: { commandId: pending.commandId, prompt: pending.prompt } } : {}) }),
   [page, live, activeRunId, conversation.cwd, pending])
   useEffect(() => { onProjection({ conversationId: conversation.id, turns, busy: Boolean(activeRunId), atNewest: before === undefined }) }, [conversation.id, turns, activeRunId, before, onProjection])
-  // Mount, restart and every authoritative page settle the exact command id read-only.
-  // A page that predates the submission cannot answer it, and a page read while the
-  // start reply is still in flight must not report a false "missing record".
   useEffect(() => {
     if (!page || submitting) return
     if (pending && page.summary.revision <= pending.expectedRevision) return
     if (pending) settlePending(pending.commandId, page.turns)
   }, [page, pending, submitting, settlePending])
   const sendBlocked = Boolean(blockedReason || forkAttempt || pending || chatProps.sendBlockedReason)
+  const steerBlockedReason = live ? latestSteerCapability(live.items) : undefined
+  const editQueued = async (): Promise<void> => {
+    const runId = hostQueue.editingQueuedRunId
+    if (!runId) return
+    if (await editConversationQueueEntry({ runId, text: input, getCurrentDraft: currentDraft, setInput, setError })) {
+      hostQueue.cancelEdit()
+      setQueueRefresh((value) => value + 1)
+    }
+  }
+  const queuePrompt = async (): Promise<void> => {
+    if (!queueTarget) { setError(CONVERSATION_COPY.piProfileNotRegistered('当前 Agent')); return }
+    const queued = { text: input, attachments: drafts.get(draftKey)?.attachments ?? [] }
+    const request = conversationQueueRequest({
+      conversation, target: queueTarget, text: queued.text,
+      attachments: inputAttachments(queued.attachments), activeRunId
+    })
+    if (!request) return
+    if (await dispatchConversationQueue({ request, ...queued, getCurrentDraft: currentDraft, setInput, setAttachments, setError })) {
+      setQueueRefresh((value) => value + 1)
+    }
+  }
   const send = async (): Promise<void> => {
     if (busyRef.current || sendBlocked) return
     busyRef.current = true
-    try { await submission.submit() } finally { busyRef.current = false }
+    try {
+      if (hostQueue.editingQueuedRunId) { await editQueued(); return }
+      if (shouldQueuePrompt(Boolean(activeRunId), hostQueue.queueDepth)) { await queuePrompt(); return }
+      await submission.submit()
+    } finally { busyRef.current = false }
   }
   const resend = async (): Promise<void> => {
     // A host-confirmed refusal is durable evidence even before (or without) a page read.
@@ -288,8 +300,6 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       const selected = page.turns.find(item => item.runId === turn?.runId)
       const binding = page.bindings.find(item => item.id === selected?.bindingId)
       if (!binding || !turn || !forkableRunIds.has(turn.runId)) throw new Error('该轮没有可执行的原生归属；共享历史请回到源对话操作')
-      // The binding records the Agent Profile identity of its run, which is the registered
-      // Pi profile rather than the historical discovery id the picker shows.
       const sameAgent = selectedAgentProfileId(chatProps.selectedAgentId, chatProps.agents) ===
         (binding.agentProfileId ?? binding.providerId)
       if (binding.providerId === 'pi' && (!sameAgent || chatProps.runControls.permissionMode !== 'full_access')) {
@@ -326,6 +336,10 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     send={send} fork={fork} refresh={refresh} onOpenConversation={onOpenConversation}
     liveHealth={stream.health}
     mounted={mounted} changedRef={changedRef} setReload={setReload} draftStore={draftStore} turns={turns} blockedReason={blockedReason}
+    queueWhileBusy={!blockedReason}
+    hostQueue={hostQueue.hostQueue} hostQueueRelease={hostQueue.hostQueueRelease} hostQueueActions={hostQueue.hostQueueActions}
+    restartContinue={hostQueue.restartContinue} editingQueuedRunId={hostQueue.editingQueuedRunId} onCancelQueuedRunEdit={hostQueue.cancelEdit}
+    steerBlockedReason={steerBlockedReason?.status === 'unavailable' ? steerBlockedReason.reason : null}
     setInput={setInput} addPastedImages={addPastedImages} addClipboardImage={addClipboardImage} removeDraftAttachment={removeDraftAttachment}
   />
 }
