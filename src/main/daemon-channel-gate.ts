@@ -64,7 +64,7 @@ export const DAEMON_MODE_IN_PROCESS_CHANNELS: ReadonlySet<string> = new Set([
 /** Channels whose App handler asks the daemon run surface itself (B4-L3). */
 export const DAEMON_MODE_SERVED_CHANNELS: ReadonlySet<string> = new Set([
   'agent:start',
-  'agent:adoptActiveRun', 'agent:answerQuestion', 'agent:stop', 'agent:steer', 'agent:stopBackgroundTask'
+  'agent:adoptActiveRun', 'agent:answerQuestion', 'agent:stop', 'agent:steer', 'agent:stopBackgroundTask', 'agent:inspectBackgroundTask'
 ])
 
 /**

@@ -52,7 +52,10 @@ export interface PiDeliveryRecord {
   members: { runId: string; attemptId: string }[]
   owner: PiDeliveryOwner
   phase: PiDeliveryPhase
+  /** View revision: monotonic local ordering for rendering and dedupe. */
   revision: number
+  /** Source ordering from the delivery ledger. Never overwritten by a view bump. */
+  sourceRevision?: number
   receiptId?: string
   nativeTurnId?: string
 }
@@ -513,15 +516,20 @@ export class PiTaskState {
     if (this.#lost) return undefined
     if (!input.sessionId || !input.deliveryId) return undefined
     const existing = this.#deliveries.get(input.deliveryId)
+    const source = input.sourceRevision ?? input.revision
     if (!existing) {
       this.#deliveries.set(input.deliveryId, {
         ...input,
+        sourceRevision: source,
         members: input.members.map((member) => ({ ...member })),
         revision: this.bump()
       })
       return this.snapshot()
     }
-    if (input.revision < existing.revision) return undefined
+    // Source ordering decides whether this claim is newer; the view revision is only for
+    // rendering and must never be compared with the ledger's revision.
+    const previousSource = existing.sourceRevision ?? existing.revision
+    if (!Number.isFinite(source) || source < previousSource) return undefined
     // Members are fixed for a batch; a changed set is a different claim, not a correction.
     const sameMembers = existing.members.length === input.members.length &&
       existing.members.every((member, index) =>
@@ -529,11 +537,16 @@ export class PiTaskState {
     if (!sameMembers) return undefined
     const acceptedTerminal = existing.phase === 'accepted' || existing.phase === 'failed'
     if (acceptedTerminal && (input.phase === 'pending' || input.phase === 'unknown')) return undefined
+    existing.sourceRevision = source
+    const changed = existing.phase !== input.phase || existing.owner !== input.owner ||
+      (input.receiptId !== undefined && input.receiptId !== existing.receiptId) ||
+      (input.nativeTurnId !== undefined && input.nativeTurnId !== existing.nativeTurnId)
+    if (!changed) return undefined
     existing.phase = input.phase
     existing.owner = input.owner
-    existing.revision = Math.max(this.bump(), input.revision)
     if (input.receiptId) existing.receiptId = input.receiptId
     if (input.nativeTurnId) existing.nativeTurnId = input.nativeTurnId
+    existing.revision = this.bump()
     return this.snapshot()
   }
 

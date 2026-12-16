@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { stopObservedBackgroundTask } from './background-task-control'
+import { inspectObservedBackgroundTask, stopObservedBackgroundTask } from './background-task-control'
 import type { TraceEvent } from '../shared/trace'
 
 it('authorizes only a live Qoder run and its observed, stoppable task', async () => {
@@ -26,4 +26,24 @@ it('authorizes only a live Qoder run and its observed, stoppable task', async ()
   const piState = { done: false, providerId: 'pi', items: [{ backgroundWork: noCapability }] as TraceEvent[] }
   expect(await stopObservedBackgroundTask({ runId: 'run-1', taskId: 'task-1' }, (id) => id === 'run-1' ? { state: piState, control: { stopBackgroundTask } } : undefined))
     .toMatchObject({ status: 'unavailable' })
+})
+
+it('reads bounded detail only for an observed task with inspect capability', async () => {
+  const inspectBackgroundTask = vi.fn().mockResolvedValue({ status: 'ok', text: 'line', truncated: false })
+  const work = {
+    providerId: 'pi', phase: 'waiting', coverage: 'partial', taskStop: 'unavailable', quiet: false, lastEventAt: 0,
+    tasks: [{ taskId: 'task-1', toolUseId: 'call', tool: 'Agent', description: 'worker', observedAt: 0, canInspect: true }]
+  } as const
+  const lookup = (runId: string) => runId === 'run-1'
+    ? { state: { done: false, providerId: 'pi', items: [{ backgroundWork: work }] as unknown as TraceEvent[] }, control: { inspectBackgroundTask } }
+    : undefined
+  expect(await inspectObservedBackgroundTask({ runId: 'run-1', taskId: 'task-1', lines: 999 }, lookup))
+    .toEqual({ status: 'ok', text: 'line', truncated: false })
+  expect(inspectBackgroundTask).toHaveBeenCalledWith('task-1', { lines: 200 })
+  expect(await inspectObservedBackgroundTask({ runId: 'run-1', taskId: 'other' }, lookup)).toMatchObject({ status: 'rejected' })
+  const noCapability = { ...work, tasks: [{ ...work.tasks[0], canInspect: false }] }
+  expect(await inspectObservedBackgroundTask({ runId: 'run-1', taskId: 'task-1' }, (id) => id === 'run-1'
+    ? { state: { done: false, providerId: 'pi', items: [{ backgroundWork: noCapability }] as unknown as TraceEvent[] }, control: { inspectBackgroundTask } }
+    : undefined)).toMatchObject({ status: 'unavailable' })
+  expect(inspectBackgroundTask).toHaveBeenCalledTimes(1)
 })

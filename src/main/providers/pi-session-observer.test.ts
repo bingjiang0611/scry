@@ -66,27 +66,48 @@ describe('Pi session observer', () => {
     expect(wakes).toEqual([])
   })
 
-  it('lets the delivery owner decide, and only host owns a wake', () => {
-    const { observer, wakes } = bound()
-    observer.observe(widget([{ id: 'a', state: 'running' }], 1))
-    observer.observe({ type: 'agent_settled' })
+  it('lets the delivery owner decide, and only an accepted host batch wakes', () => {
+    function harness() {
+      const wakes: PiWakeDecision[] = []
+      const observer = new PiSessionObserver({ now: () => 100 })
+      let frame: ((value: unknown) => void) | undefined
+      observer.attachBridge({
+        handoff: (hooks: { onFrame: (value: unknown) => void }) => { frame = hooks.onFrame },
+        bindSession() {}, accept() { return false }
+      } as never)
+      observer.bind({ sessionId: 'native-s', runId: 'run-1', onWake: (wake) => wakes.push(wake) })
+      observer.observe(widget([{ id: 'a', state: 'running' }], 1))
+      observer.observe({ type: 'agent_settled' })
+      return { observer, wakes, deliver: (delivery: Record<string, unknown>) => frame!({ type: 'delivery', delivery }) }
+    }
     for (const owner of ['native', 'intercom', 'none'] as const) {
-      const current = bound()
-      current.observer.observe(widget([{ id: 'a', state: 'running' }], 1))
-      current.observer.observe({ type: 'agent_settled' })
-      current.observer.tasks.applyDelivery({
-        sessionId: 'native-s', deliveryId: `d-${owner}`, members: [{ runId: 'a', attemptId: 'a' }],
+      const current = harness()
+      current.deliver({
+        sessionId: 'native-s', deliveryId: `d-${owner}`, members: [{ runId: 'a', attemptId: 'attempt-a' }],
         owner, phase: 'accepted', revision: 1
       })
       current.observer.observe(widget([{ id: 'a', state: 'complete' }], 2))
       expect(current.wakes).toEqual([])
     }
-    observer.tasks.applyDelivery({
-      sessionId: 'native-s', deliveryId: 'd-host', members: [{ runId: 'a', attemptId: 'a' }],
+    const pending = harness()
+    pending.deliver({
+      sessionId: 'native-s', deliveryId: 'd-pending', members: [{ runId: 'a', attemptId: 'attempt-a' }],
       owner: 'host', phase: 'pending', revision: 1
     })
-    observer.observe(widget([{ id: 'a', state: 'complete' }], 2))
-    expect(wakes).toEqual([{ taskIds: ['a'], reason: 'terminal' }])
+    pending.observer.observe(widget([{ id: 'a', state: 'complete' }], 2))
+    expect(pending.wakes).toEqual([])
+
+    const host = harness()
+    host.deliver({
+      sessionId: 'native-s', deliveryId: 'd-host', members: [{ runId: 'a', attemptId: 'attempt-a' }],
+      owner: 'host', phase: 'accepted', revision: 2, receiptId: 'r-1'
+    })
+    host.observer.observe(widget([{ id: 'a', state: 'complete' }], 2))
+    host.deliver({
+      sessionId: 'native-s', deliveryId: 'd-host', members: [{ runId: 'a', attemptId: 'attempt-a' }],
+      owner: 'host', phase: 'accepted', revision: 3
+    })
+    expect(host.wakes).toEqual([{ taskIds: ['a'], reason: 'terminal' }])
   })
 
   it('streams tool progress in place, bounded and tied to the tool call', () => {

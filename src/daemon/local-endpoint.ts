@@ -3,7 +3,7 @@ import { adoptRegisteredRun } from '../main/remote/host-run-control'
 import { steerObservedRun } from '../main/run-steering'
 import { dispatchMessage } from '../host-runtime/orchestration/dispatch-mode'
 import { normalizeAgentSteerRequest } from '../shared/runtime'
-import { stopObservedBackgroundTask } from '../main/background-task-control'
+import { inspectObservedBackgroundTask, stopObservedBackgroundTask } from '../main/background-task-control'
 import type { DaemonLocalEndpointDeps } from './local-ops/deps'
 import { catalogLocalOps } from './local-ops/catalog'
 import { conversationLocalOps } from './local-ops/conversation'
@@ -94,6 +94,7 @@ export function daemonLocalEndpoint(endpointDeps: DaemonLocalEndpointDeps): Loca
       // C2/D2: steer is one dispatch mode, so it goes through the same decision entry as a send.
       steer: createSteerHandler(deps),
       stopBackgroundTask: (payload: unknown) => stopObservedBackgroundTask(payload, (runId) => deps.runs().get(runId)),
+      inspectBackgroundTask: (payload: unknown) => inspectObservedBackgroundTask(payload, (runId) => deps.runs().get(runId)),
       // The run's own control refuses a unified conversation's run, as it did in process.
       adopt: (runId: string) => adoptRegisteredRun(deps.runs().get(runId))
     },

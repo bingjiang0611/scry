@@ -128,6 +128,7 @@ export const invokeChannels = {
   answerQuestion: 'agent:answerQuestion',
   stop: 'agent:stop',
   stopBackgroundTask: 'agent:stopBackgroundTask',
+  inspectBackgroundTask: 'agent:inspectBackgroundTask',
   steer: 'agent:steer',
   traceAck: 'agent:traceAck',
   traceResynchronized: 'agent:traceResynchronized',

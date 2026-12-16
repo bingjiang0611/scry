@@ -14,7 +14,7 @@ import type { DiffCommitPage, DiffCommitPageRequest, DiffCommitSnapshot, DiffCom
 import type { SourceControlApi } from '../shared/source-control'
 import { createSourceControlBridge } from './source-control-bridge'
 import type { ConversationSummary } from '../shared/conversation-api'
-import type { BackgroundTaskStopResult } from '../shared/background-work'
+import type { BackgroundTaskInspectResult, BackgroundTaskStopResult } from '../shared/background-work'
 import type { SessionAttentionSnapshot } from '../shared/session-attention'
 import type { HostQueueAnswer, HostQueueRequest } from '../shared/host-queue'
 import type { RecorderContentPage, RecorderContentPageRequest } from '../shared/tool-content'
@@ -272,6 +272,7 @@ const api = {
   stop: (runId: string): Promise<boolean> => ipcRenderer.invoke('agent:stop', runId),
   steer: (request: AgentSteerRequest): Promise<AgentSteerResult> => ipcRenderer.invoke('agent:steer', request),
   stopBackgroundTask: (request: { runId: string; taskId: string }): Promise<BackgroundTaskStopResult> => ipcRenderer.invoke('agent:stopBackgroundTask', request),
+  inspectBackgroundTask: (request: { runId: string; taskId: string; lines?: number }): Promise<BackgroundTaskInspectResult> => ipcRenderer.invoke('agent:inspectBackgroundTask', request),
   ...eventApi,
   editorList: (id: string): Promise<EditorArtifact[]> => ipcRenderer.invoke('editor:list', id),
   editorCreate: (id: string, kind: EditorKind, title: string): Promise<EditorArtifact> =>

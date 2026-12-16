@@ -97,6 +97,39 @@ describe('Pi session task state', () => {
     expect(state.snapshot().deliveries[0].members).toHaveLength(1)
   })
 
+  it('separates delivery source ordering from the view revision', () => {
+    const state = new PiTaskState()
+    const base = { sessionId: 's', deliveryId: 'd1', members: [{ runId: 'a', attemptId: 'a' }], owner: 'native' as const }
+    state.applyDelivery({ ...base, phase: 'pending', revision: 1 })
+    const first = state.snapshot().deliveries[0]
+    state.applyDelivery({ ...base, phase: 'accepted', revision: 2, receiptId: 'r1' })
+    const accepted = state.snapshot().deliveries[0]
+    expect(accepted).toMatchObject({ phase: 'accepted', sourceRevision: 2, receiptId: 'r1' })
+    expect(accepted.revision).toBeGreaterThan(first.revision)
+    // A duplicate at the same source revision changes nothing.
+    expect(state.applyDelivery({ ...base, phase: 'accepted', revision: 2, receiptId: 'r1' })).toBeUndefined()
+
+    // Accepted is terminal: a newer pending frame cannot downgrade it.
+    state.applyDelivery({ ...base, phase: 'pending', revision: 3 })
+    state.applyDelivery({ ...base, phase: 'accepted', revision: 2, receiptId: 'r2' })
+    expect(state.snapshot().deliveries[0]).toMatchObject({ phase: 'accepted', sourceRevision: 2 })
+
+    // A fresh process applies the source revision without inheriting a local view revision.
+    const restarted = new PiTaskState()
+    restarted.applyDelivery({ ...base, phase: 'accepted', revision: 2, receiptId: 'r1' })
+    expect(restarted.snapshot().deliveries[0]).toMatchObject({ phase: 'accepted', sourceRevision: 2 })
+
+    // A changed attempt is a different claim under the same delivery id.
+    restarted.applyDelivery({ ...base, members: [{ runId: 'a', attemptId: 'a2' }], phase: 'failed', revision: 4 })
+    expect(restarted.snapshot().deliveries[0]).toMatchObject({ phase: 'accepted', sourceRevision: 2 })
+
+    // Independent deliveries keep their own monotonic view revisions.
+    state.applyDelivery({ ...base, deliveryId: 'd2', phase: 'accepted', revision: 1 })
+    const two = state.snapshot().deliveries
+    expect(two).toHaveLength(2)
+    expect(two[1].revision).toBeGreaterThan(two[0].revision)
+  })
+
   it('marks live tasks lost when the process goes away, without claiming failure or success', () => {
     const state = new PiTaskState()
     state.applySnapshot(snapshot([node('a', 'running')], 1), 1)

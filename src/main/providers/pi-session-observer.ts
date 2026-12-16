@@ -48,6 +48,28 @@ const MIN_WIDGET_INTERVAL_MS = 100
 const MAX_STATUSES = 32
 const MAX_STATUS_TEXT = 240
 
+/** Bounded detail for the authorized caller. Control characters are removed; 64 KiB / 200 lines. */
+export function boundedInspectText(value: unknown): { text: string; truncated: boolean } {
+  const data = record(value)
+  const lines = Array.isArray(data.lines) ? data.lines.filter((line): line is string => typeof line === 'string') : undefined
+  let raw = lines ? lines.join('\n')
+    : typeof data.text === 'string' ? data.text
+      : typeof data.content === 'string' ? data.content
+        : (() => { try { return JSON.stringify(value) ?? '' } catch { return '' } })()
+  raw = raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').replace(/\r\n?/g, '\n')
+  const max = 64 * 1024
+  let out = raw
+  let truncated = data.truncated === true || lines !== undefined && lines.length > 200
+  if (lines && lines.length > 200) out = lines.slice(0, 200).join('\n')
+  if (Buffer.byteLength(out, 'utf8') > max) {
+    out = Buffer.from(out, 'utf8').subarray(0, max).toString('utf8')
+    // Do not end on a split surrogate pair.
+    if (/[\ud800-\udbff]$/.test(out)) out = out.slice(0, -1)
+    truncated = true
+  }
+  return { text: out, truncated }
+}
+
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : {}
@@ -184,6 +206,7 @@ export class PiSessionObserver {
   #settled = false
   #trackedAtSettle: string[] | undefined
   #wakeReported = false
+  #wokenDeliveries = new Set<string>()
   #nativeContinued = false
   #continuationAt: number | undefined
   #statuses = new Map<string, { text: string; revision: number }>()
@@ -429,26 +452,48 @@ export class PiSessionObserver {
 
   private evaluateWake(): void {
     const bindings = this.#bindings
-    if (!bindings?.onWake || this.#wakeReported || this.#nativeContinued || this.#trackedAtSettle === undefined) return
+    if (!bindings?.onWake || this.#nativeContinued || this.#trackedAtSettle === undefined) return
     const tracked = this.#trackedAtSettle
     if (tracked.length === 0) return
     const tasks = tracked.map((runId) => this.tasks.task(runId)).filter((task): task is NonNullable<typeof task> => Boolean(task))
     if (tasks.length !== tracked.length) return
-    const terminal = tasks.every((task) =>
-      ['complete', 'failed', 'stopped', 'rejected'].includes(task.state))
-    if (!terminal) return
-    // With a negotiated delivery batch, the owner decides who continues. Native and intercom
-    // batches are already routed; only an explicit `host` owner earns a queued run.
-    const delivery = this.tasks.snapshot().deliveries.find((candidate) =>
-      tracked.every((runId) => candidate.members.some((member) => member.runId === runId)))
-    if (delivery) {
-      if (delivery.owner !== 'host') {
-        this.#wakeReported = true
-        return
+    if (!tasks.every((task) => ['complete', 'failed', 'stopped', 'rejected'].includes(task.state))) return
+    // No bridge means no per-run delivery ledger; retain the legacy terminal wake. A bridge
+    // may report one batch per run, so a single covering batch is not required.
+    if (!this.#bridge) {
+      if (this.#wakeReported) return
+      this.#wakeReported = true
+      bindings.onWake({ taskIds: tracked, reason: 'terminal' })
+      return
+    }
+    const deliveries = this.tasks.snapshot().deliveries
+    const chosen = new Map<string, { delivery: PiDeliveryRecord; taskIds: string[] }>()
+    for (const task of tasks) {
+      // Widget rows and older Bridges only carry a runId; they use it as the synthetic attemptId.
+      // Match by runId then, and require the exact attempt once the source has one.
+      const matches = deliveries.filter((delivery) =>
+        delivery.members.some((member) => member.runId === task.runId &&
+          (task.attemptId === task.runId || member.attemptId === task.attemptId)))
+      // No evidence yet is not a host decision: a late native/intercom/none frame may still
+      // arrive. Wait for the ledger instead of sending a queued run that the owner already did.
+      if (matches.length === 0) return
+      const latest = matches.reduce((best, next) =>
+        (next.sourceRevision ?? next.revision) >= (best.sourceRevision ?? best.revision) ? next : best)
+      const entry = chosen.get(latest.deliveryId)
+      if (entry) entry.taskIds.push(task.runId)
+      else chosen.set(latest.deliveryId, { delivery: latest, taskIds: [task.runId] })
+    }
+    for (const { delivery, taskIds } of chosen.values()) {
+      if (this.#wokenDeliveries.has(delivery.deliveryId)) continue
+      // A pending host batch has no receipt yet; native/intercom/none already route the result.
+      if (delivery.owner !== 'host' || delivery.phase !== 'accepted') {
+        this.#wokenDeliveries.add(delivery.deliveryId)
+        continue
       }
+      this.#wokenDeliveries.add(delivery.deliveryId)
+      bindings.onWake({ taskIds, reason: 'terminal' })
     }
     this.#wakeReported = true
-    bindings.onWake({ taskIds: tracked, reason: 'terminal' })
   }
 
   publish(): void {

@@ -13,6 +13,7 @@ import type { PiProbe, PiRunState } from './pi-types'
 import type { PiRunDiagnostics } from './pi-run-diagnostics'
 import { runPiAgent } from './pi-run'
 import { record } from './pi-shared'
+import { boundedInspectText } from './pi-session-observer'
 import { piRpcArgs, withPiRpc, probePiAgent, disposePiCatalog, invalidatePiCatalog, commandCatalog, skillCatalog, piModelContextWindows, piHistoryNeedsModelCatalog, enrichPiHistory, runControlCatalog } from './pi-catalog'
 
 
@@ -195,6 +196,16 @@ export function createPiAdapter(options: {
         stopBackgroundTask: (taskId: string) => state.rpc?.observer.stop(taskId) ?? Promise.resolve({
           status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法停止后台任务。'
         }),
+        inspectBackgroundTask: async (taskId: string, options?: { lines?: number }) => {
+          const rpc = state.rpc
+          if (!rpc) return { status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法读取任务详情。' }
+          const reply = await rpc.observer.inspect(taskId, options)
+          if (!reply.ok) return {
+            status: reply.code === 'timeout' ? 'unknown' as const : 'unavailable' as const,
+            message: reply.message
+          }
+          return { status: 'ok' as const, ...boundedInspectText(reply.data) }
+        },
         forceKill: () => {
           state.stopped = true
           state.rpc?.forceTerminate()

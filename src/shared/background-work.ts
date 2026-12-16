@@ -10,6 +10,8 @@ export interface BackgroundTask {
   status?: 'unconfirmed'
   /** Per-task capability; a session-wide switch must not imply this task can stop. */
   canStop?: boolean
+  /** Per-task capability for an on-demand, bounded detail read. */
+  canInspect?: boolean
 }
 
 export interface BackgroundWork {
@@ -39,3 +41,14 @@ export function latestBackgroundWork(items: readonly { backgroundWork?: Backgrou
   }
   return latest
 }
+
+export type BackgroundTaskInspectRequest = {
+  runId: string
+  taskId: string
+  lines?: number
+}
+
+/** Detail is returned only to the caller's renderer; it is never broadcast or written to trace. */
+export type BackgroundTaskInspectResult =
+  | { status: 'ok'; text: string; truncated: boolean }
+  | { status: 'unavailable' | 'rejected' | 'unknown'; message: string }

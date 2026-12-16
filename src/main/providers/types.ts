@@ -25,7 +25,7 @@ import type {
 } from '../../shared/runtime'
 import type { TraceEvent } from '../../shared/trace'
 import type { ParsedTurn } from '../normalize'
-import type { BackgroundTaskStopResult } from '../../shared/background-work'
+import type { BackgroundTaskInspectResult, BackgroundTaskStopResult } from '../../shared/background-work'
 import type { CodexHookInspection, CodexHookTrustGrant } from '../codex-hook-trust'
 import type { OpenCodeProjectPluginAuthorization } from '../opencode-plugin-trust'
 
@@ -75,6 +75,8 @@ export interface ProviderRunHandle {
   interrupt: () => void
   forceKill: () => void
   stopBackgroundTask?: (taskId: string) => Promise<BackgroundTaskStopResult>
+  /** Bounded, caller-only detail; absent when the provider has no read-only capability. */
+  inspectBackgroundTask?: (taskId: string, options?: { lines?: number }) => Promise<BackgroundTaskInspectResult>
   /** Present only for native non-interrupting, active-run message admission. */
   steer?: (input: AgentSteerInput) => Promise<AgentSteerResult>
   /**
