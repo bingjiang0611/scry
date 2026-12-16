@@ -9,7 +9,7 @@ Scry 是一个 local-first 的 AI coding agent 观测与治理桌面 App。它�
 领域定义统一见根目录 [GLOSSARY.md](../../GLOSSARY.md)。以下保留实现层词汇，不以代码中历史沿用的 `session` 名称推断领域身份。
 
 - **Provider**：所接入的 Agent 执行系统，不等于模型或 Provider adapter。
-- **runtime provider**：实际 transport：`claude_sdk`、`codex_cli`、`qoder_cli`、`opencode_server`、`pi_rpc`。
+- **runtime provider**：实际 transport：`claude_sdk`、`codex_cli`、`qoder_cli`、`opencode_server`、`pi_rpc`、`antigravity_acp`。
 - **Provider adapter**：实现 run，并可选实现 fork、Skill、MCP、command、trust、run-control 等 facet 的边界对象。
 - **CapabilityEnvelope**：显式表达 ready、degraded、unavailable 的能力结果。
 - **Conversation / binding / native session**：Scry 会话、执行目标关联、Provider 原生会话分别建模；见 `src/shared/conversation.ts`。App 归档引用也不由原生会话身份推导。
@@ -55,7 +55,8 @@ React renderer
 持久面彼此独立：
 
 - `app.getPath('userData')/scry.db`：SQLite analytics/usage/billing ledger，WAL + migrations；native module 失败时 App 降级运行。
-- `app-sessions.json`：Scry 自己启动过的项目/会话 catalog；不扫描并收编所有终端会话。
+- `conversations/`：受管对话（`Conversation`）元数据、binding、轮次索引与每会话 `artifacts/`；新建本地会话默认走受管对话（#328）。
+- `app-sessions.json`：项目目录与历史旧式本地会话 catalog；新建会话不再写旧式记录，存量保留读回与按需 adopt；不扫描并收编所有终端会话。
 - `trace-archive-*`、`transcripts/`：App-owned historical evidence/mirror。
 - `db-turn-outbox/`：数据库暂时不可写时的 durable turn replay queue。
 - `<workspace>/.scry/`：scry CLI 自己的数据，App 不读不写；在 App 看来就是工作区里的普通文件。
@@ -76,7 +77,8 @@ React renderer
 - **交接**：Scry 会话对应 t3 的 AppThread，binding 对应 ProviderThread。`orch_handoff_cursor` 自迁移 V26 起按会话绑定键 `(provider, profile, cwd, native_session_id)` 记录已同步位置：同一 Provider 下不同 Agent Profile 或目录互不覆盖，旧行无法证明归属时不据此跳过历史。换 Provider 时按该位置补交缺失轮次，预算见 `conversation-handoff-budget.ts`（16k token / 64 KB）；被省略的内容由冻结快照经 `scry_thread_read` 读取。可见历史不等于已投递上下文（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。
 - **内置 MCP 底座**（`src/daemon/mcp/`）：daemon 只起一个端点 `scry_mcp`（兼容别名 `scry_history`）。凭据按 `{sessionKey, providerSessionKey}` 一份、跟 Provider 会话而不跟 run，只存哈希，空闲 30 分钟过期；Provider 会话释放、会话删除、daemon 退出即撤销。每次调用由 `agent-caller.ts` 重新解析到该会话当前的活动 run，不信任调用参数。端点起不来时 run 照常执行，只是没有工具。
 - **注入通道**（`src/main/providers/orchestration-injection.ts`）：档位是 Provider 的属性，argv 永远不用。Codex、Antigravity 走内存，Qoder、OpenCode 走 0600 私有文件，Pi 走环境变量；Claude 不接入（维护者 2026-12-10 决定）。
-- **工具组**（`tool-group.ts`、`groups/`）：组是唯一扩展单位。新组是 `groups/` 下一个模块，在 `injection-service.ts` 里登记进 daemon 端点自己的注册表（`registerToolGroup` 写的默认注册表端点不读）；会话默认拿到哪些组也在那里定，每多一个默认组，每轮都会多带工具清单。组看不到凭据、不直接写库（写操作提交编排命令，经 `decide()` 授权），处理逻辑不按 Provider 分支（可用性在 `providers` 里声明），各自声明调用上限与超时；工具名必须以 `scry_` 开头。
+- **工具组**（`tool-group.ts`、`groups/`）：组是唯一扩展单位，现含 `history.ts`、`capabilities.ts`、`session.ts` 与仅对受管会话注入的 `artifacts.ts`（`scry_artifact_publish`）。新组是 `groups/` 下一个模块，在 `injection-service.ts` 里登记进 daemon 端点自己的注册表（`registerToolGroup` 写的默认注册表端点不读）；会话默认拿到哪些组也在那里定，每多一个默认组，每轮都会多带工具清单。组看不到凭据、不直接写库（写操作提交编排命令，经 `decide()` 授权），处理逻辑不按 Provider 分支（可用性在 `providers` 里声明），各自声明调用上限与超时；工具名必须以 `scry_` 开头。
+- **受管对话与 Provider 运行态**：新建本地会话首轮经 `conversations.create` + `conversation:send` 统一进受管对话（空草稿按 `discardEmpty` 清理，#328），侧栏行直接提供置顶/存档/右键重命名（#330），支持宿主队列与原生 steer（#338）及 Artifacts 预览/持久化（`artifact-store.ts`）。进程与后台策略按 Provider 显式维护：OpenCode 共享模型缓存与插件安装目录、空闲 15 s 回收且上限 3（#318）；Codex 活跃轮次保活池化 `app-server`（#337）；Pi 前台结束后保活后台任务并归档原生续段（#333）。上游 CLI 兼容性规则只声明已知版本事实，不对更新版本误标未验证（#334）；Rotom 校验 `@bingjiang0611/rotom` 包结构、`>= 0.1.25` 与实时脚本哈希进 `continuationKey`，不在源码写死启动器哈希白名单（#329）。
 - **会话间消息**：agent 是 `decide()` 的一类 actor（`agent-policy.ts`）。同一工作区内首次发送时，宿主校验会话、权限档位、停用和撤销状态后，为有序会话对签发 grant（`actor=system`、`source=auto`），不弹窗、不代用户批准旧请求。agent 不能自行签发，目标权限不得比发起方宽。hop 与频次上限在 `src/shared/session-messaging-limits.ts`，计数持久化，重启后仍然有效。拒绝也留回执，审计记 `origin='agent'`。steer 不产生 run，派发前同样校验。桌面 Agents 看板按实际发送和父子运行展示协作，停止协作只作用于该树的 agent 子任务，不停止收到插话的用户运行。
 - 设计全文与 Provider 实测：[P6 会话间消息](../plans/remote-runtime-v2/P6-session-messaging.md)、[配套计划](../plans/remote-runtime-v2/P6-session-messaging-plan.md)。
 
@@ -88,12 +90,12 @@ React renderer
 
 - `src/main/index.ts`：Electron composition root、IPC 与生命周期热点；优先提取 focused module，不继续堆叠无关 policy。
 - `src/main/providers/types.ts`、`registry.ts`：Provider adapter/facet/capability 主接缝。
-- `src/main/providers/{claude,codex,qoder,opencode,pi}.ts`：transport-specific adapter。
+- `src/main/providers/{claude,codex,qoder,opencode,pi,antigravity}.ts`：transport-specific adapter。
 - `src/shared/{provider,runtime,trace,turn-record,workspace,terminal}.ts`：跨进程与持久合同。
 - `src/main/{agent-runner,run-registry,run-outcome}.ts`：执行、活动 run 与结局。
 - `src/daemon/`：daemon 入口、本地通道、host-process 装配与编排接线；`src/daemon/mcp/`：内置 MCP 端点、会话凭据、注入与工具组。
 - `src/host-runtime/orchestration/`：编排的 decide、事件日志、投影、迁移、恢复与会话消息授权。
-- `src/main/conversation-*.ts`：统一会话的发送、交接预算、历史来源与侧边会话。投递状态的判定只在 `conversation-delivery-verdict.ts` 一处：正常发送、daemon 终态回写与启动恢复共用，缺归档的已接受轮次在交接说明中标注内容缺失（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。交接按已接受的 steer 切开助手文字；每条 steer 作为独立用户条目参与增量覆盖，省略的正文可用 `scry_thread_read` 分页读回。
+- `src/main/conversation-*.ts`、`src/main/{artifact-store,artifact-preview,open-artifacts-runtime}.ts`：受管会话的发送、宿主队列/原生 steer、交接预算、历史来源、侧边会话与 Artifacts 持久化/预览。投递状态的判定只在 `conversation-delivery-verdict.ts` 一处：正常发送、daemon 终态回写与启动恢复共用，缺归档的已接受轮次在交接说明中标注内容缺失（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。交接按已接受的 steer 切开助手文字；每条 steer 作为独立用户条目参与增量覆盖，省略的正文可用 `scry_thread_read` 分页读回。
 - `src/main/{renderer-security,workspace-authorization}.ts`：renderer 与 workspace 文件信任边界。
 - `src/main/{mcp-execution-trust,commit-hook-trust,codex-hook-trust,opencode-plugin-trust}.ts`：仓库控制执行的指纹授权。
 - `src/main/{db,db-migrations,db-outbox,span-ledger,billing-ledger}.ts`：SQLite、分析与账单。
