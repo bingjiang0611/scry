@@ -4,7 +4,12 @@ import { createRecentFoldersStore, createProjectStore, isManagedWorktreePath } f
 import { canonicalExistingDirectory, knownProjectDirectory } from '../workspace-authorization'
 import { canonicalRemoteProjectRoots, resolveRemoteProjectDirectory as resolveRemoteDescendant } from '../remote/remote-directory-browser'
 
-export function createWorkspaceRuntime(deps: { appUserDataDir: string; loadSessions: () => Array<{ cwd?: string }> }) {
+export function createWorkspaceRuntime(deps: {
+  appUserDataDir: string
+  loadSessions: () => Array<{ cwd?: string }>
+  /** Exact worktree cwd verified by a prepare journal; never a path-prefix grant. */
+  isPreparedWorktree?: (canonical: string) => boolean
+}) {
   const homeDir = homedir()
   const homeFileAccess = new HomeFileAccess(homeDir)
   let recentStoreInstance: ReturnType<typeof createRecentFoldersStore> | undefined
@@ -14,7 +19,8 @@ export function createWorkspaceRuntime(deps: { appUserDataDir: string; loadSessi
   const rememberProject = (cwd: string): void => {
     const canonical = canonicalExistingDirectory(cwd)
     // 打开 worktree 里的会话会以执行 cwd 调用这里；记成项目会在侧栏冒出一个空项目。
-    if (isManagedWorktreePath(deps.appUserDataDir, canonical)) return
+    // 托管目录之外、由准备日志证明的 worktree 同样只是运行目录。
+    if (isManagedWorktreePath(deps.appUserDataDir, canonical) || deps.isPreparedWorktree?.(canonical)) return
     const alreadyCurrent = recentStore().load()[0] === canonical &&
       projectStore().load().some(project => project.cwd === canonical && !project.removedAt)
     if (alreadyCurrent) return
@@ -26,9 +32,15 @@ export function createWorkspaceRuntime(deps: { appUserDataDir: string; loadSessi
     ...projectStore().load().filter((project) => !project.removedAt).map((project) => project.cwd),
     ...deps.loadSessions().map((session) => session.cwd).filter((cwd): cwd is string => Boolean(cwd))
   ])
-  const resolveKnownProjectDirectory = (cwd: string): string => knownProjectDirectory(cwd, knownProjectDirectories())
+  const resolveKnownProjectDirectory = (cwd: string): string =>
+    knownProjectDirectory(cwd, knownProjectDirectories(), deps.isPreparedWorktree)
   const remoteProjectRoots = (): string[] => canonicalRemoteProjectRoots(knownProjectDirectories())
-  const resolveRemoteProjectDirectory = (cwd: string): string => resolveRemoteDescendant(cwd, knownProjectDirectories())
+  const resolveRemoteProjectDirectory = (cwd: string): string => {
+    const canonical = canonicalExistingDirectory(cwd)
+    // 准备日志只证明这一个 canonical 目录，既不是前缀授权，也不进入项目或浏览根。
+    if (deps.isPreparedWorktree?.(canonical)) return canonical
+    return resolveRemoteDescendant(canonical, knownProjectDirectories())
+  }
 
   return { homeDir, homeFileAccess, recentStore, projectStore, rememberProject, knownProjectDirectories, resolveKnownProjectDirectory, remoteProjectRoots, resolveRemoteProjectDirectory }
 }
