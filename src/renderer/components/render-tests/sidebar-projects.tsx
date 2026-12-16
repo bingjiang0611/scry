@@ -3,7 +3,7 @@ import { SIDEBAR_VIEW_STORAGE_KEY } from '../../sidebar-view'
 const { describe, it, expect, renderToStaticMarkup, sessionAttentionKey, Sidebar } = shared
 
 describe('Sidebar 项目分组', () => {
-  it('项目侧栏不显示已存档对话，只有存档时显示空状态', () => {
+  it('项目侧栏不显示已存档对话，空项目不渲染说明行', () => {
     const html = renderToStaticMarkup(
       <Sidebar
         projects={[{
@@ -19,7 +19,7 @@ describe('Sidebar 项目分组', () => {
     )
     expect(html).not.toContain('已存档对话')
     expect(html).not.toContain('已归档的标题')
-    expect(html).toContain('暂无会话')
+    expect(html).not.toContain('暂无会话')
   })
 
   it('项目列表读取失败时说明原因，不显示「暂无项目」', () => {
@@ -146,7 +146,7 @@ describe('Sidebar 项目分组', () => {
     )
 
     expect(html).not.toContain('aria-label="添加项目"')
-    expect(html).toContain('暂无会话')
+    expect(html).not.toContain('暂无会话')
     expect(html).not.toContain('class="cnt"')
     expect(html).not.toContain('class="pcnt"')
     expect(html).toContain('aria-label="在 empty-project 中新建会话 · /Users/example/empty-project"')
@@ -315,8 +315,8 @@ describe('Sidebar 项目分组', () => {
     expect(html.indexOf('侧边栏置顶方案')).toBeLessThan(html.indexOf('启动需求交付流程'))
     expect(html).toContain('<span class="sb-sess-proj" data-tooltip="own" data-truncate="">rate-native</span>')
     expect(html).toContain('<span class="sb-sess-proj" data-tooltip="own" data-truncate="">scry</span>')
-    // 项目目录独立于会话保留：scry 的会话被置顶后，项目仍显示为“会话已置顶”。
-    expect(html).toContain('会话已置顶')
+    // 项目目录独立于会话保留：会话全部置顶后，项目标题仍在，但不再渲染说明行。
+    expect(html).not.toContain('会话已置顶')
     expect(html).not.toContain('class="cnt"')
     expect(html).not.toContain('class="pcnt"')
     expect(html).not.toContain('class="sb-count"')
