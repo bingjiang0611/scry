@@ -34,7 +34,7 @@ const chatProps = {
 const renderBody = (page: ConversationSummary) => renderToStaticMarkup(
   <ConversationViewBody
     conversation={logical} draftKey="draft" page={{ summary: page, bindings: [], turns: [] }} input=""
-    missing={[]} working={false} managing={false} onCheckPending={noop} onResendPending={noop}
+    missing={[]} working={false} managing={false} onCheckPending={noop} onResendPending={noop} onContinuePending={noop}
     deleting={false} drafts={new Map()} live={undefined} forkableRunIds={new Set()} rewindRunIds={new Set()}
     notice={undefined} error={undefined} refreshButton={createRef<HTMLButtonElement>()} chatProps={chatProps}
     setError={noop} setNotice={noop} setBefore={noop} showLatest={noop} updateMetadata={async () => {}}
