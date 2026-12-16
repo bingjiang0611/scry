@@ -209,3 +209,12 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 - 拆分后：412/178、420/206、427/182
 
 3 轮中基线 2 轮更好且最差样本更差，未证明收益，源码已恢复基线并重建。
+
+### 第 12 轮补充：停止时提前发送 canonical 终态（未证明收益，已撤回）
+
+尝试让停止/中断中的 canonical 轮次与其它 Provider 一样，在 `persistTerminalProgress` 后、diff/归档前发送 `agent:turnDone`，再继续完成 diff、capture、archive、database 投影与 catalog 写入（不跳过任何持久化）；`run-completion.test.ts` 8 项与 typecheck 通过。
+
+高负载交替 2 轮（loadavg 9.1–9.6，`markdown` 9 个停止样本）：
+- 基线：settled 中位/最差 119/146、118/158 ms；terminal 最差 99/128 ms
+- 提前发送：settled 中位/最差 125/152、118/147 ms；terminal 最差 125/115 ms
+- DOM mutations 反而由 12242/12608 增至 14002/14378；无稳定收益，源码与测试契约已恢复并重建。
