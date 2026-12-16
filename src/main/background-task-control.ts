@@ -13,9 +13,14 @@ export async function stopObservedBackgroundTask(payload: unknown, lookup: (runI
   const { runId, taskId } = payload as Record<string, unknown>
   if (typeof runId !== 'string' || !runId || runId.length > 256 || typeof taskId !== 'string' || !taskId || taskId.length > 256) return denied
   const run = lookup(runId)
-  if (!run || run.state.done || run.state.providerId !== 'qoder') return denied
+  if (!run) return denied
+  // A finished run has no live control handle; that is a missing capability, not an invalid target.
+  if (run.state.done) return { status: 'unavailable', message: '本轮已结束，不能停止该后台任务。' }
+  if (run.state.providerId !== 'qoder' && run.state.providerId !== 'pi') return denied
   const work = latestBackgroundWork(run.state.items)
-  if (!work || work.phase === 'inactive' || !work.tasks.some((task) => task.taskId === taskId && !task.stopState)) return denied
+  const task = work?.tasks.find((candidate) => candidate.taskId === taskId)
+  if (!work || work.phase === 'inactive' || !task || task.stopState) return denied
+  if (task.canStop === false) return { status: 'unavailable', message: '该任务没有提供停止能力。' }
   if (work.taskStop !== 'available' || !run.control.stopBackgroundTask) return { status: 'unavailable', message: '当前 Provider 不支持单任务停止。' }
   return run.control.stopBackgroundTask(taskId)
 }

@@ -58,7 +58,7 @@ export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window
           : result?.status === 'rejected' ? copy.stopRejected
             : result?.status === 'unavailable' ? copy.stopUnavailable
               : unknown ? copy.unknown : copy.waiting
-      const canStop = work.taskStop === 'available' && !requested
+      const canStop = work.taskStop === 'available' && task.canStop !== false && !requested
       const uncertain = unknown || task.stopState === 'unconfirmed' || result?.status === 'unknown' || result?.status === 'rejected'
       return <article className="background-work-task" data-motion-key={task.taskId} data-status={uncertain ? 'unknown' : 'waiting'} key={task.taskId}>
         <header className="background-work-head">

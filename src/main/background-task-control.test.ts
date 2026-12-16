@@ -14,12 +14,16 @@ it('authorizes only a live Qoder run and its observed, stoppable task', async ()
     expect(await stopObservedBackgroundTask(payload, lookup)).toMatchObject({ status: 'rejected' })
   }
   state.done = true
-  expect(await stopObservedBackgroundTask({ runId: 'run-1', taskId: 'task-1' }, lookup)).toMatchObject({ status: 'rejected' })
+  expect(await stopObservedBackgroundTask({ runId: 'run-1', taskId: 'task-1' }, lookup)).toMatchObject({ status: 'unavailable' })
   state.done = false
   state.providerId = 'claude'
   expect(await stopObservedBackgroundTask({ runId: 'run-1', taskId: 'task-1' }, lookup)).toMatchObject({ status: 'rejected' })
   expect(stopBackgroundTask).not.toHaveBeenCalled()
-  state.providerId = 'qoder'
+  state.providerId = 'pi'
   expect(await stopObservedBackgroundTask({ runId: 'run-1', taskId: 'task-1' }, lookup)).toMatchObject({ status: 'requested' })
   expect(stopBackgroundTask).toHaveBeenCalledExactlyOnceWith('task-1')
+  const noCapability = { ...work, tasks: [{ ...work.tasks[0], canStop: false }] }
+  const piState = { done: false, providerId: 'pi', items: [{ backgroundWork: noCapability }] as TraceEvent[] }
+  expect(await stopObservedBackgroundTask({ runId: 'run-1', taskId: 'task-1' }, (id) => id === 'run-1' ? { state: piState, control: { stopBackgroundTask } } : undefined))
+    .toMatchObject({ status: 'unavailable' })
 })

@@ -8,6 +8,8 @@ export interface BackgroundTask {
   kind?: 'subagent' | 'command' | 'workflow' | 'step'
   stopState?: 'requested' | 'unconfirmed'
   status?: 'unconfirmed'
+  /** Per-task capability; a session-wide switch must not imply this task can stop. */
+  canStop?: boolean
 }
 
 export interface BackgroundWork {

@@ -460,7 +460,10 @@ export class PiSessionObserver {
 
   /** Existing per-run card and trace archive; one projection, driven by the same state. */
   backgroundWork(at = this.#now()): BackgroundWork {
-    return this.tasks.backgroundWork(at, this.#settled ? 'waiting' : 'working')
+    const work = this.tasks.backgroundWork(at, this.#settled ? 'waiting' : 'working')
+    // Once this run returned, its control handle is not a live authority; the host must not
+    // advertise a stop it cannot deliver.
+    return this.#settled ? { ...work, taskStop: 'unavailable' } : work
   }
 
   /** `probeIdle` answers only through a verified bridge; absence is a distinct, visible state. */
