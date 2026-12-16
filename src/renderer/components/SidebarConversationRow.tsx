@@ -4,13 +4,37 @@ import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
 import { SIDEBAR_CONVERSATION_COPY as copy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/sidebar-copy'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 import { pointerAnchor, type OverlayAnchor } from '../hooks/useOverlayPosition'
+import { conversationRunPresentation, type SidebarRunPresentation } from '../sidebar-run-state'
+import { useRunSettled } from '../hooks/useRunSettled'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { ConversationRenameMenu } from './SessionRename'
 import { Icon } from './primitives/Icon'
+import { SidebarRunEffects } from './SidebarRunEffects'
 
 export interface ConversationMenuTargetState {
   trigger: HTMLElement
   anchor?: OverlayAnchor
+}
+
+function conversationStatusText({
+  deleting,
+  deletionComplete,
+  blocked,
+  presentation,
+  runLabel
+}: {
+  deleting: boolean
+  deletionComplete: boolean
+  blocked: boolean
+  presentation: SidebarRunPresentation
+  runLabel?: string
+}): string | undefined {
+  if (deleting) return deletionComplete ? copy.copiesToVerify : copy.deleting
+  if (blocked) return copy.needsCheck
+  if (presentation.state === 'waiting') return copy.waiting
+  if (runLabel) return runLabel
+  if (presentation.state === 'running') return copy.running
+  return presentation.outcome
 }
 
 /** Managed conversations reuse the session row shell: the button is the row, actions are its sibling. */
@@ -43,17 +67,34 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   const pinned = Boolean(conversation.pinnedAt)
   const deleting = Boolean(conversation.deletion)
   const running = Boolean(conversation.activeRunId)
+  // The activity list treats deletion, an unaccepted fork and an unresolved delivery as a
+  // durable block. `blockedReason` alone is not one: while a run is live it may only say
+  // the current request is still being delivered, which is progress.
+  const blocked = deleting ||
+    (conversation.fork !== undefined && conversation.fork.status !== 'accepted') ||
+    (!running && conversation.blockedReason !== undefined)
+  const presentation = conversationRunPresentation({
+    activeRun: running,
+    waitingForAnswer,
+    lastRunOutcome: conversation.lastRunOutcome,
+    unread,
+    blocked
+  })
+  const settle = useRunSettled({ presentation, runKey: conversation.turnCount, blocked })
+  const { live } = settle
+  const statusText = conversationStatusText({
+    deleting,
+    deletionComplete: conversation.deletion?.status === 'complete',
+    blocked,
+    presentation,
+    runLabel: settle.label
+  })
   // 删档会把行从侧栏移除；删除中不允许再改元数据；受阻的非 not_sent 分支不能存档。
   const canRename = Boolean(onRename) && !deleting
   const canPin = Boolean(onTogglePin) && !deleting
   const canArchive = Boolean(onArchive) && !deleting && !running &&
     !(conversation.blockedReason && conversation.fork?.status !== 'not_sent')
   const busy = action.pending !== null
-  const status = conversation.activeRunId
-    ? waitingForAnswer ? copy.waiting : copy.running
-    : conversation.deletion
-      ? conversation.deletion.status === 'complete' ? copy.copiesToVerify : copy.deleting
-      : conversation.blockedReason ? copy.needsCheck : `${conversation.turnCount} 轮`
   const openMenu = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     event.preventDefault()
     event.stopPropagation()
@@ -61,16 +102,24 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     const context = event.type === 'contextmenu' && (event.clientX !== 0 || event.clientY !== 0)
     setMenu({ trigger, anchor: context ? pointerAnchor(event.clientX, event.clientY, trigger) : trigger })
   }
-  return <div className="sb-sess-row" data-motion-key={motionKey}>
+  return <div
+    className="sb-sess-row"
+    data-motion-key={motionKey}
+    data-live={live ? 'true' : undefined}
+    data-active={active ? 'true' : undefined}
+    data-run-state={presentation.state}
+    data-settled={settle.phase === 'settling' ? 'true' : undefined}
+  >
     <button
       ref={anchorRef}
       type="button"
-      className={`sb-sess${active ? ' active' : ''}`}
+      className={`sb-sess${active ? ' active' : ''}${running ? ' running' : ''}${waitingForAnswer ? ' waiting-answer' : ''}`}
       data-conversation-id={conversation.id}
       aria-current={active ? 'true' : undefined}
       onContextMenu={canRename ? openMenu : undefined}
       onClick={() => onPick?.(conversation)}
     >
+      <SidebarRunEffects active={active} motion={presentation.motion === true} done={settle.done} />
       <span className="sb-session-main">
         <Icon name={pinned ? 'pin' : 'message'} />
         {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })} />}
@@ -78,7 +127,8 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
       </span>
       <span className="sb-session-meta">
         {unread && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />}
-        {status}
+        {statusText && <span className="sb-run-state" data-run-state={presentation.state} role="status">{statusText}</span>}
+        <span className="sb-run-hint">{copy.turns(conversation.turnCount)}</span>
       </span>
     </button>
     {(onTogglePin || onArchive || onRename) && <span className="sb-sess-acts">

@@ -95,7 +95,7 @@ try {
   const activate = async selector => {
     await wait(`document.querySelector(${JSON.stringify(selector)})`)
     // Reuse the native fixture's settled-geometry and trusted-hit receipt checks.
-    // Perpetual sweep animations remain active; only finite layout motion must finish.
+    // Perpetual run-effect animations remain active; only finite layout motion must finish.
     const point = await evaluate(`(${nativeUiPointer.toString()})(${JSON.stringify(selector)}, { timeoutMs: 20000, scroll: true, captureReceipt: true })`)
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
@@ -159,8 +159,16 @@ try {
   // direct IPC dispatch does not run that handler. Mount the real view on the active turn.
   await activate(`button[data-conversation-id="${conversations[0].id}"]`)
   await wait(`document.querySelector('main.unified-conversation[data-conversation-id="${conversations[0].id}"]')`)
-  const animatedTitles = await evaluate(`Array.from(document.querySelectorAll('.sb-activity [data-activity-group="working"] .sb-sesstext')).filter(e => getComputedStyle(e).animationName === 'sb-activity-sweep').length`)
-  assert.ok(animatedTitles >= count, 'Activity sidebar must exercise the production sweep animation')
+  const animatedRows = await evaluate(`(() => {
+    const rows = Array.from(document.querySelectorAll('.sb-activity [data-activity-group="working"] .sb-sess-row'))
+    // A row only counts when a real run-effect element is actually running an
+    // infinite animation; DOM presence alone would pass on a frozen frame.
+    return rows.filter(row => row.getAnimations({ subtree: true }).some(animation =>
+      animation.playState === 'running' &&
+      animation.effect.getComputedTiming().endTime === Infinity &&
+      animation.effect.target?.matches?.('.sb-run-wave, .sb-run-dust'))).length
+  })()`)
+  assert.ok(animatedRows >= count, 'Activity sidebar must exercise the production run-effect animation')
   const demandAcceptance = await exerciseConcurrentDiffDemand({
     evaluate, activate, wait, conversations, cdp, mode: process.env.SCRY_CONCURRENT_DEMAND_UI
   })
@@ -172,7 +180,7 @@ try {
   await evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))')
   const settledAt = Date.now()
   result.ui.transcriptComplete = true
-  result.ui.animatedTitles = animatedTitles
+  result.ui.animatedRows = animatedRows
   if (demandAcceptance) {
     result.ui.demandAcceptance = { ...demandAcceptance, evidence: 'Production App, native trusted-hit switching and real Git; diagnostic activeRuns reads; not an end-to-end latency benchmark' }
     console.log('SCRY_DIFF_DEMAND_UI=' + JSON.stringify(result.ui.demandAcceptance))

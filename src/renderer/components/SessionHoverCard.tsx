@@ -4,6 +4,7 @@ import type { SessionMeta } from '../env'
 import { relTime } from '../format'
 import { Icon } from './primitives/Icon'
 import { usePresence } from '../hooks/usePresence'
+import { useEventCallback } from '../hooks/useEventCallback'
 import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { anchorInRoom } from '../hooks/overlay-room'
 import { MOTION } from '../motion'
@@ -40,13 +41,18 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
   const owner = useContext(HoverOwner)
   const id = useId()
   const anchor = useRef<HTMLButtonElement>(null)
-  const card = useRef<HTMLDivElement | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>()
   const frame = useRef<number>()
   const [visible, setOpen] = useState(false)
   const presence = usePresence({ onClose: () => setOpen(false), exitMs: MOTION.durationExitSm })
   const open = visible && owner !== null
   const position = useOverlayPosition({ open, anchor: anchor.current, chooseByRoom: true, arrow: true, capHeight: true })
+  // A fresh inline ref makes React detach and reattach the portal node on every row
+  // update, and each reattach resets floating-ui through refs.setFloating(null).
+  const setCard = useEventCallback((node: HTMLDivElement | null) => {
+    position.setFloating(node)
+    presence.ref(node)
+  })
   const clear = (): void => {
     clearTimeout(timer.current)
     if (frame.current !== undefined) cancelAnimationFrame(frame.current)
@@ -108,7 +114,7 @@ export function useSessionHoverCard(session: SessionMeta, cwd: string, projectNa
       onBlur: dismiss
     },
     tooltip: open ? createPortal(
-      <div id={id} ref={(node) => { card.current = node; position.setFloating(node); presence.ref(node) }} role="tooltip" className="session-hover-card"
+      <div id={id} ref={setCard} role="tooltip" className="session-hover-card"
         data-state={presence.state} data-placement={position.placement} style={position.floatingStyles}
         onMouseEnter={clear} onMouseLeave={dismiss}>
         <span className="session-hover-arrow" ref={position.setArrow} style={position.arrowStyles} aria-hidden="true" />

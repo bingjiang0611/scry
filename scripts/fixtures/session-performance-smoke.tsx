@@ -7,6 +7,7 @@ import { useChatNavigation } from '../../src/renderer/hooks/useChatNavigation'
 import { observeChatBottomLayout, scrollChatToBottomIfNeeded } from '../../src/renderer/chat-scroll'
 import type { Turn } from '../../src/renderer/format'
 import type { ProjectMeta } from '../../src/renderer/env'
+import type { BackgroundWork } from '../../src/shared/background-work'
 import '../../src/renderer/styles.css'
 import '../../src/renderer/motion.css'
 import '../../src/renderer/codex-alignment.css'
@@ -56,6 +57,7 @@ function Fixture() {
   const [historyLimit, setHistoryLimit] = useState(40)
   const [heavy, setHeavy] = useState(false)
   const [running, setRunning] = useState(false)
+  const [backgroundWaiting, setBackgroundWaiting] = useState(false)
   const [activeSessionId, setActiveSessionId] = useState('session-0')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -71,12 +73,18 @@ function Fixture() {
     setActiveSessionId(sessionId)
   })
   const runningRunIds = useMemo(() => new Set(running ? Array.from({ length: 8 }, (_, index) => `run-${index}`) : []), [running])
+  // One background run can block on a task while the rest keep moving; the row must
+  // switch to a waiting state and drop its run effects without leaving the list.
+  const backgroundWorkByRun = useMemo<Readonly<Record<string, BackgroundWork>>>(() => backgroundWaiting
+    ? { 'run-1': { providerId: 'pi', phase: 'waiting', quiet: false, coverage: 'partial', taskStop: 'unavailable', lastEventAt: Date.now(), tasks: [] } }
+    : {}, [backgroundWaiting])
   useEffect(() => observeChatBottomLayout(scrollRef.current!, () => followLatest.current), [])
   return <>
     <header style={{ height: 50, display: 'flex', gap: 12 }}>
       <button id="stream" onClick={() => setTick(value => value + 1)}>Stream {tick}</button>
       <button id="load-older" onClick={() => setHistoryLimit(value => Math.min(120, value + 40))}>Load older</button>
       <button id="running" onClick={() => setRunning(value => !value)}>Running</button>
+      <button id="background-wait" onClick={() => setBackgroundWaiting(value => !value)}>Background wait</button>
       <button id="jump" onClick={() => jump()}>Jump to prompt</button>
       <button id="jump-event" onClick={() => jump('tool-10')}>Jump to event</button>
       <button id="follow" onClick={() => { navigation.cancel(); followLatest.current = true; scrollChatToBottomIfNeeded(scrollRef.current, true) }}>Follow latest</button>
@@ -89,6 +97,7 @@ function Fixture() {
       <div style={{ width: 260, flexShrink: 0, display: 'flex' }}>
         <Sidebar projects={projects} activeCwd="/fixture" activeProviderId="pi" activeAgentProfileId="pi-fixture"
           activeSessionId={activeSessionId} runningRunIds={runningRunIds}
+          backgroundWorkByRun={backgroundWorkByRun}
           onNewChat={noop} onPick={onPick} onTogglePin={noop} onArchive={noop} onRenameSession={asyncNoop} />
       </div>
       <div className="body chat-body" style={{ height: 600, flex: 1, minWidth: 0 }}>

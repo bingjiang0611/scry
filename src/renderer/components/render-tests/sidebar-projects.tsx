@@ -219,7 +219,8 @@ describe('Sidebar 项目分组', () => {
     expect(html).toContain('aria-current="true"')
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-label="正在运行"')
-    expect(html.match(/class="sb-running"/g)).toHaveLength(1)
+    expect(html.match(/class="sb-run-fx"/g)).toHaveLength(1)
+    expect(html).not.toContain('class="sb-running"')
   })
 
   it('待回答会话用明确徽标替代运行转圈', () => {
