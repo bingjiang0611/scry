@@ -218,3 +218,9 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 - 基线：settled 中位/最差 119/146、118/158 ms；terminal 最差 99/128 ms
 - 提前发送：settled 中位/最差 125/152、118/147 ms；terminal 最差 125/115 ms
 - DOM mutations 反而由 12242/12608 增至 14002/14378；无稳定收益，源码与测试契约已恢复并重建。
+
+### 第 15 轮补充 3：soak 空闲采样选项与短空闲验证（2026-12-17）
+
+`scripts/performance-soak.mjs` 新增 `SCRY_SOAK_IDLE_MS` / `SCRY_SOAK_IDLE_SAMPLE_MS`：完成负载循环后继续空闲采样，只在报告里记录空闲阶段 TaskDuration、heap、DOM 节点与 listeners 差值；默认关闭，不改变原 soak 流程。
+
+用当前打包产物运行 `SCRY_SOAK_CYCLES=1 SCRY_SOAK_IDLE_MS=10000 SCRY_SOAK_IDLE_SAMPLE_MS=2000` 通过：空闲阶段约 10 s，5 个空闲样本，空闲 TaskDuration 42.4 ms，heap +0.53 MB，DOM 节点与 listeners 差值均为 0，`mainActiveRuns=0`。这是 10 秒级探针验证，不能替代 2 小时空闲验收；2 小时/8 小时与多模型、网络恢复、休眠唤醒仍未执行。
