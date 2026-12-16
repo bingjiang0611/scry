@@ -142,16 +142,17 @@ class TextWidgetBoard {
   set(key: string, lines: readonly string[], placement: 'aboveEditor' | 'belowEditor', at: number): boolean {
     const previous = this.#widgets.get(key)
     const last = this.#lastAt.get(key)
-    // Display-only coalescing: a burst updates the same card instead of appending duplicates.
-    // Approval, terminal and delivery frames are not widgets and are not rate-limited here.
-    if (last !== undefined && at - last < MIN_WIDGET_INTERVAL_MS && previous) return false
+    // Clearing is a terminal display action. It must never be swallowed by the burst throttle.
     if (lines.length === 0) {
       if (!previous) return false
-      this.#bytes -= previous.lines.reduce((total, line) => total + Buffer.byteLength(line, 'utf8'), 0)
-      this.#widgets.delete(key)
+      this.#lastAt.delete(key)
+      this.#remove(key)
       this.revision += 1
       return true
     }
+    // Display-only coalescing: a burst updates the same card instead of appending duplicates.
+    // Approval, terminal and delivery frames are not widgets and are not rate-limited here.
+    if (last !== undefined && at - last < MIN_WIDGET_INTERVAL_MS && previous) return false
     const boundedLines = lines.slice(0, MAX_TEXT_WIDGET_LINES).map((line) => text(line, 2_000))
     const boundedBytes = boundedLines.reduce((total, line) => total + Buffer.byteLength(line, 'utf8'), 0)
     if (boundedBytes > MAX_TEXT_WIDGET_BYTES) return false
@@ -204,6 +205,7 @@ export class PiSessionObserver {
   #capabilities: PiBridgeCapabilities = NO_PI_BRIDGE_CAPABILITIES
   #bindings: PiSessionBindings | undefined
   #settled = false
+  #retainControl = false
   #trackedAtSettle: string[] | undefined
   #wakeReported = false
   #wokenDeliveries = new Set<string>()
@@ -245,6 +247,7 @@ export class PiSessionObserver {
     this.#bridge?.bindSession(bindings.sessionId || undefined)
     this.publish()
     bindings.onTasks?.(this.backgroundWork())
+    if (this.#capabilities.snapshot) void this.resync(true)
   }
 
   /** Attach the bridge channel once per process. A later reload replaces it by instance id. */
@@ -252,10 +255,9 @@ export class PiSessionObserver {
     this.#bridge = channel
     channel.handoff({
       onInstance: (_instanceId, capabilities) => {
-        const gainedSnapshot = !this.#capabilities.snapshot && capabilities.snapshot
         this.#capabilities = capabilities
         this.publish()
-        if (gainedSnapshot) void this.resync()
+        if (capabilities.snapshot) void this.resync(true)
       },
       onGap: () => { void this.resync() },
       onFrame: (frame) => {
@@ -287,9 +289,9 @@ export class PiSessionObserver {
   }
 
   /** The Bridge snapshot is the authoritative read once a capability exists; failures stay unknown. */
-  private async resync(): Promise<void> {
+  private async resync(force = false): Promise<void> {
     if (!this.#bridge || !this.#bindings || !this.#capabilities.snapshot) return
-    if (this.#now() - this.#lastSnapshotRequest < 1_000) return
+    if (!force && this.#now() - this.#lastSnapshotRequest < 1_000) return
     this.#lastSnapshotRequest = this.#now()
     const reply = await this.#bridge.request('readTasks', {})
     if (!reply.ok || this.#disposed) return
@@ -335,11 +337,17 @@ export class PiSessionObserver {
         this.observeAsyncWidget(event, at)
         return 'private'
       }
+      // Other reserved extension keys are private evidence. They must not become a generic
+      // widget, a log line, history or a remote projection.
+      if (key === 'subagent-inspect') return 'private'
       if (key) {
         const lines = Array.isArray(event.widgetLines)
           ? event.widgetLines.filter((line): line is string => typeof line === 'string') : []
         const placement = event.widgetPlacement === 'belowEditor' ? 'belowEditor' : 'aboveEditor'
-        if (this.#widgets.set(key, lines, placement, at)) this.publish()
+        if (this.#widgets.set(key, lines, placement, at)) {
+          this.publish()
+          this.#bindings?.onTasks?.(this.backgroundWork())
+        }
         return 'private'
       }
       return 'public'
@@ -347,6 +355,7 @@ export class PiSessionObserver {
     if (event.type === 'extension_ui_request' && event.method === 'setStatus') {
       const key = typeof event.statusKey === 'string' ? event.statusKey : ''
       if (!key) return 'public'
+      if (key === 'scry.pi.bridge.v1') return 'private'
       const value = typeof event.statusText === 'string'
         ? text(event.statusText, MAX_STATUS_TEXT)
         : typeof event.text === 'string' ? text(event.text, MAX_STATUS_TEXT) : ''
@@ -360,6 +369,7 @@ export class PiSessionObserver {
         this.#statuses.set(key, { text: value, revision: ++this.#statusRevision })
       }
       this.publish()
+      this.#bindings?.onTasks?.(this.backgroundWork())
       // Status text stays visible to the existing run handler for now; it is also projected into
       // the bounded status area instead of being lost. Private is reserved for the Bridge frame.
       return 'public'
@@ -491,11 +501,10 @@ export class PiSessionObserver {
     }
     for (const { delivery, taskIds } of chosen.values()) {
       if (this.#wokenDeliveries.has(delivery.deliveryId)) continue
-      // A pending host batch has no receipt yet; native/intercom/none already route the result.
-      if (delivery.owner !== 'host' || delivery.phase !== 'accepted') {
-        this.#wokenDeliveries.add(delivery.deliveryId)
-        continue
-      }
+      // The host path requires explicit negotiation. Rotom PR #5 only advertises
+      // resultDelivery; its owner is native/intercom/none, so the host never wakes.
+      if (delivery.owner !== 'host' || delivery.phase !== 'accepted') continue
+      if (this.#capabilities.hostDelivery !== true) continue
       this.#wokenDeliveries.add(delivery.deliveryId)
       bindings.onWake({ taskIds, reason: 'terminal' })
     }
@@ -511,10 +520,31 @@ export class PiSessionObserver {
 
   /** Existing per-run card and trace archive; one projection, driven by the same state. */
   backgroundWork(at = this.#now()): BackgroundWork {
-    const work = this.tasks.backgroundWork(at, this.#settled ? 'waiting' : 'working')
+    const work = this.projectedWork(at)
     // Once this run returned, its control handle is not a live authority; the host must not
     // advertise a stop it cannot deliver.
-    return this.#settled ? { ...work, taskStop: 'unavailable' } : work
+    return this.#settled && !this.#retainControl ? { ...work, taskStop: 'unavailable' } : work
+  }
+
+  private projectedWork(at: number): BackgroundWork {
+    const base = this.tasks.backgroundWork(at, this.#settled ? 'waiting' : 'working')
+    const statuses = [...this.#statuses.entries()]
+      .sort((left, right) => left[1].revision - right[1].revision)
+      .map(([key, value]) => ({ key, text: value.text }))
+    const widgets = this.#widgets.entries().map(([key, widget]) => ({
+      key, lines: [...widget.lines], placement: widget.placement
+    }))
+    return statuses.length || widgets.length ? { ...base, ui: { statuses, widgets } } : base
+  }
+
+  /** The kept process still owns the child work, so its controls remain deliverable. */
+  retainBackgroundControl(): void {
+    this.#retainControl = true
+  }
+
+  /** Session-level projection: a kept process keeps its per-task controls after the run settles. */
+  sessionWork(at = this.#now()): BackgroundWork {
+    return this.projectedWork(at)
   }
 
   /** `probeIdle` answers only through a verified bridge; absence is a distinct, visible state. */
@@ -533,13 +563,16 @@ export class PiSessionObserver {
   }
 
   /** Read-only detail. The handle is re-resolved here; the host re-authorizes before calling. */
-  async inspect(runId: string, options: { childId?: string; lines?: number } = {}): Promise<{ ok: true; data: unknown } | { ok: false; code: string; message: string }> {
-    const task = this.tasks.task(runId)
+  async inspect(runId: string, options: { attemptId?: string; childId?: string; lines?: number } = {}): Promise<{ ok: true; data: unknown } | { ok: false; code: string; message: string }> {
+    const task = this.tasks.task(runId, options.attemptId)
     if (!task || !task.canInspect) return { ok: false, code: 'unavailable', message: '该任务没有可读详情能力。' }
+    if (options.childId !== undefined && task.childId !== options.childId) {
+      return { ok: false, code: 'stale', message: '该子节点已被替换，请重新读取任务。' }
+    }
     if (!this.#bridge) return { ok: false, code: 'disabled', message: 'Bridge 未启用，详情不可用。' }
     const reply = await this.#bridge.request('inspect', {
       id: task.runId,
-      ...(options.childId ? { childId: options.childId } : {}),
+      ...(task.childId ? { childId: task.childId } : {}),
       ...(options.lines ? { lines: Math.min(400, Math.max(1, Math.trunc(options.lines))) } : {})
     })
     if (!reply.ok) return { ok: false, code: reply.error.code, message: reply.error.message }
@@ -547,8 +580,8 @@ export class PiSessionObserver {
   }
 
   /** Stop exactly one confirmed top-level async task. Workflow and child stops are out of scope. */
-  async stop(runId: string): Promise<{ status: 'requested' | 'unavailable' | 'rejected' | 'unknown'; message: string }> {
-    const task = this.tasks.task(runId)
+  async stop(runId: string, options: { attemptId?: string } = {}): Promise<{ status: 'requested' | 'unavailable' | 'rejected' | 'unknown'; message: string }> {
+    const task = this.tasks.task(runId, options.attemptId)
     if (!task) return { status: 'rejected', message: '不是当前会话中可停止的任务。' }
     if (task.parentId || task.kind === 'workflow' || task.kind === 'step' || task.childId !== undefined) {
       return { status: 'unavailable', message: '首版只支持停止顶层子 Agent 任务。' }

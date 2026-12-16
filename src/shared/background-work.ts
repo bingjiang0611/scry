@@ -1,5 +1,8 @@
 export interface BackgroundTask {
   taskId: string
+  attemptId?: string
+  childId?: string
+  parentId?: string
   toolUseId: string
   tool: 'Bash' | 'Agent'
   description: string
@@ -11,6 +14,15 @@ export interface BackgroundTask {
   canInspect?: boolean
 }
 
+export function backgroundTaskKey(task: BackgroundTask): string {
+  return task.attemptId ? `${task.taskId}\u0000${task.attemptId}` : task.taskId
+}
+
+export interface BackgroundExtensionUi {
+  statuses: Array<{ key: string; text: string }>
+  widgets: Array<{ key: string; lines: string[]; placement: 'aboveEditor' | 'belowEditor' }>
+}
+
 export interface BackgroundWork {
   providerId: 'qoder' | 'pi'
   phase: 'working' | 'waiting' | 'inactive'
@@ -20,6 +32,12 @@ export interface BackgroundWork {
   tasks: BackgroundTask[]
   coverage: 'partial'
   taskStop: 'available' | 'unavailable'
+  /** Generic Pi extension status/widget output, bounded and display-only. */
+  ui?: BackgroundExtensionUi
+  /** Authorized session identity for controls that outlive the launching run. */
+  sessionId?: string
+  agentProfileId?: string
+  cwd?: string
 }
 
 export type BackgroundTaskStopResult = {
@@ -42,6 +60,8 @@ export function latestBackgroundWork(items: readonly { backgroundWork?: Backgrou
 export type BackgroundTaskInspectRequest = {
   runId: string
   taskId: string
+  attemptId?: string
+  childId?: string
   lines?: number
 }
 

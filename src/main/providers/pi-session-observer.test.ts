@@ -3,6 +3,9 @@ import { PiSessionObserver, type PiWakeDecision } from './pi-session-observer'
 import type { TraceEvent } from '../../shared/trace'
 
 const PREFIX = 'PI_SUBAGENT_ASYNC_JSON:'
+const HOST_CAPS = {
+  snapshot: false, inspect: false, resultDelivery: true, stop: false, status: false, liveness: true, hostDelivery: true
+}
 
 function widget(runs: Array<{ id: string; state: string; kind?: string }>, generatedAt = 1, omittedRuns = 0) {
   return {
@@ -71,14 +74,16 @@ describe('Pi session observer', () => {
       const wakes: PiWakeDecision[] = []
       const observer = new PiSessionObserver({ now: () => 100 })
       let frame: ((value: unknown) => void) | undefined
+      let hooks: { onFrame: (value: unknown) => void; onInstance: (id: string, caps: typeof HOST_CAPS) => void } | undefined
       observer.attachBridge({
-        handoff: (hooks: { onFrame: (value: unknown) => void }) => { frame = hooks.onFrame },
-        bindSession() {}, accept() { return false }
+        handoff: (value: typeof hooks) => { hooks = value; frame = value?.onFrame },
+        bindSession() {}, accept() { return false },
+        request: async () => ({ ok: false, error: { code: 'disabled', message: 'test bridge has no reader' } })
       } as never)
       observer.bind({ sessionId: 'native-s', runId: 'run-1', onWake: (wake) => wakes.push(wake) })
       observer.observe(widget([{ id: 'a', state: 'running' }], 1))
       observer.observe({ type: 'agent_settled' })
-      return { observer, wakes, deliver: (delivery: Record<string, unknown>) => frame!({ type: 'delivery', delivery }) }
+      return { observer, wakes, negotiate: () => hooks?.onInstance('instance', HOST_CAPS), deliver: (delivery: Record<string, unknown>) => frame!({ type: 'delivery', delivery }) }
     }
     for (const owner of ['native', 'intercom', 'none'] as const) {
       const current = harness()
@@ -90,12 +95,18 @@ describe('Pi session observer', () => {
       expect(current.wakes).toEqual([])
     }
     const pending = harness()
+    pending.negotiate()
     pending.deliver({
       sessionId: 'native-s', deliveryId: 'd-pending', members: [{ runId: 'a', attemptId: 'attempt-a' }],
       owner: 'host', phase: 'pending', revision: 1
     })
     pending.observer.observe(widget([{ id: 'a', state: 'complete' }], 2))
     expect(pending.wakes).toEqual([])
+    pending.deliver({
+      sessionId: 'native-s', deliveryId: 'd-pending', members: [{ runId: 'a', attemptId: 'attempt-a' }],
+      owner: 'host', phase: 'accepted', revision: 2, receiptId: 'r-1'
+    })
+    expect(pending.wakes).toEqual([{ taskIds: ['a'], reason: 'terminal' }])
 
     const host = harness()
     host.deliver({
@@ -107,7 +118,21 @@ describe('Pi session observer', () => {
       sessionId: 'native-s', deliveryId: 'd-host', members: [{ runId: 'a', attemptId: 'attempt-a' }],
       owner: 'host', phase: 'accepted', revision: 3
     })
-    expect(host.wakes).toEqual([{ taskIds: ['a'], reason: 'terminal' }])
+    // A bridge alone is not host-delivery negotiation: no wake, and no consumed delivery.
+    expect(host.wakes).toEqual([])
+
+    const negotiated = harness()
+    negotiated.negotiate()
+    negotiated.deliver({
+      sessionId: 'native-s', deliveryId: 'd-host', members: [{ runId: 'a', attemptId: 'attempt-a' }],
+      owner: 'host', phase: 'accepted', revision: 2, receiptId: 'r-1'
+    })
+    negotiated.observer.observe(widget([{ id: 'a', state: 'complete' }], 2))
+    negotiated.deliver({
+      sessionId: 'native-s', deliveryId: 'd-host', members: [{ runId: 'a', attemptId: 'attempt-a' }],
+      owner: 'host', phase: 'accepted', revision: 3
+    })
+    expect(negotiated.wakes).toEqual([{ taskIds: ['a'], reason: 'terminal' }])
   })
 
   it('streams tool progress in place, bounded and tied to the tool call', () => {

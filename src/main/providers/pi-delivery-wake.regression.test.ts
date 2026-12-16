@@ -70,19 +70,46 @@ describe('Rotom delivery ledger replay', () => {
     expect(observer.tasks.snapshot().deliveries).toMatchObject([{ phase: 'accepted', sourceRevision: 2 }])
   })
 
-  it('host accepted wakes once; a duplicate frame does not repeat it', () => {
+  it('host accepted without negotiated hostDelivery does not wake', () => {
     const wakes: unknown[] = []
     const observer = new PiSessionObserver({ now: () => 100 })
     let frame: ((value: unknown) => void) | undefined
     observer.attachBridge({
       handoff: (hooks: { onFrame: (value: unknown) => void }) => { frame = hooks.onFrame },
-      bindSession() {}, accept() { return false }
+      bindSession() {}, accept() { return false },
+      request: async () => ({ ok: false, error: { code: 'disabled', message: 'test bridge has no reader' } })
     } as never)
     observer.bind({ sessionId: accepted.sessionId, onWake: (wake) => wakes.push(wake) })
     observer.observe(widget([{ id: 'run-a', state: 'running' }], 1))
     observer.observe({ type: 'agent_settled' })
     frame!({ type: 'delivery', delivery: { ...accepted, owner: 'host' } })
     observer.observe(widget([{ id: 'run-a', state: 'complete' }], 2))
+    expect(wakes).toEqual([])
+  })
+
+  it('negotiated host accepted wakes once; pending is not consumed before acceptance', () => {
+    const wakes: unknown[] = []
+    const observer = new PiSessionObserver({ now: () => 100 })
+    let frame: ((value: unknown) => void) | undefined
+    let hooks: { onInstance: (id: string, caps: Record<string, unknown>) => void } | undefined
+    observer.attachBridge({
+      handoff: (value: typeof hooks) => {
+        hooks = value
+        frame = (value as { onFrame?: (value: unknown) => void } | undefined)?.onFrame
+      },
+      bindSession() {}, accept() { return false },
+      request: async () => ({ ok: false, error: { code: 'disabled', message: 'test bridge has no reader' } })
+    } as never)
+    observer.bind({ sessionId: accepted.sessionId, onWake: (wake) => wakes.push(wake) })
+    observer.observe(widget([{ id: 'run-a', state: 'running' }], 1))
+    observer.observe({ type: 'agent_settled' })
+    hooks?.onInstance('instance', {
+      snapshot: false, inspect: false, resultDelivery: true, stop: false, status: false, liveness: true, hostDelivery: true
+    })
+    frame!({ type: 'delivery', delivery: { ...accepted, owner: 'host', phase: 'pending', revision: 1, receiptId: undefined, nativeTurnId: undefined } })
+    observer.observe(widget([{ id: 'run-a', state: 'complete' }], 2))
+    expect(wakes).toEqual([])
+    frame!({ type: 'delivery', delivery: { ...accepted, owner: 'host' } })
     frame!({ type: 'delivery', delivery: { ...accepted, owner: 'host', revision: 3 } })
     expect(wakes).toEqual([{ taskIds: ['run-a'], reason: 'terminal' }])
   })

@@ -120,8 +120,10 @@ it('keeps quiet warnings and unconfirmed stop evidence visible without claiming 
   expect(html).toContain('disabled=""')
 })
 
-it('does not render live task cards or controls for an inactive snapshot', () => {
-  expect(renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={{ ...work, phase: 'inactive' }} />)).toBe('')
+it('keeps inactive task evidence visible without inventing a live control', () => {
+  const html = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={{ ...work, phase: 'inactive', taskStop: 'unavailable' }} />)
+  expect(html).toContain('append journal')
+  expect(html).not.toContain('background-work-stop')
 })
 
 it('keeps an unassociated wait honest without inventing task details or controls', () => {

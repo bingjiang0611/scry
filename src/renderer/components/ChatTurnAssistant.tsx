@@ -58,7 +58,11 @@ function AssistantTurnImpl({
   const projectionCache = useRef<TurnStreamProjectionCache>()
   if (!projectionCache.current) projectionCache.current = new TurnStreamProjectionCache()
   const finalizing = !turn.done && !turn.error && providerHasEnded(turn.items)
-  const backgroundWork = !turn.done && !turn.error && !finalizing ? latestBackgroundWork(turn.items) : undefined
+  const latestWork = latestBackgroundWork(turn.items)
+  // A kept Pi process still owns child work after the main answer. Keep its card visible
+  // while the task list is non-empty instead of deleting it with the run indicator.
+  const backgroundWork = !turn.error && !finalizing && (!turn.done || (latestWork?.providerId === 'pi' && (latestWork.tasks.length ?? 0) > 0))
+    ? latestWork : undefined
   const backgroundStatus = backgroundWorkStatus(backgroundWork)
   const terminal = turn.done || !!turn.error || finalizing || backgroundStatus?.waiting === true
   const projection = projectionCache.current.project(turn.items)

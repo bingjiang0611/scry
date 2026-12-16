@@ -271,8 +271,8 @@ const api = {
   answerQuestion: (response: AgentQuestionResponse): Promise<boolean> => ipcRenderer.invoke('agent:answerQuestion', response),
   stop: (runId: string): Promise<boolean> => ipcRenderer.invoke('agent:stop', runId),
   steer: (request: AgentSteerRequest): Promise<AgentSteerResult> => ipcRenderer.invoke('agent:steer', request),
-  stopBackgroundTask: (request: { runId: string; taskId: string }): Promise<BackgroundTaskStopResult> => ipcRenderer.invoke('agent:stopBackgroundTask', request),
-  inspectBackgroundTask: (request: { runId: string; taskId: string; lines?: number }): Promise<BackgroundTaskInspectResult> => ipcRenderer.invoke('agent:inspectBackgroundTask', request),
+  stopBackgroundTask: (request: { runId: string; taskId: string; attemptId?: string; childId?: string; providerId?: 'pi' | 'qoder'; sessionId?: string; agentProfileId?: string; cwd?: string }): Promise<BackgroundTaskStopResult> => ipcRenderer.invoke('agent:stopBackgroundTask', request),
+  inspectBackgroundTask: (request: { runId: string; taskId: string; attemptId?: string; childId?: string; lines?: number; providerId?: 'pi' | 'qoder'; sessionId?: string; agentProfileId?: string; cwd?: string }): Promise<BackgroundTaskInspectResult> => ipcRenderer.invoke('agent:inspectBackgroundTask', request),
   ...eventApi,
   editorList: (id: string): Promise<EditorArtifact[]> => ipcRenderer.invoke('editor:list', id),
   editorCreate: (id: string, kind: EditorKind, title: string): Promise<EditorArtifact> =>

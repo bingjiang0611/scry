@@ -193,10 +193,10 @@ export function createPiAdapter(options: {
         steer: (input) => state.steer?.(input) ?? Promise.resolve({
           status: 'unavailable', message: 'Pi native run 尚未准备好'
         }),
-        stopBackgroundTask: (taskId: string) => state.rpc?.observer.stop(taskId) ?? Promise.resolve({
+        stopBackgroundTask: (taskId: string, options?: { attemptId?: string; childId?: string }) => state.rpc?.observer.stop(taskId, options) ?? Promise.resolve({
           status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法停止后台任务。'
         }),
-        inspectBackgroundTask: async (taskId: string, options?: { lines?: number }) => {
+        inspectBackgroundTask: async (taskId: string, options?: { attemptId?: string; childId?: string; lines?: number }) => {
           const rpc = state.rpc
           if (!rpc) return { status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法读取任务详情。' }
           const reply = await rpc.observer.inspect(taskId, options)
@@ -235,6 +235,34 @@ export function createPiAdapter(options: {
           return enrichPiHistory(turns, piModelContextWindows(probe.models))
         } catch {
           return turns
+        }
+      }
+    },
+    backgroundSession: {
+      async read(context) {
+        return rotomPool.sessionObserver(context)?.sessionWork()
+      },
+      async stop(context, task) {
+        const observer = rotomPool.sessionObserver(context)
+        if (!observer) return { status: 'unavailable', message: 'Pi 会话已回收，不能停止该后台任务。' }
+        return observer.stop(task.taskId, {
+          ...(task.attemptId ? { attemptId: task.attemptId } : {})
+        })
+      },
+      async inspect(context, task) {
+        const observer = rotomPool.sessionObserver(context)
+        if (!observer) return { status: 'unavailable', message: 'Pi 会话已回收，不能读取该后台任务。' }
+        const reply = await observer.inspect(task.taskId, {
+          ...(task.attemptId ? { attemptId: task.attemptId } : {}),
+          ...(task.childId ? { childId: task.childId } : {}),
+          ...(task.lines ? { lines: task.lines } : {})
+        })
+        if (!reply.ok) return { status: reply.code === 'not_found' || reply.code === 'unavailable' ? 'unavailable' : 'rejected', message: reply.message }
+        const data = reply.data as { text?: unknown; truncated?: unknown } | undefined
+        return {
+          status: 'ok',
+          text: typeof data?.text === 'string' ? data.text : JSON.stringify(reply.data),
+          truncated: data?.truncated === true
         }
       }
     },

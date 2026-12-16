@@ -128,6 +128,14 @@ export async function runPiAgent(
   let nativeIdle = false
   /** C3: the run settled at the answer; the kept process still reports a child. */
   let backgroundPendingAtSettle = false
+  const syncBackground = (sessionId: string): void => {
+    if (!sessionId || !rotomPool) return
+    const taskIds = [
+      ...rpc.observer.tasks.activeTasks().map((task) => task.attemptId),
+      ...rpc.observer.tasks.pendingDeliveries().map((delivery) => `delivery:${delivery.deliveryId}`)
+    ]
+    rotomPool.syncBackgroundTasks(profile, request.cwd, sessionId, continuationKey, taskIds)
+  }
   const bindObserverSession = (sessionId: string): void => {
     if (!sessionId) return
     bridgeChannel?.bindSession(sessionId)
@@ -135,10 +143,15 @@ export async function runPiAgent(
       sessionId,
       runId: request.runId,
       emit: (event) => request.emit(event),
-      onTasks: (work) => emitBackground(work),
+      onTasks: (work) => {
+        emitBackground(work)
+        // Native/intercom/none results never call onWake, so the pin must follow every task
+        // and delivery change instead of waiting for a host wake.
+        syncBackground(sessionId)
+      },
       onWake: (wake) => {
         // The result batch was reported on this process. The session no longer owes those tasks.
-        rotomPool?.noteBackgroundTasks(sessionId, [])
+        syncBackground(sessionId)
         request.onBackgroundWake?.({ taskIds: wake.taskIds, reason: wake.reason, sessionId, cwd: request.cwd })
       }
     })
@@ -171,7 +184,12 @@ export async function runPiAgent(
     // recording it would overwrite `provider_returned` with stale cleanup state.
     if (!runFinalized) diagnose()
     request.emit(piEvent(request.runId, {
-      kind: 'harness', stage: 'runtime:background_work', backgroundWork: work,
+      kind: 'harness', stage: 'runtime:background_work', backgroundWork: {
+        ...work,
+        ...(state.sessionId ? { sessionId: state.sessionId } : {}),
+        agentProfileId: profile.id,
+        ...(request.cwd ? { cwd: request.cwd } : {})
+      },
       runtimeMetadata: { source: 'pi_subagents_async_status_v1' }
     }))
   }
@@ -391,14 +409,16 @@ export async function runPiAgent(
     abortController.abort()
     // C3: an answer that settled while the Provider still reported a child keeps the process instead of
     // holding the run open.
-    const pendingTaskIds = rpc.observer.tasks.taskIds
-    const watchBackground = (backgroundPendingAtSettle || pendingTaskIds.length > 0) && !state.stopped && rpc.reusable()
+    const backgroundTaskIds = [
+      ...rpc.observer.tasks.activeTasks().map((task) => task.attemptId),
+      ...rpc.observer.tasks.pendingDeliveries().map((delivery) => `delivery:${delivery.deliveryId}`)
+    ]
+    const watchBackground = (backgroundPendingAtSettle || backgroundTaskIds.length > 0) && !state.stopped && rpc.reusable()
     if ((retainRpc || watchBackground) && state.sessionId && rotomPool) {
       rotomPool.keep(profile, request.cwd, state.sessionId, rpc, launchEnv, continuationKey, bridgeFingerprint)
-      if (watchBackground) {
-        // G5: the watcher lives in the kept process; a release would lose those tasks silently.
-        rotomPool.noteBackgroundTasks(state.sessionId, pendingTaskIds)
-      }
+      if (watchBackground) rpc.observer.retainBackgroundControl()
+      syncBackground(state.sessionId)
+      if (watchBackground) emitBackground(rpc.observer.sessionWork())
     } else {
       // Nothing keeps the process, so nothing can report the child: the host is not told of a wake.
       await rpc.close()

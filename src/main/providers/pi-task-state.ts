@@ -694,10 +694,15 @@ export class PiTaskState {
       canStop ||= task.canStop
       tasks.push({
         taskId: task.runId,
+        attemptId: task.attemptId,
+        ...(task.childId ? { childId: task.childId } : {}),
+        ...(task.parentId ? { parentId: task.parentId } : {}),
         toolUseId: task.toolCallId ?? task.runId,
         tool: 'Agent',
         description: task.label,
         observedAt: task.observedAt,
+        canInspect: task.canInspect,
+        canStop: task.canStop,
         ...(task.kind === 'unknown' ? {} : { kind: task.kind }),
         ...(task.evidence === 'unconfirmed' || task.evidence === 'lost' || task.state === 'unknown'
           ? { status: 'unconfirmed' as const } : {})

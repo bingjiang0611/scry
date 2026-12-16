@@ -170,7 +170,7 @@ export default function (pi) {
   let ui = undefined
   let sessionId = undefined
   let sessionFile = undefined
-  let capabilities = { snapshot: false, inspect: false, resultDelivery: false, stop: false, status: false, methods: [] }
+  let capabilities = { snapshot: false, inspect: false, resultDelivery: false, stop: false, status: false, hostDelivery: false, liveness: Boolean(registry), methods: [] }
   let watcher
   let closed = false
   let scanTimer
@@ -230,6 +230,8 @@ export default function (pi) {
       // `stop` is already a v1 method; per-task canStop still gates it in the host.
       stop: advertised.stop === true,
       status: advertised.status === true,
+      hostDelivery: advertised.hostDelivery === true,
+      liveness: Boolean(registry),
       methods: Array.isArray(data.methods) ? data.methods.filter((method) => typeof method === 'string').slice(0, 32) : []
     }
   }

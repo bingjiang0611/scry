@@ -27,6 +27,7 @@ export interface PiBridgeCapabilities {
   stop: boolean
   status: boolean
   liveness: boolean
+  hostDelivery?: boolean
 }
 
 export const NO_PI_BRIDGE_CAPABILITIES: PiBridgeCapabilities = Object.freeze({
@@ -64,13 +65,15 @@ function isCapabilities(value: unknown): PiBridgeCapabilities | undefined {
   const flag = (key: string): boolean => raw[key] === true
   return {
     snapshot: flag('snapshot'), inspect: flag('inspect'), resultDelivery: flag('resultDelivery'),
-    stop: flag('stop'), status: flag('status'), liveness: flag('liveness')
+    stop: flag('stop'), status: flag('status'), liveness: flag('liveness'),
+    ...(flag('hostDelivery') ? { hostDelivery: true } : {})
   }
 }
 
 function sameCapabilities(a: PiBridgeCapabilities, b: PiBridgeCapabilities): boolean {
   return a.snapshot === b.snapshot && a.inspect === b.inspect && a.resultDelivery === b.resultDelivery &&
-    a.stop === b.stop && a.status === b.status && a.liveness === b.liveness
+    a.stop === b.stop && a.status === b.status && a.liveness === b.liveness &&
+    a.hostDelivery === b.hostDelivery
 }
 
 /** Strict framing: unknown versions, replayed sequences and other sessions are ignored. */

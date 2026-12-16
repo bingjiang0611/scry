@@ -348,6 +348,18 @@ export class RotomRpcPool {
     void this.registry.settle(entry, { reusable: true })
   }
 
+  /** A kept process is still addressable by its native session after the launching run returned. */
+  sessionObserver(context: ProviderContext): PiSessionObserver | undefined {
+    const matches = this.entriesFor(context)
+    return matches.length === 1 ? matches[0]!.value.rpc.observer : undefined
+  }
+
+  /** Exact-entry background sync: no scan by sessionId, so a reused profile cannot keep another entry pinned. */
+  syncBackgroundTasks(profile: PiAgentProfile, cwd: string | undefined, sessionId: string, continuationKey: string | undefined, taskIds: readonly string[]): void {
+    const entry = this.registry.get(this.key(profile, cwd, sessionId, continuationKey))
+    if (entry) this.registry.noteBackgroundTasks(entry, taskIds, { endsWithProcess: true })
+  }
+
   /**
    * G5: the child tasks this kept process still owes. The work ends with the process, so a release
    * while it owes them loses them; the note names them for the conversation that was waiting.

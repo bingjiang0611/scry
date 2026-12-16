@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import type { RefObject } from 'react'
+import type { BackgroundExtensionUi } from '@shared/background-work'
 import type { ChatViewProps } from './types'
 import { WorkdirPicker } from '../WorkdirPicker'
 import { Icon } from '../primitives/Icon'
@@ -48,6 +49,7 @@ type ComposerInputProps = Pick<ChatViewProps,
   showWorkdirPicker: boolean
   stopStatus: ReturnType<typeof import('../../run-stop-status').runStopStatus>
   backgroundStatus?: ReturnType<typeof import('../../background-work-status').backgroundWorkStatus>
+  extensionUi?: BackgroundExtensionUi
   runStartedAt: number
   editingQueuedIndex: number
   /** The hint for the entry being edited; it names whichever queue owns that entry. */
@@ -99,6 +101,7 @@ export function ComposerInput({
   sessionLoading,
   stopStatus,
   backgroundStatus,
+  extensionUi,
   runStartedAt,
   editingQueuedIndex,
   editingHint,
@@ -170,6 +173,10 @@ export function ComposerInput({
               <i className="run-status-dot" aria-hidden="true" />
               <b>{backgroundStatus?.label ?? stopStatus.label}</b>
               <span className="run-status-hint">{backgroundStatus?.hint ?? stopStatus.hint}</span>
+              {extensionUi && (extensionUi.statuses.length > 0 || extensionUi.widgets.length > 0) &&
+                <span className="run-status-extension">
+                  {[...extensionUi.statuses.map((status) => status.text), ...extensionUi.widgets.flatMap((widget) => widget.lines)].join(' · ')}
+                </span>}
             </span>
             <span className="run-status-meta">
               {traceHealth?.degraded && (
