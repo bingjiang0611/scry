@@ -182,3 +182,21 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 - 仍未覆盖 2 小时空闲、8 小时连续、多模型并行、网络中断恢复、系统休眠唤醒；`notExercised` 仍包含 compose/terminal/remote 等路径（打包 smoke 已另行覆盖部分 terminal/remote 权限与 IPC）。
 
 当前 HEAD 复测（loadavg 8.0–8.2）：`session-switch-draft-bench --scenario switch` p50 30.0 ms、p95 41.7 ms、max 50.6 ms（目标 40/25 的首阶段中位达标，最差未达标）；`longterm` 总耗时 423 ms、最差单页 180 ms（目标 ≤400 ms 未稳定达到）。
+
+### 第 15 轮补充 2：低负载窗口复测（2026-12-17，loadavg 5.4–6.3）
+
+`b4s-startup-timing.mjs --samples 4`（timing-run 高负载标记 `highLoad: false`，loadBefore 5.41 / loadAfter 5.73）：
+
+| 指标 | daemon-cold P50 / P95 / max | daemon-running P50 / P95 / max |
+|---|---:|---:|
+| navigationStart | 255.9 / 273.0 / 273.0 ms | 245.0 / 247.3 / 247.3 ms |
+| readyAfterNavigation | 527.7 / 532.0 / 532.0 ms | 133.3 / 138.3 / 138.3 ms |
+| runSurfaceReady | 783.6 / 805.0 / 805.0 ms | 373.5 / 383.3 / 383.3 ms |
+
+冷启动 P50 783.6 ms 已低于 800 ms 第一阶段目标；P95/max 805.0 ms 仍高约 5 ms；理想 500 ms 未达到。
+
+同一窗口复测：
+- `session-switch-draft-bench --scenario switch`：p50 26.7 ms、p95 35.5 ms、max 38.2 ms，30 次全部完成；第一阶段目标 ≤40 ms 达标，理想 25 ms 接近但未达到。
+- `longterm`：scrolledBackMs 404 ms（4 批，最差单页 178 ms，0 failure）；距离 ≤400 ms 第一阶段目标仅差 4 ms，高负载下曾为 423 ms，尚未稳定达标。
+- `performance-native.mjs markdown`：open `medianFirstContentMs` 57.5 ms、`medianNativeOpenMs` 68.0 ms（分别对应首内容可见与原生列表可交互口径；需按验收口径确认，长对话 60/40 ms 目标尚未完整证明）。
+- 停止同轮复测（loadavg 6.28）：settled 中位 166 ms、最差 219 ms，机器波动使停止最差仍未达标。
