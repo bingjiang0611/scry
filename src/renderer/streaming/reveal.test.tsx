@@ -35,6 +35,28 @@ describe('streamed markdown reveal', () => {
     expect(html).toContain('data-real')
   })
 
+  it('decodes only the last seven letters of the tail cell', () => {
+    const source = '| name | value |\n| --- | --- |\n| alpha | 0123456789abcdef |'
+    const html = renderToStaticMarkup(
+      <Markdown streaming reveal={{ kind: 'word', effect: 'blur', animateFrom: 0 }}>{source}</Markdown>
+    )
+    // The decoded letters stay in the DOM as spans, so the prefix before the tail is plain.
+    expect(html).toContain('012345678')
+    expect((html.match(/stream-decode/g) ?? []).length).toBe(7)
+  })
+
+  it('measures the decode tail on the normalized text react-markdown parses', () => {
+    // normalizeMarkdownForDisplay inserts a space after each `**…**` here, so the raw
+    // sampled length is much shorter than the parsed one. Measuring the tail on the raw
+    // string would also decode the earlier `0123456789abcdef` cell.
+    const prefix = Array.from({ length: 40 }, () => '**100%**后').join('')
+    const source = `${prefix}\n\n| a | b |\n| --- | --- |\n| 0123456789abcdef | end |`
+    const html = renderToStaticMarkup(
+      <Markdown streaming reveal={{ kind: 'word', effect: 'blur', animateFrom: 0 }}>{source}</Markdown>
+    )
+    expect((html.match(/stream-decode/g) ?? []).length).toBe(3)
+  })
+
   it('renders settled markdown plain', () => {
     const html = renderToStaticMarkup(<Markdown>{'hello world'}</Markdown>)
     expect(html).not.toContain('stream-word')
