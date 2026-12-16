@@ -65,7 +65,15 @@ export async function exerciseSideChatSourceDeleted({ cdp, evaluate, check, ipcC
   await wait(`document.querySelector('#main-pane .unified-conversation .composer') != null`, 30000)
   await idle()
   const beforeDelete = counts()
-  await clickConversationAction({ cdp, evaluate, wait, click }, parentId, 'archive')
+  const waitForAction = async (probe, label) => {
+    const deadline = Date.now() + 20000
+    while (Date.now() < deadline) {
+      if (await probe()) return
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    throw new Error(`Timed out: ${label}`)
+  }
+  await clickConversationAction({ cdp, evaluate, wait: waitForAction, click }, parentId, 'archive')
   await wait(`document.querySelector('#main-pane [aria-label="删除统一对话"]') != null`, 15000)
   await click('#main-pane [aria-label="删除统一对话"]')
   await wait(`document.querySelector('.unified-delete') != null`, 15000)
