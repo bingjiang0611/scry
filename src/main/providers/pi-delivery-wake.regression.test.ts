@@ -65,9 +65,58 @@ describe('Rotom delivery ledger replay', () => {
     expect(harness('late').wakes).toEqual([])
   })
 
+  it('native accepted without a real turn does not wake the host', () => {
+    const wakes: unknown[] = []
+    const observer = new PiSessionObserver({ now: () => 100 })
+    let frame: ((value: unknown) => void) | undefined
+    observer.attachBridge({
+      handoff: (hooks: { onFrame: (value: unknown) => void }) => { frame = hooks.onFrame },
+      bindSession() {}, accept() { return false },
+      request: async () => ({ ok: false, error: { code: 'disabled', message: 'test bridge has no reader' } })
+    } as never)
+    observer.bind({ sessionId: accepted.sessionId, onWake: (wake) => wakes.push(wake) })
+    observer.observe(widget([{ id: 'run-a', state: 'running' }], 1))
+    observer.observe({ type: 'agent_settled' })
+    frame!({ type: 'delivery', delivery: { ...accepted, receiptId: 'receipt-1', nativeTurnId: undefined } })
+    expect(observer.tasks.task('run-a')?.state).toBe('running')
+    expect(wakes).toEqual([])
+  })
+
   it('rev: pending revision 1 then accepted revision 2 stays accepted', () => {
     const { observer } = harness('rev')
     expect(observer.tasks.snapshot().deliveries).toMatchObject([{ phase: 'accepted', sourceRevision: 2 }])
+  })
+
+  it('delivery resync uses the terminal snapshot, not the receipt, to settle the row', async () => {
+    const wakes: unknown[] = []
+    const observer = new PiSessionObserver({ now: () => 100 })
+    let frame: ((value: unknown) => void) | undefined
+    let hooks: { onInstance: (id: string, caps: Record<string, unknown>) => void } | undefined
+    const receipt = { ...accepted, receiptId: 'receipt-1', nativeTurnId: undefined }
+    observer.attachBridge({
+      handoff: (value: typeof hooks) => {
+        hooks = value
+        frame = (value as { onFrame?: (value: unknown) => void } | undefined)?.onFrame
+      },
+      bindSession() {}, accept() { return false },
+      request: async (op: string) => op === 'readTasks'
+        ? { ok: true, data: {
+            sessionId: accepted.sessionId, complete: true,
+            tasks: [{ runId: 'run-a', attemptId: 'attempt-a', state: 'complete', canInspect: false, canStop: false }],
+            deliveries: [receipt]
+          } }
+        : { ok: false, error: { code: 'disabled', message: 'test bridge has no reader' } }
+    } as never)
+    observer.bind({ sessionId: accepted.sessionId, onWake: (wake) => wakes.push(wake) })
+    hooks?.onInstance('instance', {
+      snapshot: true, inspect: false, resultDelivery: true, stop: false, status: false, liveness: true, hostDelivery: false
+    })
+    observer.observe(widget([{ id: 'run-a', state: 'running' }], 1))
+    observer.observe({ type: 'agent_settled' })
+    frame!({ type: 'delivery', delivery: receipt })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(observer.tasks.task('run-a')?.state).toBe('complete')
+    expect(wakes).toEqual([])
   })
 
   it('host accepted without negotiated hostDelivery does not wake', () => {

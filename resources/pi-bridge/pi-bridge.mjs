@@ -243,9 +243,8 @@ export default function (pi) {
   }
 
   const snapshotFromBus = async (params) => {
-    if (!capabilities.snapshot) {
-      return { ok: false, error: { code: 'unsupported', message: 'snapshot capability is not advertised' } }
-    }
+    // The extension may publish snapshot support without a successful handshake.
+    // Attempt the read and let an unsupported extension answer honestly.
     const reply = await busRequest('snapshot', isRecord(params) && text(params.id, 256) ? { id: text(params.id, 256) } : {})
     if (!reply.ok) return reply
     const data = isRecord(reply.data) ? reply.data : {}

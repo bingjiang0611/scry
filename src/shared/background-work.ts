@@ -8,6 +8,7 @@ export interface BackgroundTask {
   description: string
   observedAt: number
   kind?: 'subagent' | 'command' | 'workflow' | 'step'
+  state?: 'queued' | 'running' | 'paused' | 'complete' | 'failed' | 'stopped' | 'rejected' | 'unknown'
   stopState?: 'requested' | 'unconfirmed'
   status?: 'unconfirmed'
   canStop?: boolean
@@ -32,9 +33,7 @@ export interface BackgroundWork {
   tasks: BackgroundTask[]
   coverage: 'partial'
   taskStop: 'available' | 'unavailable'
-  /** Generic Pi extension status/widget output, bounded and display-only. */
   ui?: BackgroundExtensionUi
-  /** Authorized session identity for controls that outlive the launching run. */
   sessionId?: string
   agentProfileId?: string
   cwd?: string

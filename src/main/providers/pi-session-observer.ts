@@ -207,9 +207,12 @@ export class PiSessionObserver {
   #settled = false
   #retainControl = false
   #trackedAtSettle: string[] | undefined
+  #trackTimer: ReturnType<typeof setInterval> | undefined
+  #resyncInFlight = false
   #wakeReported = false
   #wokenDeliveries = new Set<string>()
   #nativeContinued = false
+  #nativeWaiters = new Set<() => void>()
   #continuationAt: number | undefined
   #statuses = new Map<string, { text: string; revision: number }>()
   #widgets = new TextWidgetBoard()
@@ -281,7 +284,9 @@ export class PiSessionObserver {
           const delivery = normalizeDeliveryFrame(frame.delivery, bindings.sessionId)
           if (!delivery) return
           this.tasks.applyDelivery(delivery)
-          // A native/intercom batch explains where the result went; it never becomes new input.
+          // A receipt may arrive after the widget stopped updating. Ask the Bridge once
+          // for the authoritative terminal task rows before deciding whether to wake.
+          void this.resync(true)
           this.afterChange()
         }
       }
@@ -290,8 +295,11 @@ export class PiSessionObserver {
 
   /** The Bridge snapshot is the authoritative read once a capability exists; failures stay unknown. */
   private async resync(force = false): Promise<void> {
-    if (!this.#bridge || !this.#bindings || !this.#capabilities.snapshot) return
+    if (this.#resyncInFlight) return
+    if (!this.#bridge || !this.#bindings) return
     if (!force && this.#now() - this.#lastSnapshotRequest < 1_000) return
+    this.#resyncInFlight = true
+    try {
     this.#lastSnapshotRequest = this.#now()
     const reply = await this.#bridge.request('readTasks', {})
     if (!reply.ok || this.#disposed) return
@@ -320,7 +328,12 @@ export class PiSessionObserver {
       const delivery = normalizeDeliveryFrame(raw, this.#bindings?.sessionId ?? '')
       if (delivery) this.tasks.applyDelivery(delivery)
     }
-    this.publish()
+    this.afterChange()
+    } catch {
+      // A failed snapshot read stays an evidence gap; the next poll may succeed.
+    } finally {
+      this.#resyncInFlight = false
+    }
   }
 
   /**
@@ -409,9 +422,14 @@ export class PiSessionObserver {
     }
     if (event.type === 'agent_settled') {
       this.#settled = true
+      if (this.#nativeWaiters.size > 0) {
+        for (const resolve of this.#nativeWaiters) resolve()
+        this.#nativeWaiters.clear()
+      }
       this.#trackedAtSettle = this.tasks.activeTasks().map((task) => task.runId).sort()
       this.#wakeReported = false
       this.#nativeContinued = false
+      this.startTrackPoll()
       this.publish()
       return 'public'
     }
@@ -501,10 +519,9 @@ export class PiSessionObserver {
     }
     for (const { delivery, taskIds } of chosen.values()) {
       if (this.#wokenDeliveries.has(delivery.deliveryId)) continue
-      // The host path requires explicit negotiation. Rotom PR #5 only advertises
-      // resultDelivery; its owner is native/intercom/none, so the host never wakes.
-      if (delivery.owner !== 'host' || delivery.phase !== 'accepted') continue
-      if (this.#capabilities.hostDelivery !== true) continue
+      // Host wake is an explicit contract: a host-owned accepted delivery and a negotiated
+      // hostDelivery capability. A native/intercom/none receipt is already someone else's turn.
+      if (delivery.phase !== 'accepted' || delivery.owner !== 'host' || this.#capabilities.hostDelivery !== true) continue
       this.#wokenDeliveries.add(delivery.deliveryId)
       bindings.onWake({ taskIds, reason: 'terminal' })
     }
@@ -540,6 +557,48 @@ export class PiSessionObserver {
   /** The kept process still owns the child work, so its controls remain deliverable. */
   retainBackgroundControl(): void {
     this.#retainControl = true
+  }
+
+  /** Work that still owes a result pins the kept process until the wake is actually delivered. */
+  backgroundPinIds(): string[] {
+    const ids = new Set(this.tasks.activeTasks().map((task) => task.attemptId ?? task.runId))
+    for (const runId of this.#trackedAtSettle ?? []) {
+      const task = this.tasks.task(runId)
+      if (task) ids.add(task.attemptId ?? task.runId)
+    }
+    return [...ids]
+  }
+
+  /** The accepted wake owns the result now; it is safe to let idle policy release the process. */
+  clearTrackedWork(): void {
+    this.#trackedAtSettle = undefined
+    this.stopTrackPoll()
+  }
+
+  /** A Bridge that advertises native result delivery can continue this session without a host prompt. */
+  nativeContinuationExpected(): boolean {
+    return Boolean(this.#bridge) && this.#capabilities.resultDelivery === true
+  }
+
+  /** Wait for the native turn that follows a settled answer; a later host prompt is never used. */
+  waitForNativeContinuation(): Promise<void> {
+    if (this.#nativeContinued && this.#settled) return Promise.resolve()
+    return new Promise((resolve) => { this.#nativeWaiters.add(resolve) })
+  }
+
+  private startTrackPoll(): void {
+    if (this.#trackTimer || this.#disposed || !this.#trackedAtSettle?.length) return
+    const timer = setInterval(() => {
+      if (!this.#trackedAtSettle?.length) { this.stopTrackPoll(); return }
+      void this.resync(true)
+    }, 1_000)
+    timer.unref?.()
+    this.#trackTimer = timer
+  }
+
+  private stopTrackPoll(): void {
+    if (this.#trackTimer) clearInterval(this.#trackTimer)
+    this.#trackTimer = undefined
   }
 
   /** Session-level projection: a kept process keeps its per-task controls after the run settles. */

@@ -588,6 +588,7 @@ export class PiTaskState {
       (input.receiptId !== undefined && input.receiptId !== existing.receiptId) ||
       (input.nativeTurnId !== undefined && input.nativeTurnId !== existing.nativeTurnId)
     if (!changed) return undefined
+    if (!changed) return undefined
     existing.phase = input.phase
     existing.owner = input.owner
     if (input.receiptId) existing.receiptId = input.receiptId
@@ -703,6 +704,7 @@ export class PiTaskState {
         observedAt: task.observedAt,
         canInspect: task.canInspect,
         canStop: task.canStop,
+        state: task.state,
         ...(task.kind === 'unknown' ? {} : { kind: task.kind }),
         ...(task.evidence === 'unconfirmed' || task.evidence === 'lost' || task.state === 'unknown'
           ? { status: 'unconfirmed' as const } : {})

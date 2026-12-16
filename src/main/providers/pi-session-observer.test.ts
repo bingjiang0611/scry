@@ -59,6 +59,38 @@ describe('Pi session observer', () => {
     expect(wakes).toEqual([])
   })
 
+  it('waits for a native continuation only when the Bridge can deliver it', async () => {
+    const observations: string[] = []
+    const observer = new PiSessionObserver({ now: () => 100 })
+    expect(observer.nativeContinuationExpected()).toBe(false)
+    observer.attachBridge({
+      handoff: (bindings: Parameters<Parameters<PiSessionObserver['attachBridge']>[0]['handoff']>[0]) => {
+        bindings.onInstance?.('bridge-1', { ...HOST_CAPS, hostDelivery: false })
+      },
+      bindSession: () => undefined,
+      request: async () => ({ ok: false, error: { code: 'disabled', message: 'not used' } }),
+      accept: () => false,
+      closed: false,
+      dispose: async () => undefined
+    } as unknown as Parameters<PiSessionObserver['attachBridge']>[0])
+    expect(observer.nativeContinuationExpected()).toBe(true)
+    observer.bind({ sessionId: 'native-s', onView: (view) => observations.push(view.sessionId) })
+    observer.observe({ type: 'agent_settled' })
+    let settled = false
+    const waiting = observer.waitForNativeContinuation().then(() => { settled = true })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    observer.observe({ type: 'agent_start' })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    observer.observe({ type: 'agent_settled' })
+    await waiting
+    expect(settled).toBe(true)
+    expect(observations.length).toBeGreaterThan(0)
+    expect(observations.every((sessionId) => sessionId === 'native-s')).toBe(true)
+    observer.dispose()
+  })
+
   it('does not turn a native continuation into a queued host turn', () => {
     const { observer, wakes } = bound()
     observer.observe(widget([{ id: 'a', state: 'running' }], 1))
@@ -69,7 +101,17 @@ describe('Pi session observer', () => {
     expect(wakes).toEqual([])
   })
 
-  it('lets the delivery owner decide, and only an accepted host batch wakes', () => {
+  it('pins settled work until the accepted wake, not only while it is active', () => {
+    const { observer } = bound()
+    observer.observe(widget([{ id: 'a', state: 'running' }], 1))
+    observer.observe({ type: 'agent_settled' })
+    observer.observe(widget([{ id: 'a', state: 'complete' }], 2))
+    expect(observer.backgroundPinIds()).toEqual(['a'])
+    observer.clearTrackedWork()
+    expect(observer.backgroundPinIds()).toEqual([])
+  })
+
+  it('native/intercom/none with a real turn do not become host input', () => {
     function harness() {
       const wakes: PiWakeDecision[] = []
       const observer = new PiSessionObserver({ now: () => 100 })
@@ -89,7 +131,7 @@ describe('Pi session observer', () => {
       const current = harness()
       current.deliver({
         sessionId: 'native-s', deliveryId: `d-${owner}`, members: [{ runId: 'a', attemptId: 'attempt-a' }],
-        owner, phase: 'accepted', revision: 1
+        owner, phase: 'accepted', revision: 1, nativeTurnId: 'turn-1'
       })
       current.observer.observe(widget([{ id: 'a', state: 'complete' }], 2))
       expect(current.wakes).toEqual([])

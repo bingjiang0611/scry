@@ -131,7 +131,7 @@ export async function runPiAgent(
   const syncBackground = (sessionId: string): void => {
     if (!sessionId || !rotomPool) return
     const taskIds = [
-      ...rpc.observer.tasks.activeTasks().map((task) => task.attemptId),
+      ...rpc.observer.backgroundPinIds(),
       ...rpc.observer.tasks.pendingDeliveries().map((delivery) => `delivery:${delivery.deliveryId}`)
     ]
     rotomPool.syncBackgroundTasks(profile, request.cwd, sessionId, continuationKey, taskIds)
@@ -151,6 +151,7 @@ export async function runPiAgent(
       },
       onWake: (wake) => {
         // The result batch was reported on this process. The session no longer owes those tasks.
+        rpc.observer.clearTrackedWork()
         syncBackground(sessionId)
         request.onBackgroundWake?.({ taskIds: wake.taskIds, reason: wake.reason, sessionId, cwd: request.cwd })
       }
@@ -330,8 +331,21 @@ export async function runPiAgent(
       ...fields
     }))
   }
+  const waitForBackgroundContinuation = async (): Promise<void> => {
+    if (!backgroundPendingAtSettle || state.stopped || !rpc.observer.nativeContinuationExpected()) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        rpc.observer.waitForNativeContinuation(),
+        rpcFailure,
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, 30 * 60_000); timer.unref?.() })
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
   try {
-    return await runPiAgentSuccess({
+    const result = await runPiAgentSuccess({
       profile,
       request,
       state,
@@ -357,9 +371,15 @@ export async function runPiAgent(
       toolNames,
       settled,
       rpcFailure,
+      waitForBackgroundContinuation,
       mayReuse,
       bindObserverSession
     })
+    if (rpc.observer.nativeContinuationAt) {
+      backgroundPendingAtSettle = false
+      rpc.observer.clearTrackedWork()
+    }
+    return result
   } catch (error) {
     // Transport failure/stop can bypass agent_settled after completed requests
     // already supplied metering. Keep that observed lower bound, once, without
@@ -410,7 +430,7 @@ export async function runPiAgent(
     // C3: an answer that settled while the Provider still reported a child keeps the process instead of
     // holding the run open.
     const backgroundTaskIds = [
-      ...rpc.observer.tasks.activeTasks().map((task) => task.attemptId),
+      ...rpc.observer.backgroundPinIds(),
       ...rpc.observer.tasks.pendingDeliveries().map((delivery) => `delivery:${delivery.deliveryId}`)
     ]
     const watchBackground = (backgroundPendingAtSettle || backgroundTaskIds.length > 0) && !state.stopped && rpc.reusable()

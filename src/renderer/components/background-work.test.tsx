@@ -111,6 +111,19 @@ it('marks a task without confirmed runtime state as unknown instead of claiming 
   expect(html).not.toContain('已完成')
 })
 
+it('renders a provider terminal task as finished even when the last phase is inactive', () => {
+  const terminal: BackgroundWork = { ...work, phase: 'inactive', tasks: [
+    { ...work.tasks[0], state: 'complete' },
+    { ...work.tasks[0], taskId: 'step', toolUseId: 'step', state: 'complete', kind: 'step' }
+  ] }
+  const html = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={terminal} />)
+  expect(html).toContain('已完成')
+  expect(html).not.toContain('等待结果')
+  expect(html).not.toContain('并发任务')
+  expect(html).toContain('data-status="complete"')
+  expect(html).not.toContain('停止任务')
+})
+
 it('keeps quiet warnings and unconfirmed stop evidence visible without claiming termination', () => {
   const html = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={{ ...work, quiet: true,
     tasks: [{ ...work.tasks[0], stopState: 'unconfirmed' }] }} />)

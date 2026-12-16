@@ -40,6 +40,7 @@ export interface PiRunSuccessContext {
   toolNames: Map<string, string>
   settled: Promise<void>
   rpcFailure: Promise<never>
+  waitForBackgroundContinuation?: () => Promise<void>
   mayReuse: boolean
   bindObserverSession: (sessionId: string) => void
 }
@@ -200,6 +201,7 @@ export async function runPiAgentSuccess(ctx: PiRunSuccessContext): Promise<Provi
     // deadline here: transport/process failures reject rpcFailure, and users retain stop controls.
     ctx.diagnose('agent_settlement')
     await Promise.race([ctx.settled, ctx.rpcFailure])
+    if (!ctx.state.stopped) await ctx.waitForBackgroundContinuation?.()
     // Startup supplies the native ID/path; persistence is checked independently. Asking Pi
     // for one more state snapshot after abort only delays the queued next turn and can hit
     // an avoidable timeout while the launcher is shutting down.

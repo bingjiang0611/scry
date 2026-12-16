@@ -135,6 +135,16 @@ export const BACKGROUND_WORK_COPY = {
   provider: { pi: 'Pi', qoder: 'Qoder' },
   waiting: '等待结果',
   unknown: '状态未知',
+  state: {
+    queued: '排队中',
+    running: '等待结果',
+    paused: '已暂停',
+    complete: '已完成',
+    failed: '失败',
+    stopped: '已停止',
+    rejected: '已拒绝',
+    unknown: '状态未知'
+  },
   stopping: '请求停止中…',
   stopRequested: '已请求停止',
   stopUnconfirmed: '停止待确认',
