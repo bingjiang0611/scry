@@ -1,9 +1,7 @@
-import { ProcessTransport, qodercliAuth, query } from '@qoder-ai/qoder-agent-sdk'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { qodercliAuth, type Daemon } from '@qoder-ai/qoder-agent-sdk'
+import { startQoderDaemon } from '../providers/qoder-daemon'
+import { realpath } from 'node:fs/promises'
 import type { QuotaResult, QuotaWindow } from '../../shared/agent-quota'
-import { heldPrompt } from '../providers/qoder-launch'
 import type { QuotaContext } from './context'
 import { quotaResult, record } from './windows'
 
@@ -35,73 +33,46 @@ export function qoderWindows(input: unknown): (QuotaWindow | undefined)[] {
   return windows
 }
 
-// Qoder CLI 1.1.91 exposes usage on the daemon connection, without opening a chat.
-// Older CLI builds only support the session-scoped get_usage_info in SDK 1.0.17.
-async function daemonQuota(transport: ProcessTransport, signal: AbortSignal): Promise<QuotaResult | undefined> {
-  const close = () => transport.close()
-  const messages = transport.readMessages()
-  let initialized = false
-  try {
-    await transport.initialize()
-    signal.addEventListener('abort', close, { once: true })
-    signal.throwIfAborted()
-    const send = async (type: 'daemon.initialize' | 'daemon.account_info' | 'daemon.get_usage_info') => {
-      const request = type === 'daemon.initialize'
-        ? { type, auth: qodercliAuth(), daemon_protocol_version: 2, sdk_version: '1.0.17', capabilities: ['multi_session_v2'] }
-        : { type }
-      transport.write(JSON.stringify({ type: 'control_request', request_id: type, request }))
-      for (;;) {
-        const { value, done } = await messages.next()
-        if (done) throw new Error('Qoder CLI closed')
-        if (value.type !== 'control_response' || value.response.request_id !== type) continue
-        if (value.response.subtype === 'success') return record(value.response.response)
-        if (type === 'daemon.account_info' && value.response.code !== 'AUTH_REQUIRED') return {}
-        throw new Error('Qoder CLI rejected quota request')
-      }
-    }
-    if ((await send('daemon.initialize')).daemon_protocol_version !== 2) return
-    initialized = true
-    const plan = record((await send('daemon.account_info')).account).subscriptionType
-    const reply = await send('daemon.get_usage_info')
-    if (reply.usage_error) throw new Error('Qoder quota unavailable')
-    return quotaResult('Qoder CLI · daemon.get_usage_info', qoderWindows(reply.usage), plan)
-  } catch (error) {
-    if (initialized || signal.aborted) throw error
-    return
-  } finally {
-    signal.removeEventListener('abort', close)
-    close()
-    await messages.return()
-  }
-}
-
 export async function readQoderQuota(ctx: QuotaContext): Promise<QuotaResult> {
   if (!ctx.executable) return { status: 'unavailable', reason: '未找到 Qoder CLI。' }
   ctx.signal.throwIfAborted()
-  const cwd = await mkdtemp(join(tmpdir(), 'scry-qoder-quota-'))
-  const prompt = heldPrompt()
-  const abortController = new AbortController()
-  const cancel = () => abortController.abort()
-  ctx.signal.addEventListener('abort', cancel, { once: true })
-  let session: ReturnType<typeof query> | undefined
+  let daemon: Daemon | undefined
+  let stopOnAbort: (() => void) | undefined
+  let abortRead: ((reason: unknown) => void) | undefined
+  const aborted = new Promise<never>((_resolve, reject) => { abortRead = reject })
   try {
+    // A daemon of its own: quota never opens a session, and stopping it cannot touch a
+    // conversation's process.
     const pathToQoderCLIExecutable = await realpath(ctx.executable)
     ctx.signal.throwIfAborted()
-    const options = {
-      auth: qodercliAuth(), cwd, env: ctx.env, pathToQoderCLIExecutable, abortController,
-      persistSession: false, strictMcpConfig: true, mcpServers: {}, settingSources: [], closeGraceMs: 300
+    const starting = startQoderDaemon({
+      auth: qodercliAuth(),
+      pathToQoderCLIExecutable,
+      env: ctx.env
+    })
+    // Cancellation stops this exclusive daemon and never aborts another reader. A cancel that
+    // lands during the handshake has no handle yet, so the start is reaped when it resolves.
+    stopOnAbort = () => {
+      abortRead?.(ctx.signal.reason)
+      if (!daemon) void starting.then((started) => started.stop()).catch(() => {})
     }
-    const current = await daemonQuota(new ProcessTransport({ ...options, extraArgs: { sdk: null } }), ctx.signal)
-    if (current) return current
+    ctx.signal.addEventListener('abort', stopOnAbort, { once: true })
+    daemon = await Promise.race([starting, aborted])
     ctx.signal.throwIfAborted()
-    session = query({ prompt: prompt.stream, options })
-    const init = await session.initializationResult()
-    return quotaResult('Qoder SDK · getUsageInfo', qoderWindows(await session.getUsageInfo()), init.account?.subscriptionType)
+    const usage = record(await Promise.race([daemon.getUsageInfo(), aborted]) ?? {})
+    let plan: unknown
+    try {
+      plan = (await Promise.race([daemon.accountInfo(), aborted])).subscriptionType
+    } catch (error) {
+      if (ctx.signal.aborted) throw error
+      plan = undefined
+    }
+    if (usage.usage_error) throw new Error('Qoder quota unavailable')
+    return quotaResult('Qoder CLI · daemon.getUsageInfo', qoderWindows(usage), plan)
   } catch {
     return { status: 'unavailable', reason: '无法读取 Qoder 额度，请检查 CLI 登录状态后重试。' }
   } finally {
-    ctx.signal.removeEventListener('abort', cancel)
-    prompt.release()
-    await Promise.resolve(session?.close()).finally(() => rm(cwd, { recursive: true, force: true }))
+    if (stopOnAbort) ctx.signal.removeEventListener('abort', stopOnAbort)
+    await daemon?.stop().catch(() => {})
   }
 }

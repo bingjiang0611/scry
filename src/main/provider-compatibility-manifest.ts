@@ -30,7 +30,7 @@ export const MANIFEST_MAX_BYTES = 256 * 1024
  */
 export const BUNDLED_PROVIDER_COMPATIBILITY: ProviderCompatibilityManifest = {
   schemaVersion: 1,
-  updatedAt: '2026-10-15T00:00:00.000Z',
+  updatedAt: '2026-12-16T11:04:00.000Z',
   policies: [
     {
       provider: 'codex',
@@ -50,10 +50,9 @@ export const BUNDLED_PROVIDER_COMPATIBILITY: ProviderCompatibilityManifest = {
     },
     {
       provider: 'qoder',
-      recommendedRange: '>=1.1.60 <1.2.0',
+      recommendedRange: '1.1.93 || 1.1.113',
       rules: [
-        { range: '>=1.1.60 <1.2.0', status: 'supported', note: 'qodercli 1.1.60：已在本机真实轮次中验证 native/canonical 双流、工具写入与 hook 证据采集' },
-        { range: '>=1.2.0', status: 'unsupported', note: '高于已探测版本线；未验证证据完整性' }
+        { range: '1.1.93 || 1.1.113', status: 'supported', note: 'SDK 1.0.62：qodercli 1.1.93 已验证首发轮次，1.1.113 已验证首发、续聊与中断；其他版本未测试，按 unknown 处理' }
       ]
     },
     {
