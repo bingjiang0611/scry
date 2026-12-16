@@ -51,24 +51,34 @@ export function useWorkspaceState() {
   useEffect(() => {
     let cancelled = false
     const projectsSeq = ++projectsRequestSeq.current
-    void Promise.allSettled([
-      window.scry.listProjects(),
-      window.scry.recentFolders(),
-      readCatalogHealth()
-    ]).then(([nextProjects, nextRecent, nextHealth]) => {
-      if (cancelled) return
-      const projectsCurrent = projectsSeq === projectsRequestSeq.current
-      if (projectsCurrent) {
-        if (nextProjects.status === 'fulfilled') { setProjects(nextProjects.value); setProjectsError(null) }
-        else setProjectsError(ipcErrorMessage(nextProjects.reason))
+    // The window can show once projects are known. Recent folders and catalog health
+    // only decorate the sidebar/picker, so they settle independently instead of
+    // holding back first paint on a slower daemon read.
+    void window.scry.listProjects().then(
+      (nextProjects) => {
+        if (cancelled || projectsSeq !== projectsRequestSeq.current) return
+        setProjects(nextProjects)
+        setProjectsError(null)
+        setHydrated(true)
+      },
+      (reason) => {
+        if (cancelled || projectsSeq !== projectsRequestSeq.current) return
+        setProjectsError(ipcErrorMessage(reason))
+        setHydrated(true)
       }
-      if (nextRecent.status === 'fulfilled') setRecent(nextRecent.value)
-      if (projectsCurrent) {
-        if (nextHealth.status === 'fulfilled') { setCatalogHealth(nextHealth.value); setCatalogHealthError(null) }
-        else setCatalogHealthError(ipcErrorMessage(nextHealth.reason))
-      }
-      setHydrated(true)
-    })
+    )
+    void window.scry.recentFolders().then(
+      (nextRecent) => { if (!cancelled) setRecent(nextRecent) },
+      () => undefined
+    )
+    void readCatalogHealth().then(
+      (nextHealth) => {
+        if (cancelled) return
+        setCatalogHealth(nextHealth)
+        setCatalogHealthError(null)
+      },
+      (reason) => { if (!cancelled) setCatalogHealthError(ipcErrorMessage(reason)) }
+    )
     return () => {
       cancelled = true
     }

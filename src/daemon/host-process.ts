@@ -261,7 +261,9 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     })
   forkOperations = forks
 
-  await refreshRemoteProviderSnapshot()
+  // Provider discovery probes CLIs and model environments. It decorates the remote
+  // provider list; it must not hold the local socket and the first window behind it.
+  void refreshRemoteProviderSnapshot()
   const remoteStateDirectory = join(options.userDataDir, 'remote')
   const authority = await attachHostProcessOrchestration({
     options,

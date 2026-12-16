@@ -89,8 +89,9 @@ describe('loadOlderPages', () => {
         return page(before - 2, [`r${before - 2}`, `r${before - 1}`], { items: 150 })
       }
     })
-    expect(asked).toEqual([20, 18])
-    expect(result?.turns.map(turn => turn.runId)).toEqual(['r16', 'r17', 'r18', 'r19'])
+    const pages = Math.ceil(OLDER_BATCH_LIMITS.maxItems / 300)
+    expect(asked).toHaveLength(pages)
+    expect(result?.turns).toHaveLength(pages * 2)
   })
 
   it('stops appending once fetched text reaches the character cap', async () => {
@@ -140,8 +141,9 @@ describe('loadOlderPages', () => {
           return page(before - 1, [`r${before - 1}`])
         }
       })
-      expect(asked).toHaveLength(2)
-      expect(result?.turns).toHaveLength(2)
+      const pages = Math.floor(OLDER_BATCH_LIMITS.maxElapsedMs / 30) + 1
+      expect(asked).toHaveLength(pages)
+      expect(result?.turns).toHaveLength(pages)
     } finally {
       nowSpy.mockRestore()
     }

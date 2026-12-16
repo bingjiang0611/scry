@@ -40,6 +40,8 @@ function shouldWindowTranscript(turns: readonly Turn[]): boolean {
 export const ChatTranscriptTurns = memo(function ChatTranscriptTurns({ turns, focusedTurnRunId, ...props }: TranscriptProps) {
   const backgroundWorkByRun = useBackgroundWork()
   const windowed = shouldWindowTranscript(turns)
+  const totalRef = useRef(turns.length)
+  totalRef.current = turns.length
   const intersection = useRef<IntersectionObserver | null>(null)
   const visibilityCallbacks = useRef(new Map<Element, (intersecting: boolean) => void>())
   const selectionChecks = useRef(new Set<() => void>())
@@ -72,19 +74,19 @@ export const ChatTranscriptTurns = memo(function ChatTranscriptTurns({ turns, fo
     return () => document.removeEventListener('selectionchange', recheck)
   }, [windowed])
   return <>{turns.map((turn, index) => <TranscriptTurn
-    key={turn.runId} {...props} turn={turn} index={index} total={turns.length}
+    key={turn.runId} {...props} turn={turn} ordinal={turn.ordinal ?? index + 1} totalRef={totalRef}
     windowed={windowed} initiallyVisible={!windowed || index >= turns.length - TRANSCRIPT_INITIAL_VISIBLE_TURNS}
     focused={focusedTurnRunId === turn.runId} backgroundWork={backgroundWorkByRun[turn.runId]} observeVisibility={observeVisibility} observeSelection={observeSelection}
   />)}</>
 })
 
 const TranscriptTurn = memo(function TranscriptTurn({
-  turn, index, total, windowed, initiallyVisible, focused, observeVisibility, observeSelection,
+  turn, ordinal, totalRef, windowed, initiallyVisible, focused, observeVisibility, observeSelection,
   selectedId, onTurnRef, onSelect, onOpenDiff, onForkTurn, forkableRunIds, pendingQuestions = [], onAnswerQuestion, remote = false,
   rewindAvailable = false, rewindRunIds, rewindBusy = false,
   liveRunId, completedLiveRunId, liveArrivalResetKey, workspaceSetup, backgroundWork
 }: Omit<TranscriptProps, 'turns' | 'focusedTurnRunId'> & {
-  turn: Turn; index: number; total: number; windowed: boolean; initiallyVisible: boolean; focused: boolean
+  turn: Turn; ordinal: number; totalRef: { current: number }; windowed: boolean; initiallyVisible: boolean; focused: boolean
   observeVisibility: (element: HTMLElement, callback: (intersecting: boolean) => void) => () => void
   observeSelection: (recheck: () => void) => () => void
 }) {
@@ -178,7 +180,7 @@ const TranscriptTurn = memo(function TranscriptTurn({
     className={`turn transcript-turn ${selected ? 'is-selected' : ''} ${focused ? 'turn-jump-target' : ''}`}
     data-run-id={turn.runId} data-turn-ordinal={turn.ordinal} data-selected={selected || undefined} data-virtualized={!mounted || undefined}
     ref={setShell} role="article"
-    aria-label={!mounted ? `第 ${index + 1} / ${total} 轮：${labelPreview}` : undefined}
+    aria-label={!mounted ? `第 ${ordinal} / ${totalRef.current} 轮：${labelPreview}` : undefined}
     tabIndex={windowed ? 0 : undefined} onFocusCapture={() => setVisible(true)}
     style={windowed ? { contentVisibility: 'visible', ...(!mounted ? { height: height.current } : {}) } : undefined}
   >
