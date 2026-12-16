@@ -234,3 +234,15 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 - 空闲期间 renderer 报告 299,999 frames、0 slow frames、0 long tasks，maxFrameGap 32.8 ms。
 - 主进程/daemon 资源：最后 5 s 进程窗口 Browser 0.60%、GPU 0.42%、Tab 1.35% of one core；daemon RSS 167.1→45.8 MB，CPU 时间 360→2060 ms；main RSS 66.2 MB，event loop p95 22.1 ms。
 - 仍观察到后台唤醒：2 小时共 761 次 `ipc.desktopRemote:list`、234 次 `remote.client.request`（p50/p95 ≈20 s 长等待）；这不是零后台活动，但内存/DOM/监听/活跃运行数无持续增长。2 小时空闲达标证据成立；8 小时连续仍未执行。
+
+### 第 15 轮补充 4：低负载窗口复测与 fork 包装实验（2026-12-17）
+
+2 小时空闲 soak 结束后 loadavg 降至 4.0–4.3，复测当前 HEAD（app 源码与打包产物一致）：
+
+- 启动：daemon-cold runSurfaceReady p50 765.6 ms / p95 788.6 ms / max 788.6 ms，全部低于 800 ms 第一阶段目标（loadBefore 4.04，highLoad false）；ideal 500 ms 未达到。daemon-running p50 412.7 ms。
+- 半年历史：scrolledBackMs 391 ms（4 批，最差单页 164 ms，0 failure）；首次在有效低负载下进入 ≤400 ms 第一阶段目标。
+- 切换：p50 26.5 ms、p95 37.6 ms、max 46.5 ms（30 次全部成功）；中位达到 40 ms 第一阶段目标并接近 25 ms 理想，最差首轮 46.5 ms 仍略超 40 ms。
+- 长对话 open：medianFirstContentMs 53.2 ms、medianNativeOpenMs 62.1 ms、medianOpenMs 96 ms；按首内容可见口径达标 60 ms，按 nativeOpen 口径差约 2 ms。
+- 停止（loadavg 4.26）：settled 中位 116 ms、最差 178 ms（9 个可信停止样本，最差样本 DOM mutations 4666）；中位达标，但最差样本仍高于 150 ms 第一阶段目标。
+
+另尝试把 `ConversationView` 内的 `fork` 包装成 `useEventCallback` 以稳定 `onForkTurn` 身份；typecheck 通过，但在 loadavg 5.5–6.0 的 A/B 中 stop 与 longterm 均无稳定收益（longterm base 415/185、374/158 vs stable 397/162、393/185），源码已恢复并重建。
