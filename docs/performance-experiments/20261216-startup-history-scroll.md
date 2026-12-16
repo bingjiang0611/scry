@@ -94,3 +94,19 @@ daemon-running 两轮 P50 在 385–434 ms 之间波动，未稳定改善。目�
 同轮未保留的实验：
 - 把停止后的 usage / git diff / projects / workspace 面板刷新用 `requestAnimationFrame + setTimeout` 延后：两轮 markdown native A/B 最差 `stopToSettledVisibleMs` 196→201 ms、203→234 ms，最差样本没有稳定改善，已撤回。
 - `scripts/renderer-transcript-profile.mjs` 的 `MarkdownImpl` 锚点更新为 `useSampledMarkdownSource(source, streaming)`，并把 full App 下持久 `MutationObserver` 上限调整为 `mounted + 4`（200/1000 轮均为 8 个，不随总轮数增长）。
+
+### 第 15 轮：打包产物与短时 soak（2026-12-17）
+
+由于本机 session 的 Apple Development 身份签名报 `errSecInternalComponent`，使用 `CSC_IDENTITY_AUTO_DISCOVERY=false npm run pack:artifact` 构建本地开发包；`check-packaged-app` 与全部 `smoke:electron` 通过（未做发布签名/公证验证）。
+
+`scripts/performance-soak.mjs` 用该打包产物运行短时循环，覆盖发送、流式/完成、两会话切换、新建对话、右侧面板开关、会话删除/目录回收：
+
+| 运行 | 循环/时长 | 堆增长 | 预算 | DOM/监听/活跃 run 增长 | 结果 |
+|---|---:|---:|---:|---|---|
+| `SCRY_SOAK_CYCLES=10` | 10 / 5.8 s | 0.86 MB | 20 MB | 0 / 0 / 0 | 通过；无慢帧/长任务；startToTerminal p50 179 ms、max 231 ms |
+| `SCRY_SOAK_LEAK_FIXTURE=1 SCRY_SOAK_CYCLES=5` | 5 / 5 s | 1.00 MB | — | DOM +5，listener +3 | 敏感度控制通过，脚本能检出故意泄漏 |
+| `SCRY_SOAK_DURATION_MS=60000 SCRY_SOAK_CYCLE_DELAY_MS=50` | 169 / 62.6 s | 6.73 MB（脚本口径）；首末 7.98→17.91 MB | 20 MB | 0 / 0 / 0 | 通过；3 slow frames/3569 frames、4 long tasks（最长 70 ms）；startToTerminal p50 192.7 ms、p95 291.9 ms、max 775.2 ms；loadavg 6.57–7.19 |
+
+60 秒运行只是重复开关/发送的短时观测，不能替代两小时空闲或八小时连续运行；高负载下 startToTerminal 与 cycleMs 长尾明显。
+
+限制：`pathGroups.notExercised` 仍包括 startup、providers、compose（原生文字输入/草稿/附件）、controls、evidence、analytics、workspace、source-control、terminal、remote；尚未执行 2 小时空闲、连续 8 小时、多模型并行、网络中断/恢复、系统休眠/唤醒。
