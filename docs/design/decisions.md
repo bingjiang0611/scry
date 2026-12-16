@@ -185,3 +185,9 @@ Provider 菜单只显示 Antigravity 名称，不把未知的账号标识当成�
 ## 流式回复的节奏与揭示（2026-12-14）
 
 回答不再每个 chunk 落地就整段重排：`streaming/` 里的 pacer 每帧从缓冲按速率放出完整单元，文本保持约 0.4s 落后；主回复按词、代码块与表格单元按字母，只有新到的单元有动效（Blur in / Decode），settled 后回到纯文本，不改变字号、行高与换行。等待首个 chunk 时用 r=cos3θ 图形加「思考中」替代三行骨架；流式期补全未闭合的 `**`、反引号和代码围栏，表格等到表头完整才显示。全程不加依赖，动效放在 `motion.css`，reduced motion 只留 150ms 淡入。验证：新增 `src/renderer/streaming/*.test.ts(x)` 与 `ThinkingWait.test.ts`；`npm run typecheck`、`npm run design:audit`、design-system/motion 守卫、`ui-contract-check.mjs` 通过；三处固定 HTML 断言的渲染测试改为比对可见文本。Electron 内的实际观感、60fps 与读屏未在本机验证。
+
+## 统一对话的未知回执：显式继续原发送（2026-12-15）
+
+核对结果为“未找到”仍保留未知状态，不把一页中没有记录当作未发送。此时才显示“继续原发送”，复用冻结的命令 ID、目标、revision、原文与图片；不自动重发，不采用或覆盖新草稿。宿主按原命令去重；继续请求被拒绝也不替原请求证明未发送。新建统一对话的 Pi 模型键使用已登记 Profile，原生历史会话仍保留 launcher 身份。
+
+验证：隔离 Electron `--managed-models-only` 覆盖模型保持、下一次发送、带图未知回执、只读核对、显式继续与新草稿保留；Provider 使用夹具。移除 Profile 规范化后，同一界面回归在“自动模型”处失败。真实 daemon socket 回归覆盖大图内容 hash 与同命令去重；不代表真实付费 Provider 验收。

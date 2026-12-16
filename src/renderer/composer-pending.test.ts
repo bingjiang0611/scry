@@ -5,7 +5,7 @@ import {
   readComposerDrafts, updateComposerDraft, writeComposerDrafts, type ComposerDraft, type ComposerPendingSubmission
 } from './composer-drafts'
 import {
-  DURABLE_WRITE_FAILED, PENDING_CAPACITY_FULL, clearPendingSubmission, pendingRecovery,
+  DURABLE_WRITE_FAILED, PENDING_CAPACITY_FULL, clearPendingSubmission, continuePendingSubmission, pendingRecovery,
   resolvePendingSubmission, runSubmission
 } from './composer-pending'
 
@@ -50,8 +50,8 @@ describe('pending submission receipts', () => {
     const persistence = persistComposerDraftStore(drafts, list => writeComposerDrafts(storage, list))
     let durableAtSend: string | undefined
     const result = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
-      prepare: async (_prompt, _attachments, commandId) => request(commandId),
+      draftStore: drafts, draftKey: 'draft',
+      prepare: async (_prompt, _attachments, commandId) => ({ ...request(commandId), expectedRevision: 9 }),
       send: async () => {
         // The durable copy must already exist at the moment the send IPC starts.
         durableAtSend = storage.value ?? undefined
@@ -66,6 +66,7 @@ describe('pending submission receipts', () => {
     expect(persisted.input).toBe('')
     expect(persisted.attachments).toEqual([])
     expect(persisted.pending?.prompt).toBe('question')
+    expect(persisted.pending?.expectedRevision).toBe(9)
     expect(persisted.pending?.attachments[0].dataBase64).toBe('aGVsbG8=')
     // One image payload, not a copy in the draft and another in the receipt.
     expect((durableAtSend!.match(/aGVsbG8=/g) ?? []).length).toBe(1)
@@ -76,7 +77,7 @@ describe('pending submission receipts', () => {
     const drafts = store(new Map([['draft', { input: 'question', attachments: [] }]]))
     const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }))
     const result = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'question', attachments: [] }
     })
@@ -90,7 +91,7 @@ describe('pending submission receipts', () => {
     const persistence = persistComposerDraftStore(drafts, () => true)
     const send = vi.fn(async () => { throw new Error('ipc reply lost') })
     const result = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'question', attachments: [image('shot.png')] }
     })
@@ -112,7 +113,7 @@ describe('pending submission receipts', () => {
     const persistence = persistComposerDraftStore(drafts, list => writeComposerDrafts(storage, list))
     const send = vi.fn(async () => ({ status: 'not_sent' as const, reason: '对话已变化，请重新预览' }))
     const result = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'question', attachments: [image('shot.png')] }
     })
@@ -141,7 +142,7 @@ describe('pending submission receipts', () => {
     const longReason = `Provider 拒绝了本次请求：${'x'.repeat(5000)}`
     const send = vi.fn(async () => ({ status: 'not_sent' as const, reason: longReason }))
     await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'question', attachments: [] }
     })
@@ -159,7 +160,7 @@ describe('pending submission receipts', () => {
     const persistence = persistComposerDraftStore(drafts, () => true)
     const send = vi.fn(async () => { throw new Error('ipc reply lost') })
     const result = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'question', attachments: [] }
     })
@@ -186,7 +187,7 @@ describe('pending submission receipts', () => {
     const first = store(new Map([['draft', { input: 'original question', attachments: [image('shot.png')] }]]))
     const persistence = persistComposerDraftStore(first, list => writeComposerDrafts(storage, list))
     await runSubmission({
-      draftStore: first, draftKey: 'draft', expectedRevision: 3,
+      draftStore: first, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send: async () => { throw new Error('lost') },
       input: { prompt: 'original question', attachments: [image('shot.png')] }
@@ -211,7 +212,7 @@ describe('pending submission receipts', () => {
     const persistence = persistComposerDraftStore(drafts, () => false)
     const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }))
     const result = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'keep me', attachments: [image('shot.png')] }
     })
@@ -243,6 +244,34 @@ describe('pending submission receipts', () => {
   })
 })
 
+describe('explicit continuation of an unknown send', () => {
+  it('uses the frozen command and images, not the newer editable draft', async () => {
+    const original = pendingReceipt(crypto.randomUUID(), [image('original.png')])
+    const drafts = store(new Map([['draft', { input: 'new question', attachments: [image('new.png')], pending: original }]]))
+    const persistence = persistComposerDraftStore(drafts, () => true)
+    const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run', disposition: 'duplicate' as const }))
+    const result = await continuePendingSubmission({ draftStore: drafts, draftKey: 'draft', send })
+    expect(result).toMatchObject({ status: 'sent', commandId: original.commandId, duplicate: true })
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      commandId: original.commandId, conversationId: original.conversationId, prompt: original.prompt,
+      expectedRevision: original.expectedRevision, expectedContinuationKey: original.expectedContinuationKey,
+      attachments: [expect.objectContaining({ name: 'original.png', dataBase64: 'aGVsbG8=' })]
+    }))
+    expect(drafts.getSnapshot().get('draft')).toMatchObject({ input: 'new question', pending: { phase: 'dispatched' } })
+    persistence.dispose()
+  })
+
+  it('does not turn a retry refusal into proof that the original request was never sent', async () => {
+    const original = pendingReceipt(crypto.randomUUID())
+    const drafts = store(new Map([['draft', { input: '', attachments: [], pending: original }]]))
+    const persistence = persistComposerDraftStore(drafts, () => true)
+    const send = vi.fn(async () => ({ status: 'not_sent' as const, reason: 'revision changed' }))
+    expect(await continuePendingSubmission({ draftStore: drafts, draftKey: 'draft', send })).toMatchObject({ status: 'unknown' })
+    expect(drafts.getSnapshot().get('draft')?.pending).toEqual(original)
+    persistence.dispose()
+  })
+})
+
 describe('bounded pending capacity', () => {
   it('refuses a ninth unresolved receipt before dispatch and keeps the content editable', async () => {
     const occupied: Array<[string, ComposerDraft]> = []
@@ -253,7 +282,7 @@ describe('bounded pending capacity', () => {
     const persistence = persistComposerDraftStore(drafts, () => true)
     const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }))
     const result = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'question', attachments: [image('shot.png')] }
     })

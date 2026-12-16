@@ -19,12 +19,12 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
+  conversation, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
 }: {
   conversation: ConversationSummary; liveVisible?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
   missing: ConversationPage['turns']; working: boolean; managing: boolean
   pending?: ComposerPendingSubmission; pendingHealth?: PendingResolution
-  onCheckPending: () => void; onResendPending: () => void
+  onCheckPending: () => void; onResendPending: () => void; onContinuePending: () => void
   forkAttempt?: ConversationForkRequest; deleting: boolean
   activeRunId?: string; firstHandoff?: boolean
   drafts: ReadonlyMap<string, ComposerDraft>; draftStore: ComposerDraftStore; turns: Turn[]; blockedReason: string | null; setInput: (value: string) => void; live?: ActiveRun; forkableRunIds: ReadonlySet<string>; rewindRunIds?: ReadonlySet<string>
@@ -109,6 +109,10 @@ export function ConversationViewBody({
         onClick={() => setInspectingPending(true)}>{SIDE_CHAT_COPY.pendingInspect}</Button>
       <Button disabled={working} onClick={onCheckPending}>{SIDE_CHAT_COPY.pendingCheck}</Button>
       {recovery.state === 'not_sent' && <Button disabled={working} onClick={onResendPending}>{SIDE_CHAT_COPY.pendingResend}</Button>}
+      {recovery.state === 'unresolved' && pendingHealth?.kind === 'absent' && <>
+        <p>{SIDE_CHAT_COPY.pendingContinueDetail}</p>
+        <Button disabled={working} onClick={onContinuePending}>{SIDE_CHAT_COPY.pendingContinue}</Button>
+      </>}
     </div>}
     {pending && recovery && inspectingPending && <PendingSubmissionDialog pending={pending} state={recovery.state}
       onClose={() => setInspectingPending(false)} />}

@@ -45,7 +45,7 @@ describe('deferred preparation ownership', () => {
     let release: () => void = () => undefined
     const gateway = new Promise<void>(resolve => { release = resolve })
     const run = runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => { await gateway; return request(commandId) },
       send, input: { prompt: 'question', attachments: [image('shot.png')] },
       isActive: () => !closed
@@ -68,7 +68,7 @@ describe('deferred preparation ownership', () => {
     const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
     const firstSequence = ++active
     const first = runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => { await firstGate; return request(commandId) },
       send, input: { prompt: 'first', attachments: [] },
       isActive: () => active === firstSequence
@@ -76,7 +76,7 @@ describe('deferred preparation ownership', () => {
     // Reopen: a new owner starts its own preparation while the old one still waits.
     active += 1
     const second = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'second', attachments: [] },
       isActive: () => active === firstSequence + 1
@@ -96,7 +96,7 @@ describe('deferred preparation ownership', () => {
     let rejectFirst: (error: Error) => void = () => undefined
     const firstSend = new Promise<ConversationSendResult>((_resolve, reject) => { rejectFirst = reject })
     const first = runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send: async () => firstSend,
       input: { prompt: 'first', attachments: [] }
@@ -105,7 +105,7 @@ describe('deferred preparation ownership', () => {
     const commandA = drafts.getSnapshot().get('draft')!.pending!.commandId
     // The user resolves A as not sent and sends B, replacing A's receipt.
     const second = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send: async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }),
       input: { prompt: 'second', attachments: [], replaceCommandId: commandA }
@@ -125,7 +125,7 @@ describe('deferred preparation ownership', () => {
     const persistence = persistComposerDraftStore(drafts, () => false)
     const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }))
     const result = await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => {
         drafts.update(current => updateComposerDraft(current, 'other', draft => ({ ...draft, input: 'edited meanwhile' })).drafts)
         return request(commandId)
@@ -145,7 +145,7 @@ describe('deferred preparation ownership', () => {
     const drafts = store(new Map([['draft', { input: 'question', attachments: [submitted] }]]))
     const persistence = persistComposerDraftStore(drafts, () => true)
     await runSubmission({
-      draftStore: drafts, draftKey: 'draft', expectedRevision: 3,
+      draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => {
         drafts.update(current => updateComposerDraft(current, 'draft',
           draft => ({ ...draft, input: 'next thought', attachments: [...draft.attachments, later] })).drafts)

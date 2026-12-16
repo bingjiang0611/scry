@@ -37,6 +37,7 @@ export interface DaemonLocalEndpointDeps {
   startupManagedRecovery: () => Promise<void>
   requestRunStop: (runId: string) => boolean
   remoteHost: () => import('../../main/bootstrap/pairing-channels').PairingHost | null
+  attachmentController: () => import('../../main/remote/remote-host-service').RemoteHostService['controller'] | undefined
   forkSessionWithAuthority: (request: DesktopRemoteForkSessionRequest) => Promise<AgentForkSessionResult>
   userDataDir: string
   appVersion: string

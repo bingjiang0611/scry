@@ -147,7 +147,8 @@ export function useAppState() {
   viewRef.current = view
   const activeIntegrationCwd = view === 'conversation' ? logicalConversation?.cwd ?? cwd : cwd
   const activeIntegrationSessionId = view === 'conversation' ? logicalConversation?.id ?? null : activeSessionId
-  const integrations = useIntegrations(activeIntegrationCwd, activeIntegrationSessionId, projects, showMcp ? 'mcp' : showSkills ? 'skills' : null)
+  const integrations = useIntegrations(activeIntegrationCwd, activeIntegrationSessionId, projects,
+    showMcp ? 'mcp' : showSkills ? 'skills' : null, view === 'conversation' ? 'conversation' : 'native')
   useEffect(() => {
     const subscribe = window.scry.onDataUpdated
     if (typeof subscribe !== 'function') return
