@@ -5,6 +5,12 @@ import { join } from 'node:path'
 
 const json = JSON.stringify
 
+export async function piSourceForRun({ inputs, fixture, runId, wait }) {
+  const receipt = await wait(() => inputs(fixture).find(call => call.runId === runId), `Pi source input receipt ${runId}`)
+  if (!receipt?.sessionId) throw new Error(`Pi source input receipt has no session id: ${runId}`)
+  return receipt.sessionId
+}
+
 // Production App/IPC routing with a synthetic Pi profile. Exact Pi RPC/file
 // receipts are separately exercised by providers/pi-*-test suites (pi-identity, pi-lifecycle); no real account.
 export async function exercisePiAgentSwitch({ cdp, evaluate, fixture, click, wait, inputs, read, settled, ledger }) {
@@ -12,8 +18,9 @@ export async function exercisePiAgentSwitch({ cdp, evaluate, fixture, click, wai
   const sourceContext = { providerId: 'pi', agentProfileId: profile, cwd: fixture.workspace }
   await evaluate(`window.scry.newSession(${json(sourceContext)})`)
   const started = await evaluate(`window.scry.start(${json({ ...sourceContext, expectedExternalSessionId: null, permissionMode: 'full_access', prompt: 'desktop remote pi source' })})`)
+  const sourceSessionId = await piSourceForRun({ inputs, fixture, runId: started.runId, wait })
   await wait(() => evaluate(`window.scry.activeRuns().then(runs=>!runs.some(run=>run.runId===${json(started.runId)}))`), 'Pi source settles')
-  const source = { ...sourceContext, externalSessionId: inputs(fixture).at(-1).sessionId }
+  const source = { ...sourceContext, externalSessionId: sourceSessionId }
   // A just-finished run can report its native session id after it leaves the live list; the catalog
   // row lands on that notification. Both answers mean "not yet", and the next line still requires a
   // real preview, so a source that never registers fails there instead of being tolerated here.
