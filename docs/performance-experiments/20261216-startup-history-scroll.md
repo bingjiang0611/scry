@@ -157,3 +157,18 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 | 第 2 轮 | 230 / 278 ms | 115 / 157 ms | 250 ms | 118 ms | 20,275 | 14,166 |
 
 - 同版复测（loadavg 9.19）：settled 中位 142 ms、最差 183 ms；terminal 最差 148 ms。高负载下 settled 最差仍未稳定 ≤150 ms，但停止反馈和界面稳定时间均明显下降。
+
+### 第 14 轮补充：真实输入延迟探针（2026-12-17）
+
+`scripts/renderer-transcript-profile.mjs --app --controls` 增加事件级输入延迟采集：在页面内记录 `input` 事件的 `event.timeStamp` 到下一次 `requestAnimationFrame` 的间隔（单帧可见延迟），并用 Chromium Event Timing 记录 `processingEnd - processingStart`（事件处理耗时）；流式阶段每输出一个 delta 后插入中文 `中`，同时测量流式输出期间的输入延迟。
+
+本机执行（loadavg ~8.2，生产 App + 离线 renderer bridge）：
+
+| 阶段 | 轮数 | 事件处理 p50 / max | input→下一帧 p50 / p95 / max | 备注 |
+|---|---:|---:|---:|---|
+| 普通输入（30 个 ASCII 字符） | 200 | 0.1 / 0.6 ms | 14.3 / 22.2 / 22.3 ms | ChatView 31 次、Sidebar 0、transcript 0 |
+| 普通输入（30 个 ASCII 字符） | 1000 | 0.0 / 0.5 ms | 7.8 / 14.9 / 56.9 ms | ChatView 31 次、Sidebar 0、transcript 0 |
+| 流式 delta 同时输入中文 | 200 | — | 13.5 / 23.1 / 27.8 ms | ChatView 61 次（输入+流式）、Sidebar 1、transcript 30 |
+| 流式 delta 同时输入中文 | 1000 | — | 1.6 / 24.5 / 26.4 ms | ChatView 61 次、Sidebar 1、transcript 30 |
+
+输入事件处理耗时稳定在 1 ms 内；中位 input→下一帧达到 8–14 ms，但高负载下存在 22–57 ms 的帧调度长尾，尚不能宣称最差样本达到 16 ms 或理想 8 ms。流式期间 `Sidebar` 只提交 1 次，输入不再触发 transcript/Markdown 重渲染。

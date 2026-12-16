@@ -90,7 +90,7 @@ async function exercise(contents, controls, fullApp) {
   const stats = values => {
     if (values.length === 0) return {availability: 'unavailable', reason: 'No samples in this phase'}
     const sorted = [...values].sort((a, b) => a - b)
-    return { samples: sorted.length, p50: sorted[Math.ceil(sorted.length * .5) - 1], p95: sorted[Math.ceil(sorted.length * .95) - 1] }
+    return { samples: sorted.length, min: sorted[0], p50: sorted[Math.ceil(sorted.length * .5) - 1], p95: sorted[Math.ceil(sorted.length * .95) - 1], max: sorted[sorted.length - 1] }
   }
   if (fullApp) {
     await wait('document.querySelector(".sb-sess") != null')
@@ -108,6 +108,28 @@ async function exercise(contents, controls, fullApp) {
   await read('document.querySelector("textarea").focus()')
   await frame()
   await read('profileStartSelectionTiming()')
+  await read(`(() => {
+    window.__inputEventEntries = []
+    window.__inputRafMs = []
+    try {
+      const observer = new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          if (entry.entryType === 'event' && (entry.name === 'input' || entry.name === 'beforeinput')) {
+            window.__inputEventEntries.push({ name: entry.name, duration: entry.duration,
+              processingStart: entry.processingStart, processingEnd: entry.processingEnd, startTime: entry.startTime })
+          }
+        }
+      });
+      observer.observe({ type: 'event', buffered: false, durationThreshold: 16 });
+      window.__inputTimingObserver = observer;
+    } catch (error) { window.__inputTimingError = String(error); }
+    const onInput = event => {
+      const started = event.timeStamp;
+      requestAnimationFrame(() => { window.__inputRafMs.push(performance.now() - started); });
+    };
+    document.addEventListener('input', onInput, true);
+    window.__inputProbeStop = () => document.removeEventListener('input', onInput, true);
+  })()`)
   const beforeTyping = await snapshot()
   const typingMs = []
   for (let index = 0; index < 30; index++) {
@@ -117,15 +139,22 @@ async function exercise(contents, controls, fullApp) {
     await frame()
     typingMs.push(await read('performance.now()') - start)
   }
+  await frame()
+  const inputTiming = await read(`({ entries: [...window.__inputEventEntries], rafMs: [...window.__inputRafMs], error: window.__inputTimingError ?? null })`)
+  await read('window.__inputRafMs = []; window.__inputEventEntries = []')
   const afterTyping = await snapshot()
   const streamMs = []
   for (let index = 0; index < 30; index++) {
     const start = await read('performance.now()')
     await read(`profileStream(${index})`)
+    contents.insertText('中')
     await wait(`profileCounts.ChatTranscriptTurns > ${afterTyping.counts.ChatTranscriptTurns + index}`)
     await frame()
     streamMs.push(await read('performance.now()') - start)
   }
+  await frame()
+  const streamInputRafMs = await read('[...window.__inputRafMs]')
+  await read('window.__inputProbeStop?.(); window.__inputTimingObserver?.disconnect()')
   const afterStream = await snapshot()
   const beforeSelection = await snapshot()
   // Real browser Selection API events, not manually dispatched synthetic selectionchange.
@@ -146,8 +175,8 @@ async function exercise(contents, controls, fullApp) {
   await frame()
   const unmounted = await snapshot()
   if (unmounted.resources.IntersectionObserver !== 0 || unmounted.resources.MutationObserver !== 0 || unmounted.resources.ResizeObserver !== 0 || unmounted.resources.selectionListeners !== 1) throw new Error(`Unmount leaked resources: ${JSON.stringify(unmounted.resources)}`)
-  return { viewport, initial, unmounted, typing: { commits: typingCommits, appBodyBeforeJsxMs: stats(afterTyping.appBodyBeforeJsxMs.slice(beforeTyping.appBodyBeforeJsxMs.length)), longTasks: afterTyping.longTasks, roundTripTwoFrameMs: stats(typingMs), selectionDispatchMs: stats(afterTyping.selectionDispatchMs.slice(beforeTyping.selectionDispatchMs.length)) },
-    streaming: { commits: streamCommits, appBodyBeforeJsxMs: stats(afterStream.appBodyBeforeJsxMs.slice(afterTyping.appBodyBeforeJsxMs.length)), longTasks: afterStream.longTasks, roundTripTwoFrameMs: stats(streamMs) },
+  return { viewport, initial, unmounted, typing: { commits: typingCommits, appBodyBeforeJsxMs: stats(afterTyping.appBodyBeforeJsxMs.slice(beforeTyping.appBodyBeforeJsxMs.length)), longTasks: afterTyping.longTasks, roundTripTwoFrameMs: stats(typingMs), inputToNextFrameMs: stats(inputTiming.rafMs), inputToNextFrameSamples: inputTiming.rafMs, eventTiming: { entries: inputTiming.entries, duration: stats(inputTiming.entries.map(entry => entry.duration)), handlerMs: stats(inputTiming.entries.map(entry => entry.processingEnd - entry.processingStart)), error: inputTiming.error }, selectionDispatchMs: stats(afterTyping.selectionDispatchMs.slice(beforeTyping.selectionDispatchMs.length)) },
+    streaming: { commits: streamCommits, appBodyBeforeJsxMs: stats(afterStream.appBodyBeforeJsxMs.slice(afterTyping.appBodyBeforeJsxMs.length)), longTasks: afterStream.longTasks, roundTripTwoFrameMs: stats(streamMs), inputToNextFrameMs: stats(streamInputRafMs), inputToNextFrameSamples: streamInputRafMs },
     selection: { releaseChecks: afterSelection.counts.releaseChecks - beforeSelection.counts.releaseChecks, resources: afterSelection.resources, dispatchMs: stats(afterSelection.selectionDispatchMs.slice(beforeSelection.selectionDispatchMs.length)) },
     final: afterSelection,
     scope: fullApp ? 'production App + offline renderer bridge' : 'production SessionChatView component' }
