@@ -134,11 +134,16 @@ function normalizeTask(task, depth = 0) {
   }
 }
 
-function normalizeDelivery(raw, sessionId) {
+// Rotom keys persistent work by the exact file Pi supplied. Never send that path to the host.
+function matchesSession(identity, sessionId, sessionFile) {
+  return typeof identity === 'string' && identity.length > 0 && (identity === sessionId || identity === sessionFile)
+}
+
+function normalizeDelivery(raw, sessionId, sessionFile) {
   if (!isRecord(raw)) return undefined
   const deliveryId = text(raw.deliveryId, 256)
   if (!deliveryId) return undefined
-  if (text(raw.sessionId, 256) !== sessionId) return undefined
+  if (!matchesSession(raw.sessionId, sessionId, sessionFile)) return undefined
   const owner = typeof raw.owner === 'string' && ALL_OWNERS.has(raw.owner) ? raw.owner : 'none'
   const phase = typeof raw.phase === 'string' && ALL_PHASES.has(raw.phase) ? raw.phase : 'unknown'
   const members = Array.isArray(raw.members)
@@ -171,7 +176,7 @@ export default function (pi) {
   let sessionId = undefined
   let sessionFile = undefined
   let capabilities = { snapshot: false, inspect: false, resultDelivery: false, stop: false, status: false, hostDelivery: false, liveness: Boolean(registry), methods: [] }
-  let watcher
+  const watchController = new AbortController()
   let closed = false
   let scanTimer
   const processed = new Map()
@@ -248,14 +253,14 @@ export default function (pi) {
     const reply = await busRequest('snapshot', isRecord(params) && text(params.id, 256) ? { id: text(params.id, 256) } : {})
     if (!reply.ok) return reply
     const data = isRecord(reply.data) ? reply.data : {}
-    if (text(data.sessionId, 256) !== sessionId) {
+    if (!matchesSession(data.sessionId, sessionId, sessionFile)) {
       return { ok: false, error: { code: 'session_mismatch', message: 'snapshot belongs to another session' } }
     }
     const rawTasks = Array.isArray(data.tasks) ? data.tasks : []
     const tasks = rawTasks.slice(0, MAX_TASKS).map((task) => normalizeTask(task)).filter(Boolean)
     const rawDeliveries = Array.isArray(data.deliveries) ? data.deliveries : []
     const normalizedDeliveries = rawDeliveries
-      .map((delivery) => normalizeDelivery(delivery, sessionId))
+      .map((delivery) => normalizeDelivery(delivery, sessionId, sessionFile))
       .filter(Boolean)
     const truncated = tasks.length !== rawTasks.length || normalizedDeliveries.length !== rawDeliveries.length
     return {
@@ -356,6 +361,8 @@ export default function (pi) {
         const raw = JSON.parse(await readFile(path, 'utf8'))
         if (!isRecord(raw) || raw.v !== 1 || raw.requestId !== requestId ||
           typeof raw.op !== 'string' || !['ping', 'probeIdle', 'readTasks', 'inspect', 'stop'].includes(raw.op)) continue
+        // Watch and polling can finish reading the same request before either unlinks it.
+        if (closed || processed.has(requestId)) continue
         processed.set(requestId, Date.now())
         // The host writes atomically; unlink now so a crash cannot replay the same request.
         await unlink(path).catch(() => undefined)
@@ -379,7 +386,7 @@ export default function (pi) {
       await access(requestDir, fsConstants.R_OK)
       // 0700 is created by the host; refuse a world-readable directory instead of trusting it.
       if ((info.mode & 0o077) !== 0) return
-      watcher = await watch(requestDir, { persistent: false })
+      const watcher = watch(requestDir, { persistent: false, signal: watchController.signal })
       void (async () => {
         for await (const _event of watcher) {
           if (closed) return
@@ -398,7 +405,7 @@ export default function (pi) {
       emitFrame({ type: 'ready', capabilities })
     }))
     busOff.push(pi.events.on(DELIVERY_EVENT, (raw) => {
-      const delivery = normalizeDelivery(raw, sessionId)
+      const delivery = normalizeDelivery(raw, sessionId, sessionFile)
       if (!delivery) return
       deliveries.set(delivery.deliveryId, delivery)
       emitFrame({ type: 'delivery', delivery })
@@ -406,7 +413,7 @@ export default function (pi) {
     for (const [event, phase] of Object.entries(TASK_EVENTS)) {
       busOff.push(pi.events.on(event, (raw) => {
         if (!isRecord(raw)) return
-        if (typeof raw.sessionId === 'string' && raw.sessionId && raw.sessionId !== sessionId) return
+        if (raw.sessionId !== undefined && !matchesSession(raw.sessionId, sessionId, sessionFile)) return
         const runId = text(raw.runId ?? raw.id ?? raw.asyncId, 256)
         if (!runId) return
         const state = safeState(raw.state ?? raw.status) ??
@@ -449,7 +456,7 @@ export default function (pi) {
     clearInterval(scanTimer)
     for (const off of busOff.splice(0)) { try { off?.() } catch { /* already gone */ } }
     for (const finish of pending.values()) { try { finish() } catch { /* already settled */ } }
-    try { await watcher?.return?.() } catch { /* watcher already closed */ }
+    watchController.abort()
     emitFrame({ type: 'gone' })
   })
 }
