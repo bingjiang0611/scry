@@ -25,6 +25,7 @@ function surface(overrides: Partial<DaemonRunSurface> = {}): DaemonRunSurface {
     resynchronized: async () => true as const,
     steer: async () => ({ status: 'accepted' as const }),
     stopBackgroundTask: async () => ({ status: 'requested' as const, message: '' }),
+    inspectBackgroundTask: async () => ({ status: 'unavailable' as const, message: 'fixture' }),
     adopt: async () => null,
     follow: async (ledger) => ({ runId: ledger.runId, bound: false }),
     localOp: async () => null,

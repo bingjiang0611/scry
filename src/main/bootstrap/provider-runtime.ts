@@ -80,6 +80,7 @@ export function createProviderRuntime(deps: {
     {
       listProfiles: listPiProfiles, resolveProfile: resolvePiProfile, diagnostics: piRunDiagnostics,
       historyExtensionPath: join(isPackaged ? resourcesPath : join(appPath, 'resources'), 'scry-history', 'pi-history-reader.mjs'),
+      bridgeExtensionPath: join(isPackaged ? resourcesPath : join(appPath, 'resources'), 'pi-bridge', 'pi-bridge.mjs'),
       ...(deps.piSessions ? { sessions: deps.piSessions } : {})
     },
     userDataDir,

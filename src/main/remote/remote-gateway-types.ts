@@ -181,6 +181,7 @@ export interface RemoteHistoryTurnsPageQuery extends RemoteHistoryQuery {
   before?: number
   limit?: number
   snapshot?: string
+  includeBackground?: boolean
 }
 
 

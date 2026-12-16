@@ -119,6 +119,7 @@ export function Composer({
   const backgroundStatus = stopStatus.tone === 'running'
     ? pendingQuestionStatus(busyQuestionCount) ?? (busyTurn ? backgroundWorkStatus(latestBackgroundWork(busyTurn.items)) : undefined)
     : undefined
+  const extensionUi = busyTurn ? latestBackgroundWork(busyTurn.items)?.ui : undefined
   const runStartedAt = busyTurn?.items[0]?.ts != null ? Date.parse(busyTurn.items[0].ts) : Number.NaN
 
   useEffect(() => {
@@ -188,7 +189,7 @@ export function Composer({
           detectionRetrying={detectionRetrying} showWorkdirPicker={showWorkdirPicker}
           sendBlockedReason={sendBlockedReason} composerStatus={composerStatus} composerError={composerError}
           detectionIssue={detectionIssue} sessionLoading={sessionOwnerLoading}
-          stopStatus={stopStatus} backgroundStatus={backgroundStatus}
+          stopStatus={stopStatus} backgroundStatus={backgroundStatus} extensionUi={extensionUi}
           runStartedAt={runStartedAt} editingQueuedIndex={editingQueuedIndex} editingHint={editingHint}
           resetPromptHistory={resetPromptHistory} onSend={onSend} slashOpen={slashOpen}
           slashMatches={slashMatches} slashSel={slashSel} promptHistory={promptHistory}

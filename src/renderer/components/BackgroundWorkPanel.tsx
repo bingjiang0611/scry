@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { BackgroundTaskStopResult, BackgroundWork } from '@shared/background-work'
+import type { BackgroundTask, BackgroundTaskInspectResult, BackgroundTaskStopResult, BackgroundWork } from '@shared/background-work'
+import { backgroundTaskKey } from '@shared/background-work'
 import { BACKGROUND_WORK_COPY as copy } from '../constants/copy'
 import { useFlipList } from '../hooks/useFlipList'
 import { useBrowserLayoutEffect } from '../hooks/usePresence'
@@ -10,6 +11,12 @@ import { EmptyState } from './primitives/EmptyState'
 import './background-work.css'
 import { Button } from './primitives/Button'
 
+const TERMINAL_TASK_STATES = new Set(['complete', 'failed', 'stopped', 'rejected'])
+
+function isTerminalTask(task: BackgroundTask): boolean {
+  return task.state !== undefined && TERMINAL_TASK_STATES.has(task.state)
+}
+
 export function backgroundTaskAge(observedAt: number, now: number): string | undefined {
   if (!Number.isFinite(observedAt) || observedAt > now) return undefined
   const seconds = Math.floor((now - observedAt) / 1000)
@@ -18,13 +25,34 @@ export function backgroundTaskAge(observedAt: number, now: number): string | und
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window.scry.stopBackgroundTask({ runId, taskId }) }: {
+export function BackgroundWorkPanel({ runId, work,
+  stopTask = (task) => window.scry.stopBackgroundTask({
+    runId, taskId: task.taskId, ...(task.attemptId ? { attemptId: task.attemptId } : {}),
+    ...(work.sessionId && work.cwd ? {
+      providerId: work.providerId,
+      sessionId: work.sessionId,
+      cwd: work.cwd,
+      ...(work.agentProfileId ? { agentProfileId: work.agentProfileId } : {})
+    } : {})
+  }),
+  inspectTask = (task) => window.scry.inspectBackgroundTask({
+    runId, taskId: task.taskId, ...(task.attemptId ? { attemptId: task.attemptId } : {}),
+    ...(task.childId ? { childId: task.childId } : {}),
+    ...(work.sessionId && work.cwd ? {
+      providerId: work.providerId,
+      sessionId: work.sessionId,
+      cwd: work.cwd,
+      ...(work.agentProfileId ? { agentProfileId: work.agentProfileId } : {})
+    } : {})
+  }) }: {
   runId: string
   work: BackgroundWork
-  stopTask?: (taskId: string) => Promise<BackgroundTaskStopResult>
+  stopTask?: (task: BackgroundTask) => Promise<BackgroundTaskStopResult>
+  inspectTask?: (task: BackgroundTask) => Promise<BackgroundTaskInspectResult>
 }) {
   const [now, setNow] = useState(Date.now)
   const [results, setResults] = useState<Record<string, BackgroundTaskStopResult | { status: 'sending'; message: string }>>({})
+  const [inspections, setInspections] = useState<Record<string, { status: 'loading' } | BackgroundTaskInspectResult>>({})
   const taskListRef = useRef<HTMLElement>(null)
   useFlipList(taskListRef, work.tasks)
   // Opened from a notice: the panel grows out of that notice's box, so the click and the
@@ -37,29 +65,43 @@ export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window
     const timer = window.setInterval(() => setNow(Date.now()), 10_000)
     return () => window.clearInterval(timer)
   }, [work.phase, work.tasks.length])
-  const stop = async (taskId: string): Promise<void> => {
-    setResults((previous) => ({ ...previous, [taskId]: { status: 'sending', message: copy.stopping } }))
+  const stop = async (task: BackgroundTask): Promise<void> => {
+    const key = backgroundTaskKey(task)
+    setResults((previous) => ({ ...previous, [key]: { status: 'sending', message: copy.stopping } }))
     let result: BackgroundTaskStopResult
-    try { result = await stopTask(taskId) } catch { result = { status: 'unknown', message: copy.stopUnknownMessage } }
-    setResults((previous) => ({ ...previous, [taskId]: result }))
+    try { result = await stopTask(task) } catch { result = { status: 'unknown', message: copy.stopUnknownMessage } }
+    setResults((previous) => ({ ...previous, [key]: result }))
   }
-  if (work.phase === 'inactive') return null
+  const inspect = async (task: BackgroundTask): Promise<void> => {
+    const key = backgroundTaskKey(task)
+    setInspections((previous) => ({ ...previous, [key]: { status: 'loading' } }))
+    let result: BackgroundTaskInspectResult
+    try { result = await inspectTask(task) } catch { result = { status: 'unknown', message: copy.inspectFailed } }
+    setInspections((previous) => ({ ...previous, [key]: result }))
+  }
+  if (work.phase === 'inactive' && work.tasks.length === 0) return null
   const observedNow = Math.max(now, Date.now())
+  const activeCount = work.tasks.filter((task) => !isTerminalTask(task)).length
   return <section ref={taskListRef} className="background-work-panel" aria-label={copy.regionLabel} data-quiet={work.quiet || undefined}>
+    {activeCount > 1 && <p className="background-work-count" role="status">{copy.concurrent(activeCount)}</p>}
     {work.tasks.map((task) => {
-      const result = results[task.taskId]
+      const key = backgroundTaskKey(task)
+      const result = results[key]
+      const inspection = inspections[key]
       const age = backgroundTaskAge(task.observedAt, observedNow)
       const stopping = result?.status === 'sending'
       const requested = Boolean(task.stopState || stopping || result?.status === 'requested' || result?.status === 'unknown')
-      const unknown = work.quiet || task.status === 'unconfirmed'
+      const terminal = isTerminalTask(task)
+      const unknown = work.quiet || task.status === 'unconfirmed' || task.state === 'unknown'
       const status = task.stopState === 'unconfirmed' || result?.status === 'unknown' ? copy.stopUnconfirmed
         : stopping ? copy.stopping : requested ? copy.stopRequested
           : result?.status === 'rejected' ? copy.stopRejected
             : result?.status === 'unavailable' ? copy.stopUnavailable
-              : unknown ? copy.unknown : copy.waiting
-      const canStop = work.taskStop === 'available' && !requested
-      const uncertain = unknown || task.stopState === 'unconfirmed' || result?.status === 'unknown' || result?.status === 'rejected'
-      return <article className="background-work-task" data-motion-key={task.taskId} data-status={uncertain ? 'unknown' : 'waiting'} key={task.taskId}>
+              : terminal ? copy.state[task.state as keyof typeof copy.state]
+                : unknown ? copy.unknown : task.state && task.state !== 'running' ? copy.state[task.state] : copy.waiting
+      const canStop = !terminal && work.taskStop === 'available' && task.canStop !== false && !requested
+      const uncertain = !terminal && (unknown || task.stopState === 'unconfirmed' || result?.status === 'unknown' || result?.status === 'rejected')
+      return <article className="background-work-task" data-motion-key={key} data-status={terminal ? 'complete' : uncertain ? 'unknown' : 'waiting'} key={key}>
         <header className="background-work-head">
           <Icon name="agents" />
           <span className="background-work-identity">
@@ -75,12 +117,26 @@ export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window
               <span>{copy.details}</span><Icon name="chevronRight" />
             </summary>
             <dl className="background-work-evidence">
+              {task.kind && <div><dt>{copy.kindLabel}</dt><dd>{copy.kind[task.kind]}</dd></div>}
               <div><dt>{copy.taskId}</dt><dd><code>{task.taskId}</code></dd></div>
               <div><dt>{copy.receipt}</dt><dd><time>{new Date(task.observedAt).toLocaleTimeString()}</time></dd></div>
             </dl>
+            {task.canInspect === true && <div className="background-work-inspect">
+              {!inspection && <Button size="sm" className="background-work-inspect-open"
+                aria-label={copy.inspectLabel(task.description)} onClick={() => { void inspect(task) }}>
+                {copy.inspect}
+              </Button>}
+              {inspection?.status === 'loading' && <p className="background-work-inspect-status" role="status">{copy.inspectLoading}</p>}
+              {inspection?.status === 'ok' && <>
+                <pre className="background-work-inspect-text" aria-label={copy.inspectLabel(task.description)}>{inspection.text}</pre>
+                {inspection.truncated && <p className="background-work-inspect-status" role="status">{copy.inspectTruncated}</p>}
+              </>}
+              {inspection && inspection.status !== 'ok' && inspection.status !== 'loading' &&
+                <p className="background-work-inspect-status" role="status">{inspection.message || copy.inspectUnavailable}</p>}
+            </div>}
           </details>
-          {work.taskStop === 'available' && <Button size="sm" className="background-work-stop" disabled={!canStop}
-            aria-label={copy.stopLabel(task.taskId)} onClick={() => { void stop(task.taskId) }}>
+          {work.taskStop === 'available' && !terminal && <Button size="sm" className="background-work-stop" disabled={!canStop}
+            aria-label={copy.stopLabel(task.taskId)} onClick={() => { void stop(task) }}>
             <Icon name="square" />{stopping ? copy.stopping : copy.stop}
           </Button>}
         </div>

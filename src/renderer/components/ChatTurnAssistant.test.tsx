@@ -106,3 +106,50 @@ describe('resume fallback note', () => {
     expect(render(turn)).not.toContain(RESUME_FALLBACK_COPY.note)
   })
 })
+
+describe('background work attribution', () => {
+  const work = {
+    providerId: 'pi' as const,
+    phase: 'waiting' as const,
+    quiet: false,
+    lastEventAt: 0,
+    revision: 1,
+    coverage: 'partial' as const,
+    taskStop: 'unavailable' as const,
+    tasks: [{
+      taskId: 'worker', attemptId: 'worker', originRunId: 'origin-run', toolUseId: 'worker',
+      tool: 'Agent' as const, description: 'worker', observedAt: 0, canInspect: false, canStop: false,
+      state: 'running' as const
+    }]
+  }
+
+  const recorded = (runId: string) => [{
+    id: 'bg', runId, ts: '2026-01-01T00:00:00.000Z', kind: 'harness' as const,
+    stage: 'runtime:background_work' as const,
+    backgroundWork: { ...work, tasks: [] }
+  }]
+
+  it('does not show another run task on an ordinary turn', () => {
+    const html = renderToStaticMarkup(
+      <AssistantTurn
+        turn={{ runId: 'reply-run', userText: 'reply', done: true, items: recorded('reply-run') }}
+        selectedId={null}
+        onSelect={() => {}}
+        backgroundWorkOverride={work}
+      />
+    )
+    expect(html).not.toContain('worker')
+  })
+
+  it('shows the task on the run that launched it', () => {
+    const html = renderToStaticMarkup(
+      <AssistantTurn
+        turn={{ runId: 'origin-run', userText: 'launch', done: true, items: recorded('origin-run') }}
+        selectedId={null}
+        onSelect={() => {}}
+        backgroundWorkOverride={work}
+      />
+    )
+    expect(html).toContain('worker')
+  })
+})

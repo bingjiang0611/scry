@@ -6,12 +6,13 @@
 // ledger semantics. These are App-only conveniences over the same registry, which is why
 // the op is local-scope only (a device never sees it).
 import type { AgentSteerResult } from '../../shared/runtime'
-import type { BackgroundTaskStopResult } from '../../shared/background-work'
+import type { BackgroundTaskInspectResult, BackgroundTaskStopResult } from '../../shared/background-work'
 import type { ActiveRun } from '../../shared/trace'
 
 export interface RunControlHandlers {
   steer(payload: unknown): Promise<AgentSteerResult>
   stopBackgroundTask(payload: unknown): Promise<BackgroundTaskStopResult>
+  inspectBackgroundTask(payload: unknown): Promise<BackgroundTaskInspectResult>
   /**
    * The run to show, null when the registry no longer has it, or a refusal: a unified
    * conversation's run belongs to its stable conversation entry and must not be taken
@@ -41,7 +42,7 @@ export function adoptRegisteredRun(entry: { state: ActiveRun; control: { adoptSe
   return entry.state
 }
 
-export type RunControlMethod = 'steer' | 'stopBackgroundTask' | 'adopt'
+export type RunControlMethod = 'steer' | 'stopBackgroundTask' | 'inspectBackgroundTask' | 'adopt'
 
 export interface RunControlRequest {
   method?: unknown
@@ -60,6 +61,7 @@ export async function handleRunControl(handlers: RunControlHandlers, request: Ru
     return { steer: await handlers.steer(request.payload) }
   }
   if (method === 'stopBackgroundTask') return { backgroundTask: await handlers.stopBackgroundTask(request.payload) }
+  if (method === 'inspectBackgroundTask') return { backgroundInspect: await handlers.inspectBackgroundTask(request.payload) }
   if (method === 'adopt') {
     if (typeof request.runId !== 'string' || request.runId.length === 0 || request.runId.length > 256) {
       return { steer: rejected('runId 无效') }

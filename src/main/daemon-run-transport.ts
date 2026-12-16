@@ -122,7 +122,7 @@ export class DaemonRunTransport {
     return parseSubscribeReply({ subscribe })
   }
 
-  async runControl(request: { method: 'steer' | 'stopBackgroundTask'; payload: unknown }): Promise<Record<string, unknown>> {
+  async runControl(request: { method: 'steer' | 'stopBackgroundTask' | 'inspectBackgroundTask'; payload: unknown }): Promise<Record<string, unknown>> {
     return await this.#call({ op: 'runControl', ...request })
   }
 

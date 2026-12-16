@@ -33,12 +33,27 @@ export async function conversationItemsFromTrace(input: {
   return (await project(input.userData, input.conversation, input, historyReadBudget())).map(message => message.ref)
 }
 
+/** Assistant-only refs for a native continuation archive (there is no user item). */
+export async function nativeAssistantItemsFromTrace(input: {
+  userData: string
+  conversation: Pick<Conversation, 'cwd'>
+  runId: string
+  items: TraceEvent[]
+}): Promise<ConversationItemRef[]> {
+  return (await project(input.userData, input.conversation, { ...input, userText: '' }, historyReadBudget()))
+    .filter(message => message.role === 'assistant').map(message => message.ref)
+}
+
 async function project(userData: string, conversation: Pick<Conversation, 'cwd'>,
   turn: Pick<TraceArchiveTurn, 'runId' | 'userText' | 'items'>, budget: HistoryReadBudget) {
   const messages = await turnMessageProjection(userData, conversation, turn, budget, 'handoff')
   return messages.map(({ text, role }, index) => {
-    const itemId = !index ? 'user' : messages.length === 2 && role === 'assistant' ? 'assistant'
-      : `${role === 'user' ? 'steer' : 'assistant'}:${index}`
+    const itemId = !turn.userText
+      ? role === 'assistant'
+        ? index === 0 ? 'assistant' : `assistant:${index}`
+        : index === 0 ? 'user' : `steer:${index}`
+      : !index ? 'user' : messages.length === 2 && role === 'assistant' ? 'assistant'
+        : `${role === 'user' ? 'steer' : 'assistant'}:${index}`
     return { ref: { runId: turn.runId, itemId, contentHash: hash(text) }, role, text }
   })
 }

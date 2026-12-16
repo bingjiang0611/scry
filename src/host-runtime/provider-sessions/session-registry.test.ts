@@ -146,3 +146,71 @@ it('G5: a session that owed nothing reports no loss', async () => {
   await registry.release('k1', 'shutdown', entry.generation)
   expect(lost).toEqual([])
 })
+
+// R1/batch 2: idle expiry may ask the Provider's in-process liveness registry before closing.
+// Only a verified `idle` releases; `active`, `unknown` and activity during the probe keep it.
+it('probes the Provider before an idle release and honours every answer', async () => {
+  vi.useFakeTimers()
+  const closed: string[] = []
+  let decision: 'active' | 'idle' | 'unknown' | 'disabled' = 'active'
+  const registry = new ProviderSessionRegistry<{ name: string }>({
+    provider: 'pi', resumableIdleMs: 1_000, noResumeIdleMs: 1_000,
+    idleConfirm: async () => decision
+  })
+  const entry = registry.adopt('k1', {
+    value: { name: 'a' }, sessionId: 'native-a', close: () => { closed.push('a') }
+  })
+  await registry.settle(entry, { reusable: true })
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(closed).toEqual([])
+
+  decision = 'unknown'
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(closed).toEqual([])
+  // Unknown retries after one minute instead of expiring or hammering.
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(closed).toEqual([])
+
+  decision = 'idle'
+  // The unknown retry was armed for one minute; the next probe may release.
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(closed).toEqual(['a'])
+  vi.useRealTimers()
+})
+
+it('discards an idle answer when a turn began while the probe was in flight', async () => {
+  vi.useFakeTimers()
+  const closed: string[] = []
+  let resolveProbe!: (value: 'idle') => void
+  const registry = new ProviderSessionRegistry<{ name: string }>({
+    provider: 'pi', resumableIdleMs: 1_000, noResumeIdleMs: 1_000,
+    idleConfirm: () => new Promise((resolve) => { resolveProbe = resolve })
+  })
+  const entry = registry.adopt('k1', {
+    value: { name: 'a' }, sessionId: 'native-a', close: () => { closed.push('a') }
+  })
+  await registry.settle(entry, { reusable: true })
+  await vi.advanceTimersByTimeAsync(1_000)
+  registry.begin(entry)
+  resolveProbe('idle')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(closed).toEqual([])
+  vi.useRealTimers()
+})
+
+it('never disables idle expiry but keeps explicit release working', async () => {
+  vi.useFakeTimers()
+  const closed: string[] = []
+  const registry = new ProviderSessionRegistry<{ name: string }>({
+    provider: 'pi', resumableIdleMs: Number.POSITIVE_INFINITY, noResumeIdleMs: Number.POSITIVE_INFINITY
+  })
+  const entry = registry.adopt('k1', {
+    value: { name: 'a' }, sessionId: 'native-a', close: () => { closed.push('a') }
+  })
+  await registry.settle(entry, { reusable: true })
+  await vi.advanceTimersByTimeAsync(24 * 3_600_000)
+  expect(closed).toEqual([])
+  await registry.release('k1', 'shutdown', entry.generation)
+  expect(closed).toEqual(['a'])
+  vi.useRealTimers()
+})

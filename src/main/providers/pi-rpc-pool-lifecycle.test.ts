@@ -18,7 +18,7 @@ describe('Pi RPC pool lifecycle observation', () => {
       const released: Array<{ sessionId: string; reason: string }> = []
       const pool = new RotomRpcPool({ idleMs: 15 * 60_000, onReleased: (sessionId, reason) => released.push({ sessionId, reason }) })
       pool.keep(profile, '/w', 'sess-1', fakeRpc(), {})
-      vi.advanceTimersByTime(15 * 60_000 + 1)
+      await vi.advanceTimersByTimeAsync(15 * 60_000 + 1)
       expect(released).toEqual([{ sessionId: 'sess-1', reason: 'idle' }])
     } finally { vi.useRealTimers() }
   })

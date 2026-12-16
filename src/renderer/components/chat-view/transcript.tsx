@@ -4,6 +4,8 @@ import type { Turn } from '../../format'
 import { transcriptGrowthAboveEdge } from '../../chat-scroll'
 import { AssistantTurn, UserMessage } from '../ChatTurn'
 import { WorktreeSetupCard } from '../WorktreeSetupCard'
+import { useBackgroundWork } from '../../hooks/useBackgroundWork'
+import type { BackgroundWork } from '@shared/background-work'
 import type { ChatViewProps } from './types'
 
 type TranscriptProps = Pick<ChatViewProps, 'turns' | 'selectedId' | 'focusedTurnRunId' | 'onTurnRef' | 'onSelect' |
@@ -13,6 +15,7 @@ type TranscriptProps = Pick<ChatViewProps, 'turns' | 'selectedId' | 'focusedTurn
   liveRunId?: string | null
   completedLiveRunId?: string | null
   liveArrivalResetKey?: unknown
+  backgroundWork?: BackgroundWork
 }
 
 const TRANSCRIPT_WINDOW_THRESHOLD = 20
@@ -35,6 +38,7 @@ function shouldWindowTranscript(turns: readonly Turn[]): boolean {
 }
 
 export const ChatTranscriptTurns = memo(function ChatTranscriptTurns({ turns, focusedTurnRunId, ...props }: TranscriptProps) {
+  const backgroundWorkByRun = useBackgroundWork()
   const windowed = shouldWindowTranscript(turns)
   const intersection = useRef<IntersectionObserver | null>(null)
   const visibilityCallbacks = useRef(new Map<Element, (intersecting: boolean) => void>())
@@ -70,7 +74,7 @@ export const ChatTranscriptTurns = memo(function ChatTranscriptTurns({ turns, fo
   return <>{turns.map((turn, index) => <TranscriptTurn
     key={turn.runId} {...props} turn={turn} index={index} total={turns.length}
     windowed={windowed} initiallyVisible={!windowed || index >= turns.length - TRANSCRIPT_INITIAL_VISIBLE_TURNS}
-    focused={focusedTurnRunId === turn.runId} observeVisibility={observeVisibility} observeSelection={observeSelection}
+    focused={focusedTurnRunId === turn.runId} backgroundWork={backgroundWorkByRun[turn.runId]} observeVisibility={observeVisibility} observeSelection={observeSelection}
   />)}</>
 })
 
@@ -78,7 +82,7 @@ const TranscriptTurn = memo(function TranscriptTurn({
   turn, index, total, windowed, initiallyVisible, focused, observeVisibility, observeSelection,
   selectedId, onTurnRef, onSelect, onOpenDiff, onForkTurn, forkableRunIds, pendingQuestions = [], onAnswerQuestion, remote = false,
   rewindAvailable = false, rewindRunIds, rewindBusy = false,
-  liveRunId, completedLiveRunId, liveArrivalResetKey, workspaceSetup
+  liveRunId, completedLiveRunId, liveArrivalResetKey, workspaceSetup, backgroundWork
 }: Omit<TranscriptProps, 'turns' | 'focusedTurnRunId'> & {
   turn: Turn; index: number; total: number; windowed: boolean; initiallyVisible: boolean; focused: boolean
   observeVisibility: (element: HTMLElement, callback: (intersecting: boolean) => void) => () => void
@@ -187,7 +191,7 @@ const TranscriptTurn = memo(function TranscriptTurn({
           onCancel={workspaceSetup.onCancel}
         />
       ) : (
-        <AssistantTurn turn={turn} selectedId={selectedId} onSelect={onSelect} onOpenDiff={onOpenDiff}
+        <AssistantTurn turn={turn} selectedId={selectedId} onSelect={onSelect} onOpenDiff={onOpenDiff} backgroundWorkOverride={backgroundWork}
           onForkTurn={!forkableRunIds || forkableRunIds.has(turn.runId) ? onForkTurn : undefined} pendingQuestions={pendingQuestions} onAnswerQuestion={onAnswerQuestion} remote={remote}
           rewindAvailable={rewindAvailable && (!rewindRunIds || rewindRunIds.has(turn.runId))} rewindBusy={rewindBusy}
           liveArrivalEligible={turn.runId === liveRunId}

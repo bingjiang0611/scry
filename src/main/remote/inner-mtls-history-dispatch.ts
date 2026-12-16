@@ -29,13 +29,15 @@ export async function dispatchHistoryRequest(controller: HostController, fingerp
     if (typeof request.providerId !== 'string' || typeof request.cwd !== 'string' || typeof request.externalSessionId !== 'string' ||
         (request.before !== undefined && !Number.isSafeInteger(request.before)) ||
         (request.limit !== undefined && !Number.isSafeInteger(request.limit)) ||
-        (request.snapshot !== undefined && typeof request.snapshot !== 'string')) return { error: 'invalid_request' }
+        (request.snapshot !== undefined && typeof request.snapshot !== 'string') ||
+        (request.includeBackground !== undefined && typeof request.includeBackground !== 'boolean')) return { error: 'invalid_request' }
     return { historyScope: scope, ...(scope === 'profile' ? { historyProfile: profile } : {}), historyTurnsPage: await controller.readHistoryTurnsPage(fingerprint, {
       ...scoped, ...profile,
       providerId: request.providerId, cwd: request.cwd, externalSessionId: request.externalSessionId,
       ...(typeof request.before === 'number' ? { before: request.before } : {}),
       ...(typeof request.limit === 'number' ? { limit: request.limit } : {}),
-      ...(typeof request.snapshot === 'string' ? { snapshot: request.snapshot } : {})
+      ...(typeof request.snapshot === 'string' ? { snapshot: request.snapshot } : {}),
+      ...(typeof request.includeBackground === 'boolean' ? { includeBackground: request.includeBackground } : {})
     }) }
   }
   if (request.op === 'history') {

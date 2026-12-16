@@ -1,12 +1,15 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
-import type { ActiveRun } from '../../shared/trace'
+import type { ActiveRun, TraceEvent } from '../../shared/trace'
+import type { BackgroundWork } from '../../shared/background-work'
+import type { RemoteBackgroundSummary } from '../../shared/remote-history-turns'
 import { parseTranscriptToTurns } from '../normalize'
 import { mergeSessionTurns, type LoadedSessionTurn } from '../session-history'
 import { readPiDisplayHistory, readPiNativeHistoryRevision } from '../pi-native-history'
 import { readTraceArchiveAsync, readTraceArchivePageAsync, readTraceArchiveVersionAsync, resolveTranscriptPath } from '../transcript-archive'
 import type { RemoteHistoryScope, RemoteHistoryTurn, RemoteHistoryPreview, RemoteHistoryTurnsPage, RemoteHistoryVersion } from './remote-gateway'
 import { flattenTraceItems } from './trace-output'
+import { applyPiTaskStatusToTurns, readPiTaskStatus, readPiTaskStatusVersion, type PiTaskStatusIdentity } from '../pi-task-status-store'
 
 type HistoryContext = Parameters<typeof readTraceArchiveVersionAsync>[0] & {
   historyScope?: RemoteHistoryScope
@@ -39,12 +42,47 @@ function pageTurn(turn: { runId?: string; userText: string; items: Parameters<ty
   return { ...(turn.runId ? { runId: turn.runId } : {}), userText: turn.userText, items: flattenTraceItems(turn.items) }
 }
 
+export function backgroundSummary(work: BackgroundWork): RemoteBackgroundSummary | undefined {
+  if (work.tasks.length === 0) return undefined
+  const tasks = work.tasks.slice(0, 8).map((task) => ({
+    name: (task.description.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim() || task.tool).slice(0, 80),
+    kind: task.kind ?? 'step'
+  }))
+  return {
+    source: 'pi',
+    state: work.phase,
+    count: Math.min(work.tasks.length, 32),
+    tasks,
+    truncated: work.tasks.length > tasks.length
+  }
+}
+
+export function latestBackground(turns: readonly { items: readonly TraceEvent[] }[]): RemoteBackgroundSummary | undefined {
+  for (let index = turns.length - 1; index >= 0; index--) {
+    let work: BackgroundWork | undefined
+    for (const item of turns[index].items) if (item.backgroundWork?.providerId === 'pi') work = item.backgroundWork
+    if (work) return backgroundSummary(work)
+  }
+  return undefined
+}
+
 function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
+function taskIdentity(args: HistoryContext): PiTaskStatusIdentity | null {
+  if (args.providerId !== 'pi') return null
+  return {
+    userDataDir: args.userDataDir, providerId: 'pi',
+    agentProfileId: Object.hasOwn(args, 'agentProfileId') ? args.agentProfileId : undefined,
+    cwd: args.cwd, sessionId: args.sessionId
+  }
+}
+
 async function sourceVersion(args: HistoryContext, run: HistoryRun | undefined): Promise<RemoteHistoryVersion> {
   const archive = await readTraceArchiveVersionAsync(args)
+  const taskVersion = taskIdentity(args) ? await readPiTaskStatusVersion(taskIdentity(args)!) : null
+  const archiveVersion = hash([archive.version, taskVersion])
   let native: string | null = null
   if (!run && args.historyScope === 'session' && args.providerId === 'pi' && args.piSessionRoot) {
     try { native = await readPiNativeHistoryRevision({ sessionRoot: args.piSessionRoot, cwd: args.cwd, sessionId: args.sessionId }) }
@@ -63,7 +101,7 @@ async function sourceVersion(args: HistoryContext, run: HistoryRun | undefined):
   const transcriptVersion = hash(transcript && [path, transcript.size, transcript.mtimeMs, transcript.ctimeMs])
   const activeVersion = hash(run ? { runId: run.runId, userText: run.userText, items: run.items } : null)
   const nativeVersion = hash(native)
-  const token = `${archive.version}:${transcriptVersion}:${run ? 1 : 0}:${activeVersion}:${nativeVersion}`
+  const token = `${archiveVersion}:${transcriptVersion}:${run ? 1 : 0}:${activeVersion}:${nativeVersion}`
   return { version: `${token}:${signature(token)}`, readMode: archive.readMode }
 }
 
@@ -76,7 +114,7 @@ export async function readRemoteHistoryVersion(args: HistoryContext, active: Act
   return sourceVersion(args, selectedActive(args, active))
 }
 
-type SessionDisplay = { turns: RemoteHistoryTurn[]; source: RemoteHistoryTurnsPage['source']; sourceWarning?: 'native_unavailable' }
+type SessionDisplay = { turns: RemoteHistoryTurn[]; source: RemoteHistoryTurnsPage['source']; sourceWarning?: 'native_unavailable'; background?: RemoteBackgroundSummary }
 const MAX_SESSION_BYTES = 256 * 1024 * 1024
 const sessionDisplays = new Map<string, { value: SessionDisplay; bytes: number }>()
 const sessionBuilds = new Map<string, Promise<SessionDisplay>>()
@@ -91,11 +129,16 @@ async function readSessionTurns(args: HistoryContext, active: boolean): Promise<
     throw error
   }
   let nativeWarning = false
+  const taskStatus = taskIdentity(args) ? await readPiTaskStatus(taskIdentity(args)!) : null
+  if (taskStatus && archived) applyPiTaskStatusToTurns(archived.turns, taskStatus)
   if (args.providerId === 'pi' && args.piSessionRoot) {
     const native = await readPiDisplayHistory({
       sessionRoot: args.piSessionRoot, cwd: args.cwd, sessionId: args.sessionId, active
     }, archived ? async () => mergeSessionTurns([], archived, { userDataDir: args.userDataDir }, { hydrateAttachments: false }) : undefined)
-    if (native.turns) return { turns: native.turns.map(pageTurn), source: 'pi_native' }
+    if (native.turns) {
+      if (taskStatus) applyPiTaskStatusToTurns(native.turns, taskStatus)
+      return { turns: native.turns.map(pageTurn), source: 'pi_native', background: latestBackground(native.turns) ?? latestBackground(archived?.turns ?? []) }
+    }
     nativeWarning = Boolean(native.error)
   }
   let transcript: LoadedSessionTurn[] = []
@@ -115,6 +158,7 @@ async function readSessionTurns(args: HistoryContext, active: boolean): Promise<
   const turns = mergeSessionTurns(transcript, archived, { userDataDir: args.userDataDir })
   if (!turns.length && !archived && !transcript.length && !active) throw historyError('history_unavailable')
   return { turns: turns.map(pageTurn), source: transcript.length ? 'claude_transcript' : 'monolithic',
+    background: latestBackground(turns),
     ...(nativeWarning ? { sourceWarning: 'native_unavailable' as const } : {}) }
 }
 
@@ -170,6 +214,7 @@ export async function readRemoteHistoryTurnsPage(
   let totalTurns: number
   let source: RemoteHistoryTurnsPage['source']
   let sourceWarning: 'native_unavailable' | undefined
+  let background: RemoteBackgroundSummary | undefined
 
   if (args.historyScope === 'session') {
     const session = await sessionDisplay(args, currentParts, Boolean(run))
@@ -186,6 +231,7 @@ export async function readRemoteHistoryTurnsPage(
       turns.push(pageTurn(run))
     }
     source = activeTail && end > session.turns.length ? 'active_memory' : session.source
+    background = (run ? latestBackground([run]) : undefined) ?? session.background
   } else if (args.providerId === 'claude' && !Object.hasOwn(args, 'agentProfileId')) {
     const path = resolveTranscriptPath(args)
     const transcript = path
@@ -212,6 +258,10 @@ export async function readRemoteHistoryTurnsPage(
       ...(request.before !== undefined ? { before: request.before } : {}),
       limit: request.before === undefined && frozenActive ? Math.max(1, request.limit - 1) : request.limit
     })
+    if (page.archive) {
+      const status = taskIdentity(args) ? await readPiTaskStatus(taskIdentity(args)!) : null
+      applyPiTaskStatusToTurns(page.archive.turns, status)
+    }
     if (!page.archive && (!run || !frozenActive)) throw historyError(Object.hasOwn(args, 'agentProfileId') ? 'history_profile_unavailable' : 'history_unavailable')
     totalTurns = page.totalTurns + (frozenActive ? 1 : 0)
     const end = request.before ?? totalTurns
@@ -236,6 +286,7 @@ export async function readRemoteHistoryTurnsPage(
   return {
     turns, offset, totalTurns, hasOlder: offset > 0, snapshot, source,
     ...(sourceWarning ? { sourceWarning } : {}),
+    ...(background ? { background } : {}),
     completeness: offset === 0 && end === totalTurns && !frozenActive ? 'complete' : 'partial'
   }
 }
