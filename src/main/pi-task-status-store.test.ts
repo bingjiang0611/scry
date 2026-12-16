@@ -326,4 +326,62 @@ describe('pi task status persistence', () => {
     applyPiTaskStatusToTurns(turns, await readPiTaskStatus(id))
     expect(turns[0].items[0].backgroundWork?.tasks[0]).toMatchObject({ state: 'running', canStop: true })
   })
+
+  it('projects each task with its own stored evidence instead of another task timestamp', async () => {
+    const base = await identity()
+    const taskT = task({ taskId: 'T', attemptId: 'a1', originRunId: 'R', toolUseId: 'tool', observedAt: 100, state: 'running', canStop: false })
+    const taskB = task({ taskId: 'B', attemptId: 'a2', originRunId: 'R', toolUseId: 'tool-B', observedAt: 100, state: 'complete', canStop: false })
+    const rev = (revision: number, tasks: BackgroundTask[], complete?: boolean) => work({
+      providerId: 'pi', revision, lastEventAt: revision * 100, tasks, complete
+    })
+    const r2 = rev(2, [{ ...taskT, canStop: true }])
+    const r3 = rev(3, [taskT])
+    const r4 = rev(4, [{ ...taskT, state: 'stopped' }])
+    const r5 = rev(5, [{ ...taskT, state: 'failed' }])
+    const b6 = rev(6, [taskB])
+
+    const project = async (sessionId: string, writes: BackgroundWork[], archived: BackgroundWork) => {
+      const id = { ...base, sessionId }
+      for (const incoming of writes) await persistPiTaskStatus(id, incoming, 'R')
+      const turns = [{ runId: 'R', items: [event(archived)] }]
+      applyPiTaskStatusToTurns(turns, await readPiTaskStatus(id))
+      const view = await readPiTaskStatus(id)
+      expect(view?.runs.R.evidence).toBeDefined()
+      const merged = turns[0].items[0].backgroundWork
+      return { task: merged?.tasks.find((item) => item.taskId === 'T'), phase: merged?.phase, taskStop: merged?.taskStop }
+    }
+
+    const onlyA = await project('onlyA', [r2], r3)
+    const aandb = await project('AandB', [r2, b6], r3)
+    const banda = await project('BandA', [b6, r2], r3)
+    const full = await project('full', [r2, r3, b6], r3)
+    const termA = await project('termA', [r4], r5)
+    const termAandB = await project('termAandB', [r4, b6], r5)
+    const sameVersion = await project('sameVersion', [r2, { ...r2, tasks: [taskT] }, r2], r2)
+    const restart = await project('restart', [r2, { ...r3, revision: 1 }], r2)
+    const missing = await project('missing', [r2, rev(6, [taskB], true)], r2)
+
+    expect(onlyA.task).toMatchObject({ state: 'running', canStop: false })
+    expect(aandb.task).toMatchObject({ state: 'running', canStop: false })
+    expect(banda.task).toMatchObject({ state: 'running', canStop: false })
+    expect(full.task).toMatchObject({ state: 'running', canStop: false })
+    expect(termA.task).toMatchObject({ state: 'failed', canStop: false })
+    expect(termAandB.task).toMatchObject({ state: 'failed', canStop: false })
+    expect(sameVersion.task).toMatchObject({ state: 'running', canStop: false })
+    expect(restart.task).toMatchObject({ state: 'running', canStop: false })
+    expect(missing.task).toMatchObject({ state: 'unknown', status: 'unconfirmed', canStop: false })
+  })
+
+  it('keeps legacy stored rows without evidence from restoring a withdrawn stop capability', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({ revision: 2, lastEventAt: 200, tasks: [task({ state: 'running', canStop: true })] }))
+    const taskB = task({ taskId: 'B', attemptId: 'a2', toolUseId: 'tool-B', state: 'complete', canStop: false })
+    await persistPiTaskStatus(id, work({ revision: 6, lastEventAt: 600, tasks: [taskB], complete: undefined }))
+    const snapshot = await readPiTaskStatus(id)
+    delete snapshot?.runs['run-1'].evidence
+    const turns = [{ runId: 'run-1', items: [event(work({ revision: 3, lastEventAt: 300, tasks: [task({ state: 'running', canStop: false })] }))] }]
+    applyPiTaskStatusToTurns(turns, snapshot)
+    expect(turns[0].items[0].backgroundWork?.tasks.find((item) => item.taskId === 'task-1'))
+      .toMatchObject({ state: 'running', canStop: false })
+  })
 })

@@ -59,6 +59,8 @@ function orderOf(work: BackgroundWork | undefined): TaskOrder {
   return { at: work?.lastEventAt ?? 0, revision: work?.revision ?? 0 }
 }
 
+const LEGACY_ORDER: TaskOrder = { at: 0, revision: 0 }
+
 /** Wall-clock evidence first: a rebuilt Pi process resets its revision counter. */
 function compareOrder(left: TaskOrder, right: TaskOrder): number {
   return left.at - right.at || left.revision - right.revision
@@ -100,26 +102,51 @@ function mergeTask(
  * A task row is a fact about one attempt. A terminal row always wins over a
  * stale or duplicate running row, while a later attempt stays independent.
  */
-export function mergePiTaskWork(previous: BackgroundWork | undefined, incoming: BackgroundWork): BackgroundWork {
-  const previousOrder = orderOf(previous)
-  const incomingOrder = orderOf(incoming)
+function mergeTaskRows(
+  previousWork: BackgroundWork | undefined,
+  previousOrder: (task: BackgroundTask) => TaskOrder,
+  incomingWork: BackgroundWork,
+  incomingOrder: (task: BackgroundTask) => TaskOrder
+): { tasks: BackgroundTask[]; evidence: Record<string, TaskOrder> } {
   const byKey = new Map<string, BackgroundTask>()
-  for (const item of previous?.tasks ?? []) byKey.set(key(item), { ...item })
-  for (const item of incoming.tasks) {
+  const evidence: Record<string, TaskOrder> = {}
+  for (const item of previousWork?.tasks ?? []) {
     const identity = key(item)
+    byKey.set(identity, { ...item })
+    evidence[identity] = previousOrder(item)
+  }
+  for (const item of incomingWork.tasks) {
+    const identity = key(item)
+    const order = incomingOrder(item)
     const existing = byKey.get(identity)
     if (!existing) {
       byKey.set(identity, { ...item })
+      evidence[identity] = order
       continue
     }
-    const merged = mergeTask(existing, item, previousOrder, incomingOrder)
-    if (merged.accepted) byKey.set(identity, merged.task)
+    const merged = mergeTask(existing, item, evidence[identity] ?? orderOf(previousWork), order)
+    if (merged.accepted) {
+      byKey.set(identity, merged.task)
+      evidence[identity] = order
+    }
   }
   const concrete = new Set([...byKey.values()]
     .filter((item) => !item.taskId.startsWith('tool:'))
     .map((item) => item.toolUseId))
   const tasks = sorted([...byKey.values()].filter((item) =>
     !item.taskId.startsWith('tool:') || !concrete.has(item.toolUseId))).map(terminalRow)
+  const keptEvidence: Record<string, TaskOrder> = {}
+  for (const item of tasks) {
+    const identity = key(item)
+    keptEvidence[identity] = evidence[identity] ?? incomingOrder(item)
+  }
+  return { tasks, evidence: keptEvidence }
+}
+
+export function mergePiTaskWork(previous: BackgroundWork | undefined, incoming: BackgroundWork): BackgroundWork {
+  const previousOrder = orderOf(previous)
+  const incomingOrder = orderOf(incoming)
+  const { tasks } = mergeTaskRows(previous, () => previousOrder, incoming, () => incomingOrder)
   const running = tasks.some(active)
   return {
     ...incoming,
@@ -138,55 +165,21 @@ export function mergePiTaskWork(previous: BackgroundWork | undefined, incoming: 
 
 function reconcileStored(previous: StoredRun | undefined, incoming: BackgroundWork): StoredRun {
   const previousWork = previous?.work
-  const previousOrder = orderOf(previousWork)
   const incomingOrder = orderOf(incoming)
-  const evidence: Record<string, TaskOrder> = { ...(previous?.evidence ?? {}) }
-  for (const item of previousWork?.tasks ?? []) {
-    const identity = key(item)
-    evidence[identity] ??= previousOrder
-  }
-
-  const byKey = new Map<string, BackgroundTask>()
-  for (const item of previousWork?.tasks ?? []) byKey.set(key(item), { ...item })
-  const present = new Set<string>()
-  for (const item of incoming.tasks) {
-    const identity = key(item)
-    present.add(identity)
-    const existing = byKey.get(identity)
-    if (!existing) {
-      byKey.set(identity, { ...item })
-      evidence[identity] = incomingOrder
-      continue
-    }
-    const merged = mergeTask(existing, item, evidence[identity] ?? previousOrder, incomingOrder)
-    if (merged.accepted) {
-      byKey.set(identity, merged.task)
-      evidence[identity] = incomingOrder
-    }
-  }
-
+  const previousOrder = (task: BackgroundTask): TaskOrder => previous?.evidence?.[key(task)] ?? LEGACY_ORDER
+  const merged = mergeTaskRows(previousWork, previousOrder, incoming, () => incomingOrder)
+  const present = new Set(incoming.tasks.map((item) => key(item)))
+  const evidence = { ...merged.evidence }
   // Absence is only evidence when the source called the task list complete.
-  if (incoming.complete === true) {
-    for (const [identity, item] of byKey) {
-      if (present.has(identity) || isTerminal(item)) continue
-      const existingOrder = evidence[identity] ?? previousOrder
-      if (compareOrder(incomingOrder, existingOrder) <= 0) continue
-      byKey.set(identity, { ...item, state: 'unknown', status: 'unconfirmed', canStop: false })
-      evidence[identity] = incomingOrder
-    }
-  }
-
-  const concrete = new Set([...byKey.values()]
-    .filter((item) => !item.taskId.startsWith('tool:'))
-    .map((item) => item.toolUseId))
-  const tasks = sorted([...byKey.values()].filter((item) =>
-    !item.taskId.startsWith('tool:') || !concrete.has(item.toolUseId))).map(terminalRow)
-  const running = tasks.some(active)
-  const keptEvidence: Record<string, TaskOrder> = {}
-  for (const item of tasks) {
+  const tasks = merged.tasks.map((item) => {
     const identity = key(item)
-    keptEvidence[identity] = evidence[identity] ?? incomingOrder
-  }
+    if (incoming.complete !== true || present.has(identity) || isTerminal(item)) return item
+    const existingOrder = evidence[identity] ?? LEGACY_ORDER
+    if (compareOrder(incomingOrder, existingOrder) <= 0) return item
+    evidence[identity] = incomingOrder
+    return { ...item, state: 'unknown' as const, status: 'unconfirmed' as const, canStop: false }
+  })
+  const running = tasks.some(active)
   return {
     work: {
       ...incoming,
@@ -200,7 +193,27 @@ function reconcileStored(previous: StoredRun | undefined, incoming: BackgroundWo
       ui: incoming.ui ?? previousWork?.ui
     },
     updatedAt: Date.now(),
-    evidence: keptEvidence
+    evidence
+  }
+}
+
+function mergeStoredRun(archived: BackgroundWork | undefined, stored: StoredRun): BackgroundWork {
+  const archivedOrder = orderOf(archived)
+  const storedOrder = (task: BackgroundTask): TaskOrder => stored.evidence?.[key(task)] ?? LEGACY_ORDER
+  const { tasks } = mergeTaskRows(archived, () => archivedOrder, stored.work, storedOrder)
+  const running = tasks.some(active)
+  return {
+    ...stored.work,
+    phase: running ? (stored.work.phase === 'inactive' ? 'waiting' : stored.work.phase) : 'inactive',
+    quiet: running ? stored.work.quiet : false,
+    lastEventAt: Math.max(archived?.lastEventAt ?? 0, stored.work.lastEventAt),
+    revision: Math.max(archived?.revision ?? 0, stored.work.revision ?? 0),
+    ...(stored.work.complete !== undefined
+      ? { complete: stored.work.complete }
+      : archived?.complete !== undefined ? { complete: archived.complete } : {}),
+    tasks,
+    taskStop: running && tasks.some((item) => item.canStop) ? 'available' : 'unavailable',
+    ui: stored.work.ui ?? archived?.ui
   }
 }
 
@@ -305,12 +318,13 @@ export function applyPiTaskStatusToTurns<T extends { runId?: string; items: Trac
   if (!snapshot) return
   for (const turn of turns) {
     if (!turn.runId) continue
-    const stored = snapshot.runs[turn.runId]?.work
+    const storedRun = snapshot.runs[turn.runId]
+    const stored = storedRun?.work
     if (!stored || stored.tasks.length === 0) continue
     let last: TraceEvent | undefined
     for (const item of turn.items) if (item.backgroundWork?.providerId === 'pi') last = item
     if (last) {
-      last.backgroundWork = mergePiTaskWork(last.backgroundWork, stored)
+      last.backgroundWork = mergeStoredRun(last.backgroundWork, storedRun)
       continue
     }
     turn.items.push({
@@ -319,7 +333,7 @@ export function applyPiTaskStatusToTurns<T extends { runId?: string; items: Trac
       runId: turn.runId,
       kind: 'harness',
       stage: 'runtime:background_work',
-      backgroundWork: mergePiTaskWork(undefined, stored),
+      backgroundWork: mergeStoredRun(undefined, storedRun),
       runtimeMetadata: { source: 'pi_task_status_projection' }
     })
   }
