@@ -64,4 +64,14 @@ describe('string cuts', () => {
     expect(endTruncate('abcdefghij', 5)).toBe('abcd…')
     expect(endTruncate('abc', 5)).toBe('abc')
   })
+
+  it('leaves emoji and combining text whole when it fits by grapheme', () => {
+    expect(endTruncate('👨‍👩‍👧‍👦', 5)).toBe('👨‍👩‍👧‍👦')
+    expect(endTruncate('e\u0301x', 2)).toBe('e\u0301x')
+  })
+
+  it('end-cuts on grapheme boundaries without splitting clusters', () => {
+    expect(endTruncate('a👨‍👩‍👧‍👦bc', 3)).toBe('a👨‍👩‍👧‍👦…')
+    expect(endTruncate('e\u0301xyz', 3)).toBe('e\u0301x…')
+  })
 })

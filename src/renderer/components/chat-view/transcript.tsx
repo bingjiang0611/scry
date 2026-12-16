@@ -91,7 +91,7 @@ const TranscriptTurn = memo(function TranscriptTurn({
   const [visible, setVisible] = useState(initiallyVisible)
   const pinned = focused || selected || !turn.done || pendingQuestions.some(question => question.runId === turn.runId)
   const mounted = !windowed || visible || pinned
-  const labelPreview = endTruncate(turn.userText, 81)
+  const labelPreview = useMemo(() => !mounted ? endTruncate(turn.userText, 81) : '', [mounted, turn.userText])
   const setShell = useCallback((element: HTMLDivElement | null) => {
     shell.current = element
     onTurnRef?.(turn.runId, element)
