@@ -68,20 +68,34 @@ export async function exerciseLoading(contents, win, pointerSource, screenshotPr
         })
         if(!shown) state.visible=false
         else {
-          const top = turn.getBoundingClientRect().top + transcript.scrollTop
+          // Account only for the expected vertical travel of the live session switch. The
+          // structural animation moves .main-content from the clicked row; any other shift is a
+          // real layout drift.
+          const page = transcript.closest('.main-content')
+          const structure = page && document.getAnimations().find(a => a.id === 'scry-structure' && a.effect?.target === page)
+          let structureOffset = 0
+          if (structure) {
+            const transform = getComputedStyle(page).transform
+            if (transform && transform !== 'none') structureOffset = new DOMMatrixReadOnly(transform).m42
+          }
+          const top = turn.getBoundingClientRect().top + transcript.scrollTop - structureOffset
           const reserved = loader ? loader.getBoundingClientRect().height : 0
           state.top ??= top
           state.reserved ??= reserved
           const drift = (top - state.top) - (reserved - state.reserved)
           if (Math.abs(drift)>1 && !state.shifted) state.firstShift = {
-            from:state.top, to:top, reservedFrom:state.reserved, reservedTo:reserved, drift,
+            from:state.top, to:top, reservedFrom:state.reserved, reservedTo:reserved, drift, structureOffset,
             runId:turn.dataset.runId, source:transcript.dataset.historySource, scrollTop:transcript.scrollTop,
             ancestors:[turn,turn.parentElement,transcript,transcript.parentElement].map(node=>({className:node.className,transform:getComputedStyle(node).transform,top:node.getBoundingClientRect().top}))
           }
           state.shifted ||= Math.abs(drift)>1
         }
       }
-      state.replacement ||= document.getAnimations().some(a=>a.id==='scry-structure' && a.effect.getTiming().duration===400 && a.effect.getKeyframes().every(frame=>!('transform' in frame)))
+      state.replacement ||= document.getAnimations().some(a=>{
+        if(a.id!=='scry-structure' || a.effect?.target?.matches?.('.main-content') !== true || a.effect.getTiming().duration!==250) return false
+        const frames = a.effect.getKeyframes()
+        return frames.length===2 && frames[0].opacity==='0' && frames[0].transform?.startsWith('translateY(') && frames[1].opacity==='1' && frames[1].transform==='none'
+      })
     }
     window.__loadingReadObservation = new AbortController()
     window.addEventListener('loading-fixture-session-read', scan, { signal: window.__loadingReadObservation.signal })
@@ -124,7 +138,7 @@ export async function exerciseLoading(contents, win, pointerSource, screenshotPr
     return result
   }
   const fast = await measured('cache-b', 60)
-  check(!fast.seen && fast.replacement, `60ms read flashed the session-history status or lost the 400ms replacement: ${JSON.stringify(fast)}`)
+  check(!fast.seen && fast.replacement, `60ms read flashed the session-history status or lost the 250ms structural session switch: ${JSON.stringify(fast)}`)
   const slow = await measured('cache-a', 1000)
   check(slow.seen, `slow session read never showed the standard loading status: ${JSON.stringify(slow)}`)
   const failed = await measured('cache-b', 1000, true)
