@@ -76,3 +76,21 @@ daemon-running 两轮 P50 在 385–434 ms 之间波动，未稳定改善。目�
 
 - 停止响应 150/80 ms、切换 40/25 ms、打开长对话 60/40 ms、输入 16/8 ms。
 - 八小时连续运行与长时间 soak。
+
+### 第 14 轮：流式输出期间的无关组件更新（2026-12-17）
+
+`scripts/renderer-transcript-profile.mjs --app --controls`（生产 App + 离线 renderer bridge，200/1000 轮）显示，模型每输出一个 delta，`Sidebar` 也会提交一次。原因是 `app-shell.tsx` 给 `Sidebar` 的 `onRetryProjects` / `onChooseFolder` 每次渲染都传入新函数，绕过了 `Sidebar` 自身的 `memo`。改用 `useEventCallback` 稳定这两个回调。
+
+| 指标（30 个流式 delta） | 基线 200 轮 | 改后 200 轮 | 基线 1000 轮 | 改后 1000 轮 |
+|---|---:|---:|---:|---:|
+| `Sidebar` 提交次数 | 31 | 1 | 31 | 1 |
+| `App` / `ChatView` 提交次数 | 31 / 31 | 31 / 31 | 31 / 31 | 31 / 31 |
+| `TranscriptTurn` / `AssistantTurn` 提交次数 | 30 / 30 | 30 / 30 | 30 / 30 | 30 / 30 |
+| 输入 30 键的 `Sidebar` 提交次数 | 1 | 0 | 1 | 0 |
+| 输入 30 键的 `ChatView` 提交次数 | 31 | 31 | 31 | 31 |
+
+这是 L1 更新计数收益；fixture 只有 1 个会话，双帧往返毫秒没有可分辨变化（stream p50 66.1→66.5 ms、66.6→67.3 ms）。输入阶段 `Markdown` 与 transcript 提交为 0；输入双帧往返受 2 帧下限约束（p50 ~33.3 ms），不能当作 16/8 ms 的单帧输入延迟指标。
+
+同轮未保留的实验：
+- 把停止后的 usage / git diff / projects / workspace 面板刷新用 `requestAnimationFrame + setTimeout` 延后：两轮 markdown native A/B 最差 `stopToSettledVisibleMs` 196→201 ms、203→234 ms，最差样本没有稳定改善，已撤回。
+- `scripts/renderer-transcript-profile.mjs` 的 `MarkdownImpl` 锚点更新为 `useSampledMarkdownSource(source, streaming)`，并把 full App 下持久 `MutationObserver` 上限调整为 `mounted + 4`（200/1000 轮均为 8 个，不随总轮数增长）。
