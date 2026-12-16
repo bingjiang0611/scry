@@ -120,14 +120,13 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
                 if (turn.origin === 'dispatch') deps.renderer.send('agent:backgroundWork', { runId: turn.runId, work })
               }
             }
-            const backgroundWork = result.backgroundWork?.()
-            if (backgroundWork) deliverBackground(backgroundWork)
-            if (backgroundWork?.phase === 'waiting') {
-              setTimeout(() => {
-                const later = result.backgroundWork?.()
-                if (later) deliverBackground(later)
-              }, 1_500).unref?.()
+            const convergeBackground = (attempt: number): void => {
+              const work = result.backgroundWork?.()
+              if (!work) return
+              deliverBackground(work)
+              if (work.phase === 'waiting' && attempt < 10) setTimeout(() => convergeBackground(attempt + 1), 1_000).unref?.()
             }
+            convergeBackground(0)
             await archiveTraceTurn({
               agentProfileId: meta.profileId,
               providerId: 'pi',
