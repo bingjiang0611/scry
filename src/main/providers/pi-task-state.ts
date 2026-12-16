@@ -90,9 +90,13 @@ export interface PiTaskWire {
 
 export interface AsyncSnapshotNode {
   id: string
+  /** Stable attempt identity; absent in widget snapshots that only carry a runId. */
+  attemptId?: string
   kind: PiTaskKind
   label: string
   state: PiTaskRunState
+  parentId?: string
+  childId?: string
   children?: AsyncSnapshotNode[]
 }
 
@@ -157,9 +161,12 @@ export function parseAsyncSnapshot(raw: unknown): AsyncSnapshot | undefined {
       : undefined
     return {
       id: node.id.slice(0, 256),
+      ...(typeof node.attemptId === 'string' && node.attemptId ? { attemptId: node.attemptId.slice(0, 256) } : {}),
       kind: kindOf(node.kind, 'subagent'),
       label: text(node.label) || node.id.slice(0, 64),
       state,
+      ...(typeof node.parentId === 'string' && node.parentId ? { parentId: node.parentId.slice(0, 256) } : {}),
+      ...(typeof node.childId === 'string' && node.childId ? { childId: node.childId.slice(0, 256) } : {}),
       ...(children && children.length > 0 ? { children } : {})
     }
   }
@@ -307,7 +314,7 @@ export class PiTaskState {
     const seen = new Set<string>()
     const mergedPairs: { task: PiTaskRecord; node: AsyncSnapshotNode }[] = []
     const walk = (node: AsyncSnapshotNode, parent: string | undefined): void => {
-      mergedPairs.push({ task: this.mergeNode(node, parent, at, source), node })
+      mergedPairs.push({ task: this.mergeNode(node, parent ?? node.parentId, at, source), node })
       for (const child of node.children ?? []) walk(child, node.id)
     }
     for (const run of snapshot.runs) walk(run, undefined)
@@ -335,10 +342,26 @@ export class PiTaskState {
   }
 
   private mergeNode(node: AsyncSnapshotNode, parent: string | undefined, at: number, source: PiTaskSource): PiTaskRecord {
-    const existing = [...this.#tasks.values()].find((task) =>
-      task.runId === node.id && (task.childId === undefined || parent !== undefined || task.kind === node.kind))
-      ?? [...this.#tasks.values()].find((task) => task.runId === node.id)
-    const target = existing ?? [...this.#tasks.values()].find((task) => task.childId === node.id)
+    // A real attempt identity is authoritative. A widget row only carries a runId, so it may
+    // upgrade the synthetic attempt created from that earlier evidence, but it must never merge
+    // into a different real attempt.
+    const nodeAttempt = node.attemptId && node.attemptId !== node.id ? node.attemptId : undefined
+    let target = nodeAttempt ? this.#tasks.get(this.key(node.id, nodeAttempt)) : undefined
+    if (!target && nodeAttempt) {
+      const synthetic = [...this.#tasks.values()].find((task) => task.runId === node.id && task.attemptId === task.runId)
+      if (synthetic) {
+        this.#tasks.delete(this.key(synthetic.runId, synthetic.attemptId))
+        synthetic.attemptId = nodeAttempt
+        this.#tasks.set(this.key(synthetic.runId, synthetic.attemptId), synthetic)
+        target = synthetic
+      }
+    }
+    if (!target && !nodeAttempt) {
+      target = [...this.#tasks.values()].find((task) =>
+        task.runId === node.id && (task.childId === undefined || parent !== undefined || task.kind === node.kind))
+        ?? [...this.#tasks.values()].find((task) => task.runId === node.id)
+    }
+    target ??= [...this.#tasks.values()].find((task) => task.childId === node.id)
     if (target) {
       const terminal = PI_TASK_TERMINAL_STATES.has(target.state as PiTaskRunState)
       const incomingTerminal = PI_TASK_TERMINAL_STATES.has(node.state)
@@ -354,17 +377,20 @@ export class PiTaskState {
         target.missingSnapshots = 0
       }
       if (parent !== undefined) target.parentId = parent
+      if (node.childId !== undefined) target.childId = node.childId
       return target
     }
     const created: PiTaskRecord = {
       runId: node.id,
-      attemptId: node.id,
+      attemptId: nodeAttempt ?? node.id,
       kind: node.kind,
       state: node.state,
       label: capLabel(node.label),
       canInspect: false,
       canStop: false,
-      ...(parent ? { parentId: parent, childId: node.id } : {}),
+      ...(parent ? { parentId: parent } : {}),
+      ...(node.parentId ? { parentId: node.parentId } : {}),
+      ...(node.childId ? { childId: node.childId } : parent ? { childId: node.id } : {}),
       source,
       evidence: 'confirmed',
       revision: this.bump(),

@@ -302,7 +302,7 @@ export class PiSessionObserver {
       runs: tasks.map((task) => {
         const row = record(task)
         return {
-          id: row.runId, kind: row.kind, label: row.label, state: row.state,
+          id: row.runId, attemptId: row.attemptId, kind: row.kind, label: row.label, state: row.state,
           ...(row.childId ? { childId: row.childId } : {}), ...(row.parentId ? { parentId: row.parentId } : {})
         }
       })
