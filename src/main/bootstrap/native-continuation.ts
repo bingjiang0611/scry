@@ -115,10 +115,18 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
           runState.conversationId = conversation.id
           runState.attentionKey = conversationAttentionKey(conversation.id)
           if (conversation && binding) {
-            if (result.backgroundWork) {
-              for (const turn of conversation.turns) {
-                if (turn.origin === 'dispatch') deps.renderer.send('agent:backgroundWork', { runId: turn.runId, work: result.backgroundWork })
+            const deliverBackground = (work: BackgroundWork): void => {
+              for (const turn of conversation!.turns) {
+                if (turn.origin === 'dispatch') deps.renderer.send('agent:backgroundWork', { runId: turn.runId, work })
               }
+            }
+            const backgroundWork = result.backgroundWork?.()
+            if (backgroundWork) deliverBackground(backgroundWork)
+            if (backgroundWork?.phase === 'waiting') {
+              setTimeout(() => {
+                const later = result.backgroundWork?.()
+                if (later) deliverBackground(later)
+              }, 1_500).unref?.()
             }
             await archiveTraceTurn({
               agentProfileId: meta.profileId,

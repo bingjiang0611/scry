@@ -18,7 +18,7 @@ export interface PiNativeTurnResult {
   status: 'completed' | 'failed' | 'interrupted'
   error?: string
   externalSessionId?: string
-  backgroundWork?: import('../../shared/background-work').BackgroundWork
+  backgroundWork?: () => import('../../shared/background-work').BackgroundWork | undefined
 }
 
 export interface PiNativeTurnBinding {
@@ -63,8 +63,7 @@ export function attachPiNativeTurns(
     const current = native
     if (!current) return
     native = undefined
-    const backgroundWork = rpc.observer.backgroundWork?.()
-    current.binding.finish({ status, externalSessionId: identity.sessionId, ...(error ? { error } : {}), ...(backgroundWork ? { backgroundWork } : {}) })
+    current.binding.finish({ status, externalSessionId: identity.sessionId, ...(error ? { error } : {}), backgroundWork: () => rpc.observer.backgroundWork?.() })
   }
   const offFailure = rpc.onFailure((failure) => finish('failed', failure.message))
   return () => {
