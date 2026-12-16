@@ -93,12 +93,15 @@ function WorkspacePicker({ controller, anchor, id }: {
     return () => document.removeEventListener('pointerdown', dismiss)
   }, [close, anchor])
   useEffect(() => {
+    const active = document.activeElement
+    // Hidden panels reject focus. Once visible, respect any focus the user already moved.
+    if (!position.ready || (active !== document.body && active !== anchor)) return
     if (workspaceMenu) panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     else search.current?.focus()
-    return () => {
-      if (document.activeElement === document.body || panel.current?.contains(document.activeElement)) anchor.focus()
-    }
-  }, [anchor, workspaceMenu])
+  }, [anchor, position.ready, workspaceMenu])
+  useEffect(() => () => {
+    if (document.activeElement === document.body || panel.current?.contains(document.activeElement)) anchor.focus()
+  }, [anchor])
   return createPortal(<div ref={(node) => { panel.current = node; position.setFloating(node) }} id={id} className="workspace-picker" style={position.floatingStyles}
     role="dialog" aria-label={workspaceMenu ? copy.mode : copy.search} onBlur={event => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget) && !anchor.contains(event.relatedTarget)) close()
