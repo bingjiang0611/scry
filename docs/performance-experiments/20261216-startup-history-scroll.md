@@ -200,3 +200,12 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 - `longterm`：scrolledBackMs 404 ms（4 批，最差单页 178 ms，0 failure）；距离 ≤400 ms 第一阶段目标仅差 4 ms，高负载下曾为 423 ms，尚未稳定达标。
 - `performance-native.mjs markdown`：open `medianFirstContentMs` 57.5 ms、`medianNativeOpenMs` 68.0 ms（分别对应首内容可见与原生列表可交互口径；需按验收口径确认，长对话 60/40 ms 目标尚未完整证明）。
 - 停止同轮复测（loadavg 6.28）：settled 中位 166 ms、最差 219 ms，机器波动使停止最差仍未达标。
+
+### 第 13 轮补充：拆分未挂载 Turn 壳组件（未证明收益，已撤回）
+
+尝试把未挂载的虚拟占位壳与已挂载的正文拆成两层组件，以减少 1120 轮 prepend 时占位组件的 hooks/effect 数量。`ChatTranscriptTurns.test.tsx` 8 项与 typecheck 通过；高负载下与基线产物交替 3 轮（loadavg 8.6–9.3）：
+
+- 基线 scrolledBackMs / worstPageMs：376/160、399/170、439/202
+- 拆分后：412/178、420/206、427/182
+
+3 轮中基线 2 轮更好且最差样本更差，未证明收益，源码已恢复基线并重建。
