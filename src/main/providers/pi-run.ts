@@ -15,6 +15,7 @@ import { PI_BOOTSTRAP_MAX_BYTES, PI_HISTORY_EXTENSION_SHA256, PI_RPC_MAX_FRAME_B
 import { PiRpcProcess, PiRpcCommandError, PiRecorderError, RotomRpcPool, piEvent } from './pi-rpc'
 import type { PiRunState } from './pi-types'
 import { attachPiEventHandlers } from './pi-run-events'
+import { attachPiNativeTurns, type PiNativeTurnHost } from './pi-native-turn'
 import { runPiAgentSuccess } from './pi-run-success'
 import { piRpcArgs } from './pi-catalog'
 import { piExtensionEnv, piHistoryAuthority, piMayReuse } from './pi-history-authority'
@@ -30,7 +31,8 @@ export async function runPiAgent(
   rotomPool?: RotomRpcPool,
   history = new HistoricalInput(request),
   historyExtensionPath?: string,
-  bridgeExtensionPath?: string
+  bridgeExtensionPath?: string,
+  nativeHost?: () => PiNativeTurnHost | undefined
 ): Promise<ProviderRunResult> {
   if (request.permissionMode !== 'full_access') {
     throw new AgentRuntimeError('Pi 只支持显式选择“本机完全访问”后运行', {
@@ -85,6 +87,13 @@ export async function runPiAgent(
     profile, args, launchEnv, request.cwd, maxFrameBytes, undefined, bridgeChannel?.env)
   if (bridgeChannel) rpc.observer.attachBridge(bridgeChannel)
   state.rpc = rpc
+  const nativeIdentity = {
+    profileId: profile.id,
+    cwd: request.cwd,
+    sessionId: request.resume ?? '',
+    ...(continuationKey ? { continuationKey } : {})
+  }
+  rpc.installSessionMonitor(() => attachPiNativeTurns(rpc, nativeIdentity, nativeHost ?? (() => undefined)))
   let retainRpc = false
   let historyReaderReady = false
   const usage: UsageAggregate = {
@@ -138,6 +147,7 @@ export async function runPiAgent(
   }
   const bindObserverSession = (sessionId: string): void => {
     if (!sessionId) return
+    nativeIdentity.sessionId = sessionId
     bridgeChannel?.bindSession(sessionId)
     rpc.bindObserver({
       sessionId,
@@ -331,19 +341,6 @@ export async function runPiAgent(
       ...fields
     }))
   }
-  const waitForBackgroundContinuation = async (): Promise<void> => {
-    if (!backgroundPendingAtSettle || state.stopped || !rpc.observer.nativeContinuationExpected()) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      await Promise.race([
-        rpc.observer.waitForNativeContinuation(),
-        rpcFailure,
-        new Promise<void>((resolve) => { timer = setTimeout(resolve, 30 * 60_000); timer.unref?.() })
-      ])
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
-  }
   try {
     const result = await runPiAgentSuccess({
       profile,
@@ -371,7 +368,6 @@ export async function runPiAgent(
       toolNames,
       settled,
       rpcFailure,
-      waitForBackgroundContinuation,
       mayReuse,
       bindObserverSession
     })

@@ -3,6 +3,7 @@ import type { ActiveRun } from '../shared/trace'
 import type { DockBadgeState } from '../main/dock-badge'
 import { LlmNetworkConfigurationCache } from '../main/llm-network-configuration'
 import { startRun } from '../main/bootstrap/run-execution'
+import { createNativeContinuationHost } from '../main/bootstrap/native-continuation'
 import { startWorkspaceRun, type RemoteWorkspaceRunStart } from '../main/bootstrap/workspace-start'
 import type { AppRunStartOptions } from '../main/bootstrap/run-frontdoor'
 import type { AgentStartRequest, AgentStartResult } from '../shared/runtime'
@@ -73,6 +74,19 @@ export function createRunPipeline(inputs: RunPipelineInputs) {
     LIVE_TOOL_CONTENT_POLICY, publishTrace, runTraces
   } = traceRuntime
   const llmNetworkConfiguration = new LlmNetworkConfigurationCache()
+
+  try {
+    providerRegistry.get('pi').nativeTurns?.setHost(createNativeContinuationHost({
+      runs,
+      publishTrace,
+      conversationStore: inputs.conversationStore,
+      nextRunSequence: inputs.nextRunSequence,
+      mirrorSessionTranscript: inputs.mirrorSessionTranscript,
+      renderer
+    }))
+  } catch {
+    // A host without Pi keeps no Pi session monitor.
+  }
 
 
   function startAppRun(payload: AgentStartRequest, options?: AppRunStartOptions & { origin?: 'local' }): Promise<AgentStartResult>

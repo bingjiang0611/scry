@@ -1,0 +1,205 @@
+import { createHash } from 'node:crypto'
+import type { ActiveRun, TraceEvent } from '../../shared/trace'
+import type { Conversation, ConversationBinding } from '../../shared/conversation'
+import { conversationAttentionKey } from '../../shared/session-attention'
+import type { RunRegistry } from '../run-registry'
+import type { RunControl } from './run-control'
+import type { ConversationStore } from '../conversation-store'
+import type { PiNativeTurnHost, PiNativeTurnResult } from '../providers/pi-native-turn'
+import { appendCoalescedTrace } from '../live-trace'
+import { archiveTraceTurn } from './archive'
+import { storageUserDataDir } from '../storage-paths'
+import { nativeAssistantItemsFromTrace } from '../conversation-history-source'
+import type { ProviderId } from '../../shared/provider'
+import type { BackgroundWork } from '../../shared/background-work'
+import type { RuntimeProvider } from '../../shared/runtime'
+
+export interface NativeContinuationDeps {
+  runs: RunRegistry<ActiveRun, RunControl>
+  publishTrace: (event: TraceEvent) => void
+  conversationStore: () => ConversationStore
+  nextRunSequence: () => number
+  mirrorSessionTranscript: (providerId: ProviderId, cwd: string | undefined, sessionId: string | undefined) => Promise<void>
+  renderer: { send(channel: string, payload: unknown): void }
+}
+
+const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
+
+export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNativeTurnHost {
+  let finalizeTail: Promise<void> = Promise.resolve()
+  return {
+    start(meta, abort) {
+      const runId = `native-${Date.now().toString(36)}-${deps.nextRunSequence()}`
+      const runState: ActiveRun = {
+        runId,
+        providerId: 'pi',
+        agentProfileId: meta.profileId,
+        cwd: meta.cwd,
+        externalSessionId: meta.sessionId,
+        userText: '',
+        items: [],
+        done: false
+      }
+      let finalized = false
+      let conversation: Conversation | undefined
+      let binding: ConversationBinding | undefined
+      let setup: Promise<void> | undefined
+      const ready = (): Promise<void> => setup ??= (async () => {
+        const found = await findConversation(deps.conversationStore(), meta)
+        if (!found) return
+        conversation = found.conversation
+        binding = found.binding
+        runState.conversationId = conversation.id
+        runState.attentionKey = conversationAttentionKey(conversation.id)
+      })()
+      let finishRun: (result: PiNativeTurnResult) => void = () => undefined
+      const settled = new Promise<void>((resolve) => {
+        finishRun = (result) => {
+          if (finalized) return
+          finalized = true
+          void finalize(result).finally(resolve)
+        }
+      })
+      const control: RunControl = {
+        runId,
+        providerId: 'pi',
+        interrupt: abort,
+        forceKill: abort,
+        stopBackgroundTask: async () => ({ status: 'unavailable', message: '原生续跑没有独立可停止的任务。' }),
+        steer: async () => ({ status: 'unavailable', message: '原生续跑不接受 steer。' }),
+        forceKillScope: () => 'run_scoped',
+        exclusiveKillAvailable: () => false,
+        ...(meta.cwd ? { cwd: meta.cwd } : {}),
+        resume: meta.sessionId,
+        getExternalSessionId: () => meta.sessionId,
+        getProviderTurnId: () => undefined,
+        canonicalLifecycle: true,
+        runtimeProvider: 'pi_rpc' as RuntimeProvider,
+        runState,
+        adoptSession: () => undefined,
+        cleanupProvisional: () => undefined,
+        finalizeTurnDiff: async () => undefined,
+        cancelTurnDiff: async () => undefined,
+        settled
+      }
+      runState.providerSettled = false
+      deps.runs.register(runState, control, { focus: false })
+      void ready()
+      return {
+        runId,
+        emit(event) {
+          const decorated = { ...event, providerId: 'pi' as const, runtimeProvider: 'pi_rpc' as const }
+          appendCoalescedTrace(runState.items, decorated)
+          deps.publishTrace(decorated)
+        },
+        background(work: BackgroundWork) {
+          deps.renderer.send('agent:backgroundWork', { runId, work })
+        },
+        finish: finishRun
+      }
+
+      async function finalize(result: PiNativeTurnResult): Promise<void> {
+        await ready()
+        const status = result.status === 'completed' ? 'completed' : result.status === 'interrupted' ? 'interrupted' : 'failed'
+        const nativeSessionId = result.externalSessionId ?? meta.sessionId
+        const previous = finalizeTail
+        let release!: () => void
+        finalizeTail = new Promise<void>((resolve) => { release = resolve })
+        await previous
+        try {
+          try {
+          const found = await findConversation(deps.conversationStore(), meta)
+          if (!found) throw new Error('原生续跑找不到所属对话')
+          conversation = found.conversation
+          binding = found.binding
+          runState.conversationId = conversation.id
+          runState.attentionKey = conversationAttentionKey(conversation.id)
+          if (conversation && binding) {
+            if (result.backgroundWork) {
+              for (const turn of conversation.turns) {
+                if (turn.origin === 'dispatch') deps.renderer.send('agent:backgroundWork', { runId: turn.runId, work: result.backgroundWork })
+              }
+            }
+            await archiveTraceTurn({
+              agentProfileId: meta.profileId,
+              providerId: 'pi',
+              runtimeProvider: 'pi_rpc',
+              cwd: meta.cwd,
+              sessionId: nativeSessionId,
+              runId,
+              userText: '',
+              items: runState.items,
+              done: true,
+              status
+            })
+            // Projection may need the just-written archive for externalized text bodies.
+            const refs = await nativeAssistantItemsFromTrace({
+              userData: storageUserDataDir(),
+              conversation: { cwd: conversation.cwd },
+              runId,
+              items: runState.items
+            })
+            await deps.conversationStore().begin(conversation.id, {
+              expectedRevision: conversation.revision,
+              commandId: `native:${runId}`,
+              runId,
+              target: {
+                providerId: binding.providerId,
+                agentProfileId: binding.agentProfileId,
+                continuationKey: binding.continuationKey
+              },
+              payloadHash: digest(`native\0${runId}`),
+              items: refs,
+              selectedItems: []
+            })
+            await deps.conversationStore().settle(conversation.id, runId, {
+              status: 'accepted',
+              nativeSessionId,
+              outcome: status === 'completed' ? 'completed' : status,
+              nativeItems: refs
+            }, refs, { sessionId: nativeSessionId })
+          }
+        } catch (error) {
+          runState.error = String((error as Error).message ?? error)
+          runState.errorHint = '原生续跑已结束，但归档或历史写入失败。'
+          }
+        } finally {
+          release()
+        }
+        deps.renderer.send('agent:dataUpdated', conversation
+          ? { kind: 'conversation_changed', conversationId: conversation.id }
+          : { kind: 'turn_recorded', runId })
+        deps.renderer.send('agent:turnDone', {
+          runId,
+          ...(conversation ? { sessionId: conversation.id } : {}),
+          ...(nativeSessionId ? { externalSessionId: nativeSessionId } : {}),
+          providerId: 'pi',
+          agentProfileId: meta.profileId,
+          stopped: status === 'interrupted'
+        })
+        runState.done = true
+        runState.providerSettled = true
+        runState.localFinalizing = false
+        deps.runs.notifyChanged()
+        if (conversation) void deps.mirrorSessionTranscript('pi', meta.cwd, nativeSessionId)
+        deps.runs.remove(runId)
+      }
+    }
+  }
+}
+
+async function findConversation(store: ConversationStore, meta: {
+  profileId: string
+  cwd: string | undefined
+  sessionId: string
+}): Promise<{ conversation: Conversation; binding: ConversationBinding } | undefined> {
+  const all = await store.loadOwnership()
+  for (const conversation of all.values()) {
+    if (conversation.cwd !== meta.cwd) continue
+    const binding = conversation.bindings.find((candidate) =>
+      candidate.providerId === 'pi' && candidate.agentProfileId === meta.profileId &&
+      candidate.nativeSessionId === meta.sessionId && !candidate.retiredReason)
+    if (binding) return { conversation, binding }
+  }
+  return undefined
+}

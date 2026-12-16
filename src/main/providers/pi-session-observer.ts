@@ -13,7 +13,7 @@ import type { BackgroundWork } from '../../shared/background-work'
 import type { TraceEvent } from '../../shared/trace'
 import { PiBridgeChannel, type PiBridgeCapabilities, NO_PI_BRIDGE_CAPABILITIES } from './pi-bridge'
 import {
-  PiTaskState, parseAsyncSnapshot, boundedToolProgress,
+  PiTaskState, parseAsyncSnapshot, boundedToolProgress, PI_TASK_TERMINAL_STATES,
   type PiDeliveryOwner, type PiDeliveryPhase, type PiDeliveryRecord, type PiTaskKind,
   type PiTaskRunState, type PiTaskWire
 } from './pi-task-state'
@@ -42,6 +42,7 @@ export interface PiSessionBindings {
 }
 
 const MAX_TEXT_WIDGETS = 8
+const MAX_ID_RECOVERY = 8
 const MAX_TEXT_WIDGET_LINES = 40
 const MAX_TEXT_WIDGET_BYTES = 64 * 1024
 const MIN_WIDGET_INTERVAL_MS = 100
@@ -212,7 +213,6 @@ export class PiSessionObserver {
   #wakeReported = false
   #wokenDeliveries = new Set<string>()
   #nativeContinued = false
-  #nativeWaiters = new Set<() => void>()
   #continuationAt: number | undefined
   #statuses = new Map<string, { text: string; revision: number }>()
   #widgets = new TextWidgetBoard()
@@ -293,18 +293,7 @@ export class PiSessionObserver {
     })
   }
 
-  /** The Bridge snapshot is the authoritative read once a capability exists; failures stay unknown. */
-  private async resync(force = false): Promise<void> {
-    if (this.#resyncInFlight) return
-    if (!this.#bridge || !this.#bindings) return
-    if (!force && this.#now() - this.#lastSnapshotRequest < 1_000) return
-    this.#resyncInFlight = true
-    try {
-    this.#lastSnapshotRequest = this.#now()
-    const reply = await this.#bridge.request('readTasks', {})
-    if (!reply.ok || this.#disposed) return
-    const data = record(reply.data)
-    if (data.sessionId !== this.#bindings?.sessionId) return
+  private applyBridgeData(data: Record<string, unknown>, sessionId: string): Array<Record<string, unknown>> {
     const tasks = Array.isArray(data.tasks) ? data.tasks : []
     const parsed = parseAsyncSnapshot({
       kind: 'pi-subagents.async-status-snapshot', version: 1,
@@ -317,7 +306,7 @@ export class PiSessionObserver {
         }
       })
     })
-    if (!parsed) return
+    if (!parsed) return tasks as Array<Record<string, unknown>>
     this.tasks.applySnapshot(parsed, this.#now(), {
       source: 'bridge',
       complete: data.complete === true,
@@ -325,8 +314,38 @@ export class PiSessionObserver {
     })
     this.tasks.applyCapabilities(tasks as never)
     for (const raw of Array.isArray(data.deliveries) ? data.deliveries : []) {
-      const delivery = normalizeDeliveryFrame(raw, this.#bindings?.sessionId ?? '')
+      const delivery = normalizeDeliveryFrame(raw, sessionId)
       if (delivery) this.tasks.applyDelivery(delivery)
+    }
+    return tasks as Array<Record<string, unknown>>
+  }
+
+  /** The Bridge snapshot is the authoritative read once a capability exists; failures stay unknown. */
+  private async resync(force = false): Promise<void> {
+    if (this.#resyncInFlight) return
+    if (!this.#bridge || !this.#bindings) return
+    if (!force && this.#now() - this.#lastSnapshotRequest < 1_000) return
+    this.#resyncInFlight = true
+    try {
+    this.#lastSnapshotRequest = this.#now()
+    const reply = await this.#bridge.request('readTasks', {})
+    if (!reply.ok || this.#disposed) return
+    const data = record(reply.data)
+    const sessionId = this.#bindings?.sessionId
+    if (data.sessionId !== sessionId) return
+    const tracked = this.tasks.snapshot().tasks.filter((task) =>
+      task.state !== 'unknown' && !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) && task.evidence !== 'lost')
+    const full = this.applyBridgeData(data, sessionId)
+    const present = new Set(full.map((task) => task.runId))
+    const missing = tracked
+      .filter((task) => !present.has(task.runId))
+      .slice(0, MAX_ID_RECOVERY)
+    for (const task of missing) {
+      const single = await this.#bridge.request('readTasks', { id: task.runId })
+      if (!single.ok || this.#disposed) continue
+      const row = record(single.data)
+      if (row.sessionId !== sessionId) continue
+      this.applyBridgeData(row, sessionId)
     }
     this.afterChange()
     } catch {
@@ -422,10 +441,6 @@ export class PiSessionObserver {
     }
     if (event.type === 'agent_settled') {
       this.#settled = true
-      if (this.#nativeWaiters.size > 0) {
-        for (const resolve of this.#nativeWaiters) resolve()
-        this.#nativeWaiters.clear()
-      }
       this.#trackedAtSettle = this.tasks.activeTasks().map((task) => task.runId).sort()
       this.#wakeReported = false
       this.#nativeContinued = false
@@ -578,12 +593,6 @@ export class PiSessionObserver {
   /** A Bridge that advertises native result delivery can continue this session without a host prompt. */
   nativeContinuationExpected(): boolean {
     return Boolean(this.#bridge) && this.#capabilities.resultDelivery === true
-  }
-
-  /** Wait for the native turn that follows a settled answer; a later host prompt is never used. */
-  waitForNativeContinuation(): Promise<void> {
-    if (this.#nativeContinued && this.#settled) return Promise.resolve()
-    return new Promise((resolve) => { this.#nativeWaiters.add(resolve) })
   }
 
   private startTrackPoll(): void {

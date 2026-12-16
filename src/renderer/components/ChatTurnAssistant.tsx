@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
-import { latestBackgroundWork } from '@shared/background-work'
+import { latestBackgroundWork, type BackgroundWork } from '@shared/background-work'
 import { backgroundWorkStatus } from '../background-work-status'
 import { useCompletedTurnFlow } from '../completed-turn-flow'
 import { RESUME_FALLBACK_COPY, TURN_FLOW_COPY } from '../constants/copy'
@@ -34,7 +34,8 @@ function AssistantTurnImpl({
   rewindBusy = false,
   liveArrivalEligible = false,
   footerArrivalEligible = false,
-  liveArrivalResetKey
+  liveArrivalResetKey,
+  backgroundWorkOverride
 }: {
   turn: Turn
   selectedId: string | null
@@ -49,6 +50,7 @@ function AssistantTurnImpl({
   liveArrivalEligible?: boolean
   footerArrivalEligible?: boolean
   liveArrivalResetKey?: unknown
+  backgroundWorkOverride?: BackgroundWork
 }) {
   const [forking, setForking] = useState(false)
   const [forkError, setForkError] = useState<string | null>(null)
@@ -58,7 +60,8 @@ function AssistantTurnImpl({
   const projectionCache = useRef<TurnStreamProjectionCache>()
   if (!projectionCache.current) projectionCache.current = new TurnStreamProjectionCache()
   const finalizing = !turn.done && !turn.error && providerHasEnded(turn.items)
-  const latestWork = latestBackgroundWork(turn.items)
+  const recordedWork = latestBackgroundWork(turn.items)
+  const latestWork = recordedWork && backgroundWorkOverride ? backgroundWorkOverride : recordedWork
   // A kept Pi process still owns child work after the main answer. Keep its card visible
   // while the task list is non-empty instead of deleting it with the run indicator.
   const backgroundWork = !turn.error && !finalizing && (!turn.done || (latestWork?.providerId === 'pi' && (latestWork.tasks.length ?? 0) > 0))

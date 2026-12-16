@@ -59,38 +59,6 @@ describe('Pi session observer', () => {
     expect(wakes).toEqual([])
   })
 
-  it('waits for a native continuation only when the Bridge can deliver it', async () => {
-    const observations: string[] = []
-    const observer = new PiSessionObserver({ now: () => 100 })
-    expect(observer.nativeContinuationExpected()).toBe(false)
-    observer.attachBridge({
-      handoff: (bindings: Parameters<Parameters<PiSessionObserver['attachBridge']>[0]['handoff']>[0]) => {
-        bindings.onInstance?.('bridge-1', { ...HOST_CAPS, hostDelivery: false })
-      },
-      bindSession: () => undefined,
-      request: async () => ({ ok: false, error: { code: 'disabled', message: 'not used' } }),
-      accept: () => false,
-      closed: false,
-      dispose: async () => undefined
-    } as unknown as Parameters<PiSessionObserver['attachBridge']>[0])
-    expect(observer.nativeContinuationExpected()).toBe(true)
-    observer.bind({ sessionId: 'native-s', onView: (view) => observations.push(view.sessionId) })
-    observer.observe({ type: 'agent_settled' })
-    let settled = false
-    const waiting = observer.waitForNativeContinuation().then(() => { settled = true })
-    await Promise.resolve()
-    expect(settled).toBe(false)
-    observer.observe({ type: 'agent_start' })
-    await Promise.resolve()
-    expect(settled).toBe(false)
-    observer.observe({ type: 'agent_settled' })
-    await waiting
-    expect(settled).toBe(true)
-    expect(observations.length).toBeGreaterThan(0)
-    expect(observations.every((sessionId) => sessionId === 'native-s')).toBe(true)
-    observer.dispose()
-  })
-
   it('does not turn a native continuation into a queued host turn', () => {
     const { observer, wakes } = bound()
     observer.observe(widget([{ id: 'a', state: 'running' }], 1))

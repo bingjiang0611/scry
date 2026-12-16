@@ -35,6 +35,8 @@ export class PiRpcProcess {
     command: string
   }>()
   private readonly listeners = new Set<(event: JsonRecord) => void>()
+  private readonly sessionListeners = new Set<(event: JsonRecord, foreground: boolean) => boolean>()
+  private sessionMonitorCleanup: (() => void) | undefined
   private readonly failureListeners = new Set<(error: Error) => void>()
   private stderr = ''
   private requestSeq = 0
@@ -109,6 +111,10 @@ export class PiRpcProcess {
     }
     // Private control frames are consumed before the native recorder and the user log.
     if (this.observer.observe(message) === 'private') return
+    const foreground = this.listeners.size > 0
+    for (const listener of this.sessionListeners) {
+      if (listener(message, foreground)) return
+    }
     for (const listener of this.listeners) listener(message)
   }
 
@@ -120,6 +126,8 @@ export class PiRpcProcess {
   private fail(error: Error): void {
     if (this.failed) return
     this.failed = error
+    this.sessionMonitorCleanup?.()
+    this.sessionMonitorCleanup = undefined
     this.observer.dispose()
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
@@ -132,6 +140,18 @@ export class PiRpcProcess {
   onEvent(listener: (event: JsonRecord) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** Install exactly one monitor for this child process; it dies with the process. */
+  installSessionMonitor(install: () => () => void): void {
+    if (this.sessionMonitorCleanup) return
+    this.sessionMonitorCleanup = install()
+  }
+
+  /** One persistent session router; consumed events never leak to a foreground run. */
+  onSessionEvent(listener: (event: JsonRecord, foreground: boolean) => boolean): () => void {
+    this.sessionListeners.add(listener)
+    return () => this.sessionListeners.delete(listener)
   }
 
   onFailure(listener: (error: Error) => void): () => void {

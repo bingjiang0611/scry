@@ -14,6 +14,7 @@ import type { PiRunDiagnostics } from './pi-run-diagnostics'
 import { runPiAgent } from './pi-run'
 import { record } from './pi-shared'
 import { boundedInspectText } from './pi-session-observer'
+import type { PiNativeTurnHost } from './pi-native-turn'
 import { piRpcArgs, withPiRpc, probePiAgent, disposePiCatalog, invalidatePiCatalog, commandCatalog, skillCatalog, piModelContextWindows, piHistoryNeedsModelCatalog, enrichPiHistory, runControlCatalog } from './pi-catalog'
 
 
@@ -39,6 +40,7 @@ export function createPiAdapter(options: {
     onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
   }
 }): ProviderAdapter {
+  let nativeHost: PiNativeTurnHost | undefined
   const rotomPool = new RotomRpcPool({
     onOpened: (sessionId, at) => {
       const key = `pi:${sessionId}`
@@ -155,6 +157,9 @@ export function createPiAdapter(options: {
         )
       }
     },
+    nativeTurns: {
+      setHost(host) { nativeHost = host }
+    },
     run(request: ProviderRunRequest): ProviderRunHandle {
       const state: PiRunState = { stopped: false, diagnostics: options.diagnostics }
       options.diagnostics?.record(request.runId, 'profile_lookup', { stopRequested: false })
@@ -167,7 +172,7 @@ export function createPiAdapter(options: {
         if (!profile) throw new Error(`Pi Agent Profile 不存在：${request.agentProfileId}`)
         let result: ProviderRunResult
         try {
-          result = await runPiAgent(profile, request, state, options.rpcMaxFrameBytes, rotomPool, history, options.historyExtensionPath, options.bridgeExtensionPath)
+          result = await runPiAgent(profile, request, state, options.rpcMaxFrameBytes, rotomPool, history, options.historyExtensionPath, options.bridgeExtensionPath, () => nativeHost)
         } finally {
           // Prompt admission can race a stop/transport exit. Recheck after transport
           // cleanup, including failures, so persisted history remains resumable.

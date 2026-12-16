@@ -352,6 +352,8 @@ export interface ProviderAdapter {
   readonly sessionCapabilities?: ProviderSessionCapabilities
   readonly sessionEvidence?: SessionEvidenceFacet
   readonly backgroundSession?: BackgroundSessionFacet
+  /** Keep receiving native turns after the foreground run returned. */
+  readonly nativeTurns?: { setHost(host: import('./pi-native-turn').PiNativeTurnHost | undefined): void }
   invalidateContext?(context: ProviderContext): Promise<void> | void
   dispose?(): Promise<void> | void
 }

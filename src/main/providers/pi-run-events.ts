@@ -50,7 +50,10 @@ export interface PiEventHandlerContext {
 }
 
 export function attachPiEventHandlers(ctx: PiEventHandlerContext): () => void {
-  return ctx.rpc.onEvent((event) => {
+  return ctx.rpc.onEvent((event) => handlePiEvent(ctx, event))
+}
+
+export function handlePiEvent(ctx: PiEventHandlerContext, event: JsonRecord): void {
     ctx.request.recordNative?.(typeof event.type === 'string' ? event.type : 'unknown', event)
     // Owned follow-up/Goal work can begin another agent cycle before canonical settlement.
     // Rearm only on agent_start, never on a late message from an ended cycle.
@@ -339,5 +342,4 @@ export function attachPiEventHandlers(ctx: PiEventHandlerContext): () => void {
         ctx.rpc.notify(extensionResponse(event, question, response))
       })
       .catch(() => ctx.rpc.notify({ type: 'extension_ui_response', id: event.id, cancelled: true }))
-  })
 }
