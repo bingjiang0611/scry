@@ -1,5 +1,5 @@
 import { DelayedSkeletonRows } from './primitives/Skeleton'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { MCP_LIVE_CHECK_CANCEL, type ProviderId } from '@shared/provider'
 import type { McpStatus } from '../format'
 import type { SkillMeta, McpMeta } from '../env'
@@ -7,7 +7,7 @@ import type { McpLiveStatus } from '@shared/trace'
 import type { CapabilityEnvelope, McpSnapshot } from '@shared/provider'
 import { TurningIcon } from './primitives/TurningIcon'
 import { ModalCloseButton } from './primitives/ModalCloseButton'
-import { MODAL_COPY, LOADING_COPY } from '../constants/copy'
+import { MODAL_COPY, LOADING_COPY, CAPABILITY_EMPTY_COPY } from '../constants/copy'
 import { EmptyState } from './primitives/EmptyState'
 import { useDelayedFlag } from '../hooks/useDelayedFlag'
 import { useFirstReadyList } from '../hooks/useFirstReadyList'
@@ -45,6 +45,56 @@ function CapabilitySourceTabs({
       options={[{ value: 'all', label: '全部' }, { value: 'project', label: '项目' }, { value: 'user', label: '用户' }]}
     />
   )
+}
+
+/** One claim per state: missing interface, failed read, or a source that really is empty. */
+function CapabilityEmptyState({
+  kind,
+  capability,
+  source,
+  total,
+  visible,
+  unavailable,
+  onRefresh,
+  onViewAll
+}: {
+  kind: 'skills' | 'mcp'
+  capability?: CapabilityEnvelope<unknown> | null
+  source: CapabilitySource
+  total: number
+  visible: number
+  unavailable: boolean
+  onRefresh: () => void
+  onViewAll: () => void
+}): ReactNode {
+  const retry = { label: LOADING_COPY.refresh, icon: 'refresh' as const, onClick: onRefresh }
+  const failureTitle = kind === 'skills' ? LOADING_COPY.skillsUnavailable : LOADING_COPY.mcpUnavailable
+  const label = kind === 'skills' ? 'Skill' : 'MCP'
+  if (unavailable) {
+    return <EmptyState size="page" announcement="alert" title={failureTitle} actions={[retry]} />
+  }
+  if (capability && capability.state !== 'ready') {
+    if (capability.state === 'unsupported') {
+      return <EmptyState size="page" title={capability.reason ?? failureTitle} description={CAPABILITY_EMPTY_COPY.unsupported[kind]} />
+    }
+    return <EmptyState
+      size="page"
+      announcement="alert"
+      title={failureTitle}
+      description={capability.reason ? CAPABILITY_EMPTY_COPY.reason(capability.reason) : undefined}
+      actions={[retry]}
+    />
+  }
+  const other = total - visible
+  return <EmptyState
+    size="page"
+    picture={kind === 'skills' ? 'bulb' : 'plug'}
+    title={CAPABILITY_EMPTY_COPY.source(CAPABILITY_EMPTY_COPY.sourceLabel[source], label)}
+    description={other > 0
+      ? CAPABILITY_EMPTY_COPY.otherSource(source === 'project' ? '用户' : '项目', other)
+      : CAPABILITY_EMPTY_COPY.next[kind]}
+    actions={[other > 0 ? { label: CAPABILITY_EMPTY_COPY.viewAll, onClick: onViewAll } : retry]}
+  />
 }
 
 export function CapabilitiesModal({
@@ -119,7 +169,7 @@ export function CapabilitiesModal({
     <ModalFrame
       labelledBy={titleId}
       initialFocusRef={closeRef}
-      className={`capabilities-modal capabilities-modal--${view} modal--drawer`}
+      className={`capabilities-modal capabilities-modal--${view}`}
       onClose={onClose}
     >
       <div className="capabilities-head">
@@ -175,7 +225,7 @@ export function CapabilitiesModal({
         />
       </div>
 
-      {activeCapability && activeCapability.state !== 'ready' && (
+      {activeCapability && activeCapability.state !== 'ready' && (view === 'skills' ? visibleSkills : visibleMcps).length > 0 && (
         <div className="inventory-capability-note" role={activeCapability.state === 'unknown' ? 'alert' : 'status'}>
           {activeCapability.reason ?? activeCapability.state}
         </div>
@@ -188,11 +238,19 @@ export function CapabilitiesModal({
               <strong>{skill.name}</strong>
               <p title={skill.description}>{skill.description}</p>
             </article>
-          )) : skillsUnavailable ? (
-            <EmptyState size="card" picture="alert" announcement="alert" title={LOADING_COPY.skillsUnavailable}
-              actions={[{ label: LOADING_COPY.refresh, icon: 'refresh', onClick: onRefreshSkills }]} />
-          ) : (skillsRefreshing || skillCapability === null) && skills.length === 0 ? <DelayedSkeletonRows loading={skillsRefreshing} rows={6} meta rowHeight={56} label={LOADING_COPY.skills} /> : (
-            <EmptyState size="row" title={skillCapability?.data == null ? LOADING_COPY.skillsSourceUnread : LOADING_COPY.skillsSourceEmpty} />
+          )) : !skillsUnavailable && (skillsRefreshing || skillCapability === null) && skills.length === 0 ? (
+            <DelayedSkeletonRows loading={skillsRefreshing} rows={6} meta rowHeight={56} label={LOADING_COPY.skills} />
+          ) : (
+            <CapabilityEmptyState
+              kind="skills"
+              capability={skillCapability}
+              source={source}
+              total={skills.length}
+              visible={visibleSkills.length}
+              unavailable={skillsUnavailable}
+              onRefresh={onRefreshSkills}
+              onViewAll={() => setSource('all')}
+            />
           )}
         </div>
       ) : (
@@ -276,10 +334,20 @@ export function CapabilitiesModal({
                 )}
               </article>
             )
-          }) : mcpUnavailable ? <EmptyState size="card" picture="alert" announcement="alert" title={LOADING_COPY.mcpUnavailable}
-            actions={[{ label: LOADING_COPY.refresh, icon: 'refresh', onClick: onRefreshMcp }]} />
-            : loadingMcpConfig || mcpCapability === null ? <DelayedSkeletonRows loading={loadingMcp} rows={4} meta rowHeight={64} label={LOADING_COPY.mcp} />
-              : <EmptyState size="row" title={mcpCapability?.data == null ? LOADING_COPY.mcpSourceUnread : LOADING_COPY.mcpSourceEmpty} />}
+          }) : !mcpUnavailable && (loadingMcpConfig || mcpCapability === null) ? (
+            <DelayedSkeletonRows loading={loadingMcp} rows={4} meta rowHeight={64} label={LOADING_COPY.mcp} />
+          ) : (
+            <CapabilityEmptyState
+              kind="mcp"
+              capability={mcpCapability}
+              source={source}
+              total={mcps.length}
+              visible={visibleMcps.length}
+              unavailable={mcpUnavailable}
+              onRefresh={onRefreshMcp}
+              onViewAll={() => setSource('all')}
+            />
+          )}
         </div>
       )}
     </ModalFrame>
