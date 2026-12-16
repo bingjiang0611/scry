@@ -40,16 +40,23 @@ export async function exerciseSideChatAdoption({ cdp, evaluate, check, ipcCounts
   await poll(`window.scry.listProjects().then(projects => projects.some(project =>
     project.cwd === ${json(workspace)} && project.sessions.some(session =>
       session.externalSessionId === ${json(legacyRun.sessionId)})))`, 'the legacy parent catalog row')
-  const nativeParentRows = await evaluate(`[...document.querySelectorAll('.sb-sess')].filter(row =>
-    row.dataset.provider === 'codex' && row.dataset.conversationId == null && row.textContent.includes(${json(legacyPrompt)})).length`)
+  // The catalog read above is only an IPC answer; the sidebar button is a render of the
+  // App's own projects state and can land after the catalog does. Count and click only a
+  // row that is really on screen.
+  const legacyParentRows = `[...document.querySelectorAll('.sb-sess')].filter(row =>
+    row.dataset.provider === 'codex' && row.dataset.conversationId == null &&
+    row.textContent.includes(${json(legacyPrompt)}))`
+  const parentRows = () => evaluate(`[...document.querySelectorAll('.sb-sess')].map(row => ({
+    id: row.dataset.conversationId ?? null, provider: row.dataset.provider ?? null,
+    text: row.textContent.slice(0, 40) }))`)
+  await wait(`${legacyParentRows}.length > 0`, 30000).catch(async () => {
+    throw new Error(`the legacy parent sidebar row never rendered: ${json(await parentRows())}`)
+  })
+  const nativeParentRows = await evaluate(`${legacyParentRows}.length`)
   check(nativeParentRows === 1,
-    `the legacy parent must be exactly one sidebar row: ${json({ nativeParentRows, parentRows: await evaluate(
-      `[...document.querySelectorAll('.sb-sess')].map(row => ({ id: row.dataset.conversationId ?? null,
-        provider: row.dataset.provider ?? null, text: row.textContent.slice(0, 40) }))`) })}`)
-  await clickAt(`[...document.querySelectorAll('.sb-sess')]
-    .find(row => row.dataset.provider === 'codex' && row.dataset.conversationId == null && row.textContent.includes(${json(legacyPrompt)}))`)
-  await wait(`[...document.querySelectorAll('.sb-sess')]
-    .some(row => row.dataset.provider === 'codex' && row.dataset.conversationId == null && row.textContent.includes(${json(legacyPrompt)}) && row.classList.contains('active'))`)
+    `the legacy parent must be exactly one sidebar row: ${json({ nativeParentRows, parentRows: await parentRows() })}`)
+  await clickAt(`${legacyParentRows}[0]`)
+  await wait(`${legacyParentRows}.some(row => row.classList.contains('active'))`)
   // A side chat needs a rendered terminal turn; the row opening is not the transcript.
   // Same shipped signal the execution pass uses: a settled fixture turn with its tool row.
   await wait(`document.querySelector('#main-pane .tool-group-row') != null && document.querySelector('#main-pane .stop') == null`)
