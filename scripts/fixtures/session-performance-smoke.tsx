@@ -24,6 +24,11 @@ measuredSidebar.type = (props) => {
 
 const noop = () => {}
 const asyncNoop = async () => {}
+Object.defineProperty(window, 'scry', { configurable: true, value: {
+  activeRuns: async () => [],
+  onTurnDone: () => noop,
+  onError: () => noop
+} })
 const projects: ProjectMeta[] = [{
   cwd: '/fixture', name: 'Performance fixture', mtime: 1, sessions: Array.from({ length: 277 }, (_, index) => ({
     sessionId: `session-${index}`, providerId: 'pi', agentProfileId: 'pi-fixture',
