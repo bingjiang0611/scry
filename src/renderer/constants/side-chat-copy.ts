@@ -19,6 +19,8 @@ export const SIDE_CHAT_COPY = {
   pendingBlocksSend: '请先核对原发送状态',
   pendingCheck: '核对状态',
   pendingResend: '重新发送',
+  pendingContinue: '继续原发送',
+  pendingContinueDetail: '若宿主尚未收到，将发送原文与图片；已登记的请求不会重复执行。',
   pendingStates: {
     unresolved: '发送结果待核对。原文与图片已保留，不会自动重发。',
     notSent: '已确认未发送。可按原内容重新发送。'

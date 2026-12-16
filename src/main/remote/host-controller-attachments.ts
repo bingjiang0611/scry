@@ -1,3 +1,4 @@
+import type { AgentInputAttachment } from '../../shared/runtime'
 import type { DesktopAttachmentReference, DesktopAttachmentStore } from './desktop-attachments'
 import { RemoteRunDenied } from './remote-run-policy'
 import type { RemoteIntentAttachment, RemoteIntentRouting } from './host-controller-types'
@@ -52,4 +53,23 @@ export async function resolveIntentAttachments(store: DesktopAttachmentStore | u
 export async function releaseIntentAttachments(store: DesktopAttachmentStore | undefined, routing: RemoteIntentRouting): Promise<void> {
     if (!store || typeof routing.attachmentPeer !== 'string') return
     await Promise.all((routing.attachments ?? []).filter((item): item is RemoteIntentAttachment & { attachmentId: string } => typeof item.attachmentId === 'string').map((item) => store!.remove(routing.attachmentPeer!, item.attachmentId)))
+}
+
+export async function readLocalAttachments(
+  store: DesktopAttachmentStore | undefined,
+  peer: string,
+  references: Array<DesktopAttachmentReference & { kind: 'image'; dataBase64: '' }>
+): Promise<AgentInputAttachment[]> {
+  if (!store || references.length === 0 || references.some((reference, index) => reference.peer !== peer || reference.index !== index || reference.kind !== 'image' || reference.dataBase64 !== '')) {
+    throw new RemoteRunDenied('invalid_target')
+  }
+  const intentId = references[0]!.intentId
+  if (references.some((reference) => reference.intentId !== intentId)) throw new RemoteRunDenied('invalid_target')
+  await store.validateReferences(peer, intentId, references)
+  return await Promise.all(references.map((reference) => store.read(reference)))
+}
+
+export async function releaseLocalAttachments(store: DesktopAttachmentStore | undefined, peer: string, attachmentIds: string[]): Promise<void> {
+  if (!store) return
+  await Promise.all(attachmentIds.map((attachmentId) => store.remove(peer, attachmentId)))
 }

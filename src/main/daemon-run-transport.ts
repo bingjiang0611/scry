@@ -1,6 +1,6 @@
 import type { AgentInputAttachment, AgentQuestionResponse } from '../shared/runtime'
 import type { ActiveRun } from '../shared/trace'
-import type { DesktopRemoteContext, DesktopTraceCursor, DesktopRemoteTraceRead } from '../shared/desktop-remote'
+import { REMOTE_PROTOCOL_VERSION, type DesktopRemoteContext, type DesktopTraceCursor, type DesktopRemoteTraceRead } from '../shared/desktop-remote'
 import type { SubscribeActiveRunRow, SubscribeReply, SubscribeRequest } from '../shared/orchestration-subscribe'
 import { isExecutionTargetCallIds, type ExecutionTargetWorkCall, type ExecutionTargetWorkReply, type ExecutionTargetWorkRequest } from '../shared/execution-target-work'
 import { RUN_ADMISSION_BUSY_MESSAGE } from './context-admission'
@@ -9,9 +9,10 @@ import { DaemonClientError } from './daemon-client'
 import { DaemonRunError, fail, record, type DaemonRunFailure } from './daemon-run-error'
 import { readDaemonTrace } from './daemon-run-trace-read'
 import { context as desktopContext } from './remote/desktop-client-validation'
+import { DEFAULT_MAX_FRAME } from './remote/inner-mtls-protocol'
 import { laneWasNotSent, laneWasWrittenUnknown } from './remote/desktop-lane'
 import { assembleByteChunks } from './remote/desktop-byte-chunks'
-import { stageDesktopImage, type desktopImageReference } from './remote/desktop-attachments'
+import { DESKTOP_ATTACHMENT_MAX_COUNT, DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES, desktopImageReference, newAttachmentId, normalizeDesktopAttachment, stageDesktopImage } from './remote/desktop-attachments'
 import { parseSubscribeReply, readDaemonArchivedRunTrace } from './daemon-subscribe-parse'
 
 
@@ -49,6 +50,10 @@ export function isDaemonRunId(value: unknown): value is string {
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value) ||
     /^run-[0-9a-z]{1,16}-[0-9]{1,12}$/.test(value)
   )
+}
+
+function localOpFitsFrame(input: { op: string; method: string; args: unknown[] }): boolean {
+  return Buffer.byteLength(JSON.stringify({ keepAlive: true, protocol: REMOTE_PROTOCOL_VERSION, op: input.op, method: input.method, args: input.args })) <= DEFAULT_MAX_FRAME
 }
 
 function failure(reply: Record<string, unknown>, op?: string): Error | undefined {
@@ -205,10 +210,47 @@ export class DaemonRunTransport {
   }
 
   async localOp(input: { op: string; method: string; args: unknown[]; read: boolean }): Promise<unknown> {
-    const absent = input.args.flatMap((value, index) => value === undefined ? [index] : [])
-    const reply = await this.forward({ op: input.op, method: input.method, args: input.args, ...(absent.length > 0 ? { absent } : {}) }, input.read)
+    const prepared = await this.#prepareLocalOp(input)
+    const absent = prepared.args.flatMap((value, index) => value === undefined ? [index] : [])
+    const reply = await this.forward({ op: prepared.op, method: prepared.method, args: prepared.args, ...(absent.length > 0 ? { absent } : {}) }, prepared.read)
     if (!('result' in reply)) throw new DaemonRunError('invalid_daemon_response')
     return reply.result
+  }
+
+  async #prepareLocalOp(input: { op: string; method: string; args: unknown[]; read: boolean }): Promise<{
+    op: string
+    method: string
+    args: unknown[]
+    read: boolean
+  }> {
+    if (input.op !== 'conversation' || input.method !== 'send' || localOpFitsFrame(input)) {
+      return input
+    }
+    const request = input.args[0]
+    if (!record(request) || !Array.isArray(request.attachments) || request.attachments.length === 0) {
+      throw new DaemonRunError('daemon_submit_payload_too_large')
+    }
+    if (!request.attachments.every((item) => record(item) && item.kind === 'image')) {
+      throw new DaemonRunError('daemon_submit_payload_too_large')
+    }
+    let attachments: AgentInputAttachment[]
+    try { attachments = request.attachments.map(normalizeDesktopAttachment) }
+    catch { throw new DaemonRunError('daemon_attachment_limit_exceeded') }
+    if (attachments.length > DESKTOP_ATTACHMENT_MAX_COUNT || attachments.reduce((total, item) => total + (item.size ?? 0), 0) > DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES) {
+      throw new DaemonRunError('daemon_attachment_limit_exceeded')
+    }
+    const uploadIntentId = newAttachmentId()
+    const references = attachments.map((attachment, index) => desktopImageReference(attachment, {
+      attachmentId: newAttachmentId(), intentId: uploadIntentId, index, totalCount: attachments.length
+    }))
+    for (const [index, reference] of references.entries()) {
+      await this.stageImage(reference, attachments[index]!)
+    }
+    const args = input.args.slice()
+    args[0] = { ...request, attachments: references }
+    const prepared = { ...input, args }
+    if (!localOpFitsFrame(prepared)) throw new DaemonRunError('daemon_submit_payload_too_large')
+    return prepared
   }
 
   async forward(request: Record<string, unknown>, read: boolean): Promise<Record<string, unknown>> {

@@ -310,6 +310,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       requestRunStop,
       forkSessionWithAuthority: (request) => forkOperations!.forkSessionWithAuthority(request),
       remoteHost,
+      attachmentController: () => remoteHostService?.controller,
       getOrchestrationAuthority: () => orchestrationAuthority ? {
         recordSessionMetadata: (input) => orchestrationAuthority!.recordSessionMetadata(input),
         submitSync: orchestrationAuthority.hooks.submitSync

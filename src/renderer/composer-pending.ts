@@ -1,5 +1,5 @@
 import type { ConversationPage, ConversationSendRequest, ConversationSendResult } from '@shared/conversation-api'
-import type { AgentInputAttachment } from '@shared/runtime'
+import { isAgentPermissionMode, type AgentInputAttachment } from '@shared/runtime'
 import { NOT_SENT_REASON_LIMIT, updateComposerDraft, type ComposerDraft, type ComposerDraftAttachment,
   type ComposerDraftStore, type ComposerPendingSubmission } from './composer-drafts'
 
@@ -84,14 +84,13 @@ export interface SubmissionInput {
 }
 
 export async function runSubmission({
-  draftStore, draftKey, prepare, send, input, expectedRevision, isActive = () => true, now = Date.now()
+  draftStore, draftKey, prepare, send, input, isActive = () => true, now = Date.now()
 }: {
   draftStore: Pick<ComposerDraftStore, 'getSnapshot' | 'update' | 'flushDrafts'>
   draftKey: string
   prepare: (prompt: string, attachments: AgentInputAttachment[], commandId: string) => Promise<ConversationSendRequest>
   send: (request: ConversationSendRequest) => Promise<ConversationSendResult>
   input: SubmissionInput
-  expectedRevision?: number
   isActive?: () => boolean
   now?: number
 }): Promise<SubmissionResult> {
@@ -117,7 +116,7 @@ export async function runSubmission({
       permissionMode: request.permissionMode ?? 'default'
     },
     selectedItems: request.selectedItems.map(item => ({ ...item })),
-    expectedRevision: expectedRevision ?? request.expectedRevision,
+    expectedRevision: request.expectedRevision,
     expectedContinuationKey: request.expectedContinuationKey,
     phase: 'unknown',
     submittedAt: now
@@ -142,9 +141,44 @@ export async function runSubmission({
     })
     return { status: 'refused', error: DURABLE_WRITE_FAILED }
   }
+  return dispatchSubmission(draftStore, draftKey, request, send)
+}
+
+export async function continuePendingSubmission({ draftStore, draftKey, send }: {
+  draftStore: Pick<ComposerDraftStore, 'getSnapshot' | 'update' | 'flushDrafts'>
+  draftKey: string
+  send: (request: ConversationSendRequest) => Promise<ConversationSendResult>
+}): Promise<SubmissionResult> {
+  const pending = draftStore.getSnapshot().get(draftKey)?.pending
+  if (!pending || pending.phase !== 'unknown' || pending.notSent) return { status: 'aborted' }
+  const { providerId, permissionMode } = pending.target
+  if ((providerId !== 'claude' && providerId !== 'codex' && providerId !== 'pi' && providerId !== 'qoder' &&
+    providerId !== 'opencode' && providerId !== 'antigravity') || !isAgentPermissionMode(permissionMode)) {
+    return { status: 'refused', error: '原发送目标无效；原文与图片已保留。' }
+  }
+  if (draftStore.flushDrafts() !== true) return { status: 'refused', error: DURABLE_WRITE_FAILED }
+  const request: ConversationSendRequest = structuredClone({
+    ...pending.target, providerId, permissionMode,
+    conversationId: pending.conversationId, commandId: pending.commandId,
+    prompt: pending.prompt, attachments: pending.attachments.map(({ id: _id, previewUrl: _url, ...image }) => image),
+    expectedRevision: pending.expectedRevision, expectedContinuationKey: pending.expectedContinuationKey,
+    selectedItems: pending.selectedItems
+  })
+  return dispatchSubmission(draftStore, draftKey, request, send, true)
+}
+
+async function dispatchSubmission(
+  draftStore: Pick<ComposerDraftStore, 'getSnapshot' | 'update' | 'flushDrafts'>,
+  draftKey: string,
+  request: ConversationSendRequest,
+  send: (request: ConversationSendRequest) => Promise<ConversationSendResult>,
+  continuing = false
+): Promise<SubmissionResult> {
   try {
     const result = await send(request)
     if (result.status === 'not_sent') {
+      // A refusal of this retry does not fence an earlier request whose reply was lost.
+      if (continuing) return { status: 'unknown', commandId: request.commandId, error: result.reason }
       draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
         draft => markPendingNotSent(draft, request.commandId, result.reason)).drafts)
       draftStore.flushDrafts()

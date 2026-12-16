@@ -13,7 +13,7 @@ import { RunOutputLog, type RunOutputPage } from './run-output-log'
 import { SessionLedger, type RunLifecycle } from './session-ledger'
 import { answerOwnerRunQuestion, answerRunQuestion, stopRun, type AnswerInput, type RunControlDeps } from './host-controller-run-controls'
 import { isRemoteRun, macRun } from './host-controller-runs'
-import { chunkAttachment, commitAttachment, releaseIntentAttachments, resolveIntentAttachments, startAttachment, type AttachmentDeps } from './host-controller-attachments'
+import { chunkAttachment, commitAttachment, readLocalAttachments, releaseIntentAttachments, releaseLocalAttachments, resolveIntentAttachments, startAttachment, type AttachmentDeps } from './host-controller-attachments'
 import { createExecution, ledgerEventObserver, recoverDispatchedLedgerRuns } from './host-controller-execution'
 import { readDesktop, readDesktopDirectory, readDesktopWorkbench, type DesktopReadDeps } from './host-controller-desktop-reads'
 import { catalogSnapshot, type CatalogSnapshotReply } from './host-controller-catalog-snapshot'
@@ -101,6 +101,19 @@ export class HostController {
 
   async attachmentCommit(peer: string, input: unknown): Promise<{ attachment: DesktopAttachmentReference }> {
     return await commitAttachment(this.#deps(), peer, input)
+  }
+
+  async readLocalAttachments(peer: string, references: Array<DesktopAttachmentReference & { kind: 'image'; dataBase64: '' }>): Promise<import('../../shared/runtime').AgentInputAttachment[]> {
+    this.authorizeDevice(peer)
+    const loaded = await readLocalAttachments(this.#attachmentStore, peer, references)
+    this.authorizeDevice(peer)
+    return loaded
+  }
+
+  async removeLocalAttachments(peer: string, attachmentIds: string[]): Promise<void> {
+    this.authorizeDevice(peer)
+    await releaseLocalAttachments(this.#attachmentStore, peer, attachmentIds)
+    this.authorizeDevice(peer)
   }
 
   submitIntent(peerCertSHA256: string, input: { intentId: string; detail?: string; mode?: 'immediate' | 'queue' }): SubmitResult {
