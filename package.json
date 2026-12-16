@@ -89,7 +89,7 @@
     "@openartifactsai/harness-kit": "0.27.0",
     "@opencode-ai/sdk": "^1.17.18",
     "@peculiar/x509": "2.0.0",
-    "@qoder-ai/qoder-agent-sdk": "1.0.17",
+    "@qoder-ai/qoder-agent-sdk": "1.0.62",
     "better-sqlite3": "^12.11.1",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",

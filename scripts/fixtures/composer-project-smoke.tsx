@@ -35,6 +35,7 @@ export function ComposerProjectFixture() {
   renders.current++
   return <section id="composer-project" data-renders={renders.current}>
     <button id="new-draft" onClick={() => setStarted(false)}>新建草稿</button>
+    <button id="toggle-project" hidden tabIndex={-1} onClick={() => setStarted((value) => !value)} />
     <SessionChatView draftStore={draftStore} draftKey="fixture"
       turns={started ? [
         { runId: 'synthetic-older-turn', userText: '更早的消息', done: true, items: [] },

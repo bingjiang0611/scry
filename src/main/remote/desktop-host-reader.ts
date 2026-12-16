@@ -126,12 +126,12 @@ export function createDesktopHostReader(deps: {
   userDataDir: string
   hostId(): string
   subscribe?: 1
-  authorizeWorkspace(cwd: string): string
+  authorizeWorkspace(cwd: string, scope?: 'local' | 'remote'): string
   authorizeSession?(context: DesktopRemoteContext): void
   getRun(runId: string): ActiveRun | null
   workspaceChoices?: (request: WorkspaceChoicesRequest) => Promise<ScRead<WorkspaceChoices>>
   validateWorkspaceBranch?: (request: { cwd: string; repositoryId: string; name: string }) => Promise<ScRead<{ name: string }>>
-}): (query: DesktopHostRead) => Promise<DesktopHostReadResult> {
+}): (query: DesktopHostRead, scope?: 'local' | 'remote') => Promise<DesktopHostReadResult> {
   // Cache only immutable serialized pages, never a full session. Continuations
   // reauthorize the workspace but reuse the original stamped bytes, so archive
   // writes cannot mix snapshots or force repeated projection of a large turn.
@@ -143,7 +143,7 @@ export function createDesktopHostReader(deps: {
   function cache(key: string, bytes: Buffer, image?: Pick<AgentInputAttachment, 'name' | 'mimeType'>): string {
     return cacheDesktopBytePage(pages, { key, bytes, touched: Date.now(), ...(image ? { image } : {}) })
   }
-  return async (query) => {
+  return async (query, scope) => {
     const now = Date.now()
     sweepDesktopBytePages(pages, now)
     traceRevisions.sweep(now, DESKTOP_PAGE_IDLE_MS)
@@ -158,7 +158,7 @@ export function createDesktopHostReader(deps: {
       if (!deps.validateWorkspaceBranch) throw new Error('workspace_selection_unavailable')
       return { kind: 'validateWorkspaceBranch', value: await deps.validateWorkspaceBranch({ ...query.request, cwd: deps.authorizeWorkspace(query.request.cwd) }) }
     }
-    const cwd = deps.authorizeWorkspace(query.context.cwd)
+    const cwd = deps.authorizeWorkspace(query.context.cwd, scope)
     const context = { ...query.context, cwd }
     const sessionScope = query.kind !== 'trace' && query.historyScope === 'session'
     if (sessionScope) {
@@ -183,7 +183,7 @@ export function createDesktopHostReader(deps: {
         const attachment = (run?.attachments ?? archived?.turn.attachments)?.[query.index]
         if (!attachment) throw new Error('attachment_unavailable')
         const bytes = await readStoredAttachmentBytes(deps.userDataDir, query.runId, attachment, DESKTOP_ATTACHMENT_MAX_BYTES)
-        deps.authorizeWorkspace(cwd)
+        deps.authorizeWorkspace(cwd, scope)
         id = cache(key, bytes, { name: attachment.name, mimeType: attachment.mimeType })
       }
       const page = pages.get(id)
@@ -282,7 +282,7 @@ export function createDesktopHostReader(deps: {
       }
     }
     // A read may await archive IO while the host removes a workspace grant.
-    deps.authorizeWorkspace(cwd)
+    deps.authorizeWorkspace(cwd, scope)
     if (sessionScope) deps.authorizeSession!(context)
     const serialized = JSON.stringify(result)
     const size = Buffer.byteLength(serialized)

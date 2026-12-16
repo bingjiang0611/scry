@@ -7,7 +7,8 @@ export const defaultCapabilityCampaigns = [
   '--motion-tokens-only', '--sidebar-activity-only', '--cache-only',
   '--meta-prompts-only', '--performance-only', '--summary-only',
   '--pi-commands-only', '--overview-only', '--selection-only',
-  '--pi-permission-only', '--models-only', '--terminals-only'
+  '--pi-permission-only', '--models-only', '--terminals-only',
+  '--host-queue-restart-only'
 ]
 
 export function runCapabilityCampaigns(script) {

@@ -19,8 +19,10 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
       orb: Boolean(orb),
       orbGutter: orb ? Math.round(orb.getBoundingClientRect().left - live.getBoundingClientRect().left) : -1,
       doneMark: Boolean(done.closest('[data-activity-group]').querySelector('.sb-activity-status')),
-      liveHeight: live.getBoundingClientRect().height,
-      doneHeight: done.getBoundingClientRect().height,
+      // offsetHeight is the integer layout height; a rect also carries the compositor's
+      // transform and subpixel mapping, which is not the row's height.
+      liveHeight: live.offsetHeight,
+      doneHeight: done.offsetHeight,
       liveTitle: luminance(live.querySelector('.sb-sesstext')),
       doneTitle: luminance(done.querySelector('.sb-sesstext'))
     }
@@ -73,7 +75,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   check(await read(`(() => {
     const wrapper = window.activityRow.closest('.sb-sess-row')
     return wrapper.dataset.settled !== 'true' && !wrapper.querySelector('.sb-run-done') &&
-      wrapper.querySelector('.sb-sess').getBoundingClientRect().height === 36
+      wrapper.querySelector('.sb-sess').offsetHeight === 36
   })()`), 'Waiting completion replayed the running completion effect')
   check(await read(`!document.getElementById('sidebar-activity-attention') && document.getElementById('sidebar-activity-completed').textContent === '已完成'`), 'Empty section did not disappear after explicit completion')
   check(await read(`document.querySelector('[data-activity-group="completed"] .sb-sess') === window.activityRow`), 'New completion did not move ahead of an existing completed task')
@@ -102,7 +104,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
     probe.remove()
     return { settled: wrapper.dataset.settled, state: wrapper.dataset.runState, done: Boolean(done), doneColor: done ? getComputedStyle(done).color : null, ok,
       label: wrapper.querySelector('.sb-run-state')?.textContent,
-      title: wrapper.querySelector('.sb-sesstext')?.textContent, height: wrapper.querySelector('.sb-sess').getBoundingClientRect().height,
+      title: wrapper.querySelector('.sb-sesstext')?.textContent, height: wrapper.querySelector('.sb-sess').offsetHeight,
       runAnimations: wrapper.getAnimations({ subtree: true }).map(animation => ({ name: animation.animationName, startTime: animation.startTime, playState: animation.playState })).filter(animation => animation.name?.startsWith('sb-run-')) }
   })()`)
   check(completion.settled === 'true' && completion.state === 'completed' && completion.done && completion.doneColor === completion.ok &&
@@ -113,16 +115,16 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   check(['sb-run-glow', 'sb-run-check', 'sb-run-settle'].every(name => completion.runAnimations.some(animation => animation.name === name && animation.startTime !== null)),
     `Completion did not start its check, halo and settle animations: ${JSON.stringify(completion.runAnimations)}`)
   await wait(`window.activityRow.closest('.sb-sess-row').dataset.settled !== 'true' && !window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done')`)
-  check(await read(`window.activityRow.getBoundingClientRect().height === 36`), 'Settled completed row did not return to the 36px history line')
+  check(await read(`window.activityRow.offsetHeight === 36`), 'Settled completed row did not return to the 36px history line')
   // An unread completion keeps both lines. Read it, pin it and check its promotion before the
   // view round-trip, which re-sorts the catalog and would hide whether completion itself put
   // the row first.
   await read('window.activityFixture.setUnread(true)')
   await wait(`window.activityRow.classList.contains('unread')`)
-  check(await read(`window.activityRow.getBoundingClientRect().height === 56`), 'Unread completed row did not keep the 56px two-line shape')
+  check(await read(`window.activityRow.offsetHeight === 56`), 'Unread completed row did not keep the 56px two-line shape')
   await click(row)
   await wait(`!window.activityRow.classList.contains('unread')`)
-  check(await read(`window.activityRow.getBoundingClientRect().height === 36`), 'Read completed row did not return to the 36px history line')
+  check(await read(`window.activityRow.offsetHeight === 36`), 'Read completed row did not return to the 36px history line')
   await click('[aria-label="置顶会话：Retry failed webhook delivery"]')
   await wait(`document.querySelector('#activity-pinned').textContent === 'true'`)
   check(await read(`document.querySelector('#activity-action-cwd').textContent === '/fixture/storefront-worktree'`), 'Pin must use the session worktree')
@@ -131,7 +133,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   // one-shot settlement animation must not replay.
   await read('window.activityFixture.setUnread(true)')
   await wait(`window.activityRow.classList.contains('unread')`)
-  check(await read(`window.activityRow.getBoundingClientRect().height === 56`), 'Unread completed row did not return to the 56px two-line shape')
+  check(await read(`window.activityRow.offsetHeight === 56`), 'Unread completed row did not return to the 56px two-line shape')
   await click('#activity-sidebar-view-projects')
   await wait(`!document.querySelector('.sb-activity')`)
   await click('#activity-sidebar-view-activity')
@@ -148,7 +150,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
     probe.remove()
     return { settled: wrapper.dataset.settled, done: Boolean(done), doneColor: done ? getComputedStyle(done).color : null, ok,
       label: wrapper.querySelector('.sb-run-state')?.textContent,
-      height: window.activityRow.getBoundingClientRect().height,
+      height: window.activityRow.offsetHeight,
       runAnimations: wrapper.getAnimations({ subtree: true }).map(animation => animation.animationName).filter(name => name?.startsWith('sb-run-')) }
   })()`)
   check(replay.settled !== 'true' && replay.done && replay.doneColor === replay.ok && replay.label === '已完成' && replay.height === 56 && replay.runAnimations.length === 0,
@@ -158,7 +160,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   // saw an unknown row instead of the 36px history line.
   await click(row)
   await wait(`!window.activityRow.classList.contains('unread')`)
-  check(await read(`window.activityRow.getBoundingClientRect().height === 36 && !window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done')`),
+  check(await read(`window.activityRow.offsetHeight === 36 && !window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done')`),
     'Read completed row did not return to the 36px history line without its completion badge')
 
   try {

@@ -8,15 +8,45 @@ export async function exercisePiCommands(contents) {
     }
   }
   const click = async (selector) => {
-    const point = await contents.executeJavaScript(`(() => {
-      const node = document.querySelector(${JSON.stringify(selector)});
-      if (!node) throw new Error('Missing Pi command control: ' + ${JSON.stringify(selector)});
+    // A menu is portalled into the body and enters with a 360ms transform while
+    // floating-ui moves it from its provisional position. Scrolling the target into
+    // view also feeds floating-ui's autoUpdate. Measuring once and clicking that point
+    // races those moves. Scroll once, then wait for two consecutive frames where the
+    // same viewport point is stable and actually hits the target before clicking.
+    const target = JSON.stringify(selector)
+    await contents.executeJavaScript(`(() => {
+      const node = document.querySelector(${target});
+      if (!node) throw new Error('Missing Pi command control: ' + ${target});
       node.scrollIntoView({ block: 'center' });
+    })()`)
+    const sample = () => contents.executeJavaScript(`(() => {
+      const node = document.querySelector(${target});
+      if (!node) throw new Error('Missing Pi command control: ' + ${target});
+      if (node.getClientRects().length === 0) return { ready: false, reason: 'not rendered' };
+      const style = getComputedStyle(node);
+      if (style.visibility === 'hidden' || style.pointerEvents === 'none' || node.matches(':disabled') || node.closest('[inert]')) {
+        return { ready: false, reason: 'not interactive' };
+      }
       const rect = node.getBoundingClientRect();
       const x = Math.round(rect.left + rect.width / 2), y = Math.round(rect.top + rect.height / 2);
-      if (!node.contains(document.elementFromPoint(x, y))) throw new Error('Pi command control is obscured');
-      return { x, y };
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || !node.contains(hit)) return { ready: false, reason: 'obscured', x, y, hit: hit?.className ?? null };
+      return { ready: true, x, y, left: rect.left, top: rect.top, width: rect.width, height: rect.height };
     })()`)
+    const deadline = Date.now() + 5000
+    let previous = null
+    let current = null
+    for (;;) {
+      current = await sample()
+      const stable = current.ready && previous?.ready && current.x === previous.x && current.y === previous.y
+        && Math.abs(current.left - previous.left) < 0.01 && Math.abs(current.top - previous.top) < 0.01
+        && current.width === previous.width && current.height === previous.height
+      if (stable) break
+      if (Date.now() > deadline) throw new Error(`Pi command control did not settle: ${selector}; last=${JSON.stringify(current)}`)
+      previous = current
+      await contents.executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))')
+    }
+    const point = { x: current.x, y: current.y }
     contents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 })
     contents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 })
   }
@@ -28,16 +58,17 @@ export async function exercisePiCommands(contents) {
   }
   contents.focus()
   const agentTrigger = '#model-effort .clibtn'
-  const piChoice = (id) => `#model-effort .agent-option-pick[data-agent-id="${id}"]`
+  // Agent 菜单经 OverlayPortal 渲染到 body；不能再按 #model-effort 祖先作用域查找。
+  const piChoice = (id) => `.climenu .agent-option-pick[data-agent-id="${id}"]`
   await click(agentTrigger)
-  await wait(`document.querySelectorAll('#model-effort .agent-option-pick').length === 2`)
+  await wait(`document.querySelectorAll('.climenu .agent-option-pick').length === 2`)
   if (!await contents.executeJavaScript(`document.querySelector(${JSON.stringify(piChoice('pi:rotom'))})?.textContent.includes('系统检测') && !document.querySelector(${JSON.stringify(piChoice('pi:564f7a994e4e34da'))})`)) throw new Error('Duplicate Rotom picker entry or incorrect detection label')
   await click(piChoice('pi:rotom'))
-  await wait(`document.querySelector('${agentTrigger}').dataset.agentId === 'pi:rotom' && !document.querySelector('#model-effort .climenu')`)
+  await wait(`document.querySelector('${agentTrigger}').dataset.agentId === 'pi:rotom' && !document.querySelector('.climenu')`)
   await click('#restore-pi-profile')
-  await wait(`document.querySelector('${agentTrigger}').dataset.agentId === 'pi:564f7a994e4e34da' && !document.querySelector('#model-effort .climenu')`)
+  await wait(`document.querySelector('${agentTrigger}').dataset.agentId === 'pi:564f7a994e4e34da' && !document.querySelector('.climenu')`)
   await click(agentTrigger)
-  await wait(`document.querySelectorAll('#model-effort .agent-option-pick').length === 2`)
+  await wait(`document.querySelectorAll('.climenu .agent-option-pick').length === 2`)
   // 选择列表须保留历史 Profile，自带选中态且不并入 Rotom。
   const profileIdentity = await contents.executeJavaScript(`(() => ({
     selected: document.querySelector(${JSON.stringify(piChoice('pi:564f7a994e4e34da'))})?.getAttribute('aria-selected') === 'true',
@@ -45,11 +76,11 @@ export async function exercisePiCommands(contents) {
   }))()`)
   if (!profileIdentity.selected || profileIdentity.rotomListed) throw new Error('Historical Profile identity was silently switched: ' + JSON.stringify(profileIdentity))
   await click(piChoice('pi:1234567890abcdef'))
-  await wait(`document.querySelector('${agentTrigger}').dataset.agentId === 'pi:1234567890abcdef' && !document.querySelector('#model-effort .climenu')`)
+  await wait(`document.querySelector('${agentTrigger}').dataset.agentId === 'pi:1234567890abcdef' && !document.querySelector('.climenu')`)
   await click(agentTrigger)
-  await wait(`document.querySelectorAll('#model-effort .agent-option-pick').length === 2 && document.querySelector(${JSON.stringify(piChoice('pi:rotom'))}) != null`)
+  await wait(`document.querySelectorAll('.climenu .agent-option-pick').length === 2 && document.querySelector(${JSON.stringify(piChoice('pi:rotom'))}) != null`)
   await click(piChoice('pi:rotom'))
-  await wait(`document.querySelector('${agentTrigger}').dataset.agentId === 'pi:rotom' && !document.querySelector('#model-effort .climenu')`)
+  await wait(`document.querySelector('${agentTrigger}').dataset.agentId === 'pi:rotom' && !document.querySelector('.climenu')`)
   const single = '#pi-single-questionnaire'
   const selectedCount = `document.querySelectorAll('${single} input[type="checkbox"]:checked').length`
   await wait(`document.querySelectorAll('${single} input[type="checkbox"]').length === 3 && document.querySelector('${single} .question-submit').disabled`)

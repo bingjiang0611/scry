@@ -5,6 +5,9 @@ const navigationConversation = { id: 'navigation-conversation', cwd: '/fixture/p
 window.scry = {
   // Same minimal full-App bridge contract as session-selection-smoke.tsx.
   activeRun: async () => null, activeRuns: async () => [],
+  // Production ConversationView reads the host queue and restart note on mount.
+  hostQueue: async () => ({ resolved: true, entries: [] }),
+  restartNote: async () => ({ resolved: true, pending: false }),
   workspaceSelection: unavailableWorkspaceSelection,
   onDesktopRemoteUpdate(listener) {
     remoteUpdateListeners.add(listener)

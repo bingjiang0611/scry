@@ -80,11 +80,18 @@ export async function exerciseUnifiedConversationContinuation(state) {
   assert.match(legacyWrite ?? '', /统一对话仍在执行或保存证据|存在未确认投递|已归属统一对话/)
   const adoption = await evaluate(`window.scry.adoptActiveRun(${json(liveStart.runId)}).then(()=>null,error=>String(error))`)
   assert.match(adoption ?? '', /统一对话不能由旧会话入口接管/)
-  const steer = await evaluate(`window.scry.steer(${json({ runId: liveStart.runId, providerId: 'codex', cwd: fixture.workspace,
-    expectedExternalSessionId: live.externalSessionId, messageId: 'blocked-managed-steer', prompt: 'must not send', attachments: [] })})`)
-  assert.equal(steer.status, 'unavailable')
-  assert.match(steer.message, /统一对话暂不支持 Steer/)
+  const steer = (expectedExternalSessionId, messageId, prompt) => evaluate(`window.scry.steer(${json({
+    runId: liveStart.runId, providerId: 'codex', cwd: fixture.workspace, expectedExternalSessionId, messageId, prompt, attachments: []
+  })})`)
+  const staleSteer = await steer('different-session', 'blocked-managed-steer', 'must not send')
+  assert.equal(staleSteer.status, 'rejected')
+  assert.match(staleSteer.message, /会话身份已变化/)
   assert.deepEqual(inputs(fixture), callsBefore, 'legacy and Steer refusals must not enter an available Provider handler')
+  const accepted = await steer(live.externalSessionId, 'managed-steer', 'current session only')
+  assert.equal(accepted.status, 'accepted')
+  assert.deepEqual(inputs(fixture).slice(callsBefore.length), [
+    { operation: 'steer', providerId: 'codex', runId: liveStart.runId, prompt: 'current session only' }
+  ])
 
   // 同一 cwd 并行：第二个统一对话的 run 与 A 同时存活、各自登记原生身份，
   // 并且停掉兄弟 run 不会中断 A 的待答问题。
@@ -145,8 +152,8 @@ export async function exerciseUnifiedConversationContinuation(state) {
     /投递结果尚未确认/)
   assert.equal(inputs(fixture).length, inputsBeforeUnknownRetry, 'an unresolved retry must not reach the Provider')
   // Block the real per-session archive directory with a fixture file while the
-  // Provider is awaiting input. Native acceptance must not survive as accepted
-  // coverage when production persistence fails (including its terminal cleanup).
+  // Provider is awaiting input. Native acceptance proves delivery, while the
+  // missing archive must remain visible as a gap in the transcript.
   const archiveFailure = await evaluate(`window.scry.conversations.create(${json(fixture.workspace)})`)
   const archiveRequest = sendRequest(await preview(evaluate, archiveFailure.id, 'codex'), 'archive-failure-command', 'dock badge question smoke')
   const archiveStart = await evaluate(`window.scry.conversations.send(${json(archiveRequest)})`)
@@ -162,18 +169,18 @@ export async function exerciseUnifiedConversationContinuation(state) {
     await wait(() => evaluate(`window.scry.activeRuns().then(runs=>runs.find(run=>run.runId===${json(archiveStart.runId)})?.pendingQuestions?.some(question=>question.questionId===${json(questionId)}))`), 'archive-fault question')
     assert.equal(await evaluate(`window.scry.answerQuestion(${json({ runId: archiveStart.runId, questionId, behavior: 'answered', answers: { 'Continue the isolated badge smoke?': 'Continue' } })})`), true)
   }
-  const failedArchive = await settled(evaluate, archiveFailure.id, 1, 'unknown')
-  assert.ok(failedArchive.summary.blockedReason)
+  const failedArchive = await settled(evaluate, archiveFailure.id, 1, 'accepted')
+  assert.equal(failedArchive.summary.blockedReason, undefined)
+  assert.ok(failedArchive.turns[0].unavailableReason)
   assert.equal(failedArchive.turns[0].history, undefined)
   assert.deepEqual(ledger(fixture, archiveFailure.id).turns[0].items, [])
   assert.equal(existsSync(archivePath), false)
-  assert.equal(await evaluate(`window.scry.conversations.preview(${json(archiveFailure.id)},{providerId:'claude'}).then(()=>false,()=>true)`), true)
+  const handoff = await preview(evaluate, archiveFailure.id, 'claude')
+  assert.deepEqual(handoff.missingItems, [], 'unarchived content cannot become handoff text')
   const invocationCount = inputs(fixture).length
-  // The delivery could not be proven from the archive evidence, so a retry reports it as
-  // unresolved instead of replaying it as accepted, and it never re-enters the Provider.
-  assert.match(await evaluate(`window.scry.conversations.send(${json(archiveRequest)}).then(()=>'',error=>String(error))`),
-    /投递结果尚未确认/)
-  assert.equal(inputs(fixture).length, invocationCount, 'an unresolved archive retry must not reach the Provider')
+  assert.deepEqual(await evaluate(`window.scry.conversations.send(${json(archiveRequest)})`),
+    { status: 'accepted', runId: archiveStart.runId, disposition: 'duplicate' })
+  assert.equal(inputs(fixture).length, invocationCount, 'a retry after archive failure must not re-enter the Provider')
   return { test: 'production unified conversation UI and IPC', id, unknownId: unknown.id,
     archiveFailure: { id: archiveFailure.id, runId: archiveStart.runId, nativeReceipt, delivery: failedArchive.turns[0].delivery },
     duplicate, nativeFork, management, deletion, piSwitch, images, runIds: final.turns.map((turn) => turn.runId), receipts: inputs(fixture), screenshots }

@@ -153,9 +153,9 @@ export async function exerciseSideChatLayout({ cdp, evaluate, check, ipcCountsPa
   check(chatBodyHeight >= 80, `a 600px-high window left no readable transcript space: ${chatBodyHeight}`)
   // The six shipped tool surfaces are still offered next to the side-chat entries.
   await click(`${SIDE_CHAT_SURFACE} [aria-label="添加 Surface"]`)
-  await wait(`document.querySelector('${SIDE_CHAT_SURFACE} .surface-menu [role="menuitem"]') != null`)
+  await wait(`document.querySelector('.surface-menu [role="menuitem"]') != null`)
   const tools = await evaluate(`(() => {
-    const menu = document.querySelector('${SIDE_CHAT_SURFACE} .surface-menu')
+    const menu = document.querySelector('.surface-menu')
     const rect = menu.getBoundingClientRect()
     return { items: [...menu.querySelectorAll('[role="menuitem"]')].map(node => node.textContent.trim()),
       inside: rect.top >= 0 && rect.bottom <= window.innerHeight && rect.right <= window.innerWidth,

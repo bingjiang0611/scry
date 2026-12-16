@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
-import { chatBottomStickinessAfterScroll, scrollChatToBottomIfNeeded, transcriptGrowthAboveEdge } from './chat-scroll'
+import { describe, expect, it, vi } from 'vitest'
+import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToBottomIfNeeded, transcriptGrowthAboveEdge } from './chat-scroll'
 
 function scrollBox() {
   const element = {
@@ -65,5 +65,62 @@ describe('transcriptGrowthAboveEdge', () => {
   it('leaves the turn an exact view restore anchored to its remembered offset', () => {
     expect(transcriptGrowthAboveEdge({ top: -80, height: 1515, previousHeight: 240,
       firstMeasurement: true, restoreAnchor: true, edge: 0 })).toBe(0)
+  })
+})
+
+describe('observeChatBottomLayout', () => {
+  it('pins when the viewport shrinks before the next frame after resize observation', async () => {
+    const element = {
+      clientHeight: 625, scrollHeight: 626, scrollTop: 0, children: [] as unknown[],
+      scrollTo: ({ top }: { top: number }) => { element.scrollTop = Math.min(top, element.scrollHeight - element.clientHeight) }
+    }
+    type FrameCallback = (time: number) => void
+    let nextFrameId = 1
+    let pending: Array<[number, FrameCallback]> = []
+    const resizeObservers = new Set<(entries: unknown[]) => void>()
+    class FakeResizeObserver {
+      constructor(private readonly callback: (entries: unknown[]) => void) { resizeObservers.add(callback) }
+      observe() {}
+      unobserve() {}
+      disconnect() { resizeObservers.delete(this.callback) }
+    }
+    class FakeMutationObserver {
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    vi.stubGlobal('MutationObserver', FakeMutationObserver)
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameCallback) => {
+      const id = nextFrameId++
+      pending.push([id, callback])
+      return id
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { pending = pending.filter(([frameId]) => frameId !== id) })
+    const renderFrame = async (): Promise<void> => {
+      const current = pending.sort(([left], [right]) => left - right)
+      pending = []
+      for (const [, callback] of current) {
+        callback(0)
+        await Promise.resolve()
+      }
+      for (const observer of resizeObservers) observer([])
+      await Promise.resolve()
+    }
+    const stop = observeChatBottomLayout(element as unknown as HTMLElement, () => true)
+    try {
+      element.clientHeight = 425
+      let observed: { scrollTop: number; clientHeight: number; scrollHeight: number } | undefined
+      const settled = new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      const check = settled.then(() => {
+        observed = { scrollTop: element.scrollTop, clientHeight: element.clientHeight, scrollHeight: element.scrollHeight }
+      })
+      await renderFrame()
+      await renderFrame()
+      await check
+      expect(observed).toEqual({ scrollTop: 201, clientHeight: 425, scrollHeight: 626 })
+    } finally {
+      stop?.()
+      vi.unstubAllGlobals()
+    }
   })
 })

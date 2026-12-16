@@ -101,42 +101,53 @@ export function useRestartContinue(session: {
   cwd?: string | null
   agentProfileId?: string | null
 }, refreshKey: string | number | undefined = 0): RestartContinueState {
-  const [offer, setOffer] = useState<RestartContinueState['offer']>('idle')
-  const [pressing, setPressing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [pressed, setPressed] = useState(0)
   const request = hostQueueRequestFor(session)
-  const key = `${refreshKey ?? ''}:${pressed}`
+  const key = JSON.stringify(request)
+  type View = Omit<RestartContinueState, 'press'> & { key: string }
+  const inFlight = useRef(new Set<string>())
+  const initial = (): View => ({
+    key, offer: inFlight.current.has(key) ? 'pending' : 'idle',
+    pressing: inFlight.current.has(key), error: null
+  })
+  const [view, setView] = useState<View>(initial)
+  if (view.key !== key) setView(initial())
+  const query = useRef(0)
   useEffect(() => {
-    if (!request) { setOffer('idle'); return }
-    let live = true
-    setError(null)
+    if (!request || inFlight.current.has(key)) return
+    const token = ++query.current
+    const update = (offer: View['offer']): void => {
+      if (query.current !== token) return
+      setView(current => current.key === key && !current.error && current.offer !== offer
+        ? { ...current, offer } : current)
+    }
     void window.scry.restartNote(request).then(
-      (answer) => { if (live) setOffer(!answer.resolved ? 'unknown' : answer.pending ? 'pending' : 'none') },
-      () => { if (live) setOffer('unknown') }
+      answer => update(!answer.resolved ? 'unknown' : answer.pending ? 'pending' : 'none'),
+      () => update('unknown')
     )
-    return () => { live = false }
-  }, [request?.sessionId, request?.providerId, request?.cwd, request?.agentProfileId, key])
+    return () => { query.current++ }
+  }, [key, refreshKey])
+
   const press = (): void => {
-    if (!request || pressing) return
-    setPressing(true)
-    setError(null)
+    if (!request || view.key !== key || view.offer !== 'pending' || inFlight.current.has(key)) return
+    inFlight.current.add(key)
+    query.current++
+    setView({ key, offer: 'pending', pressing: true, error: null })
+    const finish = (offer: View['offer'], error: string | null): void => {
+      inFlight.current.delete(key)
+      setView(current => current.key === key ? { key, offer, pressing: false, error } : current)
+    }
     void window.scry.continueAfterRestart(request).then(
-      (answer) => {
-        setPressing(false)
-        // Even a refusal means the offer moved on: the note was consumed, or the host said why not.
-        setOffer(answer.ok ? 'none' : 'unknown')
-        if (!answer.ok) {
-          setError(answer.reason === 'no_pending_note'
-            ? RESTART_NOTE_COPY.noPendingNote
-            : RESTART_NOTE_COPY.refused(answer.reason ?? ''))
-        }
-        setPressed((n) => n + 1)
+      answer => {
+        if (answer.ok) return finish('none', null)
+        const reason = answer.reason
+        if (reason === 'no_pending_note') return finish('unknown', RESTART_NOTE_COPY.noPendingNote)
+        const retryable = reason && reason !== 'orchestration_write_indeterminate' && reason !== 'session_not_found'
+        finish(retryable ? 'pending' : 'unknown', RESTART_NOTE_COPY.refused(reason ?? ''))
       },
-      (reason: unknown) => { setPressing(false); setError(errorText(reason)) }
+      reason => finish('unknown', errorText(reason))
     )
   }
-  return { offer, pressing, error, press }
+  return { offer: view.offer, pressing: view.pressing, error: view.error, press }
 }
 
 /**

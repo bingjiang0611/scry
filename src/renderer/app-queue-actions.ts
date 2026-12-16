@@ -1,5 +1,6 @@
-import { useCallback, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react'
 import type { WorkspaceEntry } from '@shared/workspace'
+import { loadOlderPages, withinOlderRapidWindow } from './history-older-batch'
 import type { WorkspaceFileTarget } from './workspace-links'
 import type { useAgentSession } from './hooks/useAgentSession'
 import type { useIntegrations } from './hooks/useIntegrations'
@@ -79,26 +80,49 @@ export function useAppQueueActions(context: AppQueueContext) {
     refreshHostQueue()
   }
   const [historyOlderLoading, setHistoryOlderLoading] = useState(false)
+  const olderLoad = useRef<{ inFlight: boolean; settledAt: number | null }>({ inFlight: false, settledAt: null })
+  const historySessionId = session.historyWindow?.sessionId ?? null
+  const historyProviderId = integrations.selectedProviderId
+  const historyProfileId = integrations.providerContext.agentProfileId
+  useLayoutEffect(() => {
+    olderLoad.current = { inFlight: false, settledAt: null }
+    setHistoryOlderLoading(false)
+  }, [historySessionId, historyProviderId, selectedProviderSessionId, historyProfileId, cwd])
   const loadOlderTurns = async (): Promise<void> => {
     const historyWindow = session.historyWindow
-    if (!historyWindow?.hasOlder || historyOlderLoading) return
+    if (!historyWindow?.hasOlder) return
     if (typeof window.scry.loadSessionOlder !== 'function' || !selectedProviderSessionId) return
+    const loadSessionOlder = window.scry.loadSessionOlder
+    const sessionId = historyWindow.sessionId
+    const externalSessionId = selectedProviderSessionId
+    const load = olderLoad.current
+    if (load.inFlight) return
+    const rapid = withinOlderRapidWindow(load.settledAt, Date.now())
+    load.inFlight = true
     setHistoryOlderLoading(true)
     try {
-      const page = await window.scry
-        .loadSessionOlder(
+      const page = await loadOlderPages({
+        before: historyWindow.offset,
+        rapid,
+        loadPage: (before) => loadSessionOlder(
           {
             providerId: integrations.selectedProviderId,
             agentProfileId: integrations.providerContext.agentProfileId,
             cwd: cwd ?? '',
-            externalSessionId: selectedProviderSessionId
+            externalSessionId
           },
-          { before: historyWindow.offset }
-        )
-        .catch(() => null)
-      session.prependOlderTurns(historyWindow.sessionId, page)
+          { before }
+        ),
+        superseded: () => load !== olderLoad.current
+      })
+      if (load !== olderLoad.current || !page) return
+      session.prependOlderTurns(sessionId, page)
     } finally {
-      setHistoryOlderLoading(false)
+      if (load === olderLoad.current) {
+        load.inFlight = false
+        load.settledAt = Date.now()
+        setHistoryOlderLoading(false)
+      }
     }
   }
 

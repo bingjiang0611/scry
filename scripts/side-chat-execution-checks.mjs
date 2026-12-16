@@ -35,11 +35,13 @@ export async function exerciseSideChatExecution({ cdp, evaluate, check, ipcCount
   check(parentRun?.prompt === 'side chat parent turn', `the parent turn never reached the fixture: ${json(parentRun)}`)
 
   const childId = await createChild()
-  // The child's own frozen source says what this side chat was frozen from. A parent
-  // driven as a Provider session freezes a native source, so no conversation id exists.
+  // The first main send produced a managed conversation, so the child freezes that
+  // conversation instead of a native session; the sidebar row id is its identity.
   const source = await evaluate(`window.scry.conversations.read(${json(childId)}).then(page => page.sideChat?.source ?? null)`)
-  const parentConversationId = source?.kind === 'conversation' ? source.conversationId : null
-  check(source != null, `the child has no frozen source: ${json(parentRows)}`)
+  const parentConversationId = parentRowsForPrompt[0]?.id ?? null
+  check(parentConversationId != null, `the managed parent row has no conversation id: ${json(parentRowsForPrompt)}`)
+  check(source?.kind === 'conversation' && source.conversationId === parentConversationId,
+    `the child must freeze the managed parent conversation: ${json({ source, parentConversationId })}`)
   const firstRender = await evaluate(`(() => {
     const send = document.querySelector('${CHILD_PANEL} .send')
     const surface = document.querySelector('${CHILD_PANEL} .side-chat-surface')
@@ -195,10 +197,16 @@ export async function exerciseSideChatExecution({ cdp, evaluate, check, ipcCount
     `the child title must follow the first question: ${json(afterAll.summary.title)}`)
   check(afterAll.summary.title.length <= 120, 'the derived title must be truncated')
   const frozen = afterAll.sideChat ?? afterAll.summary.sideChat ?? null
-  check(frozen?.source?.kind === 'native-session' && frozen.source.cwd === workspace,
-    `the child must record the source it froze: ${json(frozen?.source ?? null)}`)
-  check(frozen.source.nativeSessionId === parentRun.sessionId,
-    `the frozen source must name the parent native session: ${json({ source: frozen.source, parent: parentRun.sessionId })}`)
+  check(frozen?.source?.kind === 'conversation' && frozen.source.conversationId === parentConversationId,
+    `the child must record the managed parent conversation it froze: ${json(frozen?.source ?? null)}`)
+  // The managed parent is still owned by the native run the child froze: its own record
+  // must bind that exact provider/session pair instead of losing it in the projection.
+  const parentPage = await evaluate(`window.scry.conversations.read(${json(parentConversationId)})`)
+  check(parentPage.summary.cwd === workspace,
+    `the managed parent must live in the side-chat workspace: ${json({ cwd: parentPage.summary.cwd, workspace })}`)
+  check((parentPage.bindings ?? []).some(binding =>
+    binding.nativeSessionId === parentRun.sessionId && binding.providerId === parentRun.providerId),
+    `the managed parent must bind the native session its child froze from: ${json({ bindings: parentPage.bindings, parent: parentRun.sessionId, provider: parentRun.providerId })}`)
   check(frozen.throughOrdinal >= 1 && frozen.throughRunId === parentRun.runId,
     `the frozen source must point at the parent turn it captured: ${json(frozen)}`)
   await capture('side-chat-child-turns')

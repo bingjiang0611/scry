@@ -37,7 +37,8 @@ export interface AppRuntimeContext {
   setRunningRunIds: Dispatch<SetStateAction<ReadonlySet<string>>>
   setWaitingQuestionRunIds: Dispatch<SetStateAction<ReadonlySet<string>>>
   setQuestionKindsByRun: Dispatch<SetStateAction<ReadonlyMap<string, import('@shared/runtime').AgentQuestionKind>>>
-  restoreStoredSelection: MutableRefObject<(() => Promise<void>) | null>
+  setConversationError: Dispatch<SetStateAction<string | undefined>>
+  restoreStoredSelection: MutableRefObject<((isCurrent: () => boolean) => Promise<'conversation' | void>) | null>
   setComposerErrorText?: (message: string) => void
 }
 
@@ -199,11 +200,13 @@ export function useAppRuntimeEffects(context: AppRuntimeContext): void {
       })
     // 崩溃后主进程会静默重载 renderer：新的 React 树不知道上一棵树停在哪里，所以既恢复选中会话，
     // 也把重启事实告知用户。两者都在首屏恢复链里完成，避开“看起来一切如常”的错误暗示。
-    const reportRendererRestart = async (): Promise<void> => {
+    const reportRendererRestart = async (restored: 'conversation' | void): Promise<void> => {
       const restart = await window.scry.rendererRestart?.()
       if (!restart || cancelled) return
       // 不覆盖已经存在的错误：重启本身不能遮住真正失败的恢复。
-      setComposerError((current) => current ?? `界面进程刚刚意外重启（原因：${restart.reason}，退出码 ${restart.exitCode}）。界面状态是重新建立的，重启前正在运行的一轮需要你确认实际结果。`)
+      const message = `界面进程刚刚意外重启（原因：${restart.reason}，退出码 ${restart.exitCode}）。界面状态是重新建立的，重启前正在运行的一轮需要你确认实际结果。`
+      if (restored === 'conversation') context.setConversationError(current => current ?? message)
+      else setComposerError(current => current ?? message)
     }
     window.scry
       .activeRun()
@@ -211,8 +214,7 @@ export function useAppRuntimeEffects(context: AppRuntimeContext): void {
         if (!canRestoreInitialSelection()) return
         if (!run || run.done) {
           // 没有仍在跑的轮次可接管时，才用上一棵树记录的选中会话兜底。
-          await restoreStoredSelection.current?.()
-          return
+          return restoreStoredSelection.current?.(canRestoreInitialSelection)
         }
         selectSessionId(run.externalSessionId ?? run.sessionId ?? run.runId)
         loadProjects()

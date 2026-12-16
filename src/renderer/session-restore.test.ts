@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SESSION_SELECTION_STORAGE_KEY,
+  loadStoredConversation,
   parseStoredSessionSelection,
   persistSessionSelection,
   readStoredSessionSelection
@@ -23,6 +24,22 @@ const selection = {
   agentProfileId: 'pi:default'
 }
 
+const conversationSummary = (overrides: Record<string, unknown> = {}) => ({
+  id: 'conversation-1',
+  cwd: '/workspace/app',
+  title: 'Hello',
+  revision: 1,
+  turnCount: 0,
+  ...overrides
+})
+
+const storedConversation = {
+  cwd: '/workspace/app',
+  sessionId: null,
+  providerId: 'claude' as const,
+  conversationId: 'conversation-1'
+}
+
 describe('stored session selection', () => {
   it('round-trips the session the user was looking at', () => {
     const storage = storageOf()
@@ -34,6 +51,19 @@ describe('stored session selection', () => {
     const storage = storageOf()
     persistSessionSelection({ cwd: '/workspace/app', sessionId: null, providerId: 'claude' }, storage)
     expect(readStoredSessionSelection(storage)).toEqual({ cwd: '/workspace/app', sessionId: null, providerId: 'claude', externalSessionId: undefined, agentProfileId: undefined })
+  })
+
+  it('round-trips the conversation the user was reading without storing turns', () => {
+    const storage = storageOf()
+    persistSessionSelection(storedConversation, storage)
+    expect(readStoredSessionSelection(storage)).toEqual(storedConversation)
+    expect(Object.keys(JSON.parse(storage.getItem(SESSION_SELECTION_STORAGE_KEY)!)).sort())
+      .toEqual(['conversationId', 'cwd', 'providerId', 'sessionId'])
+  })
+
+  it('keeps records written before conversations were remembered readable', () => {
+    const storage = storageOf({ [SESSION_SELECTION_STORAGE_KEY]: JSON.stringify(selection) })
+    expect(readStoredSessionSelection(storage)?.conversationId).toBeUndefined()
   })
 
   it('clears the record instead of leaving a stale session behind', () => {
@@ -58,5 +88,39 @@ describe('stored session selection', () => {
       setItem: () => { throw new Error('denied') },
       removeItem: () => { throw new Error('denied') }
     })).not.toThrow()
+  })
+})
+
+describe('remembered conversation restore', () => {
+  it('re-opens the conversation only while its id and cwd still match', async () => {
+    expect(await loadStoredConversation(storedConversation, async () => conversationSummary()))
+      .toEqual(conversationSummary())
+  })
+
+  it('also restores a conversation owned by a worktree cwd', async () => {
+    const stored = { ...storedConversation, cwd: '/workspace/app/.worktrees/turn-1' }
+    expect(await loadStoredConversation(stored, async () => conversationSummary({ cwd: stored.cwd })))
+      .toEqual(conversationSummary({ cwd: stored.cwd }))
+  })
+
+  it('leaves the workspace-only view when the record moved, archived or was deleted', async () => {
+    expect(await loadStoredConversation(storedConversation, async () => conversationSummary({ cwd: '/workspace/other' }))).toBeNull()
+    expect(await loadStoredConversation(storedConversation, async () => conversationSummary({ archivedAt: 1 }))).toBeNull()
+    expect(await loadStoredConversation(storedConversation, async () => conversationSummary({ deletion: { status: 'complete', fingerprint: 'f' } }))).toBeNull()
+    expect(await loadStoredConversation(storedConversation, async () => conversationSummary({ id: 'other-conversation' }))).toBeNull()
+  })
+
+  it('distinguishes a missing conversation from a failed read so startup can report it', async () => {
+    expect(await loadStoredConversation(storedConversation, async () => null)).toBeNull()
+    await expect(loadStoredConversation(storedConversation, async () => { throw new Error('offline') })).rejects.toThrow('offline')
+  })
+
+  it('reads nothing for older records without a conversation id', async () => {
+    let reads = 0
+    expect(await loadStoredConversation({ ...storedConversation, conversationId: undefined }, async () => {
+      reads += 1
+      return conversationSummary()
+    })).toBeNull()
+    expect(reads).toBe(0)
   })
 })

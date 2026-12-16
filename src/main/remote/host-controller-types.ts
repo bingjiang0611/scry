@@ -99,7 +99,7 @@ export interface ToolPanelSources {
 }
 
 export interface HostControllerDependencies {
-  readDesktop?(query: DesktopHostRead): Promise<DesktopHostReadResult>
+  readDesktop?(query: DesktopHostRead, scope?: 'local' | 'remote'): Promise<DesktopHostReadResult>
   desktopWorkbench?: import('./desktop-workbench').DesktopWorkbenchHost
   desktopDirectories?: {
     list(query: Extract<DesktopDirectoryQuery, { action: 'list' }>): DesktopDirectoryPage

@@ -79,7 +79,7 @@ export function CliPicker({
   const actionsTrigger = useRef<HTMLButtonElement>(null)
   const actionsRef = useRef<HTMLDivElement | null>(null)
   const dismissActions = (): void => {
-    if (actionsRoot.current?.contains(document.activeElement)) actionsTrigger.current?.focus()
+    if (actionsRoot.current?.contains(document.activeElement) || actionsRef.current?.contains(document.activeElement)) actionsTrigger.current?.focus()
     setActionsOpen(false)
   }
   useMenuDismiss({ open: actionsOpen, close: dismissActions, rootRef: actionsRoot, triggerRef: actionsTrigger, menuRef: actionsRef })
@@ -107,7 +107,7 @@ export function CliPicker({
   }, [disabled])
   // 关闭菜单时把焦点从即将卸载的选项退回触发器，避免焦点落到 body。
   const dismissMenu = (): void => {
-    if (pickerRef.current?.contains(document.activeElement)) buttonRef.current?.focus()
+    if (pickerRef.current?.contains(document.activeElement) || menuRef.current?.contains(document.activeElement)) buttonRef.current?.focus()
     setOpen(false)
   }
   useMenuDismiss({ open: open && !disabled, close: dismissMenu, rootRef: pickerRef, triggerRef: buttonRef, menuRef })

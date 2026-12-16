@@ -1,19 +1,29 @@
 import assert from 'node:assert/strict'
 
 export async function assertPickerAnchored(evaluate) {
-  const geometry = await evaluate(`(() => {
+  const geometry = await evaluate(`(async () => {
+    // The branch list replaces the loading row. Allow ResizeObserver to reposition the resized panel.
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
     const picker = document.querySelector('.workspace-picker').getBoundingClientRect()
-    const anchor = document.querySelector('[data-workspace-menu][aria-expanded="true"]').getBoundingClientRect()
+    const expanded = document.querySelector('[data-workspace-menu][aria-expanded="true"]')
+    const anchor = expanded.getBoundingClientRect()
+    const band = document.querySelector('.composer[data-overlay-band="bottom"]').getBoundingClientRect()
     const shell = document.querySelector('.composer-shell').getBoundingClientRect()
     const strip = document.querySelector('.workspace-context-strip').getBoundingClientRect()
     return { top: picker.top, bottom: picker.bottom, width: picker.width, left: picker.left, right: picker.right,
-      anchorTop: anchor.top, viewport: innerWidth, stripHeight: strip.height, shellBottom: shell.bottom, stripTop: strip.top,
+      menu: expanded.dataset.workspaceMenu, anchorLeft: anchor.left, anchorRight: anchor.right,
+      bandTop: band.top, viewport: innerWidth, stripHeight: strip.height, shellBottom: shell.bottom, stripTop: strip.top,
       modal: Boolean(document.querySelector('.workspace-picker[aria-modal="true"], .workspace-apply, .workspace-picker-layer')),
       extraCopy: document.querySelectorAll('.workspace-composer-context > p, .workspace-context-recovery').length }
   })()`)
-  // T3-style popovers attach to the new bottom strip, not to the send button above it.
-  assert.ok(geometry.top >= 0 && Math.abs(geometry.bottom - geometry.anchorTop + 6) < 2 && geometry.width <= 320, JSON.stringify(geometry))
-  assert.ok(geometry.left >= 0 && geometry.right <= geometry.viewport)
+  // The composer reserves a bottom band with a 16px gutter.
+  assert.ok(geometry.top >= 0 && Math.abs(geometry.bandTop - geometry.bottom - 16) < 2 && geometry.width <= 320, JSON.stringify(geometry))
+  // Horizontally it follows its trigger: refs right-aligned, workspace left-aligned, clamped by the 16px gutter.
+  const edge = geometry.menu === 'refs' ? geometry.anchorRight - geometry.width : geometry.anchorLeft
+  const expectedLeft = Math.min(Math.max(edge, 16), Math.max(16, geometry.viewport - 16 - geometry.width))
+  assert.ok(Math.abs(geometry.left - expectedLeft) < 2, JSON.stringify(geometry))
+  assert.ok(geometry.left >= 16 && geometry.right <= geometry.viewport - 16)
   assert.ok(geometry.stripHeight <= 32 && geometry.stripTop >= geometry.shellBottom)
   assert.equal(geometry.modal, false)
   assert.equal(geometry.extraCopy, 0, 'ordinary selection is a compact strip, not a preparation dashboard')
@@ -44,6 +54,8 @@ export async function assertCompactMenus({ cdp, evaluate, click, key, wait, scre
     await wait(() => evaluate(`document.documentElement?.dataset.theme === ${JSON.stringify(theme)} && Boolean(document.querySelector('.workspace-context-strip'))`), `${theme} picker preference after reload`)
     await newDraft(cwd)
     await openPicker()
+    assert.ok(await evaluate(`document.activeElement === document.querySelector('.workspace-ref-search input')`),
+      `${theme} branch search accepts keystrokes immediately after reload`)
     await screenshot(`picker-${theme}-compact`)
     if (theme === 'light') await key('Escape', 'Escape', 27)
   }

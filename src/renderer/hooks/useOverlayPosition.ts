@@ -252,6 +252,9 @@ export function useOverlayDismiss({
       const target = event.target
       // The overlay scrolling its own list is not the page scrolling.
       if (target instanceof Node && floating?.contains(target)) return
+      // A sibling pane can scroll as a reply arrives without moving the menu trigger.
+      const trigger = anchor instanceof Element ? anchor : anchor?.contextElement
+      if (trigger && target instanceof Element && !target.contains(trigger)) return
       if (anchor) {
         const rect = anchor.getBoundingClientRect()
         if (!anchorInRoom(rect, insetsRef.current, window.innerHeight)) {

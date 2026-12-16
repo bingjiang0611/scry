@@ -1,4 +1,6 @@
 // Used by the existing isolated Electron UI runner, including the normal macOS gate.
+// The nav also renders a non-button pill element, so the Meta Prompts entry is located by its
+// accessible name instead of its position in the list.
 export async function exerciseMetaPrompts(contents, win, clipboard, screenshotPrefix) {
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   const read = async expression => {
@@ -18,17 +20,17 @@ export async function exerciseMetaPrompts(contents, win, clipboard, screenshotPr
     const state = await read(`({ body: document.querySelector('.mp-body')?.textContent, editorBody: document.querySelector('.mp-editor-modal textarea')?.value, search: document.querySelector('.mp-search input')?.value, storage: localStorage.getItem('scry.meta-prompts.v1'), notice: document.querySelector('.mp-notice')?.textContent, inputEvents: window.__metaInputEvents, focused: document.activeElement?.outerHTML.slice(0, 180) })`)
     throw new Error(`Meta Prompts DOM condition timed out: ${expression.slice(0, 160)}; state=${JSON.stringify(state)}`)
   }
-  const click = async selector => {
-    await wait(`document.querySelector(${JSON.stringify(selector)}) != null`)
+  const clickNode = async (expression, label) => {
+    await wait(`(${expression}) != null`)
     const point = await read(`(() => {
-      const node = document.querySelector(${JSON.stringify(selector)});
-      if (!node) throw new Error('Missing control: ' + ${JSON.stringify(selector)});
+      const node = (${expression});
+      if (!node) throw new Error('Missing control: ' + ${JSON.stringify(label)});
       const r = node.getBoundingClientRect();
       const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2);
       const hit = document.elementFromPoint(x, y);
       // Failure-only evidence: what was hit, where the control was and the viewport, so an
       // obscured control can be told apart from one clipped below a scroll container.
-      if (!node.contains(hit)) throw new Error('Control is obscured: ' + ${JSON.stringify(selector)} + ' ' + JSON.stringify({
+      if (!node.contains(hit)) throw new Error('Control is obscured: ' + ${JSON.stringify(label)} + ' ' + JSON.stringify({
         rect: r.toJSON(), point: { x, y }, viewport: [innerWidth, innerHeight], screen: [screen.width, screen.height, screen.availHeight],
         hit: hit?.outerHTML.slice(0, 300) ?? null,
         scrollers: [...document.querySelectorAll('.mp-editor-fields, .modal, .modal-overlay')].map(el => ({ cls: el.className, rect: el.getBoundingClientRect().toJSON(), scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
@@ -38,6 +40,8 @@ export async function exerciseMetaPrompts(contents, win, clipboard, screenshotPr
     contents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 })
     contents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 })
   }
+  const click = selector => clickNode(`document.querySelector(${JSON.stringify(selector)})`, selector)
+  const clickMetaPromptsNav = () => clickNode(`Array.from(document.querySelectorAll('.sb-nav .sb-navitem')).find(node => node.textContent.trim() === 'Meta Prompts')`, 'Meta Prompts nav item')
   const type = async (selector, text) => {
     await click(selector)
     const field = `document.querySelector(${JSON.stringify(selector)})`
@@ -142,7 +146,7 @@ export async function exerciseMetaPrompts(contents, win, clipboard, screenshotPr
   await wait(`document.querySelector('[aria-label="当前草稿"]')`)
   check(await read(`document.querySelector('[aria-label="当前草稿"]').value === ${JSON.stringify('原有任务，不要覆盖\n\n' + body)}`), 'Insert overwrote the existing draft or altered text')
   check(await read(`document.querySelector('#meta-fixture').dataset.sends === '0'`), 'Insert unexpectedly sent a message')
-  await click('.sb-navitem:last-child')
+  await clickMetaPromptsNav()
   await wait(`document.querySelector('.mp-body')`)
   await click('[aria-label="删除提示词"]')
   await wait(`document.querySelector('.mp-delete-modal')`)
@@ -186,10 +190,10 @@ export async function exerciseMetaPromptsApp(cdp, evaluate) {
     }
     throw new Error(`Full App Meta Prompts condition timed out: ${expression}`)
   }
-  const click = async selector => {
+  const clickNode = async (expression, label) => {
     const point = await evaluate(`(() => {
-      const node = document.querySelector(${JSON.stringify(selector)});
-      if (!node) throw new Error('Missing App control: ' + ${JSON.stringify(selector)});
+      const node = (${expression});
+      if (!node) throw new Error('Missing App control: ' + ${JSON.stringify(label)});
       const r = node.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
       if (!node.contains(document.elementFromPoint(x, y))) throw new Error('App control obscured');
       return { x, y };
@@ -197,13 +201,15 @@ export async function exerciseMetaPromptsApp(cdp, evaluate) {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
   }
+  const click = selector => clickNode(`document.querySelector(${JSON.stringify(selector)})`, selector)
+  const clickMetaPromptsNav = () => clickNode(`Array.from(document.querySelectorAll('.sb-nav .sb-navitem')).find(node => node.textContent.trim() === 'Meta Prompts')`, 'Meta Prompts nav item')
   const body = '完整 App 回归：保留草稿，不发送。\n\n纯文本提示词。'
   const draft = '原有草稿'
   await wait(`document.querySelector('textarea[aria-label="描述任务"]') && Array.from(document.querySelectorAll('.sb-navitem')).some(node => node.textContent.includes('Meta Prompts'))`)
   await click('textarea[aria-label="描述任务"]')
   await cdp.send('Input.insertText', { text: draft })
   await wait(`document.querySelector('textarea[aria-label="描述任务"]').value === ${JSON.stringify(draft)}`)
-  await click('.sb-navitem:last-child')
+  await clickMetaPromptsNav()
   await wait(`document.querySelector('.mp-detail > .empty-state')`)
   await click('.mp-header .btn:not(.quiet)')
   await wait(`document.querySelector('.mp-editor-modal input') === document.activeElement`)

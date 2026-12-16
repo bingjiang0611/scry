@@ -13,6 +13,7 @@ import { abandonRefusedLaunch } from '../main/remote/managed-launches'
 import type { ManagedConversationStart } from '../main/conversation-service-deps'
 import { canonicalRemoteProjectRoots } from '../main/remote/remote-directory-browser'
 import { observeSessionStatus } from '../main/remote/remote-workspace'
+import { isUnboundChatDirectory, isUnboundChatPath } from '../main/unbound-chat'
 import { archiveSessionAndStop } from '../main/session-archive'
 import type { HostRuntimeInputs } from './host-runtime-types'
 
@@ -23,6 +24,12 @@ export function sessionDeleteRequiresArchive(grantScope?: 'local' | 'remote'): b
 export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<RemoteHostService> {
   const { runtime, stateDirectory, relay, gatewayLabel } = inputs
   const remotePermissionMode = runtime.configuredRemotePermissionMode()
+  // Only a verified local grant can use an app-owned chat directory. Remote roots stay unchanged.
+  const authorizeWorkspace = (cwd: string, scope?: 'local' | 'remote'): string => {
+    if (!isUnboundChatPath(inputs.userDataDir, cwd)) return runtime.resolveRemoteProjectDirectory(cwd)
+    if (scope !== 'local' || !isUnboundChatDirectory(inputs.userDataDir, cwd)) throw new Error('workspace_not_authorized')
+    return cwd
+  }
   return await RemoteHostServiceImpl.create({
     stateDirectory,
     ...(inputs.lan ? { lan: inputs.lan } : {}),
@@ -38,7 +45,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
       userDataDir: inputs.userDataDir,
       hostId: () => runtime.remoteHostService!.hostId,
       ...(inputs.localEndpoint?.subscribe ? { subscribe: 1 as const } : {}),
-      authorizeWorkspace: (cwd) => runtime.resolveRemoteProjectDirectory(cwd),
+      authorizeWorkspace,
       authorizeSession: (context) => {
         if (!context.externalSessionId) throw new Error('session_required')
         bindRemoteHistoryContext({
@@ -61,7 +68,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
       list: listDesktopDirectories,
       select: (path) => selectDesktopDirectory(path, runtime.rememberProject)
     },
-    authorizeWorkspace: (cwd) => runtime.resolveRemoteProjectDirectory(cwd),
+    authorizeWorkspace,
     gate: runtime.providerOperationGate,
     createTransport: relay.createTransport,
     relayAdvertisement: relay.relayAdvertisement,

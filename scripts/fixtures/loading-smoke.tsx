@@ -51,6 +51,8 @@ Object.assign(window.scry, {
   listSkills: () => request('skills', () => ({ state: 'ready', mode: 'read', data: [], providerId: 'claude', cwd: '/fixture/cache' })),
   mcpSnapshot: () => request('mcp', () => ({ state: 'ready', mode: 'read', data: { configured: [], runtime: [], operations: { authenticate: [] } }, providerId: 'claude', cwd: '/fixture/cache' })),
   usageAnalytics: () => request('analytics', () => null),
+  llmPerformanceSummary: async () => ({ observedAt: new Date().toISOString(), sessions: [] }),
+  llmPerformanceHistory: async () => ({ rows: [], invalidLines: 0, truncated: false }),
   desktopRemote: {
     list: async () => remoteVisible ? [connection] : [],
     catalog: () => request('projects', () => catalog),

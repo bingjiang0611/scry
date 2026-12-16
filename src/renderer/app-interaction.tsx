@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react'
+import { persistSessionSelection } from './session-restore'
+import { browserStorage } from './browser-storage'
+import { useEffect, useRef, useState } from 'react'
 import type { SessionSaveState } from './session-save-state'
 import { AppShell } from './app-shell'
 import type { RemoteTarget } from './app-types'
@@ -24,6 +26,7 @@ import { useAppSidebarActions } from './app-sidebar-actions'
 import { createConversationActions } from './app-conversation-actions'
 import { useAppSessionRuntime } from './app-session-runtime'
 import { useAppDraftPersistence } from './app-draft-persistence'
+import { usePendingSubmissionReconciliation } from './hooks/usePendingSubmissionReconciliation'
 import { useDiffReviewSelection } from './hooks/useDiffReviewSelection'
 import { useConversationWorkspace } from './hooks/useConversationWorkspace'
 import { useActiveSessionHostQueue } from './hooks/useActiveSessionHostQueue'
@@ -57,6 +60,17 @@ export function useAppInteraction(context: AppInteractionContext) {
   const [archiveUndo, setArchiveUndo] = useState<{ ref: SessionRef; preview: string } | null>(null)
   const [sessionSaves, setSessionSaves] = useState<ReadonlyMap<string, SessionSaveState>>(() => new Map())
   useConversationWorkspace(view, logicalConversation, cwd, setConversationError, setComposerError)
+  // First send, adoption and sidebar navigation all select a logical conversation here.
+  useEffect(() => {
+    if (view !== 'conversation' || !logicalConversation) return
+    persistSessionSelection({
+      cwd: logicalConversation.cwd,
+      conversationId: logicalConversation.id,
+      sessionId: null,
+      providerId: integrations.selectedProviderId,
+      agentProfileId: integrations.providerContext.agentProfileId
+    }, browserStorage())
+  }, [view, logicalConversation, integrations.selectedProviderId, integrations.providerContext.agentProfileId])
   const {
     remoteTarget, setRemoteTarget, remoteQueueStore, remoteAdoptedSession, setRemoteAdoptedSession,
     remoteSurfaces, remoteSurface, remoteSurfaceKey, remoteWorkspaceDirty, setRemoteWorkspaceDirty,
@@ -87,11 +101,12 @@ export function useAppInteraction(context: AppInteractionContext) {
   })
 
   useAppDraftPersistence({ draftStore, setComposerError, archiveUndo, setArchiveUndo })
+  usePendingSubmissionReconciliation({ draftStore })
 
 
   // 崩溃重载后的会话恢复必须复用 canonical pickSession（它会重读会话与运行证据），而它由下面的
   // session actions 提供；effect 在渲染后执行，此处 ref 已赋值。
-  const restoreStoredSelectionRef = useRef<(() => Promise<void>) | null>(null)
+  const restoreStoredSelectionRef = useRef<((isCurrent: () => boolean) => Promise<'conversation' | void>) | null>(null)
   const sessionNavigationSeqRef = useRef(0)
   useAppRuntimeEffects({
     workspace, activeRunHydrated, setActiveRunHydrated, sessionSelectionSeqRef, sessionNavigationSeqRef, draftStartPendingRef, localRunIdsRef,
@@ -99,7 +114,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     setSessionLoading, session, selectAgentRef, setSessionCacheVisible, setCwd, selectSessionId, setView,
     activeSessionIdRef, cwdRef, draftContextRef, migrateRightSurface, integrations, setSessionDrafts,
     loadProjects, setRunningRunIds, setWaitingQuestionRunIds, setQuestionKindsByRun,
-    restoreStoredSelection: restoreStoredSelectionRef
+    setConversationError, restoreStoredSelection: restoreStoredSelectionRef
   })
 
   // D1: the host queue for this session. It is read before the composer so a send can join the
@@ -156,7 +171,6 @@ export function useAppInteraction(context: AppInteractionContext) {
     setSessionCacheVisible, requestChatBottom, selectedProviderSessionId,
     setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves
   })
-  restoreStoredSelectionRef.current = restoreLastSelection
   const appView = useAppView({
     openWorkspaceRun, sessionNavigationSeqRef,
     theme, setTheme, setShowSkills, setShowMcp, refreshProviderCatalogs,
@@ -173,6 +187,7 @@ export function useAppInteraction(context: AppInteractionContext) {
   const { openSkills, openMcp, changeView, pickConversation,
     selectChatAgent, openRemoteLocation, startNewConversation, renderLocationPicker, openMetaPrompts, openTurnDiffReview,
     pinnedSummary, activeEvidenceGap } = appView
+  restoreStoredSelectionRef.current = isCurrent => restoreLastSelection(pickConversation, isCurrent)
   const queueActions = useAppQueueActions({
     session, integrations, cwd, selectedProviderSessionId,
     setComposerError, setInput, setSlashHidden, setDraftAttachments,

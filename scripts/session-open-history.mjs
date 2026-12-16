@@ -102,22 +102,42 @@ export async function measureHistory({ evaluate, wait, click, cdp, beginCounters
   assert.ok(nativeInput.frameReadyMs >= 0)
   assert.equal(await evaluate(`document.querySelector('textarea').value`), 'draft stays editable')
   const currentSession = sessions[(iterations + 1) % 2]
-  // Candidate loads the previous page as soon as the timeline reaches the top; the baseline
-  // still needs the explicit button. Both paths are the real user path for their build, and the
-  // measured work (one older page) is identical. The capability is an unconditional attribute on
-  // the scroller, not a conditional row: the note disappears once history is exhausted, so
-  // probing it would misread the candidate as the baseline.
+  // Candidate loads older turns as soon as the timeline reaches the top; the baseline still needs
+  // the explicit button. Both paths are the real user path for their build. The capability is an
+  // unconditional attribute on the scroller, not a conditional row: the note disappears once
+  // history is exhausted, so probing it would misread the candidate as the baseline.
   const autoloadsOlderTurns = await evaluate(
     `document.querySelector('.chat-transcript')?.getAttribute('data-history-autoload') === 'scroll'`
   )
-  for (let loaded = pageTurns; loaded < turnCount; loaded += 40) {
+  // One request does not always return one 40-turn page: the baseline prepends it, while a build
+  // that merges rapid scrolls can prepend several pages (here the whole remaining history) in one
+  // prepend. Advance by the turns the DOM actually gained instead of assuming 40, and wait for the
+  // in-flight indicator to clear so a merged batch is never read while it is still being committed.
+  const baselineOlderPageTurns = 40
+  let loaded = pageTurns
+  let firstGrowth = null
+  while (loaded < turnCount) {
+    const before = loaded
     await evaluate(`document.querySelector('.chat-transcript').scrollTop = 0`)
     if (!autoloadsOlderTurns) {
       await wait(`document.querySelector('.history-window-more') && !document.querySelector('.history-window-more').disabled`)
       await click(`document.querySelector('.history-window-more')`)
     }
-    await wait(`document.querySelectorAll('.transcript-turn').length === ${Math.min(loaded + 40, turnCount)}`)
+    await wait(`document.querySelectorAll('.transcript-turn').length > ${before} &&
+      document.querySelector('.history-window-note')?.getAttribute('aria-busy') !== 'true' &&
+      !document.querySelector('.history-window-more')?.disabled`)
+    loaded = await evaluate(`document.querySelectorAll('.transcript-turn').length`)
+    firstGrowth ??= loaded - before
   }
+  // The first older request is never merged (nothing has settled yet), so every build must still
+  // return one baseline page, or the remaining history when it is shorter than a page.
+  if (turnCount > pageTurns) assert.equal(firstGrowth, Math.min(baselineOlderPageTurns, turnCount - pageTurns), 'first older load must return one baseline page or the remaining history')
+  // Batch sizes differ by build, so compare the end state: every turn mounted once, in order.
+  assert.deepEqual(
+    await evaluate(`Array.from(document.querySelectorAll('.transcript-turn')).map(element => element.dataset.runId)`),
+    Array.from({ length: turnCount }, (_, ordinal) => `${currentSession}-turn-${ordinal}`),
+    'older loads must mount every turn exactly once in order'
+  )
   await evaluate(`document.querySelector('.chat-transcript').scrollTop = 0`)
   await wait(`document.querySelector('[data-run-id="${currentSession}-turn-0"]')?.textContent.includes('END ${currentSession} 0')`)
   await evaluate(`(() => { const scroller = document.querySelector('.chat-transcript'); scroller.scrollTop = scroller.scrollHeight })()`)

@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,29 +5,29 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TraceEvent } from '../../shared/trace'
 
-const sdk = vi.hoisted(() => ({
-  query: vi.fn(),
-  close: vi.fn(),
-  spawn: vi.fn(),
-  getSessionMessages: vi.fn(),
-  forkSession: vi.fn(),
-  runtimeCliEnv: vi.fn(() => ({}))
-}))
-const diagnostics = vi.hoisted(() => ({ capture: vi.fn(), signal: vi.fn() }))
-
-vi.mock('node:child_process', () => ({ spawn: sdk.spawn }))
-vi.mock('../process-diagnostics', async () => {
-  const actual = await vi.importActual<typeof import('../process-diagnostics')>('../process-diagnostics')
+const sdk = vi.hoisted(() => {
+  // Every conversation starts its own daemon; `fail` lets a test simulate the SDK losing it.
+  const daemons: Array<{ stop: ReturnType<typeof vi.fn>; fail: (error: Error) => void }> = []
   return {
-    ...actual,
-    captureProcessIdentity: diagnostics.capture,
-    signalProcessTreeWithIdentity: diagnostics.signal
+    query: vi.fn(),
+    close: vi.fn(),
+    startDaemon: vi.fn(async (_options: unknown) => {
+      let fail = (_error: Error): void => {}
+      const stop = vi.fn(async () => {})
+      daemons.push({ stop, fail: (error) => fail(error) })
+      return { onFailure: (handler: (error: Error) => void) => { fail = handler }, stop }
+    }),
+    daemons,
+    getSessionMessages: vi.fn(),
+    forkSession: vi.fn(),
+    runtimeCliEnv: vi.fn(() => ({}))
   }
 })
 
 vi.mock('@qoder-ai/qoder-agent-sdk', () => ({
   qodercliAuth: () => ({ type: 'qodercli' }),
   query: sdk.query,
+  startDaemon: sdk.startDaemon,
   getSessionMessages: sdk.getSessionMessages,
   forkSession: sdk.forkSession
 }))
@@ -53,84 +52,95 @@ import {
 describe('Qoder provider adapter', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    diagnostics.capture.mockReset()
-    diagnostics.signal.mockReset()
+    sdk.daemons.length = 0
     sdk.getSessionMessages.mockReset().mockResolvedValue([])
     sdk.forkSession.mockReset()
   })
 
-  async function startIdentityRun(identityPromise: Promise<{ pid: number; startedAt?: string; command?: string } | undefined>) {
-    const child = Object.assign(new EventEmitter(), { pid: 901, kill: vi.fn() })
-    sdk.spawn.mockReturnValue(child)
-    diagnostics.capture.mockReturnValue(identityPromise)
-    sdk.query.mockImplementation(({ options }) => {
-      options.spawnQoderCLIProcess({
-        command: '/bin/qodercli', args: [], cwd: '/repo', env: {}, signal: options.abortController.signal
-      })
-      return {
-        async *[Symbol.asyncIterator]() {
-          yield { type: 'result', subtype: 'success', session_id: 'qoder-identity-test' }
-        },
-        close: vi.fn().mockResolvedValue(undefined),
-        interrupt: vi.fn().mockResolvedValue(undefined)
-      }
-    })
+  async function startLiveRun(runId = 'run-daemon-test', expectedDaemons = 1) {
+    let finish!: () => void
+    const finished = new Promise<void>((resolve) => { finish = resolve })
+    let iterating!: () => void
+    const started = new Promise<void>((resolve) => { iterating = resolve })
+    const query = {
+      async *[Symbol.asyncIterator]() {
+        iterating()
+        await finished
+        yield { type: 'result', subtype: 'success', session_id: 'qoder-daemon-test' }
+      },
+      close: vi.fn(async () => { finish() }),
+      interrupt: vi.fn(async () => { finish() })
+    }
+    sdk.query.mockReturnValue(query)
     const handle = createQoderAdapter().run({
-      runId: 'run-identity-test', prompt: 'work', cwd: '/repo', attachments: [], emit: () => {}
+      runId, prompt: 'work', cwd: '/repo', attachments: [], emit: () => {}
     })
-    for (let attempt = 0; attempt < 10 && !diagnostics.capture.mock.calls.length; attempt += 1) await Promise.resolve()
-    expect(diagnostics.capture).toHaveBeenCalledWith(901)
-    return handle
+    await vi.waitFor(() => { expect(sdk.daemons).toHaveLength(expectedDaemons) })
+    // Interrupt must observe the live SDK query, not a daemon whose query is still starting.
+    await started
+    return { handle, query, finish }
   }
 
-  it.each(['pending', 'rejected', 'unknown'] as const)('does not abort-signal when Qoder identity is %s', async (state) => {
-    let identityPromise: Promise<{ pid: number; startedAt?: string } | undefined>
-    if (state === 'pending') identityPromise = new Promise(() => {})
-    else if (state === 'rejected') identityPromise = Promise.reject(new Error('identity unavailable'))
-    else identityPromise = Promise.resolve({ pid: 901 })
-    const handle = await startIdentityRun(identityPromise)
+  it.each(['pending', 'rejected', 'resolved'] as const)(
+    'interrupt never stops the daemon while the SDK interrupt is %s', async (state) => {
+      const { handle, query, finish } = await startLiveRun()
+      const daemon = sdk.daemons[0]!
+      if (state === 'pending') query.interrupt.mockImplementation(() => new Promise(() => {}))
+      if (state === 'rejected') query.interrupt.mockRejectedValue(new Error('interrupt unavailable'))
 
-    handle.interrupt()
-    await Promise.resolve()
-    await Promise.resolve()
+      handle.interrupt()
+      await Promise.resolve()
+      await Promise.resolve()
 
-    expect(diagnostics.signal).not.toHaveBeenCalled()
-  })
+      expect(query.interrupt).toHaveBeenCalledOnce()
+      // The SDK owns the child; interrupt asks it to stop the turn but never kills a process
+      // whose identity the host can no longer verify.
+      expect(daemon.stop).not.toHaveBeenCalled()
 
-  it('abort-signals Qoder only after its identity promise resolves', async () => {
-    const identity = { pid: 901, startedAt: 'Wed Oct 15 10:00:00 2026', command: 'qoder' }
-    const handle = await startIdentityRun(Promise.resolve(identity))
+      finish()
+      await handle.promise
+      expect(daemon.stop).toHaveBeenCalledOnce()
+    }
+  )
 
-    handle.interrupt()
-    await Promise.resolve()
-    await Promise.resolve()
+  it.each(['live', 'after-interrupt', 'settled'] as const)(
+    'forceKill stops only the run-owned daemon when the turn is %s', async (state) => {
+      const { handle, query, finish } = await startLiveRun()
+      const daemon = sdk.daemons[0]!
+      if (state === 'after-interrupt') {
+        query.interrupt.mockImplementation(() => new Promise(() => {}))
+        handle.interrupt()
+      }
+      if (state === 'settled') {
+        finish()
+        await handle.promise
+        expect(daemon.stop).toHaveBeenCalledOnce()
+      }
 
-    expect(diagnostics.signal).toHaveBeenCalledWith({ identity, signal: 'SIGTERM' })
-  })
+      await handle.forceKill()
+      expect(daemon.stop).toHaveBeenCalled()
 
-  it.each(['pending', 'rejected', 'unknown'] as const)('does not force-kill when Qoder identity is %s', async (state) => {
-    let identityPromise: Promise<{ pid: number; startedAt?: string } | undefined>
-    if (state === 'pending') identityPromise = new Promise(() => {})
-    else if (state === 'rejected') identityPromise = Promise.reject(new Error('identity unavailable'))
-    else identityPromise = Promise.resolve({ pid: 901 })
-    const handle = await startIdentityRun(identityPromise)
+      finish()
+      await handle.promise
+      // A settled turn's forceKill is a no-op: the daemon was already stopped by settlement.
+      if (state === 'settled') expect(daemon.stop).toHaveBeenCalledOnce()
+    }
+  )
 
-    handle.forceKill()
-    await Promise.resolve()
-    await Promise.resolve()
+  it('force-killing one run never stops another conversation daemon or settles its turn', async () => {
+    const first = await startLiveRun('run-scope-a')
+    const second = await startLiveRun('run-scope-b', 2)
 
-    expect(diagnostics.signal).not.toHaveBeenCalled()
-  })
+    await first.handle.forceKill()
+    expect(sdk.daemons[0]!.stop).toHaveBeenCalled()
+    expect(sdk.daemons[1]!.stop).not.toHaveBeenCalled()
 
-  it('force-kills Qoder only after its identity promise resolves', async () => {
-    const identity = { pid: 901, startedAt: 'Wed Oct 15 10:00:00 2026', command: 'qoder' }
-    const handle = await startIdentityRun(Promise.resolve(identity))
+    second.finish()
+    await expect(second.handle.promise).resolves.toMatchObject({ status: 'completed' })
+    expect(sdk.daemons[1]!.stop).toHaveBeenCalledOnce()
 
-    handle.forceKill()
-    await Promise.resolve()
-    await Promise.resolve()
-
-    expect(diagnostics.signal).toHaveBeenCalledWith({ identity, signal: 'SIGKILL' })
+    first.finish()
+    await first.handle.promise.catch(() => {})
   })
 
   it('resolves the qodercli symlink to its JavaScript bundle for the SDK launch', async () => {
@@ -470,17 +480,23 @@ describe('Qoder provider adapter', () => {
       const controller = new AbortController()
       const closesBefore = sdk.close.mock.calls.length
       const pending = adapter.mcp!.snapshot({ providerId: 'qoder', cwd: '/repo' }, true, execution, controller.signal)
+      // A live check means the daemon and query exist before the cancel; the abort must not be
+      // lost while the daemon is still starting.
+      await vi.waitFor(() => { expect(sdk.query).toHaveBeenCalledOnce() })
       controller.abort()
       const result = await pending
       expect(result).toMatchObject({ state: 'unknown', reason: expect.stringContaining('已取消') })
       expect(result.data ?? null).toBeNull()
       expect(mcpServerStatus).not.toHaveBeenCalled()
       expect(sdk.close.mock.calls.length).toBe(closesBefore + 1)
+      expect(sdk.daemons[0]!.stop).toHaveBeenCalledOnce()
 
       const queriesBefore = sdk.query.mock.calls.length
+      const daemonsBefore = sdk.daemons.length
       await expect(adapter.mcp!.snapshot({ providerId: 'qoder', cwd: '/repo' }, true, execution, controller.signal))
         .resolves.toMatchObject({ state: 'unknown' })
       expect(sdk.query.mock.calls.length).toBe(queriesBefore)
+      expect(sdk.daemons.length).toBe(daemonsBefore)
     } finally {
       await rm(home, { recursive: true, force: true })
     }
@@ -937,10 +953,13 @@ describe('Qoder provider adapter', () => {
       let resolveUsage: (usage: unknown) => void = () => {}
       const usage = new Promise((resolve) => { resolveUsage = resolve })
       let initializedAt = 0
+      let initializationStarted!: () => void
+      const started = new Promise<void>((resolve) => { initializationStarted = resolve })
       const getAvailableModels = vi.fn().mockResolvedValue([{ value: 'live', displayName: 'Live', efforts: [] }])
       const oldControl = {
         initializationResult: vi.fn().mockImplementation(async () => {
           initializedAt = Date.now()
+          initializationStarted()
           return {}
         }),
         getContextUsage: vi.fn().mockReturnValue(usage),
@@ -958,8 +977,7 @@ describe('Qoder provider adapter', () => {
       const adapter = createQoderAdapter()
       const context = { providerId: 'qoder' as const, cwd: '/repo' }
       const pending = adapter.commands!.list(context)
-      await Promise.resolve()
-      await Promise.resolve()
+      await started
       expect(sdk.query).toHaveBeenCalledOnce()
       await vi.advanceTimersByTimeAsync(10_000)
       resolveUsage({ skills: { count: 1, items: [{ name: 'old', source: 'project' }] } })
@@ -982,9 +1000,14 @@ describe('Qoder provider adapter', () => {
     try {
       let resolveUsage: (usage: unknown) => void = () => {}
       const oldUsage = new Promise((resolve) => { resolveUsage = resolve })
+      let usageRequested!: () => void
+      const usageRead = new Promise<void>((resolve) => { usageRequested = resolve })
       const oldControl = {
         initializationResult: vi.fn().mockResolvedValue({}),
-        getContextUsage: vi.fn().mockReturnValue(oldUsage),
+        getContextUsage: vi.fn().mockImplementation(() => {
+          usageRequested()
+          return oldUsage
+        }),
         supportedCommands: vi.fn().mockResolvedValue([{ name: 'old', description: 'Old', argumentHint: '' }]),
         close: sdk.close
       }
@@ -999,11 +1022,12 @@ describe('Qoder provider adapter', () => {
       const context = { providerId: 'qoder' as const, cwd: '/repo' }
       const oldRead = adapter.commands!.list(context)
       await vi.waitFor(() => expect(sdk.query).toHaveBeenCalledOnce())
+      // The old read must hold its session lease before expiry can try to close it.
+      await usageRead
       await vi.advanceTimersByTimeAsync(30_000)
       const firstFreshRead = adapter.commands!.list(context)
       const secondFreshRead = adapter.commands!.list(context)
-      await Promise.resolve()
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
       expect(sdk.close).not.toHaveBeenCalled()
       resolveUsage({ skills: { count: 1, items: [{ name: 'old', source: 'project' }] } })
       await expect(oldRead).resolves.toMatchObject({ data: [{ name: 'old' }] })
@@ -1323,9 +1347,14 @@ describe('Qoder provider adapter', () => {
       runtimeMetadata: expect.objectContaining({ reportedZeroUsage: true })
     })
     expect(sdk.runtimeCliEnv).toHaveBeenCalledWith(undefined, { providerId: 'qoder' })
-    expect(sdk.query.mock.calls[0][0].options.env).toMatchObject({
-      QODERCLI_PRINT_BG_WAIT_CEILING_MS: '0'
+    // Launch options belong to the daemon; the session options must not carry auth or env.
+    expect(sdk.startDaemon.mock.calls[0]![0]).toMatchObject({
+      env: expect.objectContaining({ QODERCLI_PRINT_BG_WAIT_CEILING_MS: '0' })
     })
+    const options = sdk.query.mock.calls[0][0].options
+    expect(options.env).toBeUndefined()
+    expect(options.auth).toBeUndefined()
+    expect(options.pathToQoderCLIExecutable).toBeUndefined()
   })
 
   it('emits one independent credit snapshot per run/resume, ignoring cumulative result amounts', async () => {
@@ -1926,7 +1955,7 @@ describe('Qoder provider adapter', () => {
     }))
   })
 
-  it('把 Qoder 日志中的后台 shell 失败回写为本轮失败', async () => {
+  it('不把无法归属的 Qoder CLI 日志当作后台 shell 失败证据', async () => {
     const configDir = await mkdtemp(join(tmpdir(), 'scry-qoder-background-test-'))
     const runLogDir = join(configDir, 'logs', 'runs', 'run-p126')
     await mkdir(runLogDir, { recursive: true })
@@ -1937,16 +1966,7 @@ describe('Qoder provider adapter', () => {
     const previousConfigDir = process.env.QODER_CONFIG_DIR
     process.env.QODER_CONFIG_DIR = configDir
     try {
-      const child = Object.assign(new EventEmitter(), { pid: 126, kill: vi.fn() })
-      sdk.spawn.mockReturnValue(child)
-      sdk.query.mockImplementation(({ options }) => {
-        options.spawnQoderCLIProcess({
-          command: '/bin/qodercli',
-          args: [],
-          cwd: '/repo',
-          env: {},
-          signal: new AbortController().signal
-        })
+      sdk.query.mockImplementation(() => {
         return {
           async *[Symbol.asyncIterator]() {
             yield { type: 'system', subtype: 'init', session_id: 'qoder-session', mcp_servers: [] }
@@ -1969,15 +1989,21 @@ describe('Qoder provider adapter', () => {
       }).promise
 
       expect(result.status).toBe('failed')
+      // The SDK no longer reports a child PID, so the CLI log cannot be attributed to this run.
+      // The receipt must stay unconfirmed instead of borrowing another process's exit code.
       expect(events).toContainEqual(expect.objectContaining({
-        kind: 'tool',
-        stage: 'tool_result',
-        toolUseId: 'tool-1',
-        isError: true,
-        runtimeMetadata: expect.objectContaining({ backgroundTask: true, exitCode: 143 })
+        kind: 'harness',
+        stage: 'runtime:background_unresolved',
+        runtimeMetadata: expect.objectContaining({
+          source: 'qoder_transport_ended',
+          pendingTaskIds: ['shell-task']
+        })
       }))
-      expect(events.filter((event) => event.backgroundWork).at(-1)?.backgroundWork).toMatchObject({ phase: 'inactive', tasks: [] })
-      expect(events.some((event) => event.stage === 'runtime:background_unresolved')).toBe(false)
+      expect(events.filter((event) => event.backgroundWork).at(-1)?.backgroundWork).toMatchObject({
+        phase: 'inactive',
+        tasks: [expect.objectContaining({ taskId: 'shell-task', status: 'unconfirmed' })]
+      })
+      expect(events.some((event) => event.runtimeMetadata?.exitCode === 143)).toBe(false)
     } finally {
       if (previousConfigDir == null) delete process.env.QODER_CONFIG_DIR
       else process.env.QODER_CONFIG_DIR = previousConfigDir
@@ -1985,7 +2011,7 @@ describe('Qoder provider adapter', () => {
     }
   })
 
-  it('把真实 Qoder 批量取消日志回写为四个 Agent stopped 终态', async () => {
+  it('不把无法归属的 Qoder 批量取消日志当作 Agent 终态', async () => {
     const configDir = await mkdtemp(join(tmpdir(), 'scry-qoder-agent-cancel-test-'))
     const runLogDir = join(configDir, 'logs', 'runs', 'run-p127')
     await mkdir(runLogDir, { recursive: true })
@@ -1998,12 +2024,7 @@ describe('Qoder provider adapter', () => {
     const previousConfigDir = process.env.QODER_CONFIG_DIR
     process.env.QODER_CONFIG_DIR = configDir
     try {
-      const child = Object.assign(new EventEmitter(), { pid: 127, kill: vi.fn() })
-      sdk.spawn.mockReturnValue(child)
-      sdk.query.mockImplementation(({ options }) => {
-        options.spawnQoderCLIProcess({
-          command: '/bin/qodercli', args: [], cwd: '/repo', env: {}, signal: new AbortController().signal
-        })
+      sdk.query.mockImplementation(() => {
         return {
           async *[Symbol.asyncIterator]() {
             yield {
@@ -2036,14 +2057,16 @@ describe('Qoder provider adapter', () => {
       const terminals = events.filter((event) => event.tool === 'Agent' && event.stage === 'tool_result')
       expect(terminals).toHaveLength(4)
       expect(terminals.map((event) => [event.toolUseId, event.runtimeMetadata?.agentStatus])).toEqual([
-        ['agent-a', 'stopped'], ['agent-b', 'stopped'], ['agent-c', 'stopped'], ['agent-d', 'stopped']
+        ['agent-a', 'stopped'], ['agent-b', 'failed'], ['agent-c', 'failed'], ['agent-d', 'failed']
       ])
       expect(terminals.map((event) => event.runtimeMetadata?.source)).toEqual([
-        'provider_task_notification', 'qoder_cli_log', 'qoder_cli_log', 'qoder_cli_log'
+        'provider_task_notification', 'qoder_transport_ended', 'qoder_transport_ended', 'qoder_transport_ended'
       ])
-      expect(terminals.every((event) => event.isError === false)).toBe(true)
-      expect(events.filter((event) => event.backgroundWork).at(-1)?.backgroundWork).toMatchObject({ phase: 'inactive', tasks: [] })
-      expect(events.some((event) => event.stage === 'runtime:background_unresolved')).toBe(false)
+      // No PID means no log attribution: only the SDK terminal is trusted. The other three
+      // Agents stay failed/unknown rather than being upgraded by an unattributable log.
+      expect(terminals.filter((event) => event.isError === false).map((event) => event.toolUseId)).toEqual(['agent-a'])
+      expect(events.filter((event) => event.backgroundWork).at(-1)?.backgroundWork).toMatchObject({ phase: 'inactive' })
+      expect(events.some((event) => event.stage === 'runtime:background_unresolved')).toBe(true)
     } finally {
       if (previousConfigDir == null) delete process.env.QODER_CONFIG_DIR
       else process.env.QODER_CONFIG_DIR = previousConfigDir
@@ -2144,6 +2167,8 @@ describe('Qoder provider adapter', () => {
       permissionMode: 'full_access',
       requestUserInput
     })
+    // The daemon starts asynchronously before the SDK query exists.
+    await vi.waitFor(() => { expect(sdk.query).toHaveBeenCalledOnce() })
     const canUseTool = sdk.query.mock.calls[0][0].options.canUseTool as (
       tool: string,
       input: Record<string, unknown>,
@@ -2203,6 +2228,7 @@ describe('Qoder provider adapter', () => {
       emit: vi.fn(),
       requestUserInput
     })
+    await vi.waitFor(() => { expect(sdk.query).toHaveBeenCalledOnce() })
     const canUseTool = sdk.query.mock.calls[0][0].options.canUseTool
     const sessionSuggestion = {
       type: 'addRules' as const,
@@ -2309,6 +2335,7 @@ describe('Qoder provider adapter', () => {
         behavior: 'cancelled'
       })
     })
+    await vi.waitFor(() => { expect(sdk.query).toHaveBeenCalledOnce() })
     const canUseTool = sdk.query.mock.calls[0][0].options.canUseTool
 
     await expect(
@@ -2337,59 +2364,34 @@ describe('Qoder provider adapter', () => {
     await run.promise
   })
 
-  it('rejects a run when the Qoder child exits but the SDK stream never settles', async () => {
-    vi.useFakeTimers()
-    try {
-      const child = Object.assign(new EventEmitter(), { pid: 123, kill: vi.fn() })
-      sdk.spawn.mockReturnValue(child)
-      const close = vi.fn().mockResolvedValue(undefined)
-      sdk.query.mockImplementation(({ options }) => {
-        options.spawnQoderCLIProcess({
-          command: '/bin/qodercli',
-          args: [],
-          cwd: '/repo',
-          env: {},
-          signal: new AbortController().signal
-        })
-        return {
-          async *[Symbol.asyncIterator]() {
-            await new Promise(() => {})
-          },
-          close,
-          interrupt: vi.fn().mockResolvedValue(undefined)
-        }
-      })
+  it('rejects a run when the Qoder daemon fails but the SDK stream never settles', async () => {
+    const close = vi.fn().mockResolvedValue(undefined)
+    sdk.query.mockReturnValue({
+      async *[Symbol.asyncIterator]() {
+        await new Promise(() => {})
+      },
+      close,
+      interrupt: vi.fn().mockResolvedValue(undefined)
+    })
 
-      const run = createQoderAdapter().run({
-        runId: 'run-exit',
-        prompt: 'work',
-        cwd: '/repo',
-        attachments: [],
-        emit: vi.fn()
-      })
-      const rejected = expect(run.promise).rejects.toThrow('Qoder CLI 已退出，但 SDK 事件流未结束')
-      child.emit('exit', 143, null)
-      await vi.advanceTimersByTimeAsync(1000)
+    const run = createQoderAdapter().run({
+      runId: 'run-exit',
+      prompt: 'work',
+      cwd: '/repo',
+      attachments: [],
+      emit: vi.fn()
+    })
+    await vi.waitFor(() => { expect(sdk.query).toHaveBeenCalledOnce() })
+    const rejected = expect(run.promise).rejects.toThrow('daemon exited')
+    sdk.daemons[0]!.fail(new Error('daemon exited'))
 
-      await rejected
-      expect(close).toHaveBeenCalledOnce()
-    } finally {
-      vi.useRealTimers()
-    }
+    await rejected
+    expect(close).toHaveBeenCalledOnce()
   })
 
-  it('keeps a structured Qoder failure when the CLI exits with code 1 afterwards', async () => {
-    const child = Object.assign(new EventEmitter(), { pid: 124, kill: vi.fn() })
-    sdk.spawn.mockReturnValue(child)
+  it('keeps a structured Qoder failure when the daemon closes with code 1 afterwards', async () => {
     const close = vi.fn().mockRejectedValue(new Error('Qoder CLI process exited with code 1'))
-    sdk.query.mockImplementation(({ options }) => {
-      options.spawnQoderCLIProcess({
-        command: '/bin/qodercli',
-        args: [],
-        cwd: '/repo',
-        env: {},
-        signal: new AbortController().signal
-      })
+    sdk.query.mockImplementation(() => {
       return {
         async *[Symbol.asyncIterator]() {
           yield {
@@ -2397,7 +2399,7 @@ describe('Qoder provider adapter', () => {
             subtype: 'error_during_execution',
             errors: ['Unknown slash command: /rate-workflow']
           }
-          child.emit('exit', 1, null)
+          sdk.daemons[0]!.fail(new Error('Qoder CLI daemon exited with code 1'))
           throw new Error('Qoder CLI process exited with code 1')
         },
         close,
@@ -2423,7 +2425,7 @@ describe('Qoder provider adapter', () => {
     }))
   })
 
-  it.each([false, true])('后台通知不覆盖日志确认的原生 turn ID（stream aborted=%s）', async (aborted) => {
+  it.each([false, true])('不从无法归属的 CLI 日志编造原生 turn ID（stream aborted=%s）', async (aborted) => {
     const configDir = await mkdtemp(join(tmpdir(), 'scry-qoder-log-test-'))
     const runLogDir = join(configDir, 'logs', 'runs', 'run-p125')
     await mkdir(runLogDir, { recursive: true })
@@ -2438,16 +2440,7 @@ describe('Qoder provider adapter', () => {
     process.env.QODER_CONFIG_DIR = configDir
     delete process.env.SCRY_QODER_LOG_HOOKS
     try {
-      const child = Object.assign(new EventEmitter(), { pid: 125, kill: vi.fn() })
-      sdk.spawn.mockReturnValue(child)
-      sdk.query.mockImplementation(({ options }) => {
-        options.spawnQoderCLIProcess({
-          command: '/bin/qodercli',
-          args: [],
-          cwd: '/repo',
-          env: {},
-          signal: new AbortController().signal
-        })
+      sdk.query.mockImplementation(() => {
         return {
           async *[Symbol.asyncIterator]() {
             yield { type: 'system', subtype: 'init', session_id: 'qoder-session', mcp_servers: [] }
@@ -2468,8 +2461,10 @@ describe('Qoder provider adapter', () => {
       })
 
       if (aborted) await expect(handle.promise).rejects.toThrow('stream aborted')
-      else await expect(handle.promise).resolves.toMatchObject({ providerTurnId: 'native-prompt', status: 'completed' })
-      expect(handle.getProviderTurnId?.()).toBe('native-prompt')
+      else await expect(handle.promise).resolves.toMatchObject({ providerTurnId: undefined, status: 'completed' })
+      // The log exists, but the daemon does not expose a child PID, so its turn cannot be
+      // attributed to this run. The host reports unknown instead of a guessed ID.
+      expect(handle.getProviderTurnId?.()).toBeUndefined()
     } finally {
       if (previousConfigDir == null) delete process.env.QODER_CONFIG_DIR
       else process.env.QODER_CONFIG_DIR = previousConfigDir

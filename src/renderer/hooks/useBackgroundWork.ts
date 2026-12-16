@@ -18,15 +18,28 @@ export function useBackgroundWork(): Readonly<Record<string, BackgroundWork>> {
       changed.add(runId)
       setWorkByRun((previous) => {
         const next = { ...previous }
-        if (!work || (work.phase === 'inactive' && work.tasks.length === 0)) delete next[runId]
+        if (!work || (work.phase === 'inactive' && (work.providerId !== 'pi' || work.tasks.length === 0))) delete next[runId]
         else next[runId] = work
         return next
       })
     }
-    const finish = ({ runId }: { runId: string }): void => { terminal.add(runId) }
+    const finish = ({ runId }: { runId: string }): void => {
+      terminal.add(runId)
+      setWorkByRun((previous) => {
+        const current = previous[runId]
+        if (!current) return previous
+        if (current.providerId === 'pi' && current.tasks.length > 0) return previous
+        const next = { ...previous }
+        delete next[runId]
+        return next
+      })
+    }
     // A kept Pi process still owns its child work after the main turn ends. Late task,
     // delivery and UI frames remain authoritative until the process is actually released.
-    const off = window.scry.onBackgroundWork?.(({ runId, work }) => { update(runId, work) })
+    const off = window.scry.onBackgroundWork?.(({ runId, work }) => {
+      if (terminal.has(runId) && work.providerId !== 'pi') return
+      update(runId, work)
+    })
     const offDone = window.scry.onTurnDone(finish)
     const offError = window.scry.onError(finish)
     void window.scry.activeRuns().then((runs) => {

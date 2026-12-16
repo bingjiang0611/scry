@@ -1,5 +1,4 @@
-import type { ProcessIdentity } from '../process-diagnostics'
-import type { Query } from '@qoder-ai/qoder-agent-sdk'
+import type { Daemon, Query } from '@qoder-ai/qoder-agent-sdk'
 import { createQoderSession, type QoderSession, type QoderTurnChannel } from './qoder-session'
 import { ProviderSessionHost } from '../../host-runtime/provider-sessions/session-host'
 import type { ProviderId } from '../../shared/provider'
@@ -7,15 +6,14 @@ import { idleWindowFor, type SessionLifecycleObserver } from './session-pool-pol
 import { providerResumesSession } from './session-capabilities'
 
 /**
- * R3: the session's SDK callbacks (permission hook, exit and pid reports, task control) belong to
- * whichever turn is running now, not to the turn that opened the process.
+ * R3: the session's SDK callbacks (the permission hook) belong to whichever turn is running now,
+ * not to the turn that opened the session.
  */
 export interface QoderSessionTurnSlot {
   /** Reassigned by each turn before it begins; the opener's closures read it. */
   current: unknown
-  /** Owned by the session: the transport outlives one turn. */
-  transport?: unknown
-  process?: { pid: number; identity: Promise<ProcessIdentity | undefined> }
+  /** Owned by the session: this conversation's daemon, stopped when the session is released. */
+  daemon?: Daemon
 }
 
 /** A kept Qoder session, plus the per-turn state the SDK callbacks read. */
@@ -46,7 +44,7 @@ export interface QoderSessionLease {
 export interface QoderOpenedSession {
   query: Query
   /** Owned by the session, not the turn: a per-session MCP config file outlives one turn. */
-  dispose?: () => void
+  dispose?: () => void | Promise<void>
 }
 
 /**
@@ -57,7 +55,7 @@ export type QoderSessionOpener = (
   prompt: AsyncIterable<unknown>,
   signal: AbortSignal,
   turn: QoderSessionTurnSlot
-) => QoderOpenedSession
+) => QoderOpenedSession | Promise<QoderOpenedSession>
 
 export interface QoderSessionPoolOptions {
   /**
@@ -138,7 +136,7 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
         const controller = new AbortController()
         const prompt = createPromptStream()
         const turn: QoderSessionTurnSlot = { current: undefined }
-        const opened = open(prompt.stream, controller.signal, turn)
+        const opened = await open(prompt.stream, controller.signal, turn)
         const session = createQoderSession(opened.query)
         const value: SessionValue = {
           session,
@@ -183,7 +181,7 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
             for (const [nativeId, owner] of nativeKeys) {
               if (owner === target) nativeKeys.delete(nativeId)
             }
-            try { value.dispose?.() } catch { /* the session is gone either way */ }
+            try { await value.dispose?.() } catch { /* the session is gone either way */ }
             await session.close()
           }
         }

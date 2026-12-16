@@ -176,7 +176,7 @@ export function createExecution(input: ExecutionDeps): {
   })
   const immediateDispatch: OrchestrationImmediateDispatchChecks = {
     isPeerAuthorized: (peer) => input.authority.authorizesCertificate(peer),
-    authorizeWorkspace: (cwd) => deps.workspace.authorize(cwd),
+    authorizeWorkspace: (cwd, scope) => deps.workspace.authorize(cwd, scope),
     isProviderAuthenticating: (provider, profile) => {
       const lease = gate.acquireOperation(providerOperationKey(provider, profile ?? undefined))
       if (lease.ok) {
@@ -194,12 +194,14 @@ export function createExecution(input: ExecutionDeps): {
       readOutboxBody: (descriptor) => deps.orchestration!.readBody?.(descriptor),
       beforeDispatch: (runId, detail) => {
         const meta = gateway.runMeta(runId)
+        const grantScope = meta?.grantScope ?? gateway.runScope(runId)
         const check = deps.orchestration!.beforeDispatch({
           runId,
           detail,
           peerCertSHA256: meta?.peerCertSHA256,
-          grantScope: meta?.grantScope ?? gateway.runScope(runId),
-          ...immediateDispatch
+          grantScope,
+          ...immediateDispatch,
+          authorizeWorkspace: (cwd) => deps.workspace.authorize(cwd, grantScope)
         })
         if (!check.ok && check.action === 'fail') {
           try { deps.onDispatchRefused?.({ detail, grantScope: gateway.runScope(runId), error: new Error(check.detail ?? check.reason) }) }

@@ -8,6 +8,7 @@ import { buildCapabilityFixtures } from './session-capability-fixture-build.mjs'
 import { fixtureSources } from './session-capability-sources.mjs'
 import { specialFixtureSources } from './session-capability-special-fixtures.mjs'
 import { runCapabilityCampaigns } from './session-capability-campaigns.mjs'
+import { hostQueueRestartScenarios } from './host-queue-restart-ui-checks.mjs'
 if (process.argv.length === 2) process.exit(runCapabilityCampaigns(fileURLToPath(import.meta.url)))
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const specialSources = specialFixtureSources()
@@ -32,6 +33,7 @@ const overviewOnly = process.argv.includes('--overview-only')
 const summaryOnly = process.argv.includes('--summary-only')
 const questionResultOnly = process.argv.includes('--question-result-only')
 const workspaceDiffOnly = process.argv.includes('--workspace-diff-only')
+const hostQueueRestartOnly = process.argv.includes('--host-queue-restart-only')
 const performanceOnly = process.argv.includes('--performance-only')
 const nativeVisibility = process.argv.includes('--native-visibility')
 if (nativeVisibility && !performanceOnly) throw new Error('--native-visibility requires --performance-only and user approval to display a window')
@@ -39,8 +41,8 @@ const metaPromptsOnly = process.argv.includes('--meta-prompts-only')
 // Default entry: two serial campaigns so each keeps its 30s deadline; a subset flag runs one.
 const splitCampaigns = !(paneBenchOnly || process.argv.slice(2).some(argument => argument.endsWith('-only')))
 const campaigns = turnRefsOnly ? ['refs'] : listsOnly ? ['structure', 'history', 'live', 'refs'] : splitCampaigns ? ['core', 'terminals'] : ['all']
-const fixtures = loadingOnly ? ['loading'] : listsOnly ? ['lists'] : overlaysOnly ? ['overlays'] : structureOnly ? ['session-cache'] : paneBenchOnly ? ['structure-pane-bench'] : motionTokensOnly ? ['motion-tokens'] : piPermissionOnly ? ['pi-permission'] : workspaceDiffOnly ? ['workspace-diff'] : sidebarActivityOnly ? ['sidebar-activity'] : cacheOnly ? ['session-cache'] : metaPromptsOnly ? ['meta-prompts'] : performanceOnly ? ['llm-performance'] : summaryOnly ? ['pinned-summary-performance', 'session-capability', 'workspace-diff']
-  : questionResultOnly ? ['session-capability'] : overviewOnly ? ['session-capability'] : terminalsOnly ? ['session-terminal'] : modelsOnly ? ['session-model'] : piCommandsOnly ? ['session-capability'] : selectionOnly ? ['session-selection'] : ['session-capability', 'session-selection', 'pi-permission', 'session-model', 'session-terminal', 'pinned-summary-performance', 'llm-performance', 'meta-prompts', 'session-cache', 'sidebar-activity', 'workspace-diff', 'motion-tokens']
+const fixtures = loadingOnly ? ['loading'] : listsOnly ? ['lists'] : overlaysOnly ? ['overlays'] : structureOnly ? ['session-cache'] : paneBenchOnly ? ['structure-pane-bench'] : motionTokensOnly ? ['motion-tokens'] : piPermissionOnly ? ['pi-permission'] : workspaceDiffOnly ? ['workspace-diff'] : hostQueueRestartOnly ? ['host-queue-restart'] : sidebarActivityOnly ? ['sidebar-activity'] : cacheOnly ? ['session-cache'] : metaPromptsOnly ? ['meta-prompts'] : performanceOnly ? ['llm-performance'] : summaryOnly ? ['pinned-summary-performance', 'session-capability', 'workspace-diff']
+  : questionResultOnly ? ['session-capability'] : overviewOnly ? ['session-capability'] : terminalsOnly ? ['session-terminal'] : modelsOnly ? ['session-model'] : piCommandsOnly ? ['session-capability'] : selectionOnly ? ['session-selection'] : ['session-capability', 'session-selection', 'pi-permission', 'session-model', 'session-terminal', 'pinned-summary-performance', 'llm-performance', 'meta-prompts', 'session-cache', 'sidebar-activity', 'workspace-diff', 'motion-tokens', 'host-queue-restart']
 
 const temp = await mkdtemp(join(tmpdir(), 'scry-capability-ui-'))
 try {
@@ -118,6 +120,15 @@ try {
           await win.loadFile(${JSON.stringify(join(temp, 'workspace-diff.html'))})
           result.workspaceDiff = await (${fixtureSources.exerciseWorkspaceDiff})(win.webContents)
           if (${workspaceDiffOnly}) { finish(result); return }
+        }
+        if (${fixtures.includes('host-queue-restart') && !terminalScoped}) {
+          const hostQueueRestart = []
+          for (const scenario of ${JSON.stringify(hostQueueRestartScenarios)}) {
+            await win.loadFile(${JSON.stringify(join(temp, 'host-queue-restart.html'))}, { query: { scenario } })
+            hostQueueRestart.push(await (${fixtureSources.exerciseHostQueueRestart})(win.webContents, scenario))
+          }
+          result.hostQueueRestart = hostQueueRestart
+          if (${hostQueueRestartOnly}) { finish(result); return }
         }
         if (${fixtures.includes('pinned-summary-performance') && !terminalScoped}) {
           await win.loadFile(${JSON.stringify(join(temp, 'pinned-summary-performance.html'))})

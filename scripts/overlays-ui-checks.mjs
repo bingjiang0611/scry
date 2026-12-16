@@ -75,7 +75,7 @@ export async function exerciseOverlays(contents) {
     for (const [title, selector] of [['Skills', '.capabilities-modal--skills'], ['MCP', '.capabilities-modal--mcp']]) {
       const trigger = `.sb-nav [title="${title}"]`
       await click(css(trigger))
-      await wait(entranceAt(selector, 250))
+      await wait(entranceAt(selector, 180))
       await close(selector, trigger)
     }
   }
@@ -238,7 +238,7 @@ export async function exerciseOverlays(contents) {
       { name: 'prefers-reduced-motion', value: 'no-preference' }, { name: 'forced-colors', value: 'none' }
     ] })
   }
-  return { themes: ['light', 'dark'], dialogEntrance250: true, closeTimes, focusRestoredAtExitStart: true,
+  return { themes: ['light', 'dark'], dialogEntranceMs: 180, closeTimes, focusRestoredAtExitStart: true,
     threeClosePaths: true, firstNativeRowClickDuringExit: true, sameModalReopened: true, replacementImmediate: true,
     menuEnter200Exit150: true, placementDuringPageTransformAtMs: openedAt, placementMatchesStatic: true,
     pendingAndNestedFocusPreserved: true, parentRemovalImmediate: true, reducedOpacityOnly: true,

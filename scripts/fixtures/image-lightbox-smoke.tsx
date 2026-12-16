@@ -8,6 +8,14 @@ import '../../src/renderer/styles.css'
 import '../../src/renderer/motion.css'
 import '../../src/renderer/codex-alignment.css'
 
+// Synthetic preload bridge for the chat preview transcript after send.
+Object.assign(window.scry, {
+  activeRuns: async () => [],
+  onBackgroundWork: () => () => {},
+  onTurnDone: () => () => {},
+  onError: () => () => {}
+})
+
 // Synthetic images only; no Provider, preload, persisted session or private screenshot.
 const image = (width: number, height: number) => {
   const canvas = document.createElement('canvas')

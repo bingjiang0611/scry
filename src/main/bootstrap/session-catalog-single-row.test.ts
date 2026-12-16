@@ -75,4 +75,37 @@ describe('new managed conversations show as one sidebar row', () => {
     const again = await current.catalog.listProjectCatalog() as ListedProject[]
     expect(again.find(item => item.cwd === current.cwd)?.sessions).toEqual([])
   })
+
+  it('merges a worktree execution cwd into its source project and reads each cwd once', async () => {
+    const worktree = join(current.root, 'worktrees', 'session-1')
+    await mkdir(worktree, { recursive: true })
+    const worktreeCwd = await realpath(worktree)
+    const service = current.catalog.conversationService()
+    const conversation = await service.create(worktreeCwd)
+    const sent = await service.send({
+      conversationId: conversation.id, expectedRevision: conversation.revision, expectedContinuationKey: 'identity-a',
+      commandId: 'command-worktree', prompt: 'hello', providerId: 'codex', selectedItems: [], permissionMode: 'default'
+    })
+    if (sent.status !== 'accepted') throw new Error(`send was not accepted: ${sent.reason}`)
+    await writeFile(join(current.userData, 'app-sessions.json'), JSON.stringify([
+      {
+        sessionId: 'native-a', externalSessionId: 'native-a', runId: sent.runId, providerId: 'codex',
+        cwd: worktreeCwd, projectCwd: current.cwd, preview: 'hello', ts: 1_700_000_000_100, runtimeProvider: 'codex_cli'
+      },
+      {
+        sessionId: 'native-source', externalSessionId: 'native-source', providerId: 'codex',
+        cwd: current.cwd, preview: 'source', ts: 1_700_000_000_200, runtimeProvider: 'codex_cli'
+      }
+    ]))
+    const spy = vi.spyOn(service, 'listCatalog')
+    type ListedProject = Awaited<ReturnType<typeof current.catalog.listProjectCatalog>>[number] & { conversations?: Array<{ id: string }> }
+    const listed = await current.catalog.listProjectCatalog() as ListedProject[]
+    const project = listed.find(item => item.cwd === current.cwd)
+    expect(project?.conversations?.map(item => item.id)).toEqual([conversation.id])
+    expect(project?.sessions.map(item => item.sessionId)).toEqual(['native-source'])
+    expect(listed.some(item => item.cwd === worktreeCwd)).toBe(false)
+    const calls = spy.mock.calls.map(([cwd]) => cwd)
+    expect(calls.filter(cwd => cwd === current.cwd)).toHaveLength(1)
+    expect(calls.filter(cwd => cwd === worktreeCwd)).toHaveLength(1)
+  })
 })

@@ -12,6 +12,14 @@ import { HOST_QUEUE_COPY } from '../../constants/host-queue-copy'
 import '../../styles.css'
 import '../../codex-alignment.css'
 
+// Test bridge for the renderer hooks that subscribe to run events and snapshots.
+window.scry = {
+  activeRuns: async () => [],
+  onBackgroundWork: () => () => {},
+  onTurnDone: () => () => {},
+  onError: () => () => {}
+} as unknown as typeof window.scry
+
 /**
  * D1 fixture: the panel below is fed a host queue, not a window-local list. Everything the smoke
  * checks — the four steer states, the reason text, editing and what an explicit stop keeps — comes

@@ -52,7 +52,8 @@ export function useMenuDismiss({
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
-      if (rootRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
+      // 菜单已 portal 到 body：焦点在菜单里时同样要退回触发器，否则菜单卸载后焦点落到 body。
+      if (rootRef.current?.contains(document.activeElement) || menuRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
       closeRef.current()
     }
     document.addEventListener('pointerdown', dismissOnOutsidePointer, true)

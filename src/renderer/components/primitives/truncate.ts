@@ -87,6 +87,7 @@ export function middleTruncate(text: string, max: number): string {
 
 /** An end cut as a string, for text whose start is what identifies it. */
 export function endTruncate(text: string, max: number): string {
+  if (text.length <= max) return text
   const parts = graphemes(text)
   if (parts.length <= max) return text
   return `${parts.slice(0, Math.max(1, max - 1)).join('')}…`

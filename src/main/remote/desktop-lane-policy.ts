@@ -1,4 +1,4 @@
-export type DesktopLaneName = 'control' | 'workbench' | 'terminal' | 'long' | 'status' | 'watch' | 'bulk' | 'events' | 'targetWork' | 'localHistory'
+export type DesktopLaneName = 'control' | 'workbench' | 'terminal' | 'long' | 'status' | 'watch' | 'bulk' | 'events' | 'targetWork' | 'localHistory' | 'localWorkspace'
 
 export const LANE_POLICY: Record<DesktopLaneName, { responseTimeoutMs: number; abortOnCancel: boolean }> = {
   control: { responseTimeoutMs: 30_000, abortOnCancel: false },
@@ -14,5 +14,9 @@ export const LANE_POLICY: Record<DesktopLaneName, { responseTimeoutMs: number; a
   events: { responseTimeoutMs: 40_000, abortOnCancel: true },
   targetWork: { responseTimeoutMs: 40_000, abortOnCancel: true },
   bulk: { responseTimeoutMs: 30_000, abortOnCancel: true },
-  localHistory: { responseTimeoutMs: 30_000, abortOnCancel: false }
+  localHistory: { responseTimeoutMs: 30_000, abortOnCancel: false },
+  // A local workspace read can take as long as a bulk read, but it is a read: same
+  // bound and cancellation as bulk, on a key of its own so it cannot hold the lane
+  // switching (bulk) or quota (status) reads use.
+  localWorkspace: { responseTimeoutMs: 30_000, abortOnCancel: true }
 }

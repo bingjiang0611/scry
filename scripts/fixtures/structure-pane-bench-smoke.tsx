@@ -12,6 +12,11 @@ import '../../src/renderer/codex-alignment.css'
 import './structure-pane-bench.css'
 
 const noop = () => {}
+Object.defineProperty(window, 'scry', { configurable: true, value: {
+  activeRuns: async () => [],
+  onTurnDone: () => noop,
+  onError: () => noop
+} })
 const turns: Turn[] = Array.from({ length: 300 }, (_, index) => ({
   runId: `pane-bench-${index}`, userText: `History question ${index}`, done: true,
   items: [{ id: `answer-${index}`, runId: `pane-bench-${index}`, ts: '', kind: 'model', stage: 'text',

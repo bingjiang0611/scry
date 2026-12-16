@@ -8,7 +8,7 @@ import type { LedgerStore, RunLifecycle } from './session-ledger'
  */
 export interface OrchestrationImmediateDispatchChecks {
   isPeerAuthorized: (peerCertSHA256: string) => boolean
-  authorizeWorkspace: (cwd: string) => string
+  authorizeWorkspace: (cwd: string, scope?: 'local' | 'remote') => string
   isProviderAuthenticating: (provider: string, profile: string | null) => boolean
 }
 

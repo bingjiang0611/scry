@@ -78,6 +78,9 @@ export function transcriptGrowthAboveEdge(
 export function observeChatBottomLayout(el: HTMLElement, shouldStick: () => boolean): (() => void) | undefined {
   if (typeof ResizeObserver === 'undefined' || typeof MutationObserver === 'undefined') return
   let frame: number | null = null
+  const pinAfterResize = (): void => {
+    scrollChatToBottomIfNeeded(el, shouldStick())
+  }
   const pinAfterLayout = (): void => {
     if (!shouldStick() || frame != null) return
     frame = requestAnimationFrame(() => {
@@ -85,7 +88,7 @@ export function observeChatBottomLayout(el: HTMLElement, shouldStick: () => bool
       scrollChatToBottomIfNeeded(el, shouldStick())
     })
   }
-  const resizeObserver = new ResizeObserver(pinAfterLayout)
+  const resizeObserver = new ResizeObserver(pinAfterResize)
   resizeObserver.observe(el)
   for (const child of el.children) resizeObserver.observe(child)
   const mutationObserver = new MutationObserver((records) => {

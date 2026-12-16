@@ -9,20 +9,65 @@ import { CHILD_COMPOSER, CHILD_PANEL, json, sideChatDriver } from './side-chat-d
  * window may hold at most one child body and one child subscription next to the main one.
  */
 export async function exerciseSideChatAdoption({ cdp, evaluate, check, ipcCountsPath, inputsPath, callsPath,
-  runChildId, rendererFailures = [] }) {
-  const { capture, click, clickAt, counts, idle, inputs, wait, conversation, selectProvider, stopRun,
-    showPanel, awaitFixtureRun } = sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath, callsPath,
+  workspace, rendererFailures = [] }) {
+  const { capture, click, clickAt, counts, createChild, idle, inputs, wait, conversation, selectProvider, stopRun,
+    awaitFixtureRun } = sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath, callsPath,
     rendererFailures, label: 'Side-chat adoption' })
-  // The child this step runs is the one with no draft of its own: the draft and receipt
-  // children keep exactly the state their own assertions proved, untouched by this step.
-  await showPanel()
-  const childTab = `[data-side-chat-tab-id="${runChildId}"]`
-  if (await evaluate(`document.querySelector('${childTab}') != null`)) await click(`${childTab} [role="tab"]`)
-  await wait(`document.querySelector('${CHILD_PANEL} .side-chat-surface')?.dataset.sideChatId === ${json(runChildId)}`, 20000)
+  // `wait` is an in-page synchronous expression; an IPC promise is always truthy there.
+  const poll = async (expression, label, timeoutMs = 30000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (await evaluate(expression)) return
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    throw new Error(`${label} did not settle: ${json(await evaluate(expression))}`)
+  }
+  // Adoption only exists for a legacy native parent: a managed conversation is already
+  // the logical owner. Reuse the shipped entry the other smokes use to produce a real
+  // native run, then open that row from the sidebar like a user would.
+  const legacyPrompt = 'side chat legacy adoption parent'
+  const legacyContext = { providerId: 'codex', cwd: workspace }
+  await evaluate(`window.scry.newSession(${json(legacyContext)})`)
+  const legacyStart = await evaluate(`window.scry.start(${json({ ...legacyContext,
+    expectedExternalSessionId: null, prompt: legacyPrompt })})`)
+  await awaitFixtureRun(legacyPrompt)
+  const legacyRun = inputs().filter(entry => entry.prompt === legacyPrompt).at(-1)
+  check(legacyRun?.runId === legacyStart.runId && typeof legacyRun.sessionId === 'string',
+    `the legacy parent never reached the fixture: ${json({ legacyStart, legacyRun })}`)
+  await poll(`window.scry.activeRuns().then(runs => !runs.some(run => run.runId === ${json(legacyStart.runId)}))`,
+    'the legacy parent run')
+  // The sidebar row appears once the real run lifecycle has published its catalog entry.
+  await poll(`window.scry.listProjects().then(projects => projects.some(project =>
+    project.cwd === ${json(workspace)} && project.sessions.some(session =>
+      session.externalSessionId === ${json(legacyRun.sessionId)})))`, 'the legacy parent catalog row')
+  // The catalog read above is only an IPC answer; the sidebar button is a render of the
+  // App's own projects state and can land after the catalog does. Count and click only a
+  // row that is really on screen.
+  const legacyParentRows = `[...document.querySelectorAll('.sb-sess')].filter(row =>
+    row.dataset.provider === 'codex' && row.dataset.conversationId == null &&
+    row.textContent.includes(${json(legacyPrompt)}))`
+  const parentRows = () => evaluate(`[...document.querySelectorAll('.sb-sess')].map(row => ({
+    id: row.dataset.conversationId ?? null, provider: row.dataset.provider ?? null,
+    text: row.textContent.slice(0, 40) }))`)
+  await wait(`${legacyParentRows}.length > 0`, 30000).catch(async () => {
+    throw new Error(`the legacy parent sidebar row never rendered: ${json(await parentRows())}`)
+  })
+  const nativeParentRows = await evaluate(`${legacyParentRows}.length`)
+  check(nativeParentRows === 1,
+    `the legacy parent must be exactly one sidebar row: ${json({ nativeParentRows, parentRows: await parentRows() })}`)
+  await clickAt(`${legacyParentRows}[0]`)
+  await wait(`${legacyParentRows}.some(row => row.classList.contains('active'))`)
+  // A side chat needs a rendered terminal turn; the row opening is not the transcript.
+  // Same shipped signal the execution pass uses: a settled fixture turn with its tool row.
+  await wait(`document.querySelector('#main-pane .tool-group-row') != null && document.querySelector('#main-pane .stop') == null`)
+  await idle()
+  const runChildId = await createChild()
   await idle()
   const child = await conversation(runChildId)
   const source = child.sideChat?.source
-  check(source?.kind === 'native-session', `the child has no native frozen source to adopt: ${json(source)}`)
+  check(source?.kind === 'native-session' && source.providerId === 'codex' &&
+    source.cwd === workspace && source.nativeSessionId === legacyRun.sessionId,
+    `the child has no legacy native frozen source to adopt: ${json({ source, legacyRun, workspace })}`)
   const parentNativeSession = source.nativeSessionId
 
   // A child run under another Provider: the parent's own Provider must stay idle, otherwise

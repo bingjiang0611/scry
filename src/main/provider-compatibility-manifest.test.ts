@@ -49,6 +49,25 @@ describe('内置兼容性策略', () => {
     expect(store.advisory('antigravity', '1.5.1').status).toBe('unsupported')
   })
 
+  it('qoder 只声明 1.1.93、1.1.113 和 1.1.114 为已验证版本，其余版本为 unknown', () => {
+    const store = new ProviderCompatibilityStore({ scryVersion: '0.2.252' })
+    const at = (version: string) => store.advisory('qoder', version)
+    expect(at('1.1.93')).toMatchObject({
+      status: 'supported',
+      recommendedRange: '1.1.93 || 1.1.113 || 1.1.114',
+      matchedRange: '1.1.93 || 1.1.113 || 1.1.114'
+    })
+    expect(at('1.1.113').status).toBe('supported')
+    expect(at('1.1.114').status).toBe('supported')
+    for (const version of ['1.1.92', '1.1.100', '1.1.60', '1.1.115', '1.1.150', '1.2.0']) {
+      const advisory = at(version)
+      expect(advisory.status).toBe('unknown')
+      expect(advisory.recommendedRange).toBe('1.1.93 || 1.1.113 || 1.1.114')
+      expect(advisory.matchedRange).toBeNull()
+    }
+    expect(BUNDLED_PROVIDER_COMPATIBILITY.updatedAt).toBe('2026-12-16T13:51:00.000Z')
+  })
+
   it('比已验证版本更新的 CLI 是 unknown，不是要提示的 unsupported', () => {
     const store = new ProviderCompatibilityStore({ scryVersion: '0.5.2' })
     for (const [provider, version] of [

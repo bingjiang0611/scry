@@ -36,6 +36,34 @@ describe('classifyError', () => {
     expect(r.hint).toBe('')
   })
 
+  // A native session id contains hex segments, so a 429 inside one is not an HTTP status.
+  describe('会话 ID / 长数字里的 429 不被判为限流', () => {
+    const resumeText = (id: string) => `provider_resume_unavailable: 原生会话不存在：${id}`
+
+    it.each([
+      'smoke-session-0a891b63-f117-4297-b01b-f1104e17881f',
+      'smoke-session-0a891b63-f117-429a-b01b-f1104e17881f',
+      'smoke-session-0a891b63-f117-429-b01b-f1104e17881f'
+    ])('会话 ID %s → resume', (id) => {
+      expect(classifyError(resumeText(id)).category).toBe('resume')
+    })
+
+    it('普通长数字里的 429 → resume', () => {
+      expect(classifyError('provider_resume_unavailable: run 1429 gone').category).toBe('resume')
+      expect(classifyError('provider_resume_unavailable: run 4290001 gone').category).toBe('resume')
+    })
+
+    it('真正的 429 仍判为限流', () => {
+      expect(classifyError('429 Too Many Requests').category).toBe('rate')
+      expect(classifyError('status code 429').category).toBe('rate')
+      expect(classifyError('429').category).toBe('rate')
+    })
+
+    it('认证优先级不变', () => {
+      expect(classifyError('Not logged in: session smoke-session-0a891b63-f117-429a-b01b-f1104e17881f').category).toBe('auth')
+    })
+  })
+
   it('antigravity 未登录 / 缺 CLI / 配额受限给出专属提示，不串台到 claude', () => {
     const auth = classifyError('unauthorized (-32000): authentication required', 'antigravity')
     expect(auth.category).toBe('auth')

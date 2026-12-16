@@ -2,11 +2,11 @@ import { useCallback, useRef, useState } from 'react'
 import type { ConversationApi, ConversationPage, ConversationSendRequest } from '@shared/conversation-api'
 import type { AgentInputAttachment } from '@shared/runtime'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
-import { updateComposerDraft, type ComposerDraftAttachment, type ComposerDraftStore,
+import { type ComposerDraftAttachment, type ComposerDraftStore,
   type ComposerPendingSubmission } from '../composer-drafts'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import {
-  clearPendingSubmission, continuePendingSubmission, resolvePendingSubmission, runSubmission, settleOwnedPending,
+  continuePendingSubmission, resolvePendingSubmission, runSubmission, settlePendingSubmission,
   type PendingResolution
 } from '../composer-pending'
 
@@ -68,17 +68,10 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
 
   const settlePending = useCallback((commandId: string, turns: ConversationPage['turns']): void => {
     // A stale lookup or an older page settles nothing: only the named receipt may clear.
-    const current = settleOwnedPending(draftStore.getSnapshot().get(draftKey)?.pending, commandId)
-    if (!current) return
-    const resolution = resolvePendingSubmission(current, turns)
+    const resolution = settlePendingSubmission({ draftStore, draftKey, commandId, turns })
+    if (!resolution) return
     setHealth(resolution)
     if (resolution.kind !== 'accepted') return
-    // Clearing the receipt is the only write. The draft store owns preview lifetime and
-    // releases just the blob URLs nothing references any more, so a URL another draft
-    // still uses survives; a second revoke here would break that shared reference.
-    draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
-      draft => clearPendingSubmission(draft, current.commandId)).drafts)
-    draftStore.flushDrafts()
     onNotice(CONVERSATION_COPY.pendingSettledAccepted)
   }, [draftKey, draftStore, onNotice])
 

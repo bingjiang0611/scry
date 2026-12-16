@@ -8,7 +8,7 @@ const AUTHORIZED = '/authorized/project'
 const workspace: WorkspaceAuthorizer = {
   authorize(cwd) { if (cwd !== AUTHORIZED) throw new Error('not authorized'); return cwd }
 }
-const target = (over: Partial<{ cwd: string; providerId: string; agentProfileId?: string }> = {}) =>
+const target = (over: Partial<{ cwd: string; providerId: string; agentProfileId?: string; grantScope: 'local' | 'remote' }> = {}) =>
   ({ cwd: AUTHORIZED, providerId: 'claude', ...over })
 
 const input = (): RemoteExecutorInput => ({ runId: randomUUID(), detail: undefined, progress() {}, output() {}, accepted() {} })
@@ -58,6 +58,27 @@ describe('RemoteRunPolicy', () => {
     const first = policy.authorize(target())
     const second = policy.authorize(target())
     expect(first.ok && second.ok).toBe(true)
+  })
+
+  it('admits the exact unbound-chat directory only for the App grant', () => {
+    const unbound = '/userData/unbound-chats/00000000-0000-4000-8000-000000000000'
+    const localWorkspace: WorkspaceAuthorizer = {
+      authorize(cwd, scope) { if (scope !== 'local' || cwd !== unbound) throw new Error('not unbound'); return cwd }
+    }
+    const policy = new RemoteRunPolicy({ gate: new ProviderOperationGate(), workspace: localWorkspace })
+
+    expect(policy.authorize(target({ cwd: unbound, grantScope: 'local' }))).toMatchObject({ ok: true, cwd: unbound })
+    expect(policy.authorize(target({ cwd: unbound, grantScope: 'remote' })))
+      .toEqual({ ok: false, reason: 'workspace_not_authorized' })
+    expect(policy.authorize(target({ cwd: '/userData/unbound-chats/nested', grantScope: 'local' })))
+      .toEqual({ ok: false, reason: 'workspace_not_authorized' })
+  })
+
+  it('does not admit an unbound-chat directory without the local fallback', () => {
+    const unbound = '/userData/unbound-chats/00000000-0000-4000-8000-000000000000'
+    const policy = new RemoteRunPolicy({ gate: new ProviderOperationGate(), workspace })
+    expect(policy.authorize(target({ cwd: unbound, grantScope: 'local' })))
+      .toEqual({ ok: false, reason: 'workspace_not_authorized' })
   })
 })
 

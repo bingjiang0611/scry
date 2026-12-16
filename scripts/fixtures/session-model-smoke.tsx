@@ -43,7 +43,7 @@ let focusedRun: string | null = null
 const status = document.createElement('output')
 status.id = 'model-state'
 status.hidden = true
-const update = () => { status.textContent = JSON.stringify({ requests, managedAttempts, capabilityRequests, controlRequests, detectionReads, stoppedRuns, runIds: [...runs.keys()] }) }
+const update = () => { status.textContent = JSON.stringify({ requests, deliveredSessions: Object.fromEntries([...runs].map(([id, run]) => [id, run.externalSessionId ?? null])), managedAttempts, capabilityRequests, controlRequests, detectionReads, stoppedRuns, runIds: [...runs.keys()] }) }
 const agents = [
   { id: 'claude', name: 'Claude Code', path: '/fixture/claude', bin: 'claude' },
   { id: 'codex', name: 'Codex', path: '/fixture/codex', bin: 'codex' },
@@ -52,32 +52,58 @@ const agents = [
   { id: 'pi:second', name: 'Pi second', path: '/fixture/pi', bin: 'pi' }
 ]
 const queuedStarts: { index: number; request: AgentStartRequest }[] = []
+const conversationForSession = (sessionId: string | undefined) =>
+  sessionId == null ? undefined : [...conversations.values()].find((entry) =>
+    entry.bindings.some((binding) => binding.nativeSessionId === sessionId))
+// A host start that resumes a tracked session appends its turn and marks the session active.
+const attachRunToConversation = (runId: string, request: AgentStartRequest, sessionId: string | undefined) => {
+  const entry = conversationForSession(sessionId)
+  const binding = entry?.bindings.find((item) => item.nativeSessionId === sessionId)
+  if (!entry || !binding) return
+  const run = runs.get(runId)
+  if (!run) return
+  const ordinal = ++entry.summary.turnCount
+  entry.summary.revision += 1
+  entry.summary.activeRunId = runId
+  entry.turns.push({
+    ordinal, runId, bindingId: binding.id, providerId: run.providerId,
+    ...(request.commandId ? { commandId: request.commandId } : {}),
+    delivery: { status: 'pending' as const },
+    history: { runId, providerId: run.providerId, userText: request.prompt, items: [], done: false }
+  })
+  emit('data-updated', { kind: 'conversation_changed', conversationId: entry.summary.id })
+}
 // The fixture plays the host: a queued start launches only when its session's run terminates.
-const launch = (index: number, request: AgentStartRequest) => {
+const launch = (index: number, request: AgentStartRequest, inheritedSessionId?: string) => {
   const runId = `run-${index}`
+  const externalSessionId = request.expectedExternalSessionId ?? inheritedSessionId
   const run: ActiveRun = { runId, providerId: 'claude', cwd: '/fixture',
-    externalSessionId: request.expectedExternalSessionId ?? undefined, userText: request.prompt, items: [], done: false }
+    externalSessionId, userText: request.prompt, items: [], done: false }
   runs.set(runId, run)
   focusedRun = runId
-  if (request.expectedExternalSessionId == null) projects[0].sessions.push({
+  if (externalSessionId == null) projects[0].sessions.push({
     sessionId: runId, runId, providerId: 'claude', mtime: index,
     preview: request.prompt, count: 1
   })
+  attachRunToConversation(runId, request, externalSessionId)
   // Production start publishes the provisional/resumed session before replying.
   emit('session', { runId, sessionId: run.externalSessionId ?? runId, providerId: 'claude',
     ...(run.externalSessionId ? { externalSessionId: run.externalSessionId } : { pending: true }) })
   update()
   return { runId }
 }
+// A queue claim behind a live run is owned by that run's session, so it resolves through the run.
+const queuedSession = (request: AgentStartRequest) =>
+  request.expectedExternalSessionId ?? runs.get(request.queueBehindRunId ?? '')?.externalSessionId ?? request.queueBehindRunId
 const drainQueued = (sessionId: string) => {
-  const at = queuedStarts.findIndex((entry) => entry.request.expectedExternalSessionId === sessionId)
+  const at = queuedStarts.findIndex((entry) => queuedSession(entry.request) === sessionId)
   if (at < 0) return
   const [entry] = queuedStarts.splice(at, 1)
-  launch(entry.index, entry.request)
+  launch(entry.index, entry.request, sessionId)
 }
 const dropQueued = (sessionId: string) => {
   for (let at = queuedStarts.length - 1; at >= 0; at -= 1) {
-    if (queuedStarts[at].request.expectedExternalSessionId === sessionId) queuedStarts.splice(at, 1)
+    if (queuedSession(queuedStarts[at].request) === sessionId) queuedStarts.splice(at, 1)
   }
 }
 Object.defineProperty(window, 'scry', { value: {
@@ -298,6 +324,11 @@ const controls = document.createElement('div')
 controls.style.cssText = 'position:fixed;right:0;top:0;max-width:40vw;z-index:99999;background:white;color:black'
 for (const [id, action] of Object.entries({
   'lose-managed-send': () => { loseNextManagedSend = true },
+  'legacy-provisional': () => {
+    // A new draft now creates a managed conversation. Reconnect to an existing legacy run.
+    const request: AgentStartRequest = { cwd: '/fixture', providerId: 'claude', prompt: 'Provisional archive', expectedExternalSessionId: null }
+    launch(requests.push(request), request)
+  },
   'capture-first': () => {
     const run = runs.get('run-1')!
     run.externalSessionId = 'native-1'
@@ -360,6 +391,9 @@ for (const [id, action] of Object.entries({
       }] })
     projects[0].sessions.push({ sessionId: 'legacy-alias', externalSessionId: 'legacy-session',
       providerId: 'claude', mtime: 1, preview: 'Legacy conversation', count: 1 })
+    // A legacy session whose id is its own external id, so picking, sending and archiving agree.
+    projects[0].sessions.push({ sessionId: 'legacy-archive', externalSessionId: 'legacy-archive',
+      providerId: 'claude', mtime: 1, preview: 'Legacy archive', count: 0 })
     emit('done', { runId: 'legacy-run', sessionId: 'legacy-session', providerId: 'claude' })
   },
   'fail-detection': () => {

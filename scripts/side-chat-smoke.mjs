@@ -142,7 +142,7 @@ async function exerciseSideChatMode({ cdp, evaluate, check, lifecycle, options, 
     // keep the running child's own record, tabs and run, and keep it reachable.
     step('adoption')
     adoption = await exerciseSideChatAdoption({ cdp: live, evaluate: liveEvaluate, check, rendererFailures,
-      runChildId: drafts.workbench.children.at(-1), ...options })
+      ...options })
   } finally {
     live.close()
   }

@@ -12,7 +12,7 @@ import type { RemoteExecutor, RemoteExecutorInput, RemoteExecutionOutcome } from
 export interface WorkspaceAuthorizer {
   // Return the canonical directory, or throw if it is not a known, authorized
   // project. Wraps knownProjectDirectory in production.
-  authorize(cwd: string): string
+  authorize(cwd: string, scope?: 'local' | 'remote'): string
 }
 
 export interface RemoteRunTarget {
@@ -54,7 +54,7 @@ export class RemoteRunPolicy {
     if (unnamed && target.grantScope !== 'local') return { ok: false, reason: 'invalid_target' }
     let cwd = ''
     if (!unnamed) {
-      try { cwd = this.#workspace.authorize(target.cwd) }
+      try { cwd = this.#workspace.authorize(target.cwd, target.grantScope) }
       catch { return { ok: false, reason: 'workspace_not_authorized' } }
     }
     const providerKey = providerOperationKey(target.providerId, target.agentProfileId)

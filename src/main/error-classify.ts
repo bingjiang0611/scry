@@ -5,6 +5,10 @@ import { classifyRunTermination, runTerminationHint } from '../shared/runtime'
 import { parseUsageLimit, type UsageLimit } from './providers/usage-limit'
 import { hasProviderResumeFailureCode } from './providers/provider-resume-failure'
 
+// `429` is an HTTP status, but it also occurs inside native session ids (`...-429a-...`) and longer
+// numbers, so only a standalone token is throttling; otherwise a resume failure is never retried.
+const RATE_LIMIT_429 = /(?:^|[^\w-])429(?:[^\w-]|$)/
+
 export interface ClassifiedError {
   category: string
   hint: string
@@ -39,7 +43,7 @@ export function classifyError(message: string, providerId?: ProviderId): Classif
     return { category: 'cli', hint: '找不到 claude / node 可执行：检查 PATH，或用 nvm v22 启动' }
   }
   if (
-    m.includes('429') ||
+    RATE_LIMIT_429.test(m) ||
     m.includes('rate limit') ||
     m.includes('overloaded') ||
     (providerId === 'antigravity' && (m.includes('quota') || m.includes('resource_exhausted')))

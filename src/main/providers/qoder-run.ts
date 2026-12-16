@@ -3,20 +3,18 @@ import { qoderSteerCapability, steerQoderRun } from './qoder-steer'
 import { stopQoderBackgroundTask } from './qoder-background-work'
 import { randomUUID } from 'node:crypto'
 import {
-  ProcessTransport,
   getSessionMessages,
   query,
+  type Daemon,
   type McpServerStatus,
   type Query,
-  type QueryTransportCreateOptions,
   type SDKUserMessage
 } from '@qoder-ai/qoder-agent-sdk'
-import type { TraceEvent } from '../../shared/trace'
+import { qoderDaemonStartError, startQoderDaemon } from './qoder-daemon'
 import type { NormalizeCtx } from '../normalize-core'
 import { QoderCreditCollector } from '../../shared/credit-usage'
 import { QoderBackgroundMonitor } from './qoder-background-work'
 import { normalizeQoderMessage, QoderBackgroundTasks } from './qoder-messages'
-import { QoderTaskControlTransport } from './qoder-task-control'
 import { HistoricalInput } from './historical-input'
 import {
   qoderContextTokensFromUsage,
@@ -25,12 +23,11 @@ import {
   type QoderContextEvidence
 } from './qoder-evidence'
 import { qoderProviderTurnId, type QoderHookFallbackState } from './qoder-hooks'
-import { livePrompt, QoderStderrTail, qoderExecutable, qoderMcpLaunch, qoderOptions, signalProcessTree, type QoderMcpLaunch } from './qoder-launch'
+import { livePrompt, QoderStderrTail, qoderDaemonOptions, qoderExecutable, qoderMcpLaunch, qoderOptions, type QoderMcpLaunch } from './qoder-launch'
 import { expandQoderProjectCommand, projectCommandMatch } from './qoder-commands'
 import { qoderMcpSnapshot } from './qoder-mcp'
 import { qoderCanUseTool } from './qoder-run-permissions'
 import { permissionAllowEntries } from './session-permission-rules'
-import { applyQoderLogFallback } from './qoder-log-fallback'
 import { settleQoderTurn } from './qoder-turn-settlement'
 import { createQoderAgentTracker } from './qoder-agent-tracker'
 import type { QoderSessionLease, QoderSessionPool, QoderSessionTurnSlot } from './qoder-session-pool'
@@ -70,7 +67,6 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
   let q: Query | undefined
   let turnSlot: QoderSessionTurnSlot = { current: undefined }
   let streamSettled = false
-  let exitTimer: ReturnType<typeof setTimeout> | undefined
   let rejectUnexpectedExit: (error: Error) => void = () => {}
   const unexpectedExit = new Promise<never>((_resolve, reject) => {
     rejectUnexpectedExit = reject
@@ -79,13 +75,13 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
   const stderrTail = new QoderStderrTail()
   let streamedText = ''
   let releaseProviderPrompt = (): void => {}
-  const sdkHooks: TraceEvent[] = []
   const credits = new QoderCreditCollector()
   const backgroundTasks = new QoderBackgroundTasks()
   const agents = createQoderAgentTracker({
     runId: request.runId, tasks: backgroundTasks, emit: (event) => request.emit(event)
   })
-  let taskControl: QoderTaskControlTransport | undefined
+  // Per-task stop was a verified wire for CLI 1.1.45 only; SDK 1.0.62 has no public
+  // transport to carry it, so the capability stays unavailable instead of guessed.
   let liveLease: QoderSessionLease | undefined
   // Only a turn that settled with a child creates a watcher, so its presence is the flag.
   let stopBackgroundWatch: (() => void) | undefined
@@ -103,7 +99,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     // G5: the watcher lives in the kept process; if the process is released, the wake cannot come.
     session.noteBackgroundTasks(taskIds)
   }
-  const backgroundMonitor = new QoderBackgroundMonitor(backgroundTasks, () => !stopped && !streamSettled && taskControl?.canStopTask === true, (backgroundWork) => {
+  const backgroundMonitor = new QoderBackgroundMonitor(backgroundTasks, () => false, (backgroundWork) => {
     request.emit({
       id: newId(), runId: request.runId, ts: new Date().toISOString(), kind: 'harness',
       stage: 'runtime:background_work', backgroundWork,
@@ -170,83 +166,117 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       canUseTool: request.requestUserInput
         ? qoderCanUseTool(request, waitForUser, () => externalSessionId)
         : undefined,
-      onExit: (code, signal) => {
-        // R12: the pool must not hand this process to the next turn.
-        lease?.markExited()
-        if (stopped || streamSettled) return
-        exitTimer = setTimeout(() => {
-          rejectUnexpectedExit(new Error(`Qoder CLI 已退出，但 SDK 事件流未结束（code=${code ?? 'null'}, signal=${signal ?? 'null'}）`))
-        }, 1000)
+      // The daemon outlives the turn that opened it, so its failure must reach whichever turn
+      // is bound to the session right now instead of the opener's finished promise.
+      onDaemonFailure: (error) => {
+        // R12: a daemon that lost its CLI cannot serve the next turn either.
+        liveLease?.markExited()
+        if (q && !stopped && !streamSettled) {
+          rejectUnexpectedExit(qoderDaemonStartError(error))
+        }
       }
     }
     turnSlot = createQoderTurnSlot(bindings)
     const currentTurn = (): QoderTurnBindings | undefined => turnSlot.current as QoderTurnBindings | undefined
-    const openQuery = (promptStream: AsyncIterable<SDKUserMessage>): Query => query({
-      prompt: promptStream,
-      options: {
-        ...qoderOptions(
-          request.cwd,
-          request.resume,
-          (pid, identityPromise) => {
-            turnSlot.process = { pid, identity: identityPromise }
-            recordRunStage(request.runId, 'qoderSpawn')
-          },
-          (code, signal) => {
-            // R12: the pool must not hand a dead process to the next turn.
-            lease?.markExited()
-            // A turned-over session reports its exit to the turn that is live right now.
-            currentTurn()?.onExit?.(code, signal)
-          },
-          request.permissionMode,
-          mcp.options,
-          stderrTail,
-          // A2: the rules the user accepted for this session, re-sent so a recreated process does
-          // not ask again.
-          permissionAllowEntries(request.sessionPermissionRules?.rules(request.resume) ?? [])
-        ),
-        transport: {
-          create(options: QueryTransportCreateOptions) {
-            const transport = new QoderTaskControlTransport(new ProcessTransport(options))
-            turnSlot.transport = transport
-            taskControl = transport
-            return transport
-          }
-        },
-        ...(request.model && !request.effort ? { model: request.model.id } : {}),
-        ...(request.model && request.effort
-          ? {
-              resolveModel: () => ({
-                model: request.model!.id,
-                parameters: { reasoningEffort: request.effort }
-              })
-            }
-          : {}),
-        // Always installed: the hook answers with whichever turn is running, so a later turn that
-        // asks for user input still reaches the SDK's permission path.
-        canUseTool: async (toolName: string, input: Record<string, unknown>, permission: never) => {
-          const live = currentTurn()
-          if (!live?.canUseTool) throw new Error('Qoder 权限请求没有可用的当前轮次')
-          return await live.canUseTool(toolName, input, permission)
-        },
-        abortController: controller
-      } as never
-    })
+    // One daemon per conversation: its CLI process, MCP and auth belong to this run's
+    // session (and, with the pool, outlive a single turn but never another conversation).
+    const openQuery = async (promptStream: AsyncIterable<SDKUserMessage>): Promise<Query | undefined> => {
+      recordRunStage(request.runId, 'qoderSpawn')
+      // The user may have cancelled while this turn waited to start: no process, no prompt.
+      if (stopped || controller.signal.aborted) return undefined
+      const daemon = await startQoderDaemon(qoderDaemonOptions(stderrTail))
+      turnSlot.daemon = daemon
+      // Starting a daemon can outlive the cancel; stop it here rather than let it serve nothing.
+      if (stopped || controller.signal.aborted) {
+        turnSlot.daemon = undefined
+        await daemon.stop().catch(() => {})
+        return undefined
+      }
+      daemon.onFailure((error) => {
+        const current = turnSlot.current as QoderTurnBindings | undefined
+        current?.onDaemonFailure?.(error)
+      })
+      try {
+        return query({
+          prompt: promptStream,
+          options: {
+            ...qoderOptions(
+              request.cwd,
+              request.resume,
+              request.permissionMode,
+              mcp.options,
+              // A2: the rules the user accepted for this session, re-sent so a recreated process
+              // does not ask again.
+              permissionAllowEntries(request.sessionPermissionRules?.rules(request.resume) ?? [])
+            ),
+            daemon,
+            ...(request.model && !request.effort ? { model: request.model.id } : {}),
+            ...(request.model && request.effort
+              ? {
+                  resolveModel: () => ({
+                    model: request.model!.id,
+                    parameters: { reasoningEffort: request.effort }
+                  })
+                }
+              : {}),
+            // Always installed: the hook answers with whichever turn is running, so a later turn that
+            // asks for user input still reaches the SDK's permission path.
+            canUseTool: async (toolName: string, input: Record<string, unknown>, permission: never) => {
+              const live = currentTurn()
+              if (!live?.canUseTool) throw new Error('Qoder 权限请求没有可用的当前轮次')
+              return await live.canUseTool(toolName, input, permission)
+            },
+            abortController: controller
+          } as never
+        })
+      } catch (error) {
+        turnSlot.daemon = undefined
+        await daemon.stop().catch(() => {})
+        throw error
+      }
+    }
     let turnChannel: QoderTurnChannel | undefined
     const sessions = deps.qoderSessions
-    const lease = sessions
-      ? await sessions.acquire(qoderSessionKey(request), (promptStream, _signal, slot) => {
+    let lease: QoderSessionLease | undefined
+    if (sessions) {
+      try {
+        lease = await sessions.acquire(qoderSessionKey(request), async (promptStream, _signal, slot) => {
           turnSlot = slot
-          const query = openQuery(promptStream as AsyncIterable<SDKUserMessage>)
+          const query = await openQuery(promptStream as AsyncIterable<SDKUserMessage>)
+          if (!query) throw controller.signal.reason ?? new Error('Qoder 启动已取消')
           mcpOwnedBySession = true
           request.orchestration?.onDispose?.(mcp.dispose)
-          return { query, dispose: mcp.dispose }
+          return {
+            query,
+            dispose: async () => {
+              const daemon = turnSlot.daemon as Daemon | undefined
+              turnSlot.daemon = undefined
+              await daemon?.stop().catch(() => {})
+              mcp.dispose()
+            }
+          }
         })
-      : undefined
+      } catch (error) {
+        // Cancelled while waiting for a busy session: nothing was sent and no process was opened
+        // for this turn.
+        if (stopped || controller.signal.aborted) {
+          releaseProviderPrompt()
+          return { externalSessionId, providerTurnId: currentProviderTurnId(), forkTurnId,
+            stopped: true, status: 'interrupted', mcp: undefined }
+        }
+        throw error
+      }
+    }
+    if (stopped || controller.signal.aborted) {
+      // Acquired a session but the user cancelled the wait: hand it back untouched.
+      await lease?.release()
+      releaseProviderPrompt()
+      return { externalSessionId, providerTurnId: currentProviderTurnId(), forkTurnId,
+        stopped: true, status: 'interrupted', mcp: undefined }
+    }
     if (lease) {
       liveLease = lease
       turnSlot = lease.turn
-      // The transport belongs to the session, not to the turn that opened it.
-      taskControl = lease.turn.transport as QoderTaskControlTransport | undefined
       lease.turn.current = bindings
       q = lease.query
       // The session's prompt stream stays open across turns; each turn contributes one user message.
@@ -266,7 +296,12 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     } else {
       const prompt = livePrompt(outgoingText, submittedUserUuid, () => recordRunStage(request.runId, 'qoderPromptSent'))
       releaseProviderPrompt = prompt.release
-      q = openQuery(prompt.stream)
+      q = await openQuery(prompt.stream)
+      if (!q) {
+        releaseProviderPrompt()
+        return { externalSessionId, providerTurnId: currentProviderTurnId(), forkTurnId,
+          stopped: true, status: 'interrupted', mcp: undefined }
+      }
     }
     let statuses: McpServerStatus[] | undefined
     let terminalError: unknown
@@ -309,7 +344,6 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
                     (event.stage === 'agent_activity' || event.stage === 'tool_result')) continue
                 agents.observe(event)
                 if (event.kind === 'harness' && event.stage === 'result' && event.isError) providerFailureSeen = true
-                if (event.kind === 'hook') sdkHooks.push(event)
                 if (event.kind === 'model' && event.stage === 'text_delta') {
                   streamedText += event.text ?? ''
                   request.emit(event)
@@ -350,26 +384,23 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
       // publishing the final snapshot. Host interruption is not task evidence.
       backgroundMonitor.pause()
       releaseProviderPrompt()
-      if (exitTimer) clearTimeout(exitTimer)
       try {
         if (lease) await lease.release()
-        else await q.close()
+        else {
+          const daemon = turnSlot.daemon
+          turnSlot.daemon = undefined
+          try {
+            await q.close()
+          } finally {
+            await daemon?.stop().catch(() => {})
+          }
+        }
       } catch (error) {
         if (!providerFailureSeen && terminalError == null) terminalError = error
       }
     }
-    if (await applyQoderLogFallback({
-      request,
-      hookFallback: deps.hookFallback,
-      pid: turnSlot.process?.pid,
-      externalSessionId,
-      sdkHooks,
-      terminalAgentCalls: agents.terminal,
-      backgroundTasks,
-      stopped,
-      observeProviderTurnId,
-      emitAgentFallback: agents.emit
-    })) providerStatus = 'failed'
+    // The SDK keeps the daemon's process private, so the CLI log can never be attributed to this
+    // turn; that fallback stays uninvoked rather than degraded on every run.
     const settlement = await settleQoderTurn({
       request, history, backgroundTasks, backgroundMonitor, activeAgentCalls: agents.active,
       settleUnreportedAgents: agents.settleUnreported, stopped, externalSessionId, forkBaseline,
@@ -400,13 +431,19 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     promise,
     stopBackgroundTask: (taskId) => stopQoderBackgroundTask({
       tasks: backgroundTasks, taskId, live: !stopped && !streamSettled,
-      canStop: taskControl?.canStopTask === true,
-      stopTask: (id) => taskControl!.stopTask(id),
+      canStop: false,
       refresh: () => backgroundMonitor.refresh()
     }),
     interrupt,
     steer: async (input) => steerQoderRun(liveLease, input, !streamSettled && !stopped),
-    forceKill: () => streamSettled ? Promise.resolve() : signalProcessTree(turnSlot.process?.identity, 'SIGKILL'),
+    // A daemon is this conversation's own CLI process, never a shared one; no PID is reported
+    // because the SDK no longer hands the host a child handle.
+    forceKill: () => {
+      if (streamSettled) return Promise.resolve()
+      const daemon = turnSlot.daemon as Daemon | undefined
+      liveLease?.markExited()
+      return daemon ? daemon.stop().catch(() => {}) : Promise.resolve()
+    },
     forceKillScope: 'run_scoped',
     getExternalSessionId: () => externalSessionId,
     getProviderTurnId: currentProviderTurnId,

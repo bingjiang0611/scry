@@ -71,7 +71,7 @@ function Probes() {
     </div>
     {/* Extreme positions: the window edges, a clipped scroller and a tall dialog. */}
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 21 }}>
-      <button className="btn" id="probe-bottom" style={{ position: 'absolute', bottom: 4, left: 40, pointerEvents: 'auto' }}
+      <button className="btn" id="probe-bottom" style={{ position: 'absolute', bottom: 4, right: 4, pointerEvents: 'auto' }}
         onClick={event => setExtreme(sessionTarget(event.currentTarget))}>底边菜单</button>
       <button className="btn" id="probe-right" style={{ position: 'absolute', top: 120, right: 4, pointerEvents: 'auto' }}
         onClick={event => setExtremeProject(projectTarget(event.currentTarget))}>右边菜单</button>

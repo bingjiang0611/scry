@@ -34,7 +34,9 @@ export async function readDesktop(deps: DesktopReadDeps, peerCertSHA256: string,
   if (query.kind === 'trace' && query.archive && deps.gateway.grantScope(peerCertSHA256) !== 'local') {
     throw new Error('archive_trace_requires_local_grant')
   }
-  const result = await deps.readDesktop(query)
+  const result = query.kind === 'trace'
+    ? await deps.readDesktop(query, deps.gateway.grantScope(peerCertSHA256))
+    : await deps.readDesktop(query)
   deps.authorizeDevice(peerCertSHA256)
   if (result.kind !== 'info') return result
   const { sessionActions: _reportedSessionActions, sessionFork: _reportedSessionFork, sessionDelete: _reportedSessionDelete, ...info } = result

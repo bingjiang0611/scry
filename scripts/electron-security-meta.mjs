@@ -19,12 +19,13 @@ export async function exerciseMeta(smokeContext) {
     evaluate = async (expression) => { const response = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text || 'renderer evaluation failed'); return response.result?.value }
     await cdp.send('Runtime.enable')
     await evaluate(`(async () => {
+      const metaPromptsNav = () => [...document.querySelectorAll('[aria-label="主要视图"] .sb-navitem')].find(node => node.textContent.trim() === 'Meta Prompts');
       const deadline = Date.now() + 5000;
-      while (!document.querySelector('[aria-label="主要视图"] .sb-navitem:last-child')) {
+      while (!metaPromptsNav()) {
         if (Date.now() > deadline) throw new Error('Restarted App navigation missing');
         await new Promise(resolve => setTimeout(resolve, 16));
       }
-      document.querySelector('[aria-label="主要视图"] .sb-navitem:last-child').click();
+      metaPromptsNav().click();
     })()`)
     await evaluate(`(async () => {
       const deadline = Date.now() + 5000;

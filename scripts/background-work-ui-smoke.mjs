@@ -43,7 +43,7 @@ try {
         win.setSize(640, 700)
         const narrow = await win.webContents.executeJavaScript(${JSON.stringify(`(${exercise.toString()})()` )})
         const recovery = []
-        for (const scenario of ['batch', 'done', 'error', 'reverse', 'focus', 'sidebar-done', 'sidebar-error', 'sidebar-delta']) {
+        for (const scenario of ['batch', 'done', 'error', 'reverse', 'focus', 'sidebar-done', 'sidebar-error', 'sidebar-delta', 'qoder-inactive-tasks', 'qoder-done-late', 'qoder-error-late', 'pi-done', 'pi-error', 'pi-inactive']) {
           await win.loadFile(${JSON.stringify(join(temp, 'index.html'))}, { query: { mode: 'recovery' } })
           recovery.push(await win.webContents.executeJavaScript('(' + ${JSON.stringify(exerciseRecovery.toString())} + ')(' + JSON.stringify(scenario) + ')'))
         }

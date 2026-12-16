@@ -25,7 +25,7 @@ export async function exerciseSessionTerminals(contents, scenario, pointerSource
     // while still using native coordinate input and the existing hit-test assertions.
     const index = await read(`[...document.querySelectorAll('.surface-menu [role="menuitem"]')].findIndex(node => node.textContent.trim().startsWith('终端'))`)
     if (index < 0) throw new Error('Terminal surface is missing from the menu')
-    await click(`.surface-menu [role="menuitem"]:nth-child(${index + 1})`)
+    await click(`.surface-menu [role="menuitem"]:nth-child(${index + 1} of [role="menuitem"])`)
   }
   const state = `JSON.parse(document.querySelector('#terminal-state').textContent)`
   // Local workbenches persist to the durable namespace in localStorage and read the older
@@ -50,7 +50,7 @@ export async function exerciseSessionTerminals(contents, scenario, pointerSource
       await wait(`document.querySelector('.surface-menu') != null`)
       const filesIndex = await read(`[...document.querySelectorAll('.surface-menu [role="menuitem"]')].findIndex(node => node.textContent.trim().startsWith('文件'))`)
       if (filesIndex < 0) throw new Error('Files surface is missing')
-      await click(`.surface-menu [role="menuitem"]:nth-child(${filesIndex + 1})`)
+      await click(`.surface-menu [role="menuitem"]:nth-child(${filesIndex + 1} of [role="menuitem"])`)
     }
     const files = '.workspace-panel'
     const alert = files + ' .empty-state[role="alert"]'

@@ -36,4 +36,12 @@ describe('C4 resume failure code', () => {
     const once = new ProviderResumeFailure('thread not found').message
     expect(withResumeFailureCode('codex', once)).toBe(once)
   })
+
+  it('keeps the code when the lost session id contains 429', () => {
+    const detail = '原生会话不存在：smoke-session-0a891b63-f117-4297-b01b-f1104e17881f'
+    const reported = withResumeFailureCode('claude', detail)
+    expect(reported).toBe(`${PROVIDER_RESUME_FAILURE}: ${detail}`)
+    expect(hasProviderResumeFailureCode(reported)).toBe(true)
+    expect(classifyError(reported, 'claude').category).toBe('resume')
+  })
 })
