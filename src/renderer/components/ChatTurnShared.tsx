@@ -33,20 +33,36 @@ export function runtimeTitleForTurn(turn: Turn): { avatar: string; label: string
 
 export function mergeToolResults(structuralItems: readonly TraceEvent[]): TraceEvent[] {
   const results = new Map<string, TraceEvent>()
-  for (const e of structuralItems) if (e.stage === 'tool_result' && e.toolUseId) results.set(e.toolUseId, e)
+  const progress = new Map<string, TraceEvent>()
+  for (const e of structuralItems) {
+    if (e.stage === 'tool_result' && e.toolUseId) results.set(e.toolUseId, e)
+    if (e.stage === 'tool_progress' && e.toolUseId) progress.set(e.toolUseId, e)
+  }
   return structuralItems
-    .filter((e) => e.stage !== 'tool_result')
+    .filter((e) => e.stage !== 'tool_result' && e.stage !== 'tool_progress')
     .map((e) => {
       const r = e.toolUseId && (e.kind === 'tool' || e.kind === 'skill' || e.kind === 'agent')
         ? results.get(e.toolUseId)
         : undefined
-      if (!r) return e
+      if (r) {
+        return {
+          ...e,
+          output: r.text,
+          isError: r.isError ?? e.isError,
+          durationMs: r.durationMs ?? e.durationMs,
+          ...(r.runtimeMetadata ? { runtimeMetadata: { ...e.runtimeMetadata, ...r.runtimeMetadata } } : {})
+        }
+      }
+      // A live tool card shows the latest bounded partial output until the final
+      // tool_result arrives. Partial evidence never becomes a completion claim by itself.
+      const p = e.toolUseId && (e.kind === 'tool' || e.kind === 'skill' || e.kind === 'agent')
+        ? progress.get(e.toolUseId)
+        : undefined
+      if (!p) return e
       return {
         ...e,
-        output: r.text,
-        isError: r.isError ?? e.isError,
-        durationMs: r.durationMs ?? e.durationMs,
-        ...(r.runtimeMetadata ? { runtimeMetadata: { ...e.runtimeMetadata, ...r.runtimeMetadata } } : {})
+        output: p.text,
+        ...(p.runtimeMetadata ? { runtimeMetadata: { ...e.runtimeMetadata, ...p.runtimeMetadata } } : {})
       }
     })
 }
