@@ -1,5 +1,6 @@
-import { type Dispatch, type MutableRefObject, type SetStateAction, useState } from 'react'
+import { useCallback, useMemo, type Dispatch, type MutableRefObject, type SetStateAction, useState } from 'react'
 import type { ActiveRun } from '@shared/trace'
+import type { AgentQuestionResponse } from '@shared/runtime'
 import type { ConversationForkRequest, ConversationMetadataChange, ConversationPage, ConversationSummary } from '@shared/conversation-api'
 import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission } from '../composer-drafts'
 import { pendingRecovery, type PendingResolution } from '../composer-pending'
@@ -62,6 +63,13 @@ export function ConversationViewBody({
   // A normal chat has no standing refresh: only a failed read, a block, missing turns or a
   // deletion receipt needs one, and each of those renders its own action.
   const recheck = (): void => { setError(undefined); setNotice(undefined); setReload(value => value + 1) }
+  const pendingQuestions = useMemo(() => live?.pendingQuestions ?? [], [live?.pendingQuestions])
+  const stopStates = useMemo(() => live?.stopState ? { [live.runId]: live.stopState } : {}, [live?.stopState, live?.runId])
+  const handleFork = useCallback((turn?: Turn) => fork(turn), [fork])
+  const handleAnswerQuestion = useCallback(async (response: AgentQuestionResponse) => {
+    if (!await window.scry.answerQuestion(response)) throw new Error('问题已关闭或不再属于本轮')
+    await refresh()
+  }, [refresh])
   return <main className="unified-conversation conversation-chat" aria-label="对话" data-conversation-id={conversation.id}>
     <ConversationStatusNotice summary={page?.summary ?? conversation} input={input} busy={managing || working} activeRunId={activeRunId}
       refreshRef={refreshButton} onRefresh={recheck}
@@ -106,10 +114,10 @@ export function ConversationViewBody({
         : firstHandoff ? { text: '旧 Agent 的接续身份无法验证。文字历史已保留，将在新上下文继续。', tone: 'blocked' } : null}
       draftAttachments={drafts.get(draftKey)?.attachments ?? []}
       slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null} onLoadOlderTurns={undefined}
-      pendingQuestions={live?.pendingQuestions ?? []} stopStates={live?.stopState ? { [live.runId]: live.stopState } : {}}
-      traceHealth={liveHealth} forkableRunIds={forkableRunIds} rewindAvailable={!forkUnsupported} rewindRunIds={rewindRunIds} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? turn => fork(turn) : undefined} renderLocationPicker={chatProps.renderLocationPicker}
+      pendingQuestions={pendingQuestions} stopStates={stopStates}
+      traceHealth={liveHealth} forkableRunIds={forkableRunIds} rewindAvailable={!forkUnsupported} rewindRunIds={rewindRunIds} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? handleFork : undefined} renderLocationPicker={chatProps.renderLocationPicker}
       agentScopeLabel={chatProps.agentScopeLabel ?? '切换只影响下一条消息；发送时自动补齐缺失历史'}
-      onAnswerQuestion={async response => { if (!await window.scry.answerQuestion(response)) throw new Error('问题已关闭或不再属于本轮'); await refresh() }}
+      onAnswerQuestion={handleAnswerQuestion}
       onStop={() => {
         if (activeRunId) void window.scry.stop(activeRunId).then(requested => setNotice(requested ? '已请求停止，等待本轮结束。' : CONVERSATION_COPY.stopUnknown)).catch(error => setError(message(error)))
       }}

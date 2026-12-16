@@ -41,6 +41,19 @@ daemon-running 两轮 P50 在 385–434 ms 之间波动，未稳定改善。目�
 - `history-older-batch.test.ts`、`useAgentSession.test.ts`、`useAgentSession-trace.test.ts`、`ChatTranscriptTurns.test.tsx`: 61 passed。
 - `npm run typecheck`: node + web 通过。
 
+## 停止后的对话重渲染（实验）
+
+`transcript` 不再把全局 `liveRunId` / `completedLiveRunId` 传进每个旧轮次，改为为每轮传入布尔值 `liveArrivalEligible` / `footerArrivalEligible`，停止或结束时只有匹配的轮次重渲。`ConversationViewBody` 把 `pendingQuestions`、`stopStates`、fork/answer 回调稳定化，避免父级渲染时整段对话失效。
+
+`performance-native.mjs markdown` 两轮交替测量（`stopToSettledVisibleMs` 最差样本）：
+
+| 轮次 | 基线 immediate | 改后 immediate | 基线 visible | 改后 visible |
+|---|---:|---:|---:|---:|
+| 1 | 320.6 ms | 290.8 ms | 306.3 ms | 234.7 ms |
+| 2 | 311.8 ms | 298.5 ms | 244.9 ms | 263.0 ms |
+
+同期机器负载约 6.4–7.0 / 12 核，且同一构建早先低负载一次测量为 168 ms；A/B 有约 7–10% 的趋势但波动大，目标 150/80 ms 未证明达到。
+
 ## 未验证
 
 - 停止响应 150/80 ms、切换 40/25 ms、打开长对话 60/40 ms、输入 16/8 ms。
