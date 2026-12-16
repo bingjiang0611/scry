@@ -22,6 +22,8 @@ export function createPiAdapter(options: {
   resolveProfile: (id: string) => Promise<PiAgentProfile | undefined>
   /** Fixed App resource, not a profile/repository/renderer input. */
   historyExtensionPath?: string
+  /** App-owned bridge extension, loaded only into real RPC runs. */
+  bridgeExtensionPath?: string
   /** Tests may lower the frame residency boundary without allocating tens of MiB. */
   rpcMaxFrameBytes?: number
   /**
@@ -164,7 +166,7 @@ export function createPiAdapter(options: {
         if (!profile) throw new Error(`Pi Agent Profile 不存在：${request.agentProfileId}`)
         let result: ProviderRunResult
         try {
-          result = await runPiAgent(profile, request, state, options.rpcMaxFrameBytes, rotomPool, history, options.historyExtensionPath)
+          result = await runPiAgent(profile, request, state, options.rpcMaxFrameBytes, rotomPool, history, options.historyExtensionPath, options.bridgeExtensionPath)
         } finally {
           // Prompt admission can race a stop/transport exit. Recheck after transport
           // cleanup, including failures, so persisted history remains resumable.
@@ -189,6 +191,9 @@ export function createPiAdapter(options: {
         },
         steer: (input) => state.steer?.(input) ?? Promise.resolve({
           status: 'unavailable', message: 'Pi native run 尚未准备好'
+        }),
+        stopBackgroundTask: (taskId: string) => state.rpc?.observer.stop(taskId) ?? Promise.resolve({
+          status: 'unavailable' as const, message: 'Pi 进程尚未启动，无法停止后台任务。'
         }),
         forceKill: () => {
           state.stopped = true

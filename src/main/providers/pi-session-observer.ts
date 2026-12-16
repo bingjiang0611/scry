@@ -1,0 +1,536 @@
+/**
+ * Session-scoped observation for one Pi process.
+ *
+ * It is owned by `PiRpcProcess`, so it starts at the first frame and a reused process keeps its
+ * task history across turns ("change the subscriber, not the record"). It decodes each frame
+ * once: private control frames never reach the run's trace or user log, task evidence goes to
+ * `PiTaskState`, and ordinary presentation still flows to the existing run handler.
+ *
+ * The observer never asks the session to continue on its own. A wake is a decision about a result
+ * batch with a known owner; native continuations are recorded, not re-sent.
+ */
+import type { BackgroundWork } from '../../shared/background-work'
+import type { TraceEvent } from '../../shared/trace'
+import { PiBridgeChannel, type PiBridgeCapabilities, NO_PI_BRIDGE_CAPABILITIES } from './pi-bridge'
+import {
+  PiTaskState, parseAsyncSnapshot, boundedToolProgress,
+  type PiDeliveryOwner, type PiDeliveryPhase, type PiDeliveryRecord, type PiTaskKind,
+  type PiTaskRunState, type PiTaskWire
+} from './pi-task-state'
+
+export type PiObserveVerdict = 'private' | 'public'
+
+export interface PiWakeDecision {
+  taskIds: string[]
+  reason: 'terminal' | 'continuation' | 'cleared'
+}
+
+export interface PiTextWidget {
+  lines: string[]
+  placement: 'aboveEditor' | 'belowEditor'
+  revision: number
+}
+
+export interface PiSessionBindings {
+  sessionId: string
+  runId?: string
+  emit?: (event: TraceEvent) => void
+  onWake?: (wake: PiWakeDecision) => void
+  onView?: (view: PiTaskWire) => void
+  /** The same projection the trace archives, so a card does not read a second state machine. */
+  onTasks?: (work: BackgroundWork) => void
+}
+
+const MAX_TEXT_WIDGETS = 8
+const MAX_TEXT_WIDGET_LINES = 40
+const MAX_TEXT_WIDGET_BYTES = 64 * 1024
+const MIN_WIDGET_INTERVAL_MS = 100
+const MAX_STATUSES = 32
+const MAX_STATUS_TEXT = 240
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {}
+}
+
+function text(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, max) : ''
+}
+
+function stateOf(value: unknown): PiTaskRunState | 'unknown' | undefined {
+  if (value === 'completed') return 'complete'
+  if (value === 'pending') return 'queued'
+  if (value === 'unknown') return 'unknown'
+  return typeof value === 'string' && ['queued', 'running', 'paused', 'complete', 'failed', 'stopped', 'rejected'].includes(value)
+    ? value as PiTaskRunState : undefined
+}
+
+function kindOf(value: unknown): PiTaskKind {
+  if (value === 'workflow') return 'workflow'
+  if (value === 'step') return 'step'
+  return 'subagent'
+}
+
+function normalizeDeliveryFrame(raw: unknown, sessionId: string): PiDeliveryRecord | undefined {
+  const value = record(raw)
+  if (value.sessionId !== undefined && text(value.sessionId, 256) !== sessionId) return undefined
+  const deliveryId = text(value.deliveryId, 256)
+  if (!deliveryId) return undefined
+  const members = Array.isArray(value.members)
+    ? value.members.slice(0, 64).map((member) => {
+        const row = record(member)
+        const runId = text(row.runId, 256)
+        const attemptId = text(row.attemptId, 256)
+        return runId && attemptId ? { runId, attemptId } : undefined
+      }).filter((member): member is { runId: string; attemptId: string } => Boolean(member))
+    : []
+  if (members.length === 0) return undefined
+  const owners: PiDeliveryOwner[] = ['native', 'intercom', 'none', 'host']
+  const phases: PiDeliveryPhase[] = ['pending', 'accepted', 'failed', 'unknown']
+  const owner = owners.find((candidate) => candidate === value.owner)
+  const phase = phases.find((candidate) => candidate === value.phase)
+  if (!owner || !phase) return undefined
+  const revision = typeof value.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision >= 0
+    ? value.revision : 0
+  return {
+    sessionId, deliveryId, members, owner, phase, revision,
+    ...(text(value.receiptId, 256) ? { receiptId: text(value.receiptId, 256) } : {}),
+    ...(text(value.nativeTurnId, 256) ? { nativeTurnId: text(value.nativeTurnId, 256) } : {})
+  }
+}
+
+function taskEventState(event: string | undefined, raw: unknown): PiTaskRunState | 'unknown' | undefined {
+  const explicit = stateOf(record(raw).state ?? record(raw).status)
+  if (explicit) return explicit
+  if (event === 'started') return 'running'
+  if (event === 'complete') return 'complete'
+  return undefined
+}
+
+/**
+ * Bounded text widgets for extensions that use `setWidget` with plain lines. Anything that is not
+ * a string array is ignored; structured payloads are never interpreted as control protocol.
+ */
+class TextWidgetBoard {
+  #widgets = new Map<string, PiTextWidget>()
+  #lastAt = new Map<string, number>()
+  #bytes = 0
+  revision = 0
+
+  set(key: string, lines: readonly string[], placement: 'aboveEditor' | 'belowEditor', at: number): boolean {
+    const previous = this.#widgets.get(key)
+    const last = this.#lastAt.get(key)
+    // Display-only coalescing: a burst updates the same card instead of appending duplicates.
+    // Approval, terminal and delivery frames are not widgets and are not rate-limited here.
+    if (last !== undefined && at - last < MIN_WIDGET_INTERVAL_MS && previous) return false
+    if (lines.length === 0) {
+      if (!previous) return false
+      this.#bytes -= previous.lines.reduce((total, line) => total + Buffer.byteLength(line, 'utf8'), 0)
+      this.#widgets.delete(key)
+      this.revision += 1
+      return true
+    }
+    const boundedLines = lines.slice(0, MAX_TEXT_WIDGET_LINES).map((line) => text(line, 2_000))
+    const boundedBytes = boundedLines.reduce((total, line) => total + Buffer.byteLength(line, 'utf8'), 0)
+    if (boundedBytes > MAX_TEXT_WIDGET_BYTES) return false
+    const previousBytes = previous?.lines.reduce((total, line) => total + Buffer.byteLength(line, 'utf8'), 0) ?? 0
+    let nextBytes = this.#bytes - previousBytes + boundedBytes
+    while (nextBytes > MAX_TEXT_WIDGET_BYTES && this.#widgets.size > 0) {
+      const oldest = [...this.#widgets.entries()].sort((left, right) => left[1].revision - right[1].revision)[0]
+      if (!oldest) break
+      this.#remove(oldest[0])
+      nextBytes = this.#bytes - previousBytes + boundedBytes
+    }
+    while (this.#widgets.size >= MAX_TEXT_WIDGETS && !this.#widgets.has(key)) {
+      const oldest = [...this.#widgets.entries()].sort((left, right) => left[1].revision - right[1].revision)[0]
+      if (!oldest) break
+      this.#remove(oldest[0])
+    }
+    this.#lastAt.set(key, at)
+    this.revision += 1
+    this.#bytes = Math.max(0, nextBytes)
+    this.#widgets.set(key, { lines: boundedLines, placement, revision: this.revision })
+    return true
+  }
+
+  #remove(key: string): void {
+    const previous = this.#widgets.get(key)
+    if (!previous) return
+    this.#bytes -= previous.lines.reduce((total, line) => total + Buffer.byteLength(line, 'utf8'), 0)
+    this.#widgets.delete(key)
+  }
+
+  clear(): void {
+    this.#widgets.clear()
+    this.#lastAt.clear()
+    this.#bytes = 0
+    this.revision += 1
+  }
+
+  get(key: string): PiTextWidget | undefined {
+    return this.#widgets.get(key)
+  }
+
+  entries(): [string, PiTextWidget][] {
+    return [...this.#widgets.entries()]
+  }
+}
+
+export class PiSessionObserver {
+  readonly tasks = new PiTaskState()
+  #bridge: PiBridgeChannel | undefined
+  #capabilities: PiBridgeCapabilities = NO_PI_BRIDGE_CAPABILITIES
+  #bindings: PiSessionBindings | undefined
+  #settled = false
+  #trackedAtSettle: string[] | undefined
+  #wakeReported = false
+  #nativeContinued = false
+  #continuationAt: number | undefined
+  #statuses = new Map<string, { text: string; revision: number }>()
+  #widgets = new TextWidgetBoard()
+  #statusRevision = 0
+  #lastSnapshotRequest = 0
+  #disposed = false
+  #now: () => number
+
+  constructor(options: { now?: () => number } = {}) {
+    this.#now = options.now ?? Date.now
+  }
+
+  get bridgeCapabilities(): PiBridgeCapabilities {
+    return this.#capabilities
+  }
+
+  get bridge(): PiBridgeChannel | undefined {
+    return this.#bridge
+  }
+
+  get settled(): boolean {
+    return this.#settled
+  }
+
+  get textWidgets(): PiTextWidget[] {
+    return this.#widgets.entries().map(([, widget]) => widget)
+  }
+
+  get statuses(): ReadonlyMap<string, string> {
+    return new Map([...this.#statuses.entries()].map(([key, value]) => [key, value.text]))
+  }
+
+  bind(bindings: PiSessionBindings): void {
+    this.#bindings = bindings
+    this.#bridge?.bindSession(bindings.sessionId || undefined)
+    this.publish()
+    bindings.onTasks?.(this.backgroundWork())
+  }
+
+  /** Attach the bridge channel once per process. A later reload replaces it by instance id. */
+  attachBridge(channel: PiBridgeChannel): void {
+    this.#bridge = channel
+    channel.handoff({
+      onInstance: (_instanceId, capabilities) => {
+        const gainedSnapshot = !this.#capabilities.snapshot && capabilities.snapshot
+        this.#capabilities = capabilities
+        this.publish()
+        if (gainedSnapshot) void this.resync()
+      },
+      onGap: () => { void this.resync() },
+      onFrame: (frame) => {
+        if (this.#disposed) return
+        const at = this.#now()
+        if (frame.type === 'task') {
+          const raw = record(frame.task)
+          const runId = text(raw.runId ?? raw.id, 256)
+          const state = taskEventState(frame.event, raw)
+          if (!runId || !state) return
+          this.tasks.applyTaskEvent({
+            type: frame.event === 'started' ? 'started' : frame.event === 'terminal' ? 'terminal' : 'complete',
+            runId, state, kind: kindOf(raw.kind), label: text(raw.label, 160), at
+          })
+          this.afterChange()
+          return
+        }
+        if (frame.type === 'delivery') {
+          const bindings = this.#bindings
+          if (!bindings) return
+          const delivery = normalizeDeliveryFrame(frame.delivery, bindings.sessionId)
+          if (!delivery) return
+          this.tasks.applyDelivery(delivery)
+          // A native/intercom batch explains where the result went; it never becomes new input.
+          this.afterChange()
+        }
+      }
+    })
+  }
+
+  /** The Bridge snapshot is the authoritative read once a capability exists; failures stay unknown. */
+  private async resync(): Promise<void> {
+    if (!this.#bridge || !this.#bindings || !this.#capabilities.snapshot) return
+    if (this.#now() - this.#lastSnapshotRequest < 1_000) return
+    this.#lastSnapshotRequest = this.#now()
+    const reply = await this.#bridge.request('readTasks', {})
+    if (!reply.ok || this.#disposed) return
+    const data = record(reply.data)
+    if (data.sessionId !== this.#bindings?.sessionId) return
+    const tasks = Array.isArray(data.tasks) ? data.tasks : []
+    const parsed = parseAsyncSnapshot({
+      kind: 'pi-subagents.async-status-snapshot', version: 1,
+      generatedAt: this.#now(),
+      runs: tasks.map((task) => {
+        const row = record(task)
+        return {
+          id: row.runId, kind: row.kind, label: row.label, state: row.state,
+          ...(row.childId ? { childId: row.childId } : {}), ...(row.parentId ? { parentId: row.parentId } : {})
+        }
+      })
+    })
+    if (!parsed) return
+    this.tasks.applySnapshot(parsed, this.#now(), {
+      source: 'bridge',
+      complete: data.complete === true,
+      bridgeRevision: typeof data.revision === 'number' ? data.revision : undefined
+    })
+    this.tasks.applyCapabilities(tasks as never)
+    for (const raw of Array.isArray(data.deliveries) ? data.deliveries : []) {
+      const delivery = normalizeDeliveryFrame(raw, this.#bindings?.sessionId ?? '')
+      if (delivery) this.tasks.applyDelivery(delivery)
+    }
+    this.publish()
+  }
+
+  /**
+   * One decode of a frame. `private` means the run's generic handler, native recorder and user
+   * log must not see it; the evidence has already been consumed here.
+   */
+  observe(event: Record<string, unknown>): PiObserveVerdict {
+    if (this.#disposed) return 'private'
+    const at = this.#now()
+    if (this.#bridge?.accept(event)) return 'private'
+    if (event.type === 'extension_ui_request' && event.method === 'setWidget') {
+      const key = typeof event.widgetKey === 'string' ? event.widgetKey : ''
+      if (key === 'subagent-async') {
+        this.observeAsyncWidget(event, at)
+        return 'private'
+      }
+      if (key) {
+        const lines = Array.isArray(event.widgetLines)
+          ? event.widgetLines.filter((line): line is string => typeof line === 'string') : []
+        const placement = event.widgetPlacement === 'belowEditor' ? 'belowEditor' : 'aboveEditor'
+        if (this.#widgets.set(key, lines, placement, at)) this.publish()
+        return 'private'
+      }
+      return 'public'
+    }
+    if (event.type === 'extension_ui_request' && event.method === 'setStatus') {
+      const key = typeof event.statusKey === 'string' ? event.statusKey : ''
+      if (!key) return 'public'
+      const value = typeof event.statusText === 'string'
+        ? text(event.statusText, MAX_STATUS_TEXT)
+        : typeof event.text === 'string' ? text(event.text, MAX_STATUS_TEXT) : ''
+      if (!value) this.#statuses.delete(key)
+      else {
+        while (this.#statuses.size >= MAX_STATUSES && !this.#statuses.has(key)) {
+          const oldest = [...this.#statuses.entries()].sort((left, right) => left[1].revision - right[1].revision)[0]
+          if (!oldest) break
+          this.#statuses.delete(oldest[0])
+        }
+        this.#statuses.set(key, { text: value, revision: ++this.#statusRevision })
+      }
+      this.publish()
+      // Status text stays visible to the existing run handler for now; it is also projected into
+      // the bounded status area instead of being lost. Private is reserved for the Bridge frame.
+      return 'public'
+    }
+    if (event.type === 'tool_execution_update') {
+      this.observeToolUpdate(event, at)
+      return 'public'
+    }
+    if (event.type === 'tool_execution_start') {
+      const toolCallId = typeof event.toolCallId === 'string' ? event.toolCallId : undefined
+      const runId = this.#bindings?.runId
+      if (this.tasks.applyToolStart({
+        toolCallId, tool: typeof event.toolName === 'string' ? event.toolName : undefined,
+        input: event.args, runId
+      }, at)) this.afterChange()
+      return 'public'
+    }
+    if (event.type === 'tool_execution_end') {
+      const toolCallId = typeof event.toolCallId === 'string' ? event.toolCallId : undefined
+      const result = record(event.result)
+      if (this.tasks.applyToolResult({
+        toolCallId, tool: typeof event.toolName === 'string' ? event.toolName : undefined,
+        details: result.details, text: boundedToolProgress(result)
+      }, at)) this.afterChange()
+      return 'public'
+    }
+    if (event.type === 'agent_start') {
+      // The extension resumed the parent on this process: its result arrives in that native
+      // turn, so a queued host run would execute the same work twice.
+      if (this.#settled) {
+        this.#continuationAt = at
+        this.#nativeContinued = true
+      }
+      this.#settled = false
+      this.publish()
+      return 'public'
+    }
+    if (event.type === 'agent_settled') {
+      this.#settled = true
+      this.#trackedAtSettle = this.tasks.activeTasks().map((task) => task.runId).sort()
+      this.#wakeReported = false
+      this.#nativeContinued = false
+      this.publish()
+      return 'public'
+    }
+    return 'public'
+  }
+
+  private observeAsyncWidget(event: Record<string, unknown>, at: number): void {
+    const lines = event.widgetLines
+    if (!Array.isArray(lines)) {
+      // The extension clears this widget when it has nothing left to report. That is a gap,
+      // not a terminal row: tasks stay visible as unconfirmed and no wake is invented.
+      if (this.tasks.clearWidget(at)) this.afterChange()
+      return
+    }
+    if (lines.length !== 1 || typeof lines[0] !== 'string') return
+    const prefix = 'PI_SUBAGENT_ASYNC_JSON:'
+    if (!lines[0].startsWith(prefix) || Buffer.byteLength(lines[0]) > 32_768) return
+    let raw: unknown
+    try { raw = JSON.parse(lines[0].slice(prefix.length)) } catch { return }
+    const snapshot = parseAsyncSnapshot(raw)
+    if (!snapshot) return
+    if (this.tasks.applySnapshot(snapshot, at, { source: 'widget' })) this.afterChange()
+  }
+
+  private observeToolUpdate(event: Record<string, unknown>, at: number): void {
+    const bindings = this.#bindings
+    if (!bindings?.emit) return
+    const toolCallId = typeof event.toolCallId === 'string' ? event.toolCallId : undefined
+    const output = boundedToolProgress(event.partialResult ?? event.output ?? event.delta)
+    if (!toolCallId || !output) return
+    bindings.emit({
+      id: `pi-tool-progress-${at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      runId: bindings.runId ?? 'pi-session',
+      ts: new Date(at).toISOString(),
+      kind: 'tool',
+      stage: 'tool_progress',
+      toolUseId: toolCallId,
+      text: output,
+      runtimeMetadata: { partial: true, replacesToolResult: true }
+    })
+  }
+
+  private afterChange(): void {
+    this.publish()
+    this.#bindings?.onTasks?.(this.backgroundWork())
+    this.evaluateWake()
+  }
+
+  private evaluateWake(): void {
+    const bindings = this.#bindings
+    if (!bindings?.onWake || this.#wakeReported || this.#nativeContinued || this.#trackedAtSettle === undefined) return
+    const tracked = this.#trackedAtSettle
+    if (tracked.length === 0) return
+    const tasks = tracked.map((runId) => this.tasks.task(runId)).filter((task): task is NonNullable<typeof task> => Boolean(task))
+    if (tasks.length !== tracked.length) return
+    const terminal = tasks.every((task) =>
+      ['complete', 'failed', 'stopped', 'rejected'].includes(task.state))
+    if (!terminal) return
+    // With a negotiated delivery batch, the owner decides who continues. Native and intercom
+    // batches are already routed; only an explicit `host` owner earns a queued run.
+    const delivery = this.tasks.snapshot().deliveries.find((candidate) =>
+      tracked.every((runId) => candidate.members.some((member) => member.runId === runId)))
+    if (delivery) {
+      if (delivery.owner !== 'host') {
+        this.#wakeReported = true
+        return
+      }
+    }
+    this.#wakeReported = true
+    bindings.onWake({ taskIds: tracked, reason: 'terminal' })
+  }
+
+  publish(): void {
+    const bindings = this.#bindings
+    // Before the native session id is known there is no authorized binding to publish under.
+    if (!bindings?.onView || !bindings.sessionId) return
+    bindings.onView(this.tasks.wire(bindings.sessionId))
+  }
+
+  /** Existing per-run card and trace archive; one projection, driven by the same state. */
+  backgroundWork(at = this.#now()): BackgroundWork {
+    return this.tasks.backgroundWork(at, this.#settled ? 'waiting' : 'working')
+  }
+
+  /** `probeIdle` answers only through a verified bridge; absence is a distinct, visible state. */
+  async probeIdle(): Promise<{ status: 'active' | 'idle' | 'unknown' | 'disabled'; detail: string }> {
+    if (this.#disposed) return { status: 'unknown', detail: 'observer disposed' }
+    if (!this.#bridge) return { status: 'disabled', detail: 'bridge was not loaded' }
+    if (this.#bridge.closed) return { status: 'unknown', detail: 'bridge channel closed' }
+    const reply = await this.#bridge.request('probeIdle', {})
+    if (!reply.ok) return { status: 'unknown', detail: reply.error.code }
+    const data = record(reply.data)
+    const status = data.status
+    if (status === 'active' || status === 'idle' || status === 'unknown' || status === 'disabled') {
+      return { status, detail: text(data.detail, 200) }
+    }
+    return { status: 'unknown', detail: 'bridge returned an unexpected idle state' }
+  }
+
+  /** Read-only detail. The handle is re-resolved here; the host re-authorizes before calling. */
+  async inspect(runId: string, options: { childId?: string; lines?: number } = {}): Promise<{ ok: true; data: unknown } | { ok: false; code: string; message: string }> {
+    const task = this.tasks.task(runId)
+    if (!task || !task.canInspect) return { ok: false, code: 'unavailable', message: '该任务没有可读详情能力。' }
+    if (!this.#bridge) return { ok: false, code: 'disabled', message: 'Bridge 未启用，详情不可用。' }
+    const reply = await this.#bridge.request('inspect', {
+      id: task.runId,
+      ...(options.childId ? { childId: options.childId } : {}),
+      ...(options.lines ? { lines: Math.min(400, Math.max(1, Math.trunc(options.lines))) } : {})
+    })
+    if (!reply.ok) return { ok: false, code: reply.error.code, message: reply.error.message }
+    return { ok: true, data: reply.data }
+  }
+
+  /** Stop exactly one confirmed top-level async task. Workflow and child stops are out of scope. */
+  async stop(runId: string): Promise<{ status: 'requested' | 'unavailable' | 'rejected' | 'unknown'; message: string }> {
+    const task = this.tasks.task(runId)
+    if (!task) return { status: 'rejected', message: '不是当前会话中可停止的任务。' }
+    if (task.parentId || task.kind === 'workflow' || task.kind === 'step' || task.childId !== undefined) {
+      return { status: 'unavailable', message: '首版只支持停止顶层子 Agent 任务。' }
+    }
+    if (['complete', 'failed', 'stopped', 'rejected'].includes(task.state)) {
+      return { status: 'rejected', message: '任务已经结束。' }
+    }
+    if (!task.canStop) return { status: 'unavailable', message: '该任务没有提供停止能力。' }
+    if (!this.#bridge) return { status: 'unavailable', message: 'Bridge 未启用，无法停止。' }
+    const reply = await this.#bridge.request('stop', { id: task.runId }, 8_000)
+    if (!reply.ok) {
+      return reply.error.code === 'timeout'
+        ? { status: 'unknown', message: '停止请求没有在时限内得到答复。' }
+        : { status: 'rejected', message: reply.error.message }
+    }
+    // Acceptance is not the task's terminal state; the provider must still report it.
+    this.tasks.noteStopRequested(task.runId, task.attemptId)
+    this.publish()
+    return { status: 'requested', message: '已请求停止该任务，等待 Provider 确认终态。' }
+  }
+
+  dispose(at = this.#now()): void {
+    if (this.#disposed) return
+    this.#disposed = true
+    this.tasks.lose(at)
+    this.#widgets.clear()
+    this.#statuses.clear()
+    void this.#bridge?.dispose()
+    const bindings = this.#bindings
+    if (bindings?.onView && bindings.sessionId) bindings.onView(this.tasks.wire(bindings.sessionId))
+    // A terminated process cannot report again: the run keeps the honest last projection.
+    bindings?.onTasks?.(this.backgroundWork(at))
+  }
+
+  /** Recorded native continuation: evidence that the extension resumed the parent, not a new turn. */
+  get nativeContinuationAt(): number | undefined {
+    return this.#continuationAt
+  }
+}

@@ -59,6 +59,10 @@ extraResources:
     to: scry-history
     filter:
       - pi-history-reader.mjs
+  - from: resources/pi-bridge
+    to: pi-bridge
+    filter:
+      - pi-bridge.mjs
   - from: build/scry-host
     to: bin/scry-host
 

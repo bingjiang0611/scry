@@ -46,6 +46,7 @@ export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window
   if (work.phase === 'inactive') return null
   const observedNow = Math.max(now, Date.now())
   return <section ref={taskListRef} className="background-work-panel" aria-label={copy.regionLabel} data-quiet={work.quiet || undefined}>
+    {work.tasks.length > 1 && <p className="background-work-count" role="status">{copy.concurrent(work.tasks.length)}</p>}
     {work.tasks.map((task) => {
       const result = results[task.taskId]
       const age = backgroundTaskAge(task.observedAt, observedNow)
@@ -75,6 +76,7 @@ export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window
               <span>{copy.details}</span><Icon name="chevronRight" />
             </summary>
             <dl className="background-work-evidence">
+              {task.kind && <div><dt>{copy.kindLabel}</dt><dd>{copy.kind[task.kind]}</dd></div>}
               <div><dt>{copy.taskId}</dt><dd><code>{task.taskId}</code></dd></div>
               <div><dt>{copy.receipt}</dt><dd><time>{new Date(task.observedAt).toLocaleTimeString()}</time></dd></div>
             </dl>

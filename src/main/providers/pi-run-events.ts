@@ -6,7 +6,6 @@ import { classifyTool, fileOpOf, mcpPayloadFailed, toolInvocation, contextCompac
 import { piEvent, piEventSequence } from './pi-rpc'
 import type { PiRpcProcess } from './pi-rpc'
 import type { PiRunState } from './pi-types'
-import { PiBackgroundWork } from './pi-background-work'
 import { PiQuestionnaire, piCustomInputTitles } from './pi-questionnaire'
 import type { UsageAggregate } from './pi-usage'
 import { addAssistantUsage, piLlmCall } from './pi-usage'
@@ -16,8 +15,7 @@ export interface PiEventHandlerContext {
   rpc: PiRpcProcess
   request: ProviderRunRequest
   state: PiRunState
-  emitBackground: (work: ReturnType<PiBackgroundWork['observe']>) => void
-  background: PiBackgroundWork
+  emitBackground: (work: import('../../shared/background-work').BackgroundWork) => void
   agentEnded: boolean
   agentSettled: boolean
   agentCycleEnd: Promise<void>
@@ -54,7 +52,6 @@ export interface PiEventHandlerContext {
 export function attachPiEventHandlers(ctx: PiEventHandlerContext): () => void {
   return ctx.rpc.onEvent((event) => {
     ctx.request.recordNative?.(typeof event.type === 'string' ? event.type : 'unknown', event)
-    ctx.emitBackground(ctx.background.observe(event))
     // Owned follow-up/Goal work can begin another agent cycle before canonical settlement.
     // Rearm only on agent_start, never on a late message from an ended cycle.
     if (event.type === 'agent_start' && ctx.agentEnded && !ctx.agentSettled) {
@@ -87,7 +84,7 @@ export function attachPiEventHandlers(ctx: PiEventHandlerContext): () => void {
       // while a child runs. The run ends here; the host keeps the process, watches it, and wakes the
       // session with an agent-origin run when the child reports a result. Holding this run open made
       // the session's next turn wait for work the user never asked to wait for.
-      if (event.aborted !== true && ctx.background.pending && !ctx.state.stopped) {
+      if (event.aborted !== true && ctx.rpc.observer.tasks.pending && !ctx.state.stopped) {
         ctx.backgroundPendingAtSettle = true
         ctx.backgroundSettled()
       }

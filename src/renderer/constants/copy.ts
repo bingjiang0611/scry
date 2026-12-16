@@ -145,10 +145,13 @@ export const BACKGROUND_WORK_COPY = {
   stopLabel: (taskId: string) => `停止任务 ${taskId}`,
   details: '详情',
   detailsLabel: (name: string) => `${name} 任务详情`,
+  kindLabel: '任务类型',
   taskId: '任务 ID',
   receipt: '回执时间',
   age: (value: string) => `已观测 ${value}`,
   ageTitle: '自收到启动回执起计时，非精确进程运行时间',
+  concurrent: (count: number) => `并发任务 ${count} 个`,
+  kind: { subagent: '子 Agent', command: '命令', workflow: 'Workflow', step: '步骤' },
   empty: '尚未收到后台任务记录',
   quiet: '长时间无新进展；文件可能已写入，重试前请先核验。'
 } as const

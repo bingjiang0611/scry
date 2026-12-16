@@ -4,6 +4,8 @@ export interface BackgroundTask {
   tool: 'Bash' | 'Agent'
   description: string
   observedAt: number
+  /** Public task shape for the detail view; never a path, prompt or result body. */
+  kind?: 'subagent' | 'command' | 'workflow' | 'step'
   stopState?: 'requested' | 'unconfirmed'
   status?: 'unconfirmed'
 }
