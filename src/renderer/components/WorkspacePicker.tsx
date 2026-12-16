@@ -155,6 +155,7 @@ export function WorkspaceContext({ controller, cwd, isWorktree = false, onOpenRu
   const refsAnchor = useRef<HTMLButtonElement>(null)
   const id = useId()
   const { selection, metadata, operation, busy, editable } = controller
+  if (!cwd && !selection && !operation && !busy && !controller.blockedReason) return null
   const intent = selection && !('invalid' in selection) ? selection.intent : undefined
   const mode = intent?.kind ?? 'current'
   const modeLabel = !editable && mode === 'current' && isWorktree ? copy.worktree : copy[mode]
