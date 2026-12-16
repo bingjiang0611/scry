@@ -1,5 +1,5 @@
 import {
-  clipboardAttachmentToDraft, fileToDraftAttachment, updateComposerDraft, type ComposerDraftStore
+  clipboardAttachmentToDraft, fileToDraftAttachment, updateComposerDraft, type ComposerDraftAttachment, type ComposerDraftStore
 } from './composer-drafts'
 
 export function createScopedComposerHandlers(draftStore: ComposerDraftStore, draftKey: string) {
@@ -25,5 +25,13 @@ export function createScopedComposerHandlers(draftStore: ComposerDraftStore, dra
       { ...draft, attachments: draft.attachments.filter(attachment => attachment.id !== id) }
     )).drafts)
   }
-  return { setInput, addPastedImages, addClipboardImage, removeDraftAttachment }
+  /** The exact set to keep: a queued send that never reached the host puts every attachment back. */
+  const setAttachments = (attachments: ComposerDraftAttachment[]): void => {
+    draftStore.update(current => updateComposerDraft(current, draftKey,
+      draft => ({ ...draft, attachments })).drafts)
+  }
+  /** The live draft this scope owns: a round trip restores what the user typed since it started. */
+  const currentDraft = (): { input: string; attachments: ComposerDraftAttachment[] } =>
+    draftStore.getSnapshot().get(draftKey) ?? { input: '', attachments: [] }
+  return { setInput, addPastedImages, addClipboardImage, removeDraftAttachment, setAttachments, currentDraft }
 }
