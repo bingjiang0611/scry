@@ -8,21 +8,28 @@ import { Button } from '../primitives/Button'
  * because the host consumes it on the press.
  */
 export function RestartNoteRow({ state }: { state: RestartContinueState }) {
-  // "unknown" means the host never answered: that is not evidence background work was cancelled, so
-  // the row stays silent rather than claiming restart cost the user their tasks.
-  if (state.offer === 'idle' || state.offer === 'none' || state.offer === 'unknown') return null
+  if (state.offer === 'idle' || state.offer === 'none') return null
+  // "unknown" without an error means the host never answered: that is not evidence background work
+  // was cancelled, so the row stays silent rather than claiming restart cost the user their tasks.
+  // An error is the host's own answer and must be shown, even when the note is gone.
+  if (state.offer === 'unknown' && state.error === null) return null
+  // Only a note the host still holds can be pressed again; after a consumed note or an unknown
+  // write there is nothing safe to resend.
+  const retryable = state.offer === 'pending'
   return (
     <div className="prompt-queue motion-grow" role="status" aria-label={RESTART_NOTE_COPY.label}>
       <div className="queue-title">
         <span className="queue-title-main">{RESTART_NOTE_COPY.title}</span>
-        <span className="queue-hint">{RESTART_NOTE_COPY.hint}</span>
+        {retryable && <span className="queue-hint">{RESTART_NOTE_COPY.hint}</span>}
       </div>
       {state.error !== null && <div className="queue-hint" role="alert">{state.error}</div>}
-      <div className="queue-row">
-        <Button size="sm" variant="quiet" disabled={state.pressing} onClick={state.press}>
-          {state.pressing ? RESTART_NOTE_COPY.continuing : RESTART_NOTE_COPY.continue}
-        </Button>
-      </div>
+      {retryable && (
+        <div className="queue-row">
+          <Button size="sm" variant="quiet" disabled={state.pressing} onClick={state.press}>
+            {state.pressing ? RESTART_NOTE_COPY.continuing : RESTART_NOTE_COPY.continue}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

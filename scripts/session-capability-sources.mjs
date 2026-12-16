@@ -13,5 +13,6 @@ import { exerciseSessionModels } from './session-models-ui-check.mjs'
 import { exerciseOverviewDensity } from './session-overview-ui-check.mjs'
 import { exercisePiPermission } from './pi-permission-ui-check.mjs'
 import { exerciseWorkspaceDiff } from './workspace-diff-ui-checks.mjs'
+import { exerciseHostQueueRestart } from './host-queue-restart-ui-checks.mjs'
 
-export const fixtureSources = Object.fromEntries(Object.entries({ exerciseMetaPrompts, exerciseSummarySampling, exerciseSessionCapabilityCore, exerciseSessionCapabilitySummary, exerciseSessionCapabilityQuestionResult, exerciseLlmPerformanceSetup, exerciseLlmPerformanceFinish, exerciseSessionCache, exercisePiCommands, exerciseSessionSelection, exerciseSessionTerminals, exerciseSessionModels, exerciseOverviewDensity, exercisePiPermission, exerciseWorkspaceDiff }).map(([name, fn]) => [name, fn.toString()]))
+export const fixtureSources = Object.fromEntries(Object.entries({ exerciseMetaPrompts, exerciseSummarySampling, exerciseSessionCapabilityCore, exerciseSessionCapabilitySummary, exerciseSessionCapabilityQuestionResult, exerciseLlmPerformanceSetup, exerciseLlmPerformanceFinish, exerciseSessionCache, exercisePiCommands, exerciseSessionSelection, exerciseSessionTerminals, exerciseSessionModels, exerciseOverviewDensity, exercisePiPermission, exerciseWorkspaceDiff, exerciseHostQueueRestart }).map(([name, fn]) => [name, fn.toString()]))
