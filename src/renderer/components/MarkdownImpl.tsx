@@ -400,17 +400,33 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false, r
   const progressiveCount = useProgressiveChunkCount(progressiveChunks)
   const workspaceFileLink = useContext(WorkspaceFileLinkContext)
   const revealKey = reveal ? `${reveal.kind}:${reveal.effect}:${reveal.animateFrom}` : ''
+  // react-markdown 把这里返回的函数直接当元素类型；每次流式采样重建它们会让 React
+  // 整棵子树卸载重挂，所有 stream-word 的淡入从头重播，画面就会一直闪。
+  // 函数身份只随 revealKey 变，最新参数分别从 ref 读。
+  const revealRef = useRef(reveal)
+  revealRef.current = reveal
+  const tailFromRef = useRef(0)
+  tailFromRef.current = normalizedChildren.trimEnd().length
   const revealText = useMemo(() => {
-    if (!reveal) return { prose: identityReveal, code: identityReveal }
-    const tailFrom = sampledChildren.trimEnd().length
-    const prose = (kids: ReactNode, node: Parameters<RevealText>[1]): ReactNode =>
-      revealChildren(kids, reveal, Number.POSITIVE_INFINITY, node?.position?.start?.offset ?? 0)
-    const code = (kids: ReactNode, node: Parameters<RevealText>[1]): ReactNode => revealChildren(kids,
-      { kind: 'letter', effect: 'decode', animateFrom: reveal.animateFrom },
-      (node?.position?.end?.offset ?? -1) >= tailFrom - 1 ? textContentOf(kids).length : Number.POSITIVE_INFINITY,
-      node?.position?.start?.offset ?? 0)
+    if (!revealKey) return { prose: identityReveal, code: identityReveal }
+    const prose = (kids: ReactNode, node: Parameters<RevealText>[1]): ReactNode => {
+      const spec = revealRef.current
+      return spec ? revealChildren(kids, spec, Number.POSITIVE_INFINITY, node?.position?.start?.offset ?? 0) : kids
+    }
+    const code = (kids: ReactNode, node: Parameters<RevealText>[1]): ReactNode => {
+      const spec = revealRef.current
+      if (!spec) return kids
+      // 节点 offset 属于 ReactMarkdown 实际解析的字符串，尾部判断用同一份文本量。
+      const tailFrom = tailFromRef.current
+      // 非尾部单元格不参与解码；否则每个短单元格都会把自己的末 7 个字换成替身。
+      if ((node?.position?.end?.offset ?? -1) < tailFrom - 1) return kids
+      return revealChildren(kids,
+        { kind: 'letter', effect: 'decode', animateFrom: spec.animateFrom },
+        textContentOf(kids).length,
+        node?.position?.start?.offset ?? 0)
+    }
     return { prose, code }
-  }, [revealKey, sampledChildren.length])
+  }, [revealKey])
   const components = useMemo<Components>(() => ({
     ...createBaseComponents(revealText.prose, revealText.code),
     a: ({ node, href, children: linkChildren, ...props }) => {
