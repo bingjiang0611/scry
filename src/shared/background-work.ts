@@ -3,6 +3,7 @@ export interface BackgroundTask {
   attemptId?: string
   childId?: string
   parentId?: string
+  originRunId?: string
   toolUseId: string
   tool: 'Bash' | 'Agent'
   description: string
@@ -46,6 +47,12 @@ export type BackgroundTaskStopResult = {
 
 export function isOlderBackgroundWork(candidate: BackgroundWork, previous: BackgroundWork): boolean {
   return candidate.revision !== undefined && previous.revision !== undefined && candidate.revision < previous.revision
+}
+
+export function backgroundWorkForRun(work: BackgroundWork, runId: string): BackgroundWork {
+  if (work.providerId !== 'pi') return work
+  const tasks = work.tasks.filter((task) => task.originRunId === runId)
+  return { ...work, tasks, taskStop: tasks.some((task) => task.canStop) ? 'available' : 'unavailable' }
 }
 
 export function latestBackgroundWork(items: readonly { backgroundWork?: BackgroundWork }[]): BackgroundWork | undefined {

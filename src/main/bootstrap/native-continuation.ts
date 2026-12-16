@@ -7,11 +7,12 @@ import type { RunControl } from './run-control'
 import type { ConversationStore } from '../conversation-store'
 import type { PiNativeTurnHost, PiNativeTurnResult } from '../providers/pi-native-turn'
 import { appendCoalescedTrace } from '../live-trace'
+import { appendUsage } from '../usage-jsonl'
 import { archiveTraceTurn } from './archive'
 import { storageUserDataDir } from '../storage-paths'
 import { nativeAssistantItemsFromTrace } from '../conversation-history-source'
 import type { ProviderId } from '../../shared/provider'
-import type { BackgroundWork } from '../../shared/background-work'
+import { backgroundWorkForRun, type BackgroundWork } from '../../shared/background-work'
 import type { RuntimeProvider } from '../../shared/runtime'
 
 export interface NativeContinuationDeps {
@@ -41,6 +42,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
         done: false
       }
       let finalized = false
+      let usageRecorded = false
       let conversation: Conversation | undefined
       let binding: ConversationBinding | undefined
       let setup: Promise<void> | undefined
@@ -91,9 +93,21 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
           const decorated = { ...event, providerId: 'pi' as const, runtimeProvider: 'pi_rpc' as const }
           appendCoalescedTrace(runState.items, decorated)
           deps.publishTrace(decorated)
+          if (!usageRecorded && decorated.kind === 'harness' && decorated.stage === 'result') {
+            usageRecorded = true
+            appendUsage(
+              storageUserDataDir(),
+              {
+                providerId: 'pi', agentProfileId: meta.profileId, runtimeProvider: 'pi_rpc',
+                cwd: meta.cwd, externalSessionId: meta.sessionId, runId, source: decorated.usageSource
+              },
+              decorated
+            )
+          }
         },
         background(work: BackgroundWork) {
-          deps.renderer.send('agent:backgroundWork', { runId, work })
+          const projected = backgroundWorkForRun(work, runId)
+          if (projected.tasks.length > 0) deps.renderer.send('agent:backgroundWork', { runId, work: projected })
         },
         finish: finishRun
       }
@@ -117,7 +131,9 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
           if (conversation && binding) {
             const deliverBackground = (work: BackgroundWork): void => {
               for (const turn of conversation!.turns) {
-                if (turn.origin === 'dispatch') deps.renderer.send('agent:backgroundWork', { runId: turn.runId, work })
+                if (turn.origin !== 'dispatch') continue
+                const projected = backgroundWorkForRun(work, turn.runId)
+                if (projected.tasks.length > 0) deps.renderer.send('agent:backgroundWork', { runId: turn.runId, work: projected })
               }
             }
             const convergeBackground = async (attempt: number): Promise<void> => {
@@ -126,7 +142,6 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
               deliverBackground(work)
               if (work.phase === 'waiting' && attempt < 5) setTimeout(() => void convergeBackground(attempt + 1), 1_000).unref?.()
             }
-            void convergeBackground(0)
             await archiveTraceTurn({
               agentProfileId: meta.profileId,
               providerId: 'pi',
@@ -159,12 +174,13 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
               items: refs,
               selectedItems: []
             })
-            await deps.conversationStore().settle(conversation.id, runId, {
+            conversation = await deps.conversationStore().settle(conversation.id, runId, {
               status: 'accepted',
               nativeSessionId,
               outcome: status === 'completed' ? 'completed' : status,
               nativeItems: refs
             }, refs, { sessionId: nativeSessionId })
+            void convergeBackground(0)
           }
         } catch (error) {
           runState.error = String((error as Error).message ?? error)

@@ -5,6 +5,8 @@ import { handlePiEvent, type PiEventHandlerContext } from './pi-run-events'
 import type { ProviderRunRequest } from './types'
 import type { UsageAggregate } from './pi-usage'
 import type { JsonRecord } from './pi-shared'
+import { billingProviderForUpstream } from '../../shared/billing'
+import { piEvent } from './pi-rpc'
 
 export interface PiNativeTurnMeta {
   profileId: string
@@ -35,6 +37,7 @@ export interface PiNativeTurnHost {
 interface NativeState {
   ctx: PiEventHandlerContext
   binding: PiNativeTurnBinding
+  meta: PiNativeTurnMeta
 }
 
 export function attachPiNativeTurns(
@@ -51,11 +54,18 @@ export function attachPiNativeTurns(
       return true
     }
     if (event.type !== 'agent_start' || foreground) return false
-    const binding = host()?.start({ ...identity, sessionId: identity.sessionId, startedAt: Date.now() }, () => {
+    const meta = { ...identity, sessionId: identity.sessionId, startedAt: Date.now() }
+    const binding = host()?.start(meta, () => {
       rpc.notify({ type: 'abort' })
     })
     if (!binding) return true
-    native = { binding, ctx: createContext(rpc, binding) }
+    native = { binding, ctx: createContext(rpc, binding), meta }
+    rpc.bindObserver?.({
+      sessionId: identity.sessionId,
+      runId: binding.runId,
+      emit: binding.emit,
+      onTasks: (work) => binding.background?.(work)
+    })
     handlePiEvent(native.ctx, event)
     return true
   })
@@ -63,6 +73,7 @@ export function attachPiNativeTurns(
     const current = native
     if (!current) return
     native = undefined
+    emitNativeUsageResult(current.ctx, current.meta, status)
     current.binding.finish({ status, externalSessionId: identity.sessionId, ...(error ? { error } : {}), backgroundWork: () => rpc.observer.refreshBackgroundWork?.() ?? Promise.resolve(undefined) })
   }
   const offFailure = rpc.onFailure((failure) => finish('failed', failure.message))
@@ -71,6 +82,43 @@ export function attachPiNativeTurns(
     offFailure()
     finish('interrupted', 'Pi 进程已关闭')
   }
+}
+
+function emitNativeUsageResult(
+  ctx: PiEventHandlerContext,
+  meta: PiNativeTurnMeta,
+  status: PiNativeTurnResult['status']
+): void {
+  const usage = ctx.usage
+  const hasCost = usage.allCostKnown && usage.byModel.size > 0
+  ctx.request.emit(piEvent(ctx.request.runId, {
+    kind: 'harness', stage: 'result',
+    tokensIn: usage.input, tokensOut: usage.output,
+    cacheReadTokens: usage.allCacheUsageKnown ? usage.cacheRead : undefined,
+    cacheCreationTokens: usage.allCacheUsageKnown ? usage.cacheWrite : undefined,
+    reasoningTokens: usage.reasoning,
+    contextTokens: usage.lastContextTokens,
+    contextModel: usage.lastContextModel,
+    contextProvider: usage.lastContextProvider,
+    contextUsageSource: usage.contextUsageSource,
+    contextUsageQuality: usage.contextUsageQuality,
+    costUsd: hasCost ? usage.cost : undefined,
+    costSource: hasCost ? 'price_table' : undefined,
+    costConfidence: hasCost ? 'estimated' : undefined,
+    costUnit: hasCost ? 'usd' : undefined,
+    billingProvider: billingProviderForUpstream(usage.upstreamProvider),
+    modelUsage: [...usage.byModel.values()],
+    upstreamProvider: usage.upstreamProvider,
+    usageSource: 'pi_rpc',
+    durationMs: Date.now() - meta.startedAt,
+    ...(status !== 'completed' ? { isError: status === 'failed' } : {}),
+    runtimeMetadata: {
+      agentProfileId: meta.profileId,
+      model: usage.model ?? null,
+      provider: usage.upstreamProvider ?? null,
+      ...(status !== 'completed' ? { usageCoverage: 'partial' } : {})
+    }
+  }))
 }
 
 function createContext(rpc: PiRpcProcess, binding: PiNativeTurnBinding): PiEventHandlerContext {

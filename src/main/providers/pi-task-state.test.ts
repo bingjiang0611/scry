@@ -156,6 +156,18 @@ describe('Pi session task state', () => {
     expect(state.pending).toBe(false)
   })
 
+  it('attributes each task to the run that observed its first evidence', () => {
+    const state = new PiTaskState()
+    state.applySnapshot(snapshot([node('a', 'running')], 1), 1, { runId: 'run-a' })
+    state.applySnapshot(snapshot([node('a', 'complete'), node('b', 'running')], 2), 2, { runId: 'run-b' })
+    expect(state.backgroundWork(2, 'waiting').tasks).toEqual([
+      expect.objectContaining({ taskId: 'a', originRunId: 'run-a', state: 'complete' }),
+      expect.objectContaining({ taskId: 'b', originRunId: 'run-b', state: 'running' })
+    ])
+    state.applyToolStart({ toolCallId: 'call-1', tool: 'subagent', input: { description: 'worker' }, runId: 'run-c' }, 3)
+    expect(state.backgroundWork(3, 'working').tasks.find((task) => task.description === 'worker')?.originRunId).toBe('run-c')
+  })
+
   it('projects a read-only wire view without paths or detail', () => {
     const state = new PiTaskState()
     state.applySnapshot(snapshot([node('a', 'running', 'worker')], 1), 1)

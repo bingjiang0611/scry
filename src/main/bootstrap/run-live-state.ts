@@ -17,6 +17,7 @@ import { LiveTraceIngestion } from '../live-trace-ingestion'
 import { WriteCompletionTracker } from '../session-diff'
 import { persistTraceToolEvents } from '../trace-tool-content'
 import { appendUsage } from '../usage-jsonl'
+import { backgroundWorkForRun } from '../../shared/background-work'
 import { recordTurn } from '../db'
 import { prepareRunAttachments, providerAttachmentPrompt } from '../attachment-store'
 import { sanitizeToolEvents } from '../../shared/turn-capture/tool-content'
@@ -208,7 +209,10 @@ export async function createLiveRunState(deps: {
     appendCoalescedTrace(runState.items, ev)
     ingestion.enqueue(ev, liveEvent)
     checkpoint.notify(observedSessionId)
-    if (ev.backgroundWork && (rendererCanReceive() || renderer.acceptsNotices?.())) renderer.send('agent:backgroundWork', { runId, work: ev.backgroundWork })
+    if (ev.backgroundWork && (rendererCanReceive() || renderer.acceptsNotices?.())) {
+      const work = backgroundWorkForRun(ev.backgroundWork, runId)
+      if (work.providerId !== 'pi' || work.tasks.length > 0) renderer.send('agent:backgroundWork', { runId, work })
+    }
     // 结构化写入的 tool_result 到达 = 那次写入已经结束（成功或失败都可能已落盘）→ 刷新运行中 Diff
     // 预览。绝不在 tool start 上刷：那时文件通常还没写盘，预览会读到写前状态。
     if (writeCompletions.observe(ev)) notifyDiffChangeRef.current()

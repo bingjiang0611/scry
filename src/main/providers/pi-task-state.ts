@@ -306,7 +306,7 @@ export class PiTaskState {
   }
 
   /** Merge a widget or Bridge v1 snapshot. Out-of-order evidence is ignored, never reversed. */
-  applySnapshot(snapshot: AsyncSnapshot, at: number, options: { source?: PiTaskSource; complete?: boolean; bridgeRevision?: number } = {}): PiTaskSnapshot | undefined {
+  applySnapshot(snapshot: AsyncSnapshot, at: number, options: { source?: PiTaskSource; complete?: boolean; bridgeRevision?: number; runId?: string } = {}): PiTaskSnapshot | undefined {
     if (this.#lost) return undefined
     if (this.#lastSnapshotAt >= 0 && snapshot.generatedAt < this.#lastSnapshotAt) return undefined
     this.#lastSnapshotAt = snapshot.generatedAt
@@ -314,7 +314,7 @@ export class PiTaskState {
     const seen = new Set<string>()
     const mergedPairs: { task: PiTaskRecord; node: AsyncSnapshotNode }[] = []
     const walk = (node: AsyncSnapshotNode, parent: string | undefined): void => {
-      mergedPairs.push({ task: this.mergeNode(node, parent ?? node.parentId, at, source), node })
+      mergedPairs.push({ task: this.mergeNode(node, parent ?? node.parentId, at, source, options.runId), node })
       for (const child of node.children ?? []) walk(child, node.id)
     }
     for (const run of snapshot.runs) walk(run, undefined)
@@ -341,7 +341,7 @@ export class PiTaskState {
     return this.snapshot()
   }
 
-  private mergeNode(node: AsyncSnapshotNode, parent: string | undefined, at: number, source: PiTaskSource): PiTaskRecord {
+  private mergeNode(node: AsyncSnapshotNode, parent: string | undefined, at: number, source: PiTaskSource, runId?: string): PiTaskRecord {
     // A real attempt identity is authoritative. A widget row only carries a runId, so it may
     // upgrade the synthetic attempt created from that earlier evidence, but it must never merge
     // into a different real attempt.
@@ -378,6 +378,7 @@ export class PiTaskState {
       }
       if (parent !== undefined) target.parentId = parent
       if (node.childId !== undefined) target.childId = node.childId
+      if (!target.startedRunId && runId) target.startedRunId = runId
       return target
     }
     const created: PiTaskRecord = {
@@ -396,7 +397,8 @@ export class PiTaskState {
       revision: this.bump(),
       observedAt: at,
       lastEvidenceAt: at,
-      missingSnapshots: 0
+      missingSnapshots: 0,
+      ...(runId ? { startedRunId: runId } : {})
     }
     this.#tasks.set(this.key(created.runId, created.attemptId), created)
     return created
@@ -696,6 +698,7 @@ export class PiTaskState {
       tasks.push({
         taskId: task.runId,
         attemptId: task.attemptId,
+        ...(task.startedRunId ? { originRunId: task.startedRunId } : {}),
         ...(task.childId ? { childId: task.childId } : {}),
         ...(task.parentId ? { parentId: task.parentId } : {}),
         toolUseId: task.toolCallId ?? task.runId,

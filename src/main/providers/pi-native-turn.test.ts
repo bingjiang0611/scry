@@ -62,6 +62,40 @@ describe('native Pi turn routing', () => {
     off()
   })
 
+  it('emits one terminal usage result for a native turn', () => {
+    const { rpc, emit } = fakeRpc()
+    const { host, bindings } = fakeHost()
+    const off = attachPiNativeTurns(rpc, { profileId: 'pi:abc', cwd: '/tmp', sessionId: 's1' }, () => host)
+
+    emit({ type: 'agent_start' })
+    emit({ type: 'message_start', message: { role: 'assistant', id: 'm1' } })
+    emit({
+      type: 'message_end',
+      message: {
+        role: 'assistant', id: 'm1', model: 'model-a', provider: 'provider-a',
+        usage: { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, reasoning: 1, cost: { total: 0.25 } }
+      }
+    })
+    emit({ type: 'message_start', message: { role: 'assistant', id: 'm2' } })
+    emit({
+      type: 'message_end',
+      message: {
+        role: 'assistant', id: 'm2', model: 'model-a', provider: 'provider-a',
+        usage: { input: 20, output: 10, cacheRead: 3, cacheWrite: 2, reasoning: 1, cost: { total: 0.25 } }
+      }
+    })
+    emit({ type: 'agent_settled' })
+
+    const results = bindings[0].emit.mock.calls.map(([event]) => event as { stage?: string }).filter(event => event.stage === 'result')
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({
+      kind: 'harness', stage: 'result', tokensIn: 30, tokensOut: 15,
+      cacheReadTokens: 6, cacheCreationTokens: 4, reasoningTokens: 2, costUsd: 0.5,
+      upstreamProvider: 'provider-a', usageSource: 'pi_rpc', modelUsage: [expect.objectContaining({ model: 'model-a' })]
+    })
+    off()
+  })
+
   it('does not start a second run for duplicate or later events', () => {
     const { rpc, emit } = fakeRpc()
     const { host, bindings } = fakeHost()

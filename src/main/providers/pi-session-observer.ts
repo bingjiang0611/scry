@@ -310,7 +310,8 @@ export class PiSessionObserver {
     this.tasks.applySnapshot(parsed, this.#now(), {
       source: 'bridge',
       complete: data.complete === true,
-      bridgeRevision: typeof data.revision === 'number' ? data.revision : undefined
+      bridgeRevision: typeof data.revision === 'number' ? data.revision : undefined,
+      runId: this.#bindings?.runId
     })
     this.tasks.applyCapabilities(tasks as never)
     for (const raw of Array.isArray(data.deliveries) ? data.deliveries : []) {
@@ -466,7 +467,7 @@ export class PiSessionObserver {
     try { raw = JSON.parse(lines[0].slice(prefix.length)) } catch { return }
     const snapshot = parseAsyncSnapshot(raw)
     if (!snapshot) return
-    if (this.tasks.applySnapshot(snapshot, at, { source: 'widget' })) {
+    if (this.tasks.applySnapshot(snapshot, at, { source: 'widget', runId: this.#bindings?.runId })) {
       this.afterChange()
       // The widget only carries lifecycle rows. Ask the Bridge for the
       // authoritative per-task inspect/stop capabilities now that a task
