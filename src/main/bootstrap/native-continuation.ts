@@ -91,6 +91,7 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
         runId,
         emit(event) {
           const decorated = { ...event, providerId: 'pi' as const, runtimeProvider: 'pi_rpc' as const }
+          if (decorated.backgroundWork) decorated.backgroundWork = backgroundWorkForRun(decorated.backgroundWork, runId)
           appendCoalescedTrace(runState.items, decorated)
           deps.publishTrace(decorated)
           if (!usageRecorded && decorated.kind === 'harness' && decorated.stage === 'result') {

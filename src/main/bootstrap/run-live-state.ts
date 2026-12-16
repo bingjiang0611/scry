@@ -196,6 +196,7 @@ export async function createLiveRunState(deps: {
     const ev = !decorated.agentId && !decorated.parentToolUseId
       ? { ...decorated, llmPerformance: { ...llmPerformance.observe(decorated, runState.items), networkConfiguration: runNetworkConfiguration } }
       : decorated
+    if (ev.backgroundWork) ev.backgroundWork = backgroundWorkForRun(ev.backgroundWork, runId)
     turnChangeJournal?.record(ev)
     if (ev.llmPerformance) runState.llmPerformance = ev.llmPerformance
     if (ev.kind === 'harness' && ev.stage === 'result') {
