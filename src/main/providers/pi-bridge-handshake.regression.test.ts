@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { parseBridgeFrame, type PiBridgeCapabilities } from './pi-bridge'
@@ -42,6 +44,64 @@ async function settle(): Promise<void> {
 }
 
 describe('Pi bridge handshake regression', () => {
+  it('binds file-backed snapshots and events to the Pi UUID without accepting other sessions', async () => {
+    const factory = await loadBridgeFactory()
+    const dir = mkdtempSync(join(tmpdir(), 'bridge-identity-'))
+    const sessionId = SNAPSHOT.sessionId
+    const sessionFile = '/' + 'x'.repeat(260) + '/session.jsonl'
+    const other = sessionFile + '.other'
+    const delivery = { deliveryId: 'result', owner: 'native', phase: 'accepted', members: [{ runId: 'sub', attemptId: 'a' }] }
+    const handlers = new Map<string, (value: unknown) => void>()
+    const hooks: Record<string, (event: unknown, ctx: unknown) => Promise<void>> = {}
+    const frames: Array<{ type: string, requestId?: string }> = []
+    const emit = (name: string, value: unknown) => handlers.get(name)?.(value)
+    const request = (id: string) => {
+      const requestId = id.repeat(32)
+      writeFileSync(join(dir, 'req-' + requestId + '.json'), JSON.stringify({ v: 1, op: 'readTasks', requestId, params: id === 'b' ? { id: 'other' } : {} }))
+      return requestId
+    }
+    const allowed = request('a')
+    const denied = request('b')
+    handlers.set('subagents:rpc:v1:request', (request: unknown) => {
+      const row = request as { requestId: string, method: string, params: { id?: string } }
+      const data = row.method === 'ping' ? CAPABILITIES : {
+        ...SNAPSHOT, sessionId: row.params.id === 'other' ? other : sessionFile,
+        deliveries: [{ ...delivery, sessionId: sessionFile }]
+      }
+      emit('subagents:rpc:v1:reply:' + row.requestId, { version: 1, success: true, requestId: row.requestId, data })
+    })
+    try {
+      vi.stubEnv('SCRY_PI_BRIDGE_DIR', dir)
+      factory({
+        on: (name: string, handler: typeof hooks[string]) => { hooks[name] = handler },
+        events: { emit, on: (name: string, handler: (value: unknown) => void) => {
+          handlers.set(name, handler)
+          return () => handlers.delete(name)
+        } }
+      })
+      await hooks.session_start({}, {
+        sessionManager: { getSessionId: () => sessionId, getSessionFile: () => sessionFile },
+        ui: { setStatus: (_key: string, value: string) => frames.push(JSON.parse(value)) }
+      })
+      for (const identity of [sessionFile, sessionId, other]) {
+        emit('subagents:rpc:v1:delivery', { ...delivery, sessionId: identity, deliveryId: identity === other ? 'foreign' : 'result' })
+        emit('subagent:async-complete', { runId: 'sub', sessionId: identity })
+      }
+      await vi.waitFor(() => expect(frames.filter(f => f.type === 'reply')).toHaveLength(2))
+      expect(frames.find(f => f.requestId === allowed)).toMatchObject({
+        ok: true, data: { sessionId, complete: true, deliveries: [{ sessionId, deliveryId: 'result' }] }
+      })
+      expect(frames.find(f => f.requestId === denied)).toMatchObject({ ok: false, error: { code: 'session_mismatch' } })
+      expect(frames.filter(f => f.type === 'delivery')).toHaveLength(2)
+      expect(frames.filter(f => f.type === 'task')).toHaveLength(2)
+      expect(JSON.stringify(frames)).not.toContain(sessionFile)
+    } finally {
+      await hooks.session_shutdown?.({}, {})
+      vi.unstubAllEnvs()
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
   it('sends a ready frame with parsed liveness and capabilities', async () => {
     const factory = await loadBridgeFactory()
     const handlers = new Map<string, (value: unknown) => void>()
