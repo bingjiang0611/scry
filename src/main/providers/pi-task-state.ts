@@ -467,6 +467,26 @@ export class PiTaskState {
         if (!row.label) row.label = provisional.label
         changed = true
       }
+      const real = [...this.#tasks.values()].filter((task) =>
+        task.runId === row.runId && task.attemptId !== row.runId && task.attemptId !== row.attemptId)
+      if (row.attemptId === row.runId && real.length === 1) {
+        // A late tool receipt may only know the run id while the Bridge already
+        // proved the authoritative attempt. Attach to that one task instead of
+        // rendering a second provisional card for the same run.
+        const task = real[0]
+        const terminal = PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState)
+        if (!terminal || PI_TASK_TERMINAL_STATES.has(row.state as PiTaskRunState)) {
+          task.state = row.state
+          task.evidence = row.evidence
+          task.source = 'tool'
+          task.lastEvidenceAt = at
+          task.revision = this.bump()
+          if (!task.toolCallId && row.toolCallId) task.toolCallId = row.toolCallId
+          if (row.label && task.label === task.runId) task.label = capLabel(row.label)
+          changed = true
+        }
+        continue
+      }
       const existing = this.#tasks.get(this.key(row.runId, row.attemptId))
       if (existing) {
         const terminal = PI_TASK_TERMINAL_STATES.has(existing.state as PiTaskRunState)

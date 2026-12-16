@@ -68,6 +68,11 @@ function isCapabilities(value: unknown): PiBridgeCapabilities | undefined {
   }
 }
 
+function sameCapabilities(a: PiBridgeCapabilities, b: PiBridgeCapabilities): boolean {
+  return a.snapshot === b.snapshot && a.inspect === b.inspect && a.resultDelivery === b.resultDelivery &&
+    a.stop === b.stop && a.status === b.status && a.liveness === b.liveness
+}
+
 /** Strict framing: unknown versions, replayed sequences and other sessions are ignored. */
 export function parseBridgeFrame(raw: unknown, sessionId: string): PiBridgeFrame | undefined {
   if (typeof raw !== 'string' || Buffer.byteLength(raw) > PI_BRIDGE_MAX_FRAME_BYTES) return undefined
@@ -199,6 +204,20 @@ export class PiBridgeChannel {
       this.#failPending({ ok: false, error: { code: 'gone', message: 'bridge shut down' } })
     }
     if (frame.type === 'reply' && frame.requestId) {
+      // A ping reply carries the same capability proof as the ready frame. The
+      // ready frame can arrive before the host binds the native session and be
+      // dropped, so learn the proof here instead of staying permanently blind.
+      if (frame.ok) {
+        const data = record(frame.data)
+        const capabilities = isCapabilities(data.capabilities)
+        if (capabilities) {
+          const changed = this.#instanceId !== frame.instanceId || !sameCapabilities(this.#capabilities, capabilities)
+          this.#instanceId = frame.instanceId
+          this.#lastSeq = Math.max(this.#lastSeq, frame.seq)
+          this.#capabilities = capabilities
+          if (changed) this.#onInstance?.(frame.instanceId, capabilities)
+        }
+      }
       const pending = this.#pending.get(frame.requestId)
       if (pending) {
         this.#pending.delete(frame.requestId)

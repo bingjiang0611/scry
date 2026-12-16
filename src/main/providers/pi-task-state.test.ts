@@ -64,6 +64,21 @@ describe('Pi session task state', () => {
     expect(state.task('tool:call-1')).toBeUndefined()
   })
 
+  it('does not duplicate a bridge attempt when a late tool receipt carries only the run id', () => {
+    const state = new PiTaskState()
+    state.applySnapshot(snapshot([{ ...node('run', 'running', 'worker'), attemptId: 'attempt-1', kind: 'workflow' }], 1), 1,
+      { source: 'bridge', complete: true })
+    state.applyCapabilities([{
+      runId: 'run', attemptId: 'attempt-1', kind: 'workflow', state: 'running',
+      label: 'worker', canInspect: true, canStop: false
+    }])
+    state.applyToolResult({ toolCallId: 'call-1', tool: 'subagent', details: { asyncId: 'run', status: 'running' } }, 2)
+    expect(state.snapshot().tasks).toHaveLength(1)
+    expect(state.snapshot().tasks[0]).toMatchObject({
+      runId: 'run', attemptId: 'attempt-1', canInspect: true, label: 'worker'
+    })
+  })
+
   it('does not invent a task from a receipt without an identity', () => {
     expect(parseToolEvidence({ toolCallId: 'c', details: { results: [] } }, 1)).toEqual([])
     const state = new PiTaskState()
