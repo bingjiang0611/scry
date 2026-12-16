@@ -91,6 +91,17 @@ it('keeps the approved compact identity and only two evidence fields, without ex
   expect(html).not.toContain('<button')
 })
 
+it('offers a bounded read-only detail read only when the task reports inspect capability', () => {
+  const inspectable = renderToStaticMarkup(<BackgroundWorkPanel runId="run"
+    work={{ ...work, tasks: [{ ...work.tasks[0], canInspect: true }] }}
+    inspectTask={async () => ({ status: 'ok', text: 'line', truncated: false })} />)
+  expect(inspectable).toContain('查看输出')
+  expect(inspectable).toContain('aria-label="查看 append journal 的输出"')
+  expect(inspectable).not.toContain('<pre')
+  const plain = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={work} />)
+  expect(plain).not.toContain('查看输出')
+})
+
 it('marks a task without confirmed runtime state as unknown instead of claiming execution or completion', () => {
   const html = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={{ ...work,
     tasks: [{ ...work.tasks[0], status: 'unconfirmed' }] }} />)

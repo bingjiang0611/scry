@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { BackgroundTaskStopResult, BackgroundWork } from '@shared/background-work'
+import type { BackgroundTaskInspectResult, BackgroundTaskStopResult, BackgroundWork } from '@shared/background-work'
 import { BACKGROUND_WORK_COPY as copy } from '../constants/copy'
 import { useFlipList } from '../hooks/useFlipList'
 import { useBrowserLayoutEffect } from '../hooks/usePresence'
@@ -18,13 +18,17 @@ export function backgroundTaskAge(observedAt: number, now: number): string | und
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window.scry.stopBackgroundTask({ runId, taskId }) }: {
+export function BackgroundWorkPanel({ runId, work,
+  stopTask = (taskId) => window.scry.stopBackgroundTask({ runId, taskId }),
+  inspectTask = (taskId) => window.scry.inspectBackgroundTask({ runId, taskId }) }: {
   runId: string
   work: BackgroundWork
   stopTask?: (taskId: string) => Promise<BackgroundTaskStopResult>
+  inspectTask?: (taskId: string) => Promise<BackgroundTaskInspectResult>
 }) {
   const [now, setNow] = useState(Date.now)
   const [results, setResults] = useState<Record<string, BackgroundTaskStopResult | { status: 'sending'; message: string }>>({})
+  const [inspections, setInspections] = useState<Record<string, { status: 'loading' } | BackgroundTaskInspectResult>>({})
   const taskListRef = useRef<HTMLElement>(null)
   useFlipList(taskListRef, work.tasks)
   // Opened from a notice: the panel grows out of that notice's box, so the click and the
@@ -43,12 +47,19 @@ export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window
     try { result = await stopTask(taskId) } catch { result = { status: 'unknown', message: copy.stopUnknownMessage } }
     setResults((previous) => ({ ...previous, [taskId]: result }))
   }
+  const inspect = async (taskId: string): Promise<void> => {
+    setInspections((previous) => ({ ...previous, [taskId]: { status: 'loading' } }))
+    let result: BackgroundTaskInspectResult
+    try { result = await inspectTask(taskId) } catch { result = { status: 'unknown', message: copy.inspectFailed } }
+    setInspections((previous) => ({ ...previous, [taskId]: result }))
+  }
   if (work.phase === 'inactive') return null
   const observedNow = Math.max(now, Date.now())
   return <section ref={taskListRef} className="background-work-panel" aria-label={copy.regionLabel} data-quiet={work.quiet || undefined}>
     {work.tasks.length > 1 && <p className="background-work-count" role="status">{copy.concurrent(work.tasks.length)}</p>}
     {work.tasks.map((task) => {
       const result = results[task.taskId]
+      const inspection = inspections[task.taskId]
       const age = backgroundTaskAge(task.observedAt, observedNow)
       const stopping = result?.status === 'sending'
       const requested = Boolean(task.stopState || stopping || result?.status === 'requested' || result?.status === 'unknown')
@@ -80,6 +91,19 @@ export function BackgroundWorkPanel({ runId, work, stopTask = (taskId) => window
               <div><dt>{copy.taskId}</dt><dd><code>{task.taskId}</code></dd></div>
               <div><dt>{copy.receipt}</dt><dd><time>{new Date(task.observedAt).toLocaleTimeString()}</time></dd></div>
             </dl>
+            {task.canInspect === true && <div className="background-work-inspect">
+              {!inspection && <Button size="sm" className="background-work-inspect-open"
+                aria-label={copy.inspectLabel(task.description)} onClick={() => { void inspect(task.taskId) }}>
+                {copy.inspect}
+              </Button>}
+              {inspection?.status === 'loading' && <p className="background-work-inspect-status" role="status">{copy.inspectLoading}</p>}
+              {inspection?.status === 'ok' && <>
+                <pre className="background-work-inspect-text" aria-label={copy.inspectLabel(task.description)}>{inspection.text}</pre>
+                {inspection.truncated && <p className="background-work-inspect-status" role="status">{copy.inspectTruncated}</p>}
+              </>}
+              {inspection && inspection.status !== 'ok' && inspection.status !== 'loading' &&
+                <p className="background-work-inspect-status" role="status">{inspection.message || copy.inspectUnavailable}</p>}
+            </div>}
           </details>
           {work.taskStop === 'available' && <Button size="sm" className="background-work-stop" disabled={!canStop}
             aria-label={copy.stopLabel(task.taskId)} onClick={() => { void stop(task.taskId) }}>
