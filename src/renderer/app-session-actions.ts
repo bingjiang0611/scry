@@ -4,9 +4,10 @@ import { actionErrorText } from './hooks/useAsyncAction'
 import { LOADING_COPY, SESSION_EMPTY_COPY, SESSION_SAVE_COPY } from './constants/copy'
 import { runStructuralTransition } from './structural-motion'
 import { browserStorage } from './browser-storage'
-import { persistSessionSelection, readStoredSessionSelection } from './session-restore'
+import { loadStoredConversation, persistSessionSelection, readStoredSessionSelection } from './session-restore'
 import { workspaceRunSession } from './workspace-drafts'
 import type { ProviderContext, SessionProviderId } from '@shared/provider'
+import type { ConversationSummary } from '@shared/conversation-api'
 import type { ProjectMeta, SessionMeta, SessionRef } from './env'
 import type { Turn } from './format'
 import type { AppView } from './app-types'
@@ -338,9 +339,19 @@ export function createSessionActions({
     )
   }
 
-  const restoreLastSelection = async (): Promise<void> => {
+  const restoreLastSelection = async (
+    pickConversation: (conversation: ConversationSummary) => boolean, isCurrent: () => boolean
+  ): Promise<'conversation' | void> => {
     const stored = readStoredSessionSelection(browserStorage())
     if (!stored) return
+    if (stored.conversationId) {
+      const conversation = await loadStoredConversation(stored, async id =>
+        (await window.scry.conversations.list(stored.cwd)).find(item => item.id === id) ?? null)
+      if (!isCurrent()) return
+      if (conversation) return pickConversation(conversation) ? 'conversation' : undefined
+      await pickRecent(stored.cwd)
+      return
+    }
     if (!stored.sessionId) {
       await pickRecent(stored.cwd)
       return

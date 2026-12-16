@@ -15,7 +15,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const entry = join(root, 'out/main/index.js')
 await access(entry)
 // Keep unix socket paths under macOS's 104-byte sun_path limit in default daemon mode.
-const temp = await realpath(await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'scry-restore-')))
+const temp = await realpath(await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'sq-')))
 
 async function exercise(window, workspace, agentPattern) {
   const assert = require('node:assert/strict')
@@ -118,11 +118,22 @@ async function exercise(window, workspace, agentPattern) {
   assert.ok(!transcriptBefore.includes(emptyState), `run did not leave the new-conversation page:\n${transcriptBefore}`)
   // 回合结束后必须先把这一轮记成恢复点，否则崩溃重载只能回到工作区。
   // 这里等的是被测行为本身（turn:done 落盘），不是渲染时序。
-  await waitFor(`() => Boolean(JSON.parse(localStorage.getItem('scry.session-selection.v1') || 'null')?.sessionId)`,
+  // 原生会话记 sessionId；统一会话记可选 conversationId。两条分支都要能恢复。
+  await waitFor(`() => { const stored = JSON.parse(localStorage.getItem('scry.session-selection.v1') || 'null'); return Boolean(stored?.sessionId || stored?.conversationId) }`,
     'restore point recorded after the turn', 180_000).catch(async (error) => {
     throw new Error(`${error.message}; stored selection: ${await storedSelection()}`)
   })
   const beforeCrash = await storedSelection()
+  const storedBeforeCrash = JSON.parse(beforeCrash)
+  // 统一会话的恢复点带可选 conversationId；原生会话继续用 sessionId。
+  const restoreConversationId = typeof storedBeforeCrash?.conversationId === 'string' && storedBeforeCrash.conversationId
+    ? storedBeforeCrash.conversationId : null
+  if (restoreConversationId) {
+    const liveConversationId = await contents.executeJavaScript(
+      `document.querySelector('.unified-conversation')?.dataset.conversationId ?? null`)
+    assert.equal(liveConversationId, restoreConversationId,
+      `restore point ${restoreConversationId} is not the open conversation ${liveConversationId}`)
+  }
   const activeRun = await contents.executeJavaScript('window.scry.activeRun()')
 
   const before = contents.getOSProcessId()
@@ -136,29 +147,56 @@ async function exercise(window, workspace, agentPattern) {
   // 重载后：工作区与“刚刚重启过”提示应回来，且同一轮对话的转写也要回来。
   await waitFor(`() => document.body.innerText.includes(${JSON.stringify('界面进程刚刚意外重启')})`,
     'restart notice after reload', 30_000)
-  const restored = await withTimeout(contents.executeJavaScript(`new Promise(resolve => {
+  // 助手回复只从 .chat-transcript .model-text 读：它不能命中用户原文，
+  // 否则证明读到的是被回显的提示词，不是恢复出来的独立回复。
+  const assistantText = () => contents.executeJavaScript(
+    `Array.from(document.querySelectorAll('.chat-transcript .model-text'), node => node.innerText).join(' ').trim()`)
+  const sameConversationId = restoreConversationId
+    ? await withTimeout(contents.executeJavaScript(`new Promise(resolve => {
+        const started = performance.now()
+        const check = () => {
+          if (document.querySelector('.unified-conversation')?.dataset.conversationId === ${JSON.stringify(restoreConversationId)}) return resolve(true)
+          if (performance.now() - started > 30_000) return resolve(false)
+          requestAnimationFrame(check)
+        }
+        check()
+      })`), 'conversation id restore', 35_000)
+    : null
+  const transcriptRestored = await withTimeout(contents.executeJavaScript(`new Promise(resolve => {
     const started = performance.now()
     const check = () => {
-      const text = document.querySelector('.chat-transcript')?.innerText ?? ''
-      if (text.includes(${JSON.stringify(marker)}) && !text.includes(${JSON.stringify(emptyState)})) return resolve(true)
+      const text = Array.from(document.querySelectorAll('.chat-transcript .model-text'), node => node.innerText).join(' ').trim()
+      if (text.includes(${JSON.stringify(marker)}) && !text.includes(${JSON.stringify(prompt)})) return resolve(true)
       if (performance.now() - started > 30_000) return resolve(false)
       requestAnimationFrame(check)
     }
     check()
-  })`), 'transcript restore', 35_000).then(async (restored) => {
-    const detail = {
-      restored,
-      storedBeforeCrash: beforeCrash,
-      transcriptBefore: transcriptBefore.slice(0, 400),
-      transcriptAfterReload: (await transcript()).slice(0, 400),
-      activeRun
-    }
-    if (!restored) {
-      console.error(`SESSION_RESTORE_SMOKE=failed transcript-missing ${JSON.stringify(detail)}`)
-      throw new Error(`After reload the conversation did not come back (stored selection: ${beforeCrash})`)
-    }
-    console.log(`SESSION_RESTORE_SMOKE=passed ${JSON.stringify(detail)}`)
-  })
+  })`), 'assistant reply restore', 35_000)
+  const transcriptAfterReload = await transcript()
+  const reply = await assistantText()
+  const reloadedSelection = JSON.parse((await storedSelection()) || 'null')
+  const branch = restoreConversationId ? 'unified-conversation' : 'native-session'
+  const restored = transcriptRestored === true && (branch === 'unified-conversation'
+    ? sameConversationId === true && reloadedSelection?.conversationId === restoreConversationId
+    : reloadedSelection?.sessionId === storedBeforeCrash?.sessionId &&
+      transcriptAfterReload.includes(marker) && !transcriptAfterReload.includes(emptyState))
+  const detail = {
+    restored, branch,
+    conversationId: restoreConversationId,
+    sameConversationId,
+    storedBeforeCrash: beforeCrash,
+    transcriptBefore: transcriptBefore.slice(0, 400),
+    transcriptAfterReload: transcriptAfterReload.slice(0, 400),
+    assistantAfterReload: reply.slice(0, 400),
+    assistantHasMarker: reply.includes(marker),
+    assistantHitsPrompt: reply.includes(prompt),
+    activeRun
+  }
+  if (!restored) {
+    console.error(`SESSION_RESTORE_SMOKE=failed ${branch} ${JSON.stringify(detail)}`)
+    throw new Error(`After reload the ${branch} conversation did not come back (stored selection: ${beforeCrash})`)
+  }
+  console.log(`SESSION_RESTORE_SMOKE=passed ${JSON.stringify(detail)}`)
   console.log(`stored selection after reload: ${await storedSelection()}`)
 }
 
@@ -190,7 +228,7 @@ try {
   `)
   await new Promise((resolve, reject) => {
     // HOME 必须保留真实值：Provider CLI 的登录态在用户主目录里，换成临时目录就不是真实轮次了。
-    const child = spawn(electron, [bootstrap, '--disable-gpu'], {
+    const child = spawn(electron, [bootstrap], {
       env: {
         ...process.env,
         TMPDIR: tmpdir(),

@@ -121,8 +121,7 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
   await wait(() => evaluate(`Boolean(document.querySelector(${json(rootSelector)}))`), 'workspace after reload')
   if (!await evaluate(`document.querySelector(${json(rootSelector)}).getAttribute('aria-expanded') === 'true'`)) await click(rootSelector)
   await wait(() => evaluate(`Boolean(document.querySelector(${json(originalEntry)}))`), 'logical entry after reload')
-  await click(originalEntry)
-  await wait(() => evaluate(`document.querySelector('.unified-conversation')?.dataset.conversationId === ${json(id)}`), 'draft restored after reload')
+  await wait(() => evaluate(`document.querySelector('.unified-conversation')?.dataset.conversationId === ${json(id)}`), 'draft restored automatically after reload')
   assert.equal(await evaluate(`document.querySelector('textarea[aria-label="描述任务"]').value`), 'desktop remote write one')
   assert.equal(inputs(fixture).length, 0, 'switching and reloading drafts must not send')
   await evaluate(`window.__unifiedLegacyFocus = []; window.scry.onFocusedRun(run => window.__unifiedLegacyFocus.push(run.runId))`)
@@ -214,11 +213,22 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
     }
   }
   await capture('preview')
-  const captureNarrow = async (name, selectors = ['.unified-conversation','.conversation-history-notice','.conversation-chat .composer','textarea[aria-label="描述任务"]','.conversation-chat .clibtn']) => {
+  const captureNarrow = async (name, selectors = ['.unified-conversation','.conversation-chat .chat-transcript','.conversation-chat .composer','textarea[aria-label="描述任务"]','.conversation-chat .clibtn']) => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 860, height: 800, deviceScaleFactor: 1, mobile: false })
     try {
       await capture(`${name}-narrow`)
-      const bounds = await evaluate(`${json(selectors)}.map(selector=>{const rect=document.querySelector(selector).getBoundingClientRect();return {selector,left:rect.left,right:rect.right,viewport:innerWidth}})`)
+      const bounds = await evaluate(`(() => {
+        const required = ${json(selectors)}.map(selector => {
+          const element = document.querySelector(selector)
+          if (!element) throw new Error('Missing narrow layout target: ' + selector)
+          return element
+        })
+        // History notices are rendered only for missing evidence or pending recovery.
+        return [...required, ...document.querySelectorAll('.conversation-history-notice')].map(element => {
+          const rect = element.getBoundingClientRect()
+          return { selector: element.className, left: rect.left, right: rect.right, viewport: innerWidth }
+        })
+      })()`)
       for (const rect of bounds) assert.ok(rect.left >= 0 && rect.right <= rect.viewport + 1,
         `desktop control clipped by an overflow-hidden ancestor: ${JSON.stringify(rect)}`)
     } finally { await cdp.send('Emulation.clearDeviceMetricsOverride') }
