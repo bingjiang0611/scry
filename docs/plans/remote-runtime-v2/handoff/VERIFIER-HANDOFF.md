@@ -17,7 +17,7 @@
 
 ## 2. 当前状态
 
-- main 在 `034faf7f7`，W33-B（#312）、W33-A（#313）、W33-D（#320）、W33-E（#317）、W33-C（#318）、W34（#319）、W35（#328）均已以 squash 方式合入，合并后 `main-import-boundary --strict` 实测 `reachable=192`。迁移已到 **V26**。
+- main 在 `c9ebe4be5`（桌面版本 `0.2.253`），W33–W35 及后续 #329–#348 均已合入。迁移仍在 **V26**。
 - 迁移号：V25 已随 W33-A 合入，V26 已随 W34 合入（`orch_handoff_cursor` 按会话绑定键重建）。下一个空号是 **V27**。
 - 内置 MCP：
   - daemon 只有一个端点 `scry_mcp`，别名 `scry_history`；
@@ -37,6 +37,8 @@
 | W33-C（#318） | OpenCode 进程开销优化（合并提交 `60bf277a8`）。定位根因为每进程重装 `@opencode-ai/plugin`（78–89 s）；方案二实现回环 `NO_PROXY`、模型缓存与插件安装目录共享、版本匹配离线读、空闲 15 s 回收 + 上限 3 且淘汰经 `releaseKeys` 撤销 adopt 凭据。第 2/3 会话首输出中位 3.48→4.39 s（1.26×，过门槛），RSS 增量 ≤110 MB。C1/C2/C4/C5/C6 pass；C3 因测试脚本未等 run 结算即调 `deleteSession` 触发 `active_session` 守卫（已如实记录）。报告 `reports/W33-C.md`，证据 `evidence-W33-C-de4e1619`（id 482043410） |
 | W34（#319） | `orch_handoff_cursor` 迁移 V26 按 `(provider, profile, cwd, native_session_id)` 绑定 + 方案 B 改写 ADR 014 与三入口共用 `classifyTurnDelivery()`、已接受未归档不阻断切 Provider 并在交接说明标明缺失（合并提交 `f697e2b1b`）。报告 `reports/W34.md`；真机已验 V26 建库，双 Profile 点击链路未在真机跑 |
 | W35（#328） | 新建本地会话首次发送统一经 `conversations.create` + `conversation:send` 走受管对话（含 `discardEmpty` 与 worktree 首轮准备），默认启用 `scry_artifact_publish` 与 Artifacts 面板；核验方补齐 `session-model-smoke.tsx` fixture 与新建受管会话每会话模型/力度记忆隔离后合入（合并提交 `034faf7f7`）。报告 `reports/W35.md`，证据 `evidence-W35-5b319aef` |
+| #329–#331 | Rotom 去掉源码写死哈希白名单改为包结构 + `>= 0.1.25` + 动态脚本哈希（`04bc43c9c`）；受管对话置顶/存档/重命名迁回侧栏行并去掉聊天区顶部工具栏（`6d6431264`）；清理退役 MCP 弹窗等 5 个零引用死文件共 1,311 行（`3f4f044e7`） |
+| #332–#348 | Pi 后台保活与原生续段归档（#333）、上游新 CLI 不再误标未验证（#334）、Codex 活跃轮次保活池（#337）、受管对话宿主队列与原生 steer（#338）、侧栏状态区分与流式 Markdown 稳态（#336/#342/#347）、会话切换等待与重启恢复/Qoder 兼容修复（#345，`c9ebe4be5`） |
 
 ## 3. 进行中与待发
 
