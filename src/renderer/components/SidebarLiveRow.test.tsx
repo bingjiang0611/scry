@@ -154,6 +154,15 @@ describe('session run row', () => {
 })
 
 describe('managed conversation run row', () => {
+  it('only shows the matching provider on a live card', () => {
+    const lastTurn = { runId: 'run-b', providerId: 'codex' } as const
+    expect(renderConversation({ lastTurn })).toContain('data-provider="codex"')
+    expect(renderConversation({ lastTurn, activeRunId: 'run-c' })).not.toContain('data-provider=')
+    const finished = { lastTurn, activeRunId: undefined, lastRunOutcome: 'completed' } as const
+    expect(renderConversation(finished, { unread: true })).toContain('data-provider="codex"')
+    expect(renderConversation(finished)).not.toContain('data-provider=')
+  })
+
   it('uses the same two-line treatment, turn count and disabled archive while running', () => {
     const html = renderConversation({}, { active: true, onArchive: async () => {}, onTogglePin: async () => {} })
     expect(html).toContain('data-live="true"')

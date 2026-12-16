@@ -10,6 +10,7 @@ import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { ConversationRenameMenu } from './SessionRename'
 import { Icon } from './primitives/Icon'
 import { SidebarRunEffects } from './SidebarRunEffects'
+import { ProviderGlyph } from './ProviderGlyph'
 
 export interface ConversationMenuTargetState {
   trigger: HTMLElement
@@ -82,6 +83,9 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   })
   const settle = useRunSettled({ presentation, runKey: conversation.turnCount, blocked })
   const { live } = settle
+  const { lastTurn, activeRunId } = conversation
+  const provider = live && (!activeRunId || activeRunId === lastTurn?.runId) ? lastTurn?.providerId : undefined
+  const unreadMark = unread && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />
   const statusText = conversationStatusText({
     deleting,
     deletionComplete: conversation.deletion?.status === 'complete',
@@ -124,11 +128,13 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
         <Icon name={pinned ? 'pin' : 'message'} />
         {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })} />}
         <span className="sb-sesstext" title={conversation.cwd}>{conversation.title}</span>
+        {live && unreadMark}
       </span>
       <span className="sb-session-meta">
-        {unread && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />}
+        {!live && unreadMark}
         {statusText && <span className="sb-run-state" data-run-state={presentation.state} role="status">{statusText}</span>}
         <span className="sb-run-hint">{copy.turns(conversation.turnCount)}</span>
+        {provider && <ProviderGlyph className="sb-provider" provider={provider} label={sessionCopy.providers[provider]} />}
       </span>
     </button>
     {(onTogglePin || onArchive || onRename) && <span className="sb-sess-acts">

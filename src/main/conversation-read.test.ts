@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readConversationPage } from './conversation-read'
+import { conversationSummary } from './conversation-summary'
 import { HISTORY_PAGE_BUDGET } from '../shared/session-history'
 import type { Conversation, DispatchedConversationTurn } from '../shared/conversation'
 import { visibleConversationTurns } from '../shared/conversation'
@@ -81,6 +82,18 @@ describe('D6/G7: unified conversation page budget', () => {
   })
 })
 describe('G6: a discarded turn leaves every reader', () => {
+  it('identifies the provider of the latest visible turn without guessing a missing binding', () => {
+    const conversation = conversationOf(2)
+    conversation.bindings.push({ id: 'other', providerId: 'pi', continuationKey: 'identity-b' })
+    conversation.turns[1].bindingId = 'other'
+    const latest = () => conversationSummary(conversation, new Set()).lastTurn
+    expect(latest()).toEqual({ runId: 'run-2', providerId: 'pi' })
+    conversation.turns[1].discardedAt = 50
+    expect(latest()).toEqual({ runId: 'run-1', providerId: 'codex' })
+    conversation.bindings.shift()
+    expect(latest()).toBeUndefined()
+  })
+
   // The defect this fixes: after 倒回对话 the turn stayed visible in the Mac list, the device pages and
   // the transcript archive, so the user saw a turn the Provider had already forgotten.
   it('drops a discarded turn from the page and keeps its neighbours', async () => {

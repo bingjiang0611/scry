@@ -118,6 +118,7 @@ export const SessionRow = memo(function SessionRow({
             sessionId: session.externalSessionId ?? session.sessionId
           })} />}
           <span className="sb-sesstext">{session.preview || copy.noPreview}</span>
+          {live && unreadMark}
         </span>
         <span className="sb-session-meta">
           {live ? <>
@@ -127,7 +128,6 @@ export const SessionRow = memo(function SessionRow({
             {presentation.hint && <span className="sb-run-hint">{presentation.hint}</span>}
             {showProjectName && projectName && <CutText text={projectName} mode="middle" className="sb-sess-proj" tooltip={false} />}
             {saveOrTime}
-            {unreadMark}
             {provider}
           </> : <>
             {presentation.outcome && <span className="sb-run-outcome" data-run-state={presentation.state} title={presentation.outcome}>

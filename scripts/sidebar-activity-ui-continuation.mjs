@@ -143,16 +143,24 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   const replay = await read(`(() => {
     const wrapper = window.activityRow.closest('.sb-sess-row')
     const done = wrapper.querySelector('.sb-run-done')
+    const title = wrapper.querySelector('.sb-sesstext').getBoundingClientRect()
+    const unread = wrapper.querySelector('.sb-unread')?.getBoundingClientRect()
+    const badge = done && getComputedStyle(done)
     const probe = document.createElement('span')
     probe.style.color = 'var(--ok)'
     document.body.append(probe)
     const ok = getComputedStyle(probe).color
     probe.remove()
     return { settled: wrapper.dataset.settled, done: Boolean(done), doneColor: done ? getComputedStyle(done).color : null, ok,
+      orb: badge?.borderRadius === '50%' && badge.backgroundImage !== 'none' && badge.boxShadow !== 'none',
+      card: getComputedStyle(window.activityRow).backgroundImage !== 'none',
+      unreadByTitle: unread && unread.width > 0 && unread.left >= title.right && unread.top >= title.top && unread.bottom <= title.bottom,
       label: wrapper.querySelector('.sb-run-state')?.textContent,
       height: window.activityRow.offsetHeight,
       runAnimations: wrapper.getAnimations({ subtree: true }).map(animation => animation.animationName).filter(name => name?.startsWith('sb-run-')) }
   })()`)
+  check(replay.orb && replay.card && replay.unreadByTitle,
+    `Unread completion lost its orb, card surface or title marker: ${JSON.stringify(replay)}`)
   check(replay.settled !== 'true' && replay.done && replay.doneColor === replay.ok && replay.label === '已完成' && replay.height === 56 && replay.runAnimations.length === 0,
     `Unread completed row should mount with a static green check, no settlement animation and both lines: ${JSON.stringify(replay)}`)
   // Read the remounted completion before the reduced-motion round-trip. Real Electron kept it

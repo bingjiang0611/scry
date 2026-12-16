@@ -51,6 +51,7 @@ export interface ConversationSummary {
   title: string
   revision: number
   turnCount: number
+  lastTurn?: { runId: string; providerId: ProviderId }
   pinnedAt?: number
   archivedAt?: number
   deletion?: Conversation['deletion']

@@ -11,9 +11,9 @@
     'main'
     'meta';
   align-content: center;
-  gap: 2px;
+  gap: 4px;
   overflow: hidden;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
 }
 
 /* Adjacent live rows keep a 2px seam without shrinking the 56px row. */
@@ -24,13 +24,13 @@
 /* A background run keeps the orb in the left gutter; the selected row uses the
    full width and lets the title start at the row inset. */
 :root .sidebar .sb-sess-row[data-live='true'][data-run-state='running']:not([data-active='true']) .sb-sess {
-  padding-left: 36px;
+  padding-left: 40px;
 }
 
 /* The settled check lives on the left, before the title; reserving its gutter up
    front keeps the title from jumping when the mark lands. */
 :root .sidebar .sb-sess-row[data-live='true'][data-run-state='completed'] .sb-sess {
-  padding-left: 36px;
+  padding-left: 40px;
 }
 
 :root .sidebar .sb-sess-row[data-live='true'] .sb-session-main,
@@ -54,6 +54,7 @@
 
 :root .sidebar .sb-sess-row[data-live='true'] .sb-session-meta {
   grid-area: meta;
+  padding-right: 0;
   align-self: center;
   min-width: 0;
   gap: 4px;
@@ -124,13 +125,7 @@
   white-space: nowrap;
 }
 
-.sb-run-state[data-run-state='running'] { color: var(--accent); }
-
-/* The selected run's dust field is close to the accent tone; a little --fg in
-   the state line keeps it readable without losing the run's color. */
-:root .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-run-state[data-run-state='running'] {
-  color: color-mix(in srgb, var(--accent) 80%, var(--fg));
-}
+.sb-run-state[data-run-state='running'] { color: var(--run-tone); }
 .sb-run-state[data-run-state='waiting'] { color: var(--warn); }
 .sb-run-state[data-run-state='completed'] { color: var(--ok); }
 .sb-run-state[data-run-state='failed'],
@@ -166,136 +161,155 @@
   font-size: var(--text-2xs);
 }
 
-/* A running row is a quiet glass surface; only the selected run gets the stronger
-   highlight, so the list still has one live peak instead of a wall of cards. */
-:root .sidebar .sb-sess-row[data-live='true'][data-run-state='running'] .sb-sess {
+/* Live cards use a single rim. Keep the compact row's selection stripe out of the glass. */
+.sb-sess-row[data-live='true'] {
+  --run-sky: color-mix(in srgb, color-mix(in oklch, var(--accent) 62%, var(--ok)) 55%, var(--accent));
+  --run-tone: color-mix(in srgb, var(--run-sky) 58%, var(--fg));
+  --run-ink: var(--bg);
+}
+
+:root[data-theme='light'] .sb-sess-row[data-live='true'] {
+  --run-ink: var(--fg);
+  --run-tone: color-mix(in srgb, var(--run-sky) 60%, var(--fg));
+}
+
+:root .sidebar .sb-sess-row[data-live='true']:is([data-run-state='running'], [data-run-state='completed']) .sb-sess {
+  --tint: var(--run-sky);
+  --rim: color-mix(in srgb, var(--fg) 12%, transparent);
+  --glass: var(--surface-muted);
+  border: 0;
   background:
-    linear-gradient(112deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 88%),
-    var(--surface-subtle);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+    linear-gradient(112deg, color-mix(in srgb, var(--tint) 14%, transparent), transparent 120%),
+    var(--glass);
+  box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px 5px var(--surface-faint);
 }
 
-:root .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-sess {
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-  background:
-    linear-gradient(112deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent 88%),
-    color-mix(in srgb, var(--panel2) 88%, var(--bg));
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent),
-    inset 0 1px 5px var(--surface-hover);
+:root .sidebar .sb-sess-row[data-live='true'][data-run-state='completed'] .sb-sess {
+  --tint: color-mix(in srgb, var(--ok) 42%, var(--accent));
 }
 
-:root[data-theme='light'] .sidebar .sb-sess-row[data-live='true'][data-run-state='running'] .sb-sess {
-  background:
-    linear-gradient(112deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 88%),
-    var(--surface-faint);
+:root .sidebar .sb-sess-row[data-live='true'][data-run-state='running'][data-active='true'] .sb-sess {
+  --glass: var(--bg);
+  --rim: color-mix(in srgb, var(--run-tone) 38%, transparent);
+  --tint: color-mix(in srgb, var(--run-sky) 60%, var(--bg));
 }
 
-:root[data-theme='light'] .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-sess {
-  background:
-    linear-gradient(112deg, color-mix(in srgb, var(--accent) 14%, transparent), transparent 88%),
-    var(--panel);
+:root .sidebar .sb-sess-row[data-live='true'][data-run-state='completed'][data-active='true'] .sb-sess {
+  --glass: var(--surface-raised);
+  --rim: color-mix(in srgb, var(--accent) 46%, transparent);
 }
 
-/* The selected run's second line keeps enough contrast on its brighter surface. */
-:root .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-session-meta,
-:root .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-run-hint {
-  color: color-mix(in srgb, var(--fg) 28%, var(--dim2));
+:root .sidebar .sb-sess-row[data-live='true']:not([data-active='true']):is(:hover, :focus-within) .sb-sess {
+  --glass: var(--surface-hover);
+  --rim: color-mix(in srgb, var(--fg) 24%, transparent);
 }
 
-/* Stardust: layered dots fade toward the middle; text stays above the field. */
+:root .sidebar .sb-sess-row[data-live='true'] .sb-sesstext {
+  flex: 0 1 auto;
+  color: var(--fg);
+}
+
+:root .sidebar .sb-sess-row[data-live='true'][data-active='true'] .sb-sesstext {
+  font-weight: var(--weight-semibold);
+}
+
+.sb-sess-row[data-live='true'] .sb-act:not(.on, :disabled, :hover) {
+  color: color-mix(in srgb, var(--fg) 64%, var(--dim2));
+}
+
+:root .sidebar .sb-sess-row[data-live='true'] .sb-unread {
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  box-shadow: none;
+}
+
+.sb-sess-row[data-live='true'] .sb-run-hint {
+  color: var(--dim);
+}
+
+.sb-sess-row[data-live='true'] .sb-run-state + .sb-run-hint::before {
+  content: '·';
+  margin-right: 4px;
+  color: var(--dim2);
+}
+
+/* Two offset passes of the same grain drift independently under the text. */
 .sb-run-fx {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 0;
-  width: 52%;
-  overflow: hidden;
-  color: var(--accent);
-  pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, var(--bg) 0 34%, transparent 100%);
-  mask-image: linear-gradient(90deg, var(--bg) 0 34%, transparent 100%);
-}
-
-.sb-run-fx::before {
-  content: '';
-  position: absolute;
   inset: 0;
-  background: linear-gradient(100deg, color-mix(in srgb, currentColor 13%, transparent), transparent 78%);
+  overflow: hidden;
+  color: var(--run-tone);
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, var(--bg) 0 32%, transparent 68%);
 }
 
 .sb-run-dust {
   position: absolute;
-  inset: -60% 0;
-  background-image:
-    radial-gradient(circle, color-mix(in srgb, currentColor 96%, transparent) 0 .35px, transparent .7px),
-    radial-gradient(circle, color-mix(in srgb, currentColor 70%, transparent) 0 .5px, transparent .95px),
-    radial-gradient(circle, color-mix(in srgb, currentColor 88%, transparent) 0 .4px, transparent .8px),
-    radial-gradient(circle, color-mix(in srgb, currentColor 54%, transparent) 0 .45px, transparent .9px),
-    radial-gradient(circle, color-mix(in srgb, currentColor 82%, transparent) 0 .55px, transparent 1px),
-    radial-gradient(circle, color-mix(in srgb, currentColor 44%, transparent) 0 .4px, transparent .8px);
-  background-size: 4px 7px, 6px 9px, 9px 5px, 11px 13px, 13px 17px, 17px 11px;
-  background-position: 0 0, 2px 3px, 5px 1px, 7px 6px, 3px 9px, 11px 4px;
+  inset: -16% 32% -16% -8%;
+  background-image: linear-gradient(110deg, var(--run-sky), currentColor);
+  mask-image: var(--run-grain, linear-gradient(transparent, transparent));
+  mask-size: 100% 100%;
   opacity: .66;
-  animation: sb-run-dust-drift 7s var(--ease-out) infinite alternate;
+  animation: sb-run-dust-drift 4.8s ease-in-out infinite alternate;
 }
 
 .sb-run-dust-fine {
-  background-size: 5px 3px, 7px 11px, 10px 6px, 14px 9px, 19px 7px, 23px 15px;
-  background-position: 1px 2px, 4px 7px, 8px 3px, 2px 10px, 9px 1px, 6px 12px;
-  opacity: .48;
-  animation-duration: 4.6s;
+  inset: -24% 24% -24% -12%;
+  opacity: .4;
+  animation-duration: 3.2s;
+  animation-direction: alternate-reverse;
 }
 
-/* The orb: highlight, rim and two travelling waves, about the size of the gutter. */
-.sb-run-orb {
+.sb-run-orb,
+.sb-run-done {
+  --glow: color-mix(in srgb, var(--run-sky) 74%, var(--accent-fg));
   position: absolute;
   left: 8px;
   top: 50%;
-  z-index: 1;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   translate: 0 -50%;
-  overflow: hidden;
   color: var(--accent);
   pointer-events: none;
   border-radius: 50%;
   corner-shape: round;
   background:
-    radial-gradient(circle at 36% 30%, color-mix(in srgb, var(--fg) 42%, transparent), transparent 42%),
-    radial-gradient(ellipse at 50% 150%, currentColor, transparent 64%),
-    radial-gradient(ellipse at 37% -18%, color-mix(in srgb, currentColor 55%, transparent), transparent 62%),
-    radial-gradient(circle, var(--bg) 0 48%, color-mix(in srgb, currentColor 22%, var(--bg)) 66%, currentColor 88%);
+    radial-gradient(ellipse 50% 32% at 50% 52%, color-mix(in srgb, var(--glow) 58%, transparent), transparent),
+    radial-gradient(ellipse at 50% 150%, var(--glow), transparent 62%),
+    radial-gradient(ellipse at 37% -20%, color-mix(in srgb, var(--glow) 52%, transparent), transparent 60%),
+    radial-gradient(circle, var(--run-ink), color-mix(in srgb, currentColor 26%, var(--run-ink)) 64%, var(--glow) 86%);
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, currentColor 62%, transparent),
-    0 0 11px color-mix(in srgb, currentColor 26%, transparent);
+    inset 0 0 0 .5px var(--glow),
+    inset 0 -1px 4px color-mix(in srgb, var(--accent-fg) 16%, transparent),
+    0 0 8px color-mix(in srgb, var(--glow) 16%, transparent);
+}
+
+.sb-run-orb {
+  overflow: hidden;
 }
 
 .sb-run-wave {
   position: absolute;
-  top: -2px;
-  left: -2px;
-  width: 24px;
+  top: -1px;
+  left: -9px;
+  width: 40px;
   height: 24px;
-  color: color-mix(in srgb, var(--accent) 80%, var(--fg));
+  color: var(--accent-fg);
+  filter: drop-shadow(0 0 1px var(--glow)) drop-shadow(0 0 2px var(--glow));
   animation: sb-run-wave-drift 2.6s var(--ease-out) infinite alternate;
 }
 
-/* Explicit completion: one glow expands from the middle and a green check settles
-   in the left gutter, clear of the action rail. */
+.sb-run-wave path:first-child {
+  stroke: var(--glow);
+  filter: blur(1.5px);
+}
+
 .sb-run-done {
-  position: absolute;
-  left: 9px;
-  top: 50%;
-  z-index: 1;
-  width: 18px;
-  height: 18px;
-  translate: 0 -50%;
+  --glow: color-mix(in srgb, var(--ok) 78%, var(--accent-fg));
   display: grid;
   place-items: center;
   color: var(--ok);
-  pointer-events: none;
 }
 
 .sb-run-done::before {
@@ -309,6 +323,9 @@
 }
 
 .sb-run-done .ico {
+  color: var(--accent-fg);
+  filter: drop-shadow(0 0 2px var(--ok));
+  stroke-width: 2.2;
   width: 16px;
   height: 16px;
 }
@@ -323,7 +340,7 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: radial-gradient(60% 140% at 50% 50%, color-mix(in srgb, var(--ok) 22%, transparent), transparent 72%);
   pointer-events: none;
   transform-origin: center;
@@ -362,13 +379,13 @@
 }
 
 @keyframes sb-run-dust-drift {
-  from { transform: translate3d(-2%, -4px, 0); }
-  to { transform: translate3d(2%, 6px, 0); }
+  from { transform: translate3d(-5%, -6px, 0); }
+  to { transform: translate3d(5%, 6px, 0); }
 }
 
 @keyframes sb-run-wave-drift {
-  from { transform: translateX(-3px); }
-  to { transform: translateX(3px); }
+  from { transform: translateX(-7px); }
+  to { transform: translateX(7px); }
 }
 
 @keyframes sb-run-glow {
@@ -390,8 +407,7 @@
 }
 
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-  .sb-run-dust,
-  .sb-run-fx::before { display: none; }
+  .sb-run-fx { display: none; }
   .sb-run-wave,
   .sb-run-orb,
   .sb-sess-row[data-settled='true'] .sb-run-done::before,
