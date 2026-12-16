@@ -152,7 +152,7 @@ export async function exerciseChatPreviewDom() {
   // 这些行为只能在实际 DOM 里验证，静态标记看不出焦点去哪了。
   const agentPicker = document.querySelector('#agent-picker-fixture')
   const agentTrigger = agentPicker.querySelector('.clibtn')
-  const agentMenu = () => agentPicker.querySelector('.climenu')
+  const agentMenu = () => document.getElementById(agentTrigger.getAttribute('aria-controls'))
   agentTrigger.focus()
   agentTrigger.click()
   await waitFor(() => agentMenu()?.getAttribute('role') === 'listbox' && agentMenu().contains(document.activeElement))

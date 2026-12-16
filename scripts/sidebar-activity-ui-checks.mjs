@@ -133,8 +133,10 @@ export async function exerciseSidebarActivity(contents, screenshotPrefix) {
   check(await read(`(() => {
     const live = document.querySelector('.sb-sess-row[data-live="true"] .sb-sess');
     const history = document.querySelector('.sb-sess-row:not([data-live="true"]) .sb-sess');
-    return live?.getBoundingClientRect().height === 56 && history?.getBoundingClientRect().height === 36 &&
-      document.querySelector('.sb-proj-head').getBoundingClientRect().height === 32;
+    // Layout heights are integers; a rect also carries compositor transforms and subpixel
+    // mapping, so a settling row could read 56.0000152 and fail an exact comparison.
+    return live?.offsetHeight === 56 && history?.offsetHeight === 36 &&
+      document.querySelector('.sb-proj-head').offsetHeight === 32;
   })()`), 'Live and history rows do not use the refined rhythm')
   if (screenshotPrefix) require('node:fs').writeFileSync(`${screenshotPrefix}-projects.png`, (await contents.capturePage({ x: 0, y: 0, width: 280, height: 650 })).toPNG())
   const projectTypography = await read(`(() => {
