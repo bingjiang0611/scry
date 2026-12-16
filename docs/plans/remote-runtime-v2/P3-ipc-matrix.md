@@ -2,8 +2,8 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：218 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 80，split 8，forward 23，new-op 107
+- 生产特权 IPC channel：219 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 80，split 8，forward 23，new-op 108
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 19 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
@@ -54,6 +54,7 @@
 | `agent:handoffCursor` | new-op | `handoffCursor:handoffCursor` | navigation | — | F 增量交接：已同步到的轮次在宿主，App 只在换 Provider 时读它 |
 | `agent:hostQueue` | new-op | `hostQueue:hostQueue` | navigation | — | D1 队列在宿主：App 读宿主持有的队列，而不是自己重建 |
 | `agent:importBillingFixture` | new-op | `billing:importBillingFixture` | analytics | — | 计费账本在 daemon 持有的 scry.db 里 |
+| `agent:inspectBackgroundTask` | new-op | `runControl:inspectBackgroundTask` | controls | — | run 登记表在 daemon |
 | `agent:invalidateProviderContext` | new-op | `providerContext:invalidateProviderContext` | providers | — | Provider 运行时在 daemon |
 | `agent:listArchivedSessions` | new-op | `sessionStore:listArchivedSessions` | navigation | — | 会话账本在 daemon |
 | `agent:listCommands` | new-op | `providerCommands:listCommands` | providers | — | 设备 op commands 丢掉 CapabilityEnvelope（unavailable 会变成空列表）；本机要完整 envelope |

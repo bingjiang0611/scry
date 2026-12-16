@@ -362,6 +362,13 @@
       "why": "既有 stop"
     },
     {
+      "channel": "agent:inspectBackgroundTask",
+      "route": "new-op",
+      "op": "runControl",
+      "method": "inspectBackgroundTask",
+      "path": "controls"
+    },
+    {
       "channel": "agent:stopBackgroundTask",
       "route": "new-op",
       "op": "runControl",

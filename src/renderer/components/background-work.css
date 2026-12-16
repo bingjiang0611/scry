@@ -117,7 +117,7 @@
 .background-work-evidence time { font-family: var(--font-mono); font-size: inherit; }
 .background-work-inspect {
   margin-top: 8px;
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--border);
 }
 .background-work-inspect-open { margin-top: 2px; }
@@ -131,7 +131,7 @@
   max-height: 320px;
   overflow: auto;
   margin: 8px 0 0;
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-xs);
   background: var(--panel);
