@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { runSpecialFixtures, withFixtureMedia } from './session-capability-special-fixtures.mjs'
-import { exerciseSidebarActivity } from './sidebar-activity-ui-checks.mjs'
+import { sampleRunParticles } from './sidebar-activity-ui-checks.mjs'
 
 class FixtureWindow {
   static windows: FixtureWindow[] = []
@@ -31,6 +31,7 @@ function fixture(flags: Record<string, boolean>) {
       structure: 'async () => ({ checked: true })',
       sidebar: 'async () => ({ continuation: exerciseSidebarActivityContinuation() })',
       sidebarContinuation: '() => "continued"',
+      sampleRunParticles: 'async () => ({})',
       sidebarUnread: 'async () => ({ checked: true })',
       motion: 'async () => ({ checked: true })',
       lists: 'async (_contents, _win, screenshot, pointer, campaign, structure) => ({ screenshot, pointer, campaign, structure: structure() })',
@@ -47,38 +48,58 @@ describe('special UI fixture campaign ownership', () => {
   it('uses an acknowledged offscreen surface for the sidebar pixel samples', () => {
     const runner = readFileSync(new URL('./session-capability-ui-smoke.mjs', import.meta.url), 'utf8')
     expect(runner).toContain('const offscreen = overlaysOnly || listsOnly || loadingOnly || sidebarActivityOnly')
-    const exercise = exerciseSidebarActivity.toString()
-    const samples = exercise.slice(exercise.indexOf('for (const time of [1100, 2100])'))
-    expect(samples).toMatch(/contents\.on\('paint'[\s\S]*?contents\.invalidate\(\)[\s\S]*?contents\.off\('paint'/)
-    expect(samples).not.toContain('contents.capturePage(rect)')
+    const samples = sampleRunParticles.toString()
+    expect(samples).toMatch(/contents\.on\(['"]paint['"][\s\S]*?contents\.invalidate\(\)[\s\S]*?contents\.off\(['"]paint['"]/)
+    expect(samples).not.toContain('capturePage')
   })
 
   it('ignores queued frames and copies acknowledged pixels before their buffer is reused', async () => {
-    const source = exerciseSidebarActivity.toString()
-    const start = source.indexOf('const color = [')
-    const cleanup = "contents.off('paint', onPaint)\n      }"
-    const end = source.indexOf(cleanup, start) + cleanup.length
-    expect(start).toBeGreaterThan(0)
-    expect(end).toBeGreaterThan(start)
-    const capture = new Function('contents', 'read', 'time', 'theme', 'rect', 'sweepImages', 'sweepFrames', `return (async () => { ${source.slice(start, end)} })()`)
-    const borrowed = Buffer.from([80, 90, 100, 255])
-    const image = { toBitmap: () => borrowed }
-    const staleCrop = vi.fn(() => { throw new Error('A queued frame was accepted as the sample') })
-    const frame = (marker: number[], crop: () => typeof image) => ({
-      crop: (rect: { width: number }) => rect.width === 1 ? { toBitmap: () => Buffer.from(marker) } : crop()
-    })
+    const fence = { marker: Buffer.from([0, 0, 0, 255]) }
+    const buffers = [Buffer.alloc(400, 100), Buffer.alloc(400, 100)]
+    for (let index = 0; index < 40; index++) {
+      buffers[0].set([10, 20, 30, 255], index * 4)
+      buffers[1].set([70, 90, 110, 255], index * 4)
+    }
+    let fullCrops = 0
+    const sampleTimes: number[] = []
+    const imageFor = (buffer: Buffer) => {
+      fullCrops++
+      return { getSize: () => ({ width: 10, height: 10 }), toBitmap: vi.fn(() => buffer) }
+    }
+    const queuedCrop = vi.fn(() => { throw new Error('A queued frame was accepted as the sample') })
+    const queued = { crop: (rect: { width: number }) => rect.width === 1 ? { toBitmap: () => Buffer.from([0, 0, 0, 255]) } : queuedCrop() }
+    let nextBuffer = 0
     const contents = Object.assign(new EventEmitter(), {
+      capturePage: vi.fn(),
       invalidate: () => {
-        contents.emit('paint', {}, {}, frame([0, 0, 0, 255], staleCrop))
-        contents.emit('paint', {}, {}, frame([43, 29, 17, 255], () => image))
-        borrowed.fill(0)
+        contents.emit('paint', {}, {}, queued)
+        const buffer = buffers[nextBuffer++]
+        contents.emit('paint', {}, {}, {
+          crop: (rect: { width: number }) => rect.width === 1 ? { toBitmap: () => fence.marker } : imageFor(buffer)
+        })
+        buffer.fill(0)
       }
     })
-    const bitmaps: Buffer[] = []
-    await capture(contents, vi.fn().mockResolvedValue(undefined), 1100, 'dark', { width: 178 }, bitmaps, [])
-    expect(staleCrop).not.toHaveBeenCalled()
-    expect(bitmaps).toEqual([Buffer.from([80, 90, 100, 255])])
+    const read = vi.fn(async (expression: string) => {
+      if (expression.includes('#sidebar-paint-fence')) {
+        const channels = expression.match(/rgb\((\d+),(\d+),(\d+)\)/)
+        if (channels) fence.marker = Buffer.from([Number(channels[3]), Number(channels[2]), Number(channels[1]), 255])
+        return undefined
+      }
+      if (expression.includes('animation.currentTime = duration *')) {
+        sampleTimes.push(1200 * Number(expression.match(/duration \* ([\d.]+)/)?.[1]))
+        return 1200
+      }
+      return { x: 0, y: 0, width: 10, height: 10, textRects: [] }
+    })
+    const check = (value: boolean, message: string) => { if (!value) throw new Error(message) }
+    await expect(sampleRunParticles({ theme: 'dark', title: 'Long', rowSelector: '.row', check, read, contents })).resolves.toEqual({ visiblePixels: 40, maxDelta: 80 })
+    expect(queuedCrop).not.toHaveBeenCalled()
+    expect(contents.capturePage).not.toHaveBeenCalled()
     expect(contents.listenerCount('paint')).toBe(0)
+    expect(fullCrops).toBe(2)
+    expect(buffers.every(buffer => buffer.equals(Buffer.alloc(400)))).toBe(true)
+    expect(sampleTimes).toEqual([0, 600])
   })
 
   it('continues the default campaign after motion without destroying its main window', async () => {

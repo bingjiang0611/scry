@@ -1,0 +1,406 @@
+/* Live run rows: the title keeps the first line, the real state and the metadata
+   share the second. Geometry is scoped to observed runs, so history stays one 36px
+   line and no row reserves a second line for a state it does not have. */
+:root .sidebar .sb-sess-row[data-live='true'] .sb-sess {
+  height: 56px;
+  min-height: 56px;
+  padding: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 20px 16px;
+  grid-template-areas:
+    'main'
+    'meta';
+  align-content: center;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+}
+
+/* Adjacent live rows keep a 2px seam without shrinking the 56px row. */
+:root .sidebar .sb-sess-row[data-live='true'] {
+  margin-bottom: 2px;
+}
+
+/* A background run keeps the orb in the left gutter; the selected row uses the
+   full width and lets the title start at the row inset. */
+:root .sidebar .sb-sess-row[data-live='true'][data-run-state='running']:not([data-active='true']) .sb-sess {
+  padding-left: 36px;
+}
+
+/* The settled check lives on the left, before the title; reserving its gutter up
+   front keeps the title from jumping when the mark lands. */
+:root .sidebar .sb-sess-row[data-live='true'][data-run-state='completed'] .sb-sess {
+  padding-left: 36px;
+}
+
+:root .sidebar .sb-sess-row[data-live='true'] .sb-session-main,
+:root .sidebar .sb-sess-row[data-live='true'] .sb-session-meta {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+}
+
+:root .sidebar .sb-sess-row[data-live='true'] .sb-session-main {
+  grid-area: main;
+  align-self: center;
+  gap: 4px;
+}
+
+/* The message/pin glyph is useful context on a history line; a live title needs
+   that width for the session name. */
+:root .sidebar .sb-sess-row[data-live='true'] .sb-session-main > .ico {
+  display: none;
+}
+
+:root .sidebar .sb-sess-row[data-live='true'] .sb-session-meta {
+  grid-area: meta;
+  align-self: center;
+  min-width: 0;
+  gap: 4px;
+  overflow: hidden;
+  font-size: var(--text-xs);
+}
+
+/* Time and provider sit at the right edge of the state line. */
+:root .sidebar .sb-sess-row[data-live='true'] .sb-session-meta .sb-sesstime {
+  margin-left: auto;
+}
+
+/* History rows size the meta column to its content instead of reserving half the
+   row. A short "2 轮" gives the title the rest; long metadata still caps at half. */
+:root .sidebar .sb-sess-row:not([data-live='true']):not(.sb-remote-proj *) .sb-sess {
+  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+}
+
+/* Local history keeps the activity row's 8px title inset and tight gap. Remote
+   rows keep their own geometry. */
+:root .sidebar .sb-proj:not(.sb-remote-proj) .sb-sess-row:not([data-live='true']) .sb-sess {
+  padding-left: 8px;
+}
+:root .sidebar .sb-proj:not(.sb-remote-proj) .sb-sess-row:not([data-live='true']) .sb-session-main {
+  gap: 4px;
+}
+
+/* Activity rows hide meta from the single line. A live row's second line is the
+   evidence, so meta and provider return; the message glyph stays visually hidden. */
+:root .sidebar .sb-activity .sb-sess-row[data-live='true'] .sb-session-meta {
+  position: static;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  overflow: hidden;
+  clip-path: none;
+  white-space: nowrap;
+}
+
+:root .sidebar .sb-activity .sb-sess-row[data-live='true'] .sb-provider {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: hidden;
+  clip-path: none;
+  white-space: nowrap;
+}
+
+/* The brand mark is an icon, not free text: keep the project-view scale instead
+   of letting the auto width stretch the SVG across the title. */
+:root .sidebar .sb-activity .sb-sess-row[data-live='true'] .provider-glyph.sb-provider {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+/* The old right-edge status mark is a sibling of the row. A live row states the
+   same thing on its second line, so the mark would only collide with the actions. */
+:root .sidebar .sb-sess-row[data-live='true'] + .sb-activity-status {
+  display: none;
+}
+
+/* The state line speaks with the run's tone; the title stays the reading peak. */
+.sb-run-state {
+  flex: none;
+  color: var(--dim2);
+  font: var(--weight-medium) var(--text-sm)/1.2 var(--font-ui);
+  white-space: nowrap;
+}
+
+.sb-run-state[data-run-state='running'] { color: var(--accent); }
+
+/* The selected run's dust field is close to the accent tone; a little --fg in
+   the state line keeps it readable without losing the run's color. */
+:root .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-run-state[data-run-state='running'] {
+  color: color-mix(in srgb, var(--accent) 80%, var(--fg));
+}
+.sb-run-state[data-run-state='waiting'] { color: var(--warn); }
+.sb-run-state[data-run-state='completed'] { color: var(--ok); }
+.sb-run-state[data-run-state='failed'],
+.sb-run-state[data-run-state='cancelled'],
+.sb-run-state[data-run-state='interrupted'] { color: var(--bad); }
+
+.sb-run-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dim2);
+  font: var(--weight-regular) var(--text-sm)/1.2 var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-run-outcome {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--bad);
+}
+
+.sb-run-outcome .ico {
+  width: 10px;
+  height: 10px;
+}
+
+:root .sidebar .sb-sess-row[data-live='true'] .sb-session-meta .sb-provider {
+  flex: none;
+  margin-left: 2px;
+  font-size: var(--text-2xs);
+}
+
+/* A running row is a quiet glass surface; only the selected run gets the stronger
+   highlight, so the list still has one live peak instead of a wall of cards. */
+:root .sidebar .sb-sess-row[data-live='true'][data-run-state='running'] .sb-sess {
+  background:
+    linear-gradient(112deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 88%),
+    var(--surface-subtle);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+:root .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-sess {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background:
+    linear-gradient(112deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent 88%),
+    color-mix(in srgb, var(--panel2) 88%, var(--bg));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent),
+    inset 0 1px 5px var(--surface-hover);
+}
+
+:root[data-theme='light'] .sidebar .sb-sess-row[data-live='true'][data-run-state='running'] .sb-sess {
+  background:
+    linear-gradient(112deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 88%),
+    var(--surface-faint);
+}
+
+:root[data-theme='light'] .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-sess {
+  background:
+    linear-gradient(112deg, color-mix(in srgb, var(--accent) 14%, transparent), transparent 88%),
+    var(--panel);
+}
+
+/* The selected run's second line keeps enough contrast on its brighter surface. */
+:root .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-session-meta,
+:root .sidebar .sb-sess-row[data-live='true'][data-active='true'][data-run-state='running'] .sb-run-hint {
+  color: color-mix(in srgb, var(--fg) 28%, var(--dim2));
+}
+
+/* Stardust: layered dots fade toward the middle; text stays above the field. */
+.sb-run-fx {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  width: 52%;
+  overflow: hidden;
+  color: var(--accent);
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, var(--bg) 0 34%, transparent 100%);
+  mask-image: linear-gradient(90deg, var(--bg) 0 34%, transparent 100%);
+}
+
+.sb-run-fx::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, color-mix(in srgb, currentColor 13%, transparent), transparent 78%);
+}
+
+.sb-run-dust {
+  position: absolute;
+  inset: -60% 0;
+  background-image:
+    radial-gradient(circle, color-mix(in srgb, currentColor 96%, transparent) 0 .35px, transparent .7px),
+    radial-gradient(circle, color-mix(in srgb, currentColor 70%, transparent) 0 .5px, transparent .95px),
+    radial-gradient(circle, color-mix(in srgb, currentColor 88%, transparent) 0 .4px, transparent .8px),
+    radial-gradient(circle, color-mix(in srgb, currentColor 54%, transparent) 0 .45px, transparent .9px),
+    radial-gradient(circle, color-mix(in srgb, currentColor 82%, transparent) 0 .55px, transparent 1px),
+    radial-gradient(circle, color-mix(in srgb, currentColor 44%, transparent) 0 .4px, transparent .8px);
+  background-size: 4px 7px, 6px 9px, 9px 5px, 11px 13px, 13px 17px, 17px 11px;
+  background-position: 0 0, 2px 3px, 5px 1px, 7px 6px, 3px 9px, 11px 4px;
+  opacity: .66;
+  animation: sb-run-dust-drift 7s var(--ease-out) infinite alternate;
+}
+
+.sb-run-dust-fine {
+  background-size: 5px 3px, 7px 11px, 10px 6px, 14px 9px, 19px 7px, 23px 15px;
+  background-position: 1px 2px, 4px 7px, 8px 3px, 2px 10px, 9px 1px, 6px 12px;
+  opacity: .48;
+  animation-duration: 4.6s;
+}
+
+/* The orb: highlight, rim and two travelling waves, about the size of the gutter. */
+.sb-run-orb {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  translate: 0 -50%;
+  overflow: hidden;
+  color: var(--accent);
+  pointer-events: none;
+  border-radius: 50%;
+  corner-shape: round;
+  background:
+    radial-gradient(circle at 36% 30%, color-mix(in srgb, var(--fg) 42%, transparent), transparent 42%),
+    radial-gradient(ellipse at 50% 150%, currentColor, transparent 64%),
+    radial-gradient(ellipse at 37% -18%, color-mix(in srgb, currentColor 55%, transparent), transparent 62%),
+    radial-gradient(circle, var(--bg) 0 48%, color-mix(in srgb, currentColor 22%, var(--bg)) 66%, currentColor 88%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, currentColor 62%, transparent),
+    0 0 11px color-mix(in srgb, currentColor 26%, transparent);
+}
+
+.sb-run-wave {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  width: 24px;
+  height: 24px;
+  color: color-mix(in srgb, var(--accent) 80%, var(--fg));
+  animation: sb-run-wave-drift 2.6s var(--ease-out) infinite alternate;
+}
+
+/* Explicit completion: one glow expands from the middle and a green check settles
+   in the left gutter, clear of the action rail. */
+.sb-run-done {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  color: var(--ok);
+  pointer-events: none;
+}
+
+.sb-run-done::before {
+  content: '';
+  position: absolute;
+  inset: -10px -30px;
+  border-radius: var(--r-pill);
+  corner-shape: round;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--ok) 34%, transparent), transparent 72%);
+  opacity: 0;
+}
+
+.sb-run-done .ico {
+  width: 16px;
+  height: 16px;
+}
+
+/* Only a run that just settled animates its check and halo; an already-read
+   completion mounts with the static mark. */
+.sb-sess-row[data-settled='true'] .sb-run-done::before { animation: sb-run-glow 900ms var(--ease-out) both; }
+.sb-sess-row[data-settled='true'] .sb-run-done .ico { animation: sb-run-check 900ms var(--ease-overshoot) both; }
+
+.sb-sess-row[data-settled='true'] .sb-sess::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--r-sm);
+  background: radial-gradient(60% 140% at 50% 50%, color-mix(in srgb, var(--ok) 22%, transparent), transparent 72%);
+  pointer-events: none;
+  transform-origin: center;
+  animation: sb-run-settle 1000ms var(--ease-out) both;
+}
+
+/* Actions stay mounted; selection keeps the rail reachable, other rows reveal on
+   hover/focus. */
+:root .sidebar .sb-sess-acts:not(.sb-remote-proj *) {
+  z-index: 2;
+  background: transparent;
+}
+
+:root .sidebar .sb-sess-row[data-active='true'] .sb-sess-acts {
+  opacity: 1;
+}
+
+:root .sidebar .sb-sess-row[data-active='true'] .sb-sess-acts > .sb-act {
+  pointer-events: auto;
+}
+
+/* Reserve the 3 x 24px rail once, on the title line that holds it. The state line
+   keeps the full width. */
+:root .sidebar .sb-sess-row[data-live='true']:is([data-active='true'], :hover, :focus-within) .sb-session-main {
+  padding-right: 76px;
+}
+
+:root .sidebar .sb-sess-row[data-live='true'] .sb-sess-acts {
+  top: 6px;
+  bottom: auto;
+  height: 24px;
+}
+
+:root .sidebar .sb-sess-row:not([data-live='true']):not(.sb-remote-proj *):is([data-active='true'], :hover, :focus-within) .sb-sess {
+  padding-right: 84px;
+}
+
+@keyframes sb-run-dust-drift {
+  from { transform: translate3d(-2%, -4px, 0); }
+  to { transform: translate3d(2%, 6px, 0); }
+}
+
+@keyframes sb-run-wave-drift {
+  from { transform: translateX(-3px); }
+  to { transform: translateX(3px); }
+}
+
+@keyframes sb-run-glow {
+  0% { opacity: 0; transform: scale(.3, .8); }
+  35% { opacity: .9; }
+  100% { opacity: 0; transform: scale(2.8, 1.2); }
+}
+
+@keyframes sb-run-check {
+  0% { opacity: 0; transform: scale(.4); }
+  45% { opacity: 1; transform: scale(1.15); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sb-run-settle {
+  0% { opacity: 0; transform: scaleX(.16); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: scaleX(1.1); }
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .sb-run-dust,
+  .sb-run-fx::before { display: none; }
+  .sb-run-wave,
+  .sb-run-orb,
+  .sb-sess-row[data-settled='true'] .sb-run-done::before,
+  .sb-sess-row[data-settled='true'] .sb-run-done .ico,
+  .sb-sess-row[data-settled='true'] .sb-sess::after { animation: none; }
+  .sb-sess-row[data-settled='true'] .sb-run-done::before { opacity: 0; }
+  .sb-sess-row[data-settled='true'] .sb-sess::after { display: none; }
+}
+
+@media (forced-colors: active) {
+  :root .sidebar .sb-activity .sb-sess-row .sb-sess .sb-sesstext { color: CanvasText; }
+}

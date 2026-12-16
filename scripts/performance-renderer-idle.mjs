@@ -1,4 +1,4 @@
-// Controlled A/B of production diagnostics and activity sweep. Hidden offscreen
+// Controlled A/B of production diagnostics and sidebar run effects. Hidden offscreen
 // rendering includes GPU readback, so CPU is not a foreground-App estimate.
 // Run under .agents/skills/scry-performance-climb/scripts/timing-run.mjs.
 import { spawn } from 'node:child_process'
@@ -45,19 +45,27 @@ async function exercise(app, win) {
   // Reverse the complete four-condition order to expose warmup/drift.
   for (const condition of [0, 1, 2, 3, 3, 2, 1, 0]) {
     const monitor = (condition & 1) === 0
-    const sweep = (condition & 2) === 0
+    const effects = (condition & 2) === 0
     const state = await read(`(() => {
       cpuExperiment.setMonitor(${monitor})
       for (const animation of document.getAnimations()) {
-        if (animation.animationName === 'sb-activity-sweep') animation.${sweep ? 'play' : 'pause'}()
+        if (animation.animationName?.startsWith('sb-run-')) animation.${effects ? 'play' : 'pause'}()
       }
+      const rows = Array.from(document.querySelectorAll('.sb-activity-item[data-activity-group="working"] .sb-sess-row'))
       return {
         visibility: document.visibilityState,
-        rows: document.querySelectorAll('.sb-activity-item[data-activity-group="working"]').length,
-        sweeps: document.getAnimations().filter(a => a.animationName === 'sb-activity-sweep' && a.playState === 'running').length
+        rows: rows.length,
+        // Count each row separately so a single moving row cannot stand in for two.
+        animatedRows: rows.map(row => row.getAnimations({ subtree: true }).filter(animation =>
+          animation.playState === 'running' &&
+          animation.effect.getComputedTiming().endTime === Infinity &&
+          animation.effect.target?.matches?.('.sb-run-wave, .sb-run-dust')).length)
       }
     })()`)
-    if (state.visibility !== 'visible' || state.rows !== 2 || state.sweeps !== (sweep ? 2 : 0)) throw new Error('Condition not applied: ' + JSON.stringify(state))
+    const animatingRows = state.animatedRows.filter(count => count > 0).length
+    if (state.visibility !== 'visible' || state.rows !== 2 || (effects ? animatingRows !== 2 : animatingRows !== 0)) {
+      throw new Error('Condition not applied: ' + JSON.stringify(state))
+    }
     // Fixed settling and observation windows, not retries or test-timeout padding.
     await wait(700)
     const beforeDurations = await durations()
@@ -79,7 +87,7 @@ async function exercise(app, win) {
         if (afterDurations[key] == null || beforeDurations[key] == null) throw new Error('Missing CDP metric ' + key)
         return [key, afterDurations[key] - beforeDurations[key]]
       }))
-    samples.push({ monitor, sweep, elapsedMs, paints: paints - beforePaints, frameCallbacks: afterFrames - beforeFrames, processes, renderer })
+    samples.push({ monitor, effects, elapsedMs, paints: paints - beforePaints, frameCallbacks: afterFrames - beforeFrames, processes, renderer })
   }
   await read('cpuExperiment.setMonitor(false)')
   win.webContents.debugger.detach()

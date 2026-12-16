@@ -17,6 +17,16 @@ export const SIDEBAR_SESSION_COPY = {
   archiveSession: (preview: string) => `存档会话：${preview || '(无预览)'}`
 } as const
 
+export const SIDEBAR_RUN_COPY = {
+  completed: '已完成',
+  finishing: '正在结束',
+  outcomes: {
+    failed: '运行失败',
+    cancelled: '已取消',
+    interrupted: '已中断'
+  }
+} as const
+
 export const SIDEBAR_CONVERSATION_COPY = {
   actions: '对话操作',
   conversationActions: (title: string) => `对话操作：${title}`,
@@ -31,7 +41,8 @@ export const SIDEBAR_CONVERSATION_COPY = {
   waiting: '需回答',
   copiesToVerify: '副本待核对',
   deleting: '删除未完成',
-  needsCheck: '需核对'
+  needsCheck: '需核对',
+  turns: (count: number) => `${count} 轮`
 } as const
 
 export const SIDEBAR_PROJECT_COPY = {

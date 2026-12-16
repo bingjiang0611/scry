@@ -36,12 +36,10 @@
 .sidebar .sb-activity .sb-remote-proj .sb-sess-list { padding: 0; }
 .sidebar .sb-activity .sb-host-tag { margin-left: 8px; flex-shrink: 0; }
 
-/* Keep existing native selection, menus, hover details and action hit targets;
-   only the activity presentation loses its cards and secondary visual labels. */
-:root .sidebar .sb-activity .sb-sess,
-:root .sidebar .sb-activity .sb-sess.active {
+:root .sidebar .sb-activity .sb-sess {
+  height: 36px;
   min-height: 36px;
-  padding: 0 36px 0 12px;
+  padding: 0 36px 0 8px;
   border-color: transparent;
   border-radius: var(--r-xs);
   background: transparent;
@@ -55,13 +53,24 @@
   color: var(--dim);
 }
 
-:root .sidebar .sb-activity .sb-sess-row:hover .sb-sess,
-:root .sidebar .sb-activity .sb-sess-row:focus-within .sb-sess {
-  padding-right: 64px;
+:root .sidebar .sb-activity .sb-sess-row[data-live='true'][data-run-state='running'] .sb-sesstext {
+  color: var(--fg);
+}
+
+:root .sidebar .sb-activity .sb-activity-item[data-activity-group]:not(:has(.sb-remote-proj)):is(:hover, :focus-within) .sb-sess-row:not([data-live='true']) .sb-sess {
+  padding-right: 84px;
   background: var(--surface-hover);
 }
 
-.sidebar .sb-activity .sb-session-main { gap: 0; }
+/* A selected history row keeps the project view's flat selected surface; live rows
+   keep their own run treatment. */
+:root .sidebar .sb-activity .sb-activity-item[data-activity-group]:not(:has(.sb-remote-proj)) .sb-sess-row:not([data-live='true'])[data-active='true'] .sb-sess {
+  padding-right: 84px;
+  border: 1px solid color-mix(in srgb, var(--selected-line) 58%, var(--border3));
+  background: var(--selected-soft);
+}
+
+.sidebar .sb-activity .sb-session-main { gap: 4px; }
 :root .sidebar .sb-activity .sb-sesstext {
   color: inherit;
   line-height: inherit;
@@ -69,36 +78,6 @@
 :root .sidebar .sb-activity .sb-sess.active .sb-sesstext,
 :root .sidebar .sb-activity .sb-sess.unread .sb-sesstext {
   color: var(--fg);
-}
-
-/* Archive rows run denser than live rows: the list keeps its peak at the work
-   still in flight, and the finished tail reads as one compact ledger. */
-:root .sidebar .sb-activity [data-activity-group='completed'] .sb-sess {
-  height: 32px;
-  min-height: 32px;
-}
-
-:root .sidebar .sb-activity [data-activity-group='completed'] .sb-activity-status { top: 6px; }
-
-/* Live titles rest at full strength and the travelling band modulates toward the
-   mid tone, so running work stays the brightest text in the list and the motion
-   reads as a darker shadow in dark mode and a lighter one in light mode. Keep the
-   resting text opaque so reduced motion and forced colors never depend on clipping. */
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  :root .sidebar .sb-activity [data-activity-group='working'] .sb-sesstext {
-    background-color: var(--fg);
-    background-image: linear-gradient(90deg, transparent, var(--dim2), transparent);
-    background-size: 96px 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    animation: sb-activity-sweep 3.2s linear infinite;
-  }
-}
-
-@keyframes sb-activity-sweep {
-  from { background-position-x: -96px; }
-  to { background-position-x: calc(100% + 96px); }
 }
 
 /* Preserve provider and status descriptions for assistive technology. */
@@ -144,6 +123,7 @@
 [data-activity-group='attention'] > .sb-activity-status { color: var(--fg); }
 [data-activity-group='completed'] > .sb-activity-status { color: var(--dim2); }
 .sb-activity-item:hover > .sb-activity-status,
-.sb-activity-item:focus-within > .sb-activity-status { visibility: hidden; }
+.sb-activity-item:focus-within > .sb-activity-status,
+.sb-activity-item > .sb-sess-row[data-active='true'] + .sb-activity-status { visibility: hidden; }
 .sb-activity .sb-act:not(:hover):not(.on) { color: var(--dim); }
 .sb-activity-limit { margin: 8px 8px; color: var(--dim2); font-size: var(--text-sm); }
