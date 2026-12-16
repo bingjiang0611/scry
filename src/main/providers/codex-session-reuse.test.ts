@@ -79,6 +79,43 @@ describe('Codex live session', () => {
     expect(appServer.request.mock.calls.filter(([method]) => method === 'thread/resume')).toEqual([])
   })
 
+  // Regression: a turn outlasting the idle window must keep its app-server. The turn's own
+  // turn/start request settles the registry, and an unconditional idle arm would close the
+  // process while the turn is still running.
+  it('C1: finishes a turn that outlasts the idle window without closing its app-server', async () => {
+    vi.useFakeTimers()
+    vi.stubEnv('SCRY_CODEX_IDLE_MS', '1000')
+    try {
+      let notify: ((method: string, params: unknown) => void) | undefined
+      appServer.onNotification.mockImplementation((listener: (method: string, params: unknown) => void) => {
+        notify = listener
+        return () => {}
+      })
+      appServer.request.mockImplementation(async (method: string, params: unknown) => {
+        if (method === 'account/read') return { account: { type: 'chatgpt' } }
+        if (method === 'thread/start') return { thread: { id: 'thread-slow' }, model: 'reported-model' }
+        if (method === 'thread/resume') return { thread: { id: (params as { threadId: string }).threadId } }
+        if (method === 'turn/start') return { turn: { id: 'turn-slow' } }
+        throw new Error(`unexpected request: ${method}`)
+      })
+      const adapter = createCodexAdapter()
+      const handle = adapter.run({ runId: 'run-slow', prompt: 'slow', cwd: '/repo', attachments: [], emit: () => {} })
+      for (let index = 0; index < 20; index += 1) await vi.advanceTimersByTimeAsync(0)
+      expect(appServer.request).toHaveBeenCalledWith('turn/start', expect.anything())
+
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(appServer.shutdown).not.toHaveBeenCalled()
+
+      notify?.('turn/completed', { threadId: 'thread-slow', turn: { status: 'completed' } })
+      await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })
+      await vi.advanceTimersByTimeAsync(1_001)
+      expect(appServer.shutdown).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllEnvs()
+    }
+  })
+
   // C1/G4: reusing the thread must not reuse the previous turn's permission mode. The app-server
   // keeps a thread's sandbox from thread/start, so every turn has to carry the mode it runs under;
   // otherwise switching to the default sandbox silently keeps danger-full-access.
