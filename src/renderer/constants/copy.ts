@@ -368,6 +368,22 @@ export const MCP_TRUST_EMPTY_COPY = {
   noAuthorizationGap: '已观测的 MCP 状态无授权缺口',
 } as const
 
+export const CAPABILITY_EMPTY_COPY = {
+  sourceLabel: { all: '当前', project: '项目', user: '用户' } as const,
+  source: (label: string, kind: 'Skill' | 'MCP') => `${label}来源没有 ${kind}`,
+  otherSource: (label: string, count: number) => `${label}来源还有 ${count} 个。`,
+  unsupported: {
+    skills: 'Scry 读不到，但不代表没有 Skill。',
+    mcp: 'Scry 读不到，但不代表没有配置。'
+  },
+  next: {
+    skills: '添加 Skill 后重新读取。',
+    mcp: '添加 MCP 后重新读取。'
+  },
+  reason: (reason: string) => `原因：${reason}`,
+  viewAll: '查看全部'
+} as const
+
 export const LOADING_COPY = {
   sessionOpenFailed: (detail: string) => `无法打开对话：${detail}`,
   sessionAdoptFailed: '未能接回正在进行的任务。重新点击侧栏中的会话可重试。',
@@ -380,14 +396,9 @@ export const LOADING_COPY = {
   skillsUnavailable: '没能读取 Skill 清单',
   mcpUnavailable: '没能读取 MCP 配置',
   skills: '正在读取 Skill…',
-  skillsSourceEmpty: '当前来源没有 Skill',
-  // The Provider answered without a list (unknown/unsupported): not the same as none.
-  skillsSourceUnread: '未能读取当前来源的 Skill（原因见上方）',
   skillsEmpty: (scope: string) => `未发现${scope}`,
   skillsNoMatch: (scope: string) => `${scope}中没有匹配结果`,
   mcp: '正在读取 MCP 配置…',
-  mcpSourceEmpty: '当前来源没有 MCP',
-  mcpSourceUnread: '未能读取当前来源的 MCP（原因见上方）',
   mcpEmpty: '未发现 MCP 配置',
   refresh: '刷新',
   detecting: '检测中…',

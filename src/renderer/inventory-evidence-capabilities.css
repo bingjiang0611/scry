@@ -56,6 +56,16 @@
   scrollbar-width: thin;
 }
 
+.capabilities-body:has(> .empty-state) {
+  display: grid;
+  place-items: center;
+  min-height: 320px;
+}
+
+.capabilities-body > .empty-state {
+  max-inline-size: 46ch;
+}
+
 .capabilities-skills {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -239,21 +249,6 @@
 
 .capability-tools__message--error { color: var(--bad); }
 
-.capabilities-empty {
-  grid-column: 1 / -1;
-  min-height: 160px;
-  display: grid;
-  place-content: center;
-  gap: 8px;
-  padding: 24px;
-  color: var(--dim2);
-  text-align: center;
-}
-
-.capabilities-empty > .capabilities-refresh { justify-self: center; }
-.capabilities-empty > strong { color: var(--fg); font-size: var(--text-base); }
-.capabilities-empty > span { font-size: var(--text-sm); }
-
 @media (hover: hover) and (pointer: fine) {
 
   .capabilities-refresh:hover:not(:disabled),
@@ -265,8 +260,7 @@
 }
 
 @media (max-width: 820px) {
-  .modal.capabilities-modal,
-  .modal.capabilities-modal--skills {
+  .modal.capabilities-modal {
     width: min(100vw - 24px, 680px);
     max-height: calc(100dvh - var(--space-8));
   }

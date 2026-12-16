@@ -89,7 +89,7 @@ export function summarizeConcurrent(report) {
   const calls = main.ipc.filter(call => call.at >= startedAt && call.at <= settledAt)
   const hookCpuMs = sum(report.hooks.map(hook => (hook.cpu.user + hook.cpu.system) / 1000))
   return {
-    count: report.count, elapsedMs, resourceWindowMs, samples: samples.length, animatedTitles: report.result?.ui?.animatedTitles,
+    count: report.count, elapsedMs, resourceWindowMs, samples: samples.length, animatedRows: report.result?.ui?.animatedRows,
     mainCpuMs: processCpuMs('Browser'), rendererCpuMs: processCpuMs('Tab'), gpuCpuMs: processCpuMs('GPU'),
     hookCpuMs, hookCpuMsPerStart: hookCpuMs / report.hooks.length,
     hookTree: hookTrees ? summarizeHookTrees(hookTrees) : { status: 'unavailable', reason: 'Whole Hook-tree accounting was not collected' },

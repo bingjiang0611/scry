@@ -139,6 +139,67 @@ describe('Codex client pool sessions', () => {
     }
   })
 
+  // Regression: an active run increments clientActivity/clientActiveRuns. Requests made during the
+  // turn must not start the idle clock, or the shared app-server is closed under the running turn.
+  it('keeps a client alive while an active run holds it', async () => {
+    vi.useFakeTimers()
+    try {
+      const reasons: string[] = []
+      const pool = createCodexClientPool({
+        homeDir: home(),
+        idleWindowMs: 1_000,
+        sessions: { onReleased: (_key, reason) => reasons.push(reason) }
+      })
+      const client = pool.getClient('/tmp/work-active')
+      pool.clientActivity.set(client, 1)
+      pool.clientActiveRuns.set(client, 1)
+      await pool.request('turn/start', {}, '/tmp/work-active')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(reasons).toEqual([])
+      expect(client.shutdown).not.toHaveBeenCalled()
+
+      pool.clientActivity.delete(client)
+      pool.clientActiveRuns.delete(client)
+      pool.scheduleClientShutdown(client)
+      await vi.advanceTimersByTimeAsync(1_001)
+      expect(reasons).toEqual(['idle'])
+      expect(client.shutdown).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // G6 covers the rewind's own hold; this is the same hold meeting a concurrent active run. Ending
+  // the rewind must not arm an idle timer that the run still needs to keep alive.
+  it('keeps a client alive when a rewind ends during an active run', async () => {
+    vi.useFakeTimers()
+    try {
+      const reasons: string[] = []
+      const pool = createCodexClientPool({
+        homeDir: home(),
+        idleWindowMs: 1_000,
+        sessions: { onReleased: (_key, reason) => reasons.push(reason) }
+      })
+      const client = pool.getClient('/tmp/work-rewind-active')
+      pool.recordNativeSession(client, 'thread-rewind-active')
+      pool.noteLoadedThread(client, 'thread-rewind-active')
+      pool.clientActivity.set(client, 1)
+      pool.clientActiveRuns.set(client, 1)
+      await expect(pool.requestOnOwnedThread('thread-rewind-active', async () => 'reverted')).resolves.toBe('reverted')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(reasons).toEqual([])
+      expect(client.shutdown).not.toHaveBeenCalled()
+
+      pool.clientActivity.delete(client)
+      pool.clientActiveRuns.delete(client)
+      pool.scheduleClientShutdown(client)
+      await vi.advanceTimersByTimeAsync(1_001)
+      expect(reasons).toEqual(['idle'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // G4: the baseline dropped the global session cap, so a fourth workspace must not cost the first
   // client its process.
   it('G4: opens past eight live clients instead of evicting the least recently used', async () => {

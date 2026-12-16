@@ -197,9 +197,17 @@ const closeClient = async (client: CodexAppServerClient): Promise<void> => {
 }
 /** A turn ended: the session is reusable, so the registry owns when it goes away. */
 const scheduleClientShutdown = (client: CodexAppServerClient): void => {
+  // An active run still owns this process; arming the idle clock now would close it mid-turn.
+  if ((clientActivity.get(client) ?? 0) > 0 || (clientActiveRuns.get(client) ?? 0) > 0) return
   const entry = sessionOf(client)
   if (!entry) return
   void registry.settle(entry, { reusable: true })
+}
+const endClientActivity = (client: CodexAppServerClient): void => {
+  const active = Math.max(0, (clientActivity.get(client) ?? 1) - 1)
+  if (active > 0) clientActivity.set(client, active)
+  else clientActivity.delete(client)
+  scheduleClientShutdown(client)
 }
 /** An explicit close (failure, shutdown) leaves the registry so no reuse can hand out the corpse. */
 const shutdownClient = async (client: CodexAppServerClient): Promise<void> => {
@@ -342,10 +350,7 @@ const request = async <T>(
     forgetLoadedThreads(client)
     throw error
   } finally {
-    const active = Math.max(0, (clientActivity.get(client) ?? 1) - 1)
-    if (active > 0) clientActivity.set(client, active)
-    else clientActivity.delete(client)
-    scheduleClientShutdown(client)
+    endClientActivity(client)
   }
 }
 
@@ -378,10 +383,11 @@ const request = async <T>(
       if (!hasLoadedThread(entry.value, threadId) && !(await threadIsLoaded(entry.value, threadId))) continue
       // The revert is work on this session, so the registry must treat the process as busy until it
       // ends: an idle release in the middle would shut down the app-server the thread lives in.
+      clientActivity.set(entry.value, (clientActivity.get(entry.value) ?? 0) + 1)
       registry.begin(entry)
       try { return await run(entry.value) } finally {
-        // Settling is what restarts the idle clock, from the moment the rewind finished.
-        void registry.settle(entry, { reusable: true })
+        // Settling (when no run is left) restarts the idle clock from the moment the rewind finished.
+        endClientActivity(entry.value)
       }
     }
     return undefined

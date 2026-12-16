@@ -4,7 +4,8 @@ import type { ConversationService } from '../main/conversation-service'
 import type { ManagedConversationStart } from '../main/conversation-service-deps'
 import type { RemoteIntentRouting } from '../main/remote/host-controller'
 import type { ManagedLaunch } from '../main/remote/managed-launches'
-import type { AgentStartRequest } from '../shared/runtime'
+import type { AgentInputAttachment, AgentStartRequest } from '../shared/runtime'
+import type { ProviderId } from '../shared/provider'
 
 type Launch = ManagedLaunch<ManagedConversationStart>
 type Start = (request: AgentStartRequest, managed: ManagedConversationStart) => Promise<{ runId: string }>
@@ -19,18 +20,93 @@ export function routeMessageStart(fallback: Start) {
   }
 }
 
-export function messageLaunch(sink: EventSink, service: () => ConversationService) {
+/** The prompt a queued user message actually delivers: text attachments become explicit blocks. */
+function routedPrompt(routing: RemoteIntentRouting): string {
+  const prompt = routing.prompt ?? ''
+  const textFiles = (routing.attachments ?? []).filter((item) => item.kind === 'text')
+  if (textFiles.length === 0) return prompt
+  return [prompt, textFiles.map((file) => {
+    const content = Buffer.from(file.dataBase64, 'base64').toString('utf8')
+    return `<scry_attached_file name=${JSON.stringify(file.name)} mime=${JSON.stringify(file.mimeType)}>\n${content}\n</scry_attached_file>`
+  }).join('\n\n')].join('\n\n')
+}
+
+function imageAttachments(routing: RemoteIntentRouting): AgentInputAttachment[] {
+  return (routing.attachments ?? []).filter((item) => item.kind === 'image').map((item) => ({
+    kind: 'image', name: item.name, mimeType: item.mimeType as AgentInputAttachment['mimeType'],
+    dataBase64: item.dataBase64, size: item.size
+  }))
+}
+
+/** The target of a managed send, rebuilt from the intent the user queued. */
+function queuedTarget(routing: RemoteIntentRouting, permissionMode: NonNullable<AgentStartRequest['permissionMode']>) {
+  return {
+    providerId: routing.providerId as ProviderId,
+    ...(routing.agentProfileId ? { agentProfileId: routing.agentProfileId } : {}),
+    ...(routing.modelId ? { model: { id: routing.modelId, ...(routing.modelProviderId ? { providerId: routing.modelProviderId } : {}) } } : {}),
+    ...(routing.effort ? { effort: routing.effort } : {}),
+    permissionMode: routing.permissionMode ?? permissionMode
+  }
+}
+
+export function messageLaunch(
+  sink: EventSink,
+  service: () => ConversationService,
+  onStarted?: (conversationId: string) => void
+) {
   return async (ledgerRunId: string, routing: RemoteIntentRouting): Promise<{ permissionMode: NonNullable<AgentStartRequest['permissionMode']>; launch?: Launch } | undefined> => {
     const run = sink.getRun(ledgerRunId)
-    if (run?.origin !== 'agent' || !run.grantId) return
-    const session = run.sessionKey && sink.getSession(run.sessionKey)
+    if (!run) return
     const permissionMode = run.permissionMode ?? 'default'
-    if (!session || permissionMode !== routing.permissionMode || run.lifecycle !== 'dispatched' || run.provider !== routing.providerId ||
+    const session = run.sessionKey && sink.getSession(run.sessionKey)
+    if (!session) return
+    const conversationId = session.conversationId
+    if (run.origin !== 'agent') {
+      // A user's queued message for a managed conversation starts that conversation's next managed
+      // turn. Authorization, trust and binding checks already ran for the intent; this seam only
+      // proves the projection still describes the same target, then lets ConversationService decide
+      // whether the conversation is still writable.
+      // Without a managed conversation this seam owns nothing: leaving the override undefined keeps
+      // the binding's own permission mode instead of downgrading every older conversation.
+      if (!conversationId) return
+      if (run.lifecycle !== 'dispatched' || run.provider !== routing.providerId || run.cwd !== routing.cwd ||
+          run.profile !== (routing.agentProfileId ?? null)) throw new Error('invalid_message_target')
+      const prompt = routedPrompt(routing)
+      const attachments = imageAttachments(routing)
+      if (!prompt.trim() && attachments.length === 0) throw new Error('invalid_message_target')
+      const target = queuedTarget(routing, permissionMode)
+      const preview = await service().preview(conversationId, target)
+      const launch = await new Promise<Launch>((accept, fail) => {
+        let claimed = false
+        const start: Start = (request, managed) => {
+          if (claimed || managed.conversationId !== conversationId || request.cwd !== run.cwd ||
+              request.providerId !== run.provider || request.prompt !== prompt) throw new Error('message_binding_changed')
+          claimed = true
+          onStarted?.(conversationId)
+          return new Promise((resolve, reject) => {
+            accept({ request, managedConversation: managed,
+              started: runId => resolve({ runId }), failed: reject })
+          })
+        }
+        void starts.run(start, () => service().send({
+          ...target, conversationId, expectedRevision: preview.revision,
+          expectedContinuationKey: preview.target.continuationKey,
+          commandId: ledgerRunId, prompt, ...(attachments.length ? { attachments } : {}),
+          selectedItems: preview.missingItems.map((item) => item.ref)
+        })).then(result => {
+          if (!claimed) fail(new Error(result.status === 'not_sent' ? result.reason : 'message_already_started'))
+        }, fail)
+      })
+      return { permissionMode: target.permissionMode, launch }
+    }
+    if (!run.grantId) return
+    // A native-only agent run has no managed conversation to launch; its admitted permission is
+    // the answer, exactly as before managed sends existed.
+    if (!conversationId) return { permissionMode }
+    if (permissionMode !== routing.permissionMode || run.lifecycle !== 'dispatched' || run.provider !== routing.providerId ||
         run.cwd !== routing.cwd || run.profile !== (routing.agentProfileId ?? null) || !routing.prompt) {
       throw new Error('invalid_message_target')
     }
-    const conversationId = session.conversationId
-    if (!conversationId) return { permissionMode }
     const target = { providerId: run.provider, agentProfileId: routing.agentProfileId, permissionMode }
     const preview = await service().preview(conversationId, target)
     const launch = await new Promise<Launch>((accept, fail) => {

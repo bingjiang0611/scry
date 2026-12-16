@@ -111,7 +111,8 @@ export function Composer({
   const stopStatus = runStopStatus(
     inFlightTurn ? stopStates[inFlightTurn.runId] : undefined,
     inFlightTurn != null && providerHasEnded(inFlightTurn.items),
-    inFlightTurn && stopRequest?.runId === inFlightTurn.runId ? stopRequest : undefined
+    inFlightTurn && stopRequest?.runId === inFlightTurn.runId ? stopRequest : undefined,
+    queueWhileBusy
   )
   const busyTurn = busy ? inFlightTurn : undefined
   const busyQuestionCount = busyTurn ? pendingQuestions.filter((question) => question.runId === busyTurn.runId).length : 0

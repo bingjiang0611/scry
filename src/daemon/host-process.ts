@@ -298,7 +298,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     historyHandlers: createRemoteHistoryHandlers(runtime, options.userDataDir),
     toolPanels: undefined,
     managedLaunches: conversationSend.launches,
-    messageLaunch: messageLaunch(authority.sink, catalog.conversationService),
+    messageLaunch: messageLaunch(authority.sink, catalog.conversationService,
+      id => publishData({ kind: 'conversation_changed', conversationId: id })),
     onRunActivity: (runId) => publishHint({ kind: 'run', runId }),
     orchestration: authority.hooks,
     ...(listHostAdminNotices ? { listHostAdminNotices } : {}),
@@ -323,8 +324,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
       orchestrationReader: () => userDataAuthority,
       steerQueuedRun: createQueuedSteer({
         sink: () => userDataAuthority,
-        // The projection keys runs by the id in the intent; this process's live registry keys them
-        // by the canonical id the trace carries. A steer has to find the live run through both.
+        // A steer has to find the live run through the intent id and the trace id.
         run: (runId) => pipeline.runs.get(runId) ?? (() => {
           const appRunId = userDataAuthority?.getRun?.(runId)?.appRunId
           return appRunId ? pipeline.runs.get(appRunId) : undefined
