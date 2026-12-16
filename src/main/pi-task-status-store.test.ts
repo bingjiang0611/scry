@@ -25,7 +25,7 @@ function task(overrides: Partial<BackgroundTask> = {}): BackgroundTask {
 function work(overrides: Partial<BackgroundWork> = {}): BackgroundWork {
   return {
     providerId: 'pi', phase: 'waiting', quiet: false, lastEventAt: 100, revision: 1,
-    tasks: [task()], coverage: 'partial', taskStop: 'available', ...overrides
+    tasks: [task()], complete: true, coverage: 'partial', taskStop: 'available', ...overrides
   }
 }
 
@@ -139,5 +139,191 @@ describe('pi task status persistence', () => {
     expect(await readPiTaskStatus({ ...id, sessionId: 'session-2' })).toBeNull()
     await writeFile(taskStatusPath(id), '{corrupt')
     expect(await readPiTaskStatus(id)).toBeNull()
+  })
+
+  it('orders state and capability by evidence, not by the first observed timestamp', async () => {
+    for (const revisions of [[2, 3], [3, 2]]) {
+      const id = await identity()
+      for (const revision of revisions) {
+        await persistPiTaskStatus(id, work({
+          revision, lastEventAt: revision * 100,
+          tasks: [task({ observedAt: 100, state: 'running', canStop: revision === 2 })]
+        }))
+      }
+
+      const status = await readPiTaskStatus(id)
+      const stored = status?.runs['run-1'].work
+      expect(status?.revision).toBe(3)
+      expect(stored?.revision).toBe(3)
+      expect(stored?.lastEventAt).toBe(300)
+      expect(stored?.tasks[0]).toMatchObject({ state: 'running', canStop: false })
+      expect(stored?.taskStop).toBe('unavailable')
+
+      const turns = [{ runId: 'run-1', items: [event(work({ revision: 1, lastEventAt: 100 }))] }]
+      applyPiTaskStatusToTurns(turns, status)
+      expect(turns[0].items[0].backgroundWork?.tasks[0]).toMatchObject({ state: 'running', canStop: false })
+      expect(turns[0].items[0].backgroundWork?.taskStop).toBe('unavailable')
+    }
+  })
+
+  it('orders terminal states by evidence in both write directions', async () => {
+    for (const revisions of [[4, 5], [5, 4]]) {
+      const id = await identity()
+      for (const revision of revisions) {
+        await persistPiTaskStatus(id, work({
+          revision, lastEventAt: revision * 100,
+          tasks: [task({ state: revision === 4 ? 'stopped' : 'failed', canStop: false })]
+        }))
+      }
+      const stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+      expect(stored?.revision).toBe(5)
+      expect(stored?.tasks[0].state).toBe('failed')
+      expect(stored?.tasks[0].canStop).toBe(false)
+
+      const turns = [{ runId: 'run-1', items: [event(work({ revision: 1, lastEventAt: 100 }))] }]
+      applyPiTaskStatusToTurns(turns, await readPiTaskStatus(id))
+      expect(turns[0].items[0].backgroundWork).toMatchObject({ phase: 'inactive', taskStop: 'unavailable' })
+      expect(turns[0].items[0].backgroundWork?.tasks[0]).toMatchObject({ state: 'failed', canStop: false })
+    }
+  })
+
+  it('never reopens a terminal task with an older running row', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 5, lastEventAt: 500, phase: 'inactive',
+      tasks: [task({ state: 'failed', canStop: false })]
+    }))
+    await persistPiTaskStatus(id, work({ revision: 2, lastEventAt: 200, tasks: [task({ state: 'running', canStop: true })] }))
+
+    const stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.revision).toBe(5)
+    expect(stored?.tasks[0]).toMatchObject({ state: 'failed', canStop: false })
+    expect(stored?.phase).toBe('inactive')
+  })
+
+  it('accepts a late terminal row that corrects a running row', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({ revision: 2, lastEventAt: 200, tasks: [task({ state: 'running' })] }))
+    await persistPiTaskStatus(id, work({
+      revision: 5, lastEventAt: 500, phase: 'inactive',
+      tasks: [task({ state: 'complete', canStop: false })]
+    }))
+    const stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.revision).toBe(5)
+    expect(stored?.tasks[0].state).toBe('complete')
+  })
+
+  it('does not let an older snapshot erase newer row evidence', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 2, lastEventAt: 200,
+      tasks: [task({ taskId: 'a', attemptId: 'a', state: 'running' })]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 3, lastEventAt: 300,
+      tasks: [
+        task({ taskId: 'a', attemptId: 'a', state: 'complete' }),
+        task({ taskId: 'b', attemptId: 'b', state: 'running' })
+      ]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 2, lastEventAt: 200,
+      tasks: [task({ taskId: 'a', attemptId: 'a', state: 'running' })]
+    }))
+
+    const stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.tasks.find((item) => item.taskId === 'a')?.state).toBe('complete')
+    expect(stored?.tasks.find((item) => item.taskId === 'b')?.state).toBe('running')
+  })
+
+  it('keeps tasks and attempts independent', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 2, lastEventAt: 200,
+      tasks: [
+        task({ taskId: 'a', attemptId: '1', state: 'running' }),
+        task({ taskId: 'a', attemptId: '2', state: 'running' }),
+        task({ taskId: 'b', attemptId: '1', state: 'running' })
+      ]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 3, lastEventAt: 300, complete: false,
+      tasks: [task({ taskId: 'a', attemptId: '1', state: 'failed', canStop: false })]
+    }))
+
+    const stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.tasks.map((item) => [item.taskId, item.attemptId, item.state])).toEqual([
+      ['a', '1', 'failed'], ['a', '2', 'running'], ['b', '1', 'running']
+    ])
+  })
+
+  it('marks a row missing from a newer complete snapshot as unconfirmed, but not from partial snapshots', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 2, lastEventAt: 200,
+      tasks: [task({ taskId: 'a', attemptId: 'a', state: 'running' }), task({ taskId: 'b', attemptId: 'b', state: 'running' })]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 3, lastEventAt: 300, complete: false,
+      tasks: [task({ taskId: 'a', attemptId: 'a', state: 'complete' })]
+    }))
+    let stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.tasks.find((item) => item.taskId === 'b')?.state).toBe('running')
+
+    await persistPiTaskStatus(id, work({
+      revision: 4, lastEventAt: 400, complete: true,
+      tasks: [task({ taskId: 'a', attemptId: 'a', state: 'complete' })]
+    }))
+    stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.tasks.find((item) => item.taskId === 'b')).toMatchObject({
+      state: 'unknown', status: 'unconfirmed', canStop: false
+    })
+  })
+
+  it('does not infer completion from partial or empty messages', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({ revision: 2, lastEventAt: 200, tasks: [task({ state: 'running' })] }))
+    await persistPiTaskStatus(id, work({ revision: 3, lastEventAt: 300, complete: false, tasks: [] }), 'run-1')
+    let stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.tasks[0]).toMatchObject({ state: 'running', canStop: true })
+
+    await persistPiTaskStatus(id, work({ revision: 4, lastEventAt: 400, complete: true, tasks: [] }), 'run-1')
+    stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.tasks[0]).toMatchObject({ state: 'unknown', status: 'unconfirmed', canStop: false })
+    expect(stored?.tasks[0].state).not.toBe('complete')
+  })
+
+  it('keeps the same version idempotent and cannot restore a withdrawn stop capability', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 3, lastEventAt: 300,
+      tasks: [task({ state: 'running', canStop: false })]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 3, lastEventAt: 300,
+      tasks: [task({ state: 'running', canStop: true })]
+    }))
+    const stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.tasks[0]).toMatchObject({ state: 'running', canStop: false })
+  })
+
+  it('treats a later evidence timestamp as a new process order even when revision resets', async () => {
+    const id = await identity()
+    await persistPiTaskStatus(id, work({
+      revision: 5, lastEventAt: 500,
+      tasks: [task({ state: 'running', canStop: false })]
+    }))
+    await persistPiTaskStatus(id, work({
+      revision: 1, lastEventAt: 600,
+      tasks: [task({ state: 'running', canStop: true })]
+    }))
+    const stored = (await readPiTaskStatus(id))?.runs['run-1'].work
+    expect(stored?.revision).toBe(5)
+    expect(stored?.lastEventAt).toBe(600)
+    expect(stored?.tasks[0]).toMatchObject({ state: 'running', canStop: true })
+
+    const turns = [{ runId: 'run-1', items: [event(work({ revision: 1, lastEventAt: 100 }))] }]
+    applyPiTaskStatusToTurns(turns, await readPiTaskStatus(id))
+    expect(turns[0].items[0].backgroundWork?.tasks[0]).toMatchObject({ state: 'running', canStop: true })
   })
 })

@@ -722,6 +722,7 @@ export class PiTaskState {
       lastEventAt: at,
       revision: snapshot.revision,
       tasks,
+      complete: snapshot.complete,
       coverage: 'partial',
       taskStop: canStop ? 'available' : 'unavailable'
     }

@@ -32,6 +32,7 @@ export interface BackgroundWork {
   lastEventAt: number
   revision?: number
   tasks: BackgroundTask[]
+  complete?: boolean
   coverage: 'partial'
   taskStop: 'available' | 'unavailable'
   ui?: BackgroundExtensionUi
