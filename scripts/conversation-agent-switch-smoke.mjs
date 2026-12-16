@@ -152,7 +152,9 @@ export async function exerciseConversationImages({ cdp, evaluate, fixture, click
   const textCall = inputs(fixture).find(call => call.runId === second.turns[1].runId)
   assert.equal(textCall.prompt, '  follow up without an image\n\n')
   assert.equal(textCall.attachments, undefined, 'historical images are not sent again')
-  assert.ok(!textCall.historicalContext.text.includes('Scry pasted image attachments:'), 'historical attachment hints are not replayed')
+  assert.equal(textCall.historicalContext, null, 'an image-only turn has no textual history to hand off')
+  assert.equal(textCall.outgoingPrompt, textCall.prompt, 'the follow-up is sent without replayed history or attachment hints')
+  assert.ok(!textCall.outgoingPrompt.includes('Scry pasted image attachments:'), 'historical attachment hints are not replayed')
 
   const failed = await evaluate(`window.scry.conversations.create(${json(fixture.workspace)})`)
   const longHistory = 'desktop remote ' + 'complete historical text '.repeat(1800)
