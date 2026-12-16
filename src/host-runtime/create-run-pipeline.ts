@@ -94,7 +94,12 @@ export function createRunPipeline(inputs: RunPipelineInputs) {
         start: startAppRun
       })
     }
-    return run(payload, options, {
+    // A managed first send prepares a worktree and creates the conversation there. The run
+    // still executes in that worktree, but the catalog row must carry the project that
+    // prepared it; the prepare journal cannot say which project that was.
+    const projectCwd = options.projectCwd ??
+      (payload.cwd ? sourceControl.preparedWorkspaceSource(payload.cwd) : undefined)
+    return run(payload, projectCwd ? { ...options, projectCwd } : options, {
       providerRegistry, piRunDiagnostics, appSessionStore, resolveRemoteProjectDirectory, resolveKnownProjectDirectory,
       providerOperationGate, providerContextKey, providerSessionKey, contextAdmission,
       resetSessionContext, sessionRevisionByContext, sessionByContext, sessionAliasesByContext,

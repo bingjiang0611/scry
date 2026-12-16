@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { WorkspacePrepareRequest, WorkspaceStartSelection } from '../../shared/workspace-selection'
 import { SourceControlService } from './service'
 import { ScProcess } from './process'
+import { createWorkspaceRuntime } from '../bootstrap/workspace-runtime'
 
 let root: string
 let cwd: string
@@ -57,6 +58,7 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
     const input: WorkspacePrepareRequest = { cwd, workspace }
     const prepared = await service.prepareWorkspace(input)
     expect(prepared.cwd).toBe(cwd)
+    expect(service.store.isPreparedWorktree(cwd)).toBe(false)
     expect(prepared.operationId).toBe(workspace.operationId)
     expect(await service.prepareWorkspace(input)).toEqual(prepared)
     expect(await readFile(join(cwd, 'base.txt'), 'utf8')).toBe('source dirty\n')
@@ -71,8 +73,16 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
   })
 
   it('creates one worktree and reuses it after a restart without creating another', async () => {
+    const runtime = createWorkspaceRuntime({
+      appUserDataDir: userData, loadSessions: () => [],
+      isPreparedWorktree: path => service.store.isPreparedWorktree(path)
+    })
     const workspace = await selection('newWorktree')
     const prepared = await service.prepareWorkspace({ cwd, workspace })
+    expect(runtime.resolveKnownProjectDirectory(prepared.cwd)).toBe(prepared.cwd)
+    expect(service.preparedWorkspaceSource(prepared.cwd)).toBe(cwd)
+    runtime.rememberProject(prepared.cwd)
+    expect(runtime.knownProjectDirectories()).toEqual(new Set())
     expect(prepared.cwd).toContain(join(userData, 'worktrees'))
     expect(prepared.branchRef).toBe('refs/heads/generated/prepare')
     expect(await readFile(join(prepared.cwd, 'base.txt'), 'utf8')).toBe('initial\n')
@@ -80,6 +90,8 @@ describe('prepareWorkspace with real Git', { timeout: 15_000 }, () => {
     service = createService()
     await service.workspaceChoices({ cwd, kind: 'branches' })
     const replayed = await service.prepareWorkspace({ cwd, workspace })
+    expect(runtime.resolveKnownProjectDirectory(replayed.cwd)).toBe(prepared.cwd)
+    expect(service.preparedWorkspaceSource(replayed.cwd)).toBe(cwd)
     expect(replayed).toEqual(prepared)
     expect(git('worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2)
   })

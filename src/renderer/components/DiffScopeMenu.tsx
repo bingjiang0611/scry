@@ -1,5 +1,5 @@
 import { endTruncate } from './primitives/truncate'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { useDiffInspector } from '../hooks/useDiffInspector'
 import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
@@ -80,10 +80,22 @@ export function DiffScopeMenu({ state, history }: { state: InspectorState; histo
   const selected = state.turnOptions.find(turn => turn.runId === state.selectedRunId)
   const label = state.scope === 'workspace' ? copy.uncommitted : state.scope === 'branch' ? copy.changes
     : state.latestTurn ? copy.latestTurn : selected ? copy.turnOption(selected.index, '') : copy.scopes.turn
-  const close = (restore = true): void => {
+  const close = useCallback((restore = true): void => {
     setOpen(false); setTurnsOpen(false)
     if (restore) anchor.current?.focus()
-  }
+  }, [])
+  // Escape is captured on the document, not the portal, because the window-level handler that
+  // closes the diff panel only stops when this listener stops the native event first.
+  useEffect(() => {
+    if (!open) return
+    const dismissOnEscape = (event: KeyboardEvent): void => {
+      if (event.isComposing || event.key !== 'Escape') return
+      event.preventDefault(); event.stopPropagation()
+      close()
+    }
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => { document.removeEventListener('keydown', dismissOnEscape) }
+  }, [open, close])
   const position = useOverlayPosition({ open, anchor: anchor.current, capHeight: true })
   useOverlayDismiss({ open, close: () => close(false), anchor: anchor.current, insets: position.insets, floatingRef: root })
   useEffect(() => {
@@ -116,7 +128,6 @@ export function DiffScopeMenu({ state, history }: { state: InspectorState; histo
       const target = event.relatedTarget
       if (target instanceof Node && !event.currentTarget.contains(target) && !anchor.current?.contains(target)) close(false)
     }} onKeyDown={event => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
       if (event.target instanceof HTMLInputElement) return
       if (event.key === 'ArrowLeft' && turnsOpen) {
         event.preventDefault(); setTurnsOpen(false); turnTrigger.current?.focus(); return

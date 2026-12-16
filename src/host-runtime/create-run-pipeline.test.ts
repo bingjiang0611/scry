@@ -4,7 +4,7 @@ import { DockBadgeState } from '../main/dock-badge'
 
 function inputs(overrides: Record<string, unknown> = {}) {
   const startWorkspaceRun = vi.fn(async () => ({ ok: true, runId: 'workspace' }))
-  const startRun = vi.fn(async () => ({ ok: true, runId: 'run' }))
+  const startRun = vi.fn(async (_payload: unknown, _options?: unknown) => ({ ok: true, runId: 'run' }))
   return {
     startWorkspaceRun, startRun,
     inputs: {
@@ -18,7 +18,7 @@ function inputs(overrides: Record<string, unknown> = {}) {
       getStartupManagedRecovery: () => Promise.resolve(),
       isShuttingDown: () => false,
       nextRunSequence: () => 0,
-      sourceControl: {},
+      sourceControl: { preparedWorkspaceSource: () => undefined },
       providerRegistry: {},
       resolveKnownProjectDirectory: () => '/workspace',
       resolveRemoteProjectDirectory: () => undefined,
@@ -76,5 +76,30 @@ describe('createRunPipeline', () => {
     await pipeline.startAppRun({ prompt: 'hi' } as never)
     expect(fixture.startRun).toHaveBeenCalledTimes(1)
     expect(fixture.startWorkspaceRun).not.toHaveBeenCalled()
+  })
+
+  it('passes the recorded source project of a prepared worktree to the run', async () => {
+    const fixture = inputs({
+      sourceControl: { preparedWorkspaceSource: (cwd: string) => cwd === '/data/worktrees/one' ? '/repo/source' : undefined }
+    })
+    const pipeline = createRunPipeline(fixture.inputs)
+    await pipeline.startAppRun({ prompt: 'hi', cwd: '/data/worktrees/one' } as never)
+    expect(fixture.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: '/data/worktrees/one' }),
+      expect.objectContaining({ projectCwd: '/repo/source' }),
+      expect.anything()
+    )
+  })
+
+  it('keeps an explicit projectCwd and never invents one for an unmapped cwd', async () => {
+    const explicit = inputs({ sourceControl: { preparedWorkspaceSource: () => '/repo/source' } })
+    await createRunPipeline(explicit.inputs).startAppRun(
+      { prompt: 'hi', cwd: '/data/worktrees/one' } as never, { projectCwd: '/explicit' }
+    )
+    expect(explicit.startRun.mock.calls[0][1]).toMatchObject({ projectCwd: '/explicit' })
+
+    const unmapped = inputs({ sourceControl: { preparedWorkspaceSource: () => undefined } })
+    await createRunPipeline(unmapped.inputs).startAppRun({ prompt: 'hi', cwd: '/elsewhere' } as never)
+    expect(unmapped.startRun.mock.calls[0][1]).not.toHaveProperty('projectCwd')
   })
 })

@@ -77,21 +77,30 @@ export function createSessionCatalog({
     const store = projectStore()
     store.seed([...observed].map(([cwd, lastOpenedAt]) => ({ cwd, lastOpenedAt })))
     const projects = mergeProjectMetas(store.load(), sessionProjects)
-    // One store read per project answers both the rows and the alias filter. Child
-    // summaries already travel inside this answer; no per-child read is issued here.
+    // Read each execution directory once. Worktree rows belong to the source project,
+    // but their conversations and alias ownership belong to the execution directory.
+    const catalogs = new Map<string, ReturnType<ConversationService['listCatalog']>>()
+    const readCatalog = (cwd: string) => {
+      const read = catalogs.get(cwd) ?? conversationService().listCatalog(cwd)
+      catalogs.set(cwd, read)
+      return read
+    }
     return Promise.all(projects.map(async (project) => {
-      const { conversations, ownedNativeAliases, ownedRunIds } = await conversationService().listCatalog(project.cwd)
+      const cwds = new Set([project.cwd])
+      for (const session of project.sessions) if (session.cwd != null) cwds.add(session.cwd)
+      const byCwd = new Map(await Promise.all([...cwds].map(async cwd => [cwd, await readCatalog(cwd)] as const)))
       return {
         ...project,
         // Only the local sidebar projection hides aliases. Raw app/provider
         // catalogs remain unchanged and retain their native evidence.
         sessions: project.sessions.filter((session) => {
+          const { ownedNativeAliases, ownedRunIds } = byCwd.get(session.cwd ?? project.cwd)!
           const nativeId = session.externalSessionId ?? session.sessionId
           const alias = `${session.providerId}\0${session.agentProfileId ?? ''}\0${session.cwd ?? project.cwd}\0${nativeId}`
           return !ownedNativeAliases.has(alias) &&
             !(session.runId && ownedRunIds.has(`${session.providerId}\0${session.cwd ?? project.cwd}\0${session.runId}`))
         }),
-        conversations
+        conversations: [...byCwd.values()].flatMap(catalog => catalog.conversations)
       }
     }))
   }

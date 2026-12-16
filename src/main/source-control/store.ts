@@ -131,6 +131,18 @@ export class ScStore {
       .flatMap(record => record.intent.workspace?.prepared ? [record.intent.workspace.prepared.worktreeId] : []))]
   }
 
+  // Compare against the recorded canonical target. Resolving it again could follow a replaced symlink.
+  isPreparedWorktree(canonical: string): boolean {
+    for (const record of this.records.values()) {
+      if (record.operation.action !== 'prepareWorkspace') continue
+      const journal = record.intent.workspace
+      if (journal?.prepared?.cwd === canonical && journal.prepared.repositoryId !== record.operation.repositoryId &&
+        journal.plan.cwd === canonical &&
+        ['prepared', 'start_requested', 'registered'].includes(journal.phase)) return true
+    }
+    return false
+  }
+
   async unresolved(commonDir: string, exceptOperationId?: string): Promise<boolean> {
     await this.ready
     return [...this.records.values()].some(
