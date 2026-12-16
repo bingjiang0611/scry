@@ -551,6 +551,12 @@ export class PiSessionObserver {
   }
 
   /** Existing per-run card and trace archive; one projection, driven by the same state. */
+  /** Force one authoritative task read, then return the projected work. */
+  async refreshBackgroundWork(): Promise<BackgroundWork> {
+    await this.resync(true)
+    return this.backgroundWork()
+  }
+
   backgroundWork(at = this.#now()): BackgroundWork {
     const work = this.projectedWork(at)
     // Once this run returned, its control handle is not a live authority; the host must not
