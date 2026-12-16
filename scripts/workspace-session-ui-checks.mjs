@@ -161,7 +161,7 @@ export async function exerciseWorkspaceSessions(context) {
     assert.ok(target.startsWith(join(realpathSync(userDataDir), 'worktrees') + '/'), target)
     assert.equal(git(target, 'branch', '--show-current'), generatedBranch)
     await wait(() => evaluate(`document.querySelector('[data-workspace-menu="workspace"]')?.textContent.includes('worktree')`), 'bound session identifies its worktree')
-    await wait(() => evaluate(`document.querySelector('[data-project-path=${JSON.stringify(canonicalWorkspace)}]')?.closest('.sb-proj')?.textContent.includes('desktop remote write one') === true`), 'worktree session stays under source project')
+    await wait(() => evaluate(`document.querySelector('[data-project-path=${JSON.stringify(canonicalWorkspace)}]')?.closest('.sb-proj')?.querySelector('.sb-sess[aria-current="true"][data-conversation-id] .sb-sesstext')?.title === ${JSON.stringify(target)}`), 'worktree session stays under source project')
     assert.equal(await evaluate(`Boolean(document.querySelector('[data-project-path=${JSON.stringify(target)}]'))`), false, 'worktree storage id is not a project group')
     await wait(() => evaluate(`document.querySelector('.sb-sess[aria-current="true"]')?.closest('[data-motion-key]')?.dataset.motionKey`), 'created worktree session row')
     assert.equal(existsSync(join(target, 'moved-after-selection.txt')), false, 'new worktree never copies uncommitted files')

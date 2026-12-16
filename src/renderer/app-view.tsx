@@ -90,7 +90,10 @@ export function useAppView(context: AppViewContext) {
     busy: sessionLoading || composerSubmitting || session.busy,
     starting: composerSubmitting
   })
-  const sessionUsesWorktree = view === 'chat' && activeSessionId != null && projects.some(project =>
+  const sessionUsesWorktree = view === 'conversation'
+    ? !!logicalConversation && projects.some(project => project.cwd !== workspaceCwd &&
+      project.conversations?.some(item => item.id === logicalConversation.id && item.cwd === workspaceCwd))
+    : view === 'chat' && activeSessionId != null && projects.some(project =>
     project.sessions.some(candidate => candidate.cwd === workspaceCwd && candidate.cwd !== project.cwd &&
       [candidate.sessionId, candidate.externalSessionId, candidate.runId].includes(activeSessionId)))
   const workspaceContext = <WorkspaceContext controller={workspaceSelection} cwd={workspaceCwd} isWorktree={sessionUsesWorktree}

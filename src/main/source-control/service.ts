@@ -31,6 +31,7 @@ export class SourceControlService {
   private readonly pending = new Set<Promise<unknown>>()
   private readonly cancels = new Map<string, { repositoryId: string; controller: AbortController }>()
   private readonly workspaceCancels = new Map<string, { repositoryId: string; controller: AbortController; cancellable: boolean }>()
+  private readonly preparedSources = new Map<string, Set<string>>()
   private closed = false
   readonly git: ScGit
   readonly github: ScGithub
@@ -244,8 +245,32 @@ export class SourceControlService {
     request: WorkspacePrepareRequest,
     options: Pick<WorkspaceStartOptions, 'signal' | 'onProgress'> = {}
   ): Promise<PreparedWorkspace> {
-    return runWorkspaceOperation(this.workspaceOperationHost(), request, options, (identity, prepared, deps, inner) =>
-      prepareWorkspaceTarget(identity, prepared, deps, inner))
+    return runWorkspaceOperation(this.workspaceOperationHost(), request, options, async (identity, prepared, deps, inner) => {
+      const target = await prepareWorkspaceTarget(identity, prepared, deps, inner)
+      this.rememberPreparedWorkspaceSource(prepared.cwd, target.cwd)
+      return target
+    })
+  }
+
+  /**
+   * The session catalog groups a managed worktree by the project that prepared it. The
+   * prepare journal keeps only the target, so this maps the exact canonical target to the
+   * authorized source for the host lifetime; it is not persisted and never guesses.
+   */
+  private rememberPreparedWorkspaceSource(sourceCwd: string, targetCwd: string): void {
+    if (sourceCwd === targetCwd) return
+    const sources = this.preparedSources.get(targetCwd) ?? new Set<string>()
+    sources.add(sourceCwd)
+    this.preparedSources.set(targetCwd, sources)
+  }
+
+  /**
+   * Source project of an exact prepared target. Two projects preparing the same target make
+   * the origin ambiguous, so this answers undefined instead of picking one.
+   */
+  preparedWorkspaceSource(cwd: string): string | undefined {
+    const sources = this.preparedSources.get(cwd)
+    return sources?.size === 1 ? [...sources][0] : undefined
   }
 
   /**

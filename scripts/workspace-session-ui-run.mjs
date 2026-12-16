@@ -18,16 +18,21 @@ export async function sendWorkspacePrompt({ inputs, type, click, cdp, evaluate, 
   await type('textarea', prompt)
   await wait(() => evaluate(`document.querySelector('.send')?.disabled === false`), 'send ready')
   await click('.send')
+  if (pauseUntilRecorded) await assertPendingDraft(cdp, prompt)
+  // Workspace preparation and conversation creation both need a live renderer before dispatch.
+  const input = await wait(() => inputs().length > count && inputs()[count], 'one Provider invocation')
   if (pauseUntilRecorded) {
-    await assertPendingDraft(cdp, prompt)
-    await cdp.send('Debugger.pause')
-  }
-  let input
-  try {
-    input = await wait(() => inputs().length > count && inputs()[count], 'one Provider invocation')
-    if (pauseUntilRecorded) await record(input.cwd, input.runId)
-  } finally {
-    if (pauseUntilRecorded) await cdp.send('Debugger.resume')
+    // The pause command is acknowledged before the next statement actually pauses.
+    let paused = false
+    const unsubscribe = cdp.on(event => { if (event.method === 'Debugger.paused') paused = true })
+    try {
+      await cdp.send('Debugger.pause')
+      await wait(() => paused, 'renderer paused after Provider dispatch')
+      await record(input.cwd, input.runId)
+    } finally {
+      unsubscribe()
+      if (paused) await cdp.send('Debugger.resume')
+    }
   }
   assert.equal(input.prompt, prompt)
   // Settled runs are removed synchronously from the registry: providerSettled=true is not a

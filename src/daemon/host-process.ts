@@ -74,9 +74,11 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
   const { publishHint, publishData, session } = createDaemonHintChannel(() => orchestrationAuthority)
 
   let loadSessions = (): Array<{ cwd?: string }> => []
+  let isPreparedWorktree: (cwd: string) => boolean = () => false
   const workspace = createWorkspaceRuntime({
     appUserDataDir: options.userDataDir,
-    loadSessions: () => loadSessions()
+    loadSessions: () => loadSessions(),
+    isPreparedWorktree: cwd => isPreparedWorktree(cwd)
   })
   // 启动时缓存本机 Pi 单价，供历史轮次估算费用。
   rememberPiCatalogPrices(workspace.homeDir)
@@ -150,6 +152,7 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     unsettledDirectories: () => pipeline.runs.unsettledStates().map((run) => run.cwd),
     registeredWorkspaceRun: (runId, cwd) => pipeline.runs.get(runId)?.state.cwd === cwd
   })
+  isPreparedWorktree = cwd => sourceControl.store.isPreparedWorktree(cwd)
 
   const rewind = createHostRewind({
     userDataDir: options.userDataDir,
