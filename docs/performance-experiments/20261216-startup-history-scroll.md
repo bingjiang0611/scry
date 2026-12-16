@@ -143,3 +143,17 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 - 单元测试：`app-store.test.ts`、`app-store-performance.test.ts`、`app-store-cache.test.ts`、`app-store-cross-process.test.ts` 共 38 项通过。
 - 同机 high-load 两轮交替（loadavg 7.5–8.3，9 个停止样本）：停止 settled 中位 196→155 ms、233→171 ms；最差 214→222 ms、255→235 ms（第一轮最差仍受负载噪声影响，未达到 150 ms 目标）。
 - 终态打点中 catalog 阶段约 25→19–21 ms（约 -5–8 ms/次停止）。未宣称停止最差样本已达到目标。
+
+### 第 12 轮补充 3：停止终态通知不再等待 catalog 同步落盘（2026-12-17）
+
+终态打点显示 `appSessionStore().record` 在停止路径上同步阻塞约 20 ms。调整为：只有停止/中断轮次（`r.stopped || status === 'interrupted'`）把 catalog 终态写入放到 `agent:turnDone` 发送之后、`handleRunCompletion` 返回之前；正常完成仍保持原顺序。Provider 已真实停止，canonical 轮次的 archive 仍先于 `turnDone` 提交，非 canonical 轮次仍先写 terminal progress，之后才发送 `turnDone`；没有跳过任何持久化。目录写入同步落盘，若失败仍在同一 completion 内发送 catalog 错误。
+
+- `run-completion.test.ts` 8 项通过；更新了 interrupted 的 checkpoint 顺序契约（`catalog_settled` 移到 `renderer_terminal` 后），completed 顺序不变。
+- L2 停止 A/B（native `markdown`，loadavg 7.0–8.4，交替两轮，每轮 9 个停止样本）：
+
+| 运行 | 基线 settled 中位/最差 | 改后 settled 中位/最差 | 基线 terminal 最差 | 改后 terminal 最差 | 基线 DOM mutations | 改后 DOM mutations |
+|---|---:|---:|---:|---:|---:|---:|
+| 第 1 轮 | 209 / 270 ms | 149 / 201 ms | 252 ms | 162 ms | 19,283 | 15,010 |
+| 第 2 轮 | 230 / 278 ms | 115 / 157 ms | 250 ms | 118 ms | 20,275 | 14,166 |
+
+- 同版复测（loadavg 9.19）：settled 中位 142 ms、最差 183 ms；terminal 最差 148 ms。高负载下 settled 最差仍未稳定 ≤150 ms，但停止反馈和界面稳定时间均明显下降。

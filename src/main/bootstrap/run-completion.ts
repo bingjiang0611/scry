@@ -136,27 +136,31 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
   // Publish identity/baseline changes, but write the catalog once with the final outcome
   // below. Its failure must use the terminal catalog error path, not a deferred warning.
   publishSessionId(r.externalSessionId, { recordCatalog: false })
-  try {
-    appSessionStore().record({
-      lastRunOutcome: completionStatus,
-      providerId,
-      agentProfileId,
-      runtimeProvider,
-      runId,
-      externalSessionId: storageSessionId,
-      cwd: catalogCwd,
-      prompt: displayPrompt
-    })
-  } catch (error) {
-    console.warn('[scry] terminal catalog update failed:', runId, error)
-    renderer.send('agent:error', {
-      runId,
-      message: `${terminalOutcomeLabel(completionStatus)}，但会话 catalog 更新失败：${String((error as Error).message)}`,
-      category: 'catalog',
-      hint: '保留 userData/app-sessions.json 与 .bak 后重试；本轮 trace 仍会继续归档'
-    })
+  const deferCatalogRecord = r.stopped || completionStatus === 'interrupted'
+  const recordTerminalCatalog = (): void => {
+    try {
+      appSessionStore().record({
+        lastRunOutcome: completionStatus,
+        providerId,
+        agentProfileId,
+        runtimeProvider,
+        runId,
+        externalSessionId: storageSessionId,
+        cwd: catalogCwd,
+        prompt: displayPrompt
+      })
+    } catch (error) {
+      console.warn('[scry] terminal catalog update failed:', runId, error)
+      renderer.send('agent:error', {
+        runId,
+        message: `${terminalOutcomeLabel(completionStatus)}，但会话 catalog 更新失败：${String((error as Error).message)}`,
+        category: 'catalog',
+        hint: '保留 userData/app-sessions.json 与 .bak 后重试；本轮 trace 仍会继续归档'
+      })
+    }
+    terminalPerf.mark('catalog_settled')
   }
-  terminalPerf.mark('catalog_settled')
+  if (!deferCatalogRecord) recordTerminalCatalog()
   void mirrorSessionTranscript(providerId, cwd, nativeSessionId)
   const alreadyDone = runState.done
   runState.done = true
@@ -165,6 +169,7 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
   flushTraceSend() // 先把模型/工具事件发完，再发 turnDone；turn_diff 可稍后增量到达
   const recordingPolicy = providerRecordingPolicy('completed', r.recordingFailure)
   if (!recordingPolicy.allowCanonicalCommit) {
+    if (deferCatalogRecord) recordTerminalCatalog()
     await ctx.clearCheckpoint?.()
     if (isRemoteRun) ctx.state.remoteRecordingFailed = true
     const { message, category } = recordingPolicy.rendererError
@@ -218,6 +223,7 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
     })
     markTerminalAttention(storageSessionId, completionNeedsAttention)
     terminalPerf.mark('renderer_terminal')
+    if (deferCatalogRecord) recordTerminalCatalog()
   }
   await turnDiffDone
   terminalPerf.mark('turn_diff_joined')
@@ -264,6 +270,7 @@ export async function handleRunCompletion(r: ProviderRunResult, ctx: RunCompleti
     })
     markTerminalAttention(storageSessionId, completionNeedsAttention)
     terminalPerf.mark('renderer_terminal')
+    if (deferCatalogRecord) recordTerminalCatalog()
   }
   terminalPerf.finish({ events: runState.items.length, committed: 1 })
   finishRemote(completionStatus)
