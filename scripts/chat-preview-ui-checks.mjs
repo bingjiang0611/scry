@@ -215,6 +215,43 @@ export async function exerciseChatPreviewDom() {
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
   await new Promise((resolve) => requestAnimationFrame(resolve))
   check(input.value === '手动输入', 'History replaced a non-empty draft')
+  // 项目选择显隐只切换上下文控件，输入框节点、焦点、草稿、选区和 IME 状态必须连续。
+  const toggleProject = () => document.querySelector('#toggle-project').click()
+  const setNativeValue = (value) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const enterWhileComposingContinuity = () => {
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    toggleProject()
+    return enter({ isComposing: false })
+  }
+  input.focus()
+  setNativeValue('切换项目草稿')
+  await waitFor(() => input.value === '切换项目草稿')
+  input.focus()
+  input.setSelectionRange(2, 5)
+  // 当前项目选择已隐藏：显示后仍必须在同一输入框上保留状态。
+  check(projectPicker() == null, 'Project selection should start hidden before show check')
+  const showEnter = enterWhileComposingContinuity()
+  await waitFor(() => projectPicker() != null)
+  check(document.querySelector('#composer-project textarea') === input, 'Showing project selection remounted composer input')
+  check(document.activeElement === input, 'Showing project selection lost composer focus')
+  check(input.value === '切换项目草稿', 'Showing project selection lost composer draft')
+  check(input.selectionStart === 2 && input.selectionEnd === 5, 'Showing project selection changed composer selection')
+  check(showEnter.defaultPrevented && input.dataset.sends === '1' && input.value === '切换项目草稿', 'Showing project selection dropped active IME composition')
+  input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '草稿' }))
+  input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }))
+  // 再隐藏项目选择：同一输入框上的焦点、草稿、选区和进行中的 IME 状态也必须保留。
+  const hideEnter = enterWhileComposingContinuity()
+  await waitFor(() => projectPicker() == null)
+  check(document.querySelector('#composer-project textarea') === input, 'Hiding project selection again remounted composer input')
+  check(document.activeElement === input, 'Hiding project selection lost composer focus')
+  check(input.value === '切换项目草稿', 'Hiding project selection lost composer draft')
+  check(input.selectionStart === 2 && input.selectionEnd === 5, 'Hiding project selection changed composer selection')
+  check(hideEnter.defaultPrevented && input.dataset.sends === '1' && input.value === '切换项目草稿', 'Hiding project selection dropped active IME composition')
+  input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '草稿' }))
+  input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }))
   document.querySelector('#new-draft').click()
   await waitFor(() => projectPicker() != null)
   input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))

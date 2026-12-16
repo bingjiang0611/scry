@@ -79,6 +79,9 @@ Object.defineProperty(window, 'scry', { value: {
   copyText: async () => true,
   llmPerformanceSummary: async () => summarizeRunningLlmSessions(running),
   llmPerformanceHistory: async () => ({ rows: performanceRows, invalidLines: 0, truncated: false }),
+  activeRuns: async () => [],
+  onTurnDone: () => () => {},
+  onError: () => () => {},
   onDataUpdated: () => () => {},
   readRecorderContent: async () => { throw new Error('Fixture has no recorder content') }
 } })

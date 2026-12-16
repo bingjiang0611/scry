@@ -27,19 +27,25 @@ async function exerciseProviderMenus() {
   await frame()
   const picker = must(document.querySelector('#picker-fixture'), 'picker fixture')
   const filter = must(document.querySelector('#filter-fixture'), 'filter fixture')
-  const rows = await go('rows', () => picker.querySelectorAll('[role="option"]'))
+  const trigger = must(picker.querySelector('button[aria-haspopup]'), 'picker trigger')
+  const pickerMenu = () => {
+    const id = trigger.getAttribute('aria-controls')
+    return id ? document.getElementById(id) : null
+  }
+  const menu = must(pickerMenu(), 'picker menu')
+  const rows = await go('rows', () => menu.querySelectorAll('[role="option"]'))
   const checked = [...rows].filter((row) => row.getAttribute('aria-selected') === 'true')
   if (rows.length !== 7) throw new Error('expected 7 provider rows, got ' + rows.length)
   if (checked.length !== 1 || checked[0].dataset.agentId !== 'pi:rotom') {
     throw new Error('single checked row expected on pi:rotom, got ' + checked.map((row) => row.dataset.agentId))
   }
   if (picker.textContent.includes('当前')) throw new Error('trailing 当前 chip still rendered')
-  const antigravity = must(picker.querySelector('[data-agent-id="antigravity"]'), 'Antigravity row')
+  const antigravity = must(menu.querySelector('[data-agent-id="antigravity"]'), 'Antigravity row')
   if (antigravity.textContent.trim() !== 'Antigravity' || /账号未验证|条款提示|运行边界/.test(picker.textContent + antigravity.title)) {
     throw new Error('Antigravity must show only the provider name, without account or implementation notices')
   }
 
-  const glyphs = [...picker.querySelectorAll('[role="option"] .agicon .provider-glyph')]
+  const glyphs = [...menu.querySelectorAll('[role="option"] .agicon .provider-glyph')]
   if (glyphs.length !== rows.length) throw new Error('every row needs a brand glyph, got ' + glyphs.length + '/' + rows.length)
   const brands = glyphs.map((glyph) => {
     const box = glyph.getBoundingClientRect()
@@ -88,18 +94,16 @@ async function exerciseProviderMenus() {
   // 对勾列在最左，且只有当前项显示。
   const checkColumn = [...rows].map((row) => row.firstElementChild?.className ?? '')
   if (checkColumn.some((name) => !name.includes('menu-check'))) throw new Error('menu rows must start with the check column: ' + checkColumn.join(' | '))
-  const drawnChecks = [...picker.querySelectorAll('.menu-check')].filter((node) => node.querySelector('svg'))
+  const drawnChecks = [...menu.querySelectorAll('.menu-check')].filter((node) => node.querySelector('svg'))
   if (drawnChecks.length !== 1) throw new Error('expected exactly one drawn check, got ' + drawnChecks.length)
   if (!checked[0].firstElementChild.contains(drawnChecks[0])) throw new Error('the check is not in the selected row')
 
   // Esc 关闭菜单并把焦点还给触发按钮。
   stage = 'escape'
-  const trigger = must(picker.querySelector('button[aria-haspopup]'), 'picker trigger')
-  const menu = must(picker.querySelector('[role="listbox"]'), 'picker menu')
   checked[0].focus()
   menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await frame()
-  if (picker.querySelector('[role="listbox"]')) throw new Error('Escape did not close the picker menu')
+  if (pickerMenu() || document.querySelector('[role="listbox"]')) throw new Error('Escape did not close the picker menu')
   if (document.activeElement !== trigger) {
     const active = document.activeElement
     throw new Error('focus was not restored to the picker trigger; active=' + (active ? active.tagName + '.' + active.className : 'none') + ' trigger=' + trigger.tagName + '.' + trigger.className)
@@ -108,10 +112,10 @@ async function exerciseProviderMenus() {
   // 选中另一个 Provider：选择交给拥有者，菜单自行关闭。
   trigger.click()
   await frame()
-  const reopened = must(picker.querySelector('[role="listbox"]'), 'reopened picker menu')
+  const reopened = must(pickerMenu(), 'reopened picker menu')
   must(reopened.querySelector('[data-agent-id="codex"]'), 'codex row').click()
   await frame()
-  if (picker.querySelector('[role="listbox"]')) throw new Error('selecting a provider did not close the menu')
+  if (pickerMenu() || document.querySelector('[role="listbox"]')) throw new Error('selecting a provider did not close the menu')
   if (picker.querySelector('button[aria-label], button').textContent.includes('Rotom')) throw new Error('trigger still shows the previous provider')
   // 选中即关闭：焦点不能掉到 body，要回到触发按钮（与 Esc 路径一致）。
   if (document.activeElement !== trigger) throw new Error('picking a provider lost focus instead of returning it to the trigger')

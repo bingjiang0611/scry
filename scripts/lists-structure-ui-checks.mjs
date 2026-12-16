@@ -9,8 +9,8 @@ export async function exerciseListStructure({ read, check, wait, click, settle, 
     await click('#list-resolve')
     const stagger = await captured()
     check(stagger.length === 12, `${theme}: expected all 12 real analytics rows, got ${stagger.length}`)
-    check(stagger.every(row => row.duration === 200), `${theme}: row duration not 200ms`)
-    check(stagger.slice(0, 10).every((row, index) => Math.abs(row.delay - index * 16) < 1e-6), `${theme}: first ten stagger delays ${JSON.stringify(stagger.map(row=>row.delay))}`)
+    check(stagger.every(row => row.duration === 240), `${theme}: row duration not 240ms`)
+    check(stagger.slice(0, 10).every((row, index) => Math.abs(row.delay - Math.min(index, 8) * 30) < 1e-6), `${theme}: first ten stagger delays ${JSON.stringify(stagger.map(row=>row.delay))}`)
     check(stagger[10].delay === 0 && stagger[11].delay === 0, `${theme}: row 11/12 must have no stagger delay`)
     await wait("!document.querySelector('.analytics-table .motion-stagger')")
     await click('#list-refresh')
@@ -47,7 +47,7 @@ export async function exerciseListStructure({ read, check, wait, click, settle, 
           return { closed, entering, opened, exiting, gone: disclosure() == null }
         })()`)
         check(!drawer.closed.present, `${theme}: MCP tool drawer mounted before opening`)
-        check(drawer.entering.name === 'disclosure-in' && drawer.entering.duration === '0.2s' && drawer.entering.state === 'enter',
+        check(drawer.entering.name === 'disclosure-in' && drawer.entering.duration === '0.28s' && drawer.entering.state === 'enter',
           `${theme}: MCP tool drawer did not animate its row height: ${JSON.stringify(drawer.entering)}`)
         check(drawer.opened.expanded === 'true' && drawer.opened.height > 0, `${theme}: MCP tool drawer did not open: ${JSON.stringify(drawer.opened)}`)
         check(drawer.opened.secondRowTop - drawer.closed.secondRowTop >= drawer.opened.height - 1,
@@ -126,11 +126,11 @@ export async function exerciseListStructure({ read, check, wait, click, settle, 
   const switchTab = async (root, selector) => {
     selector = `[id=${JSON.stringify(await read(`document.querySelector(${JSON.stringify(selector)}).id`))}]`
     const colors = await read(`(() => {const root=document.querySelector(${JSON.stringify(root)}); return {active:getComputedStyle(root.querySelector('[role=tab][aria-selected=true]')).color,target:getComputedStyle(document.querySelector(${JSON.stringify(selector)})).color}})()`)
-    await arm(`a.effect.getTiming().duration===200 && !!node.closest(${JSON.stringify(root)}) && a.effect.getKeyframes().some(frame=>'transform' in frame)`)
+    await arm(`a.effect.getTiming().duration===250 && !!node.closest(${JSON.stringify(root)}) && a.effect.getKeyframes().some(frame=>'transform' in frame)`)
     await click(selector)
     await wait(`document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-selected')==='true'`)
     const animations = await captured()
-    check(animations.length === 1 && animations[0].duration === 200, `${root}: indicator was not one 200ms animation: ${JSON.stringify(animations)}`)
+    check(animations.length === 1 && animations[0].duration === 250, `${root}: indicator was not one 250ms animation: ${JSON.stringify(animations)}`)
     check(await read(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).color===${JSON.stringify(colors.active)}`), `${root}: selected text color was delayed`)
     check(await read(`!document.querySelector(${JSON.stringify(selector)}).getAnimations().some(a=>a.effect.getKeyframes().some(frame=>'color' in frame))`), `${root}: text color interpolated`)
     await settle()
@@ -162,5 +162,5 @@ export async function exerciseListStructure({ read, check, wait, click, settle, 
   await read('window.listFixture.removeFirstTask()')
   check((await captured()).every(animation=>animation.duration===250), 'background task survivors did not close the gap')
   await wait("document.querySelectorAll('.background-work-task').length===1")
-  return { themes: reports, oversized45RetainedWithoutFlip: true, pinnedArrival200AndSurvivors250: true, unrelatedRendersNoTabReadsOrObserverRebuild: true, selection200AndImmediateColor: true, dynamicTabsAndResizeJump: true, queueAndTaskSurvivors250: true }
+  return { themes: reports, oversized45RetainedWithoutFlip: true, pinnedArrival200AndSurvivors250: true, unrelatedRendersNoTabReadsOrObserverRebuild: true, selection250AndImmediateColor: true, dynamicTabsAndResizeJump: true, queueAndTaskSurvivors250: true }
 }
