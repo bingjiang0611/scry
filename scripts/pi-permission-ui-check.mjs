@@ -46,7 +46,7 @@ export async function exercisePiPermission(contents, scenario) {
   else { await click('textarea[aria-label="描述任务"]'); enter() }
   await wait(`${state}.requests.length === 1`)
   const [request] = await read(`${state}.requests`)
-  if (request.providerId !== 'pi' || request.agentProfileId !== 'pi:rotom' || request.permissionMode !== 'full_access' || request.prompt !== 'Pi permission regression') {
+  if (request.providerId !== 'pi' || request.agentProfileId !== 'pi:aaaaaaaaaaaaaaaa' || request.permissionMode !== 'full_access' || request.prompt !== 'Pi permission regression') {
     throw new Error(`Pi ${scenario}: wrong start payload: ${JSON.stringify(request)}`)
   }
   return { scenario, loadingBlocked: true, permissionSelection: scenario === 'fresh' ? 'sole-supported' : 'restored', submittedPermission: request.permissionMode }

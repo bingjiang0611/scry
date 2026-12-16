@@ -1,8 +1,10 @@
 import { createRoot } from 'react-dom/client'
 import { unavailableWorkspaceSelection } from './workspace-selection-unavailable'
 import { App } from '../../src/renderer/App'
-import type { AgentStartRequest, AgentRunControlCatalog } from '../../src/shared/runtime'
+import type { AgentRunControlCatalog } from '../../src/shared/runtime'
 import type { CapabilityEnvelope, ProviderContext } from '../../src/shared/provider'
+import type { ConversationPage, ConversationSendRequest, ConversationSummary, ConversationTargetRequest } from '../../src/shared/conversation-api'
+import type { ProjectMeta } from '../../src/preload'
 import '../../src/renderer/styles.css'
 import '../../src/renderer/motion.css'
 import '../../src/renderer/codex-alignment.css'
@@ -15,7 +17,11 @@ localStorage.setItem('scry:run-control-preferences:v1', JSON.stringify({
   selectedAgentId: 'pi:rotom',
   controlsByProvider: saved ? { pi: { permissionMode: 'full_access' } } : {}
 }))
-const requests: AgentStartRequest[] = []
+// A first send now needs a project. Restore the same persisted workspace selection the app
+// uses on reopen so the isolated fixture has a cwd without choosing a real folder.
+const projectCwd = '/fixture/pi-permission'
+localStorage.setItem('scry.session-selection.v1', JSON.stringify({ cwd: projectCwd, sessionId: null, providerId: 'pi' }))
+const requests: ConversationSendRequest[] = []
 const pending: Array<() => void> = []
 const status = document.createElement('output')
 status.id = 'permission-state'
@@ -24,7 +30,10 @@ const update = () => { status.textContent = JSON.stringify({ requests, pending: 
 document.addEventListener('keyup', (event) => {
   if (event.key === 'Enter') { enterReceipts += 1; update() }
 })
-const agents = [{ id: 'pi:rotom', name: 'Pi · Rotom', path: '/fixture/pi', bin: 'pi', health: { state: 'ready', transport: 'rpc' } }]
+const agents = [{ id: 'pi:rotom', agentProfileId: 'pi:aaaaaaaaaaaaaaaa', name: 'Pi · Rotom', path: '/fixture/pi', bin: 'pi', health: { state: 'ready', transport: 'rpc' } }]
+const projects: ProjectMeta[] = [{ cwd: projectCwd, name: 'Permission', mtime: 1, sessions: [], conversations: [] }]
+const conversations = new Map<string, { summary: ConversationSummary; bindings: ConversationPage['bindings']; turns: ConversationPage['turns'] }>()
+let nextConversationIndex = 0
 const noopSubscribe = () => () => {}
 Object.defineProperty(window, 'scry', { value: {
   hostQueue: async () => ({ resolved: true, entries: [] }),
@@ -32,30 +41,77 @@ Object.defineProperty(window, 'scry', { value: {
   continueAfterRestart: async () => ({ ok: true }),
   releaseQueuedRun: async () => ({ ok: true }),
   setLegacyDiffPreviewDemand: async () => true,
-  hostQueue: async () => ({ resolved: true, entries: [] }),
-  restartNote: async () => ({ resolved: true, pending: false }),
-  continueAfterRestart: async () => ({ ok: true }),
-  releaseQueuedRun: async () => ({ ok: true }),
   workspaceSelection: unavailableWorkspaceSelection,
   activeRun: async () => null, activeRuns: async () => [],
+  focusRun: async () => null, setCwd: async (cwd: string | null) => cwd,
   onTrace: noopSubscribe, onTurnDone: noopSubscribe, onError: noopSubscribe,
-  listProjects: async () => [], recentFolders: async () => [],
+  listProjects: async () => structuredClone(projects.map((project) => ({
+    ...project,
+    conversations: [...conversations.values()]
+      .map((entry) => entry.summary)
+      .filter((summary) => summary.cwd === project.cwd && summary.turnCount > 0 && !summary.archivedAt)
+  }))),
+  recentFolders: async () => [projectCwd],
   catalogHealth: async () => ({ status: 'ready', source: 'empty' }),
   detect: async () => agents, detectFast: async () => agents,
   listSkills: async () => ({ state: 'unavailable', data: null }),
   mcpSnapshot: async () => ({ state: 'unavailable', data: null }),
   usageStats: async () => null, stats: async () => null,
+  conversations: {
+    create: async (cwd: string): Promise<ConversationSummary> => {
+      const id = `pi-conv-${++nextConversationIndex}`
+      const summary: ConversationSummary = { id, cwd, title: `对话 ${id}`, revision: 0, turnCount: 0 }
+      conversations.set(id, { summary, bindings: [], turns: [] })
+      return structuredClone(summary)
+    },
+    discardEmpty: async (id: string): Promise<boolean> => {
+      const entry = conversations.get(id)
+      if (!entry || entry.summary.turnCount > 0 || entry.summary.revision !== 0) return false
+      conversations.delete(id)
+      return true
+    },
+    preview: async (conversationId: string, target: ConversationTargetRequest) => {
+      const entry = conversations.get(conversationId)
+      if (!entry) throw new Error(`Missing conversation ${conversationId}`)
+      return {
+        conversationId,
+        revision: entry.summary.revision,
+        target: { providerId: target.providerId, ...(target.agentProfileId ? { agentProfileId: target.agentProfileId } : {}), continuationKey: `${target.providerId}:${target.agentProfileId ?? ''}` },
+        continuation: { kind: 'fresh' as const },
+        missingItems: []
+      }
+    },
+    read: async (conversationId: string): Promise<ConversationPage> => {
+      const entry = conversations.get(conversationId)
+      if (!entry) throw new Error(`Missing conversation ${conversationId}`)
+      return structuredClone({ summary: entry.summary, bindings: entry.bindings, turns: entry.turns })
+    },
+    list: async (cwd: string): Promise<ConversationSummary[]> =>
+      structuredClone([...conversations.values()].map((entry) => entry.summary).filter((summary) => summary.cwd === cwd && !summary.archivedAt)),
+    send: async (request: ConversationSendRequest) => {
+      const entry = conversations.get(request.conversationId)
+      if (!entry) throw new Error(`Missing conversation ${request.conversationId}`)
+      // The captured payload is the real user send after the permission catalog resolved.
+      requests.push(structuredClone(request))
+      const runId = `fixture-pi-run-${requests.length}`
+      entry.summary.turnCount += 1
+      entry.summary.revision += 1
+      entry.summary.activeRunId = runId
+      update()
+      return { status: 'accepted' as const, runId, disposition: 'created' as const }
+    }
+  },
   runControls: (context: ProviderContext) => new Promise<CapabilityEnvelope<AgentRunControlCatalog>>((resolve) => {
+    if (context.cwd !== projectCwd) {
+      resolve({ ...context, mode: 'read', state: 'unavailable', data: null, reason: 'No project selected' })
+      return
+    }
     pending.push(() => resolve({ ...context, mode: 'read', state: 'ready', data: {
       models: [], permissions: [{ id: 'full_access', label: '本机完全访问', description: '以本机用户权限运行；Pi 没有内置审批模式' }]
     } }))
     update()
   }),
-  start: async (request: AgentStartRequest) => {
-    requests.push(request)
-    update()
-    return { runId: 'fixture-pi-run' }
-  }
+  start: async () => { throw new Error('Expected a managed Pi first send') }
 } })
 const controls = document.createElement('div')
 controls.style.cssText = 'position:fixed;right:0;top:0;z-index:99999;background:white;color:black'
