@@ -17,7 +17,8 @@ import { LiveTraceIngestion } from '../live-trace-ingestion'
 import { WriteCompletionTracker } from '../session-diff'
 import { persistTraceToolEvents } from '../trace-tool-content'
 import { appendUsage } from '../usage-jsonl'
-import { backgroundWorkForRun } from '../../shared/background-work'
+import { backgroundWorkByRun, backgroundWorkForRun } from '../../shared/background-work'
+import { persistPiTaskStatus } from '../pi-task-status-store'
 import { recordTurn } from '../db'
 import { prepareRunAttachments, providerAttachmentPrompt } from '../attachment-store'
 import { sanitizeToolEvents } from '../../shared/turn-capture/tool-content'
@@ -196,7 +197,22 @@ export async function createLiveRunState(deps: {
     const ev = !decorated.agentId && !decorated.parentToolUseId
       ? { ...decorated, llmPerformance: { ...llmPerformance.observe(decorated, runState.items), networkConfiguration: runNetworkConfiguration } }
       : decorated
-    if (ev.backgroundWork) ev.backgroundWork = backgroundWorkForRun(ev.backgroundWork, runId)
+    if (ev.backgroundWork) {
+      const sessionId = ev.backgroundWork.sessionId ?? observedSessionId
+      if (providerId === 'pi' && sessionId) {
+        void persistPiTaskStatus({
+          userDataDir: deps.userDataDir, providerId: 'pi', agentProfileId, cwd: catalogCwd, sessionId
+        }, ev.backgroundWork, runId).catch(() => undefined)
+      }
+      if (ev.backgroundWork.providerId === 'pi' && (rendererCanReceive() || renderer.acceptsNotices?.())) {
+        for (const entry of backgroundWorkByRun(ev.backgroundWork)) {
+          if (entry.runId !== runId && entry.work.tasks.length > 0) {
+            renderer.send('agent:backgroundWork', { runId: entry.runId, work: entry.work })
+          }
+        }
+      }
+      ev.backgroundWork = backgroundWorkForRun(ev.backgroundWork, runId)
+    }
     turnChangeJournal?.record(ev)
     if (ev.llmPerformance) runState.llmPerformance = ev.llmPerformance
     if (ev.kind === 'harness' && ev.stage === 'result') {

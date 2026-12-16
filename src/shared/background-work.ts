@@ -55,6 +55,12 @@ export function backgroundWorkForRun(work: BackgroundWork, runId: string): Backg
   return { ...work, tasks, taskStop: tasks.some((task) => task.canStop) ? 'available' : 'unavailable' }
 }
 
+export function backgroundWorkByRun(work: BackgroundWork): Array<{ runId: string; work: BackgroundWork }> {
+  if (work.providerId !== 'pi') return []
+  const ids = [...new Set(work.tasks.map((task) => task.originRunId).filter((runId): runId is string => !!runId))]
+  return ids.map((runId) => ({ runId, work: backgroundWorkForRun(work, runId) }))
+}
+
 export function latestBackgroundWork(items: readonly { backgroundWork?: BackgroundWork }[]): BackgroundWork | undefined {
   let latest: BackgroundWork | undefined
   for (const { backgroundWork } of items) {

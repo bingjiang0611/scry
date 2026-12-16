@@ -7,6 +7,7 @@ import { readTraceArchiveAsync, readTraceArchivePageAsync, resolveTranscriptPath
 import { readCachedTranscript } from '../transcript-parser'
 import { mergeSessionTurns } from '../session-history'
 import { flattenTraceItems, previewTraceItems } from '../remote/trace-output'
+import { applyPiTaskStatusToTurns, readPiTaskStatus } from '../pi-task-status-store'
 import type { RemoteHostRuntime } from '../../host-runtime/host-runtime-types'
 
 type HistoryRequest = Parameters<typeof bindRemoteHistoryContext>[0]
@@ -130,6 +131,13 @@ export function createRemoteHistoryHandlers(runtime: RemoteHostRuntime, userData
         (run.externalSessionId === externalSessionId || run.sessionId === externalSessionId))
       if (turns.length === 0 && !archived && !activeRun) return []
       const merged = mergeSessionTurns(turns, archived, { userDataDir })
+      if (providerId === 'pi') {
+        const status = await readPiTaskStatus({
+          userDataDir, providerId: 'pi', agentProfileId: profile ?? undefined,
+          cwd: canonical, sessionId: externalSessionId
+        })
+        applyPiTaskStatusToTurns(merged, status)
+      }
       const history = merged.map((turn) => ({ userText: turn.userText, items: flattenTraceItems(turn.items) }))
       if (activeRun) {
         const bounded = runtime.boundedLiveRun(activeRun)

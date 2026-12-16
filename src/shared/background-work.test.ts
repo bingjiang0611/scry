@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backgroundWorkForRun, type BackgroundTask, type BackgroundWork } from './background-work'
+import { backgroundWorkByRun, backgroundWorkForRun, type BackgroundTask, type BackgroundWork } from './background-work'
 
 const task = (overrides: Partial<BackgroundTask>): BackgroundTask => ({
   taskId: 'task', toolUseId: 'call', tool: 'Agent', description: 'worker', observedAt: 0,
@@ -18,6 +18,11 @@ describe('background work attribution', () => {
     expect(backgroundWorkForRun(work(), 'run-b').tasks.map((row) => row.taskId)).toEqual(['b'])
     expect(backgroundWorkForRun(work(), 'run-b').taskStop).toBe('unavailable')
     expect(backgroundWorkForRun(work(), 'unrelated')).toMatchObject({ tasks: [], taskStop: 'unavailable' })
+  })
+
+  it('projects late work separately for every originating run', () => {
+    expect(backgroundWorkByRun(work()).map(({ runId, work: projected }) => [runId, projected.tasks.map((row) => row.taskId)]))
+      .toEqual([['run-a', ['a']], ['run-b', ['b']]])
   })
 
   it('keeps an unattributed Pi task off every run card instead of broadcasting it', () => {

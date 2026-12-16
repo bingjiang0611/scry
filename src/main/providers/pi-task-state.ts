@@ -362,6 +362,8 @@ export class PiTaskState {
         ?? [...this.#tasks.values()].find((task) => task.runId === node.id)
     }
     target ??= [...this.#tasks.values()].find((task) => task.childId === node.id)
+    const parentRecord = parent ? [...this.#tasks.values()].find((task) => task.runId === parent) : undefined
+    const startedRunId = target?.startedRunId ?? parentRecord?.startedRunId ?? runId
     if (target) {
       const terminal = PI_TASK_TERMINAL_STATES.has(target.state as PiTaskRunState)
       const incomingTerminal = PI_TASK_TERMINAL_STATES.has(node.state)
@@ -378,7 +380,7 @@ export class PiTaskState {
       }
       if (parent !== undefined) target.parentId = parent
       if (node.childId !== undefined) target.childId = node.childId
-      if (!target.startedRunId && runId) target.startedRunId = runId
+      if (!target.startedRunId && startedRunId) target.startedRunId = startedRunId
       return target
     }
     const created: PiTaskRecord = {
@@ -398,7 +400,7 @@ export class PiTaskState {
       observedAt: at,
       lastEvidenceAt: at,
       missingSnapshots: 0,
-      ...(runId ? { startedRunId: runId } : {})
+      ...(startedRunId ? { startedRunId } : {})
     }
     this.#tasks.set(this.key(created.runId, created.attemptId), created)
     return created

@@ -12,7 +12,8 @@ import { archiveTraceTurn } from './archive'
 import { storageUserDataDir } from '../storage-paths'
 import { nativeAssistantItemsFromTrace } from '../conversation-history-source'
 import type { ProviderId } from '../../shared/provider'
-import { backgroundWorkForRun, type BackgroundWork } from '../../shared/background-work'
+import { backgroundWorkByRun, backgroundWorkForRun, type BackgroundWork } from '../../shared/background-work'
+import { persistPiTaskStatus } from '../pi-task-status-store'
 import type { RuntimeProvider } from '../../shared/runtime'
 
 export interface NativeContinuationDeps {
@@ -107,8 +108,15 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
           }
         },
         background(work: BackgroundWork) {
-          const projected = backgroundWorkForRun(work, runId)
-          if (projected.tasks.length > 0) deps.renderer.send('agent:backgroundWork', { runId, work: projected })
+          if (work.tasks.length > 0 && meta.cwd) {
+            void persistPiTaskStatus({
+              userDataDir: storageUserDataDir(), providerId: 'pi', agentProfileId: meta.profileId,
+              cwd: meta.cwd, sessionId: work.sessionId ?? meta.sessionId
+            }, work).catch(() => undefined)
+          }
+          for (const entry of backgroundWorkByRun(work)) {
+            if (entry.work.tasks.length > 0) deps.renderer.send('agent:backgroundWork', { runId: entry.runId, work: entry.work })
+          }
         },
         finish: finishRun
       }

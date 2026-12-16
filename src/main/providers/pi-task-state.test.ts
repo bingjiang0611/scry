@@ -31,6 +31,14 @@ describe('Pi session task state', () => {
     expect(state.pending).toBe(false)
   })
 
+  it('keeps a child step under its parent run when a later observer binding sees it', () => {
+    const state = new PiTaskState()
+    state.applySnapshot(snapshot([node('parent', 'running')], 1), 1, { runId: 'dispatch-run' })
+    state.applySnapshot(snapshot([node('parent', 'running', 'parent', [node('step:0', 'complete')])], 2), 2, { runId: 'later-run' })
+    expect(state.task('parent')?.startedRunId).toBe('dispatch-run')
+    expect(state.task('step:0')?.startedRunId).toBe('dispatch-run')
+  })
+
   it('treats a widget clear as an evidence gap, never as success or a terminal row', () => {
     const state = new PiTaskState()
     state.applySnapshot(snapshot([node('a', 'running')], 1), 1)

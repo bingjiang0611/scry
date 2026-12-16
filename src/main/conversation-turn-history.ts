@@ -3,6 +3,7 @@ import type { Conversation } from '../shared/conversation'
 import type { LoadedSessionTurn } from '../shared/session-history'
 import { mergeSessionTurns } from './session-history'
 import { readTraceArchiveTurnsAsync, type TraceArchiveTurn } from './transcript-archive'
+import { applyPiTaskStatusToTurns, readPiTaskStatus } from './pi-task-status-store'
 
 type ConversationTurn = Conversation['turns'][number]
 
@@ -34,7 +35,16 @@ export function createConversationTurnLoader({
         return
       }
       const context = { userDataDir }
+      const binding = conversation.bindings.find((candidate) => candidate.id === turns
+        .find((turn) => turn.archive?.sessionId === group.sessionId)?.bindingId)
+      const status = group.providerId === 'pi'
+        ? await readPiTaskStatus({
+          userDataDir, providerId: 'pi', agentProfileId: binding?.agentProfileId,
+          cwd: conversation.cwd, sessionId: group.sessionId
+        })
+        : null
       for (const archiveTurn of archiveTurns) {
+        applyPiTaskStatusToTurns([archiveTurn], status)
         const projected = mergeSessionTurns([], {
           version: 3, cwd: conversation.cwd, sessionId: group.sessionId, providerId: group.providerId,
           turns: [archiveTurn]

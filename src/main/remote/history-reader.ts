@@ -9,6 +9,7 @@ import { readPiDisplayHistory, readPiNativeHistoryRevision } from '../pi-native-
 import { readTraceArchiveAsync, readTraceArchivePageAsync, readTraceArchiveVersionAsync, resolveTranscriptPath } from '../transcript-archive'
 import type { RemoteHistoryScope, RemoteHistoryTurn, RemoteHistoryPreview, RemoteHistoryTurnsPage, RemoteHistoryVersion } from './remote-gateway'
 import { flattenTraceItems } from './trace-output'
+import { applyPiTaskStatusToTurns, readPiTaskStatus, readPiTaskStatusVersion, type PiTaskStatusIdentity } from '../pi-task-status-store'
 
 type HistoryContext = Parameters<typeof readTraceArchiveVersionAsync>[0] & {
   historyScope?: RemoteHistoryScope
@@ -69,8 +70,19 @@ function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
+function taskIdentity(args: HistoryContext): PiTaskStatusIdentity | null {
+  if (args.providerId !== 'pi') return null
+  return {
+    userDataDir: args.userDataDir, providerId: 'pi',
+    agentProfileId: Object.hasOwn(args, 'agentProfileId') ? args.agentProfileId : undefined,
+    cwd: args.cwd, sessionId: args.sessionId
+  }
+}
+
 async function sourceVersion(args: HistoryContext, run: HistoryRun | undefined): Promise<RemoteHistoryVersion> {
   const archive = await readTraceArchiveVersionAsync(args)
+  const taskVersion = taskIdentity(args) ? await readPiTaskStatusVersion(taskIdentity(args)!) : null
+  const archiveVersion = hash([archive.version, taskVersion])
   let native: string | null = null
   if (!run && args.historyScope === 'session' && args.providerId === 'pi' && args.piSessionRoot) {
     try { native = await readPiNativeHistoryRevision({ sessionRoot: args.piSessionRoot, cwd: args.cwd, sessionId: args.sessionId }) }
@@ -89,7 +101,7 @@ async function sourceVersion(args: HistoryContext, run: HistoryRun | undefined):
   const transcriptVersion = hash(transcript && [path, transcript.size, transcript.mtimeMs, transcript.ctimeMs])
   const activeVersion = hash(run ? { runId: run.runId, userText: run.userText, items: run.items } : null)
   const nativeVersion = hash(native)
-  const token = `${archive.version}:${transcriptVersion}:${run ? 1 : 0}:${activeVersion}:${nativeVersion}`
+  const token = `${archiveVersion}:${transcriptVersion}:${run ? 1 : 0}:${activeVersion}:${nativeVersion}`
   return { version: `${token}:${signature(token)}`, readMode: archive.readMode }
 }
 
@@ -117,11 +129,16 @@ async function readSessionTurns(args: HistoryContext, active: boolean): Promise<
     throw error
   }
   let nativeWarning = false
+  const taskStatus = taskIdentity(args) ? await readPiTaskStatus(taskIdentity(args)!) : null
+  if (taskStatus && archived) applyPiTaskStatusToTurns(archived.turns, taskStatus)
   if (args.providerId === 'pi' && args.piSessionRoot) {
     const native = await readPiDisplayHistory({
       sessionRoot: args.piSessionRoot, cwd: args.cwd, sessionId: args.sessionId, active
     }, archived ? async () => mergeSessionTurns([], archived, { userDataDir: args.userDataDir }, { hydrateAttachments: false }) : undefined)
-    if (native.turns) return { turns: native.turns.map(pageTurn), source: 'pi_native', background: latestBackground(native.turns) }
+    if (native.turns) {
+      if (taskStatus) applyPiTaskStatusToTurns(native.turns, taskStatus)
+      return { turns: native.turns.map(pageTurn), source: 'pi_native', background: latestBackground(native.turns) ?? latestBackground(archived?.turns ?? []) }
+    }
     nativeWarning = Boolean(native.error)
   }
   let transcript: LoadedSessionTurn[] = []
@@ -241,6 +258,10 @@ export async function readRemoteHistoryTurnsPage(
       ...(request.before !== undefined ? { before: request.before } : {}),
       limit: request.before === undefined && frozenActive ? Math.max(1, request.limit - 1) : request.limit
     })
+    if (page.archive) {
+      const status = taskIdentity(args) ? await readPiTaskStatus(taskIdentity(args)!) : null
+      applyPiTaskStatusToTurns(page.archive.turns, status)
+    }
     if (!page.archive && (!run || !frozenActive)) throw historyError(Object.hasOwn(args, 'agentProfileId') ? 'history_profile_unavailable' : 'history_unavailable')
     totalTurns = page.totalTurns + (frozenActive ? 1 : 0)
     const end = request.before ?? totalTurns
