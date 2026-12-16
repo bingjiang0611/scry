@@ -48,18 +48,22 @@ describe('内置兼容性策略', () => {
     expect(store.advisory('antigravity', '1.5.1').status).toBe('unsupported')
   })
 
-  it('qoder 1.1.81 起不再声明 supported，并把旧 SDK worker 移除作为明确原因', () => {
+  it('qoder 只声明 1.1.93 和 1.1.113 为已验证版本，其余版本为 unknown', () => {
     const store = new ProviderCompatibilityStore({ scryVersion: '0.2.252' })
     const at = (version: string) => store.advisory('qoder', version)
-    expect(at('1.1.60')).toMatchObject({ status: 'supported', recommendedRange: '>=1.1.60 <1.1.81' })
-    expect(at('1.1.80').status).toBe('supported')
-    for (const version of ['1.1.81', '1.1.93']) {
+    expect(at('1.1.93')).toMatchObject({
+      status: 'supported',
+      recommendedRange: '1.1.93 || 1.1.113',
+      matchedRange: '1.1.93 || 1.1.113'
+    })
+    expect(at('1.1.113').status).toBe('supported')
+    for (const version of ['1.1.92', '1.1.100', '1.1.114', '1.1.60', '1.1.150']) {
       const advisory = at(version)
-      expect(advisory.status).toBe('unsupported')
-      expect(advisory.recommendedRange).toBe('>=1.1.60 <1.1.81')
-      expect(advisory.reason).toContain('sdk_worker_removed')
-      expect(advisory.reason).toContain('1.1.80')
+      expect(advisory.status).toBe('unknown')
+      expect(advisory.recommendedRange).toBe('1.1.93 || 1.1.113')
+      expect(advisory.matchedRange).toBeNull()
     }
+    expect(BUNDLED_PROVIDER_COMPATIBILITY.updatedAt).toBe('2026-12-16T11:04:00.000Z')
   })
 })
 

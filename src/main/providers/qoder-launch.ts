@@ -1,11 +1,9 @@
-import { spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
-import { qodercliAuth, type SDKUserMessage } from '@qoder-ai/qoder-agent-sdk'
+import { qodercliAuth, type SDKUserMessage, type StartDaemonOptions } from '@qoder-ai/qoder-agent-sdk'
 import type { AgentPermissionMode } from '../../shared/runtime'
 import { maskSecrets } from '../../shared/trace'
 import { resolveRuntimeCliBin, runtimeCliEnv } from '../claude-locate'
 import { authorizedMcpServers } from '../mcp-config'
-import { captureProcessIdentity, signalProcessTreeWithIdentity, type ProcessIdentity } from '../process-diagnostics'
 import { writePrivateMcpConfig, type PrivateMcpConfig } from './private-mcp-config'
 import type { AuthorizedMcpExecution } from './types'
 import type { OrchestrationInjection } from './orchestration-injection'
@@ -52,10 +50,7 @@ const STDERR_KEPT_CHARS = 8_192
 const STDERR_REPORTED_CHARS = 4_096
 
 /**
- * The end of the CLI's stderr, for a run that fails. The SDK keeps stderr only for a CLI
- * it spawned itself; Scry spawns this one (for its process identity), so without this
- * an exit reads "Qoder CLI process exited with code 1" and nothing says why. A diagnostic,
- * not Provider evidence: bounded and with secrets masked before it reaches any reason.
+ * Keep the SDK daemon's stderr as bounded, masked diagnostics for a failed turn.
  */
 export class QoderStderrTail {
   #text = ''
@@ -76,32 +71,6 @@ export class QoderStderrTail {
     error.message = `${error.message}\nQoder CLI stderr (last ${tail.length} chars, secrets masked):\n${tail}`
     return error
   }
-}
-
-/**
- * 按身份给 Qoder CLI 进程树发信号。
- *
- * 这里只有一个裸 PID（SDK 回调给出，不是活的 child 句柄），进程可能已经退出并被
- * 别人复用。所以 spawn 时采集 `(pid, 启动时间, 命令行)`，发信号前重新核对；
- * 核对不上就不发；身份不可用时不发送任何信号。
- */
-export function signalProcessTree(identityPromise: Promise<ProcessIdentity | undefined> | undefined, signal: NodeJS.Signals): void {
-  if (!identityPromise) return
-  void (async () => {
-    let identity: ProcessIdentity | undefined
-    try {
-      identity = await identityPromise
-    } catch {
-      return
-    }
-    // 身份未知、超时或采集失败时 fail closed；不走 win32 或句柄直发 fallback。
-    if (!identity?.startedAt || process.platform === 'win32') return
-    try {
-      signalProcessTreeWithIdentity({ identity, signal })
-    } catch {
-      // 复核失败或 ps 不可用时拒绝发信号。
-    }
-  })()
 }
 
 export function resolveQoderSdkExecutable(executable: string): string {
@@ -166,21 +135,36 @@ export function qoderExecutable(): string | undefined {
   return detected ? resolveQoderSdkExecutable(detected) : undefined
 }
 
+/**
+ * Everything the daemon owns: credentials, the CLI entry and the environment it is spawned with.
+ * A daemon-bound Query must not carry these again (the SDK rejects them).
+ */
+export function qoderDaemonOptions(stderrTail?: QoderStderrTail): StartDaemonOptions {
+  const executable = qoderExecutable()
+  if (!executable) throw new Error('Qoder CLI 未找到')
+  return {
+    auth: qodercliAuth(),
+    pathToQoderCLIExecutable: executable,
+    env: {
+      ...runtimeCliEnv(undefined, { providerId: 'qoder' }),
+      // Waiting is visible in Scry, with explicit user-controlled cancellation.
+      // Silence must not trigger the CLI's destructive background wait ceiling.
+      QODERCLI_PRINT_BG_WAIT_CEILING_MS: '0'
+    },
+    ...(stderrTail ? { stderr: (data: string) => stderrTail.push(data) } : {}),
+    initializeTimeoutMs: 30_000
+  }
+}
+
+/** Session-scoped options. Launch options (auth/env/CLI path) belong to `qoderDaemonOptions`. */
 export function qoderOptions(
   cwd: string | undefined,
   resume?: string,
-  onPid?: (pid: number, identity: Promise<ProcessIdentity | undefined>) => void,
-  onExit?: (code: number | null, signal: NodeJS.Signals | null) => void,
   permissionMode: AgentPermissionMode = 'default',
   mcp: QoderMcpLaunch['options'] = { mcpServers: {} },
-  stderrTail?: QoderStderrTail,
   /** A2: rules the user accepted for this session earlier; re-sent with the launch. */
   sessionAllowRules: readonly string[] = []
 ): Record<string, unknown> {
-  const executable = qoderExecutable()
-  if (!executable) throw new Error('Qoder CLI 未找到')
-  // Prefer the resolved executable path; fall back to the detected path.
-  const runtimeEnv = runtimeCliEnv(undefined, { providerId: 'qoder' })
   const permissions = permissionMode === 'full_access'
     ? { permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true }
     : {
@@ -189,16 +173,8 @@ export function qoderOptions(
           : permissionMode === 'auto_accept_edits' ? 'acceptEdits' : 'default'
       }
   return {
-    auth: qodercliAuth(),
     cwd,
     resume,
-    pathToQoderCLIExecutable: executable,
-    env: {
-      ...runtimeEnv,
-      // Waiting is visible in Scry, with explicit user-controlled cancellation.
-      // Silence must not trigger the CLI's destructive background wait ceiling.
-      QODERCLI_PRINT_BG_WAIT_CEILING_MS: '0'
-    },
     ...permissions,
     includePartialMessages: true,
     includeHookEvents: true,
@@ -208,27 +184,6 @@ export function qoderOptions(
     // fingerprinted configs that passed Scry's Guard and execution checks.
     strictMcpConfig: true,
     ...mcp,
-    controlRequestTimeoutMs: 30_000,
-    ...(onPid
-      ? {
-          spawnQoderCLIProcess: (options: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined>; signal: AbortSignal }) => {
-            const child = spawn(options.command, options.args, {
-              cwd: options.cwd,
-              env: options.env as NodeJS.ProcessEnv,
-              detached: process.platform !== 'win32',
-              stdio: ['pipe', 'pipe', 'pipe']
-            })
-            // 立刻发起身份采集；进程还活着时采到的启动时间才能作为后续核对基准。
-            const identityPromise = captureProcessIdentity(child.pid)
-            if (child.pid) onPid(child.pid, identityPromise)
-            child.once('exit', (code, signal) => onExit?.(code, signal))
-            // Read even when nobody keeps it: an unread pipe would stall a CLI that writes a lot.
-            child.stderr?.setEncoding('utf8')
-            child.stderr?.on('data', (chunk: string) => stderrTail?.push(chunk))
-            options.signal.addEventListener('abort', () => signalProcessTree(identityPromise, 'SIGTERM'), { once: true })
-            return child
-          }
-        }
-      : {})
+    controlRequestTimeoutMs: 30_000
   }
 }

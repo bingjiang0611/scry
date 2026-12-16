@@ -1,7 +1,8 @@
-import { query, type Query } from '@qoder-ai/qoder-agent-sdk'
+import { query, type Daemon, type Query } from '@qoder-ai/qoder-agent-sdk'
 import type { ProviderContext } from '../../shared/provider'
 import { sanitizeMcpAuthError } from './mcp-auth-security'
-import { heldPrompt, qoderOptions } from './qoder-launch'
+import { startQoderDaemon } from './qoder-daemon'
+import { heldPrompt, qoderDaemonOptions, qoderOptions } from './qoder-launch'
 
 type QoderInitialization = Awaited<ReturnType<Query['initializationResult']>>
 
@@ -19,6 +20,8 @@ interface QoderControlRead<T> {
 interface QoderControlSession {
   key: string
   query: Query
+  /** This control session's own daemon; stopped with the session, never a shared one. */
+  daemon: Daemon
   releasePrompt: () => void
   ready: Promise<QoderInitializationEvidence>
   active: number
@@ -62,6 +65,7 @@ export interface QoderControlPool {
 
 export function createQoderControls(): QoderControlPool {
   const controls = new Map<string, QoderControlSession>()
+  const startingControls = new Map<string, Promise<QoderControlSession>>()
   const closingControls = new Map<string, Promise<void>>()
   const refreshingControls = new Map<string, QoderControlRefresh>()
   const ownedControls = new Set<QoderControlSession>()
@@ -89,17 +93,19 @@ export function createQoderControls(): QoderControlPool {
         if (session.closeStarted) return
         session.closeStarted = true
         session.releasePrompt()
-        void Promise.resolve().then(() => session.query.close()).then(
-          () => {
+        // The daemon is this control session's own process: stop it even when the
+        // Query close fails, and report that failure once both are done.
+        void Promise.resolve()
+          .then(() => session.query.close())
+          .finally(() => session.daemon.stop())
+          .then(() => {
             ownedControls.delete(session)
             if (closingControls.get(key) === closePromise) closingControls.delete(key)
             resolve()
-          },
-          (error) => {
+          }, (error) => {
             recordControlCloseFailure(error)
             reject(error)
-          }
-        )
+          })
       }
     })
     session.closePromise = closePromise
@@ -116,22 +122,32 @@ export function createQoderControls(): QoderControlPool {
     if (closing) await closing
   }
 
-  const controlFor = (context: ProviderContext): QoderControlSession => {
+  const startControl = async (context: ProviderContext, generation: number): Promise<QoderControlSession> => {
     const key = context.cwd ?? ''
-    const existing = controls.get(key)
-    if (existing && !existing.retired) return existing
-    if (disposed) throw new Error('Qoder adapter 已释放')
+    const daemon = await startQoderDaemon(qoderDaemonOptions())
+    if (disposed || (contextGenerations.get(key) ?? 0) !== generation) {
+      await daemon.stop()
+      throw new Error(disposed ? 'Qoder adapter 已释放' : CONTROL_CONTEXT_INVALIDATED_REASON)
+    }
     const prompt = heldPrompt()
-    const q = query({
-      prompt: prompt.stream,
-      options: { ...qoderOptions(context.cwd), persistSession: false } as never
-    })
+    let q: Query
+    try {
+      q = query({
+        prompt: prompt.stream,
+        options: { ...qoderOptions(context.cwd), daemon, persistSession: false } as never
+      })
+    } catch (error) {
+      prompt.release()
+      await daemon.stop().catch(() => {})
+      throw error
+    }
     let resolveQuiesced!: () => void
     const quiesced = new Promise<void>((resolve) => { resolveQuiesced = resolve })
     const ready = Promise.resolve(q.initializationResult()).then((value) => ({ value, observedAt: Date.now() }))
     const session: QoderControlSession = {
       key,
       query: q,
+      daemon,
       releasePrompt: prompt.release,
       ready,
       active: 0,
@@ -170,15 +186,7 @@ export function createQoderControls(): QoderControlPool {
           throw new Error(CONTROL_CONTEXT_INVALIDATED_REASON)
         }
         if (refreshingControls.get(key) === refresh) refreshingControls.delete(key)
-        const current = controls.get(key)
-        if (current && !current.retired && !disposed) {
-          if (current.idleTimer) clearTimeout(current.idleTimer)
-          current.active++
-          return [key, current]
-        }
-        const created = controlFor(context)
-        created.active++
-        return [key, created]
+        continue
       }
       await waitForControlClose(key)
       // Expiry can establish a barrier while this acquisition yields, even when
@@ -191,9 +199,14 @@ export function createQoderControls(): QoderControlPool {
         current.active++
         return [key, current]
       }
-      const created = controlFor(context)
-      created.active++
-      return [key, created]
+      if (disposed) throw new Error('Qoder adapter 已释放')
+      // Concurrent readers share one launch. Recheck the barriers before leasing it.
+      let starting = startingControls.get(key)
+      if (!starting) {
+        starting = startControl(context, expectedGeneration).finally(() => startingControls.delete(key))
+        startingControls.set(key, starting)
+      }
+      await starting
     }
   }
 
@@ -257,6 +270,8 @@ export function createQoderControls(): QoderControlPool {
     invalidate: async (context) => {
       const key = context.cwd ?? ''
       contextGenerations.set(key, (contextGenerations.get(key) ?? 0) + 1)
+      const starting = startingControls.get(key)
+      if (starting) await starting.catch(() => {})
       const refresh = refreshingControls.get(key)
       if (refresh) {
         refresh.invalidated = true
@@ -282,6 +297,7 @@ export function createQoderControls(): QoderControlPool {
       if (disposePromise) return disposePromise
       disposed = true
       disposePromise = (async () => {
+        if (startingControls.size) await Promise.allSettled(startingControls.values())
         const sessions = [...ownedControls]
         const closes = sessions.map((session) => closeControl(session.key, session, 'cancel'))
         const results = await Promise.allSettled(closes)
