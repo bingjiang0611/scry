@@ -1,8 +1,8 @@
-import { query, type Query } from '@qoder-ai/qoder-agent-sdk'
+import { query, type Daemon, type Query } from '@qoder-ai/qoder-agent-sdk'
+import { startQoderDaemon } from './qoder-daemon'
 import type { NormalizeCtx } from '../normalize-core'
-import type { ProcessIdentity } from '../process-diagnostics'
 import { normalizeQoderMessage } from './qoder-messages'
-import { heldPrompt, qoderMcpLaunch, qoderOptions, signalProcessTree, type QoderMcpLaunch } from './qoder-launch'
+import { heldPrompt, qoderDaemonOptions, qoderMcpLaunch, qoderOptions, type QoderMcpLaunch } from './qoder-launch'
 import { qoderMcpSnapshot } from './qoder-mcp'
 import { newId } from './qoder-shared'
 import { qoderContextTokensFromUsage, qoderTrace } from './qoder-evidence'
@@ -17,7 +17,7 @@ export function runQoderPluginReload(
     let stopped = false
     let externalSessionId = request.resume
     let q: Query | undefined
-    let qoderIdentityPromise: Promise<ProcessIdentity | undefined> | undefined
+    let daemon: Daemon | undefined
     const ctx: NormalizeCtx = {
       runId: request.runId,
       cwd: request.cwd,
@@ -28,17 +28,17 @@ export function runQoderPluginReload(
     let mcpLaunch: QoderMcpLaunch | undefined
     const promise: Promise<ProviderRunResult> = (async (): Promise<ProviderRunResult> => {
       mcpLaunch = qoderMcpLaunch(request.mcpExecution, request.orchestration)
+      daemon = await startQoderDaemon(qoderDaemonOptions())
       q = query({
         prompt: prompt.stream,
         options: {
           ...qoderOptions(
             request.cwd,
             request.resume,
-            (_pid, identityPromise) => { qoderIdentityPromise = identityPromise },
-            undefined,
             request.permissionMode,
             mcpLaunch.options
           ),
+          daemon,
           abortController: controller
         } as never
       })
@@ -81,6 +81,7 @@ export function runQoderPluginReload(
       } finally {
         prompt.release()
         await q.close().catch(() => {})
+        await daemon?.stop().catch(() => {})
         await events
       }
       return { ...providerResult, externalSessionId }
@@ -92,8 +93,8 @@ export function runQoderPluginReload(
         controller.abort()
         void q?.interrupt().catch(() => {})
       },
-      forceKill: () => signalProcessTree(qoderIdentityPromise, 'SIGKILL'),
-      // qoderPid 是本轮 spawn 的 CLI 进程树：硬杀不会波及其他 run。
+      // Only this run's own daemon is stopped; the SDK no longer reports a child PID.
+      forceKill: () => daemon ? daemon.stop().catch(() => {}) : Promise.resolve(),
       forceKillScope: 'run_scoped',
       getExternalSessionId: () => externalSessionId,
       getProviderTurnId: () => undefined

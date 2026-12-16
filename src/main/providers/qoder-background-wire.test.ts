@@ -7,10 +7,15 @@ vi.mock('@qoder-ai/qoder-agent-sdk', async (importOriginal) => {
   const sdk = await importOriginal<typeof import('@qoder-ai/qoder-agent-sdk')>()
   return {
     ...sdk,
+    startDaemon: async () => ({ onFailure: vi.fn(), stop: vi.fn(async () => {}) }),
     query: (args: Parameters<typeof sdk.query>[0]) => sdk.query({
       ...args,
-      options: { ...args.options, transport: { create: () => fixture.transport! } }
-    })
+      // The production run passes a daemon; the wire fixture replaces only its transport.
+      options: {
+        ...args.options, daemon: undefined, auth: sdk.qodercliAuth(),
+        transport: { create: () => fixture.transport! }
+      }
+    } as never)
   }
 })
 vi.mock('../claude-locate', () => ({

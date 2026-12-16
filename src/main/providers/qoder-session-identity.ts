@@ -12,7 +12,8 @@ export interface QoderTurnBindings {
     input: Record<string, unknown>,
     permission: never
   ) => Promise<unknown>
-  onExit?: (code: number | null, signal: NodeJS.Signals | null) => void
+  /** The session's daemon failed; only the turn bound to the slot right now may report it. */
+  onDaemonFailure?: (error: Error) => void
 }
 
 /**

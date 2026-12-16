@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,13 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { configureRunStageTiming } from '../run-stage-timing'
 import { prepareOrchestrationInjection } from './orchestration-injection'
 
-const sdk = vi.hoisted(() => ({ query: vi.fn(), getSessionMessages: vi.fn(), spawn: vi.fn() }))
-const diagnostics = vi.hoisted(() => ({ capture: vi.fn(), signal: vi.fn() }))
+const sdk = vi.hoisted(() => ({ query: vi.fn(), startDaemon: vi.fn(), getSessionMessages: vi.fn() }))
 
-vi.mock('node:child_process', () => ({ spawn: sdk.spawn }))
 vi.mock('@qoder-ai/qoder-agent-sdk', () => ({
   qodercliAuth: () => ({ type: 'qodercli' }),
   query: sdk.query,
+  startDaemon: sdk.startDaemon,
   getSessionMessages: sdk.getSessionMessages,
   forkSession: vi.fn()
 }))
@@ -21,11 +19,6 @@ vi.mock('../claude-locate', () => ({
   runtimeCliEnv: () => ({}),
   shellEnv: () => ({})
 }))
-vi.mock('../process-diagnostics', async () => {
-  const actual = await vi.importActual<typeof import('../process-diagnostics')>('../process-diagnostics')
-  return { ...actual, captureProcessIdentity: diagnostics.capture, signalProcessTreeWithIdentity: diagnostics.signal }
-})
-
 const { createQoderAdapter } = await import('./qoder')
 
 const directories: string[] = []
@@ -56,9 +49,8 @@ describe('Qoder first-output stage marks', () => {
   beforeEach(() => {
     process.env.SCRY_RUN_TIMING = '1'
     vi.clearAllMocks()
-    diagnostics.capture.mockReset().mockResolvedValue(undefined)
     sdk.getSessionMessages.mockReset().mockResolvedValue([])
-    sdk.spawn.mockReturnValue(Object.assign(new EventEmitter(), { pid: 931, kill: vi.fn() }))
+    sdk.startDaemon.mockReset().mockResolvedValue({ onFailure: vi.fn(), stop: vi.fn(async () => {}) })
     sdk.query.mockImplementation(({ prompt }: { prompt: AsyncIterable<unknown> }) => ({
       async *[Symbol.asyncIterator]() {
         await prompt[Symbol.asyncIterator]().next()
@@ -80,10 +72,9 @@ describe('Qoder first-output stage marks', () => {
   it('records config, spawn, init and sent in order, on one run', async () => {
     const directory = temp()
     configureRunStageTiming(directory)
-    // A real spawn callback is what stamps `qoderSpawn`; the fake SDK asks its options for one.
-    sdk.query.mockImplementation(({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Record<string, unknown> }) => {
-      const spawnQoderCLIProcess = options.spawnQoderCLIProcess as (input: Record<string, unknown>) => unknown
-      spawnQoderCLIProcess({ command: '/bin/qodercli', args: [], cwd: '/repo', env: {}, signal: new AbortController().signal })
+    // Starting the conversation's daemon is what stamps `qoderSpawn`; the prompt is only
+    // sent once that daemon exists.
+    sdk.query.mockImplementation(({ prompt }: { prompt: AsyncIterable<unknown> }) => {
       return {
         async *[Symbol.asyncIterator]() {
           const iterator = prompt[Symbol.asyncIterator]()

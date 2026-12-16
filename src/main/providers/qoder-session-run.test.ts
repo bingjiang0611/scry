@@ -5,12 +5,14 @@ import { prepareOrchestrationInjection } from './orchestration-injection'
 
 const sdk = vi.hoisted(() => ({
   query: vi.fn(),
+  startDaemon: vi.fn(),
   getSessionMessages: vi.fn(async () => [] as unknown[])
 }))
 
 vi.mock('@qoder-ai/qoder-agent-sdk', () => ({
   qodercliAuth: () => ({ type: 'qodercli' }),
   query: sdk.query,
+  startDaemon: sdk.startDaemon,
   getSessionMessages: sdk.getSessionMessages,
   forkSession: vi.fn()
 }))
@@ -56,12 +58,23 @@ function fakeCli(nativeSessionId = 'native-1', onTurn?: (turn: number, options: 
 const { createQoderAdapter } = await import('./qoder')
 const { createQoderSessionPool } = await import('./qoder-session-pool')
 
+const daemons: Array<{ stop: ReturnType<typeof vi.fn> }> = []
+
 const runInput = (runId: string, prompt: string) => ({
   runId, prompt, cwd: '/repo', attachments: [] as never[], emit: () => {}
 })
 
 describe('Qoder kept session in the run path', () => {
-  beforeEach(() => { sdk.query.mockReset(); sdk.getSessionMessages.mockReset().mockResolvedValue([]) })
+  beforeEach(() => {
+    sdk.query.mockReset()
+    sdk.getSessionMessages.mockReset().mockResolvedValue([])
+    daemons.length = 0
+    sdk.startDaemon.mockReset().mockImplementation(async () => {
+      const daemon = { onFailure: vi.fn(), stop: vi.fn(async () => {}) }
+      daemons.push(daemon)
+      return daemon
+    })
+  })
 
   it('R3: two new conversations in one workspace never share a CLI process', async () => {
     const clis = [fakeCli('native-a'), fakeCli('native-b')]
@@ -88,11 +101,17 @@ describe('Qoder kept session in the run path', () => {
     expect(second.status).toBe('completed')
     // Two new conversations are two sessions: sharing one streamed B's prompt into A's context.
     expect(sdk.query).toHaveBeenCalledTimes(2)
+    // Each conversation owns its daemon; neither is stopped while its session is kept.
+    expect(sdk.startDaemon).toHaveBeenCalledTimes(2)
+    expect(daemons).toHaveLength(2)
+    expect(daemons.every((daemon) => daemon.stop.mock.calls.length === 0)).toBe(true)
     expect(clis[0]!.seen).toEqual(['first'])
     expect(clis[1]!.seen).toEqual(['second'])
     expect(openedKeys).toHaveLength(2)
     expect(native.map((entry) => entry.slice(entry.lastIndexOf(':') + 1))).toEqual(['native-a', 'native-b'])
     await pool.disposeAll()
+    // Releasing the pool stops exactly the daemon each conversation created, once each.
+    expect(daemons.map((daemon) => daemon.stop.mock.calls.length)).toEqual([1, 1])
     expect(released.map((entry) => entry.slice(entry.lastIndexOf(':') + 1))).toEqual(['shutdown', 'shutdown'])
   })
 
@@ -109,8 +128,10 @@ describe('Qoder kept session in the run path', () => {
 
     expect(resumed.status).toBe('completed')
     expect(sdk.query).toHaveBeenCalledOnce()
+    expect(sdk.startDaemon).toHaveBeenCalledOnce()
     expect(cli.seen).toEqual(['first', 'second'])
     await pool.disposeAll()
+    expect(daemons[0]!.stop).toHaveBeenCalledOnce()
   })
 
   it('R3: the second turn receives the permission request, not the finished first turn', async () => {

@@ -1,4 +1,4 @@
-import { query, type McpServerStatus } from '@qoder-ai/qoder-agent-sdk'
+import { query, type Daemon, type McpServerStatus } from '@qoder-ai/qoder-agent-sdk'
 import {
   capabilityReady,
   capabilityUnknown,
@@ -13,7 +13,8 @@ import { shellEnv } from '../claude-locate'
 import { isRemoteMcpConfig, listProviderMcp } from '../mcp-config'
 import { isSafeOAuthAuthorizationUrl } from '../oauth-loopback'
 import { sanitizeMcpAuthError } from './mcp-auth-security'
-import { heldPrompt, qoderMcpLaunch, qoderOptions, type QoderMcpLaunch } from './qoder-launch'
+import { startQoderDaemon } from './qoder-daemon'
+import { heldPrompt, qoderDaemonOptions, qoderMcpLaunch, qoderOptions, type QoderMcpLaunch } from './qoder-launch'
 import type { AuthorizedMcpExecution, McpAuthInteraction } from './types'
 
 const QODER_MCP_AUTH_TIMEOUT_MS = 120_000
@@ -29,9 +30,23 @@ export function qoderAuthenticationTargets(configured: McpSnapshot['configured']
 }
 
 export function qoderMcpSnapshot(statuses: McpServerStatus[], configured?: McpSnapshot['configured']): McpSnapshot {
+  // The CLI reports more states than Scry's live-status vocabulary; the ones Scry has no
+  // distinct value for collapse onto the closest existing one instead of inventing a new one.
+  const liveStatus: Record<McpServerStatus['status'], McpLiveStatus['status']> = {
+    connected: 'connected',
+    connecting: 'pending',
+    disconnected: 'disconnected',
+    disconnecting: 'disconnected',
+    failed: 'failed',
+    'needs-auth': 'needs-auth',
+    auth_required: 'needs-auth',
+    pending: 'pending',
+    blocked: 'failed',
+    disabled: 'disabled'
+  }
   const runtime: McpLiveStatus[] = statuses.map((server) => ({
     name: server.name,
-    status: server.status,
+    status: liveStatus[server.status],
     serverName: server.serverInfo?.name,
     serverVersion: server.serverInfo?.version,
     tools: server.tools?.length,
@@ -79,11 +94,19 @@ export async function readQoderMcpSnapshot(
   if (signal?.aborted) return capabilityUnknown<McpSnapshot>(context, 'read', MCP_CHECK_CANCELLED)
   const mcpLaunch = qoderMcpLaunch(execution)
   const prompt = heldPrompt()
-  let q: ReturnType<typeof query>
+  let daemon: Daemon
   try {
-    q = query({ prompt: prompt.stream, options: qoderOptions(context.cwd, undefined, undefined, undefined, 'default', mcpLaunch.options) as never })
+    daemon = await startQoderDaemon(qoderDaemonOptions())
   } catch (error) {
     mcpLaunch.dispose()
+    return capabilityUnknown<McpSnapshot>(context, 'read', sanitizeMcpAuthError(error))
+  }
+  let q: ReturnType<typeof query>
+  try {
+    q = query({ prompt: prompt.stream, options: { ...qoderOptions(context.cwd, undefined, 'default', mcpLaunch.options), daemon } as never })
+  } catch (error) {
+    mcpLaunch.dispose()
+    await daemon.stop().catch(() => {})
     throw error
   }
   // A person's cancel stops waiting and finally closes the SDK query, which owns
@@ -105,6 +128,7 @@ export async function readQoderMcpSnapshot(
     if (onAbort) signal?.removeEventListener('abort', onAbort)
     prompt.release()
     await Promise.resolve(q.close()).catch(() => {})
+    await daemon.stop().catch(() => {})
     mcpLaunch.dispose()
   }
 }
@@ -145,17 +169,26 @@ export async function reauthenticateQoderMcp(
   }
 
   const prompt = heldPrompt()
+  let daemon: Daemon
+  try {
+    daemon = await startQoderDaemon(qoderDaemonOptions())
+  } catch (error) {
+    mcpLaunch.dispose()
+    return failed(error)
+  }
   let q: ReturnType<typeof query>
   try {
     q = query({
       prompt: prompt.stream,
       options: {
-        ...qoderOptions(context.cwd, undefined, undefined, undefined, 'default', mcpLaunch.options),
+        ...qoderOptions(context.cwd, undefined, 'default', mcpLaunch.options),
+        daemon,
         persistSession: false
       } as never
     })
   } catch (error) {
     mcpLaunch.dispose()
+    await daemon.stop().catch(() => {})
     throw error
   }
   let authenticated = false
@@ -203,7 +236,7 @@ export async function reauthenticateQoderMcp(
       loopback.close()
     } finally {
       prompt.release()
-      const close = Promise.resolve(q.close()).catch(() => {})
+      const close = Promise.resolve(q.close()).catch(() => {}).then(() => daemon.stop().catch(() => {}))
       if (timedOut) void close.finally(mcpLaunch.dispose)
       else {
         await close

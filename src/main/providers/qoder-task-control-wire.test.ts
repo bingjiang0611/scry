@@ -3,12 +3,29 @@ import type { Transport } from '@qoder-ai/qoder-agent-sdk'
 import { expect, it, vi } from 'vitest'
 import type { BackgroundWork } from '../../shared/background-work'
 
-const fixture = vi.hoisted(() => ({ transport: undefined as Transport | undefined }))
+const fixture = vi.hoisted(() => ({
+  transport: undefined as Transport | undefined,
+  daemonStops: [] as Array<ReturnType<typeof vi.fn>>
+}))
 vi.mock('@qoder-ai/qoder-agent-sdk', async (original) => {
   const sdk = await original<typeof import('@qoder-ai/qoder-agent-sdk')>()
   return {
     ...sdk,
-    ProcessTransport: class { constructor() { return fixture.transport! } },
+    // The daemon starts asynchronously before the query; the wire fixture replaces its
+    // transport so the SDK's real control protocol still runs over the fake child.
+    startDaemon: async () => {
+      const stop = vi.fn(async () => {})
+      fixture.daemonStops.push(stop)
+      return { onFailure: vi.fn(), stop }
+    },
+    query: (args: Parameters<typeof sdk.query>[0]) => sdk.query({
+      ...args,
+      // Launch auth belongs to the daemon in production; a custom transport still needs it.
+      options: {
+        ...args.options, daemon: undefined, auth: sdk.qodercliAuth(),
+        transport: { create: () => fixture.transport! }
+      }
+    } as never),
     getSessionMessages: async () => []
   }
 })
@@ -16,7 +33,7 @@ vi.mock('../claude-locate', () => ({ resolveRuntimeCliBin: () => '/unused/qoderc
 import { createQoderAdapter } from './qoder'
 type Frame = ReturnType<Transport['readMessages']> extends AsyncGenerator<infer T> ? T : never
 
-it('keeps real SDK stdin open and stops only the selected task, awaiting notifications before settling', async () => {
+it('keeps the daemon-backed SDK stdin open and reports per-task stop unavailable, awaiting notifications before settling', async () => {
   const queue: Frame[] = []
   let closed = false
   let inputEnded = false
@@ -58,14 +75,15 @@ it('keeps real SDK stdin open and stops only the selected task, awaiting notific
   })
   try {
     await waiting
-    expect(work).toMatchObject({ phase: 'waiting', taskStop: 'available' })
+    // Per-task stop was a verified wire for CLI 1.1.45's private transport only. The daemon
+    // path exposes no transport for it, so the capability stays unavailable instead of guessed.
+    expect(work).toMatchObject({ phase: 'waiting', taskStop: 'unavailable' })
     expect(inputEnded).toBe(false)
     expect(await run.stopBackgroundTask!('not-observed')).toMatchObject({ status: 'rejected' })
-    expect(await run.stopBackgroundTask!('task-a')).toMatchObject({ status: 'requested' })
-    expect(await run.stopBackgroundTask!('task-a')).toMatchObject({ status: 'rejected' })
-    expect(stops).toEqual(['task-a'])
+    expect(await run.stopBackgroundTask!('task-a')).toMatchObject({ status: 'unavailable' })
+    expect(stops).toEqual([])
     expect(work!.tasks).toHaveLength(2)
-    expect(work!.tasks[0].stopState).toBe('requested')
+    expect(work!.tasks[0].stopState).toBeUndefined()
     expect(inputEnded).toBe(false)
     send({ type: 'system', subtype: 'task_notification', task_id: 'task-a', tool_use_id: 'a', status: 'stopped' })
     send({ type: 'result', subtype: 'success' })
@@ -77,6 +95,9 @@ it('keeps real SDK stdin open and stops only the selected task, awaiting notific
     await expect(run.promise).resolves.toMatchObject({ status: 'completed' })
     expect(inputEnded).toBe(true)
     expect(work!.phase).toBe('inactive')
+    // Only this run's own daemon is stopped, once, when the turn settles.
+    expect(fixture.daemonStops).toHaveLength(1)
+    expect(fixture.daemonStops[0]).toHaveBeenCalledOnce()
   } finally {
     fixture.transport.close()
     await run.promise.catch(() => {})

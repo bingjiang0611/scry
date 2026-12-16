@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,20 +8,16 @@ import type { TraceEvent } from '../../shared/trace'
 
 const sdk = vi.hoisted(() => ({
   query: vi.fn(),
-  spawn: vi.fn(),
+  startDaemon: vi.fn(),
   getSessionMessages: vi.fn(),
   forkSession: vi.fn(),
   runtimeCliEnv: vi.fn(() => ({}))
 }))
 
-vi.mock('node:child_process', () => ({ spawn: sdk.spawn }))
-vi.mock('../process-diagnostics', async () => {
-  const actual = await vi.importActual<typeof import('../process-diagnostics')>('../process-diagnostics')
-  return { ...actual, captureProcessIdentity: vi.fn(async () => undefined), signalProcessTreeWithIdentity: vi.fn() }
-})
 vi.mock('@qoder-ai/qoder-agent-sdk', () => ({
   qodercliAuth: () => ({ type: 'qodercli' }),
   query: sdk.query,
+  startDaemon: sdk.startDaemon,
   getSessionMessages: sdk.getSessionMessages,
   forkSession: sdk.forkSession
 }))
@@ -96,7 +91,7 @@ function receiptOf(emitted: TraceEvent[]): ProviderInputReceipt | undefined {
 describe('Qoder managed historical input', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    sdk.spawn.mockReturnValue(Object.assign(new EventEmitter(), { pid: 4242, kill: vi.fn() }))
+    sdk.startDaemon.mockResolvedValue({ onFailure: vi.fn(), stop: vi.fn(async () => {}) })
     sdk.getSessionMessages.mockResolvedValue([])
   })
 
@@ -108,6 +103,7 @@ describe('Qoder managed historical input', () => {
     expect(submitted.text).toBe(`${PREFIX}next step`)
     expect(submitted.uuid).toMatch(/^[0-9a-f-]{36}$/)
     await handle.promise
+    expect(sdk.startDaemon).toHaveBeenCalledOnce()
   })
 
   it('accepts the input only when the transcript persists the same UUID, session and text', async () => {
