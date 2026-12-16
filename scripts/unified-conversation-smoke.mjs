@@ -63,6 +63,18 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
   const selectAgent = async agentId => {
     await wait(() => evaluate("document.querySelector('.unified-conversation .clibtn')?.disabled === false"), 'Agent picker available')
     await click('.unified-conversation .clibtn')
+    await wait(() => evaluate("Boolean(document.querySelector('.climenu [data-agent-id]'))"), 'Agent picker opened')
+    const stayedOpen = await evaluate(`(async () => {
+      const transcript = document.querySelector('.chat-transcript')
+      if (!transcript) throw new Error('No transcript')
+      transcript.dispatchEvent(new Event('scroll'))
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      return document.querySelector('.clibtn')?.getAttribute('aria-expanded') === 'true'
+    })()`)
+    assert.equal(stayedOpen, true, 'transcript scroll must not dismiss the Agent picker')
+    await evaluate("document.dispatchEvent(new Event('scroll'))")
+    await wait(() => evaluate("!document.querySelector('.climenu [data-agent-id]')"), 'page scroll dismisses the Agent picker')
+    await click('.unified-conversation .clibtn')
     await click(`.climenu .mitem[data-agent-id="${agentId}"]`)
     await wait(() => evaluate(`document.querySelector('.unified-conversation .clibtn')?.dataset.agentId === ${json(agentId)}`), 'next Agent selected')
   }
