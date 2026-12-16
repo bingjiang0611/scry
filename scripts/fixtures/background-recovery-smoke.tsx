@@ -53,7 +53,9 @@ export function BackgroundRecoveryFixture() {
   return <div id="recovery" data-run={turn?.runId} data-done={String(turn?.done)} data-error={turn?.error ?? ''}
     data-phase={latestBackgroundWork(turn?.items ?? [])?.phase} data-restoring={String(session.restoring)} data-busy={String(session.busy)}
     data-items={(turn?.items ?? []).map((event) => event.id).join(',')}
-    data-sidebar-phase={background.recovery?.phase ?? 'none'}>
+    data-sidebar-phase={background.recovery?.phase ?? 'none'}
+    data-sidebar-provider={background.recovery?.providerId ?? 'none'}
+    data-sidebar-tasks={(background.recovery?.tasks ?? []).map((task) => task.taskId).join(',')}>
     <button id="trace-batch" onClick={() => emit('trace', [
       { id: 'batch-a', runId: 'recovery', ts: '', kind: 'model', stage: 'text', text: 'a' },
       { id: 'batch-b', runId: 'recovery', ts: '', kind: 'tool', stage: 'tool_use', tool: 'Read' }
@@ -71,5 +73,24 @@ export function BackgroundRecoveryFixture() {
     <button id="sidebar-event" onClick={() => emit('background', { runId: 'recovery', work: { ...work, phase: 'working', revision: 2 } })}>live sidebar</button>
     <button id="sidebar-old" onClick={() => emit('background', { runId: 'recovery', work })}>stale sidebar</button>
     <button id="sidebar-inactive" onClick={() => emit('background', { runId: 'recovery', work: { ...work, phase: 'inactive', revision: 3 } })}>inactive sidebar</button>
+    <button id="sidebar-inactive-tasks" onClick={() => emit('background', { runId: 'recovery', work: { ...work, phase: 'inactive', revision: 3 } })}>inactive sidebar with tasks</button>
+    <button id="sidebar-pi" onClick={() => emit('background', { runId: 'recovery', work: {
+      ...work, providerId: 'pi', taskStop: 'unavailable', phase: 'waiting', revision: 1,
+      tasks: [{ ...work.tasks[0], taskId: 'child', toolUseId: 'child', tool: 'Agent', description: 'worker' }]
+    } })}>pi sidebar</button>
+    <button id="sidebar-pi-task" onClick={() => emit('background', { runId: 'recovery', work: {
+      ...work, providerId: 'pi', taskStop: 'unavailable', phase: 'working', revision: 2,
+      tasks: [
+        { ...work.tasks[0], taskId: 'child', toolUseId: 'child', tool: 'Agent', description: 'worker' },
+        { ...work.tasks[1], taskId: 'child2', toolUseId: 'child2', tool: 'Agent', description: 'worker two' }
+      ]
+    } })}>pi late task</button>
+    <button id="sidebar-pi-inactive" onClick={() => emit('background', { runId: 'recovery', work: {
+      ...work, providerId: 'pi', taskStop: 'unavailable', phase: 'inactive', revision: 2,
+      tasks: [{ ...work.tasks[0], taskId: 'child', toolUseId: 'child', tool: 'Agent', description: 'worker' }]
+    } })}>pi inactive with tasks</button>
+    <button id="sidebar-pi-release" onClick={() => emit('background', { runId: 'recovery', work: {
+      ...work, providerId: 'pi', taskStop: 'unavailable', phase: 'inactive', revision: 3, tasks: []
+    } })}>pi release</button>
   </div>
 }

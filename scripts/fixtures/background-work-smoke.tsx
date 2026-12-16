@@ -8,6 +8,13 @@ import '../../src/renderer/motion.css'
 import '../../src/renderer/codex-alignment.css'
 
 const noop = () => {}
+let stopBackgroundTaskFixture = async (_request: { runId: string; taskId: string }) => ({ status: 'rejected', message: 'Fixture stop boundary is not ready' })
+Object.defineProperty(window, 'scry', { configurable: true, value: {
+  activeRuns: async () => [],
+  onTurnDone: () => noop,
+  onError: () => noop,
+  stopBackgroundTask: (request: { runId: string; taskId: string }) => stopBackgroundTaskFixture(request)
+} })
 // Only the clock scenario replaces wall time/timers; React and browser frames stay real.
 const clockScenario = new URLSearchParams(location.search).get('mode') === 'clock'
 const clock = { now: Date.parse('2026-10-08T12:00:00Z'), turnReads: 0 }
@@ -52,16 +59,14 @@ function Fixture() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    Object.defineProperty(window, 'scry', { configurable: true, value: {
-      stopBackgroundTask: async ({ runId, taskId }: { runId: string; taskId: string }) => {
-        if (runId !== run) throw new Error('Wrong run identity')
-        setStops((count) => count + 1)
-        if (stopMode === 'throw') throw new Error('Synthetic transport failure')
-        if (stopMode === 'rejected') return { status: 'rejected', message: 'Synthetic stop rejection' }
-        setWork((work) => ({ ...work, tasks: work.tasks.map((task) => task.taskId === taskId ? { ...task, stopState: 'requested' } : task) }))
-        return { status: 'requested', message: '已请求停止；等待 Qoder 返回任务终态。' }
-      }
-    } })
+    stopBackgroundTaskFixture = async ({ runId, taskId }) => {
+      if (runId !== run) throw new Error('Wrong run identity')
+      setStops((count) => count + 1)
+      if (stopMode === 'throw') throw new Error('Synthetic transport failure')
+      if (stopMode === 'rejected') return { status: 'rejected', message: 'Synthetic stop rejection' }
+      setWork((work) => ({ ...work, tasks: work.tasks.map((task) => task.taskId === taskId ? { ...task, stopState: 'requested' } : task) }))
+      return { status: 'requested', message: '已请求停止；等待 Qoder 返回任务终态。' }
+    }
   }, [run, stopMode])
   return <div id="fixture" data-stops={stops} data-whole-stops={wholeStops}>
     <nav>
