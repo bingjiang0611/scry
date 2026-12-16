@@ -11,6 +11,7 @@ import { useAppRuntimeEffects } from './app-runtime'
 import { useAppView } from './app-view'
 import { useAppQueueActions } from './app-queue-actions'
 import { useHostQueueActionWiring } from './hooks/useHostQueueActionWiring'
+import { useEventCallback } from './hooks/useEventCallback'
 import { createAppChatProps } from './app-chat-props'
 import { useAppSlashCommands } from './hooks/useAppSlashCommands'
 import { createSessionActions } from './app-session-actions'
@@ -171,6 +172,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     setSessionCacheVisible, requestChatBottom, selectedProviderSessionId,
     setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves
   })
+  const forkTurnStable = useEventCallback(forkConversationTurn)
   const appView = useAppView({
     openWorkspaceRun, sessionNavigationSeqRef,
     theme, setTheme, setShowSkills, setShowMcp, refreshProviderCatalogs,
@@ -209,7 +211,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     } : undefined,
     slashOpen, slashLoading,
     slashCmds, slashReason, slashSel, focusedTurnRunId, chatNavigation, addPastedImages, addClipboardImage, pickSlash, send,
-    stopRun, loadOlderTurns, historyOlderLoading, openTurnDiffReview, forkConversationTurn, openWorkspaceFile, selectChatAgent,
+    stopRun, loadOlderTurns, historyOlderLoading, openTurnDiffReview, forkConversationTurn: forkTurnStable, openWorkspaceFile, selectChatAgent,
     setInput, setComposerError, setSlashHidden, setSlashSel, chooseFolder, unbindProject, pickRecent, removeRecentFolder,
     renderLocationPicker, retrySlash, removeDraftAttachment, slashHidden
   })

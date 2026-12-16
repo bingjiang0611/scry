@@ -110,3 +110,26 @@ daemon-running 两轮 P50 在 385–434 ms 之间波动，未稳定改善。目�
 60 秒运行只是重复开关/发送的短时观测，不能替代两小时空闲或八小时连续运行；高负载下 startToTerminal 与 cycleMs 长尾明显。
 
 限制：`pathGroups.notExercised` 仍包括 startup、providers、compose（原生文字输入/草稿/附件）、controls、evidence、analytics、workspace、source-control、terminal、remote；尚未执行 2 小时空闲、连续 8 小时、多模型并行、网络中断/恢复、系统休眠/唤醒。
+
+### 第 12 轮补充：稳定 `onForkTurn` 回调，删除流式/翻页时的整段对话重渲染（2026-12-17）
+
+真实 App 路径下，`createSessionActions` 每次渲染都会生成新的 `forkConversationTurn` 函数，经 `createAppChatProps` 传到 `ChatView`，使 `ChatTranscriptTurns` / 每个 `TranscriptTurn` 的 memo 在每次 App 壳层渲染（流式 delta、历史 prepend）时全部失效。用临时比较器在半年历史场景记录 prop 变化：`onForkTurn` 在 3 次 prepend 中变化 3181 次，其他 prop 最多 10/2/1 次。
+
+在 `app-interaction.tsx` 用 `useEventCallback` 稳定传给聊天视图的回调。半年历史 1440 轮 fixture 的临时渲染计数：
+
+| 批次 | 基线 `TranscriptTurn` 渲染次数 | 改后 | 基线 commit | 改后 commit |
+|---|---:|---:|---:|---:|
+| 第 1 批（140 轮） | 150 | 150 | — | 14.8 ms |
+| 第 2 批（1120 轮） | 1270 | 1120 | ~100–116 ms | 81.8 ms |
+| 第 3 批（170 轮） | 1440 | 173 | ~54 ms | 57.0 ms |
+
+L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）总耗时没有稳定收益：基线 389/446/388/389 ms，改后 413/395/407/384 ms；最差单页基线 177/206/165/177 ms，改后 182/166/186/163 ms。收益按 L1 更新计数记录，不宣称历史总毫秒提升。
+
+停止链路 L2 A/B（`performance-native-run.mjs bench markdown`，负载 6.6–7.0，9 个停止样本，交替两轮）：
+
+| 运行 | 基线最差 settled | 改后最差 settled | 基线最差 terminal | 改后最差 terminal | 基线 DOM mutations 总和 | 改后 DOM mutations 总和 |
+|---|---:|---:|---:|---:|---:|---:|
+| 第 1 轮 | 181 ms | 159 ms | 158 ms | 142 ms | 20,556 | 18,788 |
+| 第 2 轮 | 192 ms | 170 ms | 129 ms | 145 ms | 20,511 | 19,556 |
+
+最差样本下降 22/22 ms，但 159/170 ms 仍未达到 150 ms 目标；DOM mutations 下降约 6–9%。
