@@ -17,6 +17,7 @@ import {
 } from './conversation-schema'
 import type { HandoffBudgetInput } from './conversation-handoff-budget'
 import type { NativeHandoffTarget } from './conversation-history'
+import { isUnboundChatPath } from './unbound-chat'
 import {
   beginConversationTurn,
   conversationTurnHistory,
@@ -294,6 +295,16 @@ export class ConversationStore implements ConversationLedger {
       const values = [...conversations.values()]
       return structuredClone(cwd === undefined ? values : values.filter((conversation) => conversation.cwd === cwd))
     })
+  }
+
+  /**
+   * Every conversation inside a dedicated unbound-chat directory. The sidebar needs
+   * these even when no mirror row exists, so this is one pass over the ownership
+   * projection instead of one catalog read per dedicated directory.
+   */
+  listUnbound(): Promise<Conversation[]> {
+    return this.loadOwnership().then((conversations) => structuredClone(
+      [...conversations.values()].filter((conversation) => isUnboundChatPath(this.userData, conversation.cwd))))
   }
 
   async findDispatch(id: string, commandId: string) {

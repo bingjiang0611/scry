@@ -15,6 +15,8 @@ import { registerConversationDeletionHandlers } from './conversation-delete'
 import { resolveSessionRunIds } from '../db'
 import type { DockBadgeState } from '../dock-badge'
 import { conversationAttentionKey, sessionAttentionKey } from '../../shared/session-attention'
+import { UNBOUND_CHAT_CWD } from '../../shared/unbound-chat'
+import { createUnboundChatDirectory } from '../unbound-chat'
 
 // The conversation channels the daemon serves its App as local ops (B4-L4). The App's
 // window parts (following a send's run) are conversation-daemon-send.ts.
@@ -159,8 +161,10 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
   })
   handle('conversation:create', async (_event, cwd: unknown) => {
     if (typeof cwd !== 'string' || !cwd.trim()) throw new Error('统一对话工作区无效')
-    const resolved = resolveKnownProjectDirectory(cwd)
-    rememberProject(resolved)
+    const resolved = cwd === UNBOUND_CHAT_CWD
+      ? createUnboundChatDirectory(appUserDataDir)
+      : resolveKnownProjectDirectory(cwd)
+    if (cwd !== UNBOUND_CHAT_CWD) rememberProject(resolved)
     const conversation = await conversationService().create(resolved)
     publishDataUpdated({ kind: 'conversation_changed', conversationId: conversation.id })
     return conversation

@@ -5,6 +5,7 @@ import { ConversationStore, type NativeSessionScope } from '../conversation-stor
 import { ConversationService, type ConversationServiceDeps } from '../conversation-service'
 import type { ProviderRegistry } from '../providers/registry'
 import { recoverQoderCatalogSessions } from '../trace-catalog-recovery'
+import { isUnboundChatPath } from '../unbound-chat'
 import { readConversationHistoryItem } from '../conversation-history'
 import { createSideChatSourceDeps } from './side-chat-source'
 import { createConversationTurnLoader } from '../conversation-turn-history'
@@ -68,19 +69,55 @@ export function createSessionCatalog({
     const projected = projection?.read()
     if (!projected) void recoverTraceCatalogOnce()
     const sessionProjects = appSessionStore().listProjects(projected)
+    // 无项目对话各自使用一个持久专属目录：它们是同一个「不绑定项目」分组，
+    // 只在本次读取时并入空 cwd 分组，不 seed 进 projects.json。
+    const boundProjects: ProjectMeta[] = []
+    const unboundSessions: ProjectMeta['sessions'] = []
+    let unboundMtime = 0
+    for (const project of sessionProjects) {
+      if (!isUnboundChatPath(userDataDir, project.cwd)) {
+        boundProjects.push(project)
+        continue
+      }
+      // groupByCwd 只在 projectCwd 与 cwd 不同时才带 cwd，无项目分组会丢掉真实执行目录；
+      // 这里补回专属目录，别名过滤与 catalog 读取才能按真实 cwd 对齐。
+      unboundSessions.push(...project.sessions.map((session) => ({ ...session, cwd: project.cwd })))
+      unboundMtime = Math.max(unboundMtime, project.mtime)
+    }
+    // 一次读全部专属目录：恢复会话可能没有 app-session 镜像行，只有它自己也必须出现在
+    // 空 cwd 分组里；按目录逐个读 catalog 会退化成 O(专属目录数 × 全部会话数)。
+    const unboundCatalog = await conversationService().listUnboundCatalog()
+    if (unboundSessions.length > 0 || unboundCatalog.conversations.length > 0) {
+      const empty = boundProjects.find((project) => !project.cwd)
+      const seen = new Set<string>()
+      const sessions = [...(empty?.sessions ?? []), ...unboundSessions]
+        .sort((a, b) => b.mtime - a.mtime)
+        .filter((session) => {
+          const key = `${session.providerId}\0${session.agentProfileId ?? ''}\0${session.sessionId}`
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+      if (empty) {
+        empty.sessions = sessions
+        empty.mtime = Math.max(empty.mtime, unboundMtime)
+      } else boundProjects.push({ cwd: '', name: '不绑定项目', sessions, mtime: unboundMtime })
+    }
     const now = Date.now()
     const observed = new Map<string, number>()
     recentStore().load().forEach((cwd, index) => observed.set(cwd, now - index))
-    for (const project of sessionProjects) {
+    for (const project of boundProjects) {
       if (project.cwd) observed.set(project.cwd, Math.max(observed.get(project.cwd) ?? 0, project.mtime))
     }
     const store = projectStore()
     store.seed([...observed].map(([cwd, lastOpenedAt]) => ({ cwd, lastOpenedAt })))
-    const projects = mergeProjectMetas(store.load(), sessionProjects)
+    const projects = mergeProjectMetas(store.load(), boundProjects)
     // Read each execution directory once. Worktree rows belong to the source project,
     // but their conversations and alias ownership belong to the execution directory.
     const catalogs = new Map<string, ReturnType<ConversationService['listCatalog']>>()
     const readCatalog = (cwd: string) => {
+      // 专属目录已由上面一次 listUnboundCatalog 覆盖，别名仍按真实 cwd 计算。
+      if (isUnboundChatPath(userDataDir, cwd)) return Promise.resolve(unboundCatalog)
       const read = catalogs.get(cwd) ?? conversationService().listCatalog(cwd)
       catalogs.set(cwd, read)
       return read
@@ -100,7 +137,10 @@ export function createSessionCatalog({
           return !ownedNativeAliases.has(alias) &&
             !(session.runId && ownedRunIds.has(`${session.providerId}\0${session.cwd ?? project.cwd}\0${session.runId}`))
         }),
-        conversations: [...byCwd.values()].flatMap(catalog => catalog.conversations)
+        // 空 cwd 分组可能由多个专属目录组成，它们共享同一份 catalog，不能按 cwd 重复展开。
+        conversations: project.cwd === ''
+          ? unboundCatalog.conversations
+          : [...byCwd.values()].flatMap(catalog => catalog.conversations)
       }
     }))
   }

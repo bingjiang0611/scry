@@ -56,7 +56,7 @@ async function harness() {
     gate: new ProviderOperationGate(),
     readSessionStatus: () => 'not_observed',
     createOutputStore: (dir) => new RunOutputFileStore(dir),
-    readDesktop: async (query) => { desktopReads.push(query); return { kind: 'trace', run: null } }
+    readDesktop: async (query, scope) => { desktopReads.push({ query, scope }); return { kind: 'trace', run: null } }
   })
   cleanups.push(() => binding.close())
   const controller = binding.controller
@@ -176,7 +176,7 @@ describe('local grant scope (L1: enrolled over unix socket, useless over the net
       .toEqual({ error: 'invalid_request' })
     expect((await overLocalSocket(socketPath, caPEM!, app, { op: 'desktop', query: archived })).desktop)
       .toEqual({ kind: 'trace', run: null })
-    expect(desktopReads).toEqual([query, archived])
+    expect(desktopReads).toEqual([{ query, scope: 'remote' }, { query: archived, scope: 'local' }])
   })
 
   it('refuses a phone grant presented on the local socket', async () => {

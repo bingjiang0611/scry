@@ -1,5 +1,5 @@
 import { adoptingConversationOf } from './conversation-side-chat'
-import type { ConversationContinuation, ConversationTarget } from '../shared/conversation'
+import type { Conversation, ConversationContinuation, ConversationTarget } from '../shared/conversation'
 import { conversationItemKey, projectedTurns, sideChatSnapshotIndexOf } from '../shared/conversation'
 import type {
   ConversationPage,
@@ -25,6 +25,12 @@ import {
 
 export type { ConversationServiceDeps, ConversationTerminal, ManagedConversationStart } from './conversation-service-deps'
 export { parseConversationTarget }
+
+export interface ConversationCatalog {
+  conversations: ConversationSummary[]
+  ownedNativeAliases: Set<string>
+  ownedRunIds: Set<string>
+}
 
 export class ConversationService {
   private readonly active = new Set<string>()
@@ -80,8 +86,19 @@ export class ConversationService {
    * Sidebar rows and the alias filter must agree, so they are derived from the same list
    * instead of two independent reads of the same store file.
    */
-  async listCatalog(cwd: string): Promise<{ conversations: ConversationSummary[]; ownedNativeAliases: Set<string>; ownedRunIds: Set<string> }> {
-    const stored = await this.deps.store.list(cwd)
+  async listCatalog(cwd: string): Promise<ConversationCatalog> {
+    return this.catalogProjection(await this.deps.store.list(cwd))
+  }
+
+  /**
+   * All unbound chats in one read: the empty-cwd group must show a conversation even
+   * when no mirror row exists, and must not cost one catalog read per dedicated directory.
+   */
+  async listUnboundCatalog(): Promise<ConversationCatalog> {
+    return this.catalogProjection(await this.deps.store.listUnbound())
+  }
+
+  private catalogProjection(stored: Conversation[]): ConversationCatalog {
     const ownedNativeAliases = new Set(stored.flatMap((conversation) => conversation.bindings.flatMap((binding) =>
       binding.nativeSessionId
         ? [`${binding.providerId}\0${binding.agentProfileId ?? ''}\0${conversation.cwd}\0${binding.nativeSessionId}`]

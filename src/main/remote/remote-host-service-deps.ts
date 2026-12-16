@@ -21,7 +21,7 @@ export interface RemoteHostServiceDependencies {
   stateDirectory: string
   // Maps a device-requested cwd to an already directory-picker-authorized
   // workspace, or throws. A device can never smuggle an unlisted path.
-  authorizeWorkspace(cwd: string): string
+  authorizeWorkspace(cwd: string, scope?: 'local' | 'remote'): string
   startRun: HostControllerFactoryDependencies['startRun']
   onDispatchRefused?: HostControllerFactoryDependencies['onDispatchRefused']
   onRunActivity?: HostControllerFactoryDependencies['onRunActivity']

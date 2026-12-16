@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import type { ProjectRecord } from './app-store-types'
 import { cachedCatalogReader, writeJsonRecoverable } from './recoverable-json-store'
+import { isUnboundChatPath } from './unbound-chat'
 
 function isProjectRecordArray(value: unknown): value is ProjectRecord[] {
   return Array.isArray(value) && value.every((item) => {
@@ -42,14 +43,16 @@ export function isManagedWorktreePath(userDataDir: string, cwd: string): boolean
 export function createProjectStore(userDataDir: string) {
   const file = join(userDataDir, 'projects.json')
   const read = cachedCatalogReader<ProjectRecord[]>(file, [], isProjectRecordArray)
-  // 旧版本曾把 worktree 写进项目列表；这些记录不再是项目，读时直接隐藏。
-  const load = (): ProjectRecord[] => read().value.filter((project) => !isManagedWorktreePath(userDataDir, project.cwd))
+  // 旧版本曾把 worktree 写进项目列表；无项目对话的专属目录也不是项目。两者读时直接隐藏。
+  const load = (): ProjectRecord[] => read().value.filter((project) =>
+    !isManagedWorktreePath(userDataDir, project.cwd) && !isUnboundChatPath(userDataDir, project.cwd))
   const save = (projects: ProjectRecord[]): void => writeJsonRecoverable(file, projects, isProjectRecordArray)
   const seed = (observed: Array<{ cwd: string; lastOpenedAt: number }>): void => {
     const projects = load()
     const known = new Set(projects.map((project) => project.cwd))
     const additions = observed.filter((project) => {
-      if (!project.cwd || isManagedWorktreePath(userDataDir, project.cwd) || known.has(project.cwd)) return false
+      if (!project.cwd || isManagedWorktreePath(userDataDir, project.cwd) ||
+        isUnboundChatPath(userDataDir, project.cwd) || known.has(project.cwd)) return false
       known.add(project.cwd)
       return true
     })
@@ -57,6 +60,8 @@ export function createProjectStore(userDataDir: string) {
     save([...projects, ...additions])
   }
   const remember = (cwd: string): void => {
+    // 无项目对话的专属目录不进入项目/最近列表，也不授权其路径。
+    if (isUnboundChatPath(userDataDir, cwd)) return
     const projects = load()
     const current = projects.find((project) => project.cwd === cwd)
     const now = Date.now()

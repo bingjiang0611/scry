@@ -2,6 +2,7 @@ import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'reac
 import { useCallback } from 'react'
 import type { AgentInputAttachment, AgentStartRequest } from '@shared/runtime'
 import type { ConversationSummary } from '@shared/conversation-api'
+import { UNBOUND_CHAT_CWD } from '@shared/unbound-chat'
 import type { AppView } from '../app-types'
 import type { DraftAttachment } from '../app-model'
 import type { ComposerDraftStore } from '../composer-drafts'
@@ -47,15 +48,13 @@ export function useManagedFirstSend(context: ManagedFirstSendContext) {
   } = context
 
   return useCallback(async (input: ManagedFirstSendInput): Promise<void> => {
-    const cwd = input.request.cwd ?? cwdRef.current
-    if (!cwd) {
-      setComposerError('请先选择项目目录')
-      return
-    }
+    const selectedCwd = input.request.cwd ?? cwdRef.current
     const draft = draftStore.getSnapshot().get(draftKey)
     let workspace
     try {
-      workspace = workspaceForFirstSend(draft?.workspace, input.request)
+      // A workspace intent belongs to a selected project; an unbound chat never prepares or
+      // reuses one, so the draft's intent must not cross into it.
+      workspace = selectedCwd ? workspaceForFirstSend(draft?.workspace, input.request) : undefined
     } catch (error) {
       setComposerError(error instanceof Error ? error.message : String(error))
       return
@@ -71,7 +70,7 @@ export function useManagedFirstSend(context: ManagedFirstSendContext) {
       api: window.scry.conversations,
       draftStore,
       sourceDraftKey: draftKey,
-      cwd,
+      cwd: selectedCwd || UNBOUND_CHAT_CWD,
       ...(workspace ? { workspace, prepareWorkspace: (selection, targetCwd) => prepareWorkspaceWithReceipt(targetCwd, selection) } : {}),
       target,
       prompt: input.prompt,
@@ -93,7 +92,7 @@ export function useManagedFirstSend(context: ManagedFirstSendContext) {
     migrateRightSurface(draftKey, key)
     sessionSelectionSeqRef.current += 1
     selectSessionId(null)
-    setCwd(conversation.cwd)
+    setCwd(selectedCwd ? conversation.cwd : null)
     setConversationAgent(integrations.selectedId)
     setConversationError(undefined)
     setLogicalConversation(conversation)

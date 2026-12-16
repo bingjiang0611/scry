@@ -1,3 +1,4 @@
+import { conversationProject } from '@shared/unbound-chat'
 import { useSessionCollaboration } from './hooks/useSessionCollaboration'
 import type { AppShellProps } from './app-shell-types'
 import { EmptyState } from './components/primitives/EmptyState'
@@ -128,7 +129,7 @@ export function AppShell(props: AppShellProps) {
   return (
     <div ref={shellRef} className={`app app-shell${shellPanelMounted ? ` has-right-panel right-panel-surface${shellPanelMaximized ? ' right-panel-maximized' : ''}${!shellPanelVisible ? ' right-panel-hidden' : ''}` : ''}${narrowSingleColumn ? ' narrow-single-column' : ''}${summaryVisible ? ' pinned-summary-visible' : ''}${summaryVisible && summaryPersistent ? ' pinned-summary-persistent' : ''}${sidebarPane.collapsed ? ' sidebar-collapsed' : ''}`} data-narrow-pane={narrowSingleColumn ? (shellPanelVisible ? 'panel' : 'main') : undefined} style={appStyle}>
       <Sidebar {...sidebarActions} id="sidebar-pane" draftStore={draftStore} version={packageJson.version} projects={projects}
-        activeCwd={view === 'conversation' ? logicalConversation?.cwd ?? null : view === 'remote' ? null : cwd}
+        activeCwd={view === 'remote' ? null : cwd}
         activeSessionId={view === 'remote' || view === 'conversation' ? null : activeSessionId}
         activeConversationId={view === 'conversation' ? logicalConversation?.id : undefined}
         activeRemote={view === 'remote' && remoteTarget ? { connectionId: remoteTarget.connectionId, cwd: remoteTarget.cwd, externalSessionId: remoteAdoptedSession } : null}
@@ -147,7 +148,7 @@ export function AppShell(props: AppShellProps) {
           {view === 'conversation' ? <>
             {conversationError && <p role="alert">{conversationError}</p>}
             {logicalConversation ? <>
-              <ViewChrome collaboration={collaboration} cwd={logicalConversation.cwd} artifacts={{ count: artifacts.count, open: openArtifacts }} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
+              <ViewChrome collaboration={collaboration} cwd={conversationProject(logicalConversation.cwd)} artifacts={{ count: artifacts.count, open: openArtifacts }} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
               <div className="main-content main-content--single">
                 {/* The sidebar never lists a side chat; a child handed here by another host action still keeps its own controls and snapshot reader. */}                {logicalConversation.sideChat
                   ? <SideChatSurface liveVisible={mainLiveVisible} key={logicalConversation.id} variant="main" conversation={logicalConversation} draftStore={draftStore}

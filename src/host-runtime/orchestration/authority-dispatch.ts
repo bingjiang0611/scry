@@ -22,7 +22,7 @@ export function tryRealpath(cwd: string | null | undefined): string | null {
 }
 
 export interface AuthorityImmediateDispatchChecks {
-  authorizeWorkspace: (cwd: string) => string
+  authorizeWorkspace: (cwd: string, scope?: 'local' | 'remote') => string
   isPeerAuthorized: (peerCertSHA256: string) => boolean
   isProviderAuthenticating: (provider: string, profile: string | null) => boolean
   verifyTrustGate?: (provider: string, cwd: string | null, runId: string) => boolean
@@ -89,7 +89,7 @@ export function buildSubmitCommandForAuthority(options: {
         provider: routing.provider,
         profile: routing.profile,
         actor,
-        authorizeWorkspace: input.immediateDispatch.authorizeWorkspace,
+        authorizeWorkspace: (cwd) => input.immediateDispatch!.authorizeWorkspace(cwd, input.grantScope),
         isPeerAuthorized: input.immediateDispatch.isPeerAuthorized,
         isProviderAuthenticating: input.immediateDispatch.isProviderAuthenticating,
         ...(input.immediateDispatch.verifyTrustGate

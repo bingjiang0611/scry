@@ -43,7 +43,7 @@ export interface HostControllerFactoryDependencies {
   anchorSHA256: string
   verifyCSR(csrPEM: string): Promise<VerifiedPairingCSR>
   issue(input: VerifiedPairingCSR & { deviceId: string }): Promise<IssuedPairingCertificate>
-  authorizeWorkspace(cwd: string): string
+  authorizeWorkspace(cwd: string, scope?: 'local' | 'remote'): string
   startRun: HostControllerDependencies['runProvider']
   onDispatchRefused?: HostControllerDependencies['onDispatchRefused']
   onRunActivity?: HostControllerDependencies['onRunActivity']
@@ -104,7 +104,7 @@ export async function createHostController(deps: HostControllerFactoryDependenci
     throw error
   }
 
-  const workspace: WorkspaceAuthorizer = { authorize: (cwd) => deps.authorizeWorkspace(cwd) }
+  const workspace: WorkspaceAuthorizer = { authorize: (cwd, scope) => deps.authorizeWorkspace(cwd, scope) }
   // Opening a session warms that Provider context. Two checks decide: the device
   // grant is already verified by the gateway, and the workspace must pass the same
   // authorization a run needs - starting a Provider inside a repository whose

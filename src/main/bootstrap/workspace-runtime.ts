@@ -3,6 +3,7 @@ import { HomeFileAccess } from '../home-file-access'
 import { createRecentFoldersStore, createProjectStore, isManagedWorktreePath } from '../app-store'
 import { canonicalExistingDirectory, knownProjectDirectory } from '../workspace-authorization'
 import { canonicalRemoteProjectRoots, resolveRemoteProjectDirectory as resolveRemoteDescendant } from '../remote/remote-directory-browser'
+import { isUnboundChatDirectory, isUnboundChatPath } from '../unbound-chat'
 
 export function createWorkspaceRuntime(deps: {
   appUserDataDir: string
@@ -16,8 +17,11 @@ export function createWorkspaceRuntime(deps: {
   const recentStore = () => recentStoreInstance ??= createRecentFoldersStore(deps.appUserDataDir)
   let projectStoreInstance: ReturnType<typeof createProjectStore> | undefined
   const projectStore = () => projectStoreInstance ??= createProjectStore(deps.appUserDataDir)
+  const isUnboundChat = (cwd: string): boolean => isUnboundChatDirectory(deps.appUserDataDir, cwd)
   const rememberProject = (cwd: string): void => {
     const canonical = canonicalExistingDirectory(cwd)
+    // A dedicated unbound-chat directory is a conversation workspace, not a project.
+    if (isUnboundChat(canonical)) return
     // 打开 worktree 里的会话会以执行 cwd 调用这里；记成项目会在侧栏冒出一个空项目。
     // 托管目录之外、由准备日志证明的 worktree 同样只是运行目录。
     if (isManagedWorktreePath(deps.appUserDataDir, canonical) || deps.isPreparedWorktree?.(canonical)) return
@@ -30,10 +34,14 @@ export function createWorkspaceRuntime(deps: {
   const knownProjectDirectories = (): Set<string> => new Set([
     ...recentStore().load(),
     ...projectStore().load().filter((project) => !project.removedAt).map((project) => project.cwd),
-    ...deps.loadSessions().map((session) => session.cwd).filter((cwd): cwd is string => Boolean(cwd))
+    ...deps.loadSessions().map((session) => session.cwd)
+      .filter((cwd): cwd is string => !!cwd && !isUnboundChatPath(deps.appUserDataDir, cwd))
   ])
-  const resolveKnownProjectDirectory = (cwd: string): string =>
-    knownProjectDirectory(cwd, knownProjectDirectories(), deps.isPreparedWorktree)
+  const resolveKnownProjectDirectory = (cwd: string): string => {
+    if (!isUnboundChatPath(deps.appUserDataDir, cwd)) return knownProjectDirectory(cwd, knownProjectDirectories(), deps.isPreparedWorktree)
+    if (!isUnboundChat(cwd)) throw new Error('专用对话目录无效')
+    return cwd
+  }
   const remoteProjectRoots = (): string[] => canonicalRemoteProjectRoots(knownProjectDirectories())
   const resolveRemoteProjectDirectory = (cwd: string): string => {
     const canonical = canonicalExistingDirectory(cwd)

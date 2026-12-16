@@ -1,3 +1,4 @@
+import { conversationProject } from '@shared/unbound-chat'
 import type { AppViewContext } from './app-view-types'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { TurnDiffSnapshot } from '@shared/trace'
@@ -82,7 +83,7 @@ export function useAppView(context: AppViewContext) {
   const pinnedSummary = usePinnedSummaryVisibility(view === 'chat' || view === 'conversation', panelVisible)
   const summaryPersistent = pinnedSummary.persistent
   const summaryVisible = pinnedSummary.visible
-  const workspaceCwd = view === 'conversation' ? logicalConversation?.cwd ?? null : cwd
+  const workspaceCwd = view === 'conversation' && logicalConversation ? conversationProject(logicalConversation.cwd) : cwd
   const workspaceSelection = useWorkspaceSelection({
     cwd: workspaceCwd, draftKey, draftStore, selectionEpoch: sessionSelectionSeqRef.current,
     editable: view === 'chat' && !activeSessionId,
@@ -143,7 +144,7 @@ export function useAppView(context: AppViewContext) {
     if (!confirmWorkspaceTransition() || !changeView('conversation')) return false
     sessionSelectionSeqRef.current += 1
     selectSessionId(null)
-    setCwd(conversation.cwd)
+    setCwd(conversationProject(conversation.cwd))
     setConversationError(undefined)
     setConversationAgent(undefined)
     setLogicalConversation(conversation)
@@ -310,7 +311,7 @@ export function useAppView(context: AppViewContext) {
   }, [openDiff])
   const openWorkspaceDiff = useCallback((): void => openDiff({ scope: 'workspace' }), [openDiff])
   const diffInspector = useDiffInspector({
-    cwd: view === 'conversation' ? logicalConversation?.cwd ?? null : cwd,
+    cwd: view === 'conversation' && logicalConversation ? conversationProject(logicalConversation.cwd) : cwd,
     summaryCwd: cwd,
     summary: integrations.gitDiff,
     summaryRefreshing: integrations.gitDiffRefreshing,
