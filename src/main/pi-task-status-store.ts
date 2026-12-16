@@ -196,7 +196,8 @@ function reconcileStored(previous: StoredRun | undefined, incoming: BackgroundWo
       revision: Math.max(previousWork?.revision ?? 0, incoming.revision ?? 0),
       ...(incoming.complete !== undefined ? { complete: incoming.complete } : {}),
       tasks,
-      taskStop: running && tasks.some((item) => item.canStop) ? 'available' : 'unavailable'
+      taskStop: running && tasks.some((item) => item.canStop) ? 'available' : 'unavailable',
+      ui: incoming.ui ?? previousWork?.ui
     },
     updatedAt: Date.now(),
     evidence: keptEvidence
