@@ -133,3 +133,13 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 | 第 2 轮 | 192 ms | 170 ms | 129 ms | 145 ms | 20,511 | 19,556 |
 
 最差样本下降 22/22 ms，但 159/170 ms 仍未达到 150 ms 目标；DOM mutations 下降约 6–9%。
+
+### 第 12 轮补充 2：合并 catalog 双写的目录同步，减少停止前的同步落盘（2026-12-17）
+
+在主进程终态管线打点（native `markdown` 场景，provider 终态到 `agent:turnDone` 前）发现：单次停止的终态提交约 36–44 ms，其中 `catalog_settled` 之前占 20–32 ms，主要来自 `writeJsonRecoverable` 对 backup 和 primary 各做一次完整 `writeAtomic`（两次文件 fsync + 两次目录 fsync）。
+
+改为：primary 有效时用 `linkSync` 复用旧 primary 的 inode 作为 backup（不再重写同样字节并 fsync），只写新 primary 的文件并做一次目录 fsync；磁盘 primary 无效或硬链接失败时回退到原来的 write-backup + write-primary 路径。仍保证 backup 是上一个持久的 primary，且最终目录 fsync 覆盖两次 rename。
+
+- 单元测试：`app-store.test.ts`、`app-store-performance.test.ts`、`app-store-cache.test.ts`、`app-store-cross-process.test.ts` 共 38 项通过。
+- 同机 high-load 两轮交替（loadavg 7.5–8.3，9 个停止样本）：停止 settled 中位 196→155 ms、233→171 ms；最差 214→222 ms、255→235 ms（第一轮最差仍受负载噪声影响，未达到 150 ms 目标）。
+- 终态打点中 catalog 阶段约 25→19–21 ms（约 -5–8 ms/次停止）。未宣称停止最差样本已达到目标。

@@ -2,6 +2,7 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -68,7 +69,16 @@ export function readJsonRecoverable<T>(file: string, fallback: T, isValid: JsonV
   throw Object.assign(new Error(reason), { catalogHealth: { status: 'unavailable', source: 'empty', reason } satisfies CatalogHealth })
 }
 
-export function writeAtomic(file: string, value: unknown): void {
+function syncDirectory(file: string): void {
+  try {
+    const dirFd = openSync(dirname(file), 'r')
+    try { fsyncSync(dirFd) } finally { closeSync(dirFd) }
+  } catch {
+    // Some filesystems reject directory fsync after the atomic rename.
+  }
+}
+
+function writeAtomicFile(file: string, value: unknown): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
   let fd: number | undefined
@@ -79,12 +89,6 @@ export function writeAtomic(file: string, value: unknown): void {
     closeSync(fd)
     fd = undefined
     renameSync(temp, file)
-    try {
-      const dirFd = openSync(dirname(file), 'r')
-      try { fsyncSync(dirFd) } finally { closeSync(dirFd) }
-    } catch {
-      // Some filesystems reject directory fsync after the atomic rename.
-    }
   } catch (error) {
     if (fd !== undefined) closeSync(fd)
     try { unlinkSync(temp) } catch { /* temp may already be renamed */ }
@@ -92,10 +96,35 @@ export function writeAtomic(file: string, value: unknown): void {
   }
 }
 
+export function writeAtomic(file: string, value: unknown): void {
+  writeAtomicFile(file, value)
+  syncDirectory(file)
+}
+
+function promotePrimaryToBackup(file: string, isValid: JsonValidator<unknown>): boolean {
+  const disk = parsedJson(file, isValid)
+  if (disk.status !== 'valid') return false
+  const backup = `${file}.bak`
+  const temp = `${backup}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    linkSync(file, temp)
+    renameSync(temp, backup)
+    return true
+  } catch {
+    try { unlinkSync(temp) } catch { /* temp may not exist */ }
+    return false
+  }
+}
+
 export function writeJsonRecoverable<T>(file: string, value: T, isValid: JsonValidator<T>, previous?: T): void {
   const primary = previous === undefined ? parsedJson<T>(file, isValid) : { status: 'valid' as const, value: previous }
-  if (primary.status === 'valid') writeAtomic(`${file}.bak`, primary.value)
-  writeAtomic(file, value)
+  // Reuse the durable primary inode as the backup when it is valid; this avoids rewriting
+  // and fsyncing the same bytes a second time while preserving the last-known-good backup.
+  if (primary.status === 'valid') {
+    if (!promotePrimaryToBackup(file, isValid as JsonValidator<unknown>)) writeAtomicFile(`${file}.bak`, primary.value)
+  }
+  writeAtomicFile(file, value)
+  syncDirectory(file)
 }
 
 export function catalogFileKey(file: string): string {
