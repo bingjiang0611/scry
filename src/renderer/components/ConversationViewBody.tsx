@@ -19,7 +19,8 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth
+  conversation, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth,
+  queueWhileBusy, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, editingQueuedRunId, onCancelQueuedRunEdit, steerBlockedReason
 }: {
   conversation: ConversationSummary; liveVisible?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
   missing: ConversationPage['turns']; working: boolean; managing: boolean
@@ -40,6 +41,14 @@ export function ConversationViewBody({
   setReload: Dispatch<SetStateAction<number>>; mounted: MutableRefObject<boolean>; changedRef: MutableRefObject<() => void>
   /** 这个 run 自己的 live 流健康度：降级/缺口必须显示，不能把截断当完整。 */
   liveHealth?: TraceLiveHealth
+  /** A running turn may join its host queue; only a hard refusal turns queueing off. */
+  queueWhileBusy?: boolean
+  hostQueue?: import('../hooks/useHostQueue').HostQueueState
+  hostQueueRelease?: { releasingRunId: string | null; releaseError: string | null; release: (runId: string) => void }
+  hostQueueActions?: import('./chat-view/HostQueuePanel').HostQueueActions
+  restartContinue?: import('../hooks/useHostQueue').RestartContinueState
+  editingQueuedRunId?: string | null; onCancelQueuedRunEdit?: () => void
+  steerBlockedReason?: string | null
 }) {
   // Recovery copy comes from the durable receipt, never from a local guess.
   const recoveryState = pending ? pendingRecovery(pending, pendingHealth) : undefined
@@ -77,7 +86,10 @@ export function ConversationViewBody({
       draftStore={draftStore} draftKey={draftKey} turns={turns} cwd={conversation.cwd} workspaceRoots={[conversation.cwd]}
       agentLocked={!page || working || Boolean(pending || forkAttempt || blockedReason || activeRunId)} hasSelectedSession
       onInput={setInput} onSend={() => { void send() }} submitting={working} sessionLoading={!page} sessionCacheVisible={false} sessionEvidenceGap={null}
-      busy={Boolean(activeRunId)} queueWhileBusy={false}
+      busy={Boolean(activeRunId)} queueWhileBusy={queueWhileBusy ?? true}
+      hostQueue={hostQueue} hostQueueRelease={hostQueueRelease} hostQueueActions={hostQueueActions}
+      restartContinue={restartContinue} editingQueuedRunId={editingQueuedRunId ?? null} onCancelQueuedRunEdit={onCancelQueuedRunEdit}
+      steerBlockedReason={steerBlockedReason ?? null}
       sendBlockedReason={blockedReason ?? (forkAttempt ? '请先核对原分支请求' : pending ? SIDE_CHAT_COPY.pendingBlocksSend : chatProps.sendBlockedReason)} composerError={null}
       emptyState={conversation.sideChat
         ? pending

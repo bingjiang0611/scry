@@ -188,7 +188,10 @@ export class AuthorityEngine {
       // conversation, and a queued message would then dispatch past the run it waited behind.
       const own = session ? undefined : this.sink.getSession(sessionKey)
       const hostAllocated = own?.catalog?.nativeSessionId != null && own.catalog.nativeSessionId !== sessionKey
-      sessionKey = session?.sessionKey ?? (own && hostAllocated ? sessionKey : scopedNativeSessionKey(identity))
+      // A managed conversation row is keyed by the App's conversation id. Re-scoping it would put a
+      // held follow-up in a second, orphan `native:` session instead of the conversation's queue.
+      const ownsConversation = own?.conversationId === sessionKey
+      sessionKey = session?.sessionKey ?? (own && (hostAllocated || ownsConversation) ? sessionKey : scopedNativeSessionKey(identity))
     }
     const epochBeforePrepare = sessionKey ? this.sink.getSessionDeleteEpoch(sessionKey) : undefined
     return { actor, hookStarted, sessionKey, epochBeforePrepare }

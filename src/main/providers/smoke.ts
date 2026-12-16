@@ -4,6 +4,7 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import type { ProviderAdapter } from './types'
 import { runtimeProviderForProviderId, type AgentSteerInput } from '../../shared/runtime'
+import { markProviderSteerConsumed } from '../../shared/steer-consumption'
 import { HistoricalInput } from './historical-input'
 import { ProviderResumeFailure } from './provider-resume-failure'
 import { smokeHistoryReaderFacet, smokeReaderRead } from './smoke-history-reader'
@@ -203,7 +204,7 @@ export function createSmokeProviderAdapter(providerId: SmokeFixtureProviderId = 
         ...(inputsFile ? { steer: async (input: AgentSteerInput) => {
           appendFileSync(inputsFile, `${JSON.stringify({ operation: 'steer', providerId, runId: request.runId, prompt: input.prompt })}\n`)
           if (input.prompt === 'steer-unknown') return { status: 'unknown' as const, message: 'Synthetic lost receipt' }
-          return { status: 'accepted' as const }
+          return markProviderSteerConsumed({ status: 'accepted' as const })
         } } : {})
       }
     },

@@ -24,11 +24,20 @@ const RUNNING: RunStopStatus = {
   providerSettled: false
 }
 
-export function runStopStatus(state: AgentStopState | undefined, providerEnded = false, request?: StopRequest): RunStopStatus {
+/** A surface that refuses to queue must not promise that typing joins a queue it will not join. */
+const RUNNING_NO_QUEUE: RunStopStatus = {
+  ...RUNNING,
+  hint: '本轮运行中；结束后可继续输入'
+}
+
+export function runStopStatus(state: AgentStopState | undefined, providerEnded = false, request?: StopRequest, queueWhileBusy = true): RunStopStatus {
+  const running = queueWhileBusy ? RUNNING : RUNNING_NO_QUEUE
   if (providerEnded) return {
     tone: 'finalizing',
     label: '记录收口中',
-    hint: 'Provider 已结束，正在保存文件差异与记录；新消息继续排队',
+    hint: queueWhileBusy
+      ? 'Provider 已结束，正在保存文件差异与记录；新消息继续排队'
+      : 'Provider 已结束，正在保存文件差异与记录；收口后可继续输入',
     providerSettled: true
   }
   if (!state) {
@@ -38,7 +47,7 @@ export function runStopStatus(state: AgentStopState | undefined, providerEnded =
     if (request?.status === 'failed') return {
       tone: 'unsettled', label: RUN_STOP_COPY.requestFailed.label, hint: RUN_STOP_COPY.requestFailed.hint(request.reason), providerSettled: false
     }
-    return RUNNING
+    return running
   }
   switch (state.phase) {
     case 'interrupt_requested':
@@ -85,6 +94,6 @@ export function runStopStatus(state: AgentStopState | undefined, providerEnded =
         providerSettled: false
       }
     case 'settled':
-      return { ...RUNNING, providerSettled: true }
+      return { ...running, providerSettled: true }
   }
 }
