@@ -35,11 +35,13 @@ function WorkspaceChoicesList({ controller }: { controller: WorkspaceSelectionCo
   const id = useId()
   const [active, setActive] = useState(0)
   const rowHeight = choices?.page.kind === 'worktrees' ? 58 : 36
+  // 整行高度：272 不是 36 的整数倍，直接封顶会在底部裁出半行。
+  const listMaxHeight = Math.max(rowHeight, Math.floor(272 / rowHeight) * rowHeight)
   const virtual = useFixedVirtualRows(rows.length, rowHeight)
   if (!rows.length) return controller.editor.menu === 'workspace' && !controller.editor.query ? null
     : <EmptyState size="menu" className="workspace-picker-note" announcement={controller.editor.query.trim() ? 'polite' : undefined}
       title={controller.editor.query.trim() ? copy.noMatches(controller.editor.query) : copy.noBranches} />
-  return <div ref={virtual.ref} className="workspace-choice-list" style={{ maxHeight: 272 }}
+  return <div ref={virtual.ref} className="workspace-choice-list" style={{ maxHeight: listMaxHeight }}
     role="listbox" tabIndex={0} aria-label={copy.results} data-workspace-navigation
     aria-activedescendant={active >= virtual.start && active < virtual.end ? `${id}-${active}` : undefined}
     onKeyDown={event => {
