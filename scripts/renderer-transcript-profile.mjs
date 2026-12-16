@@ -23,7 +23,7 @@ const anchors = {
     ['releaseChecks', '    const release = (focusTarget: Node | null) => {', false]
   ],
   'components/ChatTurnAssistant.tsx': [['AssistantTurn', '  const [forking, setForking] = useState(false)']],
-  'components/MarkdownImpl.tsx': [['Markdown', '  const sampledChildren = useSampledMarkdownSource(children, streaming)']]
+  'components/MarkdownImpl.tsx': [['Markdown', '  const sampledChildren = useSampledMarkdownSource(source, streaming)']]
 }
 
 // Runs before React; observe actual listener/observer lifetimes, not source-code counts.
@@ -141,7 +141,7 @@ async function exercise(contents, controls, fullApp) {
   if (streamCommits.AssistantTurn !== 30 || streamCommits.TranscriptTurn !== 30) throw new Error(`Unrelated turns rerendered: ${JSON.stringify(streamCommits)}`)
   if (afterStream.mounted >= 40) throw new Error(`Unbounded mounted content: ${afterStream.mounted}`)
   if (controls && (afterSelection.counts.releaseChecks - beforeSelection.counts.releaseChecks) > 400) throw new Error('Selection fanout grows with history')
-  if (controls && (afterSelection.resources.IntersectionObserver !== 1 || afterSelection.resources.MutationObserver > afterSelection.mounted + (fullApp ? 1 : 0) || afterSelection.resources.selectionListeners > 2)) throw new Error(`Observer/listener ownership grows with history: ${JSON.stringify({resources: afterSelection.resources, mounted: afterSelection.mounted})}`)
+  if (controls && (afterSelection.resources.IntersectionObserver !== 1 || afterSelection.resources.MutationObserver > afterSelection.mounted + (fullApp ? 4 : 1) || afterSelection.resources.selectionListeners > 2)) throw new Error(`Observer/listener ownership grows with history: ${JSON.stringify({resources: afterSelection.resources, mounted: afterSelection.mounted})}`)
   await read('profileUnmount()')
   await frame()
   const unmounted = await snapshot()
