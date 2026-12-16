@@ -172,3 +172,13 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 | 流式 delta 同时输入中文 | 1000 | — | 1.6 / 24.5 / 26.4 ms | ChatView 61 次、Sidebar 1、transcript 30 |
 
 输入事件处理耗时稳定在 1 ms 内；中位 input→下一帧达到 8–14 ms，但高负载下存在 22–57 ms 的帧调度长尾，尚不能宣称最差样本达到 16 ms 或理想 8 ms。流式期间 `Sidebar` 只提交 1 次，输入不再触发 transcript/Markdown 重渲染。
+
+### 第 15 轮补充：最新打包产物 60 秒 soak 与当前切换/历史复测（2026-12-17）
+
+使用当前 HEAD `0b6c89b0a` 重新执行 `CSC_IDENTITY_AUTO_DISCOVERY=false npm run pack:artifact`，打包校验（`check-packaged-app` 与全部 `smoke:electron` 场景）通过；随后运行 `SCRY_SOAK_DURATION_MS=60000 SCRY_SOAK_CYCLE_DELAY_MS=50 node scripts/performance-soak.mjs`：
+
+- 198 cycles / 62.4 s；JS heap 首末 7.70→18.97 MB，脚本口径 plateau 6.73 MB（预算 20 MB）；DOM / event listener / activeRuns 末值 362 / 203 / 0，无增长。
+- 2 slow frames、4 long tasks（最长 51 ms）；startToTerminal p50 149.6 ms、p95 388.5 ms、最差 761.3 ms（同期高负载）。
+- 仍未覆盖 2 小时空闲、8 小时连续、多模型并行、网络中断恢复、系统休眠唤醒；`notExercised` 仍包含 compose/terminal/remote 等路径（打包 smoke 已另行覆盖部分 terminal/remote 权限与 IPC）。
+
+当前 HEAD 复测（loadavg 8.0–8.2）：`session-switch-draft-bench --scenario switch` p50 30.0 ms、p95 41.7 ms、max 50.6 ms（目标 40/25 的首阶段中位达标，最差未达标）；`longterm` 总耗时 423 ms、最差单页 180 ms（目标 ≤400 ms 未稳定达到）。
