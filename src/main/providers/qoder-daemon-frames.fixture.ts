@@ -31,11 +31,16 @@ export function createDaemonFrameRecorder(options: { holdOpenSession?: boolean }
   const executable = join(root, 'fake-qodercli')
   const holdOpenSession = options.holdOpenSession === true
   writeFileSync(executable, `#!${process.execPath}
-const { appendFileSync, writeFileSync } = require('node:fs')
+const { renameSync, writeFileSync } = require('node:fs')
 const recordPath = ${JSON.stringify(recordPath)}
 const argv = process.argv.slice(2)
 const state = { argv, frames: [] }
-const flush = () => writeFileSync(recordPath, JSON.stringify(state))
+// Publish only completed snapshots: the test polls this path while the daemon runs.
+const flush = () => {
+  const tmpPath = recordPath + '.' + process.pid + '.tmp'
+  writeFileSync(tmpPath, JSON.stringify(state), { mode: 0o600 })
+  renameSync(tmpPath, recordPath)
+}
 flush()
 const reply = (request) => {
   const type = request && request.request && request.request.type
@@ -113,8 +118,11 @@ export function createDaemonExitRecorder(options: { stderr: string[]; exitCode?:
   const recordPath = join(root, 'argv.json')
   const executable = join(root, 'fake-qodercli')
   writeFileSync(executable, `#!${process.execPath}
-const { writeFileSync } = require('node:fs')
-writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify(process.argv.slice(2)))
+const { renameSync, writeFileSync } = require('node:fs')
+const recordPath = ${JSON.stringify(recordPath)}
+const tmpPath = recordPath + '.' + process.pid + '.tmp'
+writeFileSync(tmpPath, JSON.stringify(process.argv.slice(2)), { mode: 0o600 })
+renameSync(tmpPath, recordPath)
 for (const line of ${JSON.stringify(options.stderr)}) process.stderr.write(line + '\\n')
 process.exit(${options.exitCode ?? 1})
 `)
