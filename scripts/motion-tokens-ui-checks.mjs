@@ -29,6 +29,25 @@ export async function exerciseMotionTokens(contents) {
   }
 
   await wait('window.motionFixture && document.querySelector(".tool-group-row") && document.querySelector(".send")')
+  await wait('window.streamFixture && document.querySelector("#motion-stream .stream-word")')
+  await read(`(() => {
+    window.__streamFirst = document.querySelector('#motion-stream .stream-word')
+    window.__streamWords = document.querySelectorAll('#motion-stream .stream-word').length
+  })()`)
+  await read(`(() => {
+    for (let index = 0; index < 4; index++) window.streamFixture.append('next' + index + ' ')
+  })()`)
+  await wait(`document.querySelectorAll('#motion-stream .stream-word').length > window.__streamWords`)
+  await read('new Promise(resolve => setTimeout(resolve, 450))')
+  const streamStability = await read(`({
+    connected: window.__streamFirst.isConnected,
+    sameNode: window.__streamFirst === document.querySelector('#motion-stream .stream-word'),
+    running: window.__streamFirst.getAnimations().filter(animation => animation.playState === 'running').length
+  })`)
+  // 流式采样只允许追加新词；重建已显示的词会让整段淡入从头重播（画面一直闪）。
+  check(streamStability.connected && streamStability.sameNode,
+    `流式采样重建了已显示的词：${JSON.stringify(streamStability)}`)
+  check(streamStability.running === 0, `已显示的词重新播了入场动画：${JSON.stringify(streamStability)}`)
   const toolGroup = await point('.tool-group-row')
   contents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...toolGroup })
   contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...toolGroup })

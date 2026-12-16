@@ -8,6 +8,7 @@ import '../../src/renderer/session-evidence.css'
 import '../../src/renderer/codex-alignment.css'
 import { SidebarActivity } from '../../src/renderer/components/SidebarActivity'
 import { AssistantTurn } from '../../src/renderer/components/ChatTurn'
+import Markdown from '../../src/renderer/components/MarkdownImpl'
 import { OverviewPanel } from '../../src/renderer/components/OverviewPanel'
 import type { ActivityEntry } from '../../src/renderer/sidebar-activity'
 import type { ProjectMeta, SessionMeta } from '../../src/renderer/env'
@@ -17,6 +18,14 @@ import { ComposerProjectFixture } from './composer-project-smoke'
 const project: ProjectMeta = { cwd: '/fixture/motion', name: 'motion', mtime: 1, sessions: [] }
 const session: SessionMeta = {
   sessionId: 'motion-session', providerId: 'pi', preview: 'Motion fixture task', runId: 'motion-run', mtime: 1, count: 1
+}
+
+function StreamStability() {
+  const [text, setText] = useState('alpha ')
+  useEffect(() => {
+    Object.assign(window, { streamFixture: { append: (chunk: string) => setText(current => current + chunk) } })
+  }, [])
+  return <div id="motion-stream"><Markdown streaming reveal={{ kind: 'word', effect: 'blur', animateFrom: 0 }}>{text}</Markdown></div>
 }
 
 function Fixture() {
@@ -54,6 +63,7 @@ function Fixture() {
       <OverviewPanel turns={turns} selected={null} usage={null} stats={null} onSelect={() => {}} />
     </section>
     <section id="motion-composer"><ComposerProjectFixture /></section>
+    <section id="motion-stream"><StreamStability /></section>
     <div id="motion-instant" />
     <div id="motion-none" style={{ transition: 'none' }} />
     <button id="motion-micro" className="btn" type="button" />
