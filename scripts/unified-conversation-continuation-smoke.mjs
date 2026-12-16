@@ -80,11 +80,18 @@ export async function exerciseUnifiedConversationContinuation(state) {
   assert.match(legacyWrite ?? '', /统一对话仍在执行或保存证据|存在未确认投递|已归属统一对话/)
   const adoption = await evaluate(`window.scry.adoptActiveRun(${json(liveStart.runId)}).then(()=>null,error=>String(error))`)
   assert.match(adoption ?? '', /统一对话不能由旧会话入口接管/)
-  const steer = await evaluate(`window.scry.steer(${json({ runId: liveStart.runId, providerId: 'codex', cwd: fixture.workspace,
-    expectedExternalSessionId: live.externalSessionId, messageId: 'blocked-managed-steer', prompt: 'must not send', attachments: [] })})`)
-  assert.equal(steer.status, 'unavailable')
-  assert.match(steer.message, /统一对话暂不支持 Steer/)
+  const steer = (expectedExternalSessionId, messageId, prompt) => evaluate(`window.scry.steer(${json({
+    runId: liveStart.runId, providerId: 'codex', cwd: fixture.workspace, expectedExternalSessionId, messageId, prompt, attachments: []
+  })})`)
+  const staleSteer = await steer('different-session', 'blocked-managed-steer', 'must not send')
+  assert.equal(staleSteer.status, 'rejected')
+  assert.match(staleSteer.message, /会话身份已变化/)
   assert.deepEqual(inputs(fixture), callsBefore, 'legacy and Steer refusals must not enter an available Provider handler')
+  const accepted = await steer(live.externalSessionId, 'managed-steer', 'current session only')
+  assert.equal(accepted.status, 'accepted')
+  assert.deepEqual(inputs(fixture).slice(callsBefore.length), [
+    { operation: 'steer', providerId: 'codex', runId: liveStart.runId, prompt: 'current session only' }
+  ])
 
   // 同一 cwd 并行：第二个统一对话的 run 与 A 同时存活、各自登记原生身份，
   // 并且停掉兄弟 run 不会中断 A 的待答问题。

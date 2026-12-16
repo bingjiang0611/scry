@@ -1,4 +1,5 @@
 import type { ProviderId } from '@shared/provider'
+import type { ConversationSummary } from '@shared/conversation-api'
 import { PROVIDER_IDS } from './hooks/integration-model'
 
 export interface StoredSessionSelection {
@@ -7,6 +8,7 @@ export interface StoredSessionSelection {
   providerId: ProviderId
   externalSessionId?: string
   agentProfileId?: string
+  conversationId?: string
 }
 
 export const SESSION_SELECTION_STORAGE_KEY = 'scry.session-selection.v1'
@@ -35,8 +37,24 @@ export function parseStoredSessionSelection(raw: string | null): StoredSessionSe
     sessionId: optionalString(record.sessionId) ?? null,
     providerId,
     externalSessionId: optionalString(record.externalSessionId),
-    agentProfileId: optionalString(record.agentProfileId)
+    agentProfileId: optionalString(record.agentProfileId),
+    conversationId: optionalString(record.conversationId)
   }
+}
+
+/**
+ * Re-opens a remembered conversation only while its id and cwd still name the same record.
+ * A missing, archived, deleted or re-bound record returns `null` so the caller keeps the
+ * workspace-only fallback instead of presenting another conversation as the remembered one.
+ */
+export async function loadStoredConversation(
+  stored: StoredSessionSelection,
+  read: (conversationId: string) => Promise<ConversationSummary | null>
+): Promise<ConversationSummary | null> {
+  if (!stored.conversationId) return null
+  const conversation = await read(stored.conversationId)
+  if (!conversation || conversation.id !== stored.conversationId || conversation.cwd !== stored.cwd) return null
+  return conversation.archivedAt !== undefined || conversation.deletion ? null : conversation
 }
 
 export function readStoredSessionSelection(storage: StorageReader | undefined): StoredSessionSelection | null {

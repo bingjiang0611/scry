@@ -37,8 +37,11 @@ function ActionMenuShell({ label, trigger, anchor, onClose, children }: {
   const position = useOverlayPosition({ open: true, anchor: resolvedAnchor, placement: 'bottom-start', capHeight: true })
   useOverlayDismiss({ open: true, close: () => presence.requestClose('pointer'), anchor: resolvedAnchor, insets: position.insets, floatingRef: menuRef })
   useEffect(() => {
-    if (presence.state === 'exit') return
+    if (!position.ready || presence.state === 'exit' || menuRef.current?.contains(document.activeElement)) return
     menuRef.current?.querySelector('button')?.focus()
+  }, [position.ready, presence.state])
+  useEffect(() => {
+    if (presence.state === 'exit') return
     const pointer = (event: PointerEvent): void => {
       if (event.target instanceof Node && !menuRef.current?.contains(event.target)) presence.requestClose('pointer')
     }

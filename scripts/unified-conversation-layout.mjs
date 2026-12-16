@@ -52,7 +52,10 @@ export async function checkConversationLayout(evaluate, screenshots, name) {
         files: {marginTop: files.marginTop, radius: files.borderRadius, borderWidth: files.borderTopWidth,
           minHeight: summary.minHeight, paddingLeft: summary.paddingLeft, paddingRight: summary.paddingRight},
         assistantPadding: assistant.padding,
-        sidebar: {marginTop: style('.sb-section').marginTop, sessionHeight: style('.sb-sess').height, projectHeight: style('.sb-proj-head').height},
+        sidebar: {marginTop: style('.sb-section').marginTop, projectHeight: style('.sb-proj-head').height},
+        sessions: [...document.querySelectorAll('.sb-sess')].map(row => ({
+          live: row.closest('.sb-sess-row')?.dataset.live === 'true', height: getComputedStyle(row).height
+        })),
         dim: color('--dim'), dim2: color('--dim2'), controls,
         shell: {left: shell.left, right: shell.right}
       };
@@ -78,7 +81,9 @@ export async function checkConversationLayout(evaluate, screenshots, name) {
     assert.equal(layout.flowGap, '8px', context)
     assert.deepEqual(layout.files, {marginTop: '8px', radius: '8px', borderWidth: '0px', minHeight: '36px', paddingLeft: '12px', paddingRight: '12px'}, context)
     assert.equal(layout.assistantPadding, '16px', context)
-    assert.deepEqual(layout.sidebar, {marginTop: '12px', sessionHeight: '36px', projectHeight: '32px'}, context)
+    assert.deepEqual(layout.sidebar, {marginTop: '12px', projectHeight: '32px'}, context)
+    assert.ok(layout.sessions.length > 0, context)
+    for (const row of layout.sessions) assert.equal(row.height, row.live ? '56px' : '36px', context)
     for (const control of layout.controls) assert.ok(control.left >= layout.shell.left && control.right <= layout.shell.right,
       `composer control overflows its shell: ${context}: ${json(control)}`)
     for (let index = 1; index < layout.controls.length; index++) {

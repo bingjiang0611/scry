@@ -87,6 +87,7 @@ export async function exerciseConversationManagement({ cdp, evaluate, fixture, i
     await click(menu)
   }
   await openMenu()
+  await wait(() => evaluate("document.querySelector('.sb-session-menu button') === document.activeElement"), 'session menu takes keyboard focus')
   await key('ArrowDown', 'ArrowDown', 40)
   assert.equal(await evaluate("document.activeElement?.textContent.trim()"), '迁入已捕获历史…')
   await key('Enter', 'Enter', 13)
