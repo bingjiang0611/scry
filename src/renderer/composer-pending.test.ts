@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ConversationSendRequest } from '@shared/conversation-api'
+import type { ConversationPage, ConversationSendRequest } from '@shared/conversation-api'
 import {
   COMPOSER_DRAFT_SAVE_INTERVAL_MS, MAX_DRAFTS, MAX_PENDING_DRAFTS, NOT_SENT_REASON_LIMIT, createComposerDraftStore, persistComposerDraftStore,
   readComposerDrafts, updateComposerDraft, writeComposerDrafts, type ComposerDraft, type ComposerPendingSubmission
 } from './composer-drafts'
 import {
   DURABLE_WRITE_FAILED, PENDING_CAPACITY_FULL, clearPendingSubmission, continuePendingSubmission, pendingRecovery,
-  resolvePendingSubmission, runSubmission
+  reconcilePendingDrafts, resolvePendingSubmission, runSubmission
 } from './composer-pending'
 
 afterEach(() => vi.useRealTimers())
@@ -41,6 +41,16 @@ const pendingReceipt = (commandId: string, attachments: ReturnType<typeof image>
   commandId, conversationId: 'child-1', prompt: 'question', attachments,
   target: { providerId: 'codex', permissionMode: 'default' }, selectedItems: [], expectedRevision: 3,
   expectedContinuationKey: 'identity:codex:default', phase: 'unknown', submittedAt: 1
+})
+
+const acceptedTurn = (commandId: string) => ({
+  ordinal: 1, runId: `run-${commandId}`, bindingId: 'binding', providerId: 'codex' as const, commandId,
+  delivery: { status: 'accepted' as const, nativeSessionId: 'native', outcome: 'completed' as const, nativeItems: [] }
+})
+
+const pageWithTurns = (turns: ConversationPage['turns']): ConversationPage => ({
+  summary: { id: 'conversation', cwd: '/tmp', title: 'conversation', revision: 4, turnCount: turns.length },
+  bindings: [], turns
 })
 
 describe('pending submission receipts', () => {
@@ -330,5 +340,76 @@ describe('bounded pending capacity', () => {
     const storage = new MemoryStorage()
     storage.setItem('unused', JSON.stringify(rows))
     expect(readComposerDrafts(storage).size).toBe(MAX_PENDING_DRAFTS)
+  })
+})
+
+describe('pending reconciliation outside the mounted view', () => {
+  it('clears only authoritative accepted receipts and keeps every unresolved original', async () => {
+    const rows: Array<[string, ComposerDraft]> = []
+    for (let index = 0; index < MAX_PENDING_DRAFTS; index++) {
+      rows.push([`child-${index}`, {
+        input: index === 0 ? 'next question' : '', attachments: [],
+        pending: { ...pendingReceipt(`command-000${index}`), conversationId: `conversation-${index}`,
+          prompt: `original-${index}`, attachments: [image(`original-${index}.png`)] }
+      }])
+    }
+    rows.push(['other', { input: 'keep me', attachments: [image('keep.png')] }])
+    const drafts = store(new Map(rows))
+    const persistence = persistComposerDraftStore(drafts, () => true)
+    const read = vi.fn(async (conversationId: string) => {
+      const index = Number(conversationId.slice('conversation-'.length))
+      if (index >= 5) {
+        if (index === 5) return pageWithTurns([])
+        if (index === 6) return pageWithTurns([{ ...acceptedTurn(`command-000${index}`), delivery: { status: 'pending' } }])
+        throw new Error('read failed')
+      }
+      return pageWithTurns([acceptedTurn(`command-000${index}`)])
+    })
+    await reconcilePendingDrafts({ draftStore: drafts, read })
+    for (let index = 0; index < 5; index++) {
+      expect(drafts.getSnapshot().get(`child-${index}`)?.pending).toBeUndefined()
+    }
+    expect(drafts.getSnapshot().get('child-0')?.input).toBe('next question')
+    for (let index = 5; index < MAX_PENDING_DRAFTS; index++) {
+      expect(drafts.getSnapshot().get(`child-${index}`)?.pending).toMatchObject({
+        commandId: `command-000${index}`, prompt: `original-${index}`,
+        attachments: [expect.objectContaining({ name: `original-${index}.png` })]
+      })
+    }
+    expect(drafts.getSnapshot().get('other')).toMatchObject({ input: 'keep me', attachments: [expect.objectContaining({ name: 'keep.png' })] })
+
+    // Unresolved receipts still occupy the cap; reconciliation never bypasses it.
+    for (let index = 5; index < MAX_PENDING_DRAFTS + 5; index++) {
+      const current = drafts.getSnapshot()
+      drafts.update(() => new Map(current).set(`extra-${index}`, {
+        input: '', attachments: [], pending: { ...pendingReceipt(`command-extra-${index}`), conversationId: `extra-${index}` }
+      }))
+    }
+    const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }))
+    const result = await runSubmission({
+      draftStore: drafts, draftKey: 'other',
+      prepare: async (_prompt, _attachments, commandId) => request(commandId),
+      send, input: { prompt: 'keep me', attachments: [image('keep.png')] }
+    })
+    expect(result).toEqual({ status: 'refused', error: PENDING_CAPACITY_FULL })
+    expect(send).not.toHaveBeenCalled()
+    expect(drafts.getSnapshot().get('other')).toMatchObject({ input: 'keep me', attachments: [expect.objectContaining({ name: 'keep.png' })] })
+    persistence.dispose()
+  })
+
+  it('does not let a late accepted read clear a newer receipt in the same draft', async () => {
+    const drafts = store(new Map([['draft', { input: '', attachments: [], pending: pendingReceipt('command-old') }]]))
+    const newer = { ...pendingReceipt('command-new'), prompt: 'newer original' }
+    let release: () => void = () => undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const read = vi.fn(async () => {
+      await gate
+      return pageWithTurns([acceptedTurn('command-old')])
+    })
+    const reconciliation = reconcilePendingDrafts({ draftStore: drafts, read })
+    drafts.update(current => updateComposerDraft(current, 'draft', draft => ({ ...draft, pending: newer })).drafts)
+    release()
+    await reconciliation
+    expect(drafts.getSnapshot().get('draft')?.pending).toEqual(newer)
   })
 })

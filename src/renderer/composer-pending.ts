@@ -69,6 +69,48 @@ export function pendingContent(pending: ComposerPendingSubmission): PendingConte
   return { prompt: pending.prompt, attachments: pending.attachments }
 }
 
+export function settlePendingSubmission({
+  draftStore, draftKey, commandId, turns
+}: {
+  draftStore: Pick<ComposerDraftStore, 'getSnapshot' | 'update' | 'flushDrafts'>
+  draftKey: string
+  commandId: string
+  turns: ConversationPage['turns']
+}): PendingResolution | undefined {
+  const current = settleOwnedPending(draftStore.getSnapshot().get(draftKey)?.pending, commandId)
+  if (!current) return undefined
+  const resolution = resolvePendingSubmission(current, turns)
+  if (resolution.kind !== 'accepted') return resolution
+  draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
+    draft => clearPendingSubmission(draft, commandId)).drafts)
+  draftStore.flushDrafts()
+  return resolution
+}
+
+export async function reconcilePendingDrafts({
+  draftStore, read, conversationId
+}: {
+  draftStore: Pick<ComposerDraftStore, 'getSnapshot' | 'update' | 'flushDrafts'>
+  read: (conversationId: string) => Promise<ConversationPage>
+  conversationId?: string
+}): Promise<void> {
+  const targets = [...draftStore.getSnapshot()].flatMap(([draftKey, draft]) => {
+    const pending = draft.pending
+    if (!pending || pending.notSent) return []
+    if (conversationId !== undefined && pending.conversationId !== conversationId) return []
+    return [{ draftKey, commandId: pending.commandId, conversationId: pending.conversationId }]
+  })
+  await Promise.all(targets.map(async ({ draftKey, commandId, conversationId: target }) => {
+    let page: ConversationPage
+    try {
+      page = await read(target)
+    } catch {
+      return
+    }
+    settlePendingSubmission({ draftStore, draftKey, commandId, turns: page.turns })
+  }))
+}
+
 export type SubmissionResult =
   | { status: 'sent'; commandId: string; duplicate: boolean }
   | { status: 'not-sent'; commandId: string; error: string }

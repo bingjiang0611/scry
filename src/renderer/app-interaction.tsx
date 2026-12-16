@@ -26,6 +26,7 @@ import { useAppSidebarActions } from './app-sidebar-actions'
 import { createConversationActions } from './app-conversation-actions'
 import { useAppSessionRuntime } from './app-session-runtime'
 import { useAppDraftPersistence } from './app-draft-persistence'
+import { usePendingSubmissionReconciliation } from './hooks/usePendingSubmissionReconciliation'
 import { useDiffReviewSelection } from './hooks/useDiffReviewSelection'
 import { useConversationWorkspace } from './hooks/useConversationWorkspace'
 import { useActiveSessionHostQueue } from './hooks/useActiveSessionHostQueue'
@@ -100,6 +101,7 @@ export function useAppInteraction(context: AppInteractionContext) {
   })
 
   useAppDraftPersistence({ draftStore, setComposerError, archiveUndo, setArchiveUndo })
+  usePendingSubmissionReconciliation({ draftStore })
 
 
   // 崩溃重载后的会话恢复必须复用 canonical pickSession（它会重读会话与运行证据），而它由下面的
