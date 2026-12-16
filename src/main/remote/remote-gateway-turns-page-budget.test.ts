@@ -142,4 +142,29 @@ it('rejects a turn limit above the older-page budget instead of accepting any nu
   await expect(gw.readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', limit: HISTORY_PAGE_BUDGET.older.turns }))
     .resolves.toBeDefined()
 })
+
+it('gates the read-only background projection and refuses malformed summaries', async () => {
+  const { authority } = await grantedAuthority()
+  const summary = { source: 'pi' as const, state: 'working' as const, count: 2, tasks: [{ name: 'worker', kind: 'subagent' as const }], truncated: false }
+  const page = (background?: unknown) => ({
+    turns: [{ userText: 'a', items: [] }],
+    offset: 0, totalTurns: 1, hasOlder: false, snapshot: 'background', source: 'indexed_archive' as const,
+    completeness: 'complete' as const,
+    ...(background === undefined ? {} : { background })
+  })
+  const gwFor = (background?: unknown) => new RemoteGateway({
+    authority, ledger: new SessionLedger({ store: new MemoryLedgerStore() }),
+    historyTurnsPage: { read: async () => page(background) as never }
+  })
+  const hidden = await gwFor(summary).readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x' })
+  expect(hidden.background).toBeUndefined()
+  const shown = await gwFor(summary).readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', includeBackground: true })
+  expect(shown.background).toEqual(summary)
+  await expect(gwFor({ ...summary, count: 33 }).readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', includeBackground: true }))
+    .rejects.toThrow('invalid_history_turns_reply')
+  await expect(gwFor({ ...summary, tasks: [{ name: 'x'.repeat(81), kind: 'subagent' }] }).readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', includeBackground: true }))
+    .rejects.toThrow('invalid_history_turns_reply')
+  await expect(gwFor(summary).readHistoryTurnsPage(CERT, { providerId: 'pi', cwd: '/w', externalSessionId: 'x', includeBackground: 'yes' as never }))
+    .rejects.toThrow('invalid_history_turns_query')
+})
 })

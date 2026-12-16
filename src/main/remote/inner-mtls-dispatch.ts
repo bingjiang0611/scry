@@ -27,6 +27,7 @@ export interface RemoteRequestEnvelope {
   before?: number
   limit?: number
   snapshot?: string
+  includeBackground?: unknown
   runId?: string
   providerId?: string
   agentProfileId?: string

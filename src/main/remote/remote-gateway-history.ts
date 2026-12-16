@@ -114,6 +114,9 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
   if (!query || typeof query.providerId !== 'string' || typeof query.cwd !== 'string' || typeof query.externalSessionId !== 'string') {
     throw new RemoteGatewayError('invalid_history_turns_query')
   }
+  if (query.includeBackground !== undefined && typeof query.includeBackground !== 'boolean') {
+    throw new RemoteGatewayError('invalid_history_turns_query')
+  }
   const before = query.before
   // D6/G7: the position decides the budget. The newest page is the baseline's 10 turns / 75 items;
   // a page below a cursor carries 40 turns / 150 items. A caller may ask for less, never for more.
@@ -144,6 +147,13 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
       (result.completeness === 'complete' && (result.hasOlder || before !== undefined && before < result.totalTurns || result.source === 'active_memory'))) {
     throw new RemoteGatewayError('invalid_history_turns_reply')
   }
+  if (result.background !== undefined) {
+    if (query.includeBackground === true) result = { ...result, background: sanitizeBackground(result.background) }
+    else {
+      result = { ...result }
+      delete result.background
+    }
+  }
   // D6/G7: a page with a user turn is bounded by the per-turn item budget (`turnItems`); the smaller
   // `itemsWithoutTurn` applies only to a page that holds no user turn. A turn is never cut: a page
   // drops whole older turns instead, so no evidence leaves the host unannounced.
@@ -156,6 +166,32 @@ export async function readHistoryTurnsPage(context: RemoteGatewayHistoryContext,
   }
   if (Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_HISTORY_RESPONSE_BYTES) throw new RemoteGatewayError('history_capacity_exceeded')
   return result
+}
+
+function sanitizeBackground(value: NonNullable<RemoteHistoryTurnsPage['background']>): NonNullable<RemoteHistoryTurnsPage['background']> {
+  const b = value as unknown as Record<string, unknown>
+  if (!b || typeof b !== 'object' || Array.isArray(b) || b.source !== 'pi' ||
+      !['working', 'waiting', 'inactive'].includes(b.state as string) ||
+      !Number.isSafeInteger(b.count) || (b.count as number) < 0 || (b.count as number) > 32 ||
+      !Array.isArray(b.tasks) || b.tasks.length > 8 || typeof b.truncated !== 'boolean' ||
+      (b.count as number) < b.tasks.length) {
+    throw new RemoteGatewayError('invalid_history_turns_reply')
+  }
+  const tasks = b.tasks.map((task) => {
+    const row = task as Record<string, unknown>
+    if (!row || typeof row.name !== 'string' || row.name.length < 1 || row.name.length > 80 ||
+        !['subagent', 'command', 'workflow', 'step'].includes(row.kind as string)) {
+      throw new RemoteGatewayError('invalid_history_turns_reply')
+    }
+    return { name: row.name, kind: row.kind as 'subagent' | 'command' | 'workflow' | 'step' }
+  })
+  return {
+    source: 'pi',
+    state: b.state as 'working' | 'waiting' | 'inactive',
+    count: b.count as number,
+    tasks,
+    truncated: b.truncated as boolean
+  }
 }
 
 // The REAL conversation content of one session so the device can OPEN it,

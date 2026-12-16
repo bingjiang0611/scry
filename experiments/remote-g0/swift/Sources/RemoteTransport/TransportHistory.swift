@@ -115,14 +115,15 @@ extension G0Transport {
   // snapshot and accumulated bytes across disconnects; a changed source fails
   // explicitly instead of combining two transcript versions.
   // Omit the limit by default: the host owns the frame budget and page size.
-  public static func relayRunHistoryTurnsPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String, externalSessionId: String, before: Int? = nil, limit: Int = 3, snapshot: String? = nil, agentProfileId: String? = nil) async throws -> RunHistoryTurnsPage {
-    if before == nil, snapshot == nil, limit == 3,
+  public static func relayRunHistoryTurnsPage(endpoint: RelayEndpoint, identity: G0ProbeIdentity, providerId: String, cwd: String, externalSessionId: String, before: Int? = nil, limit: Int = 3, snapshot: String? = nil, agentProfileId: String? = nil, includeBackground: Bool = false) async throws -> RunHistoryTurnsPage {
+    if before == nil, snapshot == nil, limit == 3, !includeBackground,
        let page = try await subscribedHistory(endpoint: endpoint, identity: identity, providerId: providerId, cwd: cwd,
                                               externalSessionId: externalSessionId, agentProfileId: agentProfileId) {
       return page
     }
     var query = RunHistoryTurnsPageRequest(providerId: providerId, cwd: cwd, externalSessionId: externalSessionId, before: before, limit: limit, snapshot: snapshot)
     query.agentProfileId = HistoryProfileValue(value: agentProfileId)
+    query.includeBackground = includeBackground ? true : nil
     let request = try JSONEncoder().encode(query)
     let response = try decodeRun(await exchangeRelay(endpoint: endpoint, mode: "run", identity: identity, request: request, lane: .bulk), expectedTarget: endpoint.executionTarget, expectedHistoryScope: "session")
     guard let page = response.historyTurnsPage else { throw ProbeError.unexpectedReply }

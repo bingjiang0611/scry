@@ -1,3 +1,16 @@
+export interface RemoteBackgroundTask {
+  name: string
+  kind: 'subagent' | 'command' | 'workflow' | 'step'
+}
+
+export interface RemoteBackgroundSummary {
+  source: 'pi'
+  state: 'working' | 'waiting' | 'inactive'
+  count: number
+  tasks: RemoteBackgroundTask[]
+  truncated: boolean
+}
+
 export interface RemoteHistoryTurn {
   runId?: string
   userText: string
@@ -14,4 +27,5 @@ export interface RemoteHistoryTurnsPage {
   source: 'active_memory' | 'indexed_archive' | 'index_rebuild' | 'monolithic' | 'claude_transcript' | 'pi_native'
   completeness: 'partial' | 'complete'
   sourceWarning?: 'native_unavailable'
+  background?: RemoteBackgroundSummary
 }
