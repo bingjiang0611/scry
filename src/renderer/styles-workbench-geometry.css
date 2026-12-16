@@ -142,16 +142,6 @@
   letter-spacing: 0.02em;
 }
 
-.sb-project-empty {
-  min-height: 28px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 28px;
-  color: var(--dim3);
-  font-size: var(--text-sm);
-}
-
 .sb-project-menu {
   width: 244px;
   min-width: 0;

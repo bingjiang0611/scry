@@ -58,8 +58,6 @@ export function SidebarProjects({
     const filtered = projects
       .map((project) => ({
         ...project,
-        totalSessions: project.sessions.length + (project.conversations?.filter(conversation => !conversation.archivedAt &&
-          !conversation.sideChat).length ?? 0),
         conversations: (project.conversations ?? []).filter((conversation) => !conversation.pinnedAt && !conversation.archivedAt &&
           !conversation.sideChat && (!ql || conversation.title.toLowerCase().includes(ql) || project.cwd.toLowerCase().includes(ql))),
         projectMatch: !ql || project.name.toLowerCase().includes(ql) || project.cwd.toLowerCase().includes(ql),
@@ -109,7 +107,6 @@ export function SidebarProjects({
       const open = !collapsed.has(p.cwd)
       const active = p.cwd ? p.cwd === activeCwd : activeCwd == null
       const projectSelected = active && activeSessionId == null
-      const emptyLabel = ql ? copy.sessionQueryEmpty(q) : p.totalSessions === 0 ? copy.noSessions : copy.sessionsPinned
       return (
         <div key={p.cwd} className={`sb-proj ${open ? 'open' : ''}`}>
           <div className={`sb-proj-row ${projectSelected ? 'active' : ''}`}>
@@ -153,11 +150,6 @@ export function SidebarProjects({
             <SessionMotionList revision={`${p.cwd}:${p.conversations.map(conversation => conversation.id).join(',')}:${p.sessions.map(session => session.sessionId).join(',')}`}>
               {p.conversations.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)).map(renderConversation)}
               {p.sessions.map((session) => renderSession(session.cwd ?? p.cwd, session, p.name, false, `${p.cwd}:${session.sessionId}`))}
-              {p.sessions.length === 0 && p.conversations.length === 0 && (
-                <EmptyState size="row" className="sb-project-empty" title={emptyLabel}
-                  actions={!ql && p.totalSessions === 0 && p.cwd && onNewProjectChat
-                    ? [{ label: copy.newChatAction, onClick: () => onNewProjectChat(p.cwd) }] : undefined} />
-              )}
             </SessionMotionList>
           )}</Disclosure>
         </div>

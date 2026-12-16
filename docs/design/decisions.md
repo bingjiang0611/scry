@@ -196,6 +196,10 @@ Provider 菜单只显示 Antigravity 名称，不把未知的账号标识当成�
 
 验证：隔离 Electron `--managed-models-only` 覆盖模型保持、下一次发送、带图未知回执、只读核对、显式继续与新草稿保留；Provider 使用夹具。移除 Profile 规范化后，同一界面回归在“自动模型”处失败。真实 daemon socket 回归覆盖大图内容 hash 与同命令去重；不代表真实付费 Provider 验收。
 
+## 侧栏空项目说明行移除、分支菜单列表按整行封顶（2026-12-16）
+
+删除「暂无会话 · 新建会话」等项目内空态说明，保留项目行的「+」入口。窗口空间足够时，分支和 worktree 菜单分别显示最多 7 行和 4 行，不再因 272px 的固定上限在底部露出半行。窗口较矮时仍优先限制浮层高度，允许滚动。
+
 ## 能力面板居中与空态重写（2026-12-16）
 
 Capabilities 弹窗原先是右侧 560px 全高抽屉，标题与空态都贴着边缘；现改为居中弹窗，Skills 与 MCP 统一 760px、切 tab 不再跳宽，抽屉的四个 keyframes 与 `useEntrance` 里的抽屉特判一并删除。空态从一行贴左文字改成 page 尺寸状态块，空态时 body 给 320px 下限并在其中垂直居中：Provider 没有读取接口时用 `capability.reason` 作标题并说明“读不到 ≠ 没有配置”，读取失败带原因与“重新读取”，来源为空写清是哪个来源、其他来源有内容时给“查看全部”。黄色提示条只在列表非空时保留，不再和空态重复同一句。验证：`npm run typecheck`、`npm run design:audit`、`CapabilitiesModal.test.tsx` 4 条、`render.test.tsx` 276 条、design-system/radius/motion 与 primitives 69 条、`ui-contract-check.mjs` 新增 2 条选择器为本意、失效钩子 0、28 条固定值断言未涉及本次改动；Electron 内实际外观与窄窗布局未在本机核对，`src/renderer` 全量单测本地中止，交给 CI。
