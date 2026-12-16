@@ -80,7 +80,8 @@ function Fixture() {
     : {}, [backgroundWaiting])
   useEffect(() => observeChatBottomLayout(scrollRef.current!, () => followLatest.current), [])
   return <>
-    <header style={{ height: 50, display: 'flex', gap: 12 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+    <header style={{ minHeight: 50, display: 'flex', flexWrap: 'wrap', alignContent: 'start', gap: 12, flexShrink: 0 }}>
       <button id="stream" onClick={() => setTick(value => value + 1)}>Stream {tick}</button>
       <button id="load-older" onClick={() => setHistoryLimit(value => Math.min(120, value + 40))}>Load older</button>
       <button id="running" onClick={() => setRunning(value => !value)}>Running</button>
@@ -93,20 +94,21 @@ function Fixture() {
       <button id="short-heavy" onClick={() => setHeavy(true)}>Heavy 20</button>
       <button id="reset-history" onClick={() => { setHeavy(false); setHistoryLimit(40) }}>Reset history</button>
     </header>
-    <main style={{ display: 'flex', height: 600 }}>
+    <main style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <div style={{ width: 260, flexShrink: 0, display: 'flex' }}>
         <Sidebar projects={projects} activeCwd="/fixture" activeProviderId="pi" activeAgentProfileId="pi-fixture"
           activeSessionId={activeSessionId} runningRunIds={runningRunIds}
           backgroundWorkByRun={backgroundWorkByRun}
           onNewChat={noop} onPick={onPick} onTogglePin={noop} onArchive={noop} onRenameSession={asyncNoop} />
       </div>
-      <div className="body chat-body" style={{ height: 600, flex: 1, minWidth: 0 }}>
-        <div ref={scrollRef} className="chat chat-transcript" style={{ height: 600, overflow: 'auto' }}>
+      <div className="body chat-body" style={{ height: '100%', flex: 1, minWidth: 0 }}>
+        <div ref={scrollRef} className="chat chat-transcript" style={{ height: '100%', overflow: 'auto' }}>
           <ChatTranscriptTurns turns={heavy ? heavyTurns : turns.slice(-historyLimit)} selectedId={selectedId} focusedTurnRunId={navigation.focusedTurnRunId}
             onSelect={setSelectedId} pendingQuestions={[]} />
         </div>
       </div>
     </main>
+    </div>
   </>
 }
 
