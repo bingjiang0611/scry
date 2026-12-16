@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react'
 import type { WorkspaceEntry } from '@shared/workspace'
-import { loadOlderPages, withinOlderRapidWindow } from './history-older-batch'
+import { OLDER_PAGE_LIMIT, loadOlderPages, withinOlderRapidWindow } from './history-older-batch'
 import type { WorkspaceFileTarget } from './workspace-links'
 import type { useAgentSession } from './hooks/useAgentSession'
 import type { useIntegrations } from './hooks/useIntegrations'
@@ -111,7 +111,7 @@ export function useAppQueueActions(context: AppQueueContext) {
             cwd: cwd ?? '',
             externalSessionId
           },
-          { before }
+          { before, limit: OLDER_PAGE_LIMIT }
         ),
         superseded: () => load !== olderLoad.current
       })

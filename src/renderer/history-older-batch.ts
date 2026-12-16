@@ -2,6 +2,8 @@ import type { SessionHistoryPage } from '@shared/session-history'
 
 // 连续上翻时把几页合并成一次 prepend，减少 commit/布局次数。每页仍走原来的分页预算，
 // 这里只限制一次合并的页数与体积，不改变单页数据和 IPC 格式。
+export const OLDER_PAGE_LIMIT = 140
+
 export const OLDER_BATCH_LIMITS = {
   rapidWindowMs: 300,
   maxPages: 12,
