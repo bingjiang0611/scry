@@ -53,9 +53,10 @@ export interface BeginConversationTurn {
   freshSession?: boolean
   syncedThroughOrdinal?: number | null
   /**
-   * First user text of this dispatch. A side chat whose title is still unset takes
-   * a truncated copy of it in this same transaction; an explicit rename or any
-   * earlier first question already owns the title and is never overwritten.
+   * First user text of this dispatch. A conversation whose title is still unset takes
+   * a truncated copy of it in this same transaction when it is a side chat or the first
+   * turn of an ordinary conversation; an explicit rename or any earlier turn already
+   * owns the title and is never overwritten.
    */
   firstQuestion?: string
   /** Already sealed against the same revision; validated before publishing the intent. */
@@ -204,8 +205,9 @@ export async function beginConversationTurn(
     // succeed before its acknowledgement is lost, so every failure is reported as unknown.
     conversation.turns.push(turn)
     try {
-      if (conversation.sideChat && conversation.title === undefined && request.firstQuestion?.trim()) {
-        conversation.title = captureTitle(request.firstQuestion, SIDE_CHAT_DEFAULT_TITLE)
+      if (conversation.title === undefined && request.firstQuestion?.trim()
+        && (conversation.sideChat || conversation.turns.length === 1)) {
+        conversation.title = captureTitle(request.firstQuestion, conversation.sideChat ? SIDE_CHAT_DEFAULT_TITLE : `对话 ${conversation.id.slice(0, 8)}`)
       }
       conversation.revision++
       const checked = ledger.checked(conversation)
