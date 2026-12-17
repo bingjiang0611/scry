@@ -275,3 +275,30 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 | performanceRecordingFailed | 0 | 0 |
 
 本轮只证明该高频循环下的主进程堆不再随 run 数增长；完整 8 小时重新验证未执行，不能据此宣称 8h 已达标。其他第 15 轮场景（多模型并行、反复开关会话、网络中断恢复、休眠唤醒）仍未执行。
+
+### 第 12 轮补充 4：稳定 workspace 文件链接上下文，消除停止/打开时的历史 Markdown 整棵树重建（2026-12-17，commit `49cf5651e`）
+
+停止窗口的 `DOMMutations` 尾部长期在 4,000 左右（第 15 轮补充 4 的最差样本 4,666）。临时在基准脚本的 MutationObserver 中按目标节点归因后，突变集中在已挂载的历史轮次（如 `open-bench-b-turn-36..39`）：`UL/LI/P/H3/PRE` 被整批移除再添加，说明不是停止逻辑在更新，而是历史 Markdown 子节点被整体卸载重挂。
+
+根因在 `WorkspaceFileLinkProvider` / `MarkdownImpl`：
+
+- 上下文值原先随 `parent`、数组参数和回调身份变化而重建；即使 workspace 根列表与 filePaths 内容未变，也会产生新对象。所有挂载中的 `MarkdownImpl` 消费新上下文后重算 `components`，而 `components` 中的自定义元素函数身份变化会让 React 把整棵 Markdown DOM 当成新类型替换。
+- 修复：`reuseWorkspaceFileLinkValue` 在工作区与 filePaths 内容一致时复用旧上下文值；`onOpen` 用 ref 保存最新回调并传给消费者稳定包装器。`MarkdownImpl` 的 `components` 身份只随 reveal 配置变化，链接解析从 ref 读取最新上下文；`MarkdownChunk` 仅在上下文对象变化时通过 `linkVersion` 重渲染，React 走正常 reconcile 而不是重建 DOM。
+- 验证：`npm run typecheck:web` 通过；`MarkdownImpl.test.tsx`（25 项）和 `reveal.test.tsx`（9 项）通过。
+
+#### 真实构建 App A/B（`out/` 轮换，`performance-native-run.mjs bench markdown`，交替两轮，loadavg 5.8–8.0）
+
+| 运行 | 停止样本 DOM mutations 合计 / 最大 | 停止 settled 中位 / 最差 | 首内容中位 | nativeOpen 中位 | medianOpen |
+|---|---:|---:|---:|---:|---:|
+| 基线 A | 14,002 / 4,627 | 248.3 / 346.3 ms | 60.3 ms | 69.8 ms | 97.1 ms |
+| 候选 A | 827 / 138 | 313.4 / 396.8 ms | 34.6 ms | 43.8 ms | 75.4 ms |
+| 候选 B | 736 / 125 | 196.3 / 375.3 ms | 36.4 ms | 46.1 ms | 78.6 ms |
+| 基线 B | 16,706 / 4,666 | 197.5 / 273.5 ms | 65.4 ms | 77.1 ms | 109.2 ms |
+
+- 停止时 DOM mutations 下降约 94–96%，最差样本从 4,666 降到 138/125；停止毫秒数两轮没有稳定改善（本轮负载 5.8–8.0，最差样本仍超过 150 ms），因此只声明 L1 工作量和长对话打开收益，不宣称停止毫秒目标已达成。
+- 长对话打开明显改善：`medianFirstContentMs` 60.3/65.4 → 34.6/36.4 ms，`medianNativeOpenMs` 69.8/77.1 → 43.8/46.1 ms；已低于首内容 60 ms 阶段目标并接近 40 ms 理想值（loadavg 5.8–8.0）。
+- 半年历史 `--scenario longterm --days 180` A/B（loadavg 7.2–8.9）：基线 420/440 ms，候选 413/407 ms；两轮均挂载 1,440 轮且 0 failure，单页耗时仍约 170–190 ms，最差总耗时仍高于 400 ms 目标。
+- 切换 `--scenario switch` A/B（loadavg 7.2–8.4）：基线 p50 27.4/30.7、max 38.1/49.9 ms；候选 p50 29.7/26.1、max 49.8/36.2 ms，没有稳定差异。
+- 滚动位置稳定性另行跑 `node scripts/history-autoload-ui-smoke.mjs` 通过：200 轮 / 4 次加载，`anchorDriftPx: 0`、`liveAppendDriftPx: 0`、`failedPageAttempts: 1`；这是隔离 UI fixture 的补页锚点验证，不等同于 180 天真实历史的逐帧位置采样。
+
+按用户要求，本轮不重跑 8 小时 soak。第 15 轮剩余场景（多模型并行、反复开关会话、网络中断恢复、休眠唤醒）仍未执行；停止毫秒尾部、输入帧调度长尾与半年历史最差总耗时仍是未达标项。
