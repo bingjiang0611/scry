@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { boundMarker } from './daemon-run-evidence'
+import type { TraceEvent } from '../shared/trace'
+import { appendedText, boundMarker } from './daemon-run-evidence'
 
 const marker = (scryRunId: string) => JSON.stringify({ event: 'bound', ledgerRunId: 'ledger-1', scryRunId, cwd: '/w', providerId: 'codex' })
 
@@ -20,5 +21,29 @@ describe('bind marker', () => {
     for (const id of ['', '../etc', 'run-', 'not a run', `${'a'.repeat(200)}`]) expect(boundMarker(marker(id))).toBeUndefined()
     expect(boundMarker('{"event":"started"}')).toBeUndefined()
     expect(boundMarker('not json')).toBeUndefined()
+  })
+})
+
+const event = (overrides: Partial<TraceEvent>): TraceEvent => ({
+  id: 'e1', ts: '2026-12-17T00:00:00.000Z', runId: 'run-1', kind: 'model', ...overrides
+} as TraceEvent)
+
+describe('appendedText', () => {
+  it('reports thinking growth as a thinking tail', () => {
+    const previous = event({ stage: 'thinking', thinking: 'There' })
+    const next = event({ stage: 'thinking', thinking: "There's more" })
+    expect(appendedText(previous, next)).toEqual({ stage: 'thinking', text: "'s more", at: 12 })
+  })
+
+  it('still reports text growth as a text delta tail', () => {
+    const previous = event({ stage: 'text', text: 'Hel' })
+    const next = event({ stage: 'text', text: 'Hello' })
+    expect(appendedText(previous, next)).toEqual({ stage: 'text_delta', text: 'lo', at: 5 })
+  })
+
+  it('rejects rewritten or non-growing thinking', () => {
+    const previous = event({ stage: 'thinking', thinking: 'There' })
+    expect(appendedText(previous, event({ stage: 'thinking', thinking: 'Other' }))).toBeUndefined()
+    expect(appendedText(previous, event({ stage: 'thinking', thinking: 'There' }))).toBeUndefined()
   })
 })

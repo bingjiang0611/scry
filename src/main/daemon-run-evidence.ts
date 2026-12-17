@@ -41,16 +41,28 @@ export function isConversationRunId(scryRunId: string | undefined, ledgerRunId: 
   return scryRunId !== undefined && scryRunId !== ledgerRunId && UUID.test(scryRunId)
 }
 
+export interface AppendedGrowth {
+  stage: 'text_delta' | 'thinking'
+  text: string
+  at: number
+}
+
 /**
  * The text a run-view item appended since the copy that was delivered, when the item is
  * the same event and the new text only extends it. `undefined` means "not an append":
  * a different event, a shorter text, or a stage that does not grow.
  */
-export function appendedText(previous: TraceEvent | undefined, next: TraceEvent): { text: string; at: number } | undefined {
+export function appendedText(previous: TraceEvent | undefined, next: TraceEvent): AppendedGrowth | undefined {
   if (!previous || previous.id !== next.id) return undefined
+  if (previous.stage === 'thinking' && next.stage === 'thinking') {
+    const before = previous.thinking ?? ''
+    const after = next.thinking ?? ''
+    if (after.length <= before.length || !after.startsWith(before)) return undefined
+    return { stage: 'thinking', text: after.slice(before.length), at: after.length }
+  }
   if (previous.stage !== 'text_delta' && previous.stage !== 'text') return undefined
   const before = previous.text ?? ''
   const after = next.text ?? ''
   if (after.length <= before.length || !after.startsWith(before)) return undefined
-  return { text: after.slice(before.length), at: after.length }
+  return { stage: 'text_delta', text: after.slice(before.length), at: after.length }
 }
