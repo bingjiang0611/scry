@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import MarkdownImpl, {
   normalizeMarkdownForDisplay,
+  reuseWorkspaceFileLinkValue,
   shouldUseLightweightStreamingMarkdown,
   splitMarkdownForProgressiveRender,
   streamingMarkdownInterval,
@@ -310,5 +311,15 @@ describe('MarkdownImpl trust boundary', () => {
     expect(html).toContain('class="md-table-scroll"')
     expect(html).toContain('aria-label="表格，可横向和纵向滚动"')
     expect(html).toContain('<table>')
+  })
+
+  it('reuses the workspace link context value when only input array identities change', () => {
+    const open = () => {}
+    const first = reuseWorkspaceFileLinkValue(null, ['/repo'], ['README.md'], true, open)
+    expect(first).not.toBeNull()
+    expect(reuseWorkspaceFileLinkValue(first, ['/repo'], ['README.md'], true, open)).toBe(first)
+    expect(reuseWorkspaceFileLinkValue(first, ['/repo', '/other'], ['README.md'], true, open)).not.toBe(first)
+    expect(reuseWorkspaceFileLinkValue(first, ['/repo'], ['README.md', 'docs/a.md'], true, open)).not.toBe(first)
+    expect(reuseWorkspaceFileLinkValue(first, ['/repo'], ['README.md'], false, open)).toBeNull()
   })
 })
