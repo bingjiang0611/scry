@@ -96,6 +96,8 @@ export interface ChatViewProps {
   historyWindow?: SessionHistoryWindow | null
   historyOlderLoading?: boolean
   onLoadOlderTurns?: () => void
+  /** Scroll autoload for surfaces whose transcript accumulates pages without a history window. */
+  historyAutoload?: { hasOlder: boolean; loading: boolean; onLoadOlder?: () => void }
   traceHealth?: TraceLiveHealth
   focusedTurnRunId?: string | null
   scrollNavigation?: { active: RefObject<boolean>; cancel: () => void }

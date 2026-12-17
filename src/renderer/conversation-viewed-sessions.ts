@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ConversationPage } from '@shared/conversation-api'
-import { sessionAttentionKey } from '@shared/session-attention'
+import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
 
 // A unified conversation shows one native session per Provider binding, and none of its
 // runs is the window's focused run. Main only learns what is on screen if the view says
@@ -62,9 +62,11 @@ export class ViewedSessions {
   #announced: string[] = []
   #sent = '[]'
   readonly #viewId: string
+  readonly #conversationKey: string
 
   constructor(private readonly view: ViewSessions, conversationId: string, private readonly main: boolean) {
     this.#viewId = `${main ? 'main' : 'side'}:${conversationId}`
+    this.#conversationKey = conversationAttentionKey(conversationId)
   }
 
   setPage(page: ViewedPage | undefined): void {
@@ -85,7 +87,13 @@ export class ViewedSessions {
   }
 
   #publish(): void {
-    const keys = [...new Set([...this.#announced, ...conversationSessionKeys(this.#page)])].slice(0, MAX_KEYS)
+    // A managed run's attention key is its conversation key, not its native session key.
+    // The main view covers both, so native-session updates cannot drop the conversation.
+    const keys = [...new Set([
+      ...(this.main && this.#page !== undefined ? [this.#conversationKey] : []),
+      ...this.#announced,
+      ...conversationSessionKeys(this.#page)
+    ])].slice(0, MAX_KEYS)
     const signature = JSON.stringify(keys)
     if (signature === this.#sent) return
     this.#sent = signature

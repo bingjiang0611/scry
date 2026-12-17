@@ -3,12 +3,10 @@ import type { ConversationPage } from '@shared/conversation-api'
 import { applyViewRestore, type PendingViewRestore } from './conversation-view-restore'
 import { MAX_RESTORE_PAGES } from './side-chat-view-state'
 
-/** A page of `count` turns ending at `before`, mirroring the slice-end convention. */
-function pageOf(count: number, before: number | undefined, nextBeforeOrdinal?: number): ConversationPage {
-  const start = (before ?? count) - count
+function pageOf(count: number, nextBeforeOrdinal?: number): ConversationPage {
   return {
-    turns: Array.from({ length: count }, (_, index) => ({ ordinal: start + index + 1 })),
-    nextBeforeOrdinal,
+    turns: Array.from({ length: count }, (_, index) => ({ ordinal: index + 1 })),
+    ...(nextBeforeOrdinal !== undefined ? { nextBeforeOrdinal } : {})
   } as unknown as ConversationPage
 }
 
@@ -17,7 +15,6 @@ interface FakeAnchor {
   getBoundingClientRect: () => { top: number }
 }
 
-/** A scroll container whose querySelector only answers for the turns it holds. */
 function elementWith(anchorRunId: string | null) {
   const scrollTop = { value: 0 }
   const anchor: FakeAnchor | undefined = anchorRunId
@@ -51,12 +48,12 @@ beforeAll(() => {
 
 describe('applyViewRestore', () => {
   it('ignores a commit of another conversation', () => {
-    const requestBefore = vi.fn()
+    const requestOlder = vi.fn()
     const handled = applyViewRestore({ restore: pending({ atBottom: true, anchorOffset: 0, turnCount: 2 }), conversationId: 'parent',
-      before: undefined, page: pageOf(2, undefined), element: elementWith(null), requestBefore,
+      page: pageOf(2), element: elementWith(null), requestOlder, loadingOlder: false,
       follow: noop, clear: noop })
     expect(handled).toBe(false)
-    expect(requestBefore).not.toHaveBeenCalled()
+    expect(requestOlder).not.toHaveBeenCalled()
   })
 
   it('keeps a reader who was at the bottom pinned there', () => {
@@ -64,7 +61,7 @@ describe('applyViewRestore', () => {
     const follow = vi.fn()
     const element = elementWith(null)
     expect(applyViewRestore({ restore: pending({ atBottom: true, anchorOffset: 0, turnCount: 2 }), conversationId: 'child',
-      before: undefined, page: pageOf(2, undefined), element, requestBefore: noop, follow, clear })).toBe(true)
+      page: pageOf(2), element, requestOlder: noop, loadingOlder: false, follow, clear })).toBe(true)
     expect(follow).toHaveBeenCalledWith(true)
     expect(element.scrollTop).toBe(2000)
     expect(clear).toHaveBeenCalled()
@@ -73,64 +70,35 @@ describe('applyViewRestore', () => {
   it('positions a present anchor turn instead of an offset', () => {
     const element = elementWith('run-7')
     expect(applyViewRestore({ restore: pending({ atBottom: false, anchorRunId: 'run-7', anchorOffset: 40, turnCount: 2 }),
-      conversationId: 'child', before: undefined, page: pageOf(2, undefined), element,
-      requestBefore: noop, follow: noop, clear: noop })).toBe(true)
-    // 340 - 100 - 40 moves the anchor to the remembered distance below the top edge.
+      conversationId: 'child', page: pageOf(2), element,
+      requestOlder: noop, loadingOlder: false, follow: noop, clear: noop })).toBe(true)
     expect(element.scrollTop).toBe(200)
-    // The transcript must not compensate this turn's own growth (transcript.tsx).
     expect(element.anchor?.dataset.restoreAnchor).toBe('true')
   })
 
-  it('reads exactly one older page for a remembered ordinal', () => {
-    const requestBefore = vi.fn()
-    const restore = pending({ atBottom: false, anchorOrdinal: 5, anchorOffset: 0, turnCount: 4 })
-    expect(applyViewRestore({ restore, conversationId: 'child', before: undefined, page: pageOf(4, undefined),
-      element: elementWith(null), requestBefore, follow: noop, clear: noop })).toBe(true)
-    // ordinal 5 at index 4 asks for the window that ends at slice end 8, which is the
-    // anchor's own index plus this page's length, so a second read is never needed.
-    expect(requestBefore).toHaveBeenCalledWith(8)
-    expect(restore.requestedBefore).toBe(8)
-  })
-
-  it('does not apply the anchor to the window a read is still replacing', () => {
-    const requestBefore = vi.fn()
-    const restore = pending({ atBottom: false, anchorOrdinal: 5, anchorOffset: 0, turnCount: 4 })
-    restore.attempts = 1
-    restore.requestedBefore = 9
-    const element = elementWith('run-9')
-    expect(applyViewRestore({ restore, conversationId: 'child', before: 4, page: pageOf(4, 4, 4), element,
-      requestBefore, follow: noop, clear: noop })).toBe(true)
-    expect(requestBefore).not.toHaveBeenCalled()
-    expect(element.scrollTop).toBe(0)
-  })
-
-  it('walks bounded older pages and gives up at the oldest turn', () => {
-    const requestBefore = vi.fn()
+  it('walks bounded older pages until the anchor appears', () => {
+    const requestOlder = vi.fn()
     const clear = vi.fn()
     const restore = pending({ atBottom: false, anchorRunId: 'gone', anchorOffset: 12, turnCount: 4 })
-    restore.attempts = 0
     for (let step = 0; step < MAX_RESTORE_PAGES; step += 1) {
-      restore.requestedBefore = 20
-      applyViewRestore({ restore, conversationId: 'child', before: 20, page: pageOf(4, 20, 20),
-        element: elementWith(null), requestBefore, follow: noop, clear })
+      applyViewRestore({ restore, conversationId: 'child', page: pageOf(4, 20),
+        element: elementWith(null), requestOlder, loadingOlder: false, follow: noop, clear })
     }
-    expect(requestBefore).toHaveBeenCalledTimes(MAX_RESTORE_PAGES)
+    expect(requestOlder).toHaveBeenCalledTimes(MAX_RESTORE_PAGES)
     expect(restore.attempts).toBe(MAX_RESTORE_PAGES)
-    const oldest = pageOf(4, 4, undefined)
     const element = elementWith(null)
-    restore.requestedBefore = 4
-    applyViewRestore({ restore, conversationId: 'child', before: 4, page: oldest, element,
-      requestBefore, follow: noop, clear })
-    expect(clear).toHaveBeenCalled()
+    applyViewRestore({ restore, conversationId: 'child', page: pageOf(4), element,
+      requestOlder, loadingOlder: false, follow: noop, clear })
+    expect(clear).toHaveBeenCalledOnce()
     expect(element.scrollTop).toBe(0)
   })
 
-  it('drops the restore when the reader paged somewhere by hand', () => {
-    const clear = vi.fn()
-    const restore = pending({ atBottom: false, anchorRunId: 'run-3', anchorOffset: 0, turnCount: 4 })
-    restore.requestedBefore = 9
-    expect(applyViewRestore({ restore, conversationId: 'child', before: 2, page: pageOf(2, 2, 2),
-      element: elementWith('run-3'), requestBefore: vi.fn(), follow: noop, clear })).toBe(true)
-    expect(clear).toHaveBeenCalled()
+  it('waits while an older page is in flight', () => {
+    const requestOlder = vi.fn()
+    const restore = pending({ atBottom: false, anchorRunId: 'gone', anchorOffset: 0, turnCount: 4 })
+    applyViewRestore({ restore, conversationId: 'child', page: pageOf(4, 20),
+      element: elementWith(null), requestOlder, loadingOlder: true, follow: noop, clear: noop })
+    expect(requestOlder).not.toHaveBeenCalled()
+    expect(restore.attempts).toBe(0)
   })
 })

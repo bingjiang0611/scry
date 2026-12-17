@@ -53,6 +53,7 @@ export function ChatView(props: ChatViewProps) {
     historyWindow = null,
     historyOlderLoading = false,
     onLoadOlderTurns,
+    historyAutoload,
     focusedTurnRunId = null,
     onTurnRef,
     onSelect,
@@ -83,11 +84,11 @@ export function ChatView(props: ChatViewProps) {
   useHistoryAutoload({
     scrollRef,
     turnsLength: displayedTurns.length,
-    hasOlder: historyWindow?.hasOlder ?? false,
-    loading: historyOlderLoading,
-    onLoadOlder: onLoadOlderTurns
+    hasOlder: historyAutoload?.hasOlder ?? historyWindow?.hasOlder ?? false,
+    loading: historyAutoload?.loading ?? historyOlderLoading,
+    onLoadOlder: historyAutoload?.onLoadOlder ?? onLoadOlderTurns
   })
-  const transcriptEmpty = turns.length !== 0 || workspaceSetup != null || historyWindow?.hasOlder ? null
+  const transcriptEmpty = turns.length !== 0 || workspaceSetup != null || historyWindow?.hasOlder || historyAutoload?.hasOlder ? null
     : sessionEvidenceGap?.status === 'error' && (!transcriptLoading || sessionEvidenceGap.retrying)
       ? <EmptyState size="page" status="error" picture="alert" title={sessionEvidenceGap.title ?? SESSION_EMPTY_COPY.readFailed}
           description={sessionEvidenceGap.title ? sessionEvidenceGap.detail : SESSION_EMPTY_COPY.readFailedDetail} announcement="alert"

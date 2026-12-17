@@ -35,7 +35,7 @@ function render(extra: Record<string, unknown>): string {
       missing={[]} working={false} managing={false} onCheckPending={noop} onResendPending={noop} onContinuePending={noop}
       deleting={false} activeRunId="run-live" drafts={new Map()} live={undefined} forkableRunIds={new Set()} rewindRunIds={new Set()}
       notice={undefined} error={undefined} refreshButton={createRef<HTMLButtonElement>()} chatProps={chatProps}
-      setError={noop} setNotice={noop} setBefore={noop} showLatest={noop} updateMetadata={async () => {}}
+      setError={noop} setNotice={noop} olderLoading={false} onLoadOlder={noop} updateMetadata={async () => {}}
       setDeleting={noop} send={async () => {}} fork={async () => {}} refresh={async () => undefined}
       onOpenConversation={noop} setReload={noop} mounted={createRef<boolean>() as never} changedRef={createRef<() => void>() as never}
       draftStore={draftStore} turns={[runningTurn]} blockedReason={null} setInput={noop} addPastedImages={async () => {}}

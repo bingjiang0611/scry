@@ -20,10 +20,10 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, draftKey, page, before, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, setBefore, showLatest, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth,
-  queueWhileBusy, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, editingQueuedRunId, onCancelQueuedRunEdit, steerBlockedReason
+  conversation, draftKey, page, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth,
+  queueWhileBusy, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, editingQueuedRunId, onCancelQueuedRunEdit, steerBlockedReason, olderLoading, onLoadOlder
 }: {
-  conversation: ConversationSummary; liveVisible?: boolean; draftKey: string; page?: ConversationPage; before?: number; input: string
+  conversation: ConversationSummary; liveVisible?: boolean; draftKey: string; page?: ConversationPage; input: string
   missing: ConversationPage['turns']; working: boolean; managing: boolean
   pending?: ComposerPendingSubmission; pendingHealth?: PendingResolution
   onCheckPending: () => void; onResendPending: () => void; onContinuePending: () => void
@@ -35,8 +35,8 @@ export function ConversationViewBody({
   forkUnsupported: boolean
   error?: string; notice?: string; refreshButton: MutableRefObject<HTMLButtonElement | null>
   chatProps: ConversationHostChatProps; setError: Dispatch<SetStateAction<string | undefined>>
-  setNotice: Dispatch<SetStateAction<string | undefined>>; setBefore: Dispatch<SetStateAction<number | undefined>>
-  showLatest: () => void; updateMetadata: (change: ConversationMetadataChange) => Promise<void>; setDeleting: (value: boolean) => void
+  setNotice: Dispatch<SetStateAction<string | undefined>>
+  updateMetadata: (change: ConversationMetadataChange) => Promise<void>; setDeleting: (value: boolean) => void
   send: () => Promise<void>
   fork: (turn?: Turn, original?: ConversationForkRequest) => Promise<void>; refresh: () => Promise<ConversationPage | undefined>; onOpenConversation: (conversation: ConversationSummary) => void
   setReload: Dispatch<SetStateAction<number>>; mounted: MutableRefObject<boolean>; changedRef: MutableRefObject<() => void>
@@ -50,6 +50,8 @@ export function ConversationViewBody({
   restartContinue?: import('../hooks/useHostQueue').RestartContinueState
   editingQueuedRunId?: string | null; onCancelQueuedRunEdit?: () => void
   steerBlockedReason?: string | null
+  olderLoading?: boolean
+  onLoadOlder?: () => void
 }) {
   // Recovery copy comes from the durable receipt, never from a local guess.
   const recoveryState = pending ? pendingRecovery(pending, pendingHealth) : undefined
@@ -76,10 +78,6 @@ export function ConversationViewBody({
       onRestore={() => { void updateMetadata({ kind: 'archive', archived: false }).catch(error => setError(message(error))) }}
       onDelete={() => setDeleting(true)}
       onCopyDraft={() => { void window.scry.copyText(input).then(() => setNotice(CONVERSATION_COPY.copied)).catch(error => setError(message(error))) }} />
-    {(page?.nextBeforeOrdinal !== undefined || before !== undefined) && <nav className="unified-pagination" aria-label="历史分页">
-      <Button disabled={page?.nextBeforeOrdinal === undefined} onClick={() => setBefore(page?.nextBeforeOrdinal)}>更早记录</Button>
-      <span>每页最多 40 轮</span><Button disabled={before === undefined} onClick={showLatest}>最近记录</Button>
-    </nav>}
     {missing.map(turn => <Notice layout="strip" className="conversation-history-notice" role="status" key={turn.runId}
       action={<Button size="sm" onClick={recheck}>{CONVERSATION_COPY.refresh}</Button>}>第 {turn.ordinal} 轮：{turn.unavailableReason ?? '正在等待运行记录'}{turn.delivery.status === 'unknown' || turn.delivery.status === 'not_sent' ? `；${turn.delivery.reason}` : ''}</Notice>)}
     {page?.summary.fork?.status === 'accepted' && !page.summary.deletion && <Notice layout="strip" className="conversation-history-notice" role="status">
@@ -113,7 +111,8 @@ export function ConversationViewBody({
         : notice ? { text: notice, tone: 'blocked', ...(notice === CONVERSATION_COPY.stopUnknown ? { action: { label: CONVERSATION_COPY.refresh, onClick: recheck } } : {}) }
         : firstHandoff ? { text: '旧 Agent 的接续身份无法验证。文字历史已保留，将在新上下文继续。', tone: 'blocked' } : null}
       draftAttachments={drafts.get(draftKey)?.attachments ?? []}
-      slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null} onLoadOlderTurns={undefined}
+      slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null}
+      historyAutoload={{ hasOlder: page?.nextBeforeOrdinal !== undefined, loading: olderLoading ?? false, onLoadOlder }}
       pendingQuestions={pendingQuestions} stopStates={stopStates}
       traceHealth={liveHealth} forkableRunIds={forkableRunIds} rewindAvailable={!forkUnsupported} rewindRunIds={rewindRunIds} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? handleFork : undefined} renderLocationPicker={chatProps.renderLocationPicker}
       agentScopeLabel={chatProps.agentScopeLabel ?? '切换只影响下一条消息；发送时自动补齐缺失历史'}

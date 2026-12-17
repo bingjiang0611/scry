@@ -9,6 +9,7 @@ import { CONVERSATION_COPY } from '../constants/conversation-copy'
 import { chatBottomStickinessAfterScroll, observeChatBottomLayout, scrollChatToBottomIfNeeded } from '../chat-scroll'
 import type { SideChatViewPosition } from '../side-chat-view-state'
 import { applyViewRestore, type PendingViewRestore } from '../conversation-view-restore'
+import { mergeLatestConversationPage, mergeOlderConversationPage } from '../conversation-history-paging'
 import { conversationTarget, prepareConversationSend, selectedAgentProfileId } from '../conversation-handoff'
 import type { Turn } from '../format'
 import { resendContent, useConversationSubmission } from '../hooks/useConversationSubmission'
@@ -61,7 +62,10 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   const [page, setPage] = useState<ConversationPage>()
   const pageRef = useRef(page)
   pageRef.current = page
-  const [before, setBefore] = useState<number>()
+  const [olderLoading, setOlderLoading] = useState(false)
+  const olderLoadingRef = useRef(false)
+  const conversationIdRef = useRef(conversation.id)
+  conversationIdRef.current = conversation.id
   const [reload, setReload] = useState(0)
   const [latestRequest, setLatestRequest] = useState(0)
   const [forkAttempt, setForkAttempt] = useState<ConversationForkRequest>()
@@ -104,9 +108,9 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   // 权威分页是唯一的历史来源：live 输出走 run 级订阅，不再轮询所有 activeRuns。
   const refresh = useCallback(async (): Promise<ConversationPage | undefined> => {
     const generation = ++refreshGeneration.current
-    const next = await window.scry.conversations.read(conversation.id, before)
+    const next = await window.scry.conversations.read(conversation.id)
     if (!mounted.current || generation !== refreshGeneration.current) return
-    const commit = (): void => { setPage(next) }
+    const commit = (): void => { setPage(previous => mergeLatestConversationPage(previous, next)) }
     if (!initialized.current && next.turns.some(turn => turn.history)) runStructuralTransition('session', commit)
     else commit()
     if (lastRevision.current !== next.summary.revision) {
@@ -120,7 +124,25 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       if (agentId) selectAgentRef.current(agentId)
     }
     return next
-  }, [conversation.id, before, initialAgentId])
+  }, [conversation.id, initialAgentId])
+
+  const loadOlder = useCallback(async (): Promise<void> => {
+    const cursor = pageRef.current?.nextBeforeOrdinal
+    if (cursor === undefined || olderLoadingRef.current) return
+    const conversationId = conversation.id
+    olderLoadingRef.current = true
+    setOlderLoading(true)
+    try {
+      const older = await window.scry.conversations.read(conversationId, cursor)
+      if (!mounted.current || conversationIdRef.current !== conversationId) return
+      setPage(previous => previous ? mergeOlderConversationPage(previous, older) : previous)
+    } catch (error) {
+      if (mounted.current && conversationIdRef.current === conversationId) setError(`读取更早记录失败：${message(error)}`)
+    } finally {
+      olderLoadingRef.current = false
+      if (mounted.current && conversationIdRef.current === conversationId) setOlderLoading(false)
+    }
+  }, [conversation.id])
 
   const activeRunId = page?.summary.activeRunId
   // 只有正在看的这一个 run 走自己的有界流：没有可见流时读一次权威分页，不做定时轮询。
@@ -165,9 +187,9 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       followLatest.current = chatBottomStickinessAfterScroll(history, openingLatest.current)
     }
     history.addEventListener('scroll', scroll, { passive: true })
-    const unobserve = observeChatBottomLayout(history, () => !navigation?.active.current && before === undefined && (openingLatest.current || followLatest.current))
+    const unobserve = observeChatBottomLayout(history, () => !navigation?.active.current && (openingLatest.current || followLatest.current))
     return () => { history.removeEventListener('scroll', scroll); unobserve?.() }
-  }, [before, historyRef, navigation?.active])
+  }, [historyRef, navigation?.active])
   useLayoutEffect(() => {
     if (navigation?.active.current) {
       openingLatest.current = false
@@ -177,14 +199,14 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     const restore = pendingRestore.current
     const element = historyRef.current
     if (restore && element && page && applyViewRestore({
-      restore, conversationId: conversation.id, before, page, element,
-      requestBefore: setBefore, follow: atBottom => { followLatest.current = atBottom },
+      restore, conversationId: conversation.id, page, element,
+      requestOlder: () => { void loadOlder() }, loadingOlder: olderLoading,
+      follow: atBottom => { followLatest.current = atBottom },
       clear: () => { pendingRestore.current = undefined }
     })) {
       openingLatest.current = false
       return
     }
-    if (before !== undefined) return
     scrollChatToBottomIfNeeded(historyRef.current, openingLatest.current || followLatest.current)
     if (!page || !openingLatest.current) return
     const frame = requestAnimationFrame(() => {
@@ -194,8 +216,8 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       followLatest.current = true
     })
     return () => cancelAnimationFrame(frame)
-  }, [page, live, before, latestRequest, historyRef, chatProps.focusedTurnRunId, navigation?.active,
-    initialViewPosition, conversation.id])
+  }, [page, live, latestRequest, historyRef, chatProps.focusedTurnRunId, navigation?.active,
+    initialViewPosition, conversation.id, olderLoading, loadOlder])
 
 
   const showLatest = (): void => {
@@ -203,7 +225,6 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     openingLatest.current = true
     followLatest.current = true
     setLatestRequest(value => value + 1)
-    if (before !== undefined) { setPage(undefined); setBefore(undefined) }
   }
   // Every mutation of this draft goes through one bounded, draft-scoped owner.
   const { setInput, addPastedImages, addClipboardImage, removeDraftAttachment, setAttachments, currentDraft } =
@@ -246,7 +267,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   const turns = useMemo<Turn[]>(() => projectConversationTurns({ pageTurns: page?.turns ?? [], activeRunId, live,
     cwd: conversation.cwd, ...(pending ? { pending: { commandId: pending.commandId, prompt: pending.prompt } } : {}) }),
   [page, live, activeRunId, conversation.cwd, pending])
-  useEffect(() => { onProjection({ conversationId: conversation.id, turns, busy: Boolean(activeRunId), atNewest: before === undefined }) }, [conversation.id, turns, activeRunId, before, onProjection])
+  useEffect(() => { onProjection({ conversationId: conversation.id, turns, busy: Boolean(activeRunId), atNewest: true }) }, [conversation.id, turns, activeRunId, onProjection])
   useEffect(() => {
     if (!page || submitting) return
     if (pending && page.summary.revision <= pending.expectedRevision) return
@@ -326,13 +347,14 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   const inherited = page?.bindings.some(binding => binding.retiredReason && binding.continuationKey.startsWith('unverified-legacy:'))
   const firstHandoff = inherited && page?.turns.every(turn => turn.delivery.status === 'imported')
   return <ConversationViewBody
-    conversation={conversation} liveVisible={liveVisible} draftKey={draftKey} page={page} before={before} input={input} missing={missing}
+    conversation={conversation} liveVisible={liveVisible} draftKey={draftKey} page={page} input={input} missing={missing}
+    olderLoading={olderLoading} onLoadOlder={() => { void loadOlder() }}
     working={working || submitting} managing={managing} forkAttempt={forkAttempt}
     pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }} onContinuePending={() => { void continuePending() }}
     deleting={deleting} activeRunId={activeRunId} firstHandoff={firstHandoff}
     drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} rewindRunIds={rewindRunIds} error={error} notice={notice}
-    refreshButton={refreshButton} chatProps={chatProps} setError={setError} setNotice={setNotice} setBefore={setBefore}
-    showLatest={showLatest} updateMetadata={updateMetadata} setDeleting={setDeleting}
+    refreshButton={refreshButton} chatProps={chatProps} setError={setError} setNotice={setNotice}
+    updateMetadata={updateMetadata} setDeleting={setDeleting}
     send={send} fork={fork} refresh={refresh} onOpenConversation={onOpenConversation}
     liveHealth={stream.health}
     mounted={mounted} changedRef={changedRef} setReload={setReload} draftStore={draftStore} turns={turns} blockedReason={blockedReason}

@@ -1,17 +1,15 @@
 import { CHILD_PANEL, SIDE_CHAT_SURFACE, json, sideChatDriver } from './side-chat-driving.mjs'
 
-/** A transcript deeper than three 40-turn pages, so the old page budget cannot reach it. */
+/** A transcript whose oldest page sits at the end of the bounded restore walk. */
 const LONG_TURNS = 130
 
 /**
  * Anchor restore of a genuinely long child transcript in the isolated production App.
  *
- * The old restore walked at most three older pages and then silently landed on the oldest
- * loaded turn, which is a different place in a 130-turn child. A position now remembers the
- * anchor's own ordinal, so one bounded page read lands on that turn, and it also remembers
- * the anchor's distance from the top edge, so the reader returns to the same reading
- * position instead of the top of the window. Everything below is a real scroll, a real tab
- * switch and a real close/reopen of the shipped surface.
+ * Scrolling reaches older pages automatically and accumulates them; there is no pager UI.
+ * A remembered position still restores the anchor's turn and its distance from the top
+ * edge, walking bounded older pages when the anchor is still missing. Everything below is
+ * a real scroll, a real tab switch and a real close/reopen of the shipped surface.
  */
 export async function exerciseSideChatScroll({ cdp, evaluate, check, ipcCountsPath, inputsPath, callsPath, workspace, childId, rendererFailures = [] }) {
   const {
@@ -51,8 +49,8 @@ export async function exerciseSideChatScroll({ cdp, evaluate, check, ipcCountsPa
   })()`)
   /**
    * Wait for the bounded restore to settle on the remembered turn, then require the same
-   * reading position. A restore is allowed to read one older page, so it is not visible in
-   * the first frame; sampling once would report the newest page as the answer.
+   * reading position. A restore may append older pages before finding the anchor, so it is
+   * not visible in the first frame; sampling once would report the newest page as the answer.
    */
   const waitRestoredAnchor = async (anchor, label) => {
     const deadline = Date.now() + 30000
@@ -70,39 +68,39 @@ export async function exerciseSideChatScroll({ cdp, evaluate, check, ipcCountsPa
   }
 
   await openChildById(longId)
-  // Walk back with the shipped pager. One page takes a real read, so each step waits for
-  // the transcript's own first ordinal to move instead of assuming it happened.
+  // Scroll to the top repeatedly. Older pages load automatically and accumulate, so wait
+  // for the transcript's first ordinal to move instead of assuming a fixed page count.
   const firstOrdinal = () => evaluate(`(() => {
     const turn = document.querySelector('${CHILD_PANEL} .chat-body [data-turn-ordinal]')
     return turn ? Number(turn.dataset.turnOrdinal) : null
   })()`)
   await wait(`document.querySelector('${CHILD_PANEL} .chat-body [data-turn-ordinal]') != null`, 30000)
-  await wait(`[...document.querySelectorAll('[data-side-chat-panel] .unified-pagination button')]
-    .some(node => node.textContent.trim() === '更早记录' && node.disabled === false)`, 30000)
   const transcript = () => evaluate(`(() => {
     const panel = document.querySelector('${CHILD_PANEL}')
     const body = panel?.querySelector('.chat-body .chat-transcript')
     const ordinals = [...(body?.querySelectorAll('[data-turn-ordinal]') ?? [])].map(node => Number(node.dataset.turnOrdinal))
     return { body: body != null, loaded: ordinals.length, first: ordinals[0] ?? null, last: ordinals.at(-1) ?? null,
       panelChild: panel?.querySelector('.side-chat-surface')?.dataset.sideChatId ?? null,
-      pagination: [...panel.querySelectorAll('.unified-pagination button')].map(node => [node.textContent.trim(), node.disabled]) }
+      pagination: panel?.querySelector('.unified-pagination') != null }
   })()`)
   const paged = []
-  for (let page = 0; page < 3; page += 1) {
+  for (let step = 0; step < LONG_TURNS; step += 1) {
     const before = await firstOrdinal()
-    const older = await evaluate(`[...document.querySelectorAll('[data-side-chat-panel] .unified-pagination button')].find(node => node.textContent.trim() === '更早记录')?.disabled === false`)
-    paged.push({ before, older })
-    if (!older) break
-    await clickAt(`[...document.querySelectorAll('[data-side-chat-panel] .unified-pagination button')].find(node => node.textContent.trim() === '更早记录')`)
+    paged.push({ before })
+    if (before === 1) break
+    await evaluate(`(() => {
+      const body = document.querySelector('${CHILD_PANEL} .chat-body .chat-transcript')
+      body.scrollTop = 0
+      body.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })()`)
     await wait(`(() => { const turn = document.querySelector('${CHILD_PANEL} .chat-body [data-turn-ordinal]');
       return turn != null && Number(turn.dataset.turnOrdinal) !== ${before === null ? 'null' : before} })()`, 15000)
     await idle()
   }
   const deep = await transcript()
-  // The reader is now on the oldest bounded page. That page is deeper than three pages from
-  // the newest one, so a restore that simply walks back three pages can never reach it.
-  check(deep.first != null && deep.first <= 10, `the pager did not reach the oldest page: ${json({ deep, paged })}`)
-  check(deep.loaded <= 40, `one page must stay bounded: ${json(deep)}`)
+  check(deep.first === 1, `scrolling did not load every older page: ${json({ deep, paged })}`)
+  check(deep.loaded === LONG_TURNS, `all history turns must be reachable by scrolling: ${json(deep)}`)
+  check(deep.pagination === false, `the old history pager must be gone: ${json(deep)}`)
   // A reader part-way through one turn: the anchor's own top must sit above the edge, so
   // landing on the first loaded turn (offset 0) is a visibly different place. The chosen
   // turn must be mounted, otherwise its height is a placeholder estimate and the position
@@ -132,12 +130,12 @@ export async function exerciseSideChatScroll({ cdp, evaluate, check, ipcCountsPa
   check(target.mounted === true && Math.abs(target.offset + 80) <= 4,
     `the anchor must sit part-way inside one mounted turn, not on a row boundary: ${json({ target })}`)
   check(target.ordinal <= 10 && target.runId != null,
-    `the anchor must sit on the oldest page, beyond a three-page walk: ${json({ target, deep })}`)
+    `the anchor must sit on the oldest page, requiring the full bounded restore walk: ${json({ target, deep })}`)
   await idle()
   await capture('scroll-long-anchor')
 
   // A real tab switch away (a tool surface) and back: the same turn comes back to the same
-  // edge, and one bounded read is enough to find it.
+  // edge, walking bounded older pages to find it.
   await click(`${SIDE_CHAT_SURFACE} [aria-label="添加 Surface"]`)
   await wait(`document.querySelector('[role="menu"]') != null`, 10000)
   await clickAt(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(node => node.textContent.includes('文件'))`)
@@ -153,8 +151,8 @@ export async function exerciseSideChatScroll({ cdp, evaluate, check, ipcCountsPa
   // window would be a different ordinal or a zero offset.
   check(afterSwitch.anchorOffset != null && Math.abs(afterSwitch.anchorOffset - target.offset) <= 2,
     `a tab switch lost the long-transcript reading position: ${json({ target, afterSwitch })}`)
-  check(afterSwitch.turns <= 40, `a restore must stay inside one bounded window: ${json({ afterSwitch })}`)
-  check(readsAfter <= 3, `restoring one anchor read too many pages: ${json({ readsAfter })}`)
+  check(afterSwitch.turns === LONG_TURNS, `a restore must load enough older pages to reach the anchor: ${json({ afterSwitch })}`)
+  check(readsAfter <= 5, `restoring one anchor read too many pages: ${json({ readsAfter })}`)
   await capture('scroll-restored-after-switch')
 
   // Close the tab (a view action) and reopen it by id: the record and the anchor survive.
@@ -173,8 +171,8 @@ export async function exerciseSideChatScroll({ cdp, evaluate, check, ipcCountsPa
   const readsReopen = (counts()['conversation:read'] ?? 0) - readsBeforeReopen
   check(afterReopen.anchorOffset != null && Math.abs(afterReopen.anchorOffset - target.offset) <= 2,
     `closing and reopening the last tab lost the reading position: ${json({ target, afterReopen })}`)
-  check(afterReopen.turns <= 40, `a reopen restore must stay inside one bounded window: ${json({ afterReopen })}`)
-  check(readsReopen <= 4, `reopening one child read too many pages: ${json({ readsReopen })}`)
+  check(afterReopen.turns === LONG_TURNS, `a reopen restore must load enough older pages to reach the anchor: ${json({ afterReopen })}`)
+  check(readsReopen <= 5, `reopening one child read too many pages: ${json({ readsReopen })}`)
   const record = await conversation(longId)
   check(record.summary.turnCount === LONG_TURNS, `the long child record changed: ${json({ turns: record.summary.turnCount })}`)
   await capture('scroll-restored-after-reopen')
