@@ -64,7 +64,8 @@ function AssistantTurnImpl({
   const liveWork = backgroundWorkOverride?.providerId === 'pi' && backgroundWorkOverride.tasks.some((task) => task.originRunId)
     ? backgroundWorkForRun(backgroundWorkOverride, turn.runId)
     : backgroundWorkOverride
-  const latestWork = recordedWork && liveWork ? liveWork : recordedWork
+  const ownedLiveWork = liveWork?.providerId === 'pi' && liveWork.tasks.some(task => task.originRunId === turn.runId)
+  const latestWork = recordedWork || ownedLiveWork ? liveWork ?? recordedWork : undefined
   // A kept Pi process still owns child work after the main answer. Keep its card visible
   // while the task list is non-empty instead of deleting it with the run indicator.
   const backgroundWork = !turn.error && !finalizing && (!turn.done || (latestWork?.providerId === 'pi' && (latestWork.tasks.length ?? 0) > 0))

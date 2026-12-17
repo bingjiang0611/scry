@@ -8,6 +8,8 @@ export interface BackgroundTask {
   tool: 'Bash' | 'Agent'
   description: string
   observedAt: number
+  elapsed?: string
+  exitCode?: number
   kind?: 'subagent' | 'command' | 'workflow' | 'step'
   state?: 'queued' | 'running' | 'paused' | 'complete' | 'failed' | 'stopped' | 'rejected' | 'unknown'
   stopState?: 'requested' | 'unconfirmed'

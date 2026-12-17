@@ -169,3 +169,30 @@ it('projects waiting/quiet states only onto the corresponding live sidebar run',
   expect(html.match(/data-background-waiting="true"/g)).toHaveLength(1)
   expect(html).not.toContain('aria-label="正在运行"')
 })
+
+it('shows a Pi shell job after the launching answer and freezes its reported duration on exit', () => {
+  const job = { taskId: 'job2', toolUseId: 'call', tool: 'Bash' as const, kind: 'command' as const,
+    description: 'job2', observedAt: Date.now() - 12_000, canStop: false, canInspect: false }
+  const live: BackgroundWork = { ...work, providerId: 'pi', tasks: [{ ...job, state: 'running' }] }
+  const launch = { ...turn, done: true, items: turn.items.map(item =>
+    item.backgroundWork ? { ...item, backgroundWork: live } : item) }
+  const html = renderToStaticMarkup(<AssistantTurn turn={launch} selectedId={null} onSelect={() => {}} />)
+  expect(html).toContain('后台命令')
+  expect(html).toContain('job2')
+  expect(html).toContain('运行中')
+  expect(html).not.toContain('等待结果')
+  expect(html).not.toContain('停止任务')
+  const trimmed = { ...launch, items: launch.items.filter(item => !item.backgroundWork) }
+  const renderLive = (originRunId: string) => renderToStaticMarkup(
+    <AssistantTurn turn={trimmed} selectedId={null} onSelect={() => {}}
+      backgroundWorkOverride={{ ...live, tasks: [{ ...live.tasks[0], originRunId }] }} />
+  )
+  expect(renderLive(launch.runId)).toContain('后台命令 job2')
+  expect(renderLive('other')).not.toContain('后台命令 job2')
+  const ended: BackgroundWork = { ...live, phase: 'inactive',
+    tasks: [{ ...job, state: 'failed', exitCode: 17, elapsed: '12s' }] }
+  const failed = renderToStaticMarkup(<BackgroundWorkPanel runId="run" work={ended} />)
+  expect(failed).toContain('退出码 17')
+  expect(failed).toContain('12s')
+  expect(failed).not.toContain('已观测')
+})

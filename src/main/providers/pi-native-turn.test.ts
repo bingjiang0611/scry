@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { PiSessionObserver } from './pi-session-observer'
 import { attachPiNativeTurns, type PiNativeTurnHost } from './pi-native-turn'
 import type { PiRpcProcess } from './pi-rpc'
 import type { JsonRecord } from './pi-shared'
@@ -46,6 +47,28 @@ function fakeHost() {
 }
 
 describe('native Pi turn routing', () => {
+  it('releases the launch pin when the job reports its exit in a native turn', () => {
+    const { rpc, emit } = fakeRpc()
+    const { host } = fakeHost()
+    const observer = new PiSessionObserver()
+    Object.assign(rpc, { observer, bindObserver: observer.bind.bind(observer) })
+    observer.bind({ sessionId: 's1', runId: 'launch' })
+    observer.observe({ type: 'tool_execution_end', toolName: 'job_start', toolCallId: 'c1',
+      result: { details: { id: 'job1', log: 'private' } } })
+    observer.observe({ type: 'agent_settled' })
+    const sync = vi.fn(() => observer.backgroundPinIds())
+    const off = attachPiNativeTurns(rpc, { profileId: 'pi:abc', cwd: '/tmp', sessionId: 's1' }, () => host, sync)
+    observer.observe({ type: 'agent_start' })
+    emit({ type: 'agent_start' })
+    expect(sync).toHaveReturnedWith(['job:c1'])
+    observer.observe({ type: 'message_end', message: { role: 'custom', customType: 'background-job',
+      details: { headline: 'job1 exited 0 · 1s', error: false } } })
+    expect(sync).toHaveLastReturnedWith([])
+    expect(observer.sessionWork().tasks).toMatchObject([{ state: 'complete', originRunId: 'launch' }])
+    off()
+    observer.dispose()
+  })
+
   it('claims only a post-off agent_start as a native turn', () => {
     const { rpc, emit } = fakeRpc()
     const { host, bindings } = fakeHost()

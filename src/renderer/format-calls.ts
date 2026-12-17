@@ -27,7 +27,7 @@ export function toolArg(ev: TraceEvent): string {
   if (typeof inp?.pattern === 'string') return inp.pattern
   if (typeof inp?.subagent_type === 'string') return inp.subagent_type
   if (typeof inp?.description === 'string') return inp.description
-  if (ev.isMcp) return ''
+  if (ev.isMcp || ev.name === ev.tool) return ''
   return ev.name ?? ''
 }
 

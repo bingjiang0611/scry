@@ -132,6 +132,12 @@ export const RENDERER_FAILURE_COPY = {
 
 export const BACKGROUND_WORK_COPY = {
   regionLabel: '后台任务',
+  commandTitle: (name: string) => `后台命令 ${name}`,
+  commandActive: '后台命令运行中',
+  commandHint: '可以继续聊天，命令结束后会更新任务状态',
+  runningCommand: '运行中',
+  commandFailure: (code: number) => `失败 · 退出码 ${code}`,
+  commandDuration: (elapsed: string) => `用时 ${elapsed}`,
   provider: { pi: 'Pi', qoder: 'Qoder' },
   waiting: '等待结果',
   unknown: '状态未知',
