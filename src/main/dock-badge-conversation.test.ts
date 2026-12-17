@@ -56,6 +56,19 @@ describe('DockBadgeState: a conversation on screen', () => {
     expect(badge.snapshot().unreadSessionKeys).toEqual(['codex|/w|a'])
   })
 
+  it('keeps the main conversation key viewed alongside its native sessions', () => {
+    const viewed = vi.fn()
+    const badge = new DockBadgeState(vi.fn())
+    badge.bindDaemon(viewed)
+    badge.view('conversation\0c1', false)
+    badge.viewSessions(MAIN, ['conversation\0c1', 'codex|/w|a'], true)
+    badge.markAttention('conversation\0c1', attention(true))
+    expect(badge.count).toBe(0)
+    badge.setDaemon({ revision: 1, unreadSessionKeys: ['conversation\0c1'] }, true)
+    expect(viewed).toHaveBeenCalledWith('conversation\0c1')
+    expect(badge.count).toBe(0)
+  })
+
   it('in daemon mode, tells the daemon what the focused conversation shows', () => {
     const viewed = vi.fn()
     const badge = new DockBadgeState(vi.fn())

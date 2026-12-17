@@ -37,7 +37,7 @@ const renderBody = (page: ConversationSummary) => renderToStaticMarkup(
     missing={[]} working={false} managing={false} onCheckPending={noop} onResendPending={noop} onContinuePending={noop}
     deleting={false} drafts={new Map()} live={undefined} forkableRunIds={new Set()} rewindRunIds={new Set()}
     notice={undefined} error={undefined} refreshButton={createRef<HTMLButtonElement>()} chatProps={chatProps}
-    setError={noop} setNotice={noop} setBefore={noop} showLatest={noop} updateMetadata={async () => {}}
+    setError={noop} setNotice={noop} olderLoading={false} onLoadOlder={noop} updateMetadata={async () => {}}
     setDeleting={noop} send={async () => {}} fork={async () => {}} refresh={async () => undefined}
     onOpenConversation={noop} setReload={noop} mounted={createRef<boolean>() as never} changedRef={createRef<() => void>() as never}
     draftStore={draftStore} turns={[]} blockedReason={null} setInput={noop} addPastedImages={async () => {}}

@@ -116,8 +116,9 @@ export function registerAgentRuntimeHandlers({
     return true
   })
   handleTrusted('agent:unreadSessions', () => unreadSessionsAnswerWhenKnown(dockBadge, true))
-  // A unified conversation shows one native session per Provider binding; none of its
-  // runs is the focused run, so the view names them. Keys only: no session is read here.
+  // A unified conversation shows its own attention key plus one native session per
+  // Provider binding; none of its runs is the focused run, so the view names them.
+  // Keys only: no session is read here.
   handleTrusted('agent:viewSessions', (_event, request: unknown): boolean => {
     const { viewId, main, sessionKeys } = (request ?? {}) as Record<string, unknown>
     if (typeof viewId !== 'string' || viewId.length === 0 || viewId.length > 256 || typeof main !== 'boolean' ||

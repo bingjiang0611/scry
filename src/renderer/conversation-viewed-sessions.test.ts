@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { sessionAttentionKey } from '@shared/session-attention'
+import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
 import { ViewedSessions, conversationSessionKeys, noticeSessionKey } from './conversation-viewed-sessions'
 
 const binding = (id: string, extra: Record<string, unknown>) => ({ id, providerId: 'codex', continuationKey: 'k', ...extra })
@@ -85,5 +85,15 @@ describe('ViewedSessions', () => {
     viewed.setPage(undefined)
     viewed.dispose()
     expect(view).not.toHaveBeenCalled()
+  })
+
+  it('includes the conversation attention key in the main pane', () => {
+    const view = vi.fn(async () => true)
+    const viewed = new ViewedSessions(view, 'c1', true)
+    viewed.setPage({ summary: { cwd: '/w' }, bindings: [binding('b1', { nativeSessionId: 'n-1' })] } as never)
+    expect(view).toHaveBeenCalledWith({
+      viewId: 'main:c1', main: true,
+      sessionKeys: [conversationAttentionKey('c1'), key]
+    })
   })
 })

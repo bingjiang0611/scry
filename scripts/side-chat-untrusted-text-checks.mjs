@@ -71,7 +71,7 @@ export async function exerciseSideChatUntrustedText({ cdp, evaluate, check, chil
       childId: body.closest('[data-side-chat-id]')?.dataset.sideChatId, expectedChildId: ${json(childId)},
       scroll: { top: scroller.scrollTop, height: scroller.scrollHeight, client: scroller.clientHeight },
       renderedRuns: [...body.querySelectorAll('[data-run-id]')].slice(-5).map(node => node.dataset.runId),
-      olderPage: [...document.querySelector('${CHILD_PANEL}').querySelectorAll('.unified-pagination button')].some(node => node.textContent === '最近记录' && !node.disabled) }
+      hasPager: document.querySelector('${CHILD_PANEL}').querySelector('.unified-pagination') != null }
   })()`)
   check(injected.img === 0 && injected.script === 0, `Provider text was rendered as markup: ${json(injected)}`)
   check(injected.text, `Provider text was not shown verbatim: ${json(injected)}`)

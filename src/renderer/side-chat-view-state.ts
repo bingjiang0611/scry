@@ -13,11 +13,7 @@ export interface SideChatViewPosition {
   atBottom: boolean
   /** Run id of the turn at the top edge; absent when nothing was rendered. */
   anchorRunId?: string
-  /**
-   * Conversation ordinal of that same turn. A remembered ordinal lets a restore ask for the
-   * exact bounded window in one read instead of walking back a fixed page budget, which
-   * silently stopped reaching a reader deeper than that budget allowed.
-   */
+  /** Conversation ordinal of that same turn, recorded with the remembered anchor. */
   anchorOrdinal?: number
   /** Scroller top → anchor turn top. Positive when the turn starts below the edge. */
   anchorOffset: number
