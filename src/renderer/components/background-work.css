@@ -61,6 +61,8 @@
   background: currentColor;
 }
 .background-work-task[data-status='unknown'] .background-work-state { color: var(--warn); }
+.background-work-task[data-status='failed'] .background-work-state { color: var(--bad); }
+.background-work-task[data-status='stopped'] .background-work-state { color: var(--dim); }
 .background-work-age {
   margin-left: 4px;
   color: var(--dim);

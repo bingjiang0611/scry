@@ -10,6 +10,7 @@
  * This module is pure: no clocks are read, no I/O, no RPC. The observer supplies `at`, and the
  * pool/queue decide what the resulting evidence means.
  */
+import { PiCommandJobs } from './pi-command-jobs'
 import type { BackgroundTask, BackgroundWork } from '../../shared/background-work'
 
 export type PiTaskRunState = 'queued' | 'running' | 'paused' | 'complete' | 'failed' | 'stopped' | 'rejected'
@@ -40,6 +41,8 @@ export interface PiTaskRecord {
   revision: number
   observedAt: number
   lastEvidenceAt: number
+  elapsed?: string
+  exitCode?: number
   /** Complete snapshots that did not contain a previously live row. Never terminal by itself. */
   missingSnapshots: number
   /** Scry run that launched the work, when the tool call is known. */
@@ -272,6 +275,7 @@ function capLabel(value: string): string {
  */
 export class PiTaskState {
   #tasks = new Map<string, PiTaskRecord>()
+  #commands = new PiCommandJobs()
   #deliveries = new Map<string, PiDeliveryRecord>()
   #revision = 0
   #lastSnapshotAt = -1
@@ -290,12 +294,24 @@ export class PiTaskState {
     return `${runId}\u0000${attemptId}`
   }
 
+  observeCommand(event: Record<string, unknown>, runId: string | undefined, at: number): boolean {
+    if (this.#lost) return false
+    const row = this.#commands.observe(event, runId, at)
+    if (!row) return false
+    row.revision = this.bump()
+    return true
+  }
+
+  private allTasks(): PiTaskRecord[] {
+    return [...this.#tasks.values(), ...this.#commands.rows.values()]
+  }
+
   /** A terminated process cannot report again; its live tasks lose evidence, they do not succeed. */
   lose(at: number): void {
     if (this.#lost) return
     this.#lost = true
     this.#revision += 1
-    for (const task of this.#tasks.values()) {
+    for (const task of this.allTasks()) {
       if (PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) || task.state === 'unknown') continue
       task.evidence = 'lost'
       task.revision = this.#revision
@@ -629,13 +645,14 @@ export class PiTaskState {
   }
 
   task(runId: string, attemptId?: string): PiTaskRecord | undefined {
-    if (attemptId) return this.#tasks.get(this.key(runId, attemptId))
-    return [...this.#tasks.values()].find((candidate) => candidate.runId === runId)
+    const job = this.#commands.rows.get(runId)
+    if (attemptId) return this.#tasks.get(this.key(runId, attemptId)) ?? (job?.attemptId === attemptId ? job : undefined)
+    return [...this.#tasks.values()].find((candidate) => candidate.runId === runId) ?? job
   }
 
   /** Confirmed work that still owes the session a result. Unknown/absent rows are not work. */
   activeTasks(): PiTaskRecord[] {
-    return [...this.#tasks.values()].filter((task) =>
+    return this.allTasks().filter((task) =>
       !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) &&
       task.state !== 'unknown' &&
       (task.evidence === 'confirmed' || task.evidence === 'partial'))
@@ -656,7 +673,7 @@ export class PiTaskState {
   }
 
   snapshot(): PiTaskSnapshot {
-    const all = [...this.#tasks.values()].sort((left, right) =>
+    const all = this.allTasks().sort((left, right) =>
       left.observedAt - right.observedAt || left.runId.localeCompare(right.runId))
     const kept = all.slice(-MAX_TASKS)
     return {
@@ -704,7 +721,9 @@ export class PiTaskState {
         ...(task.childId ? { childId: task.childId } : {}),
         ...(task.parentId ? { parentId: task.parentId } : {}),
         toolUseId: task.toolCallId ?? task.runId,
-        tool: 'Agent',
+        tool: task.kind === 'command' ? 'Bash' : 'Agent',
+        ...(task.elapsed ? { elapsed: task.elapsed } : {}),
+        ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
         description: task.label,
         observedAt: task.observedAt,
         canInspect: task.canInspect,

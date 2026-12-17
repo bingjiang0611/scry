@@ -335,7 +335,7 @@ export class PiSessionObserver {
     const sessionId = this.#bindings?.sessionId
     if (data.sessionId !== sessionId) return
     const tracked = this.tasks.snapshot().tasks.filter((task) =>
-      task.state !== 'unknown' && !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) && task.evidence !== 'lost')
+      task.kind !== 'command' && task.state !== 'unknown' && !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) && task.evidence !== 'lost')
     const full = this.applyBridgeData(data, sessionId)
     const present = new Set(full.map((task) => task.runId))
     const missing = tracked
@@ -364,6 +364,10 @@ export class PiSessionObserver {
     if (this.#disposed) return 'private'
     const at = this.#now()
     if (this.#bridge?.accept(event)) return 'private'
+    if (this.tasks.observeCommand(event, this.#bindings?.runId, at)) {
+      this.afterChange()
+      return 'public'
+    }
     if (event.type === 'extension_ui_request' && event.method === 'setWidget') {
       const key = typeof event.widgetKey === 'string' ? event.widgetKey : ''
       if (key === 'subagent-async') {
@@ -442,7 +446,7 @@ export class PiSessionObserver {
     }
     if (event.type === 'agent_settled') {
       this.#settled = true
-      this.#trackedAtSettle = this.tasks.activeTasks().map((task) => task.runId).sort()
+      this.#trackedAtSettle = this.tasks.activeTasks().filter((task) => task.kind !== 'command').map((task) => task.runId).sort()
       this.#wakeReported = false
       this.#nativeContinued = false
       this.startTrackPoll()

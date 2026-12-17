@@ -1,3 +1,4 @@
+import { BACKGROUND_WORK_COPY as copy } from './constants/copy'
 import type { BackgroundWork } from '@shared/background-work'
 
 /**
@@ -20,6 +21,10 @@ export function backgroundWorkStatus(work: BackgroundWork | undefined): { label:
     label: '后台状态待确认',
     hint: '长时间未收到新事件，不代表失败；可继续等待或停止',
     waiting: true
+  }
+  if (work.phase === 'waiting' && work.providerId === 'pi' &&
+    work.tasks.some(task => task.kind === 'command' && task.state === 'running' && !task.status)) {
+    return { label: copy.commandActive, hint: copy.commandHint, waiting: true }
   }
   if (work.phase === 'waiting') return {
     label: work.providerId === 'pi' ? '等待子 Agent' : '等待后台任务',

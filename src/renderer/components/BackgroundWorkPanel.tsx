@@ -60,11 +60,14 @@ export function BackgroundWorkPanel({ runId, work,
   useBrowserLayoutEffect(() => {
     animateFromOrigin(taskListRef.current, takeOrigin('background-panel'), { duration: MOTION.durationMd })
   }, [])
+  const liveCommand = !work.quiet && work.providerId === 'pi' && work.tasks.some(task =>
+    task.kind === 'command' && task.state === 'running' && !task.status)
+  const tickMs = work.phase === 'inactive' || work.tasks.every(isTerminalTask) ? 0 : liveCommand ? 1_000 : 10_000
   useEffect(() => {
-    if (work.phase === 'inactive' || work.tasks.length === 0) return
-    const timer = window.setInterval(() => setNow(Date.now()), 10_000)
+    if (!tickMs) return
+    const timer = window.setInterval(() => setNow(Date.now()), tickMs)
     return () => window.clearInterval(timer)
-  }, [work.phase, work.tasks.length])
+  }, [tickMs])
   const stop = async (task: BackgroundTask): Promise<void> => {
     const key = backgroundTaskKey(task)
     setResults((previous) => ({ ...previous, [key]: { status: 'sending', message: copy.stopping } }))
@@ -88,28 +91,40 @@ export function BackgroundWorkPanel({ runId, work,
       const key = backgroundTaskKey(task)
       const result = results[key]
       const inspection = inspections[key]
-      const age = backgroundTaskAge(task.observedAt, observedNow)
+      const command = work.providerId === 'pi' && task.kind === 'command'
+      const name = command ? copy.commandTitle(task.description) : task.description
+      const age = command && observedNow >= task.observedAt && observedNow - task.observedAt < 60_000
+        ? `${Math.floor((observedNow - task.observedAt) / 1000)}s`
+        : backgroundTaskAge(task.observedAt, observedNow)
       const stopping = result?.status === 'sending'
       const requested = Boolean(task.stopState || stopping || result?.status === 'requested' || result?.status === 'unknown')
       const terminal = isTerminalTask(task)
       const unknown = work.quiet || task.status === 'unconfirmed' || task.state === 'unknown'
+      const taskStatus = () => {
+        if (command && task.state === 'failed' && task.exitCode !== undefined) return copy.commandFailure(task.exitCode)
+        if (terminal && task.state) return copy.state[task.state]
+        if (unknown) return copy.unknown
+        if (command && task.state === 'running') return copy.runningCommand
+        return task.state && task.state !== 'running' ? copy.state[task.state] : copy.waiting
+      }
       const status = task.stopState === 'unconfirmed' || result?.status === 'unknown' ? copy.stopUnconfirmed
         : stopping ? copy.stopping : requested ? copy.stopRequested
           : result?.status === 'rejected' ? copy.stopRejected
             : result?.status === 'unavailable' ? copy.stopUnavailable
-              : terminal ? copy.state[task.state as keyof typeof copy.state]
-                : unknown ? copy.unknown : task.state && task.state !== 'running' ? copy.state[task.state] : copy.waiting
+              : taskStatus()
       const canStop = !terminal && work.taskStop === 'available' && task.canStop !== false && !requested
       const uncertain = !terminal && (unknown || task.stopState === 'unconfirmed' || result?.status === 'unknown' || result?.status === 'rejected')
-      return <article className="background-work-task" data-motion-key={key} data-status={terminal ? 'complete' : uncertain ? 'unknown' : 'waiting'} key={key}>
+      return <article className="background-work-task" data-motion-key={key} data-status={command && terminal ? task.state : terminal ? 'complete' : uncertain ? 'unknown' : 'waiting'} key={key}>
         <header className="background-work-head">
-          <Icon name="agents" />
+          <Icon name={command ? 'terminal' : 'agents'} />
           <span className="background-work-identity">
-            <strong className="background-work-name" title={task.description}>{task.description}</strong>
+            <strong className="background-work-name" title={name}>{name}</strong>
             <span className="background-work-provider">{copy.provider[work.providerId]}</span>
           </span>
           <span className="background-work-state" role="status"><i aria-hidden="true" />{status}</span>
-          {age && <span className="background-work-age" title={copy.ageTitle}>{copy.age(age)}</span>}
+          {command && (terminal || unknown)
+            ? task.elapsed && <span className="background-work-age">{copy.commandDuration(task.elapsed)}</span>
+            : age && <span className="background-work-age" title={copy.ageTitle}>{copy.age(age)}</span>}
         </header>
         <div className="background-work-actions">
           <details className="background-work-details">
@@ -135,7 +150,7 @@ export function BackgroundWorkPanel({ runId, work,
                 <p className="background-work-inspect-status" role="status">{inspection.message || copy.inspectUnavailable}</p>}
             </div>}
           </details>
-          {work.taskStop === 'available' && !terminal && <Button size="sm" className="background-work-stop" disabled={!canStop}
+          {work.taskStop === 'available' && task.canStop !== false && !terminal && <Button size="sm" className="background-work-stop" disabled={!canStop}
             aria-label={copy.stopLabel(task.taskId)} onClick={() => { void stop(task) }}>
             <Icon name="square" />{stopping ? copy.stopping : copy.stop}
           </Button>}

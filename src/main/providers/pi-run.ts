@@ -93,7 +93,6 @@ export async function runPiAgent(
     sessionId: request.resume ?? '',
     ...(continuationKey ? { continuationKey } : {})
   }
-  rpc.installSessionMonitor(() => attachPiNativeTurns(rpc, nativeIdentity, nativeHost ?? (() => undefined)))
   let retainRpc = false
   let historyReaderReady = false
   const usage: UsageAggregate = {
@@ -145,6 +144,7 @@ export async function runPiAgent(
     ]
     rotomPool.syncBackgroundTasks(profile, request.cwd, sessionId, continuationKey, taskIds)
   }
+  rpc.installSessionMonitor(() => attachPiNativeTurns(rpc, nativeIdentity, nativeHost ?? (() => undefined), syncBackground))
   const bindObserverSession = (sessionId: string): void => {
     if (!sessionId) return
     nativeIdentity.sessionId = sessionId
@@ -201,7 +201,7 @@ export async function runPiAgent(
         agentProfileId: profile.id,
         ...(request.cwd ? { cwd: request.cwd } : {})
       },
-      runtimeMetadata: { source: 'pi_subagents_async_status_v1' }
+      runtimeMetadata: { source: work.tasks.some(task => task.kind === 'command') ? 'pi_session_tasks' : 'pi_subagents_async_status_v1' }
     }))
   }
   // Bind after the trace sink exists: a pool hit may already carry task evidence.

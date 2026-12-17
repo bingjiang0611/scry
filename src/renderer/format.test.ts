@@ -96,6 +96,12 @@ describe('tool label', () => {
     expect(toolArg(item)).toBe('')
   })
 
+  it('does not repeat the Pi job tool name when no command is visible', () => {
+    const item = ev({ tool: 'job_start', name: 'job_start' })
+    expect(toolDisplayName(item)).toBe('job_start')
+    expect(toolArg(item)).toBe('')
+  })
+
   it('Pi 文件工具显示文件名，不重复工具名', () => {
     const item = ev({
       tool: 'read',

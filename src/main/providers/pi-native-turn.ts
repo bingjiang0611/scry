@@ -43,7 +43,8 @@ interface NativeState {
 export function attachPiNativeTurns(
   rpc: PiRpcProcess,
   identity: Omit<PiNativeTurnMeta, 'startedAt'>,
-  host: () => PiNativeTurnHost | undefined
+  host: () => PiNativeTurnHost | undefined,
+  syncBackground?: (sessionId: string) => void
 ): () => void {
   let native: NativeState | undefined
   const offSession = rpc.onSessionEvent((event, foreground) => {
@@ -64,7 +65,10 @@ export function attachPiNativeTurns(
       sessionId: identity.sessionId,
       runId: binding.runId,
       emit: binding.emit,
-      onTasks: (work) => binding.background?.(work)
+      onTasks: (work) => {
+        binding.background?.(work)
+        syncBackground?.(identity.sessionId)
+      }
     })
     handlePiEvent(native.ctx, event)
     return true

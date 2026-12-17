@@ -29,7 +29,7 @@ function filesMentioning(pattern: string, paths: string[]): string[] {
 // Local UI clocks and diagnostics, plus existing pairing/connection status refresh.
 const rendererTimerExceptions: Readonly<Record<string, readonly string[]>> = {
   'src/renderer/components/BackgroundNotices.tsx': ['const timer = window.setInterval(() => {'],
-  'src/renderer/components/BackgroundWorkPanel.tsx': ['const timer = window.setInterval(() => setNow(Date.now()), 10_000)'],
+  'src/renderer/components/BackgroundWorkPanel.tsx': ['const timer = window.setInterval(() => setNow(Date.now()), tickMs)'],
   'src/renderer/components/chat-view/RunElapsed.tsx': ['timer = window.setInterval(() => setNowTick((n) => n + 1), 1000)'],
   'src/renderer/components/primitives/CountProgress.tsx': ['const timer = setInterval(() => setNow(Date.now()), 1_000)'],
   'src/renderer/performance-monitor.ts': ['timerId = window.setInterval(() => {'],
