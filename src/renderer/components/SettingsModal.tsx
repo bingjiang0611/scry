@@ -15,15 +15,12 @@ import { useRemoteProjectGroups } from './SidebarRemoteProjects'
 import { useDesktopConnections } from '../hooks/useDesktopConnections'
 import { useRemoteCatalogs } from '../hooks/useRemoteCatalogs'
 import './archived-sessions.css'
-import { REMOTE_ACCESS_COPY as remoteCopy } from '../constants/copy'
-import { MACHINES_COPY } from '../constants/machines-copy'
-import { Button } from './primitives/Button'
 import type { AppTheme } from '../theme'
 import { ModalFrame, requestModalClose } from './ModalFrame'
 import { ArchivedChatsPanel } from './ArchivedChatsPanel'
 import { BackgroundServiceSettings } from './BackgroundServiceSettings'
 
-export type SettingsTab = 'appearance' | 'archived' | 'remote' | 'service'
+export type SettingsTab = 'appearance' | 'archived' | 'service'
 
 type ArchivedIndexState =
   | { status: 'loading' }
@@ -35,14 +32,12 @@ export function SettingsModal({
   onThemeChange,
   onClose,
   onSessionsChanged,
-  onOpenMachines,
   initialTab = 'appearance'
 }: {
   theme: AppTheme
   onThemeChange: (theme: AppTheme) => void
   onClose: () => void
   onSessionsChanged: () => void
-  onOpenMachines: () => void
   initialTab?: SettingsTab
 }) {
   const titleId = useId()
@@ -91,7 +86,6 @@ export function SettingsModal({
           items={[
             { value: 'appearance', label: <><Icon name="settings" /> 外观</> },
             { value: 'archived', label: <><Icon name="archive" /> 已存档会话</>, count: archivedCount },
-            { value: 'remote', label: <><Icon name="globe" /> {remoteCopy.settingsTab} · {MACHINES_COPY.settingsMigratedTag}</> },
             { value: 'service', label: <><Icon name="server" /> 后台服务</> }
           ].map(item => ({ ...item, value: item.value as SettingsTab, id: `${titleId}-${item.value}-tab`, controls: `${titleId}-pane` }))}
         />
@@ -118,14 +112,8 @@ export function SettingsModal({
               />
               <ArchivedRemoteChatsPanel groups={remoteArchived} uncheckedHosts={uncheckedHosts} hostsIndex={hostsIndex} />
             </div>
-          ) : tab === 'service' ? (
-            <BackgroundServiceSettings />
           ) : (
-            <div className="settings-migrated">
-              <p className="settings-migrated-text">{MACHINES_COPY.settingsMigrated}</p>
-              <Button variant="primary" onClick={onOpenMachines}>{MACHINES_COPY.settingsOpenMachines}</Button>
-              <p className="settings-migrated-hint">{MACHINES_COPY.settingsHint}</p>
-            </div>
+            <BackgroundServiceSettings />
           )}
         </div>
       </div>

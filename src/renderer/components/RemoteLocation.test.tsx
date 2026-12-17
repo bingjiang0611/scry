@@ -76,14 +76,13 @@ describe('saved host projection', () => {
     expect(html).not.toContain('通过 SSH 访问本机')
   })
 
-  it('leaves a one-line pointer in settings instead of the moved connection surfaces', () => {
-    const html = renderToStaticMarkup(<SettingsModal initialTab="remote" theme="dark" onThemeChange={() => {}} onSessionsChanged={() => {}} onOpenMachines={() => {}} onClose={() => {}} />)
-    expect(html).toContain(`-remote-tab" type="button" role="tab" aria-selected="true"`)
-    expect(html).toContain('连接与设备已移到侧栏「机器」')
-    expect(html).toContain('打开「机器」')
-    expect(html).not.toContain('class="remote-connections-settings"')
-    expect(html).not.toContain('class="remote-pairing"')
-    expect(html).not.toContain('modal-foot')
+  it('no longer lists the retired remote access settings tab', () => {
+    const html = renderToStaticMarkup(<SettingsModal theme="dark" onThemeChange={() => {}} onSessionsChanged={() => {}} onClose={() => {}} />)
+    expect(html).not.toContain('远程访问')
+    expect(html).not.toContain('已迁移')
+    expect(html).not.toContain('settings-migrated')
+    expect(html).not.toContain('remote-connections-settings')
+    expect(html).not.toContain('remote-pairing')
   })
 
   it('does not present a failed saved-host read as an empty list', async () => {

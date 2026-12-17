@@ -248,7 +248,7 @@ export function AppShell(props: AppShellProps) {
         cwd={cwd} integrations={integrations}
         showSkills={showSkills} showMcp={showMcp} openSkills={openSkills} openMcp={openMcp} setShowSkills={setShowSkills} setShowMcp={setShowMcp}
         settingsTab={settingsTab} setSettingsTab={setSettingsTab} theme={theme} changeTheme={changeTheme}
-        setArchiveUndo={setArchiveUndo} workspace={workspace} openMachines={openMachines}
+        setArchiveUndo={setArchiveUndo} workspace={workspace}
       />
     </div>
   )

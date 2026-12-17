@@ -6,14 +6,14 @@ type AppShellModalsProps = Pick<
   | 'cwd' | 'integrations'
   | 'showSkills' | 'showMcp' | 'openSkills' | 'openMcp' | 'setShowSkills' | 'setShowMcp'
   | 'settingsTab' | 'setSettingsTab' | 'theme' | 'changeTheme'
-  | 'setArchiveUndo' | 'workspace' | 'openMachines'
+  | 'setArchiveUndo' | 'workspace'
 >
 
 export function AppShellModals(props: AppShellModalsProps): JSX.Element {
   const {
     cwd, integrations,
     showSkills, showMcp, openSkills, openMcp, setShowSkills, setShowMcp,
-    settingsTab, setSettingsTab, theme, changeTheme, setArchiveUndo, workspace, openMachines
+    settingsTab, setSettingsTab, theme, changeTheme, setArchiveUndo, workspace
   } = props
   return (
     <>
@@ -46,7 +46,6 @@ export function AppShellModals(props: AppShellModalsProps): JSX.Element {
           theme={theme}
           onThemeChange={changeTheme}
           onSessionsChanged={() => { setArchiveUndo(null); workspace.loadProjects() }}
-          onOpenMachines={openMachines}
           onClose={() => setSettingsTab(null)}
         />
       )}

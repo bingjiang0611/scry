@@ -11,7 +11,6 @@ const REMOTE_ERROR_COPY = {
 export const REMOTE_ACCESS_COPY = {
   discardWorkspaceChanges: '当前远程文件有未保存修改。放弃修改并继续吗？',
   title: '远程访问',
-  settingsTab: '远程访问',
   outboundTitle: '连接其他主机',
   inboundTitle: '允许访问本机',
   addHost: '添加主机',
