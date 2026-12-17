@@ -1,6 +1,7 @@
 import { persistSessionSelection } from './session-restore'
 import { browserStorage } from './browser-storage'
 import { useEffect, useRef, useState } from 'react'
+import type { ConversationSummary } from '@shared/conversation-api'
 import type { SessionSaveState } from './session-save-state'
 import { AppShell } from './app-shell'
 import type { RemoteTarget } from './app-types'
@@ -216,7 +217,20 @@ export function useAppInteraction(context: AppInteractionContext) {
     renderLocationPicker, retrySlash, removeDraftAttachment, slashHidden
   })
 
-  const conversationActions = createConversationActions()
+  const applyConversationSummary = (updated: ConversationSummary): void => {
+    workspace.setProjects(current => current.map(project => project.conversations
+      ? { ...project, conversations: project.conversations.map(conversation => conversation.id === updated.id ? updated : conversation) }
+      : project))
+    setLogicalConversation(current => current?.id === updated.id ? updated : current)
+  }
+  const conversationActions = createConversationActions({
+    applySummary: applyConversationSummary,
+    onArchived: async (updated) => {
+      if (view !== 'conversation' || logicalConversation?.id !== updated.id) return
+      setLogicalConversation(undefined)
+      await newConversation()
+    }
+  })
   const sidebarActions = useAppSidebarActions({
     startNewConversation, openRemoteLocation, remoteQueueStore, view, remoteTarget, remoteAdoptedSession, pickSession,
     togglePinSession, archiveSession, renameSession, ...conversationActions,
