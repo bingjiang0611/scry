@@ -1,6 +1,6 @@
 import type { TraceEvent } from '../shared/trace'
 import type { DesktopRemoteTraceRead } from '../shared/desktop-remote'
-import { appendedText } from './daemon-run-evidence'
+import { appendedText, type AppendedGrowth } from './daemon-run-evidence'
 
 // What one trace read means for the renderer.
 //
@@ -18,6 +18,13 @@ export interface DeliveryPlan {
   resyncRequired: boolean
 }
 
+function growthEvent(item: TraceEvent, tail: AppendedGrowth): TraceEvent {
+  const id = `${item.id}#${tail.at}`
+  return tail.stage === 'thinking'
+    ? { ...item, id, stage: 'thinking', thinking: tail.text }
+    : { ...item, id, stage: 'text_delta', text: tail.text }
+}
+
 export function planDelivery(pushed: TraceEvent[], read: DesktopRemoteTraceRead): DeliveryPlan {
   if (read.kind === 'snapshot') {
     const items = read.run?.items ?? []
@@ -33,7 +40,7 @@ export function planDelivery(pushed: TraceEvent[], read: DesktopRemoteTraceRead)
       const item = items[index]
       const tail = item ? appendedText(pushed[index], item) : undefined
       if (tail === undefined) continue
-      grown.push({ ...item, id: `${item.id}#${tail.at}`, stage: 'text_delta', text: tail.text })
+      grown.push(growthEvent(item, tail))
       next[index] = item
     }
     return { events: [...grown, ...fresh], pushed: next, resyncRequired: false }
@@ -47,7 +54,7 @@ export function planDelivery(pushed: TraceEvent[], read: DesktopRemoteTraceRead)
     const tail = appendedText(next[change.index], change.item)
     if (tail !== undefined) {
       // Same event, longer text: the renderer appends the tail to the block it holds.
-      events.push({ ...change.item, id: `${change.item.id}#${tail.at}`, stage: 'text_delta', text: tail.text })
+      events.push(growthEvent(change.item, tail))
       next[change.index] = change.item
       continue
     }
