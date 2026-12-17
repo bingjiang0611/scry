@@ -90,6 +90,7 @@ export function createDaemonProviderSessions(
     onReleased: (record) => {
       const live = db()
       if (live) recordProviderSessionReleased(live, record.key, record.reason, record.at, record.generation)
+      if (record.orchestrationKey) void releaseProviderSessionInjection(record.orchestrationKey).catch(() => 0)
     },
     onBackgroundLost: (record) => {
       const live = db()

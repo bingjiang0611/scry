@@ -119,9 +119,9 @@ export async function startDaemonInjectionService(input: {
         groups: resolution.groups
       }
     },
-    onLimitHit: ({ kind, runId, group }) => {
-      // Counts only: the credential never reaches this path.
-      log(`daemon.mcp-limit kind=${kind}${group ? ` group=${group}` : ''}${runId ? ` run=${runId}` : ''}`)
+    onLimitHit: ({ kind, reason, runId, group }) => {
+      // Counts and failure codes only: the credential never reaches this path.
+      log(`daemon.mcp-limit kind=${kind}${reason ? ` reason=${reason}` : ''}${group ? ` group=${group}` : ''}${runId ? ` run=${runId}` : ''}`)
     }
   })
   log(`daemon.mcp-endpoint ${host.isAvailable() ? 'ready' : 'unavailable'}`)

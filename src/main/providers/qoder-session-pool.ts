@@ -45,6 +45,8 @@ export interface QoderOpenedSession {
   query: Query
   /** Owned by the session, not the turn: a per-session MCP config file outlives one turn. */
   dispose?: () => void | Promise<void>
+  /** Live getter for the orchestration credential key bound to this session. */
+  orchestrationReleaseKey?: () => string
 }
 
 /**
@@ -114,7 +116,7 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
     lifecycle: {
       onOpened: (record) => options.observer?.onOpened?.(record.key, record.provider, record.at, record.generation),
       onNativeSessionId: (record) => options.observer?.onNativeSessionId?.(record.key, record.nativeSessionId, record.generation),
-      onReleased: (record) => options.observer?.onReleased?.(record.key, record.reason, record.at, record.generation),
+      onReleased: (record) => options.observer?.onReleased?.(record.key, record.reason, record.at, record.generation, record.orchestrationKey),
       onBackgroundLost: (record) => options.observer?.onBackgroundLost?.(record)
     }
   })
@@ -175,6 +177,7 @@ export function createQoderSessionPool(options: QoderSessionPoolOptions): QoderS
         return {
           value,
           sessionId: target,
+          ...(opened.orchestrationReleaseKey ? { orchestrationReleaseKey: opened.orchestrationReleaseKey } : {}),
           close: async () => {
             controller.abort()
             prompt.close()

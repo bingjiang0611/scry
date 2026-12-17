@@ -224,7 +224,12 @@ export function runAntigravity(
           sessionKey,
           async () => {
             const opened = await spawnSession()
-            return { value: opened, sessionId: opened.sessionId ?? '', close: () => opened.close() }
+            return {
+              value: opened,
+              sessionId: opened.sessionId ?? '',
+              ...(request.orchestration ? { orchestrationReleaseKey: request.orchestration.releaseKey } : {}),
+              close: () => opened.close()
+            }
           },
           (entry) => entry.value.isClosed(), queueAbort.signal
         )

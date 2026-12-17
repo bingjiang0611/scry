@@ -217,4 +217,98 @@ describe('session injection host', () => {
     expect(credentials.resolve(injection!.credential)).toBeUndefined()
     expect(injectionHost.isAvailable()).toBe(false)
   })
+
+  it('revives a soft-expired held credential on trusted ensure so a live subprocess keeps working', async () => {
+    let current = 1_000
+    const credentials = createSessionCredentialRegistry({ now: () => current, idleTtlMs: 30_000 })
+    const groups = createToolGroupRegistry()
+    const snapshots = createHistorySnapshotStore()
+    snapshots.keep('run-1', { snapshotId: 'snap-1', source: memoryHistoryReaderSource([]) })
+    groups.register(createHistoryGroup(snapshots))
+    const injectionHost = await startSessionInjectionHost({
+      credentials,
+      groups,
+      resolveCaller: ({ credential }) => {
+        const record = credentials.resolve(credential)
+        return record
+          ? {
+              ok: true,
+              caller: {
+                sessionKey: record.sessionKey,
+                providerSessionKey: record.providerSessionKey,
+                providerId: record.providerId,
+                runId: 'run-1',
+                hop: 0,
+                grantId: 'grant-1'
+              },
+              groups: record.groups
+            }
+          : { ok: false, code: 'expired' }
+      }
+    })
+    hosts.push(injectionHost)
+
+    const first = await injectionHost.ensure(scope)
+    expect(first).toBeDefined()
+    const call = (token: string) => fetch(injectionHost.url!, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    })
+
+    // Idle past the TTL: an unrefreshed MCP call is rejected with 401 and marks the token expired.
+    current += 60_000
+    expect((await call(first!.credential)).status).toBe(401)
+    expect(credentials.peek(first!.credential)?.expired).toBe(true)
+
+    // Starting the next turn via ensure() touches the held credential so the same subprocess token works again.
+    const second = await injectionHost.ensure(scope)
+    expect(second!.credential).toBe(first!.credential)
+    expect((await call(second!.credential)).status).toBe(200)
+  })
+
+  it('re-issues a fresh credential instead of poisoning the session when a held credential was swept or revoked', async () => {
+    let current = 1_000
+    const credentials = createSessionCredentialRegistry({ now: () => current, idleTtlMs: 30_000 })
+    const groups = createToolGroupRegistry()
+    const snapshots = createHistorySnapshotStore()
+    snapshots.keep('run-1', { snapshotId: 'snap-1', source: memoryHistoryReaderSource([]) })
+    groups.register(createHistoryGroup(snapshots))
+    const injectionHost = await startSessionInjectionHost({
+      credentials,
+      groups,
+      resolveCaller: ({ credential }) => {
+        const record = credentials.resolve(credential)
+        return record
+          ? {
+              ok: true,
+              caller: {
+                sessionKey: record.sessionKey,
+                providerSessionKey: record.providerSessionKey,
+                providerId: record.providerId,
+                runId: 'run-1',
+                hop: 0,
+                grantId: 'grant-1'
+              },
+              groups: record.groups
+            }
+          : { ok: false, code: 'unknown_credential' }
+      }
+    })
+    hosts.push(injectionHost)
+
+    const first = await injectionHost.ensure(scope)
+    current += 60_000
+    expect(credentials.sweep(current)).toBe(1)
+
+    const reissued = await injectionHost.ensure(scope)
+    expect(reissued).toBeDefined()
+    expect(reissued!.credential).not.toBe(first!.credential)
+    const response = await fetch(injectionHost.url!, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reissued!.credential}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    })
+    expect(response.status).toBe(200)
+  })
 })

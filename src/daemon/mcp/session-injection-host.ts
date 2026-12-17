@@ -111,9 +111,14 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
       const groups = [...scope.groups].sort().join(',')
       const existing = held.get(key)
       if (existing && existing.providerId === scope.providerId && existing.groups === groups) {
-        return existing.injection
+        // Trusted turn start: refresh liveness (and revive a soft-expired credential whose
+        // subprocess is still alive). If the credential was revoked or swept, fall through
+        // to dispose the stale entry and issue a fresh one instead of poisoning the session.
+        if (options.credentials.touch(existing.injection.credential)) {
+          return existing.injection
+        }
       }
-      // A different Provider or grant set under the same key is a new session generation.
+      // A different Provider, grant set, or revoked credential under the same key is a new session generation.
       await dispose(key)
       const credentialScope = { providerSessionKey: scope.providerSessionKey }
       const { credential } = options.credentials.issue({

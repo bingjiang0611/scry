@@ -248,6 +248,7 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
           request.orchestration?.onDispose?.(mcp.dispose)
           return {
             query,
+            ...(request.orchestration ? { orchestrationReleaseKey: request.orchestration.releaseKey } : {}),
             dispose: async () => {
               const daemon = turnSlot.daemon as Daemon | undefined
               turnSlot.daemon = undefined

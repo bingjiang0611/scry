@@ -30,7 +30,7 @@ export function createBuiltInProviderAdapters(
     sessions?: {
       onOpened?: (key: string, provider: 'pi', at: number) => void
       onNativeSessionId?: (key: string, nativeSessionId: string) => void
-      onReleased?: (key: string, reason: string, at: number) => void
+      onReleased?: (key: string, reason: string, at: number, generation?: number, orchestrationKey?: string) => void
     }
   },
   userDataDir?: string,

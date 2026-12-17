@@ -16,7 +16,7 @@ import { PiRunDiagnostics } from '../providers/pi-run-diagnostics'
 export interface PiSessionObserver {
   onOpened?: (key: string, provider: 'pi', at: number) => void
   onNativeSessionId?: (key: string, nativeSessionId: string) => void
-  onReleased?: (key: string, reason: string, at: number) => void
+  onReleased?: (key: string, reason: string, at: number, generation?: number, orchestrationKey?: string) => void
   onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }
 

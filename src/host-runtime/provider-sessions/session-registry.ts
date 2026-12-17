@@ -39,6 +39,8 @@ export interface ProviderSessionNativeRecord extends ProviderSessionOpenRecord {
 
 export interface ProviderSessionReleaseRecord extends ProviderSessionOpenRecord {
   reason: ProviderSessionReleaseReason
+  /** Live orchestration credential key when no other entry in this registry still holds it. */
+  orchestrationKey?: string
 }
 
 /** G5: a session that ended while it still owed the conversation a background result. */
@@ -112,6 +114,8 @@ export interface RegistrySession<T> {
   /** Monotonic within one open; a probe that straddles any activity change is discarded. */
   activity: number
   idleTimer?: ReturnType<typeof setTimeout>
+  /** Live getter for the orchestration credential key bound to this process. */
+  orchestrationReleaseKey?: () => string
   readonly close: () => Promise<void> | void
 }
 
@@ -119,6 +123,8 @@ export interface OpenedSession<T> {
   value: T
   sessionId: string
   close: () => Promise<void> | void
+  /** Live getter for the orchestration credential key to revoke when this process exits. */
+  orchestrationReleaseKey?: () => string
 }
 
 export const SESSION_IDLE_RESUMABLE_MS = 2 * 60_000
@@ -182,6 +188,7 @@ export class ProviderSessionRegistry<T> {
       backgroundHolds: {},
       lastActivityAt: at,
       activity: 0,
+      ...(opened.orchestrationReleaseKey ? { orchestrationReleaseKey: opened.orchestrationReleaseKey } : {}),
       close: opened.close
     }
     this.#entries.set(key, entry)
@@ -292,13 +299,18 @@ export class ProviderSessionRegistry<T> {
         taskIds: [...entry.backgroundTaskIds]
       })
     }
+    const rawOrchestrationKey = entry.orchestrationReleaseKey?.()
+    const heldElsewhere = rawOrchestrationKey !== undefined &&
+      [...new Set(this.#entries.values())].some((other) => other.orchestrationReleaseKey?.() === rawOrchestrationKey)
+    const orchestrationKey = heldElsewhere ? undefined : rawOrchestrationKey
     this.#lifecycle.onReleased?.({
       key,
       provider: this.#provider,
       sessionId: entry.sessionId,
       reason,
       at: this.#now(),
-      generation: entry.generation
+      generation: entry.generation,
+      ...(orchestrationKey ? { orchestrationKey } : {})
     })
     try {
       await entry.close()
