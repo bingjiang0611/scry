@@ -38,7 +38,7 @@ describe('session credential registry', () => {
     expect(registry.resolve('0'.repeat(64))).toBeUndefined()
   })
 
-  it('expires a credential idle for the whole window and refreshes it on every successful call', () => {
+  it('soft-expires an idle credential on resolve, prevents MCP self-revival, and lets trusted touch revive it', () => {
     const time = clock()
     const registry = createSessionCredentialRegistry({ now: time.now, idleTtlMs: 30_000 })
     const { credential } = registry.issue(scope)
@@ -48,7 +48,36 @@ describe('session credential registry', () => {
     time.advance(20_000)
     expect(registry.resolve(credential)).toBeDefined()
     time.advance(30_000)
+    // Untrusted MCP resolve marks the entry expired and denies access, without deleting it.
     expect(registry.resolve(credential)).toBeUndefined()
+    expect(registry.peek(credential)?.expired).toBe(true)
+    // Stepping wall clock backward cannot revive an expired token via resolve.
+    time.advance(-15_000)
+    expect(registry.resolve(credential)).toBeUndefined()
+    // Trusted host touch revives the record and refreshes its liveness window.
+    expect(registry.touch(credential)).toBe(true)
+    expect(registry.peek(credential)?.expired).toBe(false)
+    expect(registry.resolve(credential)).toBeDefined()
+    // Explicit revocation removes the record so touch can no longer revive it.
+    expect(registry.revokeProviderSession(scope.providerSessionKey)).toBe(1)
+    expect(registry.touch(credential)).toBe(false)
+  })
+
+  it('uses the larger of wall and monotonic elapsed time so backward wall jumps cannot extend liveness', () => {
+    let wall = 100_000
+    let mono = 10_000
+    const registry = createSessionCredentialRegistry({
+      now: () => wall,
+      monotonicNow: () => mono,
+      idleTtlMs: 30_000
+    })
+    const { credential } = registry.issue(scope)
+
+    // Wall clock jumps backward by an hour while monotonic clock advances past TTL.
+    wall -= 3_600_000
+    mono += 30_000
+    expect(registry.resolve(credential)).toBeUndefined()
+    expect(registry.peek(credential)?.expired).toBe(true)
   })
 
   it('sweeps only credentials past the idle window', () => {
@@ -125,7 +154,7 @@ describe('session credential registry', () => {
     expect(() => registry.issue({ ...scope, groups: [''] })).toThrow(/group/)
   })
 
-  it('defaults to the thirty minute idle window the design sets', () => {
-    expect(SESSION_CREDENTIAL_IDLE_TTL_MS).toBe(30 * 60_000)
+  it('defaults to the twenty-four hour idle liveness window', () => {
+    expect(SESSION_CREDENTIAL_IDLE_TTL_MS).toBe(24 * 60 * 60_000)
   })
 })

@@ -431,7 +431,16 @@ export async function runPiAgent(
     ]
     const watchBackground = (backgroundPendingAtSettle || backgroundTaskIds.length > 0) && !state.stopped && rpc.reusable()
     if ((retainRpc || watchBackground) && state.sessionId && rotomPool) {
-      rotomPool.keep(profile, request.cwd, state.sessionId, rpc, launchEnv, continuationKey, bridgeFingerprint)
+      rotomPool.keep(
+        profile,
+        request.cwd,
+        state.sessionId,
+        rpc,
+        launchEnv,
+        continuationKey,
+        bridgeFingerprint,
+        request.orchestration?.releaseKey
+      )
       if (watchBackground) rpc.observer.retainBackgroundControl()
       syncBackground(state.sessionId)
       if (watchBackground) emitBackground(rpc.observer.sessionWork())

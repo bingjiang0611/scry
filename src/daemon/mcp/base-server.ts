@@ -45,7 +45,7 @@ export interface McpBaseServerOptions {
   maxBodyBytes?: number
   now?: () => number
   /** Every limit hit is counted with the same `kind` the rejection reports. */
-  onLimitHit?(input: { kind: McpCallRejection; providerId?: ProviderId; group?: ToolGroupId; runId?: string }): void
+  onLimitHit?(input: { kind: McpCallRejection; reason?: string; providerId?: ProviderId; group?: ToolGroupId; runId?: string }): void
 }
 
 export interface McpBaseServer {
@@ -101,11 +101,11 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     onLimitHit(input)
   }
 
-  const authorize = (credential: string): { caller: AgentCallerIdentity; hash: string; granted: readonly ToolGroupId[] } | undefined => {
+  const authorize = (credential: string): { ok: true; caller: AgentCallerIdentity; hash: string; granted: readonly ToolGroupId[] } | { ok: false; code: string } => {
     const credentialHash = createHash('sha256').update(credential).digest('hex')
     const resolution = options.resolveCaller({ credential, credentialHash })
-    if (!resolution.ok) return undefined
-    return { caller: resolution.caller, hash: credentialHash, granted: resolution.groups }
+    if (!resolution.ok) return { ok: false, code: resolution.code }
+    return { ok: true, caller: resolution.caller, hash: credentialHash, granted: resolution.groups }
   }
 
   const bearer = (request: IncomingMessage): string | undefined => {
@@ -189,7 +189,8 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
       return { status: 202 }
     }
     const authorized = authorize(credential)
-    if (!authorized) {
+    if (!authorized.ok) {
+      limit({ kind: 'unauthorized', reason: authorized.code })
       return { status: 401 }
     }
     const { caller, hash, granted } = authorized
@@ -248,7 +249,11 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     if (request.headers.host !== host || request.headers.origin !== undefined || !credential) return reject(403)
     const credentialHash = createHash('sha256').update(credential).digest('hex')
     const stored = options.credentials.resolve(credential)
-    if (!stored || !hashEqual(stored.credentialHash, credentialHash)) return reject(401)
+    if (!stored || !hashEqual(stored.credentialHash, credentialHash)) {
+      const peeked = options.credentials.peek(credential)
+      limit({ kind: 'unauthorized', reason: peeked?.expired ? 'expired' : 'unknown_credential' })
+      return reject(401)
+    }
     if (request.method !== 'POST' || request.url !== '/mcp') return reject(405)
     let body: Record<string, unknown>
     try {

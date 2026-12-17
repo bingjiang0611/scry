@@ -283,7 +283,7 @@ export interface RotomRpcPoolOptions {
   idlePolicy?: 15 | 30 | 60 | 120 | 'never'
   /** The first time a session becomes reusable, so the host can record the open session. */
   onOpened?: (sessionId: string, at: number) => void
-  onReleased?: (sessionId: string, reason: RotomReleaseReason) => void
+  onReleased?: (sessionId: string, reason: RotomReleaseReason, generation?: number, orchestrationKey?: string) => void
   /** G5: the kept process ended while it was still watching background tasks. */
   onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
 }
@@ -316,7 +316,7 @@ export class RotomRpcPool {
       },
       lifecycle: {
         onOpened: (record) => options.onOpened?.(record.sessionId, record.at),
-        onReleased: (record) => options.onReleased?.(record.sessionId, record.reason),
+        onReleased: (record) => options.onReleased?.(record.sessionId, record.reason, record.generation, record.orchestrationKey),
         onBackgroundLost: (record) => options.onBackgroundLost?.(record)
       }
     })
@@ -342,7 +342,16 @@ export class RotomRpcPool {
     return undefined
   }
 
-  keep(profile: PiAgentProfile, cwd: string | undefined, sessionId: string, rpc: PiRpcProcess, env: Record<string, string>, continuationKey?: string, bridge = 'none'): void {
+  keep(
+    profile: PiAgentProfile,
+    cwd: string | undefined,
+    sessionId: string,
+    rpc: PiRpcProcess,
+    env: Record<string, string>,
+    continuationKey?: string,
+    bridge = 'none',
+    orchestrationReleaseKey?: () => string
+  ): void {
     if (!rpc.reusable()) {
       void rpc.close().catch(() => undefined)
       return
@@ -353,17 +362,24 @@ export class RotomRpcPool {
       // The same process came back: this turn reused the session, so it stays one generation.
       previous.value.env = env
       previous.value.bridge = bridge
+      if (orchestrationReleaseKey) previous.orchestrationReleaseKey = orchestrationReleaseKey
       void this.registry.settle(previous, { reusable: true })
       return
     }
     if (previous) {
-      // A different process under the same key replaces the old one, which is reported as replaced.
+      // A different process under the same key replaces the old one. If the successor shares
+      // the same orchestration credential, clear the old pointer before releasing so it stays live.
+      const prevKey = previous.orchestrationReleaseKey?.()
+      if (prevKey && orchestrationReleaseKey && prevKey === orchestrationReleaseKey()) {
+        previous.orchestrationReleaseKey = undefined
+      }
       void this.registry.release(key, 'replaced', previous.generation)
     }
     const entry = this.registry.adopt(key, {
       value: { rpc, env, profileId: profile.id, executable: profile.executable, cwd: cwd ?? '', sessionId, bridge },
       sessionId,
-      close: () => rpc.close()
+      close: () => rpc.close(),
+      ...(orchestrationReleaseKey ? { orchestrationReleaseKey } : {})
     })
     void this.registry.settle(entry, { reusable: true })
   }

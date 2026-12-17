@@ -35,7 +35,7 @@ export function createPiAdapter(options: {
   sessions?: {
     onOpened?: (key: string, provider: 'pi', at: number) => void
     onNativeSessionId?: (key: string, nativeSessionId: string) => void
-    onReleased?: (key: string, reason: string, at: number) => void
+    onReleased?: (key: string, reason: string, at: number, generation?: number, orchestrationKey?: string) => void
     /** G5: the kept process ended while it still owed the conversation a background result. */
     onBackgroundLost?: (record: ProviderBackgroundLostRecord) => void
   }
@@ -47,7 +47,8 @@ export function createPiAdapter(options: {
       options.sessions?.onOpened?.(key, 'pi', at)
       options.sessions?.onNativeSessionId?.(key, sessionId)
     },
-    onReleased: (sessionId, reason) => options.sessions?.onReleased?.(`pi:${sessionId}`, reason, Date.now()),
+    onReleased: (sessionId, reason, generation, orchestrationKey) =>
+      options.sessions?.onReleased?.(`pi:${sessionId}`, reason, Date.now(), generation, orchestrationKey),
     onBackgroundLost: (record) => options.sessions?.onBackgroundLost?.(record)
   })
   const profileForContext = async (context: ProviderContext): Promise<PiAgentProfile> => {

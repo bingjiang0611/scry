@@ -42,7 +42,7 @@ interface Harness {
   credential: string
   groups: ReturnType<typeof createToolGroupRegistry>
   registry: ReturnType<typeof createSessionCredentialRegistry>
-  limits: Array<{ kind: string; group?: string; runId?: string }>
+  limits: Array<{ kind: string; reason?: string; group?: string; runId?: string }>
 }
 
 const open: Harness[] = []
@@ -217,8 +217,30 @@ describe('MCP base server', () => {
   })
 
   it('refuses a credential the registry no longer holds even when attribution would accept it', async () => {
-    const { server, credential, registry } = await harness()
+    const { server, credential, registry, limits } = await harness()
     registry.revokeSession('session-a')
     expect((await post(server, request('tools/list'), { credential })).status).toBe(401)
+    expect(limits).toEqual([{ kind: 'unauthorized', reason: 'unknown_credential' }])
+  })
+
+  it('reports expired reason without leaking the credential when an idle token hits 401', async () => {
+    let current = 1_000
+    const registry = createSessionCredentialRegistry({ now: () => current, idleTtlMs: 1_000 })
+    const groups = createToolGroupRegistry()
+    groups.register(historyGroup())
+    const { credential } = registry.issue(scope)
+    const limits: Harness['limits'] = []
+    const server = await startMcpBaseServer({
+      credentials: registry,
+      groups,
+      resolveCaller: () => ({ ok: false, code: 'expired' }),
+      onLimitHit: (hit) => limits.push(hit)
+    })
+    open.push({ server, credential, groups, registry, limits })
+
+    current += 2_000
+    expect((await post(server, request('tools/list'), { credential })).status).toBe(401)
+    expect(limits).toEqual([{ kind: 'unauthorized', reason: 'expired' }])
+    expect(JSON.stringify(limits)).not.toContain(credential)
   })
 })

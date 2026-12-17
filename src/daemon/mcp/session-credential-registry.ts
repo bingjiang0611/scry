@@ -38,8 +38,10 @@ export interface SessionCredentialRecord extends SessionCredentialScope {
 
 export interface SessionCredentialRegistry {
   issue(scope: SessionCredentialScope): { credential: string; generation: number }
-  /** Refreshes `idleSince` on a hit. */
+  /** Refreshes liveness on an active hit; marks expired without deleting so trusted `touch` can revive a live subprocess. */
   resolve(credential: string): SessionCredentialRecord | undefined
+  /** Trusted host turn-start refresh: revives an idle-expired credential still owned by a live session, returning false if revoked/unknown. */
+  touch(credential: string): boolean
   /** The same lookup without refreshing or dropping, so a caller can tell expiry from unknown. */
   peek(credential: string): { record: SessionCredentialRecord; expired: boolean } | undefined
   /**
@@ -60,15 +62,33 @@ export interface SessionCredentialRegistry {
   sweep(now: number): number
 }
 
-/** Idle credentials expire after 30 minutes; every successful resolve refreshes the clock. */
-export const SESSION_CREDENTIAL_IDLE_TTL_MS = 30 * 60_000
+/**
+ * Idle credentials stop authenticating on `/mcp` after 24 hours of inactivity.
+ * Records stay until explicit revocation or sweep so a trusted new turn on a live
+ * subprocess can `touch` and refresh the token it still holds; MCP requests cannot.
+ */
+export const SESSION_CREDENTIAL_IDLE_TTL_MS = 24 * 60 * 60_000
+
+interface AliveMark {
+  wallMs: number
+  monotonicMs: number
+}
 
 interface Entry {
   record: SessionCredentialRecord
   groups: readonly ToolGroupId[]
+  lastAlive: AliveMark
+  /** Set when an MCP request observes the token idle; only trusted `touch` clears it. */
+  expired: boolean
 }
 
 const CREDENTIAL_BYTES = 32
+
+function idleElapsedMs(since: AliveMark, current: AliveMark): number {
+  // The larger reading wins: stepping the wall clock back cannot extend liveness,
+  // and wall time that passes while the host sleeps still counts.
+  return Math.max(current.wallMs - since.wallMs, current.monotonicMs - since.monotonicMs)
+}
 
 function credentialHash(credential: string): string {
   return createHash('sha256').update(credential).digest('hex')
@@ -93,9 +113,13 @@ function assertScope(scope: SessionCredentialScope): readonly ToolGroupId[] {
 
 export function createSessionCredentialRegistry(options: {
   now?: () => number
+  /** Test seam: drive monotonic time separately from wall time. Defaults to `now` when provided, else `process.hrtime.bigint()`. */
+  monotonicNow?: () => number
   idleTtlMs?: number
 } = {}): SessionCredentialRegistry {
-  const now = options.now ?? (() => Date.now())
+  const wallNow = options.now ?? (() => Date.now())
+  const monotonicNow = options.monotonicNow ?? options.now ?? (() => Number(process.hrtime.bigint() / 1_000_000n))
+  const aliveMark = (): AliveMark => ({ wallMs: wallNow(), monotonicMs: monotonicNow() })
   const idleTtlMs = options.idleTtlMs ?? SESSION_CREDENTIAL_IDLE_TTL_MS
   if (!Number.isSafeInteger(idleTtlMs) || idleTtlMs < 1) throw new Error('idleTtlMs must be a positive integer')
 
@@ -111,6 +135,7 @@ export function createSessionCredentialRegistry(options: {
       const credential = randomBytes(CREDENTIAL_BYTES).toString('hex')
       const hash = credentialHash(credential)
       const generation = (generations.get(scopeKey(scope)) ?? 0) + 1
+      const alive = aliveMark()
       generations.set(scopeKey(scope), generation)
       byHash.set(hash, {
         record: {
@@ -122,9 +147,11 @@ export function createSessionCredentialRegistry(options: {
           groups,
           credentialHash: hash,
           generation,
-          idleSince: now()
+          idleSince: alive.wallMs
         },
-        groups
+        groups,
+        lastAlive: alive,
+        expired: false
       })
       return { credential, generation }
     },
@@ -132,22 +159,38 @@ export function createSessionCredentialRegistry(options: {
     resolve(credential) {
       if (typeof credential !== 'string' || credential === '') return undefined
       const entry = byHash.get(credentialHash(credential))
-      if (!entry) return undefined
-      if (now() - entry.record.idleSince >= idleTtlMs) {
-        drop(entry.record.credentialHash)
+      if (!entry || entry.expired) return undefined
+      const alive = aliveMark()
+      if (idleElapsedMs(entry.lastAlive, alive) >= idleTtlMs) {
+        // Keep the record until explicit revocation or sweep so a trusted host turn can
+        // `touch` and revive the token held by a live subprocess; MCP requests cannot.
+        entry.expired = true
         return undefined
       }
-      entry.record.idleSince = now()
+      entry.lastAlive = alive
+      entry.record.idleSince = alive.wallMs
       return { ...entry.record, groups: entry.groups }
+    },
+
+    touch(credential) {
+      if (typeof credential !== 'string' || credential === '') return false
+      const entry = byHash.get(credentialHash(credential))
+      if (!entry) return false
+      const alive = aliveMark()
+      entry.lastAlive = alive
+      entry.record.idleSince = alive.wallMs
+      entry.expired = false
+      return true
     },
 
     peek(credential) {
       if (typeof credential !== 'string' || credential === '') return undefined
       const entry = byHash.get(credentialHash(credential))
       if (!entry) return undefined
+      const alive = aliveMark()
       return {
         record: { ...entry.record, groups: entry.groups },
-        expired: now() - entry.record.idleSince >= idleTtlMs
+        expired: entry.expired || idleElapsedMs(entry.lastAlive, alive) >= idleTtlMs
       }
     },
 
@@ -194,7 +237,7 @@ export function createSessionCredentialRegistry(options: {
     sweep(at) {
       let removed = 0
       for (const [hash, entry] of byHash) {
-        if (at - entry.record.idleSince < idleTtlMs) continue
+        if (!entry.expired && at - entry.record.idleSince < idleTtlMs) continue
         drop(hash)
         removed++
       }

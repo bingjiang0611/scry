@@ -214,3 +214,29 @@ it('never disables idle expiry but keeps explicit release working', async () => 
   expect(closed).toEqual(['a'])
   vi.useRealTimers()
 })
+
+it('reports orchestrationKey on release unless another live session still holds the same key', async () => {
+  const released: Array<{ key: string; orchestrationKey?: string }> = []
+  const registry = new ProviderSessionRegistry<{ name: string }>({
+    provider: 'qoder',
+    now: () => 1_000,
+    lifecycle: {
+      onReleased: (record) => released.push({
+        key: record.key,
+        ...(record.orchestrationKey ? { orchestrationKey: record.orchestrationKey } : {})
+      })
+    }
+  })
+  const sharedKey = () => 'psession:shared'
+  const first = registry.adopt('k1', { value: { name: 'a' }, sessionId: 'a', close: () => {}, orchestrationReleaseKey: sharedKey })
+  const second = registry.adopt('k2', { value: { name: 'b' }, sessionId: 'b', close: () => {}, orchestrationReleaseKey: sharedKey })
+
+  await registry.release('k1', 'idle', first.generation)
+  expect(released).toEqual([{ key: 'k1' }])
+
+  await registry.release('k2', 'idle', second.generation)
+  expect(released).toEqual([
+    { key: 'k1' },
+    { key: 'k2', orchestrationKey: 'psession:shared' }
+  ])
+})

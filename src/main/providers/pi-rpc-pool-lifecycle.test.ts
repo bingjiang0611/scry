@@ -47,4 +47,29 @@ describe('Pi RPC pool reports a session once', () => {
     expect(opened).toEqual(['sess-1', 'sess-1'])
     await pool.dispose()
   })
+
+  it('forwards the live orchestration key on idle release and preserves it when replaced by a successor sharing that key', async () => {
+    vi.useFakeTimers()
+    try {
+      const released: Array<{ sessionId: string; reason: string; orchestrationKey?: string }> = []
+      const pool = new RotomRpcPool({
+        idleMs: 15 * 60_000,
+        onReleased: (sessionId, reason, _generation, orchestrationKey) =>
+          released.push({ sessionId, reason, ...(orchestrationKey ? { orchestrationKey } : {}) })
+      })
+      let currentKey = 'pi\u0000p1\u0000/w\u0000provisional'
+      const releaseKey = () => currentKey
+      pool.keep(profile, '/w', 'sess-1', fakeRpc(), {}, undefined, 'none', releaseKey)
+      // Adoption updates the key before release; replacement with the same credential must not revoke it.
+      currentKey = 'pi\u0000p1\u0000/w\u0000sess-1'
+      pool.keep(profile, '/w', 'sess-1', fakeRpc(), {}, undefined, 'none', releaseKey)
+      expect(released).toEqual([{ sessionId: 'sess-1', reason: 'replaced' }])
+      // Once the live successor itself goes idle, the adopted key is reported so the daemon revokes it.
+      await vi.advanceTimersByTimeAsync(15 * 60_000 + 1)
+      expect(released).toEqual([
+        { sessionId: 'sess-1', reason: 'replaced' },
+        { sessionId: 'sess-1', reason: 'idle', orchestrationKey: 'pi\u0000p1\u0000/w\u0000sess-1' }
+      ])
+    } finally { vi.useRealTimers() }
+  })
 })
