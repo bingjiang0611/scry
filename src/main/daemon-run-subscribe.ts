@@ -22,6 +22,8 @@ export interface SubscribeRuntimeContext {
   onWarn?: (message: string, detail?: unknown) => void
   /** Receives each run's detached terminal delivery so a caller can await it. */
   trackTerminal?: (runId: string, delivery: Promise<void>) => void
+  /** Called after a terminal cursor has delivered its final trace and turnDone. */
+  onTerminalFinalized?: (runId: string) => void
   onSessionBound?: (payload: Record<string, unknown>) => void
   publishStopState?: (state: AgentStopState) => void
   settleRunTrace?: (runId: string) => void
@@ -129,6 +131,7 @@ async function finalizeTerminalCursor(
     cursor.stopped = true
     ctx.wakes.wake(cursor.runId)
     ctx.send('agent:error', refused)
+    ctx.onTerminalFinalized?.(cursor.runId)
     return
   }
   if (admitted) {
@@ -144,6 +147,7 @@ async function finalizeTerminalCursor(
   cursor.lifecycle = lifecycle
   cursor.stopped = true
   ctx.wakes.wake(cursor.runId)
+  ctx.onTerminalFinalized?.(cursor.runId)
 }
 
 /** Reconciles `activeRuns` snapshot rows without dropping run state or duplicating terminal notices. */

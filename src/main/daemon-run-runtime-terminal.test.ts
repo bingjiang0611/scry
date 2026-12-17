@@ -3,7 +3,7 @@ import type { ActiveRun, TraceEvent } from '../shared/trace'
 import { TraceOutputBridge } from './trace-output'
 import { DaemonRunRuntime } from './daemon-run-runtime'
 import { DaemonRunTransport } from './daemon-run-transport'
-import { announceRun, runEvent } from './daemon-run-subscription.fixtures'
+import { announceRun, runEvent, subscribedRun } from './daemon-run-subscription.fixtures'
 
 const RUN = '7b0b4f2c-1c4d-4a3f-9a2e-2f2c1a4b5d6e'
 const event = (text: string): TraceEvent => ({ id: `e-${text}`, ts: '2024-01-01T00:00:00.000Z', runId: RUN, kind: 'model', stage: 'text', text })
@@ -64,5 +64,23 @@ describe('daemon run done follows its subscribed final trace', () => {
     expect(beforeFlush).toEqual([false])
     expect(delivered).toEqual(['one', 'two'])
     expect(runtime.runView(RUN)?.done).toBe(true)
+  })
+
+  it('bounds retained terminal cursors while keeping the most recent runs', async () => {
+    const transport = new DaemonRunTransport(async () => ({ error: 'unknown_op' }))
+    const runtime = new DaemonRunRuntime({ transport, send: () => undefined, onWarn: () => undefined })
+    try {
+      for (let index = 0; index < 12; index++) {
+        const runId = `run-bounded-${index}`
+        await runtime.applyRunHint({ kind: 'run', runId, outputSeq: 0 })
+        await runtime.applySubscribeSnapshot([subscribedRun(runId, { lifecycle: 'settled' })])
+      }
+      expect(runtime.isTracking('run-bounded-0')).toBe(false)
+      for (let index = 4; index < 12; index++) {
+        expect(runtime.isTracking(`run-bounded-${index}`)).toBe(true)
+      }
+    } finally {
+      runtime.dispose()
+    }
   })
 })
