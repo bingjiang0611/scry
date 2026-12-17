@@ -82,6 +82,9 @@ export interface RemoteSessionRef {
 export function isRemoteSessionOutcome(value: unknown): value is NonNullable<RemoteSessionRef['lastRunOutcome']> {
   return value === 'completed' || value === 'failed' || value === 'cancelled' || value === 'interrupted'
 }
+export function normalizeSessionOutcomeValue(value: unknown): unknown {
+  return value === 'settled' ? 'completed' : value
+}
 
 export type DesktopRemoteSessionAction =
   | { kind: 'rename'; title: string }

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { KNOWN_SUBSCRIBE_EVENT_TYPES, parseSubscribeReply } from '../daemon-subscribe-parse'
-import type { RemoteSessionRef } from '../../shared/desktop-remote'
+import { normalizeSessionOutcomeValue, type RemoteSessionRef } from '../../shared/desktop-remote'
 import type {
   SubscribeActiveRunRow, SubscribeEventItem, SubscribeHint, SubscribeKnownCursor, SubscribeReply, SubscribeRequest
 } from '../../shared/orchestration-subscribe'
@@ -19,7 +19,7 @@ function knownOf(reply: SubscribeReply): SubscribeKnownCursor {
 function sessionFromRow(raw: unknown): { key: string; session: RemoteSessionRef; seq: number } {
   if (!record(raw) || !text(raw.sessionKey, 4096) || !Number.isSafeInteger(raw.revSeq)) fail('invalid_subscribe_session')
   const nativeId = record(raw.catalog) ? raw.catalog.nativeSessionId : raw.conversationId ? undefined : raw.sessionKey
-  const outcome = record(raw.lastRunOutcome) ? raw.lastRunOutcome.value : undefined
+  const outcome = record(raw.lastRunOutcome) ? normalizeSessionOutcomeValue(raw.lastRunOutcome.value) : undefined
   const session = validateSession({
     sessionId: raw.sessionKey, providerId: raw.provider ?? 'legacy_unknown', cwd: raw.cwd,
     label: (typeof raw.title === 'string' && raw.title) ||

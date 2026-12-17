@@ -53,6 +53,24 @@ describe('DesktopRemoteClient catalog snapshot', () => {
     } finally { await fixture.client.dispose(); await rm(fixture.directory, { recursive: true, force: true }) }
   })
 
+  it('normalizes the legacy settled session outcome sent by older hosts', async () => {
+    const parked = new Promise<never>(() => {})
+    const fixture = await setup({ subscribeResponse: request => request.known ? parked :
+      statusSnapshot(fixture.host.hostId, { sessions: [{
+        sessionKey: 's1', provider: 'codex', cwd: '/repo', title: 'Settled', ts: 20, pinnedAt: null, archivedAt: null,
+        pendingQuestions: 0, revSeq: 1, lastRunId: 'run-1', lastRunOutcome: { value: 'settled' },
+        catalog: { nativeSessionId: 'native' }
+      }] })
+    })
+    try {
+      const pending = await fixture.client.pair({ label: 'Settled catalog', ssh, invitation: fixture.invitation })
+      const id = pending.connection.id
+      await fixture.client.finishPairing(id)
+      await fixture.client.connect(id)
+      expect((await fixture.client.catalog(id)).sessions).toMatchObject([{ sessionId: 's1', lastRunOutcome: 'completed' }])
+    } finally { await fixture.client.dispose(); await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
   it('rejects selected controls from a legacy host without negotiated capability', async () => {
     const fixture = await setup({ providerDiscovery: false })
     try {

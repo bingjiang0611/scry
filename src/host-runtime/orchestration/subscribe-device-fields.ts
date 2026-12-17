@@ -1,5 +1,6 @@
 import { PROMPT_PREVIEW_MAX_CHARS, type TurnProjectionRow } from './types'
 import type { Evidence } from '../../shared/turn-record-contracts'
+import { isRemoteSessionOutcome, normalizeSessionOutcomeValue } from '../../shared/desktop-remote'
 import type { SessionCatalogMetadata, SubscribeRequest } from '../../shared/orchestration-subscribe'
 
 const DEVICE_FIELDS = [
@@ -24,6 +25,14 @@ export function deviceOutcome(outcome: Evidence<string> | null): unknown {
   if (!outcome) return null
   const { source: _hostEvidence, ...display } = outcome
   return display
+}
+
+export function deviceSessionOutcome(outcome: Evidence<string> | null): unknown {
+  if (!outcome) return null
+  const value = normalizeSessionOutcomeValue(outcome.value)
+  if (!isRemoteSessionOutcome(value)) return null
+  const { source: _hostEvidence, ...display } = outcome
+  return { ...display, value }
 }
 
 export function deviceEventPayload(
