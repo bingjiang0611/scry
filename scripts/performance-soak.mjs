@@ -11,6 +11,8 @@ const requestedCycles = process.env.SCRY_SOAK_CYCLES === undefined ? null : Numb
 const cycleLimit = requestedCycles !== null && Number.isSafeInteger(requestedCycles) && requestedCycles > 0 ? requestedCycles : null
 const durationMs = Math.max(10_000, Number(process.env.SCRY_SOAK_DURATION_MS ?? 60_000))
 const cycleDelayMs = Math.max(25, Number(process.env.SCRY_SOAK_CYCLE_DELAY_MS ?? 250))
+const idleMs = Math.max(0, Number(process.env.SCRY_SOAK_IDLE_MS ?? 0))
+const idleSampleMs = Math.max(1_000, Number(process.env.SCRY_SOAK_IDLE_SAMPLE_MS ?? Math.min(10_000, idleMs || 10_000)))
 // SCRY_SOAK_CYCLES makes short counter runs possible; SCRY_SOAK_LEAK_FIXTURE=1 is sensitivity-only.
 const leakFixture = process.env.SCRY_SOAK_LEAK_FIXTURE === '1'
 const layout = packagedAppLayout(resolve(process.argv[2] || defaultPackagedAppPath()))
@@ -252,6 +254,39 @@ async function main() {
   }
 
   assert.ok(cycles > 0, 'soak completed no cycles')
+  const idleStartedAt = Date.now()
+  let idleSampleCount = 0
+  let idleStartTaskSeconds = null
+  let idleStartHeapBytes = null
+  let idleStartNodes = null
+  let idleStartListeners = null
+  while (idleMs > 0 && Date.now() - idleStartedAt < idleMs) {
+    const remaining = idleMs - (Date.now() - idleStartedAt)
+    await new Promise((resolveWait) => setTimeout(resolveWait, Math.max(1, Math.min(idleSampleMs, remaining))))
+    const [heap, metrics, dom] = await Promise.all([
+      cdp.send('Runtime.getHeapUsage'),
+      cdp.send('Performance.getMetrics'),
+      cdp.send('Memory.getDOMCounters')
+    ])
+    const values = Object.fromEntries((metrics.metrics ?? []).map((entry) => [entry.name, entry.value]))
+    if (idleStartTaskSeconds === null) {
+      idleStartTaskSeconds = values.TaskDuration ?? 0
+      idleStartHeapBytes = heap.usedSize
+      idleStartNodes = dom.nodes
+      idleStartListeners = dom.jsEventListeners
+    }
+    idleSampleCount += 1
+    samples.push({
+      elapsedMs: Date.now() - startedAt,
+      cycles,
+      jsHeapUsedBytes: heap.usedSize,
+      taskDurationSeconds: values.TaskDuration ?? 0,
+      nodes: dom.nodes,
+      documents: dom.documents,
+      listeners: dom.jsEventListeners,
+      mainActiveRuns: 0
+    })
+  }
   assert.ok(samples.length >= 2, 'soak produced too few samples')
   const finalDeletion = await evaluate(`window.scry.deleteSession({ providerId: 'codex', cwd: ${JSON.stringify(canonicalWorkspace)}, externalSessionId: ${JSON.stringify(previousSessionId)} })`)
   assert.equal(finalDeletion?.ok, true, 'soak final session cleanup failed')
@@ -264,7 +299,7 @@ async function main() {
     .map((field) => [field, growthRuns(field)]))
   const cumulativeGrowthCounters = Object.fromEntries(['jsHeapUsedBytes', 'documents', 'nodes', 'listeners', 'mainActiveRuns']
     .map((field) => [field, Math.max(0, Math.round(lastSample[field] - firstSample[field]))]))
-  const workload = `cycles=${cycles};history=two-session-switch;turn=codex-smoke;surface=right-open-close;gc=HeapProfiler.collectGarbage`
+  const workload = `cycles=${cycles};history=two-session-switch;turn=codex-smoke;surface=right-open-close;gc=HeapProfiler.collectGarbage${idleMs > 0 ? `;idleMs=${idleMs}` : ''}`
   const observationMeta = {
     scenario: 'memory.soak',
     layer: 'memory',
@@ -334,6 +369,15 @@ async function main() {
   const report = {
     durationMs: Date.now() - startedAt,
     cycles,
+    idle: idleMs > 0 ? {
+      requestedMs: idleMs,
+      elapsedMs: Date.now() - idleStartedAt,
+      samples: idleSampleCount,
+      taskDurationMs: Math.round((((samples.at(-1)?.taskDurationSeconds ?? 0) - (idleStartTaskSeconds ?? 0)) * 1000) * 10) / 10,
+      heapDeltaBytes: (samples.at(-1)?.jsHeapUsedBytes ?? 0) - (idleStartHeapBytes ?? 0),
+      nodeDelta: (samples.at(-1)?.nodes ?? 0) - (idleStartNodes ?? 0),
+      listenerDelta: (samples.at(-1)?.listeners ?? 0) - (idleStartListeners ?? 0)
+    } : null,
     sampleCount: samples.length,
     heapDeltaBytes,
     heapPlateauBudgetBytes,
@@ -345,7 +389,7 @@ async function main() {
     counterReport: { schema: 1, revision: 'real-app-soak', observations },
     sensitivityControl,
     pathGroups: {
-      exercised: ['navigation', 'history', 'send', 'stream', 'persistence', 'resources-shell'],
+      exercised: [...(idleMs > 0 ? ['idle'] : []), 'navigation', 'history', 'send', 'stream', 'persistence', 'resources-shell'],
       notExercised: ['startup', 'providers', 'compose', 'controls', 'evidence', 'analytics', 'workspace', 'source-control', 'terminal', 'remote'],
       unavailableInOfflineCycle: {
         compose: 'API start is used; native text entry and draft/attachment operations are not represented',

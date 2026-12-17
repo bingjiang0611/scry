@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -109,6 +109,26 @@ interface WorkspaceFileLinkContextValue {
 
 const WorkspaceFileLinkContext = createContext<WorkspaceFileLinkContextValue | null>(null)
 
+const EMPTY_FILE_PATHS: readonly string[] = []
+
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index++) if (left[index] !== right[index]) return false
+  return true
+}
+
+export function reuseWorkspaceFileLinkValue(
+  previous: WorkspaceFileLinkContextValue | null,
+  roots: readonly string[],
+  paths: readonly string[],
+  hasOpen: boolean,
+  open: (target: WorkspaceFileTarget) => void
+): WorkspaceFileLinkContextValue | null {
+  if (!hasOpen) return null
+  if (previous && sameStrings(previous.workspaces, roots) && sameStrings(previous.filePaths, paths)) return previous
+  return { workspaces: roots, filePaths: paths, onOpen: open }
+}
+
 export function WorkspaceFileLinkProvider({
   workspaces,
   filePaths,
@@ -121,11 +141,15 @@ export function WorkspaceFileLinkProvider({
   children: ReactNode
 }) {
   const parent = useContext(WorkspaceFileLinkContext)
-  const value = useMemo<WorkspaceFileLinkContextValue | null>(() => {
-    const roots = [...new Set([...workspaces, ...(parent?.workspaces ?? [])])]
-    const open = onOpen ?? parent?.onOpen
-    return roots.length > 0 && open ? { workspaces: roots, filePaths: filePaths ?? [], onOpen: open } : null
-  }, [onOpen, workspaces, filePaths, parent])
+  const open = onOpen ?? parent?.onOpen
+  const openRef = useRef(open)
+  openRef.current = open
+  const stableOpen = useCallback((target: WorkspaceFileTarget) => openRef.current?.(target), [])
+  const roots = [...new Set([...workspaces, ...(parent?.workspaces ?? [])])]
+  const paths = filePaths ?? EMPTY_FILE_PATHS
+  const previous = useRef<WorkspaceFileLinkContextValue | null>(null)
+  const value = reuseWorkspaceFileLinkValue(previous.current, roots, paths, Boolean(open), stableOpen)
+  previous.current = value
   return <WorkspaceFileLinkContext.Provider value={value}>{children}</WorkspaceFileLinkContext.Provider>
 }
 
@@ -345,6 +369,8 @@ const MarkdownChunk = memo(function MarkdownChunk({
   source: string
   components: Components
   streaming?: boolean
+  // Memo trigger only; link components read the latest context from a ref.
+  linkVersion: WorkspaceFileLinkContextValue | null
 }) {
   const incremental = streaming && /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(source)
   const plugins = useMemo(() => incremental
@@ -399,6 +425,8 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false, r
   const deferredWholeDocument = !streaming && normalizedChildren.length > STREAMING_MARKDOWN_LIGHTWEIGHT_THRESHOLD && progressiveChunks.length === 1
   const progressiveCount = useProgressiveChunkCount(progressiveChunks)
   const workspaceFileLink = useContext(WorkspaceFileLinkContext)
+  const workspaceFileLinkRef = useRef(workspaceFileLink)
+  workspaceFileLinkRef.current = workspaceFileLink
   const revealKey = reveal ? `${reveal.kind}:${reveal.effect}:${reveal.animateFrom}` : ''
   // react-markdown 把这里返回的函数直接当元素类型；每次流式采样重建它们会让 React
   // 整棵子树卸载重挂，所有 stream-word 的淡入从头重播，画面就会一直闪。
@@ -430,6 +458,7 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false, r
   const components = useMemo<Components>(() => ({
     ...createBaseComponents(revealText.prose, revealText.code),
     a: ({ node, href, children: linkChildren, ...props }) => {
+      const workspaceFileLink = workspaceFileLinkRef.current
       const safe = safeExternalHref(href)
       const codeText = linkedCodeText(node)
       const content = codeText == null ? linkChildren : <code>{codeText}</code>
@@ -446,6 +475,7 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false, r
       </WorkspaceFileAction>
     },
     code: ({ node, children: codeChildren, className, ...props }) => {
+      const workspaceFileLink = workspaceFileLinkRef.current
       const rendered = revealText.code(codeChildren, node)
       const reference = String(codeChildren)
       // Markdown adds one terminal newline to block code. Do not copy that synthetic
@@ -477,7 +507,7 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false, r
         </WorkspaceFileAction>
       )
     }
-  }), [workspaceFileLink, revealText])
+  }), [revealText])
   if (lightweight) {
     // Parsing an ever-growing large GFM document can monopolize the renderer for hundreds of
     // milliseconds per sample. Preserve every character in a cheap, selectable live view.
@@ -488,7 +518,7 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false, r
     return (
       <>
         {progressiveChunks.slice(0, progressiveCount).map((source, index) => (
-          <MarkdownChunk key={`${index}:${source.length}`} source={source} components={components} />
+          <MarkdownChunk key={`${index}:${source.length}`} source={source} components={components} linkVersion={workspaceFileLink} />
         ))}
         {remaining ? <pre className="md-streaming-plain" aria-label="等待格式化的完整文本">{remaining}</pre> : null}
       </>
@@ -502,7 +532,7 @@ const MarkdownImpl = memo(function MarkdownImpl({ children, streaming = false, r
       </>
     )
   }
-  return <MarkdownChunk source={normalizedChildren} components={components} streaming={streaming} />
+  return <MarkdownChunk source={normalizedChildren} components={components} streaming={streaming} linkVersion={workspaceFileLink} />
 })
 
 export default MarkdownImpl

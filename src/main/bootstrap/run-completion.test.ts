@@ -82,7 +82,11 @@ describe('terminal catalog publication', () => {
     await handleRunCompletion({ externalSessionId: 'native-1', status }, current.ctx)
     const terminal = samples.filter(sample => sample.name === 'agent.terminal_finalize')
     expect(terminal).toHaveLength(1)
-    expect(terminal[0].checkpoints.map(point => point.stage)).toEqual([
+    expect(terminal[0].checkpoints.map(point => point.stage)).toEqual(status === 'interrupted' ? [
+      'provider_terminal', 'llm_performance_settled', 'attachment_owner_settled',
+      'live_ingestion_idle', 'terminal_progress_settled',
+      'turn_diff_joined', 'diff_complete', 'archive_committed', 'database_projected', 'renderer_terminal', 'catalog_settled'
+    ] : [
       'provider_terminal', 'llm_performance_settled', 'attachment_owner_settled',
       'catalog_settled', 'live_ingestion_idle', 'terminal_progress_settled',
       'turn_diff_joined', 'diff_complete', 'archive_committed', 'database_projected', 'renderer_terminal'

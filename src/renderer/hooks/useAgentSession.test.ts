@@ -232,6 +232,7 @@ describe('useAgentSession state reducers', () => {
     expect(turns).toEqual([
       {
         runId: 'archived-run',
+        ordinal: 1,
         providerTurnId: 'provider-turn-archived',
         forkTurnId: 'fork-turn-archived',
         userText: 'hello',

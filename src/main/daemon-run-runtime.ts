@@ -2,6 +2,7 @@ import { admissionPhase, DaemonRunRefusedError, DEFAULT_ADMIT_BUDGET_MS } from '
 import { planDelivery } from './daemon-run-delivery'
 import { PerformanceTrace } from './performance-timing'
 import { TraceOutputBridge } from './trace-output'
+import { TERMINAL_RUN_LIFECYCLE_NAMES } from '../shared/orchestration-subscribe'
 import type { AgentQuestionRequest, AgentQuestionResponse, AgentStopState } from '../shared/runtime'
 import type { ActiveRun, TraceEvent } from '../shared/trace'
 import type { DesktopRemoteContext } from '../shared/desktop-remote'
@@ -47,6 +48,11 @@ export interface DaemonRunRuntimeDeps {
   runTraces?: Pick<RunTraceRouter, 'route' | 'settle'> & Partial<Pick<RunTraceRouter, 'publishStopState'>> & NonNullable<QuestionSinks['subscription']>
 }
 
+const TERMINAL_LIFECYCLES: ReadonlySet<string> = new Set(TERMINAL_RUN_LIFECYCLE_NAMES)
+// Keep the most recent finished runs addressable for focusedRunSnapshot, but do not
+// retain every run's full trace for the lifetime of the window.
+const MAX_RETAINED_TERMINAL_CURSORS = 8
+
 export class DaemonRunRuntime {
   readonly #deps: DaemonRunRuntimeDeps
   readonly #runs = new Map<string, RunCursor>()
@@ -67,6 +73,7 @@ export class DaemonRunRuntime {
         void delivery.finally(() => { if (this.#terminal.get(id) === delivery) this.#terminal.delete(id) })
       },
       onSessionBound: (payload) => this.#onSessionBound?.(payload),
+      onTerminalFinalized: () => this.#pruneTerminalCursors(),
       publishStopState: (state: AgentStopState) => this.#deps.runTraces?.publishStopState?.(state),
       settleRunTrace: (id) => this.#deps.runTraces?.settle(id), flushBridge: () => this.#bridge.flushAll(),
       scheduleTraceRead: (id, opts) => this.#readTraceSerialized(id, opts), syncQuestions: (cursor, questions) => this.#publishQuestions(cursor, questions),
@@ -90,8 +97,24 @@ export class DaemonRunRuntime {
       transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor),
       flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
     }))
-    this.#locks.set(runId, next.then(() => undefined, () => undefined))
+    const settled = next.then(() => undefined, () => undefined)
+    this.#locks.set(runId, settled)
+    void settled.finally(() => { if (this.#locks.get(runId) === settled) this.#locks.delete(runId) })
     return next
+  }
+
+  #pruneTerminalCursors(): void {
+    const terminal = [...this.#runs.values()].filter((cursor) =>
+      cursor.settledNotified === true && TERMINAL_LIFECYCLES.has(cursor.lifecycle ?? ''))
+    let excess = terminal.length - MAX_RETAINED_TERMINAL_CURSORS
+    if (excess <= 0) return
+    for (const [key, cursor] of this.#runs) {
+      if (excess <= 0) break
+      if (cursor.settledNotified === true && TERMINAL_LIFECYCLES.has(cursor.lifecycle ?? '')) {
+        this.#runs.delete(key)
+        excess--
+      }
+    }
   }
 
   constructor(deps: DaemonRunRuntimeDeps) {

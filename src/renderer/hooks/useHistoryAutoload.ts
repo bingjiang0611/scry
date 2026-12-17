@@ -25,10 +25,15 @@ function contentTopOf(el: HTMLElement, node: Element): number {
 
 function firstVisibleTurn(el: HTMLElement): Element | null {
   const edge = el.getBoundingClientRect().top
-  for (const node of el.querySelectorAll('[data-run-id]')) {
-    if (node.getBoundingClientRect().bottom > edge + 1) return node
+  const nodes = el.querySelectorAll('[data-run-id]')
+  let low = 0
+  let high = nodes.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (nodes[mid].getBoundingClientRect().bottom > edge + 1) high = mid
+    else low = mid + 1
   }
-  return null
+  return nodes[low] ?? null
 }
 
 /**

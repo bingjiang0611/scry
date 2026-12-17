@@ -288,6 +288,7 @@ export const parsedSessionTurns = (sessionId: string, parsed: ParsedTurn[], inde
   parsed.map((turn, index) => {
     const restored: Turn = {
       runId: turn.runId ?? `${sessionId}-${indexOffset + index}`,
+      ordinal: indexOffset + index + 1,
       providerTurnId: turn.providerTurnId,
       forkTurnId: turn.forkTurnId,
       userText: turn.userText,

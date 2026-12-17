@@ -22,6 +22,7 @@ import { RightSurfacePanel } from './components/RightSurfacePanel'
 import { SideChatHistoryDialog } from './components/SideChatHistoryDialog'
 import { SideChatSurface } from './components/SideChatSurface'
 import { useArtifacts } from './hooks/useArtifacts'
+import { useEventCallback } from './hooks/useEventCallback'
 import { ARTIFACT_COPY } from './constants/artifact-copy'
 import { updateComposerDraft } from './composer-drafts'
 import { focusComposerUnlessFocusMoved } from './composer-focus'
@@ -63,6 +64,8 @@ export function AppShell(props: AppShellProps) {
     setRemoteWorkspaceDirty, toggleOverviewPanel, openRemoteLocation, openMachines, setShowSkills, setShowMcp,
     draftKey, questionKindsByRun
   } = props
+  const retryProjects = useEventCallback(() => { void loadProjects() })
+  const chooseFolder = useEventCallback(() => { void workspace.chooseFolder() })
   // Measured narrow layout and the side-chat tabs of this session. No child transcript
   // is read and no per-child IPC is issued here.
   const workbench = useRightWorkbench({
@@ -138,7 +141,7 @@ export function AppShell(props: AppShellProps) {
         backgroundNotices={backgroundNotices.notices} onOpenBackgroundNotice={backgroundNotices.open} onDismissBackgroundNotice={backgroundNotices.dismiss}
         backgroundWorkByRun={backgroundWorkByRun} archiveUndo={archiveUndo} sessionSaves={sessionSaves}
         catalogHealth={catalogHealth} catalogHealthError={catalogHealthError} projectsError={projectsError} projectsLoading={!workspace.hydrated}
-        onRetryProjects={() => { void loadProjects() }} onChooseFolder={() => { void workspace.chooseFolder() }} />
+        onRetryProjects={retryProjects} onChooseFolder={chooseFolder} />
       <PaneSplitter className="sidebar-resizer" label="调整左侧栏宽度" controls="sidebar-pane" min={sidebarMin} max={sidebarMax}
         value={sidebarPane.width} collapsed={sidebarPane.collapsed} active={sidebarPane.resizing} onPointerDown={sidebarPane.startResize} onKeyDown={sidebarPane.onKeyDown} />
       <div className="main-area has-main-content" id="main-pane" aria-hidden={shellPanelMaximized || undefined} {...(shellPanelMaximized ? { inert: '' } : {})}>
