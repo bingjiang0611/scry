@@ -44,9 +44,5 @@ export const MACHINES_COPY = {
   targetFailed: (detail: string) => `读取资源失败：${detail}`,
   targetFailedDetail: '显示的仍是上次成功读取的数据；可以重试。',
   targetRetry: '重试',
-  sectionEmptyTargets: '还没有执行目标',
-  settingsMigrated: '连接与设备已移到侧栏「机器」。执行目标、已配对的设备、允许其他设备连接本机，都在那里管理。',
-  settingsOpenMachines: '打开「机器」',
-  settingsHint: '这一页保留一个版本作为指引，之后会从设置里移除。',
-  settingsMigratedTag: '已迁移'
+  sectionEmptyTargets: '还没有执行目标'
 } as const
