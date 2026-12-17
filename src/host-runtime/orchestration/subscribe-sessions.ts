@@ -1,6 +1,6 @@
 import type { SubscribeSessionRow, SubscribeSnapshot } from '../../shared/orchestration-subscribe'
 import type { EventSink } from './event-sink'
-import { deviceOutcome, visibleCatalog } from './subscribe-device-fields'
+import { deviceSessionOutcome, visibleCatalog } from './subscribe-device-fields'
 import { mapSessionRow } from './projection-mappers'
 import type { SessionProjectionRow } from './types'
 
@@ -21,7 +21,7 @@ export function projectSubscribeSession(
     pinnedAt: mapped.pinnedAt,
     archivedAt: mapped.archivedAt,
     lastRunId: mapped.lastRunId,
-    lastRunOutcome: scope === 'remote' ? deviceOutcome(mapped.lastRunOutcome) : mapped.lastRunOutcome,
+    lastRunOutcome: scope === 'remote' ? deviceSessionOutcome(mapped.lastRunOutcome) : mapped.lastRunOutcome,
     activeRunId: mapped.activeRunId,
     pendingQuestions: mapped.pendingQuestions,
     ...(pending?.has(mapped.sessionKey) ? { needsDesktopApproval: true } : {}),
