@@ -246,3 +246,32 @@ L2 A/B（`session-switch-draft-bench --scenario longterm`，负载 6.8–7.6）�
 - 停止（loadavg 4.26）：settled 中位 116 ms、最差 178 ms（9 个可信停止样本，最差样本 DOM mutations 4666）；中位达标，但最差样本仍高于 150 ms 第一阶段目标。
 
 另尝试把 `ConversationView` 内的 `fork` 包装成 `useEventCallback` 以稳定 `onForkTurn` 身份；typecheck 通过，但在 loadavg 5.5–6.0 的 A/B 中 stop 与 longterm 均无稳定收益（longterm base 415/185、374/158 vs stable 397/162、393/185），源码已恢复并重建。
+
+### 第 15 轮：真实 8 小时连续 soak 与主进程堆泄漏修复（2026-12-17）
+
+以 `SCRY_SOAK_DURATION_MS=28800000 SCRY_SOAK_CYCLE_DELAY_MS=1000 node scripts/performance-soak.mjs` 跑真实 8 小时（exit 0，durationMs 28,803,026）：
+
+- 19,717 cycles / 19,717 samples。Renderer 侧 nodes 362、listeners 204→203、documents 1、heap 7.97→16.72 MB，全期 `heapDeltaBytes` −7,443,396（未增长），`mainActiveRuns` 全程 0；`performanceDroppedRecords=34517`、`performanceRecordingFailed=0`。
+- `latencySummary`：`startToTerminalMs` p50 497.1 / p95 877.4 / max 1376 ms；`historyLoadMs` p50 4.7 / p95 133 / max 217.3 ms；`cycleMs` p50 669.4 / p95 1006.6 / max 1745.4 ms。Renderer 57 slow frames、61 long tasks（累计 4,257 ms，最长 179 ms，maxFrameGap 183.6 ms）。
+- 但主进程出现单调增长：main `heapUsedBytes` 2h 87.7 MB → 4h 170.3 MB → 6h 240.5 MB → 结束 301.4 MB；main RSS 181.8 → 228.6 → 279.7 → 321.6 MB；最终 heapTotal 317.9 MB。daemon RSS 208.6 MB。
+- 结论：8h 连续曲线未满足「无明显退化」。主进程增长不是 renderer 泄漏。
+
+#### 根因与修复
+
+主进程堆快照（`kill -USR1` 打开 inspector 后经 CDP `HeapProfiler.takeHeapSnapshot` 落盘）的强引用路径显示：已结束 run 的 trace 事件被 `DaemonRunRuntime.#runs` Map 持有，经 `cursor.latest.items` / `cursor.pushed` 保留整批事件对象；`#locks` 也只增不减。每次 start 产生一个游标，8 小时 19,717 次 run 全部留在内存。
+
+修复（`a4be1a3e2`）：终端游标完成最终 trace 和 `agent:turnDone` 回调后裁剪，最多保留最近 8 个，供 `focusedRunSnapshot` 查询刚结束的 run；`#locks` 在当前 promise 仍是该 run 的表项时删除。新增回归测试覆盖 12 个已完成 run 只保留最近 8 个。
+
+#### 修复前后真实 app 对照（120 秒高频 cycle，打包产物）
+
+`SCRY_SOAK_DURATION_MS=120000 SCRY_SOAK_CYCLE_DELAY_MS=25`，分别在约 60 秒窗口取两份主进程堆快照：
+
+| 指标 | 修复前（420 cycles） | 修复后（407 cycles） |
+|---|---:|---:|
+| 主进程堆节点数变化 | +36,312（226,838→263,150） | −17,076（224,806→207,730） |
+| 堆节点 self bytes 变化 | +2,528,468 B | −155,052 B |
+| 结束时 main heapUsed | 31,611,096 B | 20,296,716 B |
+| 结束时 main RSS | 207,847,424 B | 170,868,736 B |
+| performanceRecordingFailed | 0 | 0 |
+
+本轮只证明该高频循环下的主进程堆不再随 run 数增长；完整 8 小时重新验证未执行，不能据此宣称 8h 已达标。其他第 15 轮场景（多模型并行、反复开关会话、网络中断恢复、休眠唤醒）仍未执行。
