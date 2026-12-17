@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "mode": "observe",
+  "default_tier": "medium",
+  "tiers": {
+    "low": {
+      "human_approvals": 0
+    },
+    "medium": {
+      "human_approvals": 1
+    },
+    "high": {
+      "human_approvals": 2
+    }
+  },
+  "rules": [
+    {
+      "id": "governance-hooks-ci",
+      "paths": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "REVIEW.md",
+        ".agents/**",
+        ".github/**",
+        ".githooks/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "规则、钩子与 CI 可改变执行权限和评审门禁，任一命中均需高风险审查。"
+    },
+    {
+      "id": "desktop-privileged-boundary",
+      "paths": [
+        "src/main/**",
+        "src/preload/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "主进程与预加载桥接掌握宿主资源访问和 Renderer 隔离边界，错误可能扩大本机权限。"
+    },
+    {
+      "id": "daemon-host-runtime",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "守护进程与宿主运行时负责执行授权、会话持久化及运行控制，错误可能导致越权或数据丢失。"
+    },
+    {
+      "id": "small-docs-only",
+      "paths": [
+        "docs/**",
+        "*.md",
+        "**/*.md"
+      ],
+      "tier": "low",
+      "all_files_must_match": true,
+      "max_lines": 200,
+      "max_files": 8,
+      "reason": "仅限小规模文档改动，直接影响运行行为的风险较低，命中治理规则时优先按高风险处理。"
+    }
+  ],
+  "classifier": {
+    "enabled": false,
+    "system_context": "",
+    "allow_downgrade_to_low": false
+  }
+}
