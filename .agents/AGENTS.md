@@ -81,3 +81,4 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 ## 提交前自审
 
 - 提交前必须先用 review-kit-quick 自审
+- 开 PR 或往 PR 推送新提交后，按 review-kit-quick 的“跟进 PR 审查”一步等 review-kit 的审查评论，处理每条发现并在 PR 回复标注
