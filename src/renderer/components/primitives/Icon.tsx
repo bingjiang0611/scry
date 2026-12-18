@@ -95,6 +95,12 @@ const PATHS = {
       <path d="M7.5 10.5V7.6a4.5 4.5 0 0 1 9 0v2.9" />
     </>
   ),
+  unlock: (
+    <>
+      <rect x="4" y="10.5" width="16" height="10.5" rx="2" />
+      <path d="M7.5 10.5V7.6a4.5 4.5 0 0 1 8.4-2.2" />
+    </>
+  ),
   square: <rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none" />,
   image: (
     <>

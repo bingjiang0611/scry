@@ -1,15 +1,17 @@
 .workspace-composer-context {
-  margin: -1px 12px 0;
-  padding: 2px 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px auto 0;
+  padding: 4px 8px;
   min-width: 0;
   border: 1px solid var(--border3);
-  border-top: 0;
-  border-radius: 0 0 var(--r-md) var(--r-md);
+  border-radius: var(--r-pill);
+  corner-shape: round;
   color: var(--muted);
   background: var(--surface-faint);
   font-size: var(--text-sm);
 }
-.workspace-context-strip { display: flex; justify-content: space-between; gap: 12px; }
+.workspace-context-strip { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .workspace-context-strip button:not(:where(.btn, .icon-button, [role='tab'], .segmented > button)) {
   display: inline-flex;
   align-items: center;

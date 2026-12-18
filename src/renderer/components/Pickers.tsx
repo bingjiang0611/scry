@@ -33,7 +33,7 @@ export function RunControlSelect({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const optionListRef = useRef<HTMLDivElement | null>(null)
   const popoverId = useId()
-  const selectedIcon = value === 'full_access' ? 'alert' : value === 'auto_review' ? 'settings' : 'lock'
+  const selectedIcon = value === 'full_access' ? 'unlock' : value === 'auto_review' ? 'settings' : 'lock'
   const singleAvailableOption = options.filter((option) => !option.disabled).length === 1
   const displayedOptions = singleAvailableOption ? options.filter((option) => !option.disabled) : options
 
@@ -122,7 +122,7 @@ export function RunControlSelect({
             {singleAvailableOption ? '当前 Agent 仅支持此权限模式' : '如何批准 Agent 操作？'}
           </div>
           {displayedOptions.map((option) => {
-            const optionIcon = option.value === 'full_access' ? 'alert' : option.value === 'auto_review' ? 'settings' : 'lock'
+            const optionIcon = option.value === 'full_access' ? 'unlock' : option.value === 'auto_review' ? 'settings' : 'lock'
             const isSelected = option.value === value
             return (
               <button

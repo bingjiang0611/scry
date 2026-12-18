@@ -3,6 +3,7 @@ import type { ChatViewProps } from './types'
 import type { RemoteQueuedPrompt } from '../../remote-prompt-queue'
 import { Icon } from '../primitives/Icon'
 import { EmptyState } from '../primitives/EmptyState'
+import { WorkdirPicker } from '../WorkdirPicker'
 import { QueueList } from './QueueList'
 import { HostQueuePanel } from './HostQueuePanel'
 import { RestartNoteRow } from './RestartNoteRow'
@@ -43,7 +44,7 @@ export function Composer({
   const showWorkdirPicker = !cwd || (turns.length === 0 && !workspaceSetupActive && (!agentLocked || resettingNewConversation) && !busy && !submitting && (!sessionOwnerLoading || resettingNewConversation) && !sessionEvidenceGap)
   const slashMatches = filterSlashCommands(input, slashCmds)
   const slashMenuRef = useRef<HTMLDivElement>(null)
-  const [composerMenu, setComposerMenu] = useState<'workdir' | 'agent' | 'modelEffort' | null>(null)
+  const [composerMenu, setComposerMenu] = useState<'workdir' | 'agent' | 'modelEffort' | 'plus' | null>(null)
   const promptHistory = useMemo(() => composerPromptHistory(turns, queuedPrompts), [turns, queuedPrompts])
   // D1: the Mac App edits an entry of the host's queue; the desktop-remote surface edits its own
   // outbox entry. Only one of the two exists on a given surface, so the hint names the right one.
@@ -136,6 +137,25 @@ export function Composer({
 
   return (
       <div className="composer runtime-composer" data-overlay-band="bottom">
+        {showWorkdirPicker && (
+          <div className="composer-context" role="group" aria-label="会话上下文">
+            {renderLocationPicker ? renderLocationPicker({
+              open: composerMenu === 'workdir',
+              onOpenChange: (open) => setComposerMenu(open ? 'workdir' : null)
+            }) : (
+              <WorkdirPicker
+                cwd={cwd}
+                recent={recent}
+                onChoose={onChooseFolder}
+                onUnbind={onUnbindProject}
+                onPick={onPickRecent}
+                onRemove={onRemoveRecent}
+                open={composerMenu === 'workdir'}
+                onOpenChange={(open) => setComposerMenu(open ? 'workdir' : null)}
+              />
+            )}
+          </div>
+        )}
         <div className="composer-shell evidence-composer-shell">
         {slashOpen && (
           <div className="slash-menu" ref={slashMenuRef}>
@@ -178,15 +198,13 @@ export function Composer({
         <QueueList prompts={queuedPrompts} editingMessageId={editingQueuedId} movedMessageId={movedQueuedId}
           onEdit={onEditQueuedPrompt} onCancelEdit={onCancelQueuedPromptEdit} onRemove={onRemoveQueuedPrompt} />
         <ComposerInput
-          textareaRef={textareaRef} composerMenu={composerMenu} setComposerMenu={setComposerMenu}
-          input={input} draftAttachments={draftAttachments} cwd={cwd} recent={recent}
-          onChooseFolder={onChooseFolder} onUnbindProject={onUnbindProject} onPickRecent={onPickRecent}
-          onRemoveRecent={onRemoveRecent} renderLocationPicker={renderLocationPicker}
+          textareaRef={textareaRef}
+          input={input} draftAttachments={draftAttachments}
           composerNotice={composerNotice} busy={busy} traceHealth={traceHealth} onStop={onStop}
           onCancelQueuedPromptEdit={onCancelQueuedRunEdit ?? onCancelQueuedPromptEdit} onInput={onInput}
           onPasteImages={onPasteImages} onPasteClipboardImage={onPasteClipboardImage}
           onRemoveDraftAttachment={onRemoveDraftAttachment} onRetryDetection={onRetryDetection}
-          detectionRetrying={detectionRetrying} showWorkdirPicker={showWorkdirPicker}
+          detectionRetrying={detectionRetrying}
           sendBlockedReason={sendBlockedReason} composerStatus={composerStatus} composerError={composerError}
           detectionIssue={detectionIssue} sessionLoading={sessionOwnerLoading}
           stopStatus={stopStatus} backgroundStatus={backgroundStatus} extensionUi={extensionUi}
@@ -210,6 +228,9 @@ export function Composer({
           input={input} draftAttachments={draftAttachments} sendBlockedReason={sendBlockedReason}
           sendActionLabel={sendActionLabel} queueing={queueing} resetPromptHistory={resetPromptHistory}
           onSend={onSend} runControlCatalog={runControlCatalog}
+          compactPermission={!showWorkdirPicker}
+          textareaRef={textareaRef} onInput={onInput}
+          onPasteImages={onPasteImages} onPasteClipboardImage={onPasteClipboardImage}
         />
         </div>
         {workspaceContext}

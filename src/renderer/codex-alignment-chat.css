@@ -143,11 +143,11 @@
 }
 
 .runtime-composer .evidence-composer-shell {
-  padding: 8px 12px 8px;
+  padding: 12px 12px 8px 16px;
   overflow: visible;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  background: var(--panel);
+  background: var(--panel2);
   box-shadow: var(--shadow-composer);
 }
 
@@ -158,38 +158,43 @@
 
 .composer-context {
   min-width: 0;
-  min-height: 48px;
+  min-height: 32px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin: -8px -12px 4px;
-  padding: 4px 16px;
-  border-bottom: 1px solid var(--border3);
-  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0 4px;
+  border-bottom: 0;
+  border-radius: 0;
   background: transparent;
 }
 
 .composer-context .wdpick {
   min-width: 0;
-  max-width: min(280px, 70%);
+  max-width: min(320px, 75%);
 }
 
 .composer-context .wdbtn {
   width: auto;
   max-width: 100%;
-  min-height: 38px;
-  padding: 0 16px;
+  min-height: 32px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--r-md);
-  background: var(--surface-muted);
-  color: var(--fg);
-  font-size: var(--text-md);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--dim);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
 }
 
 .composer-context .wdbtn:hover {
   border-color: transparent;
-  background: var(--surface-strong);
+  background: var(--surface-hover);
   color: var(--fg);
+}
+
+.composer-context .wdbtn .chev {
+  display: none;
 }
 
 .composer-context .workdir-label {
@@ -215,21 +220,145 @@
   align-items: center;
 }
 
+.runtime-composer .composer-plus-wrap {
+  position: relative;
+  flex: none;
+}
+
+.runtime-composer .composer-file-input {
+  display: none;
+}
+
+.runtime-composer .composer-plus-trigger {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color var(--duration-hover) var(--ease-out), background-color var(--duration-hover) var(--ease-out);
+}
+
+.runtime-composer .composer-plus-trigger:hover:not(:disabled),
+.runtime-composer .composer-plus-trigger:focus-visible,
+.runtime-composer .composer-plus-trigger[aria-expanded='true'] {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.runtime-composer .composer-plus-trigger:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.runtime-composer .composer-plus-trigger .ico {
+  width: 18px;
+  height: 18px;
+}
+
+.runtime-composer .composer-plus-menu {
+  position: absolute;
+  z-index: var(--layer-dropdown);
+  left: 0;
+  bottom: calc(100% + 8px);
+  min-width: 200px;
+  padding: 8px;
+  border: 1px solid var(--border2);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
+  box-shadow: var(--shadow-pop);
+  backdrop-filter: blur(18px);
+  display: grid;
+  gap: 4px;
+}
+
+.runtime-composer .composer-plus-item {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.runtime-composer .composer-plus-item:hover,
+.runtime-composer .composer-plus-item:focus-visible {
+  background: var(--surface-strong);
+}
+
+.runtime-composer .composer-plus-item .ico {
+  width: 16px;
+  height: 16px;
+  color: var(--dim2);
+}
+
 .runtime-composer .composer-controls {
   min-width: 0;
   overflow: visible;
 }
 
+.runtime-composer .composer-bottom[data-compact-permission='true'] .composer-controls {
+  order: 2;
+}
+
+.runtime-composer .composer-bottom[data-compact-permission='true'] .composer-action-controls {
+  order: 1;
+}
+
+.runtime-composer .composer-bottom[data-compact-permission='true'] .composer-controls .rc-value,
+.runtime-composer .composer-bottom[data-compact-permission='true'] .composer-controls .chev {
+  display: none;
+}
+
+.runtime-composer .composer-bottom[data-compact-permission='true'] .permission-mode-trigger {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  corner-shape: round;
+}
+
+.runtime-composer .composer-bottom[data-compact-permission='true'] .permission-mode-popover {
+  left: auto;
+  right: 0;
+  transform-origin: bottom right;
+}
+
 .runtime-composer .run-control-select {
   color: var(--dim);
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
+}
+
+.runtime-composer .run-control-select .rc-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.runtime-composer .run-control-select .chev,
+.runtime-composer .model-effort-trigger .chev,
+.runtime-composer .composer-action-controls .clibtn .chev {
+  display: none;
 }
 
 .runtime-composer .permission-mode-trigger:hover,
 .runtime-composer .permission-mode-trigger:focus-visible,
 .runtime-composer .run-control-select:has(.permission-mode-trigger[aria-expanded='true']) .permission-mode-trigger {
   border-color: transparent;
-  background: var(--surface-strong);
+  background: var(--surface-hover);
   color: var(--fg);
 }
 
