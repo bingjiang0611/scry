@@ -79,9 +79,3 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 ## 代码风格
 
 修改代码前加载 [代码合同](../docs/agent/change-checklists.md#代码合同)。本次明确请求覆盖一般流程与偏好；仅当冲突会引入未授权的数据损失、外部写入、费用或权限变化时，说明影响并询问缺少的决定。
-
-<!-- review-kit:pre-commit-self-review -->
-## 提交前自审
-
-- 提交前必须先用 review-kit-quick 自审
-- 开 PR 或往 PR 推送新提交后，按 review-kit-quick 的“跟进 PR 审查”一步等 review-kit 的审查评论，处理每条发现并在 PR 回复标注
