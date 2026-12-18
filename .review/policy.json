@@ -15,7 +15,7 @@
   },
   "rules": [
     {
-      "id": "governance-hooks-ci",
+      "id": "governance-and-ci",
       "paths": [
         "AGENTS.md",
         "CLAUDE.md",
@@ -28,10 +28,10 @@
       "all_files_must_match": false,
       "max_lines": null,
       "max_files": null,
-      "reason": "规则、钩子与 CI 可改变执行权限和评审门禁，任一命中均需高风险审查。"
+      "reason": "规则、钩子和 CI 改动可改变评审约束、执行权限及合并门禁，须重点审核。"
     },
     {
-      "id": "desktop-privileged-boundary",
+      "id": "desktop-privilege-boundary",
       "paths": [
         "src/main/**",
         "src/preload/**"
@@ -40,10 +40,10 @@
       "all_files_must_match": false,
       "max_lines": null,
       "max_files": null,
-      "reason": "主进程与预加载桥接掌握宿主资源访问和 Renderer 隔离边界，错误可能扩大本机权限。"
+      "reason": "主进程和预加载桥接直接控制宿主资源访问，校验缺失可能使 Renderer 获得越权能力。"
     },
     {
-      "id": "daemon-host-runtime",
+      "id": "daemon-runtime-authority",
       "paths": [
         "src/daemon/**",
         "src/host-runtime/**"
@@ -52,7 +52,7 @@
       "all_files_must_match": false,
       "max_lines": null,
       "max_files": null,
-      "reason": "守护进程与宿主运行时负责执行授权、会话持久化及运行控制，错误可能导致越权或数据丢失。"
+      "reason": "守护进程和宿主运行时负责会话归属、执行授权及运行控制，错误可能跨会话影响用户数据与进程。"
     },
     {
       "id": "small-docs-only",
@@ -65,7 +65,7 @@
       "all_files_must_match": true,
       "max_lines": 200,
       "max_files": 8,
-      "reason": "仅限小规模文档改动，直接影响运行行为的风险较低，命中治理规则时优先按高风险处理。"
+      "reason": "仅涉及小范围文档且未命中高风险规则时，通常不改变运行行为，适合低风险评审。"
     }
   ],
   "classifier": {
