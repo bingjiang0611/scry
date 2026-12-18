@@ -268,42 +268,6 @@
   left: 0;
   bottom: calc(100% + 8px);
   min-width: 200px;
-  padding: 8px;
-  border: 1px solid var(--border2);
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--panel) 97%, transparent);
-  box-shadow: var(--shadow-pop);
-  backdrop-filter: blur(18px);
-  display: grid;
-  gap: 4px;
-}
-
-.runtime-composer .composer-plus-item {
-  width: 100%;
-  min-height: 36px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--fg);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.runtime-composer .composer-plus-item:hover,
-.runtime-composer .composer-plus-item:focus-visible {
-  background: var(--surface-strong);
-}
-
-.runtime-composer .composer-plus-item .ico {
-  width: 16px;
-  height: 16px;
-  color: var(--dim2);
 }
 
 .runtime-composer .composer-controls {

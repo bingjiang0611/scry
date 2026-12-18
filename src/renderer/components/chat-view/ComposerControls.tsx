@@ -5,9 +5,11 @@ import type { ChatViewProps } from './types'
 import { CliPicker } from '../CliPicker'
 import { ModelEffortPicker, RunControlSelect } from '../Pickers'
 import { Icon } from '../primitives/Icon'
+import { Menu, MenuItem } from '../primitives/Menu'
 import { LOADING_COPY } from '../../constants/copy'
 import type { ModelPickerOption } from '../model-picker-options'
 import type { RunControlSelectOption } from '../picker-state'
+import { slashCommandInsertion } from './composer-utils'
 
 type ComposerControlsProps = Pick<ChatViewProps,
   'agents'
@@ -98,6 +100,7 @@ export function ComposerControls({
   const plusTriggerRef = useRef<HTMLButtonElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const plusMenuId = useId()
+  const slashInsertion = slashCommandInsertion(input)
 
   useEffect(() => {
     if (!plusOpen) return
@@ -152,38 +155,34 @@ export function ComposerControls({
           <Icon name="plus" />
         </button>
         {plusOpen && (
-          <div id={plusMenuId} className="composer-plus-menu" role="menu" aria-label="添加附件或命令">
-            <button
-              type="button"
-              role="menuitem"
-              className="composer-plus-item"
+          <Menu id={plusMenuId} className="composer-plus-menu" label="添加附件或命令">
+            <MenuItem
+              icon={<Icon name="image" />}
               onClick={() => {
                 setComposerMenu(null)
                 fileInputRef.current?.click()
               }}
             >
-              <Icon name="image" />
-              <span>选择图片…</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="composer-plus-item"
+              选择图片…
+            </MenuItem>
+            <MenuItem
+              icon={<Icon name="copy" />}
               onClick={() => {
                 setComposerMenu(null)
                 onPasteClipboardImage()
               }}
             >
-              <Icon name="copy" />
-              <span>粘贴剪贴板图片</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="composer-plus-item"
+              粘贴剪贴板图片
+            </MenuItem>
+            <MenuItem
+              icon={<Icon name="terminal" />}
+              disabled={slashInsertion === null}
+              title={slashInsertion === null ? '先清空当前输入，再插入 / 命令' : undefined}
               onClick={() => {
+                if (slashInsertion === null) return
                 setComposerMenu(null)
-                onInput(input.startsWith('/') ? input : `/${input}`)
+                resetPromptHistory()
+                onInput(slashInsertion)
                 requestAnimationFrame(() => {
                   const node = textareaRef?.current
                   if (!node) return
@@ -192,10 +191,9 @@ export function ComposerControls({
                 })
               }}
             >
-              <Icon name="terminal" />
-              <span>插入 / 命令</span>
-            </button>
-          </div>
+              插入 / 命令
+            </MenuItem>
+          </Menu>
         )}
       </div>
       <div className="composer-controls" role="group" aria-label="权限配置">
