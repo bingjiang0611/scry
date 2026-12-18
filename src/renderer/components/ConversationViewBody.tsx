@@ -59,8 +59,8 @@ export function ConversationViewBody({
   const recovery = recoveryState ? {
     state: recoveryState.state,
     explanation: recoveryState.state === 'not_sent'
-      ? `${SIDE_CHAT_COPY.pendingStates.notSent}${recoveryState.reason ? `（${recoveryState.reason}）` : ''}`
-      : `${SIDE_CHAT_COPY.pendingStates.unresolved}${recoveryState.reason ? `（${recoveryState.reason}）` : ''}`
+      ? `${SIDE_CHAT_COPY.pendingStates.notSent}${recoveryState.reason ? `（${CONVERSATION_COPY.sendRefusal(recoveryState.reason)}）` : ''}`
+      : `${SIDE_CHAT_COPY.pendingStates.unresolved}${recoveryState.reason ? `（${CONVERSATION_COPY.sendRefusal(recoveryState.reason)}）` : ''}`
   } : undefined
   // A normal chat has no standing refresh: only a failed read, a block, missing turns or a
   // deletion receipt needs one, and each of those renders its own action.
@@ -79,7 +79,7 @@ export function ConversationViewBody({
       onDelete={() => setDeleting(true)}
       onCopyDraft={() => { void window.scry.copyText(input).then(() => setNotice(CONVERSATION_COPY.copied)).catch(error => setError(message(error))) }} />
     {missing.map(turn => <Notice layout="strip" className="conversation-history-notice" role="status" key={turn.runId}
-      action={<Button size="sm" onClick={recheck}>{CONVERSATION_COPY.refresh}</Button>}>第 {turn.ordinal} 轮：{turn.unavailableReason ?? '正在等待运行记录'}{turn.delivery.status === 'unknown' || turn.delivery.status === 'not_sent' ? `；${turn.delivery.reason}` : ''}</Notice>)}
+      action={<Button size="sm" onClick={recheck}>{CONVERSATION_COPY.refresh}</Button>}>第 {turn.ordinal} 轮：{turn.unavailableReason ?? '正在等待运行记录'}{turn.delivery.status === 'unknown' || turn.delivery.status === 'not_sent' ? `；${CONVERSATION_COPY.sendRefusal(turn.delivery.reason)}` : ''}</Notice>)}
     {page?.summary.fork?.status === 'accepted' && !page.summary.deletion && <Notice layout="strip" className="conversation-history-notice" role="status">
       创建分支不会发送消息或回退文件。分支点之前的历史为共享只读副本。
       <Button size="sm" disabled={working} onClick={() => {

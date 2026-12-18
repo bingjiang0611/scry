@@ -73,6 +73,9 @@ export const restartNoteLocalOps: DaemonLocalOpGroup = (deps) => ({
     if (!reader) throw new Error('orchestration_unavailable')
     const sessionKey = resolveSessionKey(reader, ref)
     if (!sessionKey) return { resolved: false, pending: false }
+    // A managed conversation owns its turn ordinals. The stored note reaches its next normal
+    // send through the dispatcher's rewrite, so no separate raw run should be offered here.
+    if (reader.getSession(sessionKey)?.conversationId) return { resolved: true, pending: false }
     return {
       resolved: true,
       pending: Boolean(reader.handle.db.prepare('SELECT 1 FROM orch_meta WHERE key = ?').get(`${NOTE_KEY_PREFIX}${sessionKey}`))
@@ -94,11 +97,24 @@ export const restartNoteLocalOps: DaemonLocalOpGroup = (deps) => ({
     if (!sessionKey) return { ok: false, reason: 'session_not_found' }
     const session = sink.getSession(sessionKey)
     if (!session) return { ok: false, reason: 'session_not_found' }
+    // Managed conversation turns must go through conversation send so the store and the
+    // orchestration projection keep the same ordinal. Keep the note for the next send.
+    if (session.conversationId) return { ok: false, reason: 'conversation_continue_requires_send' }
     const note = takeRestartBackgroundNote(sink.handle.db, sessionKey)
     if (!note) return { ok: false, reason: 'no_pending_note' }
     const cwd = session.cwd ?? ref.cwd ?? ''
     const runId = continueRunId(sessionKey, note)
     const commandId = `restart-continue:${sha256Hex(note).slice(0, 16)}`
+    // The dispatcher reads the outbox body as the routing detail. A bare prompt here is not
+    // valid detail and fails dispatch with invalid_target after the turn already took an ordinal.
+    const agentProfileId = session.profile ?? ref.agentProfileId
+    const detail = JSON.stringify({
+      providerId: session.provider ?? ref.providerId ?? 'legacy_unknown',
+      ...(agentProfileId ? { agentProfileId } : {}),
+      cwd,
+      prompt: CONTINUE_AFTER_RESTART_PROMPT,
+      resume: session.catalog?.nativeSessionId ?? ref.sessionId ?? sessionKey
+    })
     const payload = {
       runId,
       sessionKey,
@@ -109,11 +125,12 @@ export const restartNoteLocalOps: DaemonLocalOpGroup = (deps) => ({
       userTextPreview: CONTINUE_AFTER_RESTART_PROMPT,
       claimMode: 'queued' as const,
       origin: 'agent' as const,
+      intentDetailSha256: sha256Hex(detail),
       body: {
         storage: 'inline' as const,
-        sha256: sha256Hex(Buffer.from(CONTINUE_AFTER_RESTART_PROMPT, 'utf8')),
-        bytes: Buffer.byteLength(CONTINUE_AFTER_RESTART_PROMPT, 'utf8'),
-        inline: CONTINUE_AFTER_RESTART_PROMPT
+        sha256: sha256Hex(detail),
+        bytes: Buffer.byteLength(detail, 'utf8'),
+        inline: detail
       }
     }
     const result = writable.execute({

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventSink } from '../../host-runtime/orchestration/event-sink'
+import { parseRouting } from '../../main/remote/host-controller-routing'
 import { renderRestartNote } from '../restart-background-note'
 import { CONTINUE_AFTER_RESTART_PROMPT, restartNoteLocalOps } from './restart-note'
 
@@ -12,14 +13,14 @@ afterEach(() => {
   dirs = []
 })
 
-function ops(input: { note?: string; pump?: () => void } = {}) {
+function ops(input: { note?: string; pump?: () => void; conversationId?: string | null } = {}) {
   const userData = mkdtempSync(join(tmpdir(), 'scry-restart-note-'))
   dirs.push(userData)
   const sink = EventSink.open({ userDataDir: userData })
   sink.handle.db.prepare(
     `INSERT INTO orch_p_session (session_key, conversation_id, provider, profile, cwd, title, ts, catalog, rev_seq)
-     VALUES ('s-1', NULL, 'codex', NULL, '/w', 'T', 0, NULL, 0)`
-  ).run()
+     VALUES ('s-1', ?, 'codex', NULL, '/w', 'T', 0, NULL, 0)`
+  ).run(input.conversationId ?? null)
   if (input.note) {
     sink.handle.db.prepare('INSERT INTO orch_meta (key, value) VALUES (?, ?)')
       .run('restart_background_note:s-1', input.note)
@@ -66,9 +67,27 @@ describe('agent:continueAfterRestart', () => {
     // carries, and the pump is what turns the row into a dispatch.
     expect(run).toMatchObject({ sessionKey: 's-1', origin: 'agent', lifecycle: 'recorded' })
     expect(run.promptPreview).toBe(CONTINUE_AFTER_RESTART_PROMPT)
+    // The outbox body is routing detail, not the bare prompt: dispatch parses it before starting.
+    const outbox = sink.handle.db.prepare(
+      "SELECT payload FROM orch_outbox WHERE run_id = ? AND kind = 'provider.run.start'"
+    ).get(String(result.runId)) as { payload: string }
+    const started = JSON.parse(outbox.payload) as { body: { inline: string } }
+    expect(parseRouting(started.body.inline, 'local')).toMatchObject({
+      providerId: 'codex', cwd: '/w', prompt: CONTINUE_AFTER_RESTART_PROMPT, resume: 's-1'
+    })
     // Loop protection: the note is gone, so a second press sends nothing.
     expect(await press(ref)).toEqual({ ok: false, reason: 'no_pending_note' })
     expect(pumped).toBe(1)
+    sink.close()
+  })
+
+  it('does not offer or submit a raw run for a managed conversation', async () => {
+    const stored = renderRestartNote(['t1'])
+    const { sink, note, press } = ops({ note: stored, conversationId: 's-1' })
+    expect(await note(ref)).toEqual({ resolved: true, pending: false })
+    expect(await press(ref)).toEqual({ ok: false, reason: 'conversation_continue_requires_send' })
+    expect(sink.handle.db.prepare('SELECT 1 FROM orch_meta WHERE key = ?').get('restart_background_note:s-1')).toBeTruthy()
+    expect(sink.handle.db.prepare('SELECT 1 FROM orch_p_run').get()).toBeUndefined()
     sink.close()
   })
 
