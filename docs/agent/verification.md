@@ -210,4 +210,4 @@ npm run publish:cli:internal -- --promote --expected-sha256 <hex>              #
 发版说明里要写明这个下限，并提醒已执行过 `scry init` 的工作区用独立 CLI 重新 init：
 旧 hook 若仍指向 App 包内的 CLI，会按 skip 退出、不再产生记录。
 
-完成对应验证后，Agent 默认主动执行[本地提交前自查](pr-workflow.md#local-preflight)，检查需求与批准、范围、风险、验证证据以及完整 diff / 暂存区；无需用户再次提醒。处理发现的问题后，在任务分支只提交本任务改动，并在交付中简述自查结论与未验证项。随后按 [PR 工作流](pr-workflow.md) 推送任务分支并开 PR，避免混入已有无关未推送提交；合并须用户明确要求。本地自查不替代正式 PR 分诊或独立评审。
+完成对应验证后，Agent 默认主动执行[本地提交前自查](pr-workflow.md#local-preflight)，检查需求与批准、范围、风险、验证证据以及完整 diff / 暂存区；无需用户再次提醒。处理发现的问题后，在任务分支只提交本任务改动，并在交付中简述自查结论与未验证项。随后按 [PR 工作流](pr-workflow.md) 推送任务分支并开 PR，避免混入已有无关未推送提交。开 PR 或推送新提交后按 [开 PR 后跟进审查](pr-workflow.md#pr-review-followup) 等 review-kit 评论、处理并回填，拿到 `REVIEW_HANDLED` 前不能把任务当作完成；合并须用户明确要求。本地自查不替代正式 PR 分诊或独立评审。

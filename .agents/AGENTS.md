@@ -52,6 +52,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 
 - **验证分级**：L0 只跑改动相关的测试与类型检查；L1 跑仓库适用门禁一次、全量交给 CI；L2 对确切候选提交跑一次所需 CI 并核对产物；L3 真实宿主只在改钩子、认领、门卫、会话记录解析时做，每批一次。
 - **合并前**只等 `node`（类型检查 + App build + CLI 编译）与 `unit`+`unit-coverage`（单测）通过，不等 `packaged-electron` 与 `Performance Check`；命令见上面链接。
+- **开 PR 后跟进审查**：开 PR 或往 PR 推新提交不算完成。用 `bash scripts/wait-pr-review.sh <PR>` 等 review-kit 对当前提交的审查评论（最多约 15 分钟）；逐条核实并处理，修复推到同一分支后重新等待，最多 3 轮；回填每条结论后用 `bash scripts/wait-pr-review.sh <PR> --verify` 确认 `REVIEW_HANDLED`。汇报必须写明审查轮次、处理结论和遗留项；`REVIEW_NOT_READY` / `REVIEW_UNHANDLED` 不能当作完成。详见 [PR 工作流](../docs/agent/pr-workflow.md#pr-review-followup)。
 - **超时类失败**先看负载并保留原日志，排除负载后只单独重跑一次；仍失败就诊断，不靠重跑碰运气，也不凭一次通过断言 flake。
 - **失败先取证**：先存完整 job 日志、退出码、提交与环境，再区分代码失败、环境故障与未确定原因。
 - **不要直接推 main**：常规交付走任务分支与 PR；不用没有 PR 记录的快进合并顶替评审，也不得据此发版。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并 PR（维护者 2026-12-14 已授权）；发布与关闭他人 PR 仍须维护者明确要求。main 的规则集若拒绝直推，不要绕开，开 PR 重走。

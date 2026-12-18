@@ -9,7 +9,7 @@
 ## 当前交付与待启用项
 
 - 仓库已配置 PR 模板、Issue 表单、标签 Actions、CI 汇总、CodeRabbit 和 Macroscope 规则；只有进入远端并满足事件条件才会运行。
-- **本地提交前自查是 Agent 默认交付步骤**，无需再次提醒；具体要求见下文。它由执行任务的 Agent 主动完成，不是 Git hook 或后台监听器。
+- **本地提交前自查与开 PR 后跟进审查是 Agent 默认交付步骤**，无需再次提醒；具体要求见下文。它们由执行任务的 Agent 主动完成，不是 Git hook 或后台监听器。
 - 正式 PR 分诊仍是[按需 Skill](../../.agents/skills/contribution-triage/SKILL.md)，**未部署自动事件监听器**。维护者可要求只读评估，或明确授权对一组 PR 执行分诊；本地自查不会自动触发 GitHub 操作。
 - GitHub App 安装、服务后台设置、免费计划资格、账单与主分支 ruleset 是外部配置，未随文件自动启用。不把本地测试通过写成线上接线通过。
 - 两套 Reviewer 配置可单独启用。默认建议先安装 CodeRabbit；启用 Macroscope 前确认额度、自动评审范围和 `macroscope-review` 标签行为。Check Run Agents 可能另耗 Agent credits，不默认授权付费。
@@ -19,8 +19,9 @@
 1. 明显小 Bug 可直接开 PR；较大 Bug 先 Issue 分诊，新功能/行为先取得方向与范围批准。
 2. 任务分支开发 → 完成对应验证 → 默认执行本地提交前自查 → 提交本次授权改动并报告。随后默认推送任务分支并开 PR，推送前确认没有夹带既有无关改动。
 3. PR 说明问题、范围、批准、验证和未验证项。CI 与贡献分诊可并行。
-4. 分诊按完整证据给出 eligible、exempt、ineligible、needs-info 或 incomplete。保护标签/维护者介入阻止自动关闭。现有服务可能独立自动评审；分诊通过不表示评审完成。
-5. 维护者处理评审发现、敏感边界决定及不能由 CI 替代的验收，再手动合并。2026-11-13 起 main 无 ruleset，CI 只作参考、不阻塞，本地验证后即可合并。分诊和 AI 都不拥有 merge/release 权限。
+4. 开 PR 或往 PR 推送新提交后，按[开 PR 后跟进审查](#pr-review-followup)等 review-kit 审查评论并逐条处理、回填；同时按[合并前只等必需检查](validation-workflows.md#merge-required-checks)跟进 CI。不能停在“PR 已创建”。
+5. 分诊按完整证据给出 eligible、exempt、ineligible、needs-info 或 incomplete。保护标签/维护者介入阻止自动关闭。现有服务可能独立自动评审；分诊通过不表示评审完成。
+6. 维护者处理评审发现、敏感边界决定及不能由 CI 替代的验收，再手动合并。2026-11-13 起 main 无 ruleset，CI 只作参考、不阻塞，本地验证后即可合并。分诊和 AI 都不拥有 merge/release 权限。
 
 ### 平台环境与验证信息
 
@@ -51,6 +52,17 @@
 授权范围内可修复的问题先修复并重验，再提交。缺少必要批准、关键验证受阻或范围无法安全分离时，报告具体阻碍和负责人，停止对应提交/交付完成声明；用户明确要求保存未完成工作时，可提交并标明 WIP，不得称自查通过。非本次验收必需的剩余限制如实说明，不把所有环境缺失都升级为无关阻碍。
 
 交付中简述“本地自查结论、关键依据、未验证项/阻碍”即可，不要求新增报告文件。本地自查不使用 PR 分诊豁免，也不要求不存在的 PR 编号、远端评论或服务接线；不把结果称为正式 PR 分诊通过、独立评审通过或合并批准。自查后默认推送任务分支并创建 PR；评论或关闭他人 PR、触发收费服务和合并仍须明确授权。
+
+<a id="pr-review-followup"></a>
+
+## 开 PR 后跟进审查（默认）
+
+开 PR 或往 PR 推新提交后，任务还没结束：
+
+1. 运行 `bash scripts/wait-pr-review.sh <PR>` 等 review-kit 针对当前 head 的审查评论（默认最多 900 秒、每 15 秒检查一次；放进有完成通知的后台任务，但等待和处理完成前不能把任务当作完成）。它只认带 `<!-- review-kit:pr-review -->` 标记且 commit 等于当前 head 短 SHA 的评论。输出 `REVIEW_NOT_READY` 时如实汇报“15 分钟内没出现、意见未处理、未回填”，不要当作审过了；常见原因是监听器没运行、没打开“往 PR 发评论”、仓库不在监听列表。
+2. 评论出现后按 [review-kit-quick](../../.agents/skills/review-kit-quick/SKILL.md) 第 4–5 步逐条核实：`important` 必须处理；`nit` 可以修或不修但写明理由；不成立的写清代码依据。有修复时重新跑快测和 review-kit 自审，把修复提交推到同一个 PR 分支，然后回到本步开头再等；最多跟 3 轮，之后仍有 `important` 就停下汇报。
+3. 每条发现都要按评论末尾模板在 PR 回复 `<!-- review-kit:labels commit=<完整提交号> -->`：`fixed` 附修复提交号，其他结论附理由。回复后运行 `bash scripts/wait-pr-review.sh <PR> --verify`：只有当前 head 已有审查评论，且 PR 上每轮有发现的 review-kit 审查评论都已逐条有效回填，才输出 `REVIEW_HANDLED`；输出 `REVIEW_UNHANDLED` 或 `REVIEW_NOT_READY` 都表示未闭环。
+4. 交付汇报必须写明审查轮次、每条发现的处理结论、未验证项和遗留项；未出现评论也要写明。不要用“PR 已创建”代替这一步。
 
 ## 工作流接线
 
@@ -114,6 +126,7 @@
 | 贡献者信任或分诊豁免 | `.github/VOUCHED.td`、`.github/TRIAGE_EXEMPTIONS.td` | 由维护者确认，区分可信身份与分诊豁免；核验标签，不能据此跳过 CI 或安全检查 |
 | AI 评审误报、漏报 | `.coderabbit.yaml`、`.macroscope/` | 优先修正具体指令；确认服务实际启用范围，不默认增加服务、权限或费用 |
 | 性能指标或预算 | 现有性能配置与台账 | 遵循[性能闭环](../performance-loop.md)，不通过减负载、放宽预算或重试掩盖回归 |
+| 开 PR 后 review-kit 跟进 | `.agents/AGENTS.md`、本文、`scripts/wait-pr-review.sh` | `review-kit-quick` Skill 与脚本离线 smoke（`python3 -B scripts/wait-pr-review-smoke.py`） |
 
 ### 每次修改的闭环
 
