@@ -12,6 +12,13 @@
       "why": "直接读取 main 持有的 daemon 订阅投影"
     },
     {
+      "channel": "agent:activeBackgroundWork",
+      "route": "new-op",
+      "op": "backgroundWork",
+      "method": "activeBackgroundWork",
+      "why": "Pi 保活会话的后台工作只在 daemon 进程里，renderer 重载后从这里补读"
+    },
+    {
       "channel": "agent:addPiProfile",
       "route": "split",
       "why": "Provider 配置随 adapter 一起迁移",

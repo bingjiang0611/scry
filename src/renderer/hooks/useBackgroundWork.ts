@@ -45,10 +45,16 @@ export function useBackgroundWork(): Readonly<Record<string, BackgroundWork>> {
     void window.scry.activeRuns().then((runs) => {
       if (disposed) return
       for (const run of runs) {
-        const work = latestBackgroundWork(run.items)
+        const snapshot = latestBackgroundWork(run.items)
+        const work = snapshot && run.conversationId ? { ...snapshot, conversationId: run.conversationId } : snapshot
         if (!run.done && !terminal.has(run.runId) && (!changed.has(run.runId) || work?.revision !== undefined)) update(run.runId, work)
       }
     }).catch(() => { /* Missing snapshots remain unknown, never a guessed waiting state. */ })
+    // Kept Pi sessions outlive their foreground run, so activeRuns() is already empty on reload.
+    void window.scry.activeBackgroundWork?.().then((entries) => {
+      if (disposed) return
+      for (const { runId, work } of entries) update(runId, work)
+    }).catch(() => { /* An older daemon cannot answer this read; live events still arrive later. */ })
     return () => { disposed = true; off?.(); offDone(); offError() }
   }, [])
   return workByRun

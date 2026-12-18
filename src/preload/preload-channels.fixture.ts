@@ -109,6 +109,7 @@ export const invokeChannels = {
   viewSessions: 'agent:viewSessions',
   watchSessionDetail: 'agent:watchSessionDetail',
   activeRuns: 'agent:activeRuns',
+  activeBackgroundWork: 'agent:activeBackgroundWork',
   hostQueue: 'agent:hostQueue',
   restartNote: 'agent:restartNote',
   continueAfterRestart: 'agent:continueAfterRestart',

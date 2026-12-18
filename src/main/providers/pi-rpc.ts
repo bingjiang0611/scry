@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { homedir } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import type { ProviderContext } from '../../shared/provider'
+import type { BackgroundWork } from '../../shared/background-work'
 import type { TraceEvent } from '../../shared/trace'
 import { createPiRpcDecoder } from './pi-rpc-decoder'
 import { PI_RPC_COMMAND_TIMEOUT_MS, PI_RPC_MAX_FRAME_BYTES } from './pi-runtime'
@@ -388,6 +389,23 @@ export class RotomRpcPool {
   sessionObserver(context: ProviderContext): PiSessionObserver | undefined {
     const matches = this.entriesFor(context)
     return matches.length === 1 ? matches[0]!.value.rpc.observer : undefined
+  }
+
+  /** Live projections of kept processes, for a renderer that missed their late events. */
+  activeBackgroundWork(): Array<{ context: ProviderContext; work: BackgroundWork }> {
+    return this.registry.entries().flatMap((entry) => {
+      const work = entry.value.rpc.observer?.sessionWork()
+      if (!work || work.phase === 'inactive' || work.tasks.length === 0) return []
+      return [{
+        context: {
+          providerId: 'pi' as const,
+          ...(entry.value.profileId ? { agentProfileId: entry.value.profileId } : {}),
+          ...(entry.value.cwd ? { cwd: entry.value.cwd } : {}),
+          externalSessionId: entry.value.sessionId
+        },
+        work
+      }]
+    })
   }
 
   /** Exact-entry background sync: no scan by sessionId, so a reused profile cannot keep another entry pinned. */

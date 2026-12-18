@@ -1,6 +1,7 @@
 import type { DaemonForwardTable, DaemonLocalOpTable } from './types'
 
 export const QUERY_LOCAL_OPS: DaemonLocalOpTable = {
+  'agent:activeBackgroundWork': { op: 'backgroundWork', method: 'activeBackgroundWork', read: true },
   'agent:quotas': { op: 'usage', method: 'quotas', read: true },
   'agent:usageStats': { op: 'usage', method: 'usageStats', read: true },
   'agent:usageAnalytics': { op: 'usage', method: 'usageAnalytics', read: true },

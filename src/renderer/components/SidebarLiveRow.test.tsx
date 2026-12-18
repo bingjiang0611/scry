@@ -250,6 +250,24 @@ describe('managed conversation run row', () => {
     expect(html).not.toContain('已完成')
   })
 
+  it('shows a running background command after the foreground turn settles', () => {
+    const work = backgroundWork({ phase: 'waiting', tasks: [{
+      taskId: 'job1', toolUseId: 'call-1', tool: 'Bash', description: 'job1',
+      observedAt: 1, kind: 'command', state: 'running'
+    }] })
+    const html = renderConversation({
+      activeRunId: undefined,
+      lastRunOutcome: 'completed',
+      lastTurn: { runId: 'run-b', providerId: 'pi' }
+    }, { backgroundWork: work })
+    expect(html).toContain('data-live="true"')
+    expect(html).toContain('data-run-state="waiting"')
+    expect(html).toContain('后台命令运行中')
+    expect(html).toContain('2 轮')
+    expect(html).toContain('data-provider="pi"')
+    expect(html).not.toContain('sb-run-fx')
+  })
+
   it('does not mistake an in-flight delivery note for a block', () => {
     const html = renderConversation({ blockedReason: '当前轮仍在投递' })
     expect(html).toContain('data-live="true"')

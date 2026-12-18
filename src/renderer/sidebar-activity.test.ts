@@ -37,6 +37,24 @@ describe('sidebar activity projection', () => {
     expect(sidebarActivity([project], empty, empty, '', [], empty)).toEqual([])
   })
 
+  it('groups a completed conversation as working while its background command is still running', () => {
+    const project: ProjectMeta = { ...projects[0], sessions: [], conversations: [{
+      id: 'logical', cwd: '/work/store', title: '后台命令', revision: 2, turnCount: 2,
+      lastRunOutcome: 'completed', lastTurn: { runId: 'run-2', providerId: 'pi' }
+    }] }
+    const backgroundWorkByRun = {
+      'run-1': {
+        providerId: 'pi' as const, phase: 'waiting' as const, quiet: false, lastEventAt: 2,
+        conversationId: 'logical', tasks: [{ taskId: 'job', toolUseId: 'call', tool: 'Bash' as const,
+          description: 'job', observedAt: 1, originRunId: 'run-1', kind: 'command' as const, state: 'running' as const }],
+        coverage: 'partial' as const, taskStop: 'unavailable' as const
+      }
+    }
+    const row = sidebarActivity([project], empty, empty, '', [], empty, backgroundWorkByRun)[0]
+    expect(row).toMatchObject({ kind: 'conversation', group: 'working' })
+    expect(sidebarActivity([project], empty, empty, '', [], empty)[0]).toMatchObject({ group: 'completed' })
+  })
+
   it('uses live run evidence, gives questions precedence, and does not call inactive history completed', () => {
     const rows = sidebarActivity(projects, new Set(['run-a']), new Set(['run-a', 'run-b']), '')
     expect(rows.map((row) => [row.kind, row.group])).toEqual([

@@ -1,5 +1,7 @@
+import { conversationBackgroundWork, type BackgroundWork } from '@shared/background-work'
 import type { ConversationSummary } from '@shared/conversation-api'
 import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
+import { backgroundWorkStatus } from './background-work-status'
 import type { ProjectMeta, SessionMeta } from './env'
 import type { RemoteSessionRef } from '@shared/desktop-remote'
 import type { RemoteProjectGroup } from './components/SidebarRemoteProjects'
@@ -54,7 +56,8 @@ export function sidebarActivity(
   waitingQuestionRunIds: ReadonlySet<string>,
   query: string,
   remoteProjects: readonly RemoteProjectGroup[] = [],
-  unreadSessionKeys: ReadonlySet<string> = new Set()
+  unreadSessionKeys: ReadonlySet<string> = new Set(),
+  backgroundWorkByRun: Readonly<Record<string, BackgroundWork>> = {}
 ): ActivityEntry[] {
   const entries: ActivityEntry[] = []
   const needle = query.trim().toLocaleLowerCase()
@@ -104,7 +107,8 @@ export function sidebarActivity(
       // outranks it: deletion, an unaccepted native fork, or a delivery whose outcome is
       // unresolved with no live run to watch. `blockedReason` alone cannot decide this —
       // it also carries the ordinary "request still in flight" note, which is progress.
-      const active = Boolean(conversation.activeRunId)
+      const backgroundWork = conversationBackgroundWork(backgroundWorkByRun, conversation.id, conversation.lastTurn?.runId)
+      const active = Boolean(conversation.activeRunId) || Boolean(backgroundWorkStatus(backgroundWork))
       const status = lifted(group({
         active,
         runId: conversation.activeRunId,

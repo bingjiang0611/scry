@@ -1,6 +1,16 @@
 {
   "schema": 1,
   "ops": {
+    "backgroundWork": {
+      "path": "controls",
+      "request": "{ op:'backgroundWork', method:'activeBackgroundWork', args: [] }",
+      "response": "Array<{ runId, work: BackgroundWork }>：仍在运行的 Pi 会话后台工作投影；能找到所属对话时带 conversationId",
+      "authorize": "本机 grant（scope: local）；只读，不读取用户数据文件",
+      "why": "Pi 保活进程的后台任务状态只在 daemon 内存里，renderer 重载后需要重新取得仍在运行的投影",
+      "scopes": [
+        "local"
+      ]
+    },
     "billing": {
       "path": "analytics",
       "request": "{ op:'billing', method, args: [] }（三个通道都没有参数）；同步走 long lane（分页，每页 20 秒）",

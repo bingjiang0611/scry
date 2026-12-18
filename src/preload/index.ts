@@ -14,7 +14,7 @@ import type { DiffCommitPage, DiffCommitPageRequest, DiffCommitSnapshot, DiffCom
 import type { SourceControlApi } from '../shared/source-control'
 import { createSourceControlBridge } from './source-control-bridge'
 import type { ConversationSummary } from '../shared/conversation-api'
-import type { BackgroundTaskInspectResult, BackgroundTaskStopResult } from '../shared/background-work'
+import type { BackgroundTaskInspectResult, BackgroundTaskStopResult, BackgroundWork } from '../shared/background-work'
 import type { SessionAttentionSnapshot } from '../shared/session-attention'
 import type { HostQueueAnswer, HostQueueRequest } from '../shared/host-queue'
 import type { RecorderContentPage, RecorderContentPageRequest } from '../shared/tool-content'
@@ -266,6 +266,7 @@ const api = {
   viewSessions: (request: { viewId: string; main: boolean; sessionKeys: string[] }): Promise<boolean> => ipcRenderer.invoke('agent:viewSessions', request),
   focusedRunSnapshot: (): Promise<ActiveRun | null> => ipcRenderer.invoke('agent:focusedRunSnapshot'),
   activeRuns: (): Promise<ActiveRun[]> => ipcRenderer.invoke('agent:activeRuns'),
+  activeBackgroundWork: (): Promise<Array<{ runId: string; work: BackgroundWork }>> => ipcRenderer.invoke('agent:activeBackgroundWork'),
   focusRun: (runId: string | null): Promise<boolean> => ipcRenderer.invoke('agent:focusRun', runId),
   adoptActiveRun: (runId: string): Promise<ActiveRun | null> => ipcRenderer.invoke('agent:adoptActiveRun', runId),
   answerQuestion: (response: AgentQuestionResponse): Promise<boolean> => ipcRenderer.invoke('agent:answerQuestion', response),

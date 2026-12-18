@@ -2,8 +2,8 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：219 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 80，split 8，forward 23，new-op 108
+- 生产特权 IPC channel：220 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 80，split 8，forward 23，new-op 109
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 19 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
@@ -28,6 +28,7 @@
 
 | channel | 去向 | op(method) | 用户路径 | 差异与分工 | 依据 |
 |---|---|---|---|---|---|
+| `agent:activeBackgroundWork` | new-op | `backgroundWork:activeBackgroundWork` | controls | — | Pi 保活会话的后台工作只在 daemon 进程里，renderer 重载后从这里补读 |
 | `agent:activeRun` | main | `—` | — | — | 按窗口焦点读取 main 持有的 daemon 订阅投影 |
 | `agent:activeRuns` | main | `—` | — | — | 直接读取 main 持有的 daemon 订阅投影 |
 | `agent:addPiProfile` | split | `piProfile:addPiProfile` | providers | main: 启动器文件选择框与握手失败提示留在 main；daemon 解析启动器、在已知项目目录里做 Pi RPC 握手并写入 profile | Provider 配置随 adapter 一起迁移 |

@@ -248,6 +248,9 @@ export function createPiAdapter(options: {
       async read(context) {
         return rotomPool.sessionObserver(context)?.sessionWork()
       },
+      async active() {
+        return rotomPool.activeBackgroundWork()
+      },
       async stop(context, task) {
         const observer = rotomPool.sessionObserver(context)
         if (!observer) return { status: 'unavailable', message: 'Pi 会话已回收，不能停止该后台任务。' }
