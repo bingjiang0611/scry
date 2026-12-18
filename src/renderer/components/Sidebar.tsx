@@ -217,6 +217,7 @@ export const Sidebar = memo(function Sidebar({
     active={activeConversationId === conversation.id} draftStore={draftStore}
     unread={unreadSessionKeys.has(conversationAttentionKey(conversation.id))}
     waitingForAnswer={Boolean(conversation.activeRunId && waitingQuestionRunIds.has(conversation.activeRunId))}
+    backgroundWork={conversation.lastTurn ? backgroundWorkByRun[conversation.lastTurn.runId] : undefined}
     onPick={onPickConversation} onTogglePin={onTogglePinConversation} onArchive={onArchiveConversation} onRename={onRenameConversation} />
   return (
     <aside className="sidebar" id={id} aria-label="会话导航">

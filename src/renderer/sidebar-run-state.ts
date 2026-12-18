@@ -70,12 +70,14 @@ export function sessionRunPresentation({
 export function conversationRunPresentation({
   activeRun,
   waitingForAnswer,
+  backgroundWork,
   lastRunOutcome,
   unread = false,
   blocked = false
 }: {
   activeRun: boolean
   waitingForAnswer: boolean
+  backgroundWork?: BackgroundWork
   lastRunOutcome?: RunOutcome
   unread?: boolean
   /** Deletion, an unaccepted fork, or an unresolved delivery that no live run can settle. */
@@ -87,6 +89,15 @@ export function conversationRunPresentation({
   if (waitingForAnswer) return { live: false, state: 'waiting' }
   if (activeRun) {
     return { live: true, state: 'running', label: SIDEBAR_CONVERSATION_COPY.running, motion: true }
+  }
+  // A foreground turn can settle while Pi keeps its background command running; the
+  // conversation still owns live work until the task result arrives.
+  const background = backgroundWorkStatus(backgroundWork)
+  if (background?.waiting) {
+    return { live: true, state: 'waiting', label: background.label, hint: background.hint }
+  }
+  if (background) {
+    return { live: true, state: 'running', label: background.label, hint: background.hint, motion: true }
   }
   return outcomePresentation(lastRunOutcome, unread)
 }

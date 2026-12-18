@@ -1,4 +1,5 @@
 import { memo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import type { BackgroundWork } from '@shared/background-work'
 import type { ConversationSummary } from '@shared/conversation-api'
 import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
 import { SIDEBAR_CONVERSATION_COPY as copy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/sidebar-copy'
@@ -32,8 +33,8 @@ function conversationStatusText({
 }): string | undefined {
   if (deleting) return deletionComplete ? copy.copiesToVerify : copy.deleting
   if (blocked) return copy.needsCheck
-  if (presentation.state === 'waiting') return copy.waiting
   if (runLabel) return runLabel
+  if (presentation.state === 'waiting') return copy.waiting
   if (presentation.state === 'running') return copy.running
   return presentation.outcome
 }
@@ -46,6 +47,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   draftStore,
   unread,
   waitingForAnswer,
+  backgroundWork,
   onPick,
   onTogglePin,
   onArchive,
@@ -57,6 +59,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   draftStore?: ComposerDraftStore
   unread: boolean
   waitingForAnswer: boolean
+  backgroundWork?: BackgroundWork
   onPick?: (conversation: ConversationSummary) => void
   onTogglePin?: (conversation: ConversationSummary) => Promise<void>
   onArchive?: (conversation: ConversationSummary) => Promise<void>
@@ -77,6 +80,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   const presentation = conversationRunPresentation({
     activeRun: running,
     waitingForAnswer,
+    backgroundWork,
     lastRunOutcome: conversation.lastRunOutcome,
     unread,
     blocked
