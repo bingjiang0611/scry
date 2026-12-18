@@ -241,9 +241,8 @@ export function useIntegrations(
     if (capabilityView === 'mcp') void refreshMcp().catch(() => { })
   }, [capabilityView, providerContext, refreshMcp, refreshSkills])
 
-  useEffect(() => {
+  const loadRunControls = useCallback((force: boolean): void => {
     const seq = ++runControlRequestSeq.current
-    setRunControlsRefreshing(true)
     const context = providerContext
     const key = contextKey(context)
     const stored = runControlsByProvider.current.get(selectedProviderId) ?? { permissionMode: 'default' as const }
@@ -266,6 +265,14 @@ export function useIntegrations(
       setRunControlsRefreshing(false)
       return
     }
+    // A cached context answers without probing the Provider again; opening the picker
+    // asks for a fresh authoritative read (force).
+    if (!force && cached?.data) {
+      setRunControlsLoading(false)
+      setRunControlsRefreshing(false)
+      return
+    }
+    setRunControlsRefreshing(true)
     void requestRunControlsForSelectedProvider(
       selectedProviderId,
       cwd,
@@ -303,7 +310,16 @@ export function useIntegrations(
           setRunControlsRefreshing(false)
         }
       })
-  }, [cwd, providerContext, requestRunControlCatalog, selectedProviderId, detectionRevision])
+  }, [cwd, providerContext, requestRunControlCatalog, selectedProviderId])
+
+  const refreshRunControls = useCallback((): void => { loadRunControls(true) }, [loadRunControls])
+
+  const lastDetectionRevision = useRef(detectionRevision)
+  useEffect(() => {
+    const force = lastDetectionRevision.current !== detectionRevision
+    lastDetectionRevision.current = detectionRevision
+    loadRunControls(force)
+  }, [loadRunControls, detectionRevision])
 
   useEffect(() => {
     writeRunControlPreferences(selectedId, runControlsByProvider.current)
@@ -385,6 +401,7 @@ export function useIntegrations(
     runControlCatalog,
     runControlCapability,
     runControlsLoading,
+    refreshRunControls,
     setRunModel,
     setRunEffort,
     setPermissionMode,

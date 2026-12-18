@@ -63,6 +63,9 @@ export interface DesktopLaneCall {
   request: unknown
   replayable: boolean
   subscriber?: string
+  // A partition gives concurrent replayable reads their own channel. Calls without
+  // one keep the lane's single serialized channel.
+  partition?: string
   signal?: AbortSignal
 }
 
@@ -75,7 +78,7 @@ export class DesktopLanes {
   }
 
   request(lane: DesktopLaneName, connectionId: string, call: DesktopLaneCall): Promise<unknown> {
-    const key = `${connectionId}\u0000${lane}${call.subscriber ? `:${call.subscriber}` : ''}`
+    const key = `${connectionId}\u0000${lane}${call.subscriber ? `:${call.subscriber}` : ''}${call.partition ? `#${call.partition}` : ''}`
     const state = this.#lanes.get(key) ?? { queue: Promise.resolve(), retired: false }
     this.#lanes.set(key, state)
     const policy = LANE_POLICY[lane]

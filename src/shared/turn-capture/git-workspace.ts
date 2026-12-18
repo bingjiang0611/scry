@@ -89,6 +89,10 @@ export async function readWorkspaceNumstat(
   try {
     const canonicalCwd = await realpath(cwd)
     const readEnv = { ...process.env, GIT_NO_LAZY_FETCH: '1' }
+    const configPromise = gitCommand(['config', '--null', '--get-regexp', '^(filter\\..*\\.(clean|process|required)|core\\.(bigfilethreshold|autocrlf))$'], {
+      cwd: canonicalCwd, env: readEnv, deadline, allowExitOne: true
+    })
+    configPromise.catch(() => {})
     let layout: string
     try {
       layout = await gitCommand(['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--git-path', 'index', '--verify', 'HEAD'], {
@@ -106,9 +110,7 @@ export async function readWorkspaceNumstat(
     }))
     const pathspec = capturePathspec(repoRoot, relative(repoRoot, canonicalCwd) || '.', canonicalExclusions)
     tempDir = await mkdtemp(join(tmpdir(), 'scry-workspace-numstat-'))
-    const configOutput = await gitCommand(['config', '--null', '--get-regexp', '^(filter\\..*\\.(clean|process|required)|core\\.(bigfilethreshold|autocrlf))$'], {
-      cwd: repoRoot, env: readEnv, deadline, allowExitOne: true
-    })
+    const configOutput = await configPromise
     const configEntries = configOutput.split('\0').filter(Boolean).map(record => {
       const separator = record.indexOf('\n')
       return separator < 0 ? [record, 'true'] as const : [record.slice(0, separator), record.slice(separator + 1)] as const
@@ -126,11 +128,11 @@ export async function readWorkspaceNumstat(
     const command = (args: string[]): Promise<string> => gitCommand(snapshotGitArgs(overrides, args), { cwd: repoRoot, env, deadline })
     const [flags, stagedAttributes] = await Promise.all([
       gitCommand(snapshotGitArgs(overrides, ['ls-files', '-v', '-z', '--', ...pathspec]), { cwd: repoRoot, env: readEnv, deadline }),
-      gitCommand(snapshotGitArgs(overrides, ['diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', '-z', head, '--', ':(glob)**/.gitattributes']), { cwd: repoRoot, env: readEnv, deadline })
+      gitCommand(snapshotGitArgs(overrides, ['diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', '-z', head, '--', ':(glob)**/.gitattributes']), { cwd: repoRoot, env: readEnv, deadline }),
+      command(['read-tree', '--reset', head])
     ])
     if (stagedAttributes) throw new WorkspaceReadUnavailable('workspace_attributes')
     if (flags.split('\0').some(record => /^[a-zS] /.test(record))) throw new WorkspaceReadUnavailable('workspace_index')
-    await command(['read-tree', '--reset', head])
     const [numstat, others] = await Promise.all([
       command(['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', '--numstat', '-z', '--', ...pathspec]),
       command(['ls-files', '--others', '--exclude-standard', '-z', '--', ...pathspec])
