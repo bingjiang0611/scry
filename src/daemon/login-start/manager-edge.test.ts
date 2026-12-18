@@ -165,6 +165,18 @@ describe('login-start security & rollback edge cases (S2, S7, S8)', () => {
       runState: 'running',
       userDataDir: null
     })
+    expect(parseLaunchctlPrint('gui/501/com.scry.daemon = {\n\tstate = spawn scheduled\n\tjob state = spawn scheduled\n}\n')).toEqual({
+      runState: 'starting',
+      userDataDir: null
+    })
+    expect(parseLaunchctlPrint('gui/501/com.scry.daemon = {\n\tstate = not running\n\tjob state = spawning\n}\n')).toEqual({
+      runState: 'starting',
+      userDataDir: null
+    })
+    expect(parseLaunchctlPrint('gui/501/com.scry.daemon = {\n\tstate = not running\n\tjob state = exited\n}\n')).toEqual({
+      runState: 'idle',
+      userDataDir: null
+    })
     expect(parseLaunchctlPrint('')).toEqual({ runState: 'unknown', userDataDir: null })
   })
 
@@ -247,6 +259,11 @@ describe('login-start security & rollback edge cases (S2, S7, S8)', () => {
     })), { mode: 0o600 })
 
     printOut = `gui/501/com.scry.daemon = {\n\tstate = running\n\tenvironment = {\n\t\tSCRY_DAEMON_USER_DATA_DIR => ${s.userDataDir}\n\t}\n\tpid = 4321\n}\n`
+    expect(await s.manager.startViaService()).toEqual({ ok: true })
+    expect(calls).toEqual([['print', 'gui/501/com.scry.daemon']])
+
+    calls.length = 0
+    printOut = `gui/501/com.scry.daemon = {\n\tstate = spawn scheduled\n\tenvironment = {\n\t\tSCRY_DAEMON_USER_DATA_DIR => ${s.userDataDir}\n\t}\n}\n`
     expect(await s.manager.startViaService()).toEqual({ ok: true })
     expect(calls).toEqual([['print', 'gui/501/com.scry.daemon']])
 
