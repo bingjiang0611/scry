@@ -177,6 +177,32 @@ describe('AssistantTurn AskUserQuestion 内联问答', () => {
     expect(html).not.toContain('已回答')
   })
 
+  it('重复投递的同一条人工介入只渲染一张结果卡', () => {
+    const request: AgentQuestionRequest = { ...pendingRequest, questionKind: 'permission', source: 'fixture' }
+    const intervention = {
+      kind: 'permission' as const,
+      source: 'fixture',
+      resolution: 'answered' as const,
+      request,
+      response: { runId: 'ask-run', questionId: 'ask-tool', behavior: 'answered' as const, answers: { '请选择验证方式': '自动验证' } },
+      openedAt: '2026-08-06T10:00:00.000Z',
+      closedAt: '2026-08-06T10:00:02.000Z',
+      durationMs: 2000
+    }
+    const duplicate: Turn = {
+      runId: 'ask-run',
+      userText: '请授权',
+      done: true,
+      items: [
+        ev({ id: 'human-1', runId: 'ask-run', ts: '2026-08-06T10:00:02.000Z', kind: 'human', stage: 'intervention', toolUseId: 'ask-tool', intervention }),
+        ev({ id: 'human-2', runId: 'ask-run', ts: '2026-08-06T10:00:02.000Z', kind: 'human', stage: 'intervention', toolUseId: 'ask-tool', intervention })
+      ]
+    }
+    const html = renderToStaticMarkup(<AssistantTurn turn={duplicate} selectedId={null} onSelect={() => {}} />)
+    expect(html.match(/class="question-result[ "]/g)?.length ?? 0).toBe(1)
+    expect(html.match(/class="[^"]*intervention-card/g)?.length ?? 0).toBe(1)
+  })
+
   it('使用结构化 intervention 展示所在轮次、问题、答案与结构化介入计数', () => {
     const completed: Turn = {
       ...askTurn,

@@ -77,7 +77,8 @@
     "install:mac": "npm run pack:release && node scripts/install-macos.mjs --require-release",
     "install:mac:dev": "npm run pack && node scripts/install-macos.mjs",
     "test:history-autoload:ui": "node scripts/history-autoload-ui-smoke.mjs",
-    "test:provider-menu:ui": "node scripts/provider-menu-ui-smoke.mjs"
+    "test:provider-menu:ui": "node scripts/provider-menu-ui-smoke.mjs",
+    "test:ui-monkey": "node scripts/ui-monkey-smoke.mjs"
   },
   "allowScripts": {
     "better-sqlite3@12.11.1": true
