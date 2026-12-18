@@ -114,14 +114,14 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
         onNotice(result.duplicate ? CONVERSATION_COPY.pendingDuplicate : undefined)
         onSubmitted()
       } else if (result.status === 'unknown') {
-        onError(result.error)
+        onError(CONVERSATION_COPY.sendRefusal(result.error))
         onNotice(CONVERSATION_COPY.pendingDispatchUnknown)
       } else if (result.status === 'not-sent') {
         // The host proved the input never reached the Provider: say so and offer an
         // explicit resend instead of blocking the receipt as an unknown outcome.
-        onError(result.error)
+        onError(CONVERSATION_COPY.sendRefusal(result.error))
         onNotice(CONVERSATION_COPY.pendingNotSent)
-      } else onError(result.error)
+      } else onError(CONVERSATION_COPY.sendRefusal(result.error))
     } finally {
       busy.current = false
       if (mounted.current) setWorking(false)
@@ -142,7 +142,7 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
         setHealth(undefined)
         onSubmitted()
       } else {
-        onError(result.error)
+        onError(CONVERSATION_COPY.sendRefusal(result.error))
         onNotice(CONVERSATION_COPY.pendingDispatchUnknown)
       }
     } finally {

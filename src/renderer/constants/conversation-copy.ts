@@ -29,6 +29,12 @@ export const CONVERSATION_COPY = {
   pendingDuplicate: '已找到原发送记录，没有再次发送。',
   pendingDispatchUnknown: '发送结果尚未确认。原文与图片已保留，不会自动重发。',
   pendingNotSent: '已确认没有发送：宿主在投递前拒绝了本次请求。原文与图片已保留，可显式重发。',
+  // 内部拒绝码只给日志和记录用，展示给用户时说清楚发生了什么。
+  sendRefusal: (reason: string): string => {
+    if (reason === 'illegal_transition') return '发送记录出现序号冲突，请刷新后重新发送。'
+    if (reason === 'invalid_target') return '发送目标已失效，请刷新后重新发送。'
+    return reason
+  },
   // 历史 Pi Agent（如内置 `pi:rotom`）本身不是已登记的 Agent Profile，不能直接发送。
   // 这个启动器不可直接被选中：既可能是还没登记，也可能是同一启动器登记了多个 Profile。
   piProfileNotRegistered: (agentLabel: string): string =>
