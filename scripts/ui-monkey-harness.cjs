@@ -114,12 +114,35 @@ const INVARIANT_SCRIPT = `(() => {
   const duplicateCards = [...cardGroups.entries()].filter(([, list]) => list.length > 1)
     .map(([key, list]) => ({ key: key.slice(0, 120), count: list.length }))
 
+  const menus = [...document.querySelectorAll('[role="menu"], .surface-menu, .diff-scope-menu, .sb-session-menu')].filter(visible)
+  const menuGroups = new Map()
+  for (const menu of menus) {
+    const key = (menu.getAttribute('aria-label') || menu.className || 'menu').replace(/\s+/g, ' ').trim()
+    const list = menuGroups.get(key) || []
+    list.push(menu.getAttribute('aria-label') || menu.className)
+    menuGroups.set(key, list)
+  }
+  const duplicateMenus = [...menuGroups.entries()].filter(([, list]) => list.length > 1)
+    .map(([key, list]) => ({ key, count: list.length }))
+
+  const notices = [...document.querySelectorAll('.background-notice, .notice')].filter(visible)
+  const noticeGroups = new Map()
+  for (const notice of notices) {
+    const key = normalize(notice.textContent).slice(0, 160)
+    if (!key) continue
+    const list = noticeGroups.get(key) || []
+    list.push(notice.className)
+    noticeGroups.set(key, list)
+  }
+  const duplicateNotices = [...noticeGroups.entries()].filter(([, list]) => list.length > 1)
+    .map(([key, list]) => ({ key: key.slice(0, 120), count: list.length }))
+
   const root = document.getElementById('root')
   const text = normalize(document.body?.innerText)
   const errBoundary = Boolean(document.querySelector('.err-boundary'))
   const whiteScreen = !root || root.childElementCount === 0 || (!text && dialogs.length === 0) || errBoundary
   const errors = (window.__monkeyErrors || []).slice(0, 5)
-  const violation = whiteScreen || errors.length > 0 || duplicateDialogs.length > 0 || duplicateCards.length > 0
+  const violation = whiteScreen || errors.length > 0 || duplicateDialogs.length > 0 || duplicateCards.length > 0 || duplicateMenus.length > 0 || duplicateNotices.length > 0
   return {
     violation,
     whiteScreen,
@@ -127,10 +150,52 @@ const INVARIANT_SCRIPT = `(() => {
     errors,
     duplicateDialogs,
     duplicateCards,
+    duplicateMenus,
+    duplicateNotices,
     dialogTitles: [...dialogGroups.keys()],
     cardCount: cards.length,
     textLength: text.length
   }
+})()`
+
+const COVERAGE_SCRIPT = `(() => {
+  const visible = (el) => {
+    if (!el || !el.isConnected) return false
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return false
+    const style = getComputedStyle(el)
+    return style.display !== 'none' && style.visibility !== 'hidden'
+  }
+  const selectors = [
+    ['.analytics-page', 'view:analytics'], ['.quota-page', 'view:quota'], ['.machines-page', 'view:machines'],
+    ['.meta-prompts-view', 'view:meta-prompts'], ['.remote-view', 'view:remote'], ['.sc-panel', 'panel:source-control'],
+    ['.workspace-panel', 'panel:workspace'], ['.surface-content-overview', 'surface:overview'],
+    ['.surface-content-files', 'surface:files'], ['.surface-content-diff', 'surface:diff'],
+    ['.surface-content-source-control', 'surface:source-control'], ['.surface-content-terminal', 'surface:terminal'],
+    ['.surface-content-agents', 'surface:agents'], ['.surface-content-artifacts', 'surface:artifacts'],
+    ['.surface-content-side-chat', 'surface:side-chat'], ['.surface-menu', 'overlay:surface-menu'],
+    ['.settings-modal', 'dialog:settings'], ['.hosts-add-modal', 'dialog:hosts-add'],
+    ['.inventory-modal', 'dialog:inventory'], ['.question-result', 'card:question-result'],
+    ['.intervention-card', 'card:intervention'], ['.background-notice', 'notice:background'],
+    ['.diff-scope-menu', 'overlay:diff-scope'], ['.sb-session-menu', 'overlay:session-menu'],
+    ['.sb-project-menu', 'overlay:project-menu'], ['.claude-picker-popover', 'overlay:cli-picker'],
+    ['.mp-editor', 'meta:editor'], ['.mp-delete-confirm', 'meta:delete-confirm'],
+    ['.workspace-dialog', 'dialog:workspace-trash'], ['.sc-confirm-detail', 'sc:confirm'],
+    ['.artifact-create', 'artifact:create'], ['.side-chat-history', 'dialog:side-chat-history']
+  ]
+  const seen = []
+  for (const [sel, name] of selectors) {
+    if ([...document.querySelectorAll(sel)].some(visible)) seen.push(name)
+  }
+  for (const dialog of [...document.querySelectorAll('[role="dialog"]')].filter(visible)) {
+    const labelled = dialog.getAttribute('aria-labelledby')
+    const title = (labelled && document.getElementById(labelled)?.textContent || dialog.querySelector('.modal-head b, h1, h2')?.textContent || dialog.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()
+    if (title) seen.push('dialog:' + title)
+  }
+  if (document.querySelector('.sidebar [data-remote-session][aria-current="true"]')) seen.push('view:remote')
+  const bodyText = document.body.innerText || ''
+  for (const tab of ['外观', '已存档会话', '后台服务']) if (document.querySelector('.settings-modal') && bodyText.includes(tab)) seen.push('settings-tab:' + tab)
+  return seen
 })()`
 
 function createEngine({ win, htmlPath, maxReplays = 70 }) {
@@ -169,13 +234,17 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
       try { el = action.selector ? document.querySelector(action.selector) : null } catch {}
       if (!visible(el)) {
         const match = action.match || {}
-        const nodes = [...document.querySelectorAll('button, a[href], summary, [role="button"], [role="tab"], [role="option"], [role="menuitem"], select, input, textarea, [contenteditable="true"]')].filter(visible)
+        const root = action.scope ? document.querySelector(action.scope) : document
+        if (action.scope && !root) return { found: false }
+        const nodes = [...root.querySelectorAll('button, a[href], summary, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="menuitemradio"], select, input, textarea, [contenteditable="true"]')].filter(visible)
         el = nodes.find((node) => {
-          const text = (node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80)
-          return node.tagName.toLowerCase() === match.tag && (match.id ? node.id === match.id : true) &&
+          const rawAs = node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || ''
+          const text = rawAs.replace(/\\s+/g, ' ').trim().slice(0, 120)
+          const full = (node.textContent || '').replace(/\\s+/g, ' ').trim()
+          return (!match.tag || node.tagName.toLowerCase() === match.tag) && (match.id ? node.id === match.id : true) &&
             (match.aria ? node.getAttribute('aria-label') === match.aria : true) &&
             (match.title ? node.getAttribute('title') === match.title : true) &&
-            (match.text ? text === match.text : true)
+            (match.text ? (match.contains ? (text.includes(match.text) || full.includes(match.text)) : (text === match.text || full === match.text)) : true)
         }) || null
       }
       if (!visible(el)) return { found: false }
@@ -185,10 +254,10 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
     })()`)
   }
 
-  async function dispatchClick(x, y, count, gap) {
+  async function dispatchClick(x, y, count, gap, button = 'left') {
     for (let index = 0; index < count; index++) {
-      win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: index + 1 })
-      win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: index + 1 })
+      win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: index + 1 })
+      win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: index + 1 })
       if (index + 1 < count) await sleep(gap)
     }
   }
@@ -198,6 +267,10 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
       const target = await resolveTarget(action)
       if (!target.found) return false
       await dispatchClick(target.x, target.y, action.count || 1, action.gap || 20)
+    } else if (action.type === 'rightclick') {
+      const target = await resolveTarget(action)
+      if (!target.found) return false
+      await dispatchClick(target.x, target.y, 1, 0, 'right')
     } else if (action.type === 'coords') {
       await dispatchClick(action.x, action.y, action.count || 1, action.gap || 20)
     } else if (action.type === 'key') {
@@ -289,14 +362,98 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
     return current
   }
 
+  const guidedActions = () => {
+    const click = (scope, text, extra = {}) => ({ type: 'click', scope, match: { tag: 'button', text, contains: true, ...extra }, afterMs: 140 })
+    const clickTitle = (title, scope) => ({ type: 'click', scope, match: { tag: 'button', title }, afterMs: 140 })
+    const clickInDialog = (text, tag = 'button') => ({ type: 'click', scope: '[role="dialog"]', match: { tag, text, contains: true }, afterMs: 160 })
+    const clickMenu = (text) => ({ type: 'click', scope: '[role="menu"]', match: { tag: 'button', text, contains: true }, afterMs: 220 })
+    const escape = () => ({ type: 'key', key: 'Escape', afterMs: 180 })
+    const clickSelector = (selector, afterMs = 180) => ({ type: 'click', selector, afterMs })
+    const actions = []
+    for (const label of ['分析', '额度', '机器', 'Meta Prompts']) {
+      actions.push(click('nav.sb-nav', label))
+      if (label === '机器') {
+        actions.push(click('.machines-page', '添加主机'))
+        actions.push(escape())
+        actions.push(clickSelector('.hosts-row-toggle'))
+      }
+      if (label === 'Meta Prompts') {
+        actions.push(click('.meta-prompts-view', '新建'))
+        actions.push(escape())
+        actions.push({ type: 'click', scope: '.meta-prompts-view', match: { tag: 'button', aria: '删除提示词' }, afterMs: 180 })
+        actions.push(escape())
+        actions.push({ type: 'click', scope: '.meta-prompts-view', match: { tag: 'button', aria: '编辑提示词' }, afterMs: 180 })
+        actions.push(escape())
+      }
+    }
+    actions.push(click('nav.sb-nav', '技能'))
+    actions.push(clickInDialog('MCP', 'button'))
+    actions.push(escape())
+    actions.push(click('nav.sb-nav', 'MCP'))
+    actions.push(clickInDialog('刷新 MCP'))
+    actions.push(escape())
+    actions.push(click('.sidebar', '设置'))
+    actions.push(clickInDialog('已存档会话'))
+    actions.push(clickInDialog('后台服务'))
+    actions.push(clickInDialog('外观'))
+    actions.push(escape())
+    actions.push(clickSelector('.sidebar .sb-sess:not([data-remote-session]):not([data-conversation-id])', 300))
+    actions.push(clickSelector('.sidebar [data-conversation-id]', 300))
+    actions.push(clickSelector('.sidebar .sb-proj-more'))
+    actions.push(escape())
+    actions.push({ type: 'rightclick', selector: '.sidebar [data-conversation-id]', afterMs: 200 })
+    actions.push(escape())
+    actions.push(clickTitle('右侧工作区', '.topbar'))
+    const surfaces = ['总览', '文件', 'Diff', '源代码管理', '终端', 'Agents', 'Artifacts']
+    for (const label of surfaces) {
+      actions.push(clickTitle('添加 Surface', '.right-surface-panel'))
+      actions.push(clickMenu(label))
+      if (label === 'Diff') {
+        actions.push(clickSelector('.diff-scope-trigger'))
+        actions.push(clickSelector('[data-diff-choice="workspace"]'))
+      }
+      if (label === 'Artifacts') {
+        actions.push({ type: 'click', scope: '.surface-content-artifacts', match: { tag: 'button', text: '新建作品', contains: true }, afterMs: 180 })
+        actions.push(clickMenu('新建文档'))
+        actions.push(escape())
+      }
+      if (label === '源代码管理') {
+        actions.push(clickSelector('.sc-file-name'))
+      }
+    }
+    actions.push(clickTitle('添加 Surface', '.right-surface-panel'))
+    actions.push(clickMenu('历史侧边会话'))
+    actions.push(escape())
+    actions.push({ type: 'click', selector: '.sidebar [data-remote-session]', afterMs: 350 })
+    return actions
+  }
+
   async function fuzz({ seed, maxSteps }) {
     const random = mulberry32(seed)
     await reset()
     const initial = await check()
     if (initial.violation) {
-      return { seed, violation: initial, steps: [], minimized: [] }
+      return { seed, violation: initial, steps: [], minimized: [], coverage: await evaluate(COVERAGE_SCRIPT) }
     }
     const trace = []
+    const coverage = new Set(await evaluate(COVERAGE_SCRIPT))
+    const collectCoverage = async () => {
+      for (const entry of await evaluate(COVERAGE_SCRIPT)) coverage.add(entry)
+    }
+    const guided = guidedActions()
+    const guidedMisses = []
+    for (let index = 0; index < guided.length; index++) {
+      const action = guided[index]
+      trace.push(action)
+      const performed = await perform(action)
+      if (!performed) guidedMisses.push({ index, action })
+      await collectCoverage()
+      const invariant = await check()
+      if (invariant.violation) {
+        const minimized = await shrink(trace)
+        return { seed, violation: invariant, failedAtStep: index, steps: trace.length, minimized, original: trace, coverage: [...coverage].sort(), guidedMisses }
+      }
+    }
     for (let step = 0; step < maxSteps; step++) {
       const { candidates, inputs, viewport } = await evaluate(CANDIDATE_SCRIPT)
       const roll = random()
@@ -324,13 +481,14 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
       }
       trace.push(action)
       await perform(action)
+      await collectCoverage()
       const invariant = await check()
       if (invariant.violation) {
         const minimized = await shrink(trace)
-        return { seed, violation: invariant, failedAtStep: step, steps: trace.length, minimized, original: trace }
+        return { seed, violation: invariant, failedAtStep: guided.length + step, steps: trace.length, minimized, original: trace, coverage: [...coverage].sort(), guidedMisses }
       }
     }
-    return { seed, violation: null, steps: trace.length, minimized: [], finalInvariant: await check() }
+    return { seed, violation: null, steps: trace.length, minimized: [], finalInvariant: await check(), coverage: [...coverage].sort(), guidedMisses }
   }
 
   return { fuzz, reset, check, dispose: () => win.webContents.removeListener('console-message', onConsole) }

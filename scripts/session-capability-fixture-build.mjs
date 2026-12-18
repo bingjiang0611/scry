@@ -5,10 +5,11 @@ import { build } from 'vite'
 
 // Builds the hidden-UI fixtures for session-capability-ui-smoke.mjs into `temp`: one IIFE
 // page bundle per fixture, the meta-prompts preload and IPC bundles, and each page's HTML.
-export async function buildCapabilityFixtures({ root, temp, fixtures }) {
+export async function buildCapabilityFixtures({ root, temp, fixtures, base }) {
   for (const fixture of fixtures) await build({
     worker: { format: 'es' },
     configFile: false, root: temp, envDir: temp, logLevel: 'error',
+    ...(base ? { base } : {}),
     esbuild: { jsx: 'automatic' },
     resolve: { alias: { '@shared': join(root, 'src/shared') } },
     define: { 'process.env.NODE_ENV': '"production"' },
