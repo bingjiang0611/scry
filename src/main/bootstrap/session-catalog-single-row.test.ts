@@ -76,6 +76,35 @@ describe('new managed conversations show as one sidebar row', () => {
     expect(again.find(item => item.cwd === current.cwd)?.sessions).toEqual([])
   })
 
+  it('hides mirror rows keyed by the conversation or run id before a native binding exists', async () => {
+    const service = current.catalog.conversationService()
+    const conversation = await service.create(current.cwd)
+    const sent = await service.send({
+      conversationId: conversation.id, expectedRevision: conversation.revision, expectedContinuationKey: 'identity-a',
+      commandId: 'command-mirror', prompt: 'hello', providerId: 'codex', selectedItems: [], permissionMode: 'default'
+    })
+    if (sent.status !== 'accepted') throw new Error(`send was not accepted: ${sent.reason}`)
+    await writeFile(join(current.userData, 'app-sessions.json'), JSON.stringify([
+      {
+        sessionId: conversation.id, externalSessionId: conversation.id, providerId: 'codex',
+        cwd: current.cwd, preview: 'pending by conversation', ts: 1_700_000_000_100, runtimeProvider: 'codex_cli'
+      },
+      {
+        sessionId: sent.runId, providerId: 'codex',
+        cwd: current.cwd, preview: 'pending by run', ts: 1_700_000_000_200, runtimeProvider: 'codex_cli'
+      },
+      {
+        sessionId: 'native-source', externalSessionId: 'native-source', providerId: 'codex',
+        cwd: current.cwd, preview: 'source', ts: 1_700_000_000_300, runtimeProvider: 'codex_cli'
+      }
+    ]))
+    type ListedProject = Awaited<ReturnType<typeof current.catalog.listProjectCatalog>>[number] & { conversations?: Array<{ id: string }> }
+    const listed = await current.catalog.listProjectCatalog() as ListedProject[]
+    const project = listed.find(item => item.cwd === current.cwd)
+    expect(project?.conversations?.map(item => item.id)).toEqual([conversation.id])
+    expect(project?.sessions.map(item => item.sessionId)).toEqual(['native-source'])
+  })
+
   it('merges a worktree execution cwd into its source project and reads each cwd once', async () => {
     const worktree = join(current.root, 'worktrees', 'session-1')
     await mkdir(worktree, { recursive: true })
