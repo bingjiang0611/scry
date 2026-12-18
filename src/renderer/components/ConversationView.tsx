@@ -12,7 +12,7 @@ import { applyViewRestore, type PendingViewRestore } from '../conversation-view-
 import { mergeLatestConversationPage, mergeOlderConversationPage } from '../conversation-history-paging'
 import { conversationTarget, prepareConversationSend, selectedAgentProfileId } from '../conversation-handoff'
 import type { Turn } from '../format'
-import { resendContent, useConversationSubmission } from '../hooks/useConversationSubmission'
+import { useConversationSubmission } from '../hooks/useConversationSubmission'
 import { useConversationHostQueue } from '../hooks/useConversationHostQueue'
 import { inputAttachments } from '../composer-drafts'
 import { conversationHardBlockedReason } from '../conversation-blocking'
@@ -20,10 +20,9 @@ import { conversationQueueRequest } from '../conversation-queue-request'
 import { dispatchConversationQueue, editConversationQueueEntry } from '../conversation-queue-actions'
 import { shouldQueuePrompt } from '../app-model'
 import { latestSteerCapability } from '../steer'
-import { pendingRecovery } from '../composer-pending'
 import { runStructuralTransition } from '../structural-motion'
 import { useRunTraceStream } from '../hooks/useRunTraceStream'
-import { missingConversationTurns, projectConversationTurns } from '../conversation-turn-projection'
+import { projectConversationTurns } from '../conversation-turn-projection'
 
 
 import '../conversation.css'
@@ -68,7 +67,6 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   conversationIdRef.current = conversation.id
   const [reload, setReload] = useState(0)
   const [latestRequest, setLatestRequest] = useState(0)
-  const [forkAttempt, setForkAttempt] = useState<ConversationForkRequest>()
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const [working, setWorking] = useState(false)
@@ -263,7 +261,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       void refresh().catch(error => { if (mounted.current) setError(`请求已登记，但读取状态失败：${message(error)}`) })
     }
   })
-  const { pending, pendingHealth, working: submitting, checkPending, continuePending, settlePending } = submission
+  const { pending, working: submitting, settlePending } = submission
   const turns = useMemo<Turn[]>(() => projectConversationTurns({ pageTurns: page?.turns ?? [], activeRunId, live,
     cwd: conversation.cwd, ...(pending ? { pending: { commandId: pending.commandId, prompt: pending.prompt } } : {}) }),
   [page, live, activeRunId, conversation.cwd, pending])
@@ -273,7 +271,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     if (pending && page.summary.revision <= pending.expectedRevision) return
     if (pending) settlePending(pending.commandId, page.turns)
   }, [page, pending, submitting, settlePending])
-  const sendBlocked = Boolean(blockedReason || forkAttempt || pending || chatProps.sendBlockedReason)
+  const sendBlocked = Boolean(blockedReason || chatProps.sendBlockedReason)
   const steerBlockedReason = live ? latestSteerCapability(live.items) : undefined
   const editQueued = async (): Promise<void> => {
     const runId = hostQueue.editingQueuedRunId
@@ -304,18 +302,11 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       await submission.submit()
     } finally { busyRef.current = false }
   }
-  const resend = async (): Promise<void> => {
-    // A host-confirmed refusal is durable evidence even before (or without) a page read.
-    if (busyRef.current || !pending || blockedReason) return
-    if (pendingRecovery(pending, pendingHealth)?.state !== 'not_sent') return
-    busyRef.current = true
-    try { await submission.submit(resendContent(pending)) } finally { busyRef.current = false }
-  }
   const forkUnsupported = Boolean(conversation.sideChat)
   const forkableRunIds = useMemo(() => forkableRunIdsOf(conversation, page), [conversation, page])
   const rewindRunIds = useMemo(() => rewindRunIdsOf(page), [page])
   const fork = async (turn?: Turn, original?: ConversationForkRequest): Promise<void> => {
-    if (!page || busyRef.current || managing || (!original && (blockedReason || pending || forkAttempt))) return
+    if (!page || busyRef.current || managing || (!original && blockedReason)) return
     let request = original
     if (!request) {
       const selected = page.turns.find(item => item.runId === turn?.runId)
@@ -331,26 +322,22 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     }
     busyRef.current = true
     setWorking(true)
-    setForkAttempt(request)
     setError(undefined)
     try {
       const result = await window.scry.conversations.fork(request)
       changedRef.current()
       if (!mounted.current) return
-      setForkAttempt(undefined)
       onOpenConversation(result)
     } catch (error) {
-      if (mounted.current) setError(`分支结果尚未确认：${message(error)}。不会自动重建；核对 / 继续使用同一条请求，宿主若尚未收到则可能首次执行。`)
+      if (mounted.current) setError(`创建分支失败：${message(error)}`)
     } finally { busyRef.current = false; if (mounted.current) setWorking(false) }
   }
-  const missing = missingConversationTurns(page?.turns ?? [], activeRunId, live)
   const inherited = page?.bindings.some(binding => binding.retiredReason && binding.continuationKey.startsWith('unverified-legacy:'))
   const firstHandoff = inherited && page?.turns.every(turn => turn.delivery.status === 'imported')
   return <ConversationViewBody
-    conversation={conversation} liveVisible={liveVisible} draftKey={draftKey} page={page} input={input} missing={missing}
+    conversation={conversation} liveVisible={liveVisible} draftKey={draftKey} page={page} input={input}
     olderLoading={olderLoading} onLoadOlder={() => { void loadOlder() }}
-    working={working || submitting} managing={managing} forkAttempt={forkAttempt}
-    pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }} onContinuePending={() => { void continuePending() }}
+    working={working || submitting} managing={managing}
     deleting={deleting} activeRunId={activeRunId} firstHandoff={firstHandoff}
     drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} rewindRunIds={rewindRunIds} error={error} notice={notice}
     refreshButton={refreshButton} chatProps={chatProps} setError={setError} setNotice={setNotice}

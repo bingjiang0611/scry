@@ -1,23 +1,23 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConversationApi, ConversationPage, ConversationSendRequest } from '@shared/conversation-api'
 import type { AgentInputAttachment } from '@shared/runtime'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
-import { type ComposerDraftAttachment, type ComposerDraftStore,
+import { updateComposerDraft, type ComposerDraftAttachment, type ComposerDraftStore,
   type ComposerPendingSubmission } from '../composer-drafts'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import {
-  continuePendingSubmission, resolvePendingSubmission, runSubmission, settlePendingSubmission,
+  continuePendingSubmission, resolvePendingSubmission, restorePendingToDraft, runSubmission, settlePendingSubmission,
   type PendingResolution
 } from '../composer-pending'
 
 const message = ipcErrorMessage
 
 export interface ConversationSubmission {
-  /** Matching pending receipt of this draft, if any. Its content is the durable copy. */
+  /** Matching pending receipt of this draft, if any. */
   pending?: ComposerPendingSubmission
   pendingHealth?: PendingResolution
   working: boolean
-  /** Explicit send of the editable draft, or of a replaced known-not-sent original. */
+  /** Explicit send of the editable draft. */
   submit: (options?: SubmitOptions) => Promise<void>
   /** Read-only check of the exact command id; never dispatches. */
   checkPending: () => Promise<PendingResolution | undefined>
@@ -41,10 +41,8 @@ export function resendContent(pending: ComposerPendingSubmission): SubmitOptions
 /**
  * Instance-owned submission state for one conversation draft key.
  *
- * The exact prompt, images and command identity move into the bounded draft entry and
- * must be durable before any send IPC. A lost reply keeps that entry as `unknown` and
- * is resolved by reading the authoritative record. Explicit continuation reuses the
- * frozen command and content; it never invents a new command or assumes `not_sent`.
+ * When a send is refused or its reply is lost, the prompt and attachments are restored
+ * straight back into the editable composer draft and surfaced via the normal error notice.
  */
 export function useConversationSubmission({ api, draftStore, draftKey, prepare,
   mounted, onError, onNotice, onSubmitted }: {
@@ -59,21 +57,26 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
   onSubmitted: () => void
 }): ConversationSubmission {
   const busy = useRef(false)
-  // Every explicit send takes the next sequence; a result from an older sequence (or a
-  // closed view) may not write this child's draft entry any more.
   const sequence = useRef(0)
   const [working, setWorking] = useState(false)
   const [health, setHealth] = useState<PendingResolution>()
   const pending = draftStore.getSnapshot().get(draftKey)?.pending
 
+  // Dissolve any leftover unconfirmed/not-sent receipt persisted before reload back into the draft.
+  useEffect(() => {
+    if (busy.current || !pending) return
+    if (!pending.notSent && pending.phase !== 'unknown') return
+    const commandId = pending.commandId
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
+      draft => restorePendingToDraft(draft, commandId)).drafts)
+    draftStore.flushDrafts()
+  }, [draftKey, draftStore, pending])
+
   const settlePending = useCallback((commandId: string, turns: ConversationPage['turns']): void => {
-    // A stale lookup or an older page settles nothing: only the named receipt may clear.
     const resolution = settlePendingSubmission({ draftStore, draftKey, commandId, turns })
     if (!resolution) return
     setHealth(resolution)
-    if (resolution.kind !== 'accepted') return
-    onNotice(CONVERSATION_COPY.pendingSettledAccepted)
-  }, [draftKey, draftStore, onNotice])
+  }, [draftKey, draftStore])
 
   const checkPending = useCallback(async (): Promise<PendingResolution | undefined> => {
     const current = draftStore.getSnapshot().get(draftKey)?.pending
@@ -84,7 +87,6 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
       settlePending(commandId, page.turns)
       return resolvePendingSubmission(current, page.turns)
     } catch (error) {
-      // A failed read proves nothing about the submission and unlocks nothing.
       if (mounted.current) onError(CONVERSATION_COPY.pendingCheckFailed(message(error)))
       return undefined
     }
@@ -113,15 +115,9 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
       if (result.status === 'sent') {
         onNotice(result.duplicate ? CONVERSATION_COPY.pendingDuplicate : undefined)
         onSubmitted()
-      } else if (result.status === 'unknown') {
+      } else {
         onError(result.error)
-        onNotice(CONVERSATION_COPY.pendingDispatchUnknown)
-      } else if (result.status === 'not-sent') {
-        // The host proved the input never reached the Provider: say so and offer an
-        // explicit resend instead of blocking the receipt as an unknown outcome.
-        onError(result.error)
-        onNotice(CONVERSATION_COPY.pendingNotSent)
-      } else onError(result.error)
+      }
     } finally {
       busy.current = false
       if (mounted.current) setWorking(false)
@@ -143,7 +139,6 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
         onSubmitted()
       } else {
         onError(result.error)
-        onNotice(CONVERSATION_COPY.pendingDispatchUnknown)
       }
     } finally {
       busy.current = false

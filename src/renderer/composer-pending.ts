@@ -44,6 +44,19 @@ export function clearPendingSubmission(draft: ComposerDraft, commandId: string):
   return rest
 }
 
+export function restorePendingToDraft(draft: ComposerDraft, commandId?: string): ComposerDraft {
+  const pending = draft.pending
+  if (!pending || (commandId !== undefined && pending.commandId !== commandId)) return draft
+  const { pending: _pending, ...rest } = draft
+  const existingIds = new Set(rest.attachments.map(item => item.id))
+  const attachments = [
+    ...pending.attachments.filter(item => !existingIds.has(item.id)),
+    ...rest.attachments
+  ]
+  const input = rest.input.length > 0 ? rest.input : pending.prompt
+  return { ...rest, input, attachments }
+}
+
 export function updatePendingPhase(
   draft: ComposerDraft,
   commandId: string,
@@ -80,10 +93,17 @@ export function settlePendingSubmission({
   const current = settleOwnedPending(draftStore.getSnapshot().get(draftKey)?.pending, commandId)
   if (!current) return undefined
   const resolution = resolvePendingSubmission(current, turns)
-  if (resolution.kind !== 'accepted') return resolution
-  draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
-    draft => clearPendingSubmission(draft, commandId)).drafts)
-  draftStore.flushDrafts()
+  if (resolution.kind === 'accepted') {
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
+      draft => clearPendingSubmission(draft, commandId)).drafts)
+    draftStore.flushDrafts()
+    return resolution
+  }
+  if (resolution.kind === 'not_sent') {
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
+      draft => restorePendingToDraft(draft, commandId)).drafts)
+    draftStore.flushDrafts()
+  }
   return resolution
 }
 
@@ -94,12 +114,24 @@ export async function reconcilePendingDrafts({
   read: (conversationId: string) => Promise<ConversationPage>
   conversationId?: string
 }): Promise<void> {
+  const toRestore: Array<{ draftKey: string; commandId: string }> = []
   const targets = [...draftStore.getSnapshot()].flatMap(([draftKey, draft]) => {
     const pending = draft.pending
-    if (!pending || pending.notSent) return []
+    if (!pending) return []
     if (conversationId !== undefined && pending.conversationId !== conversationId) return []
+    if (pending.notSent) {
+      toRestore.push({ draftKey, commandId: pending.commandId })
+      return []
+    }
     return [{ draftKey, commandId: pending.commandId, conversationId: pending.conversationId }]
   })
+  if (toRestore.length > 0) {
+    draftStore.update(drafts => toRestore.reduce(
+      (acc, { draftKey, commandId }) => updateComposerDraft(acc, draftKey, draft => restorePendingToDraft(draft, commandId)).drafts,
+      drafts
+    ))
+    draftStore.flushDrafts()
+  }
   await Promise.all(targets.map(async ({ draftKey, commandId, conversationId: target }) => {
     let page: ConversationPage
     try {
@@ -107,7 +139,12 @@ export async function reconcilePendingDrafts({
     } catch {
       return
     }
-    settlePendingSubmission({ draftStore, draftKey, commandId, turns: page.turns })
+    const resolution = settlePendingSubmission({ draftStore, draftKey, commandId, turns: page.turns })
+    if (resolution && (resolution.kind === 'absent' || resolution.kind === 'unknown')) {
+      draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
+        draft => restorePendingToDraft(draft, commandId)).drafts)
+      draftStore.flushDrafts()
+    }
   }))
 }
 
@@ -219,11 +256,10 @@ async function dispatchSubmission(
   try {
     const result = await send(request)
     if (result.status === 'not_sent') {
-      // A refusal of this retry does not fence an earlier request whose reply was lost.
-      if (continuing) return { status: 'unknown', commandId: request.commandId, error: result.reason }
       draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
-        draft => markPendingNotSent(draft, request.commandId, result.reason)).drafts)
+        draft => restorePendingToDraft(draft, request.commandId)).drafts)
       draftStore.flushDrafts()
+      if (continuing) return { status: 'unknown', commandId: request.commandId, error: result.reason }
       return { status: 'not-sent', commandId: request.commandId, error: result.reason }
     }
     draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
@@ -232,7 +268,7 @@ async function dispatchSubmission(
     return { status: 'sent', commandId: request.commandId, duplicate: result.disposition === 'duplicate' }
   } catch (error) {
     draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
-      draft => updatePendingPhase(draft, request.commandId, 'unknown')).drafts)
+      draft => restorePendingToDraft(draft, request.commandId)).drafts)
     draftStore.flushDrafts()
     return { status: 'unknown', commandId: request.commandId,
       error: error instanceof Error ? error.message : String(error) }

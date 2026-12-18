@@ -1,9 +1,9 @@
-import { useCallback, useMemo, type Dispatch, type MutableRefObject, type SetStateAction, useState } from 'react'
+import { useCallback, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import type { ActiveRun } from '@shared/trace'
 import type { AgentQuestionResponse } from '@shared/runtime'
 import type { ConversationForkRequest, ConversationMetadataChange, ConversationPage, ConversationSummary } from '@shared/conversation-api'
 import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission } from '../composer-drafts'
-import { pendingRecovery, type PendingResolution } from '../composer-pending'
+import type { PendingResolution } from '../composer-pending'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
 import { SIDE_CHAT_COPY } from '../constants/side-chat-copy'
 import type { Turn } from '../format'
@@ -12,21 +12,18 @@ import type { ConversationHostChatProps } from '../conversation-chat-props'
 import { SessionChatView } from './ChatView'
 import { ConversationDeleteDialog } from './ConversationDeleteDialog'
 import { ConversationStatusNotice } from './ConversationStatusNotice'
-import { PendingSubmissionDialog } from './PendingSubmissionDialog'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
-import { Button } from './primitives/Button'
-import { Notice } from './primitives/Notice'
 
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, draftKey, page, input, missing, working, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth,
+  conversation, draftKey, page, input, working, managing, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, updateMetadata, setDeleting, send, fork, refresh, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth,
   queueWhileBusy, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, editingQueuedRunId, onCancelQueuedRunEdit, steerBlockedReason, olderLoading, onLoadOlder
 }: {
   conversation: ConversationSummary; liveVisible?: boolean; draftKey: string; page?: ConversationPage; input: string
-  missing: ConversationPage['turns']; working: boolean; managing: boolean
+  missing?: ConversationPage['turns']; working: boolean; managing: boolean
   pending?: ComposerPendingSubmission; pendingHealth?: PendingResolution
-  onCheckPending: () => void; onResendPending: () => void; onContinuePending: () => void
+  onCheckPending?: () => void; onResendPending?: () => void; onContinuePending?: () => void
   forkAttempt?: ConversationForkRequest; deleting: boolean
   activeRunId?: string; firstHandoff?: boolean
   drafts: ReadonlyMap<string, ComposerDraft>; draftStore: ComposerDraftStore; turns: Turn[]; blockedReason: string | null; setInput: (value: string) => void; live?: ActiveRun; forkableRunIds: ReadonlySet<string>; rewindRunIds?: ReadonlySet<string>
@@ -38,7 +35,7 @@ export function ConversationViewBody({
   setNotice: Dispatch<SetStateAction<string | undefined>>
   updateMetadata: (change: ConversationMetadataChange) => Promise<void>; setDeleting: (value: boolean) => void
   send: () => Promise<void>
-  fork: (turn?: Turn, original?: ConversationForkRequest) => Promise<void>; refresh: () => Promise<ConversationPage | undefined>; onOpenConversation: (conversation: ConversationSummary) => void
+  fork: (turn?: Turn, original?: ConversationForkRequest) => Promise<void>; refresh: () => Promise<ConversationPage | undefined>; onOpenConversation?: (conversation: ConversationSummary) => void
   setReload: Dispatch<SetStateAction<number>>; mounted: MutableRefObject<boolean>; changedRef: MutableRefObject<() => void>
   /** 这个 run 自己的 live 流健康度：降级/缺口必须显示，不能把截断当完整。 */
   liveHealth?: TraceLiveHealth
@@ -53,16 +50,7 @@ export function ConversationViewBody({
   olderLoading?: boolean
   onLoadOlder?: () => void
 }) {
-  // Recovery copy comes from the durable receipt, never from a local guess.
-  const recoveryState = pending ? pendingRecovery(pending, pendingHealth) : undefined
-  const [inspectingPending, setInspectingPending] = useState(false)
-  const recovery = recoveryState ? {
-    state: recoveryState.state,
-    explanation: recoveryState.state === 'not_sent'
-      ? `${SIDE_CHAT_COPY.pendingStates.notSent}${recoveryState.reason ? `（${recoveryState.reason}）` : ''}`
-      : `${SIDE_CHAT_COPY.pendingStates.unresolved}${recoveryState.reason ? `（${recoveryState.reason}）` : ''}`
-  } : undefined
-  // A normal chat has no standing refresh: only a failed read, a block, missing turns or a
+  // A normal chat has no standing refresh: only a failed read, a block, or a
   // deletion receipt needs one, and each of those renders its own action.
   const recheck = (): void => { setError(undefined); setNotice(undefined); setReload(value => value + 1) }
   const pendingQuestions = useMemo(() => live?.pendingQuestions ?? [], [live?.pendingQuestions])
@@ -78,31 +66,17 @@ export function ConversationViewBody({
       onRestore={() => { void updateMetadata({ kind: 'archive', archived: false }).catch(error => setError(message(error))) }}
       onDelete={() => setDeleting(true)}
       onCopyDraft={() => { void window.scry.copyText(input).then(() => setNotice(CONVERSATION_COPY.copied)).catch(error => setError(message(error))) }} />
-    {missing.map(turn => <Notice layout="strip" className="conversation-history-notice" role="status" key={turn.runId}
-      action={<Button size="sm" onClick={recheck}>{CONVERSATION_COPY.refresh}</Button>}>第 {turn.ordinal} 轮：{turn.unavailableReason ?? '正在等待运行记录'}{turn.delivery.status === 'unknown' || turn.delivery.status === 'not_sent' ? `；${turn.delivery.reason}` : ''}</Notice>)}
-    {page?.summary.fork?.status === 'accepted' && !page.summary.deletion && <Notice layout="strip" className="conversation-history-notice" role="status">
-      创建分支不会发送消息或回退文件。分支点之前的历史为共享只读副本。
-      <Button size="sm" disabled={working} onClick={() => {
-        void window.scry.conversations.read(page.summary.fork!.sourceConversationId).then(source => {
-          if (mounted.current) onOpenConversation(source.summary)
-        }).catch(error => { if (mounted.current) setError(message(error)) })
-      }}>打开源对话</Button>
-    </Notice>}
     <SessionChatView {...chatProps}
       draftStore={draftStore} draftKey={draftKey} turns={turns} cwd={conversation.cwd} workspaceRoots={[conversation.cwd]}
-      agentLocked={!page || working || Boolean(pending || forkAttempt || blockedReason || activeRunId)} hasSelectedSession
+      agentLocked={!page || working || Boolean(blockedReason || activeRunId)} hasSelectedSession
       onInput={setInput} onSend={() => { void send() }} submitting={working} sessionLoading={!page} sessionCacheVisible={false} sessionEvidenceGap={null}
       busy={Boolean(activeRunId)} queueWhileBusy={queueWhileBusy ?? true}
       hostQueue={hostQueue} hostQueueRelease={hostQueueRelease} hostQueueActions={hostQueueActions}
       restartContinue={restartContinue} editingQueuedRunId={editingQueuedRunId ?? null} onCancelQueuedRunEdit={onCancelQueuedRunEdit}
       steerBlockedReason={steerBlockedReason ?? null}
-      sendBlockedReason={blockedReason ?? (forkAttempt ? '请先核对原分支请求' : pending ? SIDE_CHAT_COPY.pendingBlocksSend : chatProps.sendBlockedReason)} composerError={null}
+      sendBlockedReason={blockedReason ?? chatProps.sendBlockedReason} composerError={null}
       emptyState={conversation.sideChat
-        ? pending
-          // An unresolved first send is not a fresh, never-sent side chat: say so.
-          ? { status: 'pending-first-send' as const, title: SIDE_CHAT_COPY.pendingFirstSendTitle,
-            detail: SIDE_CHAT_COPY.pendingFirstSendDetail }
-          : { status: 'new-side-chat' as const, title: SIDE_CHAT_COPY.emptyTitle, detail: SIDE_CHAT_COPY.emptyDetail }
+        ? { status: 'new-side-chat' as const, title: SIDE_CHAT_COPY.emptyTitle, detail: SIDE_CHAT_COPY.emptyDetail }
         : null}
       onPasteImages={files => { void addPastedImages(files) }} onPasteClipboardImage={() => { void addClipboardImage() }}
       onRemoveDraftAttachment={removeDraftAttachment}
@@ -114,27 +88,13 @@ export function ConversationViewBody({
       slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null}
       historyAutoload={{ hasOlder: page?.nextBeforeOrdinal !== undefined, loading: olderLoading ?? false, onLoadOlder }}
       pendingQuestions={pendingQuestions} stopStates={stopStates}
-      traceHealth={liveHealth} forkableRunIds={forkableRunIds} rewindAvailable={!forkUnsupported} rewindRunIds={rewindRunIds} onForkTurn={!forkUnsupported && !working && !pending && !forkAttempt && !blockedReason ? handleFork : undefined} renderLocationPicker={chatProps.renderLocationPicker}
+      traceHealth={liveHealth} forkableRunIds={forkableRunIds} rewindAvailable={!forkUnsupported} rewindRunIds={rewindRunIds} onForkTurn={!forkUnsupported && !working && !blockedReason ? handleFork : undefined} renderLocationPicker={chatProps.renderLocationPicker}
       agentScopeLabel={chatProps.agentScopeLabel ?? '切换只影响下一条消息；发送时自动补齐缺失历史'}
       onAnswerQuestion={handleAnswerQuestion}
       onStop={() => {
         if (activeRunId) void window.scry.stop(activeRunId).then(requested => setNotice(requested ? '已请求停止，等待本轮结束。' : CONVERSATION_COPY.stopUnknown)).catch(error => setError(message(error)))
       }}
     />
-    {forkAttempt && <div className="conversation-recovery" role="status"><Button disabled={working} onClick={() => { void fork(undefined, forkAttempt) }}>核对 / 继续原分支</Button></div>}
-    {recovery && <div className="conversation-recovery" role="status" data-pending-state={recovery.state}>
-      <p>{recovery.explanation}</p>
-      <Button data-pending-inspect={recovery.state}
-        onClick={() => setInspectingPending(true)}>{SIDE_CHAT_COPY.pendingInspect}</Button>
-      <Button disabled={working} onClick={onCheckPending}>{SIDE_CHAT_COPY.pendingCheck}</Button>
-      {recovery.state === 'not_sent' && <Button disabled={working} onClick={onResendPending}>{SIDE_CHAT_COPY.pendingResend}</Button>}
-      {recovery.state === 'unresolved' && pendingHealth?.kind === 'absent' && <>
-        <p>{SIDE_CHAT_COPY.pendingContinueDetail}</p>
-        <Button disabled={working} onClick={onContinuePending}>{SIDE_CHAT_COPY.pendingContinue}</Button>
-      </>}
-    </div>}
-    {pending && recovery && inspectingPending && <PendingSubmissionDialog pending={pending} state={recovery.state}
-      onClose={() => setInspectingPending(false)} />}
     {deleting && page && <ConversationDeleteDialog id={conversation.id} onChanged={() => { changedRef.current(); void refresh().catch(error => setError(message(error))) }} onClose={attempted => {
       setDeleting(false)
       if (attempted) requestAnimationFrame(() => refreshButton.current?.focus())
