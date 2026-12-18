@@ -202,8 +202,6 @@ const bridge: Record<string, unknown> = {
     cwd: '/fixture/archived', name: 'Archived fixture', mtime: 1,
     sessions: [{ sessionId: 'archived-1', externalSessionId: 'archived-1', providerId: 'claude', mtime: 1, preview: 'Archived prompt', count: 1, archivedAt: Date.now() }]
   }],
-  deleteArchivedSessions: async () => ({ ok: true }),
-  setSessionArchived: async () => ({ ok: true }),
   setSessionPinned: async () => ({ ok: true }),
   renameSession: async () => ({ ok: true }),
   removeProject: async () => ({ ok: true }),
@@ -304,19 +302,12 @@ const bridge: Record<string, unknown> = {
     disks: [{ role: 'data', totalBytes: 1000 * 1024 ** 3, freeBytes: 212 * 1024 ** 3 }],
     scry: { daemon: { cpuPercent: 0.8, rssBytes: 210 * 1024 ** 2 }, providers: [] }, runs: { active: 2, queued: 1 }
   }),
-  billingState: async () => null,
   importBillingFixture: async () => ({ ok: false }),
   usageLimitResume: async () => ({ ok: false }),
   turnTerminalEvidence: async () => null,
   runTraces: async () => [],
-  focusedRunSnapshot: async () => null,
   inspectBackgroundTask: async () => null,
   stopBackgroundTask: async () => ({ ok: true }),
-  backgroundServiceStatus: async () => ({
-    mode: 'daemon', userDataDir: '/fixture/userData', connection: { state: 'ready' },
-    version: '0.2.253', pid: 123, startedAt: Date.now() - 60000,
-    devices: { state: 'remote-disabled' }, activeRuns: 0, checkedAt: Date.now()
-  }),
   restartBackgroundService: async () => ({ ok: false }),
   reconnectBackgroundService: async () => ({ ok: false }),
   editorList: async () => editors,
@@ -365,9 +356,6 @@ const bridge: Record<string, unknown> = {
   remoteConfirmPairing: async () => ({ id: 'device-1', label: 'iPhone', createdAt: Date.now(), lastSeenAt: Date.now(), publicKeySHA256: 'abc' }),
   remoteCancelPairing: async () => {},
   remoteRevokeDevice: async () => {},
-  sessionMessagingGrants: async () => [],
-  sessionMessagingSetEnabled: async () => ({ ok: true }),
-  sessionMessagingStopAll: async () => ({ ok: true }),
   ...({
     performanceDiagnosticsEnabled: async () => false,
     reportRendererPerformance: async () => {},

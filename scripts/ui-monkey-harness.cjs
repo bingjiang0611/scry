@@ -263,6 +263,21 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
   }
 
   async function perform(action) {
+    if (action.type === 'wait') {
+      const deadline = Date.now() + (action.timeoutMs || 3000)
+      const query = `(() => {
+        const el = document.querySelector(${JSON.stringify(action.selector)})
+        if (!el) return false
+        const rect = el.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
+      })()`
+      while (Date.now() < deadline) {
+        if (await evaluate(query)) return true
+        await sleep(30)
+      }
+      return false
+    }
     if (action.type === 'click') {
       const target = await resolveTarget(action)
       if (!target.found) return false
@@ -369,6 +384,7 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
     const clickMenu = (text) => ({ type: 'click', scope: '[role="menu"]', match: { tag: 'button', text, contains: true }, afterMs: 220 })
     const escape = () => ({ type: 'key', key: 'Escape', afterMs: 180 })
     const clickSelector = (selector, afterMs = 180) => ({ type: 'click', selector, afterMs })
+    const waitFor = (selector, timeoutMs = 4000) => ({ type: 'wait', selector, timeoutMs })
     const actions = []
     for (const label of ['分析', '额度', '机器', 'Meta Prompts']) {
       actions.push(click('nav.sb-nav', label))
@@ -405,24 +421,39 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
     actions.push(escape())
     actions.push(clickTitle('右侧工作区', '.topbar'))
     const surfaces = ['总览', '文件', 'Diff', '源代码管理', '终端', 'Agents', 'Artifacts']
+    const surfaceSelectors = {
+      '总览': '.surface-content-overview', '文件': '.surface-content-files', 'Diff': '.surface-content-diff',
+      '源代码管理': '.surface-content-source-control', '终端': '.surface-content-terminal',
+      'Agents': '.surface-content-agents', 'Artifacts': '.surface-content-artifacts'
+    }
     for (const label of surfaces) {
       actions.push(clickTitle('添加 Surface', '.right-surface-panel'))
+      actions.push(waitFor('[role="menu"]'))
       actions.push(clickMenu(label))
+      actions.push(waitFor(surfaceSelectors[label]))
       if (label === 'Diff') {
+        actions.push(waitFor('.diff-scope-trigger'))
         actions.push(clickSelector('.diff-scope-trigger'))
+        actions.push(waitFor('[data-diff-choice="workspace"]'))
         actions.push(clickSelector('[data-diff-choice="workspace"]'))
       }
       if (label === 'Artifacts') {
+        actions.push(waitFor('.surface-content-artifacts .artifact-toolbar'))
         actions.push({ type: 'click', scope: '.surface-content-artifacts', match: { tag: 'button', text: '新建作品', contains: true }, afterMs: 180 })
+        actions.push(waitFor('[role="menu"]'))
         actions.push(clickMenu('新建文档'))
+        actions.push(waitFor('[role="dialog"]'))
         actions.push(escape())
       }
       if (label === '源代码管理') {
+        actions.push(waitFor('.sc-file-name'))
         actions.push(clickSelector('.sc-file-name'))
       }
     }
     actions.push(clickTitle('添加 Surface', '.right-surface-panel'))
+    actions.push(waitFor('[role="menu"]'))
     actions.push(clickMenu('历史侧边会话'))
+    actions.push(waitFor('.side-chat-history-modal'))
     actions.push(escape())
     actions.push({ type: 'click', selector: '.sidebar [data-remote-session]', afterMs: 350 })
     return actions
