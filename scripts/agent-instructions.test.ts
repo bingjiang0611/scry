@@ -28,7 +28,7 @@ describe('canonical agent instructions', () => {
     expect(skill).toContain('scripts/wait-pr-review.sh')
   })
 
-  it.each(['chrome-devtools-cli', 'contribution-triage', 'modern-web-guidance', 'scry-design-system', 'scry-performance-climb', 'software-craft-glossary'])(
+  it.each(['chrome-devtools-cli', 'contribution-triage', 'modern-web-guidance', 'scry-design-system', 'scry-performance-climb', 'software-craft-glossary', 'verify-scry'])(
     'keeps %s only in the shared skills directory',
     (name) => {
       expect(lstatSync(resolve(root, '.agents/skills', name, 'SKILL.md')).isFile()).toBe(true)

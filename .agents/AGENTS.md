@@ -35,6 +35,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 | 场景 | 参考 |
 |---|---|
 | 修改对应领域/边界 | [检查清单](../docs/agent/change-checklists.md)，只展开受影响领域 |
+| 改动用户可见功能或验证行为 | [验证 Skill](skills/verify-scry/SKILL.md)：先读对应功能小文件、做完检查、核对副作用，同步更新功能地图再汇报 |
 | 编排、daemon、内置 MCP、会话间消息 | [架构 · daemon、编排与内置 MCP](../docs/agent/architecture.md#daemon编排与内置-mcp)、[对应检查清单](../docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动) |
 | 领域概念与命名 | [GLOSSARY.md](../GLOSSARY.md)：沿用规范名；需求与词汇表冲突先说明差异，概念确认后同变更更新词汇表 |
 | 验证范围与交付 | [验证与交付](../docs/agent/verification.md) |
@@ -51,6 +52,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 细节见 [验证与交付](../docs/agent/verification.md)、[PR 工作流](../docs/agent/pr-workflow.md) 与 [CI 接线](../docs/agent/validation-workflows.md#merge-required-checks)；这里只留判断依据。
 
 - **验证分级**：L0 只跑改动相关的测试与类型检查；L1 跑仓库适用门禁一次、全量交给 CI；L2 对确切候选提交跑一次所需 CI 并核对产物；L3 真实宿主只在改钩子、认领、门卫、会话记录解析时做，每批一次。
+- **改完功能先过功能地图**：按 `.agents/skills/verify-scry/SKILL.md` 读 `references/features/` 对应小文件，跑其中检查和副作用核对，同步更新地图后向用户汇报；汇报分开写单测、真实 App、未验证路径。
 - **合并前**只等 `node`（类型检查 + App build + CLI 编译）与 `unit`+`unit-coverage`（单测）通过，不等 `packaged-electron` 与 `Performance Check`；命令见上面链接。
 - **开 PR 后跟进审查**：开 PR 或往 PR 推新提交不算完成。用 `bash scripts/wait-pr-review.sh <PR>` 等 review-kit 对当前提交的审查评论（最多约 15 分钟）；逐条核实并处理，修复推到同一分支后重新等待，最多 3 轮；回填每条结论后用 `bash scripts/wait-pr-review.sh <PR> --verify` 确认 `REVIEW_HANDLED`。汇报必须写明审查轮次、处理结论和遗留项；`REVIEW_NOT_READY` / `REVIEW_UNHANDLED` 不能当作完成。详见 [PR 工作流](../docs/agent/pr-workflow.md#pr-review-followup)。
 - **超时类失败**先看负载并保留原日志，排除负载后只单独重跑一次；仍失败就诊断，不靠重跑碰运气，也不凭一次通过断言 flake。

@@ -3,10 +3,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+let denyAuthRead = false
+
 // Count real executable opens without replacing the filesystem itself.
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, open: vi.fn(actual.open) }
+  return {
+    ...actual,
+    open: vi.fn(actual.open),
+    readFile: vi.fn((...args: Parameters<typeof actual.readFile>) => {
+      if (denyAuthRead) return Promise.reject(Object.assign(new Error('Operation not permitted'), { code: 'EPERM' }))
+      return actual.readFile(...args)
+    })
+  }
 })
 import { open } from 'node:fs/promises'
 import { openCodeContinuationKey, qoderContinuationKey } from './host-continuation-identity'
@@ -19,6 +28,7 @@ describe('host continuation identity', () => {
   let executable = ''
 
   beforeEach(async () => {
+    denyAuthRead = false
     root = await mkdtemp(join(tmpdir(), 'scry-host-identity-'))
     home = join(root, 'home')
     config = join(root, 'config')
@@ -95,6 +105,19 @@ describe('host continuation identity', () => {
     const canonical = await realpath(executable)
     const executableOpens = vi.mocked(open).mock.calls.filter(([path]) => path === canonical)
     expect(executableOpens).toHaveLength(1)
+  })
+
+  it('derives a Qoder key from the auth file stamp when host policy denies reading it', async () => {
+    denyAuthRead = true
+    try {
+      const unreadable = await qoderKey()
+      expect(unreadable).toMatch(/^qoder:[a-f0-9]{64}$/)
+      expect(await qoderKey()).toBe(unreadable)
+      await writeFile(join(config, '.auth', 'user'), 'rotated-while-unreadable')
+      expect(await qoderKey()).not.toBe(unreadable)
+    } finally {
+      denyAuthRead = false
+    }
   })
 
   it('never returns raw Qoder credentials', async () => {
