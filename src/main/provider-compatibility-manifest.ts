@@ -32,7 +32,7 @@ export const MANIFEST_MAX_BYTES = 256 * 1024
  */
 export const BUNDLED_PROVIDER_COMPATIBILITY: ProviderCompatibilityManifest = {
   schemaVersion: 1,
-  updatedAt: '2026-12-16T13:51:00.000Z',
+  updatedAt: '2026-12-18T15:30:00.000Z',
   policies: [
     {
       provider: 'codex',
@@ -57,9 +57,10 @@ export const BUNDLED_PROVIDER_COMPATIBILITY: ProviderCompatibilityManifest = {
     },
     {
       provider: 'opencode',
-      recommendedRange: '>=1.18.31 <1.19.0',
+      recommendedRange: '2.2.6',
       rules: [
-        { range: '>=1.18.31 <1.19.0', status: 'unsupported', note: 'opencode 1.18.31：仅验证过版本探测，未验证完整轮次证据' }
+        { range: '>=1.18.31 <1.19.0', status: 'unsupported', note: 'opencode 1.18.31：仅验证过版本探测，未验证完整轮次证据' },
+        { range: '>=2.2.6 <2.2.7', status: 'supported', note: 'opencode 2.2.6：已在本机真实运行中验证 v2 API 首发轮次、工具事件/权限、Hook 观测、附件投递、消息快照与分支；MCP OAuth 重新认证与 v2 项目插件快照投影尚未适配' }
       ]
     },
     {

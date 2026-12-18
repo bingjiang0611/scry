@@ -7,6 +7,7 @@ import { tmpdir, userInfo } from 'node:os'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createOpencodeClient, type OpencodeClient } from '@opencode-ai/sdk/v2'
+import { createOpenCodeV2Client } from './opencode-v2'
 import { Agent as UndiciAgent, type Dispatcher } from 'undici'
 import { runtimeCliEnv } from '../claude-locate'
 import { historyReaderEnvironment } from '../conversation-history-reader'
@@ -520,12 +521,36 @@ async function freePort(): Promise<number> {
   })
 }
 
+async function probeOpenCodeJson(
+  url: string,
+  authorization: string,
+  timeoutMs: number
+): Promise<Record<string, unknown> | undefined> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetch(url, {
+      headers: { Authorization: authorization },
+      signal: controller.signal
+    })
+    if (!response.ok) return undefined
+    const text = await response.text()
+    if (!text.trimStart().startsWith('{')) return undefined
+    const parsed: unknown = JSON.parse(text)
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : undefined
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 async function waitForOpenCodeHealth(
   url: string,
   authorization: string,
   child: ChildProcessWithoutNullStreams,
   startupError: () => Error | undefined
-): Promise<void> {
+): Promise<'v1' | 'v2'> {
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
     const spawnError = startupError()
@@ -533,18 +558,13 @@ async function waitForOpenCodeHealth(
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(`OpenCode server exited (${child.exitCode ?? child.signalCode ?? 'unknown'})`)
     }
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 500)
-    try {
-      const response = await fetch(`${url}/global/health`, {
-        headers: { Authorization: authorization },
-        signal: controller.signal
-      })
-      if (response.ok) return
-    } catch {
-      // The fixed local port may refuse connections until the child finishes binding.
-    } finally {
-      clearTimeout(timeout)
+    const health = await probeOpenCodeJson(`${url}/global/health`, authorization, 500)
+    if (health) return 'v1'
+    const info = await probeOpenCodeJson(`${url}/api/info`, authorization, 500)
+    if (info && typeof info.version === 'string') {
+      const major = Number(info.version.split('.')[0])
+      if (Number.isFinite(major) && major >= 2) return 'v2'
+      return 'v1'
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
@@ -595,6 +615,33 @@ export function openCodeMcpConfig(execution?: AuthorizedMcpExecution): Record<st
         ...(config.env && typeof config.env === 'object' ? { environment: config.env } : {}),
         ...(typeof config.timeout === 'number' ? { timeout: config.timeout } : {}),
         enabled: true
+      }]
+    })
+  )
+}
+
+function openCodeMcpTimeoutV2(timeout: number): { startup: number; catalog: number; execution: number } {
+  return { startup: timeout, catalog: timeout, execution: timeout }
+}
+
+export function openCodeMcpConfigV2(execution?: AuthorizedMcpExecution): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(authorizedMcpServers(execution)).map(([name, config]) => {
+      if (isRemoteMcpConfig(config)) {
+        const oauth = Object.hasOwn(config, 'oauth') ? config.oauth : undefined
+        return [name, {
+          type: 'remote',
+          url: config.url,
+          ...(config.headers && typeof config.headers === 'object' ? { headers: config.headers } : {}),
+          ...(typeof oauth === 'object' || oauth === false ? { oauth } : {}),
+          ...(typeof config.timeout === 'number' ? { timeout: openCodeMcpTimeoutV2(config.timeout) } : {})
+        }]
+      }
+      return [name, {
+        type: 'local',
+        command: [String(config.command ?? ''), ...(Array.isArray(config.args) ? config.args.map(String) : [])],
+        ...(config.env && typeof config.env === 'object' ? { environment: config.env } : {}),
+        ...(typeof config.timeout === 'number' ? { timeout: openCodeMcpTimeoutV2(config.timeout) } : {})
       }]
     })
   )
@@ -967,10 +1014,19 @@ export function openCodeSafeConfig(
   execution: AuthorizedMcpExecution | undefined,
   projection: OpenCodeProjectProjection,
   observerPluginPath: string,
-  pluginSnapshots: string[] = []
+  pluginSnapshots: string[] = [],
+  apiVersion: 'v1' | 'v2' = 'v1'
 ): Record<string, unknown> {
   if (!isAbsolute(observerPluginPath)) throw new Error('Scry OpenCode observer plugin 必须使用绝对路径')
   if (pluginSnapshots.some((path) => !isAbsolute(path))) throw new Error('Scry OpenCode plugin 快照必须使用绝对路径')
+  if (apiVersion === 'v2') {
+    return {
+      mcp: { servers: openCodeMcpConfigV2(execution) },
+      ...(projection.instructions.length > 0 ? { instructions: projection.instructions } : {}),
+      ...(projection.skillRoot ? { skills: [projection.skillRoot] } : {}),
+      plugins: [observerPluginPath]
+    }
+  }
   return {
     mcp: openCodeMcpConfig(execution),
     ...(projection.instructions.length > 0 ? { instructions: projection.instructions } : {}),
@@ -986,7 +1042,7 @@ const tracePath = ${JSON.stringify(tracePath)}
 const text = (value) => typeof value === "string" && value.length > 0 ? value.slice(0, 512) : null
 const record = async (stage, input = {}) => {
   const sessionId = text(input.sessionID) ?? text(input.sessionId) ?? text(input.session_id)
-  const callId = text(input.callID) ?? text(input.callId) ?? text(input.call_id)
+  const callId = text(input.callID) ?? text(input.callId) ?? text(input.call_id) ?? text(input.id)
   const tool = text(input.tool) ?? text(input.toolName) ?? text(input.name)
   if (!sessionId || !callId || !tool) return
   const line = JSON.stringify({ version: 1, stage, sessionId, callId, tool, timestamp: new Date().toISOString() }) + "\\n"
@@ -994,13 +1050,25 @@ const record = async (stage, input = {}) => {
   catch (error) { console.error("[scry-hook-observer] trace append failed:", error instanceof Error ? error.message : String(error)) }
 }
 
-export const ScryHookObserver = async () => ({
+const hooks = {
   "tool.execute.before": async (input) => record("hook_started", input),
   "tool.execute.after": async (input) => record("hook_response", input),
-})
-`
 }
 
+export const ScryHookObserver = async () => hooks
+
+export default {
+  id: "scry-hook-observer",
+  async setup(ctx) {
+    await ctx.tool.hook("execute.before", async (input) => record("hook_started", input))
+    await ctx.tool.hook("execute.after", async (input) => record("hook_response", input))
+  },
+  async server() {
+    return hooks
+  },
+}
+`
+}
 const OPEN_CODE_HOOK_TRACE_TURN_LIMIT = 4 * 1024 * 1024
 
 function assertOpenCodeHookTraceFile(info: Stats): void {
@@ -1190,6 +1258,8 @@ export class OpenCodeServerManager {
       if (configured) throw new Error(`OpenCode managed config 无法安全隔离：${configured}`)
     }
     const port = await freePort()
+    const cliVersion = await openCodeCliVersion(executable)
+    const configApiVersion: 'v1' | 'v2' = Number(cliVersion?.split('.')[0]) >= 2 ? 'v2' : 'v1'
     const sourceEnv = runtimeCliEnv(undefined, { providerId: 'opencode' })
     const providerMcpAuthFile = openCodeMcpAuthFile(sourceEnv)
     const mcpAuthFile = providerMcpAuthFile
@@ -1210,7 +1280,7 @@ export class OpenCodeServerManager {
       ? await openCodeSessionInstallDir(this.sessionStateRoot)
       : undefined
     const sessionNpmEnv = this.sessionStateRoot && sessionInstallDir
-      ? await openCodeSessionNpmEnv(this.sessionStateRoot, sessionInstallDir, await openCodeCliVersion(executable))
+      ? await openCodeSessionNpmEnv(this.sessionStateRoot, sessionInstallDir, cliVersion)
       : undefined
     if (generation !== this.startGeneration) throw new Error('OpenCode server 启动已取消')
     this.hookConfigDir = await mkdtemp(join(tmpdir(), 'scry-opencode-'))
@@ -1230,14 +1300,21 @@ export class OpenCodeServerManager {
       }
       isolatedConfigPath = join(this.hookConfigDir, 'safe-config.json')
       hookTracePath = join(this.hookConfigDir, 'hook-trace.jsonl')
-      const observerPluginPath = join(this.hookConfigDir, 'scry-hook-observer.mjs')
       await mkdir(join(this.hookConfigDir, 'managed'), { mode: 0o700 })
       await writeFile(hookTracePath, '', { mode: 0o600 })
-      await writeFile(observerPluginPath, openCodeHookObserverSource(hookTracePath), { mode: 0o600 })
+      let observerPluginPath: string
+      if (configApiVersion === 'v2') {
+        observerPluginPath = join(this.hookConfigDir, 'scry-hook-observer')
+        await mkdir(observerPluginPath, { mode: 0o700 })
+        await writeFile(join(observerPluginPath, 'index.js'), openCodeHookObserverSource(hookTracePath), { mode: 0o600 })
+      } else {
+        observerPluginPath = join(this.hookConfigDir, 'scry-hook-observer.mjs')
+        await writeFile(observerPluginPath, openCodeHookObserverSource(hookTracePath), { mode: 0o600 })
+      }
       const pluginSnapshots = await writeOpenCodePluginSnapshots(this.hookConfigDir, projection, pluginTrust)
       await writeFile(
         isolatedConfigPath,
-        JSON.stringify(openCodeSafeConfig(mcpExecution, projection, observerPluginPath, pluginSnapshots)),
+        JSON.stringify(openCodeSafeConfig(mcpExecution, projection, observerPluginPath, pluginSnapshots, configApiVersion)),
         { mode: 0o600 }
       )
       await assertOpenCodeProjectProjection(projection)
@@ -1294,8 +1371,9 @@ export class OpenCodeServerManager {
       dispatcher?.destroy()
     })
     const url = `http://127.0.0.1:${port}`
+    let apiVersion: 'v1' | 'v2'
     try {
-      await waitForOpenCodeHealth(url, authorization, child, () => spawnError)
+      apiVersion = await waitForOpenCodeHealth(url, authorization, child, () => spawnError)
       await assertOpenCodeProjectProjection(projection)
       if (generation !== this.startGeneration || this.pendingChild !== child) {
         throw new Error('OpenCode server 启动已取消')
@@ -1334,12 +1412,19 @@ export class OpenCodeServerManager {
         process: child,
         dispatcher,
         mcpAuthFile,
-        client: createOpencodeClient({
-          baseUrl: url,
-          directory: cwd,
-          headers: { Authorization: authorization },
-          fetch: createOpenCodeFetch(dispatcher)
-        })
+        client: apiVersion === 'v2'
+          ? createOpenCodeV2Client({
+              baseUrl: url,
+              directory: cwd,
+              headers: { Authorization: authorization },
+              fetch: createOpenCodeFetch(dispatcher)
+            })
+          : createOpencodeClient({
+              baseUrl: url,
+              directory: cwd,
+              headers: { Authorization: authorization },
+              fetch: createOpenCodeFetch(dispatcher)
+            })
       }
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new Error(
