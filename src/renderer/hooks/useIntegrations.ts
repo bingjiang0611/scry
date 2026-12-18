@@ -289,7 +289,8 @@ export function useIntegrations(
           return
         }
         const catalog = result.data ?? fallbackRunControlCatalog('default')
-        const next = resolveRunControlSelection(catalog, stored)
+        const latest = runControlsByProvider.current.get(selectedProviderId) ?? stored
+        const next = resolveRunControlSelection(catalog, latest)
         runControlsByProvider.current.set(selectedProviderId, next)
         setRunControlCapability(result)
         setRunControlCatalog(catalog)
@@ -299,7 +300,8 @@ export function useIntegrations(
         if (seq !== runControlRequestSeq.current) return
         if (known?.data) return
         const fallback = fallbackRunControlCatalog('default')
-        const next = resolveRunControlSelection(fallback, stored)
+        const latest = runControlsByProvider.current.get(selectedProviderId) ?? stored
+        const next = resolveRunControlSelection(fallback, latest)
         runControlsByProvider.current.set(selectedProviderId, next)
         setRunControlCatalog(fallback)
         setRunControls(next)
