@@ -42,6 +42,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 | PR、分诊、评审与门禁 | [贡献指南](../CONTRIBUTING.md)、[PR 工作流](../docs/agent/pr-workflow.md)、[CI 接线](../docs/agent/validation-workflows.md)；分诊用 `contribution-triage` |
 | 界面样式与 UX 文案 | [设计系统](../DESIGN.md)、`scry-design-system` skill |
 | 性能分析、指标与门限 | [性能闭环](../docs/performance-loop.md)、`scry-performance-climb` skill |
+| 用户反馈界面卡顿、操作手感怪、页面选项太复杂、局部报错拖垮全站，或怀疑测试假通过 | [software-craft-glossary](skills/software-craft-glossary/SKILL.md)：先对照词库选 1–3 个概念，把对应做法直接落地到代码，再用大白话说明用了哪些做法 |
 | 内网 registry 与本地资料 | `.claude/company-context.local.md`（已 gitignore；缺失时按公开默认工作） |
 | 机器专属路径与工具配置 | `~/.config/agent-config/local.md`（不提交到仓库） |
 
