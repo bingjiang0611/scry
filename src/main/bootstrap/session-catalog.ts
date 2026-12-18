@@ -131,11 +131,16 @@ export function createSessionCatalog({
         // Only the local sidebar projection hides aliases. Raw app/provider
         // catalogs remain unchanged and retain their native evidence.
         sessions: project.sessions.filter((session) => {
-          const { ownedNativeAliases, ownedRunIds } = byCwd.get(session.cwd ?? project.cwd)!
-          const nativeId = session.externalSessionId ?? session.sessionId
-          const alias = `${session.providerId}\0${session.agentProfileId ?? ''}\0${session.cwd ?? project.cwd}\0${nativeId}`
+          const { ownedNativeAliases, ownedRunIds, ownedConversationIds } = byCwd.get(session.cwd ?? project.cwd)!
+          const sessionCwd = session.cwd ?? project.cwd
+          const nestedId = session.externalSessionId ?? session.sessionId
+          const alias = `${session.providerId}\0${session.agentProfileId ?? ''}\0${sessionCwd}\0${nestedId}`
+          const runKey = (id: string): string => `${session.providerId}\0${sessionCwd}\0${id}`
           return !ownedNativeAliases.has(alias) &&
-            !(session.runId && ownedRunIds.has(`${session.providerId}\0${session.cwd ?? project.cwd}\0${session.runId}`))
+            !ownedConversationIds.has(session.sessionId) &&
+            !ownedConversationIds.has(nestedId) &&
+            !(session.runId && ownedRunIds.has(runKey(session.runId))) &&
+            !ownedRunIds.has(runKey(session.sessionId))
         }),
         // 空 cwd 分组可能由多个专属目录组成，它们共享同一份 catalog，不能按 cwd 重复展开。
         conversations: project.cwd === ''

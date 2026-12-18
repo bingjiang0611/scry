@@ -23,6 +23,7 @@ import {
   type SessionEvidenceGap
 } from './app-model'
 import { focusComposerUnlessFocusMoved } from './composer-focus'
+import { conversationOwningRun, conversationOwningSession } from './managed-session-route'
 
 const SAVED_STATUS_MS = 1200
 
@@ -32,7 +33,7 @@ export function createSessionActions({
   setSessionEvidenceGap, setMissingWorkspaceSessionId, setComposerError,
   confirmWorkspaceTransition, cwdRef, activeSessionIdRef, sessionLoading, sessionSnapshots,
   setSessionCacheVisible, requestChatBottom, selectedProviderSessionId,
-  setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves
+  setArchiveUndo, archiveUndo, refreshProviderCatalogs, setSessionSaves, pickConversationRef
 }: {
   workspace: ReturnType<typeof useWorkspaceState>
   session: ReturnType<typeof useAppSessionRuntime>['session']
@@ -59,6 +60,7 @@ export function createSessionActions({
   archiveUndo: { ref: SessionRef; preview: string } | null
   setSessionSaves: Dispatch<SetStateAction<ReadonlyMap<string, SessionSaveState>>>
   refreshProviderCatalogs: () => Promise<void>
+  pickConversationRef: MutableRefObject<((conversation: ConversationSummary) => boolean) | null>
 }) {
   const { cwd, setCwd, loadProjects, refreshRecent } = workspace
   const rememberWorkspaceOnly = (dir: string | null): void => persistSessionSelection(dir ? {
@@ -219,13 +221,25 @@ export function createSessionActions({
       if (!isCurrent()) return
       const workspaceMissing = Boolean(projectCwd) && selectedCwd === null
       setMissingWorkspaceSessionId(workspaceMissing ? sessionId : null)
-      const runId = activeRunForSession(
+      const matchedRun = activeRunForSession(
         activeRuns,
         projectCwd,
         sessionId,
         providerId,
         agentProfileId
-      )?.runId ?? knownRunId
+      )
+      const runId = matchedRun?.runId ?? knownRunId
+      const sessionIds = [
+        sessionId, externalSessionId, knownRunId,
+        matchedRun?.runId, matchedRun?.sessionId, matchedRun?.externalSessionId
+      ]
+      if (isCurrent()) {
+        const owning = conversationOwningSession(workspace.projects, sessionIds)
+        if (owning) {
+          pickConversationRef.current?.(owning)
+          return
+        }
+      }
       let adoptionFailed = false
       if (
         !workspaceMissing && await restoreActiveSessionSelection(
@@ -255,6 +269,13 @@ export function createSessionActions({
           }
         )
       ) {
+        if (isCurrent()) {
+          if (adoptionFailed && projectCwd) {
+            const conversations = await window.scry.conversations.list(projectCwd).catch(() => [])
+            const owning = conversationOwningRun(conversations, sessionIds)
+            if (owning && isCurrent() && pickConversationRef.current?.(owning)) return
+          }
+        }
         return
       }
       if (!isCurrent()) return
@@ -412,6 +433,8 @@ export function createSessionActions({
   }
 
   const archiveSession = async (cwd: string, meta: SessionMeta): Promise<void> => {
+    const owning = conversationOwningSession(workspace.projects, [meta.sessionId, meta.externalSessionId, meta.runId])
+    if (owning && pickConversationRef.current?.(owning)) return
     const selectionSeq = sessionSelectionSeqRef.current
     const ref = sessionRefOf(cwd, meta)
     const archivingActiveSession = sessionMatchesSelection(cwd, meta, {
