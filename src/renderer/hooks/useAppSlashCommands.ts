@@ -34,16 +34,24 @@ export function useAppSlashCommands(
     setSlashRefreshKey((key) => key + 1)
   }
   const refreshSlashCatalog = useCallback((): void => {
-    const seq = ++slashRequestSeqRef.current
     const context = providerContext
     const requestKey = providerContextCacheKey(context)
     const cached = slashCacheRef.current.get(requestKey)
-    setSlashCmds(cached?.commands ?? [])
-    setSlashReason(cached?.reason ?? null)
+    // The catalog is fetched only when the slash menu opens (or is explicitly retried).
+    // A loaded context answers from cache instead of probing the Provider again.
+    if (cached) {
+      setSlashCmds(cached.commands)
+      setSlashReason(cached.reason)
+      setSlashLoading(false)
+      return
+    }
+    const seq = ++slashRequestSeqRef.current
+    setSlashCmds([])
+    setSlashReason(null)
     // 防御：老 preload 可能没 slashCommands（dev 没重建时）。直接 undefined() 会同步抛错冲垮整个渲染树→黑屏。
     const fn = window.scry?.listCommands
     if (typeof fn !== 'function') return
-    setSlashLoading(cached == null)
+    setSlashLoading(true)
     Promise.resolve()
       .then(() => fn(context))
       .then((result) => {

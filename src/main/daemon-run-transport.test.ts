@@ -135,7 +135,7 @@ describe('daemon run transport', () => {
     const { value, calls } = transport(() => ({ result: ['/w'] }))
     await expect(value.localOp({ op: 'projectStore', method: 'recentFolders', args: [], read: true })).resolves.toEqual(['/w'])
     expect(calls[0]!.request).toEqual({ op: 'projectStore', method: 'recentFolders', args: [] })
-    expect(calls[0]!.options).toEqual({ replayable: true })
+    expect(calls[0]!.options).toEqual({ replayable: true, concurrentRead: true })
   })
 
   it('keeps the daemon handler message and names an older daemon without the op', async () => {

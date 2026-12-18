@@ -46,6 +46,9 @@ function framedRequest(request: unknown): unknown {
 // never leaves this file, and the certificate is only ever sent on the local socket.
 
 const STATE_FILE = 'daemon-client.json'
+// Replayable local reads are spread across a few independent channels so one slow
+// provider or workspace scan cannot queue every other local read behind it.
+const LOCAL_READ_PARTITIONS = 4
 const MAX_ENROLL_REPLY_BYTES = 65_536
 const ENROLL_TIMEOUT_MS = 10_000
 
@@ -179,6 +182,7 @@ function reported(version: string, build: unknown, activeRuns?: unknown, isPacka
 export class DaemonClient {
   readonly #options: DaemonClientOptions
   readonly #lanes: DesktopLanes
+  #readPartition = 0
   #grant: StoredLocalGrant | undefined
   #version: string | undefined
   #subscribeSupported = false
@@ -249,16 +253,20 @@ export class DaemonClient {
     return await this.#probe(grant)
   }
 
-  request(lane: DesktopLaneName, request: unknown, options: { replayable: boolean; signal?: AbortSignal } = { replayable: false }): Promise<unknown> {
+  request(lane: DesktopLaneName, request: unknown, options: { replayable: boolean; concurrentRead?: boolean; signal?: AbortSignal } = { replayable: false }): Promise<unknown> {
     const grant = this.#grant
     if (!grant) return Promise.reject(new DaemonClientError('daemon_not_running'))
     const isHistory = isLocalFullRead(request)
+    const partition = options.concurrentRead && options.replayable
+      ? `read-${this.#readPartition++ % LOCAL_READ_PARTITIONS}`
+      : undefined
     return this.#lanes.request(isHistory ? 'localHistory' : lane, grant.deviceId, {
       endpoint: {
         path: this.#options.paths.socketPath, caPEM: grant.caPEM, certPEM: grant.certificatePEM, keyPEM: grant.keyPEM,
         ...(isHistory ? { maxResponseBytes: DESKTOP_HISTORY_MAX_BYTES } : {})
       },
-      request: framedRequest(request), replayable: options.replayable, ...(options.signal ? { signal: options.signal } : {})
+      request: framedRequest(request), replayable: options.replayable,
+      ...(partition ? { partition } : {}), ...(options.signal ? { signal: options.signal } : {})
     })
   }
 

@@ -8,6 +8,7 @@ import { cryptoProvider } from '@peculiar/x509'
 import { ensureHostIdentity } from './remote/host-identity'
 import { createHostController } from './remote/host-controller-factory'
 import { InnerMtlsHost } from './remote/inner-mtls-host'
+import type { LocalEndpointHandlers } from './remote/host-local-ops'
 import { RunOutputFileStore } from './remote/run-output-file'
 import { ProviderOperationGate } from './provider-operation-gate'
 import { openLocalChannel } from '../daemon/local-channel'
@@ -31,7 +32,7 @@ afterEach(async () => {
   for (const directory of dirs.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
-async function harness(options: { version?: string; build?: string } = {}) {
+async function harness(options: { version?: string; build?: string; localEndpoint?: LocalEndpointHandlers } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'scry-daemon-client-'))
   dirs.push(root)
   const daemonStateDirectory = join(root, 'daemon')
@@ -58,6 +59,7 @@ async function harness(options: { version?: string; build?: string } = {}) {
     serverKeyPEM: server.privateKeyPEM,
     caPEM: identity.caCertificatePEM,
     transport: 'local',
+    ...(options.localEndpoint ? { localEndpoint: options.localEndpoint } : {}),
     info: buildIdentity(options.version ?? VERSION, options.build)
   })
   cleanups.push(() => localHost.close())
@@ -279,5 +281,30 @@ describe('daemon client admission (L2: probe, enroll, version)', () => {
     const again = client(env)
     expect(await again.connect()).toEqual({ version: VERSION, enrolled: false })
     again.close()
+  })
+})
+
+
+describe('daemon client concurrent local reads', () => {
+  it('does not queue one replayable read behind another', async () => {
+    let release!: () => void
+    const parked = new Promise<void>(resolve => { release = resolve })
+    let calls = 0
+    const localOps = new Map([
+      ['projectStore:listProjects', async () => {
+        calls += 1
+        if (calls === 1) await parked
+        return { projects: [] as never[] }
+      }]
+    ])
+    const env = await harness({ localEndpoint: { localOps } })
+    const reading = client(env)
+    await reading.connect()
+    const first = reading.request('bulk', { op: 'projectStore', method: 'listProjects', args: [] }, { replayable: true, concurrentRead: true })
+    await expect(reading.request('bulk', { op: 'projectStore', method: 'listProjects', args: [] }, { replayable: true, concurrentRead: true }))
+      .resolves.toEqual({ result: { projects: [] } })
+    release()
+    await expect(first).resolves.toEqual({ result: { projects: [] } })
+    reading.close()
   })
 })

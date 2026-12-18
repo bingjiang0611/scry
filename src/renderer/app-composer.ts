@@ -173,7 +173,11 @@ export function useAppComposer(context: AppComposerContext) {
     setComposerError, taRef
   })
 
-  useEffect(refreshSlashCatalog, [refreshSlashCatalog])
+  useEffect(() => {
+    // Opening the slash menu is the first point the catalog is needed; hidden menus
+    // keep session switches free of a Provider probe.
+    if (slashOpen) refreshSlashCatalog()
+  }, [slashOpen, refreshSlashCatalog])
 
   useEffect(() => {
     setSlashSel(0)

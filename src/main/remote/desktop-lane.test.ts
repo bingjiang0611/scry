@@ -210,6 +210,23 @@ describe('DesktopLanes', () => {
     lanes.closeAll()
   })
 
+  it('keeps concurrent replayable reads from queueing on one lane channel', async () => {
+    let release!: () => void
+    const parked = new Promise<void>(resolve => { release = resolve })
+    const lanes = new DesktopLanes(fakeLaneConnector(async ({ request }) => {
+      const { op } = request as { op: string }
+      if (op === 'slow') await parked
+      return { ok: op }
+    }))
+    const first = lanes.request('bulk', 'c1', { endpoint, request: { op: 'slow' }, replayable: true, partition: 'read-0' })
+    await expect(lanes.request('bulk', 'c1', {
+      endpoint, request: { op: 'fast' }, replayable: true, partition: 'read-1'
+    })).resolves.toEqual({ ok: 'fast' })
+    release()
+    await expect(first).resolves.toEqual({ ok: 'slow' })
+    lanes.closeAll()
+  })
+
   it('keeps a forwarded status subscription independent of the Desktop status lane', async () => {
     let release!: () => void
     const parked = new Promise<void>(resolve => { release = resolve })

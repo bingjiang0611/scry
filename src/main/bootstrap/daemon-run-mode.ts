@@ -184,7 +184,11 @@ export async function createDaemonRunMode(deps: DaemonRunModeDeps): Promise<Daem
   const transport = new DaemonRunTransport(async (request, options) => {
     const call = async (): Promise<unknown> => await client.request(
       laneForRequest(request), request,
-      { replayable: options?.replayable ?? false, ...(options?.signal ? { signal: options.signal } : {}) }
+      {
+        replayable: options?.replayable ?? false,
+        concurrentRead: options?.concurrentRead ?? false,
+        ...(options?.signal ? { signal: options.signal } : {})
+      }
     )
     try {
       return await call()
