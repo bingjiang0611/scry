@@ -14,7 +14,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/components/CapabilitiesModal.test.tsx src/renderer/components/McpTrustPanel.test.tsx src/renderer/skill-load-evidence.test.ts src/renderer/hooks/useIntegrations.capabilities.test.ts src/main/normalize-skill-evidence.test.ts src/main/mcp-config.test.ts src/main/mcp-executable-fingerprint.test.ts src/main/mcp-execution-trust-config.test.ts src/main/codex-hook-trust.test.ts src/main/opencode-plugin-trust.test.ts src/daemon/host-process-trust-gate.test.ts`
+- 单测：`npx vitest run src/renderer/components/CapabilitiesModal.test.tsx src/renderer/skill-load-evidence.test.ts src/renderer/hooks/useIntegrations.capabilities.test.ts src/main/normalize-skill-evidence.test.ts src/main/mcp-config.test.ts src/main/mcp-executable-fingerprint.test.ts src/main/mcp-execution-trust-config.test.ts src/main/codex-hook-trust.test.ts src/main/opencode-plugin-trust.test.ts src/main/bootstrap/mcp-trust-early-startup.test.ts src/daemon/host-process-trust-gate.test.ts`
 - 真实 App/IPC：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only`，并用临时 cwd 放项目 Skill/MCP 配置，核对清单来自 Provider 真实发现。
 - 核对副作用：项目 MCP 修改后 Provider 会话配置确实变化；MCP 测试/认证后的状态持久化，重启仍正确；失败不写成成功。
 - 信任指纹变化、canonical cwd 变化或 executable 被替换时必须重新校验并禁止复用旧授权；校验失败才拒绝执行，校验通过可按政策自动放行并标 `source: auto`，不能显示成用户批准。

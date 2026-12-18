@@ -16,7 +16,7 @@
 
 - 单测：`npx vitest run src/renderer/sidebar-activity.test.ts src/renderer/sidebar-activity-side-chat.test.ts src/renderer/sidebar-run-state.test.ts src/renderer/components/SidebarDrafts.test.tsx src/renderer/components/SidebarLiveRow.test.tsx src/renderer/session-archive-effects.test.ts`
 - 渲染夹具：`node scripts/session-capability-ui-smoke.mjs --sidebar-activity-only`。它只证明组件状态和分组映射，不证明主进程落盘。
-- 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-conversation-ownership-only`，再跑 `node scripts/unified-conversation-smoke.mjs` 类的对话管理路径。
+- 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-conversation-ownership-only`，再跑 `node scripts/electron-security-smoke.mjs --dev-unified-conversation-only` 覆盖对话管理路径。
 - 发送一轮并等它真正结算，确认行进入正确分组；失败、取消、需要回答各准备一次。
 - 置顶/重命名/存档后重启或重新读取 `userData` 索引，确认状态持久回来；只改内存树不算通过。
 - 草稿存在时关闭再打开，确认「草稿」标记和输入草稿都还在。

@@ -14,7 +14,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/components/ArtifactsSurface.test.tsx src/main/artifact-store.test.ts src/daemon/host-process-artifacts.test.ts src/renderer/hooks/useArtifacts.test.ts`
+- 单测：`npx vitest run src/renderer/components/ArtifactsSurface.test.tsx src/main/artifact-store.test.ts src/daemon/host-process-artifacts.test.ts`
 - 真实 App：`npm run build && npm run test:artifacts:prebuilt`，或 `npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only --artifacts`。
 - 核对副作用：快照写入隔离 `userData` 的 artifact 存储；关闭重开仍能按版本读回；同标题再次发布后版本数增加且旧版本保留。
 - 修改工作区源文件不会自动改旧快照；重新发布才生成新版本，工作区原件保持不变。

@@ -15,7 +15,7 @@
 ## 怎么验证
 
 - 单测：`npx vitest run src/renderer/components/AskUserQuestionDialog.test.tsx src/renderer/components/PendingSubmissionDialog.test.tsx src/renderer/dock-badge-permission.test.ts src/main/dock-badge-conversation.test.ts src/main/remote/host-controller-question-shadow.test.ts src/daemon/mcp/session-approval.test.ts src/renderer/components/termination-notice.test.tsx`
-- UI 夹具：`node scripts/session-capability-ui-smoke.mjs --overlays-only`、`node scripts/pi-permission-ui-check.mjs`；只覆盖组件。
+- UI 夹具：`node scripts/session-capability-ui-smoke.mjs --overlays-only`、`node scripts/session-capability-ui-smoke.mjs --pi-permission-only`；只覆盖组件。
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-question-only --foreground`。没有 `--foreground` 的设计就是拒绝，不能绕过。
 - 核对副作用：回答进入 run/记录，运行从等待变为继续或终态；重开仍能读到回答；取消不写入成功答案。
 - Dock：后台激活或合成事件不能清除，只有真实聚焦的原生窗口清除。

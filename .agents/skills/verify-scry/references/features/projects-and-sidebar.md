@@ -14,7 +14,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/sidebar-view.test.ts src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/project-channels.test.ts src/main/project-store.test.ts`
+- 单测：`npx vitest run src/renderer/sidebar-view.test.ts src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/project-channels.test.ts src/daemon/host-process-project.test.ts src/daemon/host-process-known-projects.test.ts`
 - 真实 App：用临时 `userData/projects.json` 预置 `[{"cwd":"<临时工作区>","lastOpenedAt":1}]` 启动 test 实例，确认项目出现。
 - 点 `+` 后应生成绑定该 cwd 的新会话草稿/首条发送上下文，而不只是切换视图。
 - 重命名/移除后关闭再打开或重读 `userData/projects.json`，确认持久化结果确实变化；移除项目后目录和会话历史仍在。
