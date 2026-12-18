@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+  <title id="title">Software Craft Glossary animated hero</title>
+  <desc id="desc">A dark animated interface-style banner with glowing network nodes, the project title, and rotating craft vocabulary.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#050711"/>
+      <stop offset="0.45" stop-color="#081122"/>
+      <stop offset="1" stop-color="#0c1728"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#4cc9f0" stop-opacity="0.34"/>
+      <stop offset="0.48" stop-color="#7b61ff" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#050711" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f8fbff"/>
+      <stop offset="0.48" stop-color="#9be7ff"/>
+      <stop offset="1" stop-color="#b8a7ff"/>
+    </linearGradient>
+    <linearGradient id="rule" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#38e1c6" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#38e1c6"/>
+      <stop offset="1" stop-color="#7b61ff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0v48" fill="none" stroke="#90a4c7" stroke-opacity="0.075"/>
+    </pattern>
+    <style>
+      .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+      .sans{font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Arial,sans-serif}
+      .orbit{transform-origin:890px 168px;animation:spin 24s linear infinite}
+      .orbit2{transform-origin:890px 168px;animation:spin 34s linear infinite reverse}
+      .pulse{animation:pulse 3s ease-in-out infinite}
+      .scan{animation:scan 6.5s ease-in-out infinite}
+      .dash{stroke-dasharray:8 12;animation:dash 8s linear infinite}
+      .term{opacity:0;animation:term 18s linear infinite}
+      .t2{animation-delay:3s}.t3{animation-delay:6s}.t4{animation-delay:9s}.t5{animation-delay:12s}.t6{animation-delay:15s}
+      .float{animation:float 5s ease-in-out infinite}
+      @keyframes spin{to{transform:rotate(360deg)}}
+      @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+      @keyframes scan{0%,100%{transform:translateY(0);opacity:.08}50%{transform:translateY(320px);opacity:.28}}
+      @keyframes dash{to{stroke-dashoffset:-160}}
+      @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+      @keyframes term{0%,2%{opacity:0;transform:translateY(10px)}5%,15%{opacity:1;transform:translateY(0)}18%,100%{opacity:0;transform:translateY(-8px)}}
+    </style>
+  </defs>
+
+  <rect width="1200" height="420" rx="32" fill="url(#bg)"/>
+  <rect width="1200" height="420" rx="32" fill="url(#grid)"/>
+  <rect class="scan" x="0" y="20" width="1200" height="56" fill="#62d8ff" opacity="0.12"/>
+  <ellipse cx="890" cy="168" rx="330" ry="230" fill="url(#halo)"/>
+
+  <g opacity="0.9">
+    <circle class="orbit" cx="890" cy="168" r="128" fill="none" stroke="#42e2c5" stroke-width="1.2" stroke-opacity="0.34" stroke-dasharray="3 9"/>
+    <circle class="orbit2" cx="890" cy="168" r="178" fill="none" stroke="#8c75ff" stroke-width="1.2" stroke-opacity="0.28" stroke-dasharray="2 12"/>
+    <path class="dash" d="M760 174 C830 78 970 74 1032 158 S1005 304 893 292 750 242 760 174Z" fill="none" stroke="#65dcff" stroke-width="2" stroke-opacity="0.62"/>
+    <path d="M795 128 L905 78 L1018 143 L968 265 L842 275 Z" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+    <g filter="url(#glow)">
+      <circle class="pulse" cx="795" cy="128" r="6" fill="#37e5c2"/>
+      <circle class="pulse" cx="905" cy="78" r="7" fill="#8d78ff" style="animation-delay:.5s"/>
+      <circle class="pulse" cx="1018" cy="143" r="6" fill="#5fd8ff" style="animation-delay:1s"/>
+      <circle class="pulse" cx="968" cy="265" r="7" fill="#37e5c2" style="animation-delay:1.5s"/>
+      <circle class="pulse" cx="842" cy="275" r="6" fill="#b59dff" style="animation-delay:2s"/>
+      <circle class="float" cx="905" cy="168" r="20" fill="#ffffff" fill-opacity="0.08" stroke="#d7fbff" stroke-opacity="0.7"/>
+    </g>
+  </g>
+
+  <g transform="translate(76 74)">
+    <g class="mono" font-size="15" letter-spacing="3.5" fill="#65e8d0" opacity="0.95">
+      <text>A FIELD GUIDE TO BETTER SOFTWARE</text>
+      <rect x="0" y="-22" width="9" height="9" rx="2" fill="#65e8d0"/>
+    </g>
+    <text class="sans" x="0" y="96" font-size="66" font-weight="800" letter-spacing="-2.2" fill="url(#titleGrad)">Software Craft</text>
+    <text class="sans" x="0" y="168" font-size="66" font-weight="800" letter-spacing="-2.2" fill="url(#titleGrad)">Glossary</text>
+    <rect x="2" y="197" width="478" height="3" rx="1.5" fill="url(#rule)"/>
+    <g class="mono" font-size="18" fill="#c4d2ea" transform="translate(0 244)">
+      <text opacity="0.66">now entering:</text>
+      <g transform="translate(150 0)">
+        <text class="term t1" fill="#8df2dc">perceived latency</text>
+        <text class="term t2" fill="#8df2dc">coyote time</text>
+        <text class="term t3" fill="#8df2dc">layout stability</text>
+        <text class="term t4" fill="#8df2dc">optimistic UI</text>
+        <text class="term t5" fill="#8df2dc">linearizability</text>
+        <text class="term t6" fill="#8df2dc">vacuously true</text>
+      </g>
+    </g>
+    <text class="sans" x="0" y="304" font-size="20" fill="#8398b8">Named concepts for interfaces, systems, evidence, and change.</text>
+  </g>
+</svg>
