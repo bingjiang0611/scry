@@ -2,82 +2,83 @@
   "version": 1,
   "items": [
     {
-      "id": "execution-trust-fingerprint",
-      "question": "首次执行或指纹变化时，是否仍重验规范化工作目录与执行内容指纹，并在校验失败时拒绝执行，即使已授予 full_access？",
+      "id": "renderer-ipc-isolation",
+      "question": "是否保留 Renderer 沙箱与上下文隔离，并确保新增 IPC 仅通过 typed preload 暴露且由 main 校验参数和权限？",
       "paths": [
         "src/main/**",
-        "src/daemon/**",
-        "src/host-runtime/**"
-      ],
-      "diff_regex": "trustGate|[Ff]ingerprint|canonical.{0,24}[Cc]wd|full_access|SCRY_COMMIT_HOOK_TRUST",
-      "severity_hint": "important",
-      "incident_ref": "AGENTS.md#已确认的权限策略（改动须维护者同意）"
-    },
-    {
-      "id": "renderer-ipc-isolation",
-      "question": "是否保持 Renderer 隔离，并确保新增或修改的 IPC 只能通过受限接口访问经 main 校验的命令、路径和 URL？",
-      "paths": [
-        "src/preload/**",
-        "src/main/**"
+        "src/preload/**"
       ],
       "diff_regex": "contextIsolation|nodeIntegration|webPreferences|contextBridge\\.exposeInMainWorld|ipcMain\\.handle|shell\\.openExternal|sandbox\\s*:\\s*false",
       "severity_hint": "important",
       "incident_ref": "AGENTS.md#绝不妥协的事情"
     },
     {
-      "id": "catalog-run-session-binding",
-      "question": "待绑定的 App 会话已有对应运行投影时，正常绑定与启动恢复是否都能保留正确归属，并避免出现重复目录行？",
+      "id": "execution-trust-gate",
+      "question": "首次执行或指纹变化时，是否仍独立校验 canonical cwd 和指纹，校验失败即拒绝且自动授权不冒充用户批准？",
+      "paths": [
+        "src/main/**",
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "trustGate|[Ff]ingerprint|canonical(?:Cwd|.*\\bcwd\\b)|full_access|SCRY_COMMIT_HOOK_TRUST",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#已确认的权限策略（改动须维护者同意）"
+    },
+    {
+      "id": "catalog-session-binding",
+      "question": "待绑定会话已有对应运行会话时，首次绑定、重复导入及重启恢复是否都保持同一归属且只显示一条目录记录？",
       "paths": [
         "src/daemon/**",
         "src/host-runtime/**"
       ],
-      "diff_regex": "sameAppRunSession|withdrawRunSessionShadows|reconcileCatalogMetadataFromProjection|recordSessionLineage",
+      "diff_regex": "sameAppRunSession|withdrawRunSessionShadows|recordSessionLineage|reconcileCatalogMetadataFromProjection|runAuthorityStartupSequence",
       "severity_hint": "important",
-      "incident_ref": "AGENTS.md#绝不妥协的事情；d9be740db"
+      "incident_ref": "REVIEW.md#Always check（Important / 必须改）"
     },
     {
-      "id": "run-stop-caller-authority",
-      "question": "会话消息触发停止并重启时，是否先校验目标运行与调用方的授权链，并如实返回已重启的交付结果？",
+      "id": "run-stop-authority",
+      "question": "消息触发停止或重启前，是否验证调用链具有停止权限，并在实际停止后准确返回重启结果？",
       "paths": [
         "src/daemon/**",
         "src/host-runtime/**"
       ],
-      "diff_regex": "requestRunStop|startsChainThatReaches|stopped_and_queued|\\bcanStop\\b|steerSupported",
+      "diff_regex": "requestRunStop|startsChainThatReaches|canStop\\b|stopped_and_queued|sendSessionMessage|steerSupported",
       "severity_hint": "important",
-      "incident_ref": "AGENTS.md#绝不妥协的事情；23f7319b8"
+      "incident_ref": "AGENTS.md#补充安全边界"
     },
     {
-      "id": "injection-registration-concurrency",
-      "question": "多个 Provider 会话并发等待 authority 时，是否只注册一次消息组，并允许等待失败后的新会话重试？",
+      "id": "messaging-registration-concurrency",
+      "question": "多个 Provider 会话并发等待 authority 时，是否只注册一次消息工具组，且等待超时后允许后续会话重试？",
       "paths": [
         "src/daemon/**"
       ],
-      "diff_regex": "registerSessionMessagingGroups|sessionGroupsReady|sessionGroupsWait|waitForSessionGroups|SESSION_MESSAGING_GROUPS",
+      "diff_regex": "registerSessionMessagingGroups|sessionGroupsReady|sessionGroupsWait|waitForSessionGroups|startDaemonInjectionService",
       "severity_hint": "important",
-      "incident_ref": "docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动；379fdf015"
+      "incident_ref": "docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动"
     },
     {
-      "id": "evidence-precision-preservation",
-      "question": "证据在采集、持久化和投影后，是否仍能区分精确、估算、推断、部分、停用与不可用，且不会把缺失结果标为精确？",
+      "id": "evidence-fidelity",
+      "question": "证据在采集、持久化和展示之间转换时，是否保留精确、估算、推断、部分、禁用及不可用的区别？",
       "paths": [
         "src/main/**",
         "src/daemon/**",
         "src/host-runtime/**",
-        "src/shared/**"
+        "src/shared/**",
+        "src/renderer/**"
       ],
-      "diff_regex": "['\"](?:estimated|inferred|partial|unavailable)['\"]\\s*(?:\\?|:|,|\\|)|(?:precision|availability|accuracy)\\s*[:=]\\s*['\"](?:exact|estimated|inferred|partial|disabled|unavailable)['\"]",
+      "diff_regex": "(?:accuracy|confidence|fidelity|quality|precision|provenance|evidenceKind|usageKind)\\s*(?::|={1,3}|!={1,2})\\s*['\"](?:exact|estimated|inferred|partial|disabled|unavailable)['\"]|['\"]exact['\"]\\s*\\|\\s*['\"]estimated['\"]",
       "severity_hint": "important",
       "incident_ref": "docs/agent/change-checklists.md#trace--usage--evidence-改动"
     },
     {
-      "id": "runtime-distribution-boundary",
-      "question": "变更是否保留双平台沙箱、原生模块解包和发布验证，且未将明文凭据模式或记录器 CLI 带入正式产物？",
+      "id": "packaging-sandbox",
+      "question": "macOS 和 Linux 的启动及打包改动是否保留沙箱、资源白名单和原生模块解包边界，并避免默认明文凭据或重新打包记录器 CLI？",
       "paths": [
         "scripts/**",
         "src/main/**",
-        "src/host-runtime/**"
+        "src/preload/**"
       ],
-      "diff_regex": "--no-sandbox|disableHardwareAcceleration|asarUnpack|notariz|SCRY_DAEMON_CREDENTIAL_PLAINTEXT|scry-cli/|bin/scry\\b(?!-host)",
+      "diff_regex": "--no-sandbox|disableHardwareAcceleration|asarUnpack|extraResources|SCRY_DAEMON_CREDENTIAL_PLAINTEXT|--password-store=basic|scry-cli/",
       "severity_hint": "important",
       "incident_ref": "AGENTS.md#补充安全边界"
     }

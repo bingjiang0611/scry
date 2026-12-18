@@ -50,7 +50,7 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 细节见 [验证与交付](../docs/agent/verification.md)、[PR 工作流](../docs/agent/pr-workflow.md) 与 [CI 接线](../docs/agent/validation-workflows.md#merge-required-checks)；这里只留判断依据。
 
 - **验证分级**：L0 只跑改动相关的测试与类型检查；L1 跑仓库适用门禁一次、全量交给 CI；L2 对确切候选提交跑一次所需 CI 并核对产物；L3 真实宿主只在改钩子、认领、门卫、会话记录解析时做，每批一次。
-- **合并前**只等 `node`（类型检查、边界检查与桌面构建）与 `unit`+`unit-coverage`（单测）通过，不等 `packaged-electron` 与 `Performance Check`；命令见上面链接。
+- **合并前**只等 `node`（类型检查 + App build + CLI 编译）与 `unit`+`unit-coverage`（单测）通过，不等 `packaged-electron` 与 `Performance Check`；命令见上面链接。
 - **超时类失败**先看负载并保留原日志，排除负载后只单独重跑一次；仍失败就诊断，不靠重跑碰运气，也不凭一次通过断言 flake。
 - **失败先取证**：先存完整 job 日志、退出码、提交与环境，再区分代码失败、环境故障与未确定原因。
 - **不要直接推 main**：常规交付走任务分支与 PR；不用没有 PR 记录的快进合并顶替评审，也不得据此发版。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并 PR（维护者 2026-12-14 已授权）；发布与关闭他人 PR 仍须维护者明确要求。main 的规则集若拒绝直推，不要绕开，开 PR 重走。
@@ -64,13 +64,6 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 - **并行分支**：PR 和 main 冲突时 CI 不会触发，先解决冲突，用 merge，不用 rebase。代码在证据之后又改过，就在最终 SHA 上重跑受影响的场景。
 - **等 CI**：`bash scripts/wait-ci.sh <run-id> [owner/repo]`，放进有完成通知的后台任务；不在回合间固定 sleep 轮询。
 
-## 本机升级与 Pi 联调
-
-- **升级前先比对来源**。拉取并记录目标 `origin/main` 的 SHA，对照上次安装记录，检查本机是否带有尚未合入的修复。若升级会移除修复且用户未指定取舍，说明影响并确认是否保留。用户选择仅本机组合构建时，在独立检出中合成并记录各来源 SHA 和最终提交，不推送组合提交、不代合 PR。
-- **同版本也要验构建**。macOS 安装优先用 `scry-macos-install`。按候选提交的 `package.json` 核对命令。Electron 打包会重建原生模块，与 Node 单测并行时使用独立检出，各自安装依赖。保留通过验包的 ZIP、SHA-256 和验证日志。替换前复查 `activeRuns` 为 0 并校验冷备份，安装后比对 `app.asar` 摘要、签名 CDHash 和已安装应用内 `Contents/Resources/bin/scry-host status --json` 返回的 `daemon.build`，确认桌面已连接、`remoteEnabled` 符合预期。
-- **按实际入口联调**。核对交互终端和宿主各自解析的启动器、Node 版本及内置扩展版本。用已安装的 Bridge 和目标 Pi/Rotom 在隔离的持久化会话中实测 `ping`、`probeIdle`、`readTasks`。遇到 `session_mismatch` 时对照 Pi 当前 UUID 与完整会话文件路径，禁止按文件名、截断值或模糊匹配放宽会话隔离。
-- **分开验证任务完成与结果交付**。空会话握手只证明协议可用。Rotom 的 `accepted` 只表示 Pi 已接收通知。改动后台任务时，按 [ADR 043](../docs/adr/043-pi-native-continuation-and-task-terminal.md) 确认任务期间仍可聊天，分别测试前台吸收通知和独立原生续跑。冷启动后核对任务卡只归发起轮次，用户消息和用量不重复。任务从活动快照消失时按 ID 回查终态，不得推断成功，也不得因缺少 `nativeTurnId` 补发 prompt。
-
 ## 提交身份
 
 所有提交（author 与 committer）必须是 `bingjiang0611 <307659028+bingjiang0611@users.noreply.github.com>`。
@@ -83,3 +76,8 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 ## 代码风格
 
 修改代码前加载 [代码合同](../docs/agent/change-checklists.md#代码合同)。本次明确请求覆盖一般流程与偏好；仅当冲突会引入未授权的数据损失、外部写入、费用或权限变化时，说明影响并询问缺少的决定。
+
+<!-- review-kit:pre-commit-self-review -->
+## 提交前自审
+
+- 提交前必须先用 review-kit-quick 自审
