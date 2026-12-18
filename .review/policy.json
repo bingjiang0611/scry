@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "mode": "observe",
+  "default_tier": "medium",
+  "tiers": {
+    "low": {
+      "human_approvals": 0
+    },
+    "medium": {
+      "human_approvals": 1
+    },
+    "high": {
+      "human_approvals": 2
+    }
+  },
+  "rules": [
+    {
+      "id": "governance-and-ci",
+      "paths": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "REVIEW.md",
+        ".agents/**",
+        ".github/**",
+        ".githooks/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "规则、钩子和 CI 改动可改变评审约束、执行权限及合并门禁，须重点审核。"
+    },
+    {
+      "id": "desktop-privilege-boundary",
+      "paths": [
+        "src/main/**",
+        "src/preload/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "主进程和预加载桥接直接控制宿主资源访问，校验缺失可能使 Renderer 获得越权能力。"
+    },
+    {
+      "id": "daemon-runtime-authority",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "守护进程和宿主运行时负责会话归属、执行授权及运行控制，错误可能跨会话影响用户数据与进程。"
+    },
+    {
+      "id": "small-docs-only",
+      "paths": [
+        "docs/**",
+        "*.md",
+        "**/*.md"
+      ],
+      "tier": "low",
+      "all_files_must_match": true,
+      "max_lines": 200,
+      "max_files": 8,
+      "reason": "仅涉及小范围文档且未命中高风险规则时，通常不改变运行行为，适合低风险评审。"
+    }
+  ],
+  "classifier": {
+    "enabled": false,
+    "system_context": "",
+    "allow_downgrade_to_low": false
+  }
+}
