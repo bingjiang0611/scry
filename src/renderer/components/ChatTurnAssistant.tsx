@@ -182,13 +182,13 @@ function AssistantTurnImpl({
   const { knownToolUseIds, topLevelToolUseIds, interventions, interventionsByQuestionId, itemRunIds } = useMemo(() => {
     const known = new Set<string>()
     const topLevel = new Set<string>()
-    const interventionList: NonNullable<TraceEvent['intervention']>[] = []
     const interventionMap = new Map<string, NonNullable<TraceEvent['intervention']>>()
     const runIds = new Set<string>()
     for (const event of visibleItems) {
       runIds.add(event.runId)
       if (event.intervention) {
-        interventionList.push(event.intervention)
+        // Trace redelivery/resume can repeat one intervention event. The map is the single
+        // identity owner so neither the count nor a rendered result card can double up.
         interventionMap.set(event.intervention.request.questionId, event.intervention)
       }
       if (!event.toolUseId || (event.kind !== 'tool' && event.kind !== 'skill' && event.kind !== 'agent')) continue
@@ -198,7 +198,7 @@ function AssistantTurnImpl({
     return {
       knownToolUseIds: known,
       topLevelToolUseIds: topLevel,
-      interventions: interventionList,
+      interventions: [...interventionMap.values()],
       interventionsByQuestionId: interventionMap,
       itemRunIds: runIds
     }
@@ -216,11 +216,13 @@ function AssistantTurnImpl({
       )
       .map((event) => `${event.runId}\0${event.toolUseId}`)
   )
-  const unmatchedPendingQuestions = pendingQuestions.filter(
-    (request) =>
-      (request.runId === turn.runId || itemRunIds.has(request.runId)) &&
-      !renderedPendingQuestionKeys.has(`${request.runId}\0${request.questionId}`)
-  )
+  const seenPendingQuestionKeys = new Set<string>()
+  const unmatchedPendingQuestions = pendingQuestions.filter((request) => {
+    const key = `${request.runId}\0${request.questionId}`
+    if (seenPendingQuestionKeys.has(key)) return false
+    seenPendingQuestionKeys.add(key)
+    return (request.runId === turn.runId || itemRunIds.has(request.runId)) && !renderedPendingQuestionKeys.has(key)
+  })
   const nestedLiveText = projection.liveParentToolUseId === null ? '' : projection.liveText
   const nestedLiveThinking = projection.liveParentToolUseId === null ? '' : projection.liveThinking
   const nestedLiveKey = projection.liveParentToolUseId === null ? '' : projection.liveKey
