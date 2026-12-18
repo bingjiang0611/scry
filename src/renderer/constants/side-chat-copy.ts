@@ -76,9 +76,9 @@ export const SIDE_CHAT_COPY = {
     return reason || SIDE_CHAT_COPY.unknownReason
   },
   unknownReason: '未知原因；没有确认任何结果。',
-  createUnknown: '创建结果暂时读不到。再点一次会先只读核对同一个创建命令，不会重复创建。',
+  createUnknown: '创建侧边会话失败，请重试。',
   createDurableUnavailable: '本地存储不可用，创建命令无法保存，因此没有创建。',
-  createCheck: '核对创建结果',
+  createCheck: '重试创建',
   layoutUnsaved: '布局未保存到本地；本次打开状态在重启后可能丢失。',
   createRecovered: '已找回这次创建的侧边会话。',
   previewBlocked: (reason: string): string => `创建后首次发送会被拒绝：${reason}`,

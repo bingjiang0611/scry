@@ -135,7 +135,7 @@ describe('runManagedFirstSend', () => {
     expect(drafts.getSnapshot().get(sourceKey)).toBe(before)
   })
 
-  it('keeps the durable pending receipt and does not resend when the send outcome is unknown', async () => {
+  it('restores the draft to the conversation and does not resend when the send outcome is unknown', async () => {
     const { api, drafts, created } = fixture({
       send: async () => { throw new Error('ipc disconnected') }
     })
@@ -147,11 +147,13 @@ describe('runManagedFirstSend', () => {
     expect(api.send).toHaveBeenCalledTimes(1)
     expect(api.discardEmpty).not.toHaveBeenCalled()
     expect(drafts.getSnapshot().has(sourceKey)).toBe(false)
-    const pending = drafts.getSnapshot().get(conversationDraftKey(created))?.pending
-    expect(pending).toMatchObject({ conversationId: created.id, prompt: 'design', phase: 'unknown' })
+    const draft = drafts.getSnapshot().get(conversationDraftKey(created))
+    expect(draft?.pending).toBeUndefined()
+    expect(draft?.input).toBe('design')
+    expect(draft?.attachments).toEqual([attachment])
   })
 
-  it('keeps a not_sent receipt on the conversation when rollback cannot prove the empty file is gone', async () => {
+  it('restores the draft on the conversation when rollback cannot prove the empty file is gone', async () => {
     const { api, drafts, created } = fixture({
       send: async () => ({ status: 'not_sent', reason: 'refused' }),
       discard: async () => false
@@ -161,7 +163,9 @@ describe('runManagedFirstSend', () => {
       target, prompt: 'design', attachments: [], draftAttachments: []
     })
     expect(outcome).toMatchObject({ status: 'unknown', conversation: created, reason: 'refused' })
-    expect(drafts.getSnapshot().get(conversationDraftKey(created))?.pending?.notSent).toEqual({ reason: 'refused' })
+    const draft = drafts.getSnapshot().get(conversationDraftKey(created))
+    expect(draft?.pending).toBeUndefined()
+    expect(draft?.input).toBe('design')
   })
 
   it('refuses to send when the pending receipt cannot be made durable', async () => {

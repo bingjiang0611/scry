@@ -14,7 +14,7 @@ import {
   type ComposerDraftStore,
   type ComposerPendingSubmission
 } from './composer-drafts'
-import { markPendingNotSent, DURABLE_WRITE_FAILED } from './composer-pending'
+import { restorePendingToDraft, DURABLE_WRITE_FAILED } from './composer-pending'
 import { prepareConversationSend } from './conversation-handoff'
 import { workspaceCopy } from './constants/workspace-copy'
 
@@ -186,7 +186,7 @@ export async function runManagedFirstSend(args: ManagedFirstSendArgs): Promise<M
         const draft = drafts.get(conversationKey)
         if (!draft?.pending || draft.pending.commandId !== commandId) return drafts
         const next = new Map(drafts)
-        next.set(conversationKey, markPendingNotSent(draft, commandId, result.reason))
+        next.set(conversationKey, restorePendingToDraft(draft, commandId))
         return next
       })
       args.draftStore.flushDrafts()
@@ -203,6 +203,13 @@ export async function runManagedFirstSend(args: ManagedFirstSendArgs): Promise<M
     args.draftStore.flushDrafts()
     return { status: 'sent', conversation, ...(preparedWorkspace ? { preparedWorkspace } : {}) }
   } catch (error) {
+    args.draftStore.update(drafts => {
+      const draft = drafts.get(conversationKey)
+      if (!draft?.pending || draft.pending.commandId !== commandId) return drafts
+      const next = new Map(drafts)
+      next.set(conversationKey, restorePendingToDraft(draft, commandId))
+      return next
+    })
     args.draftStore.flushDrafts()
     return { status: 'unknown', conversation, reason: messageOf(error), ...(preparedWorkspace ? { preparedWorkspace } : {}) }
   }

@@ -102,7 +102,7 @@ describe('Steer renderer evidence', () => {
     )
     expect(html).toContain('Steer · Provider 已接收')
     expect(html).toContain('Use the smaller diff first')
-    expect(html).toContain('原生回执不代表模型已读取或遵循')
+    expect(html).not.toContain('原生回执不代表模型已读取或遵循')
     expect(html).not.toContain('模型已遵循')
   })
 

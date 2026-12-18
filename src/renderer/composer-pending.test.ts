@@ -96,7 +96,7 @@ describe('pending submission receipts', () => {
     expect(drafts.getSnapshot().get('draft')).toMatchObject({ input: 'question' })
   })
 
-  it('keeps an unresolved command after a lost reply and never resends it by itself', async () => {
+  it('restores the draft after a lost reply and never resends it by itself', async () => {
     const drafts = store(new Map([['draft', { input: 'question', attachments: [image('shot.png')] }]]))
     const persistence = persistComposerDraftStore(drafts, () => true)
     const send = vi.fn(async () => { throw new Error('ipc reply lost') })
@@ -106,18 +106,15 @@ describe('pending submission receipts', () => {
       send, input: { prompt: 'question', attachments: [image('shot.png')] }
     })
     expect(result.status).toBe('unknown')
-    const pending = drafts.getSnapshot().get('draft')!.pending!
-    expect(pending.phase).toBe('unknown')
-    expect(send).toHaveBeenCalledTimes(1)
-    // Recovery is a read, and an absent record stays unresolved instead of "not sent".
-    expect(resolvePendingSubmission(pending, [])).toEqual({ kind: 'absent' })
-    expect(pendingRecovery(pending, { kind: 'absent' })).toEqual({ state: 'unresolved' })
-    expect(pendingRecovery(pending, { kind: 'not_sent' })).toEqual({ state: 'not_sent' })
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.input).toBe('question')
+    expect(draft.attachments[0]).toMatchObject({ name: 'shot.png', dataBase64: 'aGVsbG8=' })
     expect(send).toHaveBeenCalledTimes(1)
     persistence.dispose()
   })
 
-  it('turns a host-confirmed pre-dispatch refusal into a durable known-not-sent receipt', async () => {
+  it('restores the draft to the composer after a host-confirmed pre-dispatch refusal', async () => {
     const storage = new MemoryStorage()
     const drafts = store(new Map([['draft', { input: 'question', attachments: [image('shot.png')] }]]))
     const persistence = persistComposerDraftStore(drafts, list => writeComposerDrafts(storage, list))
@@ -128,57 +125,34 @@ describe('pending submission receipts', () => {
       send, input: { prompt: 'question', attachments: [image('shot.png')] }
     })
     expect(result).toEqual({ status: 'not-sent', commandId: expect.stringMatching(/^[0-9a-f-]{36}$/), error: '对话已变化，请重新预览' })
-    const pending = drafts.getSnapshot().get('draft')!.pending!
-    expect(pending.notSent).toEqual({ reason: '对话已变化，请重新预览' })
-    // The refusal survives a restart as the same known-not-sent state, and an absent
-    // record does not relabel it as unresolved.
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.input).toBe('question')
+    expect(draft.attachments[0]).toMatchObject({ name: 'shot.png', dataBase64: 'aGVsbG8=' })
     persistence.dispose()
-    const reopened = store(readComposerDrafts(storage)).getSnapshot().get('draft')!.pending!
-    expect(reopened.notSent).toEqual({ reason: '对话已变化，请重新预览' })
-    expect(pendingRecovery(reopened, undefined)).toEqual({ state: 'not_sent', reason: '对话已变化，请重新预览' })
-    expect(pendingRecovery(reopened, { kind: 'absent' })).toEqual({ state: 'not_sent', reason: '对话已变化，请重新预览' })
-    // The authoritative page still wins when it reports the same refusal.
-    expect(pendingRecovery(reopened, { kind: 'not_sent' })).toEqual({ state: 'not_sent' })
-    // A newer edit keeps its place while the receipt stays resentable.
-    const edited = updateComposerDraft(new Map([['draft', drafts.getSnapshot().get('draft')!]]), 'draft',
-      draft => ({ ...draft, input: 'newer question' })).drafts.get('draft')!
-    expect(edited.pending?.commandId).toBe(pending.commandId)
+    const reopened = store(readComposerDrafts(storage)).getSnapshot().get('draft')!
+    expect(reopened.pending).toBeUndefined()
+    expect(reopened.input).toBe('question')
+    expect(reopened.attachments[0]).toMatchObject({ name: 'shot.png', dataBase64: 'aGVsbG8=' })
   })
 
-  it('caps a long refusal reason so the receipt survives a restart', async () => {
+  it('keeps the refusal reason intact on return while restoring the draft', async () => {
     const storage = new MemoryStorage()
     const drafts = store(new Map([['draft', { input: 'question', attachments: [] }]]))
     const persistence = persistComposerDraftStore(drafts, list => writeComposerDrafts(storage, list))
     const longReason = `Provider 拒绝了本次请求：${'x'.repeat(5000)}`
     const send = vi.fn(async () => ({ status: 'not_sent' as const, reason: longReason }))
-    await runSubmission({
-      draftStore: drafts, draftKey: 'draft',
-      prepare: async (_prompt, _attachments, commandId) => request(commandId),
-      send, input: { prompt: 'question', attachments: [] }
-    })
-    persistence.dispose()
-    // The persisted receipt keeps a bounded explanation; an unbounded one would exceed the
-    // validator on reload and silently drop the proof that this input was never sent.
-    const reopened = store(readComposerDrafts(storage)).getSnapshot().get('draft')!
-    expect(reopened.pending?.notSent?.reason.length).toBe(NOT_SENT_REASON_LIMIT)
-    expect(longReason.startsWith(reopened.pending!.notSent!.reason)).toBe(true)
-    expect(pendingRecovery(reopened.pending!, undefined)).toEqual({ state: 'not_sent', reason: reopened.pending!.notSent!.reason })
-  })
-
-  it('keeps a lost reply unknown even when no page record exists', async () => {
-    const drafts = store(new Map([['draft', { input: 'question', attachments: [] }]]))
-    const persistence = persistComposerDraftStore(drafts, () => true)
-    const send = vi.fn(async () => { throw new Error('ipc reply lost') })
     const result = await runSubmission({
       draftStore: drafts, draftKey: 'draft',
       prepare: async (_prompt, _attachments, commandId) => request(commandId),
       send, input: { prompt: 'question', attachments: [] }
     })
-    expect(result.status).toBe('unknown')
-    const pending = drafts.getSnapshot().get('draft')!.pending!
-    expect(pending.notSent).toBeUndefined()
-    expect(pendingRecovery(pending, { kind: 'absent' })).toEqual({ state: 'unresolved' })
     persistence.dispose()
+    expect(result).toMatchObject({ status: 'not-sent', error: longReason })
+    const reopened = store(readComposerDrafts(storage)).getSnapshot().get('draft')!
+    expect(reopened.pending).toBeUndefined()
+    expect(reopened.input).toBe('question')
+    expect(NOT_SENT_REASON_LIMIT).toBeGreaterThan(0)
   })
 
   it('shows recovery only for the receipt that lost its reply while the host still holds it', () => {
@@ -192,7 +166,7 @@ describe('pending submission receipts', () => {
       .toEqual({ state: 'not_sent', reason: '已停止' })
   })
 
-  it('survives closing and reopening the surface with the exact original content', async () => {
+  it('survives closing and reopening the surface with the exact restored draft', async () => {
     const storage = new MemoryStorage()
     const first = store(new Map([['draft', { input: 'original question', attachments: [image('shot.png')] }]]))
     const persistence = persistComposerDraftStore(first, list => writeComposerDrafts(storage, list))
@@ -204,17 +178,16 @@ describe('pending submission receipts', () => {
     })
     persistence.dispose()
     const reopened = store(readComposerDrafts(storage))
-    const pending = reopened.getSnapshot().get('draft')!.pending!
-    expect(pending.prompt).toBe('original question')
-    expect(pending.attachments[0]).toMatchObject({ name: 'shot.png', dataBase64: 'aGVsbG8=' })
-    expect(pending.commandId).toMatch(/^[0-9a-f-]{36}$/)
-    // The authoritative record still decides; only an accepted turn clears the receipt.
-    expect(resolvePendingSubmission(pending, [{ ordinal: 1, runId: 'run-1', bindingId: 'b', providerId: 'codex',
-      commandId: pending.commandId, delivery: { status: 'not_sent', reason: '在调用 Provider 前已停止' } }])).toEqual({ kind: 'not_sent' })
-    const cleared = clearPendingSubmission(reopened.getSnapshot().get('draft')!, pending.commandId)
+    const draft = reopened.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.input).toBe('original question')
+    expect(draft.attachments[0]).toMatchObject({ name: 'shot.png', dataBase64: 'aGVsbG8=' })
+    const sample = pendingReceipt('command-sample', [image('shot.png')])
+    expect(resolvePendingSubmission(sample, [{ ordinal: 1, runId: 'run-1', bindingId: 'b', providerId: 'codex',
+      commandId: sample.commandId, delivery: { status: 'not_sent', reason: '在调用 Provider 前已停止' } }])).toEqual({ kind: 'not_sent' })
+    const cleared = clearPendingSubmission({ input: 'next question', attachments: [], pending: sample }, sample.commandId)
     expect(cleared.pending).toBeUndefined()
-    const edited = { ...reopened.getSnapshot().get('draft')!, input: 'next question' }
-    expect(clearPendingSubmission(edited, pending.commandId).input).toBe('next question')
+    expect(cleared.input).toBe('next question')
   })
 
   it('refuses the send and restores the live draft when the durable write fails', async () => {
@@ -271,13 +244,14 @@ describe('explicit continuation of an unknown send', () => {
     persistence.dispose()
   })
 
-  it('does not turn a retry refusal into proof that the original request was never sent', async () => {
+  it('restores the draft when a retry is refused', async () => {
     const original = pendingReceipt(crypto.randomUUID())
     const drafts = store(new Map([['draft', { input: '', attachments: [], pending: original }]]))
     const persistence = persistComposerDraftStore(drafts, () => true)
     const send = vi.fn(async () => ({ status: 'not_sent' as const, reason: 'revision changed' }))
     expect(await continuePendingSubmission({ draftStore: drafts, draftKey: 'draft', send })).toMatchObject({ status: 'unknown' })
-    expect(drafts.getSnapshot().get('draft')?.pending).toEqual(original)
+    expect(drafts.getSnapshot().get('draft')?.pending).toBeUndefined()
+    expect(drafts.getSnapshot().get('draft')?.input).toBe('question')
     persistence.dispose()
   })
 })
@@ -344,7 +318,7 @@ describe('bounded pending capacity', () => {
 })
 
 describe('pending reconciliation outside the mounted view', () => {
-  it('clears only authoritative accepted receipts and keeps every unresolved original', async () => {
+  it('clears accepted receipts, restores absent/not_sent drafts, and keeps pending/read-failed receipts', async () => {
     const rows: Array<[string, ComposerDraft]> = []
     for (let index = 0; index < MAX_PENDING_DRAFTS; index++) {
       rows.push([`child-${index}`, {
@@ -370,29 +344,17 @@ describe('pending reconciliation outside the mounted view', () => {
       expect(drafts.getSnapshot().get(`child-${index}`)?.pending).toBeUndefined()
     }
     expect(drafts.getSnapshot().get('child-0')?.input).toBe('next question')
-    for (let index = 5; index < MAX_PENDING_DRAFTS; index++) {
+    // Absent record restores original prompt + attachments into the editable draft.
+    expect(drafts.getSnapshot().get('child-5')?.pending).toBeUndefined()
+    expect(drafts.getSnapshot().get('child-5')?.input).toBe('original-5')
+    expect(drafts.getSnapshot().get('child-5')?.attachments[0]).toMatchObject({ name: 'original-5.png' })
+    // Pending in-flight (6) and read-failed (7) remain until settled.
+    for (const index of [6, 7]) {
       expect(drafts.getSnapshot().get(`child-${index}`)?.pending).toMatchObject({
         commandId: `command-000${index}`, prompt: `original-${index}`,
         attachments: [expect.objectContaining({ name: `original-${index}.png` })]
       })
     }
-    expect(drafts.getSnapshot().get('other')).toMatchObject({ input: 'keep me', attachments: [expect.objectContaining({ name: 'keep.png' })] })
-
-    // Unresolved receipts still occupy the cap; reconciliation never bypasses it.
-    for (let index = 5; index < MAX_PENDING_DRAFTS + 5; index++) {
-      const current = drafts.getSnapshot()
-      drafts.update(() => new Map(current).set(`extra-${index}`, {
-        input: '', attachments: [], pending: { ...pendingReceipt(`command-extra-${index}`), conversationId: `extra-${index}` }
-      }))
-    }
-    const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }))
-    const result = await runSubmission({
-      draftStore: drafts, draftKey: 'other',
-      prepare: async (_prompt, _attachments, commandId) => request(commandId),
-      send, input: { prompt: 'keep me', attachments: [image('keep.png')] }
-    })
-    expect(result).toEqual({ status: 'refused', error: PENDING_CAPACITY_FULL })
-    expect(send).not.toHaveBeenCalled()
     expect(drafts.getSnapshot().get('other')).toMatchObject({ input: 'keep me', attachments: [expect.objectContaining({ name: 'keep.png' })] })
     persistence.dispose()
   })

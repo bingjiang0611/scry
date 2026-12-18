@@ -32,7 +32,6 @@ export function attachmentSrc(attachment: AgentInputAttachment): string {
 }
 
 export function SteerEvidenceMessage({ evidence }: { evidence: AgentSteerEvidence }) {
-  const terminal = evidence.status !== 'pending'
   const label = evidence.status === 'accepted'
     ? 'Provider 已接收'
     : evidence.status === 'rejected'
@@ -47,7 +46,6 @@ export function SteerEvidenceMessage({ evidence }: { evidence: AgentSteerEvidenc
       <div className="steer-evidence-head">
         <Icon name={evidence.status === 'accepted' ? 'check' : evidence.status === 'pending' ? 'clock' : 'alert'} />
         <b>Steer · {label}</b>
-        {terminal && <span>原生回执不代表模型已读取或遵循</span>}
       </div>
       <UserMessage text={evidence.prompt} attachments={evidence.attachments} />
       {evidence.message && <div className="steer-evidence-message">{evidence.message}</div>}
