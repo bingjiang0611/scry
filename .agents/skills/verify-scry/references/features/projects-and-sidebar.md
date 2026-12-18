@@ -1,0 +1,30 @@
+# 项目与侧栏
+
+## Sub-features
+
+- 项目列表：本地项目按最近活动/置顶排序，可折叠；没有项目时显示「选择文件夹」空态。
+- 项目行操作：hover 出现「新建会话」`+` 和 `···` 菜单；菜单可置顶、重命名、在 Finder 中显示、移除项目。
+- 项目搜索：按项目名、路径或会话预览过滤；清空搜索回到全量。
+- 失败与降级：`projects.json` 读取失败显示重试，不伪装成空列表；会话索引降级有单独提示。
+- 远端项目：与本地项目混排，不单独塞在页面尾部。
+
+## How to get to it (user POV)
+
+打开 App 看左侧栏。点项目名展开或折叠；点项目行右侧 `+` 进入该项目的新会话草稿；点 `···` 管理项目。顶部搜索框直接输入筛选。
+
+## 怎么验证
+
+- 单测：`npx vitest run src/renderer/sidebar-view.test.ts src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/project-channels.test.ts src/daemon/host-process-project.test.ts src/daemon/host-process-known-projects.test.ts`
+- 真实 App：用临时 `userData/projects.json` 预置 `[{"cwd":"<临时工作区>","lastOpenedAt":1}]` 启动 test 实例，确认项目出现。
+- 点 `+` 后应生成绑定该 cwd 的新会话草稿/首条发送上下文，而不只是切换视图。
+- 重命名/移除后关闭再打开或重读 `userData/projects.json`，确认持久化结果确实变化；移除项目后目录和会话历史仍在。
+- 读取失败时用损坏或不可读的 `projects.json` 复现，确认出现重试而不是空项目列表。
+- 搜索无结果和清空搜索各走一次，确认过滤和恢复行为。
+
+## Gotchas
+
+- 界面立刻消失、磁盘上还在是假通过；重命名和移除要读回持久文件并重启确认。
+- 移除项目只移除 Scry 入口，不删目录、Git 仓库或历史，别把目录消失当通过。
+- 不要为测试手动点原生文件夹选择器；预置 `projects.json` 并注明未覆盖该入口。
+- 排序和折叠同时受置顶、pin 和会话索引影响，只测一个项目容易漏混排或重复行。
+- 项目读取失败和「确实没有项目」是两种状态，后者不能拿前者掩盖。

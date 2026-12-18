@@ -20,7 +20,7 @@ export { DaemonRunError, type DaemonRunFailure } from './daemon-run-error'
 
 export type DaemonRequest = (
   request: Record<string, unknown>,
-  options?: { replayable?: boolean; signal?: AbortSignal }
+  options?: { replayable?: boolean; concurrentRead?: boolean; signal?: AbortSignal }
 ) => Promise<unknown>
 
 export interface DaemonSubmitResult {
@@ -256,7 +256,7 @@ export class DaemonRunTransport {
   async forward(request: Record<string, unknown>, read: boolean): Promise<Record<string, unknown>> {
     let reply: unknown
     try {
-      reply = await this.#request(request, { replayable: read })
+      reply = await this.#request(request, { replayable: read, concurrentRead: read })
     } catch (error) {
       throw error instanceof DaemonRunError ? error : new DaemonRunError(transportFailure(error))
     }

@@ -178,6 +178,7 @@ export function createAppChatProps(context: AppChatPropsContext): ComponentProps
     onRemovePiAgent: integrations.removePiProfile,
     onRunModel: integrations.setRunModel,
     onRunEffort: integrations.setRunEffort,
+    onOpenRunControls: menu => { if (menu !== 'agent') integrations.refreshRunControls() },
     onPermissionMode: integrations.setPermissionMode,
     onRescan: integrations.rescan,
     agentsScanning: integrations.agentsScanning,

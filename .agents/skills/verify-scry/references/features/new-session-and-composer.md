@@ -1,0 +1,30 @@
+# 新建会话与输入框
+
+## Sub-features
+
+- 新建会话：空工作区空态、项目行 `+`、已绑定项目的新会话；首条发送建立 managed conversation。
+- 输入框：`描述任务` 文本域、草稿恢复、发送快捷键、图片粘贴/附件、历史提示。
+- 上下文控件：工作目录/执行位置、Provider/Agent、模型和推理强度、权限模式、worktree 和分支选择。
+- Slash 命令：按当前 Provider/主机读取命令清单，支持刷新、加载失败和空清单。
+- 缺失 CLI 或发送失败时保留草稿和附件，不走假成功。
+
+## How to get to it (user POV)
+
+没有选中会话时看主区空态；或点左侧项目行的 `+`。在输入框输入任务，点底部菜单选 Provider、模型、Effort、权限和目录；粘贴图片或输入 `/` 看命令；按发送键提交。
+
+## 怎么验证
+
+- 单测：`npx vitest run src/renderer/managed-first-send.test.ts src/renderer/composer-drafts.test.ts src/renderer/composer-focus.test.ts src/renderer/composer-pending.test.ts src/renderer/workspace-drafts.test.ts src/renderer/components/model-picker-options.test.tsx src/renderer/components/Pickers.test.tsx`
+- UI 夹具：`node scripts/model-picker-ui-smoke.mjs`、`npm run test:provider-menu:ui`。它们使用受控 provider 清单，不能证明真实 CLI 发现。
+- 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only --workspace-start`；发送与附件路径看 `npm run test:conversation:ipc:prebuilt`。
+- 首条发送后核对副作用：conversation id 已建立并出现在重开后的列表，用户消息已写入 archive/ledger，Provider 收到所选模型/权限参数，工作区已绑定。
+- 刷新/重开页面后草稿、附件和选中的 provider/model 应一致；写盘失败时草稿仍在且不显示已发送。
+- 分别走发送成功、缺失 CLI、发送被拒绝、队列中、创建中，以及 slash 命令加载失败和空清单。
+
+## Gotchas
+
+- 只看输入框清空或 optimistic 气泡是假通过；必须查到持久化的用户消息、conversation 行和发送回执。
+- 发送按钮变绿不代表首条发送完成；创建/失败重试不能重复创建对话或多调一次 Provider。
+- 隐藏 fixture 的 provider 列表是合成数据，别把它当成本机 CLI 已安装或已登录。
+- 缺少 CLI 时仍要保留草稿和附件；把草稿清掉或吞掉错误都是回归。
+- 原生文件夹选择框未覆盖时写清楚，用预置项目和临时目录验证其余路径。

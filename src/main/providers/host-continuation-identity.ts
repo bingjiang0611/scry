@@ -159,7 +159,11 @@ async function hashExecutable(canonical: string, expected: FileStamp): Promise<E
  * Hash of the auth material at one proven path. A file that is absent is reported
  * as absent, which is different from a file that exists but cannot be verified.
  */
-async function authFileIdentity(path: string, label: string): Promise<string | undefined> {
+async function authFileIdentity(
+  path: string,
+  label: string,
+  options: { unreadableStamp?: boolean } = {}
+): Promise<string | undefined> {
   const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined
     throw new HostIdentityUnavailable(`${label} 不可读取`)
@@ -167,9 +171,17 @@ async function authFileIdentity(path: string, label: string): Promise<string | u
   if (!info) return undefined
   if (!info.isFile()) throw new HostIdentityUnavailable(`${label} 不是普通文件`)
   if (info.size > MAX_AUTH_BYTES) throw new HostIdentityUnavailable(`${label} 超出可验证大小`)
-  const bytes = await readFile(path).catch(() => {
+  const bytes = await readFile(path).catch((error: NodeJS.ErrnoException) => {
+    // Some host endpoint policies protect CLI credential files from other apps.
+    // The path still proves which credential file a resume binds to; its stat stamp
+    // changes on writes without reading the credential itself.
+    if (options.unreadableStamp && (error.code === 'EACCES' || error.code === 'EPERM')) {
+      const stamp = fileStamp(info)
+      return `${path}\0unreadable\0${stamp.dev}\0${stamp.ino}\0${stamp.size}\0${stamp.mtimeMs}\0${stamp.ctimeMs}`
+    }
     throw new HostIdentityUnavailable(`${label} 不可读取`)
   })
+  if (typeof bytes === 'string') return bytes
   return `${path}\0${hashBytes(bytes)}`
 }
 
@@ -207,8 +219,8 @@ export async function qoderContinuationKey(
     ? await resolvedAgainstWorkspace(cwd, configuredRoot, 'Qoder config root')
     : await canonicalDirectory(join(cliHome, '.qoder'), 'Qoder config root')
   const auth = [
-    await authFileIdentity(join(configRoot, '.auth', 'user'), 'Qoder auth 状态'),
-    await authFileIdentity(join(configRoot, 'oauth_creds.json'), 'Qoder OAuth 凭据')
+    await authFileIdentity(join(configRoot, '.auth', 'user'), 'Qoder auth 状态', { unreadableStamp: true }),
+    await authFileIdentity(join(configRoot, 'oauth_creds.json'), 'Qoder OAuth 凭据', { unreadableStamp: true })
   ].filter((value): value is string => value !== undefined)
   if (auth.length === 0) throw new HostIdentityUnavailable('Qoder 缺少可验证的认证状态')
   return `qoder:${digest([

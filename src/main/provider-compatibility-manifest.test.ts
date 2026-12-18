@@ -65,7 +65,14 @@ describe('内置兼容性策略', () => {
       expect(advisory.recommendedRange).toBe('1.1.93 || 1.1.113 || 1.1.114')
       expect(advisory.matchedRange).toBeNull()
     }
-    expect(BUNDLED_PROVIDER_COMPATIBILITY.updatedAt).toBe('2026-12-16T13:51:00.000Z')
+    expect(BUNDLED_PROVIDER_COMPATIBILITY.updatedAt).toBe('2026-12-18T15:30:00.000Z')
+  })
+
+  it('opencode 只声明 2.2.6 为已验证版本，其他 v2 版本为 unknown', () => {
+    const store = new ProviderCompatibilityStore({ scryVersion: '0.2.253' })
+    expect(store.advisory('opencode', '2.2.6')).toMatchObject({ status: 'supported', recommendedRange: '2.2.6' })
+    expect(store.advisory('opencode', '2.2.7').status).toBe('unknown')
+    expect(store.advisory('opencode', '2.3.0').status).toBe('unknown')
   })
 
   it('比已验证版本更新的 CLI 是 unknown，不是要提示的 unsupported', () => {
@@ -73,7 +80,7 @@ describe('内置兼容性策略', () => {
     for (const [provider, version] of [
       ['codex', '0.177.3'],
       ['pi', '1.2.0'],
-      ['opencode', '2.2.6'],
+      ['opencode', '2.3.0'],
       ['qoder', '1.1.91']
     ] as const) {
       expect(['supported', 'unknown']).toContain(store.advisory(provider, version).status)
