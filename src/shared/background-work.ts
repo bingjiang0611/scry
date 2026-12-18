@@ -41,7 +41,6 @@ export interface BackgroundWork {
   sessionId?: string
   agentProfileId?: string
   cwd?: string
-  /** Managed conversation that owns this work; lets a conversation row follow turns beyond its latest run. */
   conversationId?: string
 }
 
@@ -56,7 +55,6 @@ export function isOlderBackgroundWork(candidate: BackgroundWork, previous: Backg
 
 const INACTIVE_TASK_STATES: ReadonlySet<string> = new Set(['complete', 'failed', 'stopped', 'rejected', 'unknown'])
 
-/** A confirmed task still owing a result; terminal, unknown and unconfirmed rows are not liveness. */
 export function isActiveBackgroundTask(task: BackgroundTask): boolean {
   if (task.status === 'unconfirmed') return false
   if (task.state === undefined) return true
@@ -75,11 +73,6 @@ export function backgroundWorkForRun(work: BackgroundWork, runId: string): Backg
   }
 }
 
-/**
- * Aggregates the live projections owned by one conversation. A conversation can own work
- * under several origin runs; the latest turn alone is not enough to see the command still
- * running from an earlier turn.
- */
 export function conversationBackgroundWork(
   workByRun: Readonly<Record<string, BackgroundWork>>,
   conversationId: string,
