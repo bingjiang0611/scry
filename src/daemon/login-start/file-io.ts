@@ -62,14 +62,19 @@ export function parseSystemdShowProperties(stdout: string): { active: boolean; m
 }
 
 export interface LaunchctlPrintInfo {
-  runState: 'idle' | 'running' | 'unknown'
+  runState: 'idle' | 'starting' | 'running' | 'unknown'
   userDataDir: string | null
+}
+
+function isLaunchdStartingState(value: string | null): boolean {
+  return value === 'spawn scheduled' || value === 'spawning'
 }
 
 export function parseLaunchctlPrint(stdout: string): LaunchctlPrintInfo {
   let depth = 0
   let inJobEnv = false
   let topState: string | null = null
+  let jobState: string | null = null
   let hasPid = false
   let userDataDir: string | null = null
 
@@ -89,6 +94,8 @@ export function parseLaunchctlPrint(stdout: string): LaunchctlPrintInfo {
     if (depth === 1) {
       const stateMatch = line.match(/^\s+state\s*=\s*(.+)$/)
       if (stateMatch) { topState = stateMatch[1].trim(); continue }
+      const jobStateMatch = line.match(/^\s+job state\s*=\s*(.+)$/)
+      if (jobStateMatch) { jobState = jobStateMatch[1].trim(); continue }
       if (/^\s+pid\s*=\s*\d+\s*$/.test(line)) hasPid = true
     } else if (depth === 2 && inJobEnv) {
       const envMatch = line.match(/^\s+SCRY_DAEMON_USER_DATA_DIR\s*=>\s*(.+)$/)
@@ -96,8 +103,10 @@ export function parseLaunchctlPrint(stdout: string): LaunchctlPrintInfo {
     }
   }
 
-  const runState = hasPid || topState === 'running'
+  const runState = hasPid || topState === 'running' || jobState === 'running'
     ? 'running'
-    : topState === 'not running' ? 'idle' : 'unknown'
+    : isLaunchdStartingState(topState) || isLaunchdStartingState(jobState)
+      ? 'starting'
+      : topState === 'not running' ? 'idle' : 'unknown'
   return { runState, userDataDir }
 }

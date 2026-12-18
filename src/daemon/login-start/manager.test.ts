@@ -62,7 +62,12 @@ describe('login-start manager', () => {
       executable: s.executable, appPath: s.appPath, resourcesPath: s.resourcesPath, userDataDir: s.userDataDir, isPackaged: true
     })))
     for (const [state, path, expected] of [
-      ['running', s.userDataDir, true], ['not running', s.userDataDir, false], ['running', s.root, false]
+      ['running', s.userDataDir, true],
+      ['spawn scheduled', s.userDataDir, true],
+      ['spawning', s.userDataDir, true],
+      ['not running', s.userDataDir, false],
+      ['running', s.root, false],
+      ['spawn scheduled', s.root, false]
     ] as const) {
       stdout = `gui/501/com.scry.daemon = {\n\tstate = ${state}\n\tenvironment = {\n\t\tSCRY_DAEMON_USER_DATA_DIR => ${path}\n\t}\n}\n`
       expect(await s.manager.isServiceRunning()).toBe(expected)

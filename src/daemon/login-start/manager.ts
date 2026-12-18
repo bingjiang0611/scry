@@ -384,7 +384,7 @@ export function createLoginStartManager(deps: LoginStartManagerDeps): LoginStart
     const printed = await runner(MACOS_LAUNCHCTL, ['print', macTarget], SERVICE_COMMAND_TIMEOUT_MS)
     if (printed.exitCode !== 0) return false
     const info = parseLaunchctlPrint(printed.stdout)
-    return info.runState === 'running' && info.userDataDir !== null && ownsUserData(info.userDataDir)
+    return (info.runState === 'running' || info.runState === 'starting') && info.userDataDir !== null && ownsUserData(info.userDataDir)
   }
 
   const startViaService = async (): Promise<LoginStartMutationResult> => {
@@ -396,7 +396,7 @@ export function createLoginStartManager(deps: LoginStartManagerDeps): LoginStart
       if (printed.timedOut || printed.notFound) return commandFailure('login_start_service_launch_failed', printed)
       if (printed.exitCode === 0) {
         const printInfo = parseLaunchctlPrint(printed.stdout)
-        if (printInfo.runState === 'running') {
+        if (printInfo.runState === 'running' || printInfo.runState === 'starting') {
           if (printInfo.userDataDir !== null && !ownsUserData(printInfo.userDataDir)) {
             return { ok: false, reason: 'login_start_other_userdata', otherUserDataDir: printInfo.userDataDir }
           }
