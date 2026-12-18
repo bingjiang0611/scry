@@ -2,8 +2,36 @@ import { llmPerformanceChannelHandlers, providerCommandChannelHandlers, recorder
 import type { LocalOpHandler } from '../../main/remote/host-local-ops'
 import type { DaemonLocalOpGroup } from './deps'
 import { createQuotaQuery } from '../../main/quota/query'
+import { backgroundWorkByRun } from '../../shared/background-work'
 
-export const queryLocalOps: DaemonLocalOpGroup = ({ workspace, providers, session, runs, userDataDir, pi }) => ({
+export const queryLocalOps: DaemonLocalOpGroup = ({ catalog, workspace, providers, session, runs, userDataDir, pi }) => ({
+  'agent:activeBackgroundWork': async () => {
+    const facet = providers.providerRegistry.get('pi').backgroundSession
+    if (!facet?.active) return []
+    const [entries, ownership] = await Promise.all([
+      facet.active(),
+      catalog.conversationStore().loadOwnership()
+    ])
+    const conversations = [...ownership.values()]
+    const result: Array<{ runId: string; work: ReturnType<typeof backgroundWorkByRun>[number]['work'] }> = []
+    for (const { context, work } of entries) {
+      const owner = conversations.find((conversation) =>
+        conversation.cwd === context.cwd &&
+        conversation.bindings.some((binding) =>
+          binding.providerId === 'pi' &&
+          binding.agentProfileId === context.agentProfileId &&
+          binding.nativeSessionId === context.externalSessionId &&
+          !binding.retiredReason))
+      for (const entry of backgroundWorkByRun(work)) {
+        if (entry.work.phase === 'inactive' || entry.work.tasks.length === 0) continue
+        result.push({
+          runId: entry.runId,
+          work: owner ? { ...entry.work, conversationId: owner.id } : entry.work
+        })
+      }
+    }
+    return result
+  },
   'agent:quotas': createQuotaQuery({
     smoke: providers.smokeProviderEnabled,
     disabled: id => providers.providerRegistry.isDisabled(id),

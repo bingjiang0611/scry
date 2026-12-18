@@ -283,6 +283,8 @@ export interface SessionEvidenceFacet {
 /** A kept Pi process can be inspected/controlled after its launching run returned. */
 export interface BackgroundSessionFacet {
   read(context: ProviderContext): Promise<BackgroundWork | undefined>
+  /** All live background work still owned by kept sessions. */
+  active?(): Promise<Array<{ context: ProviderContext; work: BackgroundWork }>>
   stop(context: ProviderContext, task: { taskId: string; attemptId?: string; childId?: string }): Promise<BackgroundTaskStopResult>
   inspect(context: ProviderContext, task: { taskId: string; attemptId?: string; childId?: string; lines?: number }): Promise<BackgroundTaskInspectResult>
 }

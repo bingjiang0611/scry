@@ -9,7 +9,7 @@ import { SessionRow } from './SidebarSessionRow'
 import { SidebarConversationRow } from './SidebarConversationRow'
 import { SidebarProjects } from './SidebarProjects'
 import { ProjectDialog } from './SidebarProjectDialog'
-import type { BackgroundWork } from '@shared/background-work'
+import { conversationBackgroundWork, type BackgroundWork } from '@shared/background-work'
 import type { ConversationSummary } from '@shared/conversation-api'
 import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
 import { Icon } from './primitives/Icon'
@@ -176,8 +176,8 @@ export const Sidebar = memo(function Sidebar({
   const remoteGroups = useRemoteProjectGroups(q)
   const showRemote = Boolean(onPickRemoteSession && onNewRemoteProjectChat) && remoteGroups.length > 0
   const activity = useMemo(() => view === 'activity'
-    ? sidebarActivity(projects, runningRunIds, waitingQuestionRunIds, q, showRemote ? remoteGroups : [], unreadSessionKeys) : [],
-  [view, projects, runningRunIds, waitingQuestionRunIds, q, showRemote, remoteGroups, unreadSessionKeys])
+    ? sidebarActivity(projects, runningRunIds, waitingQuestionRunIds, q, showRemote ? remoteGroups : [], unreadSessionKeys, backgroundWorkByRun) : [],
+  [view, projects, runningRunIds, waitingQuestionRunIds, q, showRemote, remoteGroups, unreadSessionKeys, backgroundWorkByRun])
   const canShowEmpty = !projectsLoading && !catalogHealthError && !projectsError && catalogHealth?.status !== 'unavailable'
   const tabId = `${id ?? 'sidebar'}-view`
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -217,7 +217,7 @@ export const Sidebar = memo(function Sidebar({
     active={activeConversationId === conversation.id} draftStore={draftStore}
     unread={unreadSessionKeys.has(conversationAttentionKey(conversation.id))}
     waitingForAnswer={Boolean(conversation.activeRunId && waitingQuestionRunIds.has(conversation.activeRunId))}
-    backgroundWork={conversation.lastTurn ? backgroundWorkByRun[conversation.lastTurn.runId] : undefined}
+    backgroundWork={conversationBackgroundWork(backgroundWorkByRun, conversation.id, conversation.lastTurn?.runId)}
     onPick={onPickConversation} onTogglePin={onTogglePinConversation} onArchive={onArchiveConversation} onRename={onRenameConversation} />
   return (
     <aside className="sidebar" id={id} aria-label="会话导航">

@@ -114,9 +114,15 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
               cwd: meta.cwd, sessionId: work.sessionId ?? meta.sessionId
             }, work).catch(() => undefined)
           }
-          for (const entry of backgroundWorkByRun(work)) {
-            if (entry.work.tasks.length > 0) deps.renderer.send('agent:backgroundWork', { runId: entry.runId, work: entry.work })
-          }
+          void ready().then(() => {
+            for (const entry of backgroundWorkByRun(work)) {
+              if (entry.work.tasks.length === 0) continue
+              deps.renderer.send('agent:backgroundWork', {
+                runId: entry.runId,
+                work: conversation ? { ...entry.work, conversationId: conversation.id } : entry.work
+              })
+            }
+          })
         },
         finish: finishRun
       }
@@ -142,7 +148,12 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
               for (const turn of conversation!.turns) {
                 if (turn.origin !== 'dispatch') continue
                 const projected = backgroundWorkForRun(work, turn.runId)
-                if (projected.tasks.length > 0) deps.renderer.send('agent:backgroundWork', { runId: turn.runId, work: projected })
+                if (projected.tasks.length > 0) {
+                  deps.renderer.send('agent:backgroundWork', {
+                    runId: turn.runId,
+                    work: { ...projected, conversationId: conversation!.id }
+                  })
+                }
               }
             }
             const convergeBackground = async (attempt: number): Promise<void> => {

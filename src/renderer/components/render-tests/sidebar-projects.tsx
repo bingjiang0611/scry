@@ -226,9 +226,10 @@ describe('Sidebar 项目分组', () => {
   it('会话前台轮次结束后仍按后台命令运行中显示在侧栏', () => {
     const work = {
       providerId: 'pi' as const, phase: 'waiting' as const, quiet: false, lastEventAt: 1,
+      conversationId: 'c1',
       tasks: [{
         taskId: 'job1', toolUseId: 'call-1', tool: 'Bash' as const, description: 'job1',
-        observedAt: 1, kind: 'command' as const, state: 'running' as const
+        observedAt: 1, originRunId: 'run-1', kind: 'command' as const, state: 'running' as const
       }],
       coverage: 'partial' as const, taskStop: 'unavailable' as const
     }
@@ -237,13 +238,13 @@ describe('Sidebar 项目分组', () => {
         cwd: '/Users/example/project', name: 'project', mtime: 2, sessions: [],
         conversations: [{
           id: 'c1', cwd: '/Users/example/project', title: '帮我把 GitHub PR 合入', revision: 1, turnCount: 2,
-          lastRunOutcome: 'completed' as const, lastTurn: { runId: 'run-bg', providerId: 'pi' as const }
+          lastRunOutcome: 'completed' as const, lastTurn: { runId: 'run-2', providerId: 'pi' as const }
         }]
       }],
       activeCwd: null, activeConversationId: 'c1',
       onNewChat: () => {}, onPick: () => {}, onTogglePin: () => {}, onArchive: () => {}
     }
-    const html = renderToStaticMarkup(<Sidebar {...props} backgroundWorkByRun={{ 'run-bg': work }} />)
+    const html = renderToStaticMarkup(<Sidebar {...props} backgroundWorkByRun={{ 'run-1': work }} />)
     expect(html).toContain('data-live="true"')
     expect(html).toContain('后台命令运行中')
     expect(html).toContain('2 轮')
