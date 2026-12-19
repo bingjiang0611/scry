@@ -229,3 +229,7 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 侧栏项目行不再把主机标签压成单字（2026-12-19）
 
 远程项目行原先让主机标签先收缩到 28px，窄侧栏里只剩 `m…`；项目名本身也被截掉尾部。现改为主机标签不再收缩（仍保留 88px 上限），项目名让出宽度并通过 `CutText` 中段截断保留末尾分组，悬停可读全名。本地项目行同样使用中段截断。项目行、会话行与导航项同时禁止文本选择，双击项目名不再留下蓝色选区。验证：`render.test.tsx` 293 条通过（新增项目名尾部与主机名断言）；`remote-location-ui-smoke --structure-only` 通过（新增主机标签宽度 ≥56px 与项目行 `user-select: none` 断言）；`design:audit`、`ui-contract-check.mjs` 无发现；`typecheck` 通过。真实 App 窄侧栏外观未单独截图核对。
+
+## 运行中状态行与正文列对齐（2026-12-19）
+
+当前轮末尾的 `TurnLiveStatus` 原来占满 transcript 宽度，状态行贴在主区域左边，和居中的轮次卡片、输入框错开。现给它同样的 `min(--evidence-content, 100%)` 宽度和 880px 上限并水平居中，与 `.turn` 对齐。验证：`session-capability-ui-smoke.mjs --selection-only` 通过（新增 `.turn-live-status` 与 `.transcript-turn` 左右边对齐断言）；`typecheck` 与 `design:audit` 通过；未单独截真实 App 图核对。
