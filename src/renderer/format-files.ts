@@ -1,5 +1,5 @@
 import type { TraceEvent } from '@shared/trace'
-import { inferredReadPaths } from './file-evidence'
+import { createReadInference } from '@shared/file-evidence'
 
 export interface FileRow {
   path: string
@@ -18,7 +18,9 @@ export interface FileCoverage {
 }
 
 export function fileWriteCoverage(items: TraceEvent[]): FileCoverage {
-  const candidatePaths = [...new Set(items.flatMap((event) => event.filePath ? [event.filePath] : []))]
+  const candidatePaths = new Set<string>()
+  for (const event of items) if (event.filePath) candidatePaths.add(event.filePath)
+  const inferReads = createReadInference([...candidatePaths])
   const exactRead = new Set<string>()
   const inferredRead = new Set<string>()
   const written = new Set<string>()
@@ -37,7 +39,7 @@ export function fileWriteCoverage(items: TraceEvent[]): FileCoverage {
         }
       }
     }
-    for (const path of inferredReadPaths(event, candidatePaths)) inferredRead.add(path)
+    for (const path of inferReads(event)) inferredRead.add(path)
   }
   for (const event of items) {
     if (event.stage === 'tool_result') {
@@ -48,10 +50,7 @@ export function fileWriteCoverage(items: TraceEvent[]): FileCoverage {
       for (const started of completed) applyCompleted(started)
       continue
     }
-    const hasFileEvidence =
-      !!(event.fileOp && event.filePath) ||
-      inferredReadPaths(event, candidatePaths).length > 0
-    if (!hasFileEvidence) continue
+    if (!(event.fileOp && event.filePath) && event.tool !== 'Bash') continue
     if (!event.toolUseId) {
       // CLI 的 file_op 是完成态事实，不另发 tool_result。
       applyCompleted(event)
@@ -107,10 +106,10 @@ export function aggregateFiles(items: TraceEvent[]): { structured: FileRow[]; ba
       if (typeof inp?.command === 'string') bashFiles(inp.command).forEach((f) => bash.add(f))
     }
   }
-  const candidates = [...m.keys()]
+  const inferReads = createReadInference([...m.keys()])
   for (const event of items) {
     if (event.stage === 'tool_result' || failedToolUseIds.has(event.toolUseId ?? '') || event.isError) continue
-    for (const path of inferredReadPaths(event, candidates)) {
+    for (const path of inferReads(event)) {
       let row = m.get(path)
       if (!row) {
         row = { path, read: 0, inferredRead: 0, write: 0, edit: 0 }

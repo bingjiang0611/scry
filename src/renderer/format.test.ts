@@ -719,6 +719,33 @@ describe('fileWriteCoverage（P2 写覆盖 / 只写不读）', () => {
 })
 
 describe('aggregateFiles（结构化文件工具足迹）', () => {
+  it('保留第一个精确路径，歧义后缀不算作任一候选文件的读取', () => {
+    const edits = [
+      '/repo/src/./a.ts', 'src/a.ts', '/other/src/a.ts',
+      '/repo/lib/index.ts', '/other/lib/index.ts', 'b.ts', '/repo'
+    ]
+    const items = [
+      ev({
+        stage: 'tool:Bash', tool: 'Bash',
+        input: { command: 'cat src/a.ts index.ts lib/b.ts .', cwd: '/repo' }
+      }),
+      ...edits.map((filePath) => ev({ stage: 'file:edit', fileOp: 'edit', filePath }))
+    ]
+    expect(aggregateFiles(items).structured.filter((row) => row.inferredRead).map((row) => row.path))
+      .toEqual(['/repo/src/./a.ts', 'b.ts', '/repo', '/repo/index.ts'])
+    expect(fileWriteCoverage(items)).toEqual({
+      written: 7, readBefore: 3, inferredReadBefore: 3,
+      blind: ['src/a.ts', '/other/src/a.ts', '/repo/lib/index.ts', '/other/lib/index.ts']
+    })
+  })
+
+  it('不会把之前推断的路径当作结构化候选', () => {
+    const items = ['cat sub/a.ts', 'cat a.ts'].map((command) =>
+      ev({ stage: 'tool:Bash', tool: 'Bash', input: { command, cwd: '/repo' } })
+    )
+    expect(aggregateFiles(items).structured.map((row) => row.path)).toEqual(['/repo/sub/a.ts', '/repo/a.ts'])
+  })
+
   it('tool_result 继承 fileOp 时不重复统计', () => {
     const { structured } = aggregateFiles([
       ev({ id: 'read', stage: 'tool:Read', tool: 'Read', toolUseId: 'read-1', fileOp: 'read', filePath: '/a.ts' }),

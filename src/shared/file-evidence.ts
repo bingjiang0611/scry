@@ -167,6 +167,7 @@ export function bashReadFiles(command: string): string[] {
 }
 
 function normalizeTracePath(value: string): string {
+  if (value && !/(?:\\|\/\/|\/$|(?:^|\/)\.{1,2}(?:\/|$)|^[A-Za-z]:)/.test(value)) return value
   const slashed = value.replace(/\\/g, '/').replace(/\/+/g, '/')
   const drive = slashed.match(/^[A-Za-z]:/)?.[0] ?? ''
   const absolute = slashed.startsWith('/') || !!drive
@@ -180,49 +181,77 @@ function normalizeTracePath(value: string): string {
   return `${drive}${absolute && !drive ? '/' : drive ? '/' : ''}${parts.join('/')}` || (absolute ? '/' : '.')
 }
 
+function tracePath(path: string, cwd: string | undefined) {
+  const normalized = normalizeTracePath(path)
+  const isAbsolute = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized)
+  const resolved = !isAbsolute && cwd ? normalizeTracePath(`${cwd}/${normalized}`) : normalized
+  return { normalized, resolved }
+}
+
+function suffixMatches({ normalized, resolved }: ReturnType<typeof tracePath>, value: string): boolean {
+  return value.endsWith(`/${normalized}`) || resolved.endsWith(`/${value}`)
+}
+
 export function matchingFileEvidencePaths(
   path: string,
   cwd: string | undefined,
   candidates: readonly string[]
 ): string[] {
-  const normalized = normalizeTracePath(path)
-  const isAbsolute = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized)
-  const resolved = !isAbsolute && cwd ? normalizeTracePath(`${cwd}/${normalized}`) : normalized
+  const target = tracePath(path, cwd)
   const exact = candidates.find((candidate) => {
     const value = normalizeTracePath(candidate)
-    return value === normalized || value === resolved
+    return value === target.normalized || value === target.resolved
   })
-  if (exact) return [exact]
-  return candidates.filter((candidate) => {
-    const value = normalizeTracePath(candidate)
-    return value.endsWith(`/${normalized}`) || resolved.endsWith(`/${value}`)
+  return exact ? [exact] : candidates.filter((candidate) => suffixMatches(target, normalizeTracePath(candidate)))
+}
+
+function basename(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
+function indexCandidates(paths: readonly string[]) {
+  const first = new Map<string, number>()
+  const byName = new Map<string, number[]>()
+  const values = paths.map((path, index) => {
+    const normalized = normalizeTracePath(path)
+    if (!first.has(normalized)) first.set(normalized, index)
+    const name = basename(normalized)
+    const bucket = byName.get(name)
+    if (bucket) bucket.push(index)
+    else byName.set(name, [index])
+    return normalized
   })
+  return (target: ReturnType<typeof tracePath>): string | undefined => {
+    const { normalized, resolved } = target
+    const exact = Math.min(first.get(normalized) ?? paths.length, first.get(resolved) ?? paths.length)
+    if (exact < paths.length) return paths[exact]
+    const name = basename(normalized)
+    const candidates = name === basename(resolved) ? byName.get(name) ?? [] : paths.keys()
+    let match: string | undefined
+    for (const index of candidates) {
+      if (!suffixMatches(target, values[index])) continue
+      if (match !== undefined) return undefined
+      match = paths[index]
+    }
+    return match
+  }
 }
 
-function inferredPath(path: string, cwd: string | undefined, candidates: string[]): { path: string; matchedCandidate: boolean } {
-  const matches = matchingFileEvidencePaths(path, cwd, candidates)
-  const normalized = normalizeTracePath(path)
-  const absolute = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized)
-  return matches.length === 1
-    ? { path: matches[0], matchedCandidate: true }
-    : { path: !absolute && cwd ? normalizeTracePath(`${cwd}/${normalized}`) : normalized, matchedCandidate: false }
-}
-
-export function inferredReadPathsFromCommand(
-  command: string,
-  cwd: string | undefined,
-  candidates: string[]
-): string[] {
-  return bashReadTargets(command)
-    .map((path) => inferredPath(path, cwd, candidates))
-    .filter((result) => result.matchedCandidate || looksLikeConcreteFilePath(result.path))
-    .map((result) => result.path)
-}
-
-export function inferredReadPaths(event: TraceEvent, candidates: string[]): string[] {
-  if (event.tool !== 'Bash' || event.stage === 'tool_result') return []
-  const input = event.input as Record<string, unknown> | undefined
-  if (typeof input?.command !== 'string') return []
-  const cwd = typeof input.cwd === 'string' ? input.cwd : undefined
-  return inferredReadPathsFromCommand(input.command, cwd, candidates)
+export function createReadInference(candidates: readonly string[]): (event: TraceEvent) => string[] {
+  let matchPath: ReturnType<typeof indexCandidates> | undefined
+  return (event) => {
+    if (event.tool !== 'Bash' || event.stage === 'tool_result') return []
+    const input = event.input as Record<string, unknown> | undefined
+    if (typeof input?.command !== 'string') return []
+    const cwd = typeof input.cwd === 'string' ? input.cwd : undefined
+    const reads: string[] = []
+    for (const path of bashReadTargets(input.command)) {
+      const target = tracePath(path, cwd)
+      matchPath ??= indexCandidates(candidates)
+      const match = matchPath(target)
+      if (match !== undefined) reads.push(match)
+      else if (looksLikeConcreteFilePath(target.resolved)) reads.push(target.resolved)
+    }
+    return reads
+  }
 }

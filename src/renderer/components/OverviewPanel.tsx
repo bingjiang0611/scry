@@ -134,7 +134,7 @@ function OverviewPanelBody({
     billingTokenText,
     vstate,
     judge,
-  } = useOverviewPanelModel({ turns, runtimeProvider, busy, gitDiff })
+  } = model
 
   const jumpTo = (pred: (e: TraceEvent) => boolean): void => {
     const ev = all.find(pred)

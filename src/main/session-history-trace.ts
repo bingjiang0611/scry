@@ -72,11 +72,6 @@ export function normalizeHistoricalEvents(items: TraceEvent[]): TraceEvent[] {
   }))
 }
 
-function eventTime(event: TraceEvent): number | null {
-  const t = Date.parse(event.ts)
-  return Number.isFinite(t) ? t : null
-}
-
 function sameHookTrigger(a: TraceEvent, b: TraceEvent): boolean {
   if (a.hookName && b.hookName && a.hookName === b.hookName) return true
   if (a.hookEvent && b.hookEvent && a.hookEvent === b.hookEvent) {
@@ -137,73 +132,92 @@ function enrichRuntimeHook(runtime: TraceEvent, evidence: TraceEvent): TraceEven
   }
 }
 
-function reconcileHookEvidence(
-  transcriptItems: TraceEvent[],
-  archiveItems: TraceEvent[]
-): { transcriptItems: TraceEvent[]; archiveItems: TraceEvent[] } {
-  const runtime = [...archiveItems]
-  const runtimeKeys = new Set(runtime.map(traceEventKey))
-  const consumed = new Set<number>()
-  const claimedRuntime = new Set<number>()
-  for (let transcriptIndex = 0; transcriptIndex < transcriptItems.length; transcriptIndex++) {
-    const evidence = transcriptItems[transcriptIndex]
-    if (evidence.kind !== 'hook' || runtimeKeys.has(traceEventKey(evidence))) continue
-    const evidenceTime = eventTime(evidence)
-    if (evidenceTime == null) continue
-    const candidates: Array<{ index: number; distance: number }> = []
-    for (let runtimeIndex = 0; runtimeIndex < runtime.length; runtimeIndex++) {
-      const candidate = runtime[runtimeIndex]
-      if (candidate.kind !== 'hook' || claimedRuntime.has(runtimeIndex)) continue
-      if (!compatibleHookStage(evidence, candidate) || !sameHookTrigger(evidence, candidate)) continue
-      if (!compatibleHookOutcome(evidence, candidate)) continue
-      const candidateTime = eventTime(candidate)
-      if (candidateTime == null) continue
-      const distance = Math.abs(candidateTime - evidenceTime)
-      if (distance <= 2) candidates.push({ index: runtimeIndex, distance })
-    }
-    candidates.sort((a, b) => a.distance - b.distance || a.index - b.index)
-    let runtimeIndex = candidates[0]?.index
-    if (runtimeIndex == null && evidence.stage === 'hook_progress') {
-      const contentMatches = runtime
-        .map((candidate, index) => ({ candidate, index }))
-        .filter(({ candidate }) => candidate.kind === 'hook' && sameHookTrigger(evidence, candidate))
-        .filter(({ candidate }) => runtimeContainsHookEvidence(candidate, evidence))
-      if (contentMatches.length === 1) runtimeIndex = contentMatches[0].index
-    }
-    if (runtimeIndex == null) continue
-    runtime[runtimeIndex] = enrichRuntimeHook(runtime[runtimeIndex], evidence)
-    if (evidence.stage !== 'hook_progress') claimedRuntime.add(runtimeIndex)
-    consumed.add(transcriptIndex)
+interface TimedEvent {
+  event: TraceEvent
+  time: number | null
+  index: number
+}
+
+function timedEvent(event: TraceEvent, index: number): TimedEvent {
+  const time = Date.parse(event.ts)
+  return { event, time: Number.isFinite(time) ? time : null, index }
+}
+
+function indexRuntimeHooks(runtime: TimedEvent[]): Map<number, Set<TimedEvent>> {
+  const byTime = new Map<number, Set<TimedEvent>>()
+  for (const entry of runtime) {
+    if (entry.event.kind !== 'hook' || entry.time == null) continue
+    const bucket = byTime.get(entry.time)
+    if (bucket) bucket.add(entry)
+    else byTime.set(entry.time, new Set([entry]))
   }
-  return {
-    transcriptItems: transcriptItems.filter((_event, index) => !consumed.has(index)),
-    archiveItems: runtime
+  return byTime
+}
+
+function nearestRuntimeHook(
+  byTime: Map<number, Set<TimedEvent>>, evidence: TraceEvent, time: number
+): TimedEvent | undefined {
+  for (let distance = 0; distance <= 2; distance++) {
+    let nearest: TimedEvent | undefined
+    // Equal distances on either side of the timestamp are resolved by original archive order.
+    for (const at of distance === 0 ? [time] : [time - distance, time + distance]) {
+      const bucket = byTime.get(at)
+      if (!bucket) continue
+      for (const entry of bucket) {
+        const candidate = entry.event
+        if (!compatibleHookStage(evidence, candidate) || !sameHookTrigger(evidence, candidate)) continue
+        if (!compatibleHookOutcome(evidence, candidate)) continue
+        if (!nearest || entry.index < nearest.index) nearest = entry
+        break
+      }
+    }
+    if (nearest) return nearest
   }
+}
+
+function uniqueProgressMatch(runtime: TimedEvent[], evidence: TraceEvent): TimedEvent | undefined {
+  let match: TimedEvent | undefined
+  for (const entry of runtime) {
+    if (entry.event.kind !== 'hook' || !sameHookTrigger(evidence, entry.event)) continue
+    if (!runtimeContainsHookEvidence(entry.event, evidence)) continue
+    if (match) return undefined
+    match = entry
+  }
+  return match
+}
+
+function reconcileHookEvidence(transcript: TimedEvent[], runtime: TimedEvent[]): TimedEvent[] {
+  if (!transcript.some(({ event }) => event.kind === 'hook')) return transcript
+  const runtimeKeys = new Set(runtime.map(({ event }) => traceEventKey(event)))
+  let byTime: Map<number, Set<TimedEvent>> | undefined
+  return transcript.filter(({ event: evidence, time }) => {
+    if (evidence.kind !== 'hook' || time == null || runtimeKeys.has(traceEventKey(evidence))) return true
+    byTime ??= indexRuntimeHooks(runtime)
+    const progress = evidence.stage === 'hook_progress'
+    const match = nearestRuntimeHook(byTime, evidence, time) ??
+      (progress ? uniqueProgressMatch(runtime, evidence) : undefined)
+    if (!match) return true
+    if (!progress && match.time != null) byTime.get(match.time)?.delete(match)
+    match.event = enrichRuntimeHook(match.event, evidence)
+    return false
+  })
 }
 
 function mergeTraceItems(transcriptItems: TraceEvent[], archiveItems: TraceEvent[]): TraceEvent[] {
   if (archiveItems.length === 0) return normalizeHistoricalEvents(keepLastTurnDiff(transcriptItems))
   if (transcriptItems.length === 0) return normalizeHistoricalEvents(keepLastTurnDiff(archiveItems))
 
-  const reconciled = reconcileHookEvidence(transcriptItems, archiveItems)
-  const merged = reconciled.transcriptItems.map((event, index) => ({ event, index }))
-  const seen = new Set(reconciled.transcriptItems.map(traceEventKey))
-  for (const event of reconciled.archiveItems) {
-    const key = traceEventKey(event)
+  const runtime = archiveItems.map(timedEvent)
+  const merged = reconcileHookEvidence(transcriptItems.map(timedEvent), runtime)
+  const seen = new Set(merged.map(({ event }) => traceEventKey(event)))
+  for (const entry of runtime) {
+    const key = traceEventKey(entry.event)
     if (seen.has(key)) continue
     seen.add(key)
-    merged.push({ event, index: merged.length })
+    merged.push(entry)
   }
-  return normalizeHistoricalEvents(keepLastTurnDiff(merged
-    .sort((a, b) => {
-      const at = eventTime(a.event)
-      const bt = eventTime(b.event)
-      if (at != null && bt != null && at !== bt) return at - bt
-      if (at != null && bt == null) return -1
-      if (at == null && bt != null) return 1
-      return a.index - b.index
-    })
-    .map((entry) => entry.event)))
+  merged.sort((a, b) => (a.time ?? Number.MAX_SAFE_INTEGER) - (b.time ?? Number.MAX_SAFE_INTEGER))
+  return normalizeHistoricalEvents(keepLastTurnDiff(merged.map(({ event }) => event)))
 }
 
 export function mergeTurnWithArchive(transcriptTurn: LoadedSessionTurn, archiveTurn: LoadedSessionTurn): LoadedSessionTurn {
