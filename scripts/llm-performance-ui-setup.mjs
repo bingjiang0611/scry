@@ -53,6 +53,10 @@ export async function exerciseLlmPerformanceSetup(contents, win, screenshot, nat
   if (nav.indexOf('分析') !== 0) throw new Error('Analytics entry is not first: ' + JSON.stringify(nav))
   if (nav.includes('LLM 性能')) throw new Error('The removed LLM performance entry is still in the sidebar')
   const baselineListeners = await read(`JSON.parse(document.querySelector('#performance-fixture-state').textContent).dataListeners`)
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click('.sb-workbench-toggle')
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+  }
   await click('.sb-navitem:nth-of-type(1)')
   await wait(`${page} != null`)
   if (await read(`document.querySelector('.llm-perf-modal') != null`)) throw new Error('The removed performance modal reopened')

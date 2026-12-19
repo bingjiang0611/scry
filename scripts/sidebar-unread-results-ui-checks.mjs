@@ -24,11 +24,11 @@ export async function exerciseSidebarUnreadResults(contents) {
   const row = '.sb-activity [data-provider="pi"]'
   const group = `document.querySelector(${JSON.stringify(row)})?.closest('[data-activity-group]')?.dataset.activityGroup`
   const layoutIdle = `document.querySelector('.sb-activity').getAnimations({ subtree: true }).every(animation => !animation.effect.target.hasAttribute('data-motion-key'))`
-  await wait('window.activityFixture && document.querySelector("[role=tab]")')
+  await wait('window.activityFixture && document.querySelector(".sb-activity-toggle")')
   for (const phase of ['unknown', 'failed', 'completed']) {
     await read(`window.activityFixture.setPhase('${phase}'); window.activityFixture.setUnread(true)`)
     await wait(`document.querySelector('.sb-sess[data-provider="pi"] .sb-unread') != null`)
-    await click('#activity-sidebar-view-activity')
+    await click('.sb-activity-toggle')
     const expected = phase === 'completed' ? 'completed' : 'updates'
     await wait(`${group} === '${expected}' && ${layoutIdle}`)
     if (expected === 'updates') {
@@ -44,7 +44,7 @@ export async function exerciseSidebarUnreadResults(contents) {
     } else {
       await wait(`!document.querySelector(${JSON.stringify(row)}) && ${layoutIdle}`)
     }
-    await click('#activity-sidebar-view-projects')
+    await click('.sb-activity-toggle')
   }
   return { unknownAndFailedUnreadVisible: true, completedRemainsCompleted: true, readClearsUpdates: true, projectIndicatorParity: true }
 }

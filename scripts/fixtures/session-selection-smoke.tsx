@@ -132,7 +132,7 @@ localStorage.clear()
 createRoot(document.getElementById('root')!).render(<App />)
 // Deterministic async boundaries, driven by native input in the smoke runner.
 const controls = document.createElement('div')
-controls.style.cssText = 'position:fixed;right:0;top:0;z-index:99999;background:white;color:black'
+controls.style.cssText = 'position:fixed;left:280px;right:0;top:0;z-index:99999;background:white;color:black'
 for (const [id, action] of Object.entries({
   'resolve-snapshots': () => { pendingSnapshots.splice(0).forEach((resolve) => resolve()); update() },
   'resolve-history': () => pendingHistory?.resolve(),

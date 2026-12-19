@@ -25,6 +25,14 @@ export async function exerciseMeta(smokeContext) {
         if (Date.now() > deadline) throw new Error('Restarted App navigation missing');
         await new Promise(resolve => setTimeout(resolve, 16));
       }
+      const toggle = document.querySelector('.sb-workbench-toggle');
+      if (toggle?.getAttribute('aria-expanded') === 'false') {
+        toggle.click();
+        while (document.querySelector('.sb-workbench-drawer-inner')?.inert !== false || document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length > 0) {
+          if (Date.now() > deadline) throw new Error('Workbench drawer did not expand');
+          await new Promise(resolve => setTimeout(resolve, 16));
+        }
+      }
       metaPromptsNav().click();
     })()`)
     await evaluate(`(async () => {

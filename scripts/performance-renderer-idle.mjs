@@ -16,13 +16,13 @@ async function exercise(app, win) {
   const read = expression => win.webContents.executeJavaScript(expression)
   await read(`(async () => {
     const deadline = performance.now() + 5000
-    while (!document.querySelector('#activity-sidebar-view-activity')) {
+    while (!document.querySelector('.sb-activity-toggle')) {
       if (performance.now() > deadline) throw new Error('Sidebar did not mount')
       await new Promise(resolve => requestAnimationFrame(resolve))
     }
   })()`)
   const point = await read(`(() => {
-    const rect = document.querySelector('#activity-sidebar-view-activity').getBoundingClientRect()
+    const rect = document.querySelector('.sb-activity-toggle').getBoundingClientRect()
     return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
   })()`)
   win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })

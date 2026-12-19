@@ -34,6 +34,7 @@ export async function exerciseStructure(contents) {
   check(await read(`(() => { const page = document.querySelector('.main-content'); return page.contains(document.querySelector('.runtime-composer')) && page.getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom; })()`), 'Entry excludes composer or includes chrome')
   if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
     await click(`document.querySelector('.sb-workbench-toggle')`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
   }
   await click(`document.querySelector('.sb-nav .sb-navitem')`)
   await wait(`${entry}?.effect.getTiming().duration === 250`)
@@ -86,6 +87,7 @@ export async function exerciseStructure(contents) {
   await control('update-a')
   if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
     await click(`document.querySelector('.sb-workbench-toggle')`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
   }
   await click(`document.querySelector('.sb-nav .sb-navitem')`)
   await wait(`document.querySelector('.analytics-page') && ${entries}.length === 0`)
@@ -191,6 +193,7 @@ export async function exerciseStructure(contents) {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
     await click(`document.querySelector('.sb-workbench-toggle')`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
   }
   await click(`document.querySelector('.sb-nav .sb-navitem')`)
     await wait(`${entry}?.effect.getTiming().duration === 150`)

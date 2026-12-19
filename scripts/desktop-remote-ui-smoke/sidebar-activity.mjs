@@ -1,5 +1,5 @@
 export async function runSidebarActivity({ driver, options }) {
-  const { read, wait, check, click, key, insert, capture, fixture, remoteShown, send } = driver
+  const { read, wait, check, click, key, insert, capture, fixture, remoteShown, send, openWorkbench, openSearch } = driver
   // The outer fixture owns the debugger; positive animation checks own their media precondition.
   await send('Emulation.setEmulatedMedia', { features: [
     { name: 'prefers-reduced-motion', value: 'no-preference' }, { name: 'forced-colors', value: 'none' }
@@ -33,7 +33,7 @@ export async function runSidebarActivity({ driver, options }) {
     check(await read('document.querySelectorAll(".sb-activity [data-remote-session=old-native]").length === 1'), 'Activity duplicated a remote session')
     check(await read('document.querySelector(".sb-activity [data-activity-group=working] .sb-host-tag")?.textContent === "Fixture desktop"'), 'Activity lost the owning host')
     check(!await read('document.querySelector(".sb-activity .sb-proj-head")'), 'Activity inserted project headers into the flat session list')
-    await click('.sb-search-toggle')
+    await openSearch()
     await click('.sb-search input'); await insert('Fixture desktop')
     await wait('document.querySelector(".sb-activity [data-remote-session=old-native]") != null', 'activity searches remote host labels')
     await read('document.querySelector(".sb-search input").select()'); await key('Backspace')
@@ -57,7 +57,7 @@ export async function runSidebarActivity({ driver, options }) {
     check(!(await read('document.querySelector(".sb-remote-proj .sb-running")')), 'Settled background session retained its spinner')
     await click('.sb-activity-toggle')
     check(!await read('document.querySelector(".sb-activity [data-remote-session]")'), 'Idle remote history was guessed to be completed')
-    if (await read('document.querySelector(".sb-workbench-toggle")?.getAttribute("aria-expanded") === "false"')) await click('.sb-workbench-toggle')
+    await openWorkbench()
     await click('.sb-navitem', '分析')
     await read('window.desktopRemoteFixture.connected = false; window.refreshFixtureConnections()')
     await wait('!document.querySelector(".sb-activity [data-remote-session]")', 'disconnected activity is not live')
@@ -73,11 +73,12 @@ export async function runSidebarActivity({ driver, options }) {
     await wait('window.desktopRemoteFixture.viewedSessionCalls.at(-1).context?.externalSessionId === "old-native"', 'reconnect resynchronizes the focused remote session')
     await read('window.refreshFixtureCatalog()')
     check(!await read('document.querySelector("[data-remote-session=old-native] .sb-unread")'), 'Repeated catalog marked an already-read result')
-    await click('.sb-view-tabs [role=tab]', '项目')
+    await click('.sb-activity-toggle')
   }
   const projectAHead = '.sb-proj-head[aria-label="Project A · Fixture desktop · /fixture/project-a"]'
   await click(projectAHead)
   await wait(`document.querySelector(${JSON.stringify(projectAHead)}).getAttribute('aria-expanded') === 'false'`, 'remote project collapsed')
+  await openSearch()
   await click('.sb-search input'); await insert('Project B')
   await wait('document.querySelectorAll(".sb-remote-proj").length === 1 && document.querySelector(".sb-remote-proj .pname")?.textContent === "Project B"', 'remote project filtered out')
   await read('document.querySelector(".sb-search input").select()'); await key('Backspace')

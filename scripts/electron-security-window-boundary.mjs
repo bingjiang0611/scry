@@ -152,6 +152,11 @@ export async function exerciseWindowBoundary(smokeContext) {
     const mainLeft = Math.round(document.querySelector('.main-area')?.getBoundingClientRect().left ?? -1)
     const mainActionLeft = Math.round(document.querySelector('.topbar button')?.getBoundingClientRect().left ?? -1)
 
+    const workbenchToggle = document.querySelector('.sb-workbench-toggle')
+    if (workbenchToggle?.getAttribute('aria-expanded') === 'false') {
+      workbenchToggle.click()
+      await waitFor(() => document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0)
+    }
     const analyticsButton = [...document.querySelectorAll('button.sb-navitem')]
       .find((node) => node.textContent?.includes('分析'))
     analyticsButton?.click()

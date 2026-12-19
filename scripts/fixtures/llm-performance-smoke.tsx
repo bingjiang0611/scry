@@ -152,7 +152,7 @@ controls.id = 'performance-fixture-controls'
 // The strip must never scroll: a macOS overlay scrollbar captures pointer hit-testing
 // right after scrollIntoView, which made the fixture report its own control buttons as
 // obscured. Wrapping keeps every fixture button directly hit-testable.
-controls.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;display:flex;flex-wrap:wrap;background:white;color:black;font:11px/1.4 system-ui'
+controls.style.cssText = 'position:fixed;left:280px;right:0;bottom:0;z-index:99999;display:flex;flex-wrap:wrap;background:white;color:black;font:11px/1.4 system-ui'
 for (const [id, action] of Object.entries({
   'performance-stream': () => {
     publish('first', { text: 'abc' }, 1000); publish('first', { text: 'def' }, 2000)

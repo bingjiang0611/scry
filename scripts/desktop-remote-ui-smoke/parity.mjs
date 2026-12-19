@@ -1,5 +1,5 @@
 export async function runParity({ driver }) {
-  const { read, wait, check, click, key, insert, fixture, remoteShown, composerValue } = driver
+  const { read, wait, check, click, key, insert, fixture, remoteShown, composerValue, openWorkbench } = driver
     await click('.sb-new')
     await wait(remoteShown, 'new remote session for adoption')
     await read('window.desktopRemoteFixture.autoResetOnSubmit = true; window.desktopRemoteFixture.holdRunStatus = true')
@@ -18,9 +18,11 @@ export async function runParity({ driver }) {
     await read('window.desktopRemoteFixture.runStatusFailure = true; window.publishFixtureRemoteUpdate({ runs: true })')
     await wait('document.querySelector(".composer-notice")?.textContent.includes("output_capture_queue_full")', 'failed status read preserves queue')
     check((await fixture()).submitInputs.length === dispatched, 'Failed status read re-sent the queued follow-up')
+    await openWorkbench()
     await click('.sb-navitem', 'Meta Prompts'); await click('.meta-prompts-view .btn', '放入当前会话')
     await wait(`${composerValue} === 'host scoped prompt'`, 'running remote meta prompt retains current session')
     check((await fixture()).submitInputs.length === dispatched, 'A meta prompt re-sent the queued follow-up')
+    await openWorkbench()
     await click('.sb-navitem', '分析')
     await read('window.desktopRemoteFixture.connected = false; window.refreshFixtureConnections()')
     await wait('document.querySelector(".sb-remote-proj .sb-host-tag")?.getAttribute("data-state") === "disconnected"', 'background disconnect')
@@ -43,6 +45,7 @@ export async function runParity({ driver }) {
     await wait('window.desktopRemoteFixture.submitInputs.length === 3', 'running remote session dispatches its follow-up to the host')
     await read('window.releaseRunStatus = null; window.desktopRemoteFixture.holdRunStatus = true; window.desktopRemoteFixture.runState = "settled"; window.publishFixtureRemoteUpdate({ runs: true })')
     await wait('typeof window.releaseRunStatus === "function"', 'terminal read pending')
+    await openWorkbench()
     await click('.sb-navitem', '分析')
     await read('window.desktopRemoteFixture.holdRunStatus = false; window.releaseRunStatus()')
     await wait('window.desktopRemoteFixture.intent === null', 'terminal receipt retired after navigation')

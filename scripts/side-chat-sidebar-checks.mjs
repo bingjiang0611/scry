@@ -10,7 +10,7 @@ import { json } from './side-chat-driving.mjs'
  */
 export async function expectHiddenChildLiftsParent({ evaluate, check, clickAt, wait, childId, hidden }) {
   check(hidden.sidebarCounts.length === 0, `the sidebar still printed a side-chat counter: ${json(hidden)}`)
-  const otherSidebarTab = `[...document.querySelectorAll('#sidebar-pane [role="tab"]')].find(node => node.getAttribute('aria-selected') !== 'true')`
+  const otherSidebarTab = `document.querySelector('#sidebar-pane .sb-activity-toggle')`
   await clickAt(otherSidebarTab)
   await wait(`document.querySelector('#sidebar-pane .sb-activity') != null`)
   const lifted = await evaluate(`(() => {
