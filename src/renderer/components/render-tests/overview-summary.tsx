@@ -95,6 +95,21 @@ it('Codex 缓存已包含在 input 时展示真实 Token 加总口径', () => {
     expect(codexHtml).toContain('输入（含缓存）+输出')
     expect(codexHtml).not.toContain('输入+输出+缓存')
   })
+  it('混合来源逐轮计算缓存，未上报用量的轮次保留下界标记', () => {
+    const turns = [
+      { providerId: 'codex' as const, tokensIn: 100, tokensOut: 20, cacheReadTokens: 80 },
+      { providerId: 'claude' as const, tokensIn: 100, tokensOut: 20, cacheReadTokens: 80 },
+      {}
+    ].map((usage, index) => ({
+      runId: String(index), userText: 'probe', done: true,
+      items: [ev({ id: String(index), kind: 'harness', stage: 'result', ...usage })]
+    }))
+    const mixed = renderToStaticMarkup(
+      <OverviewPanel turns={turns} selected={null} onSelect={() => {}} usage={null} stats={null} />
+    )
+    expect(mixed).toContain('输入+输出+缓存')
+    expect(mixed).toContain('<strong>≥320</strong>')
+  })
 it('历史会话合并 archive 与 transcript usage 时仍按用户 turn 展示轮数', () => {
     const mergedTurn: Turn = {
       runId: 'merged',

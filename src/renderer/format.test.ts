@@ -22,6 +22,7 @@ import {
   toolDisplayName
 } from './format'
 import type { Turn } from './format'
+import { sessionFileEvidence } from './format-files'
 import type { TraceEvent } from '@shared/trace'
 
 describe('fmtTok', () => {
@@ -583,6 +584,20 @@ describe('aggregateSegments（P1 按 skill 切段）', () => {
 })
 
 describe('fileWriteCoverage（P2 写覆盖 / 只写不读）', () => {
+  it('会话足迹和先读覆盖率只在候选路径相同时共用 Bash 证据', () => {
+    const read = ev({ stage: 'tool:Bash', tool: 'Bash', input: { command: 'cat src/a.ts' }, toolUseId: 'read' })
+    const result = ev({ stage: 'tool_result', toolUseId: 'read' })
+    const edit = ev({ stage: 'file:edit', fileOp: 'edit', filePath: '/repo/src/a.ts' })
+    const other = ev({ stage: 'tool_result', filePath: '/another/src/a.ts', toolUseId: 'other' })
+    const { structured, coverage } = sessionFileEvidence([read, result, edit])
+    expect(structured).toMatchObject([{ path: edit.filePath, inferredRead: 1, edit: 1 }])
+    expect(coverage.inferredReadBefore).toBe(1)
+    const ambiguous = sessionFileEvidence([read, result, other, edit])
+    expect(ambiguous.structured).toEqual(structured)
+    expect(ambiguous.coverage.blind).toEqual([edit.filePath])
+    expect(sessionFileEvidence([read, edit, result]).coverage.blind).toEqual([edit.filePath])
+  })
+
   it('按真实事件顺序区分先读后改与先写后读，并排除 tool_result', () => {
     const items = [
       ev({ id: 'read-a', stage: 'tool:Read', tool: 'Read', toolUseId: 'read-a', fileOp: 'read', filePath: '/a.ts' }),

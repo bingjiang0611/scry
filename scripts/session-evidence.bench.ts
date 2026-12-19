@@ -11,7 +11,11 @@ import { sessionEvidenceTurns } from './fixtures/session-evidence'
 const options = { time: 0, iterations: 9, warmupTime: 0, warmupIterations: 2 }
 
 function Overview({ turns }: { turns: Turn[] }) {
-  const { structured, coverage } = useOverviewPanelModel({ turns, busy: false })
+  const model = useOverviewPanelModel({ turns, busy: false })
+  const { structured, coverage } = model.sessionFiles()
+  if (model.turnCallRows.some((row) => row.details().files.length !== 11)) {
+    throw new Error('Incomplete turn footprint')
+  }
   if (structured.length !== turns.length * 11 || coverage.written !== turns.length * 10 ||
       coverage.inferredReadBefore !== turns.length * 8 || coverage.blind.length !== turns.length * 2) {
     throw new Error('Incomplete overview')

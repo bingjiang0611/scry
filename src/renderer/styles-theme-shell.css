@@ -59,7 +59,8 @@
   --diff-add-fg: #a6e3bd;
   --diff-del-fg: #f2aaa7;
   --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --mono-families: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas;
+  --font-mono: var(--mono-families), monospace;
   /* Type scale: the only font sizes components may use. Off-scale sizes are
      tracked debt in design-system-baseline.json and may only shrink. */
   --text-2xs: 10px;
