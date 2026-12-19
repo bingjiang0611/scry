@@ -33,10 +33,12 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
   }
-  const send = async text => {
+  const send = async (text, expectQueueLabel = false) => {
     await click('textarea')
     await cdp.send('Input.insertText', { text })
-    await wait("document.querySelector('button.send:not(:disabled)')")
+    await wait(expectQueueLabel
+      ? "document.querySelector('button.send.is-queue:not(:disabled)')?.getAttribute('aria-label') === '加入队列'"
+      : "document.querySelector('button.send:not(:disabled)')")
     await click('button.send')
     await wait("document.querySelector('textarea')?.value === ''")
   }
@@ -47,10 +49,11 @@ export async function exerciseTerminalSteer({ cdp, evaluate, workspace, conversa
     return run
   })()`)
   await wait("document.querySelector('button.run-status-stop:not(:disabled)')")
-  // The composer states the queue mode on its own send button, so waiting for it proves the App
-  // already treats the session as busy instead of racing the first trace batch.
-  await wait("document.querySelector('button.send')?.textContent.includes('加入队列')")
-  await send('steer-unknown')
+  // While busy without a draft the send key is the stop control. Wait for the run's visible reply,
+  // which is emitted after its steer capability, so steering does not race the first trace batch.
+  await wait("document.querySelector('button.send.run-status-stop')")
+  await wait("document.body.textContent.includes('Visible reply: native composer stop-visible terminal-steer')")
+  await send('steer-unknown', true)
   // The row arrives with the host's answer, which is one round-trip behind the accepted submit; the
   // steer control only exists once that row is rendered and nobody owns it.
   await wait("document.querySelector('.queue-item')", 30000)
