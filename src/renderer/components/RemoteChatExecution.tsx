@@ -1,6 +1,7 @@
 import { EmptyState } from './primitives/EmptyState'
 import { WORKBENCH_EMPTY_COPY } from '../constants/copy'
 import { REMOTE_SESSION_COPY } from '../constants/remote-copy'
+import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { AgentInputAttachment, AgentQuestionResponse } from '@shared/runtime'
 import { resolveTurnDiffReview, sessionNetDiffReview } from '../turn-diff'
@@ -268,7 +269,7 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
   const unknownIntent = intents.find((intent) => intent.status === 'unknown')
   const noticeError = error ?? pollError ?? (historyError && displayTurns.length > 0 ? REMOTE_SESSION_COPY.refreshHistoryFailed : null) ?? catalogEntry?.error
   const notice = connectionRefreshing || (connected && !noticeError && (!catalogReady || !pollFresh))
-    ? { tone: 'blocked' as const, text: copy.loadingDesktopStatus }
+    ? { tone: 'info' as const, text: copy.loadingDesktopStatus }
     : !connected
     ? {
         tone: 'blocked' as const,
@@ -292,16 +293,18 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
       ? { tone: 'error' as const, text: noticeError }
       : queue.paused && queue.prompts.length > 0
         ? { tone: 'blocked' as const,
-            text: queue.writeUnknown ? '上一条提交结果未知；不会自动重发。请核对远端记录后移除该条消息。' : '远程队列已暂停；重连不会自动发送。',
-            ...(!queue.writeUnknown ? { action: { label: '继续队列', onClick: () => queueStore.resume(queueKey) } } : {}) }
+            text: queue.writeUnknown ? COMPOSER_ATTENTION_COPY.unknownWriteNotice : '远程队列已暂停；重连不会自动发送。',
+            action: queue.writeUnknown
+              ? { label: COMPOSER_ATTENTION_COPY.unknownWriteAcknowledge, onClick: () => { setError(null); queueStore.acknowledgeUnknown(queueKey) } }
+              : { label: '继续队列', onClick: () => queueStore.resume(queueKey) } }
       : currentRunStatus?.state === 'unknown'
         ? { tone: 'blocked' as const, text: `远程运行结果未知${currentRunStatus.detail ? ` · ${currentRunStatus.detail}` : ''}；不会自动重试。` }
         : status && (submitting || runActive) && !workspaceSetup
-          ? { tone: 'blocked' as const, text: status }
+          ? { tone: 'info' as const, text: status }
           : !workspaceSetup && currentIntent?.status === 'recorded' && (!currentRunStatus || currentRunStatus.state === 'recorded')
-            ? { tone: 'blocked' as const, text: '已记录提交，等待远端派发…' }
+            ? { tone: 'info' as const, text: '已记录提交，等待远端派发…' }
             : !workspaceSetup && submitting && !currentIntent
-              ? { tone: 'blocked' as const, text: '正在提交到远端…' }
+              ? { tone: 'info' as const, text: '正在提交到远端…' }
               : null
 
   const diffReview = sessionNetDiffReview(displayTurns) ?? resolveTurnDiffReview(displayTurns)

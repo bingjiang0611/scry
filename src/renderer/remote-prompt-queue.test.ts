@@ -62,12 +62,23 @@ describe('remote prompt queue', () => {
   it('keeps unknown writes and throwing submissions paused without automatic or manual resend', () => {
     const store = new RemotePromptQueueStore()
     store.enqueue(key, 'mac2', request)
-    store.claim(key)
+    store.enqueue(key, 'mac2', { ...request, prompt: 'second' })
+    const first = store.claim(key)!
     store.fail(key)
     store.resume(key)
+    // Bare remove stays guarded against accidental deletion of an unknown-receipt write.
+    store.remove(key, first.messageId)
     expect(store.claim(key)).toBeUndefined()
     expect(store.get(key).writeUnknown).toBe(true)
-    expect(store.get(key).prompts).toHaveLength(1)
+    expect(store.get(key).prompts).toHaveLength(2)
+
+    // Explicit acknowledgement removes the verified unknown entry while keeping later prompts paused.
+    store.acknowledgeUnknown(key)
+    expect(store.get(key).writeUnknown).toBe(false)
+    expect(store.get(key).paused).toBe(true)
+    expect(store.get(key).prompts.map(prompt => prompt.text)).toEqual(['second'])
+    store.resume(key)
+    expect(store.claim(key)?.text).toBe('second')
   })
   it('pauses on disconnect and requires explicit continuation after terminal confirmation', () => {
     const store = new RemotePromptQueueStore()

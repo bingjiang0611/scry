@@ -4,7 +4,9 @@ import { OverlayPortal } from './OverlayPortal'
 import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
 import { providerIdForAgentId } from '@shared/runtime'
 import { AGENT_PICKER_COPY } from '../constants/agent-picker-copy'
+import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { PI_PICKER_COPY } from '../constants/copy'
+import { providerCompatibilityNotice } from '../hooks/integration-model'
 import { basename } from '../format'
 import type { DetectedAgent } from '../env'
 import { Icon } from './primitives/Icon'
@@ -79,6 +81,7 @@ export function CliPicker({
   const menuRef = useRef<HTMLDivElement | null>(null)
   const sel = agents.find((a) => a.id === selectedId)
   const selectedProvider = agentGlyphProvider(sel?.id ?? selectedId)
+  const selectedAdvisory = providerCompatibilityNotice(sel)
   const piProfiles = agents.filter((agent) => providerIdForAgentId(agent.id) === 'pi')
   const detectedPiByPath = new Map(piProfiles
     .filter((agent) => agent.id === 'pi:default' || agent.id === 'pi:rotom')
@@ -111,19 +114,25 @@ export function CliPicker({
     <div className="clipick" ref={pickerRef}>
       <button
         ref={buttonRef}
-        className="clibtn"
+        className={`clibtn${scanning && !sel ? ' is-scanning' : ''}`}
         data-agent-id={selectedId}
         onClick={() => setOpen((o) => !o)}
         disabled={disabled}
-        title={disabled ? AGENT_PICKER_COPY.switchUnavailable : AGENT_PICKER_COPY.selectNext}
+        title={disabled ? AGENT_PICKER_COPY.switchUnavailable : selectedAdvisory ?? AGENT_PICKER_COPY.selectNext}
+        aria-busy={scanning || undefined}
         aria-expanded={open}
         aria-controls={menuId}
         aria-haspopup="listbox"
       >
         <span className="agicon">
-          {selectedProvider ? <ProviderGlyph provider={selectedProvider} /> : <Icon name="cube" />}
+          {scanning && !sel
+            ? <TurningIcon busy />
+            : selectedProvider ? <ProviderGlyph provider={selectedProvider} /> : <Icon name="cube" />}
         </span>
-        <span title={sel?.name ?? AGENT_PICKER_COPY.fallbackName}>{sel?.name ?? AGENT_PICKER_COPY.fallbackName}</span>
+        <span title={sel?.name ?? AGENT_PICKER_COPY.fallbackName}>
+          {scanning && !sel ? COMPOSER_ATTENTION_COPY.agentScanning : sel?.name ?? AGENT_PICKER_COPY.fallbackName}
+        </span>
+        {selectedAdvisory && <span className="clibtn-advisory-dot" aria-hidden="true" />}
         <Icon name={disabled ? 'lock' : 'chevronDown'} className="chev" />
       </button>
       {open && !disabled && (
@@ -138,6 +147,12 @@ export function CliPicker({
             {scopeLabel}
             <div className="dim">{sel?.name ?? '未检测到'}</div>
           </div>
+          {selectedAdvisory && (
+            <div className="agent-menu-advisory" role="note">
+              <b>{COMPOSER_ATTENTION_COPY.versionAdvisoryTitle}</b>
+              <span>{selectedAdvisory}</span>
+            </div>
+          )}
           <MenuLabel>Provider</MenuLabel>
           {(agents.length === 0 || scanFailed) && <EmptyState size="menu" className="dim pad"
             title={scanFailed ? AGENT_PICKER_COPY.scanFailed : scanning ? AGENT_PICKER_COPY.scanning

@@ -72,6 +72,27 @@ export function useHostQueueWrites(input: {
     beginEdit(runId, text)
   }, [entryText, beginEdit, fail, setError])
 
+  const saveEdit = useCallback(async (runId: string, text: string): Promise<boolean> => {
+    const prompt = text.trim()
+    if (!prompt) return false
+    const editQueuedRun = window.scry.editQueuedRun
+    if (typeof editQueuedRun !== 'function') { fail(HOST_QUEUE_COPY.stalePreload); return false }
+    setLocalError(null)
+    setBusyRunId(runId)
+    try {
+      const answer = await editQueuedRun({ runId, prompt })
+      setBusyRunId(null)
+      if (!answer.ok) { fail(HOST_QUEUE_COPY.writeRefused(answer.reason ?? '')); return false }
+      setError(null)
+      refresh()
+      return true
+    } catch (reason: unknown) {
+      setBusyRunId(null)
+      fail(HOST_QUEUE_COPY.writeRefused(reasonText(reason)))
+      return false
+    }
+  }, [refresh, fail, setError])
+
   const steer = useCallback((runId: string) => {
     setLocalError(null)
     setBusyRunId(runId)
@@ -123,7 +144,7 @@ export function useHostQueueWrites(input: {
     )
   }, [refresh, fail, setError])
 
-  return { busyRunId, entryText, move, edit, steer, requeue, remove, error }
+  return { busyRunId, entryText, move, edit, saveEdit, steer, requeue, remove, error }
 }
 
 function reasonText(reason: unknown): string {

@@ -105,18 +105,19 @@ it('Pi 完全访问必须由用户明确选择，不把唯一权限静默当成�
     expect(chatHtml).toContain('aria-description="请选择权限：当前 Provider 需要你明确选择一个受支持的权限模式"')
     expect(chatHtml).not.toContain('class="rc-value" aria-hidden="true">本机完全访问</span>')
     expect(chatHtml).toContain(reason)
-    expect(chatHtml).toContain('id="composer-status"')
+    expect(chatHtml).toContain('composer-status is-blocked')
     expect(chatHtml).toMatch(/class="send"[^>]*disabled=""/)
   })
 it('Composer 直接说明阻塞发送的原因，并关联输入与发送按钮', () => {
     const reason = '当前 Provider 不可发送'
     const chatHtml = renderWelcome({ input: '保留这份草稿', sendBlockedReason: reason })
+    const statusId = chatHtml.match(/id="([^"]+)"[^>]*class="[^"]*composer-status/u)?.[1] ?? ''
     const sendButton = chatHtml.match(/<button[^>]*class="send"[^>]*>/u)?.[0] ?? ''
-    expect(chatHtml).toContain('id="composer-status"')
+    expect(statusId).not.toBe('')
     expect(chatHtml).toContain('role="status"')
     expect(chatHtml).toContain(reason)
-    expect(chatHtml).toMatch(/aria-label="描述任务"[^>]*aria-describedby="composer-status"/)
-    expect(sendButton).toContain('aria-describedby="composer-status"')
+    expect(chatHtml).toContain(`aria-describedby="${statusId}"`)
+    expect(sendButton).toContain(`aria-describedby="${statusId}"`)
     expect(sendButton).toContain(`title="${reason}"`)
     expect(sendButton).toContain('disabled=""')
   })
@@ -125,11 +126,12 @@ it('发送失败后展示精确错误，不用静默吞掉点击结果', () => {
       input: '保留这份草稿',
       composerError: 'Provider 启动失败：认证已过期'
     })
-
-    expect(chatHtml).toContain('class="composer-status is-error"')
+    const statusId = chatHtml.match(/id="([^"]+)"[^>]*class="[^"]*composer-status is-error/u)?.[1] ?? ''
+    expect(statusId).not.toBe('')
+    expect(chatHtml).toContain('composer-status is-error')
     expect(chatHtml).toContain('role="alert"')
     expect(chatHtml).toContain('Provider 启动失败：认证已过期')
-    expect(chatHtml).toMatch(/class="send"[^>]*aria-describedby="composer-status"/)
+    expect(chatHtml).toContain(`aria-describedby="${statusId}"`)
     expect(chatHtml).not.toMatch(/class="send"[^>]*disabled=""/)
   })
 it('可选模型后台读取时保持自动模型语义，不把 composer 伪装成阻塞态', () => {
@@ -149,7 +151,7 @@ it('可选模型后台读取时保持自动模型语义，不把 composer 伪装
     expect(chatHtml).toContain('自动模型')
     expect(chatHtml).toContain('正在后台读取可选模型；当前使用 Provider 默认模型')
     expect(chatHtml).not.toContain('读取模型…')
-    expect(chatHtml).not.toContain('id="composer-status"')
+    expect(chatHtml).not.toContain('composer-status')
     expect(chatHtml).not.toContain('当前 Provider 不可发送；草稿会保留')
     expect(chatHtml).toContain('aria-label="发送"')
   })
@@ -157,7 +159,7 @@ it('缓存选择失效时说明原因并禁用发送', () => {
     const reason = '最后已知模型目录不包含当前模型、推理强度或权限，请重新选择'
     const chatHtml = renderWelcome({ input: '准备发送', sendBlockedReason: reason })
 
-    expect(chatHtml).toContain('id="composer-status"')
+    expect(chatHtml).toContain('composer-status is-blocked')
     expect(chatHtml).toContain(reason)
     expect(chatHtml).toMatch(/class="send"[^>]*disabled=""/)
   })
@@ -172,7 +174,7 @@ it('Provider 确认不可用时在 Composer 展示探测错误', () => {
       sendBlockedReason: reason,
       input: '准备发送'
     })
-    expect(chatHtml).toContain('id="composer-status"')
+    expect(chatHtml).toContain('composer-status is-blocked')
     expect(chatHtml).toContain(reason)
     expect(chatHtml).not.toContain('当前 Provider 不可发送；草稿会保留')
   })
@@ -392,11 +394,98 @@ it('编辑宿主队列时行内动作让位给取消编辑，并说明会自动�
     expect(multiline).toContain('data-expanded="true"')
 
     const busyIdle = renderWelcome({ turns: [{ ...turn, done: false }], hasSelectedSession: true, busy: true, input: '' })
-    expect(busyIdle).toContain('class="send is-stop"')
+    expect(busyIdle).toContain('class="send is-stop run-status-stop"')
     expect(busyIdle).toContain('aria-label="停止本轮"')
 
     const busyTyping = renderWelcome({ turns: [{ ...turn, done: false }], hasSelectedSession: true, busy: true, input: '排队消息' })
-    expect(busyTyping).not.toContain('class="send is-stop"')
+    expect(busyTyping).toContain('composer-stop-inline run-status-stop')
+    expect(busyTyping).toContain('class="send is-queue"')
     expect(busyTyping).toContain('aria-label="加入队列"')
+  })
+
+  it('扫描中与版本建议不渲染阻断横幅；有宿主队列时发送键显示加入队列；远端编辑本机待交付显示正确提示', () => {
+    const scanning = renderWelcome({
+      agents: [],
+      agentsScanning: true,
+      sendBlockedReason: '正在检测本机 Provider，暂不能发送',
+      input: '草稿'
+    })
+    expect(scanning).not.toContain('composer-attention')
+    expect(scanning).toContain('is-scanning')
+
+    const advisory = renderWelcome({
+      agents: [{
+        id: 'codex', name: 'Codex', bin: 'codex', path: '/usr/local/bin/codex',
+        compatibility: {
+          status: 'graceful',
+          observedVersion: '0.140.0',
+          matchedRange: '>=0.140.0 <0.150.0',
+          recommendedRange: '>=0.150.0',
+          reason: '缺少流式字段',
+          source: 'bundled',
+          manifestUpdatedAt: '2026-12-01'
+        }
+      }],
+      selectedAgentId: 'codex',
+      input: '可正常发送'
+    })
+    expect(advisory).not.toContain('composer-attention')
+    expect(advisory).toContain('clibtn-advisory-dot')
+
+    const queuedOnly = renderWelcome({
+      turns: [turn],
+      hasSelectedSession: true,
+      busy: false,
+      input: '跟在后面',
+      hostQueue: {
+        status: 'ready',
+        items: [{
+          runId: 'q-1', position: 1, positionLabel: '第 1 条', text: '已有排队', promptText: '已有排队',
+          attachmentCount: 0, held: false, steerState: null, steerEvidence: null, steerReason: null, note: null, blocksLaterEntries: false
+        }]
+      }
+    })
+    expect(queuedOnly).toContain('aria-label="加入队列"')
+
+    const remoteOutboxEdit = renderWelcome({
+      turns: [turn],
+      hasSelectedSession: true,
+      busy: true,
+      input: '改写本机待交付',
+      hostQueue: { status: 'ready', items: [] },
+      queuedPrompts: [{
+        messageId: 'm-1', text: '旧文本', attachments: [], request: {},
+        submission: { context: { cwd: '/repo', providerId: 'claude' }, prompt: '旧文本', mode: 'queue' }
+      }],
+      editingQueuedId: 'm-1'
+    })
+    expect(remoteOutboxEdit).toContain(QUEUE_COPY.editingHint(1))
+
+    // P2: when inline saveEdit is wired, an existing main composer draft no longer blocks editing a queued row.
+    const inlineEditableWithDraft = renderWelcome({
+      turns: [turn],
+      hasSelectedSession: true,
+      busy: true,
+      input: '主框里正在写的草稿',
+      hostQueue: {
+        status: 'ready',
+        items: [{
+          runId: 'q-inline', position: 1, positionLabel: '第 1 条', text: '排队原正文', promptText: '排队原正文',
+          attachmentCount: 0, held: false, steerState: null, steerEvidence: null, steerReason: null, note: null, blocksLaterEntries: false
+        }]
+      },
+      hostQueueActions: {
+        busyRunId: null,
+        entryText: () => '排队原正文',
+        move: () => {},
+        edit: () => {},
+        saveEdit: async () => true,
+        steer: () => {},
+        remove: () => {},
+        requeue: () => {}
+      }
+    })
+    expect(inlineEditableWithDraft).toContain('composer-tray')
+    expect(inlineEditableWithDraft).not.toContain(QUEUE_COPY.editTitleDraft)
   })
 })

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { HostQueueState } from '../../hooks/useHostQueue'
 import type { HostQueueItem } from '../../hooks/host-queue-model'
 import { HOST_QUEUE_COPY } from '../../constants/host-queue-copy'
@@ -15,6 +16,8 @@ export interface HostQueueActions {
   entryText: (runId: string) => string | null
   move: (runId: string, direction: -1 | 1) => void
   edit: (runId: string) => void
+  /** P2: inline save directly inside the queue row without touching the main composer draft. */
+  saveEdit?: (runId: string, text: string) => Promise<boolean>
   steer: (runId: string) => void
   remove: (runId: string) => void
   /** D1: an unknown receipt may go back to the queue on the user's word. */
@@ -35,6 +38,7 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
   /** Why editing is refused right now — a filled composer would be silently replaced. */
   editBlockedReason?: string | null
 }) {
+  const [inlineEditing, setInlineEditing] = useState<{ runId: string; text: string } | null>(null)
   const items = state.items
   // "unknown" and "unavailable" are not empty: saying nothing there would look like "nothing queued".
   if (state.status === 'idle') return null
@@ -52,8 +56,9 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
     )
   }
   if (items.length === 0) return null
+  const activeEditingRunId = inlineEditing?.runId ?? editingRunId ?? null
   // The row that goes next is the first one not being edited, exactly as the list reads.
-  const nextRunId = items.find((item) => item.runId !== editingRunId)?.runId ?? null
+  const nextRunId = items.find((item) => item.runId !== activeEditingRunId)?.runId ?? null
   return (
     <div className="prompt-queue motion-grow" aria-label={HOST_QUEUE_COPY.listLabel(items.length)}>
       <div className="queue-title">
@@ -72,22 +77,38 @@ export function HostQueuePanel({ state, onRelease, releasingRunId, releaseError,
         {items.map((item) => (
           <QueueRow key={item.runId} item={item} total={items.length} actions={actions}
             onRelease={onRelease} releasingRunId={releasingRunId}
-            editing={item.runId === editingRunId} onCancelEdit={onCancelEdit}
+            editing={item.runId === activeEditingRunId}
+            inlineEditText={inlineEditing?.runId === item.runId ? inlineEditing.text : null}
+            onStartInlineEdit={(runId, text) => setInlineEditing({ runId, text })}
+            onChangeInlineEdit={(text) => setInlineEditing((current) => current ? { ...current, text } : null)}
+            onSaveInlineEdit={async (runId, text) => {
+              if (!actions?.saveEdit) return
+              const saved = await actions.saveEdit(runId, text)
+              if (saved) setInlineEditing((current) => current?.runId === runId ? null : current)
+            }}
+            onCancelEdit={() => {
+              if (inlineEditing?.runId === item.runId) setInlineEditing(null)
+              else onCancelEdit?.()
+            }}
             next={item.runId === nextRunId} steerBlockedReason={steerBlockedReason ?? null}
-            editBlockedReason={editBlockedReason} />
+            editBlockedReason={actions?.saveEdit ? null : editBlockedReason} />
         ))}
       </div>
     </div>
   )
 }
 
-function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, onCancelEdit, next, steerBlockedReason, editBlockedReason }: {
+function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, inlineEditText, onStartInlineEdit, onChangeInlineEdit, onSaveInlineEdit, onCancelEdit, next, steerBlockedReason, editBlockedReason }: {
   item: HostQueueItem
   total: number
   actions?: HostQueueActions
   onRelease?: (runId: string) => void
   releasingRunId?: string | null
   editing: boolean
+  inlineEditText: string | null
+  onStartInlineEdit: (runId: string, text: string) => void
+  onChangeInlineEdit: (text: string) => void
+  onSaveInlineEdit: (runId: string, text: string) => Promise<void>
   onCancelEdit?: () => void
   next: boolean
   steerBlockedReason: string | null
@@ -170,7 +191,16 @@ function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, on
               title={pending
                 ? HOST_QUEUE_COPY.editPending
                 : editBlockedReason ?? (actions.entryText(item.runId) === null ? HOST_QUEUE_COPY.editNeedsBody : undefined)}
-              onClick={() => actions.edit(item.runId)}>{HOST_QUEUE_COPY.edit}</Button>
+              onClick={() => {
+                if (actions.saveEdit) {
+                  const text = actions.entryText(item.runId)
+                  if (text !== null) {
+                    onStartInlineEdit(item.runId, text)
+                    return
+                  }
+                }
+                actions.edit(item.runId)
+              }}>{HOST_QUEUE_COPY.edit}</Button>
             <Button size="sm" variant="quiet" className="queue-steer"
               aria-label={HOST_QUEUE_COPY.steerLabel(item.position)}
               disabled={steerDisabled}
@@ -188,6 +218,36 @@ function QueueRow({ item, total, actions, onRelease, releasingRunId, editing, on
           </Button>
         )}
       </span>
+      {inlineEditText !== null && (
+        <div className="queue-inline-editor">
+          <textarea
+            className="queue-inline-textarea"
+            rows={2}
+            value={inlineEditText}
+            aria-label={HOST_QUEUE_COPY.editLabel(item.position)}
+            onChange={(event) => onChangeInlineEdit(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                onCancelEdit?.()
+              } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault()
+                void onSaveInlineEdit(item.runId, inlineEditText)
+              }
+            }}
+          />
+          <div className="queue-inline-foot">
+            <span className="queue-inline-hint">{HOST_QUEUE_COPY.inlineEditHint}</span>
+            <div className="queue-inline-actions">
+              <Button size="sm" variant="quiet" onClick={onCancelEdit}>{HOST_QUEUE_COPY.cancelEdit}</Button>
+              <Button size="sm" variant="primary" disabled={busy || !inlineEditText.trim()}
+                onClick={() => { void onSaveInlineEdit(item.runId, inlineEditText) }}>
+                {busy ? HOST_QUEUE_COPY.saving : HOST_QUEUE_COPY.saveInlineEdit}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
