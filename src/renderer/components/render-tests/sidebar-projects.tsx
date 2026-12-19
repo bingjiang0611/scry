@@ -1,8 +1,36 @@
 import * as shared from './shared'
 import { SIDEBAR_VIEW_STORAGE_KEY } from '../../sidebar-view'
+import { SidebarRemoteProjects } from '../SidebarRemoteProjects'
 const { describe, it, expect, renderToStaticMarkup, sessionAttentionKey, Sidebar } = shared
 
 describe('Sidebar 项目分组', () => {
+  it('项目名截断保留尾部标识，远程项目保留主机名', () => {
+    const uuid = '4c2ad716-c6b7-4d9b-8f31-123456789abc'
+    const local = renderToStaticMarkup(<Sidebar
+      projects={[{ cwd: '/tmp/' + uuid, name: uuid, mtime: 1, sessions: [] }]}
+      activeCwd={null}
+      onNewChat={() => {}} onPick={() => {}} onTogglePin={() => {}} onArchive={() => {}} />
+    )
+    expect(local).toContain('class="pname" data-tooltip="own" data-truncate="middle"')
+    expect(local).toContain('data-mid="tail"')
+    const remote = renderToStaticMarkup(<SidebarRemoteProjects
+      groups={[{
+        key: 'host:/tmp/' + uuid,
+        connection: {
+          id: 'host', label: 'mac1', hostId: 'host-id', anchorSHA256: 'anchor',
+          ssh: { hostname: 'example.test', username: 'test', port: 22 }, state: 'connected' as const, expiresAt: 4102444800000
+        },
+        state: 'connected' as const, cwd: '/tmp/' + uuid, name: uuid, mtime: 1,
+        canManage: true, canDelete: true, needsUpgrade: false, sessions: []
+      }]}
+      active={null} collapsed={new Set()}
+      onToggle={() => {}} onPickSession={() => {}} onNewProjectChat={() => {}} />
+    )
+    expect(remote).toContain('class="pname" data-tooltip="own" data-truncate="middle"')
+    expect(remote).toContain('data-mid="tail"')
+    expect(remote).toContain('<span class="sb-host-tag" data-state="connected" title="在 mac1 上执行">mac1</span>')
+  })
+
   it('项目侧栏不显示已存档对话，空项目不渲染说明行', () => {
     const html = renderToStaticMarkup(
       <Sidebar

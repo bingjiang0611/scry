@@ -40,6 +40,14 @@ export async function exerciseSessionSelection(contents, scenario) {
     await wait(`${state}.historyReads === 1`)
     await click('#resolve-history')
     await wait(`document.querySelector('.chat-transcript').textContent.includes('Actual live response before archival') && !document.querySelector('.chat-state-slot > .empty-state[data-status]')`)
+    const liveAlignment = await read(`(() => {
+      const status = document.querySelector('.turn-live-status')
+      const turn = document.querySelector('.transcript-turn')
+      if (!status || !turn) return null
+      const a = status.getBoundingClientRect(), b = turn.getBoundingClientRect()
+      return { left: Math.abs(a.left - b.left), right: Math.abs(a.right - b.right), statusWidth: a.width, turnWidth: b.width }
+    })()`)
+    if (!liveAlignment || liveAlignment.left > 1 || liveAlignment.right > 1) throw new Error(`Live run status does not align with the turn column: ${JSON.stringify(liveAlignment)}`)
     const result = await read(state)
     if (result.activeListReads !== initialListReads + 1 || result.historyReads !== 1 || result.adoptedRuns.join(',') !== 'hidden-pi-run' || result.activeReads !== baseline || result.starts !== 0) throw new Error(`Stale sidebar selection did not restore a single authoritative read: ${JSON.stringify(result)}`)
     return { scenario, firstClickLiveContent: true, missingArchiveNotEmpty: true, authoritativeRunLookup: true, noRetryOrStart: true }

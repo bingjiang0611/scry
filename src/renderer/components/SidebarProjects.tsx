@@ -3,6 +3,7 @@ import type { ConversationSummary } from '@shared/conversation-api'
 import type { ProjectMeta, SessionMeta } from '../env'
 import { SIDEBAR_PROJECT_COPY as copy } from '../constants/copy'
 import { Icon } from './primitives/Icon'
+import { CutText } from './primitives/CutText'
 import { EmptyState } from './primitives/EmptyState'
 import type { RemoteProjectGroup } from './SidebarRemoteProjects'
 import { Disclosure } from './Disclosure'
@@ -120,7 +121,7 @@ export function SidebarProjects({
               onClick={() => toggle(p.cwd)}
             >
               <Icon name="folder" className="sb-project-folder" />
-              <span className="pname">{p.name}</span>
+              <CutText text={p.name} mode="middle" className="pname" />
               {!open && threadCount > 0 && <span className="sb-proj-count">{threadCount}</span>}
               {p.pinnedAt && <Icon name="pin" className="sb-project-pin" />}
             </button>
