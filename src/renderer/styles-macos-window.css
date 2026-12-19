@@ -44,6 +44,12 @@
 }
 
 /* Behavior, not styling: every control in a drag band must opt out, primitives included. */
+:root[data-platform='macos'] .sb-brand button,
+:root[data-platform='macos'] .sb-brand input,
+:root[data-platform='macos'] .sb-brand select,
+:root[data-platform='macos'] .sb-brand textarea,
+:root[data-platform='macos'] .sb-brand a,
+:root[data-platform='macos'] .sb-brand [role='button'],
 :root[data-platform='macos'] .topbar button,
 :root[data-platform='macos'] .topbar input,
 :root[data-platform='macos'] .topbar select,

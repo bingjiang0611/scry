@@ -51,6 +51,10 @@ type ComposerControlsProps = Pick<ChatViewProps,
   onSend: () => void
   runControlCatalog: ChatViewProps['runControlCatalog']
   compactPermission?: boolean
+  busy?: boolean
+  stopSettled?: boolean
+  stopRequesting?: boolean
+  onStop?: () => void
   textareaRef?: RefObject<HTMLTextAreaElement>
 }
 
@@ -93,8 +97,14 @@ export function ComposerControls({
   onSend,
   runControlCatalog,
   compactPermission = false,
+  busy = false,
+  stopSettled = false,
+  stopRequesting = false,
+  onStop,
   textareaRef
 }: ComposerControlsProps) {
+  const hasDraft = Boolean(input.trim() || draftAttachments.length > 0)
+  const showStopAction = Boolean(busy && !hasDraft && compactPermission && onStop)
   const plusOpen = composerMenu === 'plus'
   const plusRef = useRef<HTMLDivElement>(null)
   const plusTriggerRef = useRef<HTMLButtonElement>(null)
@@ -246,23 +256,27 @@ export function ComposerControls({
           }}
           onEffortChange={(value) => onRunEffort(value || undefined)}
         />
-        <button
-          type="button"
-          className="send"
-          onClick={() => {
-            resetPromptHistory()
-            onSend()
-          }}
-          disabled={submitting || sessionLoading || !!sendBlockedReason || (!input.trim() && draftAttachments.length === 0)}
-          aria-busy={submitting}
-          aria-label={sendActionLabel}
-          aria-describedby={composerStatus ? 'composer-status' : undefined}
-          title={composerStatus ?? (sessionLoading ? LOADING_COPY.sendWaitsForHistory : sendActionLabel)}
-        >
-          <Icon name="arrowUp" />
-          <span className="send-label">{submitting ? '启动中' : queueing ? '加入队列' : '发送'}</span>
-        </button>
       </div>
+      <button
+        type="button"
+        className={`send${showStopAction ? ' is-stop' : ''}`}
+        onClick={() => {
+          if (showStopAction) {
+            onStop?.()
+            return
+          }
+          resetPromptHistory()
+          onSend()
+        }}
+        disabled={showStopAction ? stopSettled : (submitting || sessionLoading || !!sendBlockedReason || !hasDraft)}
+        aria-busy={showStopAction ? stopRequesting : submitting}
+        aria-label={showStopAction ? '停止本轮' : sendActionLabel}
+        aria-describedby={!showStopAction && composerStatus ? 'composer-status' : undefined}
+        title={showStopAction ? '停止本轮' : (composerStatus ?? (sessionLoading ? LOADING_COPY.sendWaitsForHistory : sendActionLabel))}
+      >
+        <Icon name={showStopAction ? 'square' : 'arrowUp'} />
+        <span className="send-label">{showStopAction ? '停止本轮' : submitting ? '启动中' : queueing ? '加入队列' : '发送'}</span>
+      </button>
     </div>
   )
 }

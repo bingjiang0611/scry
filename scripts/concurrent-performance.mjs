@@ -108,7 +108,7 @@ try {
   const detected = await evaluate('window.scry.detectFast()')
   assert.ok(detected.some(agent => agent.id === 'claude' && agent.name === 'claude Smoke Fixture'), 'Missing offline Claude adapter')
   assert.ok(detected.every(agent => agent.name.endsWith('Smoke Fixture')), 'Refusing a real Provider workload')
-  await activate('.sb-view-tabs [role="tab"][id$="-activity"]')
+  await activate('.sb-activity-toggle')
   await wait(`document.querySelector('.sb-activity')`)
   await cdp.send('Performance.enable')
   const conversations = await evaluate(`(async () => {

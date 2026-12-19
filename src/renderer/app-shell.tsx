@@ -37,6 +37,7 @@ import { AgentsSurface } from './components/AgentsSurface'
 import { PinnedSummaryHost } from './components/PinnedSummary'
 import { useBackgroundNoticeOpening } from './hooks/useBackgroundNoticeOpening'
 import { useRevealTurnInChat } from './hooks/useRevealTurnInChat'
+import { animatePaneChange } from './pane-motion'
 import { EmptySessionOverview } from './app-model'
 import packageJson from '../../package.json'
 
@@ -66,6 +67,9 @@ export function AppShell(props: AppShellProps) {
   } = props
   const retryProjects = useEventCallback(() => { void loadProjects() })
   const chooseFolder = useEventCallback(() => { void workspace.chooseFolder() })
+  const toggleSidebar = useEventCallback(() => {
+    animatePaneChange(() => { sidebarPane.collapsed ? sidebarPane.restore() : sidebarPane.collapse() })
+  })
   // Measured narrow layout and the side-chat tabs of this session. No child transcript
   // is read and no per-child IPC is issued here.
   const workbench = useRightWorkbench({
@@ -141,7 +145,7 @@ export function AppShell(props: AppShellProps) {
         backgroundNotices={backgroundNotices.notices} onOpenBackgroundNotice={backgroundNotices.open} onDismissBackgroundNotice={backgroundNotices.dismiss}
         backgroundWorkByRun={backgroundWorkByRun} archiveUndo={archiveUndo} sessionSaves={sessionSaves}
         catalogHealth={catalogHealth} catalogHealthError={catalogHealthError} projectsError={projectsError} projectsLoading={!workspace.hydrated}
-        onRetryProjects={retryProjects} onChooseFolder={chooseFolder} />
+        onRetryProjects={retryProjects} onChooseFolder={chooseFolder} onToggleSidebar={toggleSidebar} />
       <PaneSplitter className="sidebar-resizer" label="调整左侧栏宽度" controls="sidebar-pane" min={sidebarMin} max={sidebarMax}
         value={sidebarPane.width} collapsed={sidebarPane.collapsed} active={sidebarPane.resizing} onPointerDown={sidebarPane.startResize} onKeyDown={sidebarPane.onKeyDown} />
       <div className="main-area has-main-content" id="main-pane" aria-hidden={shellPanelMaximized || undefined} {...(shellPanelMaximized ? { inert: '' } : {})}>
@@ -151,7 +155,7 @@ export function AppShell(props: AppShellProps) {
           {view === 'conversation' ? <>
             {conversationError && <p role="alert">{conversationError}</p>}
             {logicalConversation ? <>
-              <ViewChrome collaboration={collaboration} cwd={conversationProject(logicalConversation.cwd)} artifacts={{ count: artifacts.count, open: openArtifacts }} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
+              <ViewChrome collaboration={collaboration} cwd={conversationProject(logicalConversation.cwd)} artifacts={{ count: artifacts.count, open: openArtifacts }} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
               <div className="main-content main-content--single">
                 {/* The sidebar never lists a side chat; a child handed here by another host action still keeps its own controls and snapshot reader. */}                {logicalConversation.sideChat
                   ? <SideChatSurface liveVisible={mainLiveVisible} key={logicalConversation.id} variant="main" conversation={logicalConversation} draftStore={draftStore}
@@ -176,7 +180,7 @@ export function AppShell(props: AppShellProps) {
           </Suspense> : view === 'machines' ? <div className="main-content main-content--single">
             <MachinesView onNewSession={(connectionId, machinesCwd) => openRemoteLocation(connectionId, machinesCwd)} />
           </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnFromMetaPrompts} onInsert={insertMetaPrompt} /></div> : <>
-            <ViewChrome collaboration={collaboration} cwd={cwd} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle}
+            <ViewChrome collaboration={collaboration} cwd={cwd} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle}
               onTogglePanel={chatProps.showSendBlockedReason ? undefined : toggleOverviewPanel} />
             <div className="main-content"><SessionChatView {...chatProps} /></div>
           </>}

@@ -88,6 +88,9 @@ export function ChatView(props: ChatViewProps) {
     loading: historyAutoload?.loading ?? historyOlderLoading,
     onLoadOlder: historyAutoload?.onLoadOlder ?? onLoadOlderTurns
   })
+  const isCenteredNewSession = !hasSelectedSession && turns.length === 0 && workspaceSetup == null &&
+    !transcriptLoading && !sessionCacheVisible && !sessionEvidenceGap && !emptyState &&
+    !historyWindow?.hasOlder && !historyAutoload?.hasOlder
   const transcriptEmpty = turns.length !== 0 || workspaceSetup != null || historyWindow?.hasOlder || historyAutoload?.hasOlder ? null
     : sessionEvidenceGap?.status === 'error' && (!transcriptLoading || sessionEvidenceGap.retrying)
       ? <EmptyState size="page" status="error" picture="alert" title={sessionEvidenceGap.title ?? SESSION_EMPTY_COPY.readFailed}
@@ -154,7 +157,7 @@ export function ChatView(props: ChatViewProps) {
           </div>
         </div>
       </WorkspaceFileLinkProvider>
-      <Composer {...props} pendingQuestions={pendingQuestions} />
+      <Composer {...props} pendingQuestions={pendingQuestions} centeredNewSession={isCenteredNewSession} />
     </>
   )
 }

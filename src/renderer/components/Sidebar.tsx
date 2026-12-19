@@ -1,6 +1,6 @@
 import type { SessionSaveState } from '../session-save-state'
 // 会话行的置顶与存档是行内 hover 按钮；删除只在设置的「已存档会话」里发生，这里没有删除入口。
-import { memo, useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { relTime } from '../format'
 import { sidebarActivity } from '../sidebar-activity'
 import { SIDEBAR_ACTIVITY_COPY as activityCopy, SIDEBAR_PROJECT_COPY as projectCopy } from '../constants/copy'
@@ -27,13 +27,13 @@ import type { ComposerDraftStore } from '../composer-drafts'
 import type { RemoteSessionRef } from '@shared/desktop-remote'
 import { SidebarRemoteProjects, useRemoteProjectGroups, type ActiveRemoteLocation } from './SidebarRemoteProjects'
 import { SidebarProjectMenu } from './SidebarProjectMenu'
-import { useTabIndicator } from '../hooks/useTabIndicator'
 import { browserStorage } from '../browser-storage'
 import { persistSidebarView, readStoredSidebarView, type SidebarView } from '../sidebar-view'
-import { Tabs } from './primitives/Tabs'
 import { BackgroundNotices } from './BackgroundNotices'
 import type { BackgroundNotice } from '../background-notices'
 import { Button } from './primitives/Button'
+import { detectRendererPlatform, shortcutModifierLabel } from '../platform'
+import { ActionTooltip, useActionTooltip } from './SidebarActionTooltip'
 
 const sessionKey = (cwd: string, session: SessionMeta): string =>
   `${cwd}:${session.providerId}:${session.agentProfileId ?? ''}:${session.sessionId}`
@@ -89,6 +89,7 @@ export const Sidebar = memo(function Sidebar({
   onChooseFolder,
   onRetryProjects,
   onSettings,
+  onToggleSidebar,
   activeRemote = null,
   onPickRemoteSession,
   onNewRemoteProjectChat,
@@ -147,6 +148,7 @@ export const Sidebar = memo(function Sidebar({
   onChooseFolder?: () => void
   onRetryProjects?: () => void
   onSettings?: () => void
+  onToggleSidebar?: () => void
   activeRemote?: ActiveRemoteLocation | null
   onPickRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onNewRemoteProjectChat?: (connectionId: string, cwd: string) => void
@@ -165,27 +167,67 @@ export const Sidebar = memo(function Sidebar({
     })
   }, [])
   const [q, setQ] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
+  const searchToggleRef = useRef<HTMLButtonElement>(null)
+  const searchExpanded = searchOpen || q.length > 0
   const clearSearch = () => { setQ(''); searchInput.current?.focus({ preventScroll: true }) }
-  // 侧栏 tab 必须跨 renderer 重载保留：崩溃后主进程自动 reload 会重挂全部组件。
+  const toggleSearch = () => {
+    if (searchExpanded) {
+      setQ('')
+      setSearchOpen(false)
+      return
+    }
+    setSearchOpen(true)
+    window.requestAnimationFrame(() => searchInput.current?.focus({ preventScroll: true }))
+  }
+  // 侧栏视图必须跨 renderer 重载保留：崩溃后主进程自动 reload 会重挂全部组件。
   const [view, setViewState] = useState<SidebarView>(() => readStoredSidebarView(browserStorage()))
-  const setView = (next: SidebarView): void => {
+  const setView = useCallback((next: SidebarView): void => {
     persistSidebarView(next, browserStorage())
     setViewState(next)
-  }
+  }, [])
+  const hasWorkbenchNav = Boolean(onAnalytics || onQuota || onMachines || onSkills || onMcp || onMetaPrompts)
+  const workbenchHasActivePage = Boolean(analyticsActive || quotaActive || machinesActive || metaPromptsActive)
+  const [workbenchOpen, setWorkbenchOpen] = useState(workbenchHasActivePage)
+  useEffect(() => {
+    if (workbenchHasActivePage) setWorkbenchOpen(true)
+  }, [workbenchHasActivePage])
+  const workbenchExpanded = workbenchOpen || workbenchHasActivePage
+  const tooltip = useActionTooltip()
+  const platform = detectRendererPlatform()
+  const mod = shortcutModifierLabel(platform)
+  const activityShortcut = platform === 'macos' ? '⌥⌘U' : 'Ctrl+Alt+U'
+  const collapseShortcut = `${mod}B`
+  const settingsShortcut = `${mod},`
   const remoteGroups = useRemoteProjectGroups(q)
   const showRemote = Boolean(onPickRemoteSession && onNewRemoteProjectChat) && remoteGroups.length > 0
   const activity = useMemo(() => view === 'activity'
     ? sidebarActivity(projects, runningRunIds, waitingQuestionRunIds, q, showRemote ? remoteGroups : [], unreadSessionKeys, backgroundWorkByRun) : [],
   [view, projects, runningRunIds, waitingQuestionRunIds, q, showRemote, remoteGroups, unreadSessionKeys, backgroundWorkByRun])
+  const hasLiveActivity = runningRunIds.size > 0 || waitingQuestionRunIds.size > 0 || unreadSessionKeys.size > 0
   const canShowEmpty = !projectsLoading && !catalogHealthError && !projectsError && catalogHealth?.status !== 'unavailable'
   const tabId = `${id ?? 'sidebar'}-view`
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [projectMenu, setProjectMenu] = useState<{ project: ProjectMeta; anchor: HTMLElement } | null>(null)
   const [projectDialog, setProjectDialog] = useState<{ mode: 'rename' | 'remove'; project: ProjectMeta } | null>(null)
-  const viewTabRefs = useRef(new Map<string, HTMLElement | null>())
-  const viewTabsRef = useRef<HTMLDivElement>(null)
-  const { indicatorRef: viewIndicatorRef } = useTabIndicator(viewTabsRef, view, viewTabRefs.current, ['projects', 'activity'])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const primary = platform === 'macos' ? event.metaKey : event.ctrlKey
+      if (!primary) return
+      if (event.altKey && event.code === 'KeyU') {
+        event.preventDefault()
+        setView(view === 'projects' ? 'activity' : 'projects')
+        return
+      }
+      if (!event.altKey && !event.shiftKey && event.code === 'KeyB' && onToggleSidebar) {
+        event.preventDefault()
+        onToggleSidebar()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onToggleSidebar, platform, setView, view])
   const toggle = (key: string): void =>
     setCollapsed((prev) => {
       const next = new Set(prev)
@@ -219,45 +261,102 @@ export const Sidebar = memo(function Sidebar({
     waitingForAnswer={Boolean(conversation.activeRunId && waitingQuestionRunIds.has(conversation.activeRunId))}
     backgroundWork={conversationBackgroundWork(backgroundWorkByRun, conversation.id, conversation.lastTurn?.runId)}
     onPick={onPickConversation} onTogglePin={onTogglePinConversation} onArchive={onArchiveConversation} onRename={onRenameConversation} />
+  const activityToggleLabel = view === 'activity' ? projectCopy.returnToProjects : projectCopy.activityView
   return (
-    <aside className="sidebar" id={id} aria-label="会话导航">
+    <aside className="sidebar" id={id} aria-label="会话导航" data-sidebar-view={view}>
       <div className="sb-brand">
+        {onToggleSidebar && (
+          <button
+            type="button"
+            className="sb-chrome-circle sb-collapse-btn"
+            aria-label={projectCopy.collapseSidebar}
+            onClick={() => { tooltip.hide(); onToggleSidebar() }}
+            {...tooltip.bind(projectCopy.collapseSidebar, 'bottom', collapseShortcut)}
+          >
+            <Icon name="sidebar" />
+          </button>
+        )}
         <span className="name">Scry</span>
         <span className="ver">{version}</span>
-      </div>
-      <button className="sb-new" onClick={onNewChat}>
-        <Icon name="plus" /> 新建会话
-      </button>
-      <div className="sb-search">
-        <Icon name="search" />
-        <input ref={searchInput} placeholder={projectCopy.searchPlaceholder} value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="sb-chrome-twin">
+          <button
+            ref={searchToggleRef}
+            type="button"
+            className="sb-chrome-action sb-search-toggle"
+            aria-label={projectCopy.searchToggle}
+            aria-pressed={searchExpanded}
+            onClick={() => { tooltip.hide(); toggleSearch() }}
+            {...tooltip.bind(projectCopy.searchToggle, 'bottom')}
+          >
+            <Icon name="search" />
+          </button>
+          <button
+            type="button"
+            className="sb-new sb-chrome-action"
+            aria-label={projectCopy.newSession}
+            onClick={() => { tooltip.hide(); onNewChat() }}
+            {...tooltip.bind(projectCopy.newSession, 'bottom')}
+          >
+            <Icon name="compose" />
+          </button>
+        </div>
       </div>
 
-      <SidebarNav
-        onAnalytics={onAnalytics} analyticsActive={analyticsActive}
-        onQuota={onQuota} quotaActive={quotaActive}
-        onMachines={onMachines} machinesActive={machinesActive}
-        onSkills={onSkills} onMcp={onMcp}
-        onMetaPrompts={onMetaPrompts} metaPromptsActive={metaPromptsActive}
-      />
+      <div className="sb-search-drawer" data-open={searchExpanded ? 'true' : undefined}>
+        <div className="sb-search-drawer-inner">
+          <div className="sb-search">
+            <Icon name="search" />
+            <input
+              ref={searchInput}
+              placeholder={projectCopy.searchPlaceholder}
+              value={q}
+              tabIndex={searchExpanded ? 0 : -1}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape') return
+                e.preventDefault()
+                if (q) clearSearch()
+                else {
+                  setSearchOpen(false)
+                  searchToggleRef.current?.focus()
+                }
+              }}
+            />
+            {q && (
+              <button type="button" className="sb-search-clear" aria-label={projectCopy.clearSearch} onClick={clearSearch}>
+                <Icon name="x" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
 
-      <Tabs
-        className="sb-view-tabs"
-        listRef={viewTabsRef}
-        label={activityCopy.navigation}
-        value={view}
-        onChange={setView}
-        tabRef={(tab, node) => { viewTabRefs.current.set(tab, node) }}
-        items={(['projects', 'activity'] as const).map(tab => ({
-          value: tab,
-          label: activityCopy[tab],
-          id: `${tabId}-${tab}`,
-          controls: `${tabId}-panel`,
-          title: tab === 'activity' ? activityCopy.scope : undefined
-        }))}
-      >
-        <span ref={viewIndicatorRef} className="motion-tab-indicator" aria-hidden="true" />
-      </Tabs>
+      <div className="sb-list-header">
+        <span className="sb-list-heading" id={`${tabId}-${view}`}>
+          {view === 'projects' ? projectCopy.projects : activityCopy.activity}
+        </span>
+        <button
+          type="button"
+          className="sb-activity-toggle"
+          aria-pressed={view === 'activity'}
+          aria-label={activityToggleLabel}
+          onClick={(event) => {
+            const next: SidebarView = view === 'projects' ? 'activity' : 'projects'
+            setView(next)
+            tooltip.show(
+              event.currentTarget,
+              next === 'activity' ? projectCopy.returnToProjects : projectCopy.activityView,
+              'bottom',
+              activityShortcut
+            )
+          }}
+          {...tooltip.bind(activityToggleLabel, 'bottom', activityShortcut)}
+        >
+          <Icon name="activity" />
+          {view === 'projects' && hasLiveActivity && <span className="sb-activity-live-dot" aria-hidden="true" />}
+        </button>
+      </div>
       <SessionHoverProvider><div className="sb-list" role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${view}`} tabIndex={0}>
         {!projectsError && (catalogHealthError || catalogHealth?.status === 'unavailable') ? (
           <div data-catalog-read-error>
@@ -346,13 +445,51 @@ export const Sidebar = memo(function Sidebar({
         </div>
       )}
 
-      {onSettings && (
+      {(hasWorkbenchNav || onSettings) && (
         <div className="sb-footer">
-          <button type="button" className="sb-navitem sb-settings" onClick={onSettings} aria-haspopup="dialog">
-            <Icon name="settings" /> 设置
-          </button>
+          {hasWorkbenchNav && (
+            <div className="sb-workbench-drawer" data-open={workbenchExpanded ? 'true' : undefined}>
+              <div className="sb-workbench-drawer-inner" {...(!workbenchExpanded ? { inert: '' } : {})}>
+                <SidebarNav
+                  onAnalytics={onAnalytics} analyticsActive={analyticsActive}
+                  onQuota={onQuota} quotaActive={quotaActive}
+                  onMachines={onMachines} machinesActive={machinesActive}
+                  onSkills={onSkills} onMcp={onMcp}
+                  onMetaPrompts={onMetaPrompts} metaPromptsActive={metaPromptsActive}
+                />
+              </div>
+            </div>
+          )}
+          <div className="sb-footer-bar">
+            {hasWorkbenchNav && (
+              <button
+                type="button"
+                className="sb-workbench-toggle"
+                aria-expanded={workbenchExpanded}
+                onClick={() => setWorkbenchOpen((open) => !open)}
+              >
+                <Icon name="grid" />
+                <span>{projectCopy.workbench}</span>
+                <Icon name="chevronRight" className={`sb-workbench-chevron${workbenchExpanded ? ' is-open' : ''}`} />
+              </button>
+            )}
+            {onSettings && (
+              <button
+                type="button"
+                className="sb-navitem sb-settings"
+                onClick={() => { tooltip.hide(); onSettings() }}
+                aria-haspopup="dialog"
+                aria-label={projectCopy.settings}
+                {...tooltip.bind(projectCopy.settings, 'top', settingsShortcut)}
+              >
+                <Icon name="settings" />
+                <span className="sb-settings-label">{projectCopy.settings}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
+      <ActionTooltip tip={tooltip.tip} />
     </aside>
   )
 })

@@ -311,6 +311,7 @@ export const SLASH_COMMAND_COPY = {
 // 时间线分页提示。更早轮次仍在归档里——加载只是收起，不是丢弃，文案必须说清楚。
 export const SESSION_EMPTY_COPY = {
   firstTitle: '新会话',
+  centeredHeading: '准备处理什么？',
   firstDetail: '发出第一条消息后，回复和执行记录会出现在这里。',
   firstBoundDetail: (workspace: string) => `在「${workspace}」发出第一条消息后，回复和执行记录会出现在这里。`,
   readFailed: '没能读取会话历史',

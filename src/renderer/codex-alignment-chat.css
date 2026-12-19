@@ -136,10 +136,35 @@
 }
 
 
+.main-content:has(> .runtime-composer[data-centered='true']) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 10vh;
+}
+
+.main-content:has(> .runtime-composer[data-centered='true']) > .chat-body {
+  display: none;
+}
+
+.composer-new-heading {
+  margin: 0 0 24px;
+  text-align: center;
+  color: var(--fg);
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
+}
+
 .runtime-composer {
   width: min(var(--evidence-column), 100%);
   container-name: composer-pane;
   container-type: inline-size;
+}
+
+.runtime-composer[data-centered='true'] {
+  width: min(760px, 100%);
 }
 
 .runtime-composer .evidence-composer-shell {
@@ -156,10 +181,96 @@
   box-shadow: var(--shadow-composer-focus);
 }
 
+/* 对话进行中单行 48px 胶囊：空态与短单行收成一条，多行/附件/窄栏自动退回双行圆角框。 */
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 8px;
+  border-radius: var(--r-pill);
+  corner-shape: round;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-input-field {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-bottom {
+  display: contents;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-plus-wrap {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .spacer {
+  display: none;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-action-controls {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-controls {
+  grid-column: 4;
+  grid-row: 1;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .send {
+  grid-column: 5;
+  grid-row: 1;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .input,
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) textarea {
+  height: 24px;
+  min-height: 24px;
+  padding: 2px 4px;
+}
+
+/* 单行胶囊里 Agent 只显示真实品牌标，省出横向输入空间；完整名保留在 tooltip 与弹层里。 */
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-action-controls .clibtn {
+  width: 32px;
+  padding-inline: 0;
+  justify-content: center;
+  border-radius: 50%;
+  corner-shape: round;
+}
+
+.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-action-controls .clibtn > span:not(.agicon) {
+  display: none;
+}
+
+@container composer-pane (max-width: 580px) {
+  .runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) {
+    display: block;
+    padding: 12px 12px 8px 12px;
+    border-radius: var(--r-lg);
+    min-height: 0;
+  }
+
+  .runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-bottom {
+    display: flex;
+  }
+
+  .runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .spacer {
+    display: block;
+  }
+}
+
 .composer-context {
   min-width: 0;
   min-height: 32px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 0 0 8px;
@@ -281,6 +392,10 @@
 
 .runtime-composer .composer-bottom[data-compact-permission='true'] .composer-action-controls {
   order: 1;
+}
+
+.runtime-composer .composer-bottom[data-compact-permission='true'] .send {
+  order: 3;
 }
 
 .runtime-composer .composer-bottom[data-compact-permission='true'] .composer-controls .rc-value,
@@ -442,6 +557,10 @@
 .runtime-composer .model-effort-effort {
   max-width: 72px;
   color: var(--dim2);
+}
+
+.runtime-composer .model-effort-trigger[data-default-effort='true'] .model-effort-effort {
+  display: none;
 }
 
 .runtime-composer .model-effort-trigger .chev {
@@ -699,6 +818,15 @@ select.model-effort-current-effort {
   background: color-mix(in srgb, var(--fg) 86%, var(--dim2));
 }
 
+.runtime-composer .send.is-stop {
+  background: var(--surface-strong);
+  color: var(--fg);
+}
+
+.runtime-composer .send.is-stop:hover:not(:disabled) {
+  background: var(--panel-hi);
+}
+
 .runtime-composer .send:disabled {
   background: var(--panel3);
   color: var(--dim3);
@@ -706,7 +834,9 @@ select.model-effort-current-effort {
 }
 
 .runtime-composer .run-status {
-  border-bottom-color: var(--border3);
+  margin-bottom: 4px;
+  padding: 0 12px 4px;
+  border-bottom: 0;
   color: var(--dim);
 }
 
