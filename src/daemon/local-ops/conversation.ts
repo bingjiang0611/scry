@@ -1,12 +1,37 @@
 import { conversationChannelTable } from '../../main/bootstrap/conversation'
+import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
 import { resolveSessionRunIds } from '../../main/db'
 import { deleteConversationHistory } from '../../main/conversation-history'
+import type { Conversation } from '../../shared/conversation'
 import type { DesktopAttachmentReference } from '../../main/remote/desktop-attachments'
 import { localOpCaller } from '../../main/remote/host-local-ops'
 import { withoutEvent, type DaemonLocalOpGroup } from './deps'
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function cancelQueuedRuns(deps: Parameters<DaemonLocalOpGroup>[0], conversation: Conversation): number {
+  const reader = deps.orchestrationReader?.()
+  if (!reader || !('execute' in reader)) return 0
+  const names = new Set<string>([conversation.id])
+  for (const row of reader.handle.db.prepare(
+    'SELECT session_key FROM orch_p_session WHERE conversation_id = ? OR session_key = ?'
+  ).all(conversation.id, conversation.id) as Array<{ session_key: string }>) names.add(row.session_key)
+  const keys = [...names]
+  const rows = reader.handle.db.prepare(
+    `SELECT run_id AS runId FROM orch_p_run WHERE lifecycle = 'queued' AND session_key IN (${keys.map(() => '?').join(', ')})`
+  ).all(...keys) as Array<{ runId: string }>
+  const sink = reader as unknown as { execute: (command: unknown) => { kind: string; reason?: string } }
+  for (const { runId } of rows) {
+    const payload = { runId, reason: 'conversation_archived' }
+    const result = sink.execute({
+      type: 'run.stop', commandId: `archive-stop:${runId}:${Date.now()}`, actor: 'system', scope: 'system',
+      at: Date.now(), payload, payloadSha256: sha256Hex(canonicalJson(payload))
+    })
+    if (result.kind === 'rejected') console.warn('[scry] queued run stop was rejected after archive:', runId, result.reason)
+  }
+  return rows.length
 }
 
 async function hydrateManagedSend(deps: Parameters<DaemonLocalOpGroup>[0], request: unknown): Promise<{ request: unknown; release: () => Promise<void> }> {
@@ -41,6 +66,8 @@ export const conversationLocalOps: DaemonLocalOpGroup = (deps) => {
     conversationService: catalog.conversationService,
     assertLegacyConversationWriteAllowed: catalog.assertLegacyConversationWriteAllowed,
     getRuns: deps.runs,
+    requestRunStop: deps.requestRunStop,
+    cancelQueuedRuns: (conversation) => { cancelQueuedRuns(deps, conversation) },
     providerRegistry: providers.providerRegistry,
     rememberProject: workspace.rememberProject,
     deletingSessions: session.deletingSessions,

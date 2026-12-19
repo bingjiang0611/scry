@@ -176,6 +176,18 @@ describe('logical conversation migration and metadata', () => {
     expect(planConversationContinuation(unknown, input(0).target).kind).toBe('blocked')
   })
 
+  it('allows archiving a pending delivery only for runs the host is stopping', async () => {
+    const conversation = await store.create(source.cwd)
+    const begun = await store.begin(conversation.id, input(0))
+    const archived = await store.updateMetadata(conversation.id, begun.conversation.revision,
+      { kind: 'archive', archived: true }, { stoppingRunIds: new Set([begun.turn.runId]) })
+    expect(archived.archivedAt).toBeGreaterThan(0)
+    const other = await store.create(source.cwd)
+    const otherBegun = await store.begin(other.id, input(0))
+    await expect(store.updateMetadata(other.id, otherBegun.conversation.revision,
+      { kind: 'archive', archived: true }, { stoppingRunIds: new Set(['some-other-run']) })).rejects.toThrow('投递未收敛')
+  })
+
   it('validates fixed metadata operations and refuses archived preview without resolving a runtime', async () => {
     const resolveContinuationKey = vi.fn(async () => 'identity')
     const service = new ConversationService({ store, resolveContinuationKey, supportsHistoricalInput: () => true, startAppRun: vi.fn() })

@@ -69,8 +69,6 @@ export async function exerciseUnifiedConversationContinuation(state) {
   const liveRequest = sendRequest(livePreview, 'live-guard-command', 'dock badge question smoke')
   const liveStart = await evaluate(`window.scry.conversations.send(${json(liveRequest)})`)
   const live = await wait(() => evaluate(`window.scry.activeRuns().then(runs=>runs.find(run=>run.runId===${json(liveStart.runId)} && run.pendingQuestions?.length))`), 'live managed question')
-  const liveRevision = (await read(evaluate, liveConversation.id)).summary.revision
-  assert.match(await evaluate(`window.scry.conversations.update(${json(liveConversation.id)},${liveRevision},{kind:'archive',archived:true}).then(()=>'',error=>String(error))`), /运行|投递未收敛/)
   const callsBefore = inputs(fixture)
   // 旧入口不能写统一对话正在使用的那条原生 session。同 cwd 的全新旧会话可以并行，
   // 所以这里拦的是目标 session，不是整个工作区。

@@ -89,6 +89,23 @@ describe('daemon trace read past the single-response limit', () => {
     }
   })
 
+  it('restores live run attachments the host stripped when images were requested', async () => {
+    const f = desktopReaderFixture()
+    roots.push(f.root)
+    const runId = 'run-image-1'
+    const data = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('daemon-trace-image')])
+    const attachment = { kind: 'image' as const, mimeType: 'image/png' as const, name: 'shot.png', size: data.length, dataBase64: data.toString('base64') }
+    const run: ActiveRun = { runId, cwd: f.context.cwd, providerId: 'codex', externalSessionId: f.context.externalSessionId,
+      userText: 'look at this', items: [], done: false, attachments: [attachment] }
+    f.setRun(run)
+    const { transport, calls } = daemonOver(f.read)
+    const read = await transport.trace({ context: f.context, runId })
+    expect(read.kind).toBe('snapshot')
+    if (read.kind !== 'snapshot') return
+    expect(read.run?.attachments).toEqual([attachment])
+    expect(calls.some((call) => (call.request.query as Record<string, unknown>).kind === 'image')).toBe(true)
+  })
+
   it('reads a chunked delta with the same cursor on every continuation', async () => {
     const f = desktopReaderFixture()
     roots.push(f.root)
