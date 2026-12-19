@@ -14,6 +14,7 @@ import { refreshRemoteCatalog, useRemoteCatalogs } from '../hooks/useRemoteCatal
 import { remoteSessionAttentionKey } from '@shared/remote-session-attention'
 import { hostState } from './LocationPicker'
 import { Icon } from './primitives/Icon'
+import { CutText } from './primitives/CutText'
 import { ProviderGlyph } from './ProviderGlyph'
 import type { ComposerDraftStore } from '../composer-drafts'
 import { remoteDraftKey } from './RemoteChat'
@@ -143,7 +144,7 @@ export function SidebarRemoteProjects({
                 onClick={() => onToggle(group.key)}
               >
                 <Icon name="folder" className="sb-project-folder" />
-                <span className="pname">{group.name}</span>
+                <CutText text={group.name} mode="middle" className="pname" />
                 <span className="sb-host-tag" data-state={group.state} title={`在 ${group.connection.label} 上执行`}>{group.connection.label}</span>
               </button>
               <span className="sb-proj-acts">

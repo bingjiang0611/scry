@@ -225,3 +225,7 @@ Capabilities 弹窗原先是右侧 560px 全高抽屉，标题与空态都贴着
 Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖拽、方向键/Home/End 与双击恢复默认 180px；宽度写入现有 pane 存储，最大值随容器宽度限制在 60% 以免挤掉正文。摘要区改为两行网格：范围/提交标题最多两行完整显示，统计靠右，采集时间与部分正文提示在底部；采集时间统一为 `YYYY-MM-DD HH:mm:ss`。无净改动空态在正文区垂直水平居中并补上 24px/16px 内边距。工作区下拉不再让「当前工作区」被 55% 容器上限截断；已有 worktree 列表改以分支名（无分支时目录名）为主标题、路径尾段或分离 HEAD 为副标题，并用分组标题替代每行重复的「之前的 worktree」。
 
 验证：`npx vitest run src/renderer/components/DiffCommitReview.test.tsx src/renderer/components/WorkspacePicker.test.tsx src/renderer/hooks/useResizablePane.test.ts src/renderer/conversation-visual-style.test.ts` 18/18 通过，`src/renderer/design-system.test.ts` 同批设计检查 10/10 通过；`npm run design:audit` 无发现；`tsc -b tsconfig.web.json tsconfig.node.json` 通过。真实 App 拖拽已写入 `scripts/diff-workbench-ui.mjs`，本机因高负载未运行。
+
+## 侧栏项目行不再把主机标签压成单字（2026-12-19）
+
+远程项目行原先让主机标签先收缩到 28px，窄侧栏里只剩 `m…`；项目名本身也被截掉尾部。现改为主机标签不再收缩（仍保留 88px 上限），项目名让出宽度并通过 `CutText` 中段截断保留末尾分组，悬停可读全名。本地项目行同样使用中段截断。项目行、会话行与导航项同时禁止文本选择，双击项目名不再留下蓝色选区。验证：`render.test.tsx` 293 条通过（新增项目名尾部与主机名断言）；`remote-location-ui-smoke --structure-only` 通过（新增主机标签宽度 ≥56px 与项目行 `user-select: none` 断言）；`design:audit`、`ui-contract-check.mjs` 无发现；`typecheck` 通过。真实 App 窄侧栏外观未单独截图核对。
