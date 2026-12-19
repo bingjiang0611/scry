@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "pr_followup_guard": true,
+  "unreviewed_commit_mode": "remind",
+  "max_pr_rounds": 3
+}

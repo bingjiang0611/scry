@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|bash|terminal|runterminalcommand|run_terminal_command|run_terminal_cmd|run_terminal|run_in_terminal|runinterminal",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" qoder PreToolUse || printf \"{}\\n\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|bash|terminal|runterminalcommand|run_terminal_command|run_terminal_cmd|run_terminal|run_in_terminal|runinterminal",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" qoder PostToolUse || printf \"{}\\n\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" qoder Stop || printf \"{}\\n\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

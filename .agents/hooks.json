@@ -1,0 +1,36 @@
+{
+  "review-kit": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" agy PreToolUse || printf \"{}\\n\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" agy PostToolUse || printf \"{}\\n\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" agy Stop || printf \"{}\\n\"'",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "renderer-isolation",
+      "question": "改动是否保留 Renderer 隔离和 CSP，并确保新增 IPC 仅暴露经过主进程校验的受限操作？",
+      "paths": [
+        "src/main/**",
+        "src/preload/**"
+      ],
+      "diff_regex": "contextIsolation|nodeIntegration|webPreferences|contextBridge\\.exposeInMainWorld|ipcMain\\.handle|shell\\.openExternal|sandbox\\s*:|Content-Security-Policy",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#绝不妥协的事情"
+    },
+    {
+      "id": "execution-trust",
+      "question": "首次执行或指纹变化时，是否仍重验规范工作目录和内容或可执行文件指纹，校验失败即拒绝执行，且自动放行不会被记为用户批准？",
+      "paths": [
+        "src/main/**",
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "trustGate|[Ff]ingerprint|canonical.*[Cc]wd|full_access|SCRY_COMMIT_HOOK_TRUST",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#已确认的权限策略（改动须维护者同意）"
+    },
+    {
+      "id": "run-control-authority",
+      "question": "会话消息触发停止或重启时，是否先验证调用方对目标运行的控制权限，并在结果中准确说明是否发生重启？",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "requestRunStop|startsChainThatReaches|canStop\\b|stopped_and_queued|steerSupported|sendSessionMessage",
+      "severity_hint": "important",
+      "incident_ref": "docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动"
+    },
+    {
+      "id": "catalog-session-identity",
+      "question": "待绑定会话、运行投影和启动恢复交错时，是否仍能保留正确的会话归属，避免同一会话重复建档或误合并？",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "sameAppRunSession|withdrawRunSessionShadows|recordSessionLineage|reconcileCatalogMetadataFromProjection|runAuthorityStartupSequence",
+      "severity_hint": "important",
+      "incident_ref": "REVIEW.md#Always check（Important / 必须改）"
+    },
+    {
+      "id": "stream-evidence-delivery",
+      "question": "快照和增量投递是否都保留原事件阶段，确保思考内容与正文分别追加且不丢失、不重复？",
+      "paths": [
+        "src/main/**",
+        "src/shared/**"
+      ],
+      "diff_regex": "planDelivery\\b|appendedText\\b|growthEvent\\b|AppendedGrowth|DesktopRemoteTraceRead|stage\\s*:\\s*['\"](?:thinking|text_delta)['\"]",
+      "severity_hint": "important",
+      "incident_ref": "docs/agent/change-checklists.md#trace--usage--evidence-改动"
+    },
+    {
+      "id": "daemon-startup-concurrency",
+      "question": "多个 Provider 会话同时等待 authority 就绪时，是否只注册一次消息组，并允许等待超时后的新会话重试？",
+      "paths": [
+        "src/daemon/**"
+      ],
+      "diff_regex": "registerSessionMessagingGroups|sessionGroupsWait|sessionGroupsReady|waitForSessionGroups|startDaemonInjectionService",
+      "severity_hint": "important",
+      "incident_ref": "docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动"
+    },
+    {
+      "id": "platform-runtime-boundaries",
+      "question": "平台启动与打包改动是否保留沙箱、凭据和解包边界，并避免把仍在启动的受管服务误判为空闲后提前回退？",
+      "paths": [
+        "src/main/**",
+        "src/daemon/**",
+        "scripts/**"
+      ],
+      "diff_regex": "--no-sandbox|disableHardwareAcceleration|asarUnpack|notariz|parseLaunchctlPrint|isLaunchdStartingState|parseSystemdShowProperties|SCRY_DAEMON_CREDENTIAL_PLAINTEXT",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#补充安全边界"
+    }
+  ]
+}
