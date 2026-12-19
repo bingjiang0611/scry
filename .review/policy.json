@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "mode": "observe",
+  "default_tier": "medium",
+  "tiers": {
+    "low": {
+      "human_approvals": 0
+    },
+    "medium": {
+      "human_approvals": 1
+    },
+    "high": {
+      "human_approvals": 2
+    }
+  },
+  "rules": [
+    {
+      "id": "governance-and-ci",
+      "paths": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "REVIEW.md",
+        ".agents/**",
+        ".github/**",
+        ".githooks/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "这些文件决定评审规则、执行钩子和 CI 门禁，改动可能直接削弱后续审查。"
+    },
+    {
+      "id": "desktop-privilege-boundary",
+      "paths": [
+        "src/main/**",
+        "src/preload/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "主进程与预加载桥接直接控制宿主权限、文件访问和 Renderer 隔离，错误可能造成越权。"
+    },
+    {
+      "id": "daemon-host-runtime",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "tier": "high",
+      "all_files_must_match": false,
+      "max_lines": null,
+      "max_files": null,
+      "reason": "守护进程与宿主运行时负责会话授权、进程控制和持久化，并发错误可能影响其他会话或真实记录。"
+    },
+    {
+      "id": "small-docs-only",
+      "paths": [
+        "docs/**",
+        "*.md",
+        "**/*.md"
+      ],
+      "tier": "low",
+      "all_files_must_match": true,
+      "max_lines": 200,
+      "max_files": 8,
+      "reason": "仅涉及少量文档且未命中高风险规则时，变更范围有限，可降低人工审批负担。"
+    }
+  ],
+  "classifier": {
+    "enabled": false,
+    "system_context": "",
+    "allow_downgrade_to_low": false
+  }
+}
