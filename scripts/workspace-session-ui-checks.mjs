@@ -214,7 +214,7 @@ export async function exerciseWorkspaceSessions(context) {
 
     await newDraft(canonicalWorkspace)
     await click('[data-workspace-menu="workspace"]')
-    await wait(() => evaluate(`[...document.querySelectorAll('.workspace-choice small')].some(node => node.textContent === 'existing-feature')`), 'previous worktree option')
+    await wait(() => evaluate(`[...document.querySelectorAll('.workspace-choice strong')].some(node => node.textContent === 'existing-feature')`), 'previous worktree option')
     await click('.workspace-choice', 'existing-feature')
     await apply()
     const reused = await send('desktop remote write three')
