@@ -233,3 +233,7 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 运行中状态行与正文列对齐（2026-12-19）
 
 当前轮末尾的 `TurnLiveStatus` 原来占满 transcript 宽度，状态行贴在主区域左边，和居中的轮次卡片、输入框错开。现给它同样的 `min(--evidence-content, 100%)` 宽度和 880px 上限并水平居中，与 `.turn` 对齐。验证：`session-capability-ui-smoke.mjs --selection-only` 通过（新增 `.turn-live-status` 与 `.transcript-turn` 左右边对齐断言）；`typecheck` 与 `design:audit` 通过；未单独截真实 App 图核对。
+
+## 折叠侧栏的顶栏标题不再掉到第二行；辅助页提供返回入口（2026-12-19）
+
+折叠侧栏时 `ViewChrome` 的展开按钮占用了顶栏网格第一格，`.tb-thread` 被 `.tb-spacer`/`.tb-statusbar` 的显式网格位置挤到第二行，项目标题跨过底边线。把展开按钮和 `.tb-thread` 一起包进 `.tb-leading`，固定在网格第一行第一列；辅助页（分析 / 额度 / 机器）用同一个 `AuxViewTopbar`，折叠时提供展开按钮，并提供返回上一个主视图的按钮，避免进入辅助页后无法回到会话。验证：`render.test.tsx` 新增 `ViewChrome` 折叠布局与 `AuxViewTopbar` 用例通过；`electron-security-window-boundary.mjs` 增加顶栏居中和返回按钮回归断言；`typecheck`、`design:audit` 通过。

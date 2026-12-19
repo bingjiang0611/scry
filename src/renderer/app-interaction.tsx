@@ -317,7 +317,7 @@ export function useAppInteraction(context: AppInteractionContext) {
     toggleOverviewPanel: appView.toggleOverviewPanel,
     setRemoteDraft: appView.setRemoteDraft,
     metaPromptTarget: appView.metaPromptTarget,
-    returnFromMetaPrompts: appView.returnFromMetaPrompts,
+    returnToMainView: appView.returnToMainView,
     insertMetaPrompt: appView.insertMetaPrompt,
     diffInspector: appView.diffInspector,
     openWorkspaceDiff: appView.openWorkspaceDiff,
