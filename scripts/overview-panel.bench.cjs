@@ -1,4 +1,4 @@
-// node_modules/.bin/electron scripts/overview-panel.bench.cjs [path-to-baseline-checkout]
+// node_modules/.bin/electron scripts/overview-panel.bench.cjs [path-to-baseline-checkout] [turn-count]
 // Each sample gets a new renderer. The switch case starts on an unrelated, one-turn session.
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
@@ -8,6 +8,8 @@ const { join, resolve } = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const { buildSync } = require('esbuild')
 
+const count = Number(process.argv[3] ?? 100)
+assert(Number.isSafeInteger(count) && count > 0)
 const dir = mkdtempSync(join(tmpdir(), 'scry-overview-'))
 for (const name of ['home', 'userData', 'sessionData']) app.setPath(name, dir)
 app.on('window-all-closed', () => {})
@@ -23,7 +25,7 @@ function bundle(name, root) {
       import './src/renderer/codex-alignment.css'
       import { sessionEvidenceTurns } from ${JSON.stringify(join(__dirname, 'fixtures/session-evidence.ts'))}
 
-      const turns = sessionEvidenceTurns(100)
+      const turns = sessionEvidenceTurns(${count})
       const root = createRoot(document.querySelector('#root'))
       function render(sessionId, turns) {
         flushSync(() => root.render(<OverviewPanel turns={turns} busy={false} sessionId={sessionId}
@@ -38,10 +40,21 @@ function bundle(name, root) {
         ]
       }])
       window.openLong = () => {
+        // A reused document has no second FCP. Observe the first new turn's text in both cases.
+        const observer = new PerformanceObserver(list => {
+          const entry = list.getEntries().find(e => e.identifier === 'first-turn')
+          if (entry) {
+            window.turnPaint = entry.renderTime
+            observer.disconnect()
+          }
+        })
+        observer.observe({ type: 'element' })
         const start = performance.now()
         render('test', turns)
         const tab = document.querySelector('#overview-session-tab').getBoundingClientRect()
-        return { start, layoutMs: performance.now() - start, x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 }
+        const layoutMs = performance.now() - start
+        document.querySelector('.turn-call-preview').setAttribute('elementtiming', 'first-turn')
+        return { start, layoutMs, x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 }
       }
     ` },
     bundle: true, minify: true, format: 'esm', jsx: 'automatic', tsconfig: join(root, 'tsconfig.web.json'),
@@ -74,6 +87,16 @@ async function measure(name, mode) {
     assert(top.length > 1 && top.slice(1).every(([, buttons]) => buttons === 7))
     await read(frames)
     const pixels = createHash('sha256').update((await wc.capturePage()).toPNG()).digest('hex')
+    const turnPaint = await read(`new Promise(resolve => {
+      const limit = performance.now() + 5000
+      function check() {
+        if (window.turnPaint || performance.now() > limit) resolve(window.turnPaint)
+        else requestAnimationFrame(check)
+      }
+      check()
+    })`)
+    assert(turnPaint >= start, 'No paint timestamp for the new turn')
+    assert.equal(await read("document.querySelector('[elementtiming=first-turn]').innerText"), 'Update module 0')
     await read(`window.addEventListener('click', () => {
       const start = performance.now()
       const panel = document.querySelector('#overview-session-panel')
@@ -95,11 +118,11 @@ async function measure(name, mode) {
       files: Array.from(document.querySelectorAll('#overview-file-footprint .filerow'), el => [el.title, el.textContent]),
       tabMs: window.tabMs, fcp: performance.getEntriesByName('first-contentful-paint')[0]?.startTime
     })`)
-    assert.equal(turns, 100)
-    assert.equal(files.length, 1100)
-    assert(coverage.includes('800/1000') && coverage.includes('200 无先读证据') && tabMs > 0)
+    assert.equal(turns, count)
+    assert.equal(files.length, count * 11)
+    assert(coverage.includes(`${count * 8}/${count * 10}`) && coverage.includes(`${count * 2} 无先读证据`) && tabMs > 0)
     const evidence = createHash('sha256').update(JSON.stringify({ top, coverage, files })).digest('hex')
-    return { layoutMs, tabMs, paintMs: mode === 'cold' && fcp >= start ? fcp - start : null, pixels, evidence }
+    return { turns, layoutMs, tabMs, turnPaintMs: turnPaint - start, paintMs: mode === 'cold' && fcp >= start ? fcp - start : null, pixels, evidence }
   } finally {
     win.destroy()
   }
