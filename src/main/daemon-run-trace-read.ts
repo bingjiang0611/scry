@@ -1,7 +1,10 @@
 import type { ActiveRun } from '../shared/trace'
 import type { DesktopTraceCursor, DesktopRemoteTraceRead } from '../shared/desktop-remote'
+import { isSupportedImageMimeType, type AgentInputAttachment } from '../shared/runtime'
 import { DaemonRunError, fail, record } from './daemon-run-error'
 import { assembleByteChunks } from './remote/desktop-byte-chunks'
+import { DESKTOP_ATTACHMENT_CHUNK_BYTES, DESKTOP_ATTACHMENT_MAX_BYTES, DESKTOP_ATTACHMENT_MAX_COUNT, DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES } from './remote/desktop-attachments'
+import { text, uuid } from './remote/desktop-client-validation'
 
 
 export type DaemonTraceCall = (
@@ -26,6 +29,10 @@ export async function readDaemonTrace(
   if (desktop.kind === 'history_chunk') desktop = await assembleByteChunks(desktop, page, fail)
   if (desktop.kind === 'trace') {
     const run = desktop.run === null ? null : record(desktop.run) && typeof desktop.run.runId === 'string' ? desktop.run as unknown as ActiveRun : fail()
+    if (run && desktop.imageCount !== undefined) {
+      const attachments = await readDaemonImages(call, input.context, input.runId, desktop.imageCount)
+      if (attachments) run.attachments = attachments
+    }
     const cursor = traceCursor(desktop.cursor)
     return { kind: 'snapshot', run, ...(cursor ? { cursor } : {}) }
   }
@@ -39,6 +46,46 @@ export async function readDaemonTrace(
     }
   }
   throw new DaemonRunError('invalid_daemon_response')
+}
+
+async function readDaemonImages(
+  call: DaemonTraceCall,
+  context: unknown,
+  runId: string,
+  count: unknown
+): Promise<AgentInputAttachment[] | undefined> {
+  if (!Number.isSafeInteger(count) || Number(count) < 0 || Number(count) > DESKTOP_ATTACHMENT_MAX_COUNT) fail()
+  if (Number(count) === 0) return undefined
+  const images: AgentInputAttachment[] = []
+  let total = 0
+  for (let index = 0; index < Number(count); index++) {
+    const query = { kind: 'image', context, runId, index }
+    const page = async (chunk?: { id: string; offset: number }): Promise<Record<string, unknown>> => {
+      const reply = await call({ op: 'desktop', query: chunk ? { ...query, chunk } : query }, { replayable: true })
+      return record(reply.desktop) ? reply.desktop : fail()
+    }
+    let response = await page()
+    const { id, totalBytes, name, mimeType } = response
+    if (response.kind !== 'image_chunk' || !uuid(id) || !text(name, 160) || !isSupportedImageMimeType(String(mimeType)) ||
+      !Number.isSafeInteger(totalBytes) || Number(totalBytes) <= 0 || Number(totalBytes) > DESKTOP_ATTACHMENT_MAX_BYTES) fail()
+    total += Number(totalBytes)
+    if (total > DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES) throw new DaemonRunError('daemon_attachment_limit_exceeded')
+    const bytes = Buffer.alloc(Number(totalBytes))
+    let offset = 0
+    while (offset < bytes.length) {
+      const length = Math.min(DESKTOP_ATTACHMENT_CHUNK_BYTES, bytes.length - offset)
+      if (response.kind !== 'image_chunk' || response.id !== id || response.offset !== offset || response.totalBytes !== totalBytes ||
+        response.name !== name || response.mimeType !== mimeType || typeof response.data !== 'string' ||
+        response.data.length !== 4 * Math.ceil(length / 3)) fail()
+      const chunk = Buffer.from(response.data, 'base64')
+      if (chunk.length !== length || chunk.toString('base64') !== response.data) fail()
+      chunk.copy(bytes, offset)
+      offset += length
+      if (offset < bytes.length) response = await page({ id, offset })
+    }
+    images.push({ kind: 'image', name, mimeType: mimeType as AgentInputAttachment['mimeType'], dataBase64: bytes.toString('base64'), size: bytes.length })
+  }
+  return images
 }
 
 function traceCursor(value: unknown): DesktopTraceCursor | undefined {

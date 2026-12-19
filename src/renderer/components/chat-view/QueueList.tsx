@@ -1,7 +1,8 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import type { RemoteQueuedPrompt } from '../../remote-prompt-queue'
 import { useFlipList } from '../../hooks/useFlipList'
 import { Icon } from '../primitives/Icon'
+import { Button } from '../primitives/Button'
 import { QUEUE_COPY } from '../../constants/queue-copy'
 
 /**
@@ -9,19 +10,23 @@ import { QUEUE_COPY } from '../../constants/queue-copy'
  * each entry is an intent this window still owes another machine, so it stays here and is displayed,
  * not acted on. Nothing about steering lives in it — a steer is a decision the host owns.
  */
-export function QueueList({ prompts, editingMessageId, movedMessageId = null, onEdit, onCancelEdit, onRemove }: {
+export function QueueList({ prompts, editingMessageId, movedMessageId = null, onEdit, onSaveEdit, onCancelEdit, onRemove }: {
   prompts: readonly RemoteQueuedPrompt[]
   editingMessageId: string | null
   /** The entry an edit just moved to the tail; the move is a behaviour change worth naming. */
   movedMessageId?: string | null
   onEdit?: (messageId: string) => void
+  /** P2: inline save right inside the queue row without touching the main composer draft. */
+  onSaveEdit?: (messageId: string, text: string) => void
   onCancelEdit?: () => void
   onRemove?: (messageId: string) => void
 }) {
   const queueListRef = useRef<HTMLDivElement>(null)
+  const [inlineEditing, setInlineEditing] = useState<{ messageId: string; text: string } | null>(null)
   useFlipList(queueListRef, prompts)
   if (prompts.length === 0) return null
-  const next = prompts.find((prompt) => prompt.messageId !== editingMessageId)?.messageId ?? null
+  const activeEditingId = inlineEditing?.messageId ?? editingMessageId
+  const next = prompts.find((prompt) => prompt.messageId !== activeEditingId)?.messageId ?? null
   return (
     <div className="prompt-queue" aria-label={QUEUE_COPY.listLabel(prompts.length)}>
       <div className="queue-title">
@@ -34,7 +39,8 @@ export function QueueList({ prompts, editingMessageId, movedMessageId = null, on
       </div>
       <div className="queue-list" role="list" ref={queueListRef}>
         {prompts.map((prompt, index) => {
-          const editing = editingMessageId === prompt.messageId
+          const editing = activeEditingId === prompt.messageId
+          const inlineText = inlineEditing?.messageId === prompt.messageId ? inlineEditing.text : null
           return (
             <div
               className={`queue-item${next === prompt.messageId ? ' is-next' : ''}${editing ? ' is-editing' : ''}`}
@@ -56,7 +62,10 @@ export function QueueList({ prompts, editingMessageId, movedMessageId = null, on
                 <button
                   type="button"
                   className="queue-edit-cancel"
-                  onClick={onCancelEdit}
+                  onClick={() => {
+                    if (inlineText !== null) setInlineEditing(null)
+                    else onCancelEdit?.()
+                  }}
                   aria-label={`${QUEUE_COPY.cancelEdit}：队列第 ${index + 1} 条消息`}
                   title={QUEUE_COPY.cancelEdit}
                 >
@@ -67,8 +76,14 @@ export function QueueList({ prompts, editingMessageId, movedMessageId = null, on
                   <button
                     type="button"
                     className="queue-edit"
-                    onClick={() => onEdit?.(prompt.messageId)}
-                    disabled={!onEdit}
+                    onClick={() => {
+                      if (onSaveEdit) {
+                        setInlineEditing({ messageId: prompt.messageId, text: prompt.text })
+                        return
+                      }
+                      onEdit?.(prompt.messageId)
+                    }}
+                    disabled={!onSaveEdit && !onEdit}
                     title={QUEUE_COPY.editTitle}
                     aria-label={QUEUE_COPY.editLabel(index + 1)}
                   >
@@ -86,6 +101,43 @@ export function QueueList({ prompts, editingMessageId, movedMessageId = null, on
                     </button>
                   )}
                 </>
+              )}
+              {inlineText !== null && onSaveEdit && (
+                <div className="queue-inline-editor">
+                  <textarea
+                    className="queue-inline-textarea"
+                    rows={2}
+                    value={inlineText}
+                    aria-label={QUEUE_COPY.editLabel(index + 1)}
+                    onChange={(event) => setInlineEditing({ messageId: prompt.messageId, text: event.target.value })}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        setInlineEditing(null)
+                      } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                        event.preventDefault()
+                        if (inlineText.trim()) {
+                          onSaveEdit(prompt.messageId, inlineText.trim())
+                          setInlineEditing(null)
+                        }
+                      }
+                    }}
+                  />
+                  <div className="queue-inline-foot">
+                    <span className="queue-inline-hint">{QUEUE_COPY.inlineEditHint}</span>
+                    <div className="queue-inline-actions">
+                      <Button size="sm" variant="quiet" onClick={() => setInlineEditing(null)}>{QUEUE_COPY.cancelEdit}</Button>
+                      <Button size="sm" variant="primary" disabled={!inlineText.trim()}
+                        onClick={() => {
+                          if (!inlineText.trim()) return
+                          onSaveEdit(prompt.messageId, inlineText.trim())
+                          setInlineEditing(null)
+                        }}>
+                        {QUEUE_COPY.saveInlineEdit}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
               )}
             </div>
           )

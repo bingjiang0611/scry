@@ -20,7 +20,7 @@ import { adoptConversationWithReadback, conversationTarget, legacyAdoptionSource
 import { useDiffInspector, useNarrowDiffLayout } from './hooks/useDiffInspector'
 import { useWorkspaceSelection } from './hooks/useWorkspaceSelection'
 import { useRemoteSessionSelection } from './hooks/useRemoteSessionSelection'
-import { WorkspaceContext } from './components/WorkspacePicker'
+import { WorkspaceContext, workspaceSelectionAttentionItems } from './components/WorkspacePicker'
 import type { DiffReviewSelection } from './hooks/useDiffReviewSelection'
 import { runStructuralTransition } from './structural-motion'
 import { ipcErrorMessage } from './constants/ipc-error-copy'
@@ -97,10 +97,12 @@ export function useAppView(context: AppViewContext) {
     : view === 'chat' && activeSessionId != null && projects.some(project =>
     project.sessions.some(candidate => candidate.cwd === workspaceCwd && candidate.cwd !== project.cwd &&
       [candidate.sessionId, candidate.externalSessionId, candidate.runId].includes(activeSessionId)))
+  const openWorkspaceTargetRun = (target: string, runId: string): void => {
+    void context.openWorkspaceRun(target, runId).catch(error => setComposerError(String(error)))
+  }
   const workspaceContext = <WorkspaceContext controller={workspaceSelection} cwd={workspaceCwd} isWorktree={sessionUsesWorktree}
-    onOpenRun={(target, runId) => {
-      void context.openWorkspaceRun(target, runId).catch(error => setComposerError(String(error)))
-    }} />
+    onOpenRun={openWorkspaceTargetRun} />
+  const workspaceAttentionItems = workspaceSelectionAttentionItems(workspaceSelection, openWorkspaceTargetRun)
 
   const displayedTurns = view === 'conversation'
     ? conversationProjection?.conversationId === logicalConversation?.id ? conversationProjection?.turns ?? [] : []
@@ -350,6 +352,7 @@ export function useAppView(context: AppViewContext) {
   }, [handleRightSurfaceAction, panelVisible, rightSurface.activeId])
   return {
     workspaceContext,
+    workspaceAttentionItems,
     workspaceSendLabel: workspaceSelection.sendLabel,
     workspaceBlockedReason: workspaceSelection.blockedReason,
     workspaceSetup: workspaceSelection.workspaceSetup,

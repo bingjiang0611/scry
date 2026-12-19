@@ -98,9 +98,10 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     runLabel: settle.label
   })
   // 删档会把行从侧栏移除；删除中不允许再改元数据；受阻的非 not_sent 分支不能存档。
+  // 运行中的对话可存档：宿主会先停止本轮运行再写入存档状态。
   const canRename = Boolean(onRename) && !deleting
   const canPin = Boolean(onTogglePin) && !deleting
-  const canArchive = Boolean(onArchive) && !deleting && !running &&
+  const canArchive = Boolean(onArchive) && !deleting &&
     !(conversation.blockedReason && conversation.fork?.status !== 'not_sent')
   const busy = action.pending !== null
   const openMenu = (event: ReactMouseEvent<HTMLButtonElement>): void => {
@@ -162,7 +163,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
         type="button"
         className="sb-act"
         data-conversation-act="archive" data-conversation-action-for={conversation.id}
-        title={running ? copy.running : copy.archive}
+        title={copy.archive}
         aria-label={copy.archiveConversation(conversation.title)}
         disabled={!canArchive || busy}
         onClick={() => { if (canArchive && !busy) action.run('archive', () => onArchive(conversation)) }}

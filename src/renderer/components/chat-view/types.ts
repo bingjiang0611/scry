@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react'
 import type { HostQueueState } from '../../hooks/useHostQueue'
 import type { HostQueueActions } from './HostQueuePanel'
+import type { ComposerAttentionItem } from './composer-attention'
 import type { TraceEvent, SlashCmd, TurnDiffSnapshot } from '@shared/trace'
 import type {
   AgentModelRef,
@@ -84,6 +85,7 @@ export interface ChatViewProps {
   editingQueuedId?: string | null
   movedQueuedId?: string | null
   onEditQueuedPrompt?: (messageId: string) => void
+  onSaveQueuedPromptEdit?: (messageId: string, text: string) => void
   onCancelQueuedPromptEdit?: () => void
   slashOpen: boolean
   slashLoading: boolean
@@ -147,6 +149,7 @@ export interface ChatViewProps {
   renderLocationPicker?: (menu: { open: boolean; onOpenChange: (open: boolean) => void }) => ReactNode
   remoteHost?: string
   composerNotice?: { text: string; tone: 'blocked' | 'error' | 'info'; action?: { label: string; onClick: () => void; disabled?: boolean } } | null
+  attentionItems?: readonly ComposerAttentionItem[]
 }
 
 export type RunControlMenu = 'agent' | 'modelEffort' | 'permission'

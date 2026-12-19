@@ -23,7 +23,22 @@ export function createConversationActions(effects: ConversationActionEffects) {
       await update(conversation, { kind: 'pin', pinned: !conversation.pinnedAt })
     },
     archiveConversation: async (conversation: ConversationSummary): Promise<void> => {
-      const updated = await update(conversation, { kind: 'archive', archived: !conversation.archivedAt })
+      // Archiving hides the row and closes its view; apply it locally first so the click
+      // feels immediate, then roll back if the host refuses the write.
+      const archiving = !conversation.archivedAt
+      const optimistic: ConversationSummary = archiving
+        ? { ...conversation, archivedAt: Date.now() }
+        : (() => { const { archivedAt: _ignored, ...rest } = conversation; return rest })()
+      effects.applySummary(optimistic)
+      let updated: ConversationSummary
+      try {
+        updated = await window.scry.conversations.update(conversation.id, conversation.revision,
+          { kind: 'archive', archived: archiving })
+      } catch (error) {
+        effects.applySummary(conversation)
+        throw error
+      }
+      effects.applySummary(updated)
       if (updated.archivedAt) await effects.onArchived(updated)
     },
     renameConversation: async (conversation: ConversationSummary, title: string): Promise<void> => {

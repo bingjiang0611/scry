@@ -5,7 +5,9 @@ import type { ConversationForkRequest, ConversationMetadataChange, ConversationP
 import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission } from '../composer-drafts'
 import { pendingRecovery, type PendingResolution } from '../composer-pending'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
+import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { SIDE_CHAT_COPY } from '../constants/side-chat-copy'
+import type { ComposerAttentionItem } from './chat-view/composer-attention'
 import type { Turn } from '../format'
 import type { TraceLiveHealth } from '../hooks/useAgentSession-helpers'
 import type { ConversationHostChatProps } from '../conversation-chat-props'
@@ -72,6 +74,51 @@ export function ConversationViewBody({
     if (!await window.scry.answerQuestion(response)) throw new Error('问题已关闭或不再属于本轮')
     await refresh()
   }, [refresh])
+  const recoveryAttentionItems: ComposerAttentionItem[] = []
+  if (forkAttempt) {
+    recoveryAttentionItems.push({
+      key: 'conversation-recovery:fork',
+      tone: 'warn',
+      priority: 1,
+      highRisk: true,
+      role: 'status',
+      title: COMPOSER_ATTENTION_COPY.forkRecoveryTitle,
+      className: 'conversation-recovery',
+      action: {
+        label: COMPOSER_ATTENTION_COPY.forkRecoveryAction,
+        disabled: working,
+        onClick: () => { void fork(undefined, forkAttempt) }
+      }
+    })
+  }
+  if (recovery) {
+    const isNotSent = recovery.state === 'not_sent'
+    const canContinue = recovery.state === 'unresolved' && pendingHealth?.kind === 'absent'
+    recoveryAttentionItems.push({
+      key: `conversation-recovery:${recovery.state}`,
+      tone: 'warn',
+      priority: 1,
+      highRisk: true,
+      role: 'status',
+      title: recovery.explanation,
+      className: 'conversation-recovery',
+      dataAttributes: { 'data-pending-state': recovery.state },
+      defaultExpanded: true,
+      detailNote: canContinue ? SIDE_CHAT_COPY.pendingContinueDetail : undefined,
+      action: isNotSent
+        ? { label: SIDE_CHAT_COPY.pendingResend, primary: true, disabled: working, onClick: onResendPending }
+        : { label: SIDE_CHAT_COPY.pendingCheck, disabled: working, onClick: onCheckPending },
+      secondaryActions: [
+        {
+          label: SIDE_CHAT_COPY.pendingInspect,
+          onClick: () => setInspectingPending(true),
+          dataAttributes: { 'data-pending-inspect': recovery.state }
+        },
+        ...(isNotSent ? [{ label: SIDE_CHAT_COPY.pendingCheck, disabled: working, onClick: onCheckPending }] : []),
+        ...(canContinue ? [{ label: SIDE_CHAT_COPY.pendingContinue, primary: true, disabled: working, onClick: onContinuePending }] : [])
+      ]
+    })
+  }
   return <main className="unified-conversation conversation-chat" aria-label="对话" data-conversation-id={conversation.id}>
     <ConversationStatusNotice summary={page?.summary ?? conversation} input={input} busy={managing || working} activeRunId={activeRunId}
       refreshRef={refreshButton} onRefresh={recheck}
@@ -108,8 +155,13 @@ export function ConversationViewBody({
       onRemoveDraftAttachment={removeDraftAttachment}
       composerNotice={error ? { text: error, tone: 'error', action: { label: CONVERSATION_COPY.refresh, onClick: recheck } }
         : blockedReason && !activeRunId ? { text: blockedReason, tone: 'blocked', ...(page?.summary.blockedReason && !page.summary.deletion ? { action: { label: CONVERSATION_COPY.refresh, onClick: recheck } } : {}) }
-        : notice ? { text: notice, tone: 'blocked', ...(notice === CONVERSATION_COPY.stopUnknown ? { action: { label: CONVERSATION_COPY.refresh, onClick: recheck } } : {}) }
-        : firstHandoff ? { text: '旧 Agent 的接续身份无法验证。文字历史已保留，将在新上下文继续。', tone: 'blocked' } : null}
+        : notice ? {
+            text: notice,
+            tone: notice === CONVERSATION_COPY.stopUnknown ? 'blocked' : 'info',
+            ...(notice === CONVERSATION_COPY.stopUnknown ? { action: { label: CONVERSATION_COPY.refresh, onClick: recheck } } : {})
+          }
+        : firstHandoff ? { text: '旧 Agent 的接续身份无法验证。文字历史已保留，将在新上下文继续。', tone: 'info' } : null}
+      attentionItems={recoveryAttentionItems}
       draftAttachments={drafts.get(draftKey)?.attachments ?? []}
       slashOpen={false} slashCmds={[]} slashLoading={false} historyWindow={null}
       historyAutoload={{ hasOlder: page?.nextBeforeOrdinal !== undefined, loading: olderLoading ?? false, onLoadOlder }}
@@ -121,18 +173,6 @@ export function ConversationViewBody({
         if (activeRunId) void window.scry.stop(activeRunId).then(requested => setNotice(requested ? '已请求停止，等待本轮结束。' : CONVERSATION_COPY.stopUnknown)).catch(error => setError(message(error)))
       }}
     />
-    {forkAttempt && <div className="conversation-recovery" role="status"><Button disabled={working} onClick={() => { void fork(undefined, forkAttempt) }}>核对 / 继续原分支</Button></div>}
-    {recovery && <div className="conversation-recovery" role="status" data-pending-state={recovery.state}>
-      <p>{recovery.explanation}</p>
-      <Button data-pending-inspect={recovery.state}
-        onClick={() => setInspectingPending(true)}>{SIDE_CHAT_COPY.pendingInspect}</Button>
-      <Button disabled={working} onClick={onCheckPending}>{SIDE_CHAT_COPY.pendingCheck}</Button>
-      {recovery.state === 'not_sent' && <Button disabled={working} onClick={onResendPending}>{SIDE_CHAT_COPY.pendingResend}</Button>}
-      {recovery.state === 'unresolved' && pendingHealth?.kind === 'absent' && <>
-        <p>{SIDE_CHAT_COPY.pendingContinueDetail}</p>
-        <Button disabled={working} onClick={onContinuePending}>{SIDE_CHAT_COPY.pendingContinue}</Button>
-      </>}
-    </div>}
     {pending && recovery && inspectingPending && <PendingSubmissionDialog pending={pending} state={recovery.state}
       onClose={() => setInspectingPending(false)} />}
     {deleting && page && <ConversationDeleteDialog id={conversation.id} onChanged={() => { changedRef.current(); void refresh().catch(error => setError(message(error))) }} onClose={attempted => {

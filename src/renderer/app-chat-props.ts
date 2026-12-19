@@ -9,12 +9,14 @@ import type { Turn } from './format'
 import type { SlashCmd } from '@shared/trace'
 import { LOCAL_MACHINE } from './components/LocationPicker'
 import { SessionChatView } from './components/ChatView'
+import { COMPOSER_BLOCKED_COPY } from './constants/copy'
 
 import type { HostQueueState } from './hooks/useHostQueue'
 
 export interface AppChatPropsContext {
   draftStore: ComposerDraftStore
   workspaceContext?: ReactNode
+  workspaceAttentionItems?: import('./components/chat-view/composer-attention').ComposerAttentionItem[]
   workspaceSendLabel?: string
   workspaceBlockedReason?: string
   workspaceSetup?: import('./components/chat-view/types').WorkspaceSetupState | null
@@ -82,9 +84,9 @@ export interface AppChatPropsContext {
 }
 
 export function createAppChatProps(context: AppChatPropsContext): ComponentProps<typeof SessionChatView> {
-  const { workspaceContext, workspaceSendLabel, workspaceBlockedReason, workspaceSetup, draftStore, draftKey, session, scrollRef, taRef, cwd, workspaceRoots, recent, integrations, switchingAgent,
+  const { workspaceContext, workspaceAttentionItems, workspaceSendLabel, workspaceBlockedReason, workspaceSetup, draftStore, draftKey, session, scrollRef, taRef, cwd, workspaceRoots, recent, integrations, switchingAgent,
     composerSubmitting, sessionLoading, activeSessionId, sendBlockedReason, sessionWorkspaceMissing, composerError, providerSendBlockedReason,
-    providerCompatibilityIssue, sessionCacheVisible, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, activeEvidenceGap, retryHistory, draftAttachments,
+    sessionCacheVisible, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, activeEvidenceGap, retryHistory, draftAttachments,
     editingQueuedRunId, onCancelQueuedRunEdit, steerBlockedReason, slashOpen, slashLoading,
     slashCmds, slashReason, slashSel, focusedTurnRunId, chatNavigation, addPastedImages, addClipboardImage, pickSlash, send,
     stopRun, loadOlderTurns, historyOlderLoading, openTurnDiffReview, forkConversationTurn, openWorkspaceFile, selectChatAgent,
@@ -110,10 +112,15 @@ export function createAppChatProps(context: AppChatPropsContext): ComponentProps
     runControlsLoading: integrations.runControlsLoading,
     runControlsReason: integrations.runControlCapability?.reason,
     workspaceContext, workspaceSendLabel, workspaceSetup,
+    attentionItems: workspaceAttentionItems,
     sendBlockedReason: sendBlockedReason ?? workspaceBlockedReason,
     showSendBlockedReason: sessionWorkspaceMissing,
     composerError,
-    detectionIssue: integrations.agentsScanError ?? providerSendBlockedReason ?? providerCompatibilityIssue,
+    detectionIssue: integrations.agentsScanError ?? (
+      providerSendBlockedReason && providerSendBlockedReason !== COMPOSER_BLOCKED_COPY.scanning
+        ? providerSendBlockedReason
+        : null
+    ),
     detectionRetrying: integrations.detectionRetrying,
     onRetryDetection: () => { setComposerError(null); integrations.retryDetection() },
     submitting: composerSubmitting || switchingAgent,
@@ -181,7 +188,7 @@ export function createAppChatProps(context: AppChatPropsContext): ComponentProps
     onOpenRunControls: menu => { if (menu !== 'agent') integrations.refreshRunControls() },
     onPermissionMode: integrations.setPermissionMode,
     onRescan: integrations.rescan,
-    agentsScanning: integrations.agentsScanning,
+    agentsScanning: integrations.agentsScanning || !integrations.agentsHydrated,
     agentsScanFailed: Boolean(integrations.agentsScanError)
   }
   return chatProps

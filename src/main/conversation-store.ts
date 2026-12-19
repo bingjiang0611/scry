@@ -388,8 +388,9 @@ export class ConversationStore implements ConversationLedger {
     return finishDeletion(this, id, fingerprint, result, retainedCopies)
   }
 
-  updateMetadata(id: string, expectedRevision: number, change: ConversationMetadataChange) {
-    return updateConversationMetadata(this, id, expectedRevision, change)
+  updateMetadata(id: string, expectedRevision: number, change: ConversationMetadataChange,
+    options?: { stoppingRunIds?: ReadonlySet<string> }) {
+    return updateConversationMetadata(this, id, expectedRevision, change, options)
   }
 
   retireBinding(id: string, expectedRevision: number, bindingId: string, reason: string) {

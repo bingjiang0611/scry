@@ -5,18 +5,13 @@ import { Icon } from '../primitives/Icon'
 import { QUEUE_COPY } from '../../constants/queue-copy'
 import { workspaceCopy } from '../../constants/workspace-copy'
 import { imageFilesFromClipboardData, composerEnterConfirmsIme, navigateComposerHistory } from './composer-utils'
-import { Notice } from '../primitives/Notice'
-import { Button } from '../primitives/Button'
 
 type ComposerInputProps = Pick<ChatViewProps,
-  'composerNotice'
-  | 'onCancelQueuedPromptEdit'
+  'onCancelQueuedPromptEdit'
   | 'onInput'
   | 'onPasteImages'
   | 'onPasteClipboardImage'
   | 'onRemoveDraftAttachment'
-  | 'onRetryDetection'
-  | 'detectionRetrying'
   | 'onHideSlash'
   | 'onSlashSel'
   | 'onPickSlash'
@@ -25,9 +20,8 @@ type ComposerInputProps = Pick<ChatViewProps,
   input: string
   draftAttachments: ChatViewProps['draftAttachments']
   sendBlockedReason: string | null
-  composerStatus: string | null
-  composerError: string | null
-  detectionIssue: string | null
+  statusId?: string
+  hasComposerStatus?: boolean
   sessionLoading: boolean
   editingQueuedIndex: number
   /** The hint for the entry being edited; it names whichever queue owns that entry. */
@@ -51,18 +45,14 @@ export function ComposerInput({
   textareaRef,
   input,
   draftAttachments,
-  composerNotice,
   onCancelQueuedPromptEdit,
   onInput,
   onPasteImages,
   onPasteClipboardImage,
   onRemoveDraftAttachment,
-  onRetryDetection,
-  detectionRetrying,
   sendBlockedReason,
-  composerStatus,
-  composerError,
-  detectionIssue,
+  statusId,
+  hasComposerStatus = false,
   sessionLoading,
   editingQueuedIndex,
   editingHint,
@@ -107,21 +97,6 @@ export function ComposerInput({
           </div>
         )}
 
-        {composerNotice && (
-          <Notice
-            tone={composerNotice.tone === 'error' ? 'bad' : composerNotice.tone === 'blocked' ? 'warn' : 'info'}
-            className={`composer-notice is-${composerNotice.tone}`}
-            role={composerNotice.tone === 'error' ? 'alert' : 'status'}
-            title={composerNotice.text}
-            action={composerNotice.action && (
-              <Button size="sm" onClick={composerNotice.action.onClick} disabled={composerNotice.action.disabled}>
-                {composerNotice.action.label}
-              </Button>
-            )}
-          >
-            {composerNotice.text}
-          </Notice>
-        )}
         {editingHint !== null && (
           <div className="composer-edit-hint" role="status">
             <Icon name="edit" />
@@ -137,7 +112,7 @@ export function ComposerInput({
             rows={1}
             className="input"
             aria-label="描述任务"
-            aria-describedby={composerStatus ? 'composer-status' : undefined}
+            aria-describedby={hasComposerStatus ? statusId : undefined}
             placeholder={workspaceSetupActive ? undefined : '描述任务，输入 / 调用命令，或粘贴图片…'}
             value={input}
             disabled={workspaceSetupActive}
@@ -248,20 +223,5 @@ export function ComposerInput({
             </span>
           )}
         </div>
-        {composerStatus && (
-          <div
-            id="composer-status"
-            className={`composer-status ${composerError ? 'is-error' : 'is-blocked'}`}
-            role={composerError ? 'alert' : 'status'}
-          >
-            <Icon name={composerError ? 'alert' : 'info'} />
-            <span>{composerStatus}</span>
-            {detectionIssue && onRetryDetection && (
-              <button type="button" className="composer-retry-detection" onClick={onRetryDetection} disabled={detectionRetrying}>
-                <Icon name="refresh" />{detectionRetrying ? '检测中…' : '重新检测'}
-              </button>
-            )}
-          </div>
-        )}
   </>
 }

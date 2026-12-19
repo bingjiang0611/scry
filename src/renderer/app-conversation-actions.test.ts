@@ -30,6 +30,7 @@ describe('conversation sidebar actions', () => {
 
     expect(update).toHaveBeenCalledWith('conversation-1', 2, { kind: 'archive', archived: true })
     expect(applySummary).toHaveBeenCalledWith(archived)
+    expect(applySummary.mock.calls[0]![0]).toMatchObject({ id: 'conversation-1', archivedAt: expect.any(Number) })
     expect(onArchived).toHaveBeenCalledWith(archived)
     expect(applySummary.mock.invocationCallOrder[0]).toBeLessThan(onArchived.mock.invocationCallOrder[0])
   })
@@ -45,17 +46,20 @@ describe('conversation sidebar actions', () => {
 
     expect(update).toHaveBeenCalledWith('conversation-1', 2, { kind: 'archive', archived: false })
     expect(applySummary).toHaveBeenCalledWith(restored)
+    expect(applySummary.mock.calls[0]![0].archivedAt).toBeUndefined()
     expect(onArchived).not.toHaveBeenCalled()
   })
 
-  it('does not update local state when the host rejects the write', async () => {
+  it('rolls back the optimistic archive when the host rejects the write', async () => {
     update.mockRejectedValue(new Error('对话仍有运行或证据保存未收敛'))
     const applySummary = vi.fn()
     const onArchived = vi.fn()
     const actions = createConversationActions({ applySummary, onArchived })
 
     await expect(actions.archiveConversation(conversation())).rejects.toThrow('对话仍有运行')
-    expect(applySummary).not.toHaveBeenCalled()
+    expect(applySummary).toHaveBeenCalledTimes(2)
+    expect(applySummary.mock.calls[0]![0]).toMatchObject({ id: 'conversation-1', archivedAt: expect.any(Number) })
+    expect(applySummary.mock.calls[1]![0]).toEqual(conversation())
     expect(onArchived).not.toHaveBeenCalled()
   })
 })

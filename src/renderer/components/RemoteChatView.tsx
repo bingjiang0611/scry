@@ -30,7 +30,7 @@ import type { PresentationState } from './RemoteChatPresentation'
 import type { ExecutionState } from './RemoteChatExecution'
 import type { RemoteChatProps } from './RemoteChat'
 import { errorText, remoteAgentId, remoteControlsValid } from './RemoteChatShared'
-import { WorkspaceContext } from './WorkspacePicker'
+import { WorkspaceContext, workspaceSelectionAttentionItems } from './WorkspacePicker'
 import type { WorkspaceSelectionController } from '../hooks/useWorkspaceSelection'
 
 const TerminalSurface = lazy(() => import('./TerminalSurface').then((module) => ({ default: module.TerminalSurface })))
@@ -99,6 +99,14 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           setMovedMessageId(null)
           updateDraft(draftKey, () => ({ input: prompt.text, attachments: [] }))
           window.setTimeout(() => textareaRef.current?.focus(), 0)
+        }}
+        onSaveQueuedPromptEdit={(messageId, text) => {
+          const prompt = queue.prompts.find(candidate => candidate.messageId === messageId)
+          if (!prompt) return
+          if (queue.claimed === messageId) { setError(QUEUE_COPY.editClaimed); return }
+          setError(null)
+          const moved = queueStore.enqueueEdited(queueKey, connectionId, messageId, { ...prompt.submission, prompt: text })
+          setMovedMessageId(moved?.messageId ?? null)
         }}
         onCancelQueuedPromptEdit={() => {
           setEditingMessageId(null)
@@ -191,7 +199,10 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         onRunEffort={(effort) => updateControls({ ...controls, effort })}
         onPermissionMode={(permissionMode) => updateControls({ ...controls, permissionMode })}
         workspaceContext={catalog?.managedWorktrees === 1 && !sessionId
-          ? <WorkspaceContext controller={workspaceSelection} cwd={cwd} onOpenRun={() => undefined} />
+          ? <WorkspaceContext controller={workspaceSelection} cwd={cwd} />
+          : undefined}
+        attentionItems={catalog?.managedWorktrees === 1 && !sessionId
+          ? workspaceSelectionAttentionItems(workspaceSelection)
           : undefined}
         workspaceSendLabel={workspaceSelection.sendLabel}
         workspaceSetup={workspaceSetup}
@@ -200,7 +211,7 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         composerNotice={notice ?? (providerControlsError || (controlProvider && !controlProvider.available)
           ? { tone: 'blocked', text: copy.providerControlsUnavailable(host), action: { label: copy.retryProviderControls, onClick: () => setProviderControlsRevision(value => value + 1) } }
           : !controlProvider && provider && connected
-            ? { tone: 'blocked', text: copy.loadingProviderControls }
+            ? { tone: 'info', text: copy.loadingProviderControls }
             : controlProvider && !remoteControlsValid(controlProvider, controls)
               ? { tone: 'blocked', text: copy.providerControlsChanged }
               : catalog?.providerDiscovery !== 2 && controlProvider

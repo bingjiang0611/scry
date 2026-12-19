@@ -217,7 +217,8 @@ export async function updateConversationMetadata(
   ledger: ConversationLedger,
   id: string,
   expectedRevision: number,
-  change: ConversationMetadataChange
+  change: ConversationMetadataChange,
+  options: { stoppingRunIds?: ReadonlySet<string> } = {}
 ): Promise<Conversation> {
   const request = structuredClone(change)
   return ledger.admission.run('ownership', async () => {
@@ -229,7 +230,12 @@ export async function updateConversationMetadata(
       if (request.pinned) conversation.pinnedAt ??= Date.now()
       else delete conversation.pinnedAt
     } else {
-      requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' && (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown')), '投递未收敛，先停止或核查后再存档')
+      // Archiving a live conversation is allowed once the host has requested its runs
+      // to stop (their deliveries are still pending while the Provider winds down).
+      const stopping = options.stoppingRunIds
+      requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' &&
+        (turn.delivery.status === 'unknown' ||
+          (turn.delivery.status === 'pending' && !stopping?.has(turn.runId)))), '投递未收敛，先停止或核查后再存档')
       if (request.archived) conversation.archivedAt ??= Date.now()
       else delete conversation.archivedAt
     }

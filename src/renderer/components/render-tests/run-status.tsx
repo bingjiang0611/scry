@@ -75,7 +75,7 @@ describe('ChatView 运行状态条（busy 时显式状态，不藏 placeholder �
     expect(html).toContain('Provider 已结束，正在保存文件差异与记录；新消息继续排队')
     expect(html).toContain('加入队列')
     expect(html).toContain('data-stop-tone="finalizing"')
-    expect(html).toMatch(/class="stop run-status-stop" disabled=""/)
+    expect(html).toMatch(/class="[^"]*run-status-stop[^"]*"[^>]*disabled=""/)
     expect(html).not.toContain('md streaming')
     expect(html).not.toContain('class="skeleton"')
     expect(closing.done).toBe(false)
