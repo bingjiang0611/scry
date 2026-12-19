@@ -137,23 +137,20 @@ export function QuotaView() {
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(60_000, ...next))
     return () => window.clearTimeout(timer)
   }, [quotas, now])
-  return <>
-    <header className="topbar compact"><div className="tb-thread"><Icon name="laptop" /><b>{copy.local}</b></div></header>
-    <main className="main-content main-content--single">
-      <div className="quota-page">
-        <div className="quota-sheet">
-          <div className="quota-header">
-            <h1>{copy.title}</h1>
-            <span role="status">{loading ? copy.refreshing : query.status === 'ready' && copy.checked(clock.format(query.checkedAt))}</span>
-            <IconButton label={copy.refresh} disabled={loading} aria-busy={loading}
-              onClick={() => setQuery({ status: 'loading', previous: quotas })}>
-              <TurningIcon busy={loading} />
-            </IconButton>
-          </div>
-          {query.status === 'error' && <Notice tone="bad" role="alert">{copy.failed}</Notice>}
-          {quotas ? <QuotaGroups quotas={quotas} now={now} /> : <DelayedSkeletonRows rows={6} label={copy.loading} loading={loading} />}
+  return (
+    <div className="quota-page">
+      <div className="quota-sheet">
+        <div className="quota-header">
+          <h1>{copy.title}</h1>
+          <span role="status">{loading ? copy.refreshing : query.status === 'ready' && copy.checked(clock.format(query.checkedAt))}</span>
+          <IconButton label={copy.refresh} disabled={loading} aria-busy={loading}
+            onClick={() => setQuery({ status: 'loading', previous: quotas })}>
+            <TurningIcon busy={loading} />
+          </IconButton>
         </div>
+        {query.status === 'error' && <Notice tone="bad" role="alert">{copy.failed}</Notice>}
+        {quotas ? <QuotaGroups quotas={quotas} now={now} /> : <DelayedSkeletonRows rows={6} label={copy.loading} loading={loading} />}
       </div>
-    </main>
-  </>
+    </div>
+  )
 }

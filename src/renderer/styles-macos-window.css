@@ -1,8 +1,4 @@
 /* macOS: let each app column paint through the native titlebar, matching T3 Code's hiddenInset shell. */
-.aux-view-topbar {
-  display: none;
-}
-
 :root[data-platform='macos'] {
   --window-titlebar-h: 52px;
 }
@@ -22,7 +18,6 @@
 }
 
 :root[data-platform='macos'] .aux-view-topbar {
-  display: block;
   border-bottom: 1px solid var(--border3);
   background: var(--main-surface);
   -webkit-app-region: drag;
