@@ -163,14 +163,15 @@ describe('managed conversation run row', () => {
     expect(renderConversation(finished)).not.toContain('data-provider=')
   })
 
-  it('uses the same two-line treatment, turn count and disabled archive while running', () => {
+  it('uses the same two-line treatment, turn count and allows archiving while running', () => {
     const html = renderConversation({}, { active: true, onArchive: async () => {}, onTogglePin: async () => {} })
     expect(html).toContain('data-live="true"')
     expect(html).toContain('data-run-state="running"')
     expect(html).toContain('运行中')
     expect(html).toContain('2 轮')
     expect(html).toContain('sb-run-fx')
-    expect(html).toContain('disabled=""')
+    expect(html).toContain('data-conversation-act="archive"')
+    expect(html).not.toContain('disabled=""')
   })
 
   it('keeps a waiting question compact and still', () => {

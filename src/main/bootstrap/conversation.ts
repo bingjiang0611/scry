@@ -30,6 +30,10 @@ export interface ConversationTableDependencies {
   appSessionStore: () => ReturnType<typeof createAppSessionStore>
   conversationStore: () => ConversationStore
   getRuns: () => { unsettledStates: () => ActiveRun[] }
+  /** Requests a managed run to stop; the host that owns the run supplies it. */
+  requestRunStop?: (runId: string) => boolean
+  /** Drops host-queued messages that have not started for this conversation. */
+  cancelQueuedRuns?: (conversation: Conversation) => Promise<void> | void
   providerRegistry: { continuationKey: (context: ProviderContext) => Promise<string> }
   providerSessionKey: (providerId: ProviderContext['providerId'], cwd: string, sessionId: string, agentProfileId?: string) => string
   assertLegacyConversationWriteAllowed: (scope: NativeSessionScope) => Promise<void>
@@ -148,14 +152,34 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
   })
   handle('conversation:update', async (_event, id: unknown, revision: unknown, change: unknown) => {
     if (typeof id !== 'string' || typeof revision !== 'number') throw new Error('对话管理请求无效')
-    if (change && typeof change === 'object' && 'kind' in change && change.kind === 'archive') {
+    let stoppingRunIds: Set<string> | undefined
+    const archiving = Boolean(change && typeof change === 'object' && 'kind' in change && change.kind === 'archive' &&
+      (change as { archived?: unknown }).archived === true)
+    if (archiving) {
       const conversation = await conversationStore().read(id)
       const unsettled = new Set(getRuns().unsettledStates().map(run => run.runId))
-      if (conversation?.turns.some(turn => unsettled.has(turn.runId))) {
-        throw new Error('对话仍有运行或证据保存未收敛，不能存档或恢复')
+      const turns = conversation?.turns ?? []
+      const stopping = new Set<string>()
+      for (const turn of turns) {
+        if (turn.origin === 'dispatch' && turn.delivery.status === 'unknown') {
+          throw new Error('投递结果尚未确认，先核查后再存档')
+        }
+        if (unsettled.has(turn.runId) || (turn.origin === 'dispatch' && turn.delivery.status === 'pending')) stopping.add(turn.runId)
+      }
+      if (stopping.size > 0) {
+        if (!deps.requestRunStop) throw new Error('对话仍有运行或证据保存未收敛，不能存档或恢复')
+        if (conversation?.revision === revision) {
+          for (const runId of stopping) deps.requestRunStop(runId)
+          stoppingRunIds = stopping
+        }
+      }
+      if (conversation && conversation.revision === revision) {
+        try { await deps.cancelQueuedRuns?.(conversation) }
+        catch (error) { console.warn('[scry] cancelled queue failed after archive request:', error) }
       }
     }
-    const result = await conversationService().update(id, revision, change)
+    const result = await conversationService().update(id, revision, change,
+      stoppingRunIds ? { stoppingRunIds } : undefined)
     publishDataUpdated({ kind: 'conversation_changed', conversationId: id })
     return result
   })
