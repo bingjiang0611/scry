@@ -2,7 +2,6 @@ import { useRef } from 'react'
 import type { RefObject } from 'react'
 import type { BackgroundExtensionUi } from '@shared/background-work'
 import type { ChatViewProps } from './types'
-import { WorkdirPicker } from '../WorkdirPicker'
 import { Icon } from '../primitives/Icon'
 import { RUN_STOP_COPY } from '../../constants/copy'
 import { QUEUE_COPY } from '../../constants/queue-copy'
@@ -14,14 +13,7 @@ import { Notice } from '../primitives/Notice'
 import { Button } from '../primitives/Button'
 
 type ComposerInputProps = Pick<ChatViewProps,
-  'cwd'
-  | 'recent'
-  | 'onChooseFolder'
-  | 'onUnbindProject'
-  | 'onPickRecent'
-  | 'onRemoveRecent'
-  | 'renderLocationPicker'
-  | 'composerNotice'
+  'composerNotice'
   | 'busy'
   | 'traceHealth'
   | 'onStop'
@@ -37,8 +29,6 @@ type ComposerInputProps = Pick<ChatViewProps,
   | 'onPickSlash'
 > & {
   textareaRef: RefObject<HTMLTextAreaElement>
-  composerMenu: 'workdir' | 'agent' | 'modelEffort' | null
-  setComposerMenu: (menu: 'workdir' | 'agent' | 'modelEffort' | null) => void
   input: string
   draftAttachments: ChatViewProps['draftAttachments']
   sendBlockedReason: string | null
@@ -46,7 +36,6 @@ type ComposerInputProps = Pick<ChatViewProps,
   composerError: string | null
   detectionIssue: string | null
   sessionLoading: boolean
-  showWorkdirPicker: boolean
   stopStatus: ReturnType<typeof import('../../run-stop-status').runStopStatus>
   backgroundStatus?: ReturnType<typeof import('../../background-work-status').backgroundWorkStatus>
   extensionUi?: BackgroundExtensionUi
@@ -71,17 +60,8 @@ type ComposerInputProps = Pick<ChatViewProps,
 
 export function ComposerInput({
   textareaRef,
-  composerMenu,
-  setComposerMenu,
   input,
   draftAttachments,
-  cwd,
-  recent,
-  onChooseFolder,
-  onUnbindProject = () => {},
-  onPickRecent,
-  onRemoveRecent,
-  renderLocationPicker,
   composerNotice,
   busy,
   traceHealth,
@@ -93,7 +73,6 @@ export function ComposerInput({
   onRemoveDraftAttachment,
   onRetryDetection,
   detectionRetrying,
-  showWorkdirPicker,
   sendBlockedReason,
   composerStatus,
   composerError,
@@ -135,23 +114,7 @@ export function ComposerInput({
             ))}
           </div>
         )}
-        {showWorkdirPicker && <div className="composer-context" role="group" aria-label="会话上下文">
-          {renderLocationPicker ? renderLocationPicker({
-            open: composerMenu === 'workdir',
-            onOpenChange: (open) => setComposerMenu(open ? 'workdir' : null)
-          }) : (
-            <WorkdirPicker
-              cwd={cwd}
-              recent={recent}
-              onChoose={onChooseFolder}
-              onUnbind={onUnbindProject}
-              onPick={onPickRecent}
-              onRemove={onRemoveRecent}
-              open={composerMenu === 'workdir'}
-              onOpenChange={(open) => setComposerMenu(open ? 'workdir' : null)}
-            />
-          )}
-        </div>}
+
         {composerNotice && (
           <Notice
             tone={composerNotice.tone === 'error' ? 'bad' : composerNotice.tone === 'blocked' ? 'warn' : 'info'}
@@ -210,6 +173,7 @@ export function ComposerInput({
             className="input"
             aria-label="描述任务"
             aria-describedby={composerStatus ? 'composer-status' : undefined}
+            placeholder={workspaceSetupActive ? undefined : '描述任务，输入 / 调用命令，或粘贴图片…'}
             value={input}
             disabled={workspaceSetupActive}
           onChange={(event) => {

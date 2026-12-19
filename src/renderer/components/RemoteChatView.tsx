@@ -140,7 +140,7 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           dispatchSurface({ type: 'open', kind: 'files' })
         }}
         onAnswerQuestion={answer}
-        onInput={(value) => onDraftInput(draftKey, value)}
+        onInput={(value) => { setSlashHidden(false); onDraftInput(draftKey, value) }}
         onChooseFolder={() => {}}
         onPickRecent={() => {}}
         onRemoveRecent={() => {}}
