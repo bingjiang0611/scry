@@ -24,14 +24,16 @@
   justify-content: flex-start;
   gap: 4px;
 }
-.workspace-context-strip { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.workspace-context-strip { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
 .workspace-context-strip button:not(:where(.btn, .icon-button, [role='tab'], .segmented > button)) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
   min-height: 26px;
-  max-width: 55%;
+  max-width: 240px;
+  flex: 0 1 auto;
+  overflow: hidden;
   padding: 4px 8px;
   border: 0;
   border-radius: var(--r-sm);
@@ -65,6 +67,7 @@
   font-size: var(--text-md);
 }
 .workspace-picker-label { padding: 4px 8px 8px; color: var(--muted); font-size: var(--text-sm); }
+.workspace-picker-section { padding-top: 8px; border-top: 1px solid var(--border); }
 .workspace-mode-choice,
 .workspace-choice {
   display: flex;

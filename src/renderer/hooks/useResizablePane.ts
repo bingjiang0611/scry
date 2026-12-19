@@ -22,6 +22,7 @@ export interface ResizablePaneState {
   max: number
   startResize: (event: ReactPointerEvent<HTMLElement>) => void
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
+  setWidth: (next: number) => void
   collapse: () => void
   restore: () => void
   setToMin: () => void
@@ -93,6 +94,17 @@ export function useResizablePane({
   useEffect(() => {
     writeStoredPane(id, { width, restoreWidth, collapsed })
   }, [id, width, restoreWidth, collapsed])
+
+  useEffect(() => {
+    setWidth(current => {
+      const clamped = clampPaneWidth(current, min, max)
+      return clamped === current ? current : clamped
+    })
+    setRestoreWidth(current => {
+      const clamped = clampPaneWidth(current, min, max)
+      return clamped === current ? current : clamped
+    })
+  }, [max, min])
 
   const setPaneWidth = useCallback(
     (next: number) => {
@@ -176,6 +188,7 @@ export function useResizablePane({
     max,
     startResize,
     onKeyDown,
+    setWidth: setPaneWidth,
     collapse,
     restore,
     setToMin: () => setPaneWidth(min),
