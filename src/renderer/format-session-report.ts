@@ -2,7 +2,7 @@ import { workspaceDiffCopy } from '@shared/constants/copy'
 import type { WorkspaceDiffResult } from '@shared/trace'
 import { basename, fmtKnownTokens, fmtTok } from './format-text'
 import { aggregateCalls, logicalCallEventsForTurn } from './format-calls'
-import { aggregateFiles, fileWriteCoverage } from './format-files'
+import { sessionFileEvidence } from './format-files'
 import { aggregateSegments } from './format-segments'
 import { analyzeBilling } from './format-billing'
 import type { Turn } from './format-types'
@@ -16,8 +16,7 @@ export function buildSessionReport(turns: Turn[], gitDiff?: WorkspaceDiffResult 
   const billing = analyzeBilling(turns)
   const all = turns.flatMap((t) => t.items)
   const calls = aggregateCalls(turns.flatMap((turn) => logicalCallEventsForTurn(turn.items, turn.userText)))
-  const { structured } = aggregateFiles(all)
-  const cov = fileWriteCoverage(all)
+  const { structured, coverage: cov } = sessionFileEvidence(all)
   const segs = aggregateSegments(all)
   const dangers = all.filter((e) => e.danger && e.stage !== 'tool_result')
   const toolErrors = all.filter((e) => e.stage === 'tool_result' && e.isError).length

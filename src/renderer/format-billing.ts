@@ -83,13 +83,22 @@ function hiddenSpendCommand(e: TraceEvent): boolean {
   return /\b(openai|anthropic|gemini|openrouter)\b|curl\s+https?:\/\/api\./i.test(cmd)
 }
 
-export function analyzeBilling(turns: Turn[]): BillingAnalysis {
-  const all = turns.flatMap((t) => t.items)
-  const results = turns.map(resultOf).filter((event): event is TraceEvent => event != null)
+export function summarizeBillingResults(results: TraceEvent[]) {
   const tokenAccountingModes = new Set(results.map(tokenCacheAccounting))
   const tokenFormulaLabel = tokenAccountingModes.size === 1 && tokenAccountingModes.has('input_includes_cache')
     ? '输入（含缓存）+输出'
     : '输入+输出+缓存'
+  const totalTokens = results.reduce((sum, event) => sum + resultTokenTotal(event), 0)
+  const knownTokenResultCount = results.filter(hasTokenUsage).length
+  const missingTokenResultCount = results.length - knownTokenResultCount
+  return { tokenFormulaLabel, totalTokens, knownTokenResultCount, missingTokenResultCount, resultTurns: results.length }
+}
+
+export function analyzeBilling(turns: Turn[]): BillingAnalysis {
+  const all = turns.flatMap((t) => t.items)
+  const results = turns.map(resultOf).filter((event): event is TraceEvent => event != null)
+  const summary = summarizeBillingResults(results)
+  const { totalTokens, knownTokenResultCount } = summary
 
   const allTurnRows: BillingTurnRow[] = turns.map((t, i) => {
     const r = resultOf(t)
@@ -133,9 +142,6 @@ export function analyzeBilling(turns: Turn[]): BillingAnalysis {
   const tokensOut = results.reduce((s, e) => s + (e.tokensOut ?? 0), 0)
   const cacheReadTokens = results.reduce((s, e) => s + (e.cacheReadTokens ?? 0), 0)
   const cacheCreationTokens = results.reduce((s, e) => s + (e.cacheCreationTokens ?? 0), 0)
-  const totalTokens = results.reduce((sum, event) => sum + resultTokenTotal(event), 0)
-  const knownTokenResultCount = results.filter(hasTokenUsage).length
-  const missingTokenResultCount = Math.max(0, results.length - knownTokenResultCount)
   const apiValues = results
     .map((event) => event.durationApiMs)
     .filter((duration): duration is number => duration != null)
@@ -309,16 +315,12 @@ export function analyzeBilling(turns: Turn[]): BillingAnalysis {
   return {
     sourceLabel: '本会话可验证 token',
     officialBillLabel: '仅看 token，不算金额',
-    tokenFormulaLabel,
-    totalTokens,
+    ...summary,
     tokensIn,
     tokensOut,
     cacheReadTokens,
     cacheCreationTokens,
     apiMs,
-    resultTurns: results.length,
-    knownTokenResultCount,
-    missingTokenResultCount,
     tokenCoveragePct: results.length > 0 ? Math.round((knownTokenResultCount / results.length) * 100) : 0,
     modelTokenCoveragePct: totalTokens > 0 ? Math.min(100, Math.round((modelTokens / totalTokens) * 100)) : knownTokenResultCount > 0 ? 100 : 0,
     workflowUnattributedTokens: totalTokens,

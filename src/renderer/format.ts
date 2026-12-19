@@ -1,7 +1,7 @@
 // renderer 共享的纯逻辑入口：会话视图类型、调用/文件/Hook/分段/用量投影与显示格式。
 // 无 React 依赖，给各组件复用。实现按职责分在同目录的 format-* / trace-batch 模块里，
 // 这里保持既有导入路径不变，不承载新逻辑。
-export { bashReadFiles } from './file-evidence'
+export { bashReadFiles } from '@shared/file-evidence'
 
 export type { McpStatus, Turn } from './format-types'
 
