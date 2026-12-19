@@ -165,6 +165,13 @@ const PATHS = {
       <path d="M15.5 4v16" />
     </>
   ),
+  sidebar: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M8.5 4v16" />
+    </>
+  ),
+  activity: <path d="M4 7h16M7.5 12h9M10.5 17h3" />,
   laptop: (
     <>
       <rect x="4" y="5.5" width="16" height="10.5" rx="1.5" />

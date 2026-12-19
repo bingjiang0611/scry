@@ -12,8 +12,10 @@ import { ComposerControls } from './ComposerControls'
 import { providerHasEnded, runStopStatus } from '../../run-stop-status'
 import { latestBackgroundWork } from '@shared/background-work'
 import { backgroundWorkStatus, pendingQuestionStatus } from '../../background-work-status'
-import { SLASH_COMMAND_COPY } from '../../constants/copy'
+import { RUN_STOP_COPY, SESSION_EMPTY_COPY, SLASH_COMMAND_COPY } from '../../constants/copy'
+import { CONVERSATION_COPY } from '../../constants/conversation-copy'
 import { workspaceCopy } from '../../constants/workspace-copy'
+import { RunElapsed } from './RunElapsed'
 import { filterSlashCommands, composerPromptHistory } from './composer-utils'
 import { modelPickerOptions } from '../model-picker-options'
 import { HOST_QUEUE_COPY } from '../../constants/host-queue-copy'
@@ -35,8 +37,8 @@ export function Composer({
   onSlashSel, onHideSlash, onSend, onStop, onPasteImages, onPasteClipboardImage, onRemoveDraftAttachment,
   onRemoveQueuedPrompt, onSelectAgent, onAddPiAgent, onRemovePiAgent, onRunModel, onRunEffort, onPermissionMode,
   onRescan, agentsScanning, agentsScanFailed, unavailableAgentIds, agentScopeLabel, renderLocationPicker, remoteHost, composerNotice = null, workspaceContext, workspaceSendLabel, workspaceSetup = null,
-  onOpenRunControls
-}: Omit<ChatViewProps, 'selectedId' | 'scrollRef' | 'onSelect' | 'onOpenDiff' | 'onForkTurn' | 'forkableRunIds' | 'onOpenFile' | 'onAnswerQuestion' | 'focusedTurnRunId' | 'scrollNavigation' | 'onTurnRef' | 'historyWindow'>) {
+  onOpenRunControls, centeredNewSession = false
+}: Omit<ChatViewProps, 'selectedId' | 'scrollRef' | 'onSelect' | 'onOpenDiff' | 'onForkTurn' | 'forkableRunIds' | 'onOpenFile' | 'onAnswerQuestion' | 'focusedTurnRunId' | 'scrollNavigation' | 'onTurnRef' | 'historyWindow'> & { centeredNewSession?: boolean }) {
   const remote = remoteHost != null
   const workspaceSetupActive = workspaceSetup != null
   const sessionOwnerLoading = sessionLoading || sessionCacheVisible
@@ -135,8 +137,25 @@ export function Composer({
     return () => document.removeEventListener('pointerdown', dismissOnOutsidePointer, true)
   }, [onHideSlash, slashOpen, textareaRef])
 
+  const isNewDraft = turns.length === 0 && !hasSelectedSession && !workspaceSetupActive && !busy && !submitting && !sessionEvidenceGap
+  const composerLayout = isNewDraft ? 'card' : 'pill'
+  const composerExpanded = composerLayout === 'pill' && (
+    input.includes('\n') ||
+    input.length > 36 ||
+    draftAttachments.length > 0 ||
+    editingHint !== null ||
+    composerNotice !== null ||
+    composerStatus !== null ||
+    restartContinue !== undefined ||
+    (hostQueue !== undefined && hostQueue.status === 'ready' && hostQueue.items.length > 0) ||
+    queuedPrompts.length > 0
+  )
+
   return (
-      <div className="composer runtime-composer" data-overlay-band="bottom">
+      <div className="composer runtime-composer" data-overlay-band="bottom" data-centered={centeredNewSession ? 'true' : undefined}>
+        {centeredNewSession && (
+          <h1 className="composer-new-heading">{SESSION_EMPTY_COPY.centeredHeading}</h1>
+        )}
         {showWorkdirPicker && (
           <div className="composer-context" role="group" aria-label="会话上下文">
             {renderLocationPicker ? renderLocationPicker({
@@ -154,9 +173,42 @@ export function Composer({
                 onOpenChange={(open) => setComposerMenu(open ? 'workdir' : null)}
               />
             )}
+            {workspaceContext}
           </div>
         )}
-        <div className="composer-shell evidence-composer-shell">
+        {busy && !workspaceSetupActive && (
+          <div className="run-status" role="status" aria-live="polite" data-stop-tone={stopStatus.tone} data-background-waiting={backgroundStatus?.waiting || undefined}>
+            <span className="run-status-left">
+              <i className="run-status-dot" aria-hidden="true" />
+              <b>{backgroundStatus?.label ?? stopStatus.label}</b>
+              <span className="run-status-hint">{backgroundStatus?.hint ?? stopStatus.hint}</span>
+              {extensionUi && (extensionUi.statuses.length > 0 || extensionUi.widgets.length > 0) &&
+                <span className="run-status-extension">
+                  {[...extensionUi.statuses.map((status) => status.text), ...extensionUi.widgets.flatMap((widget) => widget.lines)].join(' · ')}
+                </span>}
+            </span>
+            <span className="run-status-meta">
+              {traceHealth?.degraded && (
+                <span
+                  className="run-status-trace-degraded"
+                  title="实时视图为了保持界面可用而暂停镜像最新事件；本轮完整证据仍在 runState 与本机归档里，收口后会自动对齐"
+                >
+                  {CONVERSATION_COPY.traceDegraded(traceHealth.skippedEvents)}
+                </span>
+              )}
+              {!Number.isNaN(runStartedAt) && <RunElapsed startedAt={runStartedAt} />}
+              <button type="button" className="stop run-status-stop" onClick={onStop} disabled={stopStatus.providerSettled}
+                aria-busy={stopStatus.label === RUN_STOP_COPY.requesting.label}>
+                <Icon name="square" /> 停止本轮
+              </button>
+            </span>
+          </div>
+        )}
+        <div
+          className="composer-shell evidence-composer-shell"
+          data-composer-layout={composerLayout}
+          data-expanded={composerExpanded ? 'true' : undefined}
+        >
         {slashOpen && (
           <div className="slash-menu" ref={slashMenuRef}>
             <div className="slash-head">
@@ -200,15 +252,14 @@ export function Composer({
         <ComposerInput
           textareaRef={textareaRef}
           input={input} draftAttachments={draftAttachments}
-          composerNotice={composerNotice} busy={busy} traceHealth={traceHealth} onStop={onStop}
+          composerNotice={composerNotice}
           onCancelQueuedPromptEdit={onCancelQueuedRunEdit ?? onCancelQueuedPromptEdit} onInput={onInput}
           onPasteImages={onPasteImages} onPasteClipboardImage={onPasteClipboardImage}
           onRemoveDraftAttachment={onRemoveDraftAttachment} onRetryDetection={onRetryDetection}
           detectionRetrying={detectionRetrying}
           sendBlockedReason={sendBlockedReason} composerStatus={composerStatus} composerError={composerError}
           detectionIssue={detectionIssue} sessionLoading={sessionOwnerLoading}
-          stopStatus={stopStatus} backgroundStatus={backgroundStatus} extensionUi={extensionUi}
-          runStartedAt={runStartedAt} editingQueuedIndex={editingQueuedIndex} editingHint={editingHint}
+          editingQueuedIndex={editingQueuedIndex} editingHint={editingHint}
           resetPromptHistory={resetPromptHistory} onSend={onSend} slashOpen={slashOpen}
           slashMatches={slashMatches} slashSel={slashSel} promptHistory={promptHistory}
           historyNavigation={historyNavigation} promptHistoryRef={promptHistoryRef}
@@ -228,12 +279,16 @@ export function Composer({
           input={input} draftAttachments={draftAttachments} sendBlockedReason={sendBlockedReason}
           sendActionLabel={sendActionLabel} queueing={queueing} resetPromptHistory={resetPromptHistory}
           onSend={onSend} runControlCatalog={runControlCatalog}
-          compactPermission={!showWorkdirPicker}
+          compactPermission={!isNewDraft}
+          busy={busy && !workspaceSetupActive}
+          stopSettled={stopStatus.providerSettled}
+          stopRequesting={stopStatus.label === RUN_STOP_COPY.requesting.label}
+          onStop={onStop}
           textareaRef={textareaRef} onInput={onInput}
           onPasteImages={onPasteImages} onPasteClipboardImage={onPasteClipboardImage}
         />
         </div>
-        {workspaceContext}
+        {!showWorkdirPicker && workspaceContext}
         </div>
   )
 }

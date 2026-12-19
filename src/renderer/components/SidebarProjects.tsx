@@ -90,7 +90,7 @@ export function SidebarProjects({
         <div className="sb-divider" />
       </>
     )}
-    <div className="sb-section sb-project-section">{copy.projects}</div>
+    {pinned.length > 0 && <div className="sb-section sb-project-section">{copy.projects}</div>}
     {projectsError && <div data-projects-read-error="">
       <EmptyState size="card" title={copy.projectsReadFailedTitle} picture="alert" announcement="alert" className="sb-empty"
         actions={onRetryProjects ? [{ label: copy.retryProjects, onClick: onRetryProjects }] : undefined} />
@@ -105,6 +105,7 @@ export function SidebarProjects({
       if (group.kind === 'remote') return renderRemoteProject(group.project)
       const p = group.project
       const open = !collapsed.has(p.cwd)
+      const threadCount = p.conversations.length + p.sessions.length
       const active = p.cwd ? p.cwd === activeCwd : activeCwd == null
       const projectSelected = active && activeSessionId == null
       return (
@@ -118,9 +119,9 @@ export function SidebarProjects({
               data-project-path={p.cwd}
               onClick={() => toggle(p.cwd)}
             >
-              <Icon name="chevronRight" className={`sb-project-chevron motion-chevron ${open ? 'is-open' : ''}`} />
               <Icon name="folder" className="sb-project-folder" />
               <span className="pname">{p.name}</span>
+              {!open && threadCount > 0 && <span className="sb-proj-count">{threadCount}</span>}
               {p.pinnedAt && <Icon name="pin" className="sb-project-pin" />}
             </button>
             {p.cwd && onNewProjectChat && (

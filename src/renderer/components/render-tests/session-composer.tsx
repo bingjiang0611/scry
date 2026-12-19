@@ -364,4 +364,39 @@ it('编辑宿主队列时行内动作让位给取消编辑，并说明会自动�
     expect(blocked).toContain(QUEUE_COPY.editTitleDraft)
     expect(blocked).toContain(`aria-label="${HOST_QUEUE_COPY.editLabel(1)}"`)
   })
+
+  it('新建会话居中渲染双行卡，并把工作区上下文并入输入框上方同一行', () => {
+    const html = renderWelcome({
+      cwd: '/repo/scry',
+      workspaceContext: <div className="workspace-composer-context">工作区与分支</div>
+    })
+    expect(html).toContain('data-centered="true"')
+    expect(html).toContain('class="composer-new-heading">准备处理什么？</h1>')
+    expect(html).toContain('data-composer-layout="card"')
+    const contextIndex = html.indexOf('class="composer-context"')
+    const workspaceIndex = html.indexOf('class="workspace-composer-context"')
+    const shellIndex = html.indexOf('class="composer-shell evidence-composer-shell"')
+    expect(contextIndex).toBeGreaterThan(-1)
+    expect(workspaceIndex).toBeGreaterThan(contextIndex)
+    expect(workspaceIndex).toBeLessThan(shellIndex)
+  })
+
+  it('对话中底置渲染单行胶囊，多行自动展开，运行中空草稿切为停止按钮', () => {
+    const idlePill = renderWelcome({ turns: [turn], hasSelectedSession: true, input: '' })
+    expect(idlePill).not.toContain('data-centered="true"')
+    expect(idlePill).toContain('data-composer-layout="pill"')
+    expect(idlePill).not.toContain('data-expanded="true"')
+
+    const multiline = renderWelcome({ turns: [turn], hasSelectedSession: true, input: '第一行\n第二行' })
+    expect(multiline).toContain('data-composer-layout="pill"')
+    expect(multiline).toContain('data-expanded="true"')
+
+    const busyIdle = renderWelcome({ turns: [{ ...turn, done: false }], hasSelectedSession: true, busy: true, input: '' })
+    expect(busyIdle).toContain('class="send is-stop"')
+    expect(busyIdle).toContain('aria-label="停止本轮"')
+
+    const busyTyping = renderWelcome({ turns: [{ ...turn, done: false }], hasSelectedSession: true, busy: true, input: '排队消息' })
+    expect(busyTyping).not.toContain('class="send is-stop"')
+    expect(busyTyping).toContain('aria-label="加入队列"')
+  })
 })

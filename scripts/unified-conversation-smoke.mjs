@@ -147,9 +147,9 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
     await wait(() => evaluate(`Boolean(document.querySelector(${json(originalEntry)})?.querySelector('.sb-unread'))`),
       'unread logical conversation remains discoverable in the sidebar')
   }
-  await click('.sb-view-tabs [role="tab"][id$="-activity"]')
+  await click('.sb-activity-toggle')
   await wait(() => evaluate(`document.querySelector('.sb-activity [data-conversation-id="${id}"]')?.closest('[data-activity-group]')?.dataset.activityGroup === 'completed'`), 'real logical result appears in completed')
-  await click('.sb-view-tabs [role="tab"][id$="-projects"]')
+  await click('.sb-activity-toggle')
   assert.equal(readFileSync(join(fixture.workspace, 'remote-first.txt'), 'utf8'), 'remote-first.txt\n')
 
   const bPreview = await preview(evaluate, id, 'codex')
