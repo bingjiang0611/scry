@@ -98,11 +98,15 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
           })
         }
       }
-      setIntents((current) => [...current.filter((item) => item.intentId !== intent.intentId), intent])
-      if (shouldQueryUnknownIntent(intent)) {
-        const queried = await api.intentStatus(connectionId, intent.intentId)
-        if (submittedGeneration !== contextGeneration.current) return
-        setIntents((current) => current.map((item) => item.intentId === queried.intentId ? queried : item))
+      if (intent?.intentId && intent.context) {
+        setIntents((current) => [...current.filter((item) => item.intentId !== intent.intentId), intent])
+        if (shouldQueryUnknownIntent(intent)) {
+          const queried = await api.intentStatus(connectionId, intent.intentId)
+          if (submittedGeneration !== contextGeneration.current) return
+          if (queried?.intentId && queried.context) {
+            setIntents((current) => current.map((item) => item.intentId === queried.intentId ? queried : item))
+          }
+        }
       }
     } catch (reason) {
       if (isNewWorktree && !acknowledged) setPendingWorktree(null)
@@ -281,7 +285,7 @@ export function useRemoteChatExecution(foundation: FoundationState, presentation
       }
     : unknownIntent
       ? { tone: 'blocked' as const,
-          text: copy.unknownReceiptNotice(unknownIntent.context.cwd, unknownReceiptError ?? unknownIntent.failure),
+          text: copy.unknownReceiptNotice(unknownIntent.context?.cwd ?? context.cwd, unknownReceiptError ?? unknownIntent.failure),
           action: { label: resolvingIntentId === unknownIntent.intentId ? copy.unknownReceiptResolving : copy.unknownReceiptResolve,
             onClick: () => void resolveUnknown(unknownIntent), disabled: resolvingIntentId !== null } }
     : noticeError
