@@ -55,7 +55,7 @@ export async function exerciseLlmPerformanceSetup(contents, win, screenshot, nat
   const baselineListeners = await read(`JSON.parse(document.querySelector('#performance-fixture-state').textContent).dataListeners`)
   if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
     await click('.sb-workbench-toggle')
-    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
   }
   await click('.sb-navitem:nth-of-type(1)')
   await wait(`${page} != null`)

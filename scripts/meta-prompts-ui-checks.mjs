@@ -44,7 +44,7 @@ export async function exerciseMetaPrompts(contents, win, clipboard, screenshotPr
   const clickMetaPromptsNav = async () => {
     if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
       await click('.sb-workbench-toggle')
-      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
     }
     return clickNode(`Array.from(document.querySelectorAll('.sb-nav .sb-navitem')).find(node => node.textContent.trim() === 'Meta Prompts')`, 'Meta Prompts nav item')
   }
@@ -211,7 +211,7 @@ export async function exerciseMetaPromptsApp(cdp, evaluate) {
   const clickMetaPromptsNav = async () => {
     if (await evaluate(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
       await click('.sb-workbench-toggle')
-      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
     }
     return clickNode(`Array.from(document.querySelectorAll('.sb-nav .sb-navitem')).find(node => node.textContent.trim() === 'Meta Prompts')`, 'Meta Prompts nav item')
   }

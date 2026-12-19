@@ -37,7 +37,7 @@ export async function exerciseProductionPerformance(smokeContext) {
       if (toggle?.getAttribute('aria-expanded') === 'false') {
         toggle.click()
         const deadline = Date.now() + 5000
-        while (document.querySelector('.sb-workbench-drawer-inner')?.inert !== false) {
+        while (document.querySelector('.sb-workbench-drawer-inner')?.inert !== false || document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length > 0 || (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) < 24) {
           if (Date.now() > deadline) throw new Error('Workbench drawer did not expand')
           await new Promise(resolve => setTimeout(resolve, 16))
         }

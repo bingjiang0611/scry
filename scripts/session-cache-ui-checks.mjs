@@ -225,7 +225,7 @@ export async function exerciseSessionCache(contents) {
   await select('cache-b'); await pending('cache-b')
   if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
     await click('document.querySelector(".sb-workbench-toggle")')
-    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
   }
   await click('document.querySelector(".sb-navitem:not([title])")')
   await wait('document.querySelector(".analytics-page") != null')

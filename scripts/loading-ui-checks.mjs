@@ -241,7 +241,7 @@ export async function exerciseLoading(contents, win, pointerSource, screenshotPr
   const surfaces = []
   if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
     await click('.sb-workbench-toggle')
-    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
   }
   for (const [title, kind] of [['Skills','skills'],['MCP','mcp']]) {
     await read('window.loadingFixture.configure(400)')

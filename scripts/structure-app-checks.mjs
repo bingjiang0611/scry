@@ -27,7 +27,7 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
   const openWorkbench = async () => {
     if (await evaluate(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
       await click('.sb-workbench-toggle')
-      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
     }
   }
   const key = async (key, code = key) => {

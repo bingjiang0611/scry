@@ -33,7 +33,7 @@ export async function runSidebarActivity({ driver, options }) {
     check(await read('document.querySelectorAll(".sb-activity [data-remote-session=old-native]").length === 1'), 'Activity duplicated a remote session')
     check(await read('document.querySelector(".sb-activity [data-activity-group=working] .sb-host-tag")?.textContent === "Fixture desktop"'), 'Activity lost the owning host')
     check(!await read('document.querySelector(".sb-activity .sb-proj-head")'), 'Activity inserted project headers into the flat session list')
-    await click('.sb-search-toggle')
+    await openSearch()
     await click('.sb-search input'); await insert('Fixture desktop')
     await wait('document.querySelector(".sb-activity [data-remote-session=old-native]") != null', 'activity searches remote host labels')
     await read('document.querySelector(".sb-search input").select()'); await key('Backspace')

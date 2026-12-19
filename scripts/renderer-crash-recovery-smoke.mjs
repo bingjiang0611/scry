@@ -95,12 +95,12 @@ async function exercise(window, dialog, workspace, nativeHelper) {
   // 崩溃前先建立一个“上一棵树停在哪里”的事实：侧栏在动态 tab，工作区已绑定。
   // 这两项恰好是重载最容易丢的本地状态。
   await withTimeout(contents.executeJavaScript(`(() => {
-    const tab = [...document.querySelectorAll('[role="tab"]')].find(node => node.id.endsWith('-activity'))
-    if (!tab) throw new Error('sidebar activity tab not found')
+    const tab = document.querySelector('.sb-activity-toggle')
+    if (!tab) throw new Error('sidebar activity toggle not found')
     tab.click()
     return true
   })()`), 'click sidebar activity tab')
-  const activityTabSelected = `() => [...document.querySelectorAll('[role="tab"]')].some(node => node.id.endsWith('-activity') && node.getAttribute('aria-selected') === 'true')`
+  const activityTabSelected = `() => document.querySelector('.sb-activity-toggle')?.getAttribute('aria-pressed') === 'true'`
   await waitFor(activityTabSelected, 'sidebar activity tab selected before crash')
   await withTimeout(contents.executeJavaScript(`localStorage.setItem('scry.session-selection.v1', ${JSON.stringify(JSON.stringify({ cwd: workspace, sessionId: null, providerId: 'claude' }))})`), 'seed stored selection')
 

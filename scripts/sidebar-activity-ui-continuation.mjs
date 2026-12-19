@@ -264,6 +264,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   await wait(`document.querySelector('.sb-activity-limit')?.textContent.includes('31')`)
   check(await read(`document.querySelectorAll('.sb-activity-item').length === 41`), 'History DOM is not bounded')
   await click('.sb-search-toggle')
+  await wait(`document.querySelector('.sb-search-drawer')?.dataset.open === 'true' && document.querySelector('.sb-search input')?.getBoundingClientRect().height >= 20 && document.querySelector('.sb-search-drawer').getAnimations({ subtree: true }).length === 0`)
   await click('.sb-search input')
   await wait(`document.activeElement === document.querySelector('.sb-search input')`)
   await contents.insertText('历史记录 69')

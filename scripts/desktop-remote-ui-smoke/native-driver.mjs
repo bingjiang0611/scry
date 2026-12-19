@@ -41,13 +41,13 @@ export function createNativeDriver(contents, pointer, capture) {
   const openWorkbench = async () => {
     if (await read('document.querySelector(".sb-workbench-toggle")?.getAttribute("aria-expanded") === "false"')) {
       await click('.sb-workbench-toggle')
-      await wait('document.querySelector(".sb-workbench-drawer-inner")?.inert === false', 'workbench drawer expanded')
+      await wait('document.querySelector(".sb-workbench-drawer-inner")?.inert === false && document.querySelector(".sb-workbench-drawer").getAnimations({ subtree: true }).length === 0 && (document.querySelector(".sb-nav .sb-navitem")?.getBoundingClientRect().height ?? 0) >= 24', 'workbench drawer expanded')
     }
   }
   const openSearch = async () => {
     if (await read('document.querySelector(".sb-search-toggle")?.getAttribute("aria-pressed") !== "true"')) {
       await click('.sb-search-toggle')
-      await wait('document.querySelector(".sb-search-toggle")?.getAttribute("aria-pressed") === "true"', 'search drawer expanded')
+      await wait('document.querySelector(".sb-search-toggle")?.getAttribute("aria-pressed") === "true" && document.querySelector(".sb-search input")?.getBoundingClientRect().height >= 20 && document.querySelector(".sb-search-drawer").getAnimations({ subtree: true }).length === 0', 'search drawer expanded')
     }
   }
   return { contents, capture, check, read, wait, pointFor, send, click, key, insert, pasteImage, formEnter, fixture, bodyText, openWorkbench, openSearch,
