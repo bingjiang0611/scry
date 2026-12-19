@@ -109,8 +109,8 @@ export function ComposerControls({
   textareaRef
 }: ComposerControlsProps) {
   const hasDraft = Boolean(input.trim() || draftAttachments.length > 0)
-  const showStopOnly = Boolean(busy && !hasDraft && onStop)
-  const showInlineStop = Boolean(busy && hasDraft && onStop)
+  const showStopOnly = Boolean(busy && !sessionLoading && !hasDraft && onStop)
+  const showInlineStop = Boolean(busy && !sessionLoading && hasDraft && onStop)
   const plusOpen = composerMenu === 'plus'
   const plusRef = useRef<HTMLDivElement>(null)
   const plusTriggerRef = useRef<HTMLButtonElement>(null)

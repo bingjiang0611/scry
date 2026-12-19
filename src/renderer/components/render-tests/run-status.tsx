@@ -143,6 +143,18 @@ describe('ChatView 运行状态条（busy 时显式状态，不藏 placeholder �
     expect(html).toContain('本机归档')
   })
 
+  it('会话历史核对期间即使存在运行态也不解锁停止按钮', () => {
+    const html = renderWelcome({
+      turns: [runningTurn],
+      busy: true,
+      sessionCacheVisible: true,
+      input: ''
+    })
+    expect(html).not.toContain('class="send is-stop')
+    expect(html).toContain('class="send is-queue" disabled=""')
+    expect(html).toContain('会话历史读取完成后才能发送')
+  })
+
   it('实时视图健康时不显示降级标注', () => {
     const html = renderWelcome({
       turns: [runningTurn],

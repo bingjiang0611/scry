@@ -95,6 +95,7 @@ async function exercise(contents, screenshot) {
       from: last?.from, to: last?.to, duration: last?.duration,
       width: rect.width, height: rect.height,
       state: popover.dataset.state,
+      centered: document.querySelector('.runtime-composer')?.dataset.centered === 'true',
       origin: getComputedStyle(popover).transformOrigin
     };
   })()`)
@@ -104,7 +105,8 @@ async function exercise(contents, screenshot) {
   if (morphology.duration !== 200) throw new Error('Popover morph duration drifted: ' + JSON.stringify(morphology))
   if (morphology.state !== 'enter') throw new Error('Open popover is missing its entry state: ' + JSON.stringify(morphology))
   const [originX, originY] = morphology.origin.split(' ').map(parseFloat)
-  if (Math.abs(originX - morphology.width) > 1 || Math.abs(originY - morphology.height) > 1) throw new Error('Popover does not grow from the trigger corner: ' + JSON.stringify(morphology))
+  const expectedOriginY = morphology.centered ? 0 : morphology.height
+  if (Math.abs(originX - morphology.width) > 1 || Math.abs(originY - expectedOriginY) > 1) throw new Error('Popover does not grow from the trigger corner: ' + JSON.stringify(morphology))
   await read('window.__restoreAnimate()')
   // Synthetic composing events check the guard; native OS IME candidate UI is not simulated.
   await check(`(() => {
