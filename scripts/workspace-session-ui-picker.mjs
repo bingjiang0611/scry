@@ -13,7 +13,7 @@ export async function assertPickerAnchored(evaluate) {
     const strip = document.querySelector('.workspace-context-strip').getBoundingClientRect()
     return { top: picker.top, bottom: picker.bottom, width: picker.width, left: picker.left, right: picker.right,
       menu: expanded.dataset.workspaceMenu, anchorLeft: anchor.left, anchorRight: anchor.right,
-      bandTop: band.top, viewport: innerWidth, stripHeight: strip.height, shellBottom: shell.bottom, stripTop: strip.top,
+      bandTop: band.top, viewport: innerWidth, stripHeight: strip.height, shellTop: shell.top, stripBottom: strip.bottom,
       modal: Boolean(document.querySelector('.workspace-picker[aria-modal="true"], .workspace-apply, .workspace-picker-layer')),
       extraCopy: document.querySelectorAll('.workspace-composer-context > p, .workspace-context-recovery').length }
   })()`)
@@ -24,7 +24,7 @@ export async function assertPickerAnchored(evaluate) {
   const expectedLeft = Math.min(Math.max(edge, 16), Math.max(16, geometry.viewport - 16 - geometry.width))
   assert.ok(Math.abs(geometry.left - expectedLeft) < 2, JSON.stringify(geometry))
   assert.ok(geometry.left >= 16 && geometry.right <= geometry.viewport - 16)
-  assert.ok(geometry.stripHeight <= 32 && geometry.stripTop >= geometry.shellBottom)
+  assert.ok(geometry.stripHeight <= 32 && geometry.stripBottom <= geometry.shellTop, JSON.stringify(geometry))
   assert.equal(geometry.modal, false)
   assert.equal(geometry.extraCopy, 0, 'ordinary selection is a compact strip, not a preparation dashboard')
 }

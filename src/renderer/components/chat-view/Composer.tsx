@@ -152,10 +152,11 @@ export function Composer({
   )
 
   return (
+      <>
+      {centeredNewSession && (
+        <h1 className="composer-new-heading">{SESSION_EMPTY_COPY.centeredHeading}</h1>
+      )}
       <div className="composer runtime-composer" data-overlay-band="bottom" data-centered={centeredNewSession ? 'true' : undefined}>
-        {centeredNewSession && (
-          <h1 className="composer-new-heading">{SESSION_EMPTY_COPY.centeredHeading}</h1>
-        )}
         {showWorkdirPicker && (
           <div className="composer-context" role="group" aria-label="会话上下文">
             {renderLocationPicker ? renderLocationPicker({
@@ -290,5 +291,6 @@ export function Composer({
         </div>
         {!showWorkdirPicker && workspaceContext}
         </div>
+      </>
   )
 }

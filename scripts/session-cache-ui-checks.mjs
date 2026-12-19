@@ -223,6 +223,10 @@ export async function exerciseSessionCache(contents) {
   contents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' })
   await wait(`document.querySelector('textarea').value === ''`)
   await select('cache-b'); await pending('cache-b')
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click('document.querySelector(".sb-workbench-toggle")')
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+  }
   await click('document.querySelector(".sb-navitem:not([title])")')
   await wait('document.querySelector(".analytics-page") != null')
   await control('resolve-b')

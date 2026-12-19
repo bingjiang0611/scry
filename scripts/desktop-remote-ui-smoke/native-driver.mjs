@@ -38,7 +38,19 @@ export function createNativeDriver(contents, pointer, capture) {
   }
   const fixture = () => read('window.desktopRemoteFixture')
   const bodyText = () => read('document.body.textContent')
-  return { contents, capture, check, read, wait, pointFor, send, click, key, insert, pasteImage, formEnter, fixture, bodyText,
+  const openWorkbench = async () => {
+    if (await read('document.querySelector(".sb-workbench-toggle")?.getAttribute("aria-expanded") === "false"')) {
+      await click('.sb-workbench-toggle')
+      await wait('document.querySelector(".sb-workbench-drawer-inner")?.inert === false', 'workbench drawer expanded')
+    }
+  }
+  const openSearch = async () => {
+    if (await read('document.querySelector(".sb-search-toggle")?.getAttribute("aria-pressed") !== "true"')) {
+      await click('.sb-search-toggle')
+      await wait('document.querySelector(".sb-search-toggle")?.getAttribute("aria-pressed") === "true"', 'search drawer expanded')
+    }
+  }
+  return { contents, capture, check, read, wait, pointFor, send, click, key, insert, pasteImage, formEnter, fixture, bodyText, openWorkbench, openSearch,
     remoteShown: 'document.querySelector(".execution-location.is-remote") != null',
     sendDisabled: 'document.querySelector(".runtime-composer button.send").disabled',
     composerValue: 'document.querySelector(\'textarea[aria-label="描述任务"]\').value' }

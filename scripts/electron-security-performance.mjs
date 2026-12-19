@@ -32,7 +32,17 @@ export async function exerciseProductionPerformance(smokeContext) {
       if ((await window.scry.llmPerformanceSummary()).sessions.length !== 2) throw new Error('Focus removed background runs')
       return { runIds: [first.runId, second.runId], running: sampled.sessions.length }
     })()`)
-    const point = await evaluate(`(() => {
+    const point = await evaluate(`(async () => {
+      const toggle = document.querySelector('.sb-workbench-toggle')
+      if (toggle?.getAttribute('aria-expanded') === 'false') {
+        toggle.click()
+        const deadline = Date.now() + 5000
+        while (document.querySelector('.sb-workbench-drawer-inner')?.inert !== false) {
+          if (Date.now() > deadline) throw new Error('Workbench drawer did not expand')
+          await new Promise(resolve => setTimeout(resolve, 16))
+        }
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      }
       const node = document.querySelector('.sb-navitem:nth-of-type(1)')
       if (!node) throw new Error('Production analytics entry missing')
       node.focus()

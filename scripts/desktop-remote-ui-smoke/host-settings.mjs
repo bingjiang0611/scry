@@ -1,5 +1,5 @@
 export async function runHostSettings({ driver, localBefore, submissionsBefore }) {
-  const { read, wait, check, click, key, insert, capture, fixture, remoteShown, formEnter, contents } = driver
+  const { read, wait, check, click, key, insert, capture, fixture, remoteShown, formEnter, contents, openWorkbench } = driver
   await click('.sb-new')
   // The old session also has a location button. Wait for the new draft before
   // measuring it, or the transition can move the target before native input.
@@ -14,6 +14,7 @@ export async function runHostSettings({ driver, localBefore, submissionsBefore }
   check((await fixture()).localStarts === 0, 'New-session selection started an unrequested local model')
 
   // 连接与设备都在侧栏「机器」页（P8 §2）。
+  await openWorkbench()
   await click('.sb-navitem', '机器')
   await wait('document.querySelector(".machines-page") != null && document.querySelector(".remote-pairing")?.textContent.includes("Fixture iPhone")', 'inbound device grant on the machines page')
   check(await read('document.querySelector(".remote-connections-settings").textContent.includes("Fixture desktop")'), 'Remote settings omitted saved host')

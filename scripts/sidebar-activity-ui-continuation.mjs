@@ -134,9 +134,9 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   await read('window.activityFixture.setUnread(true)')
   await wait(`window.activityRow.classList.contains('unread')`)
   check(await read(`window.activityRow.offsetHeight === 56`), 'Unread completed row did not return to the 56px two-line shape')
-  await click('#activity-sidebar-view-projects')
+  await click('.sb-activity-toggle')
   await wait(`!document.querySelector('.sb-activity')`)
-  await click('#activity-sidebar-view-activity')
+  await click('.sb-activity-toggle')
   await wait(`${group} === 'completed' && document.querySelector(${JSON.stringify(row)}).classList.contains('unread')`)
   await read(`window.activityRow = document.querySelector(${JSON.stringify(row)})`)
   await wait(`${layoutAnimations}.length === 0`)
@@ -241,9 +241,9 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
     if (screenshotPrefix) require('node:fs').writeFileSync(`${screenshotPrefix}-working-${theme}.png`, (await contents.capturePage({ x: 0, y: 0, width: 280, height: 650 })).toPNG())
   }
   await read(`document.querySelector('#sidebar-paint-fence')?.remove()`)
-  await click('#activity-sidebar-view-projects')
+  await click('.sb-activity-toggle')
   await wait(`document.querySelector('.sb-list').textContent.includes('未核实的历史')`)
-  await click('#activity-sidebar-view-activity')
+  await click('.sb-activity-toggle')
   await wait(`${group} === 'working'`)
   // Forty completed rows must not disable the existing cross-group FLIP.
   await read("window.activityFixture.setPhase('completed'); window.activityFixture.setBulk(true)")

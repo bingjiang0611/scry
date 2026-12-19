@@ -127,8 +127,8 @@ export async function exerciseSidebarActivity(contents, screenshotPrefix) {
   const row = `.sb-activity .sb-sess[data-provider="pi"]`
   const group = `document.querySelector(${JSON.stringify(row)})?.closest('[data-activity-group]')?.dataset.activityGroup`
   const layoutAnimations = `document.querySelector('.sb-activity').getAnimations({ subtree: true }).filter(animation => animation.effect.target.hasAttribute('data-motion-key'))`
-  await wait('window.activityFixture && document.querySelector("[role=tab]")')
-  check(await read(`document.querySelector('[role="tab"][aria-selected="true"]').textContent === '项目'`), 'Original project view is not the default')
+  await wait('window.activityFixture && document.querySelector(".sb-activity-toggle")')
+  check(await read(`document.querySelector('.sb-activity-toggle').getAttribute('aria-pressed') === 'false' && document.querySelector('.sb-list-heading')?.textContent === '项目'`), 'Original project view is not the default')
   check(await read(`document.querySelector('.sb-search input').placeholder === '搜索会话或项目'`), 'Search placeholder was not refined')
   check(await read(`(() => {
     const live = document.querySelector('.sb-sess-row[data-live="true"] .sb-sess');
@@ -143,11 +143,8 @@ export async function exerciseSidebarActivity(contents, screenshotPrefix) {
     const style = getComputedStyle(document.querySelector('.sb-sess .sb-sesstext'));
     return { family: style.fontFamily, size: style.fontSize, weight: style.fontWeight };
   })()`)
-  await click('#activity-sidebar-view-projects')
-  await wait(`document.activeElement?.id === 'activity-sidebar-view-projects'`)
-  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Right' })
-  contents.sendInputEvent({ type: 'keyUp', keyCode: 'Right' })
-  await wait(`document.activeElement?.id === 'activity-sidebar-view-activity' && ${group} === 'working'`)
+  await click('.sb-activity-toggle')
+  await wait(`document.querySelector('.sb-activity-toggle')?.getAttribute('aria-pressed') === 'true' && ${group} === 'working'`)
   check(projectTypography.size === '13px' && projectTypography.weight === '400', 'Project titles do not use the refined type scale')
   const activityTypography = await read(`(() => {
     const style = getComputedStyle(document.querySelector(${JSON.stringify(row)}).querySelector('.sb-sesstext'));

@@ -239,6 +239,10 @@ export async function exerciseLoading(contents, win, pointerSource, screenshotPr
   }
   // Other read surfaces use the same primitive; controls/evidence stay synchronous.
   const surfaces = []
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click('.sb-workbench-toggle')
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+  }
   for (const [title, kind] of [['Skills','skills'],['MCP','mcp']]) {
     await read('window.loadingFixture.configure(400)')
     await click(`.sb-navitem[title=${JSON.stringify(title)}]`)

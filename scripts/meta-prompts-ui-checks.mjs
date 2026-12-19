@@ -41,7 +41,13 @@ export async function exerciseMetaPrompts(contents, win, clipboard, screenshotPr
     contents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 })
   }
   const click = selector => clickNode(`document.querySelector(${JSON.stringify(selector)})`, selector)
-  const clickMetaPromptsNav = () => clickNode(`Array.from(document.querySelectorAll('.sb-nav .sb-navitem')).find(node => node.textContent.trim() === 'Meta Prompts')`, 'Meta Prompts nav item')
+  const clickMetaPromptsNav = async () => {
+    if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+      await click('.sb-workbench-toggle')
+      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+    }
+    return clickNode(`Array.from(document.querySelectorAll('.sb-nav .sb-navitem')).find(node => node.textContent.trim() === 'Meta Prompts')`, 'Meta Prompts nav item')
+  }
   const type = async (selector, text) => {
     await click(selector)
     const field = `document.querySelector(${JSON.stringify(selector)})`
@@ -202,7 +208,13 @@ export async function exerciseMetaPromptsApp(cdp, evaluate) {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
   }
   const click = selector => clickNode(`document.querySelector(${JSON.stringify(selector)})`, selector)
-  const clickMetaPromptsNav = () => clickNode(`Array.from(document.querySelectorAll('.sb-nav .sb-navitem')).find(node => node.textContent.trim() === 'Meta Prompts')`, 'Meta Prompts nav item')
+  const clickMetaPromptsNav = async () => {
+    if (await evaluate(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+      await click('.sb-workbench-toggle')
+      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+    }
+    return clickNode(`Array.from(document.querySelectorAll('.sb-nav .sb-navitem')).find(node => node.textContent.trim() === 'Meta Prompts')`, 'Meta Prompts nav item')
+  }
   const body = '完整 App 回归：保留草稿，不发送。\n\n纯文本提示词。'
   const draft = '原有草稿'
   await wait(`document.querySelector('textarea[aria-label="描述任务"]') && Array.from(document.querySelectorAll('.sb-navitem')).some(node => node.textContent.includes('Meta Prompts'))`)

@@ -163,6 +163,10 @@ export async function exerciseOverlays(contents) {
   const baseline = await read(layout)
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click(css('.sb-workbench-toggle'))
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+  }
   await click(css('.sb-nav .sb-navitem'))
   await wait(`document.getAnimations().some(animation => animation.id === 'scry-structure' && animation.currentTime < 100) && ${css('#probe-both')}?.closest('.main-content') != null`)
   await click(css('#probe-both'))

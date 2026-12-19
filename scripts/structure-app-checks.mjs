@@ -24,6 +24,12 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
   }
+  const openWorkbench = async () => {
+    if (await evaluate(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+      await click('.sb-workbench-toggle')
+      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false`)
+    }
+  }
   const key = async (key, code = key) => {
     await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: key === 'Enter' ? 13 : 27 })
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: key === 'Enter' ? 13 : 27 })
@@ -58,6 +64,7 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
     await capture(`${theme}-settings`)
     closeTimes.push({ theme, modal: 'settings', ...await verifyNativeModalExit(cdp, evaluate, '.settings-modal', '.sb-settings') })
     // 分析是页面而不是弹窗：走视图切换，检查页面过渡和侧栏入口状态。
+    await openWorkbench()
     await click('.sb-navitem:nth-of-type(1)')
     await wait(`document.querySelector('.analytics-page') != null`)
     check(await evaluate(`document.querySelector('.sb-navitem:nth-of-type(1)').getAttribute('aria-current') === 'page'`), 'Analytics page is not marked current')
@@ -158,6 +165,7 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await pointFor('.sb-settings') })
     await wait(`document.querySelector('.session-hover-card') == null`)
     await capture(`${theme}-chat`)
+    await openWorkbench()
     await click('.sb-nav .sb-navitem:first-child')
     await wait(`${page}?.effect.getTiming().duration === 400`)
     await idle()

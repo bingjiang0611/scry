@@ -1,5 +1,5 @@
 export async function runStructure({ driver }) {
-  const { contents, read, wait, check, send, click, insert, capture, remoteShown } = driver
+  const { contents, read, wait, check, send, click, insert, capture, remoteShown, openWorkbench } = driver
     const remotePanel = '#remote-right-surface-pane'
     let accept = false
     const dialogs = []
@@ -27,6 +27,7 @@ export async function runStructure({ driver }) {
         await click(remotePanel + ' textarea'); await insert(' unsaved remote edit')
         await wait('document.querySelector("#remote-right-surface-pane .workspace-editorbar .primary")?.disabled === false', 'dirty remote file')
         await read('Promise.allSettled(document.getAnimations().filter(a => a.id === "scry-structure" || a.id === "scry-pane").map(a => a.finished)).then(() => true)')
+        await openWorkbench()
         const before = await read('window.structureEntries.length')
         const count = dialogs.length
         accept = false
