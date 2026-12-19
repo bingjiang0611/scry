@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "renderer-isolation-ipc",
+      "question": "Renderer 是否仍保持隔离，并且新增 IPC 的参数和访问范围均由 main 校验，无法执行任意命令或访问任意路径、URL？",
+      "paths": [
+        "src/preload/**",
+        "src/main/**"
+      ],
+      "diff_regex": "contextIsolation|nodeIntegration|webPreferences|contextBridge\\.exposeInMainWorld|ipcMain\\.handle|shell\\.openExternal|sandbox\\s*:\\s*false",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#绝不妥协的事情"
+    },
+    {
+      "id": "repository-execution-trust",
+      "question": "首次执行或指纹变化时，是否仍独立校验规范化工作目录和执行内容指纹，并在校验失败时拒绝执行？",
+      "paths": [
+        "src/main/**",
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "trustGate|[Ff]ingerprint|canonical(?:Cwd|.*cwd)|full_access|SCRY_COMMIT_HOOK_TRUST",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#已确认的权限策略（改动须维护者同意）"
+    },
+    {
+      "id": "run-control-authority",
+      "question": "跨会话重启是否先验证调用链的停止权限，并在实际停止后准确返回重启结果？",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "requestRunStop|startsChainThatReaches|canStop\\s*[:(]|stopped_and_queued|sendSessionMessage|steerSupported",
+      "severity_hint": "important",
+      "incident_ref": "docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动"
+    },
+    {
+      "id": "authority-registration-and-recovery",
+      "question": "并发初始化和启动恢复是否保持幂等，避免重复注册消息组或为同一次运行创建重复会话？",
+      "paths": [
+        "src/daemon/**",
+        "src/host-runtime/**"
+      ],
+      "diff_regex": "registerSessionMessagingGroups|sessionGroupsWait|sessionGroupsReady|sameAppRunSession|withdrawRunSessionShadows|runAuthorityStartupSequence",
+      "severity_hint": "important",
+      "incident_ref": "CONTRIBUTING.md#验证证据"
+    },
+    {
+      "id": "evidence-projection-fidelity",
+      "question": "快照和增量投递是否保留原始事件类别及证据精度，避免将思考内容当作正文或将缺失信息当作精确值？",
+      "paths": [
+        "src/main/**",
+        "src/daemon/**",
+        "src/shared/**"
+      ],
+      "diff_regex": "planDelivery\\s*\\(|appendedText\\s*\\(|AppendedGrowth|growthEvent\\s*\\(|stage\\s*:\\s*['\"](?:thinking|text_delta)['\"]|['\"](?:estimated|inferred|unavailable)['\"]\\s*as const",
+      "severity_hint": "important",
+      "incident_ref": "docs/agent/change-checklists.md#trace--usage--evidence-改动"
+    },
+    {
+      "id": "platform-distribution-boundaries",
+      "question": "平台启动与打包改动是否正确区分服务启动中和空闲状态，并保留沙箱、原生模块解包及生产凭据保护？",
+      "paths": [
+        "src/main/**",
+        "src/daemon/**",
+        "scripts/**"
+      ],
+      "diff_regex": "--no-sandbox|disableHardwareAcceleration\\s*\\(|asarUnpack|SCRY_DAEMON_CREDENTIAL_PLAINTEXT|parseLaunchctlPrint|isLaunchdStartingState|parseSystemdShowProperties",
+      "severity_hint": "important",
+      "incident_ref": "AGENTS.md#补充安全边界"
+    },
+    {
+      "id": "governance-contract-drift",
+      "question": "治理改动是否保持指令与实际门禁一致，且权限扩大、豁免变更或验证弱化均有明确的维护者决定？",
+      "paths": [
+        ".agents/**",
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".github/**",
+        ".githooks/**"
+      ],
+      "diff_regex": "pull_request_target|permissions\\s*:|contents\\s*:\\s*write|id-token\\s*:\\s*write|TRIAGE_EXEMPTIONS|unit-coverage|full_access|contextIsolation|SCRY_COMMIT_HOOK_TRUST",
+      "severity_hint": "important",
+      "incident_ref": "CONTRIBUTING.md#必须由维护者决定的边界"
+    }
+  ]
+}

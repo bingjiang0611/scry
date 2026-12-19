@@ -79,3 +79,14 @@ Scry **不是安全沙箱**：它能做授权、指纹校验、观测和治理�
 ## 代码风格
 
 修改代码前加载 [代码合同](../docs/agent/change-checklists.md#代码合同)。本次明确请求覆盖一般流程与偏好；仅当冲突会引入未授权的数据损失、外部写入、费用或权限变化时，说明影响并询问缺少的决定。
+
+<!-- review-kit:pre-commit-self-review -->
+## 提交前自审与 PR 审查跟进
+
+即使未触发 `review-kit` skill，每次改代码、提交与开 PR 也必须直接按以下闭环执行：
+
+1. **改完先验证再自审**：先跑本仓本地验证（typecheck / 相关单测），失败先修；通过后提交前必须先用 review-kit 自审（直接运行 `review-kit auto --repo . --source agent`，`important` 问题必须处理后再提交或推送）。
+2. **开 PR / 推新提交后轮询等评论**：开 PR 或往 PR 推送新提交后，按 review-kit 的“跟进 PR 审查”一步等 review-kit 的审查评论，处理每条发现并在 PR 回复标注（非 Draft PR 直接运行 `review-kit wait-pr --repo .`；若本机无 `review-kit` 则按 `.agents/skills/review-kit/SKILL.md` 用 `gh pr view` 轮询，最多等 15 分钟；超时未出如实汇报，不得当作审过）。
+3. **核实修复并回填标注**：收到发现后逐条回代码核实；成立的修复（重跑第 1 步本地验证与 `review-kit auto` 后推到同一 PR 分支），不成立的写清代码依据；处理完在 PR 回复 `<!-- review-kit:labels commit=<完整SHA> -->` 标注每条发现去向（`fixed` / `wrong` / `intentional` / `harmless` / `harmful`，除 `fixed` 外必须写理由）。
+4. **最多循环 3 轮**：推修复提交会触发新一轮审查，回到第 2 步继续等；修复 → 推送 → 等评论最多循环 3 轮，第 3 轮后仍有 `important` 停下来向用户汇报，不再继续循环。
+<!-- /review-kit:pre-commit-self-review -->
