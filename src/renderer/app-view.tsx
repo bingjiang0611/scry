@@ -286,7 +286,7 @@ export function useAppView(context: AppViewContext) {
     if (view === 'meta-prompts' || !changeView('meta-prompts')) return
     closeOverlays()
   }
-  const returnFromMetaPrompts = (): void => {
+  const returnToMainView = (): void => {
     changeView(metaPromptTarget.current.view)
     focusComposerUnlessFocusMoved(taRef, document.activeElement)
   }
@@ -297,7 +297,7 @@ export function useAppView(context: AppViewContext) {
     }), releaseDraft))
     setComposerError(null)
     setSlashHidden(true)
-    returnFromMetaPrompts()
+    returnToMainView()
   }
   const diffOpener = useRef<HTMLElement | null>(null)
   const openDiff = useCallback((selection: DiffReviewSelection): void => {
@@ -389,7 +389,7 @@ export function useAppView(context: AppViewContext) {
     renderLocationPicker,
     metaPromptTarget,
     openMetaPrompts,
-    returnFromMetaPrompts,
+    returnToMainView,
     insertMetaPrompt,
     openTurnDiffReview,
     diffInspector,

@@ -1,4 +1,4 @@
-// 48 个图标共用一套 keyline：24 网格、live area 2..22、闭合箱体 3..21 圆角 r2、圆 r9、stroke 1.5。
+// 图标共用一套 keyline：24 网格、live area 2..22、闭合箱体 3..21 圆角 r2、圆 r9、stroke 1.5。
 // icon-geometry.test.ts 校验坐标不越界、只有 square 实心、每个图标都在 24 网格上；改形状前先读那份测试。
 const PATHS = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -116,6 +116,7 @@ const PATHS = {
     </>
   ),
   arrowUp: <path d="M12 19V5m-7 7 7-7 7 7" />,
+  arrowLeft: <path d="M19 12H5m7-7-7 7 7 7" />,
   settings: (
     <>
       <path d="M3.5 7.5h8.5M17 7.5h3.5M3.5 16.5h3.5M12 16.5h8.5" />

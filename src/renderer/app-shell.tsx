@@ -11,6 +11,7 @@ import { PaneSplitter } from './components/PaneSplitter'
 import { SessionChatView } from './components/ChatView'
 import { MetaPromptsView } from './components/MetaPromptsView'
 import { ViewChrome } from './components/ViewChrome'
+import { AuxViewTopbar } from './components/AuxViewTopbar'
 import { OverviewPanel } from './components/OverviewPanel'
 import { AppShellModals } from './components/AppShellModals'
 import { BackgroundServiceNoticeStrip } from './components/BackgroundServiceNoticeStrip'
@@ -54,7 +55,7 @@ export function AppShell(props: AppShellProps) {
     setConversationProjection, pickConversation, desktopConnections, remoteTarget, remoteQueueStore,
     setRemoteDraft, scrollRef, taRef, renderLocationPicker, remoteSurfaces,
     remoteSurfaceTarget, setRemoteSurfaceTarget, remoteSurface, remotePanelVisible, remoteAdoptedSession,
-    adoptRemoteSession, dispatchRemoteSurface, returnFromMetaPrompts, insertMetaPrompt,
+    adoptRemoteSession, dispatchRemoteSurface, returnToMainView, insertMetaPrompt,
     metaPromptTarget, integrations, session, displayedTurns, displayedBusy, selectedProviderSessionId,
     panelRuntimeProvider, showSessionOverview, panelVisible, currentSurface, rightSurface, rightSurfaces,
     handleRightSurfaceAction, openTurnInChat, diffInspector, openWorkspaceDiff, workspaceRefreshKey,
@@ -150,7 +151,10 @@ export function AppShell(props: AppShellProps) {
         value={sidebarPane.width} collapsed={sidebarPane.collapsed} active={sidebarPane.resizing} onPointerDown={sidebarPane.startResize} onKeyDown={sidebarPane.onKeyDown} />
       <div className="main-area has-main-content" id="main-pane" aria-hidden={shellPanelMaximized || undefined} {...(shellPanelMaximized ? { inert: '' } : {})}>
         <>
-          {view !== 'chat' && view !== 'conversation' && view !== 'remote' && view !== 'quota' && <div className="aux-view-topbar" aria-hidden="true" />}
+          {view !== 'chat' && view !== 'conversation' && view !== 'remote' && (
+            <AuxViewTopbar sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar}
+              {...(view === 'meta-prompts' ? {} : { onBack: returnToMainView })} />
+          )}
           {(view === 'chat' || view === 'conversation') && <BackgroundServiceNoticeStrip onOpenSettings={() => setSettingsTab('service')} />}
           {view === 'conversation' ? <>
             {conversationError && <p role="alert">{conversationError}</p>}
@@ -172,14 +176,14 @@ export function AppShell(props: AppShellProps) {
                 onSessionAdopted={(...args) => adoptRemoteSession(remoteTarget, ...args)} showPanel={remotePanelVisible} onTogglePanel={() => dispatchRemoteSurface(remotePanelVisible ? { type: 'hide' } : { type: 'show' })}
                 surface={{ target: remoteSurfaceTarget, primaryVisible: primaryPaneVisible, state: remoteSurface, scopeId: remoteSurfaces.current.id, retainTerminal: remoteSurfaces.current.terminalMounted, onDirtyChange: setRemoteWorkspaceDirty, onAction: dispatchRemoteSurface }} />
             </div>
-            {view === 'meta-prompts' && <div className="main-content main-content--single"><MetaPromptsView onBack={returnFromMetaPrompts} onInsert={insertMetaPrompt} /></div>}
+            {view === 'meta-prompts' && <div className="main-content main-content--single"><MetaPromptsView onBack={returnToMainView} onInsert={insertMetaPrompt} /></div>}
           </> : view === 'analytics' ? <div className="main-content main-content--single"><Suspense fallback={<div className="lazy-panel-loading">正在加载分析视图…</div>}>
             <AnalyticsView analytics={integrations.analytics ?? undefined} rangeDays={integrations.analyticsRange} loading={integrations.analyticsLoading} creditsPending={integrations.analyticsCreditsLoading} error={integrations.analyticsError} onRangeChange={integrations.setAnalyticsRange} onRefresh={() => integrations.loadAnalytics()} />
-          </Suspense></div> : view === 'quota' ? <Suspense fallback={<div className="lazy-panel-loading">{QUOTA_COPY.loading}</div>}>
+          </Suspense></div> : view === 'quota' ? <div className="main-content main-content--single"><Suspense fallback={<div className="lazy-panel-loading">{QUOTA_COPY.loading}</div>}>
             <QuotaView />
-          </Suspense> : view === 'machines' ? <div className="main-content main-content--single">
+          </Suspense></div> : view === 'machines' ? <div className="main-content main-content--single">
             <MachinesView onNewSession={(connectionId, machinesCwd) => openRemoteLocation(connectionId, machinesCwd)} />
-          </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnFromMetaPrompts} onInsert={insertMetaPrompt} /></div> : <>
+          </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnToMainView} onInsert={insertMetaPrompt} /></div> : <>
             <ViewChrome collaboration={collaboration} cwd={cwd} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle}
               onTogglePanel={chatProps.showSendBlockedReason ? undefined : toggleOverviewPanel} />
             <div className="main-content"><SessionChatView {...chatProps} /></div>

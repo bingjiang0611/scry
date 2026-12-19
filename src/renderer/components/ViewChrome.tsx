@@ -43,28 +43,30 @@ export function ViewChrome({
   const expandShortcut = `${shortcutModifierLabel(detectRendererPlatform())}B`
   return (
     <header className="topbar compact">
-      {sidebarCollapsed && onToggleSidebar && (
-        <button
-          type="button"
-          className="sb-chrome-circle sb-expand-btn"
-          aria-label={SIDEBAR_PROJECT_COPY.expandSidebar}
-          onClick={() => { tooltip.hide(); onToggleSidebar() }}
-          {...tooltip.bind(SIDEBAR_PROJECT_COPY.expandSidebar, 'bottom', expandShortcut)}
-        >
-          <Icon name="sidebar" />
-        </button>
-      )}
-      <div className="tb-thread" title={cwd ?? '当前会话未绑定工作目录'}>
-        <Icon name="folder" />
-        <span
-          className={`execution-location ${machine.remote ? 'is-remote' : ''}`}
-          data-state={machine.state}
-          aria-label={`执行位置：${machine.label}`}
-        >
-          {machine.remote && <Icon name="server" />}
-          {machine.label}
-        </span>
-        <b>{workspaceLabel}</b>
+      <div className="tb-leading">
+        {sidebarCollapsed && onToggleSidebar && (
+          <button
+            type="button"
+            className="sb-chrome-circle sb-expand-btn"
+            aria-label={SIDEBAR_PROJECT_COPY.expandSidebar}
+            onClick={() => { tooltip.hide(); onToggleSidebar() }}
+            {...tooltip.bind(SIDEBAR_PROJECT_COPY.expandSidebar, 'bottom', expandShortcut)}
+          >
+            <Icon name="sidebar" />
+          </button>
+        )}
+        <div className="tb-thread" title={cwd ?? '当前会话未绑定工作目录'}>
+          <Icon name="folder" />
+          <span
+            className={`execution-location ${machine.remote ? 'is-remote' : ''}`}
+            data-state={machine.state}
+            aria-label={`执行位置：${machine.label}`}
+          >
+            {machine.remote && <Icon name="server" />}
+            {machine.label}
+          </span>
+          <b>{workspaceLabel}</b>
+        </div>
       </div>
       <div className="tb-spacer" />
       <div className="tb-statusbar" aria-label="会话工具">
