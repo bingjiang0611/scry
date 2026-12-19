@@ -2,7 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } fro
 import type { AgentQuestionRequest } from '@shared/runtime'
 import { ChatTranscriptTurns } from './chat-view/transcript'
 import { Composer } from './chat-view/Composer'
+import { TurnLiveStatus } from './chat-view/TurnLiveStatus'
 import type { ChatViewProps, SessionChatViewProps } from './chat-view/types'
+import { providerHasEnded, runStopStatus } from '../run-stop-status'
+import { latestBackgroundWork } from '@shared/background-work'
+import { backgroundWorkStatus, pendingQuestionStatus } from '../background-work-status'
 import { EmptyState, EmptyStateSlot } from './primitives/EmptyState'
 import { EmptyStateArtwork } from './primitives/EmptyStateArtwork'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
@@ -48,8 +52,12 @@ export function ChatView(props: ChatViewProps) {
     sessionEvidenceGap = null,
     emptyState = null,
     busy,
+    queueWhileBusy = true,
     queuedPrompts = EMPTY_QUEUE,
     pendingQuestions = NO_PENDING_QUESTIONS,
+    stopStates = {},
+    stopRequest,
+    traceHealth,
     historyWindow = null,
     historyOlderLoading = false,
     onLoadOlderTurns,
@@ -72,6 +80,20 @@ export function ChatView(props: ChatViewProps) {
   const hasPendingTurnForSetup = Boolean(workspaceSetup && displayedTurns.some(turn => turn.pendingStart))
   const transcriptLoading = sessionLoading || (transcriptPending && displayedTurns.length === 0)
   const liveRunId = ownerReady && busy ? turns.find(turn => !turn.done && !turn.error)?.runId ?? null : null
+  const inFlightTurn = turns.find(turn => !turn.done && !turn.error)
+  const liveStopStatus = runStopStatus(
+    inFlightTurn ? stopStates[inFlightTurn.runId] : undefined,
+    inFlightTurn != null && providerHasEnded(inFlightTurn.items),
+    inFlightTurn && stopRequest?.runId === inFlightTurn.runId ? stopRequest : undefined,
+    queueWhileBusy
+  )
+  const busyTurn = busy ? inFlightTurn : undefined
+  const busyQuestionCount = busyTurn ? pendingQuestions.filter(question => question.runId === busyTurn.runId).length : 0
+  const liveBackgroundStatus = liveStopStatus.tone === 'running'
+    ? pendingQuestionStatus(busyQuestionCount) ?? (busyTurn ? backgroundWorkStatus(latestBackgroundWork(busyTurn.items)) : undefined)
+    : undefined
+  const liveExtensionUi = busyTurn ? latestBackgroundWork(busyTurn.items)?.ui : undefined
+  const liveRunStartedAt = busyTurn?.items[0]?.ts != null ? Date.parse(busyTurn.items[0].ts) : Number.NaN
   // D5: the entry acts on the selected turn, or on the run that is live right now.
   const rollback = useRollbackRun({ runId: focusedTurnRunId ?? liveRunId, available: true, busy: Boolean(busy) })
   const lastLive = useRef<{ scope: string | undefined; runId: string | null }>({ scope: composerScopeKey, runId: null })
@@ -88,6 +110,9 @@ export function ChatView(props: ChatViewProps) {
     loading: historyAutoload?.loading ?? historyOlderLoading,
     onLoadOlder: historyAutoload?.onLoadOlder ?? onLoadOlderTurns
   })
+  const isCenteredNewSession = !hasSelectedSession && turns.length === 0 && workspaceSetup == null &&
+    !transcriptLoading && !sessionCacheVisible && !sessionEvidenceGap && !emptyState &&
+    !historyWindow?.hasOlder && !historyAutoload?.hasOlder
   const transcriptEmpty = turns.length !== 0 || workspaceSetup != null || historyWindow?.hasOlder || historyAutoload?.hasOlder ? null
     : sessionEvidenceGap?.status === 'error' && (!transcriptLoading || sessionEvidenceGap.retrying)
       ? <EmptyState size="page" status="error" picture="alert" title={sessionEvidenceGap.title ?? SESSION_EMPTY_COPY.readFailed}
@@ -137,6 +162,15 @@ export function ChatView(props: ChatViewProps) {
             <div className="chat-transcript-content">
               <ChatTranscriptTurns turns={displayedTurns} selectedId={selectedId} focusedTurnRunId={focusedTurnRunId} onTurnRef={onTurnRef} onSelect={onSelect} onOpenDiff={onOpenDiff} forkableRunIds={forkableRunIds} onForkTurn={!sessionLoading && !busy && queuedPrompts.length === 0 && pendingQuestions.length === 0 ? onForkTurn : undefined} pendingQuestions={pendingQuestions} onAnswerQuestion={onAnswerQuestion} remote={remote} rewindAvailable={props.rewindAvailable === true} rewindBusy={!sessionLoading && Boolean(busy)}
                 liveRunId={liveRunId} completedLiveRunId={completedLiveRunId} liveArrivalResetKey={liveArrivalResetKey} workspaceSetup={workspaceSetup} />
+              {busy && !workspaceSetup && (
+                <TurnLiveStatus
+                  stopStatus={liveStopStatus}
+                  backgroundStatus={liveBackgroundStatus}
+                  extensionUi={liveExtensionUi}
+                  traceHealth={traceHealth}
+                  runStartedAt={liveRunStartedAt}
+                />
+              )}
               {workspaceSetup && !hasPendingTurnForSetup && (
                 <div className="turn transcript-turn worktree-setup-turn" role="article">
                   {(workspaceSetup.prompt || (workspaceSetup.attachments && workspaceSetup.attachments.length > 0)) && (
@@ -154,7 +188,7 @@ export function ChatView(props: ChatViewProps) {
           </div>
         </div>
       </WorkspaceFileLinkProvider>
-      <Composer {...props} pendingQuestions={pendingQuestions} />
+      <Composer {...props} pendingQuestions={pendingQuestions} centeredNewSession={isCenteredNewSession} />
     </>
   )
 }

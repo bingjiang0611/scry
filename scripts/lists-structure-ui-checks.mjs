@@ -101,7 +101,7 @@ export async function exerciseListStructure({ read, check, wait, click, settle, 
   await read(`(() => {
     window.__tabReads = 0
     window.__tabObservations = 0
-    window.__tabNodes = [...document.querySelectorAll('.sb-view-tabs [role=tab], .surface-tab')]
+    window.__tabNodes = [...document.querySelectorAll('.surface-tab')]
     for (const node of window.__tabNodes) for (const key of ['offsetLeft', 'offsetWidth']) {
       const getter = Object.getOwnPropertyDescriptor(HTMLElement.prototype, key).get
       Object.defineProperty(node, key, { configurable: true, get() { window.__tabReads++; return getter.call(this) } })
@@ -109,7 +109,7 @@ export async function exerciseListStructure({ read, check, wait, click, settle, 
     window.__originalTabObserver = window.ResizeObserver
     window.ResizeObserver = class extends window.__originalTabObserver {
       observe(node, options) {
-        if (node.matches('.sb-view-tabs, .surface-tabs')) window.__tabObservations++
+        if (node.matches('.surface-tabs')) window.__tabObservations++
         super.observe(node, options)
       }
     }
@@ -135,8 +135,10 @@ export async function exerciseListStructure({ read, check, wait, click, settle, 
     check(await read(`!document.querySelector(${JSON.stringify(selector)}).getAnimations().some(a=>a.effect.getKeyframes().some(frame=>'color' in frame))`), `${root}: text color interpolated`)
     await settle()
   }
-  await switchTab('.sb-view-tabs', '.sb-view-tabs [role=tab]:nth-of-type(2)')
-  await switchTab('.sb-view-tabs', '.sb-view-tabs [role=tab]:nth-of-type(1)')
+  await click('.sb-activity-toggle')
+  await wait("document.querySelector('.sb-activity-toggle').getAttribute('aria-pressed')==='true'")
+  await click('.sb-activity-toggle')
+  await wait("document.querySelector('.sb-activity-toggle').getAttribute('aria-pressed')==='false'")
   await switchTab('.surface-tabs', '.surface-tabs [role=tab]:not([aria-selected=true])')
   await click('#list-surface')
   await wait("document.querySelectorAll('.surface-tabs [role=tab]').length===3")

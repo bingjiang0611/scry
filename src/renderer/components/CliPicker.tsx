@@ -1,17 +1,19 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { usePickerOpen, useMenuDismiss, type PickerOpenProps } from './picker-state'
 import { OverlayPortal } from './OverlayPortal'
 import { useOverlayDismiss, useOverlayPosition } from '../hooks/useOverlayPosition'
 import { providerIdForAgentId } from '@shared/runtime'
 import { AGENT_PICKER_COPY } from '../constants/agent-picker-copy'
+import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { PI_PICKER_COPY } from '../constants/copy'
+import { providerCompatibilityNotice } from '../hooks/integration-model'
 import { basename } from '../format'
 import type { DetectedAgent } from '../env'
 import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
 import { TurningIcon } from './primitives/TurningIcon'
 import { ProviderGlyph } from './ProviderGlyph'
-import { Menu, MenuCheck, MenuItem, MenuLabel } from './primitives/Menu'
+import { MenuCheck, MenuItem, MenuLabel, MenuSeparator } from './primitives/Menu'
 import { moveMenuFocus } from './WorkdirPicker'
 
 export interface AgentProviderGroup {
@@ -74,20 +76,12 @@ export function CliPicker({
 } & PickerOpenProps) {
   const [open, setOpen] = usePickerOpen(controlledOpen, onOpenChange)
   const menuId = useId()
-  const [actionsOpen, setActionsOpen] = useState(false)
-  const actionsRoot = useRef<HTMLDivElement>(null)
-  const actionsTrigger = useRef<HTMLButtonElement>(null)
-  const actionsRef = useRef<HTMLDivElement | null>(null)
-  const dismissActions = (): void => {
-    if (actionsRoot.current?.contains(document.activeElement) || actionsRef.current?.contains(document.activeElement)) actionsTrigger.current?.focus()
-    setActionsOpen(false)
-  }
-  useMenuDismiss({ open: actionsOpen, close: dismissActions, rootRef: actionsRoot, triggerRef: actionsTrigger, menuRef: actionsRef })
   const pickerRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const sel = agents.find((a) => a.id === selectedId)
   const selectedProvider = agentGlyphProvider(sel?.id ?? selectedId)
+  const selectedAdvisory = providerCompatibilityNotice(sel)
   const piProfiles = agents.filter((agent) => providerIdForAgentId(agent.id) === 'pi')
   const detectedPiByPath = new Map(piProfiles
     .filter((agent) => agent.id === 'pi:default' || agent.id === 'pi:rotom')
@@ -102,6 +96,8 @@ export function CliPicker({
     return agent.id === representative.id
   })
   const codeAgents = agents.filter((agent) => providerIdForAgentId(agent.id) !== 'pi')
+  const removablePiAgents = onRemovePi ? piAgents.filter(agent => !isDetectedPiProfile(agent.id)) : []
+  const hasManagementActions = !disabled && Boolean(onAddPi || onRescan || removablePiAgents.length > 0)
   useEffect(() => {
     if (disabled) setOpen(false)
   }, [disabled])
@@ -113,25 +109,30 @@ export function CliPicker({
   useMenuDismiss({ open: open && !disabled, close: dismissMenu, rootRef: pickerRef, triggerRef: buttonRef, menuRef })
   // 面板从 composer 向上开；空间不够时翻到下方，再不够就封顶滚动。
   const agentMenuPosition = useOverlayPosition({ open: open && !disabled, anchor: buttonRef.current, placement: 'top-start', capHeight: true })
-  const actionsPosition = useOverlayPosition({ open: actionsOpen, anchor: actionsTrigger.current, placement: 'top-start', capHeight: true })
   useOverlayDismiss({ open: open && !disabled, close: dismissMenu, anchor: buttonRef.current, insets: agentMenuPosition.insets, floatingRef: menuRef })
   return (
     <div className="clipick" ref={pickerRef}>
       <button
         ref={buttonRef}
-        className="clibtn"
+        className={`clibtn${scanning && !sel ? ' is-scanning' : ''}`}
         data-agent-id={selectedId}
         onClick={() => setOpen((o) => !o)}
         disabled={disabled}
-        title={disabled ? AGENT_PICKER_COPY.switchUnavailable : AGENT_PICKER_COPY.selectNext}
+        title={disabled ? AGENT_PICKER_COPY.switchUnavailable : selectedAdvisory ?? AGENT_PICKER_COPY.selectNext}
+        aria-busy={scanning || undefined}
         aria-expanded={open}
         aria-controls={menuId}
         aria-haspopup="listbox"
       >
         <span className="agicon">
-          {selectedProvider ? <ProviderGlyph provider={selectedProvider} /> : <Icon name="cube" />}
+          {scanning && !sel
+            ? <TurningIcon busy />
+            : selectedProvider ? <ProviderGlyph provider={selectedProvider} /> : <Icon name="cube" />}
         </span>
-        <span title={sel?.name ?? AGENT_PICKER_COPY.fallbackName}>{sel?.name ?? AGENT_PICKER_COPY.fallbackName}</span>
+        <span title={sel?.name ?? AGENT_PICKER_COPY.fallbackName}>
+          {scanning && !sel ? COMPOSER_ATTENTION_COPY.agentScanning : sel?.name ?? AGENT_PICKER_COPY.fallbackName}
+        </span>
+        {selectedAdvisory && <span className="clibtn-advisory-dot" aria-hidden="true" />}
         <Icon name={disabled ? 'lock' : 'chevronDown'} className="chev" />
       </button>
       {open && !disabled && (
@@ -146,6 +147,12 @@ export function CliPicker({
             {scopeLabel}
             <div className="dim">{sel?.name ?? '未检测到'}</div>
           </div>
+          {selectedAdvisory && (
+            <div className="agent-menu-advisory" role="note">
+              <b>{COMPOSER_ATTENTION_COPY.versionAdvisoryTitle}</b>
+              <span>{selectedAdvisory}</span>
+            </div>
+          )}
           <MenuLabel>Provider</MenuLabel>
           {(agents.length === 0 || scanFailed) && <EmptyState size="menu" className="dim pad"
             title={scanFailed ? AGENT_PICKER_COPY.scanFailed : scanning ? AGENT_PICKER_COPY.scanning
@@ -198,31 +205,20 @@ export function CliPicker({
               </button>
             </div>
           ))}
-        </div>
-        </OverlayPortal>
-      )}
-      {!disabled && (onAddPi || onRescan || onRemovePi && piAgents.some(agent => !isDetectedPiProfile(agent.id))) && (
-        <div className="agent-management" ref={actionsRoot}>
-          <button ref={actionsTrigger} type="button" className="clibtn" aria-label="Agent 管理"
-            aria-haspopup="menu" aria-expanded={actionsOpen}
-            onClick={() => { setOpen(false); setActionsOpen(value => !value) }}>
-            <Icon name="settings" />
-          </button>
-          {actionsOpen && (
-            <OverlayPortal>
-            <Menu ref={(node) => { actionsRef.current = node; actionsPosition.setFloating(node) }} className="menu climenu" label="Agent 管理"
-              style={actionsPosition.floatingStyles}>
-              {onAddPi && <MenuItem icon={<Icon name="plus" />} onClick={() => { dismissActions(); onAddPi() }}>添加 Pi Agent…</MenuItem>}
+          {hasManagementActions && (
+            <div className="agent-management-section" role="group" aria-label="Agent 管理">
+              <MenuSeparator />
+              {onAddPi && <MenuItem icon={<Icon name="plus" />} onClick={() => { dismissMenu(); onAddPi() }}>添加 Pi Agent…</MenuItem>}
               {onRescan && <MenuItem disabled={scanning} icon={<TurningIcon busy={scanning} />} onClick={() => onRescan()}>重新扫描 PATH</MenuItem>}
-              {onRemovePi && piAgents.filter(agent => !isDetectedPiProfile(agent.id)).map(agent => (
-                <MenuItem key={agent.id} icon={<Icon name="x" />} onClick={() => { dismissActions(); onRemovePi(agent.id) }}>
+              {onRemovePi && removablePiAgents.map(agent => (
+                <MenuItem key={agent.id} icon={<Icon name="x" />} onClick={() => { dismissMenu(); onRemovePi(agent.id) }}>
                   {PI_PICKER_COPY.removeLabel(piProfileName(agent))}
                 </MenuItem>
               ))}
-            </Menu>
-            </OverlayPortal>
+            </div>
           )}
         </div>
+        </OverlayPortal>
       )}
     </div>
   )

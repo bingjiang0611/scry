@@ -6,6 +6,7 @@ import { CliPicker } from '../CliPicker'
 import { ModelEffortPicker, RunControlSelect } from '../Pickers'
 import { Icon } from '../primitives/Icon'
 import { Menu, MenuItem } from '../primitives/Menu'
+import { COMPOSER_ATTENTION_COPY } from '../../constants/composer-attention-copy'
 import { LOADING_COPY } from '../../constants/copy'
 import type { ModelPickerOption } from '../model-picker-options'
 import type { RunControlSelectOption } from '../picker-state'
@@ -40,6 +41,8 @@ type ComposerControlsProps = Pick<ChatViewProps,
   permissionOptions: RunControlSelectOption[]
   loading: boolean
   composerStatus: string | null
+  statusId?: string
+  hasComposerStatus?: boolean
   submitting: boolean
   sessionLoading: boolean
   input: string
@@ -51,6 +54,10 @@ type ComposerControlsProps = Pick<ChatViewProps,
   onSend: () => void
   runControlCatalog: ChatViewProps['runControlCatalog']
   compactPermission?: boolean
+  busy?: boolean
+  stopSettled?: boolean
+  stopRequesting?: boolean
+  onStop?: () => void
   textareaRef?: RefObject<HTMLTextAreaElement>
 }
 
@@ -82,6 +89,8 @@ export function ComposerControls({
   permissionOptions,
   loading,
   composerStatus,
+  statusId,
+  hasComposerStatus = false,
   submitting,
   sessionLoading,
   input,
@@ -93,8 +102,15 @@ export function ComposerControls({
   onSend,
   runControlCatalog,
   compactPermission = false,
+  busy = false,
+  stopSettled = false,
+  stopRequesting = false,
+  onStop,
   textareaRef
 }: ComposerControlsProps) {
+  const hasDraft = Boolean(input.trim() || draftAttachments.length > 0)
+  const showStopOnly = Boolean(busy && !hasDraft && onStop)
+  const showInlineStop = Boolean(busy && hasDraft && onStop)
   const plusOpen = composerMenu === 'plus'
   const plusRef = useRef<HTMLDivElement>(null)
   const plusTriggerRef = useRef<HTMLButtonElement>(null)
@@ -246,21 +262,40 @@ export function ComposerControls({
           }}
           onEffortChange={(value) => onRunEffort(value || undefined)}
         />
+      </div>
+      <div className="composer-submit-group">
+        {showInlineStop && (
+          <button
+            type="button"
+            className="composer-stop-inline run-status-stop"
+            onClick={() => onStop?.()}
+            disabled={stopSettled}
+            aria-busy={stopRequesting || undefined}
+            aria-label={COMPOSER_ATTENTION_COPY.stopRun}
+            title={COMPOSER_ATTENTION_COPY.stopRun}
+          >
+            <Icon name="square" />
+          </button>
+        )}
         <button
           type="button"
-          className="send"
+          className={`send${showStopOnly ? ' is-stop run-status-stop' : queueing ? ' is-queue' : ''}`}
           onClick={() => {
+            if (showStopOnly) {
+              onStop?.()
+              return
+            }
             resetPromptHistory()
             onSend()
           }}
-          disabled={submitting || sessionLoading || !!sendBlockedReason || (!input.trim() && draftAttachments.length === 0)}
-          aria-busy={submitting}
-          aria-label={sendActionLabel}
-          aria-describedby={composerStatus ? 'composer-status' : undefined}
-          title={composerStatus ?? (sessionLoading ? LOADING_COPY.sendWaitsForHistory : sendActionLabel)}
+          disabled={showStopOnly ? stopSettled : (submitting || sessionLoading || !!sendBlockedReason || !hasDraft)}
+          aria-busy={showStopOnly ? stopRequesting : submitting}
+          aria-label={showStopOnly ? COMPOSER_ATTENTION_COPY.stopRun : sendActionLabel}
+          aria-describedby={!showStopOnly && hasComposerStatus ? statusId : undefined}
+          title={showStopOnly ? COMPOSER_ATTENTION_COPY.stopRun : (composerStatus ?? sendBlockedReason ?? (sessionLoading ? LOADING_COPY.sendWaitsForHistory : sendActionLabel))}
         >
-          <Icon name="arrowUp" />
-          <span className="send-label">{submitting ? '启动中' : queueing ? '加入队列' : '发送'}</span>
+          <Icon name={showStopOnly ? 'square' : 'arrowUp'} />
+          <span className="send-label">{showStopOnly ? COMPOSER_ATTENTION_COPY.stopRun : submitting ? '启动中' : queueing ? COMPOSER_ATTENTION_COPY.queueLabel : '发送'}</span>
         </button>
       </div>
     </div>

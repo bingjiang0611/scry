@@ -75,7 +75,7 @@ describe('ChatView 运行状态条（busy 时显式状态，不藏 placeholder �
     expect(html).toContain('Provider 已结束，正在保存文件差异与记录；新消息继续排队')
     expect(html).toContain('加入队列')
     expect(html).toContain('data-stop-tone="finalizing"')
-    expect(html).toMatch(/class="stop run-status-stop" disabled=""/)
+    expect(html).toMatch(/class="[^"]*run-status-stop[^"]*"[^>]*disabled=""/)
     expect(html).not.toContain('md streaming')
     expect(html).not.toContain('class="skeleton"')
     expect(closing.done).toBe(false)
@@ -109,6 +109,7 @@ describe('ChatView 运行状态条（busy 时显式状态，不藏 placeholder �
     const html = renderWelcome({
       turns: [runningTurn],
       busy: true,
+      input: '下一条',
       stopStates: {
         'run-running-abc': {
           runId: 'run-running-abc',
@@ -287,8 +288,11 @@ describe('ChatView 运行状态条（busy 时显式状态，不藏 placeholder �
   })
 
   it('发送键保持图标按钮：文字只走 aria-label，不塞进圆形按钮里折行', () => {
-    const html = renderWelcome({ turns: [runningTurn], busy: true })
-    expect(html).toContain('aria-label="加入队列"')
-    expect(html).toContain('send-label')
+    const idleStop = renderWelcome({ turns: [runningTurn], busy: true })
+    expect(idleStop).toContain('aria-label="停止本轮"')
+    expect(idleStop).toContain('send-label')
+    const queued = renderWelcome({ turns: [runningTurn], busy: true, input: '下一条' })
+    expect(queued).toContain('aria-label="加入队列"')
+    expect(queued).toContain('send-label')
   })
 })

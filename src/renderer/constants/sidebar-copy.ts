@@ -47,6 +47,14 @@ export const SIDEBAR_CONVERSATION_COPY = {
 
 export const SIDEBAR_PROJECT_COPY = {
   searchPlaceholder: '搜索会话或项目',
+  searchToggle: '搜索项目与会话',
+  collapseSidebar: '收起侧栏',
+  expandSidebar: '展开侧栏',
+  newSession: '新建会话',
+  workbench: '工作台',
+  settings: '设置',
+  activityView: '动态视图',
+  returnToProjects: '返回项目视图',
   pinned: '置顶',
   projects: '项目',
   noProjects: '还没有项目',

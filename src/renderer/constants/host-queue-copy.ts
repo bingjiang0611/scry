@@ -56,6 +56,8 @@ export const HOST_QUEUE_COPY = {
   removePending: '插话正在提交；完成前不能删除',
   removing: '正在删除',
   saving: '正在保存',
+  saveInlineEdit: '保存修改 · 保留原位置',
+  inlineEditHint: '编辑期间不会覆盖主输入框草稿',
   writeRefused: (reason: string) => `宿主拒绝了这次队列修改：${reason}`,
   stalePreload: '当前 Scry preload 不支持队列修改，请重启到当前版本',
   editOpened: '已把该条正文放到输入框；发送即保存为新的队列内容',

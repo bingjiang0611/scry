@@ -131,7 +131,7 @@ export async function exerciseChatPreviewDom() {
   const composerShell = () => document.querySelector('#composer-project .composer-shell')
   input.focus()
   await new Promise((resolve) => requestAnimationFrame(resolve))
-  check(input.getBoundingClientRect().height === 64, 'Composer default height regressed')
+  check(input.getBoundingClientRect().height === 36, 'Composer default height regressed')
   // 焦点态必须真的比未聚焦多一层可见描边，且仍是单层安静描边（没有 4px 以上的光晕）。
   // 两种主题分别验证：浅色主题多一条同权重规则，只断言未聚焦形状会漏掉它。
   const themeBeforeFocusCheck = document.documentElement.dataset.theme

@@ -355,7 +355,7 @@
 }
 
 .runtime-composer .composer-shell:focus-within {
-  border-color: var(--accent-line);
+  border-color: var(--border2);
   box-shadow: 0 0 0 1px var(--accent-soft);
 }
 
@@ -368,8 +368,8 @@
 
 .runtime-composer .input,
 .runtime-composer textarea {
-  height: 64px;
-  min-height: 64px;
+  height: auto;
+  min-height: 36px;
   padding: 4px 4px 8px;
 }
 
@@ -383,13 +383,6 @@
   border-radius: var(--r-sm);
   background: transparent;
   transition: color var(--duration-hover) var(--ease-out), background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
-}
-
-/* Agent 管理只是 Agent 选择器旁的二级入口：方形图标按钮，不与旁边的名称触发器争宽度。 */
-.runtime-composer .composer-action-controls .agent-management .clibtn {
-  width: 32px;
-  padding-inline: 0;
-  justify-content: center;
 }
 
 .runtime-composer .permission-mode-trigger:hover,

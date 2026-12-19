@@ -5,7 +5,9 @@ import { useFixedVirtualRows } from '../hooks/useFixedVirtualRows'
 import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { workspaceCopy as copy } from '../constants/workspace-copy'
 import { Icon, type IconName } from './primitives/Icon'
+import { TurningIcon } from './primitives/TurningIcon'
 import { EmptyState } from './primitives/EmptyState'
+import type { ComposerAttentionItem } from './chat-view/composer-attention'
 import './workspace-picker.css'
 
 const branchLabel = (ref: string): string => ref.replace(/^refs\/(heads|remotes)\//, '')
@@ -162,11 +164,85 @@ function WorkspacePicker({ controller, anchor, id }: {
   </div>, document.body)
 }
 
-export function WorkspaceContext({ controller, cwd, isWorktree = false, onOpenRun }: {
+export function workspaceSelectionAttentionItems(
+  controller: WorkspaceSelectionController,
+  onOpenRun?: (cwd: string, runId: string) => void
+): ComposerAttentionItem[] {
+  const { selection, operation, busy, editable, blockedReason } = controller
+  if (!editable || busy) return []
+  const validSelection = Boolean(selection && !('invalid' in selection))
+  const inspectAction = validSelection
+    ? { label: copy.inspect, onClick: () => { void controller.inspect() } }
+    : undefined
+
+  if (operation?.phase === 'registered') {
+    const canOpen = Boolean(onOpenRun && operation.runId && operation.workspace)
+    return [{
+      key: 'workspace-recovery:registered',
+      tone: 'warn',
+      priority: 1,
+      highRisk: true,
+      role: 'status',
+      title: copy.registered,
+      className: 'workspace-context-recovery',
+      action: canOpen
+        ? {
+            label: copy.openRun,
+            primary: true,
+            onClick: () => onOpenRun!(operation.workspace!.cwd, operation.runId!)
+          }
+        : inspectAction,
+      secondaryActions: canOpen && inspectAction ? [inspectAction] : undefined
+    }]
+  }
+
+  if (operation && (operation.phase === 'git_requested' || operation.phase === 'start_requested')) {
+    return [{
+      key: `workspace-recovery:${operation.phase}`,
+      tone: 'warn',
+      priority: 1,
+      highRisk: true,
+      role: 'status',
+      title: blockedReason ?? copy.unknown,
+      className: 'workspace-context-recovery',
+      action: inspectAction
+    }]
+  }
+
+  if (blockedReason && blockedReason !== copy.loading) {
+    return [{
+      key: 'workspace-recovery:blocked',
+      tone: 'warn',
+      priority: 2,
+      highRisk: true,
+      role: 'status',
+      title: blockedReason,
+      className: 'workspace-context-recovery',
+      action: inspectAction
+    }]
+  }
+
+  if (operation?.phase === 'prepared') {
+    return [{
+      key: 'workspace-recovery:prepared',
+      tone: 'info',
+      priority: 3,
+      highRisk: false,
+      role: 'status',
+      title: copy.prepared,
+      className: 'workspace-context-recovery',
+      action: inspectAction
+    }]
+  }
+
+  return []
+}
+
+export function WorkspaceContext({ controller, cwd, isWorktree = false }: {
   controller: WorkspaceSelectionController
   cwd: string | null
   isWorktree?: boolean
-  onOpenRun: (cwd: string, runId: string) => void
+  onOpenRun?: (cwd: string, runId: string) => void
 }) {
   const workspaceAnchor = useRef<HTMLButtonElement>(null)
   const refsAnchor = useRef<HTMLButtonElement>(null)
@@ -176,6 +252,7 @@ export function WorkspaceContext({ controller, cwd, isWorktree = false, onOpenRu
   const intent = selection && !('invalid' in selection) ? selection.intent : undefined
   const mode = intent?.kind ?? 'current'
   const modeLabel = !editable && mode === 'current' && isWorktree ? copy.worktree : copy[mode]
+  const preparingNonWorktree = Boolean(editable && busy && selection && intent?.kind !== 'newWorktree')
   const branch = intent?.kind === 'newWorktree' ? copy.baseRef(branchLabel(intent.base.name))
     : intent?.kind === 'current' && intent.branch ? branchLabel(intent.branch.name)
       : intent?.kind === 'existingWorktree' ? metadata?.selectedWorktree?.branchRef
@@ -191,9 +268,11 @@ export function WorkspaceContext({ controller, cwd, isWorktree = false, onOpenRu
     <div className="workspace-context-strip">
       <button ref={workspaceAnchor} type="button" data-workspace-menu="workspace" disabled={!controller.canChange || !cwd}
         onClick={() => toggle('workspace')} aria-haspopup="dialog" aria-expanded={controller.open && controller.editor.menu === 'workspace'} aria-controls={id}
-        title={!editable ? copy.readonly : intent?.kind === 'newWorktree' ? copy.newBranchTarget(intent.newBranch) : target ? copy.target(target) : copy.noProject}
+        aria-busy={preparingNonWorktree || undefined}
+        title={preparingNonWorktree ? copy.preparing : !editable ? copy.readonly : intent?.kind === 'newWorktree' ? copy.newBranchTarget(intent.newBranch) : target ? copy.target(target) : copy.noProject}
         aria-label={`${copy.change}：${modeLabel}`}>
-        <Icon name={editable ? mode === 'current' ? 'folder' : 'branch' : 'lock'} /><span>{modeLabel}</span>{editable && <Icon name="chevronDown" />}
+        {preparingNonWorktree ? <TurningIcon busy /> : <Icon name={editable ? mode === 'current' ? 'folder' : 'branch' : 'lock'} />}
+        <span>{modeLabel}</span>{editable && <Icon name="chevronDown" />}
       </button>
       <button ref={refsAnchor} type="button" data-workspace-menu="refs" disabled={!controller.canChange || !cwd || mode === 'existingWorktree'}
         onClick={() => toggle('refs')} aria-haspopup="dialog" aria-expanded={controller.open && controller.editor.menu === 'refs'} aria-controls={id}
@@ -201,15 +280,6 @@ export function WorkspaceContext({ controller, cwd, isWorktree = false, onOpenRu
         <Icon name="branch" /><span>{branch}</span>{editable && mode !== 'existingWorktree' && <Icon name="chevronDown" />}
       </button>
     </div>
-    {editable && busy && selection && intent?.kind !== 'newWorktree' && <p role="status">{copy.preparing}</p>}
-    {editable && !busy && controller.blockedReason && controller.blockedReason !== copy.loading && <p role="status">{controller.blockedReason}</p>}
-    {editable && !busy && operation?.phase === 'prepared' && <p role="status">{copy.prepared}</p>}
-    {editable && selection && !('invalid' in selection) && !busy &&
-      (operation || controller.blockedReason && controller.blockedReason !== copy.loading) && <div className="workspace-context-recovery">
-      <button type="button" onClick={() => { void controller.inspect() }}>{copy.inspect}</button>
-      {operation?.phase === 'registered' && operation.runId && operation.workspace &&
-        <button type="button" onClick={() => onOpenRun(operation.workspace!.cwd, operation.runId!)}>{copy.openRun}</button>}
-    </div>}
     {controller.open && anchor && <WorkspacePicker key={controller.editor.menu} controller={controller} anchor={anchor} id={id} />}
   </div>
 }

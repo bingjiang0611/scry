@@ -436,8 +436,49 @@ describe('Sidebar 项目分组', () => {
         <Sidebar projects={[]} activeCwd={null} onNewChat={() => {}} onPick={() => {}} onTogglePin={() => {}} onArchive={() => {}} />
       )
       expect(html).toContain('aria-labelledby="sidebar-view-activity"')
+      expect(html).toContain('class="sb-activity-toggle" aria-pressed="true"')
     } finally {
       globalScope.window = previous
     }
+  })
+
+  it('侧栏采用顶栏搜索/新建胶囊、动态一键切换按钮与底部可折叠工作台抽屉', () => {
+    const collapsedHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={[]}
+        activeCwd={null}
+        onNewChat={() => {}}
+        onPick={() => {}}
+        onTogglePin={() => {}}
+        onArchive={() => {}}
+        onAnalytics={() => {}}
+        onSettings={() => {}}
+        onToggleSidebar={() => {}}
+      />
+    )
+    expect(collapsedHtml).toContain('class="sb-chrome-circle sb-collapse-btn"')
+    expect(collapsedHtml).toContain('class="sb-chrome-twin"')
+    expect(collapsedHtml).toContain('class="sb-chrome-action sb-search-toggle"')
+    expect(collapsedHtml).toContain('class="sb-new sb-chrome-action"')
+    expect(collapsedHtml).toContain('class="sb-activity-toggle" aria-pressed="false"')
+    expect(collapsedHtml).not.toContain('sb-view-tabs')
+    expect(collapsedHtml).toContain('class="sb-workbench-toggle" aria-expanded="false"')
+    expect(collapsedHtml).not.toContain('class="sb-workbench-drawer" data-open="true"')
+
+    const activeNavHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={[]}
+        activeCwd={null}
+        onNewChat={() => {}}
+        onPick={() => {}}
+        onTogglePin={() => {}}
+        onArchive={() => {}}
+        onAnalytics={() => {}}
+        analyticsActive
+        onSettings={() => {}}
+      />
+    )
+    expect(activeNavHtml).toContain('class="sb-workbench-toggle" aria-expanded="true"')
+    expect(activeNavHtml).toContain('class="sb-workbench-drawer" data-open="true"')
   })
 })

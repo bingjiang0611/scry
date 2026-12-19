@@ -11,6 +11,19 @@
   background: var(--surface-faint);
   font-size: var(--text-sm);
 }
+.composer-context .workspace-composer-context {
+  margin: 0;
+  padding: 0 0 0 8px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+}
+.composer-context .workspace-context-strip {
+  justify-content: flex-start;
+  gap: 4px;
+}
 .workspace-context-strip { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
 .workspace-context-strip button:not(:where(.btn, .icon-button, [role='tab'], .segmented > button)) {
   display: inline-flex;
