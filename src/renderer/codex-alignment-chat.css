@@ -682,6 +682,24 @@
   pointer-events: none;
 }
 
+/* 新建会话居中时底栏在视口中部偏上，底部弹出菜单向下展开避免顶出窗口上沿。 */
+.runtime-composer[data-centered='true'] .composer-plus-menu,
+.runtime-composer[data-centered='true'] .permission-mode-popover {
+  top: calc(100% + 8px);
+  bottom: auto;
+  transform-origin: top left;
+}
+
+.runtime-composer[data-centered='true'] .model-effort-popover {
+  top: calc(100% + 8px);
+  bottom: auto;
+  transform-origin: top right;
+}
+
+.runtime-composer[data-centered='true'] .model-effort-grouped .model-effort-list {
+  height: min(260px, 34vh);
+}
+
 .runtime-composer .model-effort-summary {
   display: grid;
 }
