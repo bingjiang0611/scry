@@ -26,6 +26,9 @@ describe('commit and stacked review evidence', () => {
     expect(html).toContain('+2')
     expect(html).toContain('正在加载差异视图…')
     expect(html.indexOf('diff-navigation')).toBeLessThan(html.indexOf('diff-review-content'))
+    expect(html).toContain('role="separator"')
+    expect(html).toContain('aria-label="调整文件列表宽度"')
+    expect(html).toContain('aria-valuenow="180"')
   })
   it.each([true, false])('never substitutes branch bodies or zero counts while a selected commit is pending=%s', pending => {
     const html = render(history({ pending }))

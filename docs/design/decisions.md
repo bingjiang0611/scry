@@ -211,3 +211,9 @@ Provider 菜单只显示 Antigravity 名称，不把未知的账号标识当成�
 ## 能力面板居中与空态重写（2026-12-16）
 
 Capabilities 弹窗原先是右侧 560px 全高抽屉，标题与空态都贴着边缘；现改为居中弹窗，Skills 与 MCP 统一 760px、切 tab 不再跳宽，抽屉的四个 keyframes 与 `useEntrance` 里的抽屉特判一并删除。空态从一行贴左文字改成 page 尺寸状态块，空态时 body 给 320px 下限并在其中垂直居中：Provider 没有读取接口时用 `capability.reason` 作标题并说明“读不到 ≠ 没有配置”，读取失败带原因与“重新读取”，来源为空写清是哪个来源、其他来源有内容时给“查看全部”。黄色提示条只在列表非空时保留，不再和空态重复同一句。验证：`npm run typecheck`、`npm run design:audit`、`CapabilitiesModal.test.tsx` 4 条、`render.test.tsx` 276 条、design-system/radius/motion 与 primitives 69 条、`ui-contract-check.mjs` 新增 2 条选择器为本意、失效钩子 0、28 条固定值断言未涉及本次改动；Electron 内实际外观与窄窗布局未在本机核对，`src/renderer` 全量单测本地中止，交给 CI。
+
+## Diff 文件列表可拖拽、空态居中与 Worktree 菜单信息层级（2026-12-18）
+
+Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖拽、方向键/Home/End 与双击恢复默认 180px；宽度写入现有 pane 存储，最大值随容器宽度限制在 60% 以免挤掉正文。摘要区改为两行网格：范围/提交标题最多两行完整显示，统计靠右，采集时间与部分正文提示在底部；采集时间统一为 `YYYY-MM-DD HH:mm:ss`。无净改动空态在正文区垂直水平居中并补上 24px/16px 内边距。工作区下拉不再让「当前工作区」被 55% 容器上限截断；已有 worktree 列表改以分支名（无分支时目录名）为主标题、路径尾段或分离 HEAD 为副标题，并用分组标题替代每行重复的「之前的 worktree」。
+
+验证：`npx vitest run src/renderer/components/DiffCommitReview.test.tsx src/renderer/components/WorkspacePicker.test.tsx src/renderer/hooks/useResizablePane.test.ts src/renderer/conversation-visual-style.test.ts` 18/18 通过，`src/renderer/design-system.test.ts` 同批设计检查 10/10 通过；`npm run design:audit` 无发现；`tsc -b tsconfig.web.json tsconfig.node.json` 通过。真实 App 拖拽已写入 `scripts/diff-workbench-ui.mjs`，本机因高负载未运行。

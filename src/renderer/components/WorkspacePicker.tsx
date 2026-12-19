@@ -4,11 +4,16 @@ import type { WorkspaceSelectionController } from '../hooks/useWorkspaceSelectio
 import { useFixedVirtualRows } from '../hooks/useFixedVirtualRows'
 import { useOverlayPosition } from '../hooks/useOverlayPosition'
 import { workspaceCopy as copy } from '../constants/workspace-copy'
-import { Icon } from './primitives/Icon'
+import { Icon, type IconName } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
 import './workspace-picker.css'
 
 const branchLabel = (ref: string): string => ref.replace(/^refs\/(heads|remotes)\//, '')
+
+const pathTail = (path: string): string => {
+  const parts = path.split('/').filter(Boolean)
+  return parts.slice(-2).join('/') || path
+}
 
 function WorkspaceChoicesList({ controller }: { controller: WorkspaceSelectionController }) {
   const { choices, selection, validating } = controller
@@ -18,7 +23,7 @@ function WorkspaceChoicesList({ controller }: { controller: WorkspaceSelectionCo
       const current = branch.name === `refs/heads/${choices.branch}`
       const selectedRef = intent?.kind === 'newWorktree' ? intent.base.name : intent?.kind === 'current' ? intent.branch?.name : undefined
       const disabled = intent?.kind !== 'newWorktree' && (branch.kind === 'remote' || choices.dirty && !current && !branch.worktreeIds.length)
-      return { id: branch.name, label: branchLabel(branch.name), secondary: undefined,
+      return { id: branch.name, icon: undefined, label: branchLabel(branch.name), secondary: undefined,
         note: current ? copy.currentBadge : branch.worktreeIds.length ? copy.worktreeBadge : branch.kind === 'remote' ? copy.remoteBadge : undefined,
         title: disabled ? branch.kind === 'remote' ? copy.remoteRefs : copy.dirtySwitch : branchLabel(branch.name),
         selected: selectedRef ? branch.name === selectedRef : current, disabled,
@@ -26,8 +31,11 @@ function WorkspaceChoicesList({ controller }: { controller: WorkspaceSelectionCo
     })
     : choices.page.items.filter(tree => !tree.current).map(tree => {
       const disabled = tree.busy || tree.bare || tree.locked !== null || tree.prunable !== null
-      return { id: tree.id, label: copy.existingWorktree,
-        secondary: tree.branchRef ? branchLabel(tree.branchRef) : tree.path.split('/').at(-1), note: undefined,
+      const folder = tree.path.split('/').filter(Boolean).at(-1) ?? tree.path
+      return { id: tree.id, icon: (tree.branchRef ? 'branch' : 'folder') as IconName,
+        label: tree.branchRef ? branchLabel(tree.branchRef) : folder,
+        secondary: tree.branchRef ? pathTail(tree.path) : tree.head ? copy.detached(tree.head) : copy.existingWorktree,
+        note: disabled ? tree.busy ? copy.occupied : copy.invalidWorktree : undefined,
         title: disabled ? tree.busy ? copy.occupied : copy.invalidWorktree : tree.path,
         selected: intent?.kind === 'existingWorktree' && tree.id === intent.worktreeId, disabled,
         select: () => { void controller.chooseWorktree(tree) } }
@@ -66,7 +74,7 @@ function WorkspaceChoicesList({ controller }: { controller: WorkspaceSelectionCo
         className={`workspace-choice${row.selected ? ' selected' : ''}${virtual.start + index === active ? ' keyboard-active' : ''}`}
         style={{ position: 'absolute', insetInline: 0, top: (virtual.start + index) * rowHeight, height: rowHeight }}
         onClick={row.select}>
-        {row.secondary && <Icon name="undo" />}
+        {row.icon && <Icon name={row.icon} />}
         <span className="workspace-choice-name"><strong>{row.label}</strong>{row.secondary && <small>{row.secondary}</small>}</span>
         {row.note && <span className="workspace-choice-note">{row.note}</span>}
         {row.selected && <Icon name="check" />}
@@ -138,7 +146,11 @@ function WorkspacePicker({ controller, anchor, id }: {
           maxLength={240} disabled={validating} onChange={event => controller.changeEditor({ query: event.target.value, cursor: undefined })} />
       </div>}
     {loading ? <p role="status" className="workspace-picker-note">{copy.loading}</p>
-      : (!error || choices?.page.items.length) ? <WorkspaceChoicesList key={JSON.stringify([editor.menu, editor.query, editor.cursor])} controller={controller} /> : null}
+      : (!error || choices?.page.items.length) ? <>
+        {workspaceMenu && choices?.page.kind === 'worktrees' && choices.page.items.some(tree => !tree.current) &&
+          <div className="workspace-picker-label workspace-picker-section" aria-hidden="true">{copy.existingWorktree}</div>}
+        <WorkspaceChoicesList key={JSON.stringify([editor.menu, editor.query, editor.cursor])} controller={controller} />
+      </> : null}
     {error && <div className="workspace-picker-error"><EmptyState size="menu" announcement="alert" title={copy.choicesReadFailed} />
       <button type="button" onClick={controller.refresh} disabled={loading || validating}>{copy.refresh}</button>
     </div>}
