@@ -24,7 +24,8 @@ const WEIRD_TEXT = [
   'a'.repeat(400),
   '../../../etc/passwd',
   '{{[[%%]]}}',
-  '你好，世界\u000b'
+  '你好，世界\u000b',
+  'NaN undefined null __proto__ constructor'
 ]
 
 const CANDIDATE_SCRIPT = `(() => {
@@ -102,6 +103,13 @@ const INVARIANT_SCRIPT = `(() => {
   }
   const duplicateDialogs = [...dialogGroups.entries()].filter(([, list]) => list.length > 1)
     .map(([key, list]) => ({ key, count: list.length, samples: list }))
+  const topLevelDialogs = dialogs.filter((dialog) => !dialog.parentElement?.closest('[role="dialog"]'))
+  const stackedModals = topLevelDialogs.length > 1
+    ? topLevelDialogs.map((dialog) => {
+        const labelled = dialog.getAttribute('aria-labelledby')
+        return normalize((labelled && document.getElementById(labelled)?.textContent) || dialog.querySelector('.modal-head b, h1, h2')?.textContent || dialog.className)
+      })
+    : []
 
   const cards = [...document.querySelectorAll('.question-result, .intervention-card, .question-pending-fallback')].filter(visible)
   const cardGroups = new Map()
@@ -114,7 +122,7 @@ const INVARIANT_SCRIPT = `(() => {
   const duplicateCards = [...cardGroups.entries()].filter(([, list]) => list.length > 1)
     .map(([key, list]) => ({ key: key.slice(0, 120), count: list.length }))
 
-  const menus = [...document.querySelectorAll('[role="menu"], .surface-menu, .diff-scope-menu, .sb-session-menu')].filter(visible)
+  const menus = [...document.querySelectorAll('[role="menu"], .surface-menu, .diff-scope-menu, .sb-session-menu, .sb-project-menu, .claude-picker-popover')].filter(visible)
   const menuGroups = new Map()
   for (const menu of menus) {
     const key = (menu.getAttribute('aria-label') || menu.className || 'menu').replace(/\s+/g, ' ').trim()
@@ -124,6 +132,9 @@ const INVARIANT_SCRIPT = `(() => {
   }
   const duplicateMenus = [...menuGroups.entries()].filter(([, list]) => list.length > 1)
     .map(([key, list]) => ({ key, count: list.length }))
+  const stackedMenus = menus.length > 1
+    ? menus.map((menu) => (menu.getAttribute('aria-label') || menu.className || 'menu').replace(/\s+/g, ' ').trim())
+    : []
 
   const notices = [...document.querySelectorAll('.background-notice, .notice')].filter(visible)
   const noticeGroups = new Map()
@@ -141,16 +152,21 @@ const INVARIANT_SCRIPT = `(() => {
   const text = normalize(document.body?.innerText)
   const errBoundary = Boolean(document.querySelector('.err-boundary'))
   const whiteScreen = !root || root.childElementCount === 0 || (!text && dialogs.length === 0) || errBoundary
+  const interactiveCount = [...document.querySelectorAll('button, a[href], input, textarea, [role="button"], [role="tab"]')].filter(visible).length
+  const frozenUi = interactiveCount === 0 && !whiteScreen
   const errors = (window.__monkeyErrors || []).slice(0, 5)
-  const violation = whiteScreen || errors.length > 0 || duplicateDialogs.length > 0 || duplicateCards.length > 0 || duplicateMenus.length > 0 || duplicateNotices.length > 0
+  const violation = whiteScreen || frozenUi || errors.length > 0 || duplicateDialogs.length > 0 || stackedModals.length > 0 || duplicateCards.length > 0 || duplicateMenus.length > 0 || stackedMenus.length > 0 || duplicateNotices.length > 0
   return {
     violation,
     whiteScreen,
+    frozenUi,
     errBoundary,
     errors,
     duplicateDialogs,
+    stackedModals,
     duplicateCards,
     duplicateMenus,
+    stackedMenus,
     duplicateNotices,
     dialogTitles: [...dialogGroups.keys()],
     cardCount: cards.length,
@@ -278,7 +294,13 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
       }
       return false
     }
-    if (action.type === 'click') {
+    if (action.type === 'switch_burst') {
+      for (const sub of action.targets || []) {
+        const target = await resolveTarget(sub)
+        if (target.found) await dispatchClick(target.x, target.y, 1, 0)
+        await sleep(action.gap || 15)
+      }
+    } else if (action.type === 'click') {
       const target = await resolveTarget(action)
       if (!target.found) return false
       await dispatchClick(target.x, target.y, action.count || 1, action.gap || 20)
@@ -298,6 +320,11 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
       await sleep(15)
       win.webContents.focus()
       win.webContents.insertText(action.text)
+      if (action.submit) {
+        await sleep(10)
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter', modifiers: [] })
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter', modifiers: [] })
+      }
     }
     await sleep(action.afterMs || 55)
     return true
@@ -327,54 +354,7 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
   }
 
   async function shrink(actions) {
-    if (actions.length <= 1 || maxReplays <= 0) return actions
-    let replays = 0
-    const fails = async (candidate) => {
-      if (candidate.length === 0) {
-        const result = await runReplay([], true)
-        replays++
-        return result.failed
-      }
-      replays++
-      const result = await runReplay(candidate, true)
-      return result.failed
-    }
-    let current = actions.slice()
-    // deterministic ddmin over action indices
-    let granularity = 2
-    while (current.length >= 2 && replays < maxReplays) {
-      const chunkSize = Math.ceil(current.length / granularity)
-      let reduced = false
-      for (let start = 0; start < current.length && replays < maxReplays; start += chunkSize) {
-        const candidate = current.slice(0, start).concat(current.slice(start + chunkSize))
-        if (candidate.length === 0) continue
-        if (await fails(candidate)) {
-          current = candidate
-          granularity = Math.max(2, granularity - 1)
-          reduced = true
-          break
-        }
-      }
-      if (!reduced) {
-        if (granularity >= current.length) break
-        granularity = Math.min(current.length, granularity * 2)
-      }
-    }
-    // final single-action pass for a 1-minimal trace
-    let changed = true
-    while (changed && current.length > 1 && replays < maxReplays) {
-      changed = false
-      for (let index = 0; index < current.length && replays < maxReplays; index++) {
-        const candidate = current.slice(0, index).concat(current.slice(index + 1))
-        if (candidate.length === 0) continue
-        if (await fails(candidate)) {
-          current = candidate
-          changed = true
-          break
-        }
-      }
-    }
-    return current
+    return shrinkSequence(actions, async (candidate) => (await runReplay(candidate, true)).failed, maxReplays)
   }
 
   const guidedActions = () => {
@@ -482,31 +462,49 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
       const invariant = await check()
       if (invariant.violation) {
         const minimized = await shrink(trace)
-        return { seed, violation: invariant, failedAtStep: index, steps: trace.length, minimized, original: trace, coverage: [...coverage].sort(), guidedMisses }
+        return { seed, violation: invariant, failedAtStep: index, steps: trace.length, minimized, reproSteps: formatReproSteps(minimized), original: trace, coverage: [...coverage].sort(), guidedMisses }
       }
     }
     for (let step = 0; step < maxSteps; step++) {
       const { candidates, inputs, viewport } = await evaluate(CANDIDATE_SCRIPT)
       const roll = random()
       let action = null
-      if (roll < 0.06 && candidates.length > 0) {
+      if (roll < 0.08 && candidates.length >= 2) {
+        // rapid back-and-forth switching burst across two hot controls
+        const first = pickWeighted(candidates, random)
+        const second = pickWeighted(candidates, random)
+        action = {
+          type: 'switch_burst',
+          targets: [
+            { selector: first.selector, match: first.meta },
+            { selector: second.selector, match: second.meta },
+            { selector: first.selector, match: first.meta },
+            { selector: second.selector, match: second.meta }
+          ],
+          gap: 15,
+          afterMs: 85
+        }
+      } else if (roll < 0.15 && candidates.length > 0) {
         // rapid multi-click on one target
         const target = pickWeighted(candidates, random)
         action = { type: 'click', selector: target.selector, match: target.meta, count: 2 + Math.floor(random() * 2), gap: 12, afterMs: 90 }
-      } else if (roll < 0.14 && candidates.length > 0) {
+      } else if (roll < 0.22 && candidates.length > 0) {
         // open/close race across the exit animation window
         const target = pickWeighted(candidates, random)
         action = { type: 'click', selector: target.selector, match: target.meta, count: 2, gap: 150, afterMs: 110 }
-      } else if (roll < 0.22 && inputs.length > 0) {
+      } else if (roll < 0.32 && inputs.length > 0) {
         const target = inputs[Math.floor(random() * inputs.length)]
-        action = { type: 'type', selector: target.selector, match: target.meta, text: WEIRD_TEXT[Math.floor(random() * WEIRD_TEXT.length)], afterMs: 70 }
-      } else if (roll < 0.27) {
+        action = { type: 'type', selector: target.selector, match: target.meta, text: WEIRD_TEXT[Math.floor(random() * WEIRD_TEXT.length)], submit: random() < 0.5, afterMs: 70 }
+      } else if (roll < 0.37) {
         action = { type: 'key', key: ['Escape', 'Tab', 'Enter', 'Backspace'][Math.floor(random() * 4)], afterMs: 60 }
-      } else if (roll < 0.30) {
+      } else if (roll < 0.41 && candidates.length > 0) {
+        const target = pickWeighted(candidates, random)
+        action = { type: 'rightclick', selector: target.selector, match: target.meta, afterMs: 70 }
+      } else if (roll < 0.44) {
         action = { type: 'coords', x: Math.floor(random() * viewport.width), y: Math.floor(random() * viewport.height), count: 1, afterMs: 60 }
       } else if (candidates.length > 0) {
         const target = pickWeighted(candidates, random)
-        action = { type: 'click', selector: target.selector, match: target.meta, count: 1, afterMs: roll < 0.40 ? 30 : 55 }
+        action = { type: 'click', selector: target.selector, match: target.meta, count: 1, afterMs: roll < 0.55 ? 30 : 55 }
       } else {
         action = { type: 'key', key: 'Tab', afterMs: 60 }
       }
@@ -516,13 +514,97 @@ function createEngine({ win, htmlPath, maxReplays = 70 }) {
       const invariant = await check()
       if (invariant.violation) {
         const minimized = await shrink(trace)
-        return { seed, violation: invariant, failedAtStep: guided.length + step, steps: trace.length, minimized, original: trace, coverage: [...coverage].sort(), guidedMisses }
+        return { seed, violation: invariant, failedAtStep: guided.length + step, steps: trace.length, minimized, reproSteps: formatReproSteps(minimized), original: trace, coverage: [...coverage].sort(), guidedMisses }
       }
     }
-    return { seed, violation: null, steps: trace.length, minimized: [], finalInvariant: await check(), coverage: [...coverage].sort(), guidedMisses }
+    return { seed, violation: null, steps: trace.length, minimized: [], reproSteps: [], finalInvariant: await check(), coverage: [...coverage].sort(), guidedMisses }
   }
 
   return { fuzz, reset, check, dispose: () => win.webContents.removeListener('console-message', onConsole) }
+}
+
+async function shrinkSequence(actions, predicate, maxReplays = 70) {
+  if (actions.length <= 1 || maxReplays <= 0) return actions.slice()
+  let replays = 0
+  const fails = async (candidate) => {
+    replays++
+    return Boolean(await predicate(candidate))
+  }
+  let current = actions.slice()
+  // Fast suffix probe: many UI bugs only depend on the last few actions.
+  for (const tail of [1, 2, 3, 5, 8]) {
+    if (current.length > tail && replays < maxReplays) {
+      const suffix = current.slice(-tail)
+      if (await fails(suffix)) {
+        current = suffix
+        break
+      }
+    }
+  }
+  // Deterministic ddmin over action indices.
+  let granularity = 2
+  while (current.length >= 2 && replays < maxReplays) {
+    const chunkSize = Math.ceil(current.length / granularity)
+    let reduced = false
+    for (let start = 0; start < current.length && replays < maxReplays; start += chunkSize) {
+      const candidate = current.slice(0, start).concat(current.slice(start + chunkSize))
+      if (candidate.length === 0) continue
+      if (await fails(candidate)) {
+        current = candidate
+        granularity = Math.max(2, granularity - 1)
+        reduced = true
+        break
+      }
+    }
+    if (!reduced) {
+      if (granularity >= current.length) break
+      granularity = Math.min(current.length, granularity * 2)
+    }
+  }
+  // Final 1-minimal single-action pruning pass.
+  let changed = true
+  while (changed && current.length > 1 && replays < maxReplays) {
+    changed = false
+    for (let index = 0; index < current.length && replays < maxReplays; index++) {
+      const candidate = current.slice(0, index).concat(current.slice(index + 1))
+      if (candidate.length === 0) continue
+      if (await fails(candidate)) {
+        current = candidate
+        changed = true
+        break
+      }
+    }
+  }
+  return current
+}
+
+function describeActionTarget(action) {
+  const m = action.match || {}
+  return m.aria || m.title || m.text || action.selector || '元素'
+}
+
+function formatReproSteps(actions) {
+  return actions.map((action, index) => {
+    const step = index + 1
+    if (action.type === 'switch_burst') {
+      const names = (action.targets || []).slice(0, 2).map(describeActionTarget)
+      return `${step}. 快速来回切换点击「${names.join('」↔「')}」`
+    }
+    if (action.type === 'click') {
+      const count = action.count || 1
+      const label = describeActionTarget(action)
+      return count > 1 ? `${step}. 连续点击 ${count} 次「${label}」(间隔 ${action.gap || 20}ms)` : `${step}. 点击「${label}」`
+    }
+    if (action.type === 'rightclick') return `${step}. 右键点击「${describeActionTarget(action)}」`
+    if (action.type === 'type') {
+      const preview = JSON.stringify(String(action.text || '').slice(0, 40))
+      return `${step}. 在「${describeActionTarget(action)}」输入 ${preview}${action.submit ? ' 并按回车' : ''}`
+    }
+    if (action.type === 'key') return `${step}. 按键 ${action.key}`
+    if (action.type === 'coords') return `${step}. 点击坐标 (${action.x}, ${action.y})`
+    if (action.type === 'wait') return `${step}. 等待 ${action.selector}`
+    return `${step}. ${action.type}`
+  })
 }
 
 function pickWeighted(candidates, random) {
@@ -536,4 +618,4 @@ function pickWeighted(candidates, random) {
   return weighted[weighted.length - 1].candidate
 }
 
-module.exports = { createEngine, mulberry32, WEIRD_TEXT }
+module.exports = { createEngine, mulberry32, WEIRD_TEXT, shrinkSequence, formatReproSteps }
