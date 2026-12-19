@@ -272,7 +272,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   await contents.insertText('不存在')
   await wait(`document.querySelector('.sb-activity .sb-empty') != null`)
   await click('.sb-activity-toggle')
-  await wait(`!document.querySelector('.sb-activity') && document.querySelector('.sb-proj') != null`)
+  await wait(`!document.querySelector('.sb-activity') && document.querySelector('.sidebar')?.dataset.sidebarView === 'projects' && document.querySelector('.sb-list-heading')?.textContent === '项目'`)
   await read('window.activityFixture.unmount()')
   await wait(`!document.querySelector('.sidebar')`)
   return { tabsKeyboard: true, nativeSelection: true, worktreeSelectionAndActions: true, worktreeUnread: true, crossGroupIdentityAndFocus: true, animatedLayout: true,
