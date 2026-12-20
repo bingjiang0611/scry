@@ -16,7 +16,7 @@
 .desktop-remote__invite { margin-top: 12px; border: 1px solid var(--accent-line); border-radius: var(--r-md); padding: 8px; background: var(--accent-soft); }
 .desktop-remote__invite p { color: var(--dim); }
 .remote-access-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.remote-access-card { min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel2); }
+.remote-access-card { min-width: 0; display: flex; flex-direction: column; padding: 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel2); }
 .remote-access-card-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .remote-access-card-head > b { font-size: var(--text-md); }
 .remote-access-icon { width: 28px; height: 28px; display: grid; place-items: center; flex: none; border-radius: var(--r-md); background: var(--panel3); color: var(--dim); }
@@ -25,7 +25,7 @@
 .remote-access-status.is-ready { color: var(--ok); }
 .remote-access-status.is-dormant { color: var(--warn); }
 .remote-access-card-note { margin: 8px 0 0 !important; color: var(--dim) !important; font-size: var(--text-sm) !important; }
-.remote-access-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.remote-access-actions { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 16px; }
 .remote-device-section { margin-top: 16px; }
 .remote-device-section h4 { margin: 0 0 8px; color: var(--fg); font-size: var(--text-sm); }
 @media (max-width: 800px) {

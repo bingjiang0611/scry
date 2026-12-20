@@ -7,6 +7,7 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
+  container-type: inline-size;
 }
 
 .overview-dossier .ov-topbar {

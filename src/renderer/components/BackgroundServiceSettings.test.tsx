@@ -27,7 +27,7 @@ describe('BackgroundServicePanel', () => {
     const html = render(daemon())
     for (const text of ['已连接', '2.0.0', 'pid 4242', '2 小时 5 分钟', 'Application Support/Scry', '2 台', '1 个']) expect(html).toContain(text)
     expect(buttons(html)).toEqual(['刷新', '重启后台服务', '退出 Scry 与后台服务'])
-    expect(html).not.toContain('class="unknown"')
+    expect(html).not.toContain('is-unknown')
     expect(html).toContain('普通的退出 Scry 不会停止后台服务')
   })
 
@@ -38,7 +38,7 @@ describe('BackgroundServicePanel', () => {
     }))
     expect(html).toContain('后台服务的版本（1.0.0）与本 App（2.0.0）不一致')
     expect(html).toContain('class="btn primary"')
-    expect(html.match(/class="unknown"/g)?.length).toBe(3)
+    expect(html.match(/is-unknown/g)?.length).toBe(3)
     expect(html).not.toContain('0 台')
     expect(html).not.toContain('0 个')
   })
@@ -53,8 +53,8 @@ describe('BackgroundServicePanel', () => {
   it('names why the service is unavailable', () => {
     const html = render(daemon({ connection: { state: 'unavailable', reason: 'daemon_userdata_owned' }, version: null, pid: null, startedAt: null, devices: null, activeRuns: null }))
     expect(html).toContain('不可用（daemon_userdata_owned）')
-    expect(html).toContain('<dt>进程</dt><dd class="unknown">未知</dd>')
-    expect(html.match(/class="unknown"/g)?.length).toBe(5)
+    expect(html).toContain('<dt class="fact-label">进程</dt><dd class="fact-value is-unknown">未知</dd>')
+    expect(html.match(/is-unknown/g)?.length).toBe(5)
   })
 
   it('names the system keyring when the local credential cannot be kept, and does not push a restart (B4-S F2)', () => {

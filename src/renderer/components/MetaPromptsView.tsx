@@ -129,7 +129,7 @@ export function MetaPromptsView({ onBack, onInsert }: {
       {deleting && <ModalFrame labelledBy={deleteTitleId} className="mp-delete-modal" onClose={reason => { setDeleting(null); if (reason !== 'button') setNotice(null) }}>
         <div className="modal-head"><b id={deleteTitleId}>删除这条提示词？</b><ModalCloseButton aria-label={MODAL_COPY.cancelDelete} onClick={() => requestModalClose()} /></div>
         <div className="mp-delete-content"><p>「{deleting.title}」将从本机提示词库移除，无法撤销。</p><FieldMessage tone="error" role="alert">{notice?.error ? notice.text : null}</FieldMessage></div>
-        <footer className="mp-modal-footer"><Button onClick={() => requestModalClose()}>取消</Button><Button variant="danger" onClick={remove}>删除</Button></footer>
+        <footer className="modal-foot mp-modal-footer"><Button onClick={() => requestModalClose()}>取消</Button><Button variant="danger" onClick={remove}>删除</Button></footer>
       </ModalFrame>}
     </section>
   )
@@ -207,7 +207,7 @@ function PromptEditor({ prompt, error, onSave, onClose }: {
         </div>
         {discarding
           ? <div className="mp-discard" role="alert"><strong>{META_PROMPT_COPY.discardTitle}</strong><p>{META_PROMPT_COPY.discardDescription}</p><div className="mp-actions"><Button onClick={() => setDiscarding(false)}>{META_PROMPT_COPY.continueEditing}</Button><Button variant="danger" onClick={() => requestModalClose('confirm')}>{META_PROMPT_COPY.discardChanges}</Button></div></div>
-          : <footer className="mp-modal-footer"><Button onClick={() => requestModalClose()}>{META_PROMPT_COPY.cancel}</Button><Button variant="primary" type="submit" disabled={!title.trim() || !body.trim()}>{META_PROMPT_COPY.save}</Button></footer>}
+          : <footer className="modal-foot mp-modal-footer"><Button onClick={() => requestModalClose()}>{META_PROMPT_COPY.cancel}</Button><Button variant="primary" type="submit" disabled={!title.trim() || !body.trim()}>{META_PROMPT_COPY.save}</Button></footer>}
       </form>
     </ModalFrame>
   )
