@@ -3,7 +3,7 @@ import type { RunRegistry, RunRegistryControl, RunRegistryState } from '../../ma
 import { canonicalJson, sha256Hex } from './canonical-json'
 import type { EventSink } from './event-sink'
 import type { Evidence } from '../../shared/turn-record-contracts'
-import { LOCAL_USER_ACTOR, OrchestrationStoreError } from './types'
+import { LOCAL_USER_ACTOR, OrchestrationStoreError, type AgentCommandIdentity } from './types'
 
 export function resolveIntentWithSink(options: {
   sink: EventSink
@@ -59,17 +59,19 @@ export function stopRunWithSink<State extends RunRegistryState, Control extends 
     stopControl?: (control: Control) => void
     abortLive?: () => boolean
     reason?: string
+    agent?: AgentCommandIdentity
   }
 }): { status: 'requested' | 'already_requested' | 'not_running' } {
   const { sink, actor, clock, input } = options
-  if (sink.isWriteIndeterminate()) {
+  const abort = (): boolean => {
     const stoppedIds =
       input.registry && input.stopControl
         ? sink.stopRunBypassingFence(input.runId, input.registry, input.stopControl)
         : []
     const liveAborted = input.abortLive?.() ?? false
-    return { status: stoppedIds.length > 0 || liveAborted ? 'requested' : 'not_running' }
+    return stoppedIds.length > 0 || liveAborted
   }
+  if (sink.isWriteIndeterminate()) return { status: abort() ? 'requested' : 'not_running' }
   const existing = sink.getRun(input.runId)
   if (existing?.stopState === 'requested') return { status: 'already_requested' }
   const payload = { runId: input.runId, ...(input.reason ? { reason: input.reason } : {}) }
@@ -80,14 +82,15 @@ export function stopRunWithSink<State extends RunRegistryState, Control extends 
     scope: input.grantScope,
     at: clock(),
     payload,
-    payloadSha256: sha256Hex(canonicalJson(payload))
+    payloadSha256: sha256Hex(canonicalJson(payload)),
+    ...(input.agent ? { agent: input.agent } : {})
   })
-  const stoppedIds =
-    input.registry && input.stopControl
-      ? sink.stopRunBypassingFence(input.runId, input.registry, input.stopControl)
-      : []
-  const liveAborted = input.abortLive?.() ?? false
-  return { status: res.kind === 'accepted' || stoppedIds.length > 0 || liveAborted ? 'requested' : 'not_running' }
+  if (res.kind === 'accepted') {
+    if (existing?.lifecycle !== 'queued' && res.events.length > 0) abort()
+    return { status: res.events.length > 0 ? 'requested' : 'not_running' }
+  }
+  if (sink.isWriteIndeterminate()) return { status: abort() ? 'requested' : 'not_running' }
+  return { status: res.kind === 'duplicate' && res.receipt.status === 'accepted' ? 'already_requested' : 'not_running' }
 }
 
 export function answerQuestionWithSink(options: {

@@ -4,6 +4,7 @@ import { ARTIFACT_COPY } from '../constants/artifact-copy'
 import { SIDEBAR_PROJECT_COPY } from '../constants/sidebar-copy'
 import { detectRendererPlatform, shortcutModifierLabel } from '../platform'
 import { ActionTooltip, useActionTooltip } from './SidebarActionTooltip'
+import { QuickQuota } from './QuickQuota'
 import { Button } from './primitives/Button'
 import { Icon } from './primitives/Icon'
 import './remote-location.css'
@@ -18,6 +19,7 @@ interface ViewChromeProps {
   // Absent for remote sessions: the pinned summary reads local git/turn evidence.
   onToggleSummary?: () => void
   onTogglePanel?: () => void
+  onQuota?: () => void
   // The machine the Agent executes on. Remote hosts get a distinct pill so the
   // execution location is visible without a separate page or banner.
   machine?: { label: string; remote: boolean; state?: 'connected' | 'disconnected' | 'pairing' | 'unknown' }
@@ -33,6 +35,7 @@ export function ViewChrome({
   onToggleSidebar,
   onToggleSummary,
   onTogglePanel,
+  onQuota,
   machine = { label: '本机', remote: false },
   artifacts,
   collaboration,
@@ -76,6 +79,7 @@ export function ViewChrome({
             <Icon name="box" />{ARTIFACT_COPY.label} {artifacts.count}
           </Button>
         )}
+        {onQuota && !machine.remote && <QuickQuota onDetails={onQuota} />}
         {onToggleSummary && <button
           type="button"
           className={`tb-action panel-pill summary-pill ${showSummary ? 'on' : ''}`}

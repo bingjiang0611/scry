@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from '../../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../../host-runtime/orchestration/event-sink'
 import { startDaemonInjectionService, type DaemonInjectionService } from './injection-service'
@@ -87,7 +87,8 @@ async function sessionFor(sessionKey: string, providerSessionKey: string): Promi
   return { url: injection.url, credential: injection.credential }
 }
 
-beforeAll(() => {
+beforeEach(() => {
+  stopped.length = 0
   dir = mkdtempSync(join(tmpdir(), 'scry-run-control-'))
   sink = EventSink.open({ userDataDir: dir, authorizedActors: [PEER] })
   exec('session.create', 'sess-a', { sessionKey: 'sess-a', provider: 'codex', profile: null, cwd: '/w' })
@@ -158,7 +159,7 @@ beforeAll(() => {
   sink.handle.db.prepare("UPDATE orch_p_run SET app_run_id = 'trace-e' WHERE run_id = 'ledger-e'").run()
 })
 
-afterAll(async () => {
+afterEach(async () => {
   await Promise.all(services.splice(0).map((service) => service.shutdown()))
   sink?.close()
   rmSync(dir, { recursive: true, force: true })
@@ -182,6 +183,20 @@ describe('session run-control', () => {
     const reply = await call(a.url, a.credential, 'scry_session_interrupt', { sessionKey: 'sess-b', scope: 'run' })
     expect(reply, JSON.stringify(reply)).toMatchObject({ status: 'interrupt_requested', runId: 'run-b' })
     expect(stopped).toContain('run-b')
+    expect(sink.getRun('run-b')?.stopState).toBe('requested')
+  })
+
+  it('cancels a queued child without calling live run-control', async () => {
+    exec('run.submit', 'submit-queued-b', {
+      runId: 'queued-b', sessionKey: 'sess-b', provider: 'codex', profile: null, cwd: '/w',
+      claimMode: 'queued', origin: 'agent', parentRunId: 'run-a', hop: 1, promptPreview: 'queued child'
+    })
+    expect(sink.getRun('queued-b')?.lifecycle).toBe('queued')
+    const a = await sessionFor('sess-a', 'psess-a-queued')
+    const reply = await call(a.url, a.credential, 'scry_session_interrupt', { sessionKey: 'sess-b', runId: 'queued-b' })
+    expect(reply, JSON.stringify(reply)).toMatchObject({ status: 'cancelled', runId: 'queued-b' })
+    expect(sink.getRun('queued-b')?.lifecycle).toBe('cancelled')
+    expect(stopped).toEqual([])
   })
 
   it('refuses to interrupt a chain this caller did not start', async () => {

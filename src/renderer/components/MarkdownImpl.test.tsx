@@ -3,13 +3,39 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import MarkdownImpl, {
+  cachedImageSize,
   normalizeMarkdownForDisplay,
+  rememberImageSize,
   reuseWorkspaceFileLinkValue,
   shouldUseLightweightStreamingMarkdown,
   splitMarkdownForProgressiveRender,
   streamingMarkdownInterval,
   WorkspaceFileLinkProvider
 } from './MarkdownImpl'
+
+describe('inline image size cache', () => {
+  it('evicts the least recently used dimensions after 128 entries', () => {
+    const size = { width: 640, height: 480 }
+    const src = (index: number) => `blob:cache-test-${index}`
+    for (let index = 0; index < 128; index++) rememberImageSize(src(index), size)
+    expect(cachedImageSize(src(0))).toEqual(size)
+    rememberImageSize(src(128), size)
+    expect(cachedImageSize(src(1))).toBeUndefined()
+    expect(cachedImageSize(src(0))).toEqual(size)
+    expect(cachedImageSize(src(128))).toEqual(size)
+  })
+
+  it('keeps separate dimensions for long inline URLs with the same length and ends', () => {
+    const data = 'A'.repeat(8192)
+    const url = (middle: string) => `data:image/png;base64,${data}${middle}${data}`
+    const first = { width: 640, height: 480 }
+    const second = { width: 480, height: 640 }
+    rememberImageSize(url('B'), first)
+    rememberImageSize(url('C'), second)
+    expect(cachedImageSize(url('B'))).toEqual(first)
+    expect(cachedImageSize(url('C'))).toEqual(second)
+  })
+})
 
 describe('streaming Markdown cadence', () => {
   it('keeps short answers responsive and progressively protects long-turn rendering', () => {

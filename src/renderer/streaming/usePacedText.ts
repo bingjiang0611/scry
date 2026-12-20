@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { onFrame } from './live-loop'
 import { paceStep, STREAM_SPEED } from './pace'
-import { streamUnits, type StreamUnitKind } from './units'
+import { iterStreamUnits, type StreamUnitKind } from './units'
 
 /**
  * The text currently on screen. Whole units leave the buffer at the paced rate;
@@ -48,7 +48,7 @@ export function usePacedText(text: string, active: boolean, kind: StreamUnitKind
       rateRef.current = step.rate
       budgetRef.current += step.take
       let take = 0
-      for (const unit of streamUnits(full.slice(current.length), kind)) {
+      for (const unit of iterStreamUnits(full, kind, false, current.length)) {
         if (budgetRef.current < unit.text.length) break
         budgetRef.current -= unit.text.length
         take += unit.text.length

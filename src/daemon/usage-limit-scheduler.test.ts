@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
-import { listPendingUsageLimits } from '../host-runtime/orchestration/usage-limit-store'
+import { sha256Hex } from '../host-runtime/orchestration/canonical-json'
+import { recordHandoffSynced } from '../host-runtime/orchestration/provider-session-records'
+import { listPendingUsageLimits, recordUsageLimit } from '../host-runtime/orchestration/usage-limit-store'
 import { createUsageLimitScheduler } from './usage-limit-scheduler'
-import { usageLimitResumeSettings } from './usage-limit-resume'
+import { submitUsageLimitResume, usageLimitResumeSettings } from './usage-limit-resume'
 import { writeUsageLimitResumeSwitch } from '../main/background-service-actions'
 
 let dirs: string[] = []
@@ -18,10 +20,12 @@ function store() {
   const userData = mkdtempSync(join(tmpdir(), 'scry-usage-sched-'))
   dirs.push(userData)
   const sink = EventSink.open({ userDataDir: userData })
-  sink.execute({
-    type: 'session.create', commandId: 'create-1', actor: 'system', scope: 'system', at: 1,
-    payload: { sessionKey: 'native-1', provider: 'codex', profile: null, cwd: '/w' }
-  } as never)
+  expect(sink.execute({
+    type: 'session.discover', commandId: 'discover-1', actor: 'system', scope: 'system', at: 1,
+    payload: { sessionKey: 'native-1', provider: 'codex', profile: null, cwd: '/w',
+      catalog: { nativeSessionId: 'native-1', projectCwd: null, preview: '', runtimeProvider: null } },
+    payloadSha256: sha256Hex('discover-1')
+  }).kind).toBe('accepted')
   return { sink, db: sink.handle.db }
 }
 
@@ -63,6 +67,63 @@ describe('usage-limit scheduler', () => {
     const runs = db.prepare("SELECT COUNT(*) AS n FROM orch_p_run").get() as { n: number }
     expect(runs.n).toBe(1)
     scheduler.stop()
+  })
+
+  it('deletes stored prompts and handoff cursors without resuming at reset time', () => {
+    const { sink, db } = store()
+    let clock = 1_000
+    let wake: (() => void) | undefined
+    const scheduler = createUsageLimitScheduler({
+      db: () => db, sink: () => sink, settings: () => ({ autoResume: true }),
+      now: () => clock, schedule: (fn) => { wake = fn; return {} }
+    })
+    try {
+      expect(scheduler.record(input(2_000))).toBe(true)
+      recordHandoffSynced(db, {
+        sessionKey: 'native-1', provider: 'codex', cwd: '/w', nativeSessionId: 'native-1', syncedThroughOrdinal: 1
+      })
+      expect(sink.deleteSession({ sessionKey: 'native-1', cwd: '/w', actor: 'system', scope: 'system', at: 1_500 }).status).toBe('deleted')
+      clock = 2_000
+      expect(wake).toBeDefined()
+      wake!()
+      expect(db.prepare('SELECT prompt FROM orch_usage_limit').all()).toEqual([])
+      expect(db.prepare('SELECT session_key FROM orch_handoff_cursor').all()).toEqual([])
+      expect(db.prepare('SELECT run_id FROM orch_p_run').all()).toEqual([])
+      expect(scheduler.record(input(3_000))).toBe(false)
+    } finally {
+      scheduler.stop()
+      sink.close()
+    }
+  })
+
+  it('sticky-rejects a submit directly to a tombstoned session', () => {
+    const { sink } = store()
+    try {
+      expect(sink.deleteSession({ sessionKey: 'native-1', cwd: '/w', actor: 'system', scope: 'system', at: 1_500 }).status).toBe('deleted')
+      expect(submitUsageLimitResume(sink, { ...input(2_000), resetAt: 2_000, source: 'relative', recordedAt: 1_000 }, 2_000))
+        .toEqual({ status: 'unavailable', reason: 'invalid_target' })
+      expect(sink.listEvents().some(event => event.type === 'run.intent_recorded')).toBe(false)
+    } finally {
+      sink.close()
+    }
+  })
+
+  it('drops a legacy pending resume for a tombstoned session without retrying', () => {
+    const { sink, db } = store()
+    const scheduler = createUsageLimitScheduler({
+      db: () => db, sink: () => sink, settings: () => ({ autoResume: true }), now: () => 2_000
+    })
+    try {
+      expect(sink.deleteSession({ sessionKey: 'native-1', cwd: '/w', actor: 'system', scope: 'system', at: 1_500 }).status).toBe('deleted')
+      recordUsageLimit(db, { ...input(2_000), resetAt: 2_000, recordedAt: 1_000, resumedAt: null, window: null, source: 'relative' })
+      scheduler.pump()
+      scheduler.pump()
+      expect(db.prepare('SELECT prompt FROM orch_usage_limit').all()).toEqual([])
+      expect(db.prepare('SELECT run_id FROM orch_p_run').all()).toEqual([])
+    } finally {
+      scheduler.stop()
+      sink.close()
+    }
   })
 
   it('leaves the row pending while auto-resume is off', () => {

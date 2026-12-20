@@ -22,6 +22,7 @@ import { nativeHistoryCatalog } from './electron-security-activity-history.mjs'
 import { exerciseProductionPerformance } from './electron-security-performance.mjs'
 import { exerciseFiles } from './electron-security-files.mjs'
 import { exerciseQuestion } from './electron-security-question.mjs'
+import { exerciseQuota } from './electron-security-quota.mjs'
 import { exerciseDevTerminal } from './electron-security-dev-terminal.mjs'
 import { exerciseSurfaces } from './electron-security-surfaces.mjs'
 import { exerciseProviderHistory } from './electron-security-provider-history.mjs'
@@ -44,6 +45,7 @@ const {
 const artifactsOnly = unifiedConversationOnly && process.argv.includes('--artifacts')
 const packagedOpenArtifacts = process.argv[2] === '--open-artifacts-packaged'
 const openArtifactsOnly = packagedOpenArtifacts || (artifactsOnly && process.argv.includes('--open-artifacts'))
+const quotaOnly = devApp && process.argv.includes('--quota')
 const dev = devApp ? electronDevLayout() : null
 const appPath = resolve(dev?.appPath || (packagedOpenArtifacts ? undefined : packagedAppArgument) || defaultPackagedAppPath())
 if (!dev) assertArtifactMatchesSource(appPath)
@@ -141,7 +143,7 @@ async function main() {
   if (unifiedConversationOnly && !artifactsOnly) writeConversationFaultEntry(conversationEntry, join(temp, 'fork-reply-lost'), fixtureEntryRoot)
   const structureEntry = join(temp, 'structure-app', 'structure-main.mjs')
   const structureIpc = join(temp, 'structure-ipc-counts.json')
-  if (structureOnly) writeIpcCountEntry(structureEntry, structureIpc, undefined, undefined, fixtureEntryRoot)
+  if (structureOnly || quotaOnly) writeIpcCountEntry(structureEntry, structureIpc, undefined, undefined, fixtureEntryRoot)
   const sideChatMode = (sideChatOnly || largeHistoryOnly) && await prepareSideChatMode({ temp, entryPath: structureEntry, appPath: fixtureEntryRoot,
     workspace: canonicalWorkspace, userDataDir, inputsPath: conversationInputs, callsPath: conversationCalls,
     identity: smokeIdentity, largeHistory: largeHistoryOnly })
@@ -155,7 +157,7 @@ async function main() {
   // (src/daemon/supervisor.ts smokeFixtureEnvironment).
   const launchApp = () => {
     child = spawn(executable, [
-      ...(devApp ? [devQuestionOnly ? dirname(questionEntry) : devFilesOnly ? dirname(filesEntry) : unifiedConversationOnly && !artifactsOnly ? dirname(conversationEntry) : (structureOnly || sideChatOnly || largeHistoryOnly) ? dirname(structureEntry) : resolve('.')] : []),
+      ...(devApp ? [devQuestionOnly ? dirname(questionEntry) : devFilesOnly ? dirname(filesEntry) : unifiedConversationOnly && !artifactsOnly ? dirname(conversationEntry) : (structureOnly || sideChatOnly || largeHistoryOnly || quotaOnly) ? dirname(structureEntry) : resolve('.')] : []),
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${userDataDir}`,
       // Native modal exit and the WebGL artboard need the production compositor.
@@ -218,6 +220,10 @@ async function main() {
   if (artifactsOnly) return exerciseArtifacts(context())
   if (unifiedConversationOnly) return process.argv.includes('--workspace-start') ? exerciseWorkspaceSessions(context()) : exerciseUnified(context())
   if (devMetaPromptsOnly) return exerciseMeta(context())
+  if (quotaOnly) {
+    try { await exerciseQuota({ cdp, evaluate, countQueries: () => JSON.parse(readFileSync(structureIpc, 'utf8'))['agent:quotas'] ?? 0 }) } finally { cdp.close() }
+    return
+  }
   const boundary = await evaluate(`(() => ({
     requireType: typeof require,
     preloadType: typeof window.scry,

@@ -64,14 +64,32 @@ function agentActor(identity: AgentCallerIdentity): string {
  * decision to `dispatchMessage('auto')`: an idle target starts, a steerable live run gets the text,
  * everything else queues. The envelope hop travels with the command, not with the caller's word.
  */
-export async function sendSessionMessage(
-  input: { caller: AgentCallerIdentity; request: SessionMessageRequest },
-  deps: SessionMessagingDeps
-): Promise<SessionMessageResult> {
+type SendInput = { caller: AgentCallerIdentity; request: SessionMessageRequest }
+const pendingSends = new WeakMap<EventSink, Map<string, Promise<SessionMessageResult>>>()
+
+export async function sendSessionMessage(input: SendInput, deps: SessionMessagingDeps): Promise<SessionMessageResult> {
+  const workspace = workspaceKey(deps, deps.sink.getSession(input.caller.sessionKey)?.cwd ?? null)
+  let lanes = pendingSends.get(deps.sink)
+  if (!lanes) pendingSends.set(deps.sink, lanes = new Map())
+  // Steer awaits a Provider reply before it can record delivery. Later sends in the workspace
+  // must wait for that write before reading the shared ceilings and either run's hop.
+  const prior = lanes.get(workspace)
+  const next = prior ? prior.then(() => send(input, deps), () => send(input, deps)) : send(input, deps)
+  lanes.set(workspace, next)
+  try {
+    return await next
+  } finally {
+    if (lanes.get(workspace) === next) lanes.delete(workspace)
+  }
+}
+
+async function send(input: SendInput, deps: SessionMessagingDeps): Promise<SessionMessageResult> {
   const { request } = input
   const active = deps.sink.getSession(input.caller.sessionKey)?.activeRunId
-  const caller = active && deps.sink.getRun(active)?.appRunId === input.caller.runId
-    ? { ...input.caller, runId: active } : input.caller
+  const source = active ? deps.sink.getRun(active) : undefined
+  const caller = source && (source.runId === input.caller.runId || source.appRunId === input.caller.runId)
+    ? { ...input.caller, runId: source.runId, hop: Math.max(input.caller.hop, source.hop ?? 0) }
+    : input.caller
   if (!request.message || !request.clientRequestId) {
     return { status: 'rejected', code: 'invalid_request', message: '消息与幂等键必填' }
   }
@@ -86,7 +104,6 @@ export async function sendSessionMessage(
   }
   if (existing && existing.status === 'rejected') return rejected(String(existing.reason), existing.result)
 
-  const callerMode = deps.callerPermissionMode(caller.runId)
   const crossProvider = Boolean(callerSession?.provider && target.provider && callerSession.provider !== target.provider)
   // The target session's own recorded tier is what the user configured there; the caller may not
   // ask for anything wider. A cross-Provider target may only be used at the lowest tier.
@@ -94,7 +111,7 @@ export async function sendSessionMessage(
   if (crossProvider && recorded && recorded !== 'default') {
     return { status: 'rejected', code: 'cross_provider_permission_unsupported', message: '跨 Provider 发消息只能使用最低权限档位' }
   }
-  const targetMode: AgentPermissionMode = crossProvider ? 'default' : (recorded ?? callerMode)
+  const targetMode: AgentPermissionMode = recorded ?? 'default'
 
   const at = deps.now()
   const db = deps.sink.handle.db
@@ -104,7 +121,6 @@ export async function sendSessionMessage(
   if (db.prepare('SELECT 1 FROM orch_p_message_request WHERE caller=? AND client_id=?').get(caller.sessionKey, request.clientRequestId)) {
     return { status: 'rejected', code: 'duplicate_client_request_id', message: '该 clientRequestId 已使用' }
   }
-  const source = deps.sink.getRun(caller.runId)
   if (!source || isTerminalRunLifecycle(source.lifecycle) || source.sessionKey !== caller.sessionKey || active !== caller.runId || callerSession?.archivedAt !== null ||
       caller.sessionKey === target.sessionKey || target.archivedAt !== null) {
     return { status: 'rejected', code: 'target_not_allowed', message: '会话不可用' }

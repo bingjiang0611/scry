@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentQuota } from '@shared/agent-quota'
 import { QuotaGroups } from './QuotaView'
 import { SidebarNav } from './SidebarNav'
+import { ViewChrome } from './ViewChrome'
 
 const now = Date.UTC(2026, 11, 12)
 const snapshot = { status: 'available', source: '本机快照', observedAt: now - 60_000 } as const
@@ -12,6 +13,28 @@ describe('Agent 额度', () => {
   it('在分析和机器之间标明当前页', () => {
     const html = renderToStaticMarkup(<SidebarNav onAnalytics={() => {}} onQuota={() => {}} quotaActive onMachines={() => {}} />)
     expect(html).toMatch(/分析.*aria-current="page".*额度.*机器/)
+  })
+
+  it('puts the local quota button immediately before the summary and the right workbench', () => {
+    const actions = { onQuota() {}, onToggleSummary() {}, onTogglePanel() {} }
+    const local = renderToStaticMarkup(<ViewChrome {...actions} cwd={null} showSummary={false} showPanel={false} />)
+    expect(local).toMatch(/aria-expanded="false"[^>]*aria-label="Agent 额度".*切换固定摘要.*右侧工作区/)
+    expect(local).not.toContain('role="dialog"')
+    const remote = renderToStaticMarkup(<ViewChrome {...actions} cwd="/remote" showSummary={false} showPanel={false}
+      machine={{ label: '远端', remote: true }} />)
+    expect(remote).not.toContain('Agent 额度')
+  })
+
+  it('folds only unavailable accounts in the compact view and opens them when nothing is available', () => {
+    const unavailable = { providerId: 'codex', status: 'unavailable', reason: '请先登录' } as const
+    const available = { ...snapshot, providerId: 'claude', windows: [{ label: '7 天', remainingPercent: 36 }] } as const
+    const mixed = renderToStaticMarkup(<QuotaGroups quotas={[{ ...available, windows: [...available.windows] }, unavailable]} now={now} compact />)
+    expect(mixed).toContain('36%')
+    expect(mixed).toMatch(/<details class="quota-unavailable"><summary>不可用的 Agent（1）/)
+    expect(mixed).toContain('请先登录')
+    const empty = renderToStaticMarkup(<QuotaGroups quotas={[unavailable]} now={now} compact />)
+    expect(empty).toMatch(/<details [^>]*open=""/)
+    expect(empty).not.toContain('0%')
   })
 
   it('按账号显示剩余比例、积分和重置时间，不把总量缺失当成零', () => {
