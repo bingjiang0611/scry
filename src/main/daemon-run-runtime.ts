@@ -316,11 +316,14 @@ export class DaemonRunRuntime {
     cursor: RunCursor,
     projectionAtReadStart: RunCursor['questionProjection']
   ): boolean {
-    const preferProjection = !cursor.latest || cursor.questionProjection !== projectionAtReadStart
+    const projection = cursor.questionProjection
+    // A subscription update during this read can be newer than the captured trace.
+    // An earlier projection only fills in for a first trace without a question list.
+    const questions = projection !== projectionAtReadStart
+      ? projection
+      : read.run?.pendingQuestions ?? (cursor.latest ? undefined : projection)
     if (read.run?.conversationId) cursor.scopedDelivery = true
     if (read.kind === 'snapshot' && read.run) cursor.latest = read.run
-    const projection = preferProjection ? cursor.questionProjection : undefined
-    const questions = projection ?? read.run?.pendingQuestions
     if (read.run && !read.run.done && questions) this.#publishQuestions(cursor, questions)
     const plan = planDelivery(cursor.pushed, read)
     for (const event of plan.events) this.#delivered(cursor, event)

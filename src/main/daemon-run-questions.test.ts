@@ -27,12 +27,14 @@ function fixture() {
   const sent: Array<{ channel: string; payload: unknown }> = []
   const subscription: unknown[] = []
   const answers: Record<string, unknown>[] = []
+  const traceRequested = vi.fn()
   const request = async (payload: Record<string, unknown>): Promise<unknown> => {
     if (payload.op === 'submit') return { runId: RUN, status: 'recorded', seq: 1 }
     // The trace is addressed by the canonical id; the ledger id finds no run there.
     if (payload.op === 'desktop') {
       const query = payload.query as { runId?: string } | undefined
       const run = query?.runId === CANONICAL ? traceRun : null
+      traceRequested()
       await pendingTrace
       return { desktop: { kind: 'trace', run } }
     }
@@ -71,7 +73,7 @@ function fixture() {
     return await pending
   }
   return {
-    runtime, of, subscription, answers, start, project,
+    runtime, of, subscription, answers, start, project, traceRequested,
     traceQuestions: (pendingQuestions: AgentQuestionRequest[]) => { traceRun = { ...liveRun, pendingQuestions } },
     holdTrace: () => {
       pendingTrace = new Promise<void>(resolve => { releaseTrace = resolve })
@@ -133,23 +135,52 @@ describe('daemon run questions reach the window under the id it focuses', () => 
     } finally { runtime.dispose() }
   })
 
-  it('keeps an empty pre-admission subscription projection over the first live trace', async () => {
-    const { runtime, of, traceQuestions, project } = fixture()
+  it('shows a question in the first live trace after an older subscription snapshot listed none', async () => {
+    const { runtime, of, traceQuestions, traceRequested } = fixture()
     try {
       traceQuestions([QUESTION])
-      await project([], false)
+      await runtime.applySubscribeSnapshot([subscribedRun(RUN, { scryRunId: CANONICAL, admitted: true })])
+      await expect.poll(() => runtime.runView(CANONICAL)?.runId).toBe(CANONICAL)
+      const shown = { ...QUESTION, runId: CANONICAL }
+      expect(traceRequested).toHaveBeenCalledTimes(1)
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([shown])
+      expect(of('agent:userQuestion')).toEqual([shown])
+    } finally { runtime.dispose() }
+  })
+
+  it('does not publish a pre-admission question missing from the newer first live trace', async () => {
+    const { runtime, of, traceQuestions, project } = fixture()
+    try {
+      await project([QUESTION], false)
+      traceQuestions([])
       await announceRun(runtime, RUN, { scryRunId: CANONICAL })
       expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([])
       expect(of('agent:userQuestion')).toEqual([])
     } finally { runtime.dispose() }
   })
 
+  it('keeps a close received before admission while the first live trace is in flight', async () => {
+    const { runtime, of, traceQuestions, holdTrace, traceRequested, project } = fixture()
+    traceQuestions([QUESTION])
+    const release = holdTrace()
+    try {
+      await runtime.applySubscribeSnapshot([subscribedRun(RUN, { scryRunId: CANONICAL })])
+      await expect.poll(() => traceRequested.mock.calls.length).toBe(1)
+      await project([], false)
+      release()
+      await expect.poll(() => runtime.runView(CANONICAL)?.runId).toBe(CANONICAL)
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([])
+      expect(of('agent:userQuestion')).toEqual([])
+    } finally { release(); runtime.dispose() }
+  })
+
   it('does not reopen a closed question when an older trace arrives late', async () => {
-    const { runtime, of, traceQuestions, holdTrace, project } = fixture()
+    const { runtime, of, traceQuestions, holdTrace, traceRequested, project } = fixture()
     traceQuestions([QUESTION])
     const release = holdTrace()
     try {
       const refresh = announceRun(runtime, RUN, { scryRunId: CANONICAL })
+      await expect.poll(() => traceRequested.mock.calls.length).toBe(1)
       await project([QUESTION], true)
       await project([], true)
       release()
