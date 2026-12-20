@@ -160,8 +160,8 @@ function HostRow({
       {expanded && (
         <div className="hosts-row-details" id={detailsId}>
           <div className="hosts-address-summary">
-            <dl>
-              <dt>{copy.hostFingerprint}</dt><dd><code>{connection.anchorSHA256}</code></dd>
+            <dl className="fact-grid">
+              <div className="fact"><dt className="fact-label">{copy.hostFingerprint}</dt><dd className="fact-value"><code>{connection.anchorSHA256}</code></dd></div>
             </dl>
             <Button disabled={busy} onClick={() => setEditing(true)}><Icon name="edit" /> {copy.editAddress}</Button>
           </div>

@@ -92,7 +92,6 @@ export function InventoryContext({
         <span>Provider</span>
         <strong>{provider}</strong>
       </div>
-      <i className="inventory-context__divider" aria-hidden="true" />
       <div className="inventory-context__item inventory-context__cwd">
         <span>工作目录</span>
         <CutText className="inventory-context__cwd-path" mode="middle" text={cwd} />

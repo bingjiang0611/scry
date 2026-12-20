@@ -103,6 +103,41 @@
 .sc-section h3 span {
   color: var(--dim2);
 }
+.sc-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.sc-section-head h3 {
+  margin: 0;
+}
+.sc-pr-facts {
+  margin: var(--space-3) 0;
+}
+.sc-check-list {
+  margin-top: var(--space-2);
+}
+.sc-check-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  font-size: var(--text-sm);
+}
+.sc-check-mark {
+  color: var(--dim2);
+  text-align: center;
+}
+.sc-check-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sc-check-state {
+  color: var(--dim2);
+  font-size: var(--text-xs);
+}
 .sc-panel label {
   display: grid;
   gap: 8px;
@@ -262,19 +297,18 @@
 .sc-dock-buttons { display: flex; justify-content: space-between; gap: 8px; }
 .sc-dock-buttons .sc-primary { min-width: 165px; }
 .sc-operation-status { margin: 12px 0 0; padding-top: 8px; border-top: 1px solid var(--sc-border); color: var(--dim2); font-size: var(--text-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sc-panel .modal { width: min(550px, 92vw); max-height: calc(100dvh - var(--space-8)); padding: 24px; gap: 8px; }
-.sc-panel .modal h2 { margin: 0; font-size: var(--text-xl); }
-.sc-panel .modal .sc-actions { justify-content: flex-end; }
+.sc-panel .modal { width: min(550px, 92vw); max-height: calc(100dvh - var(--space-8)); }
 .sc-panel .modal label { font-size: var(--text-sm); }
 .sc-panel .modal .sc-muted { font-size: var(--text-sm); }
+.sc-modal-body { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--space-5); }
+.sc-modal-foot { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-3) var(--space-5); }
 .sc-commit-files { flex-shrink: 0; max-height: 30dvh; overflow: auto; border: 1px solid var(--sc-border); border-radius: var(--r-sm); }
 .sc-panel label.sc-commit-file { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin: 0; border-bottom: 1px solid var(--sc-border); }
 .sc-commit-file:last-child { border-bottom: 0; }
 .sc-commit-file span { min-width: 0; }
 .sc-commit-file strong { display: block; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 .sc-commit-file small { display: block; color: var(--dim2); font-size: var(--text-xs); }
-.sc-other-actions { display: grid; gap: 8px; }
-.sc-other-actions button:not(:where(.btn, .icon-button, [role='tab'], .segmented > button)) { text-align: left; padding: 8px 12px; }
+.sc-other-actions { display: grid; gap: 8px; justify-items: start; }
 @container scWorkspace (min-width: 680px) {
   .sc-workspace { display: grid; grid-template-columns: 270px minmax(0, 1fr); }
   .sc-workspace.has-selection .sc-file-pane { display: block; }

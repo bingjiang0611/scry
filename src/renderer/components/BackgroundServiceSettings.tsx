@@ -68,7 +68,7 @@ export function BackgroundServicePanel({
   const button = (action: BackgroundServiceAction, primary = false) => (
     <Button
       {...(primary ? { variant: 'primary' as const } : {})}
-      {...(action === 'quit' ? { className: 'background-service__quit' } : {})}
+      {...(action === 'quit' ? { variant: 'quiet' as const } : {})}
       disabled={busy !== null}
       aria-busy={busy === action || undefined}
       onClick={() => onAction(action)}
@@ -86,9 +86,8 @@ export function BackgroundServicePanel({
   const cliDisabling = busy === 'cli-approval-disable'
   return (
     <div className="settings-body background-service">
-      <div className="settings-copy background-service__head">
-        <b>后台服务</b>
-        <Button disabled={busy !== null} onClick={onRefresh}>
+      <div className="background-service__head">
+        <Button variant="quiet" size="sm" disabled={busy !== null} onClick={onRefresh}>
           {busy === 'reading' ? '读取中…' : '刷新'}
         </Button>
       </div>
@@ -97,19 +96,19 @@ export function BackgroundServicePanel({
           disabled: busy !== null && busy !== 'reading', onClick: onRefresh }]} />}
       {!view && !readError && <DelayedSkeletonRows loading rows={3} label={BACKGROUND_SERVICE_READ_COPY.loading} />}
       {view?.notice && (
-        <p className={`background-service__notice ${view.notice.tone}`} role={view.notice.tone === 'info' ? undefined : 'status'}>
+        <Notice tone={view.notice.tone} role={view.notice.tone === 'info' ? undefined : 'status'}>
           {view.notice.text}
-        </p>
+        </Notice>
       )}
       {view?.runtimeNotices.map((item) => (
         <Notice key={item.text} tone={item.tone} role="status">{item.text}</Notice>
       ))}
       {view && (
-        <dl className="background-service__rows">
+        <dl className="fact-grid">
           {view.rows.map((item) => (
-            <div key={item.label} className="background-service__row">
-              <dt>{item.label}</dt>
-              <dd className={item.unknown ? 'unknown' : undefined}>{item.value}</dd>
+            <div key={item.label} className="fact">
+              <dt className="fact-label">{item.label}</dt>
+              <dd className={`fact-value${item.unknown ? ' is-unknown' : ''}`}>{item.value}</dd>
             </div>
           ))}
         </dl>
@@ -223,7 +222,7 @@ export function BackgroundServicePanel({
       {view?.actions.quit && (
         <p className="background-service__muted">普通的退出 Scry 不会停止后台服务；它会继续为已配对设备和运行中的任务服务。</p>
       )}
-      {result && <p className={`background-service__notice ${result.tone}`} role="status">{result.text}</p>}
+      {result && <Notice tone={result.tone} role="status">{result.text}</Notice>}
     </div>
   )
 }

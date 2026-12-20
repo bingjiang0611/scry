@@ -3,6 +3,7 @@
 .inventory-modal {
   min-height: 0;
   overflow: hidden;
+  container-type: inline-size;
 }
 
 .inventory-modal--skills {
@@ -122,14 +123,15 @@
 
 .inventory-context {
   min-width: 0;
-  min-height: 52px;
   display: flex;
   flex: none;
   align-items: center;
   gap: 16px;
-  margin: 0 24px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
+  margin: 8px 24px 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--surface-subtle);
 }
 
 .inventory-context__item {
@@ -160,13 +162,6 @@
   max-width: min(34vw, 320px);
 }
 
-.inventory-context__divider {
-  width: 1px;
-  height: 23px;
-  flex: none;
-  background: var(--border);
-}
-
 .inventory-context__spacer {
   min-width: 8px;
   flex: 1;
@@ -189,8 +184,7 @@
   flex: none;
   align-items: center;
   gap: 16px;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--border);
+  padding: 12px 24px 4px;
 }
 
 .inventory-search {
@@ -458,13 +452,12 @@
 }
 
 .inventory-state-legend {
-  min-height: 39px;
+  min-height: 32px;
   display: flex;
   flex: none;
   align-items: center;
   gap: 16px;
   margin: 0 24px;
-  border-bottom: 1px solid var(--border3);
 }
 
 .inventory-state-legend > span:first-child {

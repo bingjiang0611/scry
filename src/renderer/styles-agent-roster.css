@@ -61,9 +61,9 @@
   min-height: 0;
   display: grid;
   align-content: start;
-  gap: 8px;
+  gap: 0;
   overflow: auto;
-  padding: 12px;
+  padding: 4px 12px 12px;
 }
 
 .agent-row {
@@ -72,10 +72,18 @@
   display: grid;
   gap: 8px;
   margin-left: calc(var(--agent-depth, 0) * 16px);
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--panel2);
+  padding: 12px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+}
+
+.agent-row + .agent-row {
+  border-top: 1px solid var(--border3);
+}
+
+.agent-row:hover {
+  background: var(--surface-faint);
 }
 
 .agent-row[data-depth]:not([data-depth='0'])::before {

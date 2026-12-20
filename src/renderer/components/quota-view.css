@@ -96,10 +96,11 @@
 .quota-value {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 52px;
-  align-items: center;
+  align-items: baseline;
   column-gap: 8px;
   font-weight: var(--weight-semibold);
 }
+.quota-value > .quota-track { align-self: center; }
 .quota-value > :only-child, .quota-value small { grid-column: 1 / -1; }
 .quota-value small {
   color: var(--dim);
