@@ -2,11 +2,11 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：220 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 80，split 8，forward 23，new-op 109
+- 生产特权 IPC channel：221 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 81，split 8，forward 23，new-op 109
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 19 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
-- 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
+- 桌面远程客户端（`desktopRemote:*`，共 35 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
 - 工作台行（`desktopWorkbench` 转发的 workspace / sourceControl，与 App 终端 op `terminal`，共 31 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)
 - 跨会话消息（`sessionMessaging:*`，共 5 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)
 - 工作区文件与选择（`workspace:*` / `workspaceSelection:*`，共 11 行）见 [P3-ipc-matrix-workspace](P3-ipc-matrix-workspace.md)

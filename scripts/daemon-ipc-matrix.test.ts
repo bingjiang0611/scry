@@ -14,7 +14,8 @@ describe('daemon IPC routing matrix', () => {
     // the device's read of the host queue. W32-C added the five cross-session controls.
     // W35 added workspaceSelection:prepare and conversation:discardEmpty.
     // Seven snapshot operations and three editor operations are served only by the desktop window.
-    expect(matrix.channels).toBe(220)
+    // Remote project actions add desktopRemote:projectAction (221).
+    expect(matrix.channels).toBe(221)
     expect(matrix.defects).toEqual([])
     expect(matrix.rows.filter((row) => row.route === 'main').length).toBeGreaterThan(0)
     expect(matrix.rows.filter((row) => row.route === 'forward').length).toBeGreaterThan(0)
@@ -60,14 +61,14 @@ describe('daemon IPC routing matrix', () => {
 
   it('fails when the preload invokes a channel the registration scan did not find', () => {
     const invoked = preloadChannels()
-    expect(invoked.size).toBe(220)
+    expect(invoked.size).toBe(221)
     const missed = buildMatrix(routing, undefined, new Set([...invoked, 'agent:registeredSomeNewWay']))
     expect(missed.defects).toEqual([{ channel: 'agent:registeredSomeNewWay', problem: expect.stringContaining('registration scan did not find it') }])
   })
 
   it('reads its own inputs instead of trusting an empty scan', () => {
     const channels = collectChannels().map((entry) => entry.channel)
-    expect(channels.length).toBe(220)
+    expect(channels.length).toBe(221)
     // Registered through a handler table and through the `handle(` parameter name; both
     // were missing from the first scan, which only matched handleTrusted('literal').
     expect(channels).toContain('sourceControl:read')
