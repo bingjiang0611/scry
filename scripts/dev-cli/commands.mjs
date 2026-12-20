@@ -229,7 +229,7 @@ export const commands = group('Scry development and isolated instance diagnostic
   assert: cmd('Check an evidence assertion', evidence.runAssert, { ...id, spec: json('Assertion specification object', { shape: 'object' }) }),
   verify: group('Plan or run development verification', {
     plan: cmd('Separate local checks, expected CI and merge gates', verify.verifyPlan, {}, plan),
-    run: cmd('Run selected local checks', (o, ctx) => verify.verifyRun({ ...o,
+    run: cmd('Run selected local checks', (o, ctx) => verify.verifyRun({ ...o, signal: ctx.signal,
       onStep: ctx.emit ? step => ctx.emit('event', step) : undefined }), {}, { ...plan,
       level: oneOf('Local verification level', ['L0', 'L1'], 'L0'), 'auto-abi': flag('Prepare isolated Electron ABI as needed', true),
       'dry-run': flag('Plan steps without executing them'), foreground: flag('Allow checks requiring a foreground window') }),

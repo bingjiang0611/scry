@@ -1,17 +1,18 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { availableParallelism, loadavg } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { DevCliError, EXIT_ENV_NOT_READY, EXIT_ERROR, resolveRepoRoot } from './protocol.mjs'
-import { buildCleanBaseEnv, prepareElectronRuntimeRoot } from './runtime-env.mjs'
+import { buildCleanBaseEnv } from './runtime-env.mjs'
+import { processIdentity } from './daemon.mjs'
 
 /** @typedef {'L0'|'L1'} Level */
 /** @typedef {{id: string, argv: string[], runtime: 'node'|'electron', level: Level, requiresBuild: boolean, requiresDisplay: boolean, requiresForeground: boolean, requiresProvider: boolean, mayConsumeQuota: boolean, platforms?: NodeJS.Platform[], evidence: string}} Check */
 /** @typedef {{id: string, featureDocs: string[], matchGlobs: string[], checks: Check[]}} Rule */
 /** @typedef {{repoRoot?: string, changed?: boolean, baseRef?: string, feature?: string|string[], files?: string[]}} PlanOptions */
 /** @typedef {{id: string, status: 'passed'|'failed'|'skipped'|'dry-run', exitCode: number|null, durationMs: number, logPath: string|null, reason?: string}} Step */
-/** @typedef {PlanOptions & {level?: Level, autoAbi?: boolean, dryRun?: boolean, foreground?: boolean, onStep?: (step: Step) => void, onWarning?: (message: string) => void}} RunOptions */
+/** @typedef {PlanOptions & {level?: Level, autoAbi?: boolean, dryRun?: boolean, foreground?: boolean, signal?: AbortSignal, onStep?: (step: Step) => void, onWarning?: (message: string) => void}} RunOptions */
 
 const MERGE_CHECKS = ['node', 'unit', 'unit-coverage', 'daemon-orchestration']
 const DOC_ONLY = ['**/README.md', 'docs/**/*.md']
@@ -184,32 +185,57 @@ function skipReason(check, level, foreground) {
   return undefined
 }
 
-/** @param {string} root @param {string} runDir @param {boolean} autoAbi @param {(message: string) => void} onLog */
-async function prepareSmokeCwd(root, runDir, autoAbi, onLog) {
-  const { runtimeRoot } = await prepareElectronRuntimeRoot(root, { autoAbi, onLog })
-  const cwd = mkdtempSync(join(runDir, 'electron-'))
-  // Legacy smoke drivers resolve the App, build and Electron binary from cwd.
+// Run preparation in a cancellable process group too: builds and native rebuilds can be the long-running step.
+const prepareSmoke = `
+import { symlinkSync } from 'node:fs'
+import { join } from 'node:path'
+import { prepareElectronRuntimeRoot } from ${JSON.stringify(new URL('./runtime-env.mjs', import.meta.url).href)}
+import { DevCliError } from ${JSON.stringify(new URL('./protocol.mjs', import.meta.url).href)}
+const [root, cwd, autoAbi] = process.argv.slice(1)
+try {
+  const { runtimeRoot } = await prepareElectronRuntimeRoot(root, { autoAbi: autoAbi === 'true', onLog: console.log })
   for (const path of ['out', 'node_modules', 'resources', 'fixtures', 'third-party', 'package.json']) {
     symlinkSync(join(runtimeRoot, path), join(cwd, path))
   }
   for (const path of ['scripts', 'src']) symlinkSync(join(root, path), join(cwd, path))
-  return cwd
+} catch (error) {
+  console.error(error)
+  process.exitCode = error instanceof DevCliError ? error.exitCode : 1
 }
+`
 
-/** @param {string[]} argv @param {string} cwd @param {NodeJS.ProcessEnv} env @param {number} log */
-function execute([file, ...args], cwd, env, log) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(file === 'node' ? process.execPath : file, args, { cwd, env, stdio: ['ignore', log, log] })
-    child.once('error', reject)
-    child.once('close', (code, signal) => {
-      if (signal) writeSync(log, `\nTerminated by ${signal}\n`)
-      resolve(code ?? EXIT_ERROR)
+/** @param {string[]} argv @param {string} cwd @param {NodeJS.ProcessEnv} env @param {number} log @param {AbortSignal} [signal] */
+async function execute([file, ...args], cwd, env, log, signal) {
+  signal?.throwIfAborted()
+  const group = process.platform !== 'win32'
+  const child = spawn(file === 'node' ? process.execPath : file, args, { cwd, env, detached: group, stdio: ['ignore', log, log] })
+  const abort = () => {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+    if (!group) { child.kill('SIGKILL'); return }
+    // Some checks launch their own detached App. Find its descendants before killing the group.
+    let descendants = []
+    try { descendants = processIdentity.descendants(processIdentity.listProcesses(), child.pid) } catch (error) {
+      writeSync(log, `\nCould not scan for detached descendants: ${error.message}\n`)
+    }
+    try { process.kill(-child.pid, 'SIGKILL') } catch (error) {
+      if (error.code !== 'ESRCH') writeSync(log, `\nProcess group cleanup: ${error.message}\n`)
+    }
+    for (const identity of descendants) processIdentity.signalVerified(identity, 'SIGKILL')
+  }
+  signal?.addEventListener('abort', abort, { once: true })
+  try {
+    return await new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', (code, terminationSignal) => {
+        if (terminationSignal) writeSync(log, `\nTerminated by ${terminationSignal}\n`)
+        resolve(code ?? EXIT_ERROR)
+      })
     })
-  })
+  } finally { signal?.removeEventListener('abort', abort) }
 }
 
-/** @param {Check} check @param {string} root @param {string} runDir @param {boolean} autoAbi @returns {Promise<Step>} */
-async function runCheck(check, root, runDir, autoAbi) {
+/** @param {Check} check @param {string} root @param {string} runDir @param {boolean} autoAbi @param {AbortSignal|undefined} signal @returns {Promise<Step>} */
+async function runCheck(check, root, runDir, autoAbi, signal) {
   const started = performance.now()
   const logPath = join(runDir, `${check.id.replace(/[^\w.-]/g, '_')}.log`)
   const log = openSync(logPath, 'wx', 0o600)
@@ -219,7 +245,12 @@ async function runCheck(check, root, runDir, autoAbi) {
   let home
   try {
     writeSync(log, `${JSON.stringify(check.argv)}\n`)
-    if (check.requiresBuild) cwd = await prepareSmokeCwd(root, runDir, autoAbi, line => writeSync(log, `${line}\n`))
+    if (check.requiresBuild) {
+      cwd = mkdtempSync(join(runDir, 'electron-'))
+      exitCode = await execute(['node', '--input-type=module', '-e', prepareSmoke, root, cwd, String(autoAbi)], root, buildCleanBaseEnv(), log, signal)
+      signal?.throwIfAborted()
+      if (exitCode) throw new DevCliError('Could not prepare Electron runtime; see check log', { code: 'verify_runtime_not_ready', exitCode })
+    }
     home = mkdtempSync(join(runDir, 'home-'))
     const env = buildCleanBaseEnv()
     for (const key of Object.keys(env)) {
@@ -233,7 +264,8 @@ async function runCheck(check, root, runDir, autoAbi) {
         SCRY_REMOTE_HOST: '0', SCRY_DAEMON_SMOKE_PROVIDER: '1', SCRY_ELECTRON_SMOKE_PROVIDER: '1'
       } : {})
     })
-    exitCode = await execute(check.argv, cwd, env, log)
+    exitCode = await execute(check.argv, cwd, env, log, signal)
+    signal?.throwIfAborted()
   } catch (error) {
     exitCode = error instanceof DevCliError ? error.exitCode : error.code === 'ENOENT' ? EXIT_ENV_NOT_READY : EXIT_ERROR
     reason = error.message
@@ -249,7 +281,8 @@ async function runCheck(check, root, runDir, autoAbi) {
 
 /** @param {RunOptions} options */
 export async function verifyRun({ repoRoot = resolveRepoRoot(), level = 'L0', autoAbi = true, dryRun = false,
-  foreground = false, onStep, onWarning = message => process.stderr.write(`${message}\n`), ...selectors } = {}) {
+  foreground = false, signal, onStep, onWarning = message => process.stderr.write(`${message}\n`), ...selectors } = {}) {
+  signal?.throwIfAborted()
   if (level !== 'L0' && level !== 'L1') throw new DevCliError(`Unknown verify level: ${level}`, { code: 'invalid_verify_level' })
   const root = realpathSync(repoRoot)
   const plan = verifyPlan({ repoRoot: root, ...selectors })
@@ -274,14 +307,16 @@ export async function verifyRun({ repoRoot = resolveRepoRoot(), level = 'L0', au
   /** @type {Step[]} */
   const steps = []
   for (const check of plan.localChecks) {
+    signal?.throwIfAborted()
     const reason = skipReason(check, level, foreground)
     const step = reason || dryRun
       ? /** @type {Step} */ ({ id: check.id, exitCode: null, durationMs: 0, logPath: null,
         status: reason ? 'skipped' : 'dry-run', ...(reason ? { reason } : {}) })
-      : await runCheck(check, root, logDir, autoAbi)
+      : await runCheck(check, root, logDir, autoAbi, signal)
     steps.push(step)
     onStep?.(step)
   }
+  signal?.throwIfAborted()
   return { ok: steps.every(step => step.status !== 'failed'), plan, runId: logDir?.split('/').at(-1) ?? null, logDir, load, warnings, steps }
 }
 

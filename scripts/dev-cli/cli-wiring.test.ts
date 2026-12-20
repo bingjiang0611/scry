@@ -4,11 +4,11 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { join, relative } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { parseCommand } from './cli-args.mjs'
 import { commands } from './commands.mjs'
-import { captureProcessIdentity, isIdentityAlive } from './registry.mjs'
-import { buildCleanBaseEnv } from './runtime-env.mjs'
+import { captureProcessIdentity, createInstanceLayout, isIdentityAlive, loadInstance, registryDir, saveInstance } from './registry.mjs'
+import { buildCleanBaseEnv, prepareElectronRuntimeRoot } from './runtime-env.mjs'
 
 const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)))
 const launcher = join(root, 'bin/scry-dev')
@@ -35,6 +35,20 @@ function ok(args: string[], cwd = root, npm = false) {
   expect(response, `${args.join(' ')}: ${JSON.stringify(response.error ?? null)}`).toMatchObject({ ok: true })
   expect(code).toBe(0)
   return response.data
+}
+
+function invokeFixture(args: string[], modules: Record<string, string>) {
+  const entry = new URL('./index.mjs', import.meta.url)
+  const runner = `
+    import { registerHooks } from 'node:module'
+    const modules = ${JSON.stringify(modules)}
+    registerHooks({ load(url, context, next) {
+      return Object.hasOwn(modules, url) ? { format: 'module', shortCircuit: true, source: modules[url] } : next(url, context)
+    } })
+    process.argv.splice(1, 0, 'scry-dev')
+    await import(${JSON.stringify(entry.href)})
+  `
+  return spawnSync(process.execPath, ['--input-type=module', '-e', runner, '--', ...args], { encoding: 'utf8', timeout: 10_000 })
 }
 
 async function interrupt(args: string[], signal: NodeJS.Signals) {
@@ -77,6 +91,75 @@ const expected = {
 }
 
 describe('unified CLI wiring', () => {
+  beforeAll(async () => { await prepareElectronRuntimeRoot(root) }, 180_000)
+
+  it.each([
+    ['wait', { status: 'failed' }, 1],
+    ['wait', { status: 'cancelled', exitCode: 1 }, 1],
+    ['send', { status: 'interrupted' }, 1],
+    ['send', { sendStatus: 'not_sent', exitCode: 1 }, 1],
+    ['steer', { status: 'not_sent' }, 1],
+    ['steer', { status: 'unknown' }, 8],
+    ['wait', { status: 'awaiting_input', exitCode: 6 }, 6],
+    ['send', { status: 'completed', exitCode: 0 }, 0]
+  ] as const)('encodes chat %s receipt %j consistently in JSON and NDJSON', (action, result, code) => {
+    const receipt = { runId: 'fixture-run', proofChannel: 'preload-rpc', evidence: { history: { status: 'exact' } }, ...result }
+    const source = ['chatWait', 'chatSend', 'chatSteer'].map(name => `export const ${name} = () => (${JSON.stringify(receipt)})`).join('\n')
+    const args = ['chat', action, 'fixture-app', ...(action === 'steer' ? ['fixture-conversation', 'prompt'] : [action === 'wait' ? receipt.runId : 'prompt'])]
+    const success = code === 0 || code === 6
+    const envelope = success ? { ok: true, data: receipt } : { ok: false, error: { exitCode: code, details: receipt } }
+    for (const format of ['--json', '--jsonl']) {
+      const child = invokeFixture([...args, format], { [new URL('./chat.mjs', import.meta.url).href]: source })
+      expect(child.status, child.stderr).toBe(code)
+      const frames = child.stdout.trim().split('\n').map(line => JSON.parse(line))
+      if (format === '--jsonl') {
+        expect(frames.map(frame => frame.type)).toEqual(['started', success ? 'result' : 'error'])
+        expect(frames[1].payload).toMatchObject(envelope)
+      } else {
+        expect(frames).toHaveLength(1)
+        expect(frames[0]).toMatchObject(envelope)
+      }
+    }
+  })
+  it('reports partial app stop --all as an error and keeps each cleanup receipt', () => {
+    const fixture = realpathSync(mkdtempSync('/tmp/scry-dev-stop-all-test-'))
+    const layouts = ['unverifiable', 'clean'].map(alias => createInstanceLayout({ repoRoot: fixture, kind: 'app', alias, homeMode: 'empty' }))
+    const [unverifiable, clean] = layouts
+    try {
+      for (const layout of layouts) saveInstance(fixture, { ...layout, state: 'ready' })
+      const protocol = new URL('./protocol.mjs', import.meta.url)
+      const processes = new URL('../b4v/process-identity.mjs', import.meta.url)
+      const args = ['app', 'stop', '--all', '--keep-data', '--json']
+      const fixtureProtocol = `export * from ${JSON.stringify(`${protocol.href}?real`)};
+        export const resolveRepoRoot = () => ${JSON.stringify(fixture)};`
+      const partial = invokeFixture(args, {
+        [protocol.href]: fixtureProtocol,
+        [processes.href]: `import * as real from ${JSON.stringify(`${processes.href}?real`)};
+          export * from ${JSON.stringify(`${processes.href}?real`)};
+          export const processesWithEnv = (key, value) => value === ${JSON.stringify(unverifiable.root)}
+            ? { status: 'unavailable' } : real.processesWithEnv(key, value);`
+      })
+      expect(partial.status, partial.stderr).toBe(1)
+      expect(JSON.parse(partial.stdout)).toMatchObject({ ok: false, error: { code: 'cleanup_unverified', exitCode: 1, details: {
+        status: 'unverified', items: expect.arrayContaining([
+          { id: unverifiable.id, status: 'unverified', remainingPids: [] },
+          expect.objectContaining({ id: clean.id, state: 'stopped', cleanup: { status: 'stopped', remainingPids: [] } })
+        ])
+      } } })
+      expect(loadInstance(fixture, unverifiable.id).state).toBe('stopping')
+      expect(loadInstance(fixture, clean.id).state).toBe('stopped')
+      const stopped = invokeFixture(args, { [protocol.href]: fixtureProtocol })
+      expect(stopped.status, stopped.stderr).toBe(0)
+      expect(JSON.parse(stopped.stdout)).toMatchObject({ ok: true, data: { status: 'stopped', items: [
+        { cleanup: { status: 'stopped' } }, { cleanup: { status: 'stopped' } }
+      ] } })
+    } finally {
+      for (const layout of layouts) rmSync(layout.root, { recursive: true, force: true })
+      rmSync(registryDir(fixture), { recursive: true, force: true })
+      rmSync(fixture, { recursive: true, force: true })
+    }
+  })
+
   it('exports one complete schema tree and help at each level', () => {
     const schema = ok(['schema'])
     expect(Object.keys(schema.commands).sort()).toEqual(Object.keys(expected).sort())
@@ -162,7 +245,7 @@ describe('unified CLI wiring', () => {
     const identities = []
     let instance
     try {
-      instance = ok(['daemon', 'start', '--name', name, '--provider', 'smoke', '--home', 'empty', ...(supervised ? ['--supervised'] : [])])
+      instance = ok(['daemon', 'start', '--name', name, '--provider', 'smoke', '--home', 'empty', '--no-auto-fix', ...(supervised ? ['--supervised'] : [])])
       identities.push(instance.daemon, instance.launcher)
       expect(readFileSync(instance.appLog, 'utf8')).toMatch(/Stripped unsupported proxy variables:.*\bHTTP_PROXY\b/)
       expect(ok(['daemon', 'call', name, 'daemonInfo'])).toMatchObject({ protocol: 3, build: instance.buildId, activeRuns: 0 })
@@ -205,14 +288,16 @@ describe('unified CLI wiring', () => {
     const name = alias()
     let instance
     try {
-      instance = ok(['app', 'start', '--name', name, '--provider', 'smoke', '--home', 'empty', '--smoke-set', 'default', '--seed', 'git-workspace'])
+      instance = ok(['app', 'start', '--name', name, '--provider', 'smoke', '--home', 'empty', '--no-auto-fix', '--smoke-set', 'default', '--seed', 'git-workspace'])
       expect(readFileSync(join(instance.workspace, '.scry-dev-git-fixture'), 'utf8')).toContain('fixture')
       const sent = invoke(['chat', 'send', name, 'Wave 2 smoke', '--provider', 'codex', '--stream', '--timeout=15000'])
       const frames = sent.stdout.trim().split('\n').map(line => JSON.parse(line))
       expect(frames.at(-1)).toMatchObject({ type: 'result', payload: { ok: true, data: { status: 'completed' } } })
       expect(sent.status).toBe(0)
       expect(frames).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'event', payload: expect.objectContaining({ type: 'send_intent', commandId: expect.any(String) }) })]))
-      const runId = frames.at(-1)!.payload.data.runId
+      const { runId, conversationId } = frames.at(-1)!.payload.data
+      expect(call(['chat', 'steer', name, conversationId, 'too late'])).toMatchObject({ code: 1,
+        response: { ok: false, error: { details: { conversationId, status: 'not_sent', proofChannel: 'preload-rpc' } } } })
       const oldDaemon = instance.daemon.identityKey
       expect(ok(['db', 'tables', name, '--db', 'orch', '--offline']).rows).toContainEqual({ name: 'orch_p_run' })
       const restored = ok(['app', 'status', name])

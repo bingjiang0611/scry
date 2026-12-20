@@ -1,4 +1,6 @@
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +10,8 @@ import { daemonCall, daemonCrash, daemonRestart, daemonStart, daemonStatus, daem
 import { runDoctor } from './doctor.mjs'
 import { faultArm, faultClear, faultRelease, faultStatus } from './fault.mjs'
 import { cdpDeadline, connectCdp, readObserverLogs, rendererEvaluator, waitForTarget } from './observer.mjs'
-import { createInstanceLayout, listInstances, removeInstanceRecord, saveInstance } from './registry.mjs'
+import { captureProcessIdentity, createInstanceLayout, listInstances, loadInstance, registryDir, removeInstanceRecord, saveInstance } from './registry.mjs'
+import * as runtime from './runtime-env.mjs'
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const namePrefix = `lifecycle-${process.pid}-`
@@ -46,6 +49,35 @@ async function evaluateAt(port: number) {
 }
 
 describe('owned development instances', () => {
+  it.each(['app', 'daemon'] as const)('refuses %s restart if a recovering daemon appears during runtime preparation', async kind => {
+    const root = mkdtempSync('/tmp/scry-dev-restart-test-')
+    const layout = createInstanceLayout({ repoRoot: root, kind, homeMode: 'empty' })
+    const registered = saveInstance(root, { ...layout, config: {}, state: 'daemon-recovering' })
+    const target = { repoRoot: root, id: layout.id }
+    let child: ReturnType<typeof spawn> | undefined
+    let closed: Promise<unknown> | undefined
+    const prepare = vi.spyOn(runtime, 'prepareElectronRuntimeRoot').mockImplementationOnce(async () => {
+      child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        env: { ...process.env, SCRY_DAEMON_STATE_DIR: layout.daemonStateDir }, stdio: 'ignore'
+      })
+      closed = once(child, 'close')
+      await once(child, 'spawn')
+      return { runtimeRoot: root, buildId: 'fixture', appVersion: 'fixture' } as Awaited<ReturnType<typeof runtime.prepareElectronRuntimeRoot>>
+    })
+    try {
+      await expect((kind === 'app' ? appRestart : daemonRestart)(target)).rejects.toMatchObject({ code: 'active_runs_unverified', exitCode: 5 })
+      expect(prepare).toHaveBeenCalledOnce()
+      expect(identityState(captureProcessIdentity(child!.pid!)!)).toBe('alive')
+      expect(loadInstance(root, layout.id)).toEqual(registered)
+    } finally {
+      prepare.mockRestore()
+      if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await closed
+      await (kind === 'app' ? appStop : daemonStop)(target)
+      rmSync(registryDir(root), { recursive: true, force: true })
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
   it.each([false, true])('starts, speaks mTLS, follows, restarts and stops a daemon (supervised=%s)', async supervised => {
     const started = await daemonStart({ repoRoot, name: `${namePrefix}daemon`, provider: 'smoke', smokeSet: 'default', supervised })
     const root = track(started.root)

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { commandHelp, outputMode, parseCommand } from './cli-args.mjs'
 import { commands, exitCodes } from './commands.mjs'
-import { DevCliError, EXIT_CONFLICT, EXIT_ERROR, EXIT_NOT_FOUND, EXIT_UNKNOWN_TIMEOUT,
+import { DevCliError, EXIT_AWAITING_INPUT, EXIT_ERROR, EXIT_NOT_FOUND, EXIT_UNKNOWN_TIMEOUT,
   errorEnvelope, okEnvelope, resolveRepoRoot, writeOutput, writeStreamFrame } from './protocol.mjs'
 
 const argv = process.argv.slice(2)
@@ -43,16 +43,24 @@ try {
   })
   cancel.signal.throwIfAborted()
   const result = /** @type {{exitCode?: number, status?: string, ok?: boolean, pass?: boolean, error?: unknown, healthy?: boolean, steps?: unknown[], deviations?: unknown[], warnings?: unknown[], buildId?: string}} */ (data)
-  if (result?.status === 'unverified') throw new DevCliError('Could not verify process cleanup', { code: 'cleanup_unverified', exitCode: EXIT_CONFLICT, details: data })
+  if (result?.status === 'unverified') throw new DevCliError('Could not verify process cleanup', { code: 'cleanup_unverified', details: data })
   if (command === 'daemon status' && !help && !Object.hasOwn(result, 'daemonInfo')) {
     throw new DevCliError('Daemon is not running', { code: 'daemon_not_running', exitCode: EXIT_NOT_FOUND, details: data })
   }
-  if ((command === 'daemon call' && result?.error) || result?.ok === false || result?.pass === false || result?.healthy === false) {
-    throw new DevCliError('Command reported failure', { code: 'operation_failed', details: data })
+  const settlingChat = command === 'chat wait' || command === 'chat send'
+  const awaitingInput = settlingChat && result?.status === 'awaiting_input' &&
+    (result.exitCode === undefined || result.exitCode === EXIT_AWAITING_INPUT)
+  const failedChat = settlingChat && ['failed', 'cancelled', 'interrupted', 'not_sent'].includes(result?.status)
+  const failedSteer = command === 'chat steer' && ['not_sent', 'unknown'].includes(result?.status)
+  const exitCode = result?.exitCode || (awaitingInput ? EXIT_AWAITING_INPUT : 0)
+  if ((exitCode !== 0 && !awaitingInput) || failedChat || failedSteer ||
+      (command === 'daemon call' && result?.error) || result?.ok === false || result?.pass === false || result?.healthy === false) {
+    throw new DevCliError('Command reported failure', { code: 'operation_failed',
+      exitCode: exitCode || (failedSteer && result.status === 'unknown' ? EXIT_UNKNOWN_TIMEOUT : EXIT_ERROR), details: data })
   }
   const envelope = okEnvelope({ command: help ? 'help' : command, data, steps: result?.steps,
     meta: { ...meta(), buildId: result?.buildId, deviations: result?.deviations ?? [], warnings: result?.warnings ?? [] } })
-  process.exitCode = result?.exitCode ?? 0
+  process.exitCode = exitCode
   if (streaming) writeStreamFrame('result', envelope)
   else writeOutput(envelope, { json })
 } catch (error) {
