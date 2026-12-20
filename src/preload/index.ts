@@ -55,6 +55,7 @@ import type {
   ProviderCommand,
   ProviderContext,
   ProviderDescriptor,
+  ProviderId,
   SessionProviderId,
   SkillMeta
 } from '../shared/provider'
@@ -227,7 +228,9 @@ const api = {
   stats: (): Promise<DbStats> => ipcRenderer.invoke('agent:stats'),
   usageAnalytics: (rangeDays: UsageAnalyticsRangeDays): Promise<UsageAnalytics> =>
     ipcRenderer.invoke('agent:usageAnalytics', rangeDays),
-  agentQuotas: (): Promise<AgentQuota[]> => ipcRenderer.invoke('agent:quotas'),
+  agentQuotas: (providerId?: ProviderId): Promise<AgentQuota[]> => providerId === undefined
+    ? ipcRenderer.invoke('agent:quotas')
+    : ipcRenderer.invoke('agent:quotas', providerId),
   usageCredits: (rangeDays: UsageAnalyticsRangeDays): Promise<UsageAnalytics> =>
     ipcRenderer.invoke('agent:usageCredits', rangeDays),
   llmPerformanceHistory: (): Promise<LlmPerformanceHistory> =>

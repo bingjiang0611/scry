@@ -7,7 +7,7 @@
       "route": "new-op",
       "op": "usage",
       "method": "quotas",
-      "why": "本机后台服务按各 Agent 的登录身份读取额度，不接受渲染端提供的路径或凭据"
+      "why": "本机后台服务按各 Agent 的登录身份读取额度，不接受渲染端提供的路径或凭据；可选 providerId 只按白名单筛选要读的 Agent"
     },
     {
       "channel": "remote:backgroundService:quit",

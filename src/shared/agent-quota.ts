@@ -1,4 +1,6 @@
-import type { ProviderId } from './provider.js'
+import { PROVIDER_LABELS, type ProviderId } from './provider.js'
+
+export const QUOTA_PROVIDER_IDS = Object.keys(PROVIDER_LABELS) as ProviderId[]
 
 export type QuotaWindow = {
   label: string
