@@ -181,7 +181,8 @@ export async function waitUi(session, expr, timeoutMs = 10_000) {
   throw new DevCliError('UI state did not appear before deadline', { code: 'ui_wait_timeout', exitCode: EXIT_UNKNOWN_TIMEOUT, details: { expr } })
 }
 
-/** @param {UiSession} session @param {Pick<PointerOptions,'selector'|'text'|'index'|'timeoutMs'> & {clickGuard?: string}} options @param {'click'|'dblclick'|'hover'|'focus'} action */
+/** @typedef {{predicate: string, error: string}} ClickGuard */
+/** @param {UiSession} session @param {Pick<PointerOptions,'selector'|'text'|'index'|'timeoutMs'> & {clickGuard?: ClickGuard}} options @param {'click'|'dblclick'|'hover'|'focus'} action */
 export async function pointer(session, options, action) {
   const expr = lookupExpr(options)
   const timeoutMs = options.timeoutMs ?? 10_000
@@ -209,26 +210,33 @@ export async function pointer(session, options, action) {
         return { receipt: window.__nativeUiPointerReceipt, focused: Boolean(active?.hasAttribute(${JSON.stringify(marker)})) };
       })()`)
       const guardKey = JSON.stringify(marker)
-      const guardError = () => new DevCliError('Active conversation, workspace or composer draft changed; no message was sent', {
-        code: 'ui_send_target_changed', exitCode: EXIT_GUARDRAIL
-      })
-      if (options.clickGuard) {
-        // Check after aiming, and again at the actual click before React can handle it.
+      const guard = options.clickGuard
+      const guardError = () => new DevCliError(guard?.error ?? 'Pointer target changed', { code: 'ui_click_target_changed', exitCode: EXIT_GUARDRAIL })
+      if (guard) {
         const ready = await session.evaluate(`(() => {
           const el = document.querySelector(${JSON.stringify(marked)});
-          const allowed = ${options.clickGuard};
+          const allowed = ${guard.predicate};
           if (!allowed(el)) return false;
-          const guard = window[${guardKey}] = { passed: false, listener: event => {
-            guard.passed = event.isTrusted && event.composedPath().includes(el) && allowed(el);
-            if (!guard.passed) { event.preventDefault(); event.stopImmediatePropagation(); }
-          }};
-          window.addEventListener('click', guard.listener, true);
+          const key = ${guardKey};
+          const detach = () => window.removeEventListener('click', listener, true);
+          const listener = event => {
+            if (event.isTrusted) detach();
+            let passed = false;
+            try { passed = event.isTrusted && event.composedPath().includes(el) && allowed(el); }
+            finally {
+              if (event.isTrusted) window[key].passed = passed;
+              if (!passed) { event.preventDefault(); event.stopImmediatePropagation(); }
+            }
+          };
+          const timer = setTimeout(() => { detach(); delete window[key]; el.removeAttribute(key); }, 5000);
+          window[key] = { remove() { detach(); clearTimeout(timer); } };
+          window.addEventListener('click', listener, true);
           return true;
         })()`, Math.max(1, deadline - Date.now()))
         if (!ready) throw guardError()
       }
       await driver.mouseClick(1, point)
-      if (options.clickGuard) {
+      if (guard) {
         const passed = await session.evaluate(`window[${guardKey}]?.passed ?? null`)
         if (passed === false) throw guardError()
         if (passed !== true) throw new DevCliError('Guarded click outcome could not be verified', { code: 'ui_click_unknown', exitCode: EXIT_UNKNOWN_TIMEOUT })
@@ -250,7 +258,8 @@ export async function pointer(session, options, action) {
     await session.evaluate(`(() => {
       (${lookup.toString()})(${JSON.stringify(marked)}, null, 0)?.removeAttribute(${JSON.stringify(marker)});
       const guard = window[${JSON.stringify(marker)}];
-      if (guard) { window.removeEventListener('click', guard.listener, true); delete window[${JSON.stringify(marker)}]; }
+      guard?.remove?.();
+      delete window[${JSON.stringify(marker)}];
     })()`, 1_000).catch(() => {})
   }
 }
@@ -297,9 +306,9 @@ export async function pressKey(session, combo) {
   return { action: 'key', proofChannel: uiProof, ok: true, combo, ...key, ...(commands ? { commands } : {}) }
 }
 
-/** @param {UiSession} session @param {{text: string, selector: string, index?: number, clear?: boolean, timeoutMs?: number}} options */
-export async function typeText(session, { text, selector, index, clear, timeoutMs }) {
-  const focus = await pointer(session, { selector, index, timeoutMs }, 'focus')
+/** @param {UiSession} session @param {{text: string, selector: string, index?: number, clear?: boolean, timeoutMs?: number, clickGuard?: ClickGuard}} options */
+export async function typeText(session, { text, selector, index, clear, timeoutMs, clickGuard }) {
+  const focus = await pointer(session, { selector, index, timeoutMs, clickGuard }, 'focus')
   if (clear) {
     await pressKey(session, 'Cmd+A')
     await pressKey(session, 'Backspace')

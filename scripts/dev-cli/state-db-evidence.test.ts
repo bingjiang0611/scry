@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodeConversation } from '../../src/main/conversation-schema'
@@ -366,7 +366,7 @@ describe('run diagnostics', () => {
     expect((await runEvidence({ ...target, runId: runId! })).linkedRunIds).toEqual(expect.arrayContaining([runId, 'orch-id', 'legacy-span-id']))
     const ts = '2024-01-01T00:00:12Z'
     logs('console', { ts, runId, level: 'error', message: 'console failure' }, { ts, runId: 'foreign', level: 'info' })
-    logs('lifecycle', { ts: '2024-01-01T00:00:10Z', runId, phase: 'started' })
+    logs('lifecycle', { ts: '2024-01-01T00:00:10Z', runId, event: 'subscriptions_enabled', subscriptions: { console: true, exceptions: true } })
     logs('exceptions')
     logs('faults', { ts: '2024-01-01T00:00:13Z', observedRunId: runId, triggered: true })
     writeFileSync(join(userData, 'logs', 'daemon.log'), `2024-01-01T00:00:11Z runId=${runId} completed\n`)
@@ -387,9 +387,60 @@ describe('run diagnostics', () => {
     for (const spec of specs) await expect(runAssert({ ...target, spec: { ...spec, ...('params' in spec ? { params: [...spec.params] } : {}) } })).resolves.toMatchObject({ pass: true })
     await expect(runAssert({ ...target, spec: { type: 'no-console-errors' } })).resolves.toMatchObject({ pass: false, evidence: { errors: [{ data: { message: 'console failure' } }] } })
     logs('console')
-    await expect(runAssert({ ...target, spec: { type: 'no-console-errors' } })).resolves.toMatchObject({ pass: true })
-    rmSync(join(instance.observerDir, 'exceptions.jsonl'))
-    await expect(runAssert({ ...target, spec: { type: 'no-console-errors' } })).resolves.toMatchObject({ pass: false })
+    await expect(runAssert({ ...target, spec: { type: 'no-console-errors' } })).resolves.toMatchObject({ pass: true, evidence: { status: 'exact' } })
+  })
+
+  describe('no-console-errors observation coverage', () => {
+    const ts = (sec: number) => new Date(Date.UTC(2024, 0, 1, 0, 0, sec)).toISOString()
+    const subscribed = (sec: number) => ({ ts: ts(sec), event: 'subscriptions_enabled', targetId: 'page-1', subscriptions: { console: true, exceptions: true } })
+    const assert = (since?: number) => runAssert({ ...target, spec: { type: 'no-console-errors', ...(since === undefined ? {} : { since: ts(since) }) } })
+
+    it('proves zero exceptions without an exceptions log on a continuously observed run', async () => {
+      logs('lifecycle', subscribed(2), { ts: ts(2), event: 'gap', initial: true, startedAt: ts(0), resumedAt: ts(2) })
+      logs('console', { ts: ts(3), level: 'info' })
+      expect(existsSync(join(instance.observerDir, 'exceptions.jsonl'))).toBe(false)
+      await expect(assert()).resolves.toMatchObject({ pass: true, evidence: { status: 'exact', errors: [], sources: expect.arrayContaining([
+        expect.objectContaining({ source: 'obs/exceptions.jsonl', records: 0, status: 'exact' })
+      ]) } })
+      await expect(assert(1)).resolves.toMatchObject({ pass: false, evidence: { status: 'partial', reasons: expect.arrayContaining(['subscription_started_after_window']) } })
+    })
+
+    it.each(['gap', 'disconnected'] as const)('cannot prove zero errors across %s, even after reconnect', async event => {
+      logs('lifecycle', subscribed(0), { ts: ts(5), event, startedAt: ts(3), resumedAt: ts(5) }, subscribed(6))
+      await expect(assert(4)).resolves.toMatchObject({ pass: false, evidence: { status: 'partial', reasons: ['observer_gap_or_disconnect'], gaps: [{ data: { event } }] } })
+      await expect(assert(7)).resolves.toMatchObject({ pass: true, evidence: { status: 'exact' } })
+    })
+
+    it('rejects a window after an unresolved disconnect', async () => {
+      logs('lifecycle', subscribed(0), { ts: ts(5), event: 'disconnect' })
+      await expect(assert(7)).resolves.toMatchObject({ pass: false, evidence: { status: 'partial', reasons: ['observer_gap_or_disconnect'] } })
+    })
+
+    it('does not turn missing or pre-subscription logs into evidence of silence', async () => {
+      logs('lifecycle', { ts: ts(1), event: 'attached' })
+      logs('console')
+      logs('exceptions')
+      await expect(assert()).resolves.toMatchObject({ pass: false, evidence: { status: 'unavailable', reasons: ['subscriptions_unconfirmed'] } })
+    })
+
+    it.each(['console', 'exceptions', 'lifecycle'])('distinguishes rotated-away %s coverage from a retained window', async name => {
+      const first = name === 'lifecycle' ? subscribed(0) : { ts: ts(7), level: 'info' }
+      logs('lifecycle', subscribed(0))
+      const path = join(instance.observerDir, `${name}.jsonl`)
+      logs(name, first)
+      renameSync(path, `${path}.1`)
+      logs(name, ...(name === 'lifecycle' ? [subscribed(7)] : []))
+      writeFileSync(`${path}.coverage.json`, JSON.stringify({ droppedThrough: ts(5) }))
+      await expect(assert(4)).resolves.toMatchObject({ pass: false, evidence: { status: 'partial', reasons: ['rotated_away_window'] } })
+      await expect(assert(8)).resolves.toMatchObject({ pass: true, evidence: { status: 'exact' } })
+    })
+
+    it('handles old rotations conservatively when there is no coverage metadata', async () => {
+      logs('lifecycle', subscribed(0))
+      writeFileSync(join(instance.observerDir, 'console.jsonl.1'), `${JSON.stringify({ ts: ts(7), level: 'info' })}\n`)
+      await expect(assert()).resolves.toMatchObject({ pass: false, evidence: { status: 'partial', reasons: ['rotated_away_window'] } })
+      await expect(assert(8)).resolves.toMatchObject({ pass: true, evidence: { status: 'exact' } })
+    })
   })
 
   it('does not treat an exclusive orchestration lock as empty evidence', async () => {

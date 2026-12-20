@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { assertWritableTarget } from './registry.mjs'
+import { assertWritableTarget, writeAtomicJson } from './registry.mjs'
 
 /** @typedef {{send: (method: string, params?: Record<string, unknown>) => Promise<any>, on: (listener: (event: {method: string, params: any}) => void) => () => void, close: () => void}} Cdp */
 /** @type {{waitForTarget: (port: number, child?: undefined, timeout?: number) => Promise<{page: {id: string, url: string, webSocketDebuggerUrl: string}}>, connectCdp: (url: string) => Cdp, freePort: () => Promise<number>, rendererEvaluator: (cdp: Cdp) => (expression: string) => Promise<any>}} */
@@ -62,23 +62,36 @@ export async function startObserver({ port, outDir, generation, signal, maxBytes
   mkdirSync(outDir, { recursive: true, mode: 0o700 })
   let seq = readObserverLogs(outDir, { tail: 1 }).find(row => row.generation === generation)?.seq ?? 0
   let pageUrl = ''
+  let targetId = ''
   let gap = new Date().toISOString()
+  let initial = seq === 0
+  let lastContact = gap
   let connected = false
   /** @param {Kind} kind @param {Record<string, unknown>} data */
   const append = (kind, data) => {
     const path = join(outDir, `${kind}.jsonl`)
-    const entry = { ts: new Date().toISOString(), generation, pageUrl, seq: ++seq }
+    const entry = { ts: new Date().toISOString(), generation, targetId, pageUrl, seq: ++seq }
     let line = JSON.stringify({ ...data, ...entry }) + '\n'
     if (Buffer.byteLength(line) > maxBytes) line = JSON.stringify({ ...entry, truncated: true, event: data.event, level: data.level }) + '\n'
-    if (existsSync(path) && statSync(path).size + Buffer.byteLength(line) > maxBytes) renameSync(path, `${path}.1`)
+    if (existsSync(path) && statSync(path).size + Buffer.byteLength(line) > maxBytes) {
+      const older = `${path}.1`
+      if (existsSync(older)) {
+        const last = readFileSync(older, 'utf8').trimEnd().split('\n').at(-1)
+        writeAtomicJson(`${path}.coverage.json`, { droppedThrough: JSON.parse(last).ts })
+      } else if (!existsSync(`${path}.coverage.json`)) {
+        writeAtomicJson(`${path}.coverage.json`, { droppedThrough: null })
+      }
+      renameSync(path, older)
+    }
     appendFileSync(path, line, { mode: 0o600 })
   }
   /** @param {string} event */
   const resume = event => {
     if (gap) {
-      append('lifecycle', { event: 'gap', startedAt: gap, resumedAt: new Date().toISOString() })
+      append('lifecycle', { event: 'gap', startedAt: gap, resumedAt: new Date().toISOString(), ...(initial ? { initial: true } : {}) })
       gap = ''
     }
+    initial = false
     append('lifecycle', { event })
   }
   while (!signal.aborted) {
@@ -88,6 +101,7 @@ export async function startObserver({ port, outDir, generation, signal, maxBytes
       const { page } = await waitForTarget(port, undefined, 600)
       signal.throwIfAborted()
       pageUrl = page.url
+      targetId = page.id
       cdp = connectCdp(page.webSocketDebuggerUrl)
       cdp.on(({ method, params }) => {
         if (method === 'Runtime.consoleAPICalled') {
@@ -102,21 +116,24 @@ export async function startObserver({ port, outDir, generation, signal, maxBytes
         } else if (method === 'Page.frameNavigated' && !params.frame.parentId) {
           pageUrl = params.frame.url
           append('lifecycle', { event: method })
-        } else if (method === 'Page.loadEventFired') resume(method)
+        } else if (method === 'Page.loadEventFired' && connected) resume(method)
       })
       const client = cdp
       for (const method of ['Runtime.enable', 'Log.enable', 'Page.enable', 'Inspector.enable']) {
         await cdpDeadline(client.send(method), 2000, signal)
       }
       connected = true
+      lastContact = new Date().toISOString()
+      append('lifecycle', { event: 'subscriptions_enabled', subscriptions: { console: true, exceptions: true } })
       resume('attached')
       for (;;) {
         await delay(350, undefined, { signal })
         await cdpDeadline(client.send('Runtime.evaluate', { expression: 'void 0' }), 1500, signal)
+        lastContact = new Date().toISOString()
       }
     } catch {
       if (connected && !signal.aborted) {
-        gap ||= new Date().toISOString()
+        gap ||= lastContact
         append('lifecycle', { event: 'disconnected', startedAt: gap })
       }
     } finally {

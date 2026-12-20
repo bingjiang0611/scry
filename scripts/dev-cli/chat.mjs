@@ -301,11 +301,21 @@ async function dispatchUi(options, input, intent, path, root) {
     assertWritableTarget(cwd)
     const scope = { repoRoot, id, session, timeoutMs }
     const steps = []
+    let target
+    let modelValue
     try {
       steps.push(await uiSelectProject({ ...scope, cwd }))
       steps.push(await uiNewChat({ ...scope, cwd, convId }))
-      if (provider || profile) steps.push(await uiSelectProvider({ ...scope, provider: provider ?? 'pi', profile }))
-      if (model || effort !== undefined) steps.push(await uiSelectModel({ ...scope, model, effort }))
+      if (provider || profile) {
+        const selection = await uiSelectProvider({ ...scope, provider: provider ?? 'pi', profile })
+        steps.push(selection)
+        target = selection.state
+      }
+      if (model || effort !== undefined) {
+        const selection = await uiSelectModel({ ...scope, model, effort })
+        steps.push(selection)
+        modelValue = selection.state.modelValue
+      }
       if (permission) steps.push(await uiSelectPermission({ ...scope, cwd, permission }))
       if (input.images.length) steps.push(await attachValidatedImages(root, input.images, files => uiAttachImages({ ...scope, files })))
     } catch (error) {
@@ -317,7 +327,8 @@ async function dispatchUi(options, input, intent, path, root) {
     const expectedText = input.prompt.replace(/\r\n?/g, '\n').trim()
     let sent
     try {
-      sent = await uiSend({ ...scope, prompt: input.prompt, attachmentCount: input.images.length, convId: convId ?? null, workspace: cwd })
+      sent = await uiSend({ ...scope, prompt: input.prompt, attachmentCount: input.images.length, convId: convId ?? null, workspace: cwd,
+        selections: { agentId: target?.agentId, modelValue, effort, permissionMode: permission } })
     } catch (error) {
       throw new DevCliError(`UI send could not be verified; no RPC fallback was attempted: ${error.message}`, { code: 'ui_send_failed', exitCode: error.exitCode,
         details: { commandId: intent.commandId, conversationId: convId, steps, failedStep: error.details } })
@@ -331,11 +342,17 @@ async function dispatchUi(options, input, intent, path, root) {
         /** @type {ConversationPage} */
         const page = await session.rpc('conversations.read', [conversationId], Math.max(1, deadline - Date.now()))
         const fresh = page.turns.filter(turn => turn.commandId && !priorRunIds.has(turn.runId))
-        if (page.summary.cwd === cwd && fresh.length === 1) {
+        if (page.summary.id === conversationId && page.summary.cwd === cwd && fresh.length === 1) {
           const turn = fresh[0]
           const live = turn.history ? null : (await session.rpc('activeRuns', [], Math.max(1, deadline - Date.now())))
             .find(run => run.runId === turn.runId && run.conversationId === conversationId)
           if ((turn.history?.userText ?? live?.userText)?.trim() === expectedText) {
+            const binding = page.bindings.find(item => item.id === turn.bindingId)
+            if (target && (!binding || binding.providerId !== target.providerId || binding.agentProfileId !== target.agentProfileId ||
+                turn.providerId !== target.providerId || (live?.providerId != null && live.providerId !== target.providerId) ||
+                (live?.agentProfileId != null && live.agentProfileId !== target.agentProfileId))) {
+              throw unresolved(options, { ...intent, conversationId }, 'New turn does not match the requested Provider/profile')
+            }
             return { conversationId, commandId: turn.commandId, runId: turn.runId, sendStatus: turn.delivery.status === 'not_sent' ? 'not_sent' : 'accepted',
               deliveryStatus: turn.delivery.status, proofChannel: 'ui-pointer', steps,
               ...(turn.delivery.status === 'not_sent' ? { reason: turn.delivery.reason, exitCode: EXIT_ERROR } : {}) }
