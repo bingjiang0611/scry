@@ -208,12 +208,12 @@ svg.ico {
 
 @supports (corner-shape: superellipse(1.25)) {
   :where(*) {
-    corner-shape: superellipse(1.25);
+    corner-shape: var(--corner-shape, superellipse(1.25));
   }
 
   *::before,
   *::after {
-    corner-shape: superellipse(1.25);
+    corner-shape: var(--corner-shape, superellipse(1.25));
   }
 }
 

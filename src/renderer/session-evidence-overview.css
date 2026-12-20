@@ -2,6 +2,8 @@
 .overview-dossier {
   /* Mixed Chinese/Latin labels otherwise trigger a system-wide glyph fallback for each weight. */
   --font-mono: var(--mono-families), "PingFang SC", monospace;
+  /* Superellipse corners take about 12 ms per frame to paint across a 100-turn list. */
+  --corner-shape: round;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;

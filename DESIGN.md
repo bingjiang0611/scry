@@ -246,7 +246,7 @@ iOS 为原生单列流程。RemoteHeader 最小高度 56pt；列表常用 19pt �
 | `--r-lg` | 20px | 弹窗、composer 等最外层容器 |
 | `--r-pill` | 999px | 胶囊与圆形控件 |
 
-支持 `corner-shape: superellipse()` 的环境自动使用连续圆角（`styles-theme-shell.css` 中的渐进增强），不支持时回退为普通圆角，没有额外运行时成本；`50%` 与 `--r-pill` 的元素必须显式声明 `corner-shape: round`，保持真圆。
+支持 `corner-shape: superellipse()` 的环境自动使用连续圆角（`styles-theme-shell.css` 中的渐进增强），不支持时回退为普通圆角；`50%` 与 `--r-pill` 的元素必须显式声明 `corner-shape: round`，保持真圆。连续圆角有绘制成本：Chromium 148 上 100 轮总览的一帧多花约 12 ms。总览面板因此在根节点设 `--corner-shape: round`，整棵子树改用普通圆角（见设计决策记录 2026-12-20）。新增长列表时先测绘制耗时，需要时用同一变量退回普通圆角。
 
 iOS 使用 Circle、Capsule 与 continuous RoundedRectangle。Notice 为 12pt 圆角；底部搜索区为 24pt 圆角、48pt 高。两端圆角语言相近，但没有共用尺寸合同。
 

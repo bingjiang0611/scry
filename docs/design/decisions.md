@@ -241,3 +241,9 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 远端项目行对齐 `···` 操作菜单、置顶排序与 worktree 归组（2026-12-19）
 
 远端项目行原先只有 `+` 按钮且 `padding-right` 写死 32px，没有项目管理入口；同时托管 worktree 会话未在远端侧栏按 `projectCwd` 归组，导致 UUID 目录单独成行。现为远端项目行补齐 `···` 按钮（复现本机 60px 双操作留白与 `.sb-project-pin` 图标）并复用 `SidebarProjectMenu` / `ProjectDialog`，支持多端同步的置顶、编辑项目名称与移除项目（不展示「在 Finder 中显示」，旧版或未连接主机禁用按钮并提示升级/连接）；远端 `subscribe` 与 `listSessions` 透传 `projectCwd`，侧栏按 `projectCwd ?? cwd` 归组并参与本地+远端统一的置顶排序。验证：`typecheck`、`design:audit`、`check:source-comments`、`check:app-boundary`、17 组单测/daemon 集成测试（422 条）及 `desktop-remote-ui-smoke.mjs --structure-only`（含远端项目菜单置顶/重命名/移除与无 Finder 项断言）通过；真实跨机 SSH 验证待目标机升级后执行。
+
+## 总览面板改用普通圆角（2026-12-20）
+
+全局 `:where(*)` 的 `corner-shape: superellipse(1.25)` 在总览长列表里代价很高。100 轮会话切换时，Chromium 148 的一帧里 Paint 约 9 ms、PrePaint 约 3.5 ms；把总览子树改为 `round` 后分别降到 0.7 ms 和 0.5 ms。全局规则改为 `corner-shape: var(--corner-shape, superellipse(1.25))`，总览根节点设 `--corner-shape: round`，其余界面不变。用通配后代选择器也能达到同样效果，但会话数据页的布局多约 0.6 ms，所以选了继承变量。
+
+外观：同一 100 轮首屏截图（1800×1710）有 5,800 个像素不同，全部在圆角抗锯齿边缘，单通道最大差 13/255，肉眼无法分辨。验证：`design:audit` 无发现；`design-system`、`radius-system`、`motion` 与 primitives 共 72 项通过（`radius-system.test.ts` 新增总览变量断言）；`ui-contract-check.mjs` 无新选择器、无失效钩子，37 条固定值断言都不涉及圆角；`session-capability-ui-smoke.mjs --overview-only` 通过，并新增轮次标签计算样式 `corner-shape` 必须为 `round` 的断言（在 #387 代码上读到 `superellipse(1.25)`，会失败）。性能证据见 `docs/performance-experiments/20261220-overview-corner-paint.md`。
