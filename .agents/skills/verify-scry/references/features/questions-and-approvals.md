@@ -15,7 +15,7 @@
 ## 怎么验证
 
 - 单测：`npx vitest run src/renderer/components/AskUserQuestionDialog.test.tsx src/renderer/components/PendingSubmissionDialog.test.tsx src/renderer/dock-badge-permission.test.ts src/main/dock-badge-conversation.test.ts src/main/remote/host-controller-question-shadow.test.ts src/daemon/mcp/session-approval.test.ts src/renderer/components/termination-notice.test.tsx`
-- Daemon 回归：`npx vitest run src/main/daemon-run-questions.test.ts src/main/daemon-run-trace-read.test.ts`。核对重开读取未答问题、关闭后不再出现、跨块图片不会挡住运行快照。
+- Daemon 回归：`npx vitest run src/main/daemon-run-questions.test.ts src/main/daemon-run-trace-read.test.ts src/daemon/host-process-questions.test.ts`。核对只收到快照时也能恢复未答问题、迟到的快照不会恢复已关闭的问题、跨块图片不会挡住运行快照。
 - UI 夹具：`node scripts/session-capability-ui-smoke.mjs --overlays-only`、`node scripts/session-capability-ui-smoke.mjs --pi-permission-only`；只覆盖组件。
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-question-only --foreground`。没有 `--foreground` 的设计就是拒绝，不能绕过。
 - 核对副作用：回答进入 run/记录，运行从等待变为继续或终态；重开仍能读到回答；取消不写入成功答案。

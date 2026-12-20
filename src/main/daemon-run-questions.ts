@@ -25,11 +25,11 @@ export interface QuestionSinks {
   }
 }
 
-export async function publishQuestions(
+export function publishQuestions(
   cursor: RunCursor,
   pending: AgentQuestionRequest[],
   sinks: QuestionSinks
-): Promise<void> {
+): void {
   // Wait for the App's run ID, as the window routes questions by that ID.
   if (admissionPhase(cursor) !== 'admitted') return
   const runId = windowRunId(cursor)

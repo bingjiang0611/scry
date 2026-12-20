@@ -21,6 +21,9 @@ const liveRun: ActiveRun = { runId: CANONICAL, providerId: 'codex', cwd: '/w', u
 const QUESTION: AgentQuestionRequest = { runId: RUN, questionId: `${CANONICAL}:approval`, providerId: 'codex', questionKind: 'permission', questions: [] }
 
 function fixture() {
+  let traceRun = liveRun
+  let releaseTrace: (() => void) | undefined
+  let pendingTrace: Promise<void> | undefined
   const sent: Array<{ channel: string; payload: unknown }> = []
   const subscription: unknown[] = []
   const answers: Record<string, unknown>[] = []
@@ -29,7 +32,9 @@ function fixture() {
     // The trace is addressed by the canonical id; the ledger id finds no run there.
     if (payload.op === 'desktop') {
       const query = payload.query as { runId?: string } | undefined
-      return { desktop: { kind: 'trace', run: query?.runId === CANONICAL ? liveRun : null } }
+      const run = query?.runId === CANONICAL ? traceRun : null
+      await pendingTrace
+      return { desktop: { kind: 'trace', run } }
     }
     if (payload.op === 'answerQuestion') {
       answers.push(payload)
@@ -65,7 +70,14 @@ function fixture() {
     await project([QUESTION], true)
     return await pending
   }
-  return { runtime, of, subscription, answers, start, project }
+  return {
+    runtime, of, subscription, answers, start, project,
+    traceQuestions: (pendingQuestions: AgentQuestionRequest[]) => { traceRun = { ...liveRun, pendingQuestions } },
+    holdTrace: () => {
+      pendingTrace = new Promise<void>(resolve => { releaseTrace = resolve })
+      return () => { releaseTrace?.(); pendingTrace = undefined }
+    }
+  }
 }
 
 describe('daemon run questions reach the window under the id it focuses', () => {
@@ -104,6 +116,36 @@ describe('daemon run questions reach the window under the id it focuses', () => 
         status: 'subscribed', run: { pendingQuestions: [] }
       })
     } finally { runtime.dispose() }
+  })
+
+  it('restores a question when the first live trace arrives without a question event', async () => {
+    const { runtime, of, answers, traceQuestions, project } = fixture()
+    try {
+      traceQuestions([QUESTION])
+      await announceRun(runtime, RUN, { scryRunId: CANONICAL })
+      const shown = { ...QUESTION, runId: CANONICAL }
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([shown])
+      expect(of('agent:userQuestion')).toEqual([shown])
+      await expect(runtime.answerQuestion({ runId: shown.runId, questionId: shown.questionId, behavior: 'cancelled' })).resolves.toBe(true)
+      expect(answers[0]).toMatchObject({ runId: RUN, response: { runId: RUN, questionId: QUESTION.questionId } })
+      await project([], true)
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([])
+    } finally { runtime.dispose() }
+  })
+
+  it('does not reopen a closed question when an older trace arrives late', async () => {
+    const { runtime, of, traceQuestions, holdTrace, project } = fixture()
+    traceQuestions([QUESTION])
+    const release = holdTrace()
+    try {
+      const refresh = announceRun(runtime, RUN, { scryRunId: CANONICAL })
+      await project([QUESTION], true)
+      await project([], true)
+      release()
+      await refresh
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([])
+      expect(of('agent:userQuestion')).toHaveLength(1)
+    } finally { release(); runtime.dispose() }
   })
 
   it('closes a question this window answered, under the same id it was opened with', async () => {

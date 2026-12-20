@@ -76,7 +76,12 @@ export class DaemonRunRuntime {
       onTerminalFinalized: () => this.#pruneTerminalCursors(),
       publishStopState: (state: AgentStopState) => this.#deps.runTraces?.publishStopState?.(state),
       settleRunTrace: (id) => this.#deps.runTraces?.settle(id), flushBridge: () => this.#bridge.flushAll(),
-      scheduleTraceRead: (id, opts) => this.#readTraceSerialized(id, opts), syncQuestions: (cursor, questions) => this.#publishQuestions(cursor, questions),
+      scheduleTraceRead: (id, opts) => this.#readTraceSerialized(id, opts),
+      syncQuestions: (cursor, questions) => {
+        if (admissionPhase(cursor) !== 'admitted') return
+        cursor.hasQuestionProjection = true
+        this.#publishQuestions(cursor, questions)
+      },
       probeRunState: (id) => this.#deps.transport.runState(id)
     }
   }
@@ -306,6 +311,9 @@ export class DaemonRunRuntime {
   #apply(read: Awaited<ReturnType<DaemonRunTransport['trace']>>, cursor: RunCursor): boolean {
     if (read.run?.conversationId) cursor.scopedDelivery = true
     if (read.kind === 'snapshot' && read.run) cursor.latest = read.run
+    if (!cursor.hasQuestionProjection && read.run && !read.run.done && read.run.pendingQuestions) {
+      this.#publishQuestions(cursor, read.run.pendingQuestions)
+    }
     const plan = planDelivery(cursor.pushed, read)
     for (const event of plan.events) this.#delivered(cursor, event)
     cursor.pushed = plan.pushed
@@ -321,8 +329,8 @@ export class DaemonRunRuntime {
     return plan.events.length > 0
   }
 
-  #publishQuestions(cursor: RunCursor, projected: AgentQuestionRequest[]): Promise<void> {
-    return publishQuestions(cursor, projected, {
+  #publishQuestions(cursor: RunCursor, projected: AgentQuestionRequest[]): void {
+    publishQuestions(cursor, projected, {
       send: this.#deps.send, ...(this.#deps.runTraces ? { subscription: this.#deps.runTraces } : {})
     })
   }

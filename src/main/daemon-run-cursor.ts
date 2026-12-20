@@ -27,6 +27,8 @@ export interface RunCursor {
   // streams is an append of that item, not a rewrite of history.
   pushed: TraceEvent[]
   pendingQuestions: Map<string, AgentQuestionRequest>
+  // An empty ledger projection is authoritative too; a delayed trace must not revive it.
+  hasQuestionProjection?: true
   // The daemon dedupes an answer by its own id, so one is minted per question and
   // reused when the same answer is retried.
   answerIds: Map<string, string>
