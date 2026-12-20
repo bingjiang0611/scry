@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ConversationSummary } from '@shared/conversation-api'
 import type { ConversationHostChatProps } from '../../conversation-chat-props'
-import type { ComposerDraftStore } from '../../composer-drafts'
+import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission } from '../../composer-drafts'
 import type { Turn } from '../../format'
 import { hostQueueItems } from '../../hooks/host-queue-model'
 import { ConversationViewBody } from '../ConversationViewBody'
@@ -57,6 +57,23 @@ const actions = {
   busyRunId: null, entryText: () => '排队消息', move: noop, edit: noop, steer: noop, remove: noop, requeue: noop
 }
 
+const pendingSubmission = (phase: ComposerPendingSubmission['phase']): ComposerPendingSubmission => ({
+  commandId: 'command-live',
+  conversationId: 'conversation-1',
+  prompt: '可以 都准备好吧',
+  attachments: [],
+  target: { providerId: 'pi', agentProfileId: 'pi:test', permissionMode: 'full_access' },
+  selectedItems: [],
+  expectedRevision: 2,
+  expectedContinuationKey: 'identity:pi:test',
+  phase,
+  submittedAt: 1
+})
+const draftStoreWith = (draft?: ComposerDraft): ComposerDraftStore => ({
+  subscribe: () => () => {},
+  getSnapshot: () => new Map(draft ? [['draft', draft]] : [])
+}) as unknown as ComposerDraftStore
+
 describe('managed conversation host queue surface', () => {
   it('shows the host queue and native steer without a running-delivery block', () => {
     const html = render({ hostQueue, hostQueueActions: actions, queueWhileBusy: true, steerBlockedReason: null })
@@ -64,6 +81,37 @@ describe('managed conversation host queue surface', () => {
     expect(html).toContain('插话')
     expect(html).not.toContain('当前轮仍在投递')
     expect(html).toContain('可继续输入，新消息将加入队列')
+  })
+
+  it('keeps queueing enabled with a draft while a dispatched turn is running', () => {
+    const pending = pendingSubmission('dispatched')
+    const draftStoreWithInput = draftStoreWith({ input: '下一条消息', attachments: [], pending })
+    const html = render({
+      draftStore: draftStoreWithInput,
+      input: '下一条消息',
+      pending,
+      pendingHealth: { kind: 'pending' },
+      queueWhileBusy: true
+    })
+    expect(html).not.toContain('请先核对原发送状态')
+    expect(html).toContain('可继续输入，新消息将加入队列')
+    expect(html).toMatch(/<button[^>]*class="send is-queue"[^>]*title="加入队列"/)
+    expect(html).not.toMatch(/<button[^>]*class="send is-queue"[^>]*disabled=""/)
+  })
+
+  it('still blocks queueing when the pending receipt needs recovery', () => {
+    const pending = pendingSubmission('unknown')
+    const draftStoreWithInput = draftStoreWith({ input: '下一条消息', attachments: [], pending })
+    const html = render({
+      draftStore: draftStoreWithInput,
+      input: '下一条消息',
+      pending,
+      pendingHealth: { kind: 'pending' },
+      queueWhileBusy: true
+    })
+    expect(html).toContain('请先核对原发送状态')
+    expect(html).toContain('data-pending-state="unresolved"')
+    expect(html).toMatch(/<button[^>]*class="send is-queue"[^>]*disabled=""/)
   })
 
   it('states why the live run cannot be steered', () => {

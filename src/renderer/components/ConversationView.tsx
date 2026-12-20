@@ -15,7 +15,7 @@ import type { Turn } from '../format'
 import { resendContent, useConversationSubmission } from '../hooks/useConversationSubmission'
 import { useConversationHostQueue } from '../hooks/useConversationHostQueue'
 import { inputAttachments } from '../composer-drafts'
-import { conversationHardBlockedReason } from '../conversation-blocking'
+import { conversationHardBlockedReason, conversationPendingBlocksSend } from '../conversation-blocking'
 import { conversationQueueRequest } from '../conversation-queue-request'
 import { dispatchConversationQueue, editConversationQueueEntry } from '../conversation-queue-actions'
 import { shouldQueuePrompt } from '../app-model'
@@ -273,7 +273,15 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     if (pending && page.summary.revision <= pending.expectedRevision) return
     if (pending) settlePending(pending.commandId, page.turns)
   }, [page, pending, submitting, settlePending])
-  const sendBlocked = Boolean(blockedReason || forkAttempt || pending || chatProps.sendBlockedReason)
+  const pendingBlocked = conversationPendingBlocksSend({
+    pending,
+    pendingHealth,
+    activeRunId,
+    queueDepth: hostQueue.queueDepth,
+    editingQueuedRunId: hostQueue.editingQueuedRunId,
+    queueWhileBusy: !blockedReason
+  })
+  const sendBlocked = Boolean(blockedReason || forkAttempt || pendingBlocked || chatProps.sendBlockedReason)
   const steerBlockedReason = live ? latestSteerCapability(live.items) : undefined
   const editQueued = async (): Promise<void> => {
     const runId = hostQueue.editingQueuedRunId
