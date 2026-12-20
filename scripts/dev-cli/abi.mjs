@@ -355,7 +355,7 @@ export async function ensureElectronRuntimeDeps(repoRoot, { onLog = () => {}, au
     } finally {
       rmSync(staging, { recursive: true, force: true })
     }
-  })
+  }, { waitMs: 0 })
 }
 
 /** @param {string} repoRoot @param {'node'|'electron'} target */
@@ -413,5 +413,5 @@ export async function switchMainRepoAbi(repoRoot, target) {
     } finally {
       if (!keepBackup) rmSync(staging, { recursive: true, force: true })
     }
-  })
+  }, { waitMs: 0 })
 }

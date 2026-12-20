@@ -118,6 +118,19 @@ describe('unified CLI wiring', () => {
     } finally { rmSync(external, { recursive: true, force: true }) }
   }, 30_000)
 
+  it.each([
+    ['db', 'exec', '--target-real', 'SELECT 1'],
+    ['state', 'write', '--target-real', 'test.json', '{}'],
+    ['state', 'write', '--target-real', 'test.json', '--file', '/nonexistent/scry-w3-deny-before-io'],
+    ['state', 'rm', '--target-real', 'test.json'],
+    ['app', 'stop', '--target-real'],
+    ['daemon', 'stop', '--target-real'],
+    ['app', 'crash', '--target-real'],
+    ['daemon', 'crash', '--target-real']
+  ])('rejects production mutations before reading input or resolving an instance: %j', (...args) => {
+    expect(call(args)).toMatchObject({ code: 4, response: { ok: false, error: { code: 'real_userdata_write_forbidden' } } })
+  })
+
   it('parses repeated paths and SQL bindings, booleans and literal args without guessing', () => {
     const sub = join(root, 'src/main')
     const parse = (args: string[]) => parseCommand(commands, args, sub).options
@@ -151,7 +164,7 @@ describe('unified CLI wiring', () => {
     try {
       instance = ok(['daemon', 'start', '--name', name, '--provider', 'smoke', '--home', 'empty', ...(supervised ? ['--supervised'] : [])])
       identities.push(instance.daemon, instance.launcher)
-      expect(readFileSync(instance.appLog, 'utf8')).toContain('Stripped unsupported proxy variables: HTTP_PROXY')
+      expect(readFileSync(instance.appLog, 'utf8')).toMatch(/Stripped unsupported proxy variables:.*\bHTTP_PROXY\b/)
       expect(ok(['daemon', 'call', name, 'daemonInfo'])).toMatchObject({ protocol: 3, build: instance.buildId, activeRuns: 0 })
       expect(call(['db', 'tables', name, '--db', 'orch'])).toMatchObject({ response: { ok: false, error: { code: 'orchestration_exclusive_lock' } } })
       expect(ok(['db', 'tables', name, '--db', 'orch', '--offline']).rows).toContainEqual({ name: 'orch_p_run' })

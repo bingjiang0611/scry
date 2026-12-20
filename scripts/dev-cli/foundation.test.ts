@@ -5,6 +5,7 @@ import {
 } from 'node:fs'
 import { once } from 'node:events'
 import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { daemonStart } from './daemon.mjs'
 import { performanceBuildId } from '../../src/main/performance-build-id'
@@ -15,7 +16,7 @@ import {
 import {
   INSTANCE_STATES, INSTANCE_TMP_BASE, SOCKET_MAX_BYTES, assertWritableTarget, captureProcessIdentity,
   createInstanceLayout, isIdentityAlive, isInstanceState, isRealUserDataPath, listInstances, loadInstance, registryDir,
-  removeInstanceRecord, repoHash, saveInstance, stopVerifiedTree, withInstanceLock
+  removeInstanceRecord, repoHash, saveInstance, stopVerifiedTree, withFileLock, withInstanceLock
 } from './registry.mjs'
 import {
   buildNativeRebuildEnv, ensureElectronRuntimeDeps, probeAllAbis, probeNodePty, probeSqlite, RUNTIME_CACHE, switchMainRepoAbi
@@ -192,6 +193,69 @@ describe('registry and isolation', () => {
     removeInstanceRecord(root, layout.id)
     expect(listInstances(root)).toEqual([])
     expect(() => loadInstance(root, layout.alias)).toThrow(expect.objectContaining({ exitCode: 2 }))
+  })
+
+  it('serializes simultaneous saveInstance calls and reclaims a lock left by a dead process', async () => {
+    const root = temporary()
+    const layouts = Array.from({ length: 12 }, (_, i) => makeLayout(root, { alias: `concurrent-${i}` }))
+    const lock = join(registryDir(root), 'registry.lock')
+    saveInstance(root, layouts[0])
+    removeInstanceRecord(root, layouts[0].id)
+    const module = JSON.stringify(new URL('./registry.mjs', import.meta.url).href)
+    const holder = spawnSync(process.execPath, ['--input-type=module', '-e',
+      `import {withFileLock} from ${module}; withFileLock(${JSON.stringify(lock)}, () => process.exit(42))`], { encoding: 'utf8' })
+    expect(holder.status, holder.stderr).toBe(42)
+    const go = join(root, 'go')
+    const children = layouts.map(layout => spawn(process.execPath, ['--input-type=module', '-e', `
+      import {existsSync, writeFileSync} from 'node:fs';
+      import {setTimeout as delay} from 'node:timers/promises';
+      import {saveInstance} from ${module};
+      const deadline = Date.now() + 5000;
+      writeFileSync(${JSON.stringify(join(root, layout.alias!))}, 'ready');
+      while (!existsSync(${JSON.stringify(go)}) && Date.now() < deadline) await delay(5);
+      if (!existsSync(${JSON.stringify(go)})) process.exit(2);
+      saveInstance(${JSON.stringify(root)}, ${JSON.stringify(layout)});
+    `], { stdio: ['ignore', 'ignore', 'pipe'] }))
+    const results = children.map(child => {
+      let stderr = ''
+      child.stderr!.on('data', chunk => { stderr += chunk })
+      return once(child, 'close').then(([code]) => ({ code, stderr }))
+    })
+    try {
+      const deadline = Date.now() + 5000
+      while (!layouts.every(item => existsSync(join(root, item.alias!))) && Date.now() < deadline) await delay(10)
+      expect(layouts.every(item => existsSync(join(root, item.alias!)))).toBe(true)
+      writeFileSync(go, 'go')
+      for (const result of await Promise.all(results)) expect(result.code, result.stderr).toBe(0)
+      expect(listInstances(root).map(item => [item.alias, item.generation]).sort()).toEqual(layouts.map(item => [item.alias, 1]).sort())
+      expect(existsSync(lock)).toBe(false)
+    } finally {
+      for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill()
+      await Promise.allSettled(results)
+    }
+  }, 15_000)
+
+  it('waits for a verified live holder, but never steals it when the wait expires', async () => {
+    const target = join(temporary(), 'metadata.lock')
+    let release = () => {}
+    const task = withFileLock(target, () => new Promise<void>(resolve => { release = resolve }))
+    try {
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import {withFileLock} from ${JSON.stringify(new URL('./registry.mjs', import.meta.url).href)};
+        const started = performance.now();
+        try { withFileLock(${JSON.stringify(target)}, () => process.exit(99), {waitMs: 120}); }
+        catch (error) { console.log(JSON.stringify({elapsed: performance.now() - started, code: error.code})); process.exitCode = error.exitCode }
+      `], { encoding: 'utf8', timeout: 3000 })
+      expect(child.status, child.stderr).toBe(5)
+      const result = JSON.parse(child.stdout)
+      expect(result.code).toBe('operation_locked')
+      expect(result.elapsed).toBeGreaterThanOrEqual(120)
+      expect(existsSync(target)).toBe(true)
+    } finally {
+      release()
+      await task
+    }
+    expect(withFileLock(target, () => 'released')).toBe('released')
   })
 
   it('rejects a mismatched process identity and stops a verified disposable child', async () => {

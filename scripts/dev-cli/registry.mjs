@@ -1,8 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import {
-  closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync,
+  linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync,
   realpathSync, renameSync, rmSync, writeFileSync
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir, userInfo } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -188,21 +189,79 @@ function openRegistry(repoRoot, create) {
   return privateDirectory(REGISTRY_BASE, create) && privateDirectory(directory, create) ? directory : undefined
 }
 
-/** @template T @param {string} target @param {() => T} fn @returns {T} */
-export function withFileLock(target, fn) {
-  let fd
-  try { fd = openSync(target, 'wx', 0o600) } catch (error) {
-    if (error.code !== 'EEXIST') throw error
-    throw new DevCliError('Another operation holds the lock', {
-      code: 'operation_locked', exitCode: EXIT_CONFLICT, retryable: true, details: { lock: target },
-      hint: 'Retry when the owner exits. After a crash, verify the recorded owner is gone before removing the lock.'
-    })
+const waitWord = new Int32Array(new SharedArrayBuffer(4))
+const require = createRequire(import.meta.url)
+
+/** @param {string} target */
+function readLock(target) {
+  try { return readFileSync(target, 'utf8') } catch (error) {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+/** @param {string | undefined} record */
+function hasDeadLockOwner(record) {
+  if (record === undefined) return false
+  let holder
+  try { holder = JSON.parse(record) } catch { return false }
+  if (!Number.isSafeInteger(holder?.pid) || holder.pid < 1 || typeof holder.identityKey !== 'string' || !holder.identityKey) return false
+  const observed = captureProcessIdentity(holder.pid)
+  if (observed) return ['zombie', 'pid-reused'].includes(verifyHolder(holder, observed))
+  try { process.kill(holder.pid, 0) } catch (error) { return error.code === 'ESRCH' }
+  return false
+}
+
+/** @param {string} target */
+function reapDeadLock(target) {
+  if (!hasDeadLockOwner(readLock(target))) return false
+  // Serialize reapers with a kernel-backed transaction, then confirm the file did not change
+  // while checking liveness: the prior owner could have released the lock just before exiting.
+  const { DatabaseSync } = /** @type {typeof import('node:sqlite')} */ (require('node:sqlite'))
+  const db = new DatabaseSync(join(dirname(target), '.lock-recovery.sqlite'))
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    const record = readLock(target)
+    if (!hasDeadLockOwner(record) || readLock(target) !== record) return false
+    rmSync(target)
+    return true
+  } catch (error) {
+    if (error.errcode === 5) return false // SQLITE_BUSY
+    throw error
+  } finally {
+    db.close()
+  }
+}
+
+/** @template T @param {string} target @param {() => T} fn @param {{waitMs?: number}} [options] @returns {T} */
+export function withFileLock(target, fn, { waitMs = 5000 } = {}) {
+  const identity = captureProcessIdentity(process.pid)
+  if (!identity) throw new DevCliError('Cannot verify the lock owner process', {
+    code: 'lock_identity_unavailable', exitCode: EXIT_CONFLICT, retryable: true, details: { lock: target }
+  })
+  const candidate = `${target}.${randomUUID()}.tmp`
+  const deadline = performance.now() + waitMs
+  try {
+    // Publish the complete holder record atomically, so a crashed writer cannot leave an empty lock.
+    writeFileSync(candidate, JSON.stringify({ pid: identity.pid, identityKey: identity.identityKey, ts: Date.now() }), { flag: 'wx', mode: 0o600 })
+    for (;;) {
+      try { linkSync(candidate, target); break } catch (error) { if (error.code !== 'EEXIST') throw error }
+      if (reapDeadLock(target)) {
+        try { linkSync(candidate, target); break } catch (error) { if (error.code !== 'EEXIST') throw error }
+      }
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) throw new DevCliError('Another operation holds the lock', {
+        code: 'operation_locked', exitCode: EXIT_CONFLICT, retryable: true, details: { lock: target },
+        hint: 'Retry when the owner exits. An unverified lock will not be removed automatically.'
+      })
+      Atomics.wait(waitWord, 0, 0, Math.min(remaining, randomInt(10, 41)))
+    }
+  } finally {
+    rmSync(candidate, { force: true })
   }
   const release = () => rmSync(target, { force: true })
   let result
   try {
-    try { writeFileSync(fd, JSON.stringify(captureProcessIdentity(process.pid) ?? { pid: process.pid })) }
-    finally { closeSync(fd) }
     result = fn()
   } catch (error) {
     release()
@@ -283,11 +342,11 @@ export function activeInstancesForDependencies(dependencyDir) {
   })
 }
 
-/** @template T @param {string} dependencyDir @param {() => T} fn */
-export function withDependencyLock(dependencyDir, fn) {
+/** @template T @param {string} dependencyDir @param {() => T} fn @param {{waitMs: number}} options */
+export function withDependencyLock(dependencyDir, fn, options) {
   privateDirectory(REGISTRY_BASE, true)
   const key = createHash('sha256').update(dependencyDir).digest('hex')
-  return withFileLock(join(REGISTRY_BASE, `deps-${key}.lock`), fn)
+  return withFileLock(join(REGISTRY_BASE, `deps-${key}.lock`), fn, options)
 }
 
 /** @template {InstanceRecord} T @param {string} repoRoot @param {T} record */
@@ -316,7 +375,7 @@ export function saveInstance(repoRoot, record) {
       return next
     }
     return hasActiveState(next.state) && (!previous || !hasActiveState(previous.state) || previous.dependencyDir !== dependencyDir)
-      ? withDependencyLock(dependencyDir, write) : write()
+      ? withDependencyLock(dependencyDir, write, { waitMs: 5000 }) : write()
   })
 }
 
@@ -333,7 +392,7 @@ export function removeInstanceRecord(repoRoot, id) {
 /** @template T @param {string} repoRoot @param {string} id @param {() => T} fn */
 export function withInstanceLock(repoRoot, id, fn) {
   assertIdentifier(id)
-  return withFileLock(join(openRegistry(repoRoot, true), `instance-${id}.lock`), fn)
+  return withFileLock(join(openRegistry(repoRoot, true), `instance-${id}.lock`), fn, { waitMs: 0 })
 }
 
 /** @param {number} pid @returns {(ProcessIdentity & {ppid: number, status: string, startedAt: string}) | undefined} */

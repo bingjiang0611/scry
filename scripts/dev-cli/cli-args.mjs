@@ -1,11 +1,12 @@
 import { DevCliError, resolveCallerPath } from './protocol.mjs'
+import { assertWritableTarget } from './registry.mjs'
 
 /** @typedef {{type: 'string'|'integer'|'boolean'|'json', description: string, key?: string, default?: string|number|boolean,
  * enum?: readonly string[], minimum?: number, maximum?: number, repeat?: boolean, optional?: boolean, required?: boolean,
  * path?: boolean, stdin?: boolean, shape?: 'array'|'object', literal?: string, invert?: boolean, rest?: boolean}} Field */
 /** @typedef {{signal?: AbortSignal, emit?: (type: 'event'|'warning', payload: unknown) => void, deadline?: (ms: number) => void}} Context */
 /** @typedef {(options: {repoRoot: string, [key: string]: any}, context: Context) => unknown} Handler */
-/** @typedef {{description: string, children?: Record<string, Command>, run?: Handler, args?: Record<string, Field>, options?: Record<string, Field>, stream?: true|'stream'|'follow'}} Command */
+/** @typedef {{description: string, children?: Record<string, Command>, run?: Handler, args?: Record<string, Field>, options?: Record<string, Field>, stream?: true|'stream'|'follow', isolatedOnly?: boolean}} Command */
 
 const globalOptions = {
   json: /** @type {Field} */ ({ type: 'boolean', description: 'Emit one JSON envelope' }),
@@ -101,6 +102,7 @@ export function parseCommand(root, argv, callerCwd, onCommand = () => {}) {
     if (field.required) throw invalid(`Missing option --${name}`)
     if (field.default !== undefined) options[keyFor(name, field)] = field.invert ? !field.default : field.default
   }
+  if (node.isolatedOnly && options.targetReal) assertWritableTarget(callerCwd, { targetReal: true })
   const args = Object.entries(node.args)
   for (let i = 0; i < args.length; i++) {
     const [name, field] = args[i]

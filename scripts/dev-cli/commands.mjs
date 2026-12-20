@@ -61,6 +61,10 @@ const launch = {
 const keep = { 'keep-data': flag('Retain isolated instance data'), 'keep-auth': flag('Retain staged auth when keeping data') }
 const restart = { 'interrupt-runs': flag('Explicitly allow interruption of active runs') }
 const readTarget = { 'target-real': flag('Read from real userData instead of a managed instance') }
+/** @param {Command} node @returns {Command} */
+const isolatedOnly = node => ({ ...node, isolatedOnly: true, options: {
+  ...node.options, 'target-real': flag('Always refused for this command (exit 4)')
+} })
 const offline = flag('Stop a verified idle test daemon, then restore it after capture')
 const dbOptions = { ...readTarget, db: oneOf('Database to open', ['main', 'orch'], 'main'), offline, limit: int('Row limit', { default: 1000, minimum: 1 }) }
 const queryOptions = { ...dbOptions, 'max-bytes': int('Maximum output bytes', { minimum: 1 }),
@@ -115,10 +119,10 @@ export const commands = group('Scry development and isolated instance diagnostic
       observer: { ...flag('Keep the continuous observer attached', true), invert: true, key: 'noObserver' },
       seed: oneOf('Seed before launch in the generated workspace', seedPresets) }),
     ls: cmd('List registered Apps', app.appList), status: cmd('Read App status and liveness', app.appStatus, id),
-    restart: cmd('Restart an App and verify readiness', app.appRestart, id, { ...restart, 'with-daemon': flag('Restart the daemon too') }),
-    crash: cmd('Crash a verified test process', app.appCrash, id, { target: oneOf('Process to crash', ['app', 'daemon', 'renderer'], 'app') }),
-    stop: cmd('Stop and clean up an App', app.appStop, optionalId, { ...keep, all: flag('Stop all registered Apps in this worktree') }),
-    rm: cmd('Remove an already-stopped App', app.appRemove, id),
+    restart: isolatedOnly(cmd('Restart an App and verify readiness', app.appRestart, id, { ...restart, 'with-daemon': flag('Restart the daemon too') })),
+    crash: isolatedOnly(cmd('Crash a verified test process', app.appCrash, id, { target: oneOf('Process to crash', ['app', 'daemon', 'renderer'], 'app') })),
+    stop: isolatedOnly(cmd('Stop and clean up an App', app.appStop, optionalId, { ...keep, all: flag('Stop all registered Apps in this worktree') })),
+    rm: isolatedOnly(cmd('Remove an already-stopped App', app.appRemove, id)),
     logs: cmd('Read App and daemon log tails', app.appLogs, id, { source: oneOf('Log source', ['both', 'app', 'daemon'], 'both'),
       tail: { ...logTail, default: 100 }, grep: str('Filter lines by regular expression') })
   }),
@@ -139,8 +143,9 @@ export const commands = group('Scry development and isolated instance diagnostic
       cursor: str('Opaque base64url cursor'), 'wait-ms': int('Long-poll interval in milliseconds', { maximum: 120_000 }),
       follow: flag('Follow as NDJSON until interrupted'), timeout
     }, 'follow'),
-    restart: cmd('Restart daemon and verify the socket', daemon.daemonRestart, id, restart),
-    crash: cmd('Crash the registered daemon', daemon.daemonCrash, id), stop: cmd('Stop and clean up daemon', daemon.daemonStop, id, keep)
+    restart: isolatedOnly(cmd('Restart daemon and verify the socket', daemon.daemonRestart, id, restart)),
+    crash: isolatedOnly(cmd('Crash the registered daemon', daemon.daemonCrash, id)),
+    stop: isolatedOnly(cmd('Stop and clean up daemon', daemon.daemonStop, id, keep))
   }),
   ui: group('Drive the registered test renderer', {
     click: cmd('Click an element', ui.uiClick, id, pointer), dblclick: cmd('Double-click an element', ui.uiDblclick, id, pointer),
@@ -197,9 +202,9 @@ export const commands = group('Scry development and isolated instance diagnostic
   state: group('Read, modify or compare isolated userData', {
     inspect: cmd('Inspect userData state', state.stateInspect, optionalId, readTarget),
     read: cmd('Read a file under userData', state.stateRead, { id: optionalId.id, relPath: str('Path relative to userData') }, readTarget),
-    write: cmd('Write a file under isolated userData', o => state.stateWrite(stateContent(o)), { ...id, relPath: str('Path relative to userData'),
-      content: str('Literal content', { optional: true }) }, { file }),
-    rm: cmd('Remove a path under isolated userData', state.stateRemove, { ...id, relPath: str('Path relative to userData') }, { recursive: flag('Remove a directory recursively') }),
+    write: isolatedOnly(cmd('Write a file under isolated userData', o => state.stateWrite(stateContent(o)), { ...id, relPath: str('Path relative to userData'),
+      content: str('Literal content', { optional: true }) }, { file })),
+    rm: isolatedOnly(cmd('Remove a path under isolated userData', state.stateRemove, { ...id, relPath: str('Path relative to userData') }, { recursive: flag('Remove a directory recursively') })),
     snapshot: cmd('Capture state with per-source coverage', o => state.stateSnapshot(withOffline(o)), id, { consistent: offline, out }),
     diff: cmd('Compare two state snapshots', o => state.stateDiff({ beforePath: o.beforePath, afterPath: o.afterPath }), { beforePath: path('Before snapshot'), afterPath: path('After snapshot') })
   }),
@@ -209,8 +214,8 @@ export const commands = group('Scry development and isolated instance diagnostic
     explain: cmd('Read SQLite query plan', o => db.dbExplain(sqlOptions(o)), { id: optionalId.id, sql: str('SQL statement') }, queryOptions),
     integrity: cmd('Check database integrity', o => db.dbIntegrity(withOffline(o)), optionalId, dbOptions),
     query: cmd('Run read-only SQL', o => db.dbQuery(sqlOptions(o)), { id: optionalId.id, sql: str('Read-only SQL statement') }, queryOptions),
-    exec: cmd('Execute SQL against isolated userData', o => db.dbExec(sqlOptions(o)), { ...id, sql: str('SQL or - to read stdin', { optional: true }) },
-      { ...queryOptions, file, transaction: flag('Wrap SQL in a transaction', true) })
+    exec: isolatedOnly(cmd('Execute SQL against isolated userData', o => db.dbExec(sqlOptions(o)), { ...id, sql: str('SQL or - to read stdin', { optional: true }) },
+      { ...queryOptions, file, transaction: flag('Wrap SQL in a transaction', true) }))
   }),
   seed: cmd('Seed a stopped test instance', o => seedInstance({ ...o, preset: o.preset, args: { turns: o.turns, bodyBytes: o.bodyBytes } }),
     { ...id, preset: oneOf('Fixture preset', seedPresets) }, { turns: int('Fixture turn count'), 'body-bytes': int('Fixture bytes per turn') }),

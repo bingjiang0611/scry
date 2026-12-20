@@ -113,7 +113,7 @@ async function withBuildLock(path, work) {
   while (true) {
     let acquired = false
     try {
-      return await withFileLock(path, () => { acquired = true; return work() })
+      return await withFileLock(path, () => { acquired = true; return work() }, { waitMs: 0 })
     } catch (error) {
       if (acquired || !(error instanceof DevCliError) || error.code !== 'operation_locked' || Date.now() >= deadline) throw error
       await delay(50)
