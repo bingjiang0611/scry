@@ -4,6 +4,7 @@ import type { AgentQuestionResponse } from '@shared/runtime'
 import type { ConversationForkRequest, ConversationMetadataChange, ConversationPage, ConversationSummary } from '@shared/conversation-api'
 import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission } from '../composer-drafts'
 import { pendingRecovery, type PendingResolution } from '../composer-pending'
+import { conversationPendingBlocksSend } from '../conversation-blocking'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
 import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { SIDE_CHAT_COPY } from '../constants/side-chat-copy'
@@ -57,6 +58,14 @@ export function ConversationViewBody({
 }) {
   // Recovery copy comes from the durable receipt, never from a local guess.
   const recoveryState = pending ? pendingRecovery(pending, pendingHealth) : undefined
+  const pendingBlocked = conversationPendingBlocksSend({
+    pending,
+    pendingHealth,
+    activeRunId,
+    queueDepth: hostQueue?.status === 'ready' ? hostQueue.items.length : 0,
+    editingQueuedRunId,
+    queueWhileBusy: queueWhileBusy ?? true
+  })
   const [inspectingPending, setInspectingPending] = useState(false)
   const recovery = recoveryState ? {
     state: recoveryState.state,
@@ -143,7 +152,7 @@ export function ConversationViewBody({
       hostQueue={hostQueue} hostQueueRelease={hostQueueRelease} hostQueueActions={hostQueueActions}
       restartContinue={restartContinue} editingQueuedRunId={editingQueuedRunId ?? null} onCancelQueuedRunEdit={onCancelQueuedRunEdit}
       steerBlockedReason={steerBlockedReason ?? null}
-      sendBlockedReason={blockedReason ?? (forkAttempt ? '请先核对原分支请求' : pending ? SIDE_CHAT_COPY.pendingBlocksSend : chatProps.sendBlockedReason)} composerError={null}
+      sendBlockedReason={blockedReason ?? (forkAttempt ? '请先核对原分支请求' : pendingBlocked ? SIDE_CHAT_COPY.pendingBlocksSend : chatProps.sendBlockedReason)} composerError={null}
       emptyState={conversation.sideChat
         ? pending
           // An unresolved first send is not a fresh, never-sent side chat: say so.
