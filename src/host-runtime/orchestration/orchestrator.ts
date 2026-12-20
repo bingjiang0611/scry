@@ -103,7 +103,7 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
       return decideArtifactAuthorization(cmd, view)
     case 'run.submit': {
       const p = cmd.payload
-      if (p.sessionKey && view.isSessionDeleted?.(p.sessionKey)) {
+      if (p.sessionKey && cmd.scope === 'system' && view.isSessionDeleted?.(p.sessionKey)) {
         return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
       }
       const queueDecision = decideSubmitQueue(view, p)
