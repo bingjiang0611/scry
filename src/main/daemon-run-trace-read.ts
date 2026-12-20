@@ -1,9 +1,9 @@
 import type { ActiveRun } from '../shared/trace'
-import type { DesktopTraceCursor, DesktopRemoteTraceRead } from '../shared/desktop-remote'
+import { DESKTOP_HISTORY_CHUNK_BYTES, type DesktopTraceCursor, type DesktopRemoteTraceRead } from '../shared/desktop-remote'
 import { isSupportedImageMimeType, type AgentInputAttachment } from '../shared/runtime'
 import { DaemonRunError, fail, record } from './daemon-run-error'
 import { assembleByteChunks } from './remote/desktop-byte-chunks'
-import { DESKTOP_ATTACHMENT_CHUNK_BYTES, DESKTOP_ATTACHMENT_MAX_BYTES, DESKTOP_ATTACHMENT_MAX_COUNT, DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES } from './remote/desktop-attachments'
+import { DESKTOP_ATTACHMENT_MAX_BYTES, DESKTOP_ATTACHMENT_MAX_COUNT, DESKTOP_ATTACHMENT_MAX_TOTAL_BYTES } from './remote/desktop-attachments'
 import { text, uuid } from './remote/desktop-client-validation'
 
 
@@ -73,7 +73,7 @@ async function readDaemonImages(
     const bytes = Buffer.alloc(Number(totalBytes))
     let offset = 0
     while (offset < bytes.length) {
-      const length = Math.min(DESKTOP_ATTACHMENT_CHUNK_BYTES, bytes.length - offset)
+      const length = Math.min(DESKTOP_HISTORY_CHUNK_BYTES, bytes.length - offset)
       if (response.kind !== 'image_chunk' || response.id !== id || response.offset !== offset || response.totalBytes !== totalBytes ||
         response.name !== name || response.mimeType !== mimeType || typeof response.data !== 'string' ||
         response.data.length !== 4 * Math.ceil(length / 3)) fail()
