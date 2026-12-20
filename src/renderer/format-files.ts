@@ -1,5 +1,5 @@
 import type { TraceEvent } from '@shared/trace'
-import { inferredReadPaths } from './file-evidence'
+import { createReadInference } from '@shared/file-evidence'
 
 export interface FileRow {
   path: string
@@ -17,8 +17,17 @@ export interface FileCoverage {
   blind: string[] // 第一次写或改之前没有读取证据的文件路径（仍可能存在未识别的间接读取）
 }
 
+function coveragePaths(items: TraceEvent[]): string[] {
+  const candidatePaths = new Set<string>()
+  for (const event of items) if (event.filePath) candidatePaths.add(event.filePath)
+  return [...candidatePaths]
+}
+
 export function fileWriteCoverage(items: TraceEvent[]): FileCoverage {
-  const candidatePaths = [...new Set(items.flatMap((event) => event.filePath ? [event.filePath] : []))]
+  return writeCoverage(items, createReadInference(coveragePaths(items)))
+}
+
+function writeCoverage(items: TraceEvent[], inferReads: ReturnType<typeof createReadInference>): FileCoverage {
   const exactRead = new Set<string>()
   const inferredRead = new Set<string>()
   const written = new Set<string>()
@@ -37,7 +46,7 @@ export function fileWriteCoverage(items: TraceEvent[]): FileCoverage {
         }
       }
     }
-    for (const path of inferredReadPaths(event, candidatePaths)) inferredRead.add(path)
+    for (const path of inferReads(event)) inferredRead.add(path)
   }
   for (const event of items) {
     if (event.stage === 'tool_result') {
@@ -48,10 +57,7 @@ export function fileWriteCoverage(items: TraceEvent[]): FileCoverage {
       for (const started of completed) applyCompleted(started)
       continue
     }
-    const hasFileEvidence =
-      !!(event.fileOp && event.filePath) ||
-      inferredReadPaths(event, candidatePaths).length > 0
-    if (!hasFileEvidence) continue
+    if (!(event.fileOp && event.filePath) && event.tool !== 'Bash') continue
     if (!event.toolUseId) {
       // CLI 的 file_op 是完成态事实，不另发 tool_result。
       applyCompleted(event)
@@ -82,14 +88,8 @@ export function bashFiles(cmd: string): string[] {
   return [...out].slice(0, 12)
 }
 
-export function aggregateFiles(items: TraceEvent[]): { structured: FileRow[]; bash: string[] } {
+function fileRows(items: TraceEvent[], bash?: Set<string>): Map<string, FileRow> {
   const m = new Map<string, FileRow>()
-  const bash = new Set<string>()
-  const failedToolUseIds = new Set(
-    items
-      .filter((event) => event.stage === 'tool_result' && event.isError && event.toolUseId)
-      .map((event) => event.toolUseId as string)
-  )
   for (const e of items) {
     if (e.stage === 'tool_result') continue
     if (e.fileOp && e.filePath) {
@@ -102,15 +102,23 @@ export function aggregateFiles(items: TraceEvent[]): { structured: FileRow[]; ba
       else if (e.fileOp === 'write') r.write++
       else r.edit++
     }
-    if (e.tool === 'Bash') {
+    if (bash && e.tool === 'Bash') {
       const inp = e.input as Record<string, unknown> | undefined
       if (typeof inp?.command === 'string') bashFiles(inp.command).forEach((f) => bash.add(f))
     }
   }
-  const candidates = [...m.keys()]
+  return m
+}
+
+function addInferredReads(items: TraceEvent[], m: Map<string, FileRow>, inferReads: ReturnType<typeof createReadInference>): void {
+  const failedToolUseIds = new Set(
+    items
+      .filter((event) => event.stage === 'tool_result' && event.isError && event.toolUseId)
+      .map((event) => event.toolUseId as string)
+  )
   for (const event of items) {
-    if (event.stage === 'tool_result' || failedToolUseIds.has(event.toolUseId ?? '') || event.isError) continue
-    for (const path of inferredReadPaths(event, candidates)) {
+    if (event.tool !== 'Bash' || event.stage === 'tool_result' || failedToolUseIds.has(event.toolUseId ?? '') || event.isError) continue
+    for (const path of inferReads(event)) {
       let row = m.get(path)
       if (!row) {
         row = { path, read: 0, inferredRead: 0, write: 0, edit: 0 }
@@ -120,8 +128,31 @@ export function aggregateFiles(items: TraceEvent[]): { structured: FileRow[]; ba
       row.inferredRead++
     }
   }
+}
+
+export function aggregateFiles(items: TraceEvent[]): { structured: FileRow[]; bash: string[] } {
+  const bash = new Set<string>()
+  const m = fileRows(items, bash)
+  addInferredReads(items, m, createReadInference([...m.keys()]))
   for (const k of m.keys()) bash.delete(k)
   return { structured: [...m.values()], bash: [...bash] }
+}
+
+export function sessionFileEvidence(items: TraceEvent[]) {
+  const rows = fileRows(items)
+  const paths = [...rows.keys()]
+  const candidates = coveragePaths(items)
+  const infer = createReadInference(paths)
+  // Coverage includes paths seen only on receipts. Both exact matches and ambiguity depend on candidate order.
+  const samePaths = paths.length === candidates.length && paths.every((path, index) => path === candidates[index])
+  const reads = new Map<TraceEvent, string[]>()
+  addInferredReads(items, rows, (event) => {
+    const matches = infer(event)
+    if (samePaths) reads.set(event, matches)
+    return matches
+  })
+  const coverage = writeCoverage(items, samePaths ? (event) => reads.get(event) ?? infer(event) : createReadInference(candidates))
+  return { structured: [...rows.values()], coverage }
 }
 
 export function fileBadge(f: FileRow): string {

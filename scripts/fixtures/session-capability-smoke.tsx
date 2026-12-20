@@ -18,6 +18,7 @@ import type { Turn } from '../../src/renderer/format'
 import type { TraceEvent } from '../../src/shared/trace'
 import { SidebarArchiveFixture } from './sidebar-archive-smoke'
 import { PiCommandFixture } from './pi-command-smoke'
+import { sessionEvidenceTurns } from './session-evidence'
 
 const piPickerFixtureCopy = { restore: '恢复历史 Profile' }
 
@@ -120,6 +121,7 @@ function Fixture() {
     <button id="success" onClick={() => setTurns([qoderSkillSessionFixture('pending-run', 'success')])}>收到成功结果</button>
     <button id="failed" onClick={() => setTurns([qoderSkillSessionFixture('failed-run', 'failed')])}>另一个失败会话</button>
     <button id="multi" onClick={() => setTurns([qoderSkillSessionFixture('run-1'), qoderSkillSessionFixture('run-2')])}>两轮历史</button>
+    <button id="long-overview" onClick={() => setTurns(sessionEvidenceTurns(100))}>百轮历史</button>
     <section id="chrome">
       <ViewChrome
         cwd={null}

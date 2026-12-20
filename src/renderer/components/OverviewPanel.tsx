@@ -1,6 +1,6 @@
 import { EmptyState } from './primitives/EmptyState'
 import { useCopyFeedback } from '../hooks/useCopyFeedback'
-import { memo, useId, useState, type CSSProperties, type MouseEvent } from 'react'
+import { memo, useCallback, useId, useState, type CSSProperties, type MouseEvent } from 'react'
 import { useSampledTurns } from '../hooks/useSampledTurns'
 import type { TraceEvent, DbStats, WorkspaceDiffResult } from '@shared/trace'
 import type { RuntimeProvider } from '@shared/runtime'
@@ -134,13 +134,15 @@ function OverviewPanelBody({
     billingTokenText,
     vstate,
     judge,
-  } = useOverviewPanelModel({ turns, runtimeProvider, busy, gitDiff })
+  } = model
+  // Static output has no scroll or tab events to reveal deferred evidence.
+  const deferDetails = typeof IntersectionObserver !== 'undefined' && (turns.length > 20 || all.length > 200)
 
   const jumpTo = (pred: (e: TraceEvent) => boolean): void => {
     const ev = all.find(pred)
     if (ev) onSelect(ev)
   }
-  const toggleTurnCallGroup = (key: string, ev: MouseEvent<HTMLButtonElement>): void => {
+  const toggleTurnCallGroup = useCallback((key: string, ev: MouseEvent<HTMLButtonElement>): void => {
     ev.preventDefault()
     ev.stopPropagation()
     setExpandedTurnCallGroups((prev) => {
@@ -149,7 +151,7 @@ function OverviewPanelBody({
       else next.add(key)
       return next
     })
-  }
+  }, [])
   return (
     <aside className="panel overview-dossier" data-screen-label="总览 · 当前会话证据" aria-label="当前执行总览">
       <div className="ov-topbar">
@@ -243,6 +245,8 @@ function OverviewPanelBody({
         >
       {turnCallRows.length > 0 && (
         <OverviewTurnCalls
+          key={sessionId}
+          deferred={deferDetails}
           rows={turnCallRows}
           expanded={expandedTurnCallGroups}
           onToggle={toggleTurnCallGroup}
@@ -262,7 +266,7 @@ function OverviewPanelBody({
           aria-labelledby="overview-session-tab"
           hidden={overviewDataTab !== 'session'}
         >
-          <OverviewSessionPanel
+          {(!deferDetails || overviewDataTab === 'session') && <OverviewSessionPanel
             model={model}
             filesFolded={filesFolded}
             onToggleFiles={() => setFilesFolded((v) => !v)}
@@ -272,7 +276,7 @@ function OverviewPanelBody({
             onOpenSessionDiff={onOpenSessionDiff}
             gitDiff={gitDiff}
             gitDiffRefreshing={gitDiffRefreshing}
-          />
+          />}
         </div>
       )}
 

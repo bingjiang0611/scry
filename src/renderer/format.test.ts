@@ -22,6 +22,7 @@ import {
   toolDisplayName
 } from './format'
 import type { Turn } from './format'
+import { sessionFileEvidence } from './format-files'
 import type { TraceEvent } from '@shared/trace'
 
 describe('fmtTok', () => {
@@ -583,6 +584,20 @@ describe('aggregateSegments（P1 按 skill 切段）', () => {
 })
 
 describe('fileWriteCoverage（P2 写覆盖 / 只写不读）', () => {
+  it('会话足迹和先读覆盖率只在候选路径相同时共用 Bash 证据', () => {
+    const read = ev({ stage: 'tool:Bash', tool: 'Bash', input: { command: 'cat src/a.ts' }, toolUseId: 'read' })
+    const result = ev({ stage: 'tool_result', toolUseId: 'read' })
+    const edit = ev({ stage: 'file:edit', fileOp: 'edit', filePath: '/repo/src/a.ts' })
+    const other = ev({ stage: 'tool_result', filePath: '/another/src/a.ts', toolUseId: 'other' })
+    const { structured, coverage } = sessionFileEvidence([read, result, edit])
+    expect(structured).toMatchObject([{ path: edit.filePath, inferredRead: 1, edit: 1 }])
+    expect(coverage.inferredReadBefore).toBe(1)
+    const ambiguous = sessionFileEvidence([read, result, other, edit])
+    expect(ambiguous.structured).toEqual(structured)
+    expect(ambiguous.coverage.blind).toEqual([edit.filePath])
+    expect(sessionFileEvidence([read, edit, result]).coverage.blind).toEqual([edit.filePath])
+  })
+
   it('按真实事件顺序区分先读后改与先写后读，并排除 tool_result', () => {
     const items = [
       ev({ id: 'read-a', stage: 'tool:Read', tool: 'Read', toolUseId: 'read-a', fileOp: 'read', filePath: '/a.ts' }),
@@ -719,6 +734,33 @@ describe('fileWriteCoverage（P2 写覆盖 / 只写不读）', () => {
 })
 
 describe('aggregateFiles（结构化文件工具足迹）', () => {
+  it('保留第一个精确路径，歧义后缀不算作任一候选文件的读取', () => {
+    const edits = [
+      '/repo/src/./a.ts', 'src/a.ts', '/other/src/a.ts',
+      '/repo/lib/index.ts', '/other/lib/index.ts', 'b.ts', '/repo'
+    ]
+    const items = [
+      ev({
+        stage: 'tool:Bash', tool: 'Bash',
+        input: { command: 'cat src/a.ts index.ts lib/b.ts .', cwd: '/repo' }
+      }),
+      ...edits.map((filePath) => ev({ stage: 'file:edit', fileOp: 'edit', filePath }))
+    ]
+    expect(aggregateFiles(items).structured.filter((row) => row.inferredRead).map((row) => row.path))
+      .toEqual(['/repo/src/./a.ts', 'b.ts', '/repo', '/repo/index.ts'])
+    expect(fileWriteCoverage(items)).toEqual({
+      written: 7, readBefore: 3, inferredReadBefore: 3,
+      blind: ['src/a.ts', '/other/src/a.ts', '/repo/lib/index.ts', '/other/lib/index.ts']
+    })
+  })
+
+  it('不会把之前推断的路径当作结构化候选', () => {
+    const items = ['cat sub/a.ts', 'cat a.ts'].map((command) =>
+      ev({ stage: 'tool:Bash', tool: 'Bash', input: { command, cwd: '/repo' } })
+    )
+    expect(aggregateFiles(items).structured.map((row) => row.path)).toEqual(['/repo/sub/a.ts', '/repo/a.ts'])
+  })
+
   it('tool_result 继承 fileOp 时不重复统计', () => {
     const { structured } = aggregateFiles([
       ev({ id: 'read', stage: 'tool:Read', tool: 'Read', toolUseId: 'read-1', fileOp: 'read', filePath: '/a.ts' }),
