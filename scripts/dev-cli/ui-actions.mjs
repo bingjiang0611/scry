@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { observerPaths, readObserverLogs } from './observer.mjs'
-import { DevCliError, EXIT_GUARDRAIL } from './protocol.mjs'
+import { DevCliError, EXIT_ERROR, EXIT_GUARDRAIL, EXIT_UNKNOWN_TIMEOUT } from './protocol.mjs'
 import { bounded, pointer, pressKey, typeText, uiProof, uiRecord, waitUi, withUiSession } from './ui.mjs'
 
 /** @param {unknown} row */
@@ -95,6 +97,27 @@ const currentConversation = `document.querySelector('#main-pane main.conversatio
 const projectSelector = cwd => `${projectHead}[data-project-path=${JSON.stringify(cwd)}]`
 const projectNew = cwd => `.sidebar .sb-proj-row:has(> ${projectSelector(cwd).replace('.sidebar ', '')}) .sb-proj-new`
 const node = selector => `document.querySelector(${JSON.stringify(selector)})`
+const agentTrigger = `${composer} button.clibtn[data-agent-id]`
+
+// The DOM doesn't expose raw run controls or every question ID (e.g. free text).
+// Read committed React props; if the renderer adapter changes, fail closed.
+function mountedProps(element, key) {
+  if (!element?.isConnected) return null
+  const fiberKey = Object.keys(element).find(name => name.startsWith('__reactFiber$'))
+  if (!fiberKey) return null
+  let root = element[fiberKey]
+  while (root?.return) root = root.return
+  const current = root?.stateNode?.current
+  if (!current) return null
+  const stack = [{ fiber: current, props: null }]
+  for (let visited = 0; stack.length && visited < 50_000; visited++) {
+    const { fiber, props } = stack.pop()
+    if (fiber.stateNode === element) return props
+    if (fiber.sibling) stack.push({ fiber: fiber.sibling, props })
+    if (fiber.child) stack.push({ fiber: fiber.child, props: fiber.memoizedProps?.[key] ?? props })
+  }
+  return null
+}
 
 /** @template T @param {UiOptions & {session?: UiSession}} options @param {(session: UiSession) => Promise<T>} fn */
 function inSession({ repoRoot, id, session }, fn) {
@@ -152,31 +175,34 @@ export function uiNewChat(options) {
 export function uiSelectProvider(options) {
   const { provider, profile, timeoutMs } = options
   return inSession(options, session => step('select-provider', { provider, profile }, async () => {
-    const trigger = `${composer} button.clibtn[data-agent-id]`
     let agentId = provider
+    let agentProfileId
     if (provider === 'pi' || profile) {
       const agents = await session.rpc('detectFast')
       const candidates = agents.filter(agent => (agent.id === provider || agent.id.startsWith(`${provider}:`)) &&
         (profile ? agent.agentProfileId === profile || agent.id === profile : agent.agentProfileId))
-      const current = await session.evaluate(`${node(trigger)}?.dataset.agentId`)
+      const current = await session.evaluate(`${node(agentTrigger)}?.dataset.agentId`)
       const selected = candidates.find(agent => agent.id === current)
       if (!selected && candidates.length !== 1) throw new DevCliError('Provider profile is missing or ambiguous; specify an exact registered profile', {
         code: 'provider_profile_ambiguous', exitCode: EXIT_GUARDRAIL,
         details: { candidates: candidates.map(({ id, agentProfileId }) => ({ id, agentProfileId })) }
       })
-      agentId = (selected ?? candidates[0]).id
+      const agent = selected ?? candidates[0]
+      agentId = agent.id
+      agentProfileId = agent.agentProfileId
     }
-    const selectedExpr = `${node(trigger)}?.dataset.agentId === ${JSON.stringify(agentId)}`
-    if (await session.evaluate(selectedExpr)) return { agentId, alreadySelected: true }
-    if (!await session.evaluate(`${node(trigger)}?.getAttribute('aria-expanded') === 'true'`)) await click(session, trigger, timeoutMs)
+    const identity = { agentId, providerId: provider, agentProfileId }
+    const selectedExpr = `${node(agentTrigger)}?.dataset.agentId === ${JSON.stringify(agentId)}`
+    if (await session.evaluate(selectedExpr)) return { ...identity, alreadySelected: true }
+    if (!await session.evaluate(`${node(agentTrigger)}?.getAttribute('aria-expanded') === 'true'`)) await click(session, agentTrigger, timeoutMs)
     const pointerStep = await click(session, `.climenu button[role="option"][data-agent-id=${JSON.stringify(agentId)}]`, timeoutMs)
     await waitUi(session, selectedExpr, timeoutMs)
-    return { agentId, pointer: pointerStep.target }
+    return { ...identity, pointer: pointerStep.target }
   }))
 }
 
-/** @param {UiSession} session @param {string} selector @param {string} value @param {number} [timeoutMs] */
-async function chooseNativeSelect(session, selector, value, timeoutMs) {
+/** @param {UiSession} session @param {string} selector @param {string} value @param {number} [timeoutMs] @param {import('./ui.mjs').ClickGuard} [clickGuard] */
+async function chooseNativeSelect(session, selector, value, timeoutMs, clickGuard) {
   const index = await waitUi(session, `(() => {
     const select = ${node(selector)};
     if (!select) return null;
@@ -186,7 +212,7 @@ async function chooseNativeSelect(session, selector, value, timeoutMs) {
     return index < 0 ? null : { index };
   })()`, timeoutMs)
   if (index.current) return
-  await pointer(session, { selector, timeoutMs }, 'focus')
+  await pointer(session, { selector, timeoutMs, clickGuard }, 'focus')
   await pressKey(session, 'Home')
   for (let move = 0; move < index.index; move++) await pressKey(session, 'ArrowDown')
   await pressKey(session, 'Enter')
@@ -236,9 +262,10 @@ export function uiSelectModel(options) {
 
 const draftImageCount = `document.querySelectorAll(${JSON.stringify(`${composer} .draft-attachments .draft-attachment`)}).length`
 
-/** @param {UiOptions & {prompt?: string, text?: string, attachmentCount?: number, convId?: string|null, workspace?: string, session?: UiSession}} options */
+/** @typedef {{agentId?: string, modelValue?: string|null, effort?: string, permissionMode?: string}} SendSelections */
+/** @param {UiOptions & {prompt?: string, text?: string, attachmentCount?: number, convId?: string|null, workspace?: string, selections?: SendSelections, session?: UiSession}} options */
 export function uiSend(options) {
-  const { prompt = options.text, attachmentCount, convId, workspace, timeoutMs } = options
+  const { prompt = options.text, attachmentCount, convId, workspace, timeoutMs, selections = {} } = options
   return inSession(options, session => step('send', 'main composer', async () => {
     if (typeof prompt !== 'string') throw new TypeError('A prompt is required')
     const matchesDraft = convId === undefined ? 'true' : convId === null
@@ -255,9 +282,21 @@ export function uiSend(options) {
     const expectedValue = `${node(input)}?.value === ${JSON.stringify(prompt.replace(/\r\n?/g, '\n'))}`
     await waitUi(session, expectedValue, timeoutMs)
     const selector = `${composer} button.send:not(.is-stop):not(.is-queue)`
-    const pressed = await pointer(session, { selector, timeoutMs,
-      clickGuard: `(el) => Boolean(el?.isConnected && el.matches(${JSON.stringify(`${selector}:enabled`)}) && !el.closest('[inert]') && (${matchesDraft}) && ${expectedValue}${attachmentCount === undefined ? '' : ` && (${draftImageCount}) === ${attachmentCount}`})`
-    }, 'click')
+    const { agentId, modelValue, effort, permissionMode } = selections
+    const controlsRequested = modelValue != null || effort !== undefined || permissionMode !== undefined
+    const checks = [
+      agentId !== undefined && `${node(agentTrigger)}?.dataset.agentId === ${JSON.stringify(agentId)}`,
+      modelValue != null && `controls?.model && JSON.stringify([controls.model.providerId ?? null, controls.model.id]) === ${JSON.stringify(modelValue)}`,
+      effort !== undefined && `controls && (controls.effort ?? '') === ${JSON.stringify(effort)}`,
+      permissionMode !== undefined && `controls?.permissionMode === ${JSON.stringify(permissionMode)}`
+    ].filter(Boolean)
+    const pressed = await pointer(session, { selector, timeoutMs, clickGuard: {
+      error: 'Active conversation, workspace or composer draft changed, or Provider/profile/run controls drifted; no message was sent',
+      predicate: `(el) => {
+        ${controlsRequested ? `const controls = (${mountedProps.toString()})(el, 'runControls');` : ''}
+        return Boolean(el?.isConnected && el.matches(${JSON.stringify(`${selector}:enabled`)}) && !el.closest('[inert]') && (${matchesDraft}) && ${expectedValue}${attachmentCount === undefined ? '' : ` && (${draftImageCount}) === ${attachmentCount}`}${checks.map(check => ` && (${check})`).join('')});
+      }`
+    } }, 'click')
     const state = await waitUi(session, `(() => {
       const conversationId = ${currentConversation};
       const field = ${node(input)};
@@ -269,37 +308,98 @@ export function uiSend(options) {
 
 /** @param {UiOptions & {choice?: string, answer?: string, questionId?: string, session?: UiSession}} options */
 export function uiAnswer(options) {
-  const { choice = options.answer, questionId, timeoutMs } = options
+  const { choice = options.answer, questionId, timeoutMs = 10_000 } = options
   return inSession(options, session => step('answer', { choice, questionId }, async () => {
     if (typeof choice !== 'string' || !choice.trim()) throw new TypeError('An answer is required')
-    const scope = '#main-pane .question-inline-form'
-    const live = (await session.rpc('activeRuns')).filter(run => run.conversationId && run.pendingQuestions?.length)
     const convId = await session.evaluate(currentConversation)
-    const pending = live.filter(run => run.conversationId === convId).flatMap(run => run.pendingQuestions)
-    const request = pending[0]
-    if (!request || (questionId && request.questionId !== questionId) || request.questions.length !== 1) {
-      throw new Error('The requested single question is not the currently displayed question')
+    const live = (await session.rpc('activeRuns')).filter(run => !run.done && run.conversationId === convId)
+    const pending = live.flatMap(run => (run.pendingQuestions ?? []).filter(request => request.runId === run.runId))
+    const candidates = pending.filter(request => (!questionId || request.questionId === questionId) && request.questions.length === 1)
+    if (!convId || candidates.length !== 1) throw new Error('The requested single question is not uniquely pending in the active conversation')
+    const [request] = candidates
+    const identity = { conversationId: convId, runId: request.runId, questionId: request.questionId }
+    const marker = `data-scry-answer-${randomUUID()}`
+    const scope = `.question-inline-form[${marker}]`
+    const ownsForm = `(form) => {
+      const request = (${mountedProps.toString()})(form, 'request');
+      return (${currentConversation}) === ${JSON.stringify(convId)} &&
+        form?.closest('main.conversation-chat')?.dataset.conversationId === ${JSON.stringify(convId)} &&
+        form.closest('.transcript-turn')?.dataset.runId === ${JSON.stringify(request.runId)} &&
+        request?.runId === ${JSON.stringify(request.runId)} && request.questionId === ${JSON.stringify(request.questionId)} &&
+        request.questions?.length === 1 && request.questions[0].question === ${JSON.stringify(request.questions[0].question)};
+    }`
+    const clickGuard = {
+      error: 'Displayed conversation, run or question changed; no answer was submitted',
+      predicate: `(el) => Boolean(el?.isConnected && !el.matches(':disabled, [aria-disabled="true"]') && !el.closest('[inert]') &&
+        (${ownsForm})(el.closest(${JSON.stringify(scope)})))`
     }
-    const field = `${scope} .question-field`
-    await waitUi(session, `document.querySelectorAll(${JSON.stringify(field)}).length === 1`, timeoutMs)
+    const baseline = new Set(live.find(run => run.runId === request.runId)?.items?.map(item => item.id))
     const question = request.questions[0]
-    const optionIndex = question.options.findIndex(option => option.label === choice || option.answerValue === choice)
-    if (await session.evaluate(`Boolean(${node(`${field} select`)})`)) {
-      if (optionIndex < 0 && question.allowCustomAnswer === false) throw new Error('This question does not accept a custom answer')
-      await chooseNativeSelect(session, `${field} select`, optionIndex < 0 ? 'custom' : String(optionIndex), timeoutMs)
-      if (optionIndex < 0) await typeText(session, { selector: `${field} .question-other-input`, text: choice, clear: true, timeoutMs })
-    } else if (await session.evaluate(`Boolean(${node(`${field} .question-free-text-input`)})`)) {
-      await typeText(session, { selector: `${field} .question-free-text-input`, text: choice, clear: true, timeoutMs })
-    } else {
-      if (optionIndex < 0) throw new Error('Answer must match an option exactly')
-      const selector = `${field} .question-option:not(.question-other)`
-      await pointer(session, { selector, index: optionIndex, timeoutMs }, 'click')
+    const choices = question.allowCustomAnswer === false ? question.options
+      : question.options.filter(option => !/^type something\.?$/i.test(option.label.trim()))
+    const optionIndex = choices.findIndex(option => option.label === choice || option.answerValue === choice)
+    const selected = choices[optionIndex]
+    const answer = selected?.answerValue ?? selected?.label ?? choice.trim()
+    try {
+      await waitUi(session, `(() => {
+        const forms = [...document.querySelectorAll('#main-pane .question-inline-form')].filter(${ownsForm});
+        if (forms.length !== 1 || forms[0].querySelectorAll('.question-field').length !== 1) return false;
+        forms[0].setAttribute(${JSON.stringify(marker)}, '');
+        return true;
+      })()`, timeoutMs)
+      const field = `${scope} .question-field`
+      const type = selector => typeText(session, { selector, text: choice, clear: true, timeoutMs, clickGuard })
+      if (await session.evaluate(`Boolean(${node(`${field} select`)})`)) {
+        if (optionIndex < 0 && question.allowCustomAnswer === false) throw new Error('This question does not accept a custom answer')
+        await chooseNativeSelect(session, `${field} select`, optionIndex < 0 ? 'custom' : String(optionIndex), timeoutMs, clickGuard)
+        if (optionIndex < 0) await type(`${field} .question-other-input`)
+      } else if (await session.evaluate(`Boolean(${node(`${field} .question-free-text-input`)})`)) {
+        await type(`${field} .question-free-text-input`)
+      } else {
+        if (optionIndex < 0) throw new Error('Answer must match an option exactly')
+        const selector = `${field} .question-option:not(.question-other)`
+        await pointer(session, { selector, index: optionIndex, timeoutMs, clickGuard }, 'click')
+      }
+      const pressed = await pointer(session, { selector: `${scope} button.question-submit`, timeoutMs, clickGuard }, 'click')
+      const deadline = Date.now() + timeoutMs
+      const details = { ...identity, pointer: pressed.target }
+      do {
+        const remaining = () => Math.max(1, deadline - Date.now())
+        const runs = await session.rpc('activeRuns', [], remaining())
+        const run = runs.find(run => run.conversationId === convId && run.runId === request.runId)
+        const page = await session.rpc('conversations.read', [convId], remaining())
+        const turn = page?.summary.id === convId ? page.turns.find(turn => turn.runId === request.runId) : undefined
+        const outcome = turn?.delivery?.outcome ?? (page?.summary.id === convId && page.summary.lastTurn?.runId === request.runId
+          ? page.summary.lastRunOutcome : undefined)
+        let receipt
+        let cancelled = false
+        for (const [source, items] of /** @type {const} */ ([['live_trace', run?.items], ['conversation_history', turn?.history?.items]])) {
+          for (const item of items ?? []) {
+            const intervention = item.intervention
+            if (item.runId !== request.runId || !item.id || baseline.has(item.id) || item.kind !== 'human' || item.stage !== 'intervention' ||
+                intervention?.request?.runId !== request.runId || intervention.request.questionId !== request.questionId) continue
+            const response = intervention.response
+            if (intervention.resolution === 'provider_cancelled' || intervention.resolution === 'user_cancelled') cancelled = true
+            if (intervention.resolution === 'answered' && response?.behavior === 'answered' &&
+                response.runId === request.runId && response.questionId === request.questionId && response.answers?.[question.question] === answer) {
+              receipt ??= { source, eventId: item.id, ...identity }
+            }
+          }
+        }
+        const ended = cancelled ? 'cancelled' : ['cancelled', 'interrupted', 'failed'].includes(outcome) ? outcome
+          : run?.error || turn?.history?.error ? 'failed' : undefined
+        if (ended) {
+          throw new DevCliError('Question cancelled or run ended unsuccessfully', { code: 'answer_run_ended', exitCode: EXIT_ERROR,
+            details: { ...details, answered: false, status: ended, reason: 'answer_run_ended' } })
+        }
+        if (receipt) return { ...details, answered: true, status: 'accepted', receipt }
+        await delay(Math.max(0, Math.min(50, deadline - Date.now())))
+      } while (Date.now() < deadline)
+      throw new DevCliError('No host acceptance receipt for the submitted answer', { code: 'answer_acceptance_unobserved', exitCode: EXIT_UNKNOWN_TIMEOUT,
+        details: { ...details, answered: false, status: 'unverified', reason: 'answer_acceptance_unobserved' } })
+    } finally {
+      await session.evaluate(`${node(scope)}?.removeAttribute(${JSON.stringify(marker)})`, 1_000).catch(() => {})
     }
-    const pressed = await click(session, `${scope} button.question-submit`, timeoutMs)
-    const deadline = Date.now() + (timeoutMs ?? 10_000)
-    const value = JSON.stringify(request.questionId)
-    await waitUi(session, `(async () => !(await window.scry.activeRuns()).some(run => run.pendingQuestions?.some(question => question.questionId === ${value})))()`, Math.max(1, deadline - Date.now()))
-    return { questionId: request.questionId, runId: request.runId, answered: true, pointer: pressed.target }
   }))
 }
 

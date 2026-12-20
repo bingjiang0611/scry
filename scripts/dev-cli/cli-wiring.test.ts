@@ -100,12 +100,16 @@ describe('unified CLI wiring', () => {
     ['send', { sendStatus: 'not_sent', exitCode: 1 }, 1],
     ['steer', { status: 'not_sent' }, 1],
     ['steer', { status: 'unknown' }, 8],
+    ['rewind', { status: 'rejected', reason: 'native_session_mismatch', affected: null }, 1],
+    ['rewind', { status: 'unverified', reason: 'rewind_outcome_unknown', affected: null }, 1],
+    ['rewind', { status: 'rewound' }, 0],
     ['wait', { status: 'awaiting_input', exitCode: 6 }, 6],
     ['send', { status: 'completed', exitCode: 0 }, 0]
   ] as const)('encodes chat %s receipt %j consistently in JSON and NDJSON', (action, result, code) => {
     const receipt = { runId: 'fixture-run', proofChannel: 'preload-rpc', evidence: { history: { status: 'exact' } }, ...result }
-    const source = ['chatWait', 'chatSend', 'chatSteer'].map(name => `export const ${name} = () => (${JSON.stringify(receipt)})`).join('\n')
-    const args = ['chat', action, 'fixture-app', ...(action === 'steer' ? ['fixture-conversation', 'prompt'] : [action === 'wait' ? receipt.runId : 'prompt'])]
+    const source = ['chatWait', 'chatSend', 'chatSteer', 'chatRewind'].map(name => `export const ${name} = () => (${JSON.stringify(receipt)})`).join('\n')
+    const args = ['chat', action, 'fixture-app', ...(action === 'rewind' ? ['fixture-conversation', '1']
+      : action === 'steer' ? ['fixture-conversation', 'prompt'] : [action === 'wait' ? receipt.runId : 'prompt'])]
     const success = code === 0 || code === 6
     const envelope = success ? { ok: true, data: receipt } : { ok: false, error: { exitCode: code, details: receipt } }
     for (const format of ['--json', '--jsonl']) {
@@ -121,6 +125,16 @@ describe('unified CLI wiring', () => {
       }
     }
   })
+  it('still fails unverified daemon cleanup separately from an unverified rewind', () => {
+    const daemon = new URL('./daemon.mjs', import.meta.url)
+    const child = invokeFixture(['daemon', 'stop', 'fixture', '--json'], {
+      [daemon.href]: `export * from ${JSON.stringify(`${daemon.href}?real`)};
+        export const daemonStop = () => ({ status: 'unverified', remainingPids: [42] })`
+    })
+    expect(child.status, child.stderr).toBe(1)
+    expect(JSON.parse(child.stdout)).toMatchObject({ ok: false, error: { code: 'cleanup_unverified', details: { remainingPids: [42] } } })
+  })
+
   it('reports partial app stop --all as an error and keeps each cleanup receipt', () => {
     const fixture = realpathSync(mkdtempSync('/tmp/scry-dev-stop-all-test-'))
     const layouts = ['unverifiable', 'clean'].map(alias => createInstanceLayout({ repoRoot: fixture, kind: 'app', alias, homeMode: 'empty' }))

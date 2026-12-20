@@ -56,8 +56,15 @@ function matchesRun(event, runId) {
 
 /** @param {Target} target @param {LogSource} source */
 function readEvents(target, source) {
+  const rotationPath = `${source.rel}.coverage.json`
+  const rotation = () => {
+    const path = resolveSafeUserDataPath(source.root, rotationPath)
+    return existsSync(path) ? readRegularFile(path, 4096).toString('utf8') : undefined
+  }
   return observe(target, source.name, () => {
     const paths = source.json ? [2, 1, 0] : [3, 2, 1, 0]
+    const before = source.json ? rotation() : undefined
+    let rotated = false
     /** @type {TimelineEvent[]} */
     const events = []
     let remaining = logBudget
@@ -68,6 +75,7 @@ function readEvents(target, source) {
       const path = resolveSafeUserDataPath(source.root, `${source.rel}${n ? `.${n}` : ''}`)
       if (!existsSync(path)) continue
       found = true
+      rotated ||= n > 0
       const window = readTextWindow(path, remaining, true)
       remaining -= Buffer.byteLength(window.text)
       truncated ||= window.truncated
@@ -80,9 +88,12 @@ function readEvents(target, source) {
       events.unshift(...group.slice(-25_000))
       if (events.length > 25_000 || group.length > 25_000) { events.splice(0, events.length - 25_000); truncated = true }
     }
-    if (!found) throw new DevCliError('No recorded log', { code: 'log_not_found' })
-    return { events, malformed, truncated }
-  }, value => value.truncated ? 'byte_limit' : value.malformed ? 'malformed_or_pending_line' : value.events.some(event => asRecord(event.data).truncated === true || event.ts === null) ? 'incomplete_records' : undefined)
+    const after = source.json ? rotation() : undefined
+    const boundary = asRecord(after === undefined ? null : JSON.parse(after)).droppedThrough
+    const droppedThrough = boundary === null ? null : typeof boundary === 'string' && Number.isFinite(Date.parse(boundary)) ? Date.parse(boundary) : undefined
+    if (!found && after === undefined) throw new DevCliError('No recorded log', { code: 'log_not_found' })
+    return { events, malformed, truncated, rotated, droppedThrough, rotating: before !== after || !found }
+  }, value => value.rotating ? 'rotation_in_progress' : value.truncated ? 'byte_limit' : value.malformed ? 'malformed_or_pending_line' : value.events.some(event => asRecord(event.data).truncated === true || event.ts === null) ? 'incomplete_records' : undefined)
 }
 
 /** @param {Target} target */
@@ -351,7 +362,69 @@ export async function runWatch(options) {
   } finally { process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt) }
 }
 
-/** @typedef {{type: 'no-console-errors'|'zero-leftover-locks'} | {type: 'db-row-exists', db?: 'main'|'orch', sql: string, params?: import('./db.mjs').QueryOptions['params']} | {type: 'file-exists', relPath: string} | {type: 'file-contains', relPath: string, text: string} | {type: 'state-equals', relPath: string, value: unknown}} Assertion */
+/** @typedef {{type: 'no-console-errors', since?: string} | {type: 'zero-leftover-locks'} | {type: 'db-row-exists', db?: 'main'|'orch', sql: string, params?: import('./db.mjs').QueryOptions['params']} | {type: 'file-exists', relPath: string} | {type: 'file-contains', relPath: string, text: string} | {type: 'state-equals', relPath: string, value: unknown}} Assertion */
+
+/** @param {Target} target @param {string} [since] */
+function consoleAssertion(target, since) {
+  const until = Date.now()
+  const requested = since === undefined ? undefined : Date.parse(since)
+  if (requested !== undefined && (!Number.isFinite(requested) || requested > until)) {
+    throw new DevCliError('since must name a timestamp at or before this assertion', { code: 'invalid_assertion_window' })
+  }
+  const logs = logSources(target).filter(source => /^obs\/(lifecycle|console|exceptions)\.jsonl$/.test(source.name))
+    .map(source => readEvents(target, source))
+  const [consoleLog, exceptions, lifecycle] = logs
+  const generation = target.record?.observerGeneration
+  const events = lifecycle?.data?.events.filter(event => generation === undefined || asRecord(event.data).generation === generation) ?? []
+  const eventName = event => {
+    const row = asRecord(event.data)
+    const name = row.event ?? row.type
+    return typeof name === 'string' ? name : ''
+  }
+  const marker = events.find(event => event.ts && eventName(event) === 'subscriptions_enabled' &&
+    asRecord(asRecord(event.data).subscriptions).console === true && asRecord(asRecord(event.data).subscriptions).exceptions === true)
+  const firstSubscribed = marker ? Date.parse(marker.ts) : null
+  const from = requested ?? firstSubscribed
+  const window = { since: from === null ? null : new Date(from).toISOString(), until: new Date(until).toISOString() }
+  const inWindow = event => event.ts === null || ((from === null || Date.parse(event.ts) >= from) && Date.parse(event.ts) <= until)
+  const errors = [consoleLog, exceptions].flatMap(log => log?.data?.events.filter(event => inWindow(event) && isConsoleError(event)) ?? [])
+  const gaps = events.filter(event => {
+    const row = asRecord(event.data)
+    if (row.initial === true && eventName(event) === 'gap' && requested === undefined) return false
+    if (eventName(event) === 'gap') {
+      const resumed = typeof row.resumedAt === 'string' ? Date.parse(row.resumedAt) : NaN
+      const started = typeof row.startedAt === 'string' ? Date.parse(row.startedAt) : NaN
+      return (!Number.isFinite(started) || started <= until) && (from === null || !Number.isFinite(resumed) || resumed > from)
+    }
+    return ['disconnect', 'disconnected', 'stopped', 'Inspector.targetCrashed', 'Runtime.executionContextsCleared', 'Page.frameNavigated'].includes(eventName(event)) && inWindow(event)
+  })
+  const lastTransition = events.findLast(event => ['subscriptions_enabled', 'disconnect', 'disconnected', 'stopped',
+    'Inspector.targetCrashed', 'Runtime.executionContextsCleared', 'Page.frameNavigated', 'Page.loadEventFired'].includes(eventName(event)))
+  const coverageEnded = lastTransition && !['subscriptions_enabled', 'Page.loadEventFired'].includes(eventName(lastTransition))
+  const observer = target.record?.observer
+  const observerDead = observer !== undefined && processEvidence(observer).alive !== true && target.record?.state === 'ready'
+  const subscribed = firstSubscribed !== null && target.record?.observerCoverage !== 'current_connection_only'
+  const sources = logs.map(({ data, ...log }) => {
+    const oldest = data?.events.find(event => event.ts)?.ts
+    const rotationMayPrecedeFirstMarker = log.source === lifecycle?.source && requested === undefined && data?.droppedThrough !== null
+    const rotatedAway = data && (typeof data.droppedThrough === 'number'
+      ? rotationMayPrecedeFirstMarker || from === null || data.droppedThrough >= from
+      : data.droppedThrough === undefined && data.rotated && (rotationMayPrecedeFirstMarker || from === null || !oldest || Date.parse(oldest) > from))
+    if (rotatedAway) return { ...log, status: 'partial', reason: 'rotated_away_window', records: data.events.filter(inWindow).length }
+    if (subscribed && log.status === 'unavailable' && log.reason === 'log_not_found' && log.source !== lifecycle?.source) {
+      return { source: log.source, observedAt: log.observedAt, buildId: log.buildId, status: 'exact', records: 0 }
+    }
+    return { ...log, records: data?.events.filter(inWindow).length ?? null }
+  })
+  const reasons = [...new Set([
+    !subscribed && 'subscriptions_unconfirmed', subscribed && requested !== undefined && firstSubscribed > requested && 'subscription_started_after_window',
+    (gaps.length > 0 || coverageEnded || observerDead) && 'observer_gap_or_disconnect',
+    ...sources.flatMap(source => 'reason' in source ? [source.reason] : [])
+  ].filter(Boolean))]
+  const lifecycleTruncated = sources.some(source => source.source === lifecycle?.source && source.status === 'partial')
+  const status = !subscribed && !lifecycleTruncated ? 'unavailable' : reasons.length ? 'partial' : 'exact'
+  return { status, window, reasons, errors, gaps, sources }
+}
 /** @param {TargetOptions & {spec: Assertion}} options */
 export async function runAssert(options) {
   const target = resolveTarget(options)
@@ -361,10 +434,8 @@ export async function runAssert(options) {
   try {
     switch (spec.type) {
       case 'no-console-errors': {
-        const observed = logSources(target).filter(source => /obs\/(console|exceptions)/.test(source.name)).map(source => readEvents(target, source))
-        const errors = observed.flatMap(source => source.data?.events.filter(isConsoleError) ?? [])
-        return result(observed.length > 0 && observed.every(source => source.status === 'exact') && errors.length === 0,
-          { errors, sources: observed.map(({ data, ...status }) => ({ ...status, records: data?.events.length ?? null })) })
+        const evidence = consoleAssertion(target, spec.since)
+        return result(evidence.status === 'exact' && evidence.errors.length === 0, evidence)
       }
       case 'db-row-exists': {
         const query = await dbQuery({ ...options, db: spec.db, sql: spec.sql, params: spec.params, limit: 1, maxBytes: logBudget })

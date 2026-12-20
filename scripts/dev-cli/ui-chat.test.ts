@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadInstance } from './registry.mjs'
 import { chatAnswer, chatDelete, chatRead, chatRewind, chatSend, chatSteer, chatWait } from './chat.mjs'
-import { parseUiKey, uiClick, uiConsole, uiKey, uiRpc, uiSend, uiSnapshot } from './ui.mjs'
+import { parseUiKey, uiAnswer, uiClick, uiConsole, uiKey, uiRpc, uiSend, uiSnapshot } from './ui.mjs'
 
 vi.mock('./registry.mjs', async importOriginal => ({ ...await importOriginal<typeof import('./registry.mjs')>(), loadInstance: vi.fn() }))
 
@@ -96,11 +96,21 @@ afterEach(() => {
 
 const methods = () => rpc.mock.calls.map(([method]) => method)
 
+const question = { runId, questionId: 'question-1', questions: [{ question: 'Proceed?', options: [{ label: 'Allow', answerValue: 'yes' }] }] }
+const answerOptions = { ...options, questionId: question.questionId, choice: 'Allow', timeoutMs: 100 }
+const intervention = {
+  id: 'answer-1', runId, kind: 'human', stage: 'intervention',
+  intervention: { request: question, resolution: 'answered',
+    response: { runId, questionId: question.questionId, behavior: 'answered', answers: { 'Proceed?': 'yes' } } }
+}
+
 /** Drive the CLI's CDP boundary; execute the real guard against a small DOM/event fixture. */
 function composerFixture() {
   const renderer = {
     conversation: convId as string | null, workspace: summary.cwd, sent: [] as string[], beforeRead: () => {}, onFileInput: (_files: string[]) => {},
-    onSendPointer: (_event: unknown) => {}
+    agentId: 'codex', binding: { id: 'binding', providerId: 'codex' } as { id: string, providerId: string, agentProfileId?: string },
+    displayed: structuredClone(question), submitted: 0, picked: 0,
+    onSendPointer: (_event: unknown) => {}, beforeSubmit: () => {}, loseCleanup: false, loseClick: false
   }
   const listeners = new Set<(event: object) => void>()
   const window = {
@@ -110,36 +120,54 @@ function composerFixture() {
   const main = () => renderer.conversation ? { dataset: { conversationId: renderer.conversation } } : null
   const closest = (selector: string) => selector === 'main.conversation-chat' ? main()
     : selector.includes('[data-centered=') && renderer.conversation === null ? {} : null
-  const button = { isConnected: true, matches: () => true, closest, removeAttribute: () => {} }
+  let scope = ''
+  const form = {
+    isConnected: true, closest: (selector: string) => selector === '.transcript-turn' ? { dataset: { runId } } : closest(selector),
+    setAttribute(name: string) { scope = `.question-inline-form[${name}]` },
+    removeAttribute() { scope = '' }, querySelectorAll: () => [{}]
+  }
+  const current = { memoizedProps: { get request() { return renderer.displayed } }, child: { stateNode: form } }
+  Object.assign(form, { __reactFiber$fixture: { stateNode: { current } } })
+  const button = {
+    isConnected: true, matches: (selector: string) => selector.endsWith(':enabled'),
+    closest: (selector: string) => selector === scope ? form : closest(selector), removeAttribute: () => {}
+  }
   const field = { value: '', closest }
   let attachments = 0
-  let target: 'input' | 'send' | 'menu' | 'plus'
+  let target: 'input' | 'send' | 'menu' | 'plus' | 'option' | 'submit'
   const document = {
     querySelector: (selector: string) => /sb-proj-head/.test(selector) ? (selector.includes(JSON.stringify(renderer.workspace)) ? {} : null)
       : selector.endsWith('main.conversation-chat') ? main() : selector.includes('textarea') ? field
-        : selector.includes('button.clibtn') ? { dataset: { agentId: 'codex' } }
-          : selector.startsWith('[data-scry-dev-') ? button : null,
+        : selector.includes('button.clibtn') ? { dataset: { agentId: renderer.agentId } }
+          : selector.startsWith('[data-scry-dev-') ? button : selector === scope ? form : null,
     querySelectorAll: (selector: string) => selector.includes('.draft-attachment') ? Array(attachments).fill({})
-      : selector.startsWith('[data-scry-dev-') ? [button] : []
+      : selector.startsWith('[data-scry-dev-') ? [button] : selector === '#main-pane .question-inline-form' ? [form] : []
   }
-  const evaluate = (expr: string) => new Function('window', 'document', `return (${expr})`)(window, document)
+  const timers = new Map<() => void, number>()
+  const schedule = (fn: () => void, ms: number) => { timers.set(fn, ms); return fn }
+  const evaluate = (expr: string) => new Function('window', 'document', 'setTimeout', 'clearTimeout', `return (${expr})`)(
+    window, document, schedule, (fn: () => void) => timers.delete(fn))
   const base = rpc.getMockImplementation()!
   rpc.mockImplementation((method, ...args) => {
+    if (method === 'detectFast') return [{ id: 'pi:work', agentProfileId: 'work' }]
     if (method === 'conversations.read') {
       renderer.beforeRead()
       const userText = renderer.sent.at(-1)
-      return userText === undefined ? { ...page(pending), turns: [] } : page(accepted, { history: { userText, items: [] } })
+      return userText === undefined ? { ...page(pending), turns: [] }
+        : { ...page(accepted, { providerId: renderer.binding.providerId, history: { userText, items: [] } }), bindings: [renderer.binding] }
     }
     return base(method, ...args)
   })
   dom = expr => {
     if (expr.includes('el.setAttribute(')) {
       const selector = expr.match(/\)\(("(?:\\.|[^"\\])*"), (?:null|"(?:\\.|[^"\\])*"), \d+\);/)?.[1] ?? '""'
-      target = selector.includes('button.send') ? 'send' : selector.includes('textarea') ? 'input' : selector.includes('menuitem') ? 'menu' : 'plus'
+      target = selector.includes('question-submit') ? 'submit' : selector.includes('question-option') ? 'option'
+        : selector.includes('button.send') ? 'send' : selector.includes('textarea') ? 'input' : selector.includes('menuitem') ? 'menu' : 'plus'
       return { tag: target === 'input' ? 'TEXTAREA' : 'BUTTON' }
     }
     if (expr.includes('Pointer geometry did not settle')) return { x: 40, y: 70 }
     if (expr.includes('receipt: window.__nativeUiPointerReceipt')) return { receipt: { trusted: true, targetMatched: true }, focused: target === 'input' }
+    if (renderer.loseCleanup && expr.includes('removeAttribute(') && expr.includes('guard?.remove')) throw new Error('CDP cleanup lost')
     return evaluate(expr)
   }
   inputWire = (socket, method, params) => {
@@ -152,15 +180,39 @@ function composerFixture() {
     }
     if (method !== 'Input.dispatchMouseEvent') return
     if (target === 'send') renderer.onSendPointer(params.type)
+    if (target === 'submit' && params.type === 'mousePressed') renderer.beforeSubmit()
     if (params.type !== 'mouseReleased') return
     if (target === 'menu') socket.emit({ method: 'Page.fileChooserOpened', params: { backendNodeId: 42 } })
-    if (target === 'send') {
+    if (target === 'send' || target === 'option' || target === 'submit') {
+      if (renderer.loseClick) throw new Error('CDP mouse release lost')
       let blocked = false
       const event = { isTrusted: true, composedPath: () => [button], preventDefault() { blocked = true }, stopImmediatePropagation() { blocked = true } }
       for (const listener of listeners) listener(event)
-      if (!blocked) { renderer.sent.push(field.value); field.value = ''; attachments = 0 }
+      if (blocked) return
+      if (target === 'option') renderer.picked++
+      else if (target === 'submit') renderer.submitted++
+      else { renderer.sent.push(field.value); field.value = ''; attachments = 0 }
     }
   }
+  return Object.assign(renderer, { listeners, timers })
+}
+
+function questionFixture(outcome: 'live' | 'history' | 'cancelled' | 'provider_cancelled' | 'missing' | 'stale' = 'missing') {
+  const renderer = composerFixture()
+  const live = { runId, conversationId: convId, done: false, pendingQuestions: [question], items: outcome === 'stale' ? [intervention] : [] }
+  rpc.mockImplementation(method => {
+    if (method === 'activeRuns') {
+      if (!renderer.submitted) return [live]
+      return outcome === 'live' ? [{ ...live, pendingQuestions: [], items: [intervention] }] : []
+    }
+    if (method === 'conversations.read') {
+      const delivery = outcome === 'cancelled' ? { ...accepted, outcome: 'cancelled' } : accepted
+      const items = outcome === 'missing' || outcome === 'live' ? [] : outcome === 'provider_cancelled'
+        ? [{ ...intervention, intervention: { request: question, resolution: outcome } }] : [intervention]
+      return page(delivery, { history: { items } })
+    }
+    throw new Error(`Unexpected RPC: ${method}`)
+  })
   return renderer
 }
 
@@ -514,6 +566,77 @@ describe('managed chat', () => {
       message: expect.stringContaining('Active conversation') })
     expect(renderer.sent).toEqual([])
     expect(methods()).toEqual(['conversations.read'])
+  })
+
+  it.each(['codex', 'pi:personal'])('blocks a change from pi:work to %s during send', async agentId => {
+    const renderer = composerFixture()
+    renderer.agentId = 'pi:work'
+    renderer.onSendPointer = event => { if (event === 'mousePressed') renderer.agentId = agentId }
+    await expect(uiSend({ ...options, convId, prompt: request.prompt, selections: { agentId: 'pi:work' } }))
+      .rejects.toThrow('Provider/profile/run controls drifted')
+    expect(renderer.sent).toEqual([])
+  })
+
+  it.each([['codex', undefined], ['pi', 'personal']])('rejects a fresh turn bound to %s/%s instead of pi/work', async (providerId, agentProfileId) => {
+    const renderer = composerFixture()
+    renderer.agentId = 'pi:work'
+    renderer.binding = { id: 'binding', providerId, agentProfileId }
+    await expect(chatSend({ ...request, via: 'ui', provider: 'pi', profile: 'work', wait: false })).rejects.toMatchObject({
+      code: 'send_receipt_unknown', exitCode: 8, details: { issue: expect.stringContaining('Provider/profile') }
+    })
+    expect(renderer.sent).toEqual([request.prompt])
+    expect(methods()).not.toContain('conversations.send')
+  })
+
+  it.each(['conversation', 'questionId', 'question text'])('does not submit after the displayed %s changes', async change => {
+    const renderer = questionFixture()
+    renderer.beforeSubmit = () => {
+      if (change === 'conversation') renderer.conversation = 'other'
+      else if (change === 'questionId') renderer.displayed.questionId = 'other'
+      else renderer.displayed.questions[0].question = 'Something else?'
+    }
+    await expect(uiAnswer(answerOptions)).rejects.toThrow('no answer was submitted')
+    expect(renderer.picked).toBe(1)
+    expect(renderer.submitted).toBe(0)
+    expect(methods()).toEqual(['activeRuns'])
+  })
+
+  it.each([['live', 'live_trace'], ['history', 'conversation_history']] as const)('verifies a new matching %s answer receipt', async (outcome, source) => {
+    const renderer = questionFixture(outcome)
+    await expect(uiAnswer(answerOptions)).resolves.toMatchObject({ state: { answered: true, status: 'accepted',
+      receipt: { conversationId: convId, runId, questionId: question.questionId, eventId: intervention.id, source } } })
+    expect(renderer.submitted).toBe(1)
+  })
+
+  it.each([['cancelled', 'cancelled', 1], ['provider_cancelled', 'cancelled', 1], ['missing', 'unverified', 8], ['stale', 'unverified', 8]] as const)(
+    'does not report acceptance after %s evidence', async (outcome, status, exitCode) => {
+      const renderer = questionFixture(outcome)
+      await expect(uiAnswer(answerOptions)).rejects.toMatchObject({ exitCode, details: { state: { answered: false, status, runId } } })
+      expect(renderer.submitted).toBe(1)
+    })
+
+  it.each([true, false])('detaches the guard on the first trusted click even without CDP cleanup (allowed: %s)', async allowed => {
+    const renderer = composerFixture()
+    renderer.loseCleanup = true
+    renderer.onSendPointer = event => {
+      if (event === 'mousePressed' && !allowed) renderer.conversation = 'other'
+    }
+    const send = uiSend({ ...options, convId, prompt: request.prompt })
+    if (allowed) await expect(send).resolves.toMatchObject({ ok: true })
+    else await expect(send).rejects.toThrow('no message was sent')
+    expect(renderer.listeners.size).toBe(0)
+    expect(renderer.sent).toEqual(allowed ? [request.prompt] : [])
+  })
+
+  it('expires an unconsumed click guard in the renderer when CDP is lost', async () => {
+    const renderer = composerFixture()
+    renderer.loseClick = renderer.loseCleanup = true
+    await expect(uiSend({ ...options, convId, prompt: request.prompt })).rejects.toThrow('CDP mouse release lost')
+    expect(renderer.listeners.size).toBe(1)
+    expect([...renderer.timers.values()]).toEqual([5000])
+    for (const expire of renderer.timers.keys()) expire()
+    expect(renderer.listeners.size).toBe(0)
+    expect(renderer.sent).toEqual([])
   })
 
   it('does not send a new draft after the active workspace changes', async () => {
