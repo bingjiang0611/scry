@@ -88,9 +88,9 @@ describe('session credential registry', () => {
     const second = registry.issue({ ...scope, providerSessionKey: 'provider-b' })
 
     time.advance(400)
-    expect(registry.sweep(time.now())).toBe(0)
+    expect(registry.sweep()).toBe(0)
     time.advance(200)
-    expect(registry.sweep(time.now())).toBe(1)
+    expect(registry.sweep()).toBe(1)
     expect(registry.resolve(first.credential)).toBeUndefined()
     expect(registry.resolve(second.credential)).toBeDefined()
   })

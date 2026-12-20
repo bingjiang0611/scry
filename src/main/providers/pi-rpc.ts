@@ -18,6 +18,8 @@ import { type JsonRecord } from './pi-shared'
 import { PiSessionObserver, type PiSessionBindings } from './pi-session-observer'
 import type { PiAgentProfile } from '../pi-agent-profiles'
 import { PerformanceTrace } from '../performance-timing'
+import { captureProcessIdentity } from '../process-diagnostics'
+import { signalSpawnedChild } from '../claude-spawned-child'
 
 let eventCounter = 0
 export const piEventSequence = (): number => eventCounter++
@@ -43,10 +45,12 @@ export class PiRpcProcess {
   private requestSeq = 0
   private failed: Error | null = null
   private closing = false
+  private processExited = false
   private closed = false
   private catalogResponses = 0
   private catalogTrace?: PerformanceTrace
-  private readonly exited: Promise<void>
+  private readonly identity: ReturnType<typeof captureProcessIdentity>
+  private readonly closeEvent: Promise<void>
   /** One observation of this process; it survives turns and dies with the child. */
   readonly observer = new PiSessionObserver()
 
@@ -57,8 +61,10 @@ export class PiRpcProcess {
     catalogTrace?: PerformanceTrace
   ) {
     this.catalogTrace = catalogTrace
+    child.once('exit', () => { this.processExited = true })
+    this.identity = process.platform === 'win32' ? Promise.resolve(undefined) : captureProcessIdentity(child.pid)
     if (catalogTrace) child.once('spawn', () => catalogTrace.mark('spawned'))
-    this.exited = new Promise((resolve) => child.once('close', () => {
+    this.closeEvent = new Promise((resolve) => child.once('close', () => {
       this.closed = true
       this.catalogTrace?.mark('closed')
       resolve()
@@ -194,7 +200,7 @@ export class PiRpcProcess {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([
-        this.exited,
+        this.closeEvent,
         new Promise<void>((resolve) => { timer = setTimeout(resolve, 750) })
       ])
       return this.closed
@@ -218,12 +224,7 @@ export class PiRpcProcess {
 
   terminate(): void {
     this.closing = true
-    try {
-      if (process.platform !== 'win32' && this.child.pid) process.kill(-this.child.pid, 'SIGTERM')
-      else this.child.kill('SIGTERM')
-    } catch {
-      try { this.child.kill('SIGTERM') } catch { /* already gone */ }
-    }
+    this.signal('SIGTERM')
   }
 
   abort(): void {
@@ -234,12 +235,12 @@ export class PiRpcProcess {
   forceTerminate(): void {
     this.fail(new Error('Pi RPC 已被强制终止'))
     this.closing = true
-    try {
-      if (process.platform !== 'win32' && this.child.pid) process.kill(-this.child.pid, 'SIGKILL')
-      else this.child.kill('SIGKILL')
-    } catch {
-      try { this.child.kill('SIGKILL') } catch { /* already gone */ }
-    }
+    this.signal('SIGKILL')
+  }
+
+  private signal(signal: NodeJS.Signals): void {
+    if (this.processExited || this.closed || this.child.exitCode !== null || this.child.signalCode !== null) return
+    signalSpawnedChild(this.child, this.identity, signal)
   }
 
   // A reused process attributes each new operation to that operation's own trace, so a parked

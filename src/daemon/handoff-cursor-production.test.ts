@@ -31,7 +31,7 @@ function discover(sink: EventSink, sessionKey: string, provider: string, nativeS
   }).kind).toBe('accepted')
 }
 
-function runTurn(sink: EventSink, tag: string, sessionKey: string, provider: string, ordinal: number, at: number): string {
+function runTurn(sink: EventSink, tag: string, sessionKey: string, provider: string, ordinal: number, at: number, step: 'settled' | 'failed' | 'cancelled' | 'interrupted' = 'settled'): string {
   const runId = `run-${tag}`
   const submit = {
     runId, sessionKey, ordinal, provider, profile: null, cwd: '/tmp/ws',
@@ -43,7 +43,7 @@ function runTurn(sink: EventSink, tag: string, sessionKey: string, provider: str
   }).kind).toBe('accepted')
   expect(sink.execute({
     type: 'run.effect_result', commandId: `settled:${tag}`, actor: 'system', scope: 'system', at: at + 1,
-    payload: { runId, step: 'settled' }, payloadSha256: sha(`settled:${tag}`)
+    payload: { runId, step }, payloadSha256: sha(`settled:${tag}`)
   }).kind).toBe('accepted')
   terminalHandoffCursor({ sink: () => sink })(runId)
   return runId
@@ -63,6 +63,19 @@ function conversation(turns: number): Conversation {
 }
 
 describe('F: the cursor is written by the real run path', () => {
+  it.each(['failed', 'cancelled', 'interrupted'] as const)('does not advance after a %s run', (step) => {
+    const { sink, userData } = open()
+    try {
+      discover(sink, 'sess-qoder', 'qoder', 'native-q')
+      runTurn(sink, 'q1', 'sess-qoder', 'qoder', 1, 1_700_000_000_100)
+      const runId = runTurn(sink, 'q2', 'sess-qoder', 'qoder', 2, 1_700_000_000_200, step)
+      expect(sink.getRun(runId)?.lifecycle).toBe(step)
+      expect(readHandoffSynced(sink.handle.db, { provider: 'qoder', cwd: '/tmp/ws', nativeSessionId: 'native-q' })).toBe(1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
   it('advances on a resume that settles, and a switch to another Provider starts from the whole history', () => {
     const { sink, userData } = open()
     try {

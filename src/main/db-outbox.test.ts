@@ -1,11 +1,13 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { db } from './db-connection'
+import { turnOutboxPath } from './db-outbox'
 
 import { configureStorage } from './storage-paths'
 
-import { deleteTurnOutboxSessionRows, recordTurn, replayDatabaseTurnOutbox, turnOutboxSessionRunIds } from './db'
+import { deleteTurnOutboxSessionRows, initDb, recordTurn, replayDatabaseTurnOutbox, setBillingEnvProvider, turnOutboxSessionRunIds } from './db'
 
 let root = ''
 beforeEach(() => {
@@ -45,6 +47,49 @@ describe('database turn outbox', () => {
       items: [expect.objectContaining({ stage: 'result', tokensIn: 10 })]
     })
   })
+
+  it('replays with the original clock, price version and gateway, including a frozen null gateway', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const env = (host: string) => ({ ANTHROPIC_BASE_URL: `https://${host}.example`, ANTHROPIC_AUTH_TOKEN: 'fixture' })
+    try {
+      for (const [runId, billingEnv] of [['gateway', env('old')], ['direct', {}], ['legacy', {}]] as const) {
+        setBillingEnvProvider(() => billingEnv)
+        expect(recordTurn({
+          runId, cwd: '/repo', providerId: 'claude', runtimeProvider: 'claude_sdk', billingProvider: 'anthropic', userText: 'test',
+          items: [{ id: `${runId}-result`, runId, ts: '', kind: 'harness', stage: 'result',
+            modelUsage: [{ model: 'claude-fixture', inputTokens: 100, outputTokens: 20 }] }]
+        })).toBe(false)
+      }
+      const legacyPath = turnOutboxPath('legacy')
+      const legacy = JSON.parse(readFileSync(legacyPath, 'utf8'))
+      delete legacy.recordedAtMs
+      delete legacy.gatewayAccountLabel
+      writeFileSync(legacyPath, JSON.stringify(legacy))
+      clock.mockReturnValue(3_000)
+      setBillingEnvProvider(() => env('new'))
+      initDb()
+      const price = db!.prepare(`INSERT INTO model_price_versions
+        (id, provider, model, currency, input_per_million, output_per_million, effective_from, effective_to, source)
+        VALUES (?, 'anthropic', 'claude-fixture', 'USD', 1, 1, ?, ?, 'fixture')`)
+      price.run('original-rate', 0, 2_000)
+      price.run('new-rate', 2_000, null)
+      await replayDatabaseTurnOutbox()
+      expect(db!.prepare('SELECT run_id, ts_start FROM spans ORDER BY run_id').all()).toEqual([
+        { run_id: 'direct', ts_start: 1_000 }, { run_id: 'gateway', ts_start: 1_000 }, { run_id: 'legacy', ts_start: 3_000 }
+      ])
+      expect(db!.prepare('SELECT run_id, account_label, price_version_id, created_ts FROM usage_ledger ORDER BY run_id').all()).toEqual([
+        { run_id: 'direct', account_label: null, price_version_id: 'original-rate', created_ts: 1_000 },
+        { run_id: 'gateway', account_label: 'https://old.example', price_version_id: 'original-rate', created_ts: 1_000 },
+        { run_id: 'legacy', account_label: 'https://new.example', price_version_id: 'new-rate', created_ts: 3_000 }
+      ])
+      expect(readdirSync(join(root, 'db-turn-outbox'))).toEqual([])
+    } finally {
+      db?.close()
+      setBillingEnvProvider(() => process.env)
+      clock.mockRestore()
+    }
+  })
+
 
   it('replays a large startup outbox in bounded event-loop batches', async () => {
     for (let index = 0; index < 7; index++) {

@@ -69,6 +69,8 @@ export function deleteSessionInDb(
       .prepare(`SELECT 1 FROM orch_event WHERE session_key = ? AND type != 'session.deleted'
                 AND json_extract(payload, '$.redacted') IS NOT 1 LIMIT 1`)
       .get(input.sessionKey)
+    db.prepare('DELETE FROM orch_usage_limit WHERE session_key = ?').run(input.sessionKey)
+    db.prepare('DELETE FROM orch_handoff_cursor WHERE session_key = ?').run(input.sessionKey)
     if (!sessionRow && !eventRow) {
       recordReceipt('not_present', null)
       return

@@ -102,6 +102,49 @@ describe('Pi bridge handshake regression', () => {
     }
   })
 
+  it('answers pending file requests with closed when the Pi session shuts down', async () => {
+    const factory = await loadBridgeFactory()
+    const dir = mkdtempSync(join(tmpdir(), 'bridge-close-'))
+    const hooks: Record<string, (event: unknown, ctx: unknown) => Promise<void>> = {}
+    const handlers = new Map<string, (value: unknown) => void>()
+    const frames: Array<{ type: string; requestId?: string }> = []
+    const requestId = 'a'.repeat(32)
+    let snapshotRequested = false
+    try {
+      vi.stubEnv('SCRY_PI_BRIDGE_DIR', dir)
+      factory({
+        on: (name: string, handler: typeof hooks[string]) => { hooks[name] = handler },
+        events: {
+          on: (name: string, handler: (value: unknown) => void) => {
+            handlers.set(name, handler)
+            return () => handlers.delete(name)
+          },
+          emit: (_name: string, request: { requestId: string; method: string }) => {
+            if (request.method === 'snapshot') snapshotRequested = true
+            if (request.method === 'ping') handlers.get('subagents:rpc:v1:reply:' + request.requestId)?.({
+              requestId: request.requestId, success: true, data: CAPABILITIES
+            })
+          }
+        }
+      })
+      await hooks.session_start({}, {
+        sessionManager: { getSessionId: () => SNAPSHOT.sessionId, getSessionFile: () => undefined },
+        ui: { setStatus: (_key: string, value: string) => frames.push(JSON.parse(value)) }
+      })
+      writeFileSync(join(dir, `req-${requestId}.json`), JSON.stringify({ v: 1, op: 'readTasks', requestId }))
+      await vi.waitFor(() => expect(snapshotRequested).toBe(true))
+      await hooks.session_shutdown({}, {})
+      await settle()
+      expect(frames.find(frame => frame.requestId === requestId)).toMatchObject({
+        type: 'reply', ok: false, error: { code: 'closed', message: 'bridge closed' }
+      })
+    } finally {
+      await hooks.session_shutdown?.({}, {})
+      vi.unstubAllEnvs()
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
   it('sends a ready frame with parsed liveness and capabilities', async () => {
     const factory = await loadBridgeFactory()
     const handlers = new Map<string, (value: unknown) => void>()

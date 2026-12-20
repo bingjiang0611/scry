@@ -113,6 +113,48 @@ describe('W32-A: a steered delivery is gated and reported honestly', () => {
     return { ...deps(sink), steerSupported: () => true }
   }
 
+  it('propagates alternating steer hops until the next send hits maxHop', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerMode: 'default' })
+      const base = liveSteerable(sink)
+      for (let i = 0; i <= SESSION_MESSAGING_LIMITS.maxHop; i++) {
+        const forward = i % 2 === 0
+        const runId = forward ? CALLER_RUN : 'run-b-live'
+        const result = await sendSessionMessage({
+          caller: caller({ sessionKey: forward ? CALLER : TARGET, runId }),
+          request: { targetSessionKey: forward ? TARGET : CALLER, message: '继续', clientRequestId: `chain-${i}`, mode: 'steer' }
+        }, base)
+        expect(result).toMatchObject(i < SESSION_MESSAGING_LIMITS.maxHop
+          ? { status: 'accepted', delivery: 'steered', hop: i + 1 }
+          : { status: 'rejected', code: 'hop_limit_exceeded' })
+      }
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('never calls Provider steer above the pair limit under concurrent sends', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink)
+      const base = liveSteerable(sink)
+      let steered = 0
+      const limit = SESSION_MESSAGING_LIMITS.perPairPerMinute
+      const results = await Promise.all(Array.from({ length: limit + 2 }, (_, i) => sendSessionMessage({
+        caller: caller(),
+        request: { targetSessionKey: TARGET, message: '继续', clientRequestId: `parallel-${i}` }
+      }, { ...base, steer: async () => { steered++; return { status: 'accepted' } } })))
+      expect(results.filter((result) => result.status === 'accepted')).toHaveLength(limit)
+      expect(results.slice(limit)).toMatchObject(Array(2).fill({ status: 'rejected', code: 'rate_limited' }))
+      expect(steered).toBe(limit)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
   it('refuses to steer when the grant was revoked', async () => {
     const { sink, userData } = open()
     try {
@@ -337,6 +379,19 @@ describe('W32-A: agent to target session through the daemon entry', () => {
       const result = await send(sink)
       expect(result).toMatchObject({ status: 'accepted', delivery: 'queued' })
       expect(result.status === 'accepted' ? result.queuePosition : undefined).toBe(1)
+    } finally {
+      sink.close()
+      rmSync(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('starts a never-run target at default even when the caller has full access', async () => {
+    const { sink, userData } = open()
+    try {
+      seed(sink, { callerMode: 'full_access' })
+      const result = await send(sink)
+      expect(result).toMatchObject({ status: 'accepted' })
+      expect(sink.getRun(result.status === 'accepted' ? result.runId : '')?.permissionMode).toBe('default')
     } finally {
       sink.close()
       rmSync(userData, { recursive: true, force: true })

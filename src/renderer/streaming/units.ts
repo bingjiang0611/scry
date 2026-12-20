@@ -54,19 +54,21 @@ function unitEnd(text: string, index: number, kind: StreamUnitKind): number | nu
  * `flush` releases the trailing unit whose closing boundary has not arrived yet
  * (stream ended, or the text is already fully rendered).
  */
-export function streamUnits(text: string, kind: StreamUnitKind, flush = false): StreamUnit[] {
-  const units: StreamUnit[] = []
-  let index = 0
+export function* iterStreamUnits(text: string, kind: StreamUnitKind, flush = false, startIndex = 0): Generator<StreamUnit> {
+  let index = startIndex
   while (index < text.length) {
     const boundary = unitEnd(text, index, kind)
     if (boundary === null) {
-      if (flush) units.push({ start: index, text: text.slice(index) })
-      break
+      if (flush) yield { start: index, text: text.slice(index) }
+      return
     }
     let end = boundary
     while (end < text.length && WHITESPACE.test(text[end])) end += 1
-    units.push({ start: index, text: text.slice(index, end) })
+    yield { start: index, text: text.slice(index, end) }
     index = end
   }
-  return units
+}
+
+export function streamUnits(text: string, kind: StreamUnitKind, flush = false): StreamUnit[] {
+  return [...iterStreamUnits(text, kind, flush)]
 }

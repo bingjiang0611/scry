@@ -97,6 +97,16 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
     return true
   }
 
+  const sweep = setInterval(() => {
+    options.credentials.sweep()
+    for (const [key, entry] of held) {
+      if (options.credentials.peek(entry.injection.credential)) continue
+      entry.revoked = true
+      void dispose(key)
+    }
+  }, 60 * 60_000)
+  sweep.unref()
+
   return {
     get url() {
       // A closed endpoint must not be handed out: a caller would write an injection that points
@@ -197,6 +207,7 @@ export async function startSessionInjectionHost(options: SessionInjectionHostOpt
     },
 
     async shutdown() {
+      clearInterval(sweep)
       for (const key of [...held.keys()]) await dispose(key)
       options.credentials.revokeAll()
       await server?.close()

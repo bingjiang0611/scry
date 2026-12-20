@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSessionCredentialRegistry } from './session-credential-registry'
 import { createToolGroupRegistry } from './tool-group'
 import { startSessionInjectionHost, type SessionInjectionHost } from './session-injection-host'
@@ -19,11 +19,10 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-async function host(providerRoot = tmpdir()): Promise<{
+async function host(providerRoot = tmpdir(), credentials = createSessionCredentialRegistry()): Promise<{
   host: SessionInjectionHost
   credentials: ReturnType<typeof createSessionCredentialRegistry>
 }> {
-  const credentials = createSessionCredentialRegistry()
   const groups = createToolGroupRegistry()
   const snapshots = createHistorySnapshotStore()
   snapshots.keep('run-1', { snapshotId: 'snap-1', source: memoryHistoryReaderSource([]) })
@@ -77,6 +76,29 @@ describe('session injection host', () => {
     expect(first!.credential).toBe(second!.credential)
     expect(credentials.resolve(first!.credential)?.generation).toBe(1)
     expect(injectionHost.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
+  })
+
+  it('periodically sweeps the idle credential and disposes its held injection', async () => {
+    let at = 0
+    const credentials = createSessionCredentialRegistry({ now: () => at, idleTtlMs: 30_000 })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const { host: injectionHost } = await host(tmpdir(), credentials)
+      const stale = (await injectionHost.ensure(scope))!
+      const cleaned = vi.fn()
+      stale.onDispose!(cleaned)
+      at = 20_000
+      const fresh = (await injectionHost.ensure({ ...scope, providerSessionKey: 'provider-fresh' }))!
+      at = 35_000
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(credentials.peek(stale.credential)).toBeUndefined()
+      expect(cleaned).toHaveBeenCalledOnce()
+      expect(credentials.peek(fresh.credential)).toBeDefined()
+      await injectionHost.shutdown()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('issues a different credential to a different Provider session', async () => {
@@ -299,7 +321,7 @@ describe('session injection host', () => {
 
     const first = await injectionHost.ensure(scope)
     current += 60_000
-    expect(credentials.sweep(current)).toBe(1)
+    expect(credentials.sweep()).toBe(1)
 
     const reissued = await injectionHost.ensure(scope)
     expect(reissued).toBeDefined()
