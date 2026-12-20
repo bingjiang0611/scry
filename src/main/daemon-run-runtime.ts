@@ -190,7 +190,7 @@ export class DaemonRunRuntime {
     if (!this.#runs.has(runId)) {
       this.#runs.set(runId, {
         runId, context, lifecycle: 'recorded', output: 0,
-        pushed: [], askedQuestions: new Set(), answerIds: new Map(), resyncRequired: false, stopped: false,
+        pushed: [], pendingQuestions: new Map(), answerIds: new Map(), resyncRequired: false, stopped: false,
         ...(stamp ? { stamp } : {}), ...(userText !== undefined ? { userText } : {}), sawText: false
       })
     }
@@ -247,7 +247,7 @@ export class DaemonRunRuntime {
     // already follows: that is the same run, not a second one over the same items.
     const cursor = this.#cursorFor(runId) ?? (() => {
       const created: RunCursor = {
-        runId, lifecycle: null, output: 0, pushed: [], askedQuestions: new Set(), answerIds: new Map(),
+        runId, lifecycle: null, output: 0, pushed: [], pendingQuestions: new Map(), answerIds: new Map(),
         resyncRequired: false, stopped: false, sawText: false
       }
       this.#runs.set(runId, created)

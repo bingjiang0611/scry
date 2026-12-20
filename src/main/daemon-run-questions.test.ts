@@ -5,6 +5,7 @@ import { announceRun, runEvent, subscribedRun } from './daemon-run-subscription.
 import { DaemonRunRuntime } from './daemon-run-runtime'
 import { DaemonRunTransport } from './daemon-run-transport'
 import { TraceOutputBridge } from './trace-output'
+import { RunTraceRouter } from './run-trace-router'
 
 // B4-S0-2: a daemon run's questions reach the window under the id it focuses. The
 // daemon's broker names a pending question by its ledger run; the window holds the
@@ -75,6 +76,33 @@ describe('daemon run questions reach the window under the id it focuses', () => 
       expect(started).toMatchObject({ runId: CANONICAL, bound: true })
       expect(of('agent:userQuestion')).toEqual([{ ...QUESTION, runId: CANONICAL }])
       expect(subscription).toEqual([{ kind: 'open', runId: CANONICAL, questionId: QUESTION.questionId }])
+    } finally { runtime.dispose() }
+  })
+
+  it('includes pending questions when a run view opens after the notification, and clears them after answering', async () => {
+    const { runtime, of, answers, start, project } = fixture()
+    const router = new RunTraceRouter({
+      runs: { get: () => undefined }, canSend: () => true, send: () => undefined,
+      boundedLiveRun: run => run
+    })
+    router.attachRuns({ get: runId => {
+      const state = runtime.runView(runId)
+      return state ? { state } : undefined
+    } })
+    try {
+      await start(false)
+      expect(of('agent:questionAttention')).toEqual([{ runId: CANONICAL, pendingCount: 1, inputCount: 0, permissionCount: 1 }])
+      const first = router.subscribe({ runId: CANONICAL, subscriptionId: 'sub-late-question' })
+      expect(first).toMatchObject({ status: 'subscribed', run: { pendingQuestions: [{ ...QUESTION, runId: CANONICAL }] } })
+      if (first.status !== 'subscribed') throw new Error('expected a run subscription')
+      const shown = first.run.pendingQuestions![0]
+      await expect(runtime.answerQuestion({ runId: shown.runId, questionId: shown.questionId, behavior: 'cancelled' })).resolves.toBe(true)
+      expect(answers[0]).toMatchObject({ runId: RUN, response: { runId: RUN, questionId: QUESTION.questionId } })
+      await project([], true)
+      router.unsubscribe('sub-late-question')
+      expect(router.subscribe({ runId: CANONICAL, subscriptionId: 'sub-reopened' })).toMatchObject({
+        status: 'subscribed', run: { pendingQuestions: [] }
+      })
     } finally { runtime.dispose() }
   })
 

@@ -1,4 +1,5 @@
 import type { ActiveRun, TraceEvent } from '../shared/trace'
+import type { AgentQuestionRequest } from '../shared/runtime'
 import type { DesktopRemoteContext, DesktopTraceCursor } from '../shared/desktop-remote'
 import type { PerformanceTrace } from './performance-timing'
 import { refusedView } from './daemon-run-admission'
@@ -25,7 +26,7 @@ export interface RunCursor {
   // The item last delivered at each index: a text block the daemon rewrites as it
   // streams is an append of that item, not a rewrite of history.
   pushed: TraceEvent[]
-  askedQuestions: Set<string>
+  pendingQuestions: Map<string, AgentQuestionRequest>
   // The daemon dedupes an answer by its own id, so one is minted per question and
   // reused when the same answer is retried.
   answerIds: Map<string, string>
@@ -57,5 +58,6 @@ export function view(cursor: RunCursor): ActiveRun | null {
   // A run refused before the daemon registered it has no snapshot; its ledger failure is the view.
   if (!cursor.latest) return refusedView(cursor)
   const terminal = cursor.lifecycle === 'settled' || cursor.lifecycle === 'failed' || cursor.lifecycle === 'cancelled' || cursor.lifecycle === 'interrupted'
-  return terminal && !cursor.latest.done ? { ...cursor.latest, done: true } : cursor.latest
+  const done = terminal || cursor.latest.done
+  return { ...cursor.latest, done, pendingQuestions: done ? [] : [...cursor.pendingQuestions.values()] }
 }

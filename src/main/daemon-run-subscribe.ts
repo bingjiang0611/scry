@@ -50,7 +50,7 @@ function makeCursor(runId: string, init: {
     ...(init.userText !== undefined ? { userText: init.userText } : {}),
     output: 0,
     pushed: [],
-    askedQuestions: new Set(),
+    pendingQuestions: new Map(),
     answerIds: new Map(),
     resyncRequired: false,
     stopped: false,

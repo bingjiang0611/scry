@@ -89,21 +89,26 @@ describe('daemon trace read past the single-response limit', () => {
     }
   })
 
-  it('restores live run attachments the host stripped when images were requested', async () => {
+  it('restores a multi-chunk live image without hiding the run or its question', async () => {
     const f = desktopReaderFixture()
     roots.push(f.root)
     const runId = 'run-image-1'
-    const data = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('daemon-trace-image')])
+    const data = Buffer.alloc(3 * DESKTOP_HISTORY_CHUNK_BYTES + 13, 0x61)
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(data)
     const attachment = { kind: 'image' as const, mimeType: 'image/png' as const, name: 'shot.png', size: data.length, dataBase64: data.toString('base64') }
+    const question = { runId, questionId: 'q-1', providerId: 'codex' as const, questionKind: 'permission' as const, questions: [] }
     const run: ActiveRun = { runId, cwd: f.context.cwd, providerId: 'codex', externalSessionId: f.context.externalSessionId,
-      userText: 'look at this', items: [], done: false, attachments: [attachment] }
+      userText: 'look at this', items: [], done: false, attachments: [attachment], pendingQuestions: [question] }
     f.setRun(run)
     const { transport, calls } = daemonOver(f.read)
     const read = await transport.trace({ context: f.context, runId })
-    expect(read.kind).toBe('snapshot')
-    if (read.kind !== 'snapshot') return
+    expect(read).toMatchObject({ kind: 'snapshot', run: { runId, userText: run.userText, pendingQuestions: [question] } })
+    if (read.kind !== 'snapshot') throw new Error('expected a trace snapshot')
     expect(read.run?.attachments).toEqual([attachment])
-    expect(calls.some((call) => (call.request.query as Record<string, unknown>).kind === 'image')).toBe(true)
+    expect(calls.flatMap(({ request }) => {
+      const query = request.query as { kind: string; chunk?: { offset: number } }
+      return query.kind === 'image' ? [query.chunk?.offset ?? 0] : []
+    })).toEqual([0, DESKTOP_HISTORY_CHUNK_BYTES, 2 * DESKTOP_HISTORY_CHUNK_BYTES, 3 * DESKTOP_HISTORY_CHUNK_BYTES])
   })
 
   it('reads a chunked delta with the same cursor on every continuation', async () => {
