@@ -1,5 +1,4 @@
 import type { SessionMessageMode, ToolGroupId } from '../../../shared/session-messaging'
-import { SESSION_MESSAGING_LIMITS } from '../../../shared/session-messaging-limits'
 import type { ToolCallContext, ToolGroup, ToolResult } from '../tool-group'
 import { toolError, toolText } from './tool-result'
 import type {
@@ -269,8 +268,8 @@ export function createSessionToolGroup(deps: SessionGroupDeps): ToolGroup {
     access: 'write',
     tools: SESSION_TOOLS,
     limits: {
-      perRun: SESSION_MESSAGING_LIMITS.perCallerRun,
-      perMinute: SESSION_MESSAGING_LIMITS.perPairPerMinute,
+      perRun: 600,
+      perMinute: 120,
       maxConcurrent: 4,
       timeoutMs: 30_000
     },

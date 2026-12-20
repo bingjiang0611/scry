@@ -76,7 +76,11 @@ export class DaemonRunRuntime {
       onTerminalFinalized: () => this.#pruneTerminalCursors(),
       publishStopState: (state: AgentStopState) => this.#deps.runTraces?.publishStopState?.(state),
       settleRunTrace: (id) => this.#deps.runTraces?.settle(id), flushBridge: () => this.#bridge.flushAll(),
-      scheduleTraceRead: (id, opts) => this.#readTraceSerialized(id, opts), syncQuestions: (cursor, questions) => this.#publishQuestions(cursor, questions),
+      scheduleTraceRead: (id, opts) => this.#readTraceSerialized(id, opts),
+      syncQuestions: (cursor, questions) => {
+        cursor.questionProjection = [...questions]
+        this.#publishQuestions(cursor, questions)
+      },
       probeRunState: (id) => this.#deps.transport.runState(id)
     }
   }
@@ -92,11 +96,15 @@ export class DaemonRunRuntime {
 
   #readTraceSerialized(runId: string, options?: { terminal?: boolean }): Promise<void> {
     const previous = this.#locks.get(runId) ?? Promise.resolve()
-    const next = previous.then(() => readSubscribeTraceOnce({
-      cursor: this.#runs.get(runId), runId, disposed: this.#disposed, terminal: options?.terminal,
-      transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor),
-      flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
-    }))
+    const next = previous.then(() => {
+      const cursor = this.#runs.get(runId)
+      const projectionAtReadStart = cursor?.questionProjection
+      return readSubscribeTraceOnce({
+        cursor, runId, disposed: this.#disposed, terminal: options?.terminal,
+        transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor, projectionAtReadStart),
+        flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
+      })
+    })
     const settled = next.then(() => undefined, () => undefined)
     this.#locks.set(runId, settled)
     void settled.finally(() => { if (this.#locks.get(runId) === settled) this.#locks.delete(runId) })
@@ -303,9 +311,20 @@ export class DaemonRunRuntime {
     cursor.stamp.finish()
   }
 
-  #apply(read: Awaited<ReturnType<DaemonRunTransport['trace']>>, cursor: RunCursor): boolean {
+  #apply(
+    read: Awaited<ReturnType<DaemonRunTransport['trace']>>,
+    cursor: RunCursor,
+    projectionAtReadStart: RunCursor['questionProjection']
+  ): boolean {
+    const projection = cursor.questionProjection
+    // A subscription update during this read can be newer than the captured trace.
+    // An earlier projection only fills in for a first trace without a question list.
+    const questions = projection !== projectionAtReadStart
+      ? projection
+      : read.run?.pendingQuestions ?? (cursor.latest ? undefined : projection)
     if (read.run?.conversationId) cursor.scopedDelivery = true
     if (read.kind === 'snapshot' && read.run) cursor.latest = read.run
+    if (read.run && !read.run.done && questions) this.#publishQuestions(cursor, questions)
     const plan = planDelivery(cursor.pushed, read)
     for (const event of plan.events) this.#delivered(cursor, event)
     cursor.pushed = plan.pushed
@@ -321,8 +340,8 @@ export class DaemonRunRuntime {
     return plan.events.length > 0
   }
 
-  #publishQuestions(cursor: RunCursor, projected: AgentQuestionRequest[]): Promise<void> {
-    return publishQuestions(cursor, projected, {
+  #publishQuestions(cursor: RunCursor, projected: AgentQuestionRequest[]): void {
+    publishQuestions(cursor, projected, {
       send: this.#deps.send, ...(this.#deps.runTraces ? { subscription: this.#deps.runTraces } : {})
     })
   }

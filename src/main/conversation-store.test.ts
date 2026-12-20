@@ -7,7 +7,8 @@ import * as io from '../shared/turn-capture/io'
 import { ADMISSION_DEADLINE_MS } from './context-admission'
 import { ConversationStore, decodeConversation, type BeginConversationTurn } from './conversation-store'
 import { upsertTraceArchiveTurn } from './transcript-archive'
-import { planConversationContinuation, type Conversation, type ConversationItemRef, type ConversationTarget } from '../shared/conversation'
+import { markConversationTurnsDiscarded } from './conversation-turn-discard'
+import { conversationCoverage, planConversationContinuation, type Conversation, type ConversationItemRef, type ConversationTarget } from '../shared/conversation'
 
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex')
 const item = (runId: string, itemId: string, body = itemId): ConversationItemRef => ({
@@ -70,6 +71,15 @@ function file(id = initial.id): string {
 }
 
 describe('unified conversation identity and durable coverage', () => {
+  it('keeps discarded turns on disk but excludes them from cross-Provider handoff and native coverage', async () => {
+    await store.begin(initial.id, request(initial, claude, 'discard-me'))
+    await accepted(initial, 'discard-me', 'native-a')
+    await markConversationTurnsDiscarded(store, { id: initial.id, runIds: new Set(['discard-me']), at: 0 })
+    const reloaded = (await new ConversationStore(store.userData).read(initial.id))!
+    expect(reloaded.turns.map(turn => turn.discardedAt)).toEqual([undefined, 0])
+    expect(planConversationContinuation(reloaded, codex)).toEqual({ kind: 'fresh', missingItems: a1 })
+    expect(conversationCoverage(reloaded, reloaded.bindings[0].id)).toEqual(a1)
+  })
   it('starts an empty app conversation without inventing a native identity, and freezes adoption input', async () => {
     const empty = await store.create(cwd)
     expect(empty.bindings).toEqual([])

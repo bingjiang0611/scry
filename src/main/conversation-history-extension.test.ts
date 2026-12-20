@@ -41,6 +41,9 @@ it('keeps the owned Pi reader off the environment proxy, rechecks active tools, 
         import extension from ${JSON.stringify(resolve('resources/scry-history/pi-history-reader.mjs'))}
         import { createHash } from 'node:crypto'
         const commands = new Map(), tools = new Map(), notices = []
+        const budgets = []
+        const timeout = AbortSignal.timeout
+        AbortSignal.timeout = ms => { budgets.push(ms); return timeout(ms) }
         let active = true
         const host = { registerCommand: (name, command) => commands.set(name, command),
           registerTool: tool => tools.set(tool.name, tool),
@@ -72,7 +75,7 @@ it('keeps the owned Pi reader off the environment proxy, rechecks active tools, 
         await check('', { ui: { notify() {} } })
         const capability = tools.get('scry_capabilities')
         const response = await capability?.execute('cap', {})
-        console.log(JSON.stringify({ notices, pages, hash: createHash('sha256').update(text).digest('hex'), inactiveError, abortError,
+        console.log(JSON.stringify({ notices, pages, hash: createHash('sha256').update(text).digest('hex'), inactiveError, abortError, budgets,
           authorityRemoved, legacyTools, sessionTools: [...tools.keys()], response: response?.content[0]?.text,
           sessionAuthorityRemoved: !process.env.SCRY_MCP_TOKEN && !process.env.SCRY_MCP_URL }))
       `, resolveDir: process.cwd(), loader: 'js' },
@@ -86,6 +89,7 @@ it('keeps the owned Pi reader off the environment proxy, rechecks active tools, 
       timeout: 10_000, maxBuffer: 64 * 1024
     })
     const result = JSON.parse(stdout)
+    expect(Array.from(new Set(result.budgets))).toEqual([35_000])
     expect(result).toMatchObject({
       hash: contentHash, notices: Array(2).fill(`scry_history_ready:${reader.connection.snapshotId}`),
       inactiveError: 'Scry history reader is not active', abortError: 'AbortError', authorityRemoved: true

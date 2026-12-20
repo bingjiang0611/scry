@@ -26,7 +26,7 @@ export default async function (pi) {
   const agent = new Agent({ proxyEnv: {} })
   let sequence = 0
   async function call(method, params, signal) {
-    const timeout = AbortSignal.timeout(10000)
+    const timeout = AbortSignal.timeout(35000)
     const response = await new Promise((resolve, reject) => {
       const outgoing = request(endpoint, {
         method: 'POST', agent,

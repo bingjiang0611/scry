@@ -3,6 +3,7 @@ import type { EventSink } from '../../host-runtime/orchestration/event-sink'
 import type { SubscribeHub } from '../../host-runtime/orchestration/subscribe-hub'
 import type { AgentPermissionMode, AgentSteerResult } from '../../shared/runtime'
 import { messageHistory } from '../message-approval'
+import { workspaceKeyForCwd } from '../workspace-key'
 import { sendSessionMessage } from '../session-messaging'
 import { createCapabilitiesToolGroup } from './groups/capabilities'
 import { createSessionToolGroup } from './groups/session'
@@ -14,6 +15,7 @@ import type { AgentCallerIdentity } from '../../shared/session-messaging'
 import { SESSION_MESSAGING_LIMITS } from '../../shared/session-messaging-limits'
 import { deliveryGateReads } from '../../host-runtime/orchestration/session-messaging-gate'
 import { stopRunWithSink } from '../../host-runtime/orchestration/authority-commands'
+import type { AgentCommandIdentity } from '../../host-runtime/orchestration/types'
 import { isTerminalRunLifecycle } from '../../host-runtime/orchestration/run-transitions'
 
 /**
@@ -138,6 +140,14 @@ function interruptWithRunControl(
   const { sink } = authority
   const target = sink.getSession(input.sessionKey)
   if (!target) return { status: 'rejected', code: 'session_not_found', message: '目标会话不存在' }
+  const callerSession = sink.getSession(input.caller.sessionKey)
+  const callerRun = callerSession?.activeRunId ? sink.getRun(callerSession.activeRunId) : undefined
+  const workspaceKey = workspaceKeyForCwd(callerSession?.cwd ?? null)
+  if (!callerRun || callerRun.sessionKey !== input.caller.sessionKey ||
+      (callerRun.runId !== input.caller.runId && callerRun.appRunId !== input.caller.runId) ||
+      isTerminalRunLifecycle(callerRun.lifecycle) || !workspaceKey || workspaceKey !== workspaceKeyForCwd(target.cwd)) {
+    return { status: 'rejected', code: 'target_not_allowed', message: '无法确认发起运行或目标工作区' }
+  }
   // The same pair gate as a send: a session that may not message the target may not stop it either.
   const grant = deliveryGateReads(sink.handle).findActiveGrant(input.caller.sessionKey, input.sessionKey)
   if (!grant || grant.revokedAt !== null) {
@@ -155,16 +165,24 @@ function interruptWithRunControl(
     return { status: 'accepted', result: { runId: null, status: 'no_active_run', seq: authority.subscribeHub.commitSeq } }
   }
   const owned = candidates.filter(
-    (row) => row.sessionKey === input.sessionKey && startsChainThatReaches(sink, row.runId, input.caller.runId)
+    (row) => row.sessionKey === input.sessionKey && startsChainThatReaches(sink, row.runId, callerRun.runId)
   )
   if (owned.length === 0) {
     const named = candidates.map((row) => row.runId).join(', ')
     return { status: 'rejected', code: 'target_not_allowed', message: `运行 ${named} 不是这次调用发起的那条链，未停止` }
   }
+  const agent = {
+    sessionKey: input.caller.sessionKey,
+    providerSessionKey: input.caller.providerSessionKey,
+    runId: callerRun.runId,
+    hop: callerRun.hop ?? 0,
+    grantId: grant.grantId,
+    permissionMode: callerRun.permissionMode ?? 'default',
+    workspaceKey
+  } satisfies AgentCommandIdentity
   const cancelledRunIds: string[] = []
+  let interruptedLive = false
   for (const row of owned) {
-    // A ledger write alone does not stop anything: the Provider turn ends only through the live
-    // registry, so a run that never aborts must not be reported as interrupted.
     let aborted = false
     const stopped = stopRunWithSink({
       sink,
@@ -173,6 +191,7 @@ function interruptWithRunControl(
       input: {
         // An agent actor on this host writes under the local grant, exactly like a user stop.
         grantScope: 'local',
+        agent,
         runId: row.runId,
         ...(input.reason ? { reason: input.reason } : {}),
         abortLive: () => {
@@ -181,7 +200,10 @@ function interruptWithRunControl(
         }
       }
     })
-    if (stopped.status !== 'not_running' && aborted) cancelledRunIds.push(row.runId)
+    if (aborted) interruptedLive = true
+    const cancelled = row.lifecycle === 'queued' && stopped.status === 'requested' &&
+      !sink.isWriteIndeterminate() && sink.getRun(row.runId)?.lifecycle === 'cancelled'
+    if (aborted || cancelled) cancelledRunIds.push(row.runId)
   }
   if (cancelledRunIds.length === 0) {
     return {
@@ -194,7 +216,7 @@ function interruptWithRunControl(
     status: 'accepted',
     result: {
       runId: cancelledRunIds[0]!,
-      status: 'interrupt_requested',
+      status: interruptedLive ? 'interrupt_requested' : 'cancelled',
       seq: authority.subscribeHub.commitSeq,
       ...(input.scope === 'session' ? { cancelledRunIds } : {})
     }

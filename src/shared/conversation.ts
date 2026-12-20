@@ -227,9 +227,10 @@ export const sideChatSnapshotRunId = (snapshotId: string, index: number): string
   `side-chat:${snapshotId}:${index}`
 
 export function projectedTurns(conversation: Pick<Conversation, 'turns' | 'steerProjections'>): ConversationTurn[] {
-  if (!conversation.steerProjections?.length) return conversation.turns
+  const turns = visibleConversationTurns(conversation)
+  if (!conversation.steerProjections?.length) return turns
   const byRun = new Map(conversation.steerProjections.map(items => [items[0].runId, items]))
-  return conversation.turns.map(turn => {
+  return turns.map(turn => {
     const items = byRun.get(turn.runId)
     return items ? { ...turn, items } : turn
   })
@@ -280,11 +281,13 @@ export function sameConversationTarget(a: ConversationTarget, b: ConversationTar
 
 export function conversationCoverage(conversation: Pick<Conversation, 'turns' | 'fork' | 'steerProjections'>, bindingId: string): ConversationItemRef[] {
   const covered = new Map<string, ConversationItemRef>()
+  const discarded = new Set(conversation.turns.filter(turn => turn.discardedAt !== undefined).map(turn => turn.runId))
   const projections = new Map(conversation.steerProjections?.map(refs => [refs[0].runId, refs]))
   const originals = new Map(conversation.turns.filter(turn => projections.has(turn.runId)).map(turn => [turn.runId, turn.items]))
   const native = (items: ConversationItemRef[]) => {
     const keys = projections.size ? new Set(items.map(conversationItemKey)) : undefined
     for (const item of items) {
+      if (discarded.has(item.runId)) continue
       const projected = projections.get(item.runId)
       const original = originals.get(item.runId)
       if (projected && original?.every(ref => keys?.has(conversationItemKey(ref)))) {
@@ -296,10 +299,12 @@ export function conversationCoverage(conversation: Pick<Conversation, 'turns' | 
     native(conversation.fork.inheritedItems)
   }
   for (const turn of conversation.turns) {
-    if (turn.bindingId !== bindingId) continue
+    if (turn.discardedAt !== undefined || turn.bindingId !== bindingId) continue
     if (turn.origin === 'imported') native(turn.nativeItems)
     else if (turn.delivery.status === 'accepted') {
-      for (const item of turn.importedItems) covered.set(conversationItemKey(item), item)
+      for (const item of turn.importedItems) {
+        if (!discarded.has(item.runId)) covered.set(conversationItemKey(item), item)
+      }
       native(turn.delivery.nativeItems)
     }
   }
@@ -315,7 +320,8 @@ export function planConversationContinuation(
 ): ConversationContinuation {
   if (conversation.deletion) return { kind: 'blocked', reason: '统一对话正在删除或已删除，不能恢复执行' }
   if (conversation.fork && conversation.fork.status !== 'accepted') return { kind: 'blocked', reason: conversation.fork.reason ?? '原生分支尚未确认，不能发送或重试创建' }
-  const unsettled = conversation.turns.find((turn) => turn.origin === 'dispatch' &&
+  const turns = visibleConversationTurns(conversation)
+  const unsettled = turns.find((turn) => turn.origin === 'dispatch' &&
     (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown'))
   if (unsettled) return {
     kind: 'blocked', runId: unsettled.runId,
@@ -327,12 +333,12 @@ export function planConversationContinuation(
       candidate.nativeSessionId !== undefined && candidate.retiredReason === undefined &&
       sameConversationTarget(candidate, target))
   const covered = new Set(binding ? conversationCoverage(conversation, binding.id).map(conversationItemKey) : [])
-  const omittedRuns = new Set(binding ? conversation.turns.flatMap(turn =>
+  const omittedRuns = new Set(binding ? turns.flatMap(turn =>
     turn.bindingId === binding.id && turn.origin === 'dispatch' && turn.delivery.status === 'accepted'
       ? turn.omittedItems.map(item => item.runId) : []) : [])
   const scoped = syncedThroughOrdinal === null || syncedThroughOrdinal === undefined
     ? conversation
-    : { ...conversation, turns: conversation.turns.filter(turn => turn.ordinal > syncedThroughOrdinal || omittedRuns.has(turn.runId)) }
+    : { ...conversation, turns: turns.filter(turn => turn.ordinal > syncedThroughOrdinal || omittedRuns.has(turn.runId)) }
   const missingItems = conversationContextItems(scoped, snapshotRefs)
     .filter((item) => !covered.has(conversationItemKey(item)))
   return binding?.nativeSessionId !== undefined

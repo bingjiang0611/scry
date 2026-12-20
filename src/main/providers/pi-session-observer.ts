@@ -685,6 +685,7 @@ export class PiSessionObserver {
   dispose(at = this.#now()): void {
     if (this.#disposed) return
     this.#disposed = true
+    this.clearTrackedWork()
     this.tasks.lose(at)
     this.#widgets.clear()
     this.#statuses.clear()

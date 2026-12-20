@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, open, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +16,10 @@ import {
 } from './workspace-files'
 import { HomeFileAccess } from './home-file-access'
 
+vi.mock('node:fs/promises', { spy: true })
+
 const roots: string[] = []
+const fullReadLimit = 4 * 1024 * 1024
 
 async function fixture(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'scry-workspace-files-'))
@@ -126,6 +129,71 @@ describe('workspace files', () => {
 
     await writeFile(join(root, 'large.txt'), updated + 'changed')
     await expect(readWorkspaceFilePage({ cwd: root, path: 'large.txt', offset: 0, snapshot })).rejects.toThrow('文件已变化')
+  })
+
+  it.each([['text', 0x61], ['binary', 0]])('rejects oversized %s before reading file contents', async (_type, byte) => {
+    const root = await fixture()
+    const path = 'oversized.txt'
+    await writeFile(join(root, path), Buffer.alloc(fullReadLimit + 1, byte))
+    const read = vi.fn()
+    const readAll = vi.mocked(readFile).mockClear()
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    vi.mocked(open).mockImplementationOnce(async (...args) => {
+      const handle = await actual.open(...args)
+      vi.spyOn(handle, 'read').mockImplementation(read)
+      vi.spyOn(handle, 'readFile').mockImplementation(read)
+      return handle
+    })
+    try {
+      await expect(readWorkspaceFile({ cwd: root, path })).rejects.toThrow(/SCRY_FILE_PREVIEW_UNSUPPORTED:.*分页只读视图.*外部/)
+      expect(readAll).not.toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
+    } finally {
+      vi.mocked(open).mockReset()
+    }
+    if (byte !== 0) {
+      const page = await readWorkspaceFilePage({ cwd: root, path, limit: 16 })
+      expect(page).toMatchObject({ hasMore: true, totalBytes: fullReadLimit + 1 })
+      expect(page.nextOffset).toBeGreaterThan(0)
+      expect(page.content).toBe('a'.repeat(page.nextOffset))
+    }
+  })
+
+  it('rejects a large binary file after reading at most an 8 KiB probe', async () => {
+    const root = await fixture()
+    const path = 'binary.dat'
+    await writeFile(join(root, path), Buffer.alloc(fullReadLimit))
+    const readAll = vi.mocked(readFile).mockClear()
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    let bytesRead = 0
+    vi.mocked(open).mockImplementationOnce(async (...args) => {
+      const handle = await actual.open(...args)
+      const read = handle.read.bind(handle)
+      vi.spyOn(handle, 'read').mockImplementation(async (...readArgs) => {
+        const result = await read(...readArgs)
+        bytesRead += result.bytesRead
+        return result
+      })
+      vi.spyOn(handle, 'readFile').mockRejectedValue(new Error('unexpected full file read'))
+      return handle
+    })
+    try {
+      await expect(readWorkspaceFile({ cwd: root, path })).rejects.toThrow('二进制')
+      expect(readAll).not.toHaveBeenCalled()
+      expect(bytesRead).toBeGreaterThan(0)
+      expect(bytesRead).toBeLessThanOrEqual(8 * 1024)
+    } finally {
+      vi.mocked(open).mockReset()
+    }
+  })
+
+  it('refuses an oversized edit without changing the original file', async () => {
+    const root = await fixture()
+    const path = 'README.md'
+    const original = await readWorkspaceFile({ cwd: root, path })
+    await expect(writeWorkspaceFile({ cwd: root, path, expectedRevision: original.revision, content: '汉'.repeat(Math.ceil((fullReadLimit + 1) / 3)) }))
+      .rejects.toThrow('文件太大')
+    expect(await readFile(join(root, path), 'utf8')).toBe(original.content)
   })
 
   it('拒绝二进制和无效 UTF-8，避免保存时破坏原始字节', async () => {

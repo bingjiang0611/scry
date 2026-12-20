@@ -10,18 +10,19 @@ import type { RecordTurnArgs } from './db-types'
 import { gatewayAccountLabel } from './db-billing-state'
 
 export function recordTurn(args: RecordTurnArgs, options: { queueOnFailure?: boolean } = {}): boolean {
+  const ts = args.recordedAtMs ?? Date.now()
+  const gatewayLabel = args.gatewayAccountLabel === undefined ? gatewayAccountLabel(billingEnvProvider()) : args.gatewayAccountLabel
+  const queue = () => queueTurnForDatabase({ ...args, recordedAtMs: ts, gatewayAccountLabel: gatewayLabel })
   if (!db) {
-    if (options.queueOnFailure !== false) queueTurnForDatabase(args)
+    if (options.queueOnFailure !== false) queue()
     return false
   }
   try {
-    const ts = Date.now()
     const cwd = args.cwd ?? ''
     const internalSessionId = args.sessionId && args.providerId
       ? scrySessionId(args.providerId, cwd, args.sessionId)
       : undefined
     const rows = spanRowsFromItems({ runId: args.runId, sessionId: internalSessionId, cwd, items: args.items, nowMs: ts })
-    const gatewayLabel = gatewayAccountLabel(billingEnvProvider())
     const priceVersions = db.prepare(
       `SELECT id, provider, model, currency,
               input_per_million inputPerMillion, output_per_million outputPerMillion,
@@ -85,7 +86,7 @@ export function recordTurn(args: RecordTurnArgs, options: { queueOnFailure?: boo
   } catch (e) {
     console.warn('[scry] recordTurn 失败:', (e as Error)?.message)
     if (options.queueOnFailure !== false) {
-      try { queueTurnForDatabase(args) } catch (queueError) {
+      try { queue() } catch (queueError) {
         console.error('[scry] database turn outbox write failed:', (queueError as Error)?.message)
       }
     }

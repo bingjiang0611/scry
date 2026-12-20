@@ -18,6 +18,7 @@ import {
   mergeActiveRun,
   mergeRecoveredRun,
   prependOlderSessionTurns,
+  questionDeltaRunId,
   removePendingQuestion,
   replayPendingQuestionDeltas,
   replayRunLifecycleDeltas,
@@ -33,6 +34,7 @@ import {
   type OlderSessionPage,
   type RunLifecycleDelta,
   type PendingQuestionDelta,
+  type PendingStartEvents,
   type SessionHistoryWindow,
   type StopStateMap,
   type TraceLiveHealth
@@ -59,7 +61,7 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
   const focusLifecycleDeltasRef = useRef<{ runId: string; deltas: RunLifecycleDelta[] } | null>(null)
   const focusTraceDeltasRef = useRef<{ runId: string; events: TraceEvent[] } | null>(null)
   const focusQuestionDeltasRef = useRef<{ runId: string; deltas: PendingQuestionDelta[] } | null>(null)
-  const pendingStartLifecycleRef = useRef<RunLifecycleDelta[] | null>(null)
+  const pendingStartRef = useRef<PendingStartEvents | null>(null)
   const traceBuf = useRef<TraceEvent[]>([])
   const pendingTraceReceipts = useRef<TraceBatchReceipt[]>([])
   const committedTraceReceipts = useRef<TraceBatchReceipt[]>([])
@@ -85,6 +87,18 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
   const { stopRequest, stopRun } = useRunStopRequest(currentRunId)
   const busy = useMemo(() => sessionBusy(turns, { restoring, running }), [restoring, running, turns])
 
+  const commitTraceReceipts = useCallback((receipts: TraceBatchReceipt[]): void => {
+    if (receipts.length === 0) return
+    committedTraceReceipts.current.push(...receipts)
+    setTraceCommitVersion((value) => value + 1)
+  }, [])
+
+  const discardPendingStart = useCallback((): void => {
+    const pending = pendingStartRef.current
+    pendingStartRef.current = null
+    for (const receipt of pending?.receipts ?? []) void window.scry.traceAck?.(receipt).catch(() => {})
+  }, [])
+
   const flushTrace = useCallback((): void => {
     if (rafId.current != null) cancelAnimationFrame(rafId.current)
     if (flushTimeoutId.current != null) window.clearTimeout(flushTimeoutId.current)
@@ -96,9 +110,8 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
     traceBuf.current = []
     pendingTraceReceipts.current = []
     if (buf.length > 0) setTurns((prev) => applyTraceBatch(prev, buf, clearedRuns.current))
-    committedTraceReceipts.current.push(...receipts)
-    setTraceCommitVersion((value) => value + 1)
-  }, [])
+    commitTraceReceipts(receipts)
+  }, [commitTraceReceipts])
 
   useCommitEffect(() => {
     const receipts = committedTraceReceipts.current
@@ -126,6 +139,7 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
   }, [])
 
   const clearTurns = useCallback((_options: { preserveRunning?: boolean } = {}): void => {
+    discardPendingStart()
     flushTrace()
     cachedDisplayRef.current = false
     cachedHistoryRef.current = null
@@ -141,7 +155,7 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
     historyWindowRef.current = null
     setHistoryWindow(null)
     setRunning(false)
-  }, [flushTrace])
+  }, [discardPendingStart, flushTrace])
 
   const prependOlderTurns = useCallback((sessionId: string, page: OlderSessionPage | null): boolean => {
     if (!page) return false
@@ -165,12 +179,13 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
         source?: 'cache' | 'authoritative'
       } = {}
     ): void => {
+      flushTrace()
       const cached = options.source === 'cache'
-      if (cached || options.page?.projection) flushTrace()
       cachedDisplayRef.current = cached
       cachedHistoryRef.current = cached ? { sessionId, page: options.page } : null
       const run = cached ? null : options.page?.projection ? options.page.projection.activeRun : options.activeRun
       const activeRun = run && !run.done ? run : null
+      if (!activeRun) discardPendingStart()
       resyncGeneration.current++
       focusedRunIdRef.current = activeRun?.runId ?? null
       if (activeRun) clearedRuns.current.delete(activeRun.runId)
@@ -212,7 +227,7 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
         focusQuestionDeltasRef.current = null
       }
     },
-    [flushTrace]
+    [discardPendingStart, flushTrace]
   )
 
   const confirmCachedSession = useCallback((sessionId: string, page: OlderSessionPage): boolean => {
@@ -228,7 +243,8 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
 
   const { send, adoptStartedRun } = useAgentStart({
     cachedDisplayRef, cachedHistoryRef, resyncGeneration, focusedRunIdRef,
-    pendingStartLifecycleRef, pendingStartSequenceRef, focusLifecycleDeltasRef, focusQuestionDeltasRef,
+    pendingStartRef, discardPendingStart, commitTraceReceipts, pendingStartSequenceRef,
+    focusLifecycleDeltasRef, focusQuestionDeltasRef, focusTraceDeltasRef,
     clearedRuns, prepareRunFocus, setRunning, setTurns, setPendingQuestions, setStopStates
   })
 
@@ -249,13 +265,16 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
     const lifecycleDeltas: RunLifecycleDelta[] = []
     const receiveQuestionDelta = (delta: PendingQuestionDelta): void => {
       if (cachedDisplayRef.current) return
-      const runId = delta.kind === 'open' ? delta.request.runId : delta.event.runId
+      const runId = questionDeltaRunId(delta)
+      if (pendingStartRef.current) {
+        pendingStartRef.current.questions.push(delta)
+        return
+      }
       if (clearedRuns.current.has(runId)) return
-      if (hydratingQuestions) {
+      if (hydratingQuestions && initialFocusGeneration === resyncGeneration.current) {
         questionDeltas.push(delta)
         return
       }
-      if (focusedRunIdRef.current == null) focusedRunIdRef.current = runId
       if (focusedRunIdRef.current !== runId) return
       if (focusQuestionDeltasRef.current?.runId === runId) {
         focusQuestionDeltasRef.current.deltas.push(delta)
@@ -265,13 +284,12 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
     const receiveLifecycleDelta = (delta: RunLifecycleDelta): void => {
       if (cachedDisplayRef.current) return
       const runId = delta.event.runId
-      if (hydratingLifecycle) lifecycleDeltas.push(delta)
-      if (pendingStartLifecycleRef.current) pendingStartLifecycleRef.current.push(delta)
+      if (hydratingLifecycle && initialFocusGeneration === resyncGeneration.current) lifecycleDeltas.push(delta)
+      pendingStartRef.current?.lifecycle.push(delta)
       if (focusLifecycleDeltasRef.current?.runId === runId) {
         focusLifecycleDeltasRef.current.deltas.push(delta)
       }
       if (clearedRuns.current.has(runId)) return
-      if (focusedRunIdRef.current == null) focusedRunIdRef.current = runId
       const focused = focusedRunIdRef.current === runId
       if (!focused && !turnsRef.current.some((turn) => turn.runId === runId)) return
       setTurns((prev) => replayRunLifecycleDeltas(prev, [delta]))
@@ -282,10 +300,17 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
     }
 
     const offTrace = window.scry.onTrace((events, receipt) => {
+      const pending = pendingStartRef.current
+      if (pending && events.length > 0) {
+        // Until the start receipt names the run, no broadcast can prove it belongs to this view.
+        // Hold the credits too, so early trace stays under the bridge's backpressure.
+        for (const event of events) pending.trace.push(event)
+        if (receipt) pending.receipts.push(receipt)
+        return
+      }
       let accepted = 0
       for (const event of events) {
         if (cachedDisplayRef.current || clearedRuns.current.has(event.runId)) continue
-        if (focusedRunIdRef.current == null) focusedRunIdRef.current = event.runId
         if (focusedRunIdRef.current !== event.runId) continue
         if (focusTraceDeltasRef.current?.runId === event.runId) focusTraceDeltasRef.current.events.push(event)
         traceBuf.current.push(event)
@@ -313,13 +338,13 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
       typeof window.scry.onTraceHealth === 'function'
         ? window.scry.onTraceHealth((state) => {
             setTraceHealth(traceLiveHealthOf(state))
-            if (!state.resyncRequired || cachedDisplayRef.current) return
-            const generation = ++resyncGeneration.current
+            if (!state.resyncRequired || cachedDisplayRef.current || focusedRunIdRef.current === null) return
+            const generation = resyncGeneration.current
             void resynchronizeLiveTrace(
               rendererTraceResyncBridge(),
               (run) => setTurns((prev) => mergeRecoveredRun(prev, run)),
               (runId) => generation !== resyncGeneration.current || clearedRuns.current.has(runId) ||
-                (focusedRunIdRef.current !== null && focusedRunIdRef.current !== runId)
+                focusedRunIdRef.current !== runId
             )
           })
         : () => {}
@@ -354,9 +379,7 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
         const runId = hydratedRun?.runId
         const currentLifecycle = runId ? lifecycleDeltas.filter((delta) => delta.event.runId === runId) : []
         const currentQuestions = runId
-          ? questionDeltas.filter((delta) =>
-              (delta.kind === 'open' ? delta.request.runId : delta.event.runId) === runId
-            )
+          ? questionDeltas.filter((delta) => questionDeltaRunId(delta) === runId)
           : []
         if (currentLifecycle.length > 0) {
           setTurns((prev) => replayRunLifecycleDeltas(prev, currentLifecycle))
@@ -392,6 +415,7 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
 
     return () => {
       resyncGeneration.current++
+      discardPendingStart()
       offTrace()
       offStopState()
       offTraceHealth()
@@ -402,7 +426,7 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
       if (rafId.current != null) cancelAnimationFrame(rafId.current)
       if (flushTimeoutId.current != null) window.clearTimeout(flushTimeoutId.current)
     }
-  }, [flushTrace])
+  }, [discardPendingStart, flushTrace])
 
   return {
     turns,

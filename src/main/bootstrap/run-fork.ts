@@ -199,10 +199,11 @@ export function createForkOperations({
         }
         verifyForkArchiveBoundary(archive, request)
         const codexHookTrust = providerId === 'codex' ? await resolveCodexHookTrust(cwd, providerRegistry) : []
+        const openCodePluginTrust = providerId === 'opencode' ? await resolveOpenCodePluginTrust(cwd) : undefined
         const mcpSnapshot = providerId === 'pi' ? null : await ensureMcpExecutionAuthorized({ providerId, cwd }, 'run')
         const result = await adapter.forkSession!.fork({
           ...request, expectedContinuationKey: binding.continuationKey,
-          beforeFork, codexHookTrust, mcpExecution: authorizedMcpExecution(mcpSnapshot)
+          beforeFork, codexHookTrust, openCodePluginTrust, mcpExecution: authorizedMcpExecution(mcpSnapshot)
         })
         if (!result.externalSessionId) throw new Error('Provider 未返回原生分支身份')
         recordSessionLineage?.({

@@ -170,7 +170,7 @@ export async function startRun(
         }
       })
       const provisionalScope = sessionScope(resume ?? runId)
-      const orchestration = await orchestrationFor({
+      const orchestration = providerId === 'claude' ? undefined : await orchestrationFor({
         ...provisionalScope,
         providerId,
         projectionKeys,
