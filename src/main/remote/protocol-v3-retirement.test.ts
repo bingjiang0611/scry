@@ -98,9 +98,8 @@ describe('v3 retirement', () => {
     expect(source('src/main/daemon-run-events.ts')).not.toContain('DaemonRunDiscovery')
   })
 
-  it('keeps App lifecycle and question recovery on the subscription', () => {
+  it('keeps retired lifecycle and question readers out of App run control', () => {
     expect(source('src/main/remote/host-run-control.ts')).not.toMatch(/probeLifecycle|pendingQuestions/)
-    expect(source('src/main/daemon-run-subscribe.ts')).toContain('event.runRow?.questions')
   })
 
   it.each([

@@ -27,6 +27,8 @@ export interface RunCursor {
   // streams is an append of that item, not a rewrite of history.
   pushed: TraceEvent[]
   pendingQuestions: Map<string, AgentQuestionRequest>
+  // A new array marks each subscription update (even an empty one) for in-flight trace reads.
+  questionProjection?: AgentQuestionRequest[]
   // The daemon dedupes an answer by its own id, so one is minted per question and
   // reused when the same answer is retried.
   answerIds: Map<string, string>
