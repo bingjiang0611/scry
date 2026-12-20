@@ -60,6 +60,8 @@ function dependsOf(text) {
 }
 
 const { entries, pkgInfo, install } = archive
+const leakedDevCli = entries.find(path => /(?:^|\/)(?:scry-dev|scripts\/dev-cli)(?:\/|$)/.test(path))
+assert.equal(leakedDevCli, undefined, `package contains development CLI: ${leakedDevCli}`)
 const meta = parsePkgInfo(pkgInfo)
 const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const depends = dependsOf(pkgInfo)

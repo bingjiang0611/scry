@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -83,12 +83,40 @@ describe('canonical agent instructions', () => {
     }
   })
 
-  it('keeps all relative links and anchors valid across AGENTS.md and core docs/agent guides', () => {
+  it('keeps the repository launcher and npm dev CLI entrypoints wired', () => {
+    const launcher = resolve(root, 'bin/scry-dev')
+    expect(lstatSync(launcher).isFile()).toBe(true)
+    expect(() => accessSync(launcher, constants.X_OK)).not.toThrow()
+    expect(readFileSync(launcher, 'utf8')).toContain('scripts/dev-cli/index.mjs')
+    expect(lstatSync(resolve(root, 'scripts/dev-cli/index.mjs')).isFile()).toBe(true)
+    const { scripts } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+    expect(scripts.devctl).toBe('node scripts/dev-cli/index.mjs')
+    expect(scripts['typecheck:dev-cli']).toMatch(/\S/)
+  })
+
+  const cliDocs = ['.agents/AGENTS.md', '.agents/skills/verify-scry/SKILL.md', 'docs/agent/acceptance-and-handoff.md']
+  const commandTable = resolve(root, 'scripts/dev-cli/commands.mjs')
+
+  if (existsSync(commandTable)) {
+    it('keeps documented dev CLI names in the Wave 2 command table', () => {
+      const declarations = readFileSync(commandTable, 'utf8')
+      for (const doc of cliDocs) {
+        const markdown = readFileSync(resolve(root, doc), 'utf8')
+        for (const [, top, sub] of markdown.matchAll(/`\.\/bin\/scry-dev ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/g)) {
+          for (const name of [top, sub].filter(Boolean)) {
+            expect(declarations, `${doc}: ${name}`).toMatch(new RegExp(`\\b${name}\\b`))
+          }
+        }
+      }
+    })
+  }
+
+  it('keeps relative links and anchors valid across agent instructions, verify-scry and core guides', () => {
     const guides = readdirSync(resolve(root, 'docs/agent'))
       .filter(name => name.endsWith('.md') && !name.startsWith('source-comment-audit'))
       .sort()
       .map(name => resolve(root, 'docs/agent', name))
-    const files = [resolve(root, '.agents/AGENTS.md'), ...guides]
+    const files = [resolve(root, '.agents/AGENTS.md'), resolve(root, '.agents/skills/verify-scry/SKILL.md'), ...guides]
     const cache = new Map<string, Set<string>>()
     const anchorsFor = (file: string) => {
       let anchors = cache.get(file)

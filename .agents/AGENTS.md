@@ -36,7 +36,7 @@ Scry **不是安全沙箱**：它做授权、指纹校验、观测与治理，�
 | 领域边界与代码风格 | [检查清单](../docs/agent/change-checklists.md)（按受影响领域展开；代码风格见 [代码合同](../docs/agent/change-checklists.md#代码合同)） |
 | 编排、daemon、内置 MCP、会话间消息 | [架构 · daemon、编排与内置 MCP](../docs/agent/architecture.md#daemon编排与内置-mcp)、[对应检查清单](../docs/agent/change-checklists.md#编排--daemon--内置-mcp-改动) |
 | 领域概念与命名 | [GLOSSARY.md](../GLOSSARY.md)（冲突先说明差异，确认后同变更更新） |
-| 验证范围、本机升级与 Pi 联调 | [验证与交付](../docs/agent/verification.md) |
+| 验证范围、本机升级与 Pi 联调 | [验证与交付](../docs/agent/verification.md)；开发体检、隔离 App、UI/对话调试与副作用取证先用 [`./bin/scry-dev`](../bin/scry-dev) |
 | 改动用户可见功能或验证行为 | [verify-scry](skills/verify-scry/SKILL.md)（读对应 `references/features/`、核对副作用并同步地图，汇报分开写单测/真机/未验证） |
 | 多执行方协作、test 实例真机验收与核验 | [协作与验收经验](../docs/agent/acceptance-and-handoff.md) |
 | PR、分诊、评审与 CI 门禁 | [贡献指南](../CONTRIBUTING.md)、[PR 工作流](../docs/agent/pr-workflow.md)、[CI 接线](../docs/agent/validation-workflows.md)（分诊用 [contribution-triage](skills/contribution-triage/SKILL.md)） |
@@ -49,6 +49,7 @@ Scry **不是安全沙箱**：它做授权、指纹校验、观测与治理，�
 
 细节见 [验证与交付](../docs/agent/verification.md)、[PR 工作流](../docs/agent/pr-workflow.md) 与 [CI 接线](../docs/agent/validation-workflows.md#merge-required-checks)；这里只留跨任务判断依据。
 
+- **开发与变更验证**：默认用 `./bin/scry-dev`（等价入口：`npm run --silent devctl --`）。先跑 `./bin/scry-dev doctor` 体检；用 `./bin/scry-dev verify plan --changed` 区分本地检查、预计 CI 与合并门禁，再选适用的 `./bin/scry-dev verify run --changed`。隔离实例、UI/对话调试和状态回读按 [verify-scry](skills/verify-scry/SKILL.md#测试环境) 操作。
 - **验证分级**：L0 只跑改动相关单测与类型检查；L1 跑适用门禁一次、全量交 CI；L2 对确切候选提交跑所需 CI 并核对产物；L3 真实 Provider/真机验收按影响执行。默认不打包不安装；验证 App 行为用独立 `userData` + 临时工作区的 test 实例（`SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1`、CDP、完事按 PID 清理），细则见 [协作与验收经验](../docs/agent/acceptance-and-handoff.md)。
 - **合并前必需检查**：只等 `node`（类型检查、边界检查与桌面构建）、`unit` + `unit-coverage` 与 `daemon-orchestration` 通过，不等 `packaged-electron` 与 `Performance Check`。等单个 CI run 用 `bash scripts/wait-ci.sh <run-id> [owner/repo]` 放后台任务，不固定 sleep 轮询。
 - **失败先取证**：保留完整日志、退出码、提交与环境；超时先查负载，排除负载后最多单跑一次复核，仍失败即诊断，不靠重跑碰运气。
