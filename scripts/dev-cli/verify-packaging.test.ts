@@ -1,12 +1,15 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { createPackage } from '@electron/asar'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { scanAppImportBoundary } from '../app-import-boundary.mjs'
 import { assertPackagedDevCliBoundary } from '../check-packaged-app.mjs'
 import { packagedAppLayout } from '../packaged-app-layout.mjs'
+import { identityState, processIdentity } from './daemon.mjs'
+import { captureProcessIdentity } from './registry.mjs'
 import { collectChangedFiles, predictCiScope, verifyCatalog, verifyPlan, verifyRun } from './verify.mjs'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
@@ -172,6 +175,69 @@ describe('verify map and plan', () => {
 })
 
 describe('verify execution and catalog', () => {
+  it.each([false, true])('SIGTERM interrupts verify run --jsonl and reaps the active tree (build=%s)', async requiresBuild => {
+    const root = scratch()
+    const evidence = join(root, 'pids.json')
+    const marker = join(root, 'later-ran')
+    put(root, 'hold.mjs', `
+      import { spawn } from 'node:child_process'
+      import { writeFileSync } from 'node:fs'
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' })
+      writeFileSync(${JSON.stringify(evidence)}, JSON.stringify([process.pid, child.pid]))
+    `)
+    const first = { id: 'hold', argv: ['node', 'hold.mjs'], runtime: 'node', level: 'L0', requiresBuild, requiresDisplay: false,
+      requiresForeground: false, requiresProvider: false, mayConsumeQuota: false, evidence: 'Fixture' }
+    const later = { ...first, id: 'later', requiresBuild: false, argv: ['node', '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started')`] }
+    put(root, mapPath, JSON.stringify([{ id: 'fixture', matchGlobs: [], featureDocs: [], checks: [first, later] }]))
+    if (requiresBuild) {
+      put(root, 'package.json', JSON.stringify({ scripts: { build: 'node hold.mjs' } }))
+      put(root, 'package-lock.json', '{}')
+      put(root, 'electron.vite.config.ts')
+      put(root, 'src/fixture.ts')
+    }
+    const protocol = new URL('./protocol.mjs', import.meta.url).href
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      import { registerHooks } from 'node:module'
+      registerHooks({ load(url, context, next) {
+        if (url !== ${JSON.stringify(protocol)}) return next(url, context)
+        return { format: 'module', shortCircuit: true, source: ${JSON.stringify(`
+          export * from ${JSON.stringify(`${protocol}?real`)}
+          export const resolveRepoRoot = () => ${JSON.stringify(root)}
+        `)} }
+      } })
+      process.argv.splice(1, 0, 'scry-dev')
+      await import(${JSON.stringify(new URL('./index.mjs', import.meta.url).href)})
+    `, '--', 'verify', 'run', '--feature', 'fixture', '--jsonl'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const closed = once(child, 'close')
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
+    let identities: NonNullable<ReturnType<typeof captureProcessIdentity>>[] = []
+    try {
+      await vi.waitFor(() => expect(existsSync(evidence), `${stdout}\n${stderr}`).toBe(true), { timeout: 5000 })
+      const pids: number[] = JSON.parse(readFileSync(evidence, 'utf8'))
+      identities = pids.map(pid => captureProcessIdentity(pid)!).filter(Boolean)
+      expect(identities).toHaveLength(2)
+      expect(child.kill('SIGTERM')).toBe(true)
+      await vi.waitFor(() => expect(child.exitCode).toBe(8), { timeout: 5000 })
+      expect(await closed).toEqual([8, null])
+      const frames = stdout.trim().split('\n').map(line => JSON.parse(line))
+      const steps = frames.filter(frame => frame.type === 'event')
+      for (const step of steps) temporary.push(dirname(step.payload.logPath))
+      expect(steps.map(step => step.payload.id)).toEqual(['hold'])
+      expect(frames[0].type).toBe('started')
+      expect(frames.filter(frame => ['result', 'error'].includes(frame.type))).toEqual([frames.at(-1)])
+      expect(frames.at(-1)).toMatchObject({ type: 'error', payload: { ok: false, command: 'verify run', error: { code: 'interrupted', exitCode: 8 } } })
+      expect(existsSync(marker)).toBe(false)
+      await vi.waitFor(() => expect(identities.map(identityState)).toEqual(['dead', 'dead']))
+    } finally {
+      for (const identity of identities) processIdentity.signalVerified(identity, 'SIGKILL')
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await closed
+    }
+  }, 15_000)
+
   it('runs in order with full logs, real exit codes and isolated HOME; dry run writes nothing', async () => {
     const root = scratch()
     const make = (id: string, js: string, options = {}) => ({

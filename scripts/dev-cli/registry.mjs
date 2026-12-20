@@ -17,7 +17,7 @@ const { isWithin, realUserDataCandidates } = await import(String('../b4v/isolati
 const { descendants, listProcesses, readIdentity, signalVerified, verifyHolder } = await import(String('../b4v/process-identity.mjs'))
 
 export const SOCKET_MAX_BYTES = 100
-export const REGISTRY_BASE = '/tmp/scry-dev-reg'
+export const REGISTRY_BASE = `/tmp/scry-dev-reg-${process.getuid?.() ?? 'u'}`
 export const INSTANCE_TMP_BASE = '/tmp'
 export const INSTANCE_STATES = Object.freeze(/** @type {const} */ ([
   'starting', 'ready', 'app-crashed', 'renderer-crashed', 'daemon-recovering', 'stopping', 'stopped', 'destroyed'

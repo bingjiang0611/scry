@@ -12,7 +12,7 @@ import { seedLockedInstance } from './seed.mjs'
 import { resolveWritableTarget } from './db.mjs'
 import { connectCdp, cdpDeadline, freePort, observerPath, observerPaths, readObserverLogs, rendererEvaluator, waitForTarget } from './observer.mjs'
 import { prepareFaultBootstrap } from './fault.mjs'
-import { assertDaemonIdle, daemonCrash, daemonStatus, identityState, INSTANCE_ENV, killInstanceTarget, launchTimeout, liveDaemon,
+import { assertRestartSafe, daemonCrash, daemonStatus, identityState, INSTANCE_ENV, killInstanceTarget, launchTimeout, liveDaemon,
   managedInstance, processIdentity, scanInstance, spawnInstance, stopInstanceProcesses } from './daemon.mjs'
 
 /** @typedef {import('./daemon.mjs').Managed & {faultHarness?: boolean, observerGeneration?: number, config: AppOptions}} AppRecord */
@@ -285,14 +285,9 @@ export async function appRestart({ repoRoot, id, interruptRuns = false, withDaem
   const initial = appRecord({ repoRoot, id })
   return withInstanceLock(repoRoot, initial.id, async () => {
     const record = appRecord({ repoRoot, id: initial.id })
-    const current = liveDaemon(record)
-    if (current.daemon) await assertDaemonIdle(record, interruptRuns)
-    else if (record.supervisor && identityState(record.supervisor) !== 'dead' && !interruptRuns) {
-      throw new DevCliError('Daemon is recovering; cannot verify active runs', { code: 'active_runs_unverified', exitCode: EXIT_CONFLICT })
-    }
+    await assertRestartSafe(record, interruptRuns)
     const runtime = await prepareElectronRuntimeRoot(repoRoot, { autoBuild: !record.config.noAutoFix, autoAbi: !record.config.noAutoFix })
-    const confirmed = liveDaemon(record)
-    if (confirmed.daemon) await assertDaemonIdle(record, interruptRuns)
+    const confirmed = await assertRestartSafe(record, interruptRuns)
     const preserveDaemon = Boolean(confirmed.daemon && runtime.buildId === record.buildId && !withDaemon)
     const stopped = await stopInstanceProcesses(record, { appOnly: preserveDaemon })
     if (stopped.status !== 'stopped') return { id: record.id, ...stopped }
@@ -336,9 +331,9 @@ export async function appCrash({ repoRoot, id, target = 'app' }) {
 /** @param {{repoRoot: string, id?: string, all?: boolean, keepData?: boolean, keepAuth?: boolean}} options */
 export async function appStop({ repoRoot, id, all = false, keepData = false, keepAuth = false }) {
   if (all) {
-    const results = []
-    for (const record of appList({ repoRoot })) results.push(await appStop({ repoRoot, id: record.id, keepData, keepAuth }))
-    return results
+    const items = []
+    for (const record of appList({ repoRoot })) items.push(await appStop({ repoRoot, id: record.id, keepData, keepAuth }))
+    return { status: items.some(item => item.status === 'unverified') ? 'unverified' : 'stopped', items }
   }
   if (!id) throw new DevCliError('An instance or --all is required', { code: 'instance_required' })
   const initial = appRecord({ repoRoot, id })

@@ -4,7 +4,7 @@ import { cpus, freemem, loadavg, totalmem } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { stagedProviders } from './app.mjs'
 import { identityState, managedInstance, scanInstance } from './daemon.mjs'
-import { ensureElectronRuntimeDeps, probeAllAbis } from './abi.mjs'
+import { electronExecutable, ensureElectronRuntimeDeps, probeNodePty, probeSqlite } from './abi.mjs'
 import { buildCleanBaseEnv, checkBuildState, ensureFreshBuild } from './runtime-env.mjs'
 import { listInstances, removeInstanceRecord, withInstanceLock } from './registry.mjs'
 import { DevCliError } from './protocol.mjs'
@@ -55,6 +55,26 @@ function inspectInstance(repoRoot, id) {
   return { id, state: record.state, scan: facts.scan, status, identities, removed: false }
 }
 
+/** @param {string} runtime @param {string} cwd @param {NodeJS.ProcessEnv} env */
+function probeNativeModules(runtime, cwd, env) {
+  const betterSqlite3 = probeSqlite(runtime, { cwd, env })
+  const nodePty = probeNodePty(runtime, { cwd, env })
+  return { runtime, abi: betterSqlite3.abi ?? nodePty.abi, betterSqlite3, nodePty }
+}
+
+/** @param {string} cwd @param {NodeJS.ProcessEnv} env */
+function probeNodeSqlite(cwd, env) {
+  const sql = spawnSync(process.execPath, ['-e', `
+    if (!process.versions.node.startsWith('22.') || process.versions.electron) process.exit(2)
+    const { DatabaseSync } = require('node:sqlite')
+    const db = new DatabaseSync(':memory:')
+    if (db.prepare('SELECT 42 AS n').get().n !== 42) process.exit(3)
+    db.close()
+  `], { cwd, env, encoding: 'utf8', timeout: 5000 })
+  return { node: process.versions.node, status: sql.status === 0 ? 'ready' : 'unavailable',
+    reason: sql.status === 0 ? undefined : sql.error?.message ?? (sql.stderr?.trim() || `probe exited ${sql.status}`) }
+}
+
 /** @param {{repoRoot: string, fix?: boolean, hooks?: boolean, abiTarget?: 'node'|'electron'|'all'|'both', checkDisplay?: boolean}} options */
 export async function runDoctor({ repoRoot, fix = false, hooks = false, abiTarget = 'all', checkDisplay = false }) {
   if (!['node', 'electron', 'all', 'both'].includes(abiTarget)) throw new DevCliError('Unknown ABI target', { code: 'invalid_abi_target' })
@@ -63,14 +83,9 @@ export async function runDoctor({ repoRoot, fix = false, hooks = false, abiTarge
   const onLinux = process.platform === 'linux'
   const display = !checkDisplay || !onLinux ? 'not_required' : clean.DISPLAY || clean.WAYLAND_DISPLAY ? 'configured' : 'missing'
   const platform = { os: process.platform, arch: process.arch, display, supported: ['darwin', 'linux'].includes(process.platform) }
-  const sql = spawnSync(process.execPath, ['-e', `
-    if (!process.versions.node.startsWith('22.') || process.versions.electron) process.exit(2)
-    const { DatabaseSync } = require('node:sqlite')
-    const db = new DatabaseSync(':memory:')
-    if (db.prepare('SELECT 42 AS n').get().n !== 42) process.exit(3)
-    db.close()
-  `], { cwd: root, env: clean, encoding: 'utf8', timeout: 5000 })
-  const nodeSqlite = { node: process.versions.node, status: sql.status === 0 ? 'ready' : 'unavailable', reason: sql.status === 0 ? undefined : sql.error?.message ?? (sql.stderr.trim() || `probe exited ${sql.status}`) }
+  const checkNode = abiTarget !== 'electron'
+  const checkElectron = abiTarget !== 'node'
+  const nodeSqlite = checkNode ? probeNodeSqlite(root, clean) : { status: 'skipped' }
   const envPollution = { stripped: Object.keys(process.env).filter(key => !Object.hasOwn(clean, key) || key.startsWith('SCRY_') || key.startsWith('ELECTRON_')).sort() }
   /** @type {Record<string, unknown>} */
   const fixes = {}
@@ -91,16 +106,20 @@ export async function runDoctor({ repoRoot, fix = false, hooks = false, abiTarge
       }))
     }
     await repair('build', () => ensureFreshBuild(root))
-    if (abiTarget !== 'node') await repair('electronRuntimeDeps', () => ensureElectronRuntimeDeps(root))
+    if (checkElectron) await repair('electronRuntimeDeps', () => ensureElectronRuntimeDeps(root))
     if (hooks) await repair('gitHooks', () => execFileSync(process.execPath, ['scripts/install-git-hooks.mjs'], { cwd: root, env: clean, encoding: 'utf8', timeout: 15_000 }).trim())
   }
   let abis
   try {
-    const isolated = fixes.electronRuntimeDeps ?? (fix && abiTarget !== 'node' ? undefined : await ensureElectronRuntimeDeps(root, { autoRebuild: false }).then(
-      moduleDir => ({ status: 'ready', moduleDir }),
-      error => ({ status: 'unavailable', reason: error instanceof Error ? error.message : String(error) })
-    ))
-    abis = { target: abiTarget, ...probeAllAbis(root), isolatedElectron: isolated }
+    abis = { target: abiTarget,
+      ...(checkNode ? { node: probeNativeModules(process.execPath, root, clean) } : {}),
+      ...(checkElectron ? {
+        electron: probeNativeModules(electronExecutable(root), root, { ...clean, ELECTRON_RUN_AS_NODE: '1' }),
+        isolatedElectron: fixes.electronRuntimeDeps ?? await ensureElectronRuntimeDeps(root, { autoRebuild: false }).then(
+          moduleDir => ({ status: 'ready', moduleDir }),
+          error => ({ status: 'unavailable', reason: error instanceof Error ? error.message : String(error) })
+        )
+      } : {}) }
   } catch (error) { abis = { target: abiTarget, status: 'unavailable', reason: error instanceof Error ? error.message : String(error) } }
   return { platform, nodeSqlite, build: checkBuildState(root), abis, envPollution, instances, gitHooks: gitHooks(root),
     systemLoad: { loadAverage: loadavg(), cpuCount: cpus().length, freeBytes: freemem(), totalBytes: totalmem() },

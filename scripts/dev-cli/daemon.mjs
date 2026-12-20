@@ -378,6 +378,33 @@ export async function assertDaemonIdle(record, interruptRuns) {
   if (runIds.length) throw new DevCliError('Restart would interrupt active runs', { code: 'active_runs', exitCode: EXIT_CONFLICT, details: { runIds } })
 }
 
+/** @param {Managed} record @param {boolean} interruptRuns */
+export async function assertRestartSafe(record, interruptRuns) {
+  const current = liveDaemon(record)
+  if (interruptRuns) return current
+  let reason
+  if (current.daemon) {
+    try {
+      await assertDaemonIdle(record, false)
+      const confirmed = liveDaemon(record)
+      if (confirmed.daemon?.identityKey === current.daemon.identityKey) return confirmed
+      reason = 'Daemon identity changed during active run check'
+    } catch (error) {
+      if (error instanceof DevCliError && error.code === 'active_runs') throw error
+      reason = error.message
+    }
+  }
+  const facts = scanInstance(record)
+  if (facts.scan !== 'available' || !['no-lock', 'gone', 'zombie', 'pid-reused'].includes(facts.holder.verdict) ||
+      (facts.holder.lock && identityState(facts.holder.lock) !== 'dead') ||
+      facts.identities.some(identity => identityState(identity) !== 'dead')) {
+    throw new DevCliError('Cannot verify active runs before restart', {
+      code: 'active_runs_unverified', exitCode: EXIT_CONFLICT, details: { holder: facts.holder.verdict, scan: facts.scan, reason }
+    })
+  }
+  return facts
+}
+
 /** Resume the exact build while the offline coordinator still holds the instance lock. @param {Managed} record */
 export async function resumeOfflineDaemon(record) {
   const runtime = readRuntimeSnapshot(record)
@@ -390,8 +417,9 @@ export async function daemonRestart({ repoRoot, id, interruptRuns = false }) {
   const initial = managedInstance({ repoRoot, id }, 'daemon')
   return withInstanceLock(repoRoot, initial.id, async () => {
     const record = managedInstance({ repoRoot, id: initial.id }, 'daemon')
+    await assertRestartSafe(record, interruptRuns)
     const runtime = await prepareElectronRuntimeRoot(repoRoot, { autoBuild: !record.config.noAutoFix, autoAbi: !record.config.noAutoFix })
-    if (liveDaemon(record).daemon) await assertDaemonIdle(record, interruptRuns)
+    await assertRestartSafe(record, interruptRuns)
     const stopped = await stopInstanceProcesses(record)
     if (stopped.status !== 'stopped') return stopped
     const starting = saveInstance(repoRoot, { ...record, state: 'starting', launcher: undefined, daemon: undefined, supervisor: undefined, owner: captureProcessIdentity(process.pid) })

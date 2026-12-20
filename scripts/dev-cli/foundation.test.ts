@@ -8,13 +8,15 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { daemonStart } from './daemon.mjs'
+import { runDoctor } from './doctor.mjs'
+import * as abi from './abi.mjs'
 import { performanceBuildId } from '../../src/main/performance-build-id'
 import {
   DevCliError, EXIT_AWAITING_INPUT, EXIT_CONFLICT, EXIT_ENV_NOT_READY, EXIT_ERROR, EXIT_GUARDRAIL, EXIT_NOT_FOUND,
   EXIT_OK, EXIT_UNKNOWN_TIMEOUT, errorEnvelope, okEnvelope, resolveCallerPath, resolveRepoRoot, writeOutput, writeStreamFrame
 } from './protocol.mjs'
 import {
-  INSTANCE_STATES, INSTANCE_TMP_BASE, SOCKET_MAX_BYTES, assertWritableTarget, captureProcessIdentity,
+  INSTANCE_STATES, INSTANCE_TMP_BASE, REGISTRY_BASE, SOCKET_MAX_BYTES, assertWritableTarget, captureProcessIdentity,
   createInstanceLayout, isIdentityAlive, isInstanceState, isRealUserDataPath, listInstances, loadInstance, registryDir,
   removeInstanceRecord, repoHash, saveInstance, stopVerifiedTree, withFileLock, withInstanceLock
 } from './registry.mjs'
@@ -109,7 +111,42 @@ describe('CLI protocol', () => {
   })
 })
 
+describe('doctor ABI selection', () => {
+  it.each([
+    ['node', true, false], ['electron', false, true], ['all', true, true], ['both', true, true]
+  ] as const)('probes only selected runtimes for --abi %s', async (abiTarget, node, electron) => {
+    const root = buildFixture()
+    const probe = { status: 'ready', abi: 'fixture', bindingPath: '/fixture.node', error: null } as const
+    const sqlite = vi.spyOn(abi, 'probeSqlite').mockReturnValue(probe)
+    const pty = vi.spyOn(abi, 'probeNodePty').mockReturnValue(probe)
+    const cache = vi.spyOn(abi, 'ensureElectronRuntimeDeps').mockResolvedValue('/fixture-cache')
+    const result = await runDoctor({ repoRoot: root, abiTarget })
+    expect(result.nodeSqlite.status).toBe(node ? 'ready' : 'skipped')
+    const runtimes = [...(node ? [process.execPath] : []), ...(electron ? [abi.electronExecutable(root)] : [])]
+    expect(sqlite.mock.calls.map(([runtime]) => runtime)).toEqual(runtimes)
+    expect(pty.mock.calls.map(([runtime]) => runtime)).toEqual(runtimes)
+    expect(cache).toHaveBeenCalledTimes(electron ? 1 : 0)
+    expect(Object.keys(result.abis)).toEqual(['target', ...(node ? ['node'] : []), ...(electron ? ['electron', 'isolatedElectron'] : [])])
+  })
+})
+
 describe('registry and isolation', () => {
+  it('uses a separate private registry base for each OS UID', () => {
+    const root = temporary()
+    const actualUid = process.getuid?.() ?? 'u'
+    expect(REGISTRY_BASE).toBe(`/tmp/scry-dev-reg-${actualUid}`)
+    saveInstance(root, makeLayout(root))
+    expect(statSync(REGISTRY_BASE).mode & 0o777).toBe(0o700)
+    expect(statSync(REGISTRY_BASE).uid).toBe(actualUid)
+    const uid = Number(actualUid) + 100_000
+    const result = execFileSync(process.execPath, ['--input-type=module', '-e', `
+      process.getuid = () => ${uid}
+      const { REGISTRY_BASE, registryDir } = await import(${JSON.stringify(new URL('./registry.mjs', import.meta.url).href)})
+      console.log(JSON.stringify([REGISTRY_BASE, registryDir(${JSON.stringify(root)})]))
+    `], { encoding: 'utf8' })
+    expect(JSON.parse(result)).toEqual([`/tmp/scry-dev-reg-${uid}`, `/tmp/scry-dev-reg-${uid}/${repoHash(root)}`])
+    expect(registryDir(root)).not.toBe(JSON.parse(result)[1])
+  })
   it('gives equal aliases in different worktrees separate physical roots and records', () => {
     const a = temporary()
     const b = temporary()
