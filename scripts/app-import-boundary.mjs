@@ -5,11 +5,10 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** App-side directories that must never reach into the standalone recorder packages. */
+/** App-side directories checked for imports of standalone code. */
 export const APP_DIRS = ['src/main', 'src/daemon', 'src/host-runtime', 'src/shared', 'src/preload', 'src/renderer']
 
-/** Recorder-owned roots: `src/core/turn-recorder` (daemon core) and `src/cli` (CLI command surface). */
-export const FORBIDDEN_ROOTS = ['src/core/turn-recorder', 'src/cli']
+export const FORBIDDEN_ROOTS = ['src/core/turn-recorder', 'src/cli', 'scripts/dev-cli', 'bin/scry-dev']
 
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 
@@ -64,8 +63,8 @@ function forbiddenTarget(target, root) {
 }
 
 /**
- * Every App-side module (tests, benches and fixtures included) that imports `src/core/turn-recorder` or `src/cli`.
- * An entry is `"<app file> -> <recorder file>"`; the gate keeps the list in
+ * Every App-side module (tests, benches and fixtures included) that imports a forbidden root.
+ * An entry is `"<app file> -> <forbidden file>"`; the gate keeps the list in
  * `scripts/app-import-boundary-allowlist.json` while W23 removes the coupling and
  * fails if the list is not empty under `--strict`.
  */

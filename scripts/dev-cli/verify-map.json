@@ -1,0 +1,423 @@
+[
+  {
+    "id": "daemon/orchestration",
+    "featureDocs": [
+      "settings-and-background-service.md",
+      "session-messaging.md",
+      "background-work-and-notices.md"
+    ],
+    "matchGlobs": [
+      "src/daemon/**",
+      "src/host-runtime/**",
+      "src/main/daemon-*.ts",
+      "src/shared/*orchestration*",
+      "scripts/daemon-*.mjs",
+      "scripts/daemon-mode-smoke/**"
+    ],
+    "checks": [
+      {
+        "id": "daemon-ledger",
+        "argv": ["npm", "run", "test:unit", "--", "src/daemon/orchestration-authority-subscribe.test.ts"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Daemon authority subscription and receipt assertions; not a packaged daemon check."
+      }
+    ]
+  },
+  {
+    "id": "conversation/side-chat",
+    "featureDocs": [
+      "new-session-and-composer.md",
+      "conversation-history.md",
+      "side-chat.md",
+      "questions-and-approvals.md"
+    ],
+    "matchGlobs": [
+      "src/**/*conversation*",
+      "src/**/*side-chat*",
+      "src/**/*question*",
+      "src/**/*session-restore*",
+      "scripts/side-chat-*.mjs",
+      "scripts/electron-security-question.mjs"
+    ],
+    "checks": [
+      {
+        "id": "side-chat-app",
+        "argv": ["node", "scripts/electron-security-smoke.mjs", "--dev-side-chat-only"],
+        "runtime": "electron",
+        "level": "L1",
+        "requiresBuild": true,
+        "requiresDisplay": true,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Test App: side-chat creation and restoration through App, IPC and smoke Provider."
+      },
+      {
+        "id": "question-dock-app",
+        "argv": ["node", "scripts/electron-security-smoke.mjs", "--dev-question-only", "--foreground"],
+        "runtime": "electron",
+        "level": "L1",
+        "requiresBuild": true,
+        "requiresDisplay": true,
+        "requiresForeground": true,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "platforms": ["darwin"],
+        "evidence": "Test App: answering and clearing native Dock attention requires foreground focus."
+      },
+      {
+        "id": "smoke:session-restore",
+        "argv": ["npm", "run", "smoke:session-restore"],
+        "runtime": "node",
+        "level": "L1",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": true,
+        "mayConsumeQuota": true,
+        "evidence": "Real Provider session restore; requires explicit authorization and may consume quota."
+      }
+    ]
+  },
+  {
+    "id": "renderer/ui/design",
+    "featureDocs": [
+      "multi-surface-journeys.md",
+      "right-surface-workbench.md"
+    ],
+    "matchGlobs": [
+      "src/renderer/**",
+      "src/preload/**",
+      "DESIGN.md",
+      "scripts/design-system-*.mjs"
+    ],
+    "checks": [
+      {
+        "id": "typecheck:web",
+        "argv": ["npm", "run", "typecheck:web"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Renderer and preload type contracts."
+      },
+      {
+        "id": "design:audit",
+        "argv": ["npm", "run", "design:audit"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Static design-system inventory and contract, not rendered behavior."
+      }
+    ]
+  },
+  {
+    "id": "source-control/workspace",
+    "featureDocs": [
+      "source-control.md",
+      "workspace-files.md",
+      "workspace-branches-worktrees.md"
+    ],
+    "matchGlobs": [
+      "src/**/*source-control*",
+      "src/**/*workspace*",
+      "src/**/*worktree*",
+      "src/**/*git-*",
+      "scripts/source-control-*.mjs",
+      "scripts/workspace-*.mjs"
+    ],
+    "checks": [
+      {
+        "id": "check:app-boundary",
+        "argv": ["npm", "run", "check:app-boundary"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Static App import boundary."
+      },
+      {
+        "id": "source-control-app",
+        "argv": ["npm", "run", "test:source-control:ui:prebuilt"],
+        "runtime": "electron",
+        "level": "L1",
+        "requiresBuild": true,
+        "requiresDisplay": true,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Test App: source control actions and repository readback."
+      },
+      {
+        "id": "workspace-app",
+        "argv": ["npm", "run", "test:workspace:ui:prebuilt"],
+        "runtime": "electron",
+        "level": "L1",
+        "requiresBuild": true,
+        "requiresDisplay": true,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Test App: workspace session start and binding."
+      }
+    ]
+  },
+  {
+    "id": "artifacts/open-artifacts",
+    "featureDocs": [
+      "artifacts.md",
+      "open-artifacts.md"
+    ],
+    "matchGlobs": [
+      "src/**/*artifact*",
+      "scripts/*artifact*smoke*.mjs"
+    ],
+    "checks": [
+      {
+        "id": "open-artifacts-app",
+        "argv": ["npm", "run", "test:open-artifacts:prebuilt"],
+        "runtime": "electron",
+        "level": "L1",
+        "requiresBuild": true,
+        "requiresDisplay": true,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Test App: opening an editable artifact and reading back workspace state."
+      }
+    ]
+  },
+  {
+    "id": "terminal",
+    "featureDocs": [
+      "terminal.md"
+    ],
+    "matchGlobs": [
+      "src/**/*terminal*",
+      "scripts/*terminal*smoke*.mjs"
+    ],
+    "checks": [
+      {
+        "id": "terminal-app",
+        "argv": ["node", "scripts/electron-security-smoke.mjs", "--dev-terminal-only"],
+        "runtime": "electron",
+        "level": "L1",
+        "requiresBuild": true,
+        "requiresDisplay": true,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Test App: production terminal path and recording behavior."
+      }
+    ]
+  },
+  {
+    "id": "remote/pairing",
+    "featureDocs": [
+      "remote-access.md",
+      "remote-sessions.md",
+      "machines.md"
+    ],
+    "matchGlobs": [
+      "src/**/*remote*",
+      "src/**/*pairing*",
+      "src/**/*mtls*",
+      "apps/ios/**",
+      "scripts/desktop-remote-*.mjs",
+      "scripts/desktop-remote-*/**"
+    ],
+    "checks": [
+      {
+        "id": "remote-pairing-contract",
+        "argv": ["npm", "run", "test:unit", "--", "src/main/remote/pairing-state.test.ts", "src/main/remote/desktop-client-receipts.test.ts"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Pairing state and desktop client receipt assertions."
+      },
+      {
+        "id": "remote-settings-fixture",
+        "argv": ["node", "scripts/desktop-remote-ui-smoke.mjs", "--remote-settings-only"],
+        "runtime": "electron",
+        "level": "L1",
+        "requiresBuild": false,
+        "requiresDisplay": true,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Hidden renderer fixture: remote settings interactions; not a remote connection."
+      }
+    ]
+  },
+  {
+    "id": "shared/evidence/comments",
+    "featureDocs": [
+      "overview-panel.md",
+      "diff-review.md"
+    ],
+    "matchGlobs": [
+      "src/shared/**",
+      "src/**/*evidence*",
+      "src/**/*trace*.ts",
+      "scripts/check-source-comments.mjs"
+    ],
+    "checks": [
+      {
+        "id": "check:source-comments",
+        "argv": ["npm", "run", "check:source-comments"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Source-comment ratchet; not runtime evidence."
+      }
+    ]
+  },
+  {
+    "id": "packaging/security",
+    "featureDocs": [
+      "settings-and-background-service.md",
+      "skills-mcp-and-trust.md"
+    ],
+    "matchGlobs": [
+      "electron-builder*",
+      "electron.vite.config.*",
+      "package.json",
+      "package-lock.json",
+      "bin/scry-host",
+      "resources/**",
+      "scripts/app-import-boundary*",
+      "scripts/check-packaged-app.mjs",
+      "scripts/check-pacman-package*",
+      "scripts/electron-security-*.mjs",
+      "scripts/run-electron-builder.mjs",
+      ".github/workflows/ci.yml"
+    ],
+    "checks": [
+      {
+        "id": "check:app-boundary",
+        "argv": ["npm", "run", "check:app-boundary"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Static App import boundary."
+      },
+      {
+        "id": "packaging-boundaries",
+        "argv": ["npm", "run", "test:unit", "--", "scripts/app-import-boundary.test.ts", "scripts/check-pacman-package.test.mjs", "scripts/dev-cli/verify-packaging.test.ts"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Source graph and synthetic archive controls; not a check of a built package."
+      }
+    ]
+  },
+  {
+    "id": "dev-cli",
+    "featureDocs": [
+      "README.md"
+    ],
+    "matchGlobs": [
+      "scripts/dev-cli/**",
+      "bin/scry-dev",
+      "tsconfig.dev-cli.json",
+      "package.json"
+    ],
+    "checks": [
+      {
+        "id": "typecheck:dev-cli",
+        "argv": ["npm", "run", "typecheck:dev-cli"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Node checkJs contracts for the dev CLI."
+      },
+      {
+        "id": "check:app-boundary",
+        "argv": ["npm", "run", "check:app-boundary"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Static App import boundary."
+      }
+    ]
+  },
+  {
+    "id": "agent-docs",
+    "featureDocs": [
+      "README.md"
+    ],
+    "matchGlobs": [
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".agents/**",
+      "docs/agent/**",
+      "scripts/agent-instructions.test.ts"
+    ],
+    "checks": [
+      {
+        "id": "git-diff-check",
+        "argv": ["git", "diff", "--check", "HEAD"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Whitespace errors in the working diff."
+      },
+      {
+        "id": "agent-instructions",
+        "argv": ["npm", "run", "test:unit", "--", "scripts/agent-instructions.test.ts"],
+        "runtime": "node",
+        "level": "L0",
+        "requiresBuild": false,
+        "requiresDisplay": false,
+        "requiresForeground": false,
+        "requiresProvider": false,
+        "mayConsumeQuota": false,
+        "evidence": "Canonical document links, anchors and CLI entrypoint drift."
+      }
+    ]
+  }
+]

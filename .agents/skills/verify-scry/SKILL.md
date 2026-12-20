@@ -30,14 +30,17 @@ Do not submit "look, it opens" captures. A proof must exercise the production us
 
 ## 测试环境
 
-- 真实 App 用当前代码、独立 `userData` 和临时工作区启动 test 实例，不碰用户正在用的实例、真实 `.scry`、真实 HOME 或凭据：
+- 首选 `./bin/scry-dev`（也可用 `npm run --silent devctl --`）。先跑 `./bin/scry-dev doctor` 检查构建和 ABI，再用 `./bin/scry-dev app start --provider smoke --home empty` 启动当前代码、独立 `userData` 和临时工作区的 test 实例。无授权验收只走这个 smoke 路径：不登录、不复制真实 HOME 凭据，也不发真实 Provider 请求。
+- 用 `./bin/scry-dev ui` 驱动 UI，或用 `./bin/scry-dev chat` 调试对话。保留 `app start` 返回的实例 ID。用 `./bin/scry-dev state`、`./bin/scry-dev db`、`./bin/scry-dev evidence` 核对副作用，再用 `./bin/scry-dev app restart <id>` 验证重启回读，结束用 `./bin/scry-dev app stop <id>`。
+- 只有用户授权真实 Provider 调试/验收时才用 `--provider real`，并显式选 HOME：`--home real` 使用本机登录态，外部 Provider 可能读钥匙串、写真实 HOME 的原生记录；`--home staged` 仅对支持的 Provider 暂存获准的认证材料，不回写真实 HOME。不支持时报告阻碍，不自动退回 `--home real`。Scry 自己的 `userData` 仍隔离；真实 Provider 可能消耗额度。
+- CLI 不适用时保留底层启动方式。只用临时 HOME、工作区和 `userData`，不碰用户正在用的实例、真实 `.scry` 或凭据：
   ```bash
   SCRY_TEST_APP=1 SCRY_REMOTE_HOST=0 SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1 \
     HOME="$SCRY_TEST_HOME" npx electron . --user-data-dir="$TMP_USERDATA"
   ```
   需要组合键、重载或视口变化时加 `--remote-debugging-port=<port>` 并走 CDP；不要用 osascript，也不要创建临时钥匙串。该启动方式不覆盖正式安装首次启动访问钥匙串的路径。
 - 不需要测原生文件夹框时，可在隔离 `userData/projects.json` 预置 `[{"cwd":"<工作区绝对路径>","lastOpenedAt":1}]`，并在报告里注明未覆盖原生对话框。
-- 每个场景结束按 PID 清理自己启动的 Electron 和 test daemon，不用模糊 `pkill`。跑过 Electron 后若 Node 单测报 `better-sqlite3` ABI 不匹配，先 `npm rebuild better-sqlite3 node-pty`。
+- 手动启动的场景结束后按 PID 清理自己启动的 Electron 和 test daemon，不用模糊 `pkill`。ABI 不匹配时先用 `./bin/scry-dev doctor` 取证，不要原地重建共享或主仓库 `node_modules`。
 - 从 Scry daemon 启动的 shell 可能继承 `ELECTRON_RUN_AS_NODE=1` 和 `SCRY_DAEMON_*`；启动 test 实例前先检查并 `unset`，否则 Electron 会按 Node 运行，或测试实例误连真实 daemon 状态。
 - Electron 内置 Node 与命令行 Node 的 ABI 不同（Electron 42 / Node 24 是 146，Node 22 是 127）。若 daemon 启动后退出或报 `daemon_ready_timeout`，先在 Electron 的 Node 模式（`ELECTRON_RUN_AS_NODE=1`）下确认 `better-sqlite3` 能加载；在隔离的依赖副本里用 `npx electron-rebuild -f -w better-sqlite3`，不要直接重建共享或主仓库的 `node_modules`。
 - 现有 UI smoke 分两类：隐藏 fixture 只证明组件/渲染契约；`electron-security-smoke.mjs`、`desktop-remote-ui-smoke.mjs` 和 test 实例才覆盖 App 主进程/IPC。看清小文件里写的覆盖边界，别把 fixture 通过说成端到端通过。
