@@ -1,4 +1,4 @@
-import type { DesktopDirectoryPage, DesktopDirectoryQuery, DesktopHostRead, DesktopHostReadResult, DesktopRemoteContext, DesktopRemoteSessionAction, DesktopRemoteForkSessionRequest, DesktopRemoteDeleteSessionRequest, RemoteProviderQuery } from '../../shared/desktop-remote'
+import type { DesktopDirectoryPage, DesktopDirectoryQuery, DesktopHostRead, DesktopHostReadResult, DesktopRemoteContext, DesktopRemoteProjectAction, DesktopRemoteSessionAction, DesktopRemoteForkSessionRequest, DesktopRemoteDeleteSessionRequest, RemoteProviderQuery } from '../../shared/desktop-remote'
 import type { DeleteSessionResult, McpSnapshot } from '../../shared/provider'
 import type { LlmPerformanceHistory, LlmPerformanceSummary } from '../../shared/llm-performance'
 import type { UsageAnalytics, UsageAnalyticsRangeDays } from '../../shared/trace'
@@ -155,6 +155,7 @@ export interface HostControllerDependencies {
   // Snapshot of host-authorized project directories a device may target. Absent
   // => the device sees an honest empty list (never a fabricated one).
   listProjects?(): RemoteProjectRef[]
+  listRemovedProjects?(): string[]
   // Immediate child folders under an authorized project path. The source must
   // canonicalize and reject paths outside the original host grant.
   listDirectories?(path?: string): RemoteDirectoryListing
@@ -168,6 +169,7 @@ export interface HostControllerDependencies {
   listCommands?(query: RemoteCommandQuery): Promise<RemoteCommandCatalog>
   // Host-owned session metadata writes. The callback must use the host store.
   /** `actor` names the caller that asked for the change, so the recorded event keeps it. */
+  projectAction?(cwd: string, action: DesktopRemoteProjectAction, authorize: () => void, actor?: string): Promise<boolean> | boolean
   sessionAction?(context: DesktopRemoteContext, action: DesktopRemoteSessionAction, authorize: () => void, actor?: string): Promise<boolean> | boolean
   sessionFork?(request: DesktopRemoteForkSessionRequest, authorize: () => void): Promise<{ externalSessionId: string }>
   sessionDelete?(

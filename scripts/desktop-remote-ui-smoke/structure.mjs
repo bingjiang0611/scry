@@ -43,6 +43,31 @@ export async function runStructure({ driver }) {
         await capture('structure-remote-' + theme)
       }
       check(await read('window.structureNativeCalls === 0 && window.desktopRemoteFixture.localWorkspaceCalls.length === 0 && window.desktopRemoteFixture.workbenchCalls.every(call => call.request.method !== "workspaceWrite")'), 'Remote structure used native capture, local fallback or a write')
-      return { remoteStructure: { themes: ['light', 'dark'], realDialogConfirmBeforeEntry: true, cancelNoTransition: true, cancelKeepsEdit: true, acceptNavigates: true, hostScopedFileTransport: true, noWriteOrLocalFallback: true } }
+      const hoverProject = async (name) => {
+        const point = await driver.pointFor(`.sb-remote-proj .sb-proj-head[aria-label^="${name} · "]`)
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+      }
+      await hoverProject('Project B')
+      await click('button[aria-label="管理项目 Project B · /fixture/project-b"]')
+      await wait('document.querySelector(".sb-project-menu") != null', 'remote project menu opens')
+      check(await read('!document.querySelector(".sb-project-menu").textContent.includes("在 Finder 中显示")'), 'Remote project menu unexpectedly showed Reveal in Finder')
+      await click('.sb-project-menu [role=menuitem]', '置顶项目')
+      await wait('window.desktopRemoteFixture.projectActions.some(a => a.cwd === "/fixture/project-b" && a.action.kind === "pin" && a.action.pinned === true)', 'remote project pinned')
+      await wait('document.querySelector(\'.sb-remote-proj .sb-project-pin\') != null', 'pinned icon rendered on remote project')
+      await hoverProject('Project B')
+      await click('button[aria-label="管理项目 Project B · /fixture/project-b"]')
+      await click('.sb-project-menu [role=menuitem]', '编辑项目名称')
+      await wait('document.querySelector(".project-dialog input") != null', 'remote project rename dialog')
+      await read('document.querySelector(".project-dialog input").select()')
+      await insert('Project B Renamed')
+      await driver.formEnter()
+      await wait('document.querySelector(\'button[aria-label="管理项目 Project B Renamed · /fixture/project-b"]\') != null', 'remote project renamed in sidebar')
+      await hoverProject('Project B Renamed')
+      await click('button[aria-label="管理项目 Project B Renamed · /fixture/project-b"]')
+      await click('.sb-project-menu [role=menuitem]', '移除项目')
+      await wait('document.querySelector(".project-dialog .btn.danger") != null', 'remote project remove confirmation dialog')
+      await click('.project-dialog .btn.danger', '移除项目')
+      await wait('!document.querySelector(\'button[aria-label="管理项目 Project B Renamed · /fixture/project-b"]\')', 'removed remote project hidden from sidebar')
+      return { remoteStructure: { themes: ['light', 'dark'], realDialogConfirmBeforeEntry: true, cancelNoTransition: true, cancelKeepsEdit: true, acceptNavigates: true, hostScopedFileTransport: true, noWriteOrLocalFallback: true, remoteProjectMenu: true } }
     } finally { contents.debugger.removeListener('message', dialogHandler) }
 }

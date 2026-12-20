@@ -10,6 +10,7 @@ export interface CatalogSnapshotDeps {
   authorizeDevice(peer: string): void
   readDesktop(peer: string, input: unknown): Promise<DesktopHostReadResult>
   listProjects(peer: string): RemoteProjectRef[]
+  listRemovedProjects?(peer: string): string[]
   listProviders(peer: string): RemoteProviderRef[]
   listHostAdminNotices?(): HostAdminNotice[]
 }
@@ -20,6 +21,7 @@ export interface CatalogSnapshot {
   revision: string
   info: DesktopHostReadResult
   projects: RemoteProjectRef[]
+  removedProjectPaths?: string[]
   providers: RemoteProviderRef[]
   hostAdminNoticeItems?: HostAdminNotice[]
 }
@@ -32,17 +34,23 @@ export async function catalogSnapshot(deps: CatalogSnapshotDeps, peer: string, i
   deps.authorizeDevice(peer)
   const info = await deps.readDesktop(peer, { kind: 'info' })
   const projects = deps.listProjects(peer)
+  const removedProjectPaths = deps.listRemovedProjects?.(peer)
   const providers = deps.listProviders(peer)
   const hostAdminNoticeItems = deps.listHostAdminNotices?.()
   // Content hash, not a counter: the device compares what it actually holds, so a
   // restart or a second device cannot produce a false "unchanged".
-  const revisionInput = hostAdminNoticeItems && hostAdminNoticeItems.length > 0
-    ? [info, projects, providers, hostAdminNoticeItems]
-    : [info, projects, providers]
+  const revisionInput = [
+    info,
+    projects,
+    providers,
+    ...(removedProjectPaths && removedProjectPaths.length > 0 ? [{ removedProjectPaths }] : []),
+    ...(hostAdminNoticeItems && hostAdminNoticeItems.length > 0 ? [hostAdminNoticeItems] : [])
+  ]
   const revision = createHash('sha256').update(JSON.stringify(revisionInput)).digest('hex').slice(0, 32)
   if (input.revision === revision) return { unchanged: true, revision }
   return {
     revision, info, projects, providers,
+    ...(removedProjectPaths && removedProjectPaths.length > 0 ? { removedProjectPaths } : {}),
     ...(hostAdminNoticeItems && hostAdminNoticeItems.length > 0 ? { hostAdminNoticeItems } : {})
   }
 }

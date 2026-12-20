@@ -7,7 +7,7 @@ import { protocolFailure } from './remote-protocol'
 /** Host capabilities negotiated by `desktop info`, reused by the catalog snapshot. */
 export type DesktopCapabilities = ReturnType<typeof validateInfo>
 
-export function validateInfo(response: unknown, hostId: string): { providerDiscovery?: 2; managedWorktrees?: 1; directorySelection?: true; workbench?: 1; workbenchOps?: { openPath: boolean; trashItem: boolean }; sessionActions?: true; sessionFork?: true; sessionDelete?: true; traceDelta?: 1; hostAdminNotices?: 1; hostMetrics?: 1; subscribe?: 1; attachments?: DesktopAttachmentCapability } {
+export function validateInfo(response: unknown, hostId: string): { providerDiscovery?: 2; managedWorktrees?: 1; directorySelection?: true; workbench?: 1; workbenchOps?: { openPath: boolean; trashItem: boolean }; projectActions?: true; sessionActions?: true; sessionFork?: true; sessionDelete?: true; traceDelta?: 1; hostAdminNotices?: 1; hostMetrics?: 1; subscribe?: 1; attachments?: DesktopAttachmentCapability } {
   if (!record(response) || !record(response.desktop) || response.desktop.kind !== 'info') fail('invalid_desktop_response')
   // The host states its run-channel version in `info`. A missing or different one
   // is a refusal, not a degraded mode; the code names the end that is behind.
@@ -17,6 +17,7 @@ export function validateInfo(response: unknown, hostId: string): { providerDisco
       (response.desktop.managedWorktrees !== undefined && response.desktop.managedWorktrees !== 1) ||
       (response.desktop.directorySelection !== undefined && response.desktop.directorySelection !== true) ||
       (response.desktop.workbench !== undefined && response.desktop.workbench !== 1) ||
+      (response.desktop.projectActions !== undefined && response.desktop.projectActions !== true) ||
       (response.desktop.sessionActions !== undefined && response.desktop.sessionActions !== true) ||
       (response.desktop.sessionFork !== undefined && response.desktop.sessionFork !== true) ||
       (response.desktop.sessionDelete !== undefined && response.desktop.sessionDelete !== true) ||
@@ -37,6 +38,7 @@ export function validateInfo(response: unknown, hostId: string): { providerDisco
         ? { openPath: workbenchOps.openPath as boolean, trashItem: workbenchOps.trashItem as boolean }
         : { openPath: true, trashItem: true }
     } : {}),
+    ...(response.desktop.projectActions === true ? { projectActions: true as const } : {}),
     ...(response.desktop.sessionActions === true ? { sessionActions: true as const } : {}),
     ...(response.desktop.sessionFork === true ? { sessionFork: true as const } : {}),
     ...(response.desktop.sessionDelete === true ? { sessionDelete: true as const } : {}),

@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { setup, ssh } from './desktop-client-fixtures'
+import { setup, ssh, statusSnapshot } from './desktop-client-fixtures'
+import { REMOTE_PROTOCOL_VERSION } from '../../shared/desktop-remote'
 
 describe('DesktopRemoteClient session catalog bindings', () => {
   it('accepts the real composite connection id when focus enters or leaves a session', async () => {
@@ -14,6 +15,43 @@ describe('DesktopRemoteClient session catalog bindings', () => {
       await fixture.client.setViewedSession(pending.connection.id, null)
       expect(viewed).toHaveBeenNthCalledWith(1, pending.connection.id, context)
       expect(viewed).toHaveBeenNthCalledWith(2, pending.connection.id, null)
+    } finally { await fixture.client.dispose(); await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('preserves catalog projectCwd on worktree sessions and pinnedAt/removedProjectPaths on catalog snapshots', async () => {
+    const parked = new Promise<never>(() => {})
+    const fixture = await setup({
+      catalogSnapshot: () => ({
+        revision: 'a'.repeat(32),
+        info: { kind: 'info', protocol: REMOTE_PROTOCOL_VERSION, hostId: fixture.host.hostId, execution: 'canonical', subscribe: 1, projectActions: true },
+        projects: [{ path: '/repo/trade-telemetry', label: 'Trade Telemetry', pinnedAt: 42 }],
+        removedProjectPaths: ['/repo/removed'],
+        providers: []
+      }),
+      subscribeResponse: (request) => request.known ? parked : statusSnapshot(fixture.host.hostId, {
+        sessions: [{
+          sessionKey: 'wt-session', provider: 'codex', profile: null,
+          cwd: '/userData/worktrees/hash/4c2ad716-bf6d823388ef',
+          conversationId: null, title: null, ts: 100, pinnedAt: null, archivedAt: null,
+          activeRunId: null, pendingQuestions: 0, revSeq: 1,
+          catalog: { nativeSessionId: 'wt-native', projectCwd: '/repo/trade-telemetry', preview: 'worktree task', runtimeProvider: 'codex_cli' }
+        }]
+      })
+    })
+    try {
+      const pending = await fixture.client.pair({ label: 'Worktree', ssh, invitation: fixture.invitation })
+      await fixture.client.finishPairing(pending.connection.id)
+      await fixture.client.connect(pending.connection.id)
+      const catalog = await fixture.client.catalog(pending.connection.id)
+      expect(catalog.projectActions).toBe(true)
+      expect(catalog.projects).toEqual([{ path: '/repo/trade-telemetry', label: 'Trade Telemetry', pinnedAt: 42 }])
+      expect(catalog.removedProjectPaths).toEqual(['/repo/removed'])
+      expect(catalog.sessions).toMatchObject([{
+        sessionId: 'wt-session',
+        externalSessionId: 'wt-native',
+        cwd: '/userData/worktrees/hash/4c2ad716-bf6d823388ef',
+        projectCwd: '/repo/trade-telemetry'
+      }])
     } finally { await fixture.client.dispose(); await rm(fixture.directory, { recursive: true, force: true }) }
   })
 })

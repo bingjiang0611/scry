@@ -154,6 +154,15 @@ describe('DesktopRemoteClient history, trace and session reads', () => {
       fixture.tlsRequest.mockResolvedValueOnce({ desktop: { kind: 'info', protocol: REMOTE_PROTOCOL_VERSION, hostId: fixture.host.hostId, execution: 'canonical', sessionActions: true } })
       fixture.tlsRequest.mockResolvedValueOnce({ sessionAction: 'yes' })
       await expect(fixture.client.sessionAction(id, { cwd: '/workspace', providerId: 'claude', externalSessionId: 'session-1' }, { kind: 'pin', pinned: true })).rejects.toThrow('invalid_session_action_response')
+      await expect(fixture.client.projectAction(id, '/workspace', { kind: 'pin', pinned: true })).rejects.toThrow('desktop_project_actions_unsupported')
+      fixture.tlsRequest.mockResolvedValueOnce({ desktop: { kind: 'info', protocol: REMOTE_PROTOCOL_VERSION, hostId: fixture.host.hostId, execution: 'canonical', projectActions: true } })
+      fixture.tlsRequest.mockResolvedValueOnce({ projectAction: true })
+      await expect(fixture.client.projectAction(id, '/workspace', { kind: 'rename', name: '  Custom  ' })).resolves.toBe(true)
+      expect(fixture.tlsRequest.mock.calls.at(-1)?.[0].request).toMatchObject({ op: 'projectAction', cwd: '/workspace', action: { kind: 'rename', name: 'Custom' } })
+      fixture.tlsRequest.mockResolvedValueOnce({ desktop: { kind: 'info', protocol: REMOTE_PROTOCOL_VERSION, hostId: fixture.host.hostId, execution: 'canonical', projectActions: true } })
+      fixture.tlsRequest.mockResolvedValueOnce({ projectAction: 'nope' })
+      await expect(fixture.client.projectAction(id, '/workspace', { kind: 'remove' })).rejects.toThrow('invalid_project_action_response')
+      await expect(fixture.client.projectAction(id, '/workspace', { kind: 'rename', name: '   ' })).rejects.toThrow('invalid_project_action')
     } finally { await fixture.client.dispose(); await rm(fixture.directory, { recursive: true, force: true }) }
   })
 

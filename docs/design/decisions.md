@@ -237,3 +237,7 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 折叠侧栏的顶栏标题不再掉到第二行；辅助页提供返回入口（2026-12-19）
 
 折叠侧栏时 `ViewChrome` 的展开按钮占用了顶栏网格第一格，`.tb-thread` 被 `.tb-spacer`/`.tb-statusbar` 的显式网格位置挤到第二行，项目标题跨过底边线。把展开按钮和 `.tb-thread` 一起包进 `.tb-leading`，固定在网格第一行第一列；辅助页（分析 / 额度 / 机器）用同一个 `AuxViewTopbar`，折叠时提供展开按钮，并提供返回上一个主视图的按钮，避免进入辅助页后无法回到会话。验证：`render.test.tsx` 新增 `ViewChrome` 折叠布局与 `AuxViewTopbar` 用例通过；`electron-security-window-boundary.mjs` 增加顶栏居中和返回按钮回归断言；`typecheck`、`design:audit` 通过。
+
+## 远端项目行对齐 `···` 操作菜单、置顶排序与 worktree 归组（2026-12-19）
+
+远端项目行原先只有 `+` 按钮且 `padding-right` 写死 32px，没有项目管理入口；同时托管 worktree 会话未在远端侧栏按 `projectCwd` 归组，导致 UUID 目录单独成行。现为远端项目行补齐 `···` 按钮（复现本机 60px 双操作留白与 `.sb-project-pin` 图标）并复用 `SidebarProjectMenu` / `ProjectDialog`，支持多端同步的置顶、编辑项目名称与移除项目（不展示「在 Finder 中显示」，旧版或未连接主机禁用按钮并提示升级/连接）；远端 `subscribe` 与 `listSessions` 透传 `projectCwd`，侧栏按 `projectCwd ?? cwd` 归组并参与本地+远端统一的置顶排序。验证：`typecheck`、`design:audit`、`check:source-comments`、`check:app-boundary`、17 组单测/daemon 集成测试（422 条）及 `desktop-remote-ui-smoke.mjs --structure-only`（含远端项目菜单置顶/重命名/移除与无 Finder 项断言）通过；真实跨机 SSH 验证待目标机升级后执行。

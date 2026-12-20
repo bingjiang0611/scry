@@ -5,6 +5,8 @@ import type { DesktopRemoteCatalog, DesktopRemoteConnection, RemoteProviderRef }
 import { refreshDesktopConnections } from '../hooks/useDesktopConnections'
 import { forgetRemoteCatalog, refreshRemoteCatalog } from '../hooks/useRemoteCatalogs'
 import { SidebarRemoteProjects, useRemoteProjectGroups } from './SidebarRemoteProjects'
+import { SidebarProjects } from './SidebarProjects'
+import { SidebarProjectMenu } from './SidebarProjectMenu'
 import { createComposerDraftStore } from '../composer-drafts'
 import { RemotePromptQueueStore } from '../remote-prompt-queue'
 import { MachinesView } from './MachinesView'
@@ -236,5 +238,98 @@ describe('remote conversation guards', () => {
     const catalog = remoteRunControlCatalog(provider, 'mac2')
     expect(catalog.permissions[0].label).toBe('默认审批 · mac2')
     expect(catalog.models[0].efforts.map(effort => effort.id)).toEqual(['high'])
+  })
+})
+
+describe('remote sidebar project actions and worktree grouping', () => {
+  it('renders the project actions button, groups worktree sessions by projectCwd, respects removedProjectPaths, and sorts pinned remote projects', async () => {
+    list.mockResolvedValue([host])
+    catalog.mockResolvedValue({
+      projectActions: true,
+      sessionActions: true,
+      projects: [{ path: '/remote/trade-telemetry', label: 'Trade Telemetry', pinnedAt: 999 }],
+      removedProjectPaths: ['/remote/removed'],
+      providers: [],
+      providerEvidence: 'host_snapshot',
+      sessions: [
+        {
+          sessionId: 'wt-1', externalSessionId: 'wt-native', providerId: 'codex',
+          cwd: '/userData/worktrees/h/4c2ad716-bf6d823388ef',
+          projectCwd: '/remote/trade-telemetry',
+          label: 'Worktree session', ts: 50
+        },
+        {
+          sessionId: 'removed-active', externalSessionId: 'removed-native', providerId: 'codex',
+          cwd: '/remote/removed', label: 'Hidden active', ts: 60
+        },
+        {
+          sessionId: 'removed-archived', externalSessionId: 'removed-arch-native', providerId: 'codex',
+          cwd: '/remote/removed', label: 'Visible archived', ts: 40, archivedAt: 41
+        }
+      ]
+    })
+    await refreshDesktopConnections()
+    await refreshRemoteCatalog(host.id)
+
+    function MixedSidebar() {
+      const remoteGroups = useRemoteProjectGroups('')
+      return <SidebarProjects
+        projects={[{ cwd: '/local/newer', name: 'Local Newer', mtime: 200, sessions: [] }]}
+        q="" remoteGroups={remoteGroups} showRemote activeCwd={null} activeSessionId={null}
+        collapsed={new Set()} toggle={() => {}} openProjectMenu={() => {}}
+        renderSession={() => null} renderConversation={() => null}
+        renderRemoteProject={(project) => <SidebarRemoteProjects key={project.key} groups={[project]}
+          active={{ connectionId: host.id, cwd: '/userData/worktrees/h/4c2ad716-bf6d823388ef', externalSessionId: 'wt-native' }}
+          collapsed={new Set()} onToggle={() => {}} onPickSession={() => {}} onNewProjectChat={() => {}} />}
+      />
+    }
+    const html = renderToStaticMarkup(<MixedSidebar />)
+    expect(html).toContain('Trade Telemetry')
+    expect(html).toContain('Worktree session')
+    expect(html).not.toContain('aria-label="4c2ad716-bf6d823388ef')
+    expect(html.match(/class="sb-proj sb-remote-proj/g)).toHaveLength(1)
+    expect(html).not.toContain('Hidden active')
+    expect(html).toContain('class="ico sb-project-pin"')
+    expect(html).toContain('class="sb-proj-act sb-proj-more"')
+    expect(html).not.toMatch(/class="sb-proj-act sb-proj-more"[^>]*disabled/)
+    expect(html).toContain('aria-current="true"')
+    expect(html.indexOf('Trade Telemetry')).toBeLessThan(html.indexOf('Local Newer'))
+
+    function ArchivedProbe() {
+      const archived = useRemoteProjectGroups('', true)
+      return <>{archived.map(g => `${g.cwd}:${g.sessions.map(s => s.label).join(',')}`).join('|')}</>
+    }
+    expect(renderToStaticMarkup(<ArchivedProbe />)).toBe('/remote/removed:Visible archived')
+  })
+
+  it('disables the remote project actions button with an upgrade hint on older hosts and hides Finder reveal in the menu', async () => {
+    list.mockResolvedValue([host])
+    catalog.mockResolvedValue({
+      projects: [{ path: '/remote/app', label: 'Remote app' }],
+      providers: [],
+      providerEvidence: 'host_snapshot',
+      sessions: [{ sessionId: 's1', externalSessionId: 'n1', providerId: 'pi', cwd: '/remote/app', label: 'Task', ts: 10 }]
+    })
+    await refreshDesktopConnections()
+    await refreshRemoteCatalog(host.id)
+    const html = renderToStaticMarkup(<RemoteSidebar />)
+    expect(html).toMatch(/class="sb-proj-act sb-proj-more"[^>]*disabled=""/)
+    expect(html).toContain('请更新并重启 mac2 上的 Scry，以启用项目管理。')
+
+    const menuHtml = renderToStaticMarkup(
+      <SidebarProjectMenu
+        menu={{ project: { cwd: '/remote/app', name: 'Remote app', mtime: 10, sessions: [] }, anchor: {} as HTMLElement }}
+        onClose={() => {}}
+        onNewProjectChat={() => {}}
+        onToggleProjectPin={() => {}}
+        onRenameProject={() => {}}
+        onRemoveProject={() => {}}
+      />
+    )
+    expect(menuHtml).toContain('新建会话')
+    expect(menuHtml).toContain('置顶项目')
+    expect(menuHtml).toContain('编辑项目名称')
+    expect(menuHtml).toContain('移除项目')
+    expect(menuHtml).not.toContain('在 Finder 中显示')
   })
 })

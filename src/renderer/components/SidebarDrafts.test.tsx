@@ -29,7 +29,7 @@ const group = {
     id: 'host', label: 'Host', hostId: 'host-id', anchorSHA256: 'anchor',
     ssh: { hostname: 'example.test', username: 'test', port: 22 }, state: 'connected' as const, expiresAt: 4102444800000
   },
-  state: 'connected' as const, cwd: '/repo', name: 'repo', mtime: 1, canManage: true, canDelete: true, needsUpgrade: false,
+  state: 'connected' as const, cwd: '/repo', name: 'repo', mtime: 1, canManage: true, canManageProjects: true, canDelete: true, needsUpgrade: false, needsProjectUpgrade: false,
   sessions: [{ sessionId: 'remote-local-id', externalSessionId: 'native-id', cwd: '/repo', providerId: 'pi' as const, label: 'Remote conversation', ts: 1, isActive: true }]
 }
 const remoteSidebar = (drafts: ReadonlyMap<string, ComposerDraft>) => renderToStaticMarkup(<SidebarRemoteProjects

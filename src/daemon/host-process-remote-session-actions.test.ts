@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { connect as netConnect } from 'node:net'
 import { connect as tlsConnect, type TLSSocket } from 'node:tls'
 import { once } from 'node:events'
-import { existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createDaemonHostProcess } from './host-process'
 import { MemoryOutputStore, call, cleanupTempDirs, tempDir } from './host-process.fixtures'
+import { createProjectStore, createRecentFoldersStore } from '../main/app-store'
 import { generateDesktopDeviceIdentity } from '../main/remote/desktop-transport'
 import { REMOTE_PROTOCOL_VERSION } from '../shared/desktop-remote'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
@@ -125,7 +126,7 @@ describe('daemon remote session actions & bridged workbench shell ops (W17)', ()
     await host.service.beginDesktopPairing()
     const status = host.service.desktopStatus()
     if (!status.enabled) throw new Error('desktop listener did not enable')
-    return { host, workspace, unauthorized, runPort: status.runPort, ca: host.service.caCertificatePEM }
+    return { host, userDataDir, workspace, unauthorized, runPort: status.runPort, ca: host.service.caCertificatePEM }
   }
 
   it('declares sessionActions/sessionFork/sessionDelete and enforces remote authorization & archive-only delete', async () => {
@@ -334,6 +335,108 @@ describe('daemon remote session actions & bridged workbench shell ops (W17)', ()
       expect(existsSync(join(unauthorized, 'secret.txt'))).toBe(true)
     } finally {
       appSock?.destroy()
+      await host.dispose()
+    }
+  }, 30_000)
+
+  it('declares projectActions, syncs project rename/pin/remove on the host, and groups managed worktree sessions under projectCwd', async () => {
+    const { host, userDataDir, workspace, unauthorized, runPort, ca } = await startFixture()
+    const worktreeDir = join(realpathSync(userDataDir), 'worktrees', 'a'.repeat(64), '4c2ad716-c6b7-4d9b-8f31-bf6d823388ef')
+    mkdirSync(worktreeDir, { recursive: true })
+    const canonicalWorktree = realpathSync(worktreeDir)
+    writeFileSync(join(userDataDir, 'app-sessions.json'), JSON.stringify([
+      {
+        sessionId: 'w17-sess-1',
+        externalSessionId: 'w17-sess-1',
+        runId: 'w17-run-1',
+        providerId: 'codex',
+        runtimeProvider: 'codex_cli',
+        cwd: workspace,
+        preview: 'original preview',
+        ts: Date.now()
+      },
+      {
+        sessionId: 'w17-wt-sess',
+        externalSessionId: 'w17-wt-sess',
+        runId: 'w17-wt-run',
+        providerId: 'codex',
+        runtimeProvider: 'codex_cli',
+        cwd: canonicalWorktree,
+        projectCwd: workspace,
+        preview: 'worktree task',
+        ts: Date.now() + 1
+      },
+      {
+        sessionId: 'w17-arch-sess',
+        externalSessionId: 'w17-arch-sess',
+        runId: 'w17-arch-run',
+        providerId: 'codex',
+        runtimeProvider: 'codex_cli',
+        cwd: workspace,
+        preview: 'archived task',
+        ts: Date.now() - 10,
+        archivedAt: Date.now() - 5
+      }
+    ]))
+    try {
+      const peer = await pairRemoteDesktop(host.service)
+      const remote = (req: Record<string, unknown>) => callTcp(runPort, ca, peer.certPEM, peer.keyPEM, req)
+
+      const info = await remote({ op: 'desktop', query: { kind: 'info' } })
+      expect(info.desktop.projectActions).toBe(true)
+
+      const initialSnapshot = await remote({ op: 'catalogSnapshot' })
+      expect(initialSnapshot.catalogSnapshot.projects.map((p: { path: string }) => p.path)).toEqual([workspace])
+      expect(initialSnapshot.catalogSnapshot.projects.some((p: { path: string }) => p.path === canonicalWorktree)).toBe(false)
+
+      const sessions = await remote({ op: 'sessions' })
+      const worktreeRow = sessions.sessions.find((s: { sessionId: string }) => s.sessionId === 'w17-wt-sess')
+      expect(worktreeRow).toMatchObject({ cwd: canonicalWorktree, projectCwd: workspace })
+
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'rename', name: '  Trade Telemetry  ' } })).projectAction).toBe(true)
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'pin', pinned: true } })).projectAction).toBe(true)
+
+      const storedAfterEdit = createProjectStore(userDataDir).load().find((p) => p.cwd === workspace)
+      expect(storedAfterEdit?.name).toBe('Trade Telemetry')
+      expect(storedAfterEdit?.pinnedAt).toBeTypeOf('number')
+
+      const updatedSnapshot = await remote({ op: 'catalogSnapshot', revision: initialSnapshot.catalogSnapshot.revision })
+      expect(updatedSnapshot.catalogSnapshot.unchanged).toBeUndefined()
+      expect(updatedSnapshot.catalogSnapshot.projects).toEqual([
+        { path: workspace, label: 'Trade Telemetry', pinnedAt: storedAfterEdit!.pinnedAt }
+      ])
+
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'pin', pinned: false } })).projectAction).toBe(true)
+      expect(createProjectStore(userDataDir).load().find((p) => p.cwd === workspace)?.pinnedAt).toBeUndefined()
+
+      const badUnauthorized = await remote({ op: 'projectAction', cwd: unauthorized, action: { kind: 'rename', name: 'Nope' } })
+      expect(badUnauthorized.error).toBeTruthy()
+      const badWorktree = await remote({ op: 'projectAction', cwd: canonicalWorktree, action: { kind: 'rename', name: 'Nope' } })
+      expect(badWorktree.error).toBe('invalid_project_action')
+      const badEmptyName = await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'rename', name: '   ' } })
+      expect(badEmptyName.error).toBe('invalid_project_action')
+
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'remove' } })).projectAction).toBe(true)
+      expect(createProjectStore(userDataDir).load().find((p) => p.cwd === workspace)?.removedAt).toBeTypeOf('number')
+      expect(createRecentFoldersStore(userDataDir).load()).not.toContain(workspace)
+
+      const afterRemoveSnapshot = await remote({ op: 'catalogSnapshot' })
+      expect(afterRemoveSnapshot.catalogSnapshot.projects).toEqual([])
+      expect(afterRemoveSnapshot.catalogSnapshot.removedProjectPaths).toEqual([workspace])
+
+      const activeAfterRemove = await remote({ op: 'sessions' })
+      expect(activeAfterRemove.sessions).toEqual([])
+      const withArchived = await remote({ op: 'sessionsPage', includeArchived: true })
+      expect(withArchived.sessionsPage.sessions.map((s: { sessionId: string }) => s.sessionId)).toEqual(['w17-arch-sess'])
+
+      // Stale rename/pin after removal must not resurrect the removed project.
+      expect((await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'rename', name: 'Ghost' } })).projectAction).toBe(false)
+      expect(createProjectStore(userDataDir).load().find((p) => p.cwd === workspace)?.removedAt).toBeTypeOf('number')
+
+      await host.service.revokeDevice(peer.deviceId)
+      const revoked = await remote({ op: 'projectAction', cwd: workspace, action: { kind: 'remove' } })
+      expect(revoked.error).toBe('device_not_authorized')
+    } finally {
       await host.dispose()
     }
   }, 30_000)

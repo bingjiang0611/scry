@@ -1,7 +1,7 @@
 import type { AgentForkSessionResult, AgentPermissionMode, AgentQuestionRequest, AgentQuestionResponse, AgentStartRequest } from '../shared/runtime'
 import type { ProviderContext, ProviderId, DeleteSessionResult } from '../shared/provider'
 import type { ActiveRun, UsageAnalyticsRangeDays, TraceEvent } from '../shared/trace'
-import type { AppSessionRef, createAppSessionStore } from '../main/app-store'
+import type { AppSessionRef, createAppSessionStore, createProjectStore, createRecentFoldersStore } from '../main/app-store'
 import type { RemoteHostService } from '../main/remote/remote-host-service'
 import type { SourceControlService } from '../main/source-control/service'
 import type { ProviderRegistry } from '../main/providers/registry'
@@ -68,6 +68,9 @@ export type RemoteHostRuntime = {
     }
   ) => Promise<boolean>
   appSessionStore: () => ReturnType<typeof createAppSessionStore>
+  projectStore?: () => ReturnType<typeof createProjectStore>
+  recentStore?: () => ReturnType<typeof createRecentFoldersStore>
+  isPreparedWorktree?: (canonical: string) => boolean
   knownProjectDirectories: () => Set<string>
   remoteProjectRoots: () => string[]
   resolveRemoteProjectDirectory: (cwd: string) => string
