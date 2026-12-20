@@ -71,53 +71,63 @@ export function createOpenCodeAdapter(
     forkLastTurn: {
       async fork(request) {
         if (!request.cwd) throw new Error('OpenCode 分支需要工作目录')
-        const server = await pool.serverFor(
-          { providerId: 'opencode', cwd: request.cwd, externalSessionId: request.sourceSessionId },
-          request.mcpExecution,
-          request.openCodePluginTrust
-        )
-        const message = await unwrap<{ info?: unknown }>(server.client.session.message({
-          sessionID: request.sourceSessionId,
-          messageID: request.replaceForkTurnId,
-          directory: request.cwd
-        }), 'session.message')
-        const parentID = record(message.info).parentID
-        if (typeof parentID !== 'string' || !parentID) throw new Error('OpenCode 会话无法定位待替换消息的前一边界')
-        const forked = await unwrap<{ id: string }>(server.client.session.fork({
-          sessionID: request.sourceSessionId,
-          messageID: parentID,
-          directory: request.cwd
-        }), 'session.fork')
-        return { externalSessionId: forked.id }
+        const lease = pool.lease(request.cwd)
+        try {
+          const server = await pool.serverFor(
+            { providerId: 'opencode', cwd: request.cwd, externalSessionId: request.sourceSessionId },
+            request.mcpExecution,
+            request.openCodePluginTrust
+          )
+          const message = await unwrap<{ info?: unknown }>(server.client.session.message({
+            sessionID: request.sourceSessionId,
+            messageID: request.replaceForkTurnId,
+            directory: request.cwd
+          }), 'session.message')
+          const parentID = record(message.info).parentID
+          if (typeof parentID !== 'string' || !parentID) throw new Error('OpenCode 会话无法定位待替换消息的前一边界')
+          const forked = await unwrap<{ id: string }>(server.client.session.fork({
+            sessionID: request.sourceSessionId,
+            messageID: parentID,
+            directory: request.cwd
+          }), 'session.fork')
+          return { externalSessionId: forked.id }
+        } finally {
+          lease?.release()
+        }
       }
     },
     forkSession: {
       async fork(request) {
         if (!request.cwd) throw new Error('OpenCode 分支需要工作目录')
-        const server = await pool.serverFor(
-          { providerId: 'opencode', cwd: request.cwd, externalSessionId: request.sourceSessionId },
-          request.mcpExecution,
-          request.openCodePluginTrust
-        )
-        if (typeof server.client.session.messages !== 'function') {
-          throw new Error('当前 OpenCode SDK 无法读取完整消息边界')
+        const lease = pool.lease(request.cwd)
+        try {
+          const server = await pool.serverFor(
+            { providerId: 'opencode', cwd: request.cwd, externalSessionId: request.sourceSessionId },
+            request.mcpExecution,
+            request.openCodePluginTrust
+          )
+          if (typeof server.client.session.messages !== 'function') {
+            throw new Error('当前 OpenCode SDK 无法读取完整消息边界')
+          }
+          const rows = await unwrap<Array<{ info?: unknown }>>(server.client.session.messages({
+            sessionID: request.sourceSessionId,
+            directory: request.cwd,
+            limit: 1_000
+          }), 'session.messages')
+          if (rows.length >= 1_000) throw new Error('OpenCode 会话消息超过安全边界，无法证明分支位置')
+          const boundary = completedOpenCodeTurnBoundary(rows.map((row) => {
+            const info = record(row.info)
+            return { id: openCodeMessageId(info), role: openCodeMessageRole(info) }
+          }), request.sourceForkTurnId)
+          const forked = await unwrap<{ id: string }>(server.client.session.fork({
+            sessionID: request.sourceSessionId,
+            messageID: boundary,
+            directory: request.cwd
+          }), 'session.fork')
+          return { externalSessionId: forked.id }
+        } finally {
+          lease?.release()
         }
-        const rows = await unwrap<Array<{ info?: unknown }>>(server.client.session.messages({
-          sessionID: request.sourceSessionId,
-          directory: request.cwd,
-          limit: 1_000
-        }), 'session.messages')
-        if (rows.length >= 1_000) throw new Error('OpenCode 会话消息超过安全边界，无法证明分支位置')
-        const boundary = completedOpenCodeTurnBoundary(rows.map((row) => {
-          const info = record(row.info)
-          return { id: openCodeMessageId(info), role: openCodeMessageRole(info) }
-        }), request.sourceForkTurnId)
-        const forked = await unwrap<{ id: string }>(server.client.session.fork({
-          sessionID: request.sourceSessionId,
-          messageID: boundary,
-          directory: request.cwd
-        }), 'session.fork')
-        return { externalSessionId: forked.id }
       }
     },    run: (request) => runOpenCode(request, { pool, identity }),
     mcp: {

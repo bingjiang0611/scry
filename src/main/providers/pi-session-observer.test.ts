@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PiSessionObserver, type PiWakeDecision } from './pi-session-observer'
 import type { TraceEvent } from '../../shared/trace'
 
@@ -77,6 +77,26 @@ describe('Pi session observer', () => {
     expect(observer.backgroundPinIds()).toEqual(['a'])
     observer.clearTrackedWork()
     expect(observer.backgroundPinIds()).toEqual([])
+  })
+
+  it('stops resync polling and clears tracked work on dispose', async () => {
+    vi.useFakeTimers()
+    const { observer } = bound()
+    const resync = vi.spyOn(observer as unknown as { resync(force: boolean): Promise<void> }, 'resync')
+    try {
+      observer.observe(widget([{ id: 'a', state: 'running' }]))
+      observer.observe({ type: 'agent_settled' })
+      resync.mockClear()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(resync).toHaveBeenCalledTimes(1)
+      observer.dispose()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(resync).toHaveBeenCalledTimes(1)
+      expect(observer.backgroundPinIds()).toEqual([])
+    } finally {
+      observer.dispose()
+      vi.useRealTimers()
+    }
   })
 
   it('native/intercom/none with a real turn do not become host input', () => {

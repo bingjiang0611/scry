@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { EventSink } from '../host-runtime/orchestration/event-sink'
+import { isStickyRejection } from '../host-runtime/orchestration/orchestrator'
+import { isSessionDeleted } from '../host-runtime/orchestration/read-view'
 import {
   claimUsageLimitResume,
   listPendingUsageLimits,
@@ -87,6 +89,10 @@ export function createUsageLimitScheduler(deps: UsageLimitSchedulerDeps): UsageL
     const settings = deps.settings()
     let nextAt: number | undefined
     for (const row of listPendingUsageLimits(db)) {
+      if (isSessionDeleted(db, row.sessionKey)) {
+        db.prepare('DELETE FROM orch_usage_limit WHERE session_key = ?').run(row.sessionKey)
+        continue
+      }
       const pending = toPending(row)
       const decision = decideUsageLimitResume(pending, settings, now())
       if (decision.status === 'not_due') {
@@ -102,9 +108,13 @@ export function createUsageLimitScheduler(deps: UsageLimitSchedulerDeps): UsageL
         try { deps.pump?.() } catch (error) { deps.log?.(`usage-limit resume not pumped: ${String(error)}`) }
       }
       if (submitted.status === 'unavailable') {
-        // The resume never entered the queue, so the claim is released and the reason is kept: the row
-        // stays pending instead of claiming a resume that did not happen.
-        releaseUsageLimitResume(db, row.sessionKey, row.recordedAt, claimedAt)
+        // Keep only retryable attempts pending; a rejected submit is not a recorded resume.
+        if (submitted.reason && isStickyRejection(submitted.reason)) {
+          db.prepare('DELETE FROM orch_usage_limit WHERE session_key = ? AND recorded_at = ? AND resumed_at = ?')
+            .run(row.sessionKey, row.recordedAt, claimedAt)
+        } else {
+          releaseUsageLimitResume(db, row.sessionKey, row.recordedAt, claimedAt)
+        }
         deps.log?.(`usage-limit resume not submitted for ${row.sessionKey}: ${submitted.reason}`)
       }
     }
@@ -117,7 +127,7 @@ export function createUsageLimitScheduler(deps: UsageLimitSchedulerDeps): UsageL
   return {
     record(input) {
       const db = deps.db()
-      if (!db) return false
+      if (!db || isSessionDeleted(db, input.sessionKey)) return false
       const at = now()
       recordUsageLimit(db, {
         sessionKey: input.sessionKey,

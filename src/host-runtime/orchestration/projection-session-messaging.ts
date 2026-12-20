@@ -85,6 +85,10 @@ export function applySessionMessageProjection(db: Database.Database, event: Orch
          ON CONFLICT(kind, scope_key, window_start) DO UPDATE SET count = count + 1`
       )
       for (const counter of counterIncrements(p)) upsert.run(counter.kind, counter.scopeKey, counter.windowStart)
+      if (typeof p.delivery === 'string' && Number.isSafeInteger(p.hop) && event.runId) {
+        db.prepare('UPDATE orch_p_run SET hop = MAX(hop, ?) WHERE run_id = ? AND session_key = ?')
+          .run(p.hop, event.runId, event.sessionKey)
+      }
       return true
     }
 

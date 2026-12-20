@@ -13,4 +13,6 @@ export interface RecordTurnArgs {
   runtimeProvider?: RuntimeProvider
   providerId?: ProviderId
   billingProvider?: BillingProvider
+  recordedAtMs?: number
+  gatewayAccountLabel?: string | null
 }

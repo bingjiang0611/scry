@@ -15,7 +15,7 @@ import {
   readTurnByOrdinalRaw,
   readTurnByRunIdRaw
 } from './event-sink-queries'
-import { findNativeSession } from './native-session-lookup'
+import { findNativeSession, isSessionKeyTombstoned } from './native-session-lookup'
 import type { OrchestratorReadView } from './orchestrator-handlers'
 import type { EventSink } from './event-sink'
 
@@ -25,6 +25,12 @@ export interface OrchestratorReadViewInput {
   maxActiveRuns: number
   isProviderAuthenticating: (provider: string, profile: string | null) => boolean
   nativeSessionSource: EventSink
+}
+
+export function isSessionDeleted(db: EventSink['handle']['db'], sessionKey: string): boolean {
+  return isSessionKeyTombstoned({ handle: { db } }, sessionKey) || Boolean(db.prepare(
+    `SELECT 1 FROM orch_event WHERE session_key = ? AND type = 'session.deleted' LIMIT 1`
+  ).get(sessionKey))
 }
 
 /** Builds the zero-I/O view the pure decision function reads (core §2.1). */
@@ -39,6 +45,7 @@ export function createOrchestratorReadView(input: OrchestratorReadViewInput): Or
        FROM orch_p_message_request WHERE request_id=? AND status='awaiting_approval'`
     ).get(requestId) as ReturnType<NonNullable<OrchestratorReadView['pendingMessage']>>,
     getSession: (sessionKey) => readSessionRaw(stmts, sessionKey),
+    isSessionDeleted: (sessionKey) => isSessionDeleted(input.nativeSessionSource.handle.db, sessionKey),
     getNativeSession: (identity) => findNativeSession(input.nativeSessionSource, identity),
     getTurnByRunId: (runId) => readTurnByRunIdRaw(stmts, runId),
     getTurnByOrdinal: (sessionKey, ordinal) => readTurnByOrdinalRaw(stmts, sessionKey, ordinal),

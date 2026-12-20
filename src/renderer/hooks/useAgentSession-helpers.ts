@@ -1,6 +1,6 @@
 import type { ActiveRun, TraceEvent } from '@shared/trace'
 import type { AgentInputAttachment, AgentQuestionRequest, AgentStartRequest, AgentStopState } from '@shared/runtime'
-import type { ParsedTurn, TraceBacklogState } from '../env'
+import type { ParsedTurn, TraceBacklogState, TraceBatchReceipt } from '../env'
 import type { Turn } from '../format'
 
 export interface TurnDoneEvent {
@@ -257,6 +257,17 @@ export const removePendingQuestion = (
 export type PendingQuestionDelta =
   | { kind: 'open'; request: AgentQuestionRequest }
   | { kind: 'closed'; event: { runId: string; questionId?: string } }
+
+export interface PendingStartEvents {
+  trace: TraceEvent[]
+  receipts: TraceBatchReceipt[]
+  lifecycle: RunLifecycleDelta[]
+  questions: PendingQuestionDelta[]
+}
+
+export function questionDeltaRunId(delta: PendingQuestionDelta): string {
+  return delta.kind === 'open' ? delta.request.runId : delta.event.runId
+}
 
 export function replayPendingQuestionDeltas(
   snapshot: AgentQuestionRequest[],

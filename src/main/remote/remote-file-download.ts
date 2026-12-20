@@ -67,10 +67,16 @@ function loopbackURL(target: string): URL {
 // redirects. Only the explicitly clicked Mac loopback URL is requested (GET).
 async function localResponse(url: URL, signal: AbortSignal, redirects = 0): Promise<{ response: IncomingMessage; url: URL }> {
   const request = url.protocol === 'https:' ? httpsRequest : httpRequest
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  const address = isIP(host) ? host : '127.0.0.1'
+  const family = address === '::1' ? 6 : 4
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
     const req = request(url, {
       method: 'GET', signal, agent: false, headers: { 'Accept-Encoding': 'identity' }, maxHeaderSize: 16 * 1024,
-      lookup: (_host, _options, callback) => callback(null, '127.0.0.1', 4)
+      lookup: (_host, options, callback) => {
+        if (options?.all) callback(null, [{ address, family }])
+        else callback(null, address, family)
+      }
     }, resolve)
     req.setTimeout(READ_MS, () => req.destroy(new Error('file_download_timeout')))
     req.on('error', reject)

@@ -151,6 +151,49 @@ describe('MCP base server', () => {
     expect(limits.map((hit) => hit.kind)).toEqual(['unknown_tool'])
   })
 
+  it('clears the tool deadline after a successful call', async () => {
+    const timeoutMs = 12_345
+    const schedule = vi.spyOn(globalThis, 'setTimeout')
+    const clear = vi.spyOn(globalThis, 'clearTimeout')
+    try {
+      const { server, credential } = await harness({
+        groups: [historyGroup({ limits: { ...historyGroup().limits, timeoutMs } })]
+      })
+      const response = await post(server, request('tools/call', { name: 'scry_thread_read' }), { credential })
+      expect(await response.json()).toHaveProperty('result')
+      const deadline = schedule.mock.results[schedule.mock.calls.findIndex(([, delay]) => delay === timeoutMs)]?.value
+      expect(deadline).toBeDefined()
+      expect(clear).toHaveBeenCalledWith(deadline)
+    } finally {
+      schedule.mockRestore()
+      clear.mockRestore()
+    }
+  })
+
+  it('evicts inactive run budgets and sequences without resetting active ones', async () => {
+    let at = 0
+    let runId = 'old-run'
+    const handle = vi.fn(historyGroup().handle)
+    const { server, credential } = await harness({
+      groups: [historyGroup({ handle })],
+      extra: { now: () => at },
+      resolveCaller: () => ({ ok: true, caller: { ...caller, runId }, groups: ['history.read'] })
+    })
+    const call = async () => {
+      const response = await post(server, request('tools/call', { name: 'scry_thread_read' }), { credential })
+      expect(await response.json()).toHaveProperty('result')
+    }
+    await call()
+    at += 23 * 60 * 60_000
+    runId = 'active-run'
+    await call()
+    at += 2 * 60 * 60_000
+    await call()
+    runId = 'old-run'
+    await call()
+    expect(handle.mock.calls.map(([ctx]) => ctx.seq)).toEqual([1, 1, 2, 1])
+  })
+
   it('answers a timeout instead of holding the request open', async () => {
     const { server, credential } = await harness({
       groups: [historyGroup({ handle: () => new Promise(() => {}) })]

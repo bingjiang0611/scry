@@ -58,7 +58,50 @@ afterEach(() => {
   vi.doUnmock('../transcript-archive')
   vi.doUnmock('../session-fork')
   vi.doUnmock('../storage-paths')
+  vi.doUnmock('./trust')
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('managed OpenCode fork', () => {
+  it('passes resolved project plugin authorization to the native fork', async () => {
+    const cwd = makeTempDir()
+    const trust = { cwd, fingerprint: 'fixture', source: 'auto' }
+    const resolveOpenCodePluginTrust = vi.fn(async () => trust)
+    vi.doMock('./trust', () => ({
+      resolveOpenCodePluginTrust,
+      ensureMcpExecutionAuthorized: async () => null,
+      authorizedMcpExecution: () => undefined
+    }))
+    vi.doMock('../storage-paths', () => ({ storageUserDataDir: () => cwd }))
+    vi.doMock('../transcript-archive', () => ({
+      readTraceArchiveAsync: async () => ({ turns: [{ runId: 'run', providerTurnId: 'turn' }] })
+    }))
+    vi.doMock('../session-fork', () => ({ verifyForkArchiveBoundary: () => undefined }))
+    const { createForkOperations } = await import('./run-fork')
+    const fork = vi.fn(async () => ({ externalSessionId: 'forked' }))
+    const operations = createForkOperations({
+      providerRegistry: { get: () => ({ forkSession: { fork } }) } as never,
+      providerOperationGate: new ProviderOperationGate(),
+      contextAdmission: new ContextAdmission(),
+      providerContextKey: (providerId, dir) => `${providerId}:${dir}`,
+      unsettledRuns: () => [],
+      resolveKnownProjectDirectory: path => path,
+      getCurrentCwd: () => cwd,
+      getStartupManagedRecovery: async () => undefined,
+      assertLegacyConversationWriteAllowed: async () => undefined,
+      resetSessionContext: () => undefined,
+      sessionByContext: new Map(),
+      invalidateSessionHistoryLoad: () => undefined,
+      appSessionStore: () => ({ record: () => undefined }) as never,
+      rememberProject: () => undefined
+    })
+    await expect(operations.forkManagedConversation({
+      source: { cwd }, binding: { providerId: 'opencode', nativeSessionId: 'source' },
+      turn: { runId: 'run', archive: { sessionId: 'source' } }, permissionMode: 'full_access'
+    } as never)).resolves.toBe('forked')
+    expect(resolveOpenCodePluginTrust).toHaveBeenCalledWith(cwd)
+    expect(fork).toHaveBeenCalledWith(expect.objectContaining({ openCodePluginTrust: trust }))
+  })
 })
 
 describe('early-startup warmShellEnv ordering for run-fork and mcp-channels (W13 B1)', () => {

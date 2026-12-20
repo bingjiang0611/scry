@@ -27,6 +27,7 @@ export interface OrchestratorReadView {
   getReceipt(commandId: string, actor: string): CommandReceiptRow | undefined
   getRun(runId: string): RunProjectionRow | undefined
   getSession(sessionKey: string): SessionProjectionRow | undefined
+  isSessionDeleted?(sessionKey: string): boolean
   getNativeSession?(identity: NativeSessionIdentity): SessionProjectionRow | undefined
   getTurnByRunId?(runId: string): TurnProjectionRow | undefined
   getTurnByOrdinal?(sessionKey: string, ordinal: number): TurnProjectionRow | undefined

@@ -59,7 +59,7 @@ export interface SessionCredentialRegistry {
   /** Revoked on daemon restart and App exit. */
   revokeAll(): number
   /** Drops credentials idle for at least the configured TTL. */
-  sweep(now: number): number
+  sweep(): number
 }
 
 /**
@@ -234,12 +234,20 @@ export function createSessionCredentialRegistry(options: {
       return removed
     },
 
-    sweep(at) {
+    sweep() {
+      const current = aliveMark()
+      const scopes = new Set<string>()
       let removed = 0
       for (const [hash, entry] of byHash) {
-        if (!entry.expired && at - entry.record.idleSince < idleTtlMs) continue
+        if (!entry.expired && idleElapsedMs(entry.lastAlive, current) < idleTtlMs) {
+          scopes.add(scopeKey(entry.record))
+          continue
+        }
         drop(hash)
         removed++
+      }
+      for (const key of generations.keys()) {
+        if (!scopes.has(key)) generations.delete(key)
       }
       return removed
     }

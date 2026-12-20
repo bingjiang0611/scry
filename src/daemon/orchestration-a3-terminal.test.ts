@@ -220,9 +220,7 @@ describe('A3: a run whose output capture failed is not recorded as exact', () =>
   })
 })
 
-// F: once a run is terminal, its turn is part of what the Provider session holds. The cursor moves
-// to that ordinal using the identity the App records when it discovers the session — no hand-built row.
-describe('F: a terminal run advances the handoff cursor', () => {
+describe('F: a settled run advances the handoff cursor', () => {
   it('records the turn ordinal on the session that produced the run', () => {
     const userData = mkdtempSync(join(tmpdir(), 'scry-f-cursor-'))
     const sink = EventSink.open({ userDataDir: userData })
@@ -236,6 +234,10 @@ describe('F: a terminal run advances the handoff cursor', () => {
         payload: discoverPayload, payloadSha256: sha('f-discover')
       })
       const runId = insertDispatchedRun(sink)
+      expect(sink.execute({
+        type: 'run.effect_result', commandId: 'f-settled', actor: 'system', scope: 'system', at: 1_700_000_002_000,
+        payload: { runId, step: 'settled' }, payloadSha256: sha('f-settled')
+      }).kind).toBe('accepted')
       expect(sink.getSession('sess-a3')?.catalog?.nativeSessionId).toBe('native-f')
       expect(readHandoffSynced(sink.handle.db, { provider: 'claude', profile: '', cwd: '/tmp/ws', nativeSessionId: 'native-f' })).toBeNull()
       terminalHandoffCursor({ sink: () => sink })(runId)

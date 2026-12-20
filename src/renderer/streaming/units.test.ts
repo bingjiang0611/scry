@@ -1,5 +1,26 @@
-import { describe, expect, it } from 'vitest'
-import { streamUnits } from './units'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { iterStreamUnits, streamUnits } from './units'
+
+afterEach(() => vi.restoreAllMocks())
+
+it('does not scan the queued tail when the consumer stops after the first unit', () => {
+  const text = `first ${'queued '.repeat(10_000)}`
+  const codePointAt = String.prototype.codePointAt
+  vi.spyOn(String.prototype, 'codePointAt').mockImplementation(function (this: string, index: number) {
+    if (this === text && index >= 6) throw new Error('scanned the queued tail')
+    return codePointAt.call(this, index)
+  })
+  for (const unit of iterStreamUnits(text, 'word')) {
+    expect(unit).toEqual({ start: 0, text: 'first ' })
+    break
+  }
+})
+
+it('starts at a UTF-16 offset and preserves absolute positions', () => {
+  expect([...iterStreamUnits('😀 hello big', 'word', true, 3)]).toEqual([
+    { start: 3, text: 'hello ' }, { start: 9, text: 'big' }
+  ])
+})
 
 describe('streamUnits', () => {
   it('keeps words whole and waits for the closing space', () => {

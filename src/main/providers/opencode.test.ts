@@ -965,6 +965,45 @@ describe('OpenCode provider adapter', () => {
     }
   })
 
+  it.each(['forkLastTurn', 'forkSession'] as const)('%s protects its server from cap eviction until the fork settles', async (operation) => {
+    const adapter = createOpenCodeAdapter()
+    const close = vi.spyOn(OpenCodeServerManager.prototype, 'close').mockResolvedValue(undefined)
+    const cwd = '/repo/fork-source'
+    const failure = new Error('fork rejected')
+    const fork = vi.fn(async () => {
+      for (const suffix of ['one', 'two', 'three']) {
+        await adapter.commands!.list({ providerId: 'opencode', cwd: `/repo/${suffix}` })
+      }
+      expect(close.mock.contexts).not.toContain(ensure.mock.contexts[0])
+      throw failure
+    })
+    const client = {
+      session: {
+        message: async () => ({ data: { info: { parentID: 'previous' } } }),
+        messages: async () => ({ data: [{ info: { id: 'user', role: 'user' } }, { info: { id: 'answer', role: 'assistant' } }] }),
+        fork
+      },
+      v2: { command: { list: async () => ({ data: [] }) } }
+    } as unknown as OpencodeClient
+    const ensure = vi.spyOn(OpenCodeServerManager.prototype, 'ensure').mockResolvedValue({
+      cwd, mcpFingerprint: 'none', url: 'http://127.0.0.1:12345', pid: 42, client
+    })
+    try {
+      const request = {
+        providerId: 'opencode' as const, sourceSessionId: 'source', cwd,
+        sourceRunId: 'run', sourceProviderTurnId: 'user', sourceForkTurnId: 'user',
+        originalPrompt: 'old', replaceRunId: 'run', replaceProviderTurnId: 'user', replaceForkTurnId: 'user'
+      }
+      await expect(adapter[operation]!.fork(request)).rejects.toBe(failure)
+      await adapter.commands!.list({ providerId: 'opencode', cwd: '/repo/after-fork' })
+      expect(close.mock.contexts).toContain(ensure.mock.contexts[0])
+    } finally {
+      await adapter.dispose?.()
+      ensure.mockRestore()
+      close.mockRestore()
+    }
+  })
+
   it('forks OpenCode after the selected completed response', async () => {
     const messages = vi.fn(async () => ({ data: [
       { info: { id: 'user-1', role: 'user' } },
