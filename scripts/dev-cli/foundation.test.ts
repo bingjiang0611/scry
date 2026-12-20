@@ -16,7 +16,9 @@ import {
   createInstanceLayout, isIdentityAlive, isInstanceState, isRealUserDataPath, listInstances, loadInstance, registryDir,
   removeInstanceRecord, repoHash, saveInstance, stopVerifiedTree, withInstanceLock
 } from './registry.mjs'
-import { ensureElectronRuntimeDeps, probeAllAbis, probeNodePty, probeSqlite, RUNTIME_CACHE, switchMainRepoAbi } from './abi.mjs'
+import {
+  buildNativeRebuildEnv, ensureElectronRuntimeDeps, probeAllAbis, probeNodePty, probeSqlite, RUNTIME_CACHE, switchMainRepoAbi
+} from './abi.mjs'
 import {
   buildCleanBaseEnv, buildProviderModeEnv, checkBuildState, computeSourceBuildId, ensureFreshBuild,
   prepareElectronRuntimeRoot, REQUIRED_BUILD_OUTPUTS
@@ -241,6 +243,20 @@ describe('provider environment', () => {
 })
 
 describe('build and native dependencies', () => {
+  it('drops only unsupported proxy schemes from the native rebuild environment', () => {
+    const proxy = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']
+    const socks = 'socks5h://127.0.0.1:10808'
+    const sourceEnv = { ...Object.fromEntries(proxy.map(key => [key, socks])), NO_PROXY: 'localhost' }
+    const sanitized = buildNativeRebuildEnv(sourceEnv)
+    for (const key of proxy) {
+      expect(sanitized).not.toHaveProperty(key)
+      expect(sourceEnv[key]).toBe(socks)
+    }
+    expect(sanitized.NO_PROXY).toBe('localhost')
+    const supported = Object.fromEntries(proxy.map((key, index) => [key, `${index % 2 ? 'http' : 'https'}://localhost:3128`]))
+    expect(buildNativeRebuildEnv(supported)).toMatchObject(supported)
+  })
+
   it('matches the product build ID and invalidates edits, deletions and missing artifacts', async () => {
     const root = buildFixture()
     const prefix = join(root, RUNTIME_CACHE)

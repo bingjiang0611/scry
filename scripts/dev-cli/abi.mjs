@@ -193,14 +193,22 @@ function stageNativePackages(source, staging, packages) {
   })
 }
 
+/** @param {NodeJS.ProcessEnv} [sourceEnv] */
+export function buildNativeRebuildEnv(sourceEnv = process.env) {
+  const env = { ...sourceEnv, PATH: `${dirname(process.execPath)}:${sourceEnv.PATH ?? ''}` }
+  for (const key of Object.keys(env)) {
+    if (/^(?:ELECTRON_RUN_AS_NODE|NODE_OPTIONS|NODE_PATH|npm_config_(?:target|runtime|disturl|arch|nodedir|devdir))$/i.test(key) ||
+        (/^(?:https?|all)_proxy$/i.test(key) && !/^https?:\/\//i.test(env[key] ?? ''))) delete env[key]
+  }
+  return env
+}
+
 /** @param {string} root @param {string} staging @param {NativePackage[]} packages @param {{version?: string, abi?: string}} electron @param {'node'|'electron'} target @param {Log} onLog */
 async function rebuildPackages(root, staging, packages, electron, target, onLog) {
   if (!packages.length) return
   const repoRequire = createRequire(join(root, 'package.json'))
-  const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` }
-  for (const key of Object.keys(env)) {
-    if (/^(?:ELECTRON_RUN_AS_NODE|NODE_OPTIONS|NODE_PATH|npm_config_(?:target|runtime|disturl|arch|nodedir|devdir))$/i.test(key)) delete env[key]
-  }
+  // node-gyp's EnvHttpProxyAgent cannot start with a SOCKS proxy URL.
+  const env = buildNativeRebuildEnv()
   /** @param {string[]} args @param {string} cwd */
   const run = async (args, cwd) => {
     const output = await runFile(process.execPath, args, { cwd, env, maxBuffer: 16 * 1024 * 1024 })
