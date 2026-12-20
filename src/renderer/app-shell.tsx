@@ -11,6 +11,7 @@ import { PaneSplitter } from './components/PaneSplitter'
 import { SessionChatView } from './components/ChatView'
 import { MetaPromptsView } from './components/MetaPromptsView'
 import { ViewChrome } from './components/ViewChrome'
+import { QuotaView } from './components/QuotaView'
 import { AuxViewTopbar } from './components/AuxViewTopbar'
 import { OverviewPanel } from './components/OverviewPanel'
 import { AppShellModals } from './components/AppShellModals'
@@ -32,7 +33,6 @@ import { terminalTurnCount } from './side-chat-scope'
 import { useLegacyDiffPreviewDemand } from './hooks/useLegacyDiffPreviewDemand'
 import { useConversationAttention } from './hooks/useConversationAttention'
 import { SIDE_CHAT_COPY } from './constants/side-chat-copy'
-import { QUOTA_COPY } from './constants/quota-copy'
 import { SourceControlPanel } from './components/SourceControlPanel'
 import { AgentsSurface } from './components/AgentsSurface'
 import { PinnedSummaryHost } from './components/PinnedSummary'
@@ -44,7 +44,6 @@ import packageJson from '../../package.json'
 
 const ArtifactsSurface = lazy(() => import('./components/ArtifactsSurface').then(module => ({ default: module.ArtifactsSurface })))
 const AnalyticsView = lazy(() => import('./components/AnalyticsView').then((module) => ({ default: module.AnalyticsView })))
-const QuotaView = lazy(() => import('./components/QuotaView').then((module) => ({ default: module.QuotaView })))
 const TerminalSurface = lazy(() => import('./components/TerminalSurface').then((module) => ({ default: module.TerminalSurface })))
 
 export function AppShell(props: AppShellProps) {
@@ -159,7 +158,7 @@ export function AppShell(props: AppShellProps) {
           {view === 'conversation' ? <>
             {conversationError && <p role="alert">{conversationError}</p>}
             {logicalConversation ? <>
-              <ViewChrome collaboration={collaboration} cwd={conversationProject(logicalConversation.cwd)} artifacts={{ count: artifacts.count, open: openArtifacts }} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
+              <ViewChrome collaboration={collaboration} cwd={conversationProject(logicalConversation.cwd)} artifacts={{ count: artifacts.count, open: openArtifacts }} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} onQuota={sidebarActions.onQuota} />
               <div className="main-content main-content--single">
                 {/* The sidebar never lists a side chat; a child handed here by another host action still keeps its own controls and snapshot reader. */}                {logicalConversation.sideChat
                   ? <SideChatSurface liveVisible={mainLiveVisible} key={logicalConversation.id} variant="main" conversation={logicalConversation} draftStore={draftStore}
@@ -179,12 +178,11 @@ export function AppShell(props: AppShellProps) {
             {view === 'meta-prompts' && <div className="main-content main-content--single"><MetaPromptsView onBack={returnToMainView} onInsert={insertMetaPrompt} /></div>}
           </> : view === 'analytics' ? <div className="main-content main-content--single"><Suspense fallback={<div className="lazy-panel-loading">正在加载分析视图…</div>}>
             <AnalyticsView analytics={integrations.analytics ?? undefined} rangeDays={integrations.analyticsRange} loading={integrations.analyticsLoading} creditsPending={integrations.analyticsCreditsLoading} error={integrations.analyticsError} onRangeChange={integrations.setAnalyticsRange} onRefresh={() => integrations.loadAnalytics()} />
-          </Suspense></div> : view === 'quota' ? <div className="main-content main-content--single"><Suspense fallback={<div className="lazy-panel-loading">{QUOTA_COPY.loading}</div>}>
-            <QuotaView />
-          </Suspense></div> : view === 'machines' ? <div className="main-content main-content--single">
+          </Suspense></div> : view === 'quota' ? <div className="main-content main-content--single"><QuotaView /></div>
+          : view === 'machines' ? <div className="main-content main-content--single">
             <MachinesView onNewSession={(connectionId, machinesCwd) => openRemoteLocation(connectionId, machinesCwd)} />
           </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnToMainView} onInsert={insertMetaPrompt} /></div> : <>
-            <ViewChrome collaboration={collaboration} cwd={cwd} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle}
+            <ViewChrome collaboration={collaboration} cwd={cwd} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onQuota={sidebarActions.onQuota}
               onTogglePanel={chatProps.showSendBlockedReason ? undefined : toggleOverviewPanel} />
             <div className="main-content"><SessionChatView {...chatProps} /></div>
           </>}
