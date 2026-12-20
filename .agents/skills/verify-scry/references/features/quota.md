@@ -5,17 +5,17 @@
 - 每个 Agent 的额度组：模型/周期、剩余额度、距重置、额度不足提示。
 - 来源与时间：区分查询结果与采样结果，显示来源和查询/观察时间。
 - 状态：可用、部分数据不完整、不可用、未提供、已过期请刷新；不会把未知显示成 0。
-- 刷新：手动刷新更新查询时间和数据；失败保留原因。
+- 刷新：每次打开额度页或顶栏浮层时查询，不在后台轮询，不跨界面复用可能属于旧账号的结果。手动刷新失败时保留本次查看内的上次结果和查询时间。
 - 隔离：每个 Provider 账号授权独立，Pi 显示本机配置；不跨账号复用额度。
 
 ## How to get to it (user POV)
 
-点左侧栏「额度」进入 Agent 额度页，按 Provider 分组看剩余额度和重置时间；需要更新时点「刷新额度」。
+本机会话右上角点「Agent 额度」，在摘要和右侧工作区按钮前。点浮层外或按 Esc 关闭，仍留在会话。点「查看额度详情」或左下角「工作台 → 额度」打开完整页。远端会话不显示本机额度按钮。
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/components/QuotaView.test.tsx src/main/quota/query.test.ts src/main/quota/oauth.test.ts src/main/quota/codex-claude.test.ts src/main/quota/qoder.test.ts src/main/quota/antigravity.test.ts src/main/pi-credit-projection.test.ts src/main/qoder-credits-identity.test.ts`
-- 真实 App：test 实例打开额度页；未登录/无凭据的 Provider 显示不可用或空态，不用本地 token 估算额度。
+- 单测：`npx vitest run src/renderer/components/QuotaView.test.tsx src/renderer/hooks/useAgentQuotas.test.ts src/main/quota src/main/pi-credit-projection.test.ts src/main/qoder-credits-identity.test.ts`
+- 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev --quota`。隔离实例走顶栏、刷新、Esc/外部点击关浮层、详情与返回；核对深浅主题下的焦点、窗口内定位、草稿和无凭据状态。
 - 授权 Provider 的测试只用隔离 HOME/凭据；不能登录真实账号或复制真实凭据。未获授权时写未验证。
 - 核对副作用：刷新确实向额度来源查询并更新 `observedAt`；过期/采样数据显示「请刷新」，不会当实时值。
 - 局部失败保留其他 Provider 的数据；部分数据、不可用、未提供分别显示；账号隔离测试确认不拿另一个账号的额度。
