@@ -31,7 +31,7 @@ Do not submit "look, it opens" captures. A proof must exercise the production us
 ## 测试环境
 
 - 首选 `./bin/scry-dev`（也可用 `npm run --silent devctl --`）。先跑 `./bin/scry-dev doctor` 检查构建和 ABI，再用 `./bin/scry-dev app start --provider smoke --home empty` 启动当前代码、独立 `userData` 和临时工作区的 test 实例。无授权验收只走这个 smoke 路径：不登录、不复制真实 HOME 凭据，也不发真实 Provider 请求。
-- 用 `./bin/scry-dev ui` 驱动 UI，或用 `./bin/scry-dev chat` 调试对话。用 `./bin/scry-dev state`、`./bin/scry-dev db`、`./bin/scry-dev evidence` 核对副作用，再用 `./bin/scry-dev app restart` 验证重启回读，结束用 `./bin/scry-dev app stop`。
+- 用 `./bin/scry-dev ui` 驱动 UI，或用 `./bin/scry-dev chat` 调试对话。保留 `app start` 返回的实例 ID。用 `./bin/scry-dev state`、`./bin/scry-dev db`、`./bin/scry-dev evidence` 核对副作用，再用 `./bin/scry-dev app restart <id>` 验证重启回读，结束用 `./bin/scry-dev app stop <id>`。
 - 只有用户授权真实 Provider 调试/验收时才用 `--provider real`，并显式选 HOME：`--home real` 使用本机登录态，外部 Provider 可能读钥匙串、写真实 HOME 的原生记录；`--home staged` 仅对支持的 Provider 暂存获准的认证材料，不回写真实 HOME。不支持时报告阻碍，不自动退回 `--home real`。Scry 自己的 `userData` 仍隔离；真实 Provider 可能消耗额度。
 - CLI 不适用时保留底层启动方式。只用临时 HOME、工作区和 `userData`，不碰用户正在用的实例、真实 `.scry` 或凭据：
   ```bash

@@ -14,7 +14,10 @@ import { electronDevLayout } from '../packaged-app-layout.mjs'
 
 export const RUNTIME_CACHE = '.cache/scry-dev-runtime'
 const runFile = promisify(execFile)
+const ABI_SWAP_JOURNAL = join(RUNTIME_CACHE, 'abi-swap-journal.json')
 const NATIVE_PACKAGES = /** @type {const} */ (['better-sqlite3', 'node-pty'])
+/** @typedef {{installedPath: string, backupPath: string, replacementPath: string}} SwapEntry */
+/** @typedef {{target: 'node'|'electron', stageDir: string, entries: SwapEntry[], committed?: true}} SwapJournal */
 /** @typedef {typeof NATIVE_PACKAGES[number]} NativePackage */
 /** @typedef {{cwd?: string, env?: NodeJS.ProcessEnv}} ProbeOptions */
 /** @typedef {{status: 'ready'|'abi_mismatch'|'missing'|'error', abi: string|null, bindingPath: string|null, error: string|null}} AbiProbe */
@@ -358,6 +361,64 @@ export async function ensureElectronRuntimeDeps(repoRoot, { onLog = () => {}, au
   }, { waitMs: 0 })
 }
 
+/** @param {string} source @param {string} stageDir @param {string} name */
+function swapEntry(source, stageDir, name) {
+  return { installedPath: join(source, name), backupPath: join(stageDir, 'backup', name),
+    replacementPath: join(stageDir, 'node_modules', name) }
+}
+
+/** @param {string} root @param {string} source */
+function reconcileAbiSwap(root, source) {
+  const path = join(root, ABI_SWAP_JOURNAL)
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) return
+  const unsafeJournal = () => new DevCliError('Cannot safely reconcile the native dependency swap', {
+    code: 'abi_swap_recovery_required', exitCode: EXIT_GUARDRAIL, details: { path }
+  })
+  const base = ensureRepoDirectory(root, join(RUNTIME_CACHE, 'abi'))
+  if (!stat.isFile()) throw unsafeJournal()
+  /** @type {SwapJournal} */
+  let journal
+  try { journal = JSON.parse(readFileSync(path, 'utf8')) } catch { throw unsafeJournal() }
+  if (!journal || !['node', 'electron'].includes(journal.target) ||
+      (journal.committed !== undefined && journal.committed !== true) ||
+      typeof journal.stageDir !== 'string' || dirname(journal.stageDir) !== base || !/^\.switch-[\w-]+$/.test(basename(journal.stageDir)) ||
+      !Array.isArray(journal.entries) || !journal.entries.length) throw unsafeJournal()
+  const { entries, stageDir, committed } = journal
+  const names = new Set()
+  for (const entry of entries) {
+    const name = typeof entry?.installedPath === 'string' ? basename(entry.installedPath) : ''
+    const expected = swapEntry(source, stageDir, name)
+    if (!NATIVE_PACKAGES.some(pkg => pkg === name) || names.has(name) || entry.installedPath !== expected.installedPath ||
+        entry.backupPath !== expected.backupPath || entry.replacementPath !== expected.replacementPath) throw unsafeJournal()
+    names.add(name)
+  }
+  /** @param {string} dir */
+  const physicalDirectory = dir => {
+    const current = lstatSync(dir, { throwIfNoEntry: false })
+    if (current && !current.isDirectory()) throw unsafeJournal()
+    return Boolean(current)
+  }
+  physicalDirectory(stageDir)
+  physicalDirectory(join(stageDir, 'backup'))
+  physicalDirectory(join(stageDir, 'node_modules'))
+  const recover = entries.map(({ installedPath, backupPath, replacementPath }) => {
+    const installed = physicalDirectory(installedPath)
+    const backedUp = physicalDirectory(backupPath)
+    const staged = physicalDirectory(replacementPath)
+    if (committed ? !installed : (!installed && !backedUp) || (installed && backedUp && staged)) throw unsafeJournal()
+    return { installedPath, backupPath, replacementPath, installed, backedUp }
+  })
+  for (const { installedPath, backupPath, replacementPath, installed, backedUp } of recover) {
+    if (!committed && backedUp) {
+      if (installed) renameSync(installedPath, replacementPath)
+      renameSync(backupPath, installedPath)
+    }
+  }
+  rmSync(stageDir, { recursive: true, force: true })
+  rmSync(path)
+}
+
 /** @param {string} repoRoot @param {'node'|'electron'} target */
 export async function switchMainRepoAbi(repoRoot, target) {
   if (target !== 'node' && target !== 'electron') throw new DevCliError('Expected node or electron ABI', { code: 'invalid_abi_target' })
@@ -370,6 +431,7 @@ export async function switchMainRepoAbi(repoRoot, target) {
   assertWritableTarget(modules)
   return withDependencyLock(source, async () => {
     assertNoActiveInstances(source)
+    reconcileAbiSwap(root, source)
     const electron = target === 'electron' ? readAbiInputs(root) : {}
     const executable = target === 'electron' ? electron.runtime : process.execPath
     const original = probeRuntime(executable, root, target)
@@ -382,36 +444,29 @@ export async function switchMainRepoAbi(repoRoot, target) {
       })
     }
     const base = ensureRepoDirectory(root, join(RUNTIME_CACHE, 'abi'))
-    const staging = mkdtempSync(join(base, '.switch-'))
-    let keepBackup = false
+    const stageDir = mkdtempSync(join(base, '.switch-'))
+    const journalPath = join(root, ABI_SWAP_JOURNAL)
+    const entries = rebuild.map(name => swapEntry(source, stageDir, name))
+    /** @type {SwapJournal} */
+    const journal = { target, stageDir, entries }
     try {
-      stageNativePackages(source, staging, rebuild)
-      await rebuildPackages(root, staging, rebuild, electron, target, () => {})
-      linkSharedPackages(source, join(staging, 'node_modules'), rebuild)
-      assertRuntimeReady(staging, probeRuntime(executable, staging, target))
-      const backup = join(staging, 'backup')
-      mkdirSync(backup)
-      const moved = []
-      try {
-        for (const name of rebuild) {
-          renameSync(join(source, name), join(backup, name))
-          moved.push(name)
-          renameSync(join(staging, 'node_modules', name), join(source, name))
-        }
-        const result = probeRuntime(executable, root, target)
-        assertRuntimeReady(root, result)
-        return result
-      } catch (error) {
-        keepBackup = true
-        for (const name of moved.reverse()) {
-          rmSync(join(source, name), { recursive: true, force: true })
-          renameSync(join(backup, name), join(source, name))
-        }
-        keepBackup = false
-        throw error
+      stageNativePackages(source, stageDir, rebuild)
+      await rebuildPackages(root, stageDir, rebuild, electron, target, () => {})
+      linkSharedPackages(source, join(stageDir, 'node_modules'), rebuild)
+      assertRuntimeReady(stageDir, probeRuntime(executable, stageDir, target))
+      mkdirSync(join(stageDir, 'backup'))
+      writeAtomicJson(journalPath, journal)
+      for (const { installedPath, backupPath, replacementPath } of entries) {
+        renameSync(installedPath, backupPath)
+        renameSync(replacementPath, installedPath)
       }
+      const result = probeRuntime(executable, root, target)
+      assertRuntimeReady(root, result)
+      writeAtomicJson(journalPath, { ...journal, committed: true })
+      return result
     } finally {
-      if (!keepBackup) rmSync(staging, { recursive: true, force: true })
+      if (existsSync(journalPath)) reconcileAbiSwap(root, source)
+      else rmSync(stageDir, { recursive: true, force: true })
     }
   }, { waitMs: 0 })
 }

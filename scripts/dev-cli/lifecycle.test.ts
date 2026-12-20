@@ -1,15 +1,19 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { appCrash, appList, appLogs, appRemove, appRestart, appStart, appStatus, appStop, stageProviderHome } from './app.mjs'
+import { appCrash, appList, appLogs, appRemove, appRestart, appStart, appStatus, appStop, removeStagedAuth, stageProviderHome } from './app.mjs'
+import * as daemon from './daemon.mjs'
 import { daemonCall, daemonCrash, daemonRestart, daemonStart, daemonStatus, daemonStop, daemonSubscribe, identityState, processIdentity } from './daemon.mjs'
+import { dbQuery } from './db.mjs'
 import { runDoctor } from './doctor.mjs'
 import { faultArm, faultClear, faultRelease, faultStatus } from './fault.mjs'
 import { cdpDeadline, connectCdp, readObserverLogs, rendererEvaluator, waitForTarget } from './observer.mjs'
+import * as observer from './observer.mjs'
+import { offlineLifecycle } from './offline.mjs'
 import { captureProcessIdentity, createInstanceLayout, listInstances, loadInstance, registryDir, removeInstanceRecord, saveInstance } from './registry.mjs'
 import * as runtime from './runtime-env.mjs'
 
@@ -119,6 +123,42 @@ describe('owned development instances', () => {
     expect(identityState(started.daemon!)).toBe('dead')
   }, 100_000)
 
+  it('requires an instance ID for the documented App cleanup path', async () => {
+    for (const guide of ['.agents/skills/verify-scry/SKILL.md', 'docs/agent/acceptance-and-handoff.md']) {
+      const commands = [...readFileSync(join(repoRoot, guide), 'utf8').matchAll(/`\.\/bin\/scry-dev app stop([^`]*)`/g)]
+      expect(commands.map(match => match[1])).toEqual([' <id>'])
+    }
+    await expect(appStop({ repoRoot })).rejects.toMatchObject({ code: 'instance_required' })
+  })
+
+  it('does not publish a ready App if the daemon status lost its holder before verification', async () => {
+    const status = vi.spyOn(daemon, 'daemonStatus').mockImplementationOnce(async target => {
+      const registered = appStatus(target)
+      track(registered.root)
+      expect(registered.state).toBe('starting')
+      expect(registered.liveness).toMatchObject({ app: 'alive', daemon: 'alive', supervisor: 'alive' })
+      return { id: target.id, state: 'starting', holder: 'no-lock', daemon: undefined, supervisor: undefined }
+    })
+    try {
+      await expect(appStart({ repoRoot, name: `${namePrefix}unverified`, provider: 'smoke', noObserver: true }))
+        .rejects.toMatchObject({ code: 'daemon_holder_unverified' })
+      expect(status).toHaveBeenCalledOnce()
+      expect(owned()).toEqual([])
+    } finally { status.mockRestore() }
+  }, 100_000)
+
+  it('leaves a live instance running when its offline snapshot is missing', async () => {
+    const start = await appStart({ repoRoot, name: `${namePrefix}missing-runtime`, provider: 'smoke', noObserver: true })
+    track(start.root)
+    const target = { repoRoot, id: start.id }
+    const broken = saveInstance(repoRoot, { ...loadInstance(repoRoot, start.id), runtimeRoot: `${start.runtimeRoot}-missing` })
+    await expect(dbQuery({ ...target, sql: 'SELECT 1', offline: true, lifecycleHooks: offlineLifecycle }))
+      .rejects.toMatchObject({ code: 'runtime_snapshot_missing' })
+    expect(loadInstance(repoRoot, start.id)).toEqual(broken)
+    expect(appStatus(target)).toMatchObject({ state: 'ready', app: { identityKey: start.app.identityKey },
+      daemon: { identityKey: start.daemon?.identityKey }, liveness: { app: 'alive', daemon: 'alive' } })
+  }, 100_000)
+
   it('keeps the same isolated App state across a crash and cold restart, and observes a renderer reload', async () => {
     const start = await appStart({ repoRoot, name: `${namePrefix}app`, provider: 'smoke', smokeSet: 'default', faultHarness: true })
     track(start.root)
@@ -147,7 +187,7 @@ describe('owned development instances', () => {
     } finally { first.cdp.close() }
     await vi.waitFor(() => expect(readObserverLogs(start.observerDir, { kind: 'lifecycle' }).filter(row => row.event === 'gap')).toHaveLength(2), { timeout: 8000 })
 
-    const next = await evaluateAt(start.cdpPort!)
+    let next = await evaluateAt(start.cdpPort!)
     try {
       await next.evaluate(`console.log('wave1a after reload'); setTimeout(() => { throw new Error('wave1a observer exception') }, 0)`)
       const conv = await next.evaluate(`window.scry.conversations.create(${JSON.stringify(start.workspace)})`)
@@ -171,10 +211,22 @@ describe('owned development instances', () => {
       expect((await read()).turns[0]).toMatchObject({ runId: receipt.observedRunId, unavailableReason: 'fixture: archive pending' })
       expect((await read()).turns[0]).not.toHaveProperty('history')
       expect(faultStatus(target)).toMatchObject({ armed: true, triggered: true, triggerCount: 1, observedRunId: receipt.observedRunId })
+      await vi.waitFor(() => expect(readObserverLogs(start.observerDir, { kind: 'exceptions' }).some(row => JSON.stringify(row).includes('wave1a observer exception'))).toBe(true))
+      const replacement = await appRestart(target)
+      expect(replacement).toMatchObject({ state: 'ready', daemon: { identityKey: start.daemon?.identityKey } })
+      expect(replacement).toHaveProperty('cdpPort')
+      next.cdp.close()
+      next = await evaluateAt(replacement.cdpPort!)
+      await next.evaluate(`window.__releaseEvents = []; window.scry.onDataUpdated(event => window.__releaseEvents.push(event)); true`)
+      expect((await read()).turns[0]).toMatchObject({ runId: receipt.observedRunId, unavailableReason: 'fixture: archive pending' })
+      expect((await read()).turns[0]).not.toHaveProperty('history')
+      expect(faultStatus(target)).toMatchObject({ triggerCount: 1, observedRunId: receipt.observedRunId })
       expect(faultRelease({ ...target, kind: 'late-history' })).toMatchObject({ released: true, armed: false })
+      await vi.waitFor(async () => expect(await next.evaluate('window.__releaseEvents')).toEqual(expect.arrayContaining([
+        { kind: 'turn_recorded', runId: receipt.observedRunId }
+      ])), { timeout: 5000 })
       expect((await read()).turns[0]).toMatchObject({ history: { userText: prompt } })
       expect(faultClear(target)).toMatchObject({ armed: false, triggered: false, released: false, triggerCount: 0 })
-      await vi.waitFor(() => expect(readObserverLogs(start.observerDir, { kind: 'exceptions' }).some(row => JSON.stringify(row).includes('wave1a observer exception'))).toBe(true))
       const calls = readFileSync(join(start.root, 'smoke-calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
       expect(calls.filter(call => call.operation === 'run')).toHaveLength(1)
       expect(calls.some(call => call.operation === 'fork')).toBe(false)
@@ -189,17 +241,37 @@ describe('owned development instances', () => {
       await next.evaluate(`window.scry.stop(${JSON.stringify(running.runId)})`)
       await vi.waitFor(async () => expect((await next.evaluate('window.scry.activeRuns()')).every((run: {done?: boolean}) => run.done)).toBe(true), { timeout: 10_000 })
       const before = await next.evaluate('performance.timeOrigin')
-      expect(await appCrash({ ...target, target: 'renderer' })).toMatchObject({ state: 'renderer-crashed' })
-      await vi.waitFor(() => expect(readObserverLogs(start.observerDir, { kind: 'lifecycle' }).filter(row => row.event === 'gap').length).toBeGreaterThanOrEqual(3), { timeout: 8_000 })
-      const recovered = await evaluateAt(start.cdpPort!)
+      const crash = await appCrash({ ...target, target: 'renderer' })
+      expect(crash).toMatchObject({ state: 'renderer-crashed', rendererCrashTimeOrigin: before })
+      const offline = () => dbQuery({ ...target, sql: 'SELECT 42 AS answer', offline: true, lifecycleHooks: offlineLifecycle })
+      const unavailable = vi.spyOn(observer, 'waitForTarget').mockRejectedValueOnce(new Error('renderer not available'))
+      try {
+        await expect(offline()).rejects.toMatchObject({ code: 'app_offline_state_conflict' })
+        expect(appStatus(target)).toMatchObject({ state: 'renderer-crashed', generation: crash.generation,
+          liveness: { app: 'alive', daemon: 'alive' } })
+      } finally { unavailable.mockRestore() }
+      const recovered = await evaluateAt(replacement.cdpPort!)
       try { expect(await recovered.evaluate('performance.timeOrigin')).toBeGreaterThan(before) } finally { recovered.cdp.close() }
+      const stopInstanceProcesses = daemon.stopInstanceProcesses
+      const stop = vi.spyOn(daemon, 'stopInstanceProcesses').mockImplementationOnce(record => {
+        expect(loadInstance(repoRoot, start.id)).toMatchObject({ state: 'ready', generation: crash.generation + 1 })
+        return stopInstanceProcesses(record)
+      })
+      try {
+        await expect(offline()).resolves.toMatchObject({ rows: [{ answer: 42 }] })
+        expect(stop).toHaveBeenCalledOnce()
+      } finally { stop.mockRestore() }
+      expect(appStatus(target)).toMatchObject({ state: 'ready', liveness: { app: 'alive', daemon: 'alive' } })
+      expect(appStatus(target).daemon?.identityKey).not.toBe(start.daemon?.identityKey)
     } finally { next.cdp.close() }
     expect(appLogs(target).app?.available).toBe(true)
+    const beforeAppCrash = appStatus(target)
     expect(await appCrash({ ...target, target: 'app' })).toMatchObject({ state: 'app-crashed', crash: { signalled: true } })
     expect(readFileSync(marker, 'utf8')).toBe('retained through restart')
     const restarted = await appRestart(target)
-    expect(restarted).toMatchObject({ state: 'ready', userDataDir: start.userDataDir, workspace: start.workspace, daemon: { identityKey: start.daemon?.identityKey } })
-    expect(appStatus(target).app?.identityKey).not.toBe(start.app?.identityKey)
+    expect(restarted).toMatchObject({ state: 'ready', userDataDir: start.userDataDir, workspace: start.workspace,
+      daemon: { identityKey: beforeAppCrash.daemon?.identityKey } })
+    expect(appStatus(target).app?.identityKey).not.toBe(beforeAppCrash.app?.identityKey)
     await expect(appStop({ ...target, keepData: true })).resolves.toMatchObject({ state: 'stopped', cleanup: { status: 'stopped' } })
     expect(readFileSync(marker, 'utf8')).toBe('retained through restart')
     const doctor = await runDoctor({ repoRoot, fix: true })
@@ -244,6 +316,32 @@ describe('owned development instances', () => {
       }
     }
   }, 60_000)
+
+  it('skips symlinked credential directories at cleanup and rejects them at copy', () => {
+    const root = mkdtempSync('/tmp/scry-dev-stage-links-')
+    const external = mkdtempSync('/tmp/scry-dev-external-auth-')
+    const home = join(root, 'home')
+    const source = join(root, 'source')
+    const sentinel = join(external, 'auth.json')
+    try {
+      mkdirSync(home)
+      mkdirSync(source)
+      mkdirSync(join(home, '.pi/agent'), { recursive: true })
+      writeFileSync(join(home, '.pi/agent/auth.json'), 'internal')
+      writeFileSync(join(source, 'auth.json'), 'source')
+      writeFileSync(sentinel, 'external')
+      symlinkSync(external, join(home, '.codex'), 'dir')
+      removeStagedAuth({ homeMode: 'staged', homeDir: home, root })
+      expect(readFileSync(sentinel, 'utf8')).toBe('external')
+      expect(existsSync(join(home, '.pi/agent/auth.json'))).toBe(false)
+      expect(() => stageProviderHome({ homeDir: home, instanceRoot: root, only: 'codex', copyAuth: true, sourceEnv: { CODEX_HOME: source } }))
+        .toThrow(expect.objectContaining({ code: 'unsafe_staged_auth_path' }))
+      expect(readFileSync(sentinel, 'utf8')).toBe('external')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(external, { recursive: true, force: true })
+    }
+  })
 
   it('stages only selected provider files, never directories or the native session store', () => {
     const root = mkdtempSync('/tmp/scry-dev-stage-')
