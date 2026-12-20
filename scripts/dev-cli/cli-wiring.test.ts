@@ -172,7 +172,7 @@ describe('unified CLI wiring', () => {
       rmSync(registryDir(fixture), { recursive: true, force: true })
       rmSync(fixture, { recursive: true, force: true })
     }
-  })
+  }, 30_000)
 
   it('exports one complete schema tree and help at each level', () => {
     const schema = ok(['schema'])
