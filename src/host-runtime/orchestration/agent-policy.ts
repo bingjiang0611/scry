@@ -391,8 +391,11 @@ export function decideAgentActor(cmd: OrchestrationCommand, view: OrchestratorRe
   if (!callerRun || callerRun.sessionKey !== identity.sessionKey || (!approved && isTerminalRunLifecycle(callerRun.lifecycle))) {
     return agentReject(cmd, 'agent_run_not_active', 'invalid_request', '发起 run 已结束或不属于该会话', false)
   }
+  const stopTarget = cmd.type === 'run.stop' ? view.getRun(cmd.payload.runId) : undefined
   const targetSessionKey =
-    cmd.type === 'run.submit' ? cmd.payload.sessionKey : cmd.type === 'session_message.sent' ? cmd.payload.targetSessionKey : null
+    cmd.type === 'run.submit' ? cmd.payload.sessionKey :
+      cmd.type === 'session_message.sent' ? cmd.payload.targetSessionKey :
+        stopTarget?.sessionKey !== identity.sessionKey ? stopTarget?.sessionKey ?? null : null
   if (grantProblem(view, identity, targetSessionKey)) {
     return agentReject(cmd, 'session_message_not_granted', 'target_not_allowed', '没有到目标会话的有效授权', true)
   }

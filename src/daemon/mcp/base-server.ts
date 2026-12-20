@@ -63,9 +63,16 @@ interface CallBudget {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 35_000
-const DEFAULT_MAX_CONNECTIONS = 8
+const DEFAULT_MAX_CONNECTIONS = 64
 const DEFAULT_MAX_BODY_BYTES = 32 * 1024
 const MINUTE_MS = 60_000
+const RUN_IDLE_TTL_MS = 24 * 60 * MINUTE_MS
+
+interface RunBudget {
+  lastCallAt: number
+  sequence: number
+  groups: Map<ToolGroupId, CallBudget>
+}
 
 function jsonRpcError(code: number, message: string, data?: Record<string, unknown>): Record<string, unknown> {
   return { code, message, ...(data ? { data } : {}) }
@@ -91,8 +98,15 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES
   const now = options.now ?? (() => Date.now())
   const onLimitHit = options.onLimitHit ?? (() => {})
-  const budgets = new Map<string, CallBudget>()
-  const sequences = new Map<string, number>()
+  const budgets = new Map<string, RunBudget>()
+  let nextSweepAt = 0
+  const sweepBudgets = () => {
+    const at = now()
+    for (const [runId, budget] of budgets) {
+      if (at - budget.lastCallAt >= RUN_IDLE_TTL_MS) budgets.delete(runId)
+    }
+    nextSweepAt = at + MINUTE_MS
+  }
   const running = new Map<ToolGroupId, number>()
   let closed = false
   let host = ''
@@ -122,13 +136,13 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
   }
 
   const takeBudget = (caller: AgentCallerIdentity, group: ToolGroup): { ok: true; seq: number } | { ok: false; kind: McpCallRejection } => {
-    const key = `${caller.runId}\u0000${group.id}`
     const at = now()
-    const budget = budgets.get(key) ?? { perRun: 0, minute: [] }
+    if (at >= nextSweepAt) sweepBudgets()
+    const runBudget: RunBudget = budgets.get(caller.runId) ?? { lastCallAt: at, sequence: 0, groups: new Map() }
+    runBudget.lastCallAt = at
+    const budget = runBudget.groups.get(group.id) ?? { perRun: 0, minute: [] }
     budget.minute = budget.minute.filter((stamp) => at - stamp < MINUTE_MS)
     if (budget.perRun >= group.limits.perRun) {
-      budget.perRun++
-      budgets.set(key, budget)
       limit({ kind: 'rate_limited', providerId: caller.providerId, group: group.id, runId: caller.runId })
       return { ok: false, kind: 'rate_limited' }
     }
@@ -142,10 +156,9 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     }
     budget.perRun++
     budget.minute.push(at)
-    budgets.set(key, budget)
-    const seq = (sequences.get(caller.runId) ?? 0) + 1
-    sequences.set(caller.runId, seq)
-    return { ok: true, seq }
+    runBudget.groups.set(group.id, budget)
+    budgets.set(caller.runId, runBudget)
+    return { ok: true, seq: ++runBudget.sequence }
   }
 
   const callTool = async (
@@ -164,10 +177,11 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     const budgeted = takeBudget(caller, group)
     if (!budgeted.ok) throw new Error(budgeted.kind)
     running.set(group.id, (running.get(group.id) ?? 0) + 1)
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const args = params.arguments ?? {}
       const timeout = new Promise<never>((_resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('timeout')), group.limits.timeoutMs)
+        timer = setTimeout(() => reject(new Error('timeout')), group.limits.timeoutMs)
         timer.unref?.()
       })
       return await Promise.race([
@@ -175,6 +189,7 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
         timeout
       ])
     } finally {
+      clearTimeout(timer)
       running.set(group.id, Math.max(0, (running.get(group.id) ?? 1) - 1))
     }
   }
@@ -287,6 +302,8 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     throw new Error('MCP base server did not bind a TCP port')
   }
   host = `127.0.0.1:${address.port}`
+  const budgetSweep = setInterval(sweepBudgets, MINUTE_MS)
+  budgetSweep.unref()
   let closing: Promise<void> | undefined
   return {
     url: `http://${host}/mcp`,
@@ -295,8 +312,8 @@ export async function startMcpBaseServer(options: McpBaseServerOptions): Promise
     close: () => {
       if (!closing) {
         closed = true
+        clearInterval(budgetSweep)
         budgets.clear()
-        sequences.clear()
         running.clear()
         closing = new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
         server.closeAllConnections()
