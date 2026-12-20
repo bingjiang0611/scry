@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assertWritableTarget, isIdentityAlive, loadInstance } from './registry.mjs'
-import { DevCliError, EXIT_ENV_NOT_READY, EXIT_NOT_FOUND, EXIT_UNKNOWN_TIMEOUT, resolveCallerPath } from './protocol.mjs'
+import { DevCliError, EXIT_ENV_NOT_READY, EXIT_GUARDRAIL, EXIT_NOT_FOUND, EXIT_UNKNOWN_TIMEOUT, resolveCallerPath } from './protocol.mjs'
 
 // These legacy smoke helpers are runtime JS; checking their transitive sources under
 // the CLI tsconfig would also check code outside the CLI's ownership boundary.
@@ -181,7 +181,7 @@ export async function waitUi(session, expr, timeoutMs = 10_000) {
   throw new DevCliError('UI state did not appear before deadline', { code: 'ui_wait_timeout', exitCode: EXIT_UNKNOWN_TIMEOUT, details: { expr } })
 }
 
-/** @param {UiSession} session @param {Pick<PointerOptions,'selector'|'text'|'index'|'timeoutMs'>} options @param {'click'|'dblclick'|'hover'|'focus'} action */
+/** @param {UiSession} session @param {Pick<PointerOptions,'selector'|'text'|'index'|'timeoutMs'> & {clickGuard?: string}} options @param {'click'|'dblclick'|'hover'|'focus'} action */
 export async function pointer(session, options, action) {
   const expr = lookupExpr(options)
   const timeoutMs = options.timeoutMs ?? 10_000
@@ -208,7 +208,31 @@ export async function pointer(session, options, action) {
         while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
         return { receipt: window.__nativeUiPointerReceipt, focused: Boolean(active?.hasAttribute(${JSON.stringify(marker)})) };
       })()`)
+      const guardKey = JSON.stringify(marker)
+      const guardError = () => new DevCliError('Active conversation, workspace or composer draft changed; no message was sent', {
+        code: 'ui_send_target_changed', exitCode: EXIT_GUARDRAIL
+      })
+      if (options.clickGuard) {
+        // Check after aiming, and again at the actual click before React can handle it.
+        const ready = await session.evaluate(`(() => {
+          const el = document.querySelector(${JSON.stringify(marked)});
+          const allowed = ${options.clickGuard};
+          if (!allowed(el)) return false;
+          const guard = window[${guardKey}] = { passed: false, listener: event => {
+            guard.passed = event.isTrusted && event.composedPath().includes(el) && allowed(el);
+            if (!guard.passed) { event.preventDefault(); event.stopImmediatePropagation(); }
+          }};
+          window.addEventListener('click', guard.listener, true);
+          return true;
+        })()`, Math.max(1, deadline - Date.now()))
+        if (!ready) throw guardError()
+      }
       await driver.mouseClick(1, point)
+      if (options.clickGuard) {
+        const passed = await session.evaluate(`window[${guardKey}]?.passed ?? null`)
+        if (passed === false) throw guardError()
+        if (passed !== true) throw new DevCliError('Guarded click outcome could not be verified', { code: 'ui_click_unknown', exitCode: EXIT_UNKNOWN_TIMEOUT })
+      }
       const first = await state()
       if (!first?.receipt?.trusted || !first.receipt.targetMatched || (action === 'focus' && !first.focused)) {
         throw new DevCliError('Real pointer did not hit/focus the intended target', { code: 'ui_pointer_mismatch', details: { target, state: first } })
@@ -223,7 +247,11 @@ export async function pointer(session, options, action) {
     }
     return { action, proofChannel: uiProof, target: { ...target, ...point }, ok: true }
   } finally {
-    await session.evaluate(`(${lookup.toString()})(${JSON.stringify(marked)}, null, 0)?.removeAttribute(${JSON.stringify(marker)})`, 1_000).catch(() => {})
+    await session.evaluate(`(() => {
+      (${lookup.toString()})(${JSON.stringify(marked)}, null, 0)?.removeAttribute(${JSON.stringify(marker)});
+      const guard = window[${JSON.stringify(marker)}];
+      if (guard) { window.removeEventListener('click', guard.listener, true); delete window[${JSON.stringify(marker)}]; }
+    })()`, 1_000).catch(() => {})
   }
 }
 
@@ -370,7 +398,8 @@ export const uiSnapshot = ({ repoRoot, id, selector, maxText = 4_000 }) => withU
       text: text.slice(0, ${maxText}), textTruncated: text.length > ${maxText} };
   })()`)
   const logs = await consoleData(uiRecord({ repoRoot, id }).paths.root, () => currentConsole(session), 0, 'error')
-  return { action: 'snapshot', proofChannel: uiProof, ok: true, ...state, consoleErrors: logs.count, consoleCoverage: logs.coverage, consoleGaps: logs.gaps }
+  return { action: 'snapshot', proofChannel: uiProof, ok: true, ...state, consoleErrors: logs.count, consoleCoverage: logs.coverage,
+    consoleGaps: logs.gaps, retainedWindowOnly: logs.retainedWindowOnly }
 })
 
 /** @param {UiOptions & {expr: string}} options */

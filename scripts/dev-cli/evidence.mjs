@@ -194,7 +194,8 @@ function gitEvidence(cwd) {
   /** @param {string[]} args */
   const git = args => {
     const result = spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args], {
-      cwd, env: { ...env, GIT_TERMINAL_PROMPT: '0' }, encoding: 'utf8', timeout: 5_000, maxBuffer: logBudget
+      cwd, env: { ...env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+      encoding: 'utf8', timeout: 5_000, maxBuffer: logBudget
     })
     if (result.status !== 0) throw new DevCliError(result.stderr || result.error?.message || 'git failed', { code: result.error?.name ?? 'git_unavailable' })
     return result.stdout

@@ -31,6 +31,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   removeInstanceRecord(repoRoot, instance.id)
   rmSync(instance.root, { recursive: true, force: true })
   rmSync(repoRoot, { recursive: true, force: true })
@@ -58,6 +59,14 @@ function trackedLifecycle(stop: () => void, activeRuns = 0) {
 
 function logs(name: string, ...records: object[]) {
   writeFileSync(join(instance.observerDir, `${name}.jsonl`), records.map(record => `${JSON.stringify(record)}\n`).join(''))
+}
+
+function gitWrapper(script: string) {
+  const bin = join(repoRoot, 'git-wrapper')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nexport PATH="$SCRY_TEST_GIT_PATH"\n${script}\nexec git "$@"\n`, { mode: 0o700 })
+  vi.stubEnv('SCRY_TEST_GIT_PATH', process.env.PATH!)
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
 }
 
 describe('node:sqlite and offline coordination', () => {
@@ -267,6 +276,34 @@ describe('state, snapshot and seeds', () => {
     expect(git.stdout).toContain('?? scry-fixture-untracked.txt')
   })
 
+  it('rolls back a Git fixture when commit fails and can seed the same workspace again', () => {
+    const sentinel = join(instance.workspace, 'keep.txt')
+    writeFileSync(sentinel, 'keep this file')
+    gitWrapper(`if [ "$SCRY_TEST_FAIL_COMMIT" = 1 ]; then
+      for arg; do
+        if [ "$arg" = commit ]; then
+          git rev-parse --git-dir >&2 || exit 2
+          test -f scry-fixture.txt || exit 2
+          echo 'injected commit failure' >&2
+          exit 1
+        fi
+      done
+    fi`)
+    vi.stubEnv('SCRY_TEST_FAIL_COMMIT', '1')
+    const seed = { ...target, preset: 'git-workspace' }
+    expect(() => seedInstance(seed)).toThrow(expect.objectContaining({ code: 'seed_git_failed', details: expect.stringContaining('injected commit failure') }))
+    expect(readdirSync(instance.workspace)).toEqual(['keep.txt'])
+    expect(readFileSync(sentinel, 'utf8')).toBe('keep this file')
+
+    vi.stubEnv('SCRY_TEST_FAIL_COMMIT', '0')
+    seedInstance(seed)
+    const git = spawnSync('git', ['status', '--porcelain'], { cwd: instance.workspace, encoding: 'utf8' })
+    expect(git.status).toBe(0)
+    expect(git.stdout).toContain(' M scry-fixture.txt')
+    expect(git.stdout).toContain('?? scry-fixture-untracked.txt')
+    expect(readFileSync(sentinel, 'utf8')).toBe('keep this file')
+  })
+
   it('exports only scrubbed bundle data, including when secrets appear in logs or unrelated JSON', () => {
     const secret = 'synthetic-value-that-must-not-leave'
     for (const relPath of ['auth.json', 'local-enrollment.json', 'provider-auth/envelope.json', 'identity-key.pem', 'myCredentials.json', 'tokens.json', 'daemon-client.json']) {
@@ -285,6 +322,25 @@ describe('state, snapshot and seeds', () => {
 })
 
 describe('run diagnostics', () => {
+  it('ignores host Git filters but reports disabled repository-local filters', async () => {
+    seedInstance({ ...target, preset: 'git-workspace' })
+    const home = join(repoRoot, 'git-home')
+    mkdirSync(home)
+    writeFileSync(join(home, '.gitconfig'), '[filter "lfs"]\n\tclean = git-lfs clean\n')
+    const system = join(repoRoot, 'gitconfig-system')
+    writeFileSync(system, '[filter "lfs"]\n\tprocess = git-lfs filter-process\n')
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('SCRY_TEST_GIT_CONFIG_SYSTEM', system)
+    gitWrapper('export GIT_CONFIG_SYSTEM="$SCRY_TEST_GIT_CONFIG_SYSTEM"')
+    const git = (...args: string[]) => spawnSync('git', args, { cwd: instance.workspace, encoding: 'utf8' })
+    expect(git('config', '--global', '--get', 'filter.lfs.clean').stdout.trim()).toBe('git-lfs clean')
+    expect(git('config', '--system', '--get', 'filter.lfs.process').stdout.trim()).toBe('git-lfs filter-process')
+
+    const options = { ...target, runId: 'fixture-run' }
+    expect((await runEvidence(options)).workspace).toMatchObject({ status: 'exact', data: { filtersDisabled: false } })
+    expect(git('config', '--local', 'filter.fixture.clean', 'false').status).toBe(0)
+    expect((await runEvidence(options)).workspace).toMatchObject({ status: 'partial', reason: 'git_filters_disabled', data: { filtersDisabled: true } })
+  })
   it('correlates archive, conversation, both SQLite IDs, workspace, timeline and assertions', async () => {
     seedInstance({ ...target, preset: 'git-workspace' })
     const { runId, sessionId, conversationId } = seedInstance({ ...target, preset: 'multi-turn-history' })
