@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
-import { access, lstat, mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, open, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { withWorkspaceLease } from './workspace-lease'
 import {
@@ -21,8 +21,10 @@ import {
 } from '../shared/workspace.js'
 import type { HomeFileAccess } from './home-file-access'
 
+export const WORKSPACE_FILE_MAX_BYTES = 4 * 1024 * 1024
 export const WORKSPACE_FILE_PAGE_LIMIT = 64 * 1024
 export const WORKSPACE_DIRECTORY_LIMIT = 200
+const WORKSPACE_FILE_PROBE_BYTES = 8 * 1024
 
 function portablePath(parts: string[]): string {
   return parts.join('/')
@@ -78,8 +80,8 @@ function language(path: string): string {
   return ext || 'text'
 }
 
-function binary(bytes: Buffer): boolean {
-  return bytes.subarray(0, Math.min(bytes.length, 8_192)).includes(0)
+function binary(probe: Buffer): boolean {
+  return probe.includes(0)
 }
 
 class UnsupportedFilePreviewError extends Error {
@@ -163,20 +165,51 @@ export async function listWorkspace(request: WorkspaceListRequest): Promise<Work
   }
 }
 
+function checkFullFileSize(size: number): void {
+  if (size > WORKSPACE_FILE_MAX_BYTES) {
+    throw new UnsupportedFilePreviewError('文件太大（超过 4 MiB），请使用分页只读视图或在外部打开')
+  }
+}
+
 export async function readWorkspaceFile(request: WorkspacePathRequest): Promise<WorkspaceFileSnapshot> {
   const target = await checkedPath(request.cwd, request.path)
-  const info = await stat(target.realPath)
-  if (!info.isFile()) throw new Error('目标不是文件')
-  const bytes = await readFile(target.realPath)
-  if (binary(bytes)) throw new UnsupportedFilePreviewError('二进制文件不能在文本编辑器中打开')
-  return {
-    name: basename(target.path),
-    path: target.portable,
-    content: decodeText(bytes),
-    size: bytes.byteLength,
-    mtimeMs: info.mtimeMs,
-    revision: revision(bytes),
-    language: language(target.path)
+  const handle = await open(target.realPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new Error('目标不是文件')
+    checkFullFileSize(info.size)
+
+    const probe = Buffer.alloc(Math.min(WORKSPACE_FILE_PROBE_BYTES, info.size))
+    let offset = 0
+    while (offset < probe.length) {
+      const { bytesRead } = await handle.read(probe, offset, probe.length - offset, offset)
+      if (!bytesRead) throw new Error('文件已变化，请重新载入')
+      offset += bytesRead
+    }
+    if (binary(probe)) throw new UnsupportedFilePreviewError('二进制文件不能在文本编辑器中打开')
+
+    const bytes = probe.length === info.size ? probe : Buffer.alloc(info.size)
+    if (bytes !== probe) probe.copy(bytes)
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset)
+      if (!bytesRead) throw new Error('文件已变化，请重新载入')
+      offset += bytesRead
+    }
+    const current = await handle.stat()
+    checkFullFileSize(current.size)
+    if (current.size !== info.size || current.mtimeMs !== info.mtimeMs) throw new Error('文件已变化，请重新载入')
+
+    return {
+      name: basename(target.path),
+      path: target.portable,
+      content: decodeText(bytes),
+      size: bytes.byteLength,
+      mtimeMs: info.mtimeMs,
+      revision: revision(bytes),
+      language: language(target.path)
+    }
+  } finally {
+    await handle.close()
   }
 }
 
@@ -208,7 +241,7 @@ export async function readWorkspaceFilePage(request: WorkspaceFilePageRequest): 
     if (offset > info.size) throw new Error('文件分页偏移无效')
     const snapshot = filePageSnapshot(info)
     if (request.snapshot !== undefined && request.snapshot !== snapshot) throw new Error('文件已变化，请重新载入')
-    const probe = Buffer.alloc(Math.min(8_192, info.size))
+    const probe = Buffer.alloc(Math.min(WORKSPACE_FILE_PROBE_BYTES, info.size))
     const probeRead = probe.length ? await handle.read(probe, 0, probe.length, 0) : { bytesRead: 0 }
     if (binary(probe.subarray(0, probeRead.bytesRead))) throw new UnsupportedFilePreviewError('二进制文件不能在文本查看器中打开')
     const length = Math.min(limit + 3, info.size - offset)
@@ -304,6 +337,7 @@ export async function openWorkspaceFileExternally(
 }
 
 export async function writeWorkspaceFile(request: WorkspaceWriteRequest, authorize?: () => void): Promise<WorkspaceFileSnapshot> {
+  checkFullFileSize(Buffer.byteLength(request.content, 'utf8'))
   // revision 比对与写回必须在同一个租约内完成，否则并发写会互相覆盖。
   return withWorkspaceLease(await canonicalRoot(request.cwd), async () => {
     const bytes = Buffer.from(request.content, 'utf8')

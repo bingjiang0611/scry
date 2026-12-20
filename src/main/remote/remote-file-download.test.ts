@@ -47,15 +47,31 @@ function page(result: RemoteFileDownloadResult) {
   if (result.kind !== 'page') throw new Error('expected page')
   return result
 }
-async function serve(handler: RequestListener) {
-  const server = createServer(handler); servers.push(server)
-  server.listen(0, '127.0.0.1'); await once(server, 'listening')
+async function serve(handler: RequestListener, host = '127.0.0.1') {
+  const server = createServer(handler)
+  server.listen(0, host); await once(server, 'listening')
+  servers.push(server)
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('no port')
-  return `http://127.0.0.1:${address.port}`
+  return `http://${host === '::1' ? '[::1]' : host}:${address.port}`
 }
 
 describe('explicit owner file download', () => {
+  it.each(['localhost', 'preview.localhost'])('downloads from %s without resolving DNS', async (host) => {
+    const f = await fixture()
+    const url = await serve((request, response) => response.end(`${request.headers.host}${request.url}`))
+    const { port } = new URL(url)
+    const target = `${host}:${port}/report?exact=1`
+    expect((await collect(f, `http://${target}`)).bytes.toString()).toBe(target)
+  })
+  it('downloads from the literal IPv6 loopback when available', async (ctx) => {
+    const f = await fixture()
+    const url = await serve((_request, response) => response.end('IPv6 bytes'), '::1').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'EADDRNOTAVAIL' || error.code === 'EAFNOSUPPORT') return ctx.skip(true, 'IPv6 loopback unavailable')
+      throw error
+    })
+    if (url != null) expect((await collect(f, url)).bytes.toString()).toBe('IPv6 bytes')
+  })
   it('does not route a Mac-local read through the process-global HTTP agent', async () => {
     const f = await fixture()
     const url = await serve((_request, response) => response.end('direct local bytes'))
