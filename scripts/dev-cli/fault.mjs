@@ -89,7 +89,8 @@ export function prepareFaultBootstrap({ instanceRoot, runtimeRoot, appVersion })
         if (!turn || current?.token !== arm.token || current.released) return page
         const previous = read(files.receipt, null)
         if (previous?.token === arm.token && previous.observedRunId !== turn.runId) return page
-        if (trigger(arm, turn.runId)) pendingRelease = { token: arm.token, runId: turn.runId, sender: args[0].sender }
+        trigger(arm, turn.runId)
+        pendingRelease = { token: arm.token, runId: turn.runId, sender: args[0].sender }
         return { ...page, turns: page.turns.map(item => {
           if (item.runId !== turn.runId) return item
           const { history, ...pending } = item

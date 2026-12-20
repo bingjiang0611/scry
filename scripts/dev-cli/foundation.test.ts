@@ -1,7 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync
+  cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync
 } from 'node:fs'
 import { once } from 'node:events'
 import { dirname, join } from 'node:path'
@@ -25,7 +25,7 @@ import {
 } from './abi.mjs'
 import {
   buildCleanBaseEnv, buildProviderModeEnv, checkBuildState, computeSourceBuildId, ensureFreshBuild,
-  prepareElectronRuntimeRoot, REQUIRED_BUILD_OUTPUTS
+  prepareElectronRuntimeRoot, readRuntimeSnapshot, REQUIRED_BUILD_OUTPUTS, validateRuntimeSnapshot
 } from './runtime-env.mjs'
 
 const repo = resolveRepoRoot()
@@ -53,6 +53,7 @@ function buildFixture() {
   write(join(root, 'package.json'), JSON.stringify(manifest))
   write(join(root, 'package-lock.json'), '{}')
   write(join(root, 'electron.vite.config.ts'), '')
+  write(join(root, 'resources/pi-bridge/pi-bridge.mjs'), 'original resource')
   write(join(root, 'src/z.ts'), 'export const z = 1\n')
   write(join(root, 'src/a/main.ts'), 'export const a = 2\n')
   write(join(root, 'build.mjs'), `
@@ -417,10 +418,12 @@ describe('build and native dependencies', () => {
     for (const name of readdirSync(sourceModules)) symlinkSync(join(sourceModules, name), join(fixtureModules, name))
     await expect(ensureElectronRuntimeDeps(root, { autoRebuild: false })).rejects.toMatchObject({ code: 'electron_cache_not_ready', exitCode: 3 })
     const built = await prepareElectronRuntimeRoot(root)
-    expect(built).toMatchObject({ buildId: computeSourceBuildId(root), resourcesPath: join(root, 'resources'), appVersion: '1.2.3' })
-    expect(built.runtimeRoot).toBe(join(root, RUNTIME_CACHE, 'builds', built.buildId.slice(0, 12)))
+    expect(built).toMatchObject({ buildId: computeSourceBuildId(root), appVersion: '1.2.3',
+      resourcesPath: join(built.runtimeRoot, 'resources'), packageJsonPath: join(built.runtimeRoot, 'package.json') })
+    expect(dirname(built.runtimeRoot)).toBe(join(root, RUNTIME_CACHE, 'builds'))
     expect(lstatSync(join(built.runtimeRoot, 'out')).isDirectory()).toBe(true)
-    expect(lstatSync(join(built.runtimeRoot, 'package.json')).isSymbolicLink()).toBe(true)
+    expect(lstatSync(built.packageJsonPath).isFile()).toBe(true)
+    expect(lstatSync(built.resourcesPath).isDirectory()).toBe(true)
     const deps = realpathSync(join(built.runtimeRoot, 'node_modules'))
     expect(deps).toBe(await ensureElectronRuntimeDeps(root, { autoRebuild: false }))
     expect(deps).not.toBe(realpathSync(sourceModules))
@@ -445,6 +448,25 @@ describe('build and native dependencies', () => {
       details: { logTail: expect.stringContaining('fixture: daemon exited before socket') }
     })
     expect(listInstances(root)).toEqual([])
+    write(join(root, REQUIRED_BUILD_OUTPUTS[0]), snapshot)
+    const previous = { ...built, repoRoot: root }
+    const liveResource = join(root, 'resources/pi-bridge/pi-bridge.mjs')
+    const copiedResource = join(built.resourcesPath, 'pi-bridge/pi-bridge.mjs')
+    write(liveResource, 'updated checkout resource')
+    const newerAssets = await prepareElectronRuntimeRoot(root, { autoBuild: false, autoAbi: false })
+    expect(newerAssets.buildId).toBe(built.buildId)
+    expect(newerAssets.runtimeRoot).not.toBe(built.runtimeRoot)
+    expect(readFileSync(join(newerAssets.resourcesPath, 'pi-bridge/pi-bridge.mjs'), 'utf8')).toBe('updated checkout resource')
+    write(join(root, 'package.json'), JSON.stringify({ version: '2.0.0' }))
+    expect(readRuntimeSnapshot(previous)).toEqual(built)
+    expect(JSON.parse(readFileSync(built.packageJsonPath, 'utf8')).version).toBe('1.2.3')
+    expect(readFileSync(copiedResource, 'utf8')).toBe('original resource')
+    write(copiedResource, 'snapshot corruption')
+    expect(() => validateRuntimeSnapshot(previous)).toThrow(expect.objectContaining({ code: 'runtime_snapshot_missing' }))
+    write(copiedResource, 'original resource')
+    expect(() => validateRuntimeSnapshot(previous)).not.toThrow()
+    rmSync(entry)
+    expect(() => validateRuntimeSnapshot(previous)).toThrow(expect.objectContaining({ code: 'runtime_snapshot_missing' }))
     expect(bindings.map(digest)).toEqual(checksums)
     expect(probeAllAbis(repo)).toEqual(before)
     const separateBuild = buildFixture()
@@ -452,6 +474,35 @@ describe('build and native dependencies', () => {
     symlinkSync(deps, join(separateBuild, RUNTIME_CACHE.split('/')[0]))
     await expect(ensureFreshBuild(separateBuild)).rejects.toMatchObject({ code: 'unsafe_runtime_directory', exitCode: 4 })
   }, 180_000)
+
+  it('rolls back an interrupted ABI swap before probing the restored packages', async () => {
+    const root = temporary()
+    const stageDir = join(root, RUNTIME_CACHE, 'abi', '.switch-interrupted')
+    const journal = join(root, RUNTIME_CACHE, 'abi-swap-journal.json')
+    const entries = ['better-sqlite3', 'node-pty'].map(name => ({
+      installedPath: join(root, 'node_modules', name), backupPath: join(stageDir, 'backup', name),
+      replacementPath: join(stageDir, 'node_modules', name)
+    }))
+    for (const entry of entries) {
+      const name = entry.installedPath.split('/').at(-1)!
+      mkdirSync(dirname(entry.backupPath), { recursive: true })
+      cpSync(realpathSync(join(repo, 'node_modules', name)), entry.backupPath, { recursive: true })
+    }
+    mkdirSync(join(root, 'node_modules'))
+    symlinkSync(join(repo, 'node_modules/bindings'), join(root, 'node_modules/bindings'))
+    symlinkSync(join(repo, 'node_modules/file-uri-to-path'), join(root, 'node_modules/file-uri-to-path'))
+    write(join(entries[0].replacementPath, 'different-abi'), '')
+    write(join(entries[1].installedPath, 'different-abi'), '')
+    write(journal, JSON.stringify({ target: 'electron', stageDir, entries }))
+    expect(existsSync(entries[0].installedPath)).toBe(false)
+    await expect(switchMainRepoAbi(root, 'node')).resolves.toMatchObject({
+      betterSqlite3: { status: 'ready', bindingPath: expect.stringContaining(entries[0].installedPath) },
+      nodePty: { status: 'ready', bindingPath: expect.stringContaining(entries[1].installedPath) }
+    })
+    expect(existsSync(join(entries[1].installedPath, 'different-abi'))).toBe(false)
+    expect(existsSync(journal)).toBe(false)
+    expect(existsSync(stageDir)).toBe(false)
+  })
 
   it('blocks explicit ABI switching while a registered instance uses the canonical directory', async () => {
     const root = temporary()

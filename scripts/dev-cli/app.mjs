@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { userInfo } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createInstanceLayout, assertWritableTarget, captureProcessIdentity, isIdentityAlive, listInstances,
   removeInstanceRecord, saveInstance, withInstanceLock, writeAtomicJson } from './registry.mjs'
@@ -15,7 +15,7 @@ import { prepareFaultBootstrap } from './fault.mjs'
 import { assertRestartSafe, daemonCrash, daemonStatus, identityState, INSTANCE_ENV, killInstanceTarget, launchTimeout, liveDaemon,
   managedInstance, processIdentity, scanInstance, spawnInstance, stopInstanceProcesses } from './daemon.mjs'
 
-/** @typedef {import('./daemon.mjs').Managed & {faultHarness?: boolean, observerGeneration?: number, config: AppOptions}} AppRecord */
+/** @typedef {import('./daemon.mjs').Managed & {faultHarness?: boolean, observerGeneration?: number, rendererCrashTimeOrigin?: number, config: AppOptions}} AppRecord */
 /** @typedef {import('./daemon.mjs').LaunchOptions & {visible?: boolean, disableGpu?: boolean, faultHarness?: boolean, noObserver?: boolean, seed?: string}} AppOptions */
 /** @typedef {import('./daemon.mjs').Target} Target */
 /** @typedef {{id: string, transport?: string, health?: {transport?: string}, [key: string]: unknown}} Descriptor */
@@ -34,11 +34,41 @@ export const stagedProviders = Object.freeze({
 /** @param {string|string[]} [value] */
 const providerList = value => (Array.isArray(value) ? value : value?.split(',') ?? []).map(item => item.trim()).filter(Boolean)
 
-/** @param {{homeDir: string, instanceRoot: string, only?: string|string[], disable?: string|string[], copyAuth?: boolean, sourceEnv?: NodeJS.ProcessEnv}} options */
-export function stageProviderHome({ homeDir, instanceRoot, only, disable, copyAuth = false, sourceEnv = process.env }) {
-  if (realpathSync(homeDir) !== join(realpathSync(instanceRoot), 'home')) {
+/** @param {string} homeDir @param {string} instanceRoot */
+function canonicalStagedHome(homeDir, instanceRoot) {
+  const home = join(realpathSync(instanceRoot), 'home')
+  if (!lstatSync(homeDir, { throwIfNoEntry: false })?.isDirectory() || realpathSync(homeDir) !== home) {
     throw new DevCliError('Staged HOME must belong to the instance', { code: 'staged_home_not_isolated', exitCode: EXIT_GUARDRAIL })
   }
+  return home
+}
+
+/** @param {string} home @param {string} file @param {'copy'|'cleanup'} mode */
+function stagedAuthPath(home, file, mode) {
+  const path = join(home, file)
+  const parts = file.split('/')
+  const leaf = parts.pop()
+  const unsafe = () => {
+    if (mode === 'cleanup') return undefined
+    throw new DevCliError('Unsafe staged auth path', { code: 'unsafe_staged_auth_path', exitCode: EXIT_GUARDRAIL, details: { path } })
+  }
+  if (isAbsolute(file) || [leaf, ...parts].some(part => !part || part === '.' || part === '..')) return unsafe()
+  let parent = home
+  for (const part of parts) {
+    parent = join(parent, part)
+    const entry = lstatSync(parent, { throwIfNoEntry: false })
+    if (!entry) break
+    if (!entry.isDirectory() || realpathSync(parent) !== parent) return unsafe()
+  }
+  const existing = lstatSync(path, { throwIfNoEntry: false })
+  if (existing && (!existing.isFile() || (mode === 'copy' && existing.nlink !== 1))) return unsafe()
+  assertWritableTarget(path)
+  return path
+}
+
+/** @param {{homeDir: string, instanceRoot: string, only?: string|string[], disable?: string|string[], copyAuth?: boolean, sourceEnv?: NodeJS.ProcessEnv}} options */
+export function stageProviderHome({ homeDir, instanceRoot, only, disable, copyAuth = false, sourceEnv = process.env }) {
+  const home = canonicalStagedHome(homeDir, instanceRoot)
   const explicit = providerList(only)
   const disabled = new Set(providerList(disable))
   const sourceHome = userInfo().homedir
@@ -62,40 +92,38 @@ export function stageProviderHome({ homeDir, instanceRoot, only, disable, copyAu
       const sourceRoot = prefix && sourceRoots.get(prefix)
       const source = sourceRoot && prefix ? join(sourceRoot, relative(prefix, file)) : join(sourceHome, file)
       if (!lstatSync(source, { throwIfNoEntry: false })?.isFile()) continue
-      const destination = join(homeDir, file)
-      assertWritableTarget(destination)
-      const existing = lstatSync(destination, { throwIfNoEntry: false })
-      if (existing && (!existing.isFile() || existing.nlink !== 1)) throw new Error('Unsafe staged auth file')
+      const destination = stagedAuthPath(home, file, 'copy')
       mkdirSync(dirname(destination), { recursive: true, mode: 0o700 })
       copyFileSync(source, destination)
       chmodSync(destination, 0o600)
       copied.push(file)
     }
   }
-  const keyShell = join(homeDir, STAGED_KEY_SHELL)
+  let shell
   if (copyAuth && sourceEnv.ANTHROPIC_API_KEY && !disabled.has('claude') && (!explicit.length || explicit.includes('claude'))) {
+    shell = stagedAuthPath(home, STAGED_KEY_SHELL, 'copy')
     // The supervisor forwards SHELL, not API keys. Only the isolated login shell reads this private copy.
     const key = sourceEnv.ANTHROPIC_API_KEY.replaceAll("'", "'\"'\"'")
-    const tmp = `${keyShell}.${randomUUID()}`
+    const tmp = `${shell}.${randomUUID()}`
     try {
       writeFileSync(tmp, `#!/bin/sh\nexport ANTHROPIC_API_KEY='${key}'\nexec /bin/sh "$@"\n`, { mode: 0o700, flag: 'wx' })
-      renameSync(tmp, keyShell)
+      renameSync(tmp, shell)
     } finally { rmSync(tmp, { force: true }) }
     copied.push(STAGED_KEY_SHELL)
-  } else rmSync(keyShell, { force: true })
-  return { disabled: [...disabled], copied, shell: copied.includes(STAGED_KEY_SHELL) ? keyShell : undefined }
+  } else {
+    const keyShell = stagedAuthPath(home, STAGED_KEY_SHELL, 'cleanup')
+    if (keyShell) rmSync(keyShell, { force: true })
+  }
+  return { disabled: [...disabled], copied, shell }
 }
 
-/** @param {import('./daemon.mjs').Managed} record */
+/** @param {Pick<import('./daemon.mjs').Managed, 'homeMode'|'homeDir'|'root'>} record */
 export function removeStagedAuth(record) {
   if (record.homeMode !== 'staged') return
-  if (realpathSync(record.homeDir) !== join(realpathSync(record.root), 'home')) {
-    throw new DevCliError('Staged HOME is no longer inside the instance', { code: 'staged_home_not_isolated', exitCode: EXIT_GUARDRAIL })
-  }
+  const home = canonicalStagedHome(record.homeDir, record.root)
   for (const file of [STAGED_KEY_SHELL, ...Object.values(stagedProviders).flatMap(provider => provider.files)]) {
-    const destination = join(record.homeDir, file)
-    assertWritableTarget(destination)
-    rmSync(destination, { force: true })
+    const destination = stagedAuthPath(home, file, 'cleanup')
+    if (destination) rmSync(destination, { force: true })
   }
 }
 
@@ -188,9 +216,6 @@ async function launchApp(record, runtime) {
         throw new DevCliError('Disabled Providers still report run controls', { code: 'provider_mode_mismatch', exitCode: EXIT_GUARDRAIL, details: { disabled } })
       }
     }
-    const { daemon, supervisor } = liveDaemon(record)
-    if (!daemon || !supervisor) throw new DevCliError('App daemon and supervisor identities could not be verified', { code: 'daemon_holder_unverified', exitCode: EXIT_GUARDRAIL })
-    await daemonStatus({ repoRoot, id: record.id })
     const deviations = ['plaintext_daemon_credential', 'preseeded_projects_json', ...(config.disableGpu ? ['gpu_disabled'] : []),
       ...(record.isolation.providerMayWriteRealHome ? ['provider_may_write_real_home'] : []), ...(config.faultHarness ? ['fault_harness'] : []),
       ...(config.copyAuth ? ['staged_auth_copy'] : [])]
@@ -209,7 +234,15 @@ async function launchApp(record, runtime) {
         throw new DevCliError('Observer did not attach to the renderer', { code: 'observer_not_ready', exitCode: EXIT_ENV_NOT_READY })
       }
     }
-    return saveInstance(repoRoot, { ...record, observer, observerGeneration, daemon, supervisor, state: 'ready', owner: undefined,
+    const { daemonInfo, daemon, supervisor, holder } = await daemonStatus({ repoRoot, id: record.id })
+    const confirmed = liveDaemon(record)
+    if (!daemonInfo || !daemon || !supervisor || !isIdentityAlive(app) ||
+        confirmed.daemon?.identityKey !== daemon.identityKey || confirmed.supervisor?.identityKey !== supervisor.identityKey) {
+      throw new DevCliError('App daemon and supervisor could not be verified at readiness', {
+        code: 'daemon_holder_unverified', exitCode: EXIT_GUARDRAIL, details: { holder }
+      })
+    }
+    return saveInstance(repoRoot, { ...record, observer, observerGeneration, daemon, supervisor, state: 'ready', owner: undefined, rendererCrashTimeOrigin: undefined,
       requestedMode: record.providerMode, effectiveMode: record.providerMode, providers, deviations, paths: resultPaths(record),
       observerCoverage: config.noObserver ? 'current_connection_only' : 'continuous_with_gaps' })
   } finally { cdp.close() }
@@ -288,7 +321,7 @@ export async function appRestart({ repoRoot, id, interruptRuns = false, withDaem
     await assertRestartSafe(record, interruptRuns)
     const runtime = await prepareElectronRuntimeRoot(repoRoot, { autoBuild: !record.config.noAutoFix, autoAbi: !record.config.noAutoFix })
     const confirmed = await assertRestartSafe(record, interruptRuns)
-    const preserveDaemon = Boolean(confirmed.daemon && runtime.buildId === record.buildId && !withDaemon)
+    const preserveDaemon = Boolean(confirmed.daemon && runtime.buildId === record.buildId && runtime.runtimeRoot === record.runtimeRoot && !withDaemon)
     const stopped = await stopInstanceProcesses(record, { appOnly: preserveDaemon })
     if (stopped.status !== 'stopped') return { id: record.id, ...stopped }
     const starting = saveInstance(repoRoot, { ...record, state: 'starting', app: undefined, observer: undefined, descendants: undefined,
@@ -318,13 +351,18 @@ export async function appCrash({ repoRoot, id, target = 'app' }) {
     }
     const { page } = await waitForTarget(record.cdpPort, undefined, 3000)
     const cdp = connectCdp(page.webSocketDebuggerUrl)
+    let rendererCrashTimeOrigin
     try {
+      rendererCrashTimeOrigin = await cdpDeadline(rendererEvaluator(cdp)('performance.timeOrigin'), 3000)
+      if (typeof rendererCrashTimeOrigin !== 'number' || !Number.isFinite(rendererCrashTimeOrigin)) {
+        throw new DevCliError('Renderer document could not be verified', { code: 'crash_target_unverified', exitCode: EXIT_CONFLICT })
+      }
       await cdpDeadline(cdp.send('Inspector.enable'), 3000)
       const crashed = new Promise(resolve => cdp.on(event => { if (event.method === 'Inspector.targetCrashed') resolve(true) }))
       const verdict = await cdpDeadline(Promise.race([crashed, cdp.send('Page.crash').then(() => crashed)]), 5000)
       if (!verdict) throw new DevCliError('Renderer crash was not confirmed', { code: 'renderer_crash_unverified', exitCode: EXIT_UNKNOWN_TIMEOUT })
     } finally { cdp.close() }
-    return saveInstance(repoRoot, { ...record, state: 'renderer-crashed' })
+    return saveInstance(repoRoot, { ...record, state: 'renderer-crashed', rendererCrashTimeOrigin })
   })
 }
 

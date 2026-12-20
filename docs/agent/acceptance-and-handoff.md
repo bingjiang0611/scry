@@ -12,7 +12,7 @@ W28 到 W33 期间，维护者本机的执行方负责写代码和做真机验�
 
 ## 真机验收（test 实例）
 
-- 首选 `./bin/scry-dev`（等价于 `npm run --silent devctl --`）。先用 `./bin/scry-dev doctor` 体检；自动化验收用 `./bin/scry-dev app start --provider smoke --home empty`，结束用 `./bin/scry-dev app stop`。取证和重启回读见 [verify-scry](../../.agents/skills/verify-scry/SKILL.md#测试环境)。
+- 首选 `./bin/scry-dev`（等价于 `npm run --silent devctl --`）。先用 `./bin/scry-dev doctor` 体检；自动化验收用 `./bin/scry-dev app start --provider smoke --home empty`，保留返回的实例 ID，结束用 `./bin/scry-dev app stop <id>`。取证和重启回读见 [verify-scry](../../.agents/skills/verify-scry/SKILL.md#测试环境)。
 - CLI 不适用时，底层启动命令：`SCRY_TEST_APP=1 SCRY_REMOTE_HOST=0 SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1 HOME="$SCRY_TEST_HOME" npx electron . --user-data-dir="$TMP_USERDATA"`。
   - 不加 `SCRY_DAEMON_CREDENTIAL_PLAINTEXT=1` 时，开发版 Electron 会卡在 `safeStorage.isEncryptionAvailable()` 等钥匙串弹窗，窗口永远不出来，旧构建会报 `daemon_credential_unavailable:unsafe_credential_storage`。
   - 严禁通过创建临时钥匙串或切换默认钥匙串（如 `security default-keychain`）来绕开弹窗：既违反不动系统设置和钥匙串的边界，也可能误改宿主真实用户的默认钥匙串。直接用上面的明文开关即可。

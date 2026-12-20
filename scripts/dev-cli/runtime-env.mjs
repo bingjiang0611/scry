@@ -1,9 +1,9 @@
 import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync
+  accessSync, constants, cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { electronExecutable, ensureElectronRuntimeDeps, RUNTIME_CACHE } from './abi.mjs'
@@ -16,6 +16,7 @@ export const REQUIRED_BUILD_OUTPUTS = Object.freeze([
   'out/preload/index.cjs', 'out/renderer/index.html'
 ])
 const BUILD_INPUTS = ['package.json', 'package-lock.json', 'electron.vite.config.ts']
+const SNAPSHOT_ASSETS = /** @type {const} */ (['resources', 'fixtures', 'third-party'])
 const runFile = promisify(execFile)
 /** @typedef {import('./abi.mjs').Log} Log */
 
@@ -129,22 +130,46 @@ export async function ensureFreshBuild(repoRoot, { autoBuild = true, onLog = () 
   return withBuildLock(join(cache, 'build.lock'), () => buildIfNeeded(root, { autoBuild, onLog }))
 }
 
+/** @param {string | Buffer} bytes */
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+
+/** @param {string} path */
+function hashFile(path) {
+  if (!lstatSync(path).isFile()) throw new Error(`Not a physical file: ${path}`)
+  return digest(readFileSync(path))
+}
+
+/** @param {string} root */
+function hashTree(root) {
+  const hash = createHash('sha256')
+  /** @param {string} relative */
+  function walk(relative) {
+    const path = join(root, relative)
+    const entry = lstatSync(path)
+    if (entry.isDirectory()) {
+      hash.update(JSON.stringify(['directory', relative]))
+      for (const name of readdirSync(path).sort()) walk(join(relative, name))
+    } else if (entry.isFile()) hash.update(JSON.stringify(['file', relative, digest(readFileSync(path))]))
+    else throw new Error(`Not a physical file or directory: ${path}`)
+  }
+  if (!lstatSync(root).isDirectory()) throw new Error(`Not a physical directory: ${root}`)
+  walk('')
+  return hash.digest('hex')
+}
+
+/** @param {string} root */
+function assetHashes(root) {
+  return SNAPSHOT_ASSETS.map(name => {
+    const path = join(root, name)
+    return name === 'resources' || lstatSync(path, { throwIfNoEntry: false }) ? hashTree(path) : null
+  })
+}
+
+/** @param {string} buildId @param {(string|null)[]} assets */
+const snapshotName = (buildId, assets) => `${buildId.slice(0, 12)}-${digest(JSON.stringify(assets)).slice(0, 12)}`
+
 /** @param {string} source @param {string} dest */
 function snapshotOut(source, dest) {
-  /** @param {string} directory */
-  function assertPhysicalTree(directory) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name)
-      if (entry.isDirectory()) assertPhysicalTree(path)
-      else if (!entry.isFile()) throw new DevCliError('Build snapshot must contain only physical files and directories', {
-        code: 'invalid_build_output', exitCode: EXIT_GUARDRAIL, details: { path }
-      })
-    }
-  }
-  if (!lstatSync(source).isDirectory()) throw new DevCliError('Build output must be a physical directory', {
-    code: 'invalid_build_output', exitCode: EXIT_GUARDRAIL, details: { path: source }
-  })
-  assertPhysicalTree(source)
   if (process.platform === 'darwin') {
     if (spawnSync('/bin/cp', ['-c', '-R', source, dest], { stdio: 'ignore' }).status === 0) return
     rmSync(dest, { recursive: true, force: true })
@@ -166,15 +191,16 @@ export async function prepareElectronRuntimeRoot(repoRoot, { autoBuild = true, a
       code: 'build_changed_during_prepare', exitCode: EXIT_CONFLICT, retryable: true, details: state
     })
     const { buildId } = state
-    const runtimeRoot = join(builds, buildId.slice(0, 12))
-    const appVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
-    const snapshot = lstatSync(runtimeRoot, { throwIfNoEntry: false })
-    if (snapshot) {
-      const manifest = snapshot.isDirectory() && JSON.parse(readFileSync(join(runtimeRoot, 'manifest.json'), 'utf8'))
-      if (!manifest || manifest.buildId !== buildId || manifest.appVersion !== appVersion ||
-          realpathSync(join(runtimeRoot, 'node_modules')) !== realpathSync(nodeModules) || missingBuildOutputs(runtimeRoot).length ||
-          !lstatSync(join(runtimeRoot, 'out')).isDirectory()) {
-        throw new DevCliError('Existing runtime snapshot does not match this build and ABI', {
+    const assets = assetHashes(root)
+    const runtimeRoot = join(builds, snapshotName(buildId, assets))
+    const packageJson = join(root, 'package.json')
+    const packageHash = hashFile(packageJson)
+    const { version: appVersion } = JSON.parse(readFileSync(packageJson, 'utf8'))
+    const record = { repoRoot: root, buildId, runtimeRoot, appVersion }
+    const dependencyDir = realpathSync(nodeModules)
+    if (lstatSync(runtimeRoot, { throwIfNoEntry: false })) {
+      if (validateRuntimeSnapshot(record).dependencyDir !== dependencyDir) {
+        throw new DevCliError('Existing runtime snapshot does not match this ABI', {
           code: 'runtime_snapshot_conflict', exitCode: EXIT_CONFLICT, details: { runtimeRoot }
         })
       }
@@ -182,28 +208,69 @@ export async function prepareElectronRuntimeRoot(repoRoot, { autoBuild = true, a
       const temporary = mkdtempSync(join(builds, '.snapshot-'))
       try {
         snapshotOut(join(root, 'out'), join(temporary, 'out'))
-        for (const entry of ['package.json', 'resources', 'fixtures', 'third-party']) {
-          symlinkSync(join(root, entry), join(temporary, entry))
+        cpSync(packageJson, join(temporary, 'package.json'))
+        for (const [i, entry] of SNAPSHOT_ASSETS.entries()) {
+          if (assets[i] !== null) cpSync(join(root, entry), join(temporary, entry), { recursive: true })
+        }
+        if (hashFile(join(temporary, 'package.json')) !== packageHash || JSON.stringify(assetHashes(temporary)) !== JSON.stringify(assets)) {
+          throw new DevCliError('Runtime assets changed while copying the snapshot; retry', {
+            code: 'build_changed_during_prepare', exitCode: EXIT_CONFLICT, retryable: true
+          })
         }
         symlinkSync(nodeModules, join(temporary, 'node_modules'), 'dir')
-        writeAtomicJson(join(temporary, 'manifest.json'), { buildId, appVersion })
+        const outHash = hashTree(join(temporary, 'out'))
+        writeAtomicJson(join(temporary, 'manifest.json'), { buildId, packageVersion: appVersion, packageHash, assets, outHash, dependencyDir })
         renameSync(temporary, runtimeRoot)
       } finally {
         rmSync(temporary, { recursive: true, force: true })
       }
     }
-    return { buildId, runtimeRoot, resourcesPath: join(root, 'resources'), electronExecutable: electronExecutable(root), appVersion }
+    return snapshotPaths(record)
   })
 }
 
-/** @param {{repoRoot: string, runtimeRoot?: string, buildId?: string, appVersion?: string}} record */
-export function readRuntimeSnapshot({ repoRoot, runtimeRoot, buildId, appVersion }) {
-  const expected = buildId && join(repoRoot, RUNTIME_CACHE, 'builds', buildId.slice(0, 12))
-  if (!appVersion || !buildId || !/^[a-f0-9]{64}$/.test(buildId) || runtimeRoot !== expected ||
-      realpathSync(runtimeRoot) !== expected || missingBuildOutputs(runtimeRoot).length) {
-    throw new DevCliError('The instance runtime snapshot is unavailable', { code: 'runtime_snapshot_missing', exitCode: EXIT_ENV_NOT_READY })
+/** @typedef {{repoRoot: string, runtimeRoot?: string, buildId?: string, appVersion?: string}} RuntimeRecord */
+
+/** @param {RuntimeRecord} record */
+function snapshotPaths({ repoRoot, runtimeRoot, buildId, appVersion }) {
+  return { runtimeRoot, buildId, appVersion, electronExecutable: electronExecutable(repoRoot),
+    packageJsonPath: join(runtimeRoot, 'package.json'), resourcesPath: join(runtimeRoot, 'resources') }
+}
+
+/** @param {RuntimeRecord} record */
+export function validateRuntimeSnapshot(record) {
+  const { repoRoot, runtimeRoot, buildId, appVersion } = record
+  try {
+    if (typeof appVersion !== 'string' || !appVersion || typeof buildId !== 'string' || !/^[a-f0-9]{64}$/.test(buildId) ||
+        typeof runtimeRoot !== 'string' || dirname(runtimeRoot) !== join(repoRoot, RUNTIME_CACHE, 'builds') ||
+        realpathSync(runtimeRoot) !== runtimeRoot || !lstatSync(runtimeRoot).isDirectory()) throw new Error('Unexpected snapshot path or identity')
+    const manifestPath = join(runtimeRoot, 'manifest.json')
+    if (!lstatSync(manifestPath).isFile()) throw new Error('Invalid snapshot manifest path')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const paths = snapshotPaths(record)
+    const assets = assetHashes(runtimeRoot)
+    const dependencyDir = realpathSync(join(runtimeRoot, 'node_modules'))
+    if (manifest?.buildId !== buildId || manifest.packageVersion !== appVersion ||
+        basename(runtimeRoot) !== snapshotName(buildId, assets) || JSON.stringify(manifest.assets) !== JSON.stringify(assets) ||
+        hashFile(paths.packageJsonPath) !== manifest.packageHash ||
+        JSON.parse(readFileSync(paths.packageJsonPath, 'utf8')).version !== appVersion ||
+        missingBuildOutputs(runtimeRoot).length || hashTree(join(runtimeRoot, 'out')) !== manifest.outHash ||
+        dependencyDir !== manifest.dependencyDir || !statSync(dependencyDir).isDirectory()) throw new Error('Snapshot metadata or content does not match')
+    accessSync(paths.electronExecutable, constants.X_OK)
+    if (!statSync(paths.electronExecutable).isFile()) throw new Error('Electron executable is not a regular file')
+    return { dependencyDir }
+  } catch (error) {
+    throw new DevCliError('The instance runtime snapshot is missing or invalid', {
+      code: 'runtime_snapshot_missing', exitCode: EXIT_ENV_NOT_READY, details: { runtimeRoot, reason: error.message },
+      hint: 'Restart the instance to prepare a fresh runtime if the current checkout is usable.'
+    })
   }
-  return { runtimeRoot, buildId, appVersion, electronExecutable: electronExecutable(repoRoot), resourcesPath: join(repoRoot, 'resources') }
+}
+
+/** @param {RuntimeRecord} record */
+export function readRuntimeSnapshot(record) {
+  validateRuntimeSnapshot(record)
+  return snapshotPaths(record)
 }
 
 export const SCRUBBED_ENV_KEYS = Object.freeze([
