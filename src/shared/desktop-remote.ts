@@ -9,7 +9,7 @@ import type { ScRead } from './source-control'
 import type { WorkspaceChoices, WorkspaceChoicesRequest, WorkspacePrepareProgress, WorkspaceStartSelection } from './workspace-selection'
 import type { HostAdminNotice } from './host-admin'
 
-export interface RemoteProjectRef { path: string; label: string }
+export interface RemoteProjectRef { path: string; label: string; pinnedAt?: number }
 export interface DesktopDirectoryPage {
   current: RemoteProjectRef
   parent?: RemoteProjectRef
@@ -69,6 +69,7 @@ export interface RemoteSessionRef {
   providerId: string
   agentProfileId?: string
   cwd: string
+  projectCwd?: string
   label: string
   ts: number
   pinnedAt?: number
@@ -90,6 +91,11 @@ export type DesktopRemoteSessionAction =
   | { kind: 'rename'; title: string }
   | { kind: 'pin'; pinned: boolean }
   | { kind: 'archive'; archived: boolean }
+
+export type DesktopRemoteProjectAction =
+  | { kind: 'rename'; name: string }
+  | { kind: 'pin'; pinned: boolean }
+  | { kind: 'remove' }
 
 export interface DesktopSshTarget { hostname: string; username: string; port: number }
 export interface DesktopHostInvitation {
@@ -145,6 +151,8 @@ export interface DesktopRemoteCatalog {
   directorySelection?: true
   workbench?: 1
   workbenchOps?: { openPath: boolean; trashItem: boolean }
+  projectActions?: true
+  removedProjectPaths?: string[]
   sessionActions?: true
   sessionFork?: true
   sessionDelete?: true
@@ -190,7 +198,7 @@ export type DesktopHostRead =
   | { kind: 'trace'; context: DesktopRemoteContext; runId: string; images?: true; delta?: { after?: DesktopTraceCursor }; byteChunks?: true; chunk?: { id: string; offset: number }; archive?: true }
   | { kind: 'image'; context: DesktopRemoteContext; historyScope?: 'session'; runId: string; providerTurnId?: string; index: number; chunk?: { id: string; offset: number } }
 export type DesktopHostReadResult =
-  | { kind: 'info'; protocol: number; hostId: string; execution: 'canonical'; providerDiscovery?: 2; managedWorktrees?: 1; directorySelection?: true; workbench?: 1; workbenchOps?: { openPath: boolean; trashItem: boolean }; sessionActions?: true; sessionFork?: true; sessionDelete?: true; traceDelta?: 1; hostAdminNotices?: 1; hostMetrics?: 1; subscribe?: 1; attachments?: DesktopRemoteAttachmentCapability }
+  | { kind: 'info'; protocol: number; hostId: string; execution: 'canonical'; providerDiscovery?: 2; managedWorktrees?: 1; directorySelection?: true; workbench?: 1; workbenchOps?: { openPath: boolean; trashItem: boolean }; projectActions?: true; sessionActions?: true; sessionFork?: true; sessionDelete?: true; traceDelta?: 1; hostAdminNotices?: 1; hostMetrics?: 1; subscribe?: 1; attachments?: DesktopRemoteAttachmentCapability }
   | { kind: 'workspaceChoices'; value: ScRead<WorkspaceChoices> }
   | { kind: 'validateWorkspaceBranch'; value: ScRead<{ name: string }> }
   | { kind: 'history'; history: DesktopRemoteHistory }
@@ -313,6 +321,7 @@ export interface DesktopRemoteAPI {
   commands(connectionId: string, context: DesktopRemoteContext): Promise<RemoteCommandCatalog>
   workspaceChoices(connectionId: string, request: WorkspaceChoicesRequest): Promise<ScRead<WorkspaceChoices>>
   validateWorkspaceBranch(connectionId: string, request: { cwd: string; repositoryId: string; name: string }): Promise<ScRead<{ name: string }>>
+  projectAction(connectionId: string, cwd: string, action: DesktopRemoteProjectAction): Promise<boolean>
   sessionAction(connectionId: string, context: DesktopRemoteContext, action: DesktopRemoteSessionAction): Promise<boolean>
   forkSession(connectionId: string, request: DesktopRemoteForkSessionRequest): Promise<{ externalSessionId: string }>
   deleteSession(connectionId: string, request: DesktopRemoteDeleteSessionRequest): Promise<DeleteSessionResult>

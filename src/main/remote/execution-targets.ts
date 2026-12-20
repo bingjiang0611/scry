@@ -14,7 +14,7 @@ const MAX_FRAME = 1_310_720
 // 256-byte bound rejected every real turns page forwarded to an execution target.
 const MAX_HISTORY_SNAPSHOT = 512
 const OPS = new Set([
-  'projects', 'directories', 'directoriesPage', 'providers', 'commands', 'sessions', 'sessionsPage', 'sessionAction',
+  'projects', 'projectAction', 'directories', 'directoriesPage', 'providers', 'commands', 'sessions', 'sessionsPage', 'sessionAction',
   'workspace', 'fileDownload', 'history', 'historyPage', 'historyPreview', 'historyVersion', 'historyTurnsPage',
   'subscribe', 'submit', 'submitAtLog', 'intentStatusAtLog', 'output', 'answerQuestion', 'stop'
 ])
@@ -77,7 +77,7 @@ function parseRequest(value: unknown): Record<string, unknown> {
     projects: ['op'], providers: ['op'], sessions: ['op'],
     directories: ['op', 'path'], directoriesPage: ['op', 'path', 'cursor', 'limit', 'snapshot'],
     commands: ['op', 'providerId', 'cwd', 'agentProfileId'], sessionsPage: ['op', 'includeArchived', 'cursor', 'limit', 'snapshot'],
-    workspace: ['op', 'query'], fileDownload: ['op', 'query'], sessionAction: ['op', 'context', 'action'],
+    workspace: ['op', 'query'], fileDownload: ['op', 'query'], projectAction: ['op', 'cwd', 'action'], sessionAction: ['op', 'context', 'action'],
     history: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'], historyPage: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId', 'cursor', 'limit', 'snapshot'],
     historyPreview: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'], historyVersion: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId'],
     historyTurnsPage: ['op', 'historyScope', 'providerId', 'cwd', 'externalSessionId', 'agentProfileId', 'before', 'limit', 'snapshot'],
@@ -102,6 +102,7 @@ function parseRequest(value: unknown): Record<string, unknown> {
   if (['output', 'stop'].includes(op) && !text(value.runId, 128)) fail('invalid_target_request')
   if (op === 'output' && (!integer(value.cursor) || value.cursor < 0)) fail('invalid_target_request')
   if (op === 'answerQuestion' && (!text(value.runId, 128) || !text(value.answerId, 128) || !record(value.response))) fail('invalid_target_request')
+  if (op === 'projectAction' && (!text(value.cwd, 16_384) || !record(value.action))) fail('invalid_target_request')
   if (op.startsWith('history')) {
     // A legacy forwarded request with an explicit Profile remains strict;
     // session display must opt in explicitly so an old host cannot be mistaken

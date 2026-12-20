@@ -6,7 +6,7 @@
 - 项目行操作：hover 出现「新建会话」`+` 和 `···` 菜单；菜单可置顶、重命名、在 Finder 中显示、移除项目。
 - 项目搜索：按项目名、路径或会话预览过滤；清空搜索回到全量。
 - 失败与降级：`projects.json` 读取失败显示重试，不伪装成空列表；会话索引降级有单独提示。
-- 远端项目：与本地项目混排，不单独塞在页面尾部。
+- 远端项目：与本地项目混排并支持置顶排序，不单独塞在页面尾部；hover 提供 `+` 与 `···`（支持新建会话、置顶、重命名、移除，写回远端主机并多端同步，不显示「在 Finder 中显示」）；托管 worktree 会话按 `projectCwd` 归回源项目，不暴露为独立 UUID 项目。
 
 ## How to get to it (user POV)
 
@@ -14,7 +14,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/sidebar-view.test.ts src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/project-channels.test.ts src/daemon/host-process-project.test.ts src/daemon/host-process-known-projects.test.ts`
+- 单测：`npx vitest run src/renderer/sidebar-view.test.ts src/renderer/components/RemoteLocation.test.tsx src/renderer/components/WorkspacePicker.test.tsx src/main/bootstrap/project-channels.test.ts src/daemon/host-process-project.test.ts src/daemon/host-process-known-projects.test.ts src/daemon/host-process-remote-session-actions.test.ts`
 - 真实 App：用临时 `userData/projects.json` 预置 `[{"cwd":"<临时工作区>","lastOpenedAt":1}]` 启动 test 实例，确认项目出现。
 - 点 `+` 后应生成绑定该 cwd 的新会话草稿/首条发送上下文，而不只是切换视图。
 - 重命名/移除后关闭再打开或重读 `userData/projects.json`，确认持久化结果确实变化；移除项目后目录和会话历史仍在。

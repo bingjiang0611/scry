@@ -6,7 +6,7 @@ import { DESKTOP_WORKBENCH_READ_METHODS } from '../../shared/desktop-workbench'
 // in-flight write, and a write is never replayed after its bytes were written.
 const writeOperations = new Set([
   'answerQuestion', 'attachmentChunk', 'attachmentCommit', 'attachmentStart',
-  'executionTargetResult', 'resolveIntent', 'sessionAction', 'sessionDelete', 'sessionFork', 'stop', 'submit', 'submitAtLog'
+  'executionTargetResult', 'projectAction', 'resolveIntent', 'sessionAction', 'sessionDelete', 'sessionFork', 'stop', 'submit', 'submitAtLog'
 ])
 const targetWorkOperations = new Set(['executionTargetWork'])
 // Short and idempotent: on the control lane, and replayable because it changes nothing twice.

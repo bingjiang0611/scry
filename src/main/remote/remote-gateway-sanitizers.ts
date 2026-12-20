@@ -17,7 +17,11 @@ export function projectRefs(raw: RemoteProjectRef[], limit = MAX_PROJECTS): Remo
     if (!entry || typeof entry.path !== 'string' || typeof entry.label !== 'string') continue
     if (entry.path.length === 0 || entry.path.length > MAX_PATH || seen.has(entry.path)) continue
     seen.add(entry.path)
-    out.push({ path: entry.path, label: entry.label.slice(0, 256) })
+    out.push({
+      path: entry.path,
+      label: entry.label.slice(0, 256),
+      ...(typeof entry.pinnedAt === 'number' && Number.isSafeInteger(entry.pinnedAt) && entry.pinnedAt > 0 ? { pinnedAt: entry.pinnedAt } : {})
+    })
     if (out.length >= limit) break
   }
   return out
@@ -164,6 +168,8 @@ export function sessionRefs(raw: RemoteSessionRef[], limit = MAX_SESSIONS): Remo
       providerId: entry.providerId.slice(0, 64),
       ...(typeof entry.agentProfileId === 'string' && entry.agentProfileId.length > 0 && entry.agentProfileId.length <= 128 ? { agentProfileId: entry.agentProfileId } : {}),
       cwd: typeof entry.cwd === 'string' ? entry.cwd.slice(0, MAX_PATH) : '',
+      ...(typeof entry.projectCwd === 'string' && entry.projectCwd.length > 0 && entry.projectCwd.length <= MAX_PATH && entry.projectCwd !== entry.cwd
+        ? { projectCwd: entry.projectCwd } : {}),
       label: typeof entry.label === 'string' ? entry.label.slice(0, 256) : '',
       ts: Number.isFinite(entry.ts) ? entry.ts : 0,
       ...(typeof entry.pinnedAt === 'number' && Number.isFinite(entry.pinnedAt) && entry.pinnedAt > 0 ? { pinnedAt: entry.pinnedAt } : {}),

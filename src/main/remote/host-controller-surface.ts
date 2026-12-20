@@ -18,7 +18,8 @@ import { createExecution, ledgerEventObserver, recoverDispatchedLedgerRuns } fro
 import { readDesktop, readDesktopDirectory, readDesktopWorkbench, type DesktopReadDeps } from './host-controller-desktop-reads'
 import { catalogSnapshot, type CatalogSnapshotReply } from './host-controller-catalog-snapshot'
 import { readToolPanel, type ToolPanelDeps } from './host-controller-tool-panel'
-import { runSessionAction, runSessionDelete, runSessionFork, type SessionActionDeps } from './host-controller-session'
+import { runProjectAction, runSessionAction, runSessionDelete, runSessionFork, type SessionActionDeps } from './host-controller-session'
+import { MAX_PATH, MAX_PROJECTS } from './remote-gateway-sanitizers'
 import type { OrchestrationImmediateDispatchChecks } from './orchestration-seam'
 import { assertExpectedLog, resolveIntentCommand, submitIntent, submitReceivedIntent, type SubmitDeps, type SubmitResult } from './host-controller-submit'
 import type { AgentQuestionResponse } from '../../shared/runtime'
@@ -229,12 +230,13 @@ export class HostController {
       attachmentStore: this.#attachmentStore, store: this.#attachmentStore,
       readDesktop: d.readDesktop, desktopWorkbench: d.desktopWorkbench, desktopDirectories: d.desktopDirectories,
       providerControls: d.listProviderControls !== undefined,
+      canProjectActions: d.projectAction !== undefined,
       canSessionActions: d.sessionAction !== undefined,
       canSessionFork: d.sessionFork !== undefined,
       canSessionDelete: d.sessionDelete !== undefined,
       hasHostAdminNotices: d.listHostAdminNotices !== undefined,
       canHostMetrics: d.readHostMetrics !== undefined,
-      workspace: this.#workspace, sessionAction: d.sessionAction, sessionFork: d.sessionFork, sessionDelete: d.sessionDelete,
+      workspace: this.#workspace, projectAction: d.projectAction, sessionAction: d.sessionAction, sessionFork: d.sessionFork, sessionDelete: d.sessionDelete,
       isRemoteRun: (runId) => isRemoteRun(this.#ledger, runId), macRun: (runId) => macRun({ ...(d.macRuns ? { macRuns: d.macRuns } : {}), workspace: this.#workspace }, runId, (code) => new RemoteInteractionError(code)), macRuns: d.macRuns,
       interactions: this.#interactions, stops: this.#stops, orchestration: d.orchestration, immediateDispatch: this.#immediateDispatch,
       pump: () => { this.#dispatcher?.pump() }
@@ -243,6 +245,10 @@ export class HostController {
 
   async readToolPanel(peerCertSHA256: string, input: unknown): Promise<ToolPanelPayload> {
     return await readToolPanel(this.#deps(), peerCertSHA256, input)
+  }
+
+  async projectAction(peerCertSHA256: string, input: unknown): Promise<boolean> {
+    return await runProjectAction(this.#deps(), peerCertSHA256, input)
   }
 
   async sessionAction(peerCertSHA256: string, input: unknown): Promise<boolean> {
@@ -270,6 +276,20 @@ export class HostController {
       authorizeDevice: (peer) => this.authorizeDevice(peer),
       readDesktop: (peer, query) => this.readDesktop(peer, query),
       listProjects: (peer) => this.#gateway.listProjects(peer),
+      ...(this.#injected.listRemovedProjects ? {
+        listRemovedProjects: (peer: string): string[] => {
+          this.authorizeDevice(peer)
+          const seen = new Set<string>()
+          const out: string[] = []
+          for (const path of this.#injected.listRemovedProjects!()) {
+            if (typeof path !== 'string' || path.length === 0 || path.length > MAX_PATH || path.includes('\0') || seen.has(path)) continue
+            seen.add(path)
+            out.push(path)
+            if (out.length >= MAX_PROJECTS) break
+          }
+          return out
+        }
+      } : {}),
       listProviders: (peer) => this.#gateway.listProviders(peer),
       ...(this.#injected.listHostAdminNotices ? { listHostAdminNotices: this.#injected.listHostAdminNotices } : {})
     }, peerCertSHA256, input)

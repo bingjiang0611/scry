@@ -1,7 +1,7 @@
 import { basename, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { ProviderContext, ProviderId } from '../shared/provider'
-import type { DesktopRemoteContext, DesktopRemoteForkSessionRequest, DesktopRemoteDeleteSessionRequest, RemoteSessionRef } from '../shared/desktop-remote'
+import type { DesktopRemoteContext, DesktopRemoteForkSessionRequest, DesktopRemoteDeleteSessionRequest, DesktopRemoteProjectAction, RemoteSessionRef } from '../shared/desktop-remote'
 import type { RemoteHostService } from '../main/remote/remote-host-service'
 import { RemoteHostService as RemoteHostServiceImpl } from '../main/remote/remote-host-service'
 import { createDesktopHostReader } from '../main/remote/desktop-host-reader'
@@ -13,6 +13,7 @@ import { abandonRefusedLaunch } from '../main/remote/managed-launches'
 import type { ManagedConversationStart } from '../main/conversation-service-deps'
 import { canonicalRemoteProjectRoots } from '../main/remote/remote-directory-browser'
 import { observeSessionStatus } from '../main/remote/remote-workspace'
+import { isManagedWorktreePath } from '../main/project-store'
 import { isUnboundChatDirectory, isUnboundChatPath } from '../main/unbound-chat'
 import { archiveSessionAndStop } from '../main/session-archive'
 import type { HostRuntimeInputs } from './host-runtime-types'
@@ -29,6 +30,15 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
     if (!isUnboundChatPath(inputs.userDataDir, cwd)) return runtime.resolveRemoteProjectDirectory(cwd)
     if (scope !== 'local' || !isUnboundChatDirectory(inputs.userDataDir, cwd)) throw new Error('workspace_not_authorized')
     return cwd
+  }
+  const isHiddenProjectPath = (path: string): boolean =>
+    isManagedWorktreePath(inputs.userDataDir, path) ||
+    isUnboundChatPath(inputs.userDataDir, path) ||
+    runtime.isPreparedWorktree?.(path) === true
+  const projectRecordsByCwd = (): Map<string, import('../main/app-store-types').ProjectRecord> => {
+    const records = new Map<string, import('../main/app-store-types').ProjectRecord>()
+    for (const record of runtime.projectStore?.().load() ?? []) records.set(record.cwd, record)
+    return records
   }
   return await RemoteHostServiceImpl.create({
     stateDirectory,
@@ -114,7 +124,27 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
       }
     }),
     hasCatalogWarmPool: (providerId) => runtime.providerRegistry.hasCatalogWarmPool(providerId),
-    listProjects: () => runtime.remoteProjectRoots().map((path) => ({ path, label: basename(path) || path })),
+    listProjects: () => {
+      const records = projectRecordsByCwd()
+      return runtime.remoteProjectRoots()
+        .filter((path) => !isHiddenProjectPath(path) && !records.get(path)?.removedAt)
+        .map((path) => {
+          const record = records.get(path)
+          return {
+            path,
+            label: record?.name ?? (basename(path) || path),
+            ...(record?.pinnedAt ? { pinnedAt: record.pinnedAt } : {})
+          }
+        })
+    },
+    ...(runtime.projectStore ? {
+      listRemovedProjects: () => {
+        const roots = new Set(runtime.remoteProjectRoots())
+        return runtime.projectStore!().load()
+          .filter((project) => Boolean(project.removedAt) && roots.has(project.cwd) && !isHiddenProjectPath(project.cwd))
+          .map((project) => project.cwd)
+      }
+    } : {}),
     listDirectories: (path) => runtime.listRemoteDirectories(path, runtime.knownProjectDirectories()),
     listProviders: () => runtime.getRemoteProviderDiscovery().metadata(),
     listProviderControls: (query) => runtime.getRemoteProviderDiscovery().selected(query),
@@ -140,6 +170,30 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
         ...(result.reason ? { reason: result.reason } : {})
       }
     },
+    ...(runtime.projectStore && runtime.recentStore ? {
+      projectAction: (cwd: string, action: DesktopRemoteProjectAction, authorize: () => void) => {
+        if (isHiddenProjectPath(cwd)) throw new Error('invalid_project_action')
+        authorize()
+        const store = runtime.projectStore!()
+        if (action.kind === 'rename') {
+          const label = action.name.trim()
+          if (!label || label.length > 120) throw new Error('invalid_project_action')
+          const existing = store.load().find((project) => project.cwd === cwd)
+          if (existing?.removedAt) return false
+          if (!existing) store.remember(cwd)
+          return store.rename(cwd, label)
+        }
+        if (action.kind === 'pin') {
+          const existing = store.load().find((project) => project.cwd === cwd)
+          if (existing?.removedAt) return false
+          if (!existing) store.remember(cwd)
+          return store.setPinned(cwd, action.pinned)
+        }
+        store.remove(cwd)
+        runtime.recentStore!().remove(cwd)
+        return true
+      }
+    } : {}),
     ...(runtime.sessionRefFromRequest && runtime.changeLegacySessionMetadata ? {
       sessionAction: async (context: DesktopRemoteContext, action: import('../shared/desktop-remote').DesktopRemoteSessionAction, authorize: () => void, actor?: string) => {
         const ref = runtime.sessionRefFromRequest!(context)
@@ -178,20 +232,37 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
         return runtime.deleteOneSession!(ref, { confirm: false, notifyFailure: false, authorize: authorizeArchived, ...(actor ? { actor } : {}) })
       }
     } : {}),
-    sessionCatalogRevision: () => createHash('sha256').update(JSON.stringify(canonicalRemoteProjectRoots(runtime.knownProjectDirectories()))).digest('hex'),
+    sessionCatalogRevision: () => {
+      const roots = canonicalRemoteProjectRoots(runtime.knownProjectDirectories())
+      const removed = (runtime.projectStore?.().load() ?? [])
+        .filter((project) => Boolean(project.removedAt))
+        .map((project) => project.cwd)
+        .sort()
+      return createHash('sha256').update(JSON.stringify([roots, removed])).digest('hex')
+    },
     listSessions: () => {
       const roots = canonicalRemoteProjectRoots(runtime.knownProjectDirectories())
+      const removedCwds = new Set(
+        (runtime.projectStore?.().load() ?? []).filter((project) => Boolean(project.removedAt)).map((project) => project.cwd)
+      )
       const activeRuns = runtime.runs.activeStates()
       const out: RemoteSessionRef[] = []
       const resolved = new Map<string, string | null>()
+      const resolveCwd = (cwd: string): string | null => {
+        let canonical = resolved.get(cwd)
+        if (canonical === undefined) {
+          try { canonical = runtime.resolveCanonicalRemoteProjectDirectory(cwd, roots) } catch { canonical = null }
+          resolved.set(cwd, canonical)
+        }
+        return canonical
+      }
       for (const s of runtime.appSessionStore().load()) {
         if (!s.cwd) continue
-        let canonical = resolved.get(s.cwd)
-        if (canonical === undefined) {
-          try { canonical = runtime.resolveCanonicalRemoteProjectDirectory(s.cwd, roots) } catch { canonical = null }
-          resolved.set(s.cwd, canonical)
-        }
+        const canonical = resolveCwd(s.cwd)
         if (canonical === null) continue
+        const canonicalProject = s.projectCwd ? resolveCwd(s.projectCwd) : null
+        const projectCwd = canonicalProject && canonicalProject !== canonical ? canonicalProject : undefined
+        if (!s.archivedAt && removedCwds.has(projectCwd ?? canonical)) continue
         const activeRun = activeRuns.find((run) =>
           run.providerId === s.providerId && run.cwd === canonical &&
           (run.runId === s.runId || Boolean(s.externalSessionId && run.externalSessionId === s.externalSessionId)))
@@ -202,6 +273,7 @@ export async function createHostRuntime(inputs: HostRuntimeInputs): Promise<Remo
           providerId: s.providerId ?? 'legacy_unknown',
           ...(s.agentProfileId ? { agentProfileId: s.agentProfileId } : {}),
           cwd: canonical,
+          ...(projectCwd ? { projectCwd } : {}),
           label: (s.title ?? s.preview ?? '').slice(0, 256),
           ts: s.ts,
           ...(s.pinnedAt ? { pinnedAt: s.pinnedAt } : {}),

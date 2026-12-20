@@ -42,7 +42,7 @@ export function ArchivedRemoteChatsPanel({ groups, uncheckedHosts, hostsIndex }:
         if (!result.ok) throw new Error(copy.deleteFailed(result.failed.map(failure => failure.error).join('; ') || result.reason || 'unknown'))
       } else {
         const changed = await bridge().sessionAction(group.connection.id, {
-          cwd: group.cwd, providerId: session.providerId, agentProfileId: session.agentProfileId,
+          cwd: session.cwd, providerId: session.providerId, agentProfileId: session.agentProfileId,
           externalSessionId: session.externalSessionId
         }, { kind: 'archive', archived: false })
         if (!changed) throw new Error(copy.updateUnconfirmed)

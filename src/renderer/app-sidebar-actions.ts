@@ -52,6 +52,12 @@ export function useAppSidebarActions(context: AppSidebarActionsContext) {
         openRemoteLocation(connectionId, remoteSession.cwd)
       }
     }),
+    onRemovedRemoteProject: useEventCallback((connectionId: string, remoteCwd: string) => {
+      if (view === 'remote' && remoteTarget?.connectionId === connectionId &&
+        (remoteTarget.cwd === remoteCwd || remoteTarget.session?.projectCwd === remoteCwd)) {
+        changeView('chat')
+      }
+    }),
     onPick: useEventCallback(pickSession),
     onTogglePin: useEventCallback(togglePinSession),
     onArchive: useEventCallback(archiveSession),

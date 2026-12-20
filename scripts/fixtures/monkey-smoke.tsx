@@ -339,7 +339,7 @@ const bridge: Record<string, unknown> = {
     connect: async () => ({ status: 'failed', reason: 'fixture' }), disconnect: async () => {}, forget: async () => {},
     setViewedSession: async () => {}, providerControls: async () => null, commands: async () => [],
     workspaceChoices: async () => ({ current: null, choices: [] }), validateWorkspaceBranch: async () => ({ ok: false, reason: 'fixture' }),
-    sessionAction: async () => ({ status: 'failed', reason: 'fixture' }), forkSession: async () => ({ status: 'failed', reason: 'fixture' }),
+    projectAction: async () => false, sessionAction: async () => ({ status: 'failed', reason: 'fixture' }), forkSession: async () => ({ status: 'failed', reason: 'fixture' }),
     deleteSession: async () => ({ status: 'failed', reason: 'fixture' }), directories: async () => ({ entries: [], truncated: false }),
     selectDirectory: async () => ({ path: '/fixture/remote', label: 'Remote fixture' }), history: async () => ({ turns: [], hasOlder: false, source: 'trace_archive', status: 'available' }),
     trace: async () => null, traceDelta: async () => ({ status: 'available', events: [], nextCursor: null, done: true }),

@@ -1,4 +1,4 @@
-import type { DesktopRemoteContext, DesktopRemoteDeleteSessionRequest, DesktopRemoteForkSessionRequest, DesktopRemoteSessionAction } from '../../shared/desktop-remote'
+import type { DesktopRemoteContext, DesktopRemoteDeleteSessionRequest, DesktopRemoteForkSessionRequest, DesktopRemoteProjectAction, DesktopRemoteSessionAction } from '../../shared/desktop-remote'
 import type { DeleteSessionResult } from '../../shared/provider'
 import type { WorkspaceAuthorizer } from './remote-run-policy'
 import type { HostControllerDependencies } from './host-controller-types'
@@ -9,10 +9,45 @@ import type { HostControllerDependencies } from './host-controller-types'
 export interface SessionActionDeps {
   authorizeDevice(peer: string): void
   workspace: WorkspaceAuthorizer
+  projectAction?: HostControllerDependencies['projectAction']
   sessionAction: HostControllerDependencies['sessionAction']
   sessionFork: HostControllerDependencies['sessionFork']
   sessionDelete: HostControllerDependencies['sessionDelete']
   gateway: { grantScope(peer: string): 'local' | 'remote' }
+}
+
+export async function runProjectAction(deps: SessionActionDeps, peer: string, input: unknown): Promise<boolean> {
+  deps.authorizeDevice(peer)
+  if (!deps.projectAction) throw new Error('desktop_project_actions_unsupported')
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid_project_action')
+  const value = input as Record<string, unknown>
+  if (typeof value.cwd !== 'string' || value.cwd.length === 0 || value.cwd.length > 16_384 || value.cwd.includes('\0')) {
+    throw new Error('invalid_project_action')
+  }
+  const rawAction = value.action
+  if (!rawAction || typeof rawAction !== 'object' || Array.isArray(rawAction)) throw new Error('invalid_project_action')
+  const actionValue = rawAction as Record<string, unknown>
+  let action: DesktopRemoteProjectAction
+  if (actionValue.kind === 'rename') {
+    const trimmed = typeof actionValue.name === 'string' && !actionValue.name.includes('\0') ? actionValue.name.trim() : ''
+    if (!trimmed || trimmed.length > 120) throw new Error('invalid_project_action')
+    action = { kind: 'rename', name: trimmed }
+  } else if (actionValue.kind === 'pin' && typeof actionValue.pinned === 'boolean') {
+    action = { kind: 'pin', pinned: actionValue.pinned }
+  } else if (actionValue.kind === 'remove') {
+    action = { kind: 'remove' }
+  } else throw new Error('invalid_project_action')
+  const canonicalCwd = deps.workspace.authorize(value.cwd)
+  const authorize = (): void => {
+    deps.authorizeDevice(peer)
+    if (deps.workspace.authorize(canonicalCwd) !== canonicalCwd) throw new Error('workspace_context_mismatch')
+  }
+  const result = await deps.projectAction(canonicalCwd, action, authorize, `peer:${peer}`)
+  // Removing a sessionless project drops it from knownProjectDirectories, so only
+  // re-verify the peer grant after remove; rename/pin still re-verify the cwd too.
+  if (action.kind === 'remove') deps.authorizeDevice(peer)
+  else authorize()
+  return result
 }
 
 export async function runSessionAction(deps: SessionActionDeps, peer: string, input: unknown): Promise<boolean> {
