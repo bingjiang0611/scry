@@ -43,7 +43,7 @@ describe('renderer radius system', () => {
 
   it('progressively enhances continuous corners while preserving round geometry', () => {
     expect(themeShell).toContain('@supports (corner-shape: superellipse(1.25))')
-    expect(themeShell).toMatch(/:where\(\*\)\s*\{\s*corner-shape: superellipse\(1\.25\)/)
+    expect(themeShell).toMatch(/:where\(\*\)\s*\{\s*corner-shape: var\(--corner-shape, superellipse\(1\.25\)\)/)
 
     const missingRoundShape = cssFiles(rendererDirectory).flatMap((path) => {
       const source = readFileSync(path, 'utf8')
@@ -54,5 +54,10 @@ describe('renderer radius system', () => {
     })
 
     expect(missingRoundShape).toEqual([])
+  })
+
+  it('keeps plain round corners in the overview, whose long turn lists repaint together', () => {
+    const overview = readFileSync(join(rendererDirectory, 'session-evidence-overview.css'), 'utf8')
+    expect(overview).toMatch(/\.overview-dossier \{[^}]*--corner-shape: round;/)
   })
 })

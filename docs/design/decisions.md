@@ -237,3 +237,9 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 折叠侧栏的顶栏标题不再掉到第二行；辅助页提供返回入口（2026-12-19）
 
 折叠侧栏时 `ViewChrome` 的展开按钮占用了顶栏网格第一格，`.tb-thread` 被 `.tb-spacer`/`.tb-statusbar` 的显式网格位置挤到第二行，项目标题跨过底边线。把展开按钮和 `.tb-thread` 一起包进 `.tb-leading`，固定在网格第一行第一列；辅助页（分析 / 额度 / 机器）用同一个 `AuxViewTopbar`，折叠时提供展开按钮，并提供返回上一个主视图的按钮，避免进入辅助页后无法回到会话。验证：`render.test.tsx` 新增 `ViewChrome` 折叠布局与 `AuxViewTopbar` 用例通过；`electron-security-window-boundary.mjs` 增加顶栏居中和返回按钮回归断言；`typecheck`、`design:audit` 通过。
+
+## 总览面板改用普通圆角（2026-12-20）
+
+全局 `:where(*)` 的 `corner-shape: superellipse(1.25)` 在总览长列表里代价很高。100 轮会话切换时，Chromium 148 的一帧里 Paint 约 9 ms、PrePaint 约 3.5 ms；把总览子树改为 `round` 后分别降到 0.7 ms 和 0.5 ms。全局规则改为 `corner-shape: var(--corner-shape, superellipse(1.25))`，总览根节点设 `--corner-shape: round`，其余界面不变。用通配后代选择器也能达到同样效果，但会话数据页的布局多约 0.6 ms，所以选了继承变量。
+
+外观：同一 100 轮首屏截图（1800×1710）有 5,800 个像素不同，全部在圆角抗锯齿边缘，单通道最大差 13/255，肉眼无法分辨。验证：`design:audit` 无发现；`design-system`、`radius-system`、`motion` 与 primitives 共 72 项通过（`radius-system.test.ts` 新增总览变量断言）；`ui-contract-check.mjs` 无新选择器、无失效钩子，37 条固定值断言都不涉及圆角；`session-capability-ui-smoke.mjs --overview-only` 通过，并新增轮次标签计算样式 `corner-shape` 必须为 `round` 的断言（在 #387 代码上读到 `superellipse(1.25)`，会失败）。性能证据见 `docs/performance-experiments/20261220-overview-corner-paint.md`。

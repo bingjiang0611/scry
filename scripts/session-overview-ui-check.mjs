@@ -35,6 +35,7 @@ export async function exerciseOverviewDensity(contents, screenshotPath) {
           turnRowRadius: getComputedStyle(document.querySelector('.turn-call-row')).borderRadius,
           turnRowBackground: getComputedStyle(document.querySelector('.turn-call-row')).backgroundColor,
           turnChipRadius: getComputedStyle(document.querySelector('.turn-call-group')).borderRadius,
+          turnChipCornerShape: getComputedStyle(document.querySelector('.turn-call-group')).getPropertyValue('corner-shape'),
           hasRealDataLabel: document.querySelector('.overview-panel-title em')?.textContent?.includes('本机真实数据') ?? false,
           hasVerdictLine: document.querySelector('.overview-verdict-line') != null,
           callCountLabel: document.querySelector('.overview-panel-title em')?.textContent ?? '',
@@ -51,7 +52,7 @@ export async function exerciseOverviewDensity(contents, screenshotPath) {
         const image = await contents.capturePage({ x: 0, y: 0, width, height: 650 })
         require('node:fs').writeFileSync(screenshotPath, image.toPNG())
       }
-      if (geometry.headerHeight > 48 || geometry.contextGap > 16 || geometry.sessionGap > 16 || geometry.tabsGap > 12 || geometry.firstTurnTop > 460 || geometry.overflow || geometry.columns !== 2 || geometry.turnColumns !== geometry.expectedTurnColumns || geometry.truncatedTurnLabels.length > 0 || geometry.turnRowRadius !== '12px' || geometry.turnRowBackground === 'rgba(0, 0, 0, 0)' || geometry.turnChipRadius !== '8px' || geometry.hasRealDataLabel || geometry.hasVerdictLine || geometry.callCountLabel !== '2 次调用' || !geometry.contextUnknown || geometry.leadFontSize !== '24px' || geometry.metricLabelTransform !== 'none' || geometry.metricCount !== 3 || geometry.hasInputOutput || geometry.hasTitleSubtitle || geometry.hasTurnFootnote) {
+      if (geometry.headerHeight > 48 || geometry.contextGap > 16 || geometry.sessionGap > 16 || geometry.tabsGap > 12 || geometry.firstTurnTop > 460 || geometry.overflow || geometry.columns !== 2 || geometry.turnColumns !== geometry.expectedTurnColumns || geometry.truncatedTurnLabels.length > 0 || geometry.turnRowRadius !== '12px' || geometry.turnRowBackground === 'rgba(0, 0, 0, 0)' || geometry.turnChipRadius !== '8px' || geometry.turnChipCornerShape !== 'round' || geometry.hasRealDataLabel || geometry.hasVerdictLine || geometry.callCountLabel !== '2 次调用' || !geometry.contextUnknown || geometry.leadFontSize !== '24px' || geometry.metricLabelTransform !== 'none' || geometry.metricCount !== 3 || geometry.hasInputOutput || geometry.hasTitleSubtitle || geometry.hasTurnFootnote) {
         throw new Error('Overview density ' + theme + '/' + width + ': ' + JSON.stringify(geometry))
       }
       results.push({ theme, width, ...geometry })
