@@ -1,6 +1,6 @@
 # 多执行方协作、真机验收与核验：经验
 
-W28 到 W33 期间，维护者本机的执行方负责写代码和做真机验收，云端核验方负责写任务、审代码和证据、判断能否合并。本文记下这一阶段反复出现的问题和有效做法，执行方和核验方开工前都应读一遍。协作协议的原文在 [handoff/README.md](../plans/remote-runtime-v2/handoff/README.md)，凡是与本文冲突的地方，以本文的「现行做法」为准。
+W28 到 W33 期间，维护者本机的执行方负责写代码和做真机验收，云端核验方负责写任务、审代码和证据、判断能否合并。本文记下这一阶段反复出现的问题和有效做法，执行方和核验方开工前都应读一遍。历史协作协议在 [handoff/README.md](../plans/remote-runtime-v2/handoff/README.md)，核验方交接与待排期尾巴见 [VERIFIER-HANDOFF.md](../plans/remote-runtime-v2/handoff/VERIFIER-HANDOFF.md)；凡是与本文冲突的地方，以本文的「现行做法」为准。
 
 ## 现行做法（2026-12）
 
