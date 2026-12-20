@@ -21,7 +21,7 @@ describe('Sidebar 项目分组', () => {
           ssh: { hostname: 'example.test', username: 'test', port: 22 }, state: 'connected' as const, expiresAt: 4102444800000
         },
         state: 'connected' as const, cwd: '/tmp/' + uuid, name: uuid, mtime: 1,
-        canManage: true, canDelete: true, needsUpgrade: false, sessions: []
+        canManage: true, canManageProjects: true, canDelete: true, needsUpgrade: false, needsProjectUpgrade: false, sessions: []
       }]}
       active={null} collapsed={new Set()}
       onToggle={() => {}} onPickSession={() => {}} onNewProjectChat={() => {}} />
@@ -29,6 +29,8 @@ describe('Sidebar 项目分组', () => {
     expect(remote).toContain('class="pname" data-tooltip="own" data-truncate="middle"')
     expect(remote).toContain('data-mid="tail"')
     expect(remote).toContain('<span class="sb-host-tag" data-state="connected" title="在 mac1 上执行">mac1</span>')
+    expect(remote).toContain('class="sb-proj-act sb-proj-more"')
+    expect(remote.indexOf('class="sb-proj-act sb-proj-new"')).toBeLessThan(remote.indexOf('class="sb-proj-act sb-proj-more"'))
   })
 
   it('项目侧栏不显示已存档对话，空项目不渲染说明行', () => {

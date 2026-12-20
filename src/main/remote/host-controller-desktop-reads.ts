@@ -18,6 +18,7 @@ export interface DesktopReadDeps {
   desktopDirectories?: HostControllerDependencies['desktopDirectories']
   providerControls: boolean
   attachmentStore?: DesktopAttachmentStore
+  canProjectActions: boolean
   canSessionActions: boolean
   canSessionFork: boolean
   canSessionDelete: boolean
@@ -39,7 +40,7 @@ export async function readDesktop(deps: DesktopReadDeps, peerCertSHA256: string,
     : await deps.readDesktop(query)
   deps.authorizeDevice(peerCertSHA256)
   if (result.kind !== 'info') return result
-  const { sessionActions: _reportedSessionActions, sessionFork: _reportedSessionFork, sessionDelete: _reportedSessionDelete, ...info } = result
+  const { projectActions: _reportedProjectActions, sessionActions: _reportedSessionActions, sessionFork: _reportedSessionFork, sessionDelete: _reportedSessionDelete, ...info } = result
   return {
     ...info,
     ...(deps.providerControls ? { providerDiscovery: 2 as const } : {}),
@@ -50,6 +51,7 @@ export async function readDesktop(deps: DesktopReadDeps, peerCertSHA256: string,
         ? { workbenchOps: deps.desktopWorkbench.operations }
         : {})
     } : {}),
+    ...(deps.canProjectActions ? { projectActions: true as const } : {}),
     ...(deps.canSessionActions ? { sessionActions: true as const } : {}),
     ...(deps.canSessionFork ? { sessionFork: true as const } : {}),
     ...(deps.canSessionDelete ? { sessionDelete: true as const } : {}),

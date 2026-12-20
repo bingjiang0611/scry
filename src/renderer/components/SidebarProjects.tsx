@@ -70,7 +70,7 @@ export function SidebarProjects({
   // Remote projects must not live in a separate tail section below every local root.
   const projectGroups = [
     ...filtered.map((project) => ({ kind: 'local' as const, project, cwd: project.cwd, pinnedAt: project.pinnedAt, mtime: project.mtime })),
-    ...(showRemote ? remoteGroups.map((project) => ({ kind: 'remote' as const, project, cwd: project.cwd, pinnedAt: undefined, mtime: project.mtime })) : [])
+    ...(showRemote ? remoteGroups.map((project) => ({ kind: 'remote' as const, project, cwd: project.cwd, pinnedAt: project.pinnedAt, mtime: project.mtime })) : [])
   ].sort((a, b) =>
     Number(!a.cwd) - Number(!b.cwd) ||
     Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt)) ||

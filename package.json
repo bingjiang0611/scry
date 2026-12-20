@@ -24,6 +24,7 @@
     "mcpguard": "tsc -p tsconfig.cli.json && node out/cli/shared/mcpguard/bin.js",
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "check:staged-file-size": "node scripts/check-staged-file-size.mjs",
+    "check:commit-identity": "node scripts/check-commit-identity.mjs",
     "check:app-boundary": "node scripts/app-import-boundary.mjs --strict",
     "check:harness-bindings": "node scripts/check-harness-bindings.mjs",
     "check:internal-domains": "node scripts/check-internal-domains.mjs",

@@ -213,7 +213,15 @@ export function validateTurn(value: unknown): LoadedSessionTurn {
     ...(text(value.forkTurnId, 256) ? { forkTurnId: value.forkTurnId } : {}), ...(Array.isArray(value.attachments) ? { attachments: value.attachments as LoadedSessionTurn['attachments'] } : {}),
     ...(typeof value.done === 'boolean' ? { done: value.done } : {}), ...(value.error !== undefined ? { error: value.error as string } : {}), ...(value.errorHint !== undefined ? { errorHint: value.errorHint as string } : {}) }
 }
-export function validateProject(value: unknown): RemoteProjectRef { if (!record(value) || !text(value.path, 16_384) || !text(value.label, 512)) fail('invalid_catalog_response'); return { path: value.path as string, label: value.label as string } }
+export function validateProject(value: unknown): RemoteProjectRef {
+  if (!record(value) || !text(value.path, 16_384) || !text(value.label, 512) ||
+      (value.pinnedAt !== undefined && (!Number.isSafeInteger(value.pinnedAt) || Number(value.pinnedAt) <= 0))) fail('invalid_catalog_response')
+  return {
+    path: value.path as string,
+    label: value.label as string,
+    ...(typeof value.pinnedAt === 'number' ? { pinnedAt: value.pinnedAt } : {})
+  }
+}
 export function validateProvider(value: unknown): RemoteProviderRef {
   if (!record(value) || !text(value.id, 256) || !text(value.label, 512) || typeof value.available !== 'boolean' || (value.observedAt !== undefined && !isRemoteProviderObservationTime(value.observedAt)) ||
       (value.metadataRevision !== undefined && (typeof value.metadataRevision !== 'number' || !Number.isSafeInteger(value.metadataRevision) || value.metadataRevision < 0))) fail('invalid_catalog_response')
@@ -221,6 +229,7 @@ export function validateProvider(value: unknown): RemoteProviderRef {
 }
 export function validateSession(value: unknown): RemoteSessionRef {
   if (!record(value) || !text(value.sessionId, 256) || !text(value.providerId, 256) || !text(value.cwd, 16_384) || !text(value.label, 512) || !Number.isSafeInteger(value.ts) ||
+      (value.projectCwd !== undefined && !text(value.projectCwd, 16_384)) ||
       (value.externalSessionId !== undefined && !text(value.externalSessionId, 256)) || (value.agentProfileId !== undefined && !text(value.agentProfileId, 256)) ||
       (value.pinnedAt !== undefined && (!Number.isSafeInteger(value.pinnedAt) || Number(value.pinnedAt) <= 0)) || (value.archivedAt !== undefined && (!Number.isSafeInteger(value.archivedAt) || Number(value.archivedAt) <= 0)) ||
       (value.needsDesktopApproval !== undefined && typeof value.needsDesktopApproval !== 'boolean') ||

@@ -94,7 +94,8 @@ export const Sidebar = memo(function Sidebar({
   onPickRemoteSession,
   onNewRemoteProjectChat,
   onArchiveRemoteSession,
-  onArchivedRemoteSession
+  onArchivedRemoteSession,
+  onRemovedRemoteProject
 }: {
   id?: string
   projects: ProjectMeta[]
@@ -154,6 +155,7 @@ export const Sidebar = memo(function Sidebar({
   onNewRemoteProjectChat?: (connectionId: string, cwd: string) => void
   onArchiveRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
   onArchivedRemoteSession?: (connectionId: string, session: RemoteSessionRef) => void
+  onRemovedRemoteProject?: (connectionId: string, cwd: string) => void
 }) {
   const [sessionMenu, setSessionMenu] = useState<SessionMenuTarget | null>(null)
   const openSessionMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>, cwd: string, session: SessionMeta): void => {
@@ -388,7 +390,8 @@ export const Sidebar = memo(function Sidebar({
             renderRemoteProject={(project) => <SidebarRemoteProjects key={project.key} groups={[project]}
               draftStore={draftStore} active={activeRemote} collapsed={collapsed} onToggle={toggle}
               onPickSession={onPickRemoteSession!} onNewProjectChat={onNewRemoteProjectChat!}
-              onArchiveSession={onArchiveRemoteSession} onArchivedSession={onArchivedRemoteSession} />} />
+              onArchiveSession={onArchiveRemoteSession} onArchivedSession={onArchivedRemoteSession}
+              onRemovedProject={onRemovedRemoteProject} />} />
         </>}
       </div></SessionHoverProvider>
 

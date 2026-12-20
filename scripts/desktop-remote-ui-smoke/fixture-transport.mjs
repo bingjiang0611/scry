@@ -111,6 +111,23 @@ const api = {
     state.workspaceBranchCalls.push({ id, request })
     return { status: 'available', data: { name: request.name } }
   },
+  async projectAction(id, cwd, action) {
+    state.projectActions.push({ id, cwd, action })
+    const project = catalog.projects.find(item => item.path === cwd)
+    if (action.kind === 'rename') {
+      if (project) project.label = action.name
+      else catalog.projects.push({ path: cwd, label: action.name })
+      return true
+    }
+    if (action.kind === 'pin') {
+      if (project) project.pinnedAt = action.pinned ? Date.now() : undefined
+      else catalog.projects.push({ path: cwd, label: cwd.split('/').pop() || cwd, ...(action.pinned ? { pinnedAt: Date.now() } : {}) })
+      return true
+    }
+    catalog.projects = catalog.projects.filter(item => item.path !== cwd)
+    catalog.removedProjectPaths = [...new Set([...(catalog.removedProjectPaths ?? []), cwd])]
+    return true
+  },
   async sessionAction(id, context, action) {
     state.sessionActions.push({ id, context, action })
     const session = catalog.sessions.find(item => item.externalSessionId === context.externalSessionId && item.cwd === context.cwd && item.providerId === context.providerId)

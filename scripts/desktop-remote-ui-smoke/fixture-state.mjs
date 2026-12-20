@@ -2,7 +2,7 @@ export function fixtureState(options) {
   const { unknownReceiptOnly, structureOnly } = options
   return `const state = {
   historyPrompts: ['older remote prompt', 'latest remote prompt'], failHistoryFor: null,
-  historyCalls: [], traceCalls: [], submitInputs: [], stopCalls: [], answerCalls: [], commandCalls: [], sessionActions: [], viewedSessionCalls: [],
+  historyCalls: [], traceCalls: [], submitInputs: [], stopCalls: [], answerCalls: [], commandCalls: [], projectActions: [], sessionActions: [], viewedSessionCalls: [],
   listCalls: 0, catalogCalls: 0, remoteStatusCalls: 0, runStatusCalls: 0, holdHistory: false, providerControlsCalls: [], holdProviderControls: false, providerControlWaiters: [],
   providerControlsFailure: null, legacyProviderHost: false, oldWorktreeHost: false, workspaceExecutionCwd: null,
   fileLists: [], fileReads: [], localWorkspaceCalls: [], workbenchCalls: [], workspaceChoiceCalls: [], workspaceBranchCalls: [],
@@ -47,7 +47,7 @@ const catalog = {
     { sessionId: 'old-session', externalSessionId: 'old-native', providerId: 'claude', cwd: '/fixture/project-a', label: 'Old session', ts: 1700000000000 },
     { sessionId: 'other-session', externalSessionId: 'other-native', providerId: 'qoder', cwd: '/fixture/project-b', label: 'Other history', ts: 1 }
   ],
-  subscribe: 1, providerEvidence: 'host_snapshot', managedWorktrees: 1, directorySelection: true, sessionActions: true, sessionFork: true, sessionDelete: true,
+  subscribe: 1, providerEvidence: 'host_snapshot', managedWorktrees: 1, directorySelection: true, projectActions: true, sessionActions: true, sessionFork: true, sessionDelete: true,
   workbench: ${structureOnly ? '1' : 'undefined'},
   attachments: { transport: 'chunked', maxBytes: 16 * 1024 * 1024, maxTotalBytes: 32 * 1024 * 1024, maxCount: 16, chunkBytes: 256 * 1024 }
 }

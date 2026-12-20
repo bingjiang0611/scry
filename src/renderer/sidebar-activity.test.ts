@@ -8,7 +8,7 @@ const remoteProject = {
   connection: { id: 'mac2', label: 'mac2', hostId: 'host-2', anchorSHA256: 'anchor',
     ssh: { hostname: 'mac2', username: 'owner', port: 22 }, state: 'connected' as const, expiresAt: 0 },
   state: 'connected' as const, cwd: '/remote/rotom-team', name: 'rotom-team', mtime: 5,
-  canManage: true, canDelete: true, needsUpgrade: false,
+  canManage: true, canManageProjects: true, canDelete: true, needsUpgrade: false, needsProjectUpgrade: false,
   sessions: [{ sessionId: 'remote-row', externalSessionId: 'native-id', providerId: 'pi',
     cwd: '/remote/rotom-team', label: '/skill:rotom-team-performance', ts: 5, isActive: true, pinnedAt: 1 }]
 }
