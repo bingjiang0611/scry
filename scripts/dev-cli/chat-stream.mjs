@@ -21,6 +21,7 @@ import { uiRecord, withUiSession } from './ui.mjs'
 
 /** @typedef {import('./chat.mjs').Intent} Intent */
 /** @typedef {import('./chat.mjs').SendReceipt} SendReceipt */
+/** @typedef {{path: string, receiptPath: string}} SendJournal */
 
 /** Publish a complete intent before dispatch and never replace a different intent. @param {string} path @param {unknown} value */
 export async function publish(path, value) {
@@ -51,18 +52,29 @@ export function unresolved(options, intent, reason) {
   })
 }
 
-/** @param {UiOptions & {signal?: AbortSignal}} options @param {Intent} intent @param {string} [reason] @returns {Promise<SendReceipt>} */
-export async function recover(options, intent, reason) {
-  if (!intent.conversationId || intent.via === 'ui') throw unresolved(options, intent, reason)
+/** @param {UiOptions & {signal?: AbortSignal}} options @param {Intent} intent @param {SendJournal} journal @param {string} [reason] @returns {Promise<SendReceipt>} */
+export async function recover(options, intent, { path, receiptPath }, reason) {
   const deadline = Date.now() + Math.min(options.timeoutMs ?? 5_000, 5_000)
   do {
+    options.signal?.throwIfAborted()
+    /** @type {SendReceipt|null} */
+    const receipt = await readJson(receiptPath)
+    if (receipt) return receipt
+    if (intent.via === 'ui') break
+    if (!intent.conversationId) {
+      // The exclusive intent may still be waiting for its conversation creation reply.
+      intent = await readJson(path) ?? intent
+    }
     try {
-      const page = await withUiSession(options.repoRoot, options.id, session => readPages(session, intent.conversationId,
-        turn => turn.commandId === intent.commandId), Math.max(1, deadline - Date.now()), options.signal)
-      const turn = page.turns.find(turn => turn.commandId === intent.commandId)
-      if (turn) return { conversationId: intent.conversationId, commandId: intent.commandId, runId: turn.runId,
-        sendStatus: turn.delivery.status === 'not_sent' ? 'not_sent' : 'accepted', deliveryStatus: turn.delivery.status,
-        proofChannel: 'preload-rpc', recovered: true, ...(turn.delivery.status === 'not_sent' ? { reason: turn.delivery.reason, exitCode: EXIT_ERROR } : {}) }
+      if (intent.conversationId) {
+        const { conversationId, commandId } = intent
+        const page = await withUiSession(options.repoRoot, options.id, session => readPages(session, conversationId,
+          turn => turn.commandId === commandId), Math.max(1, deadline - Date.now()), options.signal)
+        const turn = page.turns.find(turn => turn.commandId === commandId)
+        if (turn) return { conversationId, commandId, runId: turn.runId,
+          sendStatus: turn.delivery.status === 'not_sent' ? 'not_sent' : 'accepted', deliveryStatus: turn.delivery.status,
+          proofChannel: 'preload-rpc', recovered: true, ...(turn.delivery.status === 'not_sent' ? { reason: turn.delivery.reason, exitCode: EXIT_ERROR } : {}) }
+      }
     } catch (error) {
       options.signal?.throwIfAborted()
       reason = error.message

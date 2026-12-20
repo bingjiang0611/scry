@@ -1,11 +1,11 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadInstance } from './registry.mjs'
-import { chatAnswer, chatDelete, chatRead, chatRewind, chatSend, chatWait } from './chat.mjs'
-import { parseUiKey, uiClick, uiConsole, uiKey, uiRpc } from './ui.mjs'
+import { chatAnswer, chatDelete, chatRead, chatRewind, chatSend, chatSteer, chatWait } from './chat.mjs'
+import { parseUiKey, uiClick, uiConsole, uiKey, uiRpc, uiSend, uiSnapshot } from './ui.mjs'
 
 vi.mock('./registry.mjs', async importOriginal => ({ ...await importOriginal<typeof import('./registry.mjs')>(), loadInstance: vi.fn() }))
 
@@ -33,6 +33,7 @@ let requests: { method: string; params: Record<string, unknown> }[]
 let rpc: ReturnType<typeof vi.fn<(method: string, ...args: unknown[]) => unknown>>
 let dom: (expression: string) => unknown
 let consoleEvents: { method: string; params: object }[]
+let inputWire: (socket: WireSocket, method: string, params: Record<string, unknown>) => unknown
 
 /** Exercise the real WebSocket messages and Runtime.evaluate/RPC boundary without Electron or a provider. */
 class WireSocket {
@@ -52,7 +53,7 @@ class WireSocket {
     requests.push({ method, params })
     void Promise.resolve().then(async () => {
       if (method === 'Runtime.enable') for (const event of consoleEvents) this.emit(event)
-      if (method !== 'Runtime.evaluate') return {}
+      if (method !== 'Runtime.evaluate') return inputWire(this, method, params) ?? {}
       const expr: string = params.expression
       if (expr.startsWith('({ title: document.title')) return { result: { value: { title: 'Scry', url, preload: true } } }
       const path = expr.match(/const path = (\[[^\n]+\]);/)
@@ -72,6 +73,7 @@ beforeEach(() => {
   requests = []
   consoleEvents = []
   dom = () => null
+  inputWire = () => undefined
   vi.mocked(loadInstance).mockReturnValue({ id: options.id, state: 'ready', repoRoot, paths: { root, workspace: summary.cwd }, cdp: { port: 12345 } })
   vi.stubGlobal('WebSocket', WireSocket)
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => [{ id: 'page-1', type: 'page', title: 'Scry', url,
@@ -94,6 +96,74 @@ afterEach(() => {
 
 const methods = () => rpc.mock.calls.map(([method]) => method)
 
+/** Drive the CLI's CDP boundary; execute the real guard against a small DOM/event fixture. */
+function composerFixture() {
+  const renderer = {
+    conversation: convId as string | null, workspace: summary.cwd, sent: [] as string[], beforeRead: () => {}, onFileInput: (_files: string[]) => {},
+    onSendPointer: (_event: unknown) => {}
+  }
+  const listeners = new Set<(event: object) => void>()
+  const window = {
+    addEventListener: (_type: string, listener: (event: object) => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: (event: object) => void) => listeners.delete(listener)
+  }
+  const main = () => renderer.conversation ? { dataset: { conversationId: renderer.conversation } } : null
+  const closest = (selector: string) => selector === 'main.conversation-chat' ? main()
+    : selector.includes('[data-centered=') && renderer.conversation === null ? {} : null
+  const button = { isConnected: true, matches: () => true, closest, removeAttribute: () => {} }
+  const field = { value: '', closest }
+  let attachments = 0
+  let target: 'input' | 'send' | 'menu' | 'plus'
+  const document = {
+    querySelector: (selector: string) => /sb-proj-head/.test(selector) ? (selector.includes(JSON.stringify(renderer.workspace)) ? {} : null)
+      : selector.endsWith('main.conversation-chat') ? main() : selector.includes('textarea') ? field
+        : selector.includes('button.clibtn') ? { dataset: { agentId: 'codex' } }
+          : selector.startsWith('[data-scry-dev-') ? button : null,
+    querySelectorAll: (selector: string) => selector.includes('.draft-attachment') ? Array(attachments).fill({})
+      : selector.startsWith('[data-scry-dev-') ? [button] : []
+  }
+  const evaluate = (expr: string) => new Function('window', 'document', `return (${expr})`)(window, document)
+  const base = rpc.getMockImplementation()!
+  rpc.mockImplementation((method, ...args) => {
+    if (method === 'conversations.read') {
+      renderer.beforeRead()
+      const userText = renderer.sent.at(-1)
+      return userText === undefined ? { ...page(pending), turns: [] } : page(accepted, { history: { userText, items: [] } })
+    }
+    return base(method, ...args)
+  })
+  dom = expr => {
+    if (expr.includes('el.setAttribute(')) {
+      const selector = expr.match(/\)\(("(?:\\.|[^"\\])*"), (?:null|"(?:\\.|[^"\\])*"), \d+\);/)?.[1] ?? '""'
+      target = selector.includes('button.send') ? 'send' : selector.includes('textarea') ? 'input' : selector.includes('menuitem') ? 'menu' : 'plus'
+      return { tag: target === 'input' ? 'TEXTAREA' : 'BUTTON' }
+    }
+    if (expr.includes('Pointer geometry did not settle')) return { x: 40, y: 70 }
+    if (expr.includes('receipt: window.__nativeUiPointerReceipt')) return { receipt: { trusted: true, targetMatched: true }, focused: target === 'input' }
+    return evaluate(expr)
+  }
+  inputWire = (socket, method, params) => {
+    if (method === 'Input.insertText') field.value = String(params.text).replace(/\r\n?/g, '\n')
+    if (method === 'DOM.describeNode') return { node: { nodeName: 'INPUT', attributes: ['class', 'composer-file-input'] } }
+    if (method === 'DOM.setFileInputFiles') {
+      const files = params.files as string[]
+      renderer.onFileInput(files)
+      attachments = files.length
+    }
+    if (method !== 'Input.dispatchMouseEvent') return
+    if (target === 'send') renderer.onSendPointer(params.type)
+    if (params.type !== 'mouseReleased') return
+    if (target === 'menu') socket.emit({ method: 'Page.fileChooserOpened', params: { backendNodeId: 42 } })
+    if (target === 'send') {
+      let blocked = false
+      const event = { isTrusted: true, composedPath: () => [button], preventDefault() { blocked = true }, stopImmediatePropagation() { blocked = true } }
+      for (const listener of listeners) listener(event)
+      if (!blocked) { renderer.sent.push(field.value); field.value = ''; attachments = 0 }
+    }
+  }
+  return renderer
+}
+
 describe('CDP/UI', () => {
   it('uses CDP masks for platform primary, explicit Ctrl, Shift and Alt; paste is only dispatched on keydown', async () => {
     expect(parseUiKey('Cmd+R', 'darwin')).toEqual({ key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82, modifiers: 4 })
@@ -115,12 +185,34 @@ describe('CDP/UI', () => {
     const directory = join(root, 'obs')
     mkdirSync(directory)
     writeFileSync(join(directory, 'console.jsonl'), '{"ts":"2026-11-01T00:00:02Z","level":"error","text":"startup error"}\n{"level":"log"}\n')
-    writeFileSync(join(directory, 'exceptions.jsonl'), '{"ts":"2026-11-01T00:00:03Z","message":"crash"}\n{')
+    writeFileSync(join(directory, 'exceptions.jsonl'), '{bad record}\n{"ts":"2026-11-01T00:00:03Z","message":"crash"}\n{')
     writeFileSync(join(directory, 'lifecycle.jsonl'), '{"event":"gap","startedAt":"a","resumedAt":"b"}\n')
     const output = await uiConsole({ ...options, level: 'error', tail: 1 })
     expect(output).toMatchObject({ coverage: 'observer', count: 2, invalidLines: 1,
       gaps: [{ event: 'gap', startedAt: 'a', resumedAt: 'b' }], entries: [{ message: 'crash', source: 'exceptions' }] })
     expect(sockets).toHaveLength(0)
+  })
+
+  it('includes retained errors and gaps after a rotation in both console and snapshot', async () => {
+    const directory = join(root, 'obs')
+    mkdirSync(directory)
+    for (const [index, [name, row]] of Object.entries({
+      console: { level: 'error', text: 'before rotation' },
+      exceptions: { level: 'error', message: 'old exception' },
+      lifecycle: { event: 'gap', startedAt: 'a', resumedAt: 'b' }
+    }).entries()) {
+      const path = join(directory, `${name}.jsonl`)
+      writeFileSync(path, JSON.stringify({ ...row, generation: 1, seq: index + 1 }) + '\n')
+      renameSync(path, `${path}.1`)
+      const current = name === 'exceptions' ? { level: 'error', message: 'current exception' } : { level: 'log' }
+      writeFileSync(path, JSON.stringify({ ...current, generation: 1, seq: index + 4 }) + '\n')
+    }
+    const gaps = [{ event: 'gap', startedAt: 'a', resumedAt: 'b' }]
+    await expect(uiConsole({ ...options, level: 'error' })).resolves.toMatchObject({ coverage: 'observer', count: 3, retainedWindowOnly: true,
+      gaps, entries: [{ text: 'before rotation', source: 'console' }, { message: 'old exception', source: 'exceptions' }, { message: 'current exception', source: 'exceptions' }] })
+    dom = expr => expr.includes('Snapshot scope not found') ? { text: 'Renderer snapshot' } : null
+    await expect(uiSnapshot(options)).resolves.toMatchObject({ consoleCoverage: 'observer', consoleErrors: 3, consoleGaps: gaps,
+      retainedWindowOnly: true, text: 'Renderer snapshot' })
   })
 
   it('marks the current-connection fallback when no observer exists', async () => {
@@ -163,6 +255,70 @@ describe('CDP/UI', () => {
 })
 
 describe('managed chat', () => {
+  it('returns an error when steer has no proven live target, without calling the provider', async () => {
+    await expect(chatSteer({ ...request })).resolves.toMatchObject({ status: 'not_sent', exitCode: 1, reason: expect.stringContaining('No steerable live run') })
+    expect(methods()).not.toContain('steer')
+  })
+
+  it.each([
+    ['rejected', 'not_sent', 1], ['unavailable', 'not_sent', 1], ['unknown', 'unknown', 8], ['restarted', 'restarted', undefined]
+  ] as const)('preserves the steer provider verdict %s and its reason', async (providerStatus, status, exitCode) => {
+    const base = rpc.getMockImplementation()!
+    rpc.mockImplementation((method, ...args) => {
+      if (method === 'activeRuns') return [{ runId, conversationId: convId, cwd: summary.cwd, providerId: 'codex', externalSessionId: 'native-1' }]
+      if (method === 'steer') return { status: providerStatus, reason: 'provider reason' }
+      return base(method, ...args)
+    })
+    const result = await chatSteer({ ...request })
+    expect(result).toMatchObject({ providerStatus, status, reason: 'provider reason', runId })
+    expect(result.exitCode).toBe(exitCode)
+  })
+
+  it('marks a lost steer reply unknown instead of reporting success', async () => {
+    const base = rpc.getMockImplementation()!
+    rpc.mockImplementation((method, ...args) => {
+      if (method === 'activeRuns') return [{ runId, conversationId: convId, cwd: summary.cwd, providerId: 'codex', externalSessionId: 'native-1' }]
+      if (method === 'steer') throw new Error('steer reply lost')
+      return base(method, ...args)
+    })
+    await expect(chatSteer({ ...request })).resolves.toMatchObject({ status: 'unknown', exitCode: 8, reason: 'steer reply lost' })
+  })
+
+  it('reserves one conversation before concurrent sends with the same command ID', async () => {
+    const bothSelecting = Promise.withResolvers<void>()
+    let targets = 0
+    const base = rpc.getMockImplementation()!
+    const intentPath = join(root, 'send-intents', `${commandId}.json`)
+    rpc.mockImplementation(async (method, ...args) => {
+      if (method === 'detectFast') {
+        if (++targets === 2) bothSelecting.resolve()
+        await bothSelecting.promise
+        return [{ id: 'codex' }]
+      }
+      if (method === 'conversations.create') {
+        expect(JSON.parse(readFileSync(intentPath, 'utf8'))).toMatchObject({ commandId, conversationId: null })
+        return summary
+      }
+      if (method === 'conversations.preview') {
+        expect(JSON.parse(readFileSync(intentPath, 'utf8'))).toMatchObject({ commandId, conversationId: convId })
+      }
+      return base(method, ...args)
+    })
+    const send = { ...request, convId: undefined, provider: undefined, wait: false }
+    for (const receipt of await Promise.all([chatSend(send), chatSend(send)])) {
+      expect(receipt).toMatchObject({ conversationId: convId, commandId, runId, sendStatus: 'accepted' })
+    }
+    expect(methods().filter(method => method === 'conversations.create')).toHaveLength(1)
+    expect(methods().filter(method => method === 'conversations.send')).toHaveLength(1)
+  })
+
+  it('does not create again when the conversation creation reply is lost', async () => {
+    rpc.mockImplementation(() => { throw new Error('create reply lost') })
+    const send = { ...request, convId: undefined, wait: false, timeoutMs: 100 }
+    await expect(chatSend(send)).rejects.toMatchObject({ code: 'send_receipt_unknown', details: { commandId, issue: 'create reply lost' } })
+    await expect(chatSend(send)).rejects.toMatchObject({ code: 'send_receipt_unknown', details: { commandId } })
+    expect(methods()).toEqual(['conversations.create'])
+  })
   it('persists the command before dispatch and returns acceptance, not completion, for --no-wait', async () => {
     const base = rpc.getMockImplementation()!
     let intentAtDispatch: unknown
@@ -315,6 +471,69 @@ describe('managed chat', () => {
       .mockResolvedValueOnce({ ...page(accepted), turns: [] })
     await expect(chatRewind({ ...options, convId, ordinal: 1 })).resolves.toMatchObject({ affected: { fromOrdinal: 1, toOrdinal: 1, runIds: [runId] } })
     expect(rpc).toHaveBeenCalledWith('rewindRun', runId)
+  })
+
+  it('hands Chromium the validated image bytes even when the original changes and removes the private copy after load', async () => {
+    const image = join(root, 'photo.png')
+    const original = Buffer.from('89504e470d0a1a0a000000', 'hex')
+    writeFileSync(image, original)
+    const renderer = composerFixture()
+    renderer.beforeRead = () => writeFileSync(image, 'replaced before opening')
+    let staged: string | undefined
+    renderer.onFileInput = ([path]) => {
+      staged = path
+      expect(path).toMatch(/tmp-attachments-/)
+      expect(path).not.toBe(image)
+      expect(basename(path)).toBe('photo.png')
+      expect(statSync(path).mode & 0o777).toBe(0o600)
+      expect(readFileSync(path)).toEqual(original)
+      expect(readFileSync(image, 'utf8')).toBe('replaced before opening')
+    }
+    await expect(chatSend({ ...request, via: 'ui', wait: false, attach: image })).resolves.toMatchObject({ runId, sendStatus: 'accepted' })
+    expect(staged && existsSync(staged)).toBe(false)
+    expect(readdirSync(root).filter(file => file.startsWith('tmp-attachments-'))).toEqual([])
+  })
+
+  it('removes the private image copy when the file chooser rejects it', async () => {
+    const image = join(root, 'photo.png')
+    writeFileSync(image, Buffer.from('89504e470d0a1a0a000000', 'hex'))
+    const renderer = composerFixture()
+    renderer.onFileInput = () => { throw new Error('chooser refused the file') }
+    await expect(chatSend({ ...request, via: 'ui', wait: false, attach: image })).rejects.toMatchObject({ code: 'ui_send_precondition',
+      details: { failedStep: { action: 'attach-images', state: { reason: 'chooser refused the file' } } } })
+    expect(readdirSync(root).filter(file => file.startsWith('tmp-attachments-'))).toEqual([])
+    expect(renderer.sent).toEqual([])
+  })
+
+  it.each(['aim', 'press'] as const)('blocks a conversation switch at %s before the send handler runs', async (phase) => {
+    const renderer = composerFixture()
+    renderer.onSendPointer = event => {
+      if (event === (phase === 'aim' ? 'mouseMoved' : 'mousePressed')) renderer.conversation = 'other-conversation'
+    }
+    await expect(chatSend({ ...request, via: 'ui', wait: false })).rejects.toMatchObject({ code: 'ui_send_failed', exitCode: 4,
+      message: expect.stringContaining('Active conversation') })
+    expect(renderer.sent).toEqual([])
+    expect(methods()).toEqual(['conversations.read'])
+  })
+
+  it('does not send a new draft after the active workspace changes', async () => {
+    const renderer = composerFixture()
+    renderer.conversation = null
+    renderer.onSendPointer = event => {
+      if (event === 'mousePressed') renderer.workspace = '/tmp/another-workspace'
+    }
+    await expect(uiSend({ ...options, convId: null, workspace: summary.cwd, prompt: request.prompt })).rejects.toThrow('workspace or composer draft changed')
+    expect(renderer.sent).toEqual([])
+  })
+
+  it('matches the persisted LF prompt including CRLF text attachments and lone carriage returns', async () => {
+    const note = join(root, 'notes.txt')
+    const noteText = 'first\r\nsecond\rthird'
+    writeFileSync(note, noteText)
+    const renderer = composerFixture()
+    const result = await chatSend({ ...request, prompt: 'line 1\r\nline 2\rline 3', attach: note, via: 'ui', wait: false })
+    expect(result).toMatchObject({ conversationId: convId, runId, sendStatus: 'accepted', proofChannel: 'ui-pointer' })
+    expect(renderer.sent).toEqual([`line 1\nline 2\nline 3\n\n--- attachment "notes.txt" (${Buffer.byteLength(noteText)} UTF-8 bytes) ---\nfirst\nsecond\nthird\n--- end attachment ---`])
   })
 
   it('reports the failed UI step and never falls back to writing RPCs', async () => {

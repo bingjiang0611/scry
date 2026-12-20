@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathIsWithin, readDaemonHolder, resolveSafeUserDataPath, resolveWritableTarget } from './db.mjs'
 import { DevCliError, EXIT_CONFLICT, EXIT_GUARDRAIL } from './protocol.mjs'
@@ -45,17 +45,34 @@ function git(cwd, args) {
 function seedGit(cwd) {
   const marker = seedPath(cwd, '.scry-dev-git-fixture')
   if (existsSync(marker)) return
-  if (existsSync(join(cwd, '.git')) || existsSync(join(cwd, 'scry-fixture.txt')) || existsSync(join(cwd, 'scry-fixture-untracked.txt'))) {
+  const gitDir = join(cwd, '.git')
+  const tracked = seedPath(cwd, 'scry-fixture.txt')
+  const untracked = seedPath(cwd, 'scry-fixture-untracked.txt')
+  if ([gitDir, tracked, untracked].some(path => lstatSync(path, { throwIfNoEntry: false }))) {
     throw new DevCliError('Git fixture needs a fresh workspace', { code: 'seed_workspace_in_use', exitCode: EXIT_CONFLICT })
   }
-  git(cwd, ['init', '--template='])
-  const tracked = seedPath(cwd, 'scry-fixture.txt')
-  writePrivateFile(tracked, 'Fixture baseline\n')
-  git(cwd, ['add', '--', 'scry-fixture.txt'])
-  git(cwd, ['-c', 'user.name=Scry Dev Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Fixture baseline'])
-  writePrivateFile(tracked, 'Fixture baseline\nA tracked edit\n')
-  writePrivateFile(seedPath(cwd, 'scry-fixture-untracked.txt'), 'An untracked file\n')
-  writePrivateFile(marker, 'scry-dev fixture\n')
+  /** @type {string[]} */
+  const created = []
+  /** @param {string} path @param {string} text */
+  const create = (path, text) => {
+    const fd = openSync(path, 'wx', 0o600)
+    created.push(path)
+    try { writeFileSync(fd, text) } finally { closeSync(fd) }
+  }
+  try {
+    mkdirSync(gitDir, { mode: 0o700 })
+    created.push(gitDir)
+    git(cwd, ['init', '--template='])
+    create(tracked, 'Fixture baseline\n')
+    git(cwd, ['add', '--', 'scry-fixture.txt'])
+    git(cwd, ['-c', 'user.name=Scry Dev Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Fixture baseline'])
+    writePrivateFile(tracked, 'Fixture baseline\nA tracked edit\n')
+    create(untracked, 'An untracked file\n')
+    create(marker, 'scry-dev fixture\n')
+  } catch (error) {
+    for (const path of created.reverse()) rmSync(path, { recursive: path === gitDir, force: true })
+    throw error
+  }
 }
 
 /** @param {Target} target @param {string} cwd @param {string} label @param {number} count @param {number} bodyBytes */

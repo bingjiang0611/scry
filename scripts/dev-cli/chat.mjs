@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { DevCliError, EXIT_CONFLICT, EXIT_ERROR, EXIT_GUARDRAIL, EXIT_NOT_FOUND, resolveCallerPath } from './protocol.mjs'
-import { assertWritableTarget } from './registry.mjs'
+import { DevCliError, EXIT_CONFLICT, EXIT_ERROR, EXIT_GUARDRAIL, EXIT_NOT_FOUND, EXIT_UNKNOWN_TIMEOUT, resolveCallerPath } from './protocol.mjs'
+import { assertWritableTarget, writeAtomicJson } from './registry.mjs'
 import { uiRecord, withUiSession } from './ui.mjs'
 import { uiAttachImages, uiNewChat, uiSelectModel, uiSelectPermission, uiSelectProject, uiSelectProvider, uiSend } from './ui-actions.mjs'
 import { chatWait, observeRun, publish, readJson, readPages, recover, turnText, unresolved } from './chat-stream.mjs'
@@ -92,18 +92,19 @@ export const chatSteer = ({ repoRoot, id, convId, prompt }) => withUiSession(rep
     agentProfileId: live?.agentProfileId, sessionId: live?.sessionId, externalSessionId: live?.externalSessionId }
   const messageId = randomUUID()
   if (!live || live.conversationId !== convId || live.done || live.providerSettled || !live.providerId || !live.externalSessionId || !live.cwd) {
-    return { ...identity, messageId, status: 'not_sent', reason: 'No steerable live run with a proven native session', proofChannel: rpcProof }
+    return { ...identity, messageId, status: 'not_sent', reason: 'No steerable live run with a proven native session', proofChannel: rpcProof, exitCode: EXIT_ERROR }
   }
   let result
   try {
     result = await session.rpc('steer', [{ runId: live.runId, providerId: live.providerId, agentProfileId: live.agentProfileId,
       cwd: live.cwd, expectedExternalSessionId: live.externalSessionId, messageId, prompt, attachments: [] }])
   } catch (error) {
-    return { ...identity, messageId, status: 'unknown', reason: error.message, proofChannel: rpcProof }
+    return { ...identity, messageId, status: 'unknown', reason: error.message, proofChannel: rpcProof, exitCode: EXIT_UNKNOWN_TIMEOUT }
   }
   const status = ['accepted', 'restarted', 'unknown'].includes(result?.status) ? result.status
-    : ['rejected', 'unavailable'].includes(result?.status) ? 'not_sent' : 'unknown'
-  return { ...identity, messageId, ...result, providerStatus: result?.status, status, proofChannel: rpcProof }
+    : ['not_sent', 'rejected', 'unavailable'].includes(result?.status) ? 'not_sent' : 'unknown'
+  return { ...identity, messageId, ...result, providerStatus: result?.status, status, proofChannel: rpcProof,
+    ...(status === 'not_sent' ? { exitCode: EXIT_ERROR } : status === 'unknown' ? { exitCode: EXIT_UNKNOWN_TIMEOUT } : {}) }
 })
 
 /** @param {Options & {runId: string}} options */
@@ -166,7 +167,6 @@ function imageMime(bytes) {
 async function inputs(prompt, attach) {
   /** @type {Attachment[]} */
   const images = []
-  const imagePaths = []
   const blocks = []
   let total = 0
   for (const input of typeof attach === 'string' ? [attach] : attach ?? []) {
@@ -187,7 +187,6 @@ async function inputs(prompt, attach) {
     const mimeType = imageMime(bytes)
     if (mimeType) {
       images.push({ kind: 'image', name: basename(path), mimeType, size: bytes.length, dataBase64: bytes.toString('base64') })
-      imagePaths.push(path)
     } else {
       try {
         const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
@@ -198,7 +197,26 @@ async function inputs(prompt, attach) {
   }
   const text = [prompt, ...blocks].join('\n\n')
   if (!text.trim() && !images.length) throw new TypeError('A prompt or an attachment is required')
-  return { prompt: text, images, imagePaths }
+  return { prompt: text, images }
+}
+
+/** @param {string} root @param {Attachment[]} images @param {(files: string[]) => ReturnType<typeof uiAttachImages>} attach */
+async function attachValidatedImages(root, images, attach) {
+  const directory = await mkdtemp(join(root, 'tmp-attachments-'))
+  try {
+    const files = []
+    for (const [index, image] of images.entries()) {
+      // Preserve the basename passed to the composer, including its extension.
+      const folder = join(directory, String(index))
+      await mkdir(folder, { mode: 0o700 })
+      const path = join(folder, image.name)
+      await writeFile(path, Buffer.from(image.dataBase64, 'base64'), { flag: 'wx', mode: 0o600 })
+      files.push(path)
+    }
+    return await attach(files)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 }
 
 /** @param {UiSession} session @param {SendOptions} options @param {ConversationPage} [page] */
@@ -217,25 +235,41 @@ async function targetFor(session, { provider, profile, model, effort, permission
     ...(effort !== undefined ? { effort } : {}), ...(permission ? { permissionMode: permission } : {}) }
 }
 
-/** @param {SendOptions} options @param {Awaited<ReturnType<typeof inputs>>} input @param {Intent} base @param {string} path @returns {Promise<SendReceipt>} */
-async function dispatchRpc(options, input, base, path) {
+/** @param {SendOptions} options @param {Awaited<ReturnType<typeof inputs>>} input @param {Intent} base @param {import('./chat-stream.mjs').SendJournal} journal @returns {Promise<SendReceipt>} */
+async function dispatchRpc(options, input, base, journal) {
   const { repoRoot, id, convId, workspace, timeoutMs, signal } = options
+  const { path } = journal
   let intent = base
+  let reserved = false
   let armed = false
   try {
     return await withUiSession(repoRoot, id, async session => {
       /** @type {ConversationPage|undefined} */
       const page = convId ? await session.rpc('conversations.read', [convId]) : undefined
       const target = await targetFor(session, options, page)
-      const summary = page?.summary ?? await session.rpc('conversations.create', [workspaceOf(options, workspace)])
+      /** @type {Summary} */
+      let summary = page?.summary
+      if (!summary) {
+        const cwd = workspaceOf(options, workspace)
+        signal?.throwIfAborted()
+        if (!await publish(path, base)) return recover(options, assertSameIntent(await readJson(path), base), journal)
+        // A lost create reply is ambiguous. Keep the reservation even then: a retry must not create again.
+        reserved = true
+        summary = await session.rpc('conversations.create', [cwd], timeoutMs)
+        if (typeof summary?.id !== 'string' || !summary.id) throw new Error('Conversation creation did not return an ID')
+        intent = { ...base, conversationId: summary.id }
+        writeAtomicJson(path, intent)
+      }
       assertWritableTarget(summary.cwd)
       const preview = await session.rpc('conversations.preview', [summary.id, target])
       if (preview.continuation.kind === 'blocked') throw new DevCliError(preview.continuation.reason || 'Conversation continuation is blocked', {
         code: 'conversation_continuation_blocked', exitCode: EXIT_CONFLICT, details: { conversationId: summary.id, continuation: preview.continuation }
       })
       if (preview.conversationId !== summary.id || !preview.target?.continuationKey) throw new Error('Conversation preview did not identify the selected target')
-      intent = { ...base, conversationId: summary.id }
-      if (!await publish(path, intent)) return recover(options, assertSameIntent(await readJson(path), base))
+      if (!reserved) {
+        intent = { ...base, conversationId: summary.id }
+        if (!await publish(path, intent)) return recover(options, assertSameIntent(await readJson(path), base), journal)
+      }
       armed = true
       const request = { ...target, providerId: preview.target.providerId, agentProfileId: preview.target.agentProfileId,
         conversationId: summary.id, commandId: intent.commandId, expectedRevision: preview.revision,
@@ -249,13 +283,17 @@ async function dispatchRpc(options, input, base, path) {
         deliveryStatus: null, proofChannel: rpcProof }
     }, timeoutMs, signal)
   } catch (error) {
-    if (!armed || signal?.aborted) throw error
-    return recover(options, intent, error.message)
+    if (signal?.aborted) throw error
+    if (!armed) {
+      if (reserved && !intent.conversationId) throw unresolved(options, intent, error.message)
+      throw error
+    }
+    return recover(options, intent, journal, error.message)
   }
 }
 
-/** @param {SendOptions} options @param {Awaited<ReturnType<typeof inputs>>} input @param {Intent} intent @param {string} path @returns {Promise<SendReceipt>} */
-async function dispatchUi(options, input, intent, path) {
+/** @param {SendOptions} options @param {Awaited<ReturnType<typeof inputs>>} input @param {Intent} intent @param {string} path @param {string} root @returns {Promise<SendReceipt>} */
+async function dispatchUi(options, input, intent, path, root) {
   const { repoRoot, id, convId, workspace, provider, profile, permission, model, effort, timeoutMs = 10_000, signal } = options
   return withUiSession(repoRoot, id, async session => {
     const previous = convId ? await session.rpc('conversations.read', [convId]) : undefined
@@ -269,16 +307,19 @@ async function dispatchUi(options, input, intent, path) {
       if (provider || profile) steps.push(await uiSelectProvider({ ...scope, provider: provider ?? 'pi', profile }))
       if (model || effort !== undefined) steps.push(await uiSelectModel({ ...scope, model, effort }))
       if (permission) steps.push(await uiSelectPermission({ ...scope, cwd, permission }))
-      if (input.imagePaths.length) steps.push(await uiAttachImages({ ...scope, files: input.imagePaths }))
+      if (input.images.length) steps.push(await attachValidatedImages(root, input.images, files => uiAttachImages({ ...scope, files })))
     } catch (error) {
       throw new DevCliError(`UI send was not dispatched: ${error.message}`, { code: 'ui_send_precondition', exitCode: error.exitCode,
         details: { steps, failedStep: error.details } })
     }
     const priorRunIds = new Set(previous?.turns.map(turn => turn.runId))
     if (!await publish(path, { ...intent, conversationId: convId ?? null })) throw unresolved(options, intent, 'UI command ID already used')
+    const expectedText = input.prompt.replace(/\r\n?/g, '\n').trim()
     let sent
-    try { sent = await uiSend({ ...scope, prompt: input.prompt, attachmentCount: input.images.length }) } catch (error) {
-      throw new DevCliError('UI send could not be verified; no RPC fallback was attempted', { code: 'ui_send_failed', exitCode: error.exitCode,
+    try {
+      sent = await uiSend({ ...scope, prompt: input.prompt, attachmentCount: input.images.length, convId: convId ?? null, workspace: cwd })
+    } catch (error) {
+      throw new DevCliError(`UI send could not be verified; no RPC fallback was attempted: ${error.message}`, { code: 'ui_send_failed', exitCode: error.exitCode,
         details: { commandId: intent.commandId, conversationId: convId, steps, failedStep: error.details } })
     }
     steps.push(sent)
@@ -294,7 +335,7 @@ async function dispatchUi(options, input, intent, path) {
           const turn = fresh[0]
           const live = turn.history ? null : (await session.rpc('activeRuns', [], Math.max(1, deadline - Date.now())))
             .find(run => run.runId === turn.runId && run.conversationId === conversationId)
-          if ((turn.history?.userText ?? live?.userText)?.trim() === input.prompt.trim()) {
+          if ((turn.history?.userText ?? live?.userText)?.trim() === expectedText) {
             return { conversationId, commandId: turn.commandId, runId: turn.runId, sendStatus: turn.delivery.status === 'not_sent' ? 'not_sent' : 'accepted',
               deliveryStatus: turn.delivery.status, proofChannel: 'ui-pointer', steps,
               ...(turn.delivery.status === 'not_sent' ? { reason: turn.delivery.reason, exitCode: EXIT_ERROR } : {}) }
@@ -335,15 +376,16 @@ export async function chatSend(options) {
   assertWritableTarget(directory)
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const path = join(directory, `${commandId}.json`)
+  const receiptPath = join(directory, `${commandId}.receipt.json`)
+  const journal = { path, receiptPath }
   /** @type {Intent|null} */
   const previous = await readJson(path)
-  const receiptPath = join(directory, `${commandId}.receipt.json`)
   let receipt
   if (previous) {
     assertSameIntent(previous, intent)
-    receipt = await readJson(receiptPath) ?? await recover(options, previous)
+    receipt = await recover(options, previous, journal)
   } else {
-    receipt = await (via === 'rpc' ? dispatchRpc : dispatchUi)(options, input, intent, path)
+    receipt = await (via === 'rpc' ? dispatchRpc(options, input, intent, journal) : dispatchUi(options, input, intent, path, paths.root))
     assertSameIntent(await readJson(path), intent)
     await publish(receiptPath, receipt)
   }

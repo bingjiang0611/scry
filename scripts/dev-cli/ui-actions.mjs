@@ -1,26 +1,37 @@
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { observerPaths, readObserverLogs } from './observer.mjs'
 import { DevCliError, EXIT_GUARDRAIL } from './protocol.mjs'
 import { bounded, pointer, pressKey, typeText, uiProof, uiRecord, waitUi, withUiSession } from './ui.mjs'
 
-/** @param {string} root @param {string} file */
-async function readLog(root, file) {
+/** @param {unknown} row */
+const isLogRow = row => row !== null && typeof row === 'object' && !Array.isArray(row)
+
+/** @param {string} dir @param {'console'|'exceptions'|'lifecycle'} kind @param {string} file */
+function readLog(dir, kind, file) {
   try {
-    const raw = await readFile(join(root, 'obs', `${file}.jsonl`), 'utf8')
-    const rows = []
-    let invalid = 0
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue
-      try {
-        const row = JSON.parse(line)
-        if (row && typeof row === 'object' && !Array.isArray(row)) rows.push(row)
-        else invalid++
-      } catch { invalid++ }
-    }
-    return { rows, invalid, present: true }
+    const rows = readObserverLogs(dir, { kind, tail: Number.MAX_SAFE_INTEGER })
+    const valid = rows.filter(isLogRow)
+    return { rows: valid, invalid: rows.length - valid.length }
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    return { rows: [], invalid: 0, present: false }
+    if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error
+    // A damaged complete record must not hide valid evidence from either segment.
+    let invalid = 0
+    const rows = [`${file}.1`, file].flatMap(path => {
+      let raw
+      try { raw = readFileSync(path, 'utf8') } catch (error) {
+        if (error.code === 'ENOENT') return []
+        throw error
+      }
+      return raw.split('\n').slice(0, -1).filter(line => line.trim()).flatMap(line => {
+        try {
+          const row = JSON.parse(line)
+          if (isLogRow(row)) return [row]
+        } catch { /* Count malformed complete records along with invalid shapes. */ }
+        invalid++
+        return []
+      })
+    })
+    return { rows, invalid }
   }
 }
 
@@ -45,8 +56,12 @@ export async function currentConsole(session) {
 /** @param {string} root @param {() => Promise<any[]>} fallback @param {number} tail @param {string} [level] */
 export async function consoleData(root, fallback, tail, level) {
   if (!Number.isSafeInteger(tail) || tail < 0) throw new TypeError('Invalid console tail')
-  const [consoleLog, exceptions, lifecycle] = await Promise.all(['console', 'exceptions', 'lifecycle'].map(file => readLog(root, file)))
-  const observer = consoleLog.present || exceptions.present || lifecycle.present
+  const { dir, ...paths } = observerPaths(root)
+  const kinds = /** @type {const} */ (['console', 'exceptions', 'lifecycle'])
+  const rotated = () => kinds.some(kind => existsSync(`${paths[kind]}.1`))
+  const rotatedBefore = rotated()
+  const observer = rotatedBefore || kinds.some(kind => existsSync(paths[kind]))
+  const [consoleLog, exceptions, lifecycle] = kinds.map(kind => readLog(dir, kind, paths[kind]))
   const rows = observer ? [...consoleLog.rows.map(row => ({ ...row, source: 'console' })),
     ...exceptions.rows.map(row => ({ ...row, source: 'exceptions' }))] : await fallback()
   const gaps = lifecycle.rows.filter(row => /gap|disconnect/.test(String(row.kind ?? row.event ?? row.type ?? '')))
@@ -58,7 +73,8 @@ export async function consoleData(root, fallback, tail, level) {
   }
   filtered.sort((a, b) => timestamp(a) - timestamp(b))
   return { coverage: observer ? 'observer' : 'current_connection_only', count: filtered.length,
-    entries: tail ? filtered.slice(-tail) : [], gaps, invalidLines: consoleLog.invalid + exceptions.invalid + lifecycle.invalid }
+    entries: tail ? filtered.slice(-tail) : [], gaps, invalidLines: consoleLog.invalid + exceptions.invalid + lifecycle.invalid,
+    retainedWindowOnly: rotatedBefore || rotated() }
 }
 
 /** @param {UiOptions & {tail?: number, level?: string}} options */
@@ -220,18 +236,28 @@ export function uiSelectModel(options) {
 
 const draftImageCount = `document.querySelectorAll(${JSON.stringify(`${composer} .draft-attachments .draft-attachment`)}).length`
 
-/** @param {UiOptions & {prompt?: string, text?: string, attachmentCount?: number, session?: UiSession}} options */
+/** @param {UiOptions & {prompt?: string, text?: string, attachmentCount?: number, convId?: string|null, workspace?: string, session?: UiSession}} options */
 export function uiSend(options) {
-  const { prompt = options.text, attachmentCount, timeoutMs } = options
+  const { prompt = options.text, attachmentCount, convId, workspace, timeoutMs } = options
   return inSession(options, session => step('send', 'main composer', async () => {
     if (typeof prompt !== 'string') throw new TypeError('A prompt is required')
+    const matchesDraft = convId === undefined ? 'true' : convId === null
+      ? `(${currentConversation}) === null && Boolean(el?.closest(${JSON.stringify(`${composer}[data-centered="true"]`)})) && Boolean(${node(`${projectSelector(workspace)}.on`)})`
+      : `(${currentConversation}) === ${JSON.stringify(convId)} && el?.closest('main.conversation-chat')?.dataset.conversationId === ${JSON.stringify(convId)}`
+    if (!await session.evaluate(`(() => { const el = ${node(input)}; return Boolean(${matchesDraft}); })()`, timeoutMs)) {
+      throw new Error('Active conversation or workspace changed; no message was sent')
+    }
     if (attachmentCount !== undefined && await session.evaluate(draftImageCount) !== attachmentCount) {
       throw new Error('Composer attachments do not match the send request; draft left intact')
     }
     const before = await session.evaluate(currentConversation)
     await typeText(session, { selector: input, text: prompt, clear: true, timeoutMs })
-    await waitUi(session, `${node(input)}?.value === ${JSON.stringify(prompt.replace(/\r\n?/g, '\n'))}`, timeoutMs)
-    const pressed = await click(session, `${composer} button.send:not(.is-stop):not(.is-queue)`, timeoutMs)
+    const expectedValue = `${node(input)}?.value === ${JSON.stringify(prompt.replace(/\r\n?/g, '\n'))}`
+    await waitUi(session, expectedValue, timeoutMs)
+    const selector = `${composer} button.send:not(.is-stop):not(.is-queue)`
+    const pressed = await pointer(session, { selector, timeoutMs,
+      clickGuard: `(el) => Boolean(el?.isConnected && el.matches(${JSON.stringify(`${selector}:enabled`)}) && !el.closest('[inert]') && (${matchesDraft}) && ${expectedValue}${attachmentCount === undefined ? '' : ` && (${draftImageCount}) === ${attachmentCount}`})`
+    }, 'click')
     const state = await waitUi(session, `(() => {
       const conversationId = ${currentConversation};
       const field = ${node(input)};
