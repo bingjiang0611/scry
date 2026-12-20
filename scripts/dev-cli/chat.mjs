@@ -18,7 +18,7 @@ export { chatAnswer, chatQuestions, chatStatus, chatWait } from './chat-stream.m
 /** @typedef {{kind: 'image', name: string, mimeType: 'image/png'|'image/jpeg'|'image/gif'|'image/webp', size: number, dataBase64: string}} Attachment */
 /** @typedef {import('./ui-actions.mjs').ModelRef} ModelRef */
 /** @typedef {Options & {workspace?: string, provider?: string, profile?: string}} TargetOptions */
-/** @typedef {TargetOptions & {prompt: string, convId?: string, model?: string | ModelRef, effort?: string, permission?: string, attach?: string | string[], via?: 'rpc'|'ui', wait?: boolean, stream?: boolean, onEvent?: EventSink, commandId?: string}} SendOptions */
+/** @typedef {TargetOptions & {prompt: string, convId?: string, model?: string | ModelRef, effort?: string, permission?: string, attach?: string | string[], via?: 'rpc'|'ui', wait?: boolean, stream?: boolean, signal?: AbortSignal, onEvent?: EventSink, commandId?: string}} SendOptions */
 /** @typedef {{commandId: string, conversationId: string|null, requestHash: string, via: 'rpc'|'ui', createdAt: string}} Intent */
 /** @typedef {{conversationId: string|null, commandId: string, runId: string|null, sendStatus: string, deliveryStatus: string|null, proofChannel: string, recovered?: boolean, reason?: string, exitCode?: number, steps?: unknown[]}} SendReceipt */
 
@@ -219,7 +219,7 @@ async function targetFor(session, { provider, profile, model, effort, permission
 
 /** @param {SendOptions} options @param {Awaited<ReturnType<typeof inputs>>} input @param {Intent} base @param {string} path @returns {Promise<SendReceipt>} */
 async function dispatchRpc(options, input, base, path) {
-  const { repoRoot, id, convId, workspace, timeoutMs } = options
+  const { repoRoot, id, convId, workspace, timeoutMs, signal } = options
   let intent = base
   let armed = false
   try {
@@ -247,16 +247,16 @@ async function dispatchRpc(options, input, base, path) {
       if (reply?.status !== 'accepted' || !reply.runId) throw new Error('Invalid send receipt')
       return { conversationId: summary.id, commandId: intent.commandId, runId: reply.runId, sendStatus: 'accepted',
         deliveryStatus: null, proofChannel: rpcProof }
-    })
+    }, timeoutMs, signal)
   } catch (error) {
-    if (!armed) throw error
+    if (!armed || signal?.aborted) throw error
     return recover(options, intent, error.message)
   }
 }
 
 /** @param {SendOptions} options @param {Awaited<ReturnType<typeof inputs>>} input @param {Intent} intent @param {string} path @returns {Promise<SendReceipt>} */
 async function dispatchUi(options, input, intent, path) {
-  const { repoRoot, id, convId, workspace, provider, profile, permission, model, effort, timeoutMs = 10_000 } = options
+  const { repoRoot, id, convId, workspace, provider, profile, permission, model, effort, timeoutMs = 10_000, signal } = options
   return withUiSession(repoRoot, id, async session => {
     const previous = convId ? await session.rpc('conversations.read', [convId]) : undefined
     const cwd = previous?.summary.cwd ?? workspaceOf(options, workspace)
@@ -301,10 +301,10 @@ async function dispatchUi(options, input, intent, path) {
           }
         }
       }
-      await delay(Math.max(0, Math.min(100, deadline - Date.now())))
+      await delay(Math.max(0, Math.min(100, deadline - Date.now())), undefined, { signal })
     } while (Date.now() < deadline)
     throw unresolved(options, { ...intent, conversationId }, 'Pointer send has no unambiguous new conversation turn')
-  })
+  }, timeoutMs, signal)
 }
 
 /** @param {Intent|null} existing @param {Intent} expected */
@@ -318,17 +318,19 @@ function assertSameIntent(existing, expected) {
 /** @param {SendOptions} options */
 export async function chatSend(options) {
   const { repoRoot, id, prompt, convId, workspace, provider, profile, model, permission, effort, attach,
-    via = 'rpc', wait = true, stream = false, timeoutMs, onEvent, commandId = randomUUID() } = options
+    via = 'rpc', wait = true, stream = false, timeoutMs, onEvent, signal, commandId = randomUUID() } = options
   if (via !== 'rpc' && via !== 'ui') throw new TypeError('Invalid send channel')
   if (typeof prompt !== 'string' || !/^[A-Za-z0-9_:-]{8,128}$/.test(commandId)) throw new TypeError('Invalid prompt or command ID')
   if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) throw new TypeError('Invalid send timeout')
   const { paths } = uiRecord(options)
   const input = await inputs(prompt, attach)
+  signal?.throwIfAborted()
   if (/^\s*\//.test(input.prompt)) throw new TypeError('Managed chat requires a plain text prompt, not a slash command')
   const requestHash = createHash('sha256').update(JSON.stringify([via, convId, workspace, provider, profile, model,
     effort, permission, input.prompt, input.images])).digest('hex')
   /** @type {Intent} */
   const intent = { commandId, conversationId: convId ?? null, requestHash, via, createdAt: new Date().toISOString() }
+  onEvent?.({ type: 'send_intent', commandId, conversationId: intent.conversationId, via })
   const directory = join(paths.root, 'send-intents')
   assertWritableTarget(directory)
   await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -345,7 +347,8 @@ export async function chatSend(options) {
     assertSameIntent(await readJson(path), intent)
     await publish(receiptPath, receipt)
   }
+  onEvent?.({ type: 'send_receipt', ...receipt })
   if (!wait || !receipt.runId || receipt.sendStatus === 'not_sent') return receipt
-  const settled = await chatWait({ repoRoot, id, runId: receipt.runId, convId: receipt.conversationId ?? undefined, timeoutMs, stream, onEvent })
+  const settled = await chatWait({ repoRoot, id, runId: receipt.runId, convId: receipt.conversationId ?? undefined, timeoutMs, stream, onEvent, signal })
   return { ...receipt, ...settled, proofChannel: receipt.proofChannel, settlementProofChannel: settled.proofChannel }
 }

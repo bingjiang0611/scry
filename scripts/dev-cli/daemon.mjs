@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync } from 'node:fs'
+import { readTextWindow } from './state.mjs'
 import { dirname, join } from 'node:path'
 import { connect as tlsConnect } from 'node:tls'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createInstanceLayout, assertWritableTarget, captureProcessIdentity, isIdentityAlive, loadInstance,
   removeInstanceRecord, saveInstance, stopVerifiedTree, withInstanceLock, writeAtomicJson } from './registry.mjs'
-import { DevCliError, EXIT_CONFLICT, EXIT_ENV_NOT_READY, EXIT_GUARDRAIL, EXIT_UNKNOWN_TIMEOUT } from './protocol.mjs'
-import { prepareElectronRuntimeRoot } from './runtime-env.mjs'
+import { DevCliError, EXIT_CONFLICT, EXIT_ENV_NOT_READY, EXIT_GUARDRAIL, EXIT_NOT_FOUND, EXIT_UNKNOWN_TIMEOUT } from './protocol.mjs'
+import { prepareElectronRuntimeRoot, readRuntimeSnapshot } from './runtime-env.mjs'
 import { instanceEnvironment, initializeWorkspace, removeStagedAuth } from './app.mjs'
 
 /** @typedef {import('./registry.mjs').ProcessIdentity} ProcessIdentity */
@@ -213,16 +214,25 @@ async function launchDaemon(record, runtime) {
     SCRY_DAEMON_APP_VERSION: appVersion, SCRY_DAEMON_PACKAGED: '0', SCRY_DAEMON_STARTED_BY: `scry-dev:${record.id}`,
     ...(config.supervised && record.providerMode === 'smoke' ? { SCRY_DAEMON_SMOKE_FIXTURE_HOP: '1' } : {})
   }
-  const launcher = await spawnInstance(electronExecutable, [join(runtimeRoot, 'out/main', config.supervised ? 'daemon-supervisor.js' : 'daemon.js')], {
-    env, cwd: runtimeRoot, log: record.appLog
-  })
-  record = saveInstance(record.repoRoot, { ...record, launcher, appVersion, buildId, runtimeRoot })
-  const started = Date.now()
   try {
+    const launcher = await spawnInstance(electronExecutable, [join(runtimeRoot, 'out/main', config.supervised ? 'daemon-supervisor.js' : 'daemon.js')], {
+      env, cwd: runtimeRoot, log: record.appLog
+    })
+    record = saveInstance(record.repoRoot, { ...record, launcher, appVersion, buildId, runtimeRoot })
+    const started = Date.now()
     for (const path of [record.localSocket, record.enrollSocket]) {
-      if (!await waitForSocket(path, Math.max(0, timeoutMs - (Date.now() - started)), () => isIdentityAlive(launcher))) {
-        throw new DevCliError('Daemon socket did not become ready', { code: 'daemon_socket_timeout', exitCode: EXIT_UNKNOWN_TIMEOUT, details: { path } })
+      const socketFailure = (/** @type {boolean} */ exited) => new DevCliError(
+        exited ? 'Daemon exited before its sockets became ready' : 'Daemon socket did not become ready', {
+          code: exited ? 'daemon_exited' : 'daemon_socket_timeout', exitCode: exited ? EXIT_NOT_FOUND : EXIT_UNKNOWN_TIMEOUT, details: { path }
+        })
+      let ready
+      try {
+        ready = await waitForSocket(path, Math.max(0, timeoutMs - (Date.now() - started)), () => isIdentityAlive(launcher))
+      } catch (error) {
+        if (identityState(launcher) !== 'dead') throw error
+        throw socketFailure(true)
       }
+      if (!ready) throw socketFailure(identityState(launcher) === 'dead')
     }
     const { daemon, supervisor } = liveDaemon(record)
     if (!daemon || (config.supervised ? supervisor?.identityKey : daemon.identityKey) !== launcher.identityKey) {
@@ -231,6 +241,12 @@ async function launchDaemon(record, runtime) {
     const daemonInfo = await enrollAndVerify(record)
     return saveInstance(record.repoRoot, { ...record, daemon, supervisor, daemonInfo, owner: undefined, state: 'ready' })
   } catch (error) {
+    if (error instanceof DevCliError && ['spawn_identity_unverified', 'daemon_exited', 'daemon_socket_timeout'].includes(error.code)) {
+      const logTail = [record.daemonLog, record.appLog].flatMap(path => {
+        try { return [readTextWindow(path, 4096, true).text.trimEnd()] } catch { return [] }
+      }).filter(Boolean).join('\n')
+      error.details = { .../** @type {object} */ (error.details), logTail }
+    }
     const cleanup = await stopInstanceProcesses(record)
     saveInstance(record.repoRoot, { ...record, owner: undefined, state: cleanup.status === 'stopped' ? 'stopped' : 'stopping' })
     throw error
@@ -360,6 +376,13 @@ export async function assertDaemonIdle(record, interruptRuns) {
   const terminal = new Set(['settled', 'failed', 'cancelled', 'interrupted', 'rolled_back'])
   const runIds = rows.filter(row => !terminal.has(row.lifecycle)).map(row => row.scryRunId ?? row.runId)
   if (runIds.length) throw new DevCliError('Restart would interrupt active runs', { code: 'active_runs', exitCode: EXIT_CONFLICT, details: { runIds } })
+}
+
+/** Resume the exact build while the offline coordinator still holds the instance lock. @param {Managed} record */
+export async function resumeOfflineDaemon(record) {
+  const runtime = readRuntimeSnapshot(record)
+  const starting = saveInstance(record.repoRoot, { ...record, state: 'starting', launcher: undefined, daemon: undefined, supervisor: undefined, descendants: undefined })
+  return launchDaemon(starting, runtime)
 }
 
 /** @param {Target & {interruptRuns?: boolean}} target */

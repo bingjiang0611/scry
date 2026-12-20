@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { userInfo } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -7,14 +7,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createInstanceLayout, assertWritableTarget, captureProcessIdentity, isIdentityAlive, listInstances,
   removeInstanceRecord, saveInstance, withInstanceLock, writeAtomicJson } from './registry.mjs'
 import { DevCliError, EXIT_CONFLICT, EXIT_ENV_NOT_READY, EXIT_GUARDRAIL, EXIT_UNKNOWN_TIMEOUT } from './protocol.mjs'
-import { buildCleanBaseEnv, buildProviderModeEnv, prepareElectronRuntimeRoot } from './runtime-env.mjs'
+import { buildCleanBaseEnv, buildProviderModeEnv, prepareElectronRuntimeRoot, readRuntimeSnapshot, unsupportedProxyKeys } from './runtime-env.mjs'
+import { seedLockedInstance } from './seed.mjs'
+import { resolveWritableTarget } from './db.mjs'
 import { connectCdp, cdpDeadline, freePort, observerPath, observerPaths, readObserverLogs, rendererEvaluator, waitForTarget } from './observer.mjs'
 import { prepareFaultBootstrap } from './fault.mjs'
 import { assertDaemonIdle, daemonCrash, daemonStatus, identityState, INSTANCE_ENV, killInstanceTarget, launchTimeout, liveDaemon,
   managedInstance, processIdentity, scanInstance, spawnInstance, stopInstanceProcesses } from './daemon.mjs'
 
 /** @typedef {import('./daemon.mjs').Managed & {faultHarness?: boolean, observerGeneration?: number, config: AppOptions}} AppRecord */
-/** @typedef {import('./daemon.mjs').LaunchOptions & {visible?: boolean, disableGpu?: boolean, faultHarness?: boolean, noObserver?: boolean}} AppOptions */
+/** @typedef {import('./daemon.mjs').LaunchOptions & {visible?: boolean, disableGpu?: boolean, faultHarness?: boolean, noObserver?: boolean, seed?: string}} AppOptions */
 /** @typedef {import('./daemon.mjs').Target} Target */
 /** @typedef {{id: string, transport?: string, health?: {transport?: string}, [key: string]: unknown}} Descriptor */
 
@@ -99,6 +101,11 @@ export function removeStagedAuth(record) {
 
 /** @param {import('./daemon.mjs').Managed} record @param {AppOptions} config */
 export function instanceEnvironment(record, config) {
+  const strippedProxies = unsupportedProxyKeys(process.env)
+  if (strippedProxies.length) {
+    assertWritableTarget(record.appLog)
+    appendFileSync(record.appLog, `[scry-dev] Stripped unsupported proxy variables: ${strippedProxies.join(', ')}\n`, { mode: 0o600 })
+  }
   const env = buildCleanBaseEnv()
   // No enclosing Scry instance may supply runtime switches, credentials or global state paths.
   for (const key of Object.keys(env)) if (key.startsWith('SCRY_') || key.startsWith('ELECTRON_') || key.startsWith('GIT_')) delete env[key]
@@ -212,6 +219,9 @@ async function launchApp(record, runtime) {
 export async function appStart({ repoRoot, ...config }) {
   const providerMode = config.providerMode ?? config.provider ?? 'real'
   const homeMode = config.homeMode ?? config.home ?? (providerMode === 'real' ? 'real' : 'empty')
+  if (config.seed && config.workspace) throw new DevCliError('--seed requires the generated, isolated workspace', {
+    code: 'seed_requires_isolated_workspace', exitCode: EXIT_GUARDRAIL
+  })
   const layout = createInstanceLayout({ repoRoot, kind: 'app', alias: config.alias ?? config.name, workspace: config.workspace, providerMode, homeMode })
   const record = /** @type {AppRecord} */ ({ ...layout, config, faultHarness: config.faultHarness ?? false, appLog: join(layout.root, 'app.log'),
     daemonLog: join(layout.userDataDir, 'logs', 'daemon.log'), owner: captureProcessIdentity(process.pid) })
@@ -225,8 +235,9 @@ export async function appStart({ repoRoot, ...config }) {
   }
   return withInstanceLock(repoRoot, record.id, async () => {
     try {
-      initializeWorkspace(record)
-      writeAtomicJson(join(record.userDataDir, 'projects.json'), [{ cwd: record.workspace, lastOpenedAt: Date.now() }])
+      if (config.seed !== 'git-workspace') initializeWorkspace(record)
+      if (config.seed) seedLockedInstance(resolveWritableTarget({ repoRoot, id: record.id }), { preset: config.seed }, true)
+      else writeAtomicJson(join(record.userDataDir, 'projects.json'), [{ cwd: record.workspace, lastOpenedAt: Date.now() }])
       writeAtomicJson(join(record.userDataDir, 'recent-folders.json'), [record.workspace])
       return await launchApp(appRecord({ repoRoot, id: record.id }), runtime)
     } catch (error) {
@@ -253,6 +264,20 @@ export function appStatus(target) {
 /** @param {{repoRoot: string}} options */
 export function appList({ repoRoot }) {
   return listInstances(repoRoot).filter(record => record.kind === 'app').map(({ id }) => appStatus({ repoRoot, id }))
+}
+
+/** Resume the exact build while the offline coordinator still holds the instance lock. @param {import('./daemon.mjs').Managed} record */
+export async function resumeOfflineApp(record) {
+  const { repoRoot } = record
+  const runtime = readRuntimeSnapshot(record)
+  const starting = saveInstance(repoRoot, { ...appRecord(record), state: 'starting', app: undefined, observer: undefined,
+    daemon: undefined, supervisor: undefined, descendants: undefined })
+  try { return await launchApp(starting, runtime) } catch (error) {
+    const latest = appRecord(record)
+    const cleanup = await stopInstanceProcesses(latest)
+    saveInstance(repoRoot, { ...latest, state: cleanup.status === 'stopped' ? 'stopped' : 'stopping' })
+    throw error
+  }
 }
 
 /** @param {Target & {interruptRuns?: boolean, withDaemon?: boolean}} target */

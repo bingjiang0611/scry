@@ -188,7 +188,12 @@ describe('managed chat', () => {
     const result = await chatSend({ ...request, stream: true, onEvent: events })
     expect(result).toMatchObject({ runId, sendStatus: 'accepted', terminal: true, status: outcome, outcome, exitCode: outcome === 'completed' ? 0 : 1 })
     expect(reads).toBe(3)
-    expect(events.mock.calls.map(([event]) => event.status)).toEqual(['unknown', outcome])
+    expect(events.mock.calls.map(([event]) => event)).toEqual([
+      expect.objectContaining({ type: 'send_intent', commandId: request.commandId }),
+      expect.objectContaining({ type: 'send_receipt', runId, sendStatus: 'accepted' }),
+      expect.objectContaining({ type: 'status', status: 'unknown' }),
+      expect.objectContaining({ type: 'status', status: outcome })
+    ])
     expect(methods().some(method => method.startsWith('runTraces.'))).toBe(false)
   })
 

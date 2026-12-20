@@ -7,7 +7,7 @@ import { assertWritableTarget, withInstanceLock, writeAtomicJson } from './regis
 import { readRegularFile, sha256, writePrivateFile } from './state.mjs'
 
 const epoch = 1_700_000_000_000
-const presets = ['git-workspace', 'multi-turn-history', 'legacy-catalog', 'pi-native-v3', 'pending-outbox', 'large-history']
+export const seedPresets = Object.freeze(['git-workspace', 'multi-turn-history', 'legacy-catalog', 'pi-native-v3', 'pending-outbox', 'large-history'])
 /** @typedef {import('./db.mjs').Target} Target */
 
 /** @param {string} value */
@@ -113,47 +113,52 @@ function seedPi(target, cwd) {
 /** @param {import('./db.mjs').TargetOptions & {preset: string, args?: {turns?: number, bodyBytes?: number}}} options */
 export function seedInstance(options) {
   const target = resolveWritableTarget(options)
-  const { preset, args = {} } = options
-  if (!presets.includes(preset)) throw new DevCliError('Unknown seed preset', { code: 'invalid_seed_preset', details: { presets } })
+  return withInstanceLock(target.repoRoot, target.id, () => seedLockedInstance(target, options))
+}
+
+/** Called only while holding the instance lock. The initial launch has not spawned anything yet.
+ * @param {import('./db.mjs').Target} target @param {{preset: string, args?: {turns?: number, bodyBytes?: number}}} options @param {boolean} [initialLaunch]
+ */
+export function seedLockedInstance(target, { preset, args = {} }, initialLaunch = false) {
+  if (!seedPresets.includes(preset)) throw new DevCliError('Unknown seed preset', { code: 'invalid_seed_preset', details: { presets: seedPresets } })
   const workspace = target.record?.workspaceDir ?? target.record?.workspace
   if (typeof workspace !== 'string' || !pathIsWithin(realpathSync(workspace), target.root) || realpathSync(workspace) === target.root) {
     throw new DevCliError('Seed requires an isolated workspace', { code: 'seed_requires_isolated_workspace', exitCode: EXIT_GUARDRAIL })
   }
   const cwd = realpathSync(workspace)
-  return withInstanceLock(target.repoRoot, target.id, () => {
-    if (target.record?.state !== 'stopped' || readDaemonHolder(target).verdict !== 'no-lock' || existsSync(resolveSafeUserDataPath(target.userDataDir, 'scry-userdata.lock'))) {
-      throw new DevCliError('Seed requires a stopped instance without lock holders', { code: 'seed_instance_running', exitCode: EXIT_CONFLICT })
-    }
-    const data = (() => {
-      switch (preset) {
-        case 'git-workspace': seedGit(cwd); return { cwd }
-        case 'multi-turn-history':
-        case 'large-history': {
-          const count = args.turns ?? (preset === 'large-history' ? 500 : 3)
-          const bodyBytes = args.bodyBytes ?? (preset === 'large-history' ? 4096 : 0)
-          if (!Number.isSafeInteger(count) || count < 1 || count > 5000 || !Number.isSafeInteger(bodyBytes) || bodyBytes < 0 || count * bodyBytes > 32 * 1024 * 1024) {
-            throw new DevCliError('Seed exceeds fixture budget', { code: 'invalid_seed_size' })
-          }
-          return seedHistory(target, cwd, `${preset}-${count}-${bodyBytes}`, count, bodyBytes)
+  const state = initialLaunch ? 'starting' : 'stopped'
+  if (target.record?.state !== state || readDaemonHolder(target).verdict !== 'no-lock' || existsSync(resolveSafeUserDataPath(target.userDataDir, 'scry-userdata.lock'))) {
+    throw new DevCliError('Seed requires a stopped instance without lock holders', { code: 'seed_instance_running', exitCode: EXIT_CONFLICT })
+  }
+  const data = (() => {
+    switch (preset) {
+      case 'git-workspace': seedGit(cwd); return { cwd }
+      case 'multi-turn-history':
+      case 'large-history': {
+        const count = args.turns ?? (preset === 'large-history' ? 500 : 3)
+        const bodyBytes = args.bodyBytes ?? (preset === 'large-history' ? 4096 : 0)
+        if (!Number.isSafeInteger(count) || count < 1 || count > 5000 || !Number.isSafeInteger(bodyBytes) || bodyBytes < 0 || count * bodyBytes > 32 * 1024 * 1024) {
+          throw new DevCliError('Seed exceeds fixture budget', { code: 'invalid_seed_size' })
         }
-        case 'legacy-catalog': {
-          const sessionId = fixtureUuid(`${target.id}:legacy`)
-          updateCatalog(seedPath(target.userDataDir, 'app-sessions.json'), { sessionId, cwd, preview: 'Legacy catalog without provider identity', ts: epoch }, 'sessionId')
-          return { sessionId }
-        }
-        case 'pi-native-v3': return seedPi(target, cwd)
-        case 'pending-outbox': {
-          const runId = `fixture-outbox-${target.id}`
-          const path = seedPath(target.userDataDir, `db-turn-outbox/${sha256(runId)}.json`)
-          writeAtomicJson(path, { runId, cwd, providerId: 'codex', runtimeProvider: 'codex_cli', userText: 'Fixture awaiting SQLite replay', items: [
-            { id: `${runId}:text`, runId, ts: new Date(epoch).toISOString(), kind: 'model', stage: 'text', text: 'Fixture reply' }
-          ] })
-          return { runId, path }
-        }
-        default: throw new DevCliError('Unknown seed preset', { code: 'invalid_seed_preset' })
+        return seedHistory(target, cwd, `${preset}-${count}-${bodyBytes}`, count, bodyBytes)
       }
-    })()
-    updateCatalog(seedPath(target.userDataDir, 'projects.json'), { cwd, lastOpenedAt: epoch }, 'cwd')
-    return { preset, ...data }
-  })
+      case 'legacy-catalog': {
+        const sessionId = fixtureUuid(`${target.id}:legacy`)
+        updateCatalog(seedPath(target.userDataDir, 'app-sessions.json'), { sessionId, cwd, preview: 'Legacy catalog without provider identity', ts: epoch }, 'sessionId')
+        return { sessionId }
+      }
+      case 'pi-native-v3': return seedPi(target, cwd)
+      case 'pending-outbox': {
+        const runId = `fixture-outbox-${target.id}`
+        const path = seedPath(target.userDataDir, `db-turn-outbox/${sha256(runId)}.json`)
+        writeAtomicJson(path, { runId, cwd, providerId: 'codex', runtimeProvider: 'codex_cli', userText: 'Fixture awaiting SQLite replay', items: [
+          { id: `${runId}:text`, runId, ts: new Date(epoch).toISOString(), kind: 'model', stage: 'text', text: 'Fixture reply' }
+        ] })
+        return { runId, path }
+      }
+      default: throw new DevCliError('Unknown seed preset', { code: 'invalid_seed_preset' })
+    }
+  })()
+  updateCatalog(seedPath(target.userDataDir, 'projects.json'), { cwd, lastOpenedAt: epoch }, 'cwd')
+  return { preset, ...data }
 }

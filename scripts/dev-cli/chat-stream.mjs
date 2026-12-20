@@ -17,7 +17,7 @@ import { uiRecord, withUiSession } from './ui.mjs'
 /** @typedef {{runId: string, questionId: string, providerId?: string, source?: string, questions: {question: string, allowCustomAnswer?: boolean, options: {label: string, answerValue?: string}[]}[]}} Question */
 /** @typedef {'completed'|'failed'|'cancelled'|'interrupted'} Terminal */
 /** @typedef {UiOptions & {runId?: string, convId?: string}} RunOptions */
-/** @typedef {RunOptions & {stream?: boolean, onEvent?: (event: Record<string, unknown>) => void}} WaitOptions */
+/** @typedef {RunOptions & {stream?: boolean, signal?: AbortSignal, onEvent?: (event: Record<string, unknown>) => void}} WaitOptions */
 
 /** @typedef {import('./chat.mjs').Intent} Intent */
 /** @typedef {import('./chat.mjs').SendReceipt} SendReceipt */
@@ -51,20 +51,23 @@ export function unresolved(options, intent, reason) {
   })
 }
 
-/** @param {UiOptions} options @param {Intent} intent @param {string} [reason] @returns {Promise<SendReceipt>} */
+/** @param {UiOptions & {signal?: AbortSignal}} options @param {Intent} intent @param {string} [reason] @returns {Promise<SendReceipt>} */
 export async function recover(options, intent, reason) {
   if (!intent.conversationId || intent.via === 'ui') throw unresolved(options, intent, reason)
   const deadline = Date.now() + Math.min(options.timeoutMs ?? 5_000, 5_000)
   do {
     try {
       const page = await withUiSession(options.repoRoot, options.id, session => readPages(session, intent.conversationId,
-        turn => turn.commandId === intent.commandId), Math.max(1, deadline - Date.now()))
+        turn => turn.commandId === intent.commandId), Math.max(1, deadline - Date.now()), options.signal)
       const turn = page.turns.find(turn => turn.commandId === intent.commandId)
       if (turn) return { conversationId: intent.conversationId, commandId: intent.commandId, runId: turn.runId,
         sendStatus: turn.delivery.status === 'not_sent' ? 'not_sent' : 'accepted', deliveryStatus: turn.delivery.status,
         proofChannel: 'preload-rpc', recovered: true, ...(turn.delivery.status === 'not_sent' ? { reason: turn.delivery.reason, exitCode: EXIT_ERROR } : {}) }
-    } catch (error) { reason = error.message }
-    await delay(Math.max(0, Math.min(100, deadline - Date.now())))
+    } catch (error) {
+      options.signal?.throwIfAborted()
+      reason = error.message
+    }
+    await delay(Math.max(0, Math.min(100, deadline - Date.now())), undefined, { signal: options.signal })
   } while (Date.now() < deadline)
   throw unresolved(options, intent, reason)
 }
@@ -151,7 +154,7 @@ export async function chatStatus({ repoRoot, id, runId, convId }) {
 }
 
 /** @param {WaitOptions} options */
-export async function chatWait({ repoRoot, id, runId, convId, timeoutMs = 120_000, stream = false, onEvent }) {
+export async function chatWait({ repoRoot, id, runId, convId, timeoutMs = 120_000, stream = false, onEvent, signal }) {
   if (!runId && !convId) throw new TypeError('A runId or conversation ID is required')
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('Invalid wait timeout')
   const { paths } = uiRecord({ repoRoot, id })
@@ -160,6 +163,7 @@ export async function chatWait({ repoRoot, id, runId, convId, timeoutMs = 120_00
   let lastState
   let lastError
   while (Date.now() < end) {
+    signal?.throwIfAborted()
     let observation, body
     try {
       // Each sample has its own session so a reload does not strand a long-lived CDP socket.
@@ -168,10 +172,11 @@ export async function chatWait({ repoRoot, id, runId, convId, timeoutMs = 120_00
         const observation = await observeRun(session, { runId, convId, workspace: paths.workspace })
         const body = observation.terminal && observation.turn ? await turnText(session, observation.turn, observation.conversationId) : null
         return { observation, body }
-      }, Math.max(1, end - Date.now()))
+      }, Math.max(1, end - Date.now()), signal)
       observation = sample.observation
       body = sample.body
     } catch (error) {
+      signal?.throwIfAborted()
       if (!error.retryable && !/Execution context|Cannot find context|WebSocket|Target closed|Inspected target navigated/i.test(error.message)) throw error
       lastError = error.message
     }
@@ -199,7 +204,7 @@ export async function chatWait({ repoRoot, id, runId, convId, timeoutMs = 120_00
         return { ...result, ...(body ?? {}), exitCode, ...(stream ? { streamCoverage: 'read_only_poll' } : {}) }
       }
     }
-    await delay(Math.max(0, Math.min(200, end - Date.now())))
+    await delay(Math.max(0, Math.min(200, end - Date.now())), undefined, { signal })
   }
   throw new DevCliError('Run outcome is still unknown; the run was not cancelled', {
     code: 'run_wait_timeout', exitCode: EXIT_UNKNOWN_TIMEOUT, retryable: true,

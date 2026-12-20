@@ -5,8 +5,8 @@ import { pathToFileURL } from 'node:url'
 import { assertWritableTarget, loadInstance, withInstanceLock, writeAtomicJson } from './registry.mjs'
 import { DevCliError, EXIT_CONFLICT } from './protocol.mjs'
 
-const kinds = /** @type {const} */ (['ipc-count', 'fork-lost', 'send-lost', 'late-history'])
-/** @typedef {typeof kinds[number]} Fault */
+export const faultKinds = Object.freeze(/** @type {const} */ (['ipc-count', 'fork-lost', 'send-lost', 'late-history']))
+/** @typedef {typeof faultKinds[number]} Fault */
 /** @typedef {{repoRoot: string, id: string}} Target */
 /** @typedef {{token: string, kind: Fault, phase: 'before-commit'|'after-commit', conv?: string, prompt?: string, released: boolean}} Arm */
 
@@ -113,7 +113,7 @@ export function prepareFaultBootstrap({ instanceRoot, runtimeRoot, appVersion })
 
 /** @param {Target & {kind: Fault, phase?: Arm['phase'], conv?: string, prompt?: string}} options */
 export function faultArm({ repoRoot, id, kind, phase = 'after-commit', conv, prompt }) {
-  if (!kinds.includes(kind) || !['before-commit', 'after-commit'].includes(phase) ||
+  if (!faultKinds.includes(kind) || !['before-commit', 'after-commit'].includes(phase) ||
       (kind === 'late-history' && (!conv || !prompt || phase !== 'after-commit'))) {
     throw new DevCliError('Invalid fault kind, phase or scope', { code: 'invalid_fault' })
   }

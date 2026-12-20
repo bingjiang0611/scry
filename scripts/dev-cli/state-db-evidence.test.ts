@@ -8,7 +8,7 @@ import { readConversationHistoryItem } from '../../src/main/conversation-history
 import { readPiNativeHistory } from '../../src/main/pi-native-history'
 import { dbExec, dbExplain, dbIntegrity, dbQuery, dbSchema, dbTables, probeNodeSqlite, readDatabase, resolveTarget } from './db.mjs'
 import { runAssert, runEvidence, runInspect, runTimeline, runWatch } from './evidence.mjs'
-import { captureProcessIdentity, createInstanceLayout, removeInstanceRecord, saveInstance, withInstanceLock } from './registry.mjs'
+import { captureProcessIdentity, createInstanceLayout, removeInstanceRecord, saveInstance } from './registry.mjs'
 import { dumpReproBundle, isSensitiveAuthPath, seedInstance, stateDiff, stateInspect, stateRead, stateRemove, stateSnapshot, stateWrite } from './state.mjs'
 
 let repoRoot: string
@@ -52,7 +52,7 @@ function trackedLifecycle(stop: () => void, activeRuns = 0) {
   return {
     checkActiveRuns: vi.fn(() => ({ activeRuns, running })),
     stopDaemon: vi.fn(() => { stop(); running = false }),
-    startDaemon: vi.fn(() => withInstanceLock(target.repoRoot, target.id, () => { running = true }))
+    startDaemon: vi.fn(() => { running = true })
   }
 }
 

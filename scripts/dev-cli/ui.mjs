@@ -93,8 +93,9 @@ function makeSession(cdp, target) {
 }
 
 /** @typedef {ReturnType<typeof makeSession>} UiSession */
-/** @template T @param {string} repoRoot @param {string} id @param {(session: UiSession) => Promise<T>} fn @param {number} [budgetMs] */
-export async function withUiSession(repoRoot, id, fn, budgetMs = Infinity) {
+/** @template T @param {string} repoRoot @param {string} id @param {(session: UiSession) => Promise<T>} fn @param {number} [budgetMs] * @param {AbortSignal} [signal] */
+export async function withUiSession(repoRoot, id, fn, budgetMs = Infinity, signal) {
+  signal?.throwIfAborted()
   const deadline = Date.now() + budgetMs
   const remaining = (/** @type {number} */ cap) => Math.max(1, Math.min(cap, deadline - Date.now()))
   const { record, paths } = uiRecord({ repoRoot, id })
@@ -109,7 +110,8 @@ export async function withUiSession(repoRoot, id, fn, budgetMs = Infinity) {
   const roots = [paths.runtimeRoot, record.repoRoot ?? repoRoot].filter(Boolean)
   let targets
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(Math.ceil(remaining(3_000))) })
+    const deadlineSignal = AbortSignal.timeout(Math.ceil(remaining(3_000)))
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: signal ? AbortSignal.any([signal, deadlineSignal]) : deadlineSignal })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     targets = await response.json()
   } catch (error) {
@@ -123,15 +125,22 @@ export async function withUiSession(repoRoot, id, fn, budgetMs = Infinity) {
   })
   const [target] = matches
   const socket = connectCdp(`ws://127.0.0.1:${port}/devtools/page/${target.id}`)
-  const cdp = { ...socket, send: (method, params = {}) => bounded(socket.send(method, params), remaining(30_000), method) }
+  const abort = () => socket.close()
+  const cdp = { ...socket, send: (method, params = {}) => {
+    signal?.throwIfAborted()
+    return bounded(socket.send(method, params), remaining(30_000), method)
+  } }
   const session = makeSession(cdp, target)
+  signal?.addEventListener('abort', abort, { once: true })
   try {
+    signal?.throwIfAborted()
     const identity = await session.evaluate(`({ title: document.title, url: location.href, preload: typeof window.scry?.conversations?.read === 'function' })`, 3_000)
     if (identity?.title !== 'Scry' || identity.url !== target.url || !identity.preload) {
       throw new DevCliError('Scry renderer or preload not ready', { code: 'cdp_renderer_mismatch', exitCode: EXIT_ENV_NOT_READY, retryable: true })
     }
     return await fn(session)
   } finally {
+    signal?.removeEventListener('abort', abort)
     cdp.close()
     await session.cleanup()
   }

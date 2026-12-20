@@ -327,7 +327,7 @@ export async function ensureElectronRuntimeDeps(repoRoot, { onLog = () => {}, au
   if (!autoRebuild) {
     throw new DevCliError('No verified Electron dependency cache', {
       code: 'electron_cache_not_ready', exitCode: EXIT_ENV_NOT_READY, details: { cache },
-      hint: 'Run without --no-auto-abi to prepare an isolated cache.'
+      hint: 'Run without --no-auto-fix to prepare an isolated cache.'
     })
   }
   ensureRepoDirectory(root, join(RUNTIME_CACHE, 'abi'))

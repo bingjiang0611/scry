@@ -175,39 +175,33 @@ async function readActivity(target, hooks) {
   return { activeRuns: info?.activeRuns, running: true }
 }
 
-/** Serializes stop and capture. Restart hooks may acquire the instance lock again.
+/** Serializes stop, capture and verified restart. Lifecycle hooks run under the instance lock.
  * @template T @param {Target} target @param {LifecycleHooks | undefined} hooks @param {() => T | Promise<T>} operation */
 export async function withOfflineDaemon(target, hooks, operation) {
   assertWritableTarget(target.userDataDir, target)
-  /** @type {ReturnType<typeof readDaemonHolder> | undefined} */
-  let previousHolder
-  try {
-    return await withInstanceLock(target.repoRoot, target.id, async () => {
-      const activity = await readActivity(target, hooks)
-      if (!Number.isSafeInteger(activity.activeRuns) || activity.activeRuns < 0) {
-        throw conflict('active_runs_unverified', 'Cannot confirm the daemon is idle')
-      }
-      if (activity.activeRuns > 0) throw conflict('active_runs', 'Active runs prevent offline access', activity)
-      if (!activity.running) return operation()
-      if (!hooks?.startDaemon) throw conflict('daemon_restart_required', 'Offline access needs a restart hook for the running daemon')
-      const before = readDaemonHolder(target)
-      if (hooks.stopDaemon) await hooks.stopDaemon(target)
-      else {
-        if (before.verdict !== 'verified') throw conflict('daemon_identity_unverified', 'No verified daemon to stop')
-        const result = await stopFixtureDaemon(fixture(target))
-        if (result.remaining.length || result.processScan) throw conflict('daemon_stop_unverified', 'Could not confirm daemon shutdown', result)
-      }
-      if (readDaemonHolder(target).verdict === 'verified') throw conflict('daemon_stop_unverified', 'Daemon still holds its lock')
-      previousHolder = before
-      return operation()
-    })
-  } finally {
-    if (previousHolder) {
+  return withInstanceLock(target.repoRoot, target.id, async () => {
+    const activity = await readActivity(target, hooks)
+    if (!Number.isSafeInteger(activity.activeRuns) || activity.activeRuns < 0) {
+      throw conflict('active_runs_unverified', 'Cannot confirm the daemon is idle')
+    }
+    if (activity.activeRuns > 0) throw conflict('active_runs', 'Active runs prevent offline access', activity)
+    if (!activity.running) return operation()
+    if (!hooks?.startDaemon) throw conflict('daemon_restart_required', 'Offline access needs a restart hook for the running daemon')
+    const before = readDaemonHolder(target)
+    if (hooks.stopDaemon) await hooks.stopDaemon(target)
+    else {
+      if (before.verdict !== 'verified') throw conflict('daemon_identity_unverified', 'No verified daemon to stop')
+      const result = await stopFixtureDaemon(fixture(target))
+      if (result.remaining.length || result.processScan) throw conflict('daemon_stop_unverified', 'Could not confirm daemon shutdown', result)
+    }
+    if (readDaemonHolder(target).verdict === 'verified') throw conflict('daemon_stop_unverified', 'Daemon still holds its lock')
+    try { return await operation() }
+    finally {
       await hooks.startDaemon(target)
       const after = readDaemonHolder(target)
-      if (previousHolder.verdict === 'verified' || !hooks.checkActiveRuns) {
+      if (before.verdict === 'verified' || !hooks.checkActiveRuns) {
         const info = await readDaemonInfo(target)
-        if (after.verdict !== 'verified' || after.identity?.identityKey === previousHolder.identity?.identityKey || !info ||
+        if (after.verdict !== 'verified' || after.identity?.identityKey === before.identity?.identityKey || !info ||
             (typeof target.record?.buildId === 'string' && info.build !== target.record.buildId)) {
           throw conflict('daemon_restart_unverified', 'Could not verify the restarted daemon and its socket')
         }
@@ -218,7 +212,7 @@ export async function withOfflineDaemon(target, hooks, operation) {
         }
       }
     }
-  }
+  })
 }
 
 /** @param {unknown} error */

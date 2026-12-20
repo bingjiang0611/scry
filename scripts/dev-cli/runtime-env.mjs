@@ -5,6 +5,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
 import { electronExecutable, ensureElectronRuntimeDeps, RUNTIME_CACHE } from './abi.mjs'
 import { DevCliError, EXIT_CONFLICT, EXIT_ENV_NOT_READY, EXIT_GUARDRAIL } from './protocol.mjs'
 import { assertWritableTarget, ensureRepoDirectory, withFileLock, writeAtomicJson } from './registry.mjs'
@@ -65,7 +66,7 @@ async function buildIfNeeded(repoRoot, { autoBuild, onLog }) {
   if (state.fresh) return state
   if (!autoBuild) throw new DevCliError('Required build outputs are missing or stale', {
     code: 'build_not_ready', exitCode: EXIT_ENV_NOT_READY, details: state,
-    hint: 'Run without --no-auto-build to build and record the current source hash.'
+    hint: 'Run without --no-auto-fix to build and record the current source hash.'
   })
   if (!process.versions.node.startsWith('22.') || process.versions.electron) {
     throw new DevCliError('Run scry-dev with plain Node 22 on PATH', { code: 'node_22_required', exitCode: EXIT_ENV_NOT_READY })
@@ -104,12 +105,28 @@ async function buildIfNeeded(repoRoot, { autoBuild, onLog }) {
   return { ...completed, status: 'ready', fresh: true, lastBuildId: state.buildId }
 }
 
+/** Wait for another process publishing a build, never retry work after acquiring the lock.
+ * @template T @param {string} path @param {() => T} work
+ */
+async function withBuildLock(path, work) {
+  const deadline = Date.now() + 30_000
+  while (true) {
+    let acquired = false
+    try {
+      return await withFileLock(path, () => { acquired = true; return work() })
+    } catch (error) {
+      if (acquired || !(error instanceof DevCliError) || error.code !== 'operation_locked' || Date.now() >= deadline) throw error
+      await delay(50)
+    }
+  }
+}
+
 /** @param {string} repoRoot @param {{autoBuild?: boolean, onLog?: Log}} [options] */
 export async function ensureFreshBuild(repoRoot, { autoBuild = true, onLog = () => {} } = {}) {
   const root = realpathSync(repoRoot)
   if (!autoBuild) return buildIfNeeded(root, { autoBuild, onLog })
   const cache = ensureRepoDirectory(root, RUNTIME_CACHE)
-  return withFileLock(join(cache, 'build.lock'), () => buildIfNeeded(root, { autoBuild, onLog }))
+  return withBuildLock(join(cache, 'build.lock'), () => buildIfNeeded(root, { autoBuild, onLog }))
 }
 
 /** @param {string} source @param {string} dest */
@@ -142,7 +159,7 @@ export async function prepareElectronRuntimeRoot(repoRoot, { autoBuild = true, a
   const nodeModules = await ensureElectronRuntimeDeps(root, { autoRebuild: autoAbi, onLog })
   const builds = ensureRepoDirectory(root, join(RUNTIME_CACHE, 'builds'))
   const cache = dirname(builds)
-  return withFileLock(join(cache, 'build.lock'), () => {
+  return withBuildLock(join(cache, 'build.lock'), () => {
     // Recheck after ABI preparation; another process may have rebuilt or edited the sources.
     const state = checkBuildState(root)
     if (!state.fresh) throw new DevCliError('Build changed while preparing Electron dependencies; retry', {
@@ -179,15 +196,29 @@ export async function prepareElectronRuntimeRoot(repoRoot, { autoBuild = true, a
   })
 }
 
+/** @param {{repoRoot: string, runtimeRoot?: string, buildId?: string, appVersion?: string}} record */
+export function readRuntimeSnapshot({ repoRoot, runtimeRoot, buildId, appVersion }) {
+  const expected = buildId && join(repoRoot, RUNTIME_CACHE, 'builds', buildId.slice(0, 12))
+  if (!appVersion || !buildId || !/^[a-f0-9]{64}$/.test(buildId) || runtimeRoot !== expected ||
+      realpathSync(runtimeRoot) !== expected || missingBuildOutputs(runtimeRoot).length) {
+    throw new DevCliError('The instance runtime snapshot is unavailable', { code: 'runtime_snapshot_missing', exitCode: EXIT_ENV_NOT_READY })
+  }
+  return { runtimeRoot, buildId, appVersion, electronExecutable: electronExecutable(repoRoot), resourcesPath: join(repoRoot, 'resources') }
+}
+
 export const SCRUBBED_ENV_KEYS = Object.freeze([
   'ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'ELECTRON_ENABLE_LOGGING',
   'SCRY_HOST_CHILD', 'SCRY_MANAGED_RUN_ID', 'SCRY_DISABLED_PROVIDERS', 'CLAUDECODE', 'AI_AGENT', 'CLAUDE_EFFORT',
   'SCRY_DAEMON_*', 'SCRY_ELECTRON_SMOKE_*', 'CLAUDE_CODE_*', 'SCRY_TEST_APP*', 'NODE_OPTIONS', 'NODE_PATH'
 ])
 
+export const unsupportedProxyKeys = (/** @type {NodeJS.ProcessEnv} */ env) => Object.keys(env).filter(key =>
+  /^(?:https?|all)_proxy$/i.test(key) && !/^https?:\/\//i.test(env[key] ?? ''))
+
 /** @param {NodeJS.ProcessEnv} [sourceEnv] @returns {NodeJS.ProcessEnv} */
 export function buildCleanBaseEnv(sourceEnv = process.env) {
   const clean = { ...sourceEnv }
+  for (const key of unsupportedProxyKeys(clean)) delete clean[key]
   for (const entry of SCRUBBED_ENV_KEYS) {
     if (entry.endsWith('*')) {
       const prefix = entry.slice(0, -1)

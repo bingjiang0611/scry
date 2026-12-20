@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { childCommand, parseCommand } from './dev-cli/cli-args.mjs'
+import { commands } from './dev-cli/commands.mjs'
 
 const root = process.cwd()
 
@@ -95,21 +97,19 @@ describe('canonical agent instructions', () => {
   })
 
   const cliDocs = ['.agents/AGENTS.md', '.agents/skills/verify-scry/SKILL.md', 'docs/agent/acceptance-and-handoff.md']
-  const commandTable = resolve(root, 'scripts/dev-cli/commands.mjs')
-
-  if (existsSync(commandTable)) {
-    it('keeps documented dev CLI names in the Wave 2 command table', () => {
-      const declarations = readFileSync(commandTable, 'utf8')
-      for (const doc of cliDocs) {
-        const markdown = readFileSync(resolve(root, doc), 'utf8')
-        for (const [, top, sub] of markdown.matchAll(/`\.\/bin\/scry-dev ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/g)) {
-          for (const name of [top, sub].filter(Boolean)) {
-            expect(declarations, `${doc}: ${name}`).toMatch(new RegExp(`\\b${name}\\b`))
-          }
-        }
+  it('keeps documented dev CLI paths and flags in the command tree', () => {
+    for (const doc of cliDocs) {
+      const markdown = readFileSync(resolve(root, doc), 'utf8')
+      for (const [, invocation] of markdown.matchAll(/`(?:\.\/bin\/scry-dev|npm run --silent devctl --) ([^`]+)`/g)) {
+        const argv = invocation.split(/\s+/)
+        const top = childCommand(commands, argv[0])
+        expect(top, `${doc}: ${invocation}`).toBeDefined()
+        if (top?.children && argv.length === 1) continue
+        // These snippets document commands, not executable invocations with instance IDs.
+        expect(() => parseCommand(commands, [...argv, '--help'], root), `${doc}: ${invocation}`).not.toThrow()
       }
-    })
-  }
+    }
+  })
 
   it('keeps relative links and anchors valid across agent instructions, verify-scry and core guides', () => {
     const guides = readdirSync(resolve(root, 'docs/agent'))

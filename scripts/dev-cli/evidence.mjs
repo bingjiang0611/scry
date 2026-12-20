@@ -289,15 +289,18 @@ function follow(source, cursor, initialize) {
   } finally { closeSync(fd) }
 }
 
-/** @param {TargetOptions & {runId?: string, timeoutMs?: number, onFrame?: (frame: Frame) => void}} options */
+/** @param {TargetOptions & {runId?: string, timeoutMs?: number, signal?: AbortSignal, onFrame?: (frame: Frame) => void}} options */
 export async function runWatch(options) {
   const { runId, timeoutMs = 30_000, onFrame = ({ type, payload }) => writeStreamFrame(type, payload) } = options
   const target = resolveTarget(options)
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 2_147_483_647) throw new DevCliError('Invalid watch timeout', { code: 'invalid_timeout' })
   const signal = new AbortController()
   const interrupt = () => signal.abort('interrupted')
-  process.on('SIGINT', interrupt)
-  process.on('SIGTERM', interrupt)
+  const cancel = options.signal ?? signal.signal
+  if (!options.signal) {
+    process.on('SIGINT', interrupt)
+    process.on('SIGTERM', interrupt)
+  }
   const deadline = Date.now() + timeoutMs
   const sources = logSources(target)
   /** @type {Map<string, LogCursor>} */
@@ -331,13 +334,13 @@ export async function runWatch(options) {
   try {
     onFrame({ type: 'started', payload: { id: target.id, runId: runId ?? null, timeoutMs } })
     scan(true)
-    while (!signal.signal.aborted && Date.now() < deadline) {
-      await delay(Math.min(80, Math.max(0, deadline - Date.now())), undefined, { signal: signal.signal }).catch(error => {
+    while (!cancel.aborted && Date.now() < deadline) {
+      await delay(Math.min(80, Math.max(0, deadline - Date.now())), undefined, { signal: cancel }).catch(error => {
         if (error.name !== 'AbortError') throw error
       })
-      if (!signal.signal.aborted) scan(false)
+      if (!cancel.aborted) scan(false)
     }
-    const result = { outcome: signal.signal.aborted ? 'interrupted' : 'timeout', events: emitted,
+    const result = { outcome: cancel.aborted ? 'interrupted' : 'timeout', events: emitted,
       unavailable: Object.fromEntries(unavailable) }
     onFrame({ type: 'result', payload: result })
     return result

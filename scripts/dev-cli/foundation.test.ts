@@ -1,11 +1,12 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync
 } from 'node:fs'
 import { once } from 'node:events'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { daemonStart } from './daemon.mjs'
 import { performanceBuildId } from '../../src/main/performance-build-id'
 import {
   DevCliError, EXIT_AWAITING_INPUT, EXIT_CONFLICT, EXIT_ENV_NOT_READY, EXIT_ERROR, EXIT_GUARDRAIL, EXIT_NOT_FOUND,
@@ -57,7 +58,7 @@ function buildFixture() {
     if (!process.versions.node.startsWith('22.') || process.env.SCRY_DAEMON_SMOKE_PROVIDER) process.exit(17)
     for (const file of ${JSON.stringify(REQUIRED_BUILD_OUTPUTS)}) {
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, ${JSON.stringify("import { createRequire } from 'node:module'\nconst require = createRequire(import.meta.url)\nconst db = new (require('better-sqlite3'))(':memory:')\nconsole.log(JSON.stringify({ value: db.prepare('SELECT 1 AS value').get().value, path: Object.keys(require.cache).find(p => p.endsWith('.node')) }))\ndb.close()\n")})
+      writeFileSync(file, file.endsWith('/daemon.js') ? "console.error('fixture: daemon exited before socket'); process.exitCode = 13" : ${JSON.stringify("import { createRequire } from 'node:module'\nconst require = createRequire(import.meta.url)\nconst db = new (require('better-sqlite3'))(':memory:')\nconsole.log(JSON.stringify({ value: db.prepare('SELECT 1 AS value').get().value, path: Object.keys(require.cache).find(p => p.endsWith('.node')) }))\ndb.close()\n")})
     }
   `)
   return root
@@ -303,11 +304,16 @@ describe('build and native dependencies', () => {
   it('publishes a functional isolated Electron runtime and keeps its build output unchanged', async () => {
     const root = buildFixture()
     const sourceModules = join(repo, 'node_modules')
+    const shared = temporary()
+    symlinkSync(realpathSync(sourceModules), join(shared, 'node_modules'), 'dir')
+    await expect(switchMainRepoAbi(shared, 'electron')).rejects.toMatchObject({ code: 'shared_node_modules_write_forbidden', exitCode: 4 })
     const before = probeAllAbis(repo)
     const bindings = [before.node.betterSqlite3.bindingPath, before.node.nodePty.bindingPath]
     const checksums = bindings.map(digest)
-    symlinkSync(realpathSync(sourceModules), join(root, 'node_modules'), 'dir')
-    await expect(switchMainRepoAbi(root, 'electron')).rejects.toMatchObject({ code: 'shared_node_modules_write_forbidden', exitCode: 4 })
+    // Isolate the dependency directory's lock from live lifecycle tests. The native package contents stay shared, read-only.
+    const fixtureModules = join(root, 'node_modules')
+    mkdirSync(fixtureModules)
+    for (const name of readdirSync(sourceModules)) symlinkSync(join(sourceModules, name), join(fixtureModules, name))
     await expect(ensureElectronRuntimeDeps(root, { autoRebuild: false })).rejects.toMatchObject({ code: 'electron_cache_not_ready', exitCode: 3 })
     const built = await prepareElectronRuntimeRoot(root)
     expect(built).toMatchObject({ buildId: computeSourceBuildId(root), resourcesPath: join(root, 'resources'), appVersion: '1.2.3' })
@@ -332,6 +338,12 @@ describe('build and native dependencies', () => {
     write(join(root, REQUIRED_BUILD_OUTPUTS[0]), 'overwritten output')
     expect(readFileSync(entry)).toEqual(snapshot)
     expect(await prepareElectronRuntimeRoot(root, { autoBuild: false, autoAbi: false })).toEqual(built)
+    cleanup.add(registryDir(root))
+    await expect(daemonStart({ repoRoot: root, provider: 'smoke', home: 'empty', noAutoFix: true })).rejects.toMatchObject({
+      code: expect.stringMatching(/^(daemon_exited|spawn_identity_unverified)$/),
+      details: { logTail: expect.stringContaining('fixture: daemon exited before socket') }
+    })
+    expect(listInstances(root)).toEqual([])
     expect(bindings.map(digest)).toEqual(checksums)
     expect(probeAllAbis(repo)).toEqual(before)
     const separateBuild = buildFixture()
