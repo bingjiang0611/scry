@@ -102,8 +102,8 @@ describe('W28-A one conversation row owns its native identity', () => {
         profile: null, cwd: '/work/repo', catalog: null
       }
       const sink = {
-        getRun: () => ({ runId: 'run-9', sessionKey: 'conversation-legacy', provider: 'codex' }),
-        getTurnByRunId: () => ({ ordinal: 3 }),
+        getRun: () => ({ runId: 'run-9', sessionKey: 'conversation-legacy', provider: 'codex', lifecycle: 'settled' }),
+        getTurnByRunId: () => ({ ordinal: 3, delivery: 'accepted', discardedAt: null }),
         getSession: (key: string) => key === 'conversation-legacy' ? session : undefined,
         handle: { db }
       } as unknown as SessionReader

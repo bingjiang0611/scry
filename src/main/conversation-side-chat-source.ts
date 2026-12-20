@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { capturedConversationMessages } from './conversation-side-chat-capture-stream'
 import { iterateTraceArchiveCapture, traceArchiveCaptureInfo, TraceArchiveCaptureError, type TraceArchiveCaptureArgs } from './transcript-archive-capture'
 import { requireValue } from './conversation-schema'
-import type { ConversationTurn, SideChatSource } from '../shared/conversation'
+import { visibleConversationTurns, type ConversationTurn, type SideChatSource } from '../shared/conversation'
 import type { SideChatServiceDeps, SideChatNativeSource } from './conversation-service-deps'
 import { normalizeSessionTitle, SESSION_TITLE_MAX_LENGTH } from '../shared/session-title'
 import type { ProviderId } from '../shared/provider'
@@ -109,10 +109,13 @@ function boundaryTurn(turn: ConversationTurn): boolean {
 }
 
 function prefixEnd(prefix: readonly ConversationTurn[], boundary: RequestedBoundary | undefined): number {
-  const end = boundary === undefined ? prefix.findLastIndex(boundaryTurn) : boundary.ordinal - 1
-  if (end < 0) throw new Error('来源没有可验证的已终止轮次与正文；不会创建空快照')
+  const end = boundary === undefined ? prefix.findLastIndex(boundaryTurn) : prefix.findIndex(turn => turn.ordinal === boundary.ordinal)
   const through = prefix[end]
-  if (!through) throw new Error('来源快照边界已不存在，请重新预览；本次未创建侧聊')
+  if (!through) {
+    throw new Error(boundary === undefined
+      ? '来源没有可验证的已终止轮次与正文；不会创建空快照'
+      : '来源快照边界已不存在，请重新预览；本次未创建侧聊')
+  }
   if (boundary?.runId !== undefined && through.runId !== boundary.runId) {
     throw new Error('来源快照边界已变化，请重新预览；本次未创建侧聊')
   }
@@ -135,9 +138,10 @@ async function captureConversationPrefix(
   if (!conversation) throw new Error('侧聊来源对话不存在或已删除；不会自动创建空快照')
   if (conversation.deletion) throw new Error('侧聊来源正在删除或已删除，不能创建侧聊')
   if (conversation.sideChat) throw new Error('暂不支持以侧聊为来源创建新的侧聊')
-  const end = prefixEnd(conversation.turns, boundary)
-  const through = conversation.turns[end]
-  const prefix = conversation.turns.slice(0, end + 1)
+  const turns = visibleConversationTurns(conversation)
+  const end = prefixEnd(turns, boundary)
+  const through = turns[end]
+  const prefix = turns.slice(0, end + 1)
   for (const turn of prefix) {
     if (turn.items.length === 0) continue
     requireValue(capturableTurn(turn), '来源前缀包含无法验证的轮次，不能创建侧聊')
@@ -161,7 +165,7 @@ async function captureConversationPrefix(
     items,
     ...fingerprints({ kind: 'conversation', conversationId }, { ordinal: through.ordinal, runId: through.runId }, items),
     bodyBytes: items.reduce((bytes, item) => bytes + item.bytes, 0),
-    smallestThroughOrdinal: conversation.turns.findIndex(boundaryTurn) + 1
+    smallestThroughOrdinal: turns.find(boundaryTurn)!.ordinal
   }
 }
 

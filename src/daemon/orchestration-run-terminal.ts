@@ -235,7 +235,7 @@ export function createAuthorityRunTerminalHandler(
  * terminal wiring stays one line and the failure handling lives with the write.
  */
 /**
- * F: a finished run is now part of what its Provider session holds, so the handoff cursor moves to
+ * F: a successfully delivered and settled run is part of what its Provider session holds, so the handoff cursor moves to
  * that turn's ordinal. The identity is looked up through the binding table: the App owns the session
  * key, and a row whose catalog was never filled still has a bound native id.
  */
@@ -247,7 +247,8 @@ export function terminalHandoffCursor(input: {
       const sink = input.sink()
       const run = sink.getRun(runId)
       const turn = sink.getTurnByRunId(runId)
-      if (!run?.sessionKey || !run.provider || !turn) return
+      if (run?.lifecycle !== 'settled' || !run.sessionKey || !run.provider ||
+          turn?.delivery !== 'accepted' || turn.discardedAt !== null) return
       const identity = resolveConversationNativeSession(sink, {
         runId,
         sessionKey: run.sessionKey,
