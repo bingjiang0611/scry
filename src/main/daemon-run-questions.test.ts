@@ -67,7 +67,7 @@ function fixture() {
       expect(of('agent:userQuestion')).toEqual([])
     }
     await announceRun(runtime, RUN, { scryRunId: CANONICAL })
-    await project([QUESTION], true)
+    if (!beforeAdmission) await project([QUESTION], true)
     return await pending
   }
   return {
@@ -133,6 +133,17 @@ describe('daemon run questions reach the window under the id it focuses', () => 
     } finally { runtime.dispose() }
   })
 
+  it('keeps an empty pre-admission subscription projection over the first live trace', async () => {
+    const { runtime, of, traceQuestions, project } = fixture()
+    try {
+      traceQuestions([QUESTION])
+      await project([], false)
+      await announceRun(runtime, RUN, { scryRunId: CANONICAL })
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([])
+      expect(of('agent:userQuestion')).toEqual([])
+    } finally { runtime.dispose() }
+  })
+
   it('does not reopen a closed question when an older trace arrives late', async () => {
     const { runtime, of, traceQuestions, holdTrace, project } = fixture()
     traceQuestions([QUESTION])
@@ -148,14 +159,26 @@ describe('daemon run questions reach the window under the id it focuses', () => 
     } finally { release(); runtime.dispose() }
   })
 
-  it('keeps the last known question when an event has no run projection', async () => {
-    const { runtime, start, project } = fixture()
+  it('keeps the last known question when an event has no run projection, then applies a later trace', async () => {
+    const { runtime, start, traceQuestions } = fixture()
     try {
       await start(false)
       await runtime.applySubscribeEvent(runEvent('run.question_closed', RUN))
       expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([{ ...QUESTION, runId: CANONICAL }])
-      await project([], true)
+      traceQuestions([])
+      await announceRun(runtime, RUN, { scryRunId: CANONICAL, outputSeq: 2 })
       expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([])
+    } finally { runtime.dispose() }
+  })
+
+  it('finds a new question in a later trace after an empty subscription projection', async () => {
+    const { runtime, traceQuestions, project } = fixture()
+    try {
+      await announceRun(runtime, RUN, { scryRunId: CANONICAL })
+      await project([], true)
+      traceQuestions([QUESTION])
+      await announceRun(runtime, RUN, { scryRunId: CANONICAL, outputSeq: 2 })
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([{ ...QUESTION, runId: CANONICAL }])
     } finally { runtime.dispose() }
   })
 

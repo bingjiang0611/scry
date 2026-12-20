@@ -78,8 +78,7 @@ export class DaemonRunRuntime {
       settleRunTrace: (id) => this.#deps.runTraces?.settle(id), flushBridge: () => this.#bridge.flushAll(),
       scheduleTraceRead: (id, opts) => this.#readTraceSerialized(id, opts),
       syncQuestions: (cursor, questions) => {
-        if (admissionPhase(cursor) !== 'admitted') return
-        cursor.hasQuestionProjection = true
+        cursor.questionProjection = [...questions]
         this.#publishQuestions(cursor, questions)
       },
       probeRunState: (id) => this.#deps.transport.runState(id)
@@ -97,11 +96,15 @@ export class DaemonRunRuntime {
 
   #readTraceSerialized(runId: string, options?: { terminal?: boolean }): Promise<void> {
     const previous = this.#locks.get(runId) ?? Promise.resolve()
-    const next = previous.then(() => readSubscribeTraceOnce({
-      cursor: this.#runs.get(runId), runId, disposed: this.#disposed, terminal: options?.terminal,
-      transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor),
-      flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
-    }))
+    const next = previous.then(() => {
+      const cursor = this.#runs.get(runId)
+      const projectionAtReadStart = cursor?.questionProjection
+      return readSubscribeTraceOnce({
+        cursor, runId, disposed: this.#disposed, terminal: options?.terminal,
+        transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor, projectionAtReadStart),
+        flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
+      })
+    })
     const settled = next.then(() => undefined, () => undefined)
     this.#locks.set(runId, settled)
     void settled.finally(() => { if (this.#locks.get(runId) === settled) this.#locks.delete(runId) })
@@ -308,12 +311,17 @@ export class DaemonRunRuntime {
     cursor.stamp.finish()
   }
 
-  #apply(read: Awaited<ReturnType<DaemonRunTransport['trace']>>, cursor: RunCursor): boolean {
+  #apply(
+    read: Awaited<ReturnType<DaemonRunTransport['trace']>>,
+    cursor: RunCursor,
+    projectionAtReadStart: RunCursor['questionProjection']
+  ): boolean {
+    const preferProjection = !cursor.latest || cursor.questionProjection !== projectionAtReadStart
     if (read.run?.conversationId) cursor.scopedDelivery = true
     if (read.kind === 'snapshot' && read.run) cursor.latest = read.run
-    if (!cursor.hasQuestionProjection && read.run && !read.run.done && read.run.pendingQuestions) {
-      this.#publishQuestions(cursor, read.run.pendingQuestions)
-    }
+    const projection = preferProjection ? cursor.questionProjection : undefined
+    const questions = projection ?? read.run?.pendingQuestions
+    if (read.run && !read.run.done && questions) this.#publishQuestions(cursor, questions)
     const plan = planDelivery(cursor.pushed, read)
     for (const event of plan.events) this.#delivered(cursor, event)
     cursor.pushed = plan.pushed
