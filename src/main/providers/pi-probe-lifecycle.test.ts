@@ -1,3 +1,4 @@
+import { ChildProcess } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -68,6 +69,7 @@ describe('Pi capability probe lifecycle', () => {
     await withProbeFixture(async (profile, cwd) => {
       writeFileSync(join(cwd, 'stubborn'), '')
       const kill = vi.spyOn(process, 'kill')
+      const killChild = vi.spyOn(ChildProcess.prototype, 'kill')
       try {
         const result = await probePiAgent(profile, cwd)
         expect(result.commands).toEqual([{ name: 'fixture-menu', source: 'extension' }])
@@ -75,12 +77,16 @@ describe('Pi capability probe lifecycle', () => {
         // The parked child is still owned; closing it must still escalate past an ignored TERM.
         expect(() => process.kill(pid, 0)).not.toThrow()
         await disposePiCatalog()
-        const ownedSignals = kill.mock.calls.filter(([target]) => Math.abs(target) === pid).map(([, signal]) => signal)
-        expect(ownedSignals).toContain('SIGTERM')
-        expect(ownedSignals).toContain('SIGKILL')
+        const groupSignals = kill.mock.calls.filter(([target, signal]) => Math.abs(target) === pid && signal !== 0).map(([, signal]) => signal)
+        const handleSignals = killChild.mock.calls.flatMap(([signal], index) =>
+          (killChild.mock.contexts[index] as ChildProcess).pid === pid ? [signal] : [])
+        expect([...groupSignals, ...handleSignals].sort()).toEqual(['SIGKILL', 'SIGTERM'])
         expect(() => process.kill(pid, 0)).toThrowError(expect.objectContaining({ code: 'ESRCH' }))
         expect(readFileSync(join(cwd, 'commands'), 'utf8').trim().split('\n')).toHaveLength(4)
-      } finally { kill.mockRestore() }
+      } finally {
+        killChild.mockRestore()
+        kill.mockRestore()
+      }
     })
   })
 

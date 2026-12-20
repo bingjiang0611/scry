@@ -7,7 +7,7 @@ import type { PiAgentProfile } from '../pi-agent-profiles'
 import { execFileText, resolveCommandOnPath, sanitizeProviderEnv, shellEnv } from '../claude-locate'
 import { piConfigDigest } from './pi-config-identity'
 
-export const PI_HISTORY_EXTENSION_SHA256 = '0078a0b3ce49ffac8ee23bb8a6cb90e8548257c214cdc4f125d19ac3be855250'
+export const PI_HISTORY_EXTENSION_SHA256 = '8c699e7ee9e0a3457b61831e436cc927f3043573b58e787cd7a57ed324ea01ca'
 export const PI_BOOTSTRAP_MAX_BYTES = 64 * 1024
 export const PI_NODE_PROBE_TIMEOUT_MS = 5_000
 export const PI_RPC_COMMAND_TIMEOUT_MS = 15_000
