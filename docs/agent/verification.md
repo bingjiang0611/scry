@@ -89,8 +89,8 @@ git diff --check
 
 - 修改 conversation 原生归属、启动恢复或旧入口阻断时追加 `npm run test:conversation:ipc`：隐藏的隔离 Electron 通过生产 preload/main IPC 验证，使用测试 Provider 入口收据与正对照，不访问真实账号；该检查也纳入 macOS `test:renderer:ui`。
 - 修改 workspace Hook 时追加 `npm run test:shell`。
-- recorder Core、CLI、integration 或 npm 包的普通改动先运行受影响合同测试及必要的 `npm run build:cli`；跨公开合同的高风险改动或准备 CLI 分发时才运行 `npm run check:cli-release`。
 - 修改 packaging、preload、native dependency、resource allowlist 或 Electron security 时，macOS 追加 `npm run pack:artifact`；Linux 按下节运行对应产物检查与 focused smoke，不把 macOS 通过当作 Linux 通过。
+- 长跑测试前先确认机器负载（本机装有 `~/.config/agent-config/preflight.py` 可先运行；1 分钟负载超过逻辑核数 1.5 倍或有陌生进程占核时先报告）；后台长跑把 stdout/stderr 同时 `tee` 到独立日志并加 `set -o pipefail`，先按 PID 与归属清理自己上一轮留下的进程，不用模糊 `pkill`。
 - 本机 ignored 的 `.claude/`、`.agents/` 等 Agent 目录可能污染 Vitest 自动发现；应限定到项目自有 `src/`、`scripts/` 测试或在 clean checkout 运行，不要删除用户配置来让测试通过。
 
 ### Linux 验证与交付
@@ -101,7 +101,7 @@ Linux 产物检查流程（仓库根、已安装依赖的 Linux 环境）：
 
 ```bash
 ./node_modules/.bin/electron-builder install-app-deps
-npm run build && npm run build:cli
+npm run build
 node scripts/run-electron-builder.mjs
 npm run check:packaged-app
 # 涉及 pacman、桌面入口或准备 Linux 分发时：
@@ -137,22 +137,24 @@ npm run check:pacman-package
 npm run typecheck
 npm test
 npm run build
-npm run check:cli-release
 npm run pack:artifact
 git diff --check
 ```
 
-完整 gate 对应 Node 22 App、Node 20/22/24 CLI compatibility 和 macOS packaged Electron security smoke。涉及真实 Provider、OAuth、账号、MCP server 或平台行为时另做 L3，并明确哪些未执行。
+完整 gate 对应 Node 22 App、daemon 编排测试与 macOS/Linux packaged Electron smoke。涉及真实 Provider、OAuth、账号、MCP server 或平台行为时另做 L3，并明确哪些未执行。
+
+### 本机升级与 Pi 联调
+
+- **升级前先比对来源**：拉取并记录目标 `origin/main` 的 SHA，对照上次安装记录，检查本机是否带有尚未合入的修复。若升级会移除修复且用户未指定取舍，说明影响并确认是否保留。用户选择仅本机组合构建时，在独立检出中合成并记录各来源 SHA 和最终提交，不推送组合提交、不代合 PR。
+- **同版本也要验构建**：macOS 安装优先用 `scry-macos-install`。按候选提交的 `package.json` 核对命令。Electron 打包会重建原生模块，与 Node 单测并行时使用独立检出，各自安装依赖。保留通过验包的 ZIP、SHA-256 和验证日志。替换前复查 `activeRuns` 为 0 并校验冷备份，安装后比对 `app.asar` 摘要、签名 CDHash 和已安装应用内 `Contents/Resources/bin/scry-host status --json` 返回的 `daemon.build`，确认桌面已连接、`remoteEnabled` 符合预期。
+- **按实际入口联调**：核对交互终端和宿主各自解析的启动器、Node 版本及内置扩展版本。用已安装的 Bridge 和目标 Pi/Rotom 在隔离的持久化会话中实测 `ping`、`probeIdle`、`readTasks`。遇到 `session_mismatch` 时对照 Pi 当前 UUID 与完整会话文件路径，禁止按文件名、截断值或模糊匹配放宽会话隔离。
+- **分开验证任务完成与结果交付**：空会话握手只证明协议可用。Rotom 的 `accepted` 只表示 Pi 已接收通知。改动后台任务时，按 [ADR 043](../adr/043-pi-native-continuation-and-task-terminal.md) 确认任务期间仍可聊天，分别测试前台吸收通知和独立原生续跑。冷启动后核对任务卡只归发起轮次，用户消息和用量不重复。任务从活动快照消失时按 ID 回查终态，不得推断成功，也不得因缺少 `nativeTurnId` 补发 prompt。
 
 ## 版本、打包、安装与发布
 
-App 与独立 CLI **分别版本化**；不要默认每次 App 修改都升 CLI，也不要漏升实际改变的分发面。
-
-- 纯文档/Agent 配置不产生新 App/CLI 产物，不为此单独升版本。
+- 纯文档/Agent 配置不产生新 App 产物，不为此单独升版本。
 - 普通 App 源码提交不自动升版本；准备新的可安装版本或正式发布时，源码冻结后才升一次根 `package.json` version，并重新跑完整验证与打包。
-- 普通 CLI 源码提交不自动升版本；准备分发包含 CLI 合同、命令、integration 或 npm 包内容变化的新版本时，源码冻结后统一升一次 `packages/turn-recorder-cli/package.json` version，同步 README/安装示例并执行 `check:cli-release`。
-- 如果同一改动同时影响两个分发面，分别判断并分别升版本；两者无需强行相同。
-- README 中的 CLI 安装版本必须与 CLI package 当前版本一致，避免复制陈旧命令。
+- 独立记录器 CLI 已在 W24 S5（#267）迁出本仓，不再从本仓版本化、构建或发布。
 
 开发目录包：
 
@@ -174,40 +176,11 @@ npm run install:mac:dev
 npm run install:mac
 ```
 
-正式路径要求 Developer ID Application/`CSC_LINK`、Team ID 与 Apple notarization credentials；安装器会验证 bundle id、App/CLI version、签名、Gatekeeper、staple 和 Team ID 后再原子替换 `/Applications/Scry.app`。不要手工覆盖 App。
-
-独立 CLI 有两条发布路径，包名与 registry 都不同，不要混用：
-
-```bash
-# 公开 registry，包名是仓库清单里的 scry-turn-recorder
-npm run publish:cli
-
-# 内网 registry，包名是 @ali/scry-turn-recorder
-npm run publish:cli:internal                  # 默认只 dry run：暂存、列 tarball 内容、停下
-npm run publish:cli:internal -- --publish --tag next --expected-sha256 <hex>   # 真发布到 next，并回读版本与 dist-tags
-npm run publish:cli:internal -- --promote --expected-sha256 <hex>              # 把已发布版本的 latest 指向它（单独一步）
-```
-
-内网发布不能直接用 `publish:cli`：它会发成不带作用域的公开名。这段过去靠手工在临时目录
-改 `package.json` 的 `name`、README 安装行与 `publishConfig` 再 `npm publish`，漏一步就会发错包。
-`scripts/publish-cli-internal.mjs` 固定了这一步：复制 `dist` / `integrations` / `docs` / `README.md`
-到临时目录，`name` 改成 `@ali/scry-turn-recorder`，写入 `publishConfig.registry`，把 README 安装行
-指向 scoped 名，去掉在临时目录里会失效的 `prepublishOnly`，再 `npm publish --ignore-scripts`。
-
-前置条件：`npm run build:cli` 已经跑过（`dist` 缺失或陈旧时脚本拒绝发布），`check:cli-release`
-已在 CI 与本地各跑一次（脚本用 `--ignore-scripts`，不会再跑生命周期门禁），目标版本在 registry
-上尚不存在（`--force` 才允许重发同版本）。通过环境变量 `SCRY_INTERNAL_REGISTRY` 指定内部 npm 源，
-可用 `--registry` 覆盖。发布后必须回读 `npm view <包名>@<版本> version` 与 `dist-tags`。
-不要从陈旧 `dist` 手工 `npm publish`。
-
-`--publish` 必须显式写 `--tag next`：省略就直接退出非 0，不会调用 `npm publish`。把 `latest`
-指向某个已发布版本只能走 `--promote`，并且同样要求校验和与已发布 tarball 一致；`--promote`
-与 `--publish` 不能同时出现。0.2.97 那次候选发布就是因为省略 `--tag` 被 npm 默认打成 `latest`，
-十一秒后才改回。
+正式路径要求 Developer ID Application/`CSC_LINK`、Team ID 与 Apple notarization credentials；安装器会验证 bundle id、App version、签名、Gatekeeper、staple 和 Team ID 后再原子替换 `/Applications/Scry.app`。不要手工覆盖 App。
 
 **桌面端不再打包记录器 CLI，最低配套版本是 0.2.98。** `electron-builder.yml` 只保留宿主 CLI
 `bin/scry-host`；记录器由独立 npm 包安装，App 启动 Provider 时只设置 `SCRY_LAUNCH_CLIENT=scry-app`。
 发版说明里要写明这个下限，并提醒已执行过 `scry init` 的工作区用独立 CLI 重新 init：
 旧 hook 若仍指向 App 包内的 CLI，会按 skip 退出、不再产生记录。
 
-完成对应验证后，Agent 默认主动执行[本地提交前自查](pr-workflow.md#local-preflight)，检查需求与批准、范围、风险、验证证据以及完整 diff / 暂存区；无需用户再次提醒。处理发现的问题后，在任务分支只提交本任务改动，并在交付中简述自查结论与未验证项。随后按 [PR 工作流](pr-workflow.md) 推送任务分支并开 PR，避免混入已有无关未推送提交；合并须用户明确要求。本地自查不替代正式 PR 分诊或独立评审。
+完成对应验证后，按 [AGENTS.md](../../.agents/AGENTS.md) 执行提交前快审（代码改动跑 `review-kit auto --repo . --mode quick --source agent`，纯文档对照 [本地提交前自查](pr-workflow.md#local-preflight) 核对 diff、引用与边界）。处理发现的问题后，在任务分支只提交本任务改动，按 [PR 工作流](pr-workflow.md) 推送并开 PR，开 PR 后跟进 review-kit 审查评论（最多 3 轮）。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并（2026-12-14 维护者授权），发布与关闭他人 PR 仍须维护者明确要求。

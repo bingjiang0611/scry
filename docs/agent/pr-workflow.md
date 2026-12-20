@@ -20,7 +20,7 @@
 2. 任务分支开发 → 完成对应验证 → 默认执行本地提交前自查 → 提交本次授权改动并报告。随后默认推送任务分支并开 PR，推送前确认没有夹带既有无关改动。
 3. PR 说明问题、范围、批准、验证和未验证项。CI 与贡献分诊可并行。
 4. 分诊按完整证据给出 eligible、exempt、ineligible、needs-info 或 incomplete。保护标签/维护者介入阻止自动关闭。现有服务可能独立自动评审；分诊通过不表示评审完成。
-5. 维护者处理评审发现、敏感边界决定及不能由 CI 替代的验收，再手动合并。2026-11-13 起 main 无 ruleset，CI 只作参考、不阻塞，本地验证后即可合并。分诊和 AI 都不拥有 merge/release 权限。
+5. 2026-11-13 起 main 无 ruleset，CI 不阻塞平台合并，但合并前仍等必需检查通过（见 [validation-workflows.md](validation-workflows.md#merge-required-checks)）。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并 PR（维护者 2026-12-14 授权）；敏感边界决定、发布与关闭他人 PR 仍由维护者拍板。
 
 ### 平台环境与验证信息
 
@@ -38,7 +38,7 @@
 
 ## 本地提交前自查（默认）
 
-每次改动任务完成验证后、提交和宣称完成前，由执行任务的 Agent 主动自查，无需单独请求或额外启动 Reviewer。已有任务提交的，在最终交付前检查本任务累计改动；自查后又有修改的，重验受影响部分。纯文档也自查，但仍按纯文档范围验证，不因此跑构建或全量测试。
+每次改动完成验证后、提交和宣称完成前，由执行任务的 Agent 主动完成自查：代码改动须同时按 [AGENTS.md](../../.agents/AGENTS.md) 跑 `review-kit auto --repo . --mode quick --source agent` 快审，并在开 PR 后跟进 review-kit 审查评论（最多 3 轮）；纯文档改动按本节核对 diff、引用与边界，不因此跑构建或全量测试。已有任务提交的，在最终交付前检查本任务累计改动；自查后又有修改的，重验受影响部分。
 
 依据本次已确认的需求与授权、CONTRIBUTING.md、.agents/AGENTS.md 和 verification.md，检查：
 
@@ -50,7 +50,7 @@
 
 授权范围内可修复的问题先修复并重验，再提交。缺少必要批准、关键验证受阻或范围无法安全分离时，报告具体阻碍和负责人，停止对应提交/交付完成声明；用户明确要求保存未完成工作时，可提交并标明 WIP，不得称自查通过。非本次验收必需的剩余限制如实说明，不把所有环境缺失都升级为无关阻碍。
 
-交付中简述“本地自查结论、关键依据、未验证项/阻碍”即可，不要求新增报告文件。本地自查不使用 PR 分诊豁免，也不要求不存在的 PR 编号、远端评论或服务接线；不把结果称为正式 PR 分诊通过、独立评审通过或合并批准。自查后默认推送任务分支并创建 PR；评论或关闭他人 PR、触发收费服务和合并仍须明确授权。
+交付中简述“本地自查/快审结论、关键依据、未验证项/阻碍”即可，不要求新增报告文件。本地自查不使用 PR 分诊豁免，也不要求不存在的 PR 编号或远端服务接线；不把结果称为正式 PR 分诊通过或合并批准。自查通过后默认推送任务分支并创建 PR，开 PR 后跟进 review-kit 审查评论（最多 3 轮）；执行方不自合并、不 approve，核验方核验通过后可直接 squash 合并（2026-12-14 授权），评论/关闭他人 PR 与触发收费服务仍须明确授权。
 
 ## 工作流接线
 
@@ -83,8 +83,7 @@
 | iOS 混有 Node 源码、测试、依赖、工作流或 Agent 指导 | `node_performance=true`；Node 测量必须成功，失败、取消、缺失或跳过均拒绝 |
 | 普通 App 改动（未动 native harness） | `desktop=true`、`native_performance=false`；PR 上 native 跳过并在评论中标明合入后在 main 测量；native 成功、失败或取消都使汇总失败 |
 | 改动 native harness 或性能工作流 / main push / 手动 dispatch | `native_performance=true`；native 必须成功；main push 时 `node_performance=false`，compare 必须跳过 |
-| 仅 recorder（`src/core/turn-recorder/**`、`src/cli/**`、`packages/turn-recorder-cli/**`） | `desktop=false`，`packaged-electron` 跳过；`node`、`unit`、`cli-compat`、`packaged-linux` 与三个汇总门禁照常产出结果；混入任何 App、renderer、workflow 或依赖改动即恢复 macOS 门禁 |
-| 合并前等待 | 只需 `node`（类型检查）与 `unit`+`unit-coverage`（单测）通过，不等 `packaged-electron` 与 `Performance Check`；命令见 [合并前只等必需检查](validation-workflows.md#merge-required-checks) |
+| 合并前等待 | 只需 `node`、`unit`+`unit-coverage` 与 `daemon-orchestration` 通过，不等 `packaged-electron` 与 `Performance Check`；命令见 [合并前只等必需检查](validation-workflows.md#merge-required-checks) |
 | remote/iOS 未改动 | changes 输出 false，transport、ios 全部跳过，Remote Check 成功 |
 | remote/iOS/工作流有改动 | 两项并行验证必须全部成功；失败、取消、跳过或缺失结果不能被汇总隐藏 |
 | remote diff 不可读取 | 检测失败，Remote Check 失败；不能按无影响处理 |
