@@ -148,6 +148,17 @@ describe('daemon run questions reach the window under the id it focuses', () => 
     } finally { release(); runtime.dispose() }
   })
 
+  it('keeps the last known question when an event has no run projection', async () => {
+    const { runtime, start, project } = fixture()
+    try {
+      await start(false)
+      await runtime.applySubscribeEvent(runEvent('run.question_closed', RUN))
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([{ ...QUESTION, runId: CANONICAL }])
+      await project([], true)
+      expect(runtime.runView(CANONICAL)?.pendingQuestions).toEqual([])
+    } finally { runtime.dispose() }
+  })
+
   it('closes a question this window answered, under the same id it was opened with', async () => {
     const { runtime, of, subscription, answers, start, project } = fixture()
     try {
