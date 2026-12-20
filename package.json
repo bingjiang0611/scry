@@ -19,6 +19,8 @@
   "scripts": {
     "postinstall": "node scripts/prepare-node-pty.mjs",
     "dev": "electron-vite dev",
+    "devctl": "node scripts/dev-cli/index.mjs",
+    "typecheck:dev-cli": "tsc --noEmit -p tsconfig.dev-cli.json",
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "mcpguard": "tsc -p tsconfig.cli.json && node out/cli/shared/mcpguard/bin.js",

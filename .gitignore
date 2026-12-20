@@ -11,6 +11,7 @@ dist-electron/
 .local/
 .pi/
 .vite/
+.cache/
 docs/ui-audit/screenshots/
 # 设计稿与截图属本地工作素材（含内部会话/项目名）：保留在工作区，不随仓库分发。
 designs/

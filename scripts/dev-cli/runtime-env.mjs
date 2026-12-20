@@ -1,0 +1,245 @@
+import { execFile, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import { electronExecutable, ensureElectronRuntimeDeps, RUNTIME_CACHE } from './abi.mjs'
+import { DevCliError, EXIT_CONFLICT, EXIT_ENV_NOT_READY, EXIT_GUARDRAIL } from './protocol.mjs'
+import { assertWritableTarget, ensureRepoDirectory, withFileLock, writeAtomicJson } from './registry.mjs'
+
+export const REQUIRED_BUILD_OUTPUTS = Object.freeze([
+  'out/main/index.js', 'out/main/daemon.js', 'out/main/daemon-supervisor.js', 'out/main/host-cli.js',
+  'out/main/terminal-recording-worker.js', 'out/main/run-output-file-worker.js', 'out/main/transcript-parser-worker.js',
+  'out/preload/index.cjs', 'out/renderer/index.html'
+])
+const BUILD_INPUTS = ['package.json', 'package-lock.json', 'electron.vite.config.ts']
+const runFile = promisify(execFile)
+/** @typedef {import('./abi.mjs').Log} Log */
+
+/** Keep the input order and separators identical to src/main/performance-build-id.ts.
+ * @param {string} repoRoot
+ */
+export function computeSourceBuildId(repoRoot) {
+  const hash = createHash('sha256')
+  /** @param {string} relative */
+  const add = relative => hash.update(relative).update('\0').update(readFileSync(join(repoRoot, relative))).update('\0')
+  /** @param {string} relative */
+  const walk = relative => {
+    for (const entry of readdirSync(join(repoRoot, relative), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(relative, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (entry.isFile()) add(path)
+    }
+  }
+  walk('src')
+  for (const file of BUILD_INPUTS) add(file)
+  return hash.digest('hex')
+}
+
+/** @param {string} root */
+function missingBuildOutputs(root) {
+  return REQUIRED_BUILD_OUTPUTS.filter(path => !lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile())
+}
+
+/** @param {string} repoRoot */
+export function checkBuildState(repoRoot) {
+  const buildId = computeSourceBuildId(repoRoot)
+  const missing = missingBuildOutputs(repoRoot)
+  const stampPath = join(repoRoot, RUNTIME_CACHE, 'last-build.json')
+  let lastBuildId = null
+  try {
+    const stamp = JSON.parse(readFileSync(stampPath, 'utf8'))
+    if (typeof stamp?.buildId === 'string') lastBuildId = stamp.buildId
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
+  }
+  const fresh = missing.length === 0 && buildId === lastBuildId
+  return { status: fresh ? 'ready' : missing.length ? 'missing' : 'stale', fresh, buildId, lastBuildId, missing }
+}
+
+/** @param {string} repoRoot @param {{autoBuild: boolean, onLog: Log}} options */
+async function buildIfNeeded(repoRoot, { autoBuild, onLog }) {
+  const state = checkBuildState(repoRoot)
+  if (state.fresh) return state
+  if (!autoBuild) throw new DevCliError('Required build outputs are missing or stale', {
+    code: 'build_not_ready', exitCode: EXIT_ENV_NOT_READY, details: state,
+    hint: 'Run without --no-auto-build to build and record the current source hash.'
+  })
+  if (!process.versions.node.startsWith('22.') || process.versions.electron) {
+    throw new DevCliError('Run scry-dev with plain Node 22 on PATH', { code: 'node_22_required', exitCode: EXIT_ENV_NOT_READY })
+  }
+  // Vite writes directly into out/. An interrupted build must not leave a usable stamp.
+  const out = join(repoRoot, 'out')
+  for (const path of [out, join(out, 'main'), join(out, 'preload'), join(out, 'renderer')]) {
+    assertWritableTarget(path)
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    if (stat && !stat.isDirectory()) throw new DevCliError('Build output must be a physical directory', {
+      code: 'invalid_build_output', exitCode: EXIT_ENV_NOT_READY, details: { path }
+    })
+  }
+  const cache = join(repoRoot, RUNTIME_CACHE)
+  const stamp = join(cache, 'last-build.json')
+  rmSync(stamp, { force: true })
+  onLog(`Building ${state.buildId.slice(0, 12)} with Node ${process.versions.node}`)
+  const env = buildCleanBaseEnv(process.env)
+  env.PATH = `${dirname(process.execPath)}:${env.PATH ?? ''}`
+  try {
+    const output = await runFile('npm', ['run', 'build'], { cwd: repoRoot, env, maxBuffer: 16 * 1024 * 1024 })
+    if (output.stdout.trim()) onLog(output.stdout.trim())
+    if (output.stderr.trim()) onLog(output.stderr.trim())
+  } catch (error) {
+    throw new DevCliError('npm run build failed', { code: 'build_failed', exitCode: EXIT_ENV_NOT_READY,
+      details: { error: error.message, stderr: error.stderr } })
+  }
+  const completed = checkBuildState(repoRoot)
+  if (completed.buildId !== state.buildId) throw new DevCliError('Source changed during the build', {
+    code: 'source_changed_during_build', exitCode: EXIT_CONFLICT, retryable: true
+  })
+  if (completed.missing.length) throw new DevCliError('Build did not produce all required outputs', {
+    code: 'build_outputs_missing', exitCode: EXIT_ENV_NOT_READY, details: { missing: completed.missing }
+  })
+  writeAtomicJson(stamp, { buildId: state.buildId, builtAt: new Date().toISOString() })
+  return { ...completed, status: 'ready', fresh: true, lastBuildId: state.buildId }
+}
+
+/** @param {string} repoRoot @param {{autoBuild?: boolean, onLog?: Log}} [options] */
+export async function ensureFreshBuild(repoRoot, { autoBuild = true, onLog = () => {} } = {}) {
+  const root = realpathSync(repoRoot)
+  if (!autoBuild) return buildIfNeeded(root, { autoBuild, onLog })
+  const cache = ensureRepoDirectory(root, RUNTIME_CACHE)
+  return withFileLock(join(cache, 'build.lock'), () => buildIfNeeded(root, { autoBuild, onLog }))
+}
+
+/** @param {string} source @param {string} dest */
+function snapshotOut(source, dest) {
+  /** @param {string} directory */
+  function assertPhysicalTree(directory) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) assertPhysicalTree(path)
+      else if (!entry.isFile()) throw new DevCliError('Build snapshot must contain only physical files and directories', {
+        code: 'invalid_build_output', exitCode: EXIT_GUARDRAIL, details: { path }
+      })
+    }
+  }
+  if (!lstatSync(source).isDirectory()) throw new DevCliError('Build output must be a physical directory', {
+    code: 'invalid_build_output', exitCode: EXIT_GUARDRAIL, details: { path: source }
+  })
+  assertPhysicalTree(source)
+  if (process.platform === 'darwin') {
+    if (spawnSync('/bin/cp', ['-c', '-R', source, dest], { stdio: 'ignore' }).status === 0) return
+    rmSync(dest, { recursive: true, force: true })
+  }
+  cpSync(source, dest, { recursive: true })
+}
+
+/** @param {string} repoRoot @param {{autoBuild?: boolean, autoAbi?: boolean, onLog?: Log}} [options] */
+export async function prepareElectronRuntimeRoot(repoRoot, { autoBuild = true, autoAbi = true, onLog = () => {} } = {}) {
+  const root = realpathSync(repoRoot)
+  await ensureFreshBuild(root, { autoBuild, onLog })
+  const nodeModules = await ensureElectronRuntimeDeps(root, { autoRebuild: autoAbi, onLog })
+  const builds = ensureRepoDirectory(root, join(RUNTIME_CACHE, 'builds'))
+  const cache = dirname(builds)
+  return withFileLock(join(cache, 'build.lock'), () => {
+    // Recheck after ABI preparation; another process may have rebuilt or edited the sources.
+    const state = checkBuildState(root)
+    if (!state.fresh) throw new DevCliError('Build changed while preparing Electron dependencies; retry', {
+      code: 'build_changed_during_prepare', exitCode: EXIT_CONFLICT, retryable: true, details: state
+    })
+    const { buildId } = state
+    const runtimeRoot = join(builds, buildId.slice(0, 12))
+    const appVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
+    const snapshot = lstatSync(runtimeRoot, { throwIfNoEntry: false })
+    if (snapshot) {
+      const manifest = snapshot.isDirectory() && JSON.parse(readFileSync(join(runtimeRoot, 'manifest.json'), 'utf8'))
+      if (!manifest || manifest.buildId !== buildId || manifest.appVersion !== appVersion ||
+          realpathSync(join(runtimeRoot, 'node_modules')) !== realpathSync(nodeModules) || missingBuildOutputs(runtimeRoot).length ||
+          !lstatSync(join(runtimeRoot, 'out')).isDirectory()) {
+        throw new DevCliError('Existing runtime snapshot does not match this build and ABI', {
+          code: 'runtime_snapshot_conflict', exitCode: EXIT_CONFLICT, details: { runtimeRoot }
+        })
+      }
+    } else {
+      const temporary = mkdtempSync(join(builds, '.snapshot-'))
+      try {
+        snapshotOut(join(root, 'out'), join(temporary, 'out'))
+        for (const entry of ['package.json', 'resources', 'fixtures', 'third-party']) {
+          symlinkSync(join(root, entry), join(temporary, entry))
+        }
+        symlinkSync(nodeModules, join(temporary, 'node_modules'), 'dir')
+        writeAtomicJson(join(temporary, 'manifest.json'), { buildId, appVersion })
+        renameSync(temporary, runtimeRoot)
+      } finally {
+        rmSync(temporary, { recursive: true, force: true })
+      }
+    }
+    return { buildId, runtimeRoot, resourcesPath: join(root, 'resources'), electronExecutable: electronExecutable(root), appVersion }
+  })
+}
+
+export const SCRUBBED_ENV_KEYS = Object.freeze([
+  'ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'ELECTRON_ENABLE_LOGGING',
+  'SCRY_HOST_CHILD', 'SCRY_MANAGED_RUN_ID', 'SCRY_DISABLED_PROVIDERS', 'CLAUDECODE', 'AI_AGENT', 'CLAUDE_EFFORT',
+  'SCRY_DAEMON_*', 'SCRY_ELECTRON_SMOKE_*', 'CLAUDE_CODE_*', 'SCRY_TEST_APP*', 'NODE_OPTIONS', 'NODE_PATH'
+])
+
+/** @param {NodeJS.ProcessEnv} [sourceEnv] @returns {NodeJS.ProcessEnv} */
+export function buildCleanBaseEnv(sourceEnv = process.env) {
+  const clean = { ...sourceEnv }
+  for (const entry of SCRUBBED_ENV_KEYS) {
+    if (entry.endsWith('*')) {
+      const prefix = entry.slice(0, -1)
+      for (const key of Object.keys(clean)) if (key.startsWith(prefix)) delete clean[key]
+    } else delete clean[entry]
+  }
+  return clean
+}
+
+const PROVIDERS = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity']
+const SMOKE_FLAGS = Object.freeze({ default: {}, conversations: { SCRY_ELECTRON_SMOKE_CONVERSATIONS: '1' },
+  'side-chat': { SCRY_ELECTRON_SMOKE_SIDE_CHAT: '1' } })
+
+/** @param {string|string[]} [value] */
+function providerList(value) {
+  const list = (Array.isArray(value) ? value : value?.split(',') ?? []).map(id => id.trim()).filter(Boolean)
+  if (list.some(id => !PROVIDERS.includes(id))) throw new DevCliError('Unknown Provider ID', { code: 'invalid_provider', details: { list } })
+  return new Set(list)
+}
+
+/** @param {{providerMode?: 'real'|'smoke'|'none', smokeSet?: keyof typeof SMOKE_FLAGS, only?: string|string[], disable?: string|string[], instancePaths?: {root: string}}} [options]
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function buildProviderModeEnv({ providerMode = 'real', smokeSet, only, disable, instancePaths } = {}) {
+  if (providerMode === 'real') {
+    if (smokeSet !== undefined) throw new DevCliError('--smoke-set requires smoke mode', { code: 'invalid_smoke_set' })
+    const allow = providerList(only)
+    const deny = providerList(disable)
+    const disabled = PROVIDERS.filter(id => (allow.size && !allow.has(id)) || deny.has(id))
+    return disabled.length ? { SCRY_DISABLED_PROVIDERS: disabled.join(',') } : {}
+  }
+  if (only !== undefined || disable !== undefined) throw new DevCliError('--only and --disable require real mode', { code: 'invalid_provider_filter' })
+  if (providerMode === 'none') {
+    if (smokeSet !== undefined) throw new DevCliError('--smoke-set requires smoke mode', { code: 'invalid_smoke_set' })
+    return { SCRY_DISABLED_PROVIDERS: PROVIDERS.join(',') }
+  }
+  if (providerMode !== 'smoke') throw new DevCliError('Unknown Provider mode', { code: 'invalid_provider_mode' })
+  const set = smokeSet ?? 'side-chat'
+  if (!Object.hasOwn(SMOKE_FLAGS, set)) throw new DevCliError('Unknown smoke Provider set', { code: 'invalid_smoke_set' })
+  if (!instancePaths?.root) throw new DevCliError('Smoke mode requires instance paths', { code: 'smoke_instance_required' })
+  const root = realpathSync(instancePaths.root)
+  const inputs = join(root, 'smoke-inputs.jsonl')
+  const calls = join(root, 'smoke-calls.jsonl')
+  for (const file of [inputs, calls]) {
+    assertWritableTarget(file)
+    const stat = lstatSync(file, { throwIfNoEntry: false })
+    if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new DevCliError('Unsafe smoke output path', {
+      code: 'invalid_smoke_output', exitCode: EXIT_GUARDRAIL, details: { file }
+    })
+  }
+  return {
+    SCRY_DAEMON_SMOKE_PROVIDER: '1', SCRY_ELECTRON_SMOKE_PROVIDER: '1', ELECTRON_ENABLE_LOGGING: '1',
+    ...SMOKE_FLAGS[set], SCRY_ELECTRON_SMOKE_INPUTS: inputs, SCRY_ELECTRON_SMOKE_CALLS: calls
+  }
+}
