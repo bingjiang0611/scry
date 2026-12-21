@@ -958,6 +958,12 @@ select.model-effort-current-effort {
   flex-wrap: wrap;
 }
 
+.turn-live-status[data-stop-tone='stopping'] .run-status-hint,
+.turn-live-status[data-stop-tone='unsettled'] .run-status-hint {
+  white-space: normal;
+  overflow: visible;
+}
+
 .turn-live-status-label,
 .turn-live-status-toggle {
   flex: none;
