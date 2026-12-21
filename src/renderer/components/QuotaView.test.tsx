@@ -25,14 +25,14 @@ describe('Agent 额度', () => {
     expect(remote).not.toContain('Agent 额度')
   })
 
-  it('folds only unavailable accounts in the compact view and opens them when nothing is available', () => {
+  it('folds unavailable accounts and opens them when nothing is available', () => {
     const unavailable = { providerId: 'codex', status: 'unavailable', reason: '请先登录' } as const
     const available = { ...snapshot, providerId: 'claude', windows: [{ label: '7 天', remainingPercent: 36 }] } as const
-    const mixed = renderToStaticMarkup(<QuotaGroups quotas={[{ ...available, windows: [...available.windows] }, unavailable]} now={now} compact />)
+    const mixed = renderToStaticMarkup(<QuotaGroups quotas={[{ ...available, windows: [...available.windows] }, unavailable]} now={now} />)
     expect(mixed).toContain('36%')
     expect(mixed).toMatch(/<details class="quota-unavailable"><summary>不可用的 Agent（1）/)
     expect(mixed).toContain('请先登录')
-    const empty = renderToStaticMarkup(<QuotaGroups quotas={[unavailable]} now={now} compact />)
+    const empty = renderToStaticMarkup(<QuotaGroups quotas={[unavailable]} now={now} />)
     expect(empty).toMatch(/<details [^>]*open=""/)
     expect(empty).not.toContain('0%')
   })
@@ -49,8 +49,8 @@ describe('Agent 额度', () => {
     )
     expect(html).toContain('AI Ultra')
     expect(html).toContain('9 小时 8 分')
-    expect(html).toContain('2%')
-    expect(html).toContain('额度不足')
+    expect(html).toContain('剩余 2%')
+    expect(html).not.toContain('额度不足')
     expect(html).toMatch(/Qoder.*个人额度.*675.*1,000.*积分.*加量包.*33 积分/)
     expect(html).toContain('未提供')
     expect(html).not.toContain('0%')
