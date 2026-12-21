@@ -89,8 +89,13 @@ export function registerArtifactHandlers(
     const { width, height } = artifactSize(size)
     return captureArtifact((await html(ref)).content, width, height)
   })
-  handleTrusted('artifact:show', (_event, ref: ArtifactRef, token: string, bounds: ArtifactBounds) =>
-    showArtifact(window(), viewToken(token), () => html(ref), bounds))
+  handleTrusted('artifact:show', async (_event, ref: ArtifactRef, token: string, bounds: ArtifactBounds, size?: unknown) => {
+    const viewport = size === undefined ? undefined : artifactSize(size)
+    const result = await html(ref)
+    return showArtifact(window(), viewToken(token), async () => ({
+      content: result.content, size: result.kind === 'design' ? result.size : viewport
+    }), bounds)
+  })
   handleTrusted('artifact:move', (_event, token: string, bounds: ArtifactBounds) => moveArtifact(window(), viewToken(token), bounds))
   handleTrusted('artifact:hide', (_event, token: string, temporary?: boolean) => hideArtifact(window(), viewToken(token), temporary === true))
   return async () => {

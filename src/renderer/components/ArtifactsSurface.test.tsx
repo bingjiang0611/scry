@@ -49,6 +49,16 @@ describe('Artifacts 会话作品', () => {
     expect(html).not.toContain('<iframe')
   })
 
+  it('HTML 交互预览也提供桌面和手机尺寸，与静态预览共用设备档位', () => {
+    const page: ArtifactVersion = {
+      title: '交互稿', kind: 'html', artifactId: 'page', versionId: 'page', path: 'page.html', createdAt: 4, runId: null
+    }
+    const html = render([page])
+    expect(html).toContain('aria-label="预览尺寸"')
+    expect(html).toContain('桌面 · 1440×900')
+    expect(html).toContain('手机 · 390×844')
+  })
+
   it('区分可编辑作品和同名快照，选择后才加载编辑器', () => {
     const editors: EditorArtifact[] = [
       { id: 'a', kind: 'design', title: '改版' },

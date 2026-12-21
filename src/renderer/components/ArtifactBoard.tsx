@@ -17,6 +17,8 @@ type Props = {
   onReference: (reference: string) => void
 }
 
+type ArtifactTarget = ArtifactRef & { size?: ArtifactSize }
+
 const devices = [
   { title: copy.desktop, width: 1440, height: 900 },
   { title: copy.mobile, width: 390, height: 844 }
@@ -54,8 +56,10 @@ export function ArtifactBoard({ conversationId, item, image, onReference }: Prop
   const visible = frames.map((frame, i) => ({ frame, i })).filter(({ i }) => index === -1 || i === index)
   const fit = artifactScale(visible.map(({ frame }) => frame), viewport)
   const scale = zoom ?? fit
-  const target = (i: number): ArtifactRef => ({
-    conversationId, versionId: item.versionId, ...(item.kind === 'design' ? { frame: i } : {})
+  const target = (i: number): ArtifactTarget => ({
+    conversationId, versionId: item.versionId,
+    ...(item.kind === 'design' ? { frame: i }
+      : item.kind === 'html' ? { size: { width: devices[i].width, height: devices[i].height } } : {})
   })
   const pan = (event: PointerEvent<HTMLDivElement>) => {
     if (selection || event.button !== 0) return
@@ -72,10 +76,10 @@ export function ArtifactBoard({ conversationId, item, image, onReference }: Prop
         if (value === 'live' && index === -1) setIndex(0)
         setMode(value)
       }} />}
-      {!image && (!live || item.kind === 'design') && <select aria-label={item.kind === 'design' ? copy.frame : copy.size}
+      {!image && <select aria-label={item.kind === 'design' ? copy.frame : copy.size}
         value={index} onChange={event => { setIndex(Number(event.target.value)); setZoom(undefined) }}>
         {!live && item.kind === 'design' && frames.length > 1 && <option value={-1}>{copy.allFrames}</option>}
-        {frames.map((frame, i) => <option key={i} value={i}>{frame.title}{!live && ` · ${frame.width}×${frame.height}`}</option>)}
+        {frames.map((frame, i) => <option key={i} value={i}>{frame.title}{(!live || item.kind === 'html') && ` · ${frame.width}×${frame.height}`}</option>)}
       </select>}
       {!live && <div className="artifact-zoom">
         <IconButton label={copy.zoomOut} size="sm" disabled={scale <= 0.01} onClick={() => setZoom(Math.max(0.01, scale / 1.25))}><Icon name="minus" /></IconButton>
