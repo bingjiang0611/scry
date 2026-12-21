@@ -15,12 +15,17 @@ type State = {
 }
 
 type Read = (providerId: QuotaProviderId) => Promise<AgentQuota>
+const MAX_DATE_MS = 8.64e15
+
+function isTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= MAX_DATE_MS
+}
 
 function isQuotaWindow(value: unknown): value is QuotaWindow {
   if (!value || typeof value !== 'object') return false
   const window = value as Record<string, unknown>
   if (typeof window.label !== 'string') return false
-  if (window.resetAt !== undefined && (typeof window.resetAt !== 'number' || !Number.isFinite(window.resetAt))) return false
+  if (window.resetAt !== undefined && !isTimestamp(window.resetAt)) return false
   if (window.remainingPercent !== undefined) {
     return typeof window.remainingPercent === 'number' && Number.isFinite(window.remainingPercent)
   }
@@ -37,7 +42,7 @@ function parseQuota(value: unknown): AgentQuota | undefined {
     return typeof quota.reason === 'string' ? { providerId, status: 'unavailable', reason: quota.reason } : undefined
   }
   if ((quota.status !== 'available' && quota.status !== 'partial') ||
-      typeof quota.source !== 'string' || typeof quota.observedAt !== 'number' || !Number.isFinite(quota.observedAt) ||
+      typeof quota.source !== 'string' || !isTimestamp(quota.observedAt) ||
       !Array.isArray(quota.windows) || !quota.windows.every(isQuotaWindow) ||
       (quota.plan !== undefined && typeof quota.plan !== 'string') ||
       (quota.reason !== undefined && typeof quota.reason !== 'string')) return
@@ -56,7 +61,7 @@ export function parseQuotaSnapshot(value: unknown): Snapshot | undefined {
   if (!value || typeof value !== 'object') return
   const { quotas, checkedAt } = value as Record<string, unknown>
   if (!Array.isArray(quotas)) return
-  if (checkedAt !== undefined && (typeof checkedAt !== 'number' || !Number.isFinite(checkedAt))) return
+  if (checkedAt !== undefined && !isTimestamp(checkedAt)) return
   const parsed = new Map<QuotaProviderId, AgentQuota>()
   for (const entry of quotas) {
     const quota = parseQuota(entry)
@@ -108,17 +113,19 @@ export function createAgentQuotaStore(
     const quotas = new Map((previous?.quotas ?? []).map(quota => [quota.providerId, quota]))
     const previousCheckedAt = previous?.checkedAt
     const ids: readonly QuotaProviderId[] = QUOTA_PROVIDER_IDS
+    const failedIds = new Set<QuotaProviderId>()
     let pending: number = ids.length
     let failed = 0
     const publish = () => {
+      const allRejected = pending === 0 && failed === ids.length
+      if (pending === 0 && !allRejected) failedIds.forEach(id => quotas.delete(id))
       const ordered = ids.flatMap(id => {
         const quota = quotas.get(id)
         return quota ? [quota] : []
       })
-      const allRejected = pending === 0 && failed === ids.length
-      const snapshot = ordered.length ? {
+      const snapshot = allRejected ? previous : ordered.length ? {
         quotas: ordered,
-        checkedAt: pending > 0 || allRejected ? previousCheckedAt : now()
+        checkedAt: pending > 0 ? previousCheckedAt : now()
       } : undefined
       update({
         status: pending > 0 ? 'loading' : allRejected ? 'failed' : 'ready',
@@ -126,7 +133,7 @@ export function createAgentQuotaStore(
         failed,
         snapshot
       })
-      if (pending === 0 && !allRejected && snapshot?.checkedAt !== undefined) options.persist?.(snapshot)
+      if (pending === 0 && failed === 0 && snapshot?.checkedAt !== undefined) options.persist?.(snapshot)
     }
     update({ status: 'loading', pending, failed: 0, snapshot: previous })
     const reads = ids.map(async (providerId) => {
@@ -134,6 +141,7 @@ export function createAgentQuotaStore(
         quotas.set(providerId, await read(providerId))
       } catch {
         failed += 1
+        failedIds.add(providerId)
       } finally {
         pending -= 1
         publish()

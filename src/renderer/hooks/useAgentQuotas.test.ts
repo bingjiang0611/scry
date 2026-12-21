@@ -141,6 +141,23 @@ describe('Agent quota reads', () => {
       .toEqual(QUOTA_PROVIDER_IDS.filter(providerId => providerId !== 'qoder'))
   })
 
+  it('drops failed providers from a cached snapshot and skips persisting partial results', async () => {
+    const cached = { quotas: QUOTA_PROVIDER_IDS.map(providerId => quotaFor(providerId)), checkedAt: 12 }
+    const persist = vi.fn()
+    const read = vi.fn(async (providerId: QuotaProviderId) => {
+      if (providerId === 'qoder') throw new Error('offline')
+      return refreshedQuotaFor(providerId)
+    })
+    const store = createAgentQuotaStore(read, () => 40, { initial: cached, persist })
+    await store.refresh()
+    expect(store.getSnapshot()).toMatchObject({ status: 'ready', failed: 1, pending: 0 })
+    expect(store.getSnapshot().snapshot).toEqual({
+      quotas: QUOTA_PROVIDER_IDS.filter(providerId => providerId !== 'qoder').map(refreshedQuotaFor),
+      checkedAt: 40
+    })
+    expect(persist).not.toHaveBeenCalled()
+  })
+
   it('does not invent results when the initial query fails', async () => {
     const store = createAgentQuotaStore(async () => { throw new Error('offline') })
     await store.refresh()
@@ -151,6 +168,9 @@ describe('Agent quota reads', () => {
     expect(parseQuotaSnapshot('nope')).toBeUndefined()
     expect(parseQuotaSnapshot({ quotas: [{ providerId: 'pi', status: 'unavailable', reason: 'old' }], checkedAt: 1 })).toBeUndefined()
     expect(parseQuotaSnapshot({ quotas: [{ ...quotaFor('claude'), windows: [{ label: 1 }] }] })).toBeUndefined()
+    expect(parseQuotaSnapshot({ quotas: [{ ...quotaFor('claude'), observedAt: 1e16 }] })).toBeUndefined()
+    expect(parseQuotaSnapshot({ quotas: [{ ...quotaFor('claude'), windows: [{ label: '7 天', remainingPercent: 1, resetAt: 1e16 }] }] })).toBeUndefined()
+    expect(parseQuotaSnapshot({ quotas: [quotaFor('claude')], checkedAt: 1e300 })).toBeUndefined()
     expect(parseQuotaSnapshot({
       quotas: [
         { providerId: 'pi', status: 'unavailable', reason: 'old' },
