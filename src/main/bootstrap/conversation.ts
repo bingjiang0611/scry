@@ -161,9 +161,6 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
       const turns = conversation?.turns ?? []
       const stopping = new Set<string>()
       for (const turn of turns) {
-        if (turn.origin === 'dispatch' && turn.delivery.status === 'unknown') {
-          throw new Error('投递结果尚未确认，先核查后再存档')
-        }
         if (unsettled.has(turn.runId) || (turn.origin === 'dispatch' && turn.delivery.status === 'pending')) stopping.add(turn.runId)
       }
       if (stopping.size > 0) {
