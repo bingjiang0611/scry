@@ -54,26 +54,30 @@ async function main() {
     throw new Error(fixtures.length === 0 ? 'No *.fixture.tsx files found' : 'No fixture matches the requested selector')
   }
 
-  const temp = await mkdtemp(join(tmpdir(), 'scry-renderer-fixture-'))
-  await Promise.all(['home', 'userData', 'sessionData'].map((name) => mkdir(join(temp, name))))
-  await mkdir(join(root, '.cache'), { recursive: true })
-  const entryDir = await mkdtemp(join(root, '.cache', 'renderer-fixtures-'))
-  const entryPath = join(entryDir, 'entry.tsx')
-  await writeFile(entryPath, fixtureEntrySource(selected))
-  const outDir = resolve(root, options.out)
-  await mkdir(outDir, { recursive: true })
-  const themes = themesFor(options.theme)
-  const shots = selected.flatMap((fixture) =>
-    themes.map((theme) => ({
-      fixtureId: fixture.id,
-      theme,
-      path: join(outDir, outputFileName(fixture.id, theme))
-    }))
-  )
-
+  let temp = null
+  let entryDir = null
   let child = null
   let timeoutCleanup = false
   try {
+    temp = await mkdtemp(join(tmpdir(), 'scry-renderer-fixture-'))
+    await Promise.all(['home', 'userData', 'sessionData'].map((name) => mkdir(join(temp, name))))
+    await mkdir(join(root, '.cache'), { recursive: true })
+    entryDir = await mkdtemp(join(root, '.cache', 'renderer-fixtures-'))
+    const entryPath = join(entryDir, 'entry.tsx')
+    await writeFile(entryPath, fixtureEntrySource(selected))
+    const outDir = resolve(root, options.out)
+    await mkdir(outDir, { recursive: true })
+    const themes = themesFor(options.theme)
+    const shots = selected.flatMap((fixture) =>
+      themes.map((theme) => ({
+        fixtureId: fixture.id,
+        theme,
+        path: join(outDir, outputFileName(fixture.id, theme))
+      }))
+    )
+    const uniquePaths = new Set(shots.map((shot) => shot.path))
+    if (uniquePaths.size !== shots.length) throw new Error('Fixture screenshots would overwrite each other; check fixture ids')
+
     await build({
       configFile: false,
       root,
@@ -129,7 +133,6 @@ async function main() {
       enforceHiddenWindows(app)
 
       const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-      const deadline = Date.now() + 60000
 
       app.whenReady().then(async () => {
         session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
@@ -150,8 +153,11 @@ async function main() {
           }
         })
         let consoleErrors = []
-        win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
-          if (level >= 3) consoleErrors.push(message + ' (' + sourceId + ':' + line + ')')
+        win.webContents.on('console-message', (event) => {
+          if (event.level === 'error' || event.level === 3) {
+            const line = event.line ?? event.lineNumber
+            consoleErrors.push(event.message + ' (' + event.sourceId + (line != null ? ':' + line : '') + ')')
+          }
         })
         win.webContents.on('render-process-gone', (_event, details) => {
           console.error('Scry fixtures: renderer exited: ' + JSON.stringify(details))
@@ -160,6 +166,7 @@ async function main() {
 
         const read = (expression) => win.webContents.executeJavaScript(expression)
         const until = async (expression, label) => {
+          const deadline = Date.now() + 60000
           while (Date.now() < deadline) {
             if (await read(expression)) return
             await wait(16)
@@ -243,9 +250,11 @@ async function main() {
       console.log(`${result.fixtureId} (${result.theme}, ${result.width}x${result.height}) -> ${result.path}`)
     }
   } finally {
-    await rm(entryDir, { recursive: true, force: true })
-    if (!options.keep) await rm(temp, { recursive: true, force: true })
-    else console.log(`kept fixture build: ${temp}`)
+    if (entryDir) await rm(entryDir, { recursive: true, force: true })
+    if (temp) {
+      if (!options.keep) await rm(temp, { recursive: true, force: true })
+      else console.log(`kept fixture build: ${temp}`)
+    }
   }
 }
 

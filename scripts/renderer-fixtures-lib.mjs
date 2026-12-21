@@ -110,7 +110,7 @@ export function selectFixtures(fixtures, options) {
 }
 
 export function outputFileName(fixtureId, theme) {
-  return `${fixtureId.replace(/[/:]/g, '__')}-${theme}.png`
+  return `${encodeURIComponent(fixtureId)}-${theme}.png`
 }
 
 export function fixtureEntrySource(fixtures) {

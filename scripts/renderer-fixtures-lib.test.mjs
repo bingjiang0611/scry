@@ -77,8 +77,11 @@ describe('fixture selection', () => {
       .toEqual(['Notice:tones'])
   })
 
-  it('names screenshots from ids without path separators', () => {
-    expect(outputFileName('primitives/Button:variants', 'dark')).toBe('primitives__Button__variants-dark.png')
+  it('names screenshots injectively from ids without path separators', () => {
+    const first = outputFileName('primitives/Button:variants', 'dark')
+    const second = outputFileName('primitives__Button:variants', 'dark')
+    expect(first).toBe('primitives%2FButton%3Avariants-dark.png')
+    expect(first).not.toBe(second)
     expect(themesFor('both')).toEqual(['dark', 'light'])
     expect(themesFor('light')).toEqual(['light'])
   })
