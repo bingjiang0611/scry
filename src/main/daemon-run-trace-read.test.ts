@@ -132,6 +132,34 @@ describe('daemon trace read past the single-response limit', () => {
     expect(imageCalls()).toBe(1)
   })
 
+  it('reuses known attachments when a reset snapshot reports the same image count', async () => {
+    const f = desktopReaderFixture()
+    roots.push(f.root)
+    const runId = 'run-image-reuse'
+    const data = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+    const attachment = { kind: 'image' as const, mimeType: 'image/png' as const, name: 'shot.png', size: data.length, dataBase64: data.toString('base64') }
+    const base: ActiveRun = { runId, cwd: f.context.cwd, providerId: 'codex', externalSessionId: f.context.externalSessionId,
+      userText: 'look at this', items: [], done: false, attachments: [attachment] }
+    f.setRun(base)
+    const { transport, calls } = daemonOver(f.read)
+    const first = await transport.trace({ context: f.context, runId })
+    if (first.kind !== 'snapshot') throw new Error('expected a snapshot')
+    const imageCalls = (): number => calls.filter(({ request }) => (request.query as { kind: string }).kind === 'image').length
+    expect(imageCalls()).toBe(1)
+
+    const reset = await transport.trace({ context: f.context, runId, knownAttachments: first.run?.attachments })
+    expect(reset.kind).toBe('snapshot')
+    if (reset.kind !== 'snapshot') throw new Error('expected a snapshot')
+    expect(reset.run?.attachments).toEqual([attachment])
+    expect(imageCalls()).toBe(1)
+
+    f.setRun({ ...base, attachments: [] })
+    const cleared = await transport.trace({ context: f.context, runId, knownAttachments: first.run?.attachments })
+    if (cleared.kind !== 'snapshot') throw new Error('expected a snapshot')
+    expect(cleared.run?.attachments).toEqual([])
+    expect(imageCalls()).toBe(1)
+  })
+
   it('reads a chunked delta with the same cursor on every continuation', async () => {
     const f = desktopReaderFixture()
     roots.push(f.root)

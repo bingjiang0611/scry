@@ -413,7 +413,8 @@ export async function readSubscribeTraceOnce(input: {
   try {
     let read = await input.transport.trace({
       context: cursor.context, runId: targetId,
-      ...(cursor.after ? { after: cursor.after } : {})
+      ...(cursor.after ? { after: cursor.after } : {}),
+      ...(cursor.latest?.attachments ? { knownAttachments: cursor.latest.attachments } : {})
     })
     if (read.run) cursor.scopedDelivery = cursor.scopedDelivery === true || Boolean(read.run.conversationId)
     if (read.kind === 'snapshot' && read.run === null) {

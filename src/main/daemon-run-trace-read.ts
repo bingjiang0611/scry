@@ -14,7 +14,7 @@ export type DaemonTraceCall = (
 
 export async function readDaemonTrace(
   call: DaemonTraceCall,
-  input: { context: unknown; runId: string; after?: DesktopTraceCursor; archive?: true }
+  input: { context: unknown; runId: string; after?: DesktopTraceCursor; archive?: true; knownAttachments?: AgentInputAttachment[] }
 ): Promise<DesktopRemoteTraceRead> {
   const query = {
     kind: 'trace', context: input.context, runId: input.runId, images: true, byteChunks: true,
@@ -29,7 +29,7 @@ export async function readDaemonTrace(
   if (desktop.kind === 'trace') {
     const run = desktop.run === null ? null : record(desktop.run) && typeof desktop.run.runId === 'string' ? desktop.run as unknown as ActiveRun : fail()
     if (run && desktop.imageCount !== undefined) {
-      const attachments = await readDaemonImages(call, input.context, input.runId, desktop.imageCount)
+      const attachments = await readDaemonImages(call, input.context, input.runId, desktop.imageCount, input.knownAttachments)
       if (attachments) run.attachments = attachments
     }
     const cursor = traceCursor(desktop.cursor) ?? (run && text(desktop.revision, 128)
@@ -52,10 +52,12 @@ async function readDaemonImages(
   call: DaemonTraceCall,
   context: unknown,
   runId: string,
-  count: unknown
+  count: unknown,
+  known?: AgentInputAttachment[]
 ): Promise<AgentInputAttachment[] | undefined> {
   if (!Number.isSafeInteger(count) || Number(count) < 0 || Number(count) > DESKTOP_ATTACHMENT_MAX_COUNT) fail()
-  if (Number(count) === 0) return undefined
+  if (Number(count) === 0) return known && known.length > 0 ? [] : undefined
+  if (known && Number(count) === known.length) return known.length > 0 ? known : undefined
   const images: AgentInputAttachment[] = []
   let total = 0
   for (let index = 0; index < Number(count); index++) {
