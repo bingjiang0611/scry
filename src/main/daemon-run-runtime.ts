@@ -370,6 +370,14 @@ export class DaemonRunRuntime {
     if (read.kind === 'snapshot' && read.run) cursor.latest = read.run
     if (read.run && !read.run.done && questions) this.#publishQuestions(cursor, questions)
     const plan = planDelivery(cursor.pushed, read)
+    if (read.kind === 'delta' && read.run) {
+      // A delta carries the latest run metadata and the full item list is `plan.pushed`.
+      // Keep the authoritative view current so a late snapshot read does not return the
+      // first frame while the renderer already shows later output.
+      const base = cursor.latest ?? ({ ...read.run, items: [] } as ActiveRun)
+      // Terminal delivery flips `done` after the final trace and bridge flush (runView ordering).
+      cursor.latest = { ...base, ...read.run, items: plan.pushed, done: base.done } as ActiveRun
+    }
     for (const event of plan.events) this.#delivered(cursor, event)
     cursor.pushed = plan.pushed
     cursor.after = read.cursor

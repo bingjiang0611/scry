@@ -124,6 +124,7 @@ describe('daemon run runtime (the App view is fed by the daemon, not a local pip
     await read(runtime)
     await read(runtime)
     expect(deliveredEvents(sent).map((item) => item.text)).toEqual(['chunk 1\n', 'chunk 2\n', 'chunk 3\n'])
+    expect(runtime.runView(RUN)?.items.at(-1)?.text).toBe('chunk 1\nchunk 2\nchunk 3\n')
     expect(sent.some((entry) => entry.channel === 'agent:traceHealth')).toBe(false)
   })
 
