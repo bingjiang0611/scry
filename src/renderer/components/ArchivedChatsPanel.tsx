@@ -60,7 +60,7 @@ export function ArchivedChatsPanel({
   onRefresh,
   onSessionsChanged
 }: {
-  /** null with loading=false means the index read failed. */
+  /** null means the legacy archived-session index failed to read. */
   projects: ProjectMeta[] | null
   conversations?: ArchivedManagedConversation[]
   conversationsUnavailable?: boolean
@@ -103,7 +103,8 @@ export function ArchivedChatsPanel({
     )
   }
 
-  if (!projects) {
+  const legacyUnavailable = projects === null
+  if (legacyUnavailable && conversations.length === 0 && !conversationsUnavailable) {
     return (
       <>
         <div className="arch-head"><div className="settings-copy"><b>{archivedCopy.localTitle}</b></div></div>
@@ -113,9 +114,10 @@ export function ArchivedChatsPanel({
     )
   }
 
-  const total = projects.reduce((sum, project) => sum + project.sessions.length, 0)
+  const legacyProjects = projects ?? []
+  const total = legacyProjects.reduce((sum, project) => sum + project.sessions.length, 0)
   const ql = query.trim().toLowerCase()
-  const groups = projects
+  const groups = legacyProjects
     .map((project) => ({
       ...project,
       sessions: project.sessions.filter((session) =>
@@ -132,11 +134,11 @@ export function ArchivedChatsPanel({
   const matched = matchedSessions + visibleConversations.length
   const archivedCount = total + conversations.length
   const providers = [...new Set([
-    ...projects.flatMap((project) => project.sessions.map((session) => session.providerId)),
+    ...legacyProjects.flatMap((project) => project.sessions.map((session) => session.providerId)),
     ...conversations.flatMap(({ conversation }) => conversation.lastTurn ? [conversation.lastTurn.providerId] : [])
   ])]
   const projectOptions = [...new Map([
-    ...projects.map((project) => [project.cwd || 'none', project.name] as const),
+    ...legacyProjects.map((project) => [project.cwd || 'none', project.name] as const),
     ...conversations.map(({ cwd, projectName }) => [cwd || 'none', projectName] as const)
   ]).entries()]
 
@@ -205,13 +207,19 @@ export function ArchivedChatsPanel({
           : <button
             type="button"
             className="arch-danger"
-            disabled={total === 0 || rowBusy}
+            disabled={legacyUnavailable || total === 0 || rowBusy}
             onClick={() => void deleteAll()}
           >
             <Icon name="trash" /> {archivedCopy.deleteAllLocal}
           </button>}
       </div>
 
+      {legacyUnavailable && (
+        <div className="arch-failures" role="alert">
+          {archivedCopy.readFailed}
+          <button type="button" disabled={retry.pending !== null} onClick={() => retry.run('read', onRefresh)}>{archivedCopy.readAgain}</button>
+        </div>
+      )}
       {conversationsUnavailable && (
         <div className="arch-failures" role="alert">
           {archivedCopy.conversationsReadFailed}
@@ -253,8 +261,8 @@ export function ArchivedChatsPanel({
       </div>
 
       <div className="arch-list">
-        {archivedCount === 0 && <EmptyState size="card" className="arch-empty" picture="archive" title={archivedCopy.localEmpty} />}
-        {archivedCount > 0 && matched === 0 && <EmptyState size="card" className="arch-empty" announcement="polite"
+        {!legacyUnavailable && !conversationsUnavailable && archivedCount === 0 && <EmptyState size="card" className="arch-empty" picture="archive" title={archivedCopy.localEmpty} />}
+        {!conversationsUnavailable && archivedCount > 0 && matched === 0 && <EmptyState size="card" className="arch-empty" announcement="polite"
           title={ql ? archivedCopy.noMatches(query) : archivedCopy.noFilteredSessions}
           actions={providerFilter !== 'all' || projectFilter !== 'all'
             ? [{ label: archivedCopy.clearFilters, onClick: () => { setProviderFilter('all'); setProjectFilter('all') } }]

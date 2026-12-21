@@ -111,12 +111,39 @@ describe('McpModal 渲染：pending 不伪装 connected', () => {
     expect(html).toContain('取消存档：Qoder 这块点了自动模型')
   })
 
-  it('统一对话目录读取失败时明确提示并可重试', () => {
+  it('统一对话目录读取失败时明确提示并可重试，不伪造空存档', () => {
     const html = renderToStaticMarkup(
       <ArchivedChatsPanel projects={[]} conversationsUnavailable onRefresh={async () => {}} onSessionsChanged={() => {}} />
     )
     expect(html).toContain('统一对话存档目录读取失败，未显示统一对话')
     expect(html).toContain('重新读取')
+    expect(html).not.toContain('没有本机已存档会话')
+  })
+
+  it('旧版存档读取失败时仍展示健康的统一对话存档', () => {
+    const html = renderToStaticMarkup(
+      <ArchivedChatsPanel
+        projects={null}
+        conversations={[{
+          projectName: 'rate-native',
+          cwd: '/Users/example/rate-native',
+          conversation: {
+            id: 'conversation-1',
+            cwd: '/Users/example/rate-native',
+            title: 'Qoder 这块点了自动模型',
+            revision: 3,
+            turnCount: 1,
+            archivedAt: Date.UTC(2026, 11, 21, 12, 0)
+          }
+        }]}
+        onRefresh={async () => {}}
+        onSessionsChanged={() => {}}
+      />
+    )
+    expect(html).toContain('没能读取本机存档')
+    expect(html).toContain('Qoder 这块点了自动模型')
+    expect(html).toContain('取消存档：Qoder 这块点了自动模型')
+    expect(html).not.toContain('没有本机已存档会话')
   })
 
   it('存档时间缺失时如实标注未知', () => {

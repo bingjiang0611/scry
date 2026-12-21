@@ -27,7 +27,7 @@ export type SettingsTab = 'appearance' | 'archived' | 'service'
 type ArchivedIndexState =
   | { status: 'loading' }
   | { status: 'unavailable' }
-  | { status: 'available'; projects: ProjectMeta[]; conversations: ArchivedManagedConversation[]; conversationsUnavailable: boolean }
+  | { status: 'available'; projects: ProjectMeta[] | null; conversations: ArchivedManagedConversation[]; conversationsUnavailable: boolean }
 
 export function SettingsModal({
   theme,
@@ -50,26 +50,27 @@ export function SettingsModal({
   const [archived, setArchived] = useState<ArchivedIndexState>({ status: 'loading' })
   const refreshArchived = useCallback(async (): Promise<void> => {
     try {
-      const projects = await window.scry.listArchivedSessions()
-      let conversations: ArchivedManagedConversation[] = []
-      let conversationsUnavailable = false
-      try {
-        const archivedConversations = await window.scry.conversations.listArchived()
-        let projectNames = new Map<string, string>()
-        try {
-          const localProjects = await window.scry.listProjects()
-          projectNames = new Map(localProjects.map((project) => [project.cwd, project.name]))
-        } catch {
-          // Project labels are decorative; the conversation catalog remains authoritative.
-        }
-        conversations = archivedConversations.map((conversation) => ({
-          conversation,
-          projectName: projectNames.get(conversation.cwd) ?? (basename(conversation.cwd) || '不绑定项目'),
-          cwd: conversation.cwd
-        }))
-      } catch {
-        conversationsUnavailable = true
+      const [projectsResult, conversationsResult, projectsForNames] = await Promise.allSettled([
+        window.scry.listArchivedSessions(),
+        window.scry.conversations.listArchived(),
+        window.scry.listProjects()
+      ])
+      const projects = projectsResult.status === 'fulfilled' ? projectsResult.value : null
+      const conversationsUnavailable = conversationsResult.status === 'rejected'
+      if (projects === null && conversationsUnavailable) {
+        setArchived({ status: 'unavailable' })
+        return
       }
+      const projectNames = projectsForNames.status === 'fulfilled'
+        ? new Map(projectsForNames.value.map((project) => [project.cwd, project.name]))
+        : new Map<string, string>()
+      const conversations: ArchivedManagedConversation[] = conversationsResult.status === 'fulfilled'
+        ? conversationsResult.value.map((conversation) => ({
+            conversation,
+            projectName: projectNames.get(conversation.cwd) ?? (basename(conversation.cwd) || '不绑定项目'),
+            cwd: conversation.cwd
+          }))
+        : []
       setArchived({ status: 'available', projects, conversations, conversationsUnavailable })
     } catch {
       setArchived({ status: 'unavailable' })
@@ -94,7 +95,7 @@ export function SettingsModal({
     return [{ connection, failed: Boolean(entry?.error), loading: Boolean(entry?.loading) }]
   })
   const hostsIndex = remoteHosts.error ? 'failed' : !remoteHosts.loaded || remoteHosts.refreshing ? 'unread' : 'ready'
-  const archivedCount = archived.status !== 'available' || archived.conversationsUnavailable || hostsIndex !== 'ready' || uncheckedHosts.length
+  const archivedCount = archived.status !== 'available' || !archived.projects || archived.conversationsUnavailable || hostsIndex !== 'ready' || uncheckedHosts.length
     ? undefined
     : archived.projects.reduce((sum, project) => sum + project.sessions.length, 0)
       + archived.conversations.length
