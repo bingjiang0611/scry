@@ -6,6 +6,7 @@ import type { ConversationHostChatProps } from '../../conversation-chat-props'
 import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission } from '../../composer-drafts'
 import type { Turn } from '../../format'
 import { hostQueueItems } from '../../hooks/host-queue-model'
+import { SIDE_CHAT_COPY } from '../../constants/side-chat-copy'
 import { ConversationViewBody } from '../ConversationViewBody'
 
 const noop = (): void => {}
@@ -112,6 +113,29 @@ describe('managed conversation host queue surface', () => {
     expect(html).toContain('请先核对原发送状态')
     expect(html).toContain('data-pending-state="unresolved"')
     expect(html).toMatch(/<button[^>]*class="send is-queue"[^>]*disabled=""/)
+  })
+
+  it('does not flash a recovery warning while the send is still in flight', () => {
+    const pending = pendingSubmission('unknown')
+    const draftStoreWithPending = draftStoreWith({ input: '', attachments: [], pending })
+    const html = render({
+      draftStore: draftStoreWithPending,
+      pending,
+      working: true,
+      submitting: true
+    })
+    expect(html).not.toContain('data-pending-state="unresolved"')
+    expect(html).not.toContain(SIDE_CHAT_COPY.pendingStates.unresolved)
+  })
+
+  it('does not show a blocked notice while the conversation page is loading', () => {
+    const html = render({
+      page: undefined,
+      activeRunId: undefined,
+      blockedReason: '正在读取对话…'
+    })
+    expect(html).not.toContain('正在读取对话…')
+    expect(html).not.toContain('composer-attention-item')
   })
 
   it('states why the live run cannot be steered', () => {

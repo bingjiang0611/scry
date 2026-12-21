@@ -195,4 +195,20 @@ it('shows a Pi shell job after the launching answer and freezes its reported dur
   expect(failed).toContain('退出码 17')
   expect(failed).toContain('12s')
   expect(failed).not.toContain('已观测')
+  const failedTurn = { ...launch, items: launch.items.map(item => item.id === 'work'
+    ? { ...item, backgroundWork: ended }
+    : item) }
+  const archived = renderToStaticMarkup(<AssistantTurn turn={failedTurn} selectedId={null} onSelect={() => {}} />)
+  expect(archived).not.toContain('后台命令 job2')
+  expect(archived).not.toContain('退出码 17')
+  const mixed: BackgroundWork = { ...live, tasks: [
+    { ...job, taskId: 'job1', description: 'job1', state: 'failed', exitCode: 1 },
+    { ...job, taskId: 'job2', description: 'job2', state: 'running' }
+  ] }
+  const mixedTurn = { ...launch, items: launch.items.map(item => item.id === 'work'
+    ? { ...item, backgroundWork: mixed }
+    : item) }
+  const activeOnly = renderToStaticMarkup(<AssistantTurn turn={mixedTurn} selectedId={null} onSelect={() => {}} />)
+  expect(activeOnly).toContain('后台命令 job2')
+  expect(activeOnly).not.toContain('后台命令 job1')
 })

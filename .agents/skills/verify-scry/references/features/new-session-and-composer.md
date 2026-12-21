@@ -19,6 +19,7 @@
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only --workspace-start`；发送与附件路径看 `npm run test:conversation:ipc:prebuilt`。
 - 首条发送后核对副作用：conversation id 已建立并出现在重开后的列表，用户消息已写入 archive/ledger，Provider 收到所选模型/权限参数，工作区已绑定。
 - 刷新/重开页面后草稿、附件和选中的 provider/model 应一致；写盘失败时草稿仍在且不显示已发送。
+- 发送过程中和会话首屏读取中不应闪过"发送结果待核对"或"正在读取对话"的黄色警告；真实未知/未发送回执才显示待核对提示。
 - 分别走发送成功、缺失 CLI、发送被拒绝、队列中、创建中，以及 slash 命令加载失败和空清单。
 
 ## Gotchas

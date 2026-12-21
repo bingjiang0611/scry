@@ -357,7 +357,7 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
   return <ConversationViewBody
     conversation={conversation} liveVisible={liveVisible} draftKey={draftKey} page={page} input={input} missing={missing}
     olderLoading={olderLoading} onLoadOlder={() => { void loadOlder() }}
-    working={working || submitting} managing={managing} forkAttempt={forkAttempt}
+    working={working || submitting} submitting={submitting} managing={managing} forkAttempt={forkAttempt}
     pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }} onContinuePending={() => { void continuePending() }}
     deleting={deleting} activeRunId={activeRunId} firstHandoff={firstHandoff}
     drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} rewindRunIds={rewindRunIds} error={error} notice={notice}
