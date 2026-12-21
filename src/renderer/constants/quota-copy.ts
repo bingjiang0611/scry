@@ -13,6 +13,7 @@ export const QUOTA_COPY = {
   refreshingSnapshot: (time: string) => `正在刷新… · ${time} 查询`,
   empty: '本机没有可查询额度的 Agent。',
   missing: '未提供',
+  remaining: (value: string) => `剩余 ${value}`,
   expired: '已过重置时间',
   stale: '请刷新',
   partial: '数据不完整',

@@ -122,6 +122,8 @@
   overflow-wrap: anywhere;
 }
 
+.quota-group .btn:focus-visible { outline-offset: -2px; }
+
 .quota-quick .quota-group {
   margin-top: var(--space-2);
   border-color: var(--border3);
@@ -130,10 +132,11 @@
 
 .quota-quick .quota-group:first-child { margin-top: 0; }
 
-.quota-group .provider-glyph { width: 16px; height: 16px; }
+.quota-group .provider-glyph { flex: none; width: 16px; height: 16px; }
 .quota-group .provider-glyph[data-provider='antigravity'] { color: var(--selected); }
 
 .quota-group strong {
+  flex: none;
   color: var(--fg);
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
@@ -141,7 +144,8 @@
 }
 
 .quota-plan {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   padding: 2px var(--space-2);
   border: 1px solid var(--border3);
   border-radius: var(--r-xs);
@@ -149,10 +153,13 @@
   color: var(--dim);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .quota-source {
+  flex: none;
   margin-left: auto;
   color: var(--dim2);
   font-size: var(--text-xs);
@@ -209,14 +216,15 @@
 
 .quota-value {
   flex: none;
-  min-width: 170px;
+  width: 170px;
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: 0 var(--space-2);
   text-align: right;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .quota-value strong {
@@ -225,12 +233,17 @@
   line-height: 1.1;
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .quota-value small {
+  min-width: 0;
+  max-width: 100%;
   color: var(--dim);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .quota-track {
@@ -271,7 +284,7 @@
 
 .quota-quick .quota-row {
   display: grid;
-  grid-template-columns: minmax(0, 116px) minmax(0, 1fr) minmax(48px, auto);
+  grid-template-columns: minmax(0, 108px) minmax(0, 1fr) minmax(0, 132px);
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) 0;
@@ -286,6 +299,10 @@
 }
 
 .quota-quick .quota-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
 }
@@ -306,7 +323,12 @@
 .quota-quick .quota-value {
   grid-column: 3;
   grid-row: 1;
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  width: auto;
   min-width: 0;
   margin: 0;
   font-size: var(--text-md);
@@ -315,15 +337,19 @@
 
 .quota-quick .quota-value strong {
   font-size: var(--text-md);
-  line-height: inherit;
+  line-height: 1.2;
 }
 
-.quota-quick .quota-value small { display: none; }
+.quota-quick .quota-value small {
+  display: block;
+  font-size: var(--text-2xs);
+  line-height: 1.2;
+  text-align: right;
+}
 
 @container (max-width: 560px) {
   .quota-page .quota-sheet { padding: var(--space-5) var(--space-4); }
   .quota-page .quota-block { padding: 0 var(--space-3) 2px; }
   .quota-page .quota-row-main { gap: var(--space-3); }
-  .quota-page .quota-value { min-width: 0; }
   .quota-page .quota-value strong { font-size: var(--text-lg); }
 }

@@ -49,7 +49,7 @@ describe('Agent 额度', () => {
     )
     expect(html).toContain('AI Ultra')
     expect(html).toContain('9 小时 8 分')
-    expect(html).toContain('2%')
+    expect(html).toContain('剩余 2%')
     expect(html).not.toContain('额度不足')
     expect(html).toMatch(/Qoder.*个人额度.*675.*1,000.*积分.*加量包.*33 积分/)
     expect(html).toContain('未提供')

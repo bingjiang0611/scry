@@ -36,7 +36,7 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
   if (resetAt != null && resetAt <= now) {
     return <div className="quota-row is-expired">
       <div className="quota-row-head">
-        <span className="quota-label">{label}</span>
+        <span className="quota-label" title={label}>{label}</span>
         <span className="quota-reset" title={stamp.format(resetAt)}>{copy.expired}</span>
       </div>
       <div className="quota-row-main">
@@ -50,7 +50,7 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
   ].filter(Boolean).join(' ')
   return <div className="quota-row">
     <div className="quota-row-head">
-      <span className="quota-label">{label}</span>
+      <span className="quota-label" title={label}>{label}</span>
       <span className="quota-reset" title={resetAt != null ? stamp.format(resetAt) : undefined}>
         {resetAt != null ? copy.resetIn(countdown(resetAt - now)) : copy.missing}
       </span>
@@ -60,7 +60,7 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
         <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
       </span>}
       <div className="quota-value">
-        <strong>{percent != null ? formatPercent(percent) : units || copy.missing}</strong>
+        <strong>{percent != null ? copy.remaining(formatPercent(percent)) : units ? copy.remaining(units) : copy.missing}</strong>
         {percent != null && units && <small>{units}</small>}
       </div>
     </div>
@@ -69,15 +69,14 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
 
 type DisplayedQuota = Exclude<AgentQuota, { status: 'unavailable' }>
 
-function QuotaGroup({ quota, now }: { quota: DisplayedQuota; now: number }) {
-  const [open, setOpen] = useState(true)
+function QuotaGroup({ quota, now, open, onToggle }: { quota: DisplayedQuota; now: number; open: boolean; onToggle: () => void }) {
   const name = PROVIDER_LABELS[quota.providerId]
   return <section className="quota-group">
     <h2>
-      <Button variant="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button variant="quiet" aria-expanded={open} onClick={onToggle}>
         <ProviderGlyph provider={quota.providerId} />
         <strong>{quota.providerId === 'pi' ? copy.piLocal : name}</strong>
-        {quota.plan && <span className="quota-plan">{quota.plan}</span>}
+        {quota.plan && <span className="quota-plan" title={quota.plan}>{quota.plan}</span>}
         <time className="quota-source" title={copy.observed(quota.source, stamp.format(quota.observedAt))}>
           {stamp.format(quota.observedAt)}
         </time>
@@ -97,13 +96,23 @@ function QuotaGroup({ quota, now }: { quota: DisplayedQuota; now: number }) {
 }
 
 export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number }) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const [unavailableChoice, setUnavailableChoice] = useState<boolean | null>(null)
   if (!quotas.length) return <Notice>{copy.empty}</Notice>
   const groups = quotas.filter((quota): quota is DisplayedQuota => quota.status !== 'unavailable')
   const unavailable = quotas.filter(quota => quota.status === 'unavailable')
+  const unavailableOpen = unavailableChoice ?? groups.length === 0
+  const toggleGroup = (providerId: string) => setCollapsed(previous => {
+    const next = new Set(previous)
+    if (next.has(providerId)) next.delete(providerId)
+    else next.add(providerId)
+    return next
+  })
   return <>
-    {groups.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now} />)}
-    {unavailable.length > 0 && <details className="quota-unavailable" open={groups.length === 0 || undefined}>
-      <summary>{copy.unavailableAgents(unavailable.length)}</summary>
+    {groups.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now}
+      open={!collapsed.has(quota.providerId)} onToggle={() => toggleGroup(quota.providerId)} />)}
+    {unavailable.length > 0 && <details className="quota-unavailable" open={unavailableOpen}>
+      <summary onClick={event => { event.preventDefault(); setUnavailableChoice(!unavailableOpen) }}>{copy.unavailableAgents(unavailable.length)}</summary>
       {unavailable.map(quota => <div className="quota-reason" key={quota.providerId}>
         <ProviderGlyph provider={quota.providerId} />
         <span><strong>{quota.providerId === 'pi' ? copy.piLocal : PROVIDER_LABELS[quota.providerId]}</strong> · {quota.reason}</span>
