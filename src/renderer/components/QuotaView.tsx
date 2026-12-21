@@ -69,13 +69,16 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
 
 type DisplayedQuota = Exclude<AgentQuota, { status: 'unavailable' }>
 
-function QuotaGroup({ quota, now, open, onToggle, onHeaderFocus }: {
-  quota: DisplayedQuota; now: number; open: boolean; onToggle: () => void; onHeaderFocus: () => void
+function QuotaGroup({ quota, now, open, onToggle, onHeaderFocus, onHeaderBlur }: {
+  quota: DisplayedQuota; now: number; open: boolean; onToggle: () => void
+  onHeaderFocus: (element: HTMLElement) => void; onHeaderBlur: (element: HTMLElement) => void
 }) {
   const name = PROVIDER_LABELS[quota.providerId]
   return <section className="quota-group">
     <h2>
-      <Button variant="quiet" aria-expanded={open} onClick={onToggle} onFocus={onHeaderFocus}>
+      <Button variant="quiet" aria-expanded={open} onClick={onToggle}
+        onFocus={event => onHeaderFocus(event.currentTarget)}
+        onBlur={event => onHeaderBlur(event.currentTarget)}>
         <ProviderGlyph provider={quota.providerId} />
         <strong>{quota.providerId === 'pi' ? copy.piLocal : name}</strong>
         {quota.plan && <span className="quota-plan" title={quota.plan}>{quota.plan}</span>}
@@ -97,11 +100,16 @@ function QuotaGroup({ quota, now, open, onToggle, onHeaderFocus }: {
   </section>
 }
 
-function UnavailableGroups({ quotas, defaultOpen }: { quotas: AgentQuota[]; defaultOpen: boolean }) {
+function UnavailableGroups({ quotas, defaultOpen, onSummaryFocus, onSummaryBlur }: {
+  quotas: AgentQuota[]; defaultOpen: boolean
+  onSummaryFocus: (element: HTMLElement) => void; onSummaryBlur: (element: HTMLElement) => void
+}) {
   const [choice, setChoice] = useState<boolean | null>(null)
   const open = choice ?? defaultOpen
   return <details className="quota-unavailable" open={open}>
-    <summary onClick={event => { event.preventDefault(); setChoice(!open) }}>{copy.unavailableAgents(quotas.length)}</summary>
+    <summary onClick={event => { event.preventDefault(); setChoice(!open) }}
+      onFocus={event => onSummaryFocus(event.currentTarget)}
+      onBlur={event => onSummaryBlur(event.currentTarget)}>{copy.unavailableAgents(quotas.length)}</summary>
     {quotas.map(quota => <div className="quota-reason" key={quota.providerId}>
       <ProviderGlyph provider={quota.providerId} />
       <span><strong>{quota.providerId === 'pi' ? copy.piLocal : PROVIDER_LABELS[quota.providerId]}</strong> · {quota.reason}</span>
@@ -112,19 +120,33 @@ function UnavailableGroups({ quotas, defaultOpen }: { quotas: AgentQuota[]; defa
 export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const root = useRef<HTMLDivElement>(null)
-  const focusedProvider = useRef<string | null>(null)
+  const focused = useRef<{ kind: 'provider' | 'unavailable'; element: HTMLElement } | null>(null)
   const groups = quotas.filter((quota): quota is DisplayedQuota => quota.status !== 'unavailable')
   const unavailable = quotas.filter(quota => quota.status === 'unavailable')
-  const groupKey = groups.map(quota => quota.providerId).join('|')
+  const layoutKey = quotas.map(quota => `${quota.providerId}:${quota.status}`).join('|')
+  const trackFocus = (kind: 'provider' | 'unavailable') => (element: HTMLElement) => {
+    focused.current = { kind, element }
+  }
+  const trackBlur = (element: HTMLElement) => {
+    queueMicrotask(() => {
+      if (focused.current?.element === element && element.isConnected) focused.current = null
+    })
+  }
   useEffect(() => {
-    const id = focusedProvider.current
-    if (!id || groups.some(quota => quota.providerId === id)) return
-    focusedProvider.current = null
+    const target = focused.current
+    if (!target) return
+    if (target.element.isConnected) {
+      if (document.activeElement !== target.element) focused.current = null
+      return
+    }
+    focused.current = null
     if (document.activeElement && document.activeElement !== document.body) return
-    const fallback = root.current?.querySelector<HTMLElement>('.quota-unavailable summary')
-      ?? document.querySelector<HTMLElement>(`.quota-page button[aria-label="${copy.refresh}"], .quota-quick button[aria-label="${copy.refresh}"]`)
+    const refresh = document.querySelector<HTMLElement>(`.quota-page button[aria-label="${copy.refresh}"], .quota-quick button[aria-label="${copy.refresh}"]`)
+    const fallback = target.kind === 'provider'
+      ? root.current?.querySelector<HTMLElement>('.quota-unavailable summary') ?? refresh
+      : root.current?.querySelector<HTMLElement>('.quota-group h2 button') ?? refresh
     fallback?.focus()
-  }, [groupKey])
+  }, [layoutKey])
   if (!quotas.length) return <Notice>{copy.empty}</Notice>
   const toggleGroup = (providerId: string) => setCollapsed(previous => {
     const next = new Set(previous)
@@ -135,8 +157,9 @@ export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number
   return <div className="quota-groups" ref={root}>
     {groups.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now}
       open={!collapsed.has(quota.providerId)} onToggle={() => toggleGroup(quota.providerId)}
-      onHeaderFocus={() => { focusedProvider.current = quota.providerId }} />)}
-    {unavailable.length > 0 && <UnavailableGroups quotas={unavailable} defaultOpen={groups.length === 0} />}
+      onHeaderFocus={trackFocus('provider')} onHeaderBlur={trackBlur} />)}
+    {unavailable.length > 0 && <UnavailableGroups quotas={unavailable} defaultOpen={groups.length === 0}
+      onSummaryFocus={trackFocus('unavailable')} onSummaryBlur={trackBlur} />}
   </div>
 }
 
