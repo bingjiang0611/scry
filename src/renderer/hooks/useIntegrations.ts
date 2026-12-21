@@ -18,12 +18,13 @@ import { composerDraftKey } from '../composer-drafts'
 import { registeredPiProfileIdOf } from '../conversation-handoff'
 import { selectedExternalSessionId } from '../session-selection'
 import {
-  contextKey, isAuthoritativeRunControlCatalog,
+  contextKey,
   resolveRunControlSelection, retainCachedRunControlCatalog, shouldKeepCachedRunControlCatalog,
   fallbackRunControlCatalog, readRunControlCatalogCache, readRunControlPreferences,
-  writeRunControlCatalogCache, writeRunControlPreferences, PROVIDER_IDS
+  writeRunControlPreferences, PROVIDER_IDS
 } from './integration-model'
 import { lastKnownRunControlCatalog, resolveRunControlDisplay } from './run-control-display'
+import { createRunControlCatalogCache } from '../run-control-catalog-cache'
 import {
   reconcileSelectedAgentId, requestRunControlsForSelectedProvider,
   shouldResetRunControlCatalog
@@ -41,6 +42,10 @@ export function useIntegrations(
   const initialProviderId = providerIdForAgentId(storedRunControlPreferences.selectedAgentId) ?? 'claude'
   const initialAgentProfileId = initialProviderId === 'pi' ? storedRunControlPreferences.selectedAgentId : undefined
   const storedRunControlCatalogs = useMemo(readRunControlCatalogCache, [])
+  const runControlCatalogCache = useMemo(
+    () => createRunControlCatalogCache(storedRunControlCatalogs),
+    [storedRunControlCatalogs]
+  )
   const initialRunControlCatalog = storedRunControlCatalogs.get(
     contextKey({ providerId: initialProviderId, agentProfileId: initialAgentProfileId, cwd: cwd ?? undefined })
   )
@@ -75,37 +80,14 @@ export function useIntegrations(
       return controls ? [[providerId, controls]] : []
     })
   ))
-  const runControlCatalogByContext = useRef(storedRunControlCatalogs)
-  const runControlCatalogRequests = useRef(
-    new Map<string, Promise<CapabilityEnvelope<AgentRunControlCatalog>>>()
-  )
 
   const requestRunControlCatalog = useCallback(
     (context: ProviderContext): Promise<CapabilityEnvelope<AgentRunControlCatalog>> => {
-      const key = contextKey(context)
-      const pending = runControlCatalogRequests.current.get(key)
-      if (pending) return pending
       const fn = window.scry.runControls
       if (typeof fn !== 'function') return Promise.reject(new Error('运行控制接口不可用'))
-      const request = fn(context)
-        .then((result) => {
-          if (isAuthoritativeRunControlCatalog(result)) {
-            runControlCatalogByContext.current.delete(key)
-            runControlCatalogByContext.current.set(key, result)
-            while (runControlCatalogByContext.current.size > 16) {
-              const oldest = runControlCatalogByContext.current.keys().next().value
-              if (oldest === undefined) break
-              runControlCatalogByContext.current.delete(oldest)
-            }
-            writeRunControlCatalogCache(runControlCatalogByContext.current)
-          }
-          return result
-        })
-        .finally(() => runControlCatalogRequests.current.delete(key))
-      runControlCatalogRequests.current.set(key, request)
-      return request
+      return runControlCatalogCache.request(context, fn)
     },
-    []
+    [runControlCatalogCache]
   )
 
   const selectedAgent = agents.find((agent) => agent.id === selectedId)
@@ -213,7 +195,7 @@ export function useIntegrations(
     setSelectedId(agentId)
     if (!shouldResetRunControlCatalog(selectedId, agentId)) return
     const stored = runControlsByProvider.current.get(providerId) ?? { permissionMode: 'default' as const }
-    const display = resolveRunControlDisplay(runControlCatalogByContext.current, {
+    const display = resolveRunControlDisplay(runControlCatalogCache.entries, {
       providerId,
       ...(providerId === 'pi' ? { agentProfileId: agentId } : {}),
       cwd: cwdRef.current ?? undefined
@@ -244,12 +226,11 @@ export function useIntegrations(
   const loadRunControls = useCallback((force: boolean): void => {
     const seq = ++runControlRequestSeq.current
     const context = providerContext
-    const key = contextKey(context)
     const stored = runControlsByProvider.current.get(selectedProviderId) ?? { permissionMode: 'default' as const }
     const fn = window.scry.runControls
-    const cached = runControlCatalogByContext.current.get(key)
-    const known = cached?.data ? cached : lastKnownRunControlCatalog(runControlCatalogByContext.current, context)
-    const display = resolveRunControlDisplay(runControlCatalogByContext.current, context, stored)
+    const cached = runControlCatalogCache.get(context)
+    const known = cached?.data ? cached : lastKnownRunControlCatalog(runControlCatalogCache.entries, context)
+    const display = resolveRunControlDisplay(runControlCatalogCache.entries, context, stored)
     if (display.persistSelection) runControlsByProvider.current.set(selectedProviderId, display.controls)
     setRunControlCapability(display.capability)
     setRunControlCatalog(display.catalog)
