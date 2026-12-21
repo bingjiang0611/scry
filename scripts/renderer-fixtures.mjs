@@ -148,7 +148,6 @@ async function main() {
         session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
           callback({ cancel: !details.url.startsWith('file:') && !details.url.startsWith('devtools:') })
         })
-        await session.defaultSession.clearStorageData().catch(() => {})
         const win = new BrowserWindow({
           show: false,
           width: 1400,
@@ -185,39 +184,57 @@ async function main() {
           }
           throw new Error('Timed out waiting for ' + label + (consoleErrors.length ? ': ' + consoleErrors.join(' | ') : ''))
         }
+        const fitToFixture = async () => {
+          let meta = await read('window.__scryFixtureMeasure()')
+          const width = Math.max(1, Math.ceil(meta.width))
+          const height = Math.max(1, Math.ceil(meta.height))
+          win.setContentSize(width, height)
+          meta = await read('window.__scryFixtureMeasure()')
+          const [contentWidth, contentHeight] = win.getContentSize()
+          const neededWidth = Math.max(1, Math.ceil(meta.bounds.x + meta.bounds.width))
+          const neededHeight = Math.max(1, Math.ceil(meta.bounds.y + meta.bounds.height))
+          if (neededWidth > 4096 || neededHeight > 4096) {
+            throw new Error('fixture content ' + neededWidth + 'x' + neededHeight + ' exceeds the 4096px fixture capture limit')
+          }
+          if (neededWidth > contentWidth || neededHeight > contentHeight) {
+            win.setContentSize(Math.max(contentWidth, neededWidth), Math.max(contentHeight, neededHeight))
+            meta = await read('window.__scryFixtureMeasure()')
+            const grownWidth = Math.ceil(meta.bounds.x + meta.bounds.width)
+            const grownHeight = Math.ceil(meta.bounds.y + meta.bounds.height)
+            if (grownWidth > 4096 || grownHeight > 4096) {
+              throw new Error('fixture content ' + grownWidth + 'x' + grownHeight + ' exceeds the 4096px fixture capture limit')
+            }
+          }
+          return meta
+        }
         const results = []
-        let currentShot = null
+        let currentFixture = null
         for (const shot of plan.shots) {
-          const shotKey = shot.fixtureId + '\u0000' + shot.theme
-          if (currentShot !== shotKey) {
+          if (currentFixture !== shot.fixtureId) {
             consoleErrors = []
-            currentShot = shotKey
+            currentFixture = shot.fixtureId
+            await session.defaultSession.clearStorageData().catch(() => {})
             await win.loadFile(html, { query: { fixture: shot.fixtureId, platform: plan.platform, theme: shot.theme } })
             await until('window.__scryFixtureState === "ready" || window.__scryFixtureState === "error"', shot.fixtureId)
             const state = await read('window.__scryFixtureState')
             if (state === 'error') throw new Error(shot.fixtureId + ': ' + await read('window.__scryFixtureError'))
+            await fitToFixture()
           }
           await read('window.__scryFixtureApplyTheme(' + JSON.stringify(shot.theme) + ')')
-          let meta = await read('window.__scryFixtureMeta')
-          const neededWidth = Math.max(1, Math.ceil(meta.bounds.x + meta.bounds.width) + 2)
-          const neededHeight = Math.max(1, Math.ceil(meta.bounds.y + meta.bounds.height) + 2)
-          if (neededWidth > 4096 || neededHeight > 4096) {
-            throw new Error(shot.fixtureId + ' content ' + neededWidth + 'x' + neededHeight + ' exceeds the 4096px fixture capture limit')
-          }
-          const [contentWidth, contentHeight] = win.getContentSize()
-          if (neededWidth > contentWidth || neededHeight > contentHeight) {
-            win.setContentSize(Math.max(contentWidth, neededWidth), Math.max(contentHeight, neededHeight))
-            meta = await read('window.__scryFixtureMeasure()')
-          }
+          const meta = await fitToFixture()
           const bounds = meta.bounds
           if (bounds.width <= 0 || bounds.height <= 0) throw new Error(shot.fixtureId + ' rendered an empty box')
           const image = await win.webContents.capturePage(bounds, { stayHidden: true, stayAwake: true })
-          fs.writeFileSync(shot.path, image.toPNG())
-          const size = image.getSize()
-          results.push({ fixtureId: shot.fixtureId, theme: shot.theme, path: shot.path, width: size.width, height: size.height })
           if (consoleErrors.length > 0) {
             throw new Error(shot.fixtureId + ' (' + shot.theme + ') console errors: ' + consoleErrors.join(' | '))
           }
+          if (image.isEmpty()) throw new Error(shot.fixtureId + ' (' + shot.theme + ') capturePage returned an empty image')
+          const size = image.getSize()
+          if (size.width <= 0 || size.height <= 0) throw new Error(shot.fixtureId + ' (' + shot.theme + ') captured an empty size')
+          const png = image.toPNG()
+          if (!png.length) throw new Error(shot.fixtureId + ' (' + shot.theme + ') produced an empty PNG')
+          fs.writeFileSync(shot.path, png)
+          results.push({ fixtureId: shot.fixtureId, theme: shot.theme, path: shot.path, width: size.width, height: size.height })
         }
         fs.writeFileSync(resultsPath, JSON.stringify(results))
         app.exit(0)
@@ -230,6 +247,8 @@ async function main() {
       const env = { PATH: process.env.PATH, TMPDIR: tmpdir(), HOME: join(temp, 'home') }
       if (process.env.DISPLAY) env.DISPLAY = process.env.DISPLAY
       if (process.env.WAYLAND_DISPLAY) env.WAYLAND_DISPLAY = process.env.WAYLAND_DISPLAY
+      if (process.env.XAUTHORITY) env.XAUTHORITY = process.env.XAUTHORITY
+      if (process.env.XDG_RUNTIME_DIR) env.XDG_RUNTIME_DIR = process.env.XDG_RUNTIME_DIR
       child = spawn(electron, [
         join(temp, 'main.cjs'),
         `--user-data-dir=${join(temp, 'userData')}`,
