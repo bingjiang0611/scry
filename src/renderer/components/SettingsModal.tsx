@@ -17,7 +17,7 @@ import { useRemoteCatalogs } from '../hooks/useRemoteCatalogs'
 import './archived-sessions.css'
 import type { AppTheme } from '../theme'
 import { ModalFrame, requestModalClose } from './ModalFrame'
-import { ArchivedChatsPanel } from './ArchivedChatsPanel'
+import { ArchivedChatsPanel, type ArchivedManagedConversation } from './ArchivedChatsPanel'
 import { BackgroundServiceSettings } from './BackgroundServiceSettings'
 
 export type SettingsTab = 'appearance' | 'archived' | 'service'
@@ -25,7 +25,7 @@ export type SettingsTab = 'appearance' | 'archived' | 'service'
 type ArchivedIndexState =
   | { status: 'loading' }
   | { status: 'unavailable' }
-  | { status: 'available'; projects: ProjectMeta[] }
+  | { status: 'available'; projects: ProjectMeta[]; conversations: ArchivedManagedConversation[] }
 
 export function SettingsModal({
   theme,
@@ -48,7 +48,23 @@ export function SettingsModal({
   const [archived, setArchived] = useState<ArchivedIndexState>({ status: 'loading' })
   const refreshArchived = useCallback(async (): Promise<void> => {
     try {
-      setArchived({ status: 'available', projects: await window.scry.listArchivedSessions() })
+      const projects = await window.scry.listArchivedSessions()
+      let conversations: ArchivedManagedConversation[] = []
+      try {
+        const localProjects = await window.scry.listProjects()
+        const seen = new Set<string>()
+        conversations = localProjects.flatMap((project) =>
+          (project.conversations ?? [])
+            .filter((conversation) => {
+              if (conversation.archivedAt === undefined || conversation.sideChat || seen.has(conversation.id)) return false
+              seen.add(conversation.id)
+              return true
+            })
+            .map((conversation) => ({ conversation, projectName: project.name, cwd: project.cwd })))
+      } catch {
+        // Legacy archived sessions remain usable when the project catalog cannot be read.
+      }
+      setArchived({ status: 'available', projects, conversations })
     } catch {
       setArchived({ status: 'unavailable' })
     }
@@ -68,6 +84,7 @@ export function SettingsModal({
   const archivedCount = archived.status !== 'available' || hostsIndex !== 'ready' || uncheckedHosts.length
     ? undefined
     : archived.projects.reduce((sum, project) => sum + project.sessions.length, 0)
+      + archived.conversations.length
       + remoteArchived.reduce((sum, group) => sum + group.sessions.length, 0)
   return (
     <ModalFrame labelledBy={titleId} initialFocusRef={initialTabRef} className="settings-modal" onClose={onClose}>
@@ -106,6 +123,7 @@ export function SettingsModal({
             <div className="arch-sections">
               <ArchivedChatsPanel
                 projects={archived.status === 'available' ? archived.projects : null}
+                conversations={archived.status === 'available' ? archived.conversations : []}
                 loading={archived.status === 'loading'}
                 onRefresh={refreshArchived}
                 onSessionsChanged={onSessionsChanged}
