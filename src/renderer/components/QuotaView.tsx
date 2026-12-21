@@ -113,9 +113,9 @@ export function QuotaGroups({ quotas, now, compact = false }: { quotas: AgentQuo
 }
 
 export function QuotaContent({ title, compact = false, footer }: { title: ReactNode; compact?: boolean; footer?: ReactNode }) {
-  const { snapshot, status, now, refresh } = useAgentQuotas()
+  const { snapshot, status, now, failed, refresh } = useAgentQuotas()
   const loading = status === 'idle' || status === 'loading'
-  const checkedAt = snapshot ? clock.format(snapshot.checkedAt) : undefined
+  const checkedAt = snapshot?.checkedAt !== undefined ? clock.format(snapshot.checkedAt) : undefined
   const metadata = loading ? checkedAt ? copy.refreshingSnapshot(checkedAt) : compact ? copy.loading : copy.refreshing
     : checkedAt ? copy.checked(checkedAt) : undefined
   return <>
@@ -128,6 +128,7 @@ export function QuotaContent({ title, compact = false, footer }: { title: ReactN
     </div>
     <div className="quota-body">
       {status === 'failed' && <Notice tone="bad" size="sm" role="alert">{snapshot ? copy.failedWithSnapshot : copy.failed}</Notice>}
+      {status === 'ready' && failed > 0 && <Notice tone="bad" size="sm" role="alert">{copy.partialFailed}</Notice>}
       {snapshot ? <QuotaGroups quotas={snapshot.quotas} now={now} compact={compact} />
         : loading && <DelayedSkeletonRows rows={compact ? 3 : 6} label={copy.loading} loading />}
     </div>
