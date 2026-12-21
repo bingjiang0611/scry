@@ -80,7 +80,7 @@ function QuotaGroup({ quota, now, open, onToggle, onHeaderFocus, onHeaderBlur }:
         onFocus={event => onHeaderFocus(event.currentTarget)}
         onBlur={event => onHeaderBlur(event.currentTarget)}>
         <ProviderGlyph provider={quota.providerId} />
-        <strong>{quota.providerId === 'pi' ? copy.piLocal : name}</strong>
+        <strong>{name}</strong>
         {quota.plan && <span className="quota-plan" title={quota.plan}>{quota.plan}</span>}
         <time className="quota-source" title={copy.observed(quota.source, stamp.format(quota.observedAt))}>
           {stamp.format(quota.observedAt)}
@@ -112,7 +112,7 @@ function UnavailableGroups({ quotas, defaultOpen, onSummaryFocus, onSummaryBlur 
       onBlur={event => onSummaryBlur(event.currentTarget)}>{copy.unavailableAgents(quotas.length)}</summary>
     {quotas.map(quota => <div className="quota-reason" key={quota.providerId}>
       <ProviderGlyph provider={quota.providerId} />
-      <span><strong>{quota.providerId === 'pi' ? copy.piLocal : PROVIDER_LABELS[quota.providerId]}</strong> · {quota.reason}</span>
+      <span><strong>{PROVIDER_LABELS[quota.providerId]}</strong> · {quota.reason}</span>
     </div>)}
   </details>
 }

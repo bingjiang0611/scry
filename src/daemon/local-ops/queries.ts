@@ -4,7 +4,7 @@ import type { DaemonLocalOpGroup } from './deps'
 import { createQuotaQuery } from '../../main/quota/query'
 import { backgroundWorkByRun } from '../../shared/background-work'
 
-export const queryLocalOps: DaemonLocalOpGroup = ({ catalog, workspace, providers, session, runs, userDataDir, pi }) => ({
+export const queryLocalOps: DaemonLocalOpGroup = ({ catalog, workspace, providers, session, runs, userDataDir }) => ({
   'agent:activeBackgroundWork': async () => {
     const facet = providers.providerRegistry.get('pi').backgroundSession
     if (!facet?.active) return []
@@ -35,7 +35,6 @@ export const queryLocalOps: DaemonLocalOpGroup = ({ catalog, workspace, provider
   'agent:quotas': createQuotaQuery({
     smoke: providers.smokeProviderEnabled,
     disabled: id => providers.providerRegistry.isDisabled(id),
-    listPiProfiles: pi.listPiProfiles,
     withProviderOperation: session.withProviderOperation
   }),
   ...usageChannelHandlers({ userDataDir: () => userDataDir }),
