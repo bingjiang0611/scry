@@ -84,7 +84,12 @@ async function main() {
       envDir: temp,
       logLevel: 'error',
       esbuild: { jsx: 'automatic' },
-      resolve: { alias: { '@shared': join(root, 'src/shared') } },
+      resolve: {
+        alias: [
+          { find: '@shared', replacement: join(root, 'src/shared') },
+          { find: /^@pierre\/diffs(\/.*)?$/, replacement: join(root, 'scripts/fixtures/pierre-diffs-stub.tsx') }
+        ]
+      },
       define: { 'process.env.NODE_ENV': '"production"' },
       build: {
         outDir: temp,
