@@ -45,6 +45,16 @@ describe('fixture discovery', () => {
     ])
   })
 
+  it('accepts typed fixture exports', () => {
+    const root = fixtureRoot({
+      'src/renderer/components/Typed.fixture.tsx': [
+        "export const variants: RendererFixture = defineFixture({ render: () => null })",
+        "export const inline: { render: () => null } = defineFixture({ render: () => null })"
+      ].join('\n')
+    })
+    expect(discoverFixtures(root).map((fixture) => fixture.id)).toEqual(['Typed:inline', 'Typed:variants'])
+  })
+
   it('fails loudly when a fixture file exports nothing', () => {
     const root = fixtureRoot({ 'src/renderer/components/Empty.fixture.tsx': 'export const nothing = 1\n' })
     expect(() => discoverFixtures(root)).toThrow('exports no defineFixture')

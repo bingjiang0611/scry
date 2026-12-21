@@ -70,7 +70,7 @@ export function discoverFixtures(repoRoot) {
       const base = relativePath.slice(0, -FIXTURE_SUFFIX.length)
       const source = readFileSync(file, 'utf8')
       const exports = Array.from(
-        source.matchAll(/^\s*export\s+const\s+([A-Za-z_$][\w$]*)\s*=\s*defineFixture\s*\(/gm),
+        source.matchAll(/^\s*export\s+const\s+([A-Za-z_$][\w$]*)\s*(?::[^\n]+)?=\s*defineFixture\s*\(/gm),
         (match) => match[1]
       )
       if (exports.length === 0) throw new Error(`${relativePath} exports no defineFixture(...) const`)

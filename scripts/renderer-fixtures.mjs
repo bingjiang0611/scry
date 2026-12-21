@@ -75,7 +75,7 @@ async function main() {
         path: join(outDir, outputFileName(fixture.id, theme))
       }))
     )
-    const uniquePaths = new Set(shots.map((shot) => shot.path))
+    const uniquePaths = new Set(shots.map((shot) => shot.path.normalize('NFC').toLowerCase()))
     if (uniquePaths.size !== shots.length) throw new Error('Fixture screenshots would overwrite each other; check fixture ids')
 
     await build({
@@ -169,9 +169,12 @@ async function main() {
           const deadline = Date.now() + 60000
           while (Date.now() < deadline) {
             if (await read(expression)) return
+            if (consoleErrors.length > 0) {
+              throw new Error(label + ' console errors while booting: ' + consoleErrors.join(' | '))
+            }
             await wait(16)
           }
-          throw new Error('Timed out waiting for ' + label)
+          throw new Error('Timed out waiting for ' + label + (consoleErrors.length ? ': ' + consoleErrors.join(' | ') : ''))
         }
         const results = []
         let currentShot = null
@@ -186,15 +189,15 @@ async function main() {
             if (state === 'error') throw new Error(shot.fixtureId + ': ' + await read('window.__scryFixtureError'))
           }
           await read('window.__scryFixtureApplyTheme(' + JSON.stringify(shot.theme) + ')')
-          const meta = await read('window.__scryFixtureMeta')
+          let meta = await read('window.__scryFixtureMeta')
           const neededWidth = Math.max(1, Math.ceil(meta.bounds.x + meta.bounds.width) + 2)
           const neededHeight = Math.max(1, Math.ceil(meta.bounds.y + meta.bounds.height) + 2)
           const [contentWidth, contentHeight] = win.getContentSize()
           if (neededWidth > contentWidth || neededHeight > contentHeight) {
             win.setContentSize(Math.min(4096, Math.max(contentWidth, neededWidth)), Math.min(4096, Math.max(contentHeight, neededHeight)))
-            await read('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+            meta = await read('window.__scryFixtureMeasure()')
           }
-          const bounds = await read('window.__scryFixtureMeta.bounds')
+          const bounds = meta.bounds
           if (bounds.width <= 0 || bounds.height <= 0) throw new Error(shot.fixtureId + ' rendered an empty box')
           const image = await win.webContents.capturePage(bounds, { stayHidden: true, stayAwake: true })
           fs.writeFileSync(shot.path, image.toPNG())

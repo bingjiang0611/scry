@@ -15,6 +15,7 @@ type FixtureGlobal = {
     bounds: { x: number; y: number; width: number; height: number }
   }
   __scryFixtureApplyTheme?: (theme: AppTheme) => Promise<void>
+  __scryFixtureMeasure?: () => Promise<NonNullable<FixtureGlobal['__scryFixtureMeta']>>
 }
 
 const fixtureGlobal = window as typeof window & FixtureGlobal
@@ -48,7 +49,7 @@ function hostPlatform(): FixturePlatform {
   return 'other'
 }
 
-async function boundsOf(element: HTMLElement): Promise<FixtureGlobal['__scryFixtureMeta']> {
+async function boundsOf(element: HTMLElement): Promise<NonNullable<FixtureGlobal['__scryFixtureMeta']>> {
   const rect = element.getBoundingClientRect()
   return {
     width: element.offsetWidth,
@@ -74,6 +75,13 @@ export function startFixtureRuntime(registry: FixtureRegistry): void {
     applyTheme(theme, document.documentElement)
     await settle()
     if (rootElement) fixtureGlobal.__scryFixtureMeta = await boundsOf(rootElement)
+  }
+  fixtureGlobal.__scryFixtureMeasure = async () => {
+    if (!rootElement) throw new Error('Fixture root element is missing.')
+    await settle()
+    const meta = await boundsOf(rootElement)
+    fixtureGlobal.__scryFixtureMeta = meta
+    return meta
   }
 
   const boot = async (): Promise<void> => {
