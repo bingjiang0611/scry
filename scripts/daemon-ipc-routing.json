@@ -452,9 +452,19 @@
       "why": "剪贴板"
     },
     {
+      "channel": "app:openFilesAndFoldersSettings",
+      "route": "main",
+      "why": "打开本机 macOS 文件与文件夹权限设置"
+    },
+    {
       "channel": "app:performanceDiagnosticsEnabled",
       "route": "main",
       "why": "本机性能开关"
+    },
+    {
+      "channel": "app:qoderAuthAccess",
+      "route": "main",
+      "why": "探测本机 Qoder 授权目录权限"
     },
     {
       "channel": "app:rendererRestart",
@@ -519,6 +529,14 @@
       "op": "conversation",
       "method": "list",
       "path": "navigation"
+    },
+    {
+      "channel": "conversation:listArchived",
+      "route": "new-op",
+      "op": "conversation",
+      "method": "listArchived",
+      "path": "navigation",
+      "why": "归档会话列表在 daemon 账本"
     },
     {
       "channel": "conversation:listSideChats",
