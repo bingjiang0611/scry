@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -19,7 +20,7 @@ import {
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
 function usage() {
-  return `Usage: node scripts/renderer-fixtures.mjs [fixture-id|glob ...] [options]
+  return `Usage: node scripts/renderer-fixtures.mjs [fixture-id ...] [options]
        node scripts/renderer-fixtures.mjs --list [--filter text]
 
 Options:
@@ -32,7 +33,8 @@ Options:
 
 Fixture files live next to components as *.fixture.tsx and export
 \`export const name = defineFixture({ render: () => <Component /> })\`.
-The id is <path under src/renderer/components without .fixture.tsx>:<name>.`
+The id is <path under src/renderer/components without .fixture.tsx>:<name>.
+Selectors may use * as a wildcard.`
 }
 
 async function main() {
@@ -65,6 +67,7 @@ async function main() {
     entryDir = await mkdtemp(join(root, '.cache', 'renderer-fixtures-'))
     const entryPath = join(entryDir, 'entry.tsx')
     await writeFile(entryPath, fixtureEntrySource(selected))
+    const resultsPath = join(temp, 'results.json')
     const outDir = resolve(root, options.out)
     await mkdir(outDir, { recursive: true })
     const themes = themesFor(options.theme)
@@ -133,6 +136,7 @@ async function main() {
       const enforceHiddenWindows = require(${JSON.stringify(join(root, 'scripts/hidden-electron-windows.cjs'))})
       const plan = ${JSON.stringify(plan)}
       const html = path.join(__dirname, 'index.html')
+      const resultsPath = ${JSON.stringify(resultsPath)}
 
       if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
       enforceHiddenWindows(app)
@@ -165,8 +169,7 @@ async function main() {
           }
         })
         win.webContents.on('render-process-gone', (_event, details) => {
-          console.error('Scry fixtures: renderer exited: ' + JSON.stringify(details))
-          app.exit(1)
+          process.stderr.write('Scry fixtures: renderer exited: ' + JSON.stringify(details) + '\\n', () => app.exit(1))
         })
 
         const read = (expression) => win.webContents.executeJavaScript(expression)
@@ -197,25 +200,28 @@ async function main() {
           let meta = await read('window.__scryFixtureMeta')
           const neededWidth = Math.max(1, Math.ceil(meta.bounds.x + meta.bounds.width) + 2)
           const neededHeight = Math.max(1, Math.ceil(meta.bounds.y + meta.bounds.height) + 2)
+          if (neededWidth > 4096 || neededHeight > 4096) {
+            throw new Error(shot.fixtureId + ' content ' + neededWidth + 'x' + neededHeight + ' exceeds the 4096px fixture capture limit')
+          }
           const [contentWidth, contentHeight] = win.getContentSize()
           if (neededWidth > contentWidth || neededHeight > contentHeight) {
-            win.setContentSize(Math.min(4096, Math.max(contentWidth, neededWidth)), Math.min(4096, Math.max(contentHeight, neededHeight)))
+            win.setContentSize(Math.max(contentWidth, neededWidth), Math.max(contentHeight, neededHeight))
             meta = await read('window.__scryFixtureMeasure()')
           }
           const bounds = meta.bounds
           if (bounds.width <= 0 || bounds.height <= 0) throw new Error(shot.fixtureId + ' rendered an empty box')
           const image = await win.webContents.capturePage(bounds, { stayHidden: true, stayAwake: true })
           fs.writeFileSync(shot.path, image.toPNG())
-          results.push({ fixtureId: shot.fixtureId, theme: shot.theme, path: shot.path, width: bounds.width, height: bounds.height })
+          const size = image.getSize()
+          results.push({ fixtureId: shot.fixtureId, theme: shot.theme, path: shot.path, width: size.width, height: size.height })
           if (consoleErrors.length > 0) {
             throw new Error(shot.fixtureId + ' (' + shot.theme + ') console errors: ' + consoleErrors.join(' | '))
           }
         }
-        console.log('SCRY_FIXTURE_RESULTS=' + JSON.stringify(results))
+        fs.writeFileSync(resultsPath, JSON.stringify(results))
         app.exit(0)
       }).catch((error) => {
-        console.error('[scry-fixture] ' + (error && error.stack ? error.stack : String(error)))
-        app.exit(1)
+        process.stderr.write('[scry-fixture] ' + (error && error.stack ? error.stack : String(error)) + '\\n', () => app.exit(1))
       })
     `)
 
@@ -243,15 +249,14 @@ async function main() {
       child.once('close', (code, signal) => {
         clearTimeout(timer)
         if (timeoutCleanup) return
-        const match = combined.match(/^SCRY_FIXTURE_RESULTS=(.+)$/m)
-        if (code !== 0 || !match) {
+        if (code !== 0) {
           reject(new Error(`Fixture run failed (${code ?? signal}):\n${combined.slice(-8000)}`))
           return
         }
         try {
-          resolvePromise(JSON.parse(match[1]))
+          resolvePromise(JSON.parse(readFileSync(resultsPath, 'utf8')))
         } catch (error) {
-          reject(new Error(`Invalid fixture result: ${error instanceof Error ? error.message : String(error)}`))
+          reject(new Error(`Invalid fixture result: ${error instanceof Error ? error.message : String(error)}\n${combined.slice(-8000)}`))
         }
       })
     })

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
+import ts from 'typescript'
 
 export const FIXTURE_SUFFIX = '.fixture.tsx'
 export const FIXTURE_ROOTS = ['src/renderer/components']
@@ -69,10 +70,15 @@ export function discoverFixtures(repoRoot) {
       const relativePath = relative(directory, file).split(sep).join('/')
       const base = relativePath.slice(0, -FIXTURE_SUFFIX.length)
       const source = readFileSync(file, 'utf8')
-      const exports = Array.from(
-        source.matchAll(/^\s*export\s+const\s+([A-Za-z_$][\w$]*)\s*(?::[^\n]+)?=\s*defineFixture\s*\(/gm),
-        (match) => match[1]
-      )
+      const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+      const exports = []
+      for (const statement of sourceFile.statements) {
+        if (!ts.isVariableStatement(statement) || !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue
+        for (const declaration of statement.declarationList.declarations) {
+          if (!ts.isIdentifier(declaration.name) || !declaration.initializer || !ts.isCallExpression(declaration.initializer)) continue
+          if (ts.isIdentifier(declaration.initializer.expression) && declaration.initializer.expression.text === 'defineFixture') exports.push(declaration.name.text)
+        }
+      }
       if (exports.length === 0) throw new Error(`${relativePath} exports no defineFixture(...) const`)
       for (const exportName of exports) {
         const id = `${base}:${exportName}`
@@ -120,8 +126,11 @@ export function fixtureEntrySource(fixtures) {
   const registry = fixtures.map((fixture, index) =>
     `${JSON.stringify(fixture.id)}: { module: fixture${index}, exportName: ${JSON.stringify(fixture.exportName)} }`
   )
-  // Keep these stylesheet imports in sync with src/renderer/main.tsx.
+  // Keep these stylesheet imports in sync with src/renderer/main.tsx; component
+  // stylesheets imported by fixtures must load before the global stylesheets.
   return [
+    `import { startFixtureRuntime } from '/src/renderer/fixture-runtime.tsx'`,
+    ...imports,
     `import '/src/renderer/styles.css'`,
     `import '/src/renderer/motion.css'`,
     `import '/src/renderer/analytics-page.css'`,
@@ -129,8 +138,6 @@ export function fixtureEntrySource(fixtures) {
     `import '/src/renderer/session-evidence.css'`,
     `import '/src/renderer/codex-alignment.css'`,
     `import '/src/renderer/styles-streaming.css'`,
-    `import { startFixtureRuntime } from '/src/renderer/fixture-runtime.tsx'`,
-    ...imports,
     `startFixtureRuntime({ ${registry.join(', ')} })`
   ].join('\n')
 }

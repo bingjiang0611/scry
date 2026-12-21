@@ -49,10 +49,19 @@ describe('fixture discovery', () => {
     const root = fixtureRoot({
       'src/renderer/components/Typed.fixture.tsx': [
         "export const variants: RendererFixture = defineFixture({ render: () => null })",
-        "export const inline: { render: () => null } = defineFixture({ render: () => null })"
+        "export const inline: { render: () => null } = defineFixture({ render: () => null })",
+        "export const multiline: {\n  render: () => null\n} = defineFixture({ render: () => null })",
+        'export const metadata = 1',
+        'const hidden = defineFixture({ render: () => null })',
+        'export const card = defineFixture({ render: () => null })'
       ].join('\n')
     })
-    expect(discoverFixtures(root).map((fixture) => fixture.id)).toEqual(['Typed:inline', 'Typed:variants'])
+    expect(discoverFixtures(root).map((fixture) => fixture.id)).toEqual(['Typed:card', 'Typed:inline', 'Typed:multiline', 'Typed:variants'])
+  })
+
+  it('imports fixture modules before global stylesheets', () => {
+    const source = fixtureEntrySource([{ id: 'Notice:tones', exportName: 'tones', importPath: '/src/renderer/components/Notice.fixture.tsx' }])
+    expect(source.indexOf("import * as fixture0")).toBeLessThan(source.indexOf("import '/src/renderer/styles.css'"))
   })
 
   it('fails loudly when a fixture file exports nothing', () => {
