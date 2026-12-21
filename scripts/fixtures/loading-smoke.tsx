@@ -5,7 +5,7 @@ import { useIntegrations } from '../../src/renderer/hooks/useIntegrations'
 import { invalidateCache, page } from './session-cache-smoke'
 import { LocationPicker } from '../../src/renderer/components/LocationPicker'
 import { RemoteDirectoryPicker } from '../../src/renderer/components/RemoteDirectoryPicker'
-import { forgetRemoteCatalog } from '../../src/renderer/hooks/useRemoteCatalogs'
+import { forgetRemoteCatalog } from '../../src/renderer/remote-catalog-store'
 import { refreshDesktopConnections } from '../../src/renderer/hooks/useDesktopConnections'
 import type { DesktopDirectoryPage, DesktopRemoteCatalog, DesktopRemoteConnection } from '../../src/shared/desktop-remote'
 

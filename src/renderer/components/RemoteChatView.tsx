@@ -16,7 +16,7 @@ import { clipboardAttachmentToDraft, fileToDraftAttachment, type ComposerDraftAt
 import { TERMINAL_EMPTY_COPY } from '../constants/copy'
 import { QUEUE_COPY } from '../constants/queue-copy'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
-import { refreshRemoteCatalog } from '../hooks/useRemoteCatalogs'
+import { refreshRemoteCatalog } from '../remote-catalog-store'
 import { useRemoteHostQueue } from '../hooks/useRemoteHostQueue'
 import { ChatView } from './ChatView'
 import { defaultOption, desktopProviderKey, RemoteFiles } from './DesktopRemote'
