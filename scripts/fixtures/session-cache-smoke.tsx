@@ -26,13 +26,14 @@ let forks = 0
 let traceAcknowledgements = 0
 let traceRecoveries = 0
 let recoveryReads = 0
+let healthEvents = 0
 let bufferNextSelection = false
 const traceListeners = new Set<(events: TraceEvent[], receipt?: TraceBatchReceipt) => void>()
 const healthListeners = new Set<(health: TraceBacklogState) => void>()
 const focusListeners = new Set<(run: ActiveRun) => void>()
 const status = document.createElement('output')
 status.id = 'cache-state'
-const update = () => { status.textContent = JSON.stringify({ reads, starts, forks, traceAcknowledgements, traceRecoveries, recoveryReads, pending: pending.map(item => item.sessionId) }) }
+const update = () => { status.textContent = JSON.stringify({ reads, starts, forks, traceAcknowledgements, traceRecoveries, recoveryReads, healthEvents, pending: pending.map(item => item.sessionId) }) }
 const noopSubscribe = () => () => {}
 const agent = { id: 'claude', name: 'Claude Code', path: '/fixture/claude', bin: 'claude', health: { state: 'ready' } }
 export function page(sessionId: string): SessionHistoryPage {
@@ -117,6 +118,7 @@ for (const [id, action] of Object.entries({
     })), { generation: 1, batchId: 1, bytes: 100 })); update()
   },
   'emit-degraded-health': () => {
+    healthEvents++
     healthListeners.forEach(listener => listener({ degraded: true, skippedEvents: 12, bufferedEvents: 0,
       bufferedBytes: 0, inFlightBytes: 0, resyncRequired: true })); update()
   },
