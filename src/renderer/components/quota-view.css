@@ -88,21 +88,6 @@
   border-top: 1px solid var(--border3);
 }
 
-.quota-unavailable {
-  color: var(--dim);
-  margin-top: var(--space-3);
-  font-size: var(--text-sm);
-}
-
-.quota-unavailable summary {
-  cursor: pointer;
-  padding: var(--space-2);
-  border-radius: var(--r-xs);
-}
-
-.quota-unavailable summary:hover { background: var(--surface-hover); }
-.quota-unavailable .quota-reason { padding: var(--space-1) var(--space-2); }
-
 .quota-group {
   margin-top: var(--space-3);
   border: 1px solid var(--border);

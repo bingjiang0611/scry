@@ -2,7 +2,6 @@ export const QUOTA_COPY = {
   nav: '额度',
   local: '本机',
   details: '查看额度详情',
-  unavailableAgents: (count: number) => `不可用的 Agent（${count}）`,
   title: 'Agent 额度',
   loading: '正在读取额度…',
   refreshing: '正在刷新…',
