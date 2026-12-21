@@ -50,7 +50,7 @@ export async function handleRunFailure(err: unknown, ctx: RunFailureContext): Pr
     ? { category: terminalReason, hint: runTerminationHint(terminalReason) }
     : runtimeErr
       ? { category: runtimeErr.brief.stage, hint: runtimeErr.brief.nextAction }
-      : classifyError(message, providerId)
+      : classifyError(message, providerId, cwd)
   const { category, hint } = classified
   const usageLimit = 'usageLimit' in classified ? classified.usageLimit : undefined
   let providerTurnId: string | undefined

@@ -3,6 +3,16 @@ import { dirname } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { prepareOrchestrationInjection } from './orchestration-injection'
 
+const qoderAuth = vi.hoisted(() => ({
+  current: { status: 'ok', canOpenSystemSettings: false, credentialPath: '/home/test/.qoder/.auth/user' } as {
+    status: string; canOpenSystemSettings: boolean; credentialPath: string
+  }
+}))
+vi.mock('./qoder-auth-access', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./qoder-auth-access')>()
+  return { ...actual, probeQoderAuthAccess: () => qoderAuth.current }
+})
+
 const sdk = vi.hoisted(() => ({
   query: vi.fn(),
   startDaemon: vi.fn(),
@@ -66,6 +76,7 @@ const runInput = (runId: string, prompt: string) => ({
 
 describe('Qoder kept session in the run path', () => {
   beforeEach(() => {
+    qoderAuth.current = { status: 'ok', canOpenSystemSettings: false, credentialPath: '/home/test/.qoder/.auth/user' }
     sdk.query.mockReset()
     sdk.getSessionMessages.mockReset().mockResolvedValue([])
     daemons.length = 0
@@ -74,6 +85,15 @@ describe('Qoder kept session in the run path', () => {
       daemons.push(daemon)
       return daemon
     })
+  })
+
+  it('fails before starting a CLI when macOS blocks the saved Qoder login', async () => {
+    qoderAuth.current = { status: 'denied', canOpenSystemSettings: true, credentialPath: '/home/test/.qoder/.auth/user' }
+    const adapter = createQoderAdapter('/home/test')
+    const handle = adapter.run(runInput('run-denied', 'hello'))
+    await expect(handle.promise).rejects.toThrow('文件与文件夹')
+    expect(sdk.query).not.toHaveBeenCalled()
+    expect(sdk.startDaemon).not.toHaveBeenCalled()
   })
 
   it('R3: two new conversations in one workspace never share a CLI process', async () => {
