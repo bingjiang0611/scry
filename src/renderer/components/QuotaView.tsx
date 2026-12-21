@@ -148,6 +148,8 @@ export function QuotaContent({ title, compact = false, footer }: { title: ReactN
   const checkedAt = snapshot?.checkedAt !== undefined ? clock.format(snapshot.checkedAt) : undefined
   const metadata = loading ? checkedAt ? copy.refreshingSnapshot(checkedAt) : compact ? copy.loading : copy.refreshing
     : checkedAt ? copy.checked(checkedAt) : undefined
+  const hasDisplayableQuota = snapshot?.quotas.some(quota => quota.status !== 'unavailable') ?? false
+  const showGroups = snapshot !== undefined && (hasDisplayableQuota || !loading)
   return <>
     <div className="quota-header">
       {title}
@@ -159,7 +161,7 @@ export function QuotaContent({ title, compact = false, footer }: { title: ReactN
     <div className="quota-body">
       {status === 'failed' && <Notice tone="bad" size="sm" role="alert">{snapshot ? copy.failedWithSnapshot : copy.failed}</Notice>}
       {status === 'ready' && failed > 0 && <Notice tone="bad" size="sm" role="alert">{copy.partialFailed}</Notice>}
-      {snapshot ? <QuotaGroups quotas={snapshot.quotas} now={now} />
+      {showGroups ? <QuotaGroups quotas={snapshot.quotas} now={now} />
         : loading && <DelayedSkeletonRows rows={compact ? 3 : 6} label={copy.loading} loading />}
     </div>
     {footer}
