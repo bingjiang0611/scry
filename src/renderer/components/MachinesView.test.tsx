@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { HostMetricsSnapshot } from '@shared/host-metrics'
 import type { DesktopRemoteCatalog, DesktopRemoteConnection } from '@shared/desktop-remote'
 import { refreshDesktopConnections } from '../hooks/useDesktopConnections'
-import { resetMachines, refreshLocalMetrics, refreshTargetMetrics } from '../hooks/useMachines'
+import { resetMachines, refreshLocalMetrics, refreshTargetMetrics } from '../machines-store'
 import { MachinesView } from './MachinesView'
 import { MACHINES_COPY as copy } from '../constants/machines-copy'
 

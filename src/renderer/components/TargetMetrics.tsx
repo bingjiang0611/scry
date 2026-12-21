@@ -2,7 +2,8 @@
 import type { DesktopRemoteConnection } from '@shared/desktop-remote'
 import { MACHINES_COPY as copy } from '../constants/machines-copy'
 import { formatSampleAge, targetNotice, type TargetNotice, type TargetNoticeKind } from '../machines-view-model'
-import { latestSnapshot, refreshTargetMetrics, useMachines, useSampleAge } from '../hooks/useMachines'
+import { latestSnapshot, refreshTargetMetrics } from '../machines-store'
+import { useMachines, useSampleAge } from '../hooks/useMachines'
 import { MachineMeters, ScryUsageLine } from './MachineMeters'
 import { Button } from './primitives/Button'
 
