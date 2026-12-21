@@ -18,6 +18,8 @@ export interface DaemonSupervisorOptions {
   launchFailure?: () => Promise<string | undefined>
   launchInProgress?: () => Promise<boolean>
   readyTimeoutMs?: number
+  /** Upper bound on the readiness wait while the launch still shows live progress. */
+  launchInProgressMaxMs?: number
   pollMs?: number
   sleep?: (ms: number) => Promise<void>
   now?: () => number
@@ -33,6 +35,7 @@ export type DaemonSupervisorResult =
   | { status: 'unavailable'; reason: string }
 
 export const DAEMON_READY_TIMEOUT_MS = 10_000
+export const DAEMON_LAUNCH_IN_PROGRESS_MAX_MS = 60_000
 const READY_POLL_MS = 250
 
 export async function ensureDaemon(options: DaemonSupervisorOptions): Promise<DaemonSupervisorResult> {
@@ -46,17 +49,18 @@ export async function ensureDaemon(options: DaemonSupervisorOptions): Promise<Da
   const pollMs = options.pollMs ?? READY_POLL_MS
   const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
   const now = options.now ?? Date.now
-  let deadline = now() + timeoutMs
-  let extended = false
+  const startedWaitingAt = now()
+  const maxDeadline = startedWaitingAt + Math.max(timeoutMs, options.launchInProgressMaxMs ?? DAEMON_LAUNCH_IN_PROGRESS_MAX_MS)
+  let deadline = startedWaitingAt + timeoutMs
   // A launch that reports 'already-running' raced another starter; either way the
   // daemon itself is the one that answers, so the probe decides, not the report.
   while (true) {
     // A verified job or lock holder can still be recovering stores before local.sock
-    // opens. Give it one more window, but only a successful probe proves readiness.
+    // opens (a cold boot can take tens of seconds). Keep polling while that evidence
+    // lasts, up to the hard bound; only a successful probe proves readiness.
     if (now() >= deadline) {
-      if (extended || !await options.launchInProgress?.()) break
-      extended = true
-      deadline = now() + timeoutMs
+      if (now() >= maxDeadline || !await options.launchInProgress?.()) break
+      deadline = Math.min(now() + timeoutMs, maxDeadline)
     }
     const probed = await probeQuietly(options.probe)
     if (probed !== undefined) {
