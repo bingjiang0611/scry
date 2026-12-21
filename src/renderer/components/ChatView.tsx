@@ -192,7 +192,7 @@ export function ChatView(props: ChatViewProps) {
           )}
         </div>
       </WorkspaceFileLinkProvider>
-      <Composer {...props} attentionItems={qoderAuthItem ? [...(props.attentionItems ?? []), qoderAuthItem] : props.attentionItems} pendingQuestions={pendingQuestions} centeredNewSession={isCenteredNewSession} />
+      <Composer {...props} attentionItems={qoderAuthItem ? [...(props.attentionItems ?? []), qoderAuthItem] : props.attentionItems} centeredNewSession={isCenteredNewSession} />
     </>
   )
 }

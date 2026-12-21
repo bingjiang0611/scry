@@ -1,7 +1,6 @@
 import { COMPOSER_BLOCKED_COPY, RUN_STOP_COPY } from '../../constants/copy'
 import { COMPOSER_ATTENTION_COPY } from '../../constants/composer-attention-copy'
 import type { runStopStatus } from '../../run-stop-status'
-import type { backgroundWorkStatus } from '../../background-work-status'
 
 export type ComposerAttentionTone = 'bad' | 'warn' | 'info'
 export type ComposerAttentionPriority = 1 | 2 | 3 | 4
@@ -54,8 +53,6 @@ export interface BuildComposerAttentionInput {
   busy?: boolean
   workspaceSetupActive?: boolean
   stopStatus?: ReturnType<typeof runStopStatus>
-  backgroundStatus?: ReturnType<typeof backgroundWorkStatus>
-  pendingQuestionCount?: number
   onStop?: () => void
   extraItems?: readonly ComposerAttentionItem[]
 }
@@ -77,8 +74,6 @@ export function buildComposerAttentionItems(input: BuildComposerAttentionInput):
     busy = false,
     workspaceSetupActive = false,
     stopStatus,
-    backgroundStatus,
-    pendingQuestionCount = 0,
     onStop,
     extraItems = []
   } = input
@@ -115,29 +110,6 @@ export function buildComposerAttentionItems(input: BuildComposerAttentionInput):
             disabled: stopStatus.providerSettled,
             className: 'stop run-status-stop',
             dataAttributes: { 'aria-busy': stopStatus.label === RUN_STOP_COPY.requesting.label ? 'true' : undefined }
-          }
-        : undefined
-    })
-  } else if (busy && !workspaceSetupActive && pendingQuestionCount > 0 && backgroundStatus) {
-    pushUnique({
-      key: 'run-pending-questions',
-      tone: 'warn',
-      priority: 2,
-      highRisk: true,
-      role: 'status',
-      title: backgroundStatus.label,
-      detail: backgroundStatus.hint,
-      className: 'run-status',
-      dataAttributes: {
-        'data-stop-tone': stopStatus?.tone ?? 'running',
-        'data-background-waiting': backgroundStatus.waiting ? 'true' : undefined
-      },
-      action: onStop
-        ? {
-            label: COMPOSER_ATTENTION_COPY.stopRun,
-            onClick: onStop,
-            disabled: stopStatus?.providerSettled,
-            className: 'stop run-status-stop'
           }
         : undefined
     })
