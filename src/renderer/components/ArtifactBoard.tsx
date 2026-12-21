@@ -76,7 +76,7 @@ export function ArtifactBoard({ conversationId, item, image, onReference }: Prop
         if (value === 'live' && index === -1) setIndex(0)
         setMode(value)
       }} />}
-      {!image && <select aria-label={item.kind === 'design' ? copy.frame : copy.size}
+      {!image && (!live || item.kind !== 'markdown') && <select aria-label={item.kind === 'design' ? copy.frame : copy.size}
         value={index} onChange={event => { setIndex(Number(event.target.value)); setZoom(undefined) }}>
         {!live && item.kind === 'design' && frames.length > 1 && <option value={-1}>{copy.allFrames}</option>}
         {frames.map((frame, i) => <option key={i} value={i}>{frame.title}{(!live || item.kind === 'html') && ` · ${frame.width}×${frame.height}`}</option>)}
