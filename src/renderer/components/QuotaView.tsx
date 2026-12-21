@@ -35,33 +35,41 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
   const { label, resetAt, remainingPercent, remaining, total, unit } = entry
   if (resetAt != null && resetAt <= now) {
     return <div className="quota-row is-expired">
-      <span>{label}</span><span title={stamp.format(resetAt)}>{copy.expired}</span><span>{copy.stale}</span>
+      <div className="quota-row-head">
+        <span className="quota-label">{label}</span>
+        <span className="quota-reset" title={stamp.format(resetAt)}>{copy.expired}</span>
+      </div>
+      <div className="quota-row-main">
+        <div className="quota-value"><span>{copy.stale}</span></div>
+      </div>
     </div>
   }
   const percent = remainingPercent ?? (remaining != null && total != null && total > 0 ? remaining / total * 100 : undefined)
-  const low = percent != null ? percent <= 10 : remaining === 0
   const units = remaining != null && [
     number.format(remaining), total != null && `/ ${number.format(total)}`, unit
   ].filter(Boolean).join(' ')
-  return <div className={`quota-row${low ? ' is-low' : ''}`}>
-    <span className="quota-label">
-      {label}
-      {low && <span role="img" aria-label={copy.low} title={copy.low}><Icon name="alert" /></span>}
-    </span>
-    <span className="quota-reset" title={resetAt != null ? stamp.format(resetAt) : undefined}>
-      {resetAt != null ? countdown(resetAt - now) : copy.missing}
-    </span>
-    <div className="quota-value">
+  return <div className="quota-row">
+    <div className="quota-row-head">
+      <span className="quota-label">{label}</span>
+      <span className="quota-reset" title={resetAt != null ? stamp.format(resetAt) : undefined}>
+        {resetAt != null ? copy.resetIn(countdown(resetAt - now)) : copy.missing}
+      </span>
+    </div>
+    <div className="quota-row-main">
       {percent != null && <span className="quota-track" aria-hidden="true">
         <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
       </span>}
-      <span>{percent != null ? formatPercent(percent) : units || copy.missing}</span>
-      {percent != null && units && <small>{units}</small>}
+      <div className="quota-value">
+        <strong>{percent != null ? formatPercent(percent) : units || copy.missing}</strong>
+        {percent != null && units && <small>{units}</small>}
+      </div>
     </div>
   </div>
 }
 
-function QuotaGroup({ quota, now }: { quota: AgentQuota; now: number }) {
+type DisplayedQuota = Exclude<AgentQuota, { status: 'unavailable' }>
+
+function QuotaGroup({ quota, now }: { quota: DisplayedQuota; now: number }) {
   const [open, setOpen] = useState(true)
   const name = PROVIDER_LABELS[quota.providerId]
   return <section className="quota-group">
@@ -69,38 +77,30 @@ function QuotaGroup({ quota, now }: { quota: AgentQuota; now: number }) {
       <Button variant="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ProviderGlyph provider={quota.providerId} />
         <strong>{quota.providerId === 'pi' ? copy.piLocal : name}</strong>
-        {quota.status !== 'unavailable' && quota.plan && <span>{quota.plan}</span>}
-        {quota.status !== 'unavailable' && <time className="quota-source" title={copy.observed(quota.source, stamp.format(quota.observedAt))}>
+        {quota.plan && <span className="quota-plan">{quota.plan}</span>}
+        <time className="quota-source" title={copy.observed(quota.source, stamp.format(quota.observedAt))}>
           {stamp.format(quota.observedAt)}
-        </time>}
+        </time>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} />
       </Button>
     </h2>
     <Disclosure open={open}>
       {() => <div className="quota-block">
-        {quota.status !== 'unavailable' && quota.windows.map((entry, index) =>
-          <QuotaRow key={index} entry={entry} now={now} />
-        )}
+        {quota.windows.map((entry, index) => <QuotaRow key={index} entry={entry} now={now} />)}
         {(quota.status !== 'available' || quota.reason) && <div className="quota-reason">
           <Icon name="info" />
-          <span>
-            {quota.status === 'unavailable' ? copy.unavailable : copy.partial}
-            {quota.reason && ` · ${quota.reason}`}
-          </span>
+          <span>{copy.partial}{quota.reason && ` · ${quota.reason}`}</span>
         </div>}
       </div>}
     </Disclosure>
   </section>
 }
 
-export function QuotaGroups({ quotas, now, compact = false }: { quotas: AgentQuota[]; now: number; compact?: boolean }) {
+export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number }) {
   if (!quotas.length) return <Notice>{copy.empty}</Notice>
-  const groups = compact ? quotas.filter(quota => quota.status !== 'unavailable') : quotas
-  const unavailable = compact ? quotas.filter(quota => quota.status === 'unavailable') : []
+  const groups = quotas.filter((quota): quota is DisplayedQuota => quota.status !== 'unavailable')
+  const unavailable = quotas.filter(quota => quota.status === 'unavailable')
   return <>
-    {groups.length > 0 && <div className="quota-row quota-columns">
-      <span>{copy.period}</span><span>{copy.reset}</span><span>{copy.remaining}</span>
-    </div>}
     {groups.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now} />)}
     {unavailable.length > 0 && <details className="quota-unavailable" open={groups.length === 0 || undefined}>
       <summary>{copy.unavailableAgents(unavailable.length)}</summary>
@@ -129,7 +129,7 @@ export function QuotaContent({ title, compact = false, footer }: { title: ReactN
     <div className="quota-body">
       {status === 'failed' && <Notice tone="bad" size="sm" role="alert">{snapshot ? copy.failedWithSnapshot : copy.failed}</Notice>}
       {status === 'ready' && failed > 0 && <Notice tone="bad" size="sm" role="alert">{copy.partialFailed}</Notice>}
-      {snapshot ? <QuotaGroups quotas={snapshot.quotas} now={now} compact={compact} />
+      {snapshot ? <QuotaGroups quotas={snapshot.quotas} now={now} />
         : loading && <DelayedSkeletonRows rows={compact ? 3 : 6} label={copy.loading} loading />}
     </div>
     {footer}
