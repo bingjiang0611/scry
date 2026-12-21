@@ -199,6 +199,7 @@ describe('logical conversation migration and metadata', () => {
       await expect(service.update(conversation.id, 0, change)).rejects.toThrow()
     }
     await service.update(conversation.id, 0, { kind: 'archive', archived: true })
+    expect((await service.listArchived()).map((item) => item.id)).toContain(conversation.id)
     await expect(service.preview(conversation.id, { providerId: 'claude' })).rejects.toThrow('已存档')
     expect(resolveContinuationKey).not.toHaveBeenCalled()
   })

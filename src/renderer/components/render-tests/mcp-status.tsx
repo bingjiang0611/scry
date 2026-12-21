@@ -49,7 +49,7 @@ describe('McpModal 渲染：pending 不伪装 connected', () => {
       <ArchivedChatsPanel projects={[]} onRefresh={async () => {}} onSessionsChanged={() => {}} />
     )
     expect(html).toContain('没有本机已存档会话')
-    expect(html).toContain('删除全部本机会话')
+    expect(html).toContain('删除全部旧版存档会话')
     expect(html).toContain('class="arch-danger" disabled=""')
   })
 
@@ -109,6 +109,14 @@ describe('McpModal 渲染：pending 不伪装 connected', () => {
     expect(html).toContain('统一对话')
     expect(html).toContain('Qoder 这块点了自动模型')
     expect(html).toContain('取消存档：Qoder 这块点了自动模型')
+  })
+
+  it('统一对话目录读取失败时明确提示并可重试', () => {
+    const html = renderToStaticMarkup(
+      <ArchivedChatsPanel projects={[]} conversationsUnavailable onRefresh={async () => {}} onSessionsChanged={() => {}} />
+    )
+    expect(html).toContain('统一对话存档目录读取失败，未显示统一对话')
+    expect(html).toContain('重新读取')
   })
 
   it('存档时间缺失时如实标注未知', () => {

@@ -55,6 +55,7 @@ const DELETE_FAILURE_LABEL: Record<NonNullable<DeleteArchivedSessionsResult['fai
 export function ArchivedChatsPanel({
   projects,
   conversations = [],
+  conversationsUnavailable = false,
   loading = false,
   onRefresh,
   onSessionsChanged
@@ -62,6 +63,7 @@ export function ArchivedChatsPanel({
   /** null with loading=false means the index read failed. */
   projects: ProjectMeta[] | null
   conversations?: ArchivedManagedConversation[]
+  conversationsUnavailable?: boolean
   loading?: boolean
   onRefresh: () => Promise<void>
   onSessionsChanged: () => void
@@ -209,6 +211,13 @@ export function ArchivedChatsPanel({
             <Icon name="trash" /> {archivedCopy.deleteAllLocal}
           </button>}
       </div>
+
+      {conversationsUnavailable && (
+        <div className="arch-failures" role="alert">
+          {archivedCopy.conversationsReadFailed}
+          <button type="button" onClick={() => retry.run('read', onRefresh)}>{archivedCopy.readAgain}</button>
+        </div>
+      )}
 
       {failures.length > 0 && (
         <div className="arch-failures" role="alert">

@@ -200,6 +200,7 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
     if (typeof cwd !== 'string' || !cwd.trim()) throw new Error('统一对话工作区无效')
     return conversationService().list(resolveKnownProjectDirectory(cwd))
   })
+  handle('conversation:listArchived', () => conversationService().listArchived())
   handle('conversation:read', (_event, id: unknown, beforeOrdinal?: unknown) => {
     if (typeof id !== 'string' || !id.trim()) throw new Error('统一对话 ID 无效')
     if (beforeOrdinal !== undefined && (!Number.isSafeInteger(beforeOrdinal) || Number(beforeOrdinal) < 0)) {

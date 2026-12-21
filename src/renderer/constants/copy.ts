@@ -335,9 +335,10 @@ export const HISTORY_WINDOW_COPY = {
 
 export const ARCHIVED_SESSIONS_COPY = {
   localTitle: '本机已存档会话',
-  deleteAllLocal: '删除全部本机会话',
+  deleteAllLocal: '删除全部旧版存档会话',
   localEmpty: '没有本机已存档会话',
   readFailed: '没能读取本机存档',
+  conversationsReadFailed: '统一对话存档目录读取失败，未显示统一对话',
   readAgain: '重新读取',
   noMatches: (query: string) => `没有与「${query}」匹配的存档会话`,
   noFilteredSessions: '所选筛选条件下没有存档会话',

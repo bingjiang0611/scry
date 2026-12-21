@@ -19,13 +19,15 @@ import type { AppTheme } from '../theme'
 import { ModalFrame, requestModalClose } from './ModalFrame'
 import { ArchivedChatsPanel, type ArchivedManagedConversation } from './ArchivedChatsPanel'
 import { BackgroundServiceSettings } from './BackgroundServiceSettings'
+import { basename } from '../format-text'
+import { shouldReloadProjectsForDataUpdate } from '../app-model'
 
 export type SettingsTab = 'appearance' | 'archived' | 'service'
 
 type ArchivedIndexState =
   | { status: 'loading' }
   | { status: 'unavailable' }
-  | { status: 'available'; projects: ProjectMeta[]; conversations: ArchivedManagedConversation[] }
+  | { status: 'available'; projects: ProjectMeta[]; conversations: ArchivedManagedConversation[]; conversationsUnavailable: boolean }
 
 export function SettingsModal({
   theme,
@@ -50,27 +52,38 @@ export function SettingsModal({
     try {
       const projects = await window.scry.listArchivedSessions()
       let conversations: ArchivedManagedConversation[] = []
+      let conversationsUnavailable = false
       try {
-        const localProjects = await window.scry.listProjects()
-        const seen = new Set<string>()
-        conversations = localProjects.flatMap((project) =>
-          (project.conversations ?? [])
-            .filter((conversation) => {
-              if (conversation.archivedAt === undefined || conversation.sideChat || seen.has(conversation.id)) return false
-              seen.add(conversation.id)
-              return true
-            })
-            .map((conversation) => ({ conversation, projectName: project.name, cwd: project.cwd })))
+        const archivedConversations = await window.scry.conversations.listArchived()
+        let projectNames = new Map<string, string>()
+        try {
+          const localProjects = await window.scry.listProjects()
+          projectNames = new Map(localProjects.map((project) => [project.cwd, project.name]))
+        } catch {
+          // Project labels are decorative; the conversation catalog remains authoritative.
+        }
+        conversations = archivedConversations.map((conversation) => ({
+          conversation,
+          projectName: projectNames.get(conversation.cwd) ?? (basename(conversation.cwd) || '不绑定项目'),
+          cwd: conversation.cwd
+        }))
       } catch {
-        // Legacy archived sessions remain usable when the project catalog cannot be read.
+        conversationsUnavailable = true
       }
-      setArchived({ status: 'available', projects, conversations })
+      setArchived({ status: 'available', projects, conversations, conversationsUnavailable })
     } catch {
       setArchived({ status: 'unavailable' })
     }
   }, [])
   useEffect(() => {
     void refreshArchived()
+  }, [refreshArchived])
+  useEffect(() => {
+    const subscribe = window.scry.onDataUpdated
+    if (typeof subscribe !== 'function') return
+    return subscribe((event) => {
+      if (shouldReloadProjectsForDataUpdate(event)) void refreshArchived()
+    })
   }, [refreshArchived])
   const remoteArchived = useRemoteProjectGroups('', true)
   const remoteHosts = useDesktopConnections()
@@ -81,7 +94,7 @@ export function SettingsModal({
     return [{ connection, failed: Boolean(entry?.error), loading: Boolean(entry?.loading) }]
   })
   const hostsIndex = remoteHosts.error ? 'failed' : !remoteHosts.loaded || remoteHosts.refreshing ? 'unread' : 'ready'
-  const archivedCount = archived.status !== 'available' || hostsIndex !== 'ready' || uncheckedHosts.length
+  const archivedCount = archived.status !== 'available' || archived.conversationsUnavailable || hostsIndex !== 'ready' || uncheckedHosts.length
     ? undefined
     : archived.projects.reduce((sum, project) => sum + project.sessions.length, 0)
       + archived.conversations.length
@@ -124,6 +137,7 @@ export function SettingsModal({
               <ArchivedChatsPanel
                 projects={archived.status === 'available' ? archived.projects : null}
                 conversations={archived.status === 'available' ? archived.conversations : []}
+                conversationsUnavailable={archived.status === 'available' && archived.conversationsUnavailable}
                 loading={archived.status === 'loading'}
                 onRefresh={refreshArchived}
                 onSessionsChanged={onSessionsChanged}

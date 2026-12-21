@@ -75,6 +75,11 @@ export class ConversationService {
     return (await this.listCatalog(cwd)).conversations
   }
 
+  async listArchived(): Promise<ConversationSummary[]> {
+    return this.catalogProjection(await this.deps.store.list()).conversations
+      .filter((conversation) => conversation.archivedAt !== undefined && !conversation.sideChat && !conversation.deletion)
+  }
+
   async nativeSessionAliases(cwd: string): Promise<Set<string>> {
     return (await this.listCatalog(cwd)).ownedNativeAliases
   }
