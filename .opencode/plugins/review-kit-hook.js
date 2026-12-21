@@ -104,6 +104,7 @@ export const ReviewKitOpenCodePlugin = async (ctx) => {
           cwd: String(args.workdir || args.cwd || baseDir),
           tool_name: tool,
           command,
+          call_id: String((input && input.callID) || ""),
         });
         if (!res || !res.message) return;
         if (res.action === "block") {
@@ -132,6 +133,7 @@ export const ReviewKitOpenCodePlugin = async (ctx) => {
           tool_name: tool,
           command,
           output: String((output && output.output) || ""),
+          call_id: String((input && input.callID) || ""),
         });
         const notes = [preMsg, res && res.message].filter(Boolean);
         if (notes.length && output && typeof output.output === "string") {
@@ -164,6 +166,7 @@ export default {
           cwd,
           tool_name: tool,
           command,
+          call_id: String((event && event.id) || ""),
         });
         if (!res || !res.message) return;
         if (res.action === "block") {
@@ -197,6 +200,7 @@ export default {
           tool_name: tool,
           command,
           output: extractV2OutputText(event.result),
+          call_id: String((event && event.id) || ""),
         });
         const notes = [preMsg, res && res.message].filter(Boolean);
         if (notes.length) {
