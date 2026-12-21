@@ -127,7 +127,8 @@ export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number
     const fallback = root.current?.querySelector<HTMLElement>('.quota-group h2 button') ?? refresh
     fallback?.focus()
   }, [layoutKey])
-  if (!groups.length) return <Notice>{copy.empty}</Notice>
+  if (!quotas.length) return <Notice>{copy.empty}</Notice>
+  if (!groups.length) return <Notice>{copy.unavailable}</Notice>
   const toggleGroup = (providerId: string) => setCollapsed(previous => {
     const next = new Set(previous)
     if (next.has(providerId)) next.delete(providerId)

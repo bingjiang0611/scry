@@ -32,10 +32,12 @@ describe('Agent 额度', () => {
     expect(mixed).toContain('36%')
     expect(mixed).not.toContain('不可用的 Agent')
     expect(mixed).not.toContain('请先登录')
-    const empty = renderToStaticMarkup(<QuotaGroups quotas={[unavailable]} now={now} />)
+    const allUnavailable = renderToStaticMarkup(<QuotaGroups quotas={[unavailable]} now={now} />)
+    expect(allUnavailable).toContain('暂无可用的 Agent 额度，请稍后刷新重试。')
+    expect(allUnavailable).not.toContain('请先登录')
+    expect(allUnavailable).not.toContain('0%')
+    const empty = renderToStaticMarkup(<QuotaGroups quotas={[]} now={now} />)
     expect(empty).toContain('本机没有可查询额度的 Agent。')
-    expect(empty).not.toContain('请先登录')
-    expect(empty).not.toContain('0%')
   })
 
   it('按账号显示剩余比例、积分和重置时间，不把总量缺失当成零', () => {
