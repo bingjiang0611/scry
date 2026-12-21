@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ArtifactBounds, ArtifactRef } from '@shared/artifacts'
+import type { ArtifactBounds, ArtifactRef, ArtifactSize } from '@shared/artifacts'
 import { ARTIFACT_COPY as copy } from '../constants/artifact-copy'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import { Notice } from './primitives/Notice'
@@ -8,8 +8,8 @@ import { DelayedSkeletonRows } from './primitives/Skeleton'
 const overlays = '.menu-surface,[role="dialog"],[aria-modal="true"],[role="listbox"]'
 
 type LiveTarget =
-  | (ArtifactRef & { editorId?: never })
-  | { conversationId: string; editorId: string; versionId?: never; frame?: never }
+  | (ArtifactRef & { size?: ArtifactSize; editorId?: never })
+  | { conversationId: string; editorId: string; versionId?: never; frame?: never; size?: never }
 
 // Native guest views sit above the renderer, including portals. Keep them off screen
 // whenever a menu, dialog or another pane covers the preview.
@@ -17,7 +17,9 @@ export function ArtifactLive({ target }: { target: LiveTarget }) {
   const slot = useRef<HTMLDivElement>(null)
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
-  const { conversationId, versionId, frame, editorId } = target
+  const { conversationId, versionId, frame, size, editorId } = target
+  const sizeWidth = size?.width
+  const sizeHeight = size?.height
   useEffect(() => {
     const node = slot.current
     if (!node) return
@@ -55,7 +57,8 @@ export function ArtifactLive({ target }: { target: LiveTarget }) {
       const id = token ?? crypto.randomUUID()
       const request = token ? window.scry.artifactMove(id, bounds)
         : versionId !== undefined
-          ? window.scry.artifactShow({ conversationId, versionId, ...(frame !== undefined ? { frame } : {}) }, id, bounds)
+          ? window.scry.artifactShow({ conversationId, versionId, ...(frame !== undefined ? { frame } : {}) }, id, bounds,
+            sizeWidth !== undefined && sizeHeight !== undefined ? { width: sizeWidth, height: sizeHeight } : undefined)
           : window.scry.editorShow(conversationId, editorId, id, bounds)
       token = id
       last = bounds
@@ -92,7 +95,7 @@ export function ArtifactLive({ target }: { target: LiveTarget }) {
       document.removeEventListener('transitionend', schedule)
       hide()
     }
-  }, [conversationId, versionId, frame, editorId])
+  }, [conversationId, versionId, frame, sizeWidth, sizeHeight, editorId])
   return <div className="artifact-live" ref={slot} aria-label={editorId ? copy.editor : copy.live}>
     {error ? <Notice tone="bad" role="alert">{editorId ? copy.editorError(error) : copy.failed(error)}</Notice>
       : <DelayedSkeletonRows loading={loading} rows={4} label={editorId ? copy.openingEditor : copy.opening} />}

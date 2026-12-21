@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "entry": "src/main/index.ts",
-  "totalReachableModules": 192,
+  "totalReachableModules": 193,
   "forbiddenPackages": [],
   "forbiddenModules": [],
   "nonWhitelistedChildProcess": []
