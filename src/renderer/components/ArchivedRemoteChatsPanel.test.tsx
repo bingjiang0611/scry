@@ -7,7 +7,8 @@ import { ArchivedRemoteChatsPanel } from './ArchivedRemoteChatsPanel'
 import { useRemoteProjectGroups } from './SidebarRemoteProjects'
 
 vi.mock('../hooks/useDesktopConnections', () => ({ useDesktopConnections: vi.fn() }))
-vi.mock('../hooks/useRemoteCatalogs', () => ({ useRemoteCatalogs: vi.fn(), refreshRemoteCatalog: vi.fn() }))
+vi.mock('../hooks/useRemoteCatalogs', () => ({ useRemoteCatalogs: vi.fn() }))
+vi.mock('../remote-catalog-store', () => ({ refreshRemoteCatalog: vi.fn() }))
 
 const connection: DesktopRemoteConnection = {
   id: 'host-a', label: 'Mac A', hostId: 'a', anchorSHA256: 'anchor',

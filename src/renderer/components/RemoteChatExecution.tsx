@@ -12,7 +12,7 @@ import { attachmentsAfterSuccessfulSubmit, inputAttachments, type ComposerDraftA
 import { REMOTE_ATTACHMENTS_COPY } from '../constants/copy'
 import { QUEUE_COPY } from '../constants/queue-copy'
 import { refreshDesktopConnections } from '../hooks/useDesktopConnections'
-import { refreshRemoteCatalog } from '../hooks/useRemoteCatalogs'
+import { refreshRemoteCatalog } from '../remote-catalog-store'
 import { historyTurns, shouldQueryUnknownIntent } from './DesktopRemote'
 import { REMOTE_ACCESS_COPY as copy } from '../constants/copy'
 import type { FoundationState } from './RemoteChatFoundation'
