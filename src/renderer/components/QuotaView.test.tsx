@@ -58,7 +58,7 @@ describe('Agent 额度', () => {
 
   it('区分确切为零、部分数据、已过重置时间和不可用', () => {
     const html = render(
-      { ...snapshot, providerId: 'pi', status: 'partial', reason: '部分模型未提供额度', windows: [
+      { ...snapshot, providerId: 'codex', status: 'partial', reason: '部分模型未提供额度', windows: [
         { label: '5 小时', remainingPercent: 0 }
       ] },
       { ...snapshot, providerId: 'claude', windows: [
@@ -75,16 +75,15 @@ describe('Agent 额度', () => {
     expect(html).toContain('本机快照')
   })
 
-  it('标明 Pi 本机配置，舍入后不会把少量剩余写成用尽或满额', () => {
+  it('舍入后不会把少量剩余写成用尽或满额', () => {
     const html = render({
-      ...snapshot, providerId: 'pi',
+      ...snapshot, providerId: 'codex',
       windows: [
         { label: '5 小时', remainingPercent: 0.002 },
         { label: '7 天', remainingPercent: 99.99 },
         { label: '30 天', remainingPercent: 43.5678 }
       ]
     })
-    expect(html).toContain('Pi · 本机配置')
     expect(html).toContain('&lt;0.1%')
     expect(html).toContain('&gt;99.9%')
     expect(html).toContain('43.6%')

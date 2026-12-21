@@ -4,7 +4,6 @@ import { EnvHttpProxyAgent, fetch, type Response } from 'undici'
 import type { QuotaResult, QuotaWindow } from '../../shared/agent-quota'
 import type { QuotaContext } from './context'
 import { quotaResult, record, usageWindow, windowLabel } from './windows'
-import { qoderWindows } from './qoder'
 
 const maxBytes = 512 * 1024
 
@@ -27,8 +26,7 @@ export async function readOptionalJson(path: string): Promise<Record<string, unk
 
 const endpoints = {
   Codex: 'https://chatgpt.com/backend-api/wham/usage',
-  'OpenCode Go': 'https://opencode.ai/inference/go/v1/usage',
-  Qoder: 'https://openapi.qoder.sh/api/v2/quota/usage'
+  'OpenCode Go': 'https://opencode.ai/inference/go/v1/usage'
 }
 
 async function usage(backend: keyof typeof endpoints, token: string, { env, signal }: QuotaContext, accountId?: string) {
@@ -86,17 +84,9 @@ async function goWindows(key: string, ctx: QuotaContext) {
   })
 }
 
-async function piQoderWindows(token: string, uid: string, ctx: QuotaContext) {
-  const data = await usage('Qoder', token, ctx)
-  const owners = [data.user_id, data.userId].filter(id => id != null)
-  if (!owners.length || !owners.every(id => (typeof id === 'string' || Number.isSafeInteger(id)) && String(id) === uid)) return []
-  return qoderWindows(data).map(item => item && { ...item, label: 'Qoder · ' + item.label })
-}
-
 export async function connectedQuotas(ctx: QuotaContext, accounts: {
   openAI: unknown
   goKey: unknown
-  piQoder?: unknown
   count: number
 }): Promise<QuotaResult> {
   const { openAI, goKey, count } = accounts
@@ -110,17 +100,8 @@ export async function connectedQuotas(ctx: QuotaContext, accounts: {
   if (typeof goKey === 'string' && /^(?:oc_|sk-)[\w.-]+$/.test(goKey) && !env.OPENCODE_BASE_URL) {
     requests.push(goWindows(goKey, ctx))
   }
-  const qoder = record(accounts.piQoder)
-  if (qoder.type === 'oauth' && qoder.qoderAuthVersion === 1 &&
-      typeof qoder.uid === 'string' && /^\S{1,512}$/.test(qoder.uid) &&
-      typeof qoder.access === 'string' && /^\S{1,16384}$/.test(qoder.access) &&
-      typeof qoder.expires === 'number' && Number.isSafeInteger(qoder.expires) && qoder.expires > Date.now()) {
-    requests.push(piQoderWindows(qoder.access, qoder.uid, ctx))
-  }
   if (!requests.length) {
-    return { status: 'unavailable', reason: accounts.piQoder
-      ? 'Pi 的 Qoder 登录信息不可用，请在 Pi 中重新登录'
-      : '未找到可查询的 Codex 订阅或 OpenCode Go 登录信息' }
+    return { status: 'unavailable', reason: '未找到可查询的 Codex 订阅或 OpenCode Go 登录信息' }
   }
   const results = await Promise.allSettled(requests)
   const windows = results.flatMap(result => result.status === 'fulfilled' && result.value.length ? result.value : [undefined])

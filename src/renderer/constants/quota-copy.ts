@@ -17,7 +17,6 @@ export const QUOTA_COPY = {
   expired: '已过重置时间',
   stale: '请刷新',
   partial: '数据不完整',
-  piLocal: 'Pi · 本机配置',
   checked: (time: string) => `${time} 查询`,
   observed: (source: string, time: string) => `${source} · ${time} 采样`,
   resetIn: (time: string) => `距重置 ${time}`,

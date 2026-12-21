@@ -1,6 +1,7 @@
-import { PROVIDER_LABELS, type ProviderId } from './provider.js'
+import type { ProviderId } from './provider.js'
 
-export const QUOTA_PROVIDER_IDS = Object.keys(PROVIDER_LABELS) as ProviderId[]
+export type QuotaProviderId = Exclude<ProviderId, 'pi'>
+export const QUOTA_PROVIDER_IDS = ['claude', 'codex', 'qoder', 'opencode', 'antigravity'] as const satisfies readonly QuotaProviderId[]
 
 export type QuotaWindow = {
   label: string
@@ -14,4 +15,4 @@ export type QuotaResult =
   | { status: 'available' | 'partial'; source: string; observedAt: number; plan?: string; windows: QuotaWindow[]; reason?: string }
   | { status: 'unavailable'; reason: string }
 
-export type AgentQuota = QuotaResult & { providerId: ProviderId }
+export type AgentQuota = QuotaResult & { providerId: QuotaProviderId }

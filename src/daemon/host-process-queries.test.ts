@@ -32,7 +32,7 @@ describe('daemon query local ops', () => {
     await withDaemon(async (daemon) => {
       expect(await daemon.localOp('usage', 'quotas', [{ cwd: daemon.workspace }])).toEqual({ error: 'invalid_request' })
       const { result } = await daemon.localOp('usage', 'quotas', [])
-      expect(result).toEqual(['antigravity', 'codex', 'claude', 'qoder', 'opencode', 'pi'].map(providerId => ({
+      expect(result).toEqual(['antigravity', 'codex', 'claude', 'qoder', 'opencode'].map(providerId => ({
         providerId, status: 'unavailable', reason: expect.stringContaining('测试')
       })))
     })

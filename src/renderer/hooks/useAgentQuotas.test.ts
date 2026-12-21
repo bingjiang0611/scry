@@ -1,19 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
-import { QUOTA_PROVIDER_IDS, type AgentQuota } from '@shared/agent-quota'
-import type { ProviderId } from '@shared/provider'
-import { createAgentQuotaStore } from './useAgentQuotas'
+import { QUOTA_PROVIDER_IDS, type AgentQuota, type QuotaProviderId } from '@shared/agent-quota'
+import { createAgentQuotaStore, parseQuotaSnapshot } from './useAgentQuotas'
 
-const quotaFor = (providerId: ProviderId): AgentQuota => ({
+const quotaFor = (providerId: QuotaProviderId): AgentQuota => ({
   providerId, status: 'available', source: 'test', observedAt: 5,
   windows: [{ label: '7 天', remainingPercent: 36 }]
 })
-const unavailableFor = (providerId: ProviderId): AgentQuota => ({
+const unavailableFor = (providerId: QuotaProviderId): AgentQuota => ({
   providerId, status: 'unavailable', reason: '未登录'
+})
+const refreshedQuotaFor = (providerId: QuotaProviderId): AgentQuota => ({
+  providerId, status: 'available', source: 'test', observedAt: 5,
+  windows: [{ label: '7 天', remainingPercent: 80 }]
 })
 
 describe('Agent quota reads', () => {
   it('reads every provider only on demand and joins concurrent refreshes', async () => {
-    const read = vi.fn(async (providerId: ProviderId) => quotaFor(providerId))
+    const read = vi.fn(async (providerId: QuotaProviderId) => quotaFor(providerId))
     const store = createAgentQuotaStore(read)
     expect(store.getSnapshot()).toEqual({ status: 'idle', pending: 0, failed: 0 })
     expect(read).not.toHaveBeenCalled()
@@ -33,7 +36,7 @@ describe('Agent quota reads', () => {
 
   it('publishes each provider as soon as it arrives', async () => {
     const releases: Array<() => void> = []
-    const read = vi.fn((providerId: ProviderId) => new Promise<AgentQuota>(resolve => {
+    const read = vi.fn((providerId: QuotaProviderId) => new Promise<AgentQuota>(resolve => {
       releases.push(() => resolve(quotaFor(providerId)))
     }))
     const store = createAgentQuotaStore(read)
@@ -53,26 +56,57 @@ describe('Agent quota reads', () => {
     expect(done.snapshot?.checkedAt).toBeTypeOf('number')
   })
 
-  it('does not carry a prior surface’s quota into a reopen after the CLI account changed', async () => {
-    let account = quotaFor
-    const read = vi.fn(async (providerId: ProviderId) => account(providerId))
-    const first = createAgentQuotaStore(read)
-    await first.refresh()
-    account = unavailableFor
-    const reopened = createAgentQuotaStore(read)
-    const opening = reopened.refresh()
-    expect(reopened.getSnapshot()).toMatchObject({
-      status: 'loading', pending: QUOTA_PROVIDER_IDS.length, snapshot: undefined
-    })
+  it('shows the cached snapshot immediately and refreshes it in the background', async () => {
+    const cached = {
+      quotas: QUOTA_PROVIDER_IDS.map(providerId => quotaFor(providerId)),
+      checkedAt: 12
+    }
+    const releases: Array<() => void> = []
+    const read = vi.fn((providerId: QuotaProviderId) => new Promise<AgentQuota>(resolve => {
+      releases.push(() => resolve(refreshedQuotaFor(providerId)))
+    }))
+    const store = createAgentQuotaStore(read, () => 30, { initial: cached })
+    expect(store.getSnapshot()).toEqual({ status: 'idle', pending: 0, failed: 0, snapshot: cached })
+    const opening = store.refresh()
+    expect(store.getSnapshot().snapshot).toEqual(cached)
+    expect(store.getSnapshot().status).toBe('loading')
+    releases.forEach(release => release())
     await opening
-    expect(reopened.getSnapshot().snapshot?.quotas).toEqual(QUOTA_PROVIDER_IDS.map(providerId => unavailableFor(providerId)))
-    expect(read).toHaveBeenCalledTimes(QUOTA_PROVIDER_IDS.length * 2)
+    expect(store.getSnapshot().snapshot).toEqual({
+      quotas: QUOTA_PROVIDER_IDS.map(providerId => ({
+        providerId, status: 'available', source: 'test', observedAt: 5,
+        windows: [{ label: '7 天', remainingPercent: 80 }]
+      })),
+      checkedAt: 30
+    })
+  })
+
+  it('persists only completed snapshots and restores its own output', async () => {
+    const persist = vi.fn()
+    const read = vi.fn(async (providerId: QuotaProviderId) => quotaFor(providerId))
+    const store = createAgentQuotaStore(read, () => 20, { persist })
+    await store.refresh()
+    expect(persist).toHaveBeenCalledTimes(1)
+    const saved = persist.mock.calls[0][0]
+    expect(saved).toEqual({ quotas: QUOTA_PROVIDER_IDS.map(providerId => quotaFor(providerId)), checkedAt: 20 })
+    expect(parseQuotaSnapshot(JSON.parse(JSON.stringify(saved)))).toEqual(saved)
+  })
+
+  it('replaces a cached snapshot when the CLI account changed', async () => {
+    const cached = { quotas: QUOTA_PROVIDER_IDS.map(providerId => quotaFor(providerId)), checkedAt: 12 }
+    const read = vi.fn(async (providerId: QuotaProviderId) => unavailableFor(providerId))
+    const store = createAgentQuotaStore(read, () => 20, { initial: cached })
+    const opening = store.refresh()
+    expect(store.getSnapshot().snapshot).toEqual(cached)
+    await opening
+    expect(store.getSnapshot().snapshot?.quotas).toEqual(QUOTA_PROVIDER_IDS.map(providerId => unavailableFor(providerId)))
+    expect(read).toHaveBeenCalledTimes(QUOTA_PROVIDER_IDS.length)
   })
 
   it('keeps the previous snapshot when every read fails, then replaces it on a successful retry', async () => {
     let now = 9
     const quotas = QUOTA_PROVIDER_IDS.map(providerId => quotaFor(providerId))
-    const read = vi.fn((providerId: ProviderId) => Promise.resolve(quotaFor(providerId)))
+    const read = vi.fn((providerId: QuotaProviderId) => Promise.resolve(quotaFor(providerId)))
     const store = createAgentQuotaStore(read, () => now)
     await store.refresh()
     const previous = store.getSnapshot().snapshot
@@ -87,7 +121,7 @@ describe('Agent quota reads', () => {
     expect(store.getSnapshot()).toEqual({
       status: 'failed', pending: 0, failed: QUOTA_PROVIDER_IDS.length, snapshot: previous
     })
-    read.mockImplementation(async (providerId: ProviderId) => unavailableFor(providerId))
+    read.mockImplementation(async (providerId: QuotaProviderId) => unavailableFor(providerId))
     await store.refresh()
     expect(store.getSnapshot()).toMatchObject({
       status: 'ready', pending: 0, failed: 0,
@@ -96,7 +130,7 @@ describe('Agent quota reads', () => {
   })
 
   it('keeps successful providers when one read fails', async () => {
-    const read = vi.fn(async (providerId: ProviderId) => {
+    const read = vi.fn(async (providerId: QuotaProviderId) => {
       if (providerId === 'qoder') throw new Error('offline')
       return quotaFor(providerId)
     })
@@ -111,5 +145,19 @@ describe('Agent quota reads', () => {
     const store = createAgentQuotaStore(async () => { throw new Error('offline') })
     await store.refresh()
     expect(store.getSnapshot()).toEqual({ status: 'failed', pending: 0, failed: QUOTA_PROVIDER_IDS.length })
+  })
+
+  it('ignores corrupted or removed-provider cache entries', () => {
+    expect(parseQuotaSnapshot('nope')).toBeUndefined()
+    expect(parseQuotaSnapshot({ quotas: [{ providerId: 'pi', status: 'unavailable', reason: 'old' }], checkedAt: 1 })).toBeUndefined()
+    expect(parseQuotaSnapshot({ quotas: [{ ...quotaFor('claude'), windows: [{ label: 1 }] }] })).toBeUndefined()
+    expect(parseQuotaSnapshot({
+      quotas: [
+        { providerId: 'pi', status: 'unavailable', reason: 'old' },
+        { ...quotaFor('claude'), providerId: 'pi' },
+        quotaFor('codex')
+      ],
+      checkedAt: 3
+    })).toEqual({ quotas: [quotaFor('codex')], checkedAt: 3 })
   })
 })
