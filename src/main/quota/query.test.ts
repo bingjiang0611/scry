@@ -53,3 +53,20 @@ it('shares concurrent reads, keeps authentication per profile, and retries only 
   expect(env.OPENAI_BASE_URL).toBeTruthy()
   expect(env.OPENAI_ADMIN_API_KEY).toBeUndefined()
 })
+
+it('reads one allowlisted provider and rejects unknown arguments', async () => {
+  const query = createQuotaQuery({
+    smoke: false, disabled: id => id !== 'qoder',
+    withProviderOperation: async (_id, operation) => operation(),
+    listPiProfiles: async () => []
+  })
+  vi.mocked(readQoderQuota).mockResolvedValue({
+    status: 'available', source: 'Qoder', observedAt: 1, windows: [{ label: '个人', unit: '积分', remaining: 0 }]
+  })
+  const result = await query('qoder')
+  expect(result).toMatchObject([{ providerId: 'qoder', windows: [{ remaining: 0 }] }])
+  expect(readQoderQuota).toHaveBeenCalledTimes(1)
+  expect(readPiQuota).not.toHaveBeenCalled()
+  await expect(query('not-a-provider')).rejects.toThrow('invalid_request')
+  await expect(query('qoder', 'extra')).rejects.toThrow('invalid_request')
+})

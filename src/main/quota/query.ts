@@ -5,7 +5,6 @@ import type { ProviderId } from '../../shared/provider'
 import { isExperimentalProviderEnabled } from '../../shared/experimental-providers'
 import { resolveClaudeBin, resolveRuntimeCliBin, runtimeCliEnv, shellEnv, warmShellEnv } from '../claude-locate'
 import type { PiAgentProfile } from '../pi-agent-profiles'
-import { createCachedAsyncLoader } from '../provider-detection'
 import { antigravityExecutable, buildAntigravityLaunchEnv } from '../providers/antigravity-launch'
 import type { QuotaContext } from './context'
 import { readAntigravityQuota } from './antigravity'
@@ -99,13 +98,30 @@ export function createQuotaQuery(deps: Dependencies) {
     }
   }
 
-  const query = createCachedAsyncLoader(async () => {
+  const inFlight = new Map<ProviderId, Promise<AgentQuota>>()
+
+  function load(providerId: ProviderId): Promise<AgentQuota> {
+    const pending = inFlight.get(providerId)
+    if (pending) return pending
+    const request = read(providerId).finally(() => {
+      if (inFlight.get(providerId) === request) inFlight.delete(providerId)
+    })
+    inFlight.set(providerId, request)
+    return request
+  }
+
+  return async (...args: unknown[]): Promise<AgentQuota[]> => {
+    if (args.length > 1) throw new Error('invalid_request')
+    const requested = args[0]
+    if (requested !== undefined && (typeof requested !== 'string' || !Object.hasOwn(readers, requested))) {
+      throw new Error('invalid_request')
+    }
     if (!deps.smoke) await warmShellEnv()
-    const ids = Object.keys(readers) as ProviderId[]
-    return Promise.all(ids.map(read))
-  }, { ttlMs: 0 })
-  return (...args: unknown[]) => {
-    if (args.length) throw new Error('invalid_request')
-    return query.load()
+    // The App reads providers one by one so fast accounts render without waiting for
+    // the slowest CLI or network probe. no argument still reads every provider.
+    const ids = requested === undefined
+      ? Object.keys(readers) as ProviderId[]
+      : [requested as ProviderId]
+    return Promise.all(ids.map(load))
   }
 }

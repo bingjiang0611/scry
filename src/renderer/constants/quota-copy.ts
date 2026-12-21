@@ -9,6 +9,7 @@ export const QUOTA_COPY = {
   refresh: '刷新额度',
   failed: '没能读取额度，请点击刷新重试。',
   failedWithSnapshot: '刷新失败。以下为上次查询结果。',
+  partialFailed: '部分 Agent 额度读取失败，请点击刷新重试。',
   refreshingSnapshot: (time: string) => `正在刷新… · ${time} 查询`,
   empty: '本机没有可查询额度的 Agent。',
   period: '模型 / 周期',
