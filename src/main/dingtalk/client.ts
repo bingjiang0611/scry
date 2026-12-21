@@ -1,0 +1,523 @@
+import { createHash } from 'node:crypto'
+import { mkdir, readdir, readFile, stat, unlink, utimes } from 'node:fs/promises'
+import { join } from 'node:path'
+import type {
+  DingTalkApi,
+  DingTalkAttachment,
+  DingTalkAttachmentRequest,
+  DingTalkConversationPage,
+  DingTalkDownloadedAttachment,
+  DingTalkError,
+  DingTalkImagePreview,
+  DingTalkImageRequest,
+  DingTalkMessagePage,
+  DingTalkQuote,
+  DingTalkQuoteImage,
+  DingTalkQuoteRequest,
+  DingTalkResult,
+  DingTalkStatus
+} from '../../shared/dingtalk'
+import { DINGTALK_LIMITS, formatDingTalkQuote } from '../../shared/dingtalk'
+import { isSupportedImageMimeType } from '../../shared/runtime'
+import { readDingTalkConfig, type DingTalkConfig } from './config'
+import { resolveDwsBinary, runDws, type RunDwsOptions, type RunDwsResult } from './dws'
+import {
+  normalizeAuthStatus,
+  normalizeConversationList,
+  normalizeMessageList,
+  normalizeProfileList
+} from './normalize'
+
+type Runner = (options: RunDwsOptions) => Promise<RunDwsResult>
+
+export interface DingTalkClientOptions {
+  userData: string
+  runner?: Runner
+  resolveBinary?: (configured?: string) => Promise<string | null>
+  now?: () => Date
+}
+
+interface ResolvedContext {
+  binary: string
+  profile: string
+  channel?: string
+  userId: string
+  userName: string
+}
+
+function statusToError(status: Exclude<DingTalkStatus, { state: 'ready' }>): DingTalkError {
+  switch (status.state) {
+    case 'dws_missing': return { code: 'dws_missing', message: status.message }
+    case 'profile_missing': return { code: 'profile_missing', message: status.message }
+    case 'unauthenticated': return { code: 'unauthenticated', message: status.message }
+    default: return { code: 'command_failed', message: status.message }
+  }
+}
+
+function dingTalkTime(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function safeExtension(name: string, kind: 'image' | 'file'): string {
+  const match = /\.([A-Za-z0-9]{1,8})$/.exec(name)
+  const ext = match ? match[1]!.toLowerCase() : ''
+  if (kind === 'image') return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext) ? ext : 'png'
+  return /^[a-z0-9]{1,8}$/.test(ext) ? ext : 'bin'
+}
+
+function imageMime(path: string): string {
+  switch (safeExtension(path, 'image')) {
+    case 'jpg':
+    case 'jpeg': return 'image/jpeg'
+    case 'gif': return 'image/gif'
+    case 'webp': return 'image/webp'
+    case 'bmp': return 'image/bmp'
+    default: return 'image/png'
+  }
+}
+
+const MEDIA_CACHE_MAX_BYTES = 200 * 1024 * 1024
+const MEDIA_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+export async function pruneMediaCache(directory: string, options: {
+  maxBytes?: number
+  ttlMs?: number
+  now?: number
+} = {}): Promise<void> {
+  const maxBytes = options.maxBytes ?? MEDIA_CACHE_MAX_BYTES
+  const ttlMs = options.ttlMs ?? MEDIA_CACHE_TTL_MS
+  const now = options.now ?? Date.now()
+  let entries
+  try {
+    entries = await readdir(directory, { withFileTypes: true })
+  } catch {
+    return
+  }
+  const kept: Array<{ path: string; size: number; mtimeMs: number }> = []
+  let total = 0
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    const file = join(directory, entry.name)
+    try {
+      const info = await stat(file)
+      if (now - info.mtimeMs > ttlMs) {
+        await unlink(file).catch(() => undefined)
+        continue
+      }
+      kept.push({ path: file, size: info.size, mtimeMs: info.mtimeMs })
+      total += info.size
+    } catch {
+      // File vanished or is unreadable; leave cleanup to the next pass.
+    }
+  }
+  if (total <= maxBytes) return
+  kept.sort((a, b) => a.mtimeMs - b.mtimeMs)
+  for (const item of kept) {
+    if (total <= maxBytes) break
+    await unlink(item.path).catch(() => undefined)
+    total -= item.size
+  }
+}
+
+function boundedString(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > max) return undefined
+  return trimmed
+}
+
+export class DingTalkClient implements DingTalkApi {
+  private readonly userData: string
+  private readonly runner: Runner
+  private readonly resolveBinary: (configured?: string) => Promise<string | null>
+  private readonly now: () => Date
+  private statusCache?: { expiresAt: number; value: DingTalkStatus; context?: ResolvedContext }
+  private profileCache?: string
+
+  constructor(options: DingTalkClientOptions) {
+    this.userData = options.userData
+    this.runner = options.runner ?? runDws
+    this.resolveBinary = options.resolveBinary ?? resolveDwsBinary
+    this.now = options.now ?? (() => new Date())
+  }
+
+  private async run(binary: string, args: string[], channel: string | undefined, timeoutMs = 30_000): Promise<RunDwsResult> {
+    return this.runner({ binary, args, ...(channel ? { channel } : {}), timeoutMs })
+  }
+
+  private async resolveProfile(binary: string, channel: string | undefined, configured: string | undefined): Promise<{ ok: true; profile: string } | { ok: false; error: DingTalkError }> {
+    if (configured) return { ok: true, profile: configured }
+    if (this.profileCache) return { ok: true, profile: this.profileCache }
+    const result = await this.run(binary, ['profile', 'list', '--format', 'json'], channel)
+    if (!result.ok) {
+      if (result.error.code === 'dws_missing') return { ok: false, error: result.error }
+      return { ok: false, error: { code: 'profile_missing', message: `无法读取 dws profile: ${result.error.message}` } }
+    }
+    const profile = normalizeProfileList(result.value)
+    if (!profile) {
+      return { ok: false, error: { code: 'profile_missing', message: '没有可用的 dws profile；请先运行 dws auth login，或在用户数据目录的 dingtalk.json 配置 profile。' } }
+    }
+    this.profileCache = profile
+    return { ok: true, profile }
+  }
+
+  private async computeStatus(): Promise<{ status: DingTalkStatus; context?: ResolvedContext }> {
+    let config: DingTalkConfig
+    try {
+      config = await readDingTalkConfig(this.userData)
+    } catch (error) {
+      return { status: { state: 'error', message: error instanceof Error ? error.message : '读取 dingtalk.json 失败' } }
+    }
+    const binary = await this.resolveBinary(config.binary)
+    if (!binary) {
+      return { status: { state: 'dws_missing', message: '未找到 dws 可执行文件；请先安装 DingTalk Workspace CLI。' } }
+    }
+    const profileResult = await this.resolveProfile(binary, config.channel, config.profile)
+    if (!profileResult.ok) {
+      const status: DingTalkStatus = profileResult.error.code === 'profile_missing'
+        ? { state: 'profile_missing', message: profileResult.error.message }
+        : profileResult.error.code === 'dws_missing'
+          ? { state: 'dws_missing', message: profileResult.error.message }
+          : { state: 'error', message: profileResult.error.message }
+      return { status }
+    }
+    const profile = profileResult.profile
+    const result = await this.run(binary, ['auth', 'status', '--format', 'json', '--profile', profile], config.channel)
+    if (!result.ok) {
+      if (result.error.code === 'unauthenticated') {
+        return { status: { state: 'unauthenticated', profile, message: result.error.message } }
+      }
+      if (result.error.code === 'dws_missing') return { status: { state: 'dws_missing', message: result.error.message } }
+      return { status: { state: 'error', message: result.error.message } }
+    }
+    let auth
+    try {
+      auth = normalizeAuthStatus(result.value)
+    } catch (error) {
+      return { status: { state: 'error', message: error instanceof Error ? error.message : '无法解析 auth status' } }
+    }
+    if (!auth.authenticated) {
+      return { status: { state: 'unauthenticated', profile, message: auth.message ?? '钉钉未登录' } }
+    }
+    const context: ResolvedContext = {
+      binary,
+      profile,
+      ...(config.channel ? { channel: config.channel } : {}),
+      userId: auth.userId ?? '',
+      userName: auth.userName ?? ''
+    }
+    return {
+      status: { state: 'ready', profile, corpName: auth.corpName ?? '', userName: auth.userName ?? '', userId: auth.userId ?? '' },
+      context
+    }
+  }
+
+  async status(): Promise<DingTalkStatus> {
+    const cached = this.statusCache
+    if (cached && cached.expiresAt > Date.now()) return cached.value
+    const computed = await this.computeStatus()
+    this.statusCache = {
+      value: computed.status,
+      expiresAt: Date.now() + (computed.status.state === 'ready' ? 30_000 : 0),
+      ...(computed.context ? { context: computed.context } : {})
+    }
+    return computed.status
+  }
+
+  private async readyContext(): Promise<{ ok: true; context: ResolvedContext } | { ok: false; error: DingTalkError }> {
+    const status = await this.status()
+    if (status.state !== 'ready') return { ok: false, error: statusToError(status) }
+    const cached = this.statusCache?.context
+    if (cached) return { ok: true, context: cached }
+    const computed = await this.computeStatus()
+    if (computed.status.state !== 'ready' || !computed.context) {
+      return { ok: false, error: statusToError(computed.status.state === 'ready' ? { state: 'error', message: '钉钉上下文不可用' } : computed.status) }
+    }
+    return { ok: true, context: computed.context }
+  }
+
+  async conversations(input?: { cursor?: number; limit?: number }): Promise<DingTalkResult<DingTalkConversationPage>> {
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const { context } = ready
+    const limitRaw = input?.limit
+    const limit = Number.isInteger(limitRaw) ? Math.min(Math.max(limitRaw as number, 1), DINGTALK_LIMITS.conversations) : 50
+    const cursor = Number.isInteger(input?.cursor) && (input!.cursor as number) >= 0 ? input!.cursor as number : undefined
+    const args = [
+      'chat', '+conversation-list', '--limit', String(limit),
+      ...(cursor !== undefined ? ['--cursor', String(cursor)] : []),
+      '--format', 'json', '--profile', context.profile
+    ]
+    const result = await this.run(context.binary, args, context.channel)
+    if (!result.ok) return { ok: false, error: result.error }
+    try {
+      return { ok: true, value: normalizeConversationList(result.value, this.now()) }
+    } catch (error) {
+      return { ok: false, error: { code: 'invalid_output', message: error instanceof Error ? error.message : '无法解析会话列表' } }
+    }
+  }
+
+  async messages(input: { conversationId: string; kind: 'group' | 'direct'; limit?: number }): Promise<DingTalkResult<DingTalkMessagePage>> {
+    if (!input || typeof input !== 'object') return { ok: false, error: { code: 'invalid_input', message: '会话请求无效' } }
+    const conversationId = boundedString(input.conversationId, 512)
+    if (!conversationId) return { ok: false, error: { code: 'invalid_input', message: '会话 ID 无效' } }
+    if (input.kind !== 'group' && input.kind !== 'direct') return { ok: false, error: { code: 'invalid_input', message: '会话类型无效' } }
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const { context } = ready
+    const limitRaw = input.limit
+    const limit = Number.isInteger(limitRaw) ? Math.min(Math.max(limitRaw as number, 1), DINGTALK_LIMITS.messages) : 50
+    const since = new Date(this.now().getTime() - 30 * 24 * 60 * 60 * 1000)
+    const args = input.kind === 'group'
+      ? ['chat', 'message', 'list', '--group', conversationId, '--time', dingTalkTime(since), '--direction', 'newer', '--limit', String(limit), '--format', 'json', '--profile', context.profile]
+      : ['chat', '+chat-messages', '--conversation-id', conversationId, '--limit', String(limit), '--format', 'json', '--profile', context.profile]
+    const result = await this.run(context.binary, args, context.channel, 45_000)
+    if (!result.ok) return { ok: false, error: result.error }
+    try {
+      return {
+        ok: true,
+        value: normalizeMessageList(result.value, {
+          conversationId,
+          currentUserId: context.userId,
+          currentUserName: context.userName
+        })
+      }
+    } catch (error) {
+      return { ok: false, error: { code: 'invalid_output', message: error instanceof Error ? error.message : '无法解析消息列表' } }
+    }
+  }
+
+  private mediaPath(conversationId: string, messageId: string, mediaId: string, name: string, kind: 'image' | 'file'): string {
+    const hash = createHash('sha256').update(`${conversationId}\u0000${messageId}\u0000${mediaId}`).digest('hex').slice(0, 32)
+    return join(this.userData, 'dingtalk-media', `${hash}.${safeExtension(name, kind)}`)
+  }
+
+  private async downloadMedia(context: ResolvedContext, input: {
+    conversationId: string
+    messageId: string
+    mediaId: string
+    name: string
+    kind: 'image' | 'file'
+    maxBytes: number
+  }): Promise<{ ok: true; path: string; size: number } | { ok: false; error: DingTalkError }> {
+    const directory = join(this.userData, 'dingtalk-media')
+    const path = this.mediaPath(input.conversationId, input.messageId, input.mediaId, input.name, input.kind)
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    await pruneMediaCache(directory)
+    try {
+      const existing = await stat(path)
+      if (existing.isFile() && existing.size > 0) {
+        if (existing.size > input.maxBytes) return { ok: false, error: { code: 'too_large', message: `${input.name} 超过大小上限` } }
+        const now = new Date()
+        await utimes(path, now, now).catch(() => undefined)
+        return { ok: true, path, size: existing.size }
+      }
+    } catch {
+      // Not cached yet.
+    }
+    const result = await this.run(context.binary, [
+      'chat', 'message', 'download-media',
+      '--type', 'mediaId',
+      '--resource-id', input.mediaId,
+      '--message-id', input.messageId,
+      '--open-conversation-id', input.conversationId,
+      '--output', path,
+      '--format', 'json',
+      '--profile', context.profile
+    ], context.channel, 60_000)
+    if (!result.ok) {
+      return { ok: false, error: { code: 'download_failed', message: `${input.name}: ${result.error.message}` } }
+    }
+    let size: number
+    try {
+      const info = await stat(path)
+      if (!info.isFile() || info.size === 0) {
+        return { ok: false, error: { code: 'download_failed', message: `${input.name}: 下载结果为空` } }
+      }
+      size = info.size
+    } catch {
+      return { ok: false, error: { code: 'download_failed', message: `${input.name}: 下载文件不存在` } }
+    }
+    if (size > input.maxBytes) {
+      await unlink(path).catch(() => undefined)
+      return { ok: false, error: { code: 'too_large', message: `${input.name} 超过大小上限` } }
+    }
+    return { ok: true, path, size }
+  }
+
+  async image(input: DingTalkImageRequest): Promise<DingTalkResult<DingTalkImagePreview>> {
+    if (!input || typeof input !== 'object') return { ok: false, error: { code: 'invalid_input', message: '图片请求参数无效' } }
+    const conversationId = boundedString(input.conversationId, 512)
+    const messageId = boundedString(input.messageId, 512)
+    const mediaId = boundedString(input.mediaId, 512)
+    const name = boundedString(input.name, 255)
+    if (!conversationId || !messageId || !mediaId || !name) {
+      return { ok: false, error: { code: 'invalid_input', message: '图片请求参数无效' } }
+    }
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const downloaded = await this.downloadMedia(ready.context, {
+      conversationId, messageId, mediaId, name, kind: 'image', maxBytes: DINGTALK_LIMITS.previewBytes
+    })
+    if (!downloaded.ok) return downloaded
+    try {
+      const bytes = await readFile(downloaded.path)
+      return { ok: true, value: { dataUrl: `data:${imageMime(downloaded.path)};base64,${bytes.toString('base64')}` } }
+    } catch (error) {
+      return { ok: false, error: { code: 'download_failed', message: error instanceof Error ? error.message : '读取图片失败' } }
+    }
+  }
+
+  async downloadAttachment(input: DingTalkAttachmentRequest): Promise<DingTalkResult<DingTalkDownloadedAttachment>> {
+    if (!input || typeof input !== 'object') return { ok: false, error: { code: 'invalid_input', message: '附件请求参数无效' } }
+    const conversationId = boundedString(input.conversationId, 512)
+    const messageId = boundedString(input.messageId, 512)
+    const mediaId = boundedString(input.mediaId, 512)
+    const name = boundedString(input.name, 255)
+    if (!conversationId || !messageId || !mediaId || !name || (input.kind !== 'image' && input.kind !== 'file')) {
+      return { ok: false, error: { code: 'invalid_input', message: '附件请求参数无效' } }
+    }
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const downloaded = await this.downloadMedia(ready.context, {
+      conversationId, messageId, mediaId, name, kind: input.kind, maxBytes: DINGTALK_LIMITS.quoteBytes
+    })
+    if (!downloaded.ok) return downloaded
+    return { ok: true, value: { path: downloaded.path, size: downloaded.size } }
+  }
+
+  async quote(input: DingTalkQuoteRequest): Promise<DingTalkResult<DingTalkQuote>> {
+    if (!input || typeof input !== 'object') return { ok: false, error: { code: 'invalid_input', message: '引用请求无效' } }
+    const conversationId = boundedString(input.conversationId, 512)
+    const conversationName = boundedString(input.conversationName, 500)
+    if (!conversationId || !conversationName || !Array.isArray(input.messages) || input.messages.length === 0 || input.messages.length > DINGTALK_LIMITS.quoteMessages) {
+      return { ok: false, error: { code: 'invalid_input', message: '引用请求无效' } }
+    }
+    const messages = []
+    for (const raw of input.messages) {
+      const id = boundedString(raw?.id, 512)
+      const senderName = boundedString(raw?.senderName, 200)
+      const at = boundedString(raw?.at, 64)
+      if (!id || !senderName || !at || typeof raw.text !== 'string' || raw.text.length > 100_000 || !Array.isArray(raw.attachments)) {
+        return { ok: false, error: { code: 'invalid_input', message: '引用消息内容无效' } }
+      }
+      const attachments: DingTalkAttachment[] = []
+      for (const rawAttachment of raw.attachments) {
+        if (!rawAttachment || typeof rawAttachment !== 'object') {
+          return { ok: false, error: { code: 'invalid_input', message: '引用附件内容无效' } }
+        }
+        const attachmentId = boundedString(rawAttachment.id, 256)
+        const name = boundedString(rawAttachment.name, 255)
+        const mediaId = rawAttachment.mediaId === undefined ? undefined : boundedString(rawAttachment.mediaId, 512)
+        const size = rawAttachment.size === undefined ? undefined : Number.isFinite(rawAttachment.size) && rawAttachment.size >= 0 ? Math.round(rawAttachment.size) : undefined
+        if (!attachmentId || !name || (rawAttachment.kind !== 'image' && rawAttachment.kind !== 'file') || (rawAttachment.mediaId !== undefined && !mediaId) || (rawAttachment.size !== undefined && size === undefined)) {
+          return { ok: false, error: { code: 'invalid_input', message: '引用附件内容无效' } }
+        }
+        if (rawAttachment.kind === 'image') {
+          const width = rawAttachment.width === undefined ? undefined : Number.isFinite(rawAttachment.width) && rawAttachment.width >= 0 ? Math.round(rawAttachment.width) : undefined
+          const height = rawAttachment.height === undefined ? undefined : Number.isFinite(rawAttachment.height) && rawAttachment.height >= 0 ? Math.round(rawAttachment.height) : undefined
+          if ((rawAttachment.width !== undefined && width === undefined) || (rawAttachment.height !== undefined && height === undefined)) {
+            return { ok: false, error: { code: 'invalid_input', message: '引用附件内容无效' } }
+          }
+          const mimeType = boundedString(rawAttachment.mimeType, 128) ?? 'image/png'
+          attachments.push({ id: attachmentId, name, kind: 'image', mimeType, ...(mediaId ? { mediaId } : {}), ...(size !== undefined ? { size } : {}), ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}) })
+        } else {
+          const ext = boundedString(rawAttachment.ext, 16) ?? ''
+          attachments.push({ id: attachmentId, name, kind: 'file', ext, ...(mediaId ? { mediaId } : {}), ...(size !== undefined ? { size } : {}) })
+        }
+      }
+      messages.push({ id, senderName, at, text: raw.text, attachments })
+    }
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const { context } = ready
+    const images: DingTalkQuoteImage[] = []
+    const failures: DingTalkQuote['failures'] = []
+    const downloadPathByAttachmentId = new Map<string, string>()
+    const notDownloadedByAttachmentId = new Map<string, string>()
+    let attachmentCount = 0
+    let totalBytes = 0
+    let imageBytes = 0
+    for (const message of messages) {
+      for (const attachment of message.attachments) {
+        attachmentCount += 1
+        const isImage = attachment.kind === 'image'
+        const mimeType = isImage ? attachment.mimeType || imageMime(attachment.name) : undefined
+        if (isImage && (!mimeType || !isSupportedImageMimeType(mimeType))) {
+          const failure = '当前输入框不支持该图片格式'
+          failures.push({ name: attachment.name, message: failure })
+          notDownloadedByAttachmentId.set(attachment.id, failure)
+          continue
+        }
+        const remaining = DINGTALK_LIMITS.quoteBytes - totalBytes
+        const estimated = typeof attachment.size === 'number' && Number.isFinite(attachment.size) && attachment.size >= 0 ? attachment.size : 0
+        const remainingImage = DINGTALK_LIMITS.quoteImageTotalBytes - imageBytes
+        if (attachmentCount > DINGTALK_LIMITS.quoteAttachments || estimated > remaining || remaining <= 0 ||
+          (isImage && (estimated > DINGTALK_LIMITS.quoteImageBytes || estimated > remainingImage))) {
+          const message = isImage && (estimated > DINGTALK_LIMITS.quoteImageBytes || estimated > remainingImage)
+            ? '图片超过单次引用大小上限，未下载'
+            : '超过单次引用上限，未下载'
+          failures.push({ name: attachment.name, message })
+          notDownloadedByAttachmentId.set(attachment.id, message)
+          continue
+        }
+        if (!attachment.mediaId) {
+          failures.push({ name: attachment.name, message: '缺少可下载的媒体标识' })
+          notDownloadedByAttachmentId.set(attachment.id, '缺少可下载的媒体标识')
+          continue
+        }
+        const maxBytes = isImage
+          ? Math.min(DINGTALK_LIMITS.quoteBytes, remaining, DINGTALK_LIMITS.quoteImageBytes, remainingImage)
+          : Math.min(DINGTALK_LIMITS.quoteBytes, remaining)
+        const downloaded = await this.downloadMedia(context, {
+          conversationId,
+          messageId: message.id,
+          mediaId: attachment.mediaId,
+          name: attachment.name,
+          kind: attachment.kind,
+          maxBytes
+        })
+        if (!downloaded.ok) {
+          const message = isImage && downloaded.error.code === 'too_large'
+            ? '图片超过单次引用大小上限，未下载'
+            : downloaded.error.message
+          failures.push({ name: attachment.name, message })
+          notDownloadedByAttachmentId.set(attachment.id, message)
+          continue
+        }
+        if (downloaded.size > remaining || (isImage && (downloaded.size > DINGTALK_LIMITS.quoteImageBytes || imageBytes + downloaded.size > DINGTALK_LIMITS.quoteImageTotalBytes))) {
+          await unlink(downloaded.path).catch(() => undefined)
+          const message = isImage ? '图片超过单次引用大小上限，未下载' : '超过单次引用上限，未下载'
+          failures.push({ name: attachment.name, message })
+          notDownloadedByAttachmentId.set(attachment.id, message)
+          continue
+        }
+        totalBytes += downloaded.size
+        if (attachment.kind === 'file') {
+          downloadPathByAttachmentId.set(attachment.id, downloaded.path)
+          continue
+        }
+        imageBytes += downloaded.size
+        try {
+          const bytes = await readFile(downloaded.path)
+          images.push({
+            attachmentId: attachment.id,
+            name: attachment.name,
+            mimeType: mimeType || imageMime(downloaded.path),
+            dataBase64: bytes.toString('base64'),
+            size: downloaded.size,
+            ...(attachment.width !== undefined ? { width: attachment.width } : {}),
+            ...(attachment.height !== undefined ? { height: attachment.height } : {})
+          })
+        } catch (error) {
+          const failure = error instanceof Error ? error.message : '读取图片失败'
+          failures.push({ name: attachment.name, message: failure })
+          notDownloadedByAttachmentId.set(attachment.id, failure)
+        }
+      }
+    }
+    const text = formatDingTalkQuote({ conversationName, messages, downloadPathByAttachmentId, notDownloadedByAttachmentId })
+    return { ok: true, value: { text, images, failures } }
+  }
+}

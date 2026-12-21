@@ -17,6 +17,7 @@ import { createWindow as createBootstrapWindow } from './bootstrap/window'
 import { createRendererRestartLog } from './bootstrap/renderer-restart'
 import { registerWorkspaceHandlers } from './bootstrap/workspace'
 import { registerArtifactHandlers } from './bootstrap/artifacts'
+import { registerDingTalkHandlers } from './bootstrap/dingtalk'
 import { registerAppAgentHandlers } from './bootstrap/app-agent'
 import { registerConversationAttention } from './bootstrap/conversation-attention'
 import { installDaemonConversationSend } from './bootstrap/conversation-daemon-send'
@@ -109,6 +110,7 @@ registerWorkspaceHandlers({
 })
 registerProjectHandlers({ handleTrusted })
 const closeEditors = registerArtifactHandlers(handleTrusted, app.getPath('userData'), getWindow, getCurrentCwd)
+registerDingTalkHandlers(handleTrusted, app.getPath('userData'))
 
 // Provider context and MCP run in the daemon; a context without a cwd takes this window's
 // selection, and an MCP re-auth's OAuth page opens here.

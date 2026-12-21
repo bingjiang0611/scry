@@ -82,6 +82,7 @@ describe('preload IPC boundary', () => {
       'rendererReady',
       'desktopRemote',
       'sourceControl',
+      'dingtalk',
       'workspaceSelection',
       'conversations',
       'runTraces',
@@ -109,6 +110,24 @@ describe('preload IPC boundary', () => {
       const request = { fixture: method }
       await namespace[method](request)
       expect(electron.invoke).toHaveBeenCalledExactlyOnceWith(`sourceControl:${method}`, request)
+    }
+  })
+
+  it('exposes only fixed DingTalk business operations on main', async () => {
+    expect(Object.keys(api.dingtalk).sort()).toEqual(['conversations', 'downloadAttachment', 'image', 'messages', 'quote', 'status'])
+    const channels: Record<string, string> = {
+      status: 'dingtalk:status',
+      conversations: 'dingtalk:conversations',
+      messages: 'dingtalk:messages',
+      image: 'dingtalk:image',
+      downloadAttachment: 'dingtalk:downloadAttachment',
+      quote: 'dingtalk:quote'
+    }
+    const namespace = api.dingtalk as unknown as Record<string, (input?: unknown) => Promise<unknown>>
+    for (const [method, channel] of Object.entries(channels)) {
+      electron.invoke.mockClear()
+      await (method === 'status' ? namespace[method]() : namespace[method]({ fixture: method }))
+      expect(electron.invoke, method).toHaveBeenCalledWith(channel, ...(method === 'status' ? [] : [{ fixture: method }]))
     }
   })
 

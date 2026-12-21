@@ -11,7 +11,7 @@ function state(overrides: Partial<RightSurfaceState> = {}): RightSurfaceState {
 
 describe('flat right-surface tabs', () => {
   it('keeps all seven tool identities, their order and the terminal retention rule', () => {
-    expect([...RIGHT_SURFACE_KINDS]).toEqual(['overview', 'files', 'diff', 'source-control', 'terminal', 'agents', 'artifacts'])
+    expect([...RIGHT_SURFACE_KINDS]).toEqual(['overview', 'files', 'diff', 'source-control', 'terminal', 'agents', 'artifacts', 'dingtalk'])
     let current = createRightSurfaceState({ openIds: [] })
     for (const kind of [...RIGHT_SURFACE_KINDS, 'files' as const]) {
       current = reduceRightSurfaceState(current, { type: 'open', kind })

@@ -1,0 +1,101 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createToolGroupRegistry } from '../tool-group'
+import { createDingTalkGroup, DINGTALK_GROUP, type DingTalkReadTools } from './dingtalk'
+import { toolError } from './tool-result'
+
+function fakeTools(overrides: Partial<DingTalkReadTools> = {}): DingTalkReadTools {
+  return {
+    conversations: vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        items: [
+          { id: 'c1', name: '发布群', kind: 'group' as const, preview: '今晚发版', time: '10:00', unread: 1, mention: false },
+          { id: 'c2', name: '张三', kind: 'direct' as const, preview: '你好', time: '09:00', unread: 0, mention: false }
+        ],
+        nextCursor: null
+      }
+    })),
+    messages: vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        items: [
+          {
+            id: 'm1', conversationId: 'c1', senderId: 'u1', senderName: '李四',
+            at: '2026-12-22 10:00', text: 'hi', mine: false, attachments: []
+          }
+        ],
+        hasMore: false
+      }
+    })),
+    downloadAttachment: vi.fn(async () => ({ ok: true as const, value: { path: '/data/dingtalk-media/a.pdf', size: 12 } })),
+    ...overrides
+  }
+}
+
+describe('dingtalk read tool group', () => {
+  it('registers three read-only scry_ tools under a bounded group', () => {
+    const registry = createToolGroupRegistry()
+    registry.register(createDingTalkGroup('/data', fakeTools()))
+    const group = registry.get(DINGTALK_GROUP)!
+    expect(group.access).toBe('read')
+    expect(group.tools.map((tool) => tool.name)).toEqual([
+      'scry_dingtalk_search_conversations',
+      'scry_dingtalk_read_messages',
+      'scry_dingtalk_download_attachment'
+    ])
+    expect(group.tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true)
+  })
+
+  it('filters conversations and reports truncation', async () => {
+    const tools = fakeTools()
+    const group = createDingTalkGroup('/data', tools)
+    const result = await group.handle({
+      caller: { runId: 'r', sessionKey: 's', providerId: 'codex' } as never,
+      group: DINGTALK_GROUP,
+      tool: 'scry_dingtalk_search_conversations',
+      args: { query: '发布', limit: 1 },
+      seq: 1
+    })
+    const payload = JSON.parse(result.content[0]!.text)
+    expect(payload).toMatchObject({ total: 1, truncated: false, conversations: [{ id: 'c1' }] })
+    expect(tools.conversations).toHaveBeenCalledWith({ limit: 100 })
+  })
+
+  it('reads messages and downloads attachments through the shared client contract', async () => {
+    const tools = fakeTools()
+    const group = createDingTalkGroup('/data', tools)
+    const messages = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_read_messages',
+      args: { conversationId: 'c1', kind: 'group', limit: 5 }, seq: 1
+    })
+    expect(JSON.parse(messages.content[0]!.text)).toMatchObject({ conversationId: 'c1', hasMore: false })
+    expect(tools.messages).toHaveBeenCalledWith({ conversationId: 'c1', kind: 'group', limit: 5 })
+
+    const downloaded = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_download_attachment',
+      args: { conversationId: 'c1', messageId: 'm1', mediaId: 'md1', name: '方案.pdf', kind: 'file' }, seq: 2
+    })
+    expect(JSON.parse(downloaded.content[0]!.text)).toEqual({ path: '/data/dingtalk-media/a.pdf', size: 12 })
+    expect(tools.downloadAttachment).toHaveBeenCalledWith({
+      conversationId: 'c1', messageId: 'm1', mediaId: 'md1', name: '方案.pdf', kind: 'file'
+    })
+  })
+
+  it('rejects invalid arguments and turns client failures into tool errors', async () => {
+    const failing = fakeTools({
+      conversations: vi.fn(async () => ({ ok: false as const, error: { code: 'unauthenticated' as const, message: 'not logged in' } }))
+    })
+    const group = createDingTalkGroup('/data', failing)
+    const bad = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_read_messages', args: { conversationId: 'c1', kind: 'nope' }, seq: 1
+    })
+    expect(bad.isError).toBe(true)
+    expect(JSON.parse(bad.content[0]!.text)).toMatchObject({ code: 'invalid_input' })
+
+    const failed = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_search_conversations', args: {}, seq: 2
+    })
+    expect(JSON.parse(failed.content[0]!.text)).toEqual({ code: 'unauthenticated', message: 'not logged in' })
+    expect(toolError('x', 'y').isError).toBe(true)
+  })
+})

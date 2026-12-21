@@ -747,6 +747,36 @@
       "op": "conversation",
       "method": "discardEmpty",
       "path": "compose"
+    },
+    {
+      "channel": "dingtalk:status",
+      "route": "main",
+      "why": "读取 dws 登录与 profile 状态"
+    },
+    {
+      "channel": "dingtalk:conversations",
+      "route": "main",
+      "why": "通过 dws 只读列出钉钉会话"
+    },
+    {
+      "channel": "dingtalk:messages",
+      "route": "main",
+      "why": "通过 dws 只读读取钉钉消息"
+    },
+    {
+      "channel": "dingtalk:image",
+      "route": "main",
+      "why": "按需下载钉钉图片到受限媒体缓存后预览"
+    },
+    {
+      "channel": "dingtalk:downloadAttachment",
+      "route": "main",
+      "why": "按需下载钉钉文件到受限媒体缓存"
+    },
+    {
+      "channel": "dingtalk:quote",
+      "route": "main",
+      "why": "准备引用文本并下载受限附件"
     }
   ]
 }
