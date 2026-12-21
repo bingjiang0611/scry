@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentQuota, QuotaWindow } from '@shared/agent-quota'
 import { PROVIDER_LABELS } from '@shared/provider'
 import { QUOTA_COPY as copy } from '../constants/quota-copy'
@@ -69,11 +69,13 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
 
 type DisplayedQuota = Exclude<AgentQuota, { status: 'unavailable' }>
 
-function QuotaGroup({ quota, now, open, onToggle }: { quota: DisplayedQuota; now: number; open: boolean; onToggle: () => void }) {
+function QuotaGroup({ quota, now, open, onToggle, onHeaderFocus }: {
+  quota: DisplayedQuota; now: number; open: boolean; onToggle: () => void; onHeaderFocus: () => void
+}) {
   const name = PROVIDER_LABELS[quota.providerId]
   return <section className="quota-group">
     <h2>
-      <Button variant="quiet" aria-expanded={open} onClick={onToggle}>
+      <Button variant="quiet" aria-expanded={open} onClick={onToggle} onFocus={onHeaderFocus}>
         <ProviderGlyph provider={quota.providerId} />
         <strong>{quota.providerId === 'pi' ? copy.piLocal : name}</strong>
         {quota.plan && <span className="quota-plan" title={quota.plan}>{quota.plan}</span>}
@@ -95,30 +97,47 @@ function QuotaGroup({ quota, now, open, onToggle }: { quota: DisplayedQuota; now
   </section>
 }
 
+function UnavailableGroups({ quotas, defaultOpen }: { quotas: AgentQuota[]; defaultOpen: boolean }) {
+  const [choice, setChoice] = useState<boolean | null>(null)
+  const open = choice ?? defaultOpen
+  return <details className="quota-unavailable" open={open}>
+    <summary onClick={event => { event.preventDefault(); setChoice(!open) }}>{copy.unavailableAgents(quotas.length)}</summary>
+    {quotas.map(quota => <div className="quota-reason" key={quota.providerId}>
+      <ProviderGlyph provider={quota.providerId} />
+      <span><strong>{quota.providerId === 'pi' ? copy.piLocal : PROVIDER_LABELS[quota.providerId]}</strong> · {quota.reason}</span>
+    </div>)}
+  </details>
+}
+
 export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
-  const [unavailableChoice, setUnavailableChoice] = useState<boolean | null>(null)
-  if (!quotas.length) return <Notice>{copy.empty}</Notice>
+  const root = useRef<HTMLDivElement>(null)
+  const focusedProvider = useRef<string | null>(null)
   const groups = quotas.filter((quota): quota is DisplayedQuota => quota.status !== 'unavailable')
   const unavailable = quotas.filter(quota => quota.status === 'unavailable')
-  const unavailableOpen = unavailableChoice ?? groups.length === 0
+  const groupKey = groups.map(quota => quota.providerId).join('|')
+  useEffect(() => {
+    const id = focusedProvider.current
+    if (!id || groups.some(quota => quota.providerId === id)) return
+    focusedProvider.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const fallback = root.current?.querySelector<HTMLElement>('.quota-unavailable summary')
+      ?? document.querySelector<HTMLElement>(`.quota-page button[aria-label="${copy.refresh}"], .quota-quick button[aria-label="${copy.refresh}"]`)
+    fallback?.focus()
+  }, [groupKey])
+  if (!quotas.length) return <Notice>{copy.empty}</Notice>
   const toggleGroup = (providerId: string) => setCollapsed(previous => {
     const next = new Set(previous)
     if (next.has(providerId)) next.delete(providerId)
     else next.add(providerId)
     return next
   })
-  return <>
+  return <div className="quota-groups" ref={root}>
     {groups.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now}
-      open={!collapsed.has(quota.providerId)} onToggle={() => toggleGroup(quota.providerId)} />)}
-    {unavailable.length > 0 && <details className="quota-unavailable" open={unavailableOpen}>
-      <summary onClick={event => { event.preventDefault(); setUnavailableChoice(!unavailableOpen) }}>{copy.unavailableAgents(unavailable.length)}</summary>
-      {unavailable.map(quota => <div className="quota-reason" key={quota.providerId}>
-        <ProviderGlyph provider={quota.providerId} />
-        <span><strong>{quota.providerId === 'pi' ? copy.piLocal : PROVIDER_LABELS[quota.providerId]}</strong> · {quota.reason}</span>
-      </div>)}
-    </details>}
-  </>
+      open={!collapsed.has(quota.providerId)} onToggle={() => toggleGroup(quota.providerId)}
+      onHeaderFocus={() => { focusedProvider.current = quota.providerId }} />)}
+    {unavailable.length > 0 && <UnavailableGroups quotas={unavailable} defaultOpen={groups.length === 0} />}
+  </div>
 }
 
 export function QuotaContent({ title, compact = false, footer }: { title: ReactNode; compact?: boolean; footer?: ReactNode }) {

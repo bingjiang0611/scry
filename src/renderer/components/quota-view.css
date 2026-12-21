@@ -228,12 +228,15 @@
 }
 
 .quota-value strong {
+  min-width: 0;
+  max-width: 100%;
   color: var(--fg);
   font-size: var(--text-xl);
   line-height: 1.1;
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .quota-value small {
@@ -300,9 +303,8 @@
 
 .quota-quick .quota-label {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
 }
