@@ -53,10 +53,18 @@ const TERMINAL_LIFECYCLES: ReadonlySet<string> = new Set(TERMINAL_RUN_LIFECYCLE_
 // retain every run's full trace for the lifetime of the window.
 const MAX_RETAINED_TERMINAL_CURSORS = 8
 
+interface TraceReadQueue {
+  requested: number
+  served: number
+  terminal: boolean
+  active: boolean
+  waiters: Array<{ seq: number; resolve: () => void; reject: (error: unknown) => void }>
+}
+
 export class DaemonRunRuntime {
   readonly #deps: DaemonRunRuntimeDeps
   readonly #runs = new Map<string, RunCursor>()
-  readonly #locks = new Map<string, Promise<void>>()
+  readonly #reads = new Map<string, TraceReadQueue>()
   readonly #bridge: TraceOutputBridge
   #disposed = false
   readonly #terminal = new Map<string, Promise<void>>()
@@ -95,20 +103,56 @@ export class DaemonRunRuntime {
   }
 
   #readTraceSerialized(runId: string, options?: { terminal?: boolean }): Promise<void> {
-    const previous = this.#locks.get(runId) ?? Promise.resolve()
-    const next = previous.then(() => {
-      const cursor = this.#runs.get(runId)
-      const projectionAtReadStart = cursor?.questionProjection
-      return readSubscribeTraceOnce({
-        cursor, runId, disposed: this.#disposed, terminal: options?.terminal,
-        transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor, projectionAtReadStart),
-        flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
-      })
+    let queue = this.#reads.get(runId)
+    if (!queue) {
+      queue = { requested: 0, served: 0, terminal: false, active: false, waiters: [] }
+      this.#reads.set(runId, queue)
+    }
+    const seq = ++queue.requested
+    if (options?.terminal) queue.terminal = true
+    const promise = new Promise<void>((resolve, reject) => {
+      queue!.waiters.push({ seq, resolve, reject })
     })
-    const settled = next.then(() => undefined, () => undefined)
-    this.#locks.set(runId, settled)
-    void settled.finally(() => { if (this.#locks.get(runId) === settled) this.#locks.delete(runId) })
-    return next
+    if (!queue.active) void this.#drainTraceReads(runId, queue)
+    return promise
+  }
+
+  async #drainTraceReads(runId: string, queue: TraceReadQueue): Promise<void> {
+    queue.active = true
+    try {
+      while (queue.served < queue.requested) {
+        // Hints that arrive while a read is in flight collapse into one trailing read.
+        const upto = queue.requested
+        const terminal = queue.terminal
+        queue.terminal = false
+        const cursor = this.#runs.get(runId)
+        const projectionAtReadStart = cursor?.questionProjection
+        await readSubscribeTraceOnce({
+          cursor, runId, disposed: this.#disposed, terminal,
+          transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor, projectionAtReadStart),
+          flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
+        })
+        queue.served = upto
+        const waiters = queue.waiters
+        queue.waiters = []
+        for (const waiter of waiters) {
+          if (waiter.seq <= queue.served) waiter.resolve()
+          else queue.waiters.push(waiter)
+        }
+      }
+    } catch (error) {
+      const waiters = queue.waiters
+      queue.waiters = []
+      queue.served = queue.requested
+      for (const waiter of waiters) waiter.reject(error)
+    } finally {
+      queue.active = false
+      if (queue.served >= queue.requested && queue.waiters.length === 0) {
+        if (this.#reads.get(runId) === queue) this.#reads.delete(runId)
+      } else {
+        void this.#drainTraceReads(runId, queue)
+      }
+    }
   }
 
   #pruneTerminalCursors(): void {

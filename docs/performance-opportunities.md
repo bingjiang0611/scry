@@ -1,5 +1,9 @@
 # 性能机会日志
 
+## 本地实时 trace：delta 读取与合并（2026-12-21，L1）
+
+真实 0.2.253 运行态 15 分钟窗口有 2,904 次远程 bulk 与 5,807 次 control `remote.client.request`（约 75 ms 循环，control 查询 kind 未确认，留作远程路径后续线索）。本地 daemon trace 读取改为首读携带 `delta: {}`、后续携带 `after`，delta 只应用变更项且不重读图片；`DaemonRunRuntime` 把并发 hint 合并为尾随读取，terminal 排在其后。受影响 60 项单测、`npm run typecheck`、`trace.delivery`/`terminal.delivery` L1 计数 ratchet 与隔离 App 端到端（80 块流 + 1 附件共 37 次远程请求）通过。L2/L3 未验证，详见[实验记录](performance-experiments/20261221-live-trace-delta-coalescing.md)。
+
 ## 零预算正文（2026-11-01，L1）
 
 `limitToolContent` 不再编码即将完全省略的正文：每个零预算字段少一次 Buffer 编码，来源、引用和省略语义不变。实现 `412ad2c3`，完整 coverage 5262 项通过；不提高 50k 用例期限或减少工作量。带 profiler 的计时仅用于诊断，尚无 App L2/L3 结论。详见[实验与交付状态](performance-experiments/20261101-zero-budget-content.md)。

@@ -18,8 +18,7 @@ export async function readDaemonTrace(
 ): Promise<DesktopRemoteTraceRead> {
   const query = {
     kind: 'trace', context: input.context, runId: input.runId, images: true, byteChunks: true,
-    ...(input.archive ? { archive: true } : {}),
-    ...(input.after ? { delta: { after: input.after } } : {})
+    ...(input.archive ? { archive: true } : { delta: input.after ? { after: input.after } : {} })
   }
   const page = async (chunk?: { id: string; offset: number }): Promise<Record<string, unknown>> => {
     const reply = await call({ op: 'desktop', query: chunk ? { ...query, chunk } : query }, { replayable: true })
@@ -33,7 +32,8 @@ export async function readDaemonTrace(
       const attachments = await readDaemonImages(call, input.context, input.runId, desktop.imageCount)
       if (attachments) run.attachments = attachments
     }
-    const cursor = traceCursor(desktop.cursor)
+    const cursor = traceCursor(desktop.cursor) ?? (run && text(desktop.revision, 128)
+      ? traceCursor({ revision: desktop.revision, count: run.items.length }) : undefined)
     return { kind: 'snapshot', run, ...(cursor ? { cursor } : {}) }
   }
   if (desktop.kind === 'trace_delta') {

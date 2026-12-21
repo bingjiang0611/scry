@@ -269,6 +269,79 @@ describe('daemon run runtime (the App view is fed by the daemon, not a local pip
     expect(traceRequests).toHaveLength(reads)
   })
 
+  it('coalesces trace reads while output hints arrive faster than reads', async () => {
+    const sent: Array<{ channel: string; payload: unknown }> = []
+    const replies: Array<(value: unknown) => void> = []
+    let traceCalls = 0
+    const runtime = new DaemonRunRuntime({
+      transport: new DaemonRunTransport(async (payload) => {
+        if (payload.op === 'submit') return { runId: RUN, status: 'recorded' }
+        if (payload.op === 'desktop') {
+          traceCalls += 1
+          return await new Promise((resolve) => { replies.push(resolve) })
+        }
+        return { error: 'unknown_op' }
+      }),
+      send: (channel, payload) => sent.push({ channel, payload })
+    })
+    const receipt = runtime.start({ intentId: 'i-1', detail: '{}', context: CONTEXT })
+    await vi.waitFor(() => expect(runtime.isTracking(RUN)).toBe(true), { interval: 1 })
+    const initial = announceRun(runtime, RUN, { scryRunId: RUN, outputSeq: 1 })
+    await receipt
+    await vi.waitFor(() => expect(traceCalls).toBe(1), { interval: 1 })
+    const hints = Array.from({ length: 24 }, (_, index) =>
+      announceRun(runtime, RUN, { scryRunId: RUN, outputSeq: index + 2 }))
+    await Promise.resolve()
+    expect(traceCalls).toBe(1)
+    replies[0]!({ desktop: { kind: 'trace', run: run([event('one')]), cursor: { revision: 'r1', count: 1 } } })
+    await initial
+    await vi.waitFor(() => expect(traceCalls).toBe(2), { interval: 1 })
+    replies[1]!({ desktop: { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 2,
+      changes: [{ index: 1, item: event('two') }] } })
+    await Promise.all(hints)
+    expect(traceCalls).toBe(2)
+    expect(deliveredEvents(sent).map((item) => item.text)).toEqual(['one', 'two'])
+  })
+
+  it('runs the terminal trace read after an in-flight read and turns it done first', async () => {
+    const sent: Array<{ channel: string; payload: unknown }> = []
+    const replies: Array<(value: unknown) => void> = []
+    let traceCalls = 0
+    const runtime = new DaemonRunRuntime({
+      transport: new DaemonRunTransport(async (payload) => {
+        if (payload.op === 'submit') return { runId: RUN, status: 'recorded' }
+        if (payload.op === 'desktop') {
+          traceCalls += 1
+          return await new Promise((resolve) => { replies.push(resolve) })
+        }
+        return { error: 'unknown_op' }
+      }),
+      send: (channel, payload) => sent.push({ channel, payload })
+    })
+    const receipt = runtime.start({ intentId: 'i-1', detail: '{}', context: CONTEXT })
+    await vi.waitFor(() => expect(runtime.isTracking(RUN)).toBe(true), { interval: 1 })
+    const initial = announceRun(runtime, RUN, { scryRunId: RUN, outputSeq: 1 })
+    await receipt
+    replies[0]!({ desktop: { kind: 'trace', run: run([event('one')]), cursor: { revision: 'r1', count: 1 } } })
+    await initial
+    const hint = announceRun(runtime, RUN, { scryRunId: RUN, outputSeq: 2 })!
+    await vi.waitFor(() => expect(traceCalls).toBe(2), { interval: 1 })
+    const settled = runtime.applySubscribeEvent(runEvent('run.settled', RUN))
+    await Promise.resolve()
+    expect(traceCalls).toBe(2)
+    replies[1]!({ desktop: { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 2,
+      changes: [{ index: 1, item: event('two') }] } })
+    await hint
+    await vi.waitFor(() => expect(traceCalls).toBe(3), { interval: 1 })
+    expect(sent.some((entry) => entry.channel === 'agent:turnDone')).toBe(false)
+    replies[2]!({ desktop: { kind: 'trace', run: run([event('one'), event('two'), event('three')], true),
+      cursor: { revision: 'r3', count: 3 } } })
+    await settled
+    await runtime.terminalDelivered(RUN)
+    expect(deliveredEvents(sent).map((item) => item.text)).toEqual(['one', 'two', 'three'])
+    expect(sent.at(-1)?.channel).toBe('agent:turnDone')
+  })
+
   it('forwards a stop and keeps an unconfirmed stop visible', async () => {
     const { runtime } = fixture({ trace: [] })
     await start(runtime)
