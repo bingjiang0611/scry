@@ -100,54 +100,35 @@ function QuotaGroup({ quota, now, open, onToggle, onHeaderFocus, onHeaderBlur }:
   </section>
 }
 
-function UnavailableGroups({ quotas, defaultOpen, onSummaryFocus, onSummaryBlur }: {
-  quotas: AgentQuota[]; defaultOpen: boolean
-  onSummaryFocus: (element: HTMLElement) => void; onSummaryBlur: (element: HTMLElement) => void
-}) {
-  const [choice, setChoice] = useState<boolean | null>(null)
-  const open = choice ?? defaultOpen
-  return <details className="quota-unavailable" open={open}>
-    <summary onClick={event => { event.preventDefault(); setChoice(!open) }}
-      onFocus={event => onSummaryFocus(event.currentTarget)}
-      onBlur={event => onSummaryBlur(event.currentTarget)}>{copy.unavailableAgents(quotas.length)}</summary>
-    {quotas.map(quota => <div className="quota-reason" key={quota.providerId}>
-      <ProviderGlyph provider={quota.providerId} />
-      <span><strong>{PROVIDER_LABELS[quota.providerId]}</strong> · {quota.reason}</span>
-    </div>)}
-  </details>
-}
-
 export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const root = useRef<HTMLDivElement>(null)
-  const focused = useRef<{ kind: 'provider' | 'unavailable'; element: HTMLElement } | null>(null)
+  const focused = useRef<HTMLElement | null>(null)
   const groups = quotas.filter((quota): quota is DisplayedQuota => quota.status !== 'unavailable')
-  const unavailable = quotas.filter(quota => quota.status === 'unavailable')
   const layoutKey = quotas.map(quota => `${quota.providerId}:${quota.status}`).join('|')
-  const trackFocus = (kind: 'provider' | 'unavailable') => (element: HTMLElement) => {
-    focused.current = { kind, element }
+  const trackFocus = (element: HTMLElement) => {
+    focused.current = element
   }
   const trackBlur = (element: HTMLElement) => {
     queueMicrotask(() => {
-      if (focused.current?.element === element && element.isConnected) focused.current = null
+      if (focused.current === element && element.isConnected) focused.current = null
     })
   }
   useEffect(() => {
     const target = focused.current
     if (!target) return
-    if (target.element.isConnected) {
-      if (document.activeElement !== target.element) focused.current = null
+    if (target.isConnected) {
+      if (document.activeElement !== target) focused.current = null
       return
     }
     focused.current = null
     if (document.activeElement && document.activeElement !== document.body) return
     const refresh = document.querySelector<HTMLElement>(`.quota-page button[aria-label="${copy.refresh}"], .quota-quick button[aria-label="${copy.refresh}"]`)
-    const fallback = target.kind === 'provider'
-      ? root.current?.querySelector<HTMLElement>('.quota-unavailable summary') ?? refresh
-      : root.current?.querySelector<HTMLElement>('.quota-group h2 button') ?? refresh
+    const fallback = root.current?.querySelector<HTMLElement>('.quota-group h2 button') ?? refresh
     fallback?.focus()
   }, [layoutKey])
   if (!quotas.length) return <Notice>{copy.empty}</Notice>
+  if (!groups.length) return <Notice>{copy.unavailable}</Notice>
   const toggleGroup = (providerId: string) => setCollapsed(previous => {
     const next = new Set(previous)
     if (next.has(providerId)) next.delete(providerId)
@@ -157,9 +138,7 @@ export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number
   return <div className="quota-groups" ref={root}>
     {groups.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now}
       open={!collapsed.has(quota.providerId)} onToggle={() => toggleGroup(quota.providerId)}
-      onHeaderFocus={trackFocus('provider')} onHeaderBlur={trackBlur} />)}
-    {unavailable.length > 0 && <UnavailableGroups quotas={unavailable} defaultOpen={groups.length === 0}
-      onSummaryFocus={trackFocus('unavailable')} onSummaryBlur={trackBlur} />}
+      onHeaderFocus={trackFocus} onHeaderBlur={trackBlur} />)}
   </div>
 }
 
@@ -169,6 +148,8 @@ export function QuotaContent({ title, compact = false, footer }: { title: ReactN
   const checkedAt = snapshot?.checkedAt !== undefined ? clock.format(snapshot.checkedAt) : undefined
   const metadata = loading ? checkedAt ? copy.refreshingSnapshot(checkedAt) : compact ? copy.loading : copy.refreshing
     : checkedAt ? copy.checked(checkedAt) : undefined
+  const hasDisplayableQuota = snapshot?.quotas.some(quota => quota.status !== 'unavailable') ?? false
+  const showGroups = snapshot !== undefined && (hasDisplayableQuota || snapshot.checkedAt !== undefined || !loading)
   return <>
     <div className="quota-header">
       {title}
@@ -180,7 +161,7 @@ export function QuotaContent({ title, compact = false, footer }: { title: ReactN
     <div className="quota-body">
       {status === 'failed' && <Notice tone="bad" size="sm" role="alert">{snapshot ? copy.failedWithSnapshot : copy.failed}</Notice>}
       {status === 'ready' && failed > 0 && <Notice tone="bad" size="sm" role="alert">{copy.partialFailed}</Notice>}
-      {snapshot ? <QuotaGroups quotas={snapshot.quotas} now={now} />
+      {showGroups ? <QuotaGroups quotas={snapshot.quotas} now={now} />
         : loading && <DelayedSkeletonRows rows={compact ? 3 : 6} label={copy.loading} loading />}
     </div>
     {footer}
