@@ -1,4 +1,13 @@
-import { describe, it, expect } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+const qoderAccess = vi.hoisted(() => ({
+  current: { status: 'missing', canOpenSystemSettings: false, credentialPath: '/home/test/.qoder/.auth/user' } as {
+    status: string; canOpenSystemSettings: boolean; credentialPath: string
+  }
+}))
+vi.mock('./providers/qoder-auth-access', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./providers/qoder-auth-access')>()
+  return { ...actual, probeQoderAuthAccess: () => qoderAccess.current }
+})
 import { classifyError } from './error-classify'
 
 describe('classifyError', () => {
@@ -34,6 +43,44 @@ describe('classifyError', () => {
     const r = classifyError('something weird happened')
     expect(r.category).toBe('unknown')
     expect(r.hint).toBe('')
+  })
+
+  describe('Qoder 鉴权错误区分系统拦截与未登录', () => {
+    beforeEach(() => {
+      qoderAccess.current = { status: 'missing', canOpenSystemSettings: false, credentialPath: '/home/test/.qoder/.auth/user' }
+    })
+    const message = 'Authentication required. Log in with qodercli login or provide valid SDK credentials.'
+
+    it('未登录提示使用 qodercli login', () => {
+      expect(classifyError(message, 'qoder')).toEqual({
+        category: 'auth',
+        hint: 'Qoder 未登录：在终端运行 `qodercli login` 后重试'
+      })
+    })
+
+    it('macOS 拦截登录数据时提示文件与文件夹授权', () => {
+      qoderAccess.current = { status: 'denied', canOpenSystemSettings: true, credentialPath: '/home/test/.qoder/.auth/user' }
+      const result = classifyError(message, 'qoder')
+      expect(result.category).toBe('auth')
+      expect(result.hint).toContain('文件与文件夹')
+      expect(result.hint).not.toContain('qodercli login')
+    })
+
+    it('Linux 权限拒绝不建议打开 macOS 系统设置', () => {
+      qoderAccess.current = { status: 'denied', canOpenSystemSettings: false, credentialPath: '/home/test/.qoder/.auth/user' }
+      const result = classifyError(message, 'qoder')
+      expect(result.category).toBe('auth')
+      expect(result.hint).toContain('.qoder/.auth')
+      expect(result.hint).not.toContain('系统设置')
+    })
+
+    it('Qoder 的 MCP 认证错误仍归为 mcp', () => {
+      qoderAccess.current = { status: 'denied', canOpenSystemSettings: true, credentialPath: '/home/test/.qoder/.auth/user' }
+      expect(classifyError('MCP server x: authentication required', 'qoder')).toEqual({
+        category: 'mcp',
+        hint: 'MCP 连接问题：到 MCP 面板「测试连接」排查'
+      })
+    })
   })
 
   // A native session id contains hex segments, so a 429 inside one is not an HTTP status.

@@ -17,6 +17,8 @@ export const invokeChannels = {
   artifactMove: 'artifact:move',
   artifactHide: 'artifact:hide',
   copyText: 'app:copyText',
+  qoderAuthAccess: 'app:qoderAuthAccess',
+  openFilesAndFoldersSettings: 'app:openFilesAndFoldersSettings',
   performanceDiagnosticsEnabled: 'app:performanceDiagnosticsEnabled',
   rendererRestart: 'app:rendererRestart',
   reportRendererPerformance: 'app:reportRendererPerformance',

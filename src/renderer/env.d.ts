@@ -39,6 +39,8 @@ type OptionalBridgeMethod =
   | 'runControls'
   | 'onFocusedRun'
   | 'onQuestionAttention'
+  | 'qoderAuthAccess'
+  | 'openFilesAndFoldersSettings'
   | 'onRemoteSessionRecorded'
   | 'onDataUpdated'
   | 'onStopState'

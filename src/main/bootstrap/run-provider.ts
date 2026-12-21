@@ -1,5 +1,6 @@
 import { recordRunStage } from '../run-stage-timing'
 import { AgentRuntimeError } from '../run-outcome'
+import { classifyError } from '../error-classify'
 import type { AgentInputAttachment, AgentQuestionRequest, AgentQuestionResponse, AgentStartRequest, AgentPermissionMode, RuntimeProvider } from '../../shared/runtime'
 import type { ProviderId } from '../../shared/provider'
 import type { ActiveRun, TraceEvent } from '../../shared/trace'
@@ -292,11 +293,12 @@ export function createRunProvider(deps: RunProviderBootstrapDependencies): () =>
       const providerMessage = [...runState.items].reverse().find(
         (event) => event.kind === 'harness' && event.stage === 'result' && event.isError
       )?.text ?? [...runState.items].reverse().find((event) => event.stage === 'runtime:background_unresolved')?.text
+      const hint = providerId === 'qoder' ? classifyError(providerMessage || '', providerId, cwd).hint : ''
       throw new AgentRuntimeError(providerMessage || `${providerId} Provider 返回失败终态`, {
         provider: runtimeProvider,
         stage: 'runtime',
         cwd,
-        nextAction: '检查该轮 Provider 结果与日志后重试'
+        nextAction: hint || '检查该轮 Provider 结果与日志后重试'
       })
     }
     return result

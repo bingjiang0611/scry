@@ -9,6 +9,7 @@ import { sessionMessagingApi } from './session-messaging'
 import { terminalApi } from './terminal'
 import { workspaceSelectionApi } from './workspace-selection'
 import type { ArtifactBounds, ArtifactCapture, ArtifactRef, ArtifactSize, ArtifactVersion, EditorArtifact, EditorKind } from '../shared/artifacts'
+import type { QoderAuthAccessSnapshot } from '../shared/qoder-auth-access'
 import type { GitDiffScope, WorkspaceDiffSnapshotResult } from '../shared/workspace-diff'
 import type { DiffCommitPage, DiffCommitPageRequest, DiffCommitSnapshot, DiffCommitSnapshotRequest } from '../shared/diff-history'
 import type { SourceControlApi } from '../shared/source-control'
@@ -295,7 +296,9 @@ const api = {
   ...runTracesApi,
   ...backgroundServiceApi,
   ...machinesApi,
-  ...sessionMessagingApi
+  ...sessionMessagingApi,
+  qoderAuthAccess: (): Promise<QoderAuthAccessSnapshot> => ipcRenderer.invoke('app:qoderAuthAccess'),
+  openFilesAndFoldersSettings: (): Promise<boolean> => ipcRenderer.invoke('app:openFilesAndFoldersSettings')
 }
 
 contextBridge.exposeInMainWorld('scry', api)

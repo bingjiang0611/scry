@@ -18,6 +18,7 @@ import { DelayedLoadingStatus } from './LoadingStatus'
 import { HISTORY_WINDOW_COPY, LOADING_COPY, SESSION_EMPTY_COPY } from '../constants/copy'
 import { useHistoryAutoload } from '../hooks/useHistoryAutoload'
 import { useRollbackRun } from '../hooks/useRollbackRun'
+import { useQoderAuthAccess } from '../hooks/useQoderAuthAccess'
 import { RollbackRunRow } from './RollbackRunRow'
 import type { RemoteQueuedPrompt } from '../remote-prompt-queue'
 
@@ -96,6 +97,7 @@ export function ChatView(props: ChatViewProps) {
   const liveRunStartedAt = busyTurn?.items[0]?.ts != null ? Date.parse(busyTurn.items[0].ts) : Number.NaN
   // D5: the entry acts on the selected turn, or on the run that is live right now.
   const rollback = useRollbackRun({ runId: focusedTurnRunId ?? liveRunId, available: true, busy: Boolean(busy) })
+  const qoderAuthItem = useQoderAuthAccess(props.selectedAgentId, remoteHost == null)
   const lastLive = useRef<{ scope: string | undefined; runId: string | null }>({ scope: composerScopeKey, runId: null })
   const completedLiveRunId = ownerReady && lastLive.current.scope === composerScopeKey ? lastLive.current.runId : null
   const liveArrivalResetKey = useMemo(() => ({ scope: composerScopeKey, ready: ownerReady }), [composerScopeKey, ownerReady])
@@ -190,7 +192,7 @@ export function ChatView(props: ChatViewProps) {
           )}
         </div>
       </WorkspaceFileLinkProvider>
-      <Composer {...props} pendingQuestions={pendingQuestions} centeredNewSession={isCenteredNewSession} />
+      <Composer {...props} attentionItems={qoderAuthItem ? [...(props.attentionItems ?? []), qoderAuthItem] : props.attentionItems} pendingQuestions={pendingQuestions} centeredNewSession={isCenteredNewSession} />
     </>
   )
 }
