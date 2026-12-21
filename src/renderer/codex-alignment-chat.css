@@ -6,6 +6,12 @@
   --evidence-gutter: clamp(20px, 3cqi, 36px);
 }
 
+/* Transcript scrolls; the live-status dock below it stays fixed while output streams. */
+.chat-body {
+  display: flex;
+  flex-direction: column;
+}
+
 .chat-body .chat-transcript {
   padding: 24px var(--evidence-gutter) 40px;
 }
@@ -930,11 +936,36 @@ select.model-effort-current-effort {
   font: var(--text-sm)/1.5 var(--font-ui);
 }
 
+/* The live status sits in a fixed dock below the scroll container, so streaming
+   output never moves it. Keep the running row from wrapping when its hint changes. */
+.turn-live-dock {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--evidence-gutter);
+}
+
 .turn-live-status-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.turn-live-status[data-stop-tone='stopping'] .turn-live-status-row,
+.turn-live-status[data-stop-tone='unsettled'] .turn-live-status-row {
   flex-wrap: wrap;
+}
+
+.turn-live-status-label,
+.turn-live-status-toggle {
+  flex: none;
+}
+
+.run-status-hint {
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .turn-live-status-label {

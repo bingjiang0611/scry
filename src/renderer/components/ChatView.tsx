@@ -162,15 +162,6 @@ export function ChatView(props: ChatViewProps) {
             <div className="chat-transcript-content">
               <ChatTranscriptTurns turns={displayedTurns} selectedId={selectedId} focusedTurnRunId={focusedTurnRunId} onTurnRef={onTurnRef} onSelect={onSelect} onOpenDiff={onOpenDiff} forkableRunIds={forkableRunIds} onForkTurn={!sessionLoading && !busy && queuedPrompts.length === 0 && pendingQuestions.length === 0 ? onForkTurn : undefined} pendingQuestions={pendingQuestions} onAnswerQuestion={onAnswerQuestion} remote={remote} rewindAvailable={props.rewindAvailable === true} rewindBusy={!sessionLoading && Boolean(busy)}
                 liveRunId={liveRunId} completedLiveRunId={completedLiveRunId} liveArrivalResetKey={liveArrivalResetKey} workspaceSetup={workspaceSetup} />
-              {busy && !workspaceSetup && (
-                <TurnLiveStatus
-                  stopStatus={liveStopStatus}
-                  backgroundStatus={liveBackgroundStatus}
-                  extensionUi={liveExtensionUi}
-                  traceHealth={traceHealth}
-                  runStartedAt={liveRunStartedAt}
-                />
-              )}
               {workspaceSetup && !hasPendingTurnForSetup && (
                 <div className="turn transcript-turn worktree-setup-turn" role="article">
                   {(workspaceSetup.prompt || (workspaceSetup.attachments && workspaceSetup.attachments.length > 0)) && (
@@ -186,6 +177,17 @@ export function ChatView(props: ChatViewProps) {
             </div>
             </EmptyStateSlot>
           </div>
+          {busy && !workspaceSetup && (
+            <div className="turn-live-dock">
+              <TurnLiveStatus
+                stopStatus={liveStopStatus}
+                backgroundStatus={liveBackgroundStatus}
+                extensionUi={liveExtensionUi}
+                traceHealth={traceHealth}
+                runStartedAt={liveRunStartedAt}
+              />
+            </div>
+          )}
         </div>
       </WorkspaceFileLinkProvider>
       <Composer {...props} pendingQuestions={pendingQuestions} centeredNewSession={isCenteredNewSession} />
