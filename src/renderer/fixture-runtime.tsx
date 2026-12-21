@@ -73,6 +73,7 @@ export function startFixtureRuntime(registry: FixtureRegistry): void {
   fixtureGlobal.__scryFixtureApplyTheme = async (theme) => {
     applyTheme(theme, document.documentElement)
     await settle()
+    if (rootElement) fixtureGlobal.__scryFixtureMeta = await boundsOf(rootElement)
   }
 
   const boot = async (): Promise<void> => {

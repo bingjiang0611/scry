@@ -174,12 +174,13 @@ async function main() {
           throw new Error('Timed out waiting for ' + label)
         }
         const results = []
-        let currentFixture = null
+        let currentShot = null
         for (const shot of plan.shots) {
-          if (currentFixture !== shot.fixtureId) {
+          const shotKey = shot.fixtureId + '\u0000' + shot.theme
+          if (currentShot !== shotKey) {
             consoleErrors = []
-            currentFixture = shot.fixtureId
-            await win.loadFile(html, { query: { fixture: shot.fixtureId, platform: plan.platform } })
+            currentShot = shotKey
+            await win.loadFile(html, { query: { fixture: shot.fixtureId, platform: plan.platform, theme: shot.theme } })
             await until('window.__scryFixtureState === "ready" || window.__scryFixtureState === "error"', shot.fixtureId)
             const state = await read('window.__scryFixtureState')
             if (state === 'error') throw new Error(shot.fixtureId + ': ' + await read('window.__scryFixtureError'))
