@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HostMetricsSnapshot } from '@shared/host-metrics'
 import {
   ensureMachinesRead, machinesSnapshot, refreshLocalMetrics, refreshMachines, refreshTargetMetrics, resetMachines
-} from './useMachines'
+} from './machines-store'
 
 const GB = 1024 ** 3
 const snapshot: HostMetricsSnapshot = {

@@ -14,7 +14,7 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/components/MachinesView.test.tsx src/renderer/machines-view-model.test.ts src/renderer/hooks/useMachines.test.ts src/main/remote/host-metrics-op.test.ts src/main/remote/desktop-client-host-metrics.test.ts`
+- 单测：`npx vitest run src/renderer/components/MachinesView.test.tsx src/renderer/machines-view-model.test.ts src/renderer/machines-store.test.ts src/main/remote/host-metrics-op.test.ts src/main/remote/desktop-client-host-metrics.test.ts`
 - 真实 App：test 实例打开页面，刷新后用系统进程/磁盘数据对照本机样本和更新时间；重开页面仍能读取新样本。
 - 目标机断开时显示离线并说明连接后才能读资源，不能画 0%；版本不支持显示升级提示；读取失败保留上次成功数据并标失败。
 - 核对 Provider 进程数只统计 Scry 后台服务启动的进程，不读命令行；点击远端项目真的进入该主机会话，不落回本机。
