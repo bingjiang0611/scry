@@ -48,7 +48,7 @@ describe('daemon mode channel gate', () => {
   })
 
   it('passes window-side channels and the run channels the daemon already answers', () => {
-    for (const channel of ['app:copyText', 'runTraces:subscribe', 'agent:start', 'agent:stop']) {
+    for (const channel of ['app:copyText', 'app:openFilesAndFoldersSettings', 'app:qoderAuthAccess', 'runTraces:subscribe', 'agent:start', 'agent:stop']) {
       const listener = vi.fn()
       expect(gateDaemonChannel(channel, listener)).toBe(listener)
     }

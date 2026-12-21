@@ -2,10 +2,10 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：221 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 81，split 8，forward 23，new-op 109
+- 生产特权 IPC channel：224 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 83，split 8，forward 23，new-op 110
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
-- 统一对话（`conversation:*`，共 19 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
+- 统一对话（`conversation:*`，共 20 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 35 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
 - 工作台行（`desktopWorkbench` 转发的 workspace / sourceControl，与 App 终端 op `terminal`，共 31 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)
 - 跨会话消息（`sessionMessaging:*`，共 5 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)
@@ -110,7 +110,9 @@
 | `agent:viewSessions` | main | `—` | — | — | badge 由 main 渲染 |
 | `agent:watchSessionDetail` | main | `—` | — | — | 窗口维护当前会话的订阅焦点，daemon 仍校验并读取详情 |
 | `app:copyText` | main | `—` | — | — | 剪贴板 |
+| `app:openFilesAndFoldersSettings` | main | `—` | — | — | 打开系统设置的隐私权限面板 |
 | `app:performanceDiagnosticsEnabled` | main | `—` | — | — | 本机性能开关 |
+| `app:qoderAuthAccess` | main | `—` | — | — | 探测本机 App 对 Qoder 登录数据的访问权限 |
 | `app:rendererRestart` | main | `—` | — | — | 窗口行为 |
 | `app:reportRendererPerformance` | main | `—` | — | — | renderer 自报指标 |
 | `app:setTheme` | main | `—` | — | — | 窗口主题 |
