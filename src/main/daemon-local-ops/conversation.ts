@@ -4,6 +4,7 @@ export const CONVERSATION_LOCAL_OPS: DaemonLocalOpTable = {
   // Conversation ledger reads (B4-L4-2a). previewSideChat streams the source prefix into
   // a capture manifest, so it is not replayed after a lost reply.
   'conversation:list': { op: 'conversation', method: 'list', read: true },
+  'conversation:listArchived': { op: 'conversation', method: 'listArchived', read: true },
   'conversation:read': { op: 'conversation', method: 'read', read: true },
   'conversation:readItem': { op: 'conversation', method: 'readItem', read: true },
   'conversation:preview': { op: 'conversation', method: 'preview', read: true },

@@ -49,7 +49,7 @@ describe('McpModal 渲染：pending 不伪装 connected', () => {
       <ArchivedChatsPanel projects={[]} onRefresh={async () => {}} onSessionsChanged={() => {}} />
     )
     expect(html).toContain('没有本机已存档会话')
-    expect(html).toContain('删除全部本机会话')
+    expect(html).toContain('删除全部旧版存档会话')
     expect(html).toContain('class="arch-danger" disabled=""')
   })
 
@@ -82,6 +82,68 @@ describe('McpModal 渲染：pending 不伪装 connected', () => {
     expect(html).toContain('存档于 2026年8月25日')
     expect(html).toContain('取消存档')
     expect(html).toContain('aria-label="永久删除：迁移埋点上报 MCP"')
+  })
+
+  it('已存档的统一对话也能在设置里取消存档', () => {
+    const html = renderToStaticMarkup(
+      <ArchivedChatsPanel
+        projects={[]}
+        conversations={[{
+          projectName: 'rate-native',
+          cwd: '/Users/example/rate-native',
+          conversation: {
+            id: 'conversation-1',
+            cwd: '/Users/example/rate-native',
+            title: 'Qoder 这块点了自动模型',
+            revision: 3,
+            turnCount: 1,
+            archivedAt: Date.UTC(2026, 11, 21, 12, 0),
+            blockedReason: 'Qoder 原生 transcript 中未找到与本次投递一致的 user 消息',
+            lastTurn: { runId: 'run-1', providerId: 'qoder' }
+          }
+        }]}
+        onRefresh={async () => {}}
+        onSessionsChanged={() => {}}
+      />
+    )
+    expect(html).toContain('统一对话')
+    expect(html).toContain('Qoder 这块点了自动模型')
+    expect(html).toContain('取消存档：Qoder 这块点了自动模型')
+  })
+
+  it('统一对话目录读取失败时明确提示并可重试，不伪造空存档', () => {
+    const html = renderToStaticMarkup(
+      <ArchivedChatsPanel projects={[]} conversationsUnavailable onRefresh={async () => {}} onSessionsChanged={() => {}} />
+    )
+    expect(html).toContain('统一对话存档目录读取失败，未显示统一对话')
+    expect(html).toContain('重新读取')
+    expect(html).not.toContain('没有本机已存档会话')
+  })
+
+  it('旧版存档读取失败时仍展示健康的统一对话存档', () => {
+    const html = renderToStaticMarkup(
+      <ArchivedChatsPanel
+        projects={null}
+        conversations={[{
+          projectName: 'rate-native',
+          cwd: '/Users/example/rate-native',
+          conversation: {
+            id: 'conversation-1',
+            cwd: '/Users/example/rate-native',
+            title: 'Qoder 这块点了自动模型',
+            revision: 3,
+            turnCount: 1,
+            archivedAt: Date.UTC(2026, 11, 21, 12, 0)
+          }
+        }]}
+        onRefresh={async () => {}}
+        onSessionsChanged={() => {}}
+      />
+    )
+    expect(html).toContain('没能读取本机存档')
+    expect(html).toContain('Qoder 这块点了自动模型')
+    expect(html).toContain('取消存档：Qoder 这块点了自动模型')
+    expect(html).not.toContain('没有本机已存档会话')
   })
 
   it('存档时间缺失时如实标注未知', () => {

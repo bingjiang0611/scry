@@ -276,4 +276,13 @@ describe('managed conversation run row', () => {
     expect(html).toContain('运行中')
     expect(html).toContain('sb-run-orb')
   })
+
+  it('keeps archive available when a delivery outcome is unknown', () => {
+    const html = renderConversation(
+      { activeRunId: undefined, blockedReason: 'Qoder 原生 transcript 中未找到与本次投递一致的 user 消息' },
+      { onTogglePin: async () => {}, onArchive: async () => {}, onRename: async () => {} }
+    )
+    expect(html).toContain('data-conversation-act="archive"')
+    expect(html).not.toContain('disabled=""')
+  })
 })

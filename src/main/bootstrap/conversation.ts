@@ -161,9 +161,6 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
       const turns = conversation?.turns ?? []
       const stopping = new Set<string>()
       for (const turn of turns) {
-        if (turn.origin === 'dispatch' && turn.delivery.status === 'unknown') {
-          throw new Error('投递结果尚未确认，先核查后再存档')
-        }
         if (unsettled.has(turn.runId) || (turn.origin === 'dispatch' && turn.delivery.status === 'pending')) stopping.add(turn.runId)
       }
       if (stopping.size > 0) {
@@ -203,6 +200,7 @@ export function conversationChannelTable(deps: ConversationTableDependencies) {
     if (typeof cwd !== 'string' || !cwd.trim()) throw new Error('统一对话工作区无效')
     return conversationService().list(resolveKnownProjectDirectory(cwd))
   })
+  handle('conversation:listArchived', () => conversationService().listArchived())
   handle('conversation:read', (_event, id: unknown, beforeOrdinal?: unknown) => {
     if (typeof id !== 'string' || !id.trim()) throw new Error('统一对话 ID 无效')
     if (beforeOrdinal !== undefined && (!Number.isSafeInteger(beforeOrdinal) || Number(beforeOrdinal) < 0)) {

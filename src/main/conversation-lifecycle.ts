@@ -230,16 +230,14 @@ export async function updateConversationMetadata(
     else if (request.kind === 'pin') {
       if (request.pinned) conversation.pinnedAt ??= Date.now()
       else delete conversation.pinnedAt
-    } else {
-      // Archiving a live conversation is allowed once the host has requested its runs
-      // to stop (their deliveries are still pending while the Provider winds down).
+    } else if (request.archived) {
+      // Archiving is metadata-only. A live turn is allowed once the host has requested
+      // its runs to stop; an unknown delivery outcome must not trap the row in place.
       const stopping = options.stoppingRunIds
       requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' &&
-        (turn.delivery.status === 'unknown' ||
-          (turn.delivery.status === 'pending' && !stopping?.has(turn.runId)))), '投递未收敛，先停止或核查后再存档')
-      if (request.archived) conversation.archivedAt ??= Date.now()
-      else delete conversation.archivedAt
-    }
+        turn.delivery.status === 'pending' && !stopping?.has(turn.runId)), '投递未收敛，先停止后再存档')
+      conversation.archivedAt ??= Date.now()
+    } else delete conversation.archivedAt
     conversation.revision++
     const checked = ledger.checked(conversation)
     await ledger.persist(checked)
