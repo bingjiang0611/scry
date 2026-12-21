@@ -28,6 +28,16 @@ describe('ChatView 运行状态条（busy 时显式状态，不藏 placeholder �
     expect(html).toContain('停止')
   })
 
+  it('运行状态条停靠在时间线滚动区外，流式输出增长不会推动它', () => {
+    const html = renderWelcome({ turns: [runningTurn], busy: true })
+    expect(html).toContain('class="turn-live-dock"')
+    const transcript = html.indexOf('class="chat chat-transcript"')
+    const dock = html.indexOf('class="turn-live-dock"')
+    expect(transcript).toBeGreaterThan(-1)
+    expect(dock).toBeGreaterThan(transcript)
+    expect(html).toMatch(/(<\/div>){2}<div class="turn-live-dock">/)
+  })
+
   it('回答出现前不重复显示运行中占位，出现后也不在正文下方插入第二处占位', () => {
     const waiting = renderWelcome({ turns: [runningTurn], busy: true })
     expect(waiting).not.toContain('class="skeleton"')
