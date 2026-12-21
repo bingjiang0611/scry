@@ -149,7 +149,7 @@ export function QuotaContent({ title, compact = false, footer }: { title: ReactN
   const metadata = loading ? checkedAt ? copy.refreshingSnapshot(checkedAt) : compact ? copy.loading : copy.refreshing
     : checkedAt ? copy.checked(checkedAt) : undefined
   const hasDisplayableQuota = snapshot?.quotas.some(quota => quota.status !== 'unavailable') ?? false
-  const showGroups = snapshot !== undefined && (hasDisplayableQuota || !loading)
+  const showGroups = snapshot !== undefined && (hasDisplayableQuota || snapshot.checkedAt !== undefined || !loading)
   return <>
     <div className="quota-header">
       {title}
