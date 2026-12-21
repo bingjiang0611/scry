@@ -2,6 +2,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import type { FixturePlatform, RendererFixture } from './fixture-kit'
 import { applyTheme, type AppTheme } from './theme'
+import { createFixtureScryStub } from './fixture-scry-stub'
 
 type FixtureModule = Record<string, unknown>
 export type FixtureRegistry = Record<string, { module: FixtureModule; exportName: string }>
@@ -28,17 +29,7 @@ function settle(): Promise<void> {
 
 function installFixtureApi(): void {
   if (window.scry && typeof window.scry === 'object') return
-  const stub = new Proxy({}, {
-    get(_target, property) {
-      if (typeof property !== 'string') return undefined
-      return () => {
-        if (/^(?:on|subscribe)[A-Z]/.test(property)) return () => {}
-        if (/^(?:is|has|can)[A-Z]/.test(property)) return false
-        return Promise.resolve(undefined)
-      }
-    }
-  })
-  Object.defineProperty(window, 'scry', { value: stub, configurable: true, writable: true })
+  Object.defineProperty(window, 'scry', { value: createFixtureScryStub(), configurable: true, writable: true })
 }
 
 function hostPlatform(): FixturePlatform {

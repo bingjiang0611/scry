@@ -60,6 +60,7 @@ async function main() {
   let entryDir = null
   let child = null
   let timeoutCleanup = false
+  let stopCleanupFailed = false
   try {
     temp = await mkdtemp(join(tmpdir(), 'scry-renderer-fixture-'))
     await Promise.all(['home', 'userData', 'sessionData'].map((name) => mkdir(join(temp, name))))
@@ -239,10 +240,16 @@ async function main() {
       child.stdout.on('data', (chunk) => { combined += chunk })
       child.stderr.on('data', (chunk) => { combined += chunk })
       const timer = setTimeout(() => {
+        if (child.exitCode !== null || child.signalCode !== null) return
         timeoutCleanup = true
+        const timeoutError = new Error(`Fixture run timed out:\n${combined.slice(-8000)}`)
         stopOwnedApp(child).then(
-          () => reject(new Error(`Fixture run timed out:\n${combined.slice(-8000)}`)),
-          (error) => reject(error)
+          () => reject(timeoutError),
+          (error) => {
+            stopCleanupFailed = true
+            const stopError = error instanceof Error ? error : new Error(String(error))
+            reject(new Error(`${timeoutError.message}\nCleanup failed: ${stopError.message}`, { cause: timeoutError }))
+          }
         )
       }, 90000)
       child.once('error', (error) => { clearTimeout(timer); reject(error) })
@@ -264,10 +271,13 @@ async function main() {
       console.log(`${result.fixtureId} (${result.theme}, ${result.width}x${result.height}) -> ${result.path}`)
     }
   } finally {
-    if (entryDir) await rm(entryDir, { recursive: true, force: true })
+    if (entryDir) {
+      if (options.keep) console.log(`kept fixture entry: ${entryDir}`)
+      else await rm(entryDir, { recursive: true, force: true })
+    }
     if (temp) {
-      if (!options.keep) await rm(temp, { recursive: true, force: true })
-      else console.log(`kept fixture build: ${temp}`)
+      if (options.keep || stopCleanupFailed) console.log(`kept fixture build: ${temp}`)
+      else await rm(temp, { recursive: true, force: true })
     }
   }
 }

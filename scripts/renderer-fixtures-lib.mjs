@@ -30,11 +30,11 @@ export function parseFixtureArgs(argv) {
       options.theme = value
     } else if (arg === '--out') {
       const value = argv[++index]
-      if (!value) throw new Error('--out expects a directory')
+      if (!value || value.startsWith('--')) throw new Error('--out expects a directory')
       options.out = value
     } else if (arg === '--filter') {
       const value = argv[++index]
-      if (!value) throw new Error('--filter expects text')
+      if (!value || value.startsWith('--')) throw new Error('--filter expects text')
       options.filter = value
     } else if (arg.startsWith('--')) {
       throw new Error(`Unknown option: ${arg}`)
@@ -52,6 +52,19 @@ function walk(directory, files) {
     else if (entry.isFile() && entry.name.endsWith(FIXTURE_SUFFIX)) files.push(path)
   }
   return files
+}
+
+function unwrapExpression(expression) {
+  let current = expression
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression
+  }
+  return current
 }
 
 export function discoverFixtures(repoRoot) {
@@ -75,8 +88,10 @@ export function discoverFixtures(repoRoot) {
       for (const statement of sourceFile.statements) {
         if (!ts.isVariableStatement(statement) || !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue
         for (const declaration of statement.declarationList.declarations) {
-          if (!ts.isIdentifier(declaration.name) || !declaration.initializer || !ts.isCallExpression(declaration.initializer)) continue
-          if (ts.isIdentifier(declaration.initializer.expression) && declaration.initializer.expression.text === 'defineFixture') exports.push(declaration.name.text)
+          if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue
+          const initializer = unwrapExpression(declaration.initializer)
+          if (!ts.isCallExpression(initializer)) continue
+          if (ts.isIdentifier(initializer.expression) && initializer.expression.text === 'defineFixture') exports.push(declaration.name.text)
         }
       }
       if (exports.length === 0) throw new Error(`${relativePath} exports no defineFixture(...) const`)

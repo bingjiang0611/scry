@@ -51,12 +51,17 @@ describe('fixture discovery', () => {
         "export const variants: RendererFixture = defineFixture({ render: () => null })",
         "export const inline: { render: () => null } = defineFixture({ render: () => null })",
         "export const multiline: {\n  render: () => null\n} = defineFixture({ render: () => null })",
+        "export const satisfied = defineFixture({ render: () => null }) satisfies RendererFixture",
+        "export const parenthesized = (defineFixture({ render: () => null }))",
+        "export const asserted = defineFixture({ render: () => null }) as RendererFixture",
         'export const metadata = 1',
         'const hidden = defineFixture({ render: () => null })',
         'export const card = defineFixture({ render: () => null })'
       ].join('\n')
     })
-    expect(discoverFixtures(root).map((fixture) => fixture.id)).toEqual(['Typed:card', 'Typed:inline', 'Typed:multiline', 'Typed:variants'])
+    expect(discoverFixtures(root).map((fixture) => fixture.id)).toEqual([
+      'Typed:asserted', 'Typed:card', 'Typed:inline', 'Typed:multiline', 'Typed:parenthesized', 'Typed:satisfied', 'Typed:variants'
+    ])
   })
 
   it('imports fixture modules before global stylesheets', () => {
@@ -124,6 +129,8 @@ describe('fixture CLI arguments', () => {
     expect(() => parseFixtureArgs(['--theme', 'sepia'])).toThrow('dark, light, or both')
     expect(() => parseFixtureArgs(['--nope'])).toThrow('Unknown option')
     expect(() => parseFixtureArgs(['--out'])).toThrow('--out expects a directory')
+    expect(() => parseFixtureArgs(['--out', '--theme', 'light'])).toThrow('--out expects a directory')
+    expect(() => parseFixtureArgs(['--filter', '--theme', 'light'])).toThrow('--filter expects text')
   })
 })
 
