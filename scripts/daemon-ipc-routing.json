@@ -452,6 +452,16 @@
       "why": "剪贴板"
     },
     {
+      "channel": "app:openFilesAndFoldersSettings",
+      "route": "main",
+      "why": "打开系统设置的隐私权限面板"
+    },
+    {
+      "channel": "app:qoderAuthAccess",
+      "route": "main",
+      "why": "探测本机 App 对 Qoder 登录数据的访问权限"
+    },
+    {
       "channel": "app:performanceDiagnosticsEnabled",
       "route": "main",
       "why": "本机性能开关"
@@ -518,6 +528,13 @@
       "route": "new-op",
       "op": "conversation",
       "method": "list",
+      "path": "navigation"
+    },
+    {
+      "channel": "conversation:listArchived",
+      "route": "new-op",
+      "op": "conversation",
+      "method": "listArchived",
       "path": "navigation"
     },
     {
