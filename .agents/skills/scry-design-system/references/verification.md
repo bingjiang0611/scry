@@ -24,6 +24,15 @@ node .agents/skills/scry-design-system/scripts/ui-contract-check.mjs
 
 ## 改动了组件或 TSX
 
+纯外观迭代先跑组件 fixture，几秒内看真实 CSS 渲染和深浅主题：
+
+```bash
+npm run fixtures:list
+npm run fixtures:shot -- primitives/Button:variants --theme both
+```
+
+PNG 写入 `.cache/fixtures/`。fixture 是组件旁的 `*.fixture.tsx`，用 `defineFixture({ width, render })` 导出；只用来快速看静态度量，**不替代**真实 App smoke、键盘/焦点和坐标命中检查。
+
 ```bash
 npm run typecheck
 ```
