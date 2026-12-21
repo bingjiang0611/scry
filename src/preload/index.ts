@@ -299,8 +299,8 @@ const api = {
   artifactAdd: (id: string, path?: string): Promise<ArtifactVersion | null> => ipcRenderer.invoke('artifact:add', id, path),
   artifactRead: (ref: ArtifactRef): Promise<string> => ipcRenderer.invoke('artifact:read', ref),
   artifactCapture: (ref: ArtifactRef, size: ArtifactSize): Promise<ArtifactCapture> => ipcRenderer.invoke('artifact:capture', ref, size),
-  artifactShow: (ref: ArtifactRef, token: string, bounds: ArtifactBounds): Promise<void> =>
-    ipcRenderer.invoke('artifact:show', ref, token, bounds),
+  artifactShow: (ref: ArtifactRef, token: string, bounds: ArtifactBounds, size?: ArtifactSize): Promise<void> =>
+    ipcRenderer.invoke('artifact:show', ref, token, bounds, size),
   artifactMove: (token: string, bounds: ArtifactBounds): Promise<void> => ipcRenderer.invoke('artifact:move', token, bounds),
   artifactHide: (token: string, temporary?: boolean): Promise<void> => ipcRenderer.invoke('artifact:hide', token, temporary),
   ...remoteApi,
