@@ -92,6 +92,7 @@ export const ReviewKitOpenCodePlugin = async (ctx) => {
   const baseDir = (ctx && (ctx.directory || ctx.worktree)) || process.cwd();
   return {
     "tool.execute.before": async (input, output) => {
+      let blockReason = "";
       try {
         const tool = String((input && input.tool) || "").toLowerCase();
         if (!SHELL_TOOLS.has(tool)) return;
@@ -104,11 +105,17 @@ export const ReviewKitOpenCodePlugin = async (ctx) => {
           tool_name: tool,
           command,
         });
-        if (res && res.message && input && input.callID) {
+        if (!res || !res.message) return;
+        if (res.action === "block") {
+          blockReason = res.message;
+        } else if (input && input.callID) {
           pendingReminders.set(input.callID, res.message);
         }
       } catch {
         // fail-open
+      }
+      if (blockReason) {
+        throw new Error(blockReason);
       }
     },
     "tool.execute.after": async (input, output) => {
