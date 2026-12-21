@@ -67,7 +67,7 @@ describe('ChatView 运行状态条（busy 时显式状态，不藏 placeholder �
       { runId: runningTurn.runId, questionId: 'q-2', questions: [{ question: '保留在本地？', header: '交付', multiSelect: false, options: [{ label: '仅保留本地', description: 'B' }] }] }
     ]
     const html = renderWelcome({ turns: [runningTurn], busy: true, pendingQuestions })
-    expect(html).toContain('需回答 2 个问题')
+    expect(html.match(/需回答 2 个问题/g)).toHaveLength(1)
     expect(html).toContain('本轮在等你的选择，回答后继续')
     expect(html).not.toContain('可继续输入，新消息将加入队列')
     expect(html).toContain('停止本轮')

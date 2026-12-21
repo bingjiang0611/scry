@@ -10,8 +10,6 @@ import { ComposerControls } from './ComposerControls'
 import { ComposerAttention } from './ComposerAttention'
 import { buildComposerAttentionItems } from './composer-attention'
 import { providerHasEnded, runStopStatus } from '../../run-stop-status'
-import { latestBackgroundWork } from '@shared/background-work'
-import { backgroundWorkStatus, pendingQuestionStatus } from '../../background-work-status'
 import { COMPOSER_BLOCKED_COPY, RUN_STOP_COPY, SESSION_EMPTY_COPY, SLASH_COMMAND_COPY } from '../../constants/copy'
 import { workspaceCopy } from '../../constants/workspace-copy'
 import { filterSlashCommands, composerPromptHistory } from './composer-utils'
@@ -30,7 +28,7 @@ export function Composer({
   queueWhileBusy = true, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, draftAttachments, queuedPrompts = EMPTY_QUEUE,
   editingQueuedRunId = null, editingQueuedId = null, movedQueuedId = null, onCancelQueuedRunEdit, steerBlockedReason = null,
   onEditQueuedPrompt, onSaveQueuedPromptEdit, onCancelQueuedPromptEdit, slashOpen: slashRequested, slashLoading, slashCmds, slashReason = null,
-  slashSel, pendingQuestions = [], stopStates = {}, stopRequest,
+  slashSel, stopStates = {}, stopRequest,
   onInput, onChooseFolder, onUnbindProject = () => {}, onPickRecent, onRemoveRecent, onRetrySlash, onPickSlash,
   onSlashSel, onHideSlash, onSend, onStop, onPasteImages, onPasteClipboardImage, onRemoveDraftAttachment,
   onRemoveQueuedPrompt, onSelectAgent, onAddPiAgent, onRemovePiAgent, onRunModel, onRunEffort, onPermissionMode,
@@ -119,11 +117,6 @@ export function Composer({
     inFlightTurn && stopRequest?.runId === inFlightTurn.runId ? stopRequest : undefined,
     queueWhileBusy
   )
-  const busyTurn = busy ? inFlightTurn : undefined
-  const busyQuestionCount = busyTurn ? pendingQuestions.filter((question) => question.runId === busyTurn.runId).length : 0
-  const backgroundStatus = stopStatus.tone === 'running'
-    ? pendingQuestionStatus(busyQuestionCount) ?? (busyTurn ? backgroundWorkStatus(latestBackgroundWork(busyTurn.items)) : undefined)
-    : undefined
   const attentionItems = buildComposerAttentionItems({
     composerNotice,
     composerError,
@@ -136,8 +129,6 @@ export function Composer({
     busy,
     workspaceSetupActive,
     stopStatus,
-    backgroundStatus,
-    pendingQuestionCount: busyQuestionCount,
     onStop,
     extraItems: extraAttentionItems
   })
