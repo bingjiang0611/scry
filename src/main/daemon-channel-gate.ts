@@ -43,7 +43,8 @@ export const DAEMON_MODE_IN_PROCESS_CHANNELS: ReadonlySet<string> = new Set([
   'agent:clipboardImage', 'agent:focusRun', 'agent:revealProject', 'agent:setCwd',
   'agent:traceAck', 'agent:traceResynchronized', 'agent:unreadSessions', 'agent:viewSessions',
   'agent:watchSessionDetail',
-  'app:copyText', 'app:performanceDiagnosticsEnabled', 'app:rendererRestart',
+  'app:copyText', 'app:openFilesAndFoldersSettings', 'app:performanceDiagnosticsEnabled',
+  'app:qoderAuthAccess', 'app:rendererRestart',
   // The managed conversation on screen: dock-badge view state, which main renders.
   'conversation:setViewed',
   'editor:list', 'editor:create', 'editor:show',
