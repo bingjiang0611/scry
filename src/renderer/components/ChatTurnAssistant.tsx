@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
-import { backgroundWorkForRun, latestBackgroundWork, type BackgroundWork } from '@shared/background-work'
+import { backgroundWorkForRun, isActiveBackgroundTask, latestBackgroundWork, type BackgroundWork } from '@shared/background-work'
 import { backgroundWorkStatus } from '../background-work-status'
 import { useCompletedTurnFlow } from '../completed-turn-flow'
 import { RESUME_FALLBACK_COPY, TURN_FLOW_COPY } from '../constants/copy'
@@ -66,10 +66,13 @@ function AssistantTurnImpl({
     : backgroundWorkOverride
   const ownedLiveWork = liveWork?.providerId === 'pi' && liveWork.tasks.some(task => task.originRunId === turn.runId)
   const latestWork = recordedWork || ownedLiveWork ? liveWork ?? recordedWork : undefined
-  // A kept Pi process still owns child work after the main answer. Keep its card visible
-  // while the task list is non-empty instead of deleting it with the run indicator.
-  const backgroundWork = !turn.error && !finalizing && (!turn.done || (latestWork?.providerId === 'pi' && (latestWork.tasks.length ?? 0) > 0))
-    ? latestWork : undefined
+  // A kept Pi process still owns child work after the main answer. After the turn ends,
+  // keep only tasks that are still active; finished command history stays out of the card.
+  const completedWork = turn.done && latestWork?.providerId === 'pi'
+    ? { ...latestWork, tasks: latestWork.tasks.filter(isActiveBackgroundTask) }
+    : latestWork
+  const backgroundWork = !turn.error && !finalizing && (!turn.done || (completedWork?.providerId === 'pi' && completedWork.tasks.length > 0))
+    ? completedWork : undefined
   const backgroundStatus = backgroundWorkStatus(backgroundWork)
   const terminal = turn.done || !!turn.error || finalizing || backgroundStatus?.waiting === true
   const projection = projectionCache.current.project(turn.items)
