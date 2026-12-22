@@ -254,6 +254,66 @@ describe('Pi session observer', () => {
     observer.dispose()
   })
 
+  it('does not duplicate a promoted runId already tracked at settle', () => {
+    const { observer, wakes } = bound()
+    observer.observe(widget([{ id: 'run-1', state: 'running' }], 1))
+    observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
+    observer.observe({ type: 'agent_settled' })
+    observer.observe({
+      type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent',
+      result: { details: { asyncId: 'run-1', status: 'running' } }
+    })
+    observer.observe(widget([{ id: 'run-1', state: 'complete' }], 2))
+    expect(wakes).toEqual([{ taskIds: ['run-1'], reason: 'terminal' }])
+  })
+
+  it('stops track polling once only unconfirmed tasks remain tracked', async () => {
+    vi.useFakeTimers()
+    const { observer } = bound()
+    const resync = vi.spyOn(observer as unknown as { resync(force: boolean): Promise<void> }, 'resync')
+    try {
+      observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
+      observer.observe({ type: 'agent_settled' })
+      resync.mockClear()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(resync).toHaveBeenCalledTimes(1)
+      observer.observe({ type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent', result: {} })
+      expect(observer.backgroundPinIds()).toEqual([])
+      resync.mockClear()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(resync).not.toHaveBeenCalled()
+    } finally {
+      observer.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('accepts a bridge reply that lands after a newer widget snapshot', async () => {
+    let now = 100
+    let release!: (value: unknown) => void
+    const observer = new PiSessionObserver({ now: () => now })
+    observer.attachBridge({
+      handoff: () => undefined,
+      bindSession() {}, accept() { return false }, dispose: async () => undefined,
+      request: (_op: string, params: Record<string, unknown>) => params.id
+        ? Promise.resolve({ ok: true, data: { sessionId: 'native-s', tasks: [{ runId: 'w', attemptId: 'w', kind: 'subagent', label: 'w', state: 'running' }] } })
+        : new Promise((resolve) => { release = resolve })
+    } as never)
+    observer.bind({ sessionId: 'native-s', runId: 'run-1' })
+    const pending = observer.refreshBackgroundWork()
+    now = 150
+    observer.observe(widget([{ id: 'w', state: 'running' }], 150))
+    now = 160
+    release({
+      ok: true,
+      data: { sessionId: 'native-s', complete: true, revision: 1, tasks: [{ runId: 'b', attemptId: 'b', kind: 'subagent', label: 'b', state: 'running' }] }
+    })
+    await pending
+    expect(observer.tasks.task('b')).toMatchObject({ state: 'running' })
+    expect(observer.tasks.task('w')).toMatchObject({ state: 'running', evidence: 'confirmed' })
+    observer.dispose()
+  })
+
   it('drops a tracked task once it is downgraded to unconfirmed', () => {
     const { observer, wakes } = bound()
     observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })

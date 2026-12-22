@@ -72,6 +72,27 @@ describe('Pi session task state', () => {
     expect(state.task('tool:call-1')).toBeUndefined()
   })
 
+  it('applies provisional launch metadata only to the first row of a multi-result tool receipt', () => {
+    const state = new PiTaskState()
+    state.applyToolStart({ toolCallId: 'call-1', tool: 'subagent', input: { description: 'worker' }, runId: 'session-run' }, 5)
+    state.applyToolResult({
+      toolCallId: 'call-1', tool: 'subagent',
+      details: {
+        asyncId: 'run-parent', status: 'running',
+        results: [
+          { asyncId: 'run-1', status: 'running', label: 'first' },
+          { asyncId: 'run-2', status: 'running', label: 'second' }
+        ]
+      }
+    }, 10)
+    expect(state.task('run-parent')).toMatchObject({ observedAt: 5, startedRunId: 'session-run' })
+    expect(state.task('run-1')?.startedRunId).toBeUndefined()
+    expect(state.task('run-1')?.observedAt).toBe(10)
+    expect(state.task('run-2')).toBeDefined()
+    expect(state.task('run-2')?.startedRunId).toBeUndefined()
+    expect(state.task('run-2')?.observedAt).toBe(10)
+  })
+
   it('keeps newer partial evidence when a stale complete snapshot omits it', () => {
     const state = new PiTaskState()
     state.applyToolResult({ toolCallId: 'call-1', tool: 'subagent', details: { asyncId: 'run-1' } }, 10)

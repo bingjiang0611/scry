@@ -293,8 +293,9 @@ export class PiSessionObserver {
     })
   }
 
-  private applyBridgeData(data: Record<string, unknown>, sessionId: string, generatedAt: number): Array<Record<string, unknown>> {
+  private applyBridgeData(data: Record<string, unknown>, sessionId: string, requestedAt: number): Array<Record<string, unknown>> {
     const tasks = Array.isArray(data.tasks) ? data.tasks : []
+    const generatedAt = Math.max(requestedAt, this.#now())
     const parsed = parseAsyncSnapshot({
       kind: 'pi-subagents.async-status-snapshot', version: 1,
       generatedAt,
@@ -311,7 +312,8 @@ export class PiSessionObserver {
       source: 'bridge',
       complete: data.complete === true,
       bridgeRevision: typeof data.revision === 'number' ? data.revision : undefined,
-      runId: this.#bindings?.runId
+      runId: this.#bindings?.runId,
+      omissionCutoffAt: requestedAt
     })
     this.tasks.applyCapabilities(tasks as never)
     for (const raw of Array.isArray(data.deliveries) ? data.deliveries : []) {
@@ -525,14 +527,22 @@ export class PiSessionObserver {
     // Keep unconfirmed tasks in the tracked set: they must not pin the process, but a later
     // snapshot or receipt can revive the same run and still need to wake the settled turn.
     // A provisional launch replaced by its real async id is remapped before dropping missing ids.
-    this.#trackedAtSettle = this.#trackedAtSettle
+    this.#trackedAtSettle = [...new Set(this.#trackedAtSettle
       .map((runId) => {
         if (this.tasks.task(runId)) return runId
         const promoted = this.promotedTask(runId)
         return promoted?.runId ?? runId
       })
-      .filter((runId) => this.tasks.task(runId) !== undefined)
-    if (this.#trackedAtSettle.length === 0) this.stopTrackPoll()
+      .filter((runId) => this.tasks.task(runId) !== undefined))]
+    if (this.hasLiveTrackedWork()) this.startTrackPoll()
+    else this.stopTrackPoll()
+  }
+
+  private hasLiveTrackedWork(): boolean {
+    return (this.#trackedAtSettle ?? []).some((runId) => {
+      const task = this.tasks.task(runId)
+      return task !== undefined && this.trackedTaskLives(task)
+    })
   }
 
   private evaluateWake(): void {
