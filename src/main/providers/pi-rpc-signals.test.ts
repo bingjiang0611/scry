@@ -23,15 +23,10 @@ describe('Pi RPC process signals', () => {
     const script = [
       "const readline = require('node:readline')",
       "const rl = readline.createInterface({ input: process.stdin })",
-      "const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')",
       "rl.on('line', (line) => {",
       "  const command = JSON.parse(line)",
-      "  if (command.type !== 'sequence') return",
-      "  send({ type: 'agent_start' })",
-      "  send({ type: 'agent_settled' })",
-      "  send({ type: 'agent_start' })",
-      "  send({ type: 'agent_settled' })",
-      "  send({ type: 'response', id: command.id, success: true, data: {} })",
+      "  if (command.type === 'emit') process.stdout.write(JSON.stringify(command.event) + '\\n')",
+      "  process.stdout.write(JSON.stringify({ type: 'response', id: command.id, success: true, data: {} }) + '\\n')",
       "})"
     ].join('\n')
     const rpc = PiRpcProcess.start(
@@ -43,14 +38,23 @@ describe('Pi RPC process signals', () => {
     const off = [
       rpc.onEvent(() => undefined),
       rpc.onSessionEvent((event, foreground) => {
-        if (event.type === 'agent_start') foregrounds.push(foreground)
+        if (event.type === 'agent_start' || event.type === 'agent_settled') foregrounds.push(foreground)
         return true
       })
     ]
+    const emit = (event: Record<string, unknown>) => rpc.send({ type: 'emit', event }, 3_000)
     try {
       rpc.beginForegroundTurn()
-      await rpc.send({ type: 'sequence' }, 3_000)
-      expect(foregrounds).toEqual([true, false])
+      await emit({ type: 'agent_start' })
+      await emit({ type: 'agent_settled' })
+      await emit({ type: 'agent_start' })
+      expect(rpc.observer.nativeTurnActive).toBe(true)
+      rpc.beginForegroundTurn()
+      await emit({ type: 'agent_settled' })
+      await emit({ type: 'agent_start' })
+      expect(rpc.observer.nativeTurnActive).toBe(false)
+      await emit({ type: 'agent_settled' })
+      expect(foregrounds).toEqual([true, true, false, false, true, true])
     } finally {
       for (const detach of off) detach()
       await rpc.close()

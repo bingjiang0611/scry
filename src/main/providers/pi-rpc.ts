@@ -49,6 +49,7 @@ export class PiRpcProcess {
   private closed = false
   private catalogResponses = 0
   private foregroundTurns = 0
+  private foregroundCycle = false
   private catalogTrace?: PerformanceTrace
   private readonly identity: ReturnType<typeof captureProcessIdentity>
   private readonly closeEvent: Promise<void>
@@ -118,11 +119,18 @@ export class PiRpcProcess {
       }
     }
     // Private control frames are consumed before the native recorder and the user log.
-    const foreground = this.foregroundTurns > 0
+    const starting = message.type === 'agent_start'
+    const foreground = starting
+      ? this.foregroundTurns > 0 && !this.observer.nativeTurnActive
+      : this.foregroundCycle
+    if (starting && foreground) this.foregroundCycle = true
     const verdict = this.observer.observe(message, foreground)
     // The foreground turn ends at settle, before pi-run finishes async finalization and detaches
-    // its listener. A later agent_start belongs to a native continuation, not that old turn.
-    if (foreground && message.type === 'agent_settled') this.foregroundTurns = 0
+    // its listener. A nil-cycle native settle must not consume a newer waiting host run.
+    if (foreground && message.type === 'agent_settled') {
+      this.foregroundCycle = false
+      this.foregroundTurns = Math.max(0, this.foregroundTurns - 1)
+    }
     if (verdict === 'private') return
     for (const listener of this.sessionListeners) {
       if (listener(message, foreground)) return
@@ -141,6 +149,7 @@ export class PiRpcProcess {
 
   endForegroundTurn(): void {
     this.foregroundTurns = Math.max(0, this.foregroundTurns - 1)
+    if (this.foregroundTurns === 0) this.foregroundCycle = false
   }
 
   private fail(error: Error): void {

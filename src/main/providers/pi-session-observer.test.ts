@@ -193,6 +193,67 @@ describe('Pi session observer', () => {
     expect(observer.observe({ type: 'extension_ui_request', method: 'notify', message: 'hello' })).toBe('public')
   })
 
+  it('remaps a tracked provisional launch to the real async id after promotion', () => {
+    const { observer, wakes } = bound()
+    observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
+    observer.observe({ type: 'agent_settled' })
+    observer.observe({
+      type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent',
+      result: { details: { asyncId: 'run-1', status: 'complete' } }
+    })
+    expect(wakes).toEqual([{ taskIds: ['run-1'], reason: 'terminal' }])
+  })
+
+  it('keeps an unconfirmed tracked task revivable without pinning while unconfirmed', async () => {
+    let now = 100
+    const mutable = new PiSessionObserver({ now: () => now })
+    let tasks: Array<Record<string, unknown>> = []
+    mutable.attachBridge({
+      handoff: () => undefined,
+      bindSession() {}, accept() { return false }, dispose: async () => undefined,
+      request: async (op: string) => op === 'readTasks'
+        ? { ok: true, data: { sessionId: 'native-s', complete: true, revision: 1, tasks } }
+        : { ok: false, error: { code: 'disabled', message: 'test bridge has no reader' } }
+    } as never)
+    mutable.bind({ sessionId: 'native-s', runId: 'run-1', onWake: () => undefined })
+    mutable.observe(widget([{ id: 'a', state: 'running' }], 1))
+    mutable.observe({ type: 'agent_settled' })
+    now = 200
+    tasks = []
+    await mutable.refreshBackgroundWork()
+    expect(mutable.backgroundPinIds()).toEqual([])
+    tasks = [{ runId: 'a', attemptId: 'a', kind: 'subagent', label: 'a', state: 'complete' }]
+    now = 300
+    await mutable.refreshBackgroundWork()
+    expect(mutable.backgroundPinIds()).toEqual(['a'])
+    mutable.dispose()
+  })
+
+  it('uses the read request time, not the response time, to judge an older snapshot', async () => {
+    let now = 100
+    let release!: (value: unknown) => void
+    const observer = new PiSessionObserver({ now: () => now })
+    observer.attachBridge({
+      handoff: () => undefined,
+      bindSession() {}, accept() { return false }, dispose: async () => undefined,
+      request: (_op: string, params: Record<string, unknown>) => params.id
+        ? Promise.resolve({ ok: true, data: { sessionId: 'native-s', tasks: [] } })
+        : new Promise((resolve) => { release = resolve })
+    } as never)
+    observer.bind({ sessionId: 'native-s', runId: 'run-1' })
+    const pending = observer.refreshBackgroundWork()
+    now = 200
+    observer.observe({
+      type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent',
+      result: { details: { asyncId: 'run-1' } }
+    })
+    now = 300
+    release({ ok: true, data: { sessionId: 'native-s', complete: true, revision: 1, tasks: [] } })
+    await pending
+    expect(observer.tasks.task('run-1')).toMatchObject({ state: 'running', evidence: 'partial' })
+    observer.dispose()
+  })
+
   it('drops a tracked task once it is downgraded to unconfirmed', () => {
     const { observer, wakes } = bound()
     observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
