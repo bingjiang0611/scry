@@ -9,7 +9,7 @@ import { bridge } from './DesktopRemote'
 import { Icon } from './primitives/Icon'
 import { Button } from './primitives/Button'
 import { EmptyState } from './primitives/EmptyState'
-import { refreshDesktopConnections } from '../hooks/useDesktopConnections'
+import { refreshDesktopConnections } from '../desktop-connections-store'
 
 type ArchivedTarget = { group: RemoteProjectGroup; session: RemoteSessionRef }
 

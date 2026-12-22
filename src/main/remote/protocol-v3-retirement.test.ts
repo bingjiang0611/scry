@@ -37,9 +37,9 @@ const rendererTimerExceptions: Readonly<Record<string, readonly string[]>> = {
     "import { useVisibilityPolling } from '../hooks/useVisibilityPolling'",
     "useVisibilityPolling('remote-pairing', refresh, 2000, () => {"
   ],
-  'src/renderer/hooks/useDesktopConnections.ts': [
-    "import { createVisibilityPollingController } from './useVisibilityPolling'",
-    'const polling = createVisibilityPollingController(refreshDesktopConnections, 3000, undefined, () => {'
+  'src/renderer/desktop-connections-store.ts': [
+    "import { createVisibilityPollingController, type VisibilityPollingEnvironment } from './hooks/useVisibilityPolling'",
+    'const polling = createVisibilityPollingController(refresh, intervalMs, environment, () => {'
   ],
   // 机器页页头的「x 秒前更新」时钟：只让这一个标签重渲染，不读任何数据。
   'src/renderer/hooks/useMachines.ts': ['const timer = setInterval(() => setNow(Date.now()), 1_000)'],
