@@ -129,13 +129,14 @@ describe('daemon run runtime (the App view is fed by the daemon, not a local pip
   })
 
   it('keeps resync sticky across trailing deltas and retries from the last adopted cursor', async () => {
-    const rewritten = run([event('rewritten'), event('two')], true)
+    const rewritten = run([event('rewritten'), event('two'), event('three')], true)
     const { runtime, sent, traceRequests } = fixture({
       trace: [
         { kind: 'trace', run: run([event('one')]), cursor: { revision: 'r1', count: 1 } },
         { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 1, changes: [{ index: 0, item: event('rewritten') }] },
         { kind: 'trace_delta', run: run([]), base: 'r2', revision: 'r3', count: 2, changes: [{ index: 1, item: event('two') }] },
-        { kind: 'trace', run: rewritten, cursor: { revision: 'r3', count: 2 } }
+        { kind: 'trace_delta', run: run([]), base: 'r3', revision: 'r4', count: 3, changes: [{ index: 2, item: event('three') }] },
+        { kind: 'trace', run: rewritten, cursor: { revision: 'r4', count: 3 } }
       ]
     })
     await start(runtime)
@@ -145,11 +146,13 @@ describe('daemon run runtime (the App view is fed by the daemon, not a local pip
 
     await read(runtime)
     expect(traceRequests.at(-1)).toMatchObject({ query: { delta: { after: { revision: 'r1', count: 1 } } } })
+    await read(runtime)
+    expect(traceRequests.at(-1)).toMatchObject({ query: { delta: { after: { revision: 'r1', count: 1 } } } })
     expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['one'])
     expect(sent.filter((entry) => entry.channel === 'agent:traceHealth')).toHaveLength(1)
 
     await expect(runtime.snapshot(RUN, CONTEXT)).resolves.toEqual(rewritten)
-    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['rewritten', 'two'])
+    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['rewritten', 'two', 'three'])
     expect(runtime.runView(RUN)?.done).toBe(true)
   })
 

@@ -383,10 +383,9 @@ export class DaemonRunRuntime {
     }
     if (read.kind === 'delta' && cursor.resyncRequired) {
       // A resync snapshot is still outstanding. A fully applied delta may deliver new
-      // items, but it must not clear the resync flag or refresh the visible run view.
+      // items, but it must not clear the resync flag or move past the last adopted base.
       for (const event of plan.events) this.#delivered(cursor, event)
       cursor.pushed = plan.pushed
-      cursor.after = read.cursor
       return plan.events.length > 0
     }
     if (read.kind === 'delta' && read.run) {
