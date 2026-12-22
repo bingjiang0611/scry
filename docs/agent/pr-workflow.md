@@ -17,7 +17,7 @@
 ## 日常路径
 
 1. 明显小 Bug 可直接开 PR；较大 Bug 先 Issue 分诊，新功能/行为先取得方向与范围批准。
-2. 任务分支开发 → 完成对应验证 → 本地提交前自查（完整跑完 `review-kit auto` 并通过）→ 提交本次授权改动、推送任务分支并创建非 Draft PR（推送前确认没有夹带既有无关改动）→ 监听 PR 审查评论、处理并回填 → 汇报。自审或 PR 审查跟进结束前不得汇报完成；已合入 main 分支上的后续改动另开任务分支与 PR。
+2. 任务分支开发 → 完成对应验证 → 本地提交前自查（代码改动完整跑完 `review-kit auto` 并通过；纯文档只核对 diff、引用与边界）→ 提交本次授权改动、推送任务分支并创建非 Draft PR（推送前确认没有夹带既有无关改动）→ 监听 PR 审查评论（非 Draft PR 开出、草稿转 Ready for Review 或推新提交后）、处理并回填 → 汇报。自审或 PR 审查跟进结束前不得汇报完成；已合入 main 分支上的后续改动另开任务分支与 PR。
 3. PR 说明问题、范围、批准、验证和未验证项。CI 与贡献分诊可并行。
 4. 分诊按完整证据给出 eligible、exempt、ineligible、needs-info 或 incomplete。保护标签/维护者介入阻止自动关闭。现有服务可能独立自动评审；分诊通过不表示评审完成。
 5. 2026-11-13 起 main 无 ruleset，CI 不阻塞平台合并，但合并前仍等必需检查通过（见 [validation-workflows.md](validation-workflows.md#merge-required-checks)）。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并 PR（维护者 2026-12-14 授权）；敏感边界决定、发布与关闭他人 PR 仍由维护者拍板。

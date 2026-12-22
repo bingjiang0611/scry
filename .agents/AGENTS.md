@@ -64,6 +64,6 @@ Scry **不是安全沙箱**：它做授权、指纹校验、观测与治理，�
 1. **先本地验证**：改动后先跑本次相关的本地检查（typecheck / 受影响单测等）；失败先修复，不进入自审。纯文档改动按 [纯文档或 Agent 配置](../docs/agent/verification.md#纯文档或-agent-配置) 只做 `git diff --check` 与引用核对。
 2. **完整跑完 `review-kit auto`**：代码改动在本地验证通过后执行 `review-kit auto --repo . --mode quick --source agent`，必须等它完整结束，不得因等待久或工具默认超时提前杀掉（quick 单次模型调用默认上限 300 秒，standard 约 600 秒；长时间运行改用后台任务继续等结果）。处理 `important` 问题后重跑受影响验证与自审。**自审通过前不得向用户汇报完成。**
 3. **提交推送并创建 PR**：自审无未处理 `important` 后，在未合入的任务分支只提交本任务改动并推送，创建非 Draft PR。已合入 main 的分支不能再承接新任务；有后续改动时从最新 `main` 新建任务分支并开新的 PR。
-4. **监听 PR 审查**：PR 开出或推新提交后，运行 `review-kit wait-pr --repo .`（无本机 CLI 时按 skill 用 `gh pr view` 轮询，最多 15 分钟；超时如实汇报，不得当作审过）。
+4. **监听 PR 审查**：非 Draft PR 开出、草稿 PR 转为 Ready for Review、或非 Draft PR 推新提交后，运行 `review-kit wait-pr --repo .`（无本机 CLI 时按 skill 用 `gh pr view` 轮询，最多 15 分钟；超时如实汇报，不得当作审过）；草稿阶段默认不审，不用等。
 5. **核实修复、回填标注（最多 3 轮）**：逐条回代码核实，成立的修复并重验、重跑自审后推到同分支，不成立的写清代码依据；在 PR 回复 `<!-- review-kit:labels commit=<完整SHA> -->` 标注每条去向（`fixed` / `wrong` / `intentional` / `harmless` / `harmful`，除 `fixed` 外写理由）。推修复触发的新评论回到第 4 步，最多 3 轮；第 3 轮后仍有 `important` 停下向用户汇报。**PR 审查跟进结束（或确认超时）后才向用户汇报最终结果。**
 <!-- /review-kit:pre-commit-self-review -->
