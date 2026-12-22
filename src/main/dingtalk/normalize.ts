@@ -117,6 +117,16 @@ function extensionOf(name: string): string {
   return match ? match[1]!.toLowerCase() : ''
 }
 
+function extensionFromUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  try {
+    const match = /\.([A-Za-z0-9]{1,8})$/.exec(new URL(value).pathname)
+    return match ? match[1]!.toLowerCase() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function imageMime(name: string): string {
   switch (extensionOf(name)) {
     case 'png': return 'image/png'
@@ -136,6 +146,14 @@ function fileExtension(name: string, rawType: string | undefined): string {
   return /^[a-z0-9]{1,8}$/.test(cleaned) ? cleaned.toUpperCase() : 'FILE'
 }
 
+function attachmentTypeOf(record: Record<string, unknown>, fallbackType: string | undefined): string | undefined {
+  const explicit = textOf(pick(record, ['resourceType', 'msgType', 'messageType', 'attachmentType', 'kind']))
+  if (explicit) return explicit
+  const generic = textOf(record.type)
+  if (generic && !/^(mediaId|resourceId)$/i.test(generic)) return generic
+  return fallbackType
+}
+
 function normalizeAttachmentRecord(input: {
   record: Record<string, unknown>
   messageId: string
@@ -144,13 +162,15 @@ function normalizeAttachmentRecord(input: {
   fallbackName?: string
 }): DingTalkAttachment | null {
   const { record, messageId, index, fallbackType, fallbackName } = input
-  const type = textOf(pick(record, ['msgType', 'type', 'attachmentType', 'kind'])) ?? fallbackType
+  const type = attachmentTypeOf(record, fallbackType)
   const mediaId = textOf(pick(record, ['mediaId', 'resourceId', 'downloadMediaId'])) ?? undefined
   const rawName = textOf(pick(record, ['fileName', 'name', 'title', 'fileTitle'])) ?? fallbackName
   const isImage = isImageType(type) || (!isFileType(type) && Boolean(rawName && /\.(png|jpe?g|gif|webp|bmp)$/i.test(rawName)))
   const size = numberOf(pick(record, ['fileSize', 'size', 'bytes']))
   if (isImage) {
-    const name = rawName || `图片${index + 1}.png`
+    const fromUrl = extensionFromUrl(textOf(pick(record, ['url', 'downloadUrl', 'resourceUrl', 'fileUrl'])))
+    const extension = fromUrl && /^(png|jpe?g|gif|webp|bmp)$/.test(fromUrl) ? fromUrl : 'png'
+    const name = rawName || `图片${index + 1}.${extension}`
     return {
       kind: 'image',
       id: textOf(pick(record, ['id', 'attachmentId'])) ?? `${messageId}-image-${index}`,
@@ -174,10 +194,13 @@ function normalizeAttachmentRecord(input: {
   return null
 }
 
+const DWS_MEDIA_PLACEHOLDER = /^\[[^\]]*消息\]\(mediaId=[^)]*\)(?:\s*注意[：:]\s*如需下载使用\s*dws chat message download-media\s*命令下载)?\s*$/
+
 function messageText(record: Record<string, unknown>): string {
   const value = pick(record, ['text', 'content', 'msgContent', 'plainText', 'message'])
   if (typeof value === 'string') {
     const trimmed = value.trim()
+    if (DWS_MEDIA_PLACEHOLDER.test(trimmed)) return ''
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         const parsed = JSON.parse(trimmed) as unknown
@@ -215,7 +238,7 @@ function textFromObject(value: unknown): string | undefined {
 function normalizeMessageAttachments(record: Record<string, unknown>, messageId: string): DingTalkAttachment[] {
   const attachments: DingTalkAttachment[] = []
   const msgType = textOf(pick(record, ['msgType', 'messageType', 'type']))
-  const rawList = pick(record, ['attachments', 'mediaList', 'resources', 'files'])
+  const rawList = pick(record, ['attachments', 'mediaList', 'resources', 'resourceRefs', 'files'])
   if (Array.isArray(rawList)) {
     rawList.forEach((item, index) => {
       const itemRecord = recordOf(item)
@@ -267,7 +290,7 @@ export function normalizeConversationList(payload: unknown, now: Date = new Date
 
 export function normalizeMessageList(
   payload: unknown,
-  input: { conversationId: string; currentUserId?: string; currentUserName?: string }
+  input: { conversationId: string; currentUserId?: string; currentUserName?: string; currentUserOpenId?: string }
 ): DingTalkMessagePage {
   const envelope = listEnvelope(payload, ['messages', 'items', 'list', 'data'])
   if (!envelope) throw new InvalidDwsOutput('消息列表缺少数组字段')
@@ -279,12 +302,13 @@ export function normalizeMessageList(
     const id = textOf(pick(record, ['openMessageId', 'messageId', 'msgId', 'id']))
     if (!id) continue
     const senderRecord = recordOf(record.sender)
-    const senderName = textOf(pick(record, ['senderName', 'senderNick', 'nick', 'creatorName'])) ??
+    const senderName = textOf(pick(record, ['senderName', 'senderNick', 'sender', 'nick', 'creatorName'])) ??
       (senderRecord ? textOf(pick(senderRecord, ['name', 'nick', 'senderName'])) : undefined) ?? '未知发送人'
-    const senderId = textOf(pick(record, ['senderId', 'openDingTalkId', 'senderUserId', 'userId'])) ??
-      (senderRecord ? textOf(pick(senderRecord, ['senderId', 'openDingTalkId', 'userId', 'id'])) : undefined) ?? ''
+    const senderId = textOf(pick(record, ['senderOpenDingTalkId', 'senderId', 'openDingTalkId', 'senderUserId', 'userId'])) ??
+      (senderRecord ? textOf(pick(senderRecord, ['senderOpenDingTalkId', 'senderId', 'openDingTalkId', 'userId', 'id'])) : undefined) ?? ''
     const atValue = pick(record, ['createTime', 'gmtCreate', 'sendTime', 'time', 'timestamp', 'createAt'])
-    const mine = (input.currentUserId !== undefined && senderId !== '' && senderId === input.currentUserId) ||
+    const mine = (input.currentUserOpenId !== undefined && senderId !== '' && senderId === input.currentUserOpenId) ||
+      (input.currentUserId !== undefined && senderId !== '' && senderId === input.currentUserId) ||
       (input.currentUserName !== undefined && senderName === input.currentUserName)
     items.push({
       id,
@@ -324,6 +348,22 @@ export function normalizeAuthStatus(payload: unknown): NormalizedAuthStatus {
     }
   }
   return { authenticated: false, message: textOf(record.message) ?? '钉钉未登录' }
+}
+
+export function normalizeSelfOpenDingTalkId(payload: unknown): string | undefined {
+  const record = recordOf(payload)
+  if (!record) return undefined
+  const entries = Array.isArray(record.result)
+    ? record.result
+    : [record.result ?? record.data ?? record]
+  for (const entry of entries) {
+    const item = recordOf(entry)
+    if (!item) continue
+    const model = recordOf(item.orgEmployeeModel) ?? item
+    const openDingTalkId = textOf(pick(model, ['openDingTalkId', 'openId']))
+    if (openDingTalkId) return openDingTalkId
+  }
+  return undefined
 }
 
 export function normalizeProfileList(payload: unknown): string | undefined {

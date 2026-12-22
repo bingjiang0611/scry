@@ -9,6 +9,8 @@ export interface RunDwsOptions {
   args: string[]
   channel?: string
   timeoutMs?: number
+  /** Some commands (download-media) print progress logs instead of JSON on success. */
+  acceptNonJson?: boolean
 }
 
 export type RunDwsResult =
@@ -109,10 +111,11 @@ interface SpawnOptions {
   channel?: string
   timeoutMs: number
   missingError: DingTalkError
+  acceptNonJson?: boolean
 }
 
 function spawnDwsCommand(options: SpawnOptions): Promise<RunDwsResult> {
-  const { command, args, channel, timeoutMs, missingError } = options
+  const { command, args, channel, timeoutMs, missingError, acceptNonJson } = options
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>
     try {
@@ -203,6 +206,10 @@ function spawnDwsCommand(options: SpawnOptions): Promise<RunDwsResult> {
         return
       }
       if (parsed === undefined) {
+        if (acceptNonJson) {
+          finish({ ok: true, value: undefined, stdout })
+          return
+        }
         finish({ ok: false, error: { code: 'invalid_output', message: `dws 输出不是合法 JSON: ${(stdout || stderr).trim().slice(0, 200)}` } })
         return
       }
@@ -217,7 +224,8 @@ export function runDws(options: RunDwsOptions): Promise<RunDwsResult> {
     args: options.args,
     ...(options.channel ? { channel: options.channel } : {}),
     timeoutMs: options.timeoutMs ?? 30_000,
-    missingError: { code: 'dws_missing', message: '未找到 dws 可执行文件' }
+    missingError: { code: 'dws_missing', message: '未找到 dws 可执行文件' },
+    ...(options.acceptNonJson ? { acceptNonJson: true } : {})
   })
 }
 
@@ -227,6 +235,7 @@ export function runDwsViaCodex(options: RunDwsViaCodexOptions): Promise<RunDwsRe
     args: [...CODEX_SANDBOX_ARGS, options.binary, ...options.args],
     ...(options.channel ? { channel: options.channel } : {}),
     timeoutMs: options.timeoutMs ?? 30_000,
-    missingError: { code: 'enterprise_unauthorized', message: '未找到 Codex CLI，无法通过受信任宿主调用 dws' }
+    missingError: { code: 'enterprise_unauthorized', message: '未找到 Codex CLI，无法通过受信任宿主调用 dws' },
+    ...(options.acceptNonJson ? { acceptNonJson: true } : {})
   })
 }
