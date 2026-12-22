@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { hasProjectedOutput, RendererPerformanceAccumulator } from './performance-monitor'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { hasProjectedOutput, installRendererPerformanceMonitor, RendererPerformanceAccumulator } from './performance-monitor'
 import type { SessionHistoryPage } from '@shared/session-history'
 
 describe('renderer performance accumulator', () => {
@@ -39,4 +39,87 @@ it('attributes snapshot output only to the currently received run', () => {
   expect(hasProjectedOutput(page, 'unrelated')).toBe(false)
   expect(hasProjectedOutput({ ...page, projection: undefined }, 'archived-run')).toBe(false)
   expect(hasProjectedOutput({ ...page, projection: { sessionKey: 'session', activeRun: null } }, 'new-run')).toBe(false)
+})
+
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('samples frames only while the page is active instead of forcing idle frames', () => {
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const frames = new Map<number, (timestamp: number) => void>()
+  let nextFrameId = 0
+  let interval: (() => void) | undefined
+  const windowListeners = new Map<string, Set<EventListener>>()
+  const documentListeners = new Map<string, Set<EventListener>>()
+  let mutationCallback: (() => void) | undefined
+  const fakeWindow = {
+    setInterval: (callback: () => void) => { interval = callback; return 1 },
+    clearInterval: () => { interval = undefined },
+    addEventListener: (event: string, listener: EventListener) => {
+      const set = windowListeners.get(event) ?? new Set()
+      set.add(listener)
+      windowListeners.set(event, set)
+    },
+    removeEventListener: (event: string, listener: EventListener) => { windowListeners.get(event)?.delete(listener) }
+  }
+  const fakeDocument = {
+    visibilityState: 'visible',
+    documentElement: {},
+    getAnimations: () => [],
+    addEventListener: (event: string, listener: EventListener) => {
+      const set = documentListeners.get(event) ?? new Set()
+      set.add(listener)
+      documentListeners.set(event, set)
+    },
+    removeEventListener: (event: string, listener: EventListener) => { documentListeners.get(event)?.delete(listener) }
+  }
+  vi.stubGlobal('document', fakeDocument)
+  vi.stubGlobal('window', fakeWindow)
+  vi.stubGlobal('requestAnimationFrame', (callback: (timestamp: number) => void) => {
+    const id = ++nextFrameId
+    frames.set(id, callback)
+    return id
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id) })
+  vi.stubGlobal('MutationObserver', class {
+    constructor(callback: () => void) { mutationCallback = callback }
+    observe(): void {}
+    disconnect(): void {}
+  })
+  vi.stubGlobal('PerformanceObserver', class {
+    observe(): void {}
+    disconnect(): void {}
+  })
+
+  const report = vi.fn()
+  const dispose = installRendererPerformanceMonitor(report, 5_000)
+  const runNextFrame = (): void => {
+    const next = frames.entries().next().value
+    if (!next) throw new Error('no scheduled frame')
+    frames.delete(next[0])
+    next[1](now)
+  }
+  expect(frames.size).toBe(1)
+  for (let i = 0; i < 26; i++) {
+    now += 16
+    runNextFrame()
+  }
+  expect(frames.size).toBe(0)
+
+  mutationCallback?.()
+  expect(frames.size).toBe(1)
+  now += 16
+  runNextFrame()
+  now = 5_000
+  interval?.()
+  expect(report).toHaveBeenCalledTimes(1)
+  expect(report.mock.calls[0][0]).toMatchObject({ windowMs: 5_000, slowFrameCount: 0 })
+  expect(frames.size).toBe(1)
+
+  dispose()
+  expect(frames.size).toBe(0)
 })

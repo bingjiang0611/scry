@@ -43,12 +43,19 @@ export function createDesktopConnectionsStore(options: DesktopConnectionsStoreOp
       try {
         const connections = await list()
         if (request !== revision) return
+        const unchanged = snapshot.loaded && snapshot.error === null && !snapshot.refreshing &&
+          JSON.stringify(connections) === JSON.stringify(snapshot.connections)
+        if (unchanged) {
+          polling.syncSchedule()
+          return
+        }
         snapshot = { connections, loaded: true, refreshing: false, error: null }
       } catch (error) {
         if (request !== revision) return
         snapshot = { ...snapshot, refreshing: false, error: errorText(error) }
       }
       publish()
+      polling.syncSchedule()
     })().finally(() => { inFlight = undefined })
     inFlight = { revision: request, promise }
     return promise
@@ -57,7 +64,7 @@ export function createDesktopConnectionsStore(options: DesktopConnectionsStoreOp
     revision += 1
     snapshot = { ...snapshot, refreshing: true }
     publish()
-  })
+  }, () => snapshot.connections.length > 0 || snapshot.error !== null)
   const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener)
     if (listeners.size === 1) polling.start()

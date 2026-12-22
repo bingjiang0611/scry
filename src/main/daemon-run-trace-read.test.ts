@@ -73,7 +73,7 @@ describe('daemon trace read past the single-response limit', () => {
     expect(read.kind).toBe('snapshot')
     if (read.kind !== 'snapshot') return
     expect(read.run).toEqual(asJson({ ...bounded, attachments: undefined }))
-    expect(read.cursor).toBeUndefined()
+    expect(read.cursor).toEqual({ revision: expect.any(String), count: bounded.items.length })
 
     expect(calls.length).toBe(Math.ceil(size / DESKTOP_HISTORY_CHUNK_BYTES))
     const first = calls[0]!.request.query as Record<string, unknown>
@@ -111,6 +111,72 @@ describe('daemon trace read past the single-response limit', () => {
     })).toEqual([0, DESKTOP_HISTORY_CHUNK_BYTES, 2 * DESKTOP_HISTORY_CHUNK_BYTES, 3 * DESKTOP_HISTORY_CHUNK_BYTES])
   })
 
+  it('does not re-read images when only items change', async () => {
+    const f = desktopReaderFixture()
+    roots.push(f.root)
+    const runId = 'run-image-delta'
+    const data = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+    const attachment = { kind: 'image' as const, mimeType: 'image/png' as const, name: 'shot.png', size: data.length, dataBase64: data.toString('base64') }
+    const base: ActiveRun = { runId, cwd: f.context.cwd, providerId: 'codex', externalSessionId: f.context.externalSessionId,
+      userText: 'look at this', items: [], done: false, attachments: [attachment] }
+    f.setRun(base)
+    const { transport, calls } = daemonOver(f.read)
+    const first = await transport.trace({ context: f.context, runId })
+    if (first.kind !== 'snapshot' || !first.cursor) throw new Error('expected a snapshot cursor')
+    const imageCalls = (): number => calls.filter(({ request }) => (request.query as { kind: string }).kind === 'image').length
+    expect(imageCalls()).toBe(1)
+
+    f.setRun({ ...base, items: [{ id: 'e-1', runId, ts: 'T', kind: 'model', stage: 'text', text: 'reading' }] })
+    const next = await transport.trace({ context: f.context, runId, after: first.cursor, knownAttachments: first.run?.attachments })
+    expect(next.kind).toBe('delta')
+    expect(next.run?.attachments).toEqual([attachment])
+    expect(imageCalls()).toBe(1)
+
+    const item = { id: 'e-1', runId, ts: 'T', kind: 'model' as const, stage: 'text' as const, text: 'reading' }
+    f.setRun({ ...base, items: [item], attachments: [] })
+    const cleared = await transport.trace({ context: f.context, runId, after: next.cursor, knownAttachments: next.run?.attachments })
+    expect(cleared.kind).toBe('delta')
+    if (cleared.kind !== 'delta') throw new Error('expected a delta')
+    expect(cleared.run?.attachments).toEqual([])
+    expect(imageCalls()).toBe(1)
+
+    const second = { ...attachment, name: 'shot2.png' }
+    f.setRun({ ...base, items: [item, { ...item, id: 'e-2', text: 'next' }], attachments: [attachment, second] })
+    const added = await transport.trace({ context: f.context, runId, after: cleared.cursor, knownAttachments: cleared.run?.attachments })
+    expect(added.kind).toBe('delta')
+    if (added.kind !== 'delta') throw new Error('expected a delta')
+    expect(added.run?.attachments).toEqual([attachment, second])
+    expect(imageCalls()).toBe(3)
+  })
+
+  it('reuses known attachments when a reset snapshot reports the same image count', async () => {
+    const f = desktopReaderFixture()
+    roots.push(f.root)
+    const runId = 'run-image-reuse'
+    const data = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+    const attachment = { kind: 'image' as const, mimeType: 'image/png' as const, name: 'shot.png', size: data.length, dataBase64: data.toString('base64') }
+    const base: ActiveRun = { runId, cwd: f.context.cwd, providerId: 'codex', externalSessionId: f.context.externalSessionId,
+      userText: 'look at this', items: [], done: false, attachments: [attachment] }
+    f.setRun(base)
+    const { transport, calls } = daemonOver(f.read)
+    const first = await transport.trace({ context: f.context, runId })
+    if (first.kind !== 'snapshot') throw new Error('expected a snapshot')
+    const imageCalls = (): number => calls.filter(({ request }) => (request.query as { kind: string }).kind === 'image').length
+    expect(imageCalls()).toBe(1)
+
+    const reset = await transport.trace({ context: f.context, runId, knownAttachments: first.run?.attachments })
+    expect(reset.kind).toBe('snapshot')
+    if (reset.kind !== 'snapshot') throw new Error('expected a snapshot')
+    expect(reset.run?.attachments).toEqual([attachment])
+    expect(imageCalls()).toBe(1)
+
+    f.setRun({ ...base, attachments: [] })
+    const cleared = await transport.trace({ context: f.context, runId, knownAttachments: first.run?.attachments })
+    if (cleared.kind !== 'snapshot') throw new Error('expected a snapshot')
+    expect(cleared.run?.attachments).toEqual([])
+    expect(imageCalls()).toBe(1)
+  })
+
   it('reads a chunked delta with the same cursor on every continuation', async () => {
     const f = desktopReaderFixture()
     roots.push(f.root)
@@ -134,6 +200,31 @@ describe('daemon trace read past the single-response limit', () => {
     expect(read.changes.map((change) => change.item)).toEqual(asJson(grown.items))
     expect(calls.length).toBeGreaterThan(1)
     for (const call of calls) expect((call.request.query as Record<string, unknown>).delta).toEqual({ after })
+  })
+
+  it('enters delta mode from the first live trace read', async () => {
+    const f = desktopReaderFixture()
+    roots.push(f.root)
+    const runId = 'run-delta-start'
+    const item = (text: string): TraceEvent => ({ id: `e-${text}`, runId, ts: 'T', kind: 'model', stage: 'text', text })
+    const base: ActiveRun = { runId, cwd: f.context.cwd, providerId: 'codex', externalSessionId: f.context.externalSessionId,
+      userText: 'task', items: [item('one')], done: false }
+    f.setRun(base)
+    const { transport, calls } = daemonOver(f.read)
+
+    const first = await transport.trace({ context: f.context, runId })
+    expect(calls[0]!.request.query).toMatchObject({ kind: 'trace', delta: {} })
+    expect(first.kind).toBe('snapshot')
+    if (first.kind !== 'snapshot' || !first.cursor) throw new Error('expected a snapshot cursor')
+    expect(first.cursor).toEqual({ revision: expect.any(String), count: 1 })
+
+    f.setRun({ ...base, items: [item('one'), item('two')] })
+    const next = await transport.trace({ context: f.context, runId, after: first.cursor })
+    expect(calls.at(-1)!.request.query).toMatchObject({ delta: { after: first.cursor } })
+    expect(next.kind).toBe('delta')
+    if (next.kind !== 'delta') return
+    expect(next.changes.map((change) => change.item)).toMatchObject([item('two')])
+    expect(next.cursor.count).toBe(2)
   })
 
   it('keeps a trace that fits in one response a single read', async () => {

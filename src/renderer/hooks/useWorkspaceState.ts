@@ -15,18 +15,34 @@ export function useWorkspaceState() {
   const [projectsError, setProjectsError] = useState<string | null>(null)
   const [catalogHealthError, setCatalogHealthError] = useState<string | null>(null)
   const projectsRequestSeq = useRef(0)
+  const projectsRefresh = useRef({ inFlight: false, pending: false })
   const readCatalogHealth = (): Promise<CatalogHealth> => typeof window.scry.catalogHealth === 'function'
     ? window.scry.catalogHealth()
     : Promise.resolve({ status: 'unavailable', source: 'empty', reason: '当前 preload 未暴露 catalog health' })
 
   const loadProjects = useCallback((): void => {
+    const refresh = projectsRefresh.current
+    if (refresh.inFlight) {
+      refresh.pending = true
+      projectsRequestSeq.current += 1
+      return
+    }
+    refresh.inFlight = true
     const seq = ++projectsRequestSeq.current
-    void Promise.allSettled([window.scry.listProjects(), readCatalogHealth()]).then(([nextProjects, nextHealth]) => {
-      if (seq !== projectsRequestSeq.current) return
-      if (nextProjects.status === 'fulfilled') { setProjects(nextProjects.value); setProjectsError(null) }
-      else setProjectsError(ipcErrorMessage(nextProjects.reason))
-      if (nextHealth.status === 'fulfilled') { setCatalogHealth(nextHealth.value); setCatalogHealthError(null) }
-      else setCatalogHealthError(ipcErrorMessage(nextHealth.reason))
+    const readProjects = (): Promise<ProjectMeta[]> => Promise.resolve().then(() => window.scry.listProjects())
+    void Promise.allSettled([readProjects(), Promise.resolve().then(readCatalogHealth)]).then(([nextProjects, nextHealth]) => {
+      refresh.inFlight = false
+      if (seq === projectsRequestSeq.current) {
+        if (nextProjects.status === 'fulfilled') { setProjects(nextProjects.value); setProjectsError(null) }
+        else setProjectsError(ipcErrorMessage(nextProjects.reason))
+        if (nextHealth.status === 'fulfilled') { setCatalogHealth(nextHealth.value); setCatalogHealthError(null) }
+        else setCatalogHealthError(ipcErrorMessage(nextHealth.reason))
+        setHydrated(true)
+      }
+      if (refresh.pending) {
+        refresh.pending = false
+        loadProjects()
+      }
     })
   }, [])
 
