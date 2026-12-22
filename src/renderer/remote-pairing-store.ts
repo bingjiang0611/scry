@@ -48,7 +48,9 @@ export function createRemotePairingStore(options: RemotePairingStoreOptions): Re
         snapshot = { view: null, refreshing: false, readError: errorText(error) }
       }
       publish()
-    })().finally(() => { inFlight = undefined })
+    })().finally(() => {
+      if (inFlight?.revision === request) inFlight = undefined
+    })
     inFlight = { revision: request, promise }
     return promise
   }
@@ -57,13 +59,22 @@ export function createRemotePairingStore(options: RemotePairingStoreOptions): Re
     snapshot = { ...snapshot, refreshing: true }
     publish()
   }
-  const polling = createVisibilityPollingController(refresh, intervalMs, environment, invalidate)
+  let polling: ReturnType<typeof createVisibilityPollingController> | undefined
   const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener)
-    if (listeners.size === 1) polling.start()
+    if (listeners.size === 1) {
+      polling = createVisibilityPollingController(refresh, intervalMs, environment, invalidate)
+      polling.start()
+    }
     return () => {
       listeners.delete(listener)
-      if (listeners.size === 0) { polling.stop(); revision += 1 }
+      if (listeners.size === 0) {
+        polling?.stop()
+        polling = undefined
+        revision += 1
+        inFlight = undefined
+        snapshot = { view: null, refreshing: true, readError: null }
+      }
     }
   }
   return { refresh, invalidate, subscribe, getSnapshot: () => snapshot }

@@ -87,4 +87,24 @@ describe('remote pairing store', () => {
     environment.tick()
     expect(read).toHaveBeenCalledTimes(2)
   })
+
+  it('resets retained state on teardown and does not let a stalled old read block or overwrite a remount', async () => {
+    const environment = testEnvironment()
+    const pending: Array<(status: RemoteStatus) => void> = []
+    const read = vi.fn(() => new Promise<RemoteStatus>(done => { pending.push(done) }))
+    const store = createRemotePairingStore({ read, environment })
+    const unsubscribe = store.subscribe(() => {})
+    expect(read).toHaveBeenCalledTimes(1)
+    unsubscribe()
+    expect(store.getSnapshot()).toEqual({ view: null, refreshing: true, readError: null })
+
+    const remount = store.subscribe(() => {})
+    expect(read).toHaveBeenCalledTimes(2)
+    pending[1](disabled)
+    await vi.waitFor(() => expect(store.getSnapshot().view?.kind).toBe('disabled'))
+    pending[0]({ enabled: false })
+    await Promise.resolve()
+    expect(store.getSnapshot().view).toEqual({ kind: 'disabled' })
+    remount()
+  })
 })
