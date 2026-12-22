@@ -162,7 +162,7 @@ export class DingTalkClient implements DingTalkApi {
   private codexBridgeActive = false
   private statusCache?: { expiresAt: number; value: DingTalkStatus; context?: ResolvedContext }
   private statusGeneration = 0
-  private readonly selfOpenIdCache = new Map<string, { openId: string; expiresAt: number }>()
+  private readonly selfOpenIdCache = new Map<string, { openId?: string; expiresAt: number }>()
   private readonly selfOpenIdInflight = new Map<string, Promise<string | undefined>>()
   private readonly profileQueues = new Map<string, Promise<void>>()
   private readonly mediaInflight = new Map<string, Promise<{ ok: true; path: string; size: number; fresh: boolean } | { ok: false; error: DingTalkError }>>()
@@ -408,9 +408,11 @@ export class DingTalkClient implements DingTalkApi {
         context.channel,
         15_000
       )
-      if (!result.ok) return undefined
-      const openId = normalizeSelfOpenDingTalkId(result.value)
-      if (!openId) return undefined
+      const openId = result.ok ? normalizeSelfOpenDingTalkId(result.value) : undefined
+      if (!openId) {
+        this.selfOpenIdCache.set(context.profile, { expiresAt: Date.now() + 60_000 })
+        return undefined
+      }
       this.selfOpenIdCache.set(context.profile, { openId, expiresAt: Date.now() + 60 * 60 * 1000 })
       return openId
     })().finally(() => {
@@ -685,11 +687,18 @@ export class DingTalkClient implements DingTalkApi {
         try {
           const bytes = await readFile(downloaded.path)
           const detected = detectImageMime(bytes)
-          const resolvedMime = detected && isSupportedImageMimeType(detected) ? detected : mimeType ?? imageMime(downloaded.path)
+          if (detected !== undefined && !isSupportedImageMimeType(detected)) {
+            totalBytes -= downloaded.size
+            imageBytes -= downloaded.size
+            const failure = '当前输入框不支持该图片格式'
+            failures.push({ name: attachment.name, message: failure })
+            notDownloadedByAttachmentId.set(attachment.id, failure)
+            continue
+          }
           images.push({
             attachmentId: attachment.id,
             name: attachment.name,
-            mimeType: resolvedMime,
+            mimeType: detected ?? mimeType ?? imageMime(downloaded.path),
             dataBase64: bytes.toString('base64'),
             size: downloaded.size,
             ...(attachment.width !== undefined ? { width: attachment.width } : {}),

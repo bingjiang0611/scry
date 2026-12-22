@@ -564,7 +564,10 @@ describe('DingTalkClient', () => {
       }]
     })
     expect(quote.ok).toBe(true)
-    if (quote.ok) expect(quote.value.images[0]?.mimeType).toBe('image/png')
+    if (quote.ok) {
+      expect(quote.value.images).toEqual([])
+      expect(quote.value.failures).toEqual([{ name: 'shot.png', message: '当前输入框不支持该图片格式' }])
+    }
 
     const first = await client.image({ conversationId: 'cid-1', messageId: 'm1', mediaId: 'media-bad', name: 'bad.png' })
     expect(first).toMatchObject({ ok: false, error: { code: 'download_failed' } })

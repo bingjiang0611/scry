@@ -136,6 +136,20 @@ describe('dws output normalization', () => {
     expect(page.items[1]).toMatchObject({ senderName: '森启', senderId: 'open-other', mine: false, text: '收到' })
   })
 
+  it('keeps own-message detection when the open id is unavailable but sender userId is present', () => {
+    const page = normalizeMessageList({
+      messages: [{
+        openMessageId: 'm1',
+        sender: '喜胖',
+        senderOpenDingTalkId: 'open-me',
+        senderUserId: '383448',
+        createTime: '2026-12-17 15:47:18',
+        content: 'hi'
+      }]
+    }, { conversationId: 'cid-1', currentUserId: '383448', currentUserName: '鲍炳江' })
+    expect(page.items[0]).toMatchObject({ senderName: '喜胖', senderId: 'open-me', mine: true })
+  })
+
   it('maps direct chat resourceRefs image messages without a url', () => {
     const page = normalizeMessageList({
       complete: false,

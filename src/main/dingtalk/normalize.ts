@@ -304,11 +304,20 @@ export function normalizeMessageList(
     const senderRecord = recordOf(record.sender)
     const senderName = textOf(pick(record, ['senderName', 'senderNick', 'sender', 'nick', 'creatorName'])) ??
       (senderRecord ? textOf(pick(senderRecord, ['name', 'nick', 'senderName'])) : undefined) ?? '未知发送人'
-    const senderId = textOf(pick(record, ['senderOpenDingTalkId', 'senderId', 'openDingTalkId', 'senderUserId', 'userId'])) ??
-      (senderRecord ? textOf(pick(senderRecord, ['senderOpenDingTalkId', 'senderId', 'openDingTalkId', 'userId', 'id'])) : undefined) ?? ''
+    const senderOpenId = textOf(pick(record, ['senderOpenDingTalkId', 'openDingTalkId'])) ??
+      (senderRecord ? textOf(pick(senderRecord, ['senderOpenDingTalkId', 'openDingTalkId'])) : undefined) ?? ''
+    const senderUserId = textOf(pick(record, ['senderUserId', 'userId'])) ??
+      (senderRecord ? textOf(pick(senderRecord, ['senderUserId', 'userId'])) : undefined) ?? ''
+    const senderIdValue = textOf(pick(record, ['senderId'])) ??
+      (senderRecord ? textOf(pick(senderRecord, ['senderId', 'id'])) : undefined) ?? ''
+    const senderId = senderOpenId || senderIdValue || senderUserId
     const atValue = pick(record, ['createTime', 'gmtCreate', 'sendTime', 'time', 'timestamp', 'createAt'])
-    const mine = (input.currentUserOpenId !== undefined && senderId !== '' && senderId === input.currentUserOpenId) ||
-      (input.currentUserId !== undefined && senderId !== '' && senderId === input.currentUserId) ||
+    const mine = (senderOpenId !== '' && input.currentUserOpenId !== undefined && senderOpenId === input.currentUserOpenId) ||
+      (senderUserId !== '' && input.currentUserId !== undefined && senderUserId === input.currentUserId) ||
+      (senderIdValue !== '' && (
+        (input.currentUserOpenId !== undefined && senderIdValue === input.currentUserOpenId) ||
+        (input.currentUserId !== undefined && senderIdValue === input.currentUserId)
+      )) ||
       (input.currentUserName !== undefined && senderName === input.currentUserName)
     items.push({
       id,
