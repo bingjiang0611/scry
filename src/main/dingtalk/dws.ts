@@ -155,10 +155,12 @@ function spawnDwsCommand(options: SpawnOptions): Promise<RunDwsResult> {
       killWithGrace()
     }, timeoutMs)
 
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
     let stdoutBytes = 0
-    child.stdout?.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: string) => {
       if (tooLarge) return
-      stdoutBytes += chunk.length
+      stdoutBytes += Buffer.byteLength(chunk, 'utf8')
       if (stdoutBytes > MAX_STDOUT_BYTES) {
         tooLarge = true
         stdout = ''
@@ -167,10 +169,10 @@ function spawnDwsCommand(options: SpawnOptions): Promise<RunDwsResult> {
         killWithGrace()
         return
       }
-      stdout += chunk.toString('utf8')
+      stdout += chunk
     })
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8')
+    child.stderr?.on('data', (chunk: string) => {
+      stderr += chunk
       if (stderr.length > 64 * 1024) stderr = stderr.slice(-64 * 1024)
     })
     child.on('error', (error: NodeJS.ErrnoException) => {
