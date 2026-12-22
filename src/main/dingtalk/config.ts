@@ -50,16 +50,27 @@ export async function readDingTalkConfig(userData: string): Promise<DingTalkConf
   }
 }
 
+const agentReadQueues = new Map<string, Promise<void>>()
+
 export async function setDingTalkAgentRead(userData: string, agentRead: boolean): Promise<void> {
-  const record = await readRawDingTalkConfig(userData)
-  const target = dingTalkConfigPath(userData)
-  const temp = `${target}.${process.pid}.${randomUUID()}.tmp`
-  await mkdir(userData, { recursive: true, mode: 0o700 })
+  const previous = agentReadQueues.get(userData) ?? Promise.resolve()
+  const next = previous.catch(() => undefined).then(async () => {
+    const record = await readRawDingTalkConfig(userData)
+    const target = dingTalkConfigPath(userData)
+    const temp = `${target}.${process.pid}.${randomUUID()}.tmp`
+    await mkdir(userData, { recursive: true, mode: 0o700 })
+    try {
+      await writeFile(temp, `${JSON.stringify({ ...record, agentRead }, null, 2)}\n`, { mode: 0o600 })
+      await rename(temp, target)
+    } catch (error) {
+      await unlink(temp).catch(() => undefined)
+      throw error
+    }
+  })
+  agentReadQueues.set(userData, next)
   try {
-    await writeFile(temp, `${JSON.stringify({ ...record, agentRead }, null, 2)}\n`, { mode: 0o600 })
-    await rename(temp, target)
-  } catch (error) {
-    await unlink(temp).catch(() => undefined)
-    throw error
+    await next
+  } finally {
+    if (agentReadQueues.get(userData) === next) agentReadQueues.delete(userData)
   }
 }

@@ -147,6 +147,7 @@ export class DingTalkClient implements DingTalkApi {
   private bridgeMode: 'auto' | 'codex' | 'direct' = 'auto'
   private codexBridgeActive = false
   private statusCache?: { expiresAt: number; value: DingTalkStatus; context?: ResolvedContext }
+  private statusGeneration = 0
   private readonly mediaInflight = new Map<string, Promise<{ ok: true; path: string; size: number; fresh: boolean } | { ok: false; error: DingTalkError }>>()
 
   constructor(options: DingTalkClientOptions) {
@@ -256,6 +257,7 @@ export class DingTalkClient implements DingTalkApi {
     if (typeof enabled !== 'boolean') return { ok: false, error: { code: 'invalid_input', message: 'Agent 读取开关参数无效' } }
     try {
       await setDingTalkAgentRead(this.userData, enabled)
+      this.statusGeneration += 1
       this.statusCache = undefined
       return { ok: true, value: { agentRead: enabled } }
     } catch (error) {
@@ -266,11 +268,14 @@ export class DingTalkClient implements DingTalkApi {
   async status(): Promise<DingTalkStatus> {
     const cached = this.statusCache
     if (cached && cached.expiresAt > Date.now()) return cached.value
+    const generation = this.statusGeneration
     const computed = await this.computeStatus()
-    this.statusCache = {
-      value: computed.status,
-      expiresAt: Date.now() + (computed.status.state === 'ready' ? 30_000 : 0),
-      ...(computed.context ? { context: computed.context } : {})
+    if (generation === this.statusGeneration) {
+      this.statusCache = {
+        value: computed.status,
+        expiresAt: Date.now() + (computed.status.state === 'ready' ? 30_000 : 0),
+        ...(computed.context ? { context: computed.context } : {})
+      }
     }
     return computed.status
   }
