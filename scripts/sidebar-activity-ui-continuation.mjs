@@ -1,21 +1,20 @@
 export async function exerciseSidebarActivityContinuation({ contents, screenshotPrefix, read, wait, point, click, check, row, group, layoutAnimations, titleAnimations, projectTypography, sampleRunMotion }) {
-  // The quiet groups keep one visual hierarchy: live rows carry the blue orb, attention rows
-  // carry the amber dot, updates rows carry the green dot, and completed rows carry a gray check.
+  // Group headings keep the state icons; rows stay clean, with no gutter marker.
   const hierarchy = await read(`(() => {
     const groups = Array.from(document.querySelectorAll('.sb-activity-heading')).map(heading => heading.dataset.activityGroup)
     const live = document.querySelector(${JSON.stringify(row)})
     const wrapper = live?.closest('.sb-sess-row')
     const meta = wrapper?.querySelector('.sb-session-meta')
-    const marker = wrapper?.querySelector('.sb-row-marker')
-    return { groups, live: wrapper?.dataset.live, markerChild: marker?.firstElementChild?.className,
+    return { groups, live: wrapper?.dataset.live, rowMarker: Boolean(wrapper?.querySelector('.sb-row-marker')),
+      headingOrb: Boolean(document.querySelector('.sb-activity-heading[data-activity-group="working"] .sb-activity-heading-icon .sb-run-orb')),
       provider: meta?.firstElementChild?.classList.contains('sb-provider'),
       worktree: Boolean(meta?.querySelector('.sb-worktree')),
       headingRule: Boolean(document.querySelector('.sb-activity-heading-rule')),
       ruleFlex: getComputedStyle(document.querySelector('.sb-activity-heading-rule')).flexGrow }
   })()`)
   check(hierarchy.groups.includes('working') && hierarchy.groups.includes('completed'), `Activity lost fixed group order: ${JSON.stringify(hierarchy)}`)
-  check(hierarchy.live === 'true' && hierarchy.markerChild === 'sb-run-orb' && hierarchy.provider && hierarchy.worktree,
-    `Live worktree row lost its provider/branch/orb contract: ${JSON.stringify(hierarchy)}`)
+  check(hierarchy.live === 'true' && !hierarchy.rowMarker && hierarchy.headingOrb && hierarchy.provider && hierarchy.worktree,
+    `Live worktree row lost its provider/branch contract or leaked a gutter icon: ${JSON.stringify(hierarchy)}`)
   check(hierarchy.headingRule && hierarchy.ruleFlex === '1', `Quiet group heading rule does not carry the divider: ${JSON.stringify(hierarchy)}`)
 
   // Group headings collapse through a real button and keep aria-expanded in sync.
@@ -44,47 +43,25 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   await click(firstHeadingButton)
   await wait(`document.querySelectorAll('.sb-activity-item[data-activity-group="${firstGroupId}"]').length === ${beforeCollapse}`)
 
-  // A watched running row settles into the gray completed check with a 480ms, non-bouncing reveal.
+  // A watched running row settles into the completed group with no gutter icon.
   await read(`window.activityRow = document.querySelector(${JSON.stringify(row)}); window.activityFixture.setPhase('completed')`)
-  await wait(`${group} === 'completed' && window.activityRow.closest('.sb-sess-row').dataset.settled === 'true' && window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done') != null`)
-  const settle = await read(`(() => {
-    const wrapper = window.activityRow.closest('.sb-sess-row')
-    const done = wrapper.querySelector('.sb-run-done')
-    const checkAnimation = done.querySelector('.ico').getAnimations().find(animation => animation.animationName === 'sb-run-check')
-    const probe = document.createElement('span')
-    probe.style.color = 'var(--dim3)'
-    document.body.append(probe)
-    const dim = getComputedStyle(probe).color
-    probe.remove()
-    return { duration: checkAnimation?.effect.getComputedTiming().duration, easing: checkAnimation?.effect.getTiming().easing,
-      color: getComputedStyle(done).color, dim, animations: wrapper.getAnimations({ subtree: true }).map(animation => animation.animationName).filter(Boolean),
-      height: window.activityRow.offsetHeight }
-  })()`)
-  check(settle.duration === 480 && settle.color === settle.dim && settle.height === 52,
-    `Completion check is not the quiet 480ms gray settle: ${JSON.stringify(settle)}`)
-  check(!settle.animations.includes('sb-run-settle') && !settle.animations.includes('sb-run-glow'),
-    `Completion restored removed bounce/glow animation: ${JSON.stringify(settle)}`)
-  await wait(`window.activityRow.closest('.sb-sess-row').dataset.settled !== 'true'`)
-  check(await read(`window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done') != null && window.activityRow.offsetHeight === 52`),
-    'Settled completed row lost its check or unified two-line height')
+  await wait(`${group} === 'completed' && window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done') == null`)
+  check(await read(`window.activityRow.offsetHeight === 52 && window.activityRow.closest('.sb-sess-row').querySelector('.sb-row-marker') == null && Boolean(document.querySelector('.sb-activity-heading[data-activity-group="completed"] .sb-activity-heading-icon'))`),
+    'Settled completed row leaked a gutter icon or lost its unified two-line height')
 
-  // Unread completion remounts with a static check, no settlement replay, and the same geometry.
+  // An unread completion belongs to review first; reading it lets it settle as completed.
   await read('window.activityFixture.setUnread(true)')
-  await wait(`window.activityRow.classList.contains('unread')`)
+  await wait(`${group} === 'updates' && window.activityRow.classList.contains('unread')`)
   check(await read(`(() => {
     const wrapper = window.activityRow.closest('.sb-sess-row')
-    return wrapper.querySelector('.sb-run-done') != null &&
-      wrapper.querySelectorAll('.sb-run-done').length === 1 &&
-      !wrapper.getAnimations({ subtree: true }).some(animation => animation.animationName === 'sb-run-check') &&
-      wrapper.dataset.settled !== 'true' &&
-      window.activityRow.offsetHeight === 52
-  })()`), 'Unread completed row replayed its check or changed the unified row height')
+    return wrapper.querySelector('.sb-row-marker') == null && window.activityRow.offsetHeight === 52
+  })()`), 'Unread completed row changed the unified row or leaked a gutter icon')
   await read(`window.activityRow = document.querySelector(${JSON.stringify(row)})`)
   await wait(`${layoutAnimations}.length === 0`)
   await click(row)
-  await wait(`!window.activityRow.classList.contains('unread')`)
-  check(await read(`window.activityRow.offsetHeight === 52 && window.activityRow.closest('.sb-sess-row').querySelector('.sb-run-done') != null`),
-    'Read completed row left the unified 52px history row')
+  await wait(`!window.activityRow.classList.contains('unread') && ${group} === 'completed'`)
+  check(await read(`window.activityRow.offsetHeight === 52 && window.activityRow.closest('.sb-sess-row').querySelector('.sb-row-marker') == null`),
+    'Read completed row left the unified 52px completed group')
 
   try {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
@@ -95,7 +72,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
     const reducedState = await read(`(() => {
       const wrapper = window.activityRow.closest('.sb-sess-row')
       const title = window.activityRow.querySelector('.sb-sesstext')
-      const orb = wrapper.querySelector('.sb-run-orb')
+      const orb = document.querySelector('.sb-activity-heading[data-activity-group="working"] .sb-activity-heading-icon .sb-run-orb')
       getComputedStyle(title).backgroundColor
       title.style.backgroundColor = 'rgb(20, 40, 60)'
       getComputedStyle(title).backgroundColor
@@ -112,7 +89,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }, { name: 'forced-colors', value: 'active' }] })
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     await wait(`matchMedia('(forced-colors: active)').matches`)
-    check(await read(`${titleAnimations}.length === 0 && getComputedStyle(window.activityRow.querySelector('.sb-sesstext')).webkitTextFillColor !== 'rgba(0, 0, 0, 0)' && Boolean(window.activityRow.closest('.sb-sess-row').querySelector('.sb-row-marker'))`), 'Forced colors hides or animates the working title or marker')
+    check(await read(`${titleAnimations}.length === 0 && getComputedStyle(window.activityRow.querySelector('.sb-sesstext')).webkitTextFillColor !== 'rgba(0, 0, 0, 0)' && !document.querySelector('.sb-row-marker') && Boolean(document.querySelector('.sb-activity-heading[data-activity-group="working"] .sb-activity-heading-icon'))`), 'Forced colors hides or animates the working title or heading marker')
   } finally {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
       { name: 'prefers-reduced-motion', value: 'no-preference' }, { name: 'forced-colors', value: 'none' }
@@ -128,7 +105,7 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   await wait(`!document.querySelector(${JSON.stringify(row)})`)
   await read("window.activityFixture.setPhase('failed')")
   await wait(`${group} === 'updates' && document.querySelector(${JSON.stringify(row)}) != null`)
-  check(await read(`document.querySelector('[data-activity-group="completed"] .sb-sess[data-provider="pi"]') == null && Boolean(document.querySelector(${JSON.stringify(row)}).closest('.sb-sess-row').querySelector('.sb-marker-dot.update'))`), 'Non-success terminal evidence appeared completed or lost its updates dot')
+  check(await read(`document.querySelector('[data-activity-group="completed"] .sb-sess[data-provider="pi"]') == null && !document.querySelector(${JSON.stringify(row)}).closest('.sb-sess-row').querySelector('.sb-row-marker, .sb-run-orb')`), 'Non-success terminal evidence appeared completed or leaked a gutter icon')
   await read('window.activityFixture.setUnread(true)')
   await wait(`${group} === 'updates' && document.querySelector(${JSON.stringify(row)}).classList.contains('unread') && ${layoutAnimations}.length === 0`)
   await click(row)

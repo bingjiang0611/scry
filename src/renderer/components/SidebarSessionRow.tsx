@@ -4,7 +4,6 @@ import type { SessionProviderId } from '@shared/provider'
 import type { SessionMeta } from '../env'
 import { relTime } from '../format'
 import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
-import type { ActivityGroup } from '../sidebar-activity'
 import { SESSION_SAVE_COPY, SIDEBAR_SESSION_COPY as copy } from '../constants/copy'
 import type { SessionSaveState } from '../session-save-state'
 import { sessionRunPresentation } from '../sidebar-run-state'
@@ -14,7 +13,6 @@ import { CutText } from './primitives/CutText'
 import { ProviderGlyph } from './ProviderGlyph'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { useSessionHoverCard } from './SessionHoverCard'
-import { SidebarRunEffects, type SidebarRowMarkerKind } from './SidebarRunEffects'
 import { SidebarWorktreeMark } from './SidebarWorktreeMark'
 import { rememberOrigin } from '../shared-element'
 
@@ -24,7 +22,6 @@ export const SessionRow = memo(function SessionRow({
   cwd,
   projectName,
   showProjectName = false,
-  activityGroup,
   motionKey,
   active,
   running,
@@ -44,7 +41,6 @@ export const SessionRow = memo(function SessionRow({
   cwd: string
   projectName?: string
   showProjectName?: boolean
-  activityGroup?: ActivityGroup
   motionKey?: string
   active: boolean
   running: boolean
@@ -77,21 +73,12 @@ export const SessionRow = memo(function SessionRow({
       {saveState.status === 'saving' ? SESSION_SAVE_COPY.saving : <><Icon name="check" /> {SESSION_SAVE_COPY.saved}</>}
     </span>
     : null
-  const timeMark = !activityGroup && !waitingForAnswer && !saveMark
+  const timeMark = !waitingForAnswer && !saveMark
     ? <span className="sb-sesstime">{relTime(session.mtime)}</span>
     : null
   const unreadMark = unread && !waitingForAnswer
     ? <span className="sb-unread" role="status" aria-label={copy.unread} title={copy.unread} />
     : null
-  const waiting = waitingForAnswer || presentation.state === 'waiting'
-  const settling = run.phase === 'settling' && presentation.state === 'completed'
-  const marker: SidebarRowMarkerKind = waiting ? 'attention' : activityGroup ?? (
-    settling
-      ? 'completed'
-      : running || (live && presentation.state === 'running')
-        ? 'working'
-        : unread ? 'updates' : 'none'
-  )
   // Only worktree sessions grouped under another project root carry their execution cwd.
   const isWorktree = Boolean(session.cwd)
   return (
@@ -101,7 +88,6 @@ export const SessionRow = memo(function SessionRow({
       data-live={live ? 'true' : undefined}
       data-active={active ? 'true' : undefined}
       data-run-state={presentation.state}
-      data-settled={run.phase === 'settling' ? 'true' : undefined}
     >
       <button
         type="button"
@@ -127,7 +113,6 @@ export const SessionRow = memo(function SessionRow({
           )
         }}
       >
-        <SidebarRunEffects kind={marker} done={run.done} />
         <span className="sb-session-main">
           {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({
             providerId: session.providerId, agentProfileId: session.agentProfileId, cwd,

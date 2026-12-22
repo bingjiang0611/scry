@@ -1,6 +1,6 @@
 /* Sidebar rows: every session (project and activity) uses the same two-line row.
    The title keeps the first line; the provider mark starts the second line, followed by
-   optional worktree, host/time/status metadata. The left 16px gutter is the state rail. */
+   optional worktree, host/time/status metadata. */
 .sb-sr-only {
   position: absolute !important;
   width: 1px;
@@ -40,14 +40,13 @@
 :root .sidebar .sb-sess {
   position: relative;
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 20px 16px;
   grid-template-areas:
-    'marker main'
-    'marker meta';
+    'main'
+    'meta';
   align-content: center;
   align-items: center;
-  column-gap: 8px;
   row-gap: 2px;
   width: 100%;
   height: 52px;
@@ -313,82 +312,6 @@
   display: none;
 }
 
-/* Left 16px marker gutter. */
-:root .sidebar .sb-row-marker {
-  grid-area: marker;
-  position: relative;
-  z-index: 1;
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  align-self: center;
-  pointer-events: none;
-}
-
-:root .sidebar .sb-marker-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--warn);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 16%, transparent);
-}
-
-:root .sidebar .sb-marker-dot.update {
-  background: var(--ok);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 14%, transparent);
-}
-
-:root .sidebar .sb-run-orb {
-  position: relative;
-  width: 14px;
-  height: 14px;
-  display: grid;
-  place-items: center;
-}
-
-:root .sidebar .sb-run-orb::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 1.5px solid color-mix(in srgb, var(--fg) 12%, transparent);
-  border-top-color: var(--accent);
-  border-right-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  border-radius: 50%;
-  corner-shape: round;
-  animation: sb-run-spin 3.2s linear infinite;
-}
-
-:root .sidebar .sb-run-orb::after {
-  content: '';
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent) 35%, white), var(--accent) 70%);
-  box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 30%, transparent);
-  animation: sb-run-breathe 2.8s ease-in-out infinite;
-}
-
-:root .sidebar .sb-run-done {
-  width: 12px;
-  height: 12px;
-  display: grid;
-  place-items: center;
-  color: var(--dim3);
-}
-
-:root .sidebar .sb-run-done .ico {
-  width: 12px;
-  height: 12px;
-  stroke-width: 1.8;
-}
-
-:root .sidebar .sb-sess-row[data-settled='true'] .sb-run-done .ico {
-  animation: sb-run-check 480ms var(--ease-out) both;
-}
-
 /* Remote host label moves to the second line with the provider mark. */
 :root .sidebar .sb-activity .sb-host-tag {
   display: inline-flex;
@@ -431,28 +354,6 @@
 
 :root .sidebar .sb-remote-proj .sb-sess {
   padding-left: 8px;
-}
-
-@keyframes sb-run-spin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes sb-run-breathe {
-  0%, 100% { transform: scale(.88); opacity: .72; }
-  50% { transform: scale(1.06); opacity: 1; }
-}
-
-@keyframes sb-run-check {
-  0% { opacity: 0; transform: scale(.85); }
-  100% { opacity: 1; transform: scale(1); }
-}
-
-@media (prefers-reduced-motion: reduce), (forced-colors: active) {
-  :root .sidebar .sb-run-orb::before,
-  :root .sidebar .sb-run-orb::after,
-  :root .sidebar .sb-sess-row[data-settled='true'] .sb-run-done .ico {
-    animation: none;
-  }
 }
 
 @media (forced-colors: active) {

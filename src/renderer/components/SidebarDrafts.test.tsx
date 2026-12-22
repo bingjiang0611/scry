@@ -42,7 +42,7 @@ describe('sidebar draft indicators', () => {
     const html = sidebar(new Map([[key, draft]]))
     expect(html).toContain('<span class="sb-draft">草稿</span><span class="sb-sesstext">Existing conversation</span>')
     expect(html).toContain('sb-sesstime')
-    expect(html).toContain('sb-run-orb')
+    expect(html).not.toContain('sb-row-marker')
     expect(html).toContain('正在运行')
   })
 

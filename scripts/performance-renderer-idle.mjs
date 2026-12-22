@@ -52,19 +52,20 @@ async function exercise(app, win) {
         if (animation.animationName?.startsWith('sb-run-')) animation.${effects ? 'play' : 'pause'}()
       }
       const rows = Array.from(document.querySelectorAll('.sb-activity-item[data-activity-group="working"] .sb-sess-row'))
+      const orb = document.querySelector('.sb-activity-heading[data-activity-group="working"] .sb-activity-heading-icon .sb-run-orb')
       return {
         visibility: document.visibilityState,
         rows: rows.length,
-        // Count each row separately so a single moving row cannot stand in for two.
-        animatedRows: rows.map(row => row.getAnimations({ subtree: true }).filter(animation =>
+        rowMarkers: document.querySelectorAll('.sb-row-marker').length,
+        // The working heading orb is the only production run animation now.
+        animatedRows: orb ? orb.getAnimations({ subtree: true }).filter(animation =>
           animation.playState === 'running' &&
           animation.effect.getComputedTiming().endTime === Infinity &&
-          ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName) &&
-          animation.effect.target?.matches?.('.sb-run-orb')).length)
+          ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName)).length : 0
       }
     })()`)
-    const animatingRows = state.animatedRows.filter(count => count > 0).length
-    if (state.visibility !== 'visible' || state.rows !== 2 || (effects ? animatingRows !== 2 : animatingRows !== 0)) {
+    const animatingRows = state.animatedRows > 0 ? 1 : 0
+    if (state.visibility !== 'visible' || state.rows !== 2 || state.rowMarkers !== 0 || (effects ? animatingRows !== 1 : animatingRows !== 0)) {
       throw new Error('Condition not applied: ' + JSON.stringify(state))
     }
     // Fixed settling and observation windows, not retries or test-timeout padding.
