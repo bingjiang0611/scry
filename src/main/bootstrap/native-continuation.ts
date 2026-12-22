@@ -137,16 +137,13 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
         await previous
         try {
           try {
+            conversation = undefined
+            binding = undefined
+            runState.conversationId = undefined
+            runState.attentionKey = undefined
             // Remote sessions have no local conversation binding. Their history is read
             // from the trace archive and Pi's native transcript, so archive every native
             // continuation before deciding whether a conversation turn can be written.
-            const found = await findConversation(deps.conversationStore(), meta)
-            conversation = found?.conversation
-            binding = found?.binding
-            if (found) {
-              runState.conversationId = conversation!.id
-              runState.attentionKey = conversationAttentionKey(conversation!.id)
-            }
             await archiveTraceTurn({
               agentProfileId: meta.profileId,
               providerId: 'pi',
@@ -159,6 +156,13 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
               done: true,
               status
             })
+            const found = await findConversation(deps.conversationStore(), meta)
+            if (found) {
+              conversation = found.conversation
+              binding = found.binding
+              runState.conversationId = conversation.id
+              runState.attentionKey = conversationAttentionKey(conversation.id)
+            }
             if (conversation && binding) {
               const deliverBackground = (work: BackgroundWork): void => {
                 for (const turn of conversation!.turns) {

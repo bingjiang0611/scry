@@ -127,5 +127,61 @@ describe('native continuation usage ledger', () => {
     const done = send.mock.calls.find(([channel]) => channel === 'agent:turnDone')?.[1]
     expect(done).toMatchObject({ runId: binding.runId, externalSessionId: 'session-full-id', stopped: false })
     expect(done).not.toHaveProperty('sessionId')
+    expect(control!.runState.conversationId).toBeUndefined()
+    expect(control!.runState.attentionKey).toBeUndefined()
+  })
+
+  it('archives the turn and clears prepared conversation state when finalize ownership lookup rejects', async () => {
+    let control: RunControl | undefined
+    let loads = 0
+    const send = vi.fn()
+    const mirrorSessionTranscript = vi.fn(async () => undefined)
+    const store = {
+      loadOwnership: async () => {
+        loads += 1
+        if (loads === 1) {
+          return new Map([['conv-1', {
+            id: 'conv-1', cwd: '/work', revision: 1, turns: [],
+            bindings: [{
+              providerId: 'pi', agentProfileId: 'profile-a', nativeSessionId: 'session-full-id',
+              continuationKey: 'continuation-key'
+            }]
+          }]])
+        }
+        throw new Error('ownership io')
+      },
+      begin: vi.fn(),
+      settle: vi.fn()
+    }
+    const host = createNativeContinuationHost({
+      runs: {
+        register: (_run: unknown, next: RunControl) => { control = next },
+        remove: vi.fn(),
+        notifyChanged: vi.fn()
+      } as never,
+      publishTrace: vi.fn(),
+      conversationStore: () => store as never,
+      nextRunSequence: () => 4,
+      mirrorSessionTranscript,
+      renderer: { send }
+    })
+    const binding = host.start({
+      profileId: 'profile-a', cwd: '/work', sessionId: 'session-full-id', startedAt: Date.now()
+    }, () => undefined)!
+    binding.emit({
+      id: 'native-text', runId: binding.runId, ts: '2026-12-16T00:00:00.000Z',
+      kind: 'model', stage: 'text', text: '后台任务结果'
+    })
+    binding.finish({ status: 'completed' })
+    await control!.settled
+    const archive = await readTraceArchiveAsync({
+      userDataDir, cwd: '/work', sessionId: 'session-full-id', providerId: 'pi'
+    })
+    expect(archive?.turns.some(turn => turn.runId === binding.runId)).toBe(true)
+    expect(control!.runState.conversationId).toBeUndefined()
+    expect(control!.runState.attentionKey).toBeUndefined()
+    expect(mirrorSessionTranscript).not.toHaveBeenCalled()
+    expect(control!.runState.error).toContain('ownership io')
+    expect(send).toHaveBeenCalledWith('agent:dataUpdated', { kind: 'turn_recorded', runId: binding.runId })
   })
 })
