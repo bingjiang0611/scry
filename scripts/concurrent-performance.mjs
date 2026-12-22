@@ -159,17 +159,15 @@ try {
   // direct IPC dispatch does not run that handler. Mount the real view on the active turn.
   await activate(`button[data-conversation-id="${conversations[0].id}"]`)
   await wait(`document.querySelector('main.unified-conversation[data-conversation-id="${conversations[0].id}"]')`)
-  const animatedRows = await evaluate(`(() => {
-    const rows = Array.from(document.querySelectorAll('.sb-activity [data-activity-group="working"] .sb-sess-row'))
-    // A row only counts when a real run-effect element is actually running an
-    // infinite animation; DOM presence alone would pass on a frozen frame.
-    return rows.filter(row => row.getAnimations({ subtree: true }).some(animation =>
+  const workingHeadingOrb = await evaluate(`(() => {
+    const orb = document.querySelector('.sb-activity-heading[data-activity-group="working"] .sb-activity-heading-icon .sb-run-orb')
+    // Row gutter icons are gone; the working group heading carries the one running orb.
+    return Boolean(orb?.getAnimations({ subtree: true }).some(animation =>
       animation.playState === 'running' &&
       animation.effect.getComputedTiming().endTime === Infinity &&
-      ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName) &&
-      animation.effect.target?.matches?.('.sb-run-orb'))).length
+      ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName)))
   })()`)
-  assert.ok(animatedRows >= count, 'Activity sidebar must exercise the production run-effect animation')
+  assert.ok(workingHeadingOrb, 'Activity working heading must exercise the production run-effect animation')
   const demandAcceptance = await exerciseConcurrentDiffDemand({
     evaluate, activate, wait, conversations, cdp, mode: process.env.SCRY_CONCURRENT_DEMAND_UI
   })

@@ -50,7 +50,6 @@ function Fixture() {
       <SidebarActivity entries={entries} renderEntry={(entry) => (
         <div className="sb-sess-row">
           <button type="button" className="sb-sess" data-provider="pi" onClick={() => setSelected(entry.key)}>
-            <span className="sb-row-marker" aria-hidden="true" />
             <span className="sb-session-main"><span className="sb-sesstext">Motion fixture task</span></span>
             <span className="sb-session-meta"><span className="provider-glyph sb-provider" /></span>
           </button>

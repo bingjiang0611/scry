@@ -249,7 +249,8 @@ describe('Sidebar 项目分组', () => {
     expect(html).toContain('aria-current="true"')
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-label="正在运行"')
-    expect(html.match(/class="sb-run-orb"/g)).toHaveLength(1)
+    expect(html).not.toContain('sb-row-marker')
+    expect(html).not.toContain('sb-run-orb')
     expect(html).not.toContain('sb-run-fx')
     expect(html).not.toContain('class="sb-running"')
   })
@@ -338,7 +339,7 @@ describe('Sidebar 项目分组', () => {
 
     expect(html).toContain('class="sb-sess unread"')
     expect(html).toContain('class="sb-unread" role="status" aria-label="有新结果，未查看"')
-    expect(html).toContain('class="sb-marker-dot update"')
+    expect(html).not.toContain('sb-row-marker')
     expect(html.match(/class="sb-unread"/g)).toHaveLength(1)
   })
 

@@ -267,3 +267,7 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 额度卡片去掉「剩余」前缀与头部时间（2026-12-22）
 
 Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再加「剩余」前缀；每个 Agent 卡片头部去掉单独的观察时间，来源和观察时间保留在卡片标题的悬停提示里。删除 `.quota-source`，箭头改为 `margin-left: auto` 继续贴右。验证：`QuotaView.test.tsx` 6 项通过、`npm run typecheck`、`npm run design:audit` 无发现、`ui-contract-check.mjs` 无失效钩子；真实 Electron 截图未重拍。
+
+## 侧栏行去掉状态图标，完成结果先进待查看（2026-12-23）
+
+所有侧栏会话行（项目视图、动态视图、远端）不再渲染左侧 16px gutter 标记，删除 `SidebarRunEffects` 及 `sb-row-marker`/`sb-marker-dot`/`sb-run-done` 样式；状态图标只保留在动态视图的分组标题上（需要回复/待查看/已完成图标与进行中旋转光球）。活动分组规则调整为未读优先：运行结束后的未读结果（包括 `completed`）先进入「待查看」，用户查看清除未读后才进入「已完成」；远端会话同样使用 catalog 的 `unreadSessionKeys`。验证：受影响单测 70 条通过、`npm run typecheck` 通过；隔离 Electron UI 脚本已同步更新。

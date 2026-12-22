@@ -46,9 +46,11 @@ type Outcome = SessionMeta['lastRunOutcome']
 export function noticeKind(evidence: { active: boolean; blocked: boolean; outcome?: Outcome }): BackgroundNoticeKind | undefined {
   const group = activityGroupOf({ ...evidence, unread: true })
   if (group === 'attention') return 'attention'
-  if (group === 'completed') return 'completed'
   if (group !== 'updates') return undefined
+  // The sidebar now keeps unread completions in review, so the notice reads the
+  // explicit terminal outcome instead of inferring completion from the group.
   const { outcome } = evidence
+  if (outcome === 'completed') return 'completed'
   return outcome === 'failed' || outcome === 'cancelled' || outcome === 'interrupted' ? outcome : 'updated'
 }
 

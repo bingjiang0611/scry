@@ -29,14 +29,12 @@ export async function exerciseSidebarUnreadResults(contents) {
     await read(`window.activityFixture.setPhase('${phase}'); window.activityFixture.setUnread(true)`)
     await wait(`document.querySelector('.sb-sess[data-provider="pi"] .sb-unread') != null`)
     await click('.sb-activity-toggle')
-    const expected = phase === 'completed' ? 'completed' : 'updates'
-    await wait(`${group} === '${expected}' && ${layoutIdle}`)
-    if (expected === 'updates') {
-      await wait(`document.querySelector('#sidebar-activity-updates')?.textContent === '待查看'`)
-    }
+    // A completed result also stays in review until the user has read it.
+    await wait(`${group} === 'updates' && ${layoutIdle}`)
+    await wait(`document.querySelector('#sidebar-activity-updates')?.textContent === '待查看'`)
     await click(row)
     if (phase === 'completed') {
-      await wait(`${group} === 'completed' && !document.querySelector(${JSON.stringify(row)}).querySelector('.sb-unread')`)
+      await wait(`${group} === 'completed' && !document.querySelector(${JSON.stringify(row)}).querySelector('.sb-unread') && ${layoutIdle}`)
     } else if (phase === 'failed') {
       // 已读只清掉未读标记：终态失败仍留在“待查看”，不会因为读过就消失。
       await wait(`document.querySelector(${JSON.stringify(row)}) != null && !document.querySelector(${JSON.stringify(row)}).querySelector('.sb-unread') && ${layoutIdle}`)
@@ -46,5 +44,5 @@ export async function exerciseSidebarUnreadResults(contents) {
     }
     await click('.sb-activity-toggle')
   }
-  return { unknownAndFailedUnreadVisible: true, completedRemainsCompleted: true, readClearsUpdates: true, projectIndicatorParity: true }
+  return { unknownAndFailedUnreadVisible: true, completedStartsInReview: true, completedSettlesWhenRead: true, readClearsUpdates: true, projectIndicatorParity: true }
 }
