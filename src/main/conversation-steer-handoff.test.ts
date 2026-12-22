@@ -24,13 +24,15 @@ beforeEach(async () => {
 })
 afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
-function events(runId: string, prompt: string): TraceEvent[] {
+function events(runId: string, prompt: string, large = false): TraceEvent[] {
   const base = { runId, ts: '2026-10-01T00:00:00Z' }
   const text = (id: string): TraceEvent => ({ ...base, id, kind: 'model', stage: 'text', text: id })
   const steer = (messageId: string, status: 'accepted' | 'rejected'): TraceEvent => ({ ...base, id: messageId,
     kind: 'human', stage: 'steer', steer: { messageId, status, prompt, attachments: [] } })
-  return [text('before'), steer('ignored', 'rejected'), steer('first', 'accepted'), text('after'),
+  const items = [text('before'), steer('ignored', 'rejected'), steer('first', 'accepted'), text('after'),
     steer('second', 'accepted'), text('end')]
+  if (large) items.push({ ...base, id: 'large-tool-result', kind: 'tool', stage: 'tool_result', text: 'x'.repeat(17 * 1024 * 1024) })
+  return items
 }
 
 async function page(connection: HistoryReaderConnection, args: object) {
@@ -40,7 +42,7 @@ async function page(connection: HistoryReaderConnection, args: object) {
   return JSON.parse(body.result.content[0].text) as { items: { id: string; role: string }[]; text: string; contentHash: string; nextOffset: number | null }
 }
 
-async function session(steer: string, legacy?: 'valid' | 'corrupt', mode?: 'trailing' | 'replace' | 'child', parent = 'parent') {
+async function session(steer: string, legacy?: 'valid' | 'corrupt', mode?: 'trailing' | 'replace' | 'child', parent = 'parent', large = false) {
   let cursor: number | null = null
   const contexts: string[] = []
   const recovered: string[] = []
@@ -52,7 +54,7 @@ async function session(steer: string, legacy?: 'valid' | 'corrupt', mode?: 'trai
     startAppRun: async (request, { managedConversation: run }) => {
       const runId = run.runId, userText = request.prompt
       const sessionId = run.resumeSessionId ?? `session-${runId}`
-      const items = request.providerId === 'codex' ? events(runId, mode === 'child' && userText === 'start' ? parent : steer) : []
+      const items = request.providerId === 'codex' ? events(runId, mode === 'child' && userText === 'start' ? parent : steer, large) : []
       const status = mode === 'trailing' && items.length ? 'cancelled' : 'completed'
       if (status === 'cancelled') items.splice(3)
       if (mode === 'replace' && items.length) {
@@ -210,6 +212,15 @@ it('serves both frozen and child steers to the daemon when both were omitted', a
   await expect(send('qoder', 'switch-child')).resolves.toMatchObject({ status: 'accepted' })
   expect(recovered.map(hash)).toEqual([parent, parent, parent, parent, child, child].map(hash))
   expect(daemonReads.map(items => items.map(hash))).toEqual([[parent, parent].map(hash), [parent, parent, child, child].map(hash)])
+})
+
+it('previews and switches with turn archives beyond the old 16 MiB source budget', async () => {
+  const { preview, send, contexts } = await session('modify', undefined, undefined, 'parent', true)
+  const items = (await preview()).missingItems
+  expect(items.map(item => item.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant'])
+  await expect(send('qoder', 'continue')).resolves.toMatchObject({ status: 'accepted' })
+  expect(JSON.parse(contexts[0]).messages.map((message: { text: string }) => message.text))
+    .toEqual(['start', 'before', 'modify', 'after', 'modify', 'end'])
 })
 
 it('cannot invent a split from an unrelated legacy assistant digest', async () => {

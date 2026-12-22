@@ -120,13 +120,11 @@ export async function readConversationHistoryMessages(
   nativeTarget?: NativeHandoffTarget
 ): Promise<{ messages: HistoryMessage[]; contextUsage?: HandoffBudgetInput['contextUsage'] }> {
   const turns = projectedTurns(conversation)
-  let sourceBytes = 0
   type Source = { turn: TraceArchiveTurn; owner: Conversation['turns'][number]; binding: Conversation['bindings'][number] }
-  const sources = new Map<string, Source>()
+  let sourcesRead = 0
+  let sourceBytes = 0
   const readSource = async (runId: string): Promise<Source> => {
-    const cached = sources.get(runId)
-    if (cached) return cached
-    if (sources.size >= MAX_CONVERSATION_HISTORY_TURNS) throw new Error('交接源超过 2000 轮读取预算')
+    if (++sourcesRead > MAX_CONVERSATION_HISTORY_TURNS) throw new Error('交接源超过 2000 轮读取预算')
     const owner = turns.find(turn => turn.runId === runId)
     const binding = conversation.bindings.find(candidate => candidate.id === owner?.bindingId)
     if (!owner?.archive || !binding) throw new Error('交接源缺少明确的 App 归档位置，不能猜测原生 session')
@@ -136,16 +134,16 @@ export async function readConversationHistoryMessages(
       maxBytes: MAX_CONVERSATION_HISTORY_SOURCE_BYTES - sourceBytes
     })
     sourceBytes += result.bytesRead
-    const source = { turn: result.turn, owner, binding }
-    sources.set(runId, source)
-    return source
+    return { turn: result.turn, owner, binding }
   }
   let contextUsage: HandoffBudgetInput['contextUsage']
+  let prefetched: Source | undefined
   if (nativeTarget) {
     const latest = conversation.turns.findLast(turn => turn.bindingId === nativeTarget.bindingId && turn.archive &&
       (turn.origin === 'imported' || turn.delivery.status === 'accepted'))
     if (latest) {
-      const events = (await readSource(latest.runId)).turn.items
+      prefetched = await readSource(latest.runId)
+      const events = prefetched.turn.items
       for (let index = events.length - 1; index >= 0; index--) {
         const evidence = contextUsageEvidence(events[index])
         if (!evidence) continue
@@ -185,7 +183,9 @@ export async function readConversationHistoryMessages(
       messages.push({ ...frozen, ref: { ...frozen.ref } })
       continue
     }
-    const { turn, owner, binding } = await readSource(runId)
+    const source = prefetched?.owner.runId === runId ? prefetched : await readSource(runId)
+    if (source === prefetched) prefetched = undefined
+    const { turn, owner, binding } = source
     if (!turn.done) throw new Error('交接源轮次尚未收敛')
     const hasSteer = turn.items.some(event => event.steer?.status === 'accepted')
     const userOnly = !hasSteer && selected.every(item => item.itemId === 'user')
