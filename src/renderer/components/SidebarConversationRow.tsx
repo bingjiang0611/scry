@@ -101,10 +101,13 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     runLabel: settle.label
   })
   const waiting = waitingForAnswer || presentation.state === 'waiting'
+  const settling = settle.phase === 'settling' && presentation.state === 'completed'
   const marker: SidebarRowMarkerKind = deleting || blocked || waiting ? 'attention' : activityGroup ?? (
-    running || (live && presentation.state === 'running')
-      ? 'working'
-      : unread ? 'updates' : 'none'
+    settling
+      ? 'completed'
+      : running || (live && presentation.state === 'running')
+        ? 'working'
+        : unread ? 'updates' : 'none'
   )
   // 删档会把行从侧栏移除，删除中不允许再改元数据。存档只写元数据，运行中的对话由
   // 宿主先停止本轮运行；受阻或投递结果未知的对话同样可存档。
@@ -144,7 +147,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
       <span className="sb-session-meta">
         {provider && <ProviderGlyph className="sb-provider" provider={provider} label={sessionCopy.providers[provider]} />}
         {statusText && (deleting || blocked || presentation.outcome)
-          ? <span className="sb-run-outcome" data-run-state={presentation.state} title={statusText}>{statusText}</span>
+          ? <span className="sb-run-outcome" data-run-state={presentation.state} role="status" title={statusText}>{statusText}</span>
           : statusText
             ? <span className="sb-run-state sb-sr-only" data-run-state={presentation.state} role="status">{statusText}</span>
             : null}
