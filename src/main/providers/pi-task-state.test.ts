@@ -72,6 +72,25 @@ describe('Pi session task state', () => {
     expect(state.task('tool:call-1')).toBeUndefined()
   })
 
+  it('stops pinning a provisional subagent launch when the tool ends without an async identity', () => {
+    const state = new PiTaskState()
+    state.applyToolStart({ toolCallId: 'call-1', tool: 'subagent', input: { description: 'worker' } }, 10)
+    expect(state.pending).toBe(true)
+    const after = state.applyToolResult({ toolCallId: 'call-1', tool: 'subagent', text: 'done' }, 11)
+    expect(after?.tasks[0]).toMatchObject({ state: 'running', evidence: 'unconfirmed' })
+    expect(state.pending).toBe(false)
+    expect(state.activeTasks()).toEqual([])
+  })
+
+  it('downgrades a partial task omitted by a complete snapshot so it cannot pin forever', () => {
+    const state = new PiTaskState()
+    state.applyToolResult({ toolCallId: 'call-1', tool: 'subagent', details: { asyncId: 'run-1' } }, 10)
+    expect(state.pending).toBe(true)
+    state.applySnapshot(snapshot([], 20), 20, { source: 'bridge', complete: true })
+    expect(state.task('run-1')).toMatchObject({ state: 'running', evidence: 'unconfirmed' })
+    expect(state.pending).toBe(false)
+  })
+
   it('does not duplicate a bridge attempt when a late tool receipt carries only the run id', () => {
     const state = new PiTaskState()
     state.applySnapshot(snapshot([{ ...node('run', 'running', 'worker'), attemptId: 'attempt-1', kind: 'workflow' }], 1), 1,

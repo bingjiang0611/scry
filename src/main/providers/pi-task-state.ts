@@ -347,7 +347,7 @@ export class PiTaskState {
       if (PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) || task.evidence === 'lost') continue
       task.missingSnapshots += 1
       if (task.missingSnapshots >= 1) {
-        if (task.evidence === 'confirmed') {
+        if (task.evidence === 'confirmed' || task.evidence === 'partial') {
           task.evidence = 'unconfirmed'
           task.revision = this.bump()
         }
@@ -475,10 +475,20 @@ export class PiTaskState {
   applyToolResult(evidence: PiToolEvidence & { runId?: string }, at: number): PiTaskSnapshot | undefined {
     if (this.#lost) return undefined
     const parsed = parseToolEvidence(evidence, at)
-    if (parsed.length === 0) return undefined
+    const provisional = evidence.toolCallId ? this.#tasks.get(this.key(`tool:${evidence.toolCallId}`, `tool:${evidence.toolCallId}`)) : undefined
+    if (parsed.length === 0) {
+      // The tool call ended without an async identity or status. Keep the card visible as
+      // unconfirmed, but stop treating it as live work that pins the process forever.
+      if (provisional && provisional.evidence === 'partial') {
+        provisional.evidence = 'unconfirmed'
+        provisional.lastEvidenceAt = at
+        provisional.revision = this.bump()
+        return this.snapshot()
+      }
+      return undefined
+    }
     let changed = false
     for (const row of parsed) {
-      const provisional = evidence.toolCallId ? this.#tasks.get(this.key(`tool:${evidence.toolCallId}`, `tool:${evidence.toolCallId}`)) : undefined
       if (provisional) {
         this.#tasks.delete(this.key(provisional.runId, provisional.attemptId))
         row.observedAt = provisional.observedAt
