@@ -81,4 +81,51 @@ describe('native continuation usage ledger', () => {
       runId: binding.runId, externalSessionId: 'session-full-id', stopped: false
     }))
   })
+
+  it('clears a binding that disappeared before finalize instead of settling stale state', async () => {
+    let control: RunControl | undefined
+    let loads = 0
+    const send = vi.fn()
+    const begin = vi.fn()
+    const settle = vi.fn()
+    const mirrorSessionTranscript = vi.fn(async () => undefined)
+    const store = {
+      loadOwnership: async () => {
+        loads += 1
+        if (loads !== 1) return new Map()
+        return new Map([['conv-1', {
+          id: 'conv-1', cwd: '/work', revision: 1, turns: [],
+          bindings: [{
+            providerId: 'pi', agentProfileId: 'profile-a', nativeSessionId: 'session-full-id',
+            continuationKey: 'continuation-key'
+          }]
+        }]])
+      },
+      begin,
+      settle
+    }
+    const host = createNativeContinuationHost({
+      runs: {
+        register: (_run: unknown, next: RunControl) => { control = next },
+        remove: vi.fn(),
+        notifyChanged: vi.fn()
+      } as never,
+      publishTrace: vi.fn(),
+      conversationStore: () => store as never,
+      nextRunSequence: () => 3,
+      mirrorSessionTranscript,
+      renderer: { send }
+    })
+    const binding = host.start({
+      profileId: 'profile-a', cwd: '/work', sessionId: 'session-full-id', startedAt: Date.now()
+    }, () => undefined)!
+    binding.finish({ status: 'completed' })
+    await control!.settled
+    expect(begin).not.toHaveBeenCalled()
+    expect(settle).not.toHaveBeenCalled()
+    expect(mirrorSessionTranscript).not.toHaveBeenCalled()
+    const done = send.mock.calls.find(([channel]) => channel === 'agent:turnDone')?.[1]
+    expect(done).toMatchObject({ runId: binding.runId, externalSessionId: 'session-full-id', stopped: false })
+    expect(done).not.toHaveProperty('sessionId')
+  })
 })

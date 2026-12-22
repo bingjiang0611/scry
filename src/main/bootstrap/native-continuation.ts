@@ -141,11 +141,11 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
             // from the trace archive and Pi's native transcript, so archive every native
             // continuation before deciding whether a conversation turn can be written.
             const found = await findConversation(deps.conversationStore(), meta)
+            conversation = found?.conversation
+            binding = found?.binding
             if (found) {
-              conversation = found.conversation
-              binding = found.binding
-              runState.conversationId = conversation.id
-              runState.attentionKey = conversationAttentionKey(conversation.id)
+              runState.conversationId = conversation!.id
+              runState.attentionKey = conversationAttentionKey(conversation!.id)
             }
             await archiveTraceTurn({
               agentProfileId: meta.profileId,

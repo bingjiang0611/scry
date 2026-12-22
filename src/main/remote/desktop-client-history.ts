@@ -235,7 +235,7 @@ export class DesktopDetailSubscription {
     this.#cursor = { hostId, logId, seq }
     if (reply.mode === 'events' && reply.events.some(event => [
       'turn.delivery', 'run.settled', 'run.failed', 'run.cancelled', 'run.interrupted',
-      'session.discovered', 'session.deleted', 'session.withdrawn'
+      'session.discovered', 'session.imported', 'session.deleted', 'session.withdrawn'
     ].includes(event.type))) {
       this.#firstPage = undefined
       this.#changed()
