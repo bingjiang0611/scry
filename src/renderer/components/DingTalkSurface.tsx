@@ -25,6 +25,8 @@ const COPY = {
   loadingConversations: '正在加载会话',
   loadingMessages: '正在加载消息',
   loadingImage: '正在加载图片',
+  imageLoadFailed: '图片加载失败',
+  openImageHint: '查看大图',
   refreshConversations: '刷新会话',
   refreshMessages: '刷新消息',
   backToList: '返回会话列表',
@@ -99,29 +101,95 @@ function StatusView({ status, loading, onRetry }: {
   )
 }
 
+function InlineImageAttachment({ message, attachment, onOpenImage }: {
+  message: DingTalkMessage
+  attachment: DingTalkImageAttachment
+  onOpenImage: (message: DingTalkMessage, attachment: DingTalkImageAttachment, dataUrl?: string) => void
+}) {
+  const api = typeof window !== 'undefined' ? window.scry?.dingtalk : undefined
+  const nodeRef = useRef<HTMLButtonElement>(null)
+  const mediaId = attachment.mediaId
+  const unavailable = !mediaId
+  const [load, setLoad] = useState<{ state: 'idle' | 'loading' | 'ready' | 'error'; dataUrl?: string; error?: string }>(() => (
+    unavailable ? { state: 'error', error: COPY.noAttachmentMedia } : { state: 'idle' }
+  ))
+
+  useEffect(() => {
+    if (!api || !mediaId) return
+    let cancelled = false
+    let observer: IntersectionObserver | undefined
+    const loadImage = (): void => {
+      setLoad({ state: 'loading' })
+      void api.image({
+        conversationId: message.conversationId,
+        messageId: message.id,
+        mediaId,
+        name: attachment.name
+      }).then((result) => {
+        if (cancelled) return
+        setLoad(result.ok
+          ? { state: 'ready', dataUrl: result.value.dataUrl }
+          : { state: 'error', error: errorText(result.error) })
+      }).catch((error) => {
+        if (cancelled) return
+        setLoad({ state: 'error', error: error instanceof Error ? error.message : COPY.imageLoadFailed })
+      })
+    }
+    const node = nodeRef.current
+    if (typeof IntersectionObserver === 'undefined' || !node) {
+      loadImage()
+    } else {
+      observer = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        observer?.disconnect()
+        loadImage()
+      }, { rootMargin: '200px' })
+      observer.observe(node)
+    }
+    return () => {
+      cancelled = true
+      observer?.disconnect()
+    }
+  }, [api, message.conversationId, message.id, attachment.id, mediaId, attachment.name])
+
+  const title = load.state === 'error'
+    ? `${attachment.name}：${load.error ?? COPY.imageLoadFailed}`
+    : unavailable
+      ? COPY.noAttachmentMedia
+      : `${COPY.openImageHint}：${attachment.name}`
+  return (
+    <button
+      ref={nodeRef}
+      type="button"
+      className="dingtalk-inline-image"
+      disabled={unavailable}
+      title={title}
+      onClick={() => onOpenImage(message, attachment, load.state === 'ready' ? load.dataUrl : undefined)}
+    >
+      {load.state === 'ready' && load.dataUrl ? (
+        <img src={load.dataUrl} alt={attachment.name} />
+      ) : (
+        <span className="dingtalk-inline-image-placeholder">
+          <Icon name="image" />
+          <span className="dingtalk-attachment-name">{attachment.name}</span>
+          <span className="dingtalk-attachment-meta">
+            {load.state === 'error' ? (unavailable ? COPY.noAttachmentMedia : COPY.imageLoadFailed) : COPY.loadingImage}
+          </span>
+        </span>
+      )}
+    </button>
+  )
+}
+
 function AttachmentView({ message, attachment, download, onOpenImage, onDownload }: {
   message: DingTalkMessage
   attachment: DingTalkAttachment
   download?: AttachmentDownloadState
-  onOpenImage: (message: DingTalkMessage, attachment: DingTalkImageAttachment) => void
+  onOpenImage: (message: DingTalkMessage, attachment: DingTalkImageAttachment, dataUrl?: string) => void
   onDownload: (message: DingTalkMessage, attachment: DingTalkFileAttachment) => void
 }) {
   if (attachment.kind === 'image') {
-    const unavailable = !attachment.mediaId
-    return (
-      <Button
-        variant="quiet"
-        size="sm"
-        className="dingtalk-attachment dingtalk-image-chip"
-        disabled={unavailable}
-        title={unavailable ? COPY.noAttachmentMedia : `预览 ${attachment.name}`}
-        onClick={() => onOpenImage(message, attachment)}
-      >
-        <Icon name="image" />
-        <span className="dingtalk-attachment-name">{attachment.name}</span>
-        <span className="dingtalk-attachment-meta">{unavailable ? '不可预览' : '预览'}</span>
-      </Button>
-    )
+    return <InlineImageAttachment message={message} attachment={attachment} onOpenImage={onOpenImage} />
   }
   const size = formatDingTalkSize(attachment.size)
   const unavailable = !attachment.mediaId
@@ -362,16 +430,20 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     }
   }
 
-  const openImage = async (message: DingTalkMessage, attachment: DingTalkImageAttachment): Promise<void> => {
+  const openImage = async (message: DingTalkMessage, attachment: DingTalkImageAttachment, dataUrl?: string): Promise<void> => {
     const key = `${message.id}:${attachment.id}`
+    if (dataUrl) {
+      setImagePreview({ key, name: attachment.name, state: 'ready', dataUrl })
+      return
+    }
     if (!api || !selected || !attachment.mediaId) {
-      setImagePreview({ key, name: attachment.name, state: 'error', error: '这张图片缺少可下载的媒体标识。' })
+      setImagePreview({ key, name: attachment.name, state: 'error', error: COPY.noAttachmentMedia })
       return
     }
     setImagePreview({ key, name: attachment.name, state: 'loading' })
     try {
       const result = await api.image({
-        conversationId: selected.id,
+        conversationId: message.conversationId,
         messageId: message.id,
         mediaId: attachment.mediaId,
         name: attachment.name
@@ -614,7 +686,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
                                       message={message}
                                       attachment={attachment}
                                       download={downloads[`${message.id}:${attachment.id}`]}
-                                      onOpenImage={(target, image) => void openImage(target, image)}
+                                      onOpenImage={(target, image, dataUrl) => void openImage(target, image, dataUrl)}
                                       onDownload={(target, file) => void downloadFile(target, file)}
                                     />
                                   ))}
