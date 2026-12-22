@@ -47,7 +47,8 @@ export const CHILD_PROCESS_ALLOWLIST = new Set([
   'src/daemon/login-start/exec.ts',
   'src/main/process-diagnostics.ts',
   'src/main/remote/desktop-transport.ts',
-  'src/main/llm-network-configuration.ts'
+  'src/main/llm-network-configuration.ts',
+  'src/main/dingtalk/dws.ts'
 ])
 
 export const TEST_ONLY_SYMBOLS = [
