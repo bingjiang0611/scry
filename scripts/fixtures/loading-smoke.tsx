@@ -6,7 +6,7 @@ import { invalidateCache, page } from './session-cache-smoke'
 import { LocationPicker } from '../../src/renderer/components/LocationPicker'
 import { RemoteDirectoryPicker } from '../../src/renderer/components/RemoteDirectoryPicker'
 import { forgetRemoteCatalog } from '../../src/renderer/remote-catalog-store'
-import { refreshDesktopConnections } from '../../src/renderer/hooks/useDesktopConnections'
+import { refreshDesktopConnections } from '../../src/renderer/desktop-connections-store'
 import type { DesktopDirectoryPage, DesktopRemoteCatalog, DesktopRemoteConnection } from '../../src/shared/desktop-remote'
 
 // Reuse the isolated full production App/bridge. Only asynchronous read boundaries
