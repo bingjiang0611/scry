@@ -2,7 +2,7 @@ import type { SessionSaveState } from '../session-save-state'
 // 会话行的置顶与存档是行内 hover 按钮；删除只在设置的「已存档会话」里发生，这里没有删除入口。
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { relTime } from '../format'
-import { sidebarActivity } from '../sidebar-activity'
+import { sidebarActivity, type ActivityGroup } from '../sidebar-activity'
 import { SIDEBAR_ACTIVITY_COPY as activityCopy, SIDEBAR_PROJECT_COPY as projectCopy } from '../constants/copy'
 import { SidebarActivity } from './SidebarActivity'
 import { SessionRow } from './SidebarSessionRow'
@@ -245,8 +245,8 @@ export const Sidebar = memo(function Sidebar({
   const openProjectMenu = (event: ReactMouseEvent<HTMLButtonElement>, project: ProjectMeta): void => {
     setProjectMenu({ project, anchor: event.currentTarget })
   }
-  const renderSession = (cwd: string, session: SessionMeta, projectName: string, showProjectName = false, motionKey?: string) => <SessionRow
-    key={sessionKey(cwd, session)} cwd={cwd} session={session} projectName={projectName} showProjectName={showProjectName} motionKey={motionKey}
+  const renderSession = (cwd: string, session: SessionMeta, projectName: string, showProjectName = false, motionKey?: string, activityGroup?: ActivityGroup) => <SessionRow
+    key={sessionKey(cwd, session)} cwd={cwd} session={session} projectName={projectName} showProjectName={showProjectName} activityGroup={activityGroup} motionKey={motionKey}
     relativeTime={relTime(session.mtime)} draftStore={draftStore} active={isActive(cwd, session)}
     running={Boolean(session.runId && runningRunIds.has(session.runId))}
     waitingForAnswer={Boolean(session.runId && waitingQuestionRunIds.has(session.runId))}
@@ -256,8 +256,8 @@ export const Sidebar = memo(function Sidebar({
     onPick={onPick} onTogglePin={onTogglePin} onArchive={onArchive}
     saveState={sessionSaves?.get(sessionKey(cwd, session))}
     onMenu={onRenameSession ? openSessionMenu : undefined} />
-  const renderConversation = (conversation: ConversationSummary) => <SidebarConversationRow
-    key={conversation.id} conversation={conversation} motionKey={view === 'projects' ? `conversation:${conversation.id}` : undefined}
+  const renderConversation = (conversation: ConversationSummary, activityGroup?: ActivityGroup) => <SidebarConversationRow
+    key={conversation.id} conversation={conversation} activityGroup={activityGroup} motionKey={view === 'projects' ? `conversation:${conversation.id}` : undefined}
     active={activeConversationId === conversation.id} draftStore={draftStore}
     unread={unreadSessionKeys.has(conversationAttentionKey(conversation.id))}
     waitingForAnswer={Boolean(conversation.activeRunId && waitingQuestionRunIds.has(conversation.activeRunId))}
@@ -335,9 +335,6 @@ export const Sidebar = memo(function Sidebar({
       </div>
 
       <div className="sb-list-header">
-        <span className="sb-list-heading" id={`${tabId}-${view}`}>
-          {view === 'projects' ? projectCopy.projects : activityCopy.activity}
-        </span>
         <button
           type="button"
           className="sb-activity-toggle"
@@ -359,7 +356,7 @@ export const Sidebar = memo(function Sidebar({
           {view === 'projects' && hasLiveActivity && <span className="sb-activity-live-dot" aria-hidden="true" />}
         </button>
       </div>
-      <SessionHoverProvider><div className="sb-list" role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${view}`} tabIndex={0}>
+      <SessionHoverProvider><div className="sb-list" role="tabpanel" id={`${tabId}-panel`} aria-label={view === 'projects' ? projectCopy.projects : activityCopy.activity} tabIndex={0}>
         {!projectsError && (catalogHealthError || catalogHealth?.status === 'unavailable') ? (
           <div data-catalog-read-error>
             <EmptyState size="card" className="sb-empty" picture="alert" announcement="alert"
@@ -373,13 +370,13 @@ export const Sidebar = memo(function Sidebar({
           title={projectCopy.projectsReadFailedTitle}
           actions={onRetryProjects ? [{ label: projectCopy.retryProjects, onClick: onRetryProjects }] : undefined} />}
         {view === 'activity' ? <>
-          <SidebarActivity entries={activity} query={q} onClearSearch={clearSearch} canShowEmpty={canShowEmpty} renderEntry={(entry) => entry.kind === 'conversation'
-            ? renderConversation(entry.conversation)
+          <SidebarActivity entries={activity} query={q} onClearSearch={clearSearch} canShowEmpty={canShowEmpty} renderEntry={(entry, group) => entry.kind === 'conversation'
+            ? renderConversation(entry.conversation, group)
             : entry.kind === 'remote' ? <SidebarRemoteProjects groups={[{ ...entry.project, sessions: [entry.session] }]}
-              draftStore={draftStore} layout="activity" active={activeRemote} collapsed={collapsed} onToggle={toggle}
+              draftStore={draftStore} layout="activity" activityGroup={group} active={activeRemote} collapsed={collapsed} onToggle={toggle}
               onPickSession={onPickRemoteSession!} onNewProjectChat={onNewRemoteProjectChat!}
               onArchiveSession={onArchiveRemoteSession} onArchivedSession={onArchivedRemoteSession} />
-            : renderSession(entry.session.cwd ?? entry.project.cwd, entry.session, entry.project.name)}
+            : renderSession(entry.session.cwd ?? entry.project.cwd, entry.session, entry.project.name, false, undefined, group)}
           />
         </> : <>
           <SidebarProjects projects={projects} projectsError={projectsError ?? null} canShowEmpty={canShowEmpty} q={q} remoteGroups={remoteGroups} showRemote={showRemote}

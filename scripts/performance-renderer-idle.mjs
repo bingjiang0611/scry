@@ -59,7 +59,8 @@ async function exercise(app, win) {
         animatedRows: rows.map(row => row.getAnimations({ subtree: true }).filter(animation =>
           animation.playState === 'running' &&
           animation.effect.getComputedTiming().endTime === Infinity &&
-          animation.effect.target?.matches?.('.sb-run-wave, .sb-run-dust')).length)
+          ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName) &&
+          animation.effect.target?.matches?.('.sb-run-orb')).length)
       }
     })()`)
     const animatingRows = state.animatedRows.filter(count => count > 0).length

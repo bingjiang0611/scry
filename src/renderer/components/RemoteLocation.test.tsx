@@ -116,7 +116,9 @@ describe('remote sidebar activity evidence', () => {
     await refreshRemoteCatalog(host.id)
     const html = renderToStaticMarkup(<RemoteSidebar />)
     expect(html).toContain('Remote work')
-    expect(html.includes('class="sb-running"')).toBe(state === 'connected')
+    expect(html.includes('class="sb-running sb-sr-only"')).toBe(state === 'connected')
+    expect(html.includes('class="sb-run-orb"')).toBe(state === 'connected')
+    expect(html).toContain('provider-glyph sb-provider')
   })
 
   it('keeps cached history but not activity after a failed catalog read, including while refreshing', async () => {

@@ -128,7 +128,7 @@ export async function exerciseSideChatSourceDeleted({ cdp, evaluate, check, ipcC
     const sidebar = document.querySelector('#sidebar-pane')
     const ids = ${json(created.ids)}
     return {
-      tab: sidebar.querySelector('.sb-list-heading')?.textContent?.trim() ?? null,
+      tab: sidebar.dataset.sidebarView ?? (sidebar.querySelector('.sb-activity-toggle')?.getAttribute('aria-pressed') === 'true' ? 'activity' : 'projects'),
       group: sidebar.querySelector('[data-side-chat-orphans], [data-orphan-group-key], [data-orphan-side-chat-id]') != null,
       childRows: [...sidebar.querySelectorAll('[data-conversation-id]')]
         .filter(node => ids.includes(node.dataset.conversationId)).length,

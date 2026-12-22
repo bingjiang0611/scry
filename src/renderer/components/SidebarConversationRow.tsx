@@ -2,6 +2,7 @@ import { memo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'reac
 import type { BackgroundWork } from '@shared/background-work'
 import type { ConversationSummary } from '@shared/conversation-api'
 import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
+import type { ActivityGroup } from '../sidebar-activity'
 import { SIDEBAR_CONVERSATION_COPY as copy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/sidebar-copy'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 import { pointerAnchor, type OverlayAnchor } from '../hooks/useOverlayPosition'
@@ -10,7 +11,7 @@ import { useRunSettled } from '../hooks/useRunSettled'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { ConversationRenameMenu } from './SessionRename'
 import { Icon } from './primitives/Icon'
-import { SidebarRunEffects } from './SidebarRunEffects'
+import { SidebarRunEffects, type SidebarRowMarkerKind } from './SidebarRunEffects'
 import { ProviderGlyph } from './ProviderGlyph'
 
 export interface ConversationMenuTargetState {
@@ -42,6 +43,7 @@ function conversationStatusText({
 /** Managed conversations reuse the session row shell: the button is the row, actions are its sibling. */
 export const SidebarConversationRow = memo(function SidebarConversationRow({
   conversation,
+  activityGroup,
   active,
   motionKey,
   draftStore,
@@ -54,6 +56,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   onRename
 }: {
   conversation: ConversationSummary
+  activityGroup?: ActivityGroup
   active: boolean
   motionKey?: string
   draftStore?: ComposerDraftStore
@@ -88,7 +91,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   const settle = useRunSettled({ presentation, runKey: conversation.turnCount, blocked })
   const { live } = settle
   const { lastTurn, activeRunId } = conversation
-  const provider = live && (!activeRunId || activeRunId === lastTurn?.runId) ? lastTurn?.providerId : undefined
+  const provider = !activeRunId || activeRunId === lastTurn?.runId ? lastTurn?.providerId : undefined
   const unreadMark = unread && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />
   const statusText = conversationStatusText({
     deleting,
@@ -97,6 +100,15 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     presentation,
     runLabel: settle.label
   })
+  const waiting = waitingForAnswer || presentation.state === 'waiting'
+  const settling = settle.phase === 'settling' && presentation.state === 'completed'
+  const marker: SidebarRowMarkerKind = deleting || blocked || waiting ? 'attention' : activityGroup ?? (
+    settling
+      ? 'completed'
+      : running || (live && presentation.state === 'running')
+        ? 'working'
+        : unread ? 'updates' : 'none'
+  )
   // 删档会把行从侧栏移除，删除中不允许再改元数据。存档只写元数据，运行中的对话由
   // 宿主先停止本轮运行；受阻或投递结果未知的对话同样可存档。
   const canRename = Boolean(onRename) && !deleting
@@ -121,24 +133,25 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     <button
       ref={anchorRef}
       type="button"
-      className={`sb-sess${active ? ' active' : ''}${running ? ' running' : ''}${waitingForAnswer ? ' waiting-answer' : ''}`}
+      className={`sb-sess${active ? ' active' : ''}${running ? ' running' : ''}${waitingForAnswer ? ' waiting-answer' : ''}${unread ? ' unread' : ''}`}
       data-conversation-id={conversation.id}
       aria-current={active ? 'true' : undefined}
       onContextMenu={canRename ? openMenu : undefined}
       onClick={() => onPick?.(conversation)}
     >
-      <SidebarRunEffects active={active} motion={presentation.motion === true} done={settle.done} />
+      <SidebarRunEffects kind={marker} done={settle.done} />
       <span className="sb-session-main">
-        <Icon name={pinned ? 'pin' : 'message'} />
         {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })} />}
         <span className="sb-sesstext" title={conversation.cwd}>{conversation.title}</span>
-        {live && unreadMark}
       </span>
       <span className="sb-session-meta">
-        {!live && unreadMark}
-        {statusText && <span className="sb-run-state" data-run-state={presentation.state} role="status">{statusText}</span>}
-        <span className="sb-run-hint">{copy.turns(conversation.turnCount)}</span>
         {provider && <ProviderGlyph className="sb-provider" provider={provider} label={sessionCopy.providers[provider]} />}
+        {statusText && (deleting || blocked || presentation.outcome)
+          ? <span className="sb-run-outcome" data-run-state={presentation.state} role="status" title={statusText}>{statusText}</span>
+          : statusText
+            ? <span className="sb-run-state sb-sr-only" data-run-state={presentation.state} role="status">{statusText}</span>
+            : null}
+        {unreadMark}
       </span>
     </button>
     {(onTogglePin || onArchive || onRename) && <span className="sb-sess-acts">
