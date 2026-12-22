@@ -33,13 +33,13 @@ const rendererTimerExceptions: Readonly<Record<string, readonly string[]>> = {
   'src/renderer/components/chat-view/RunElapsed.tsx': ['timer = window.setInterval(() => setNowTick((n) => n + 1), 1000)'],
   'src/renderer/components/primitives/CountProgress.tsx': ['const timer = setInterval(() => setNow(Date.now()), 1_000)'],
   'src/renderer/performance-monitor.ts': ['timerId = window.setInterval(() => {'],
-  'src/renderer/components/RemotePairing.tsx': [
-    "import { useVisibilityPolling } from '../hooks/useVisibilityPolling'",
-    "useVisibilityPolling('remote-pairing', refresh, 2000, () => {"
-  ],
   'src/renderer/desktop-connections-store.ts': [
     "import { createVisibilityPollingController, type VisibilityPollingEnvironment } from './hooks/useVisibilityPolling'",
     'const polling = createVisibilityPollingController(refresh, intervalMs, environment, () => {'
+  ],
+  'src/renderer/remote-pairing-store.ts': [
+    "import { createVisibilityPollingController, type VisibilityPollingEnvironment } from './hooks/useVisibilityPolling'",
+    'const polling = createVisibilityPollingController(refresh, intervalMs, environment, invalidate)'
   ],
   // 机器页页头的「x 秒前更新」时钟：只让这一个标签重渲染，不读任何数据。
   'src/renderer/hooks/useMachines.ts': ['const timer = setInterval(() => setNow(Date.now()), 1_000)'],
