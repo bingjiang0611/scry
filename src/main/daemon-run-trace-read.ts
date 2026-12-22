@@ -40,8 +40,13 @@ export async function readDaemonTrace(
     const base = typeof desktop.base === 'string' ? desktop.base : fail()
     const cursor = traceCursor({ revision: desktop.revision, count: desktop.count })
     if (!record(desktop.run) || !Array.isArray(desktop.changes)) throw new DaemonRunError('invalid_daemon_response')
+    const run = desktop.run as unknown as Omit<ActiveRun, 'items'>
+    if (desktop.imageCount !== undefined) {
+      const attachments = await readDaemonImages(call, input.context, input.runId, desktop.imageCount, input.knownAttachments)
+      if (attachments) run.attachments = attachments
+    }
     return {
-      kind: 'delta', run: desktop.run as unknown as Omit<ActiveRun, 'items'>,
+      kind: 'delta', run,
       base, cursor: cursor ?? fail(), changes: desktop.changes as never
     }
   }

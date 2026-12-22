@@ -127,9 +127,26 @@ describe('daemon trace read past the single-response limit', () => {
     expect(imageCalls()).toBe(1)
 
     f.setRun({ ...base, items: [{ id: 'e-1', runId, ts: 'T', kind: 'model', stage: 'text', text: 'reading' }] })
-    const next = await transport.trace({ context: f.context, runId, after: first.cursor })
+    const next = await transport.trace({ context: f.context, runId, after: first.cursor, knownAttachments: first.run?.attachments })
     expect(next.kind).toBe('delta')
+    expect(next.run?.attachments).toEqual([attachment])
     expect(imageCalls()).toBe(1)
+
+    const item = { id: 'e-1', runId, ts: 'T', kind: 'model' as const, stage: 'text' as const, text: 'reading' }
+    f.setRun({ ...base, items: [item], attachments: [] })
+    const cleared = await transport.trace({ context: f.context, runId, after: next.cursor, knownAttachments: next.run?.attachments })
+    expect(cleared.kind).toBe('delta')
+    if (cleared.kind !== 'delta') throw new Error('expected a delta')
+    expect(cleared.run?.attachments).toEqual([])
+    expect(imageCalls()).toBe(1)
+
+    const second = { ...attachment, name: 'shot2.png' }
+    f.setRun({ ...base, items: [item, { ...item, id: 'e-2', text: 'next' }], attachments: [attachment, second] })
+    const added = await transport.trace({ context: f.context, runId, after: cleared.cursor, knownAttachments: cleared.run?.attachments })
+    expect(added.kind).toBe('delta')
+    if (added.kind !== 'delta') throw new Error('expected a delta')
+    expect(added.run?.attachments).toEqual([attachment, second])
+    expect(imageCalls()).toBe(3)
   })
 
   it('reuses known attachments when a reset snapshot reports the same image count', async () => {
