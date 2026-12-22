@@ -129,17 +129,22 @@ describe('daemon run runtime (the App view is fed by the daemon, not a local pip
   })
 
   it('never replays a rewrite as an append', async () => {
+    const rewritten = run([event('rewritten'), event('two')], true)
     const { runtime, sent } = fixture({
       trace: [
         { kind: 'trace', run: run([event('one'), event('two')]), cursor: { revision: 'r1', count: 2 } },
-        { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 2, changes: [{ index: 0, item: event('rewritten') }] }
+        { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 2, changes: [{ index: 0, item: event('rewritten') }] },
+        { kind: 'trace', run: rewritten, cursor: { revision: 'r2', count: 2 } }
       ]
     })
     await start(runtime)
     await read(runtime)
     expect(deliveredEvents(sent).map((item) => item.text)).toEqual(['one', 'two'])
     expect(sent.some((entry) => entry.channel === 'agent:traceHealth')).toBe(true)
-    await expect(runtime.snapshot(RUN, CONTEXT)).resolves.toBeNull()
+    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['one', 'two'])
+    await expect(runtime.snapshot(RUN, CONTEXT)).resolves.toEqual(rewritten)
+    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['rewritten', 'two'])
+    expect(runtime.runView(RUN)?.done).toBe(true)
   })
 
   it('asks a pending question once and closes it after the answer', async () => {
