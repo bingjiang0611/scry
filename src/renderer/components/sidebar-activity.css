@@ -57,7 +57,7 @@
   height: 14px;
 }
 
-.sb-activity-heading-icon .sb-run-orb {
+:root .sidebar .sb-activity-heading-icon .sb-run-orb {
   width: 13px;
   height: 13px;
 }

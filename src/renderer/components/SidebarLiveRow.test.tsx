@@ -223,6 +223,7 @@ describe('managed conversation run row', () => {
     })
     expect(html).not.toContain('data-live="true"')
     expect(html).toContain('data-run-state="failed"')
+    expect(html).toContain('class="sb-run-outcome" data-run-state="failed"')
     expect(html).toContain('运行失败')
     expect(html).not.toContain('2 轮')
     expect(html).not.toContain('sb-run-done')

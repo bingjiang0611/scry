@@ -94,12 +94,12 @@
   pointer-events: none;
 }
 
-:root .sidebar .sb-activity .sb-activity-item[data-activity-group='attention'] .sb-sess {
+:root .sidebar .sb-activity .sb-activity-item[data-activity-group='attention'] .sb-sess:not(.active) {
   background: color-mix(in srgb, var(--warn) 5%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 8%, transparent);
 }
 
-:root .sidebar .sb-activity .sb-activity-item[data-activity-group='attention'] .sb-sess::before {
+:root .sidebar .sb-activity .sb-activity-item[data-activity-group='attention'] .sb-sess:not(.active)::before {
   background: var(--warn);
 }
 

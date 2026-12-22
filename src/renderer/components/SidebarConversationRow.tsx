@@ -143,7 +143,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
       </span>
       <span className="sb-session-meta">
         {provider && <ProviderGlyph className="sb-provider" provider={provider} label={sessionCopy.providers[provider]} />}
-        {statusText && (deleting || blocked)
+        {statusText && (deleting || blocked || presentation.outcome)
           ? <span className="sb-run-outcome" data-run-state={presentation.state} title={statusText}>{statusText}</span>
           : statusText
             ? <span className="sb-run-state sb-sr-only" data-run-state={presentation.state} role="status">{statusText}</span>
