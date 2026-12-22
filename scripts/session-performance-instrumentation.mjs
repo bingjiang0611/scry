@@ -27,7 +27,7 @@ export function sessionPerformanceInstrumentation(root, flags) {
       }
       return code
     }
-    if (flags.remotePoll && id === join(root, 'src/renderer/hooks/useDesktopConnections.ts')) {
+    if (flags.remotePoll && id === join(root, 'src/renderer/desktop-connections-store.ts')) {
       return replaceOnce(code, 'const publish = (): void => {', `const publish = (): void => {
   document.body.dataset.remotePublications = String(Number(document.body.dataset.remotePublications ?? 0) + 1)
   console.log('SCRY_REMOTE_PUBLISH=' + JSON.stringify({

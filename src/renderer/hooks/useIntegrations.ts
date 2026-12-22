@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import { useProviderCapabilities } from './useProviderCapabilities'
 import { useUsageInsights } from './useUsageInsights'
 import { useSessionModels } from './useSessionModels'
@@ -13,7 +12,7 @@ import {
   type AgentRunControlCatalog,
   type AgentRunControls
 } from '@shared/runtime'
-import type { DetectedAgent, ProjectMeta } from '../env'
+import type { ProjectMeta } from '../env'
 import { composerDraftKey } from '../composer-drafts'
 import { registeredPiProfileIdOf } from '../conversation-handoff'
 import { selectedExternalSessionId } from '../session-selection'
@@ -26,9 +25,10 @@ import {
 import { lastKnownRunControlCatalog, resolveRunControlDisplay } from './run-control-display'
 import { createRunControlCatalogCache } from '../run-control-catalog-cache'
 import {
-  reconcileSelectedAgentId, requestRunControlsForSelectedProvider,
+  requestRunControlsForSelectedProvider,
   shouldResetRunControlCatalog
 } from './integration-model'
+import { useAgentInventory } from './useAgentInventory'
 
 export function useIntegrations(
   cwd: string | null,
@@ -49,10 +49,11 @@ export function useIntegrations(
   const initialRunControlCatalog = storedRunControlCatalogs.get(
     contextKey({ providerId: initialProviderId, agentProfileId: initialAgentProfileId, cwd: cwd ?? undefined })
   )
-  const [agents, setAgents] = useState<DetectedAgent[]>([])
-  const [agentsHydrated, setAgentsHydrated] = useState(false)
-  const [agentsScanning, setAgentsScanning] = useState(true)
-  const [selectedId, setSelectedId] = useState(storedRunControlPreferences.selectedAgentId)
+  const {
+    agents, agentsHydrated, agentsScanning, selectedId, setSelectedId,
+    detectionRevision, setDetectionRevision, agentsScanError, rescan,
+    addPiProfile, removePiProfile
+  } = useAgentInventory(storedRunControlPreferences.selectedAgentId, sessionId)
   const [runControls, setRunControls] = useState<AgentRunControls>(() => {
     const stored = storedRunControlPreferences.controlsByProvider[initialProviderId] ??
       { permissionMode: 'default' as const }
@@ -69,11 +70,7 @@ export function useIntegrations(
   const cwdRef = useRef(cwd)
   const { gitDiff, gitDiffRefreshing, loadGitDiff } = useWorkspaceDiff(cwd, cwdRef)
   const runControlRequestSeq = useRef(0)
-  const [detectionRevision, setDetectionRevision] = useState(0)
   const [runControlsRefreshing, setRunControlsRefreshing] = useState(false)
-  const [agentsScanError, setAgentsScanError] = useState<string | null>(null)
-  const selectedSessionRef = useRef(sessionId)
-  selectedSessionRef.current = sessionId
   const runControlsByProvider = useRef(new Map<ProviderId, AgentRunControls>(
     PROVIDER_IDS.flatMap((providerId) => {
       const controls = storedRunControlPreferences.controlsByProvider[providerId]
@@ -123,40 +120,6 @@ export function useIntegrations(
     refreshSkills, loadMcpLive, refreshMcp, pullMcpLive, cancelMcpLive, testMcp, reauthenticateMcp,
     setCurrentMcpGuardReport, scanMcpGuard, resetCapabilityContext
   } = useProviderCapabilities(cwd, providerContext, providerContextRef)
-
-  const rescan = useCallback((): void => {
-    setAgentsScanning(true)
-    setAgentsScanError(null)
-    window.scry
-      .detect()
-      .then((detected) => {
-        setAgents(detected)
-        // Refresh health without changing a resumed session's runtime.
-        setSelectedId((current) => selectedSessionRef.current == null
-          ? reconcileSelectedAgentId(current, detected)
-          : current)
-      })
-      .catch((error: unknown) => setAgentsScanError(ipcErrorMessage(error)))
-      .finally(() => setAgentsScanning(false))
-  }, [])
-
-  const addPiProfile = useCallback(async (): Promise<void> => {
-    const added = await window.scry.addPiProfile()
-    if (!added) return
-    setAgents((current) => [...current.filter((agent) => agent.id !== added.id), added])
-    setSelectedId(added.id)
-    rescan()
-  }, [rescan])
-
-  const removePiProfile = useCallback(async (id: string): Promise<void> => {
-    if (id === 'pi:default') return
-    await window.scry.removePiProfile(id)
-    const remaining = agents.filter((agent) => agent.id !== id)
-    setAgents(remaining)
-    if (selectedId === id) {
-      setSelectedId(remaining.find((agent) => agent.id === 'pi:default')?.id ?? remaining[0]?.id ?? 'claude')
-    }
-  }, [agents, selectedId])
 
   const refreshAfterTurn = useCallback((): void => {
     loadUsage()
@@ -337,29 +300,6 @@ export function useIntegrations(
       unsubscribe()
     }
   }, [refreshAfterDataUpdate])
-
-  useEffect(() => {
-    let cancelled = false
-    let rescanTimer: number | null = null
-    const fast = typeof window.scry.detectFast === 'function' ? window.scry.detectFast() : Promise.resolve([])
-    void fast
-      .then((detected) => {
-        if (cancelled || detected.length === 0) return
-        setAgents(detected)
-        setSelectedId((current) => reconcileSelectedAgentId(current, detected))
-      })
-      .catch(() => { })
-      .finally(() => {
-        if (cancelled) return
-        setAgentsHydrated(true)
-        // Full descriptor/version probing launches provider processes. Keep it off the critical first-paint path.
-        rescanTimer = window.setTimeout(rescan, 400)
-      })
-    return () => {
-      cancelled = true
-      if (rescanTimer != null) window.clearTimeout(rescanTimer)
-    }
-  }, [rescan])
 
   useEffect(() => {
     const timer = window.setTimeout(loadUsage, 260)
