@@ -117,8 +117,8 @@ export class PiRpcProcess {
       }
     }
     // Private control frames are consumed before the native recorder and the user log.
-    if (this.observer.observe(message) === 'private') return
     const foreground = this.listeners.size > 0
+    if (this.observer.observe(message, foreground) === 'private') return
     for (const listener of this.sessionListeners) {
       if (listener(message, foreground)) return
     }
@@ -433,9 +433,16 @@ export class RotomRpcPool {
   }
 
   async invalidate(context: ProviderContext): Promise<void> {
-    // A busy entry belongs to a turn still using that process. Closing it surfaces in
-    // that turn as "Pi RPC 已关闭"; only idle sessions are disposable warm state.
-    const matches = this.entriesFor(context).filter((entry) => !entry.busy)
+    // A busy entry belongs to a turn still using that process. A native continuation or
+    // background-pinned entry is also still in use even though its foreground run settled.
+    // A workspace-wide reset (new conversation, catalog refresh) must keep that work alive;
+    // an explicit session reset still releases the named session so a non-reusable process
+    // is replaced instead of leaving two writers on the same native session.
+    const preserveLiveWork = !context.externalSessionId
+    const matches = this.entriesFor(context).filter((entry) =>
+      !entry.busy &&
+      (!preserveLiveWork || (entry.backgroundTasks === 0 && !entry.value.rpc.observer?.nativeTurnActive))
+    )
     await Promise.all(matches.map((entry) => this.registry.release(entry.key, 'error', entry.generation)))
   }
 

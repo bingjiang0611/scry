@@ -48,6 +48,43 @@ it('invalidation does not close a session whose turn is still running', async ()
   expect(a.closed).toEqual(['a'])
 })
 
+it('invalidation keeps a session that still owes a background result', async () => {
+  const pool = new RotomRpcPool()
+  const a = fakeRpc('a')
+  pool.keep(profile, '/w', 's1', a.rpc as never, env)
+  pool.syncBackgroundTasks(profile, '/w', 's1', undefined, ['job1'])
+  await pool.invalidate({ providerId: 'pi', agentProfileId: profile.id, cwd: '/w' })
+  expect(a.closed).toEqual([])
+  pool.syncBackgroundTasks(profile, '/w', 's1', undefined, [])
+  await pool.invalidate({ providerId: 'pi', agentProfileId: profile.id, cwd: '/w' })
+  expect(a.closed).toEqual(['a'])
+})
+
+it('invalidation keeps a session with an active native continuation', async () => {
+  const pool = new RotomRpcPool()
+  const closed: string[] = []
+  const active = {
+    reusable: () => true,
+    close: async () => { closed.push('active') },
+    observer: { nativeTurnActive: true }
+  }
+  pool.keep(profile, '/w', 's1', active as never, env)
+  await pool.invalidate({ providerId: 'pi', agentProfileId: profile.id, cwd: '/w' })
+  expect(closed).toEqual([])
+  active.observer.nativeTurnActive = false
+  await pool.invalidate({ providerId: 'pi', agentProfileId: profile.id, cwd: '/w' })
+  expect(closed).toEqual(['active'])
+})
+
+it('forced invalidation still closes a background-pinned session for a non-reusable resume', async () => {
+  const pool = new RotomRpcPool()
+  const a = fakeRpc('a')
+  pool.keep(profile, '/w', 's1', a.rpc as never, env)
+  pool.syncBackgroundTasks(profile, '/w', 's1', undefined, ['job1'])
+  await pool.invalidate({ providerId: 'pi', agentProfileId: profile.id, cwd: '/w', externalSessionId: 's1' })
+  expect(a.closed).toEqual(['a'])
+})
+
 it('C1: an idle Pi process lives for the configured window, not 60 seconds', async () => {
   vi.useFakeTimers()
   try {

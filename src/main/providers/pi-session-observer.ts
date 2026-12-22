@@ -360,7 +360,7 @@ export class PiSessionObserver {
    * One decode of a frame. `private` means the run's generic handler, native recorder and user
    * log must not see it; the evidence has already been consumed here.
    */
-  observe(event: Record<string, unknown>): PiObserveVerdict {
+  observe(event: Record<string, unknown>, foreground = false): PiObserveVerdict {
     if (this.#disposed) return 'private'
     const at = this.#now()
     if (this.#bridge?.accept(event)) return 'private'
@@ -436,7 +436,7 @@ export class PiSessionObserver {
     if (event.type === 'agent_start') {
       // The extension resumed the parent on this process: its result arrives in that native
       // turn, so a queued host run would execute the same work twice.
-      if (this.#settled) {
+      if (this.#settled && !foreground) {
         this.#continuationAt = at
         this.#nativeContinued = true
       }
@@ -604,6 +604,11 @@ export class PiSessionObserver {
   /** A Bridge that advertises native result delivery can continue this session without a host prompt. */
   nativeContinuationExpected(): boolean {
     return Boolean(this.#bridge) && this.#capabilities.resultDelivery === true
+  }
+
+  /** A native continuation is using the kept process even though no foreground run owns it. */
+  get nativeTurnActive(): boolean {
+    return !this.#disposed && this.#nativeContinued
   }
 
   private startTrackPoll(): void {
