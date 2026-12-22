@@ -6,7 +6,7 @@ import { exerciseListStructure } from './lists-structure-ui-checks.mjs'
 import { exerciseLoading } from './loading-ui-checks.mjs'
 import { exerciseInventoryLoading } from './loading-inventory-ui-checks.mjs'
 import { exerciseRemotePicker } from './loading-remote-ui-checks.mjs'
-import { exerciseSidebarActivity, sampleRunParticles } from './sidebar-activity-ui-checks.mjs'
+import { exerciseSidebarActivity, sampleRunMotion } from './sidebar-activity-ui-checks.mjs'
 import { exerciseSidebarActivityContinuation } from './sidebar-activity-ui-continuation.mjs'
 import { exerciseSidebarUnreadResults } from './sidebar-unread-results-ui-checks.mjs'
 import { nativeUiPointer } from './native-ui-pointer.mjs'
@@ -48,7 +48,7 @@ export function specialFixtureSources() {
     structure: exerciseStructure.toString(),
     sidebar: exerciseSidebarActivity.toString(),
     sidebarContinuation: exerciseSidebarActivityContinuation.toString(),
-    sampleRunParticles: sampleRunParticles.toString(),
+    sampleRunMotion: sampleRunMotion.toString(),
     sidebarUnread: exerciseSidebarUnreadResults.toString()
   }
 }
@@ -110,7 +110,7 @@ export async function runSpecialFixtures({ flags, win, paths, sources, screensho
   if (flags.sidebar) {
     win.setSize(1100, 760)
     await withMedia(win.webContents, () => win.loadFile(paths.sidebar), async () => {
-      const exercise = Function('exerciseSidebarActivityContinuation', 'sampleRunParticles', 'require', 'return (' + sources.sidebar + ')')(decode(sources.sidebarContinuation), decode(sources.sampleRunParticles), nodeRequire)
+      const exercise = Function('exerciseSidebarActivityContinuation', 'sampleRunMotion', 'require', 'return (' + sources.sidebar + ')')(decode(sources.sidebarContinuation), decode(sources.sampleRunMotion), nodeRequire)
       result.sidebarActivity = await exercise(win.webContents, screenshots.sidebar)
       await win.loadFile(paths.sidebar)
       result.sidebarUnreadResults = await decode(sources.sidebarUnread)(win.webContents)

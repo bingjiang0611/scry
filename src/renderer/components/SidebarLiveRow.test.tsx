@@ -59,48 +59,49 @@ function renderConversation(overrides: Partial<ConversationSummary> = {}, props:
 }
 
 describe('session run row', () => {
-  it('gives a selected running session a second line and the particle rail', () => {
+  it('uses one two-line structure with the provider at the start of the meta line', () => {
     const html = renderSession({}, { active: true, running: true })
     expect(html).toContain('data-live="true"')
     expect(html).toContain('data-active="true"')
     expect(html).toContain('data-run-state="running"')
     expect(html).toContain('aria-current="true"')
     expect(html).toContain('aria-label="正在运行"')
-    expect(html).toContain('sb-run-fx')
-    expect(html).toContain('sb-run-dust')
-    expect(html).not.toContain('sb-run-orb')
+    expect(html).toContain('class="sb-row-marker"')
+    expect(html).toContain('class="sb-run-orb"')
+    expect(html).not.toContain('sb-run-fx')
+    expect(html).not.toContain('sb-run-dust')
+    expect(html).not.toContain('sb-run-wave')
     expect(html).not.toContain('data-settled="true"')
-    // The provider moves to the state line; the title line no longer carries it.
+    // The provider moves to the meta line; the title line no longer carries it.
     expect(html.indexOf('sb-session-meta')).toBeLessThan(html.indexOf('provider-glyph'))
   })
 
-  it('keeps an unselected running row detectable through its orb', () => {
+  it('shows the same orb for an unselected running row', () => {
     const html = renderSession({}, { active: false, running: true })
     expect(html).toContain('data-live="true"')
     expect(html).not.toContain('data-active="true"')
-    expect(html).toContain('sb-run-orb')
-    expect(html).toContain('sb-run-wave')
+    expect(html).toContain('class="sb-run-orb"')
     expect(html).not.toContain('sb-run-fx')
+    expect(html).not.toContain('sb-run-wave')
   })
 
-  it('makes a waiting question a compact, still attention row', () => {
+  it('marks a waiting question with the attention dot and keeps an accessible status', () => {
     const html = renderSession({}, { active: true, running: true, waitingForAnswer: true })
     expect(html).not.toContain('data-live="true"')
     expect(html).toContain('data-run-state="waiting"')
-    expect(html).toContain('class="sb-question-pending" role="status" aria-label="等待你的回答"')
-    expect(html).toContain('待回答')
-    expect(html).not.toContain('sb-run-fx')
+    expect(html).toContain('class="sb-marker-dot"')
+    expect(html).toContain('class="sb-question-pending sb-sr-only" role="status" aria-label="等待你的回答"')
     expect(html).not.toContain('sb-run-orb')
     expect(html).not.toContain('sb-run-done')
     expect(html).not.toContain('class="sb-running"')
   })
 
-  it('keeps background waiting and quiet static on the second line', () => {
+  it('keeps background waiting and quiet static on the attention dot', () => {
     for (const work of [backgroundWork({ phase: 'waiting' }), backgroundWork({ quiet: true })]) {
       const html = renderSession({}, { running: true, backgroundWork: work })
       expect(html).toContain('data-live="true"')
       expect(html).toContain('data-run-state="waiting"')
-      expect(html).not.toContain('sb-run-fx')
+      expect(html).toContain('class="sb-marker-dot"')
       expect(html).not.toContain('sb-run-orb')
       expect(html).not.toContain('sb-run-done')
       expect(html).not.toContain('class="sb-running"')
@@ -116,13 +117,19 @@ describe('session run row', () => {
     expect(html).not.toContain('已完成')
   })
 
-  it('keeps an unread explicit completion expanded with one check but no replay', () => {
+  it('shows an unread explicit completion as a green review dot in project view', () => {
     const html = renderSession({ runId: undefined, lastRunOutcome: 'completed' }, { unread: true })
     expect(html).toContain('data-live="true"')
     expect(html).toContain('data-run-state="completed"')
-    expect(html).toContain('sb-run-done')
+    expect(html).toContain('class="sb-marker-dot update"')
     expect(html).toContain('已完成')
+    expect(html).not.toContain('sb-run-done')
     expect(html).not.toContain('data-settled="true"')
+  })
+
+  it('uses the quiet completed check when the activity group is completed', () => {
+    const html = renderSession({ runId: undefined, lastRunOutcome: 'completed' }, { activityGroup: 'completed' })
+    expect(html).toContain('class="sb-run-done"')
   })
 
   it('shows unread alone as a review dot, not as success', () => {
@@ -130,6 +137,7 @@ describe('session run row', () => {
     expect(html).not.toContain('data-live="true"')
     expect(html).not.toContain('sb-run-done')
     expect(html).not.toContain('sb-run-state')
+    expect(html).toContain('class="sb-marker-dot update"')
     expect(html).toContain('aria-label="有新结果，未查看"')
   })
 
@@ -138,6 +146,14 @@ describe('session run row', () => {
     expect(html).toContain('data-run-state="failed"')
     expect(html).toContain('运行失败')
     expect(html).not.toContain('sb-run-done')
+  })
+
+  it('marks only worktree sessions with the branch glyph after the provider', () => {
+    const plain = renderSession()
+    expect(plain).not.toContain('class="sb-worktree"')
+    const worktree = renderSession({ cwd: '/repo/.worktrees/feature' })
+    expect(worktree).toContain('class="sb-worktree" role="img" aria-label="Worktree 会话"')
+    expect(worktree.indexOf('sb-provider')).toBeLessThan(worktree.indexOf('sb-worktree'))
   })
 
   it('keeps unread, draft and action semantics on a live row', () => {
@@ -154,22 +170,23 @@ describe('session run row', () => {
 })
 
 describe('managed conversation run row', () => {
-  it('only shows the matching provider on a live card', () => {
+  it('shows the latest turn provider on every row that has one', () => {
     const lastTurn = { runId: 'run-b', providerId: 'codex' } as const
     expect(renderConversation({ lastTurn })).toContain('data-provider="codex"')
-    expect(renderConversation({ lastTurn, activeRunId: 'run-c' })).not.toContain('data-provider=')
+    expect(renderConversation({ lastTurn, activeRunId: 'run-c' })).toContain('data-provider="codex"')
     const finished = { lastTurn, activeRunId: undefined, lastRunOutcome: 'completed' } as const
     expect(renderConversation(finished, { unread: true })).toContain('data-provider="codex"')
-    expect(renderConversation(finished)).not.toContain('data-provider=')
+    expect(renderConversation(finished)).toContain('data-provider="codex"')
+    expect(renderConversation({ activeRunId: undefined, lastRunOutcome: 'completed' })).not.toContain('data-provider=')
   })
 
-  it('uses the same two-line treatment, turn count and allows archiving while running', () => {
+  it('uses the same two-line treatment and allows archiving while running', () => {
     const html = renderConversation({}, { active: true, onArchive: async () => {}, onTogglePin: async () => {} })
     expect(html).toContain('data-live="true"')
     expect(html).toContain('data-run-state="running"')
     expect(html).toContain('运行中')
-    expect(html).toContain('2 轮')
-    expect(html).toContain('sb-run-fx')
+    expect(html).not.toContain('2 轮')
+    expect(html).toContain('class="sb-run-orb"')
     expect(html).toContain('data-conversation-act="archive"')
     expect(html).not.toContain('disabled=""')
   })
@@ -179,20 +196,20 @@ describe('managed conversation run row', () => {
     expect(html).not.toContain('data-live="true"')
     expect(html).toContain('data-run-state="waiting"')
     expect(html).toContain('需回答')
-    expect(html).toContain('2 轮')
-    expect(html).not.toContain('sb-run-fx')
+    expect(html).not.toContain('2 轮')
+    expect(html).toContain('class="sb-marker-dot"')
     expect(html).not.toContain('sb-run-orb')
     expect(html).not.toContain('sb-run-done')
   })
 
-  it('keeps the failed outcome, turn count and actions after the run settles', () => {
+  it('keeps the failed outcome and actions after the run settles', () => {
     const html = renderConversation({ activeRunId: undefined, lastRunOutcome: 'failed' }, {
       onTogglePin: async () => {}, onArchive: async () => {}, onRename: async () => {}
     })
     expect(html).not.toContain('data-live="true"')
     expect(html).toContain('data-run-state="failed"')
     expect(html).toContain('运行失败')
-    expect(html).toContain('2 轮')
+    expect(html).not.toContain('2 轮')
     expect(html).not.toContain('sb-run-done')
     expect(html).toContain('aria-label="置顶对话：逻辑会话"')
     expect(html).toContain('aria-label="存档对话：逻辑会话"')
@@ -202,29 +219,30 @@ describe('managed conversation run row', () => {
     const html = renderConversation({ activeRunId: undefined, lastRunOutcome: 'completed' }, { unread: true })
     expect(html).toContain('data-live="true"')
     expect(html).toContain('data-run-state="completed"')
-    expect(html).toContain('sb-run-done')
+    expect(html).toContain('class="sb-marker-dot update"')
     expect(html).toContain('已完成')
-    expect(html).toContain('2 轮')
+    expect(html).not.toContain('2 轮')
+    expect(html).not.toContain('sb-run-done')
     expect(html).not.toContain('data-settled="true"')
   })
 
-  it('leaves ordinary read history on one neutral line with only its turn count', () => {
+  it('leaves ordinary read history on a quiet neutral row', () => {
     const html = renderConversation({ activeRunId: undefined, lastRunOutcome: 'completed' })
     expect(html).not.toContain('data-live="true"')
-    expect(html).toContain('2 轮')
+    expect(html).not.toContain('2 轮')
     expect(html).not.toContain('sb-run-state')
     expect(html).not.toContain('sb-run-done')
     expect(html).not.toContain('已完成')
   })
 
-  it('never shows effects or a check on a deleting row', () => {
+  it('never shows a check on a deleting row', () => {
     const pending = renderConversation({
       activeRunId: 'run-b',
       deletion: { status: 'pending', fingerprint: 'f' }
     }, { onArchive: async () => {}, onTogglePin: async () => {} })
     expect(pending).not.toContain('data-live="true"')
     expect(pending).toContain('删除未完成')
-    expect(pending).not.toContain('sb-run-fx')
+    expect(pending).toContain('class="sb-marker-dot"')
     expect(pending).not.toContain('sb-run-done')
     expect(pending).toContain('disabled=""')
 
@@ -247,6 +265,7 @@ describe('managed conversation run row', () => {
     }, { unread: true })
     expect(html).toContain('需核对')
     expect(html).not.toContain('data-live="true"')
+    expect(html).toContain('class="sb-marker-dot"')
     expect(html).not.toContain('sb-run-done')
     expect(html).not.toContain('已完成')
   })
@@ -264,9 +283,10 @@ describe('managed conversation run row', () => {
     expect(html).toContain('data-live="true"')
     expect(html).toContain('data-run-state="waiting"')
     expect(html).toContain('后台命令运行中')
-    expect(html).toContain('2 轮')
+    expect(html).not.toContain('2 轮')
     expect(html).toContain('data-provider="pi"')
-    expect(html).not.toContain('sb-run-fx')
+    expect(html).toContain('class="sb-marker-dot"')
+    expect(html).not.toContain('sb-run-orb')
   })
 
   it('does not mistake an in-flight delivery note for a block', () => {

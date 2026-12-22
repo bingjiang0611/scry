@@ -57,12 +57,6 @@
 }
 
 /* 会话行保持静止：横向位移会扩大滚动区域，并在列表底部反复触发/取消 hover。 */
-.sb-sess.active {
-  border: 1px solid color-mix(in srgb, var(--selected-line) 58%, var(--border3));
-  background: var(--selected-soft);
-  box-shadow: inset 2px 0 0 var(--selected);
-}
-
 .sb-search:focus-within {
   border-color: var(--accent-line);
   box-shadow: 0 0 0 1px var(--accent-line);

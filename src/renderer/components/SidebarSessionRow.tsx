@@ -4,6 +4,7 @@ import type { SessionProviderId } from '@shared/provider'
 import type { SessionMeta } from '../env'
 import { relTime } from '../format'
 import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
+import type { ActivityGroup } from '../sidebar-activity'
 import { SESSION_SAVE_COPY, SIDEBAR_SESSION_COPY as copy } from '../constants/copy'
 import type { SessionSaveState } from '../session-save-state'
 import { sessionRunPresentation } from '../sidebar-run-state'
@@ -13,7 +14,8 @@ import { CutText } from './primitives/CutText'
 import { ProviderGlyph } from './ProviderGlyph'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { useSessionHoverCard } from './SessionHoverCard'
-import { SidebarRunEffects } from './SidebarRunEffects'
+import { SidebarRunEffects, type SidebarRowMarkerKind } from './SidebarRunEffects'
+import { SidebarWorktreeMark } from './SidebarWorktreeMark'
 import { rememberOrigin } from '../shared-element'
 
 // 行是 wrapper + 内部 button：会话按钮里不能再嵌按钮，操作区必须是它的兄弟节点。
@@ -22,6 +24,7 @@ export const SessionRow = memo(function SessionRow({
   cwd,
   projectName,
   showProjectName = false,
+  activityGroup,
   motionKey,
   active,
   running,
@@ -41,6 +44,7 @@ export const SessionRow = memo(function SessionRow({
   cwd: string
   projectName?: string
   showProjectName?: boolean
+  activityGroup?: ActivityGroup
   motionKey?: string
   active: boolean
   running: boolean
@@ -63,20 +67,31 @@ export const SessionRow = memo(function SessionRow({
     unread
   })
   const run = useRunSettled({ presentation, runKey: session.runId })
-  // A just-finished run keeps the second line while the catalog delivers its result.
   const { live, label: runLabel } = run
   const hover = useSessionHoverCard(session, cwd, projectName, running, presentation.label)
   const provider = session.providerId === 'legacy_unknown'
     ? <span className="sb-provider" data-provider="legacy_unknown">{copy.legacy}</span>
     : <ProviderGlyph className="sb-provider" provider={session.providerId} label={copy.providers[session.providerId]} />
-  const saveOrTime = !waitingForAnswer && (saveState?.status === 'saving' || saveState?.status === 'saved'
+  const saveMark = saveState?.status === 'saving' || saveState?.status === 'saved'
     ? <span className="sb-sesstime sb-sess-save" data-save={saveState.status} role="status">
       {saveState.status === 'saving' ? SESSION_SAVE_COPY.saving : <><Icon name="check" /> {SESSION_SAVE_COPY.saved}</>}
     </span>
-    : <span className="sb-sesstime">{relTime(session.mtime)}</span>)
+    : null
+  const timeMark = !activityGroup && !waitingForAnswer && !saveMark
+    ? <span className="sb-sesstime">{relTime(session.mtime)}</span>
+    : null
   const unreadMark = unread && !waitingForAnswer
     ? <span className="sb-unread" role="status" aria-label={copy.unread} title={copy.unread} />
     : null
+  const marker: SidebarRowMarkerKind = activityGroup ?? (
+    waitingForAnswer || presentation.state === 'waiting'
+      ? 'attention'
+      : running || (live && presentation.state === 'running')
+        ? 'working'
+        : unread ? 'updates' : 'none'
+  )
+  // Only worktree sessions grouped under another project root carry their execution cwd.
+  const isWorktree = Boolean(session.cwd)
   return (
     <div
       className="sb-sess-row"
@@ -110,38 +125,32 @@ export const SessionRow = memo(function SessionRow({
           )
         }}
       >
-        <SidebarRunEffects active={active} motion={presentation.motion === true} done={run.done} />
+        <SidebarRunEffects kind={marker} done={run.done} />
         <span className="sb-session-main">
-          {!live && provider}
           {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({
             providerId: session.providerId, agentProfileId: session.agentProfileId, cwd,
             sessionId: session.externalSessionId ?? session.sessionId
           })} />}
           <span className="sb-sesstext">{session.preview || copy.noPreview}</span>
-          {live && unreadMark}
         </span>
         <span className="sb-session-meta">
-          {live ? <>
-            {runLabel && <span className="sb-run-state" data-run-state={presentation.state} data-background-waiting={presentation.state === 'waiting' || undefined} role="status" aria-label={runLabel} title={runLabel}>
-              {runLabel}
-            </span>}
-            {presentation.hint && <span className="sb-run-hint">{presentation.hint}</span>}
-            {showProjectName && projectName && <CutText text={projectName} mode="middle" className="sb-sess-proj" tooltip={false} />}
-            {saveOrTime}
-            {provider}
-          </> : <>
-            {presentation.outcome && <span className="sb-run-outcome" data-run-state={presentation.state} title={presentation.outcome}>
-              <Icon name="alert" /> {presentation.outcome}
-            </span>}
-            {saveOrTime}
-            {unreadMark}
-            {waitingForAnswer && (
-              <span className="sb-question-pending" role="status" aria-label={copy.waiting} title={copy.waiting}>
-                <Icon name="message" /> {copy.answer}
-              </span>
-            )}
-            {showProjectName && projectName && <CutText text={projectName} mode="middle" className="sb-sess-proj" tooltip={false} />}
-          </>}
+          {provider}
+          {isWorktree && <SidebarWorktreeMark />}
+          {showProjectName && projectName && <CutText text={projectName} mode="middle" className="sb-sess-proj" tooltip={false} />}
+          {live && runLabel && <span className="sb-run-state sb-sr-only" data-run-state={presentation.state} data-background-waiting={presentation.state === 'waiting' || undefined} role="status" aria-label={runLabel} title={runLabel}>
+            {runLabel}
+          </span>}
+          {presentation.outcome && <span className="sb-run-outcome" data-run-state={presentation.state} title={presentation.outcome}>
+            <Icon name="alert" /> {presentation.outcome}
+          </span>}
+          {waitingForAnswer && (
+            <span className="sb-question-pending sb-sr-only" role="status" aria-label={copy.waiting} title={copy.waiting}>
+              <Icon name="message" /> {copy.answer}
+            </span>
+          )}
+          {unreadMark}
+          {saveMark}
+          {timeMark}
         </span>
       </button>
       {hover.tooltip}

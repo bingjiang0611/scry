@@ -259,3 +259,7 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 阿里钉企业策略的 Codex 宿主桥接（2026-12-22）
 
 `ENTERPRISE_NOT_AUTHORIZED` 来自阿里企业安全 Agent（ESA）`cli_sdk_rule/180451/v1` 对非受信任进程链的拦截，而不是登录过期。`dws` 只在受信任宿主（本机验证 Codex）进程链下才能拿到 EC1 企业凭证；直接从终端或 Scry 启动会被拒绝。`src/main/dingtalk/dws.ts` 新增 `runDwsViaCodex`，通过 `codex sandbox -c 'sandbox_mode="danger-full-access"' <dws> <args>` 复用 Codex 宿主（不消耗模型 turn）；`DingTalkClient` 默认 `bridge: "auto"`，首次遇到 `enterprise_unauthorized` 后改用桥接并记住选择，`dingtalk.json` 可用 `bridge: "codex" | "direct"` 显式控制。验证：类型检查、dingtalk 相关单测（含桥接回退与错误分类）、隔离 test 实例真实会话列表/消息页与截图 `/tmp/scry-dingtalk-bridge-verified.png`；Qoder CLI 当前机器未被 ESA 识别（node 进程），未验证通过。
+
+## 侧栏统一两行会话行与安静分组（2026-12-22）
+
+所有会话行（项目视图、动态视图、远端会话）统一为 52px 两行：第一行只显示标题/草稿，第二行以 Provider 品牌标开头，其后依次是 worktree 的 branch 标（本地 `SessionMeta.cwd` 仅在按 `projectCwd` 归组时出现，远端按 `projectCwd !== cwd` 判断）、主机/相对时间或状态。左侧固定 16px gutter 由同一套 `SidebarRunEffects` 标记驱动：需要回复琥珀点、进行中蓝色旋转光球（3.2s linear + 2.8s breathe）、待查看绿色点、已完成灰色勾（480ms ease-out），reduced-motion 停转保留形状；删掉旧 canvas 粒子轨与「后台命令运行中」「等待回答」可见文案、轮数与组计数，可访问状态留在 sr-only 与 `aria-label`。动态视图改安静分组：组头是带 `aria-expanded` 的 30px 折叠按钮（图标 + 规则线 + 箭头），去掉侧栏顶部「动态」标题；hover/选中操作区改为渐变淡出与 140ms 淡入，选中态是平静底色 + 1px 蓝色描边 + 2px 蓝色左轨，不移动行。验证：项目 design audit 无发现、`npm run typecheck` 通过、renderer 相关 444 条单测通过、`session-capability-ui-smoke.mjs --sidebar-activity-only` 通过（统一 52px、Provider/branch 顺序、orb 动效、480ms 灰勾、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理）；真实 App 未单独截全窗口图。

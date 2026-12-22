@@ -14,7 +14,8 @@ export const SIDEBAR_SESSION_COPY = {
   pinSession: (preview: string, pinned: boolean) => `${pinned ? '取消置顶' : '置顶会话'}：${preview || '(无预览)'}`,
   archiveRunning: '存档并停止运行，取消排队消息',
   archive: '存档会话（取消排队消息）',
-  archiveSession: (preview: string) => `存档会话：${preview || '(无预览)'}`
+  archiveSession: (preview: string) => `存档会话：${preview || '(无预览)'}`,
+  worktree: 'Worktree 会话'
 } as const
 
 export const SIDEBAR_RUN_COPY = {

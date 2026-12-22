@@ -249,7 +249,8 @@ describe('Sidebar 项目分组', () => {
     expect(html).toContain('aria-current="true"')
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-label="正在运行"')
-    expect(html.match(/class="sb-run-fx"/g)).toHaveLength(1)
+    expect(html.match(/class="sb-run-orb"/g)).toHaveLength(1)
+    expect(html).not.toContain('sb-run-fx')
     expect(html).not.toContain('class="sb-running"')
   })
 
@@ -277,7 +278,7 @@ describe('Sidebar 项目分组', () => {
     const html = renderToStaticMarkup(<Sidebar {...props} backgroundWorkByRun={{ 'run-1': work }} />)
     expect(html).toContain('data-live="true"')
     expect(html).toContain('后台命令运行中')
-    expect(html).toContain('2 轮')
+    expect(html).not.toContain('2 轮')
     const settled = renderToStaticMarkup(<Sidebar {...props} backgroundWorkByRun={{}} />)
     expect(settled).not.toContain('data-live="true"')
     expect(settled).not.toContain('后台命令运行中')
@@ -307,7 +308,7 @@ describe('Sidebar 项目分组', () => {
     )
 
     expect(html).toContain('class="sb-sess active running waiting-answer"')
-    expect(html).toContain('class="sb-question-pending" role="status" aria-label="等待你的回答"')
+    expect(html).toContain('class="sb-question-pending sb-sr-only" role="status" aria-label="等待你的回答"')
     expect(html).toContain('待回答')
     expect(html).not.toContain('class="sb-running"')
   })
@@ -337,6 +338,7 @@ describe('Sidebar 项目分组', () => {
 
     expect(html).toContain('class="sb-sess unread"')
     expect(html).toContain('class="sb-unread" role="status" aria-label="有新结果，未查看"')
+    expect(html).toContain('class="sb-marker-dot update"')
     expect(html.match(/class="sb-unread"/g)).toHaveLength(1)
   })
 
@@ -465,7 +467,8 @@ describe('Sidebar 项目分组', () => {
       const html = renderToStaticMarkup(
         <Sidebar projects={[]} activeCwd={null} onNewChat={() => {}} onPick={() => {}} onTogglePin={() => {}} onArchive={() => {}} />
       )
-      expect(html).toContain('aria-labelledby="sidebar-view-activity"')
+      expect(html).toContain('data-sidebar-view="activity"')
+      expect(html).toContain('class="sb-list" role="tabpanel" id="sidebar-view-panel" aria-label="动态"')
       expect(html).toContain('class="sb-activity-toggle" aria-pressed="true"')
     } finally {
       globalScope.window = previous

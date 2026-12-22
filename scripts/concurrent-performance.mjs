@@ -166,7 +166,8 @@ try {
     return rows.filter(row => row.getAnimations({ subtree: true }).some(animation =>
       animation.playState === 'running' &&
       animation.effect.getComputedTiming().endTime === Infinity &&
-      animation.effect.target?.matches?.('.sb-run-wave, .sb-run-dust'))).length
+      ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName) &&
+      animation.effect.target?.matches?.('.sb-run-orb'))).length
   })()`)
   assert.ok(animatedRows >= count, 'Activity sidebar must exercise the production run-effect animation')
   const demandAcceptance = await exerciseConcurrentDiffDemand({

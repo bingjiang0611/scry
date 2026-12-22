@@ -83,7 +83,7 @@ export async function checkConversationLayout(evaluate, screenshots, name) {
     assert.equal(layout.assistantPadding, '16px', context)
     assert.deepEqual(layout.sidebar, {marginTop: '12px', projectHeight: '32px'}, context)
     assert.ok(layout.sessions.length > 0, context)
-    for (const row of layout.sessions) assert.equal(row.height, row.live ? '56px' : '36px', context)
+    for (const row of layout.sessions) assert.equal(row.height, '52px', context)
     for (const control of layout.controls) assert.ok(control.left >= layout.shell.left && control.right <= layout.shell.right,
       `composer control overflows its shell: ${context}: ${json(control)}`)
     for (let index = 1; index < layout.controls.length; index++) {

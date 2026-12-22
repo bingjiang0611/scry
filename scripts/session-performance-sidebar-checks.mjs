@@ -74,13 +74,12 @@ export async function exerciseSidebarPerformance({ webContents, pointer, read, w
   await wait(`!matchMedia('(prefers-reduced-motion: reduce)').matches`)
   await click('#running')
   await wait(`document.querySelectorAll('.sb-sess-row[data-live="true"]').length === 8`)
-  await wait(`document.querySelectorAll('.sb-sess-row[data-active="true"] .sb-run-fx').length === 1 && document.querySelectorAll('.sb-sess-row:not([data-active="true"]) .sb-run-orb').length === 7`)
-  const activeEffects = await read(`document.getAnimations().filter(animation => animation.playState === 'running' && animation.animationName?.startsWith('sb-run-') && animation.effect.target.matches('.sb-run-dust, .sb-run-wave')).length`)
-  if (activeEffects !== 9) throw new Error(`Expected 7 orb waves and 2 particle layers, got ${activeEffects}`)
+  await wait(`document.querySelectorAll('.sb-sess-row[data-active="true"] .sb-run-orb').length === 1 && document.querySelectorAll('.sb-sess-row:not([data-active="true"]) .sb-run-orb').length === 7`)
+  const activeEffects = await read(`document.getAnimations().filter(animation => animation.playState === 'running' && ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName) && animation.effect.target?.matches?.('.sb-run-orb')).length`)
+  if (activeEffects !== 16) throw new Error(`Expected 8 orbs x spin+breathe, got ${activeEffects}`)
   const runningEffectThemes = await read(`(() => {
     const root = document.documentElement;
-    const selected = document.querySelector('.sb-sess-row[data-active="true"] .sb-run-fx');
-    const orbs = Array.from(document.querySelectorAll('.sb-sess-row:not([data-active="true"]) .sb-run-orb'));
+    const orbs = Array.from(document.querySelectorAll('.sb-sess-row .sb-run-orb'));
     const probe = document.createElement('span');
     probe.style.color = 'var(--accent)';
     root.append(probe);
@@ -92,15 +91,15 @@ export async function exerciseSidebarPerformance({ webContents, pointer, read, w
         if (!getComputedStyle(root).getPropertyValue('--accent').trim()) {
           throw new Error(theme + ': product accent token is missing');
         }
-        if (getComputedStyle(selected.querySelector('.sb-run-dust')).backgroundImage === 'none') {
-          throw new Error(theme + ': selected run lost its particle rail');
-        }
         for (const orb of orbs) {
-          const style = getComputedStyle(orb);
-          if (style.color !== tone || style.backgroundImage === 'none' || style.boxShadow === 'none' ||
-              style.borderRadius !== '50%') {
-            throw new Error(theme + ': background run orb does not use the product accent blue');
+          const before = getComputedStyle(orb, '::before');
+          const after = getComputedStyle(orb, '::after');
+          if (before.animationName !== 'sb-run-spin' || after.animationName !== 'sb-run-breathe' ||
+              before.borderTopColor !== tone || before.borderRadius !== '50%' ||
+              after.backgroundImage === 'none' || after.boxShadow === 'none') {
+            throw new Error(theme + ': running orb does not use the product accent blue and refined motion');
           }
+          if (orb.querySelector('.sb-run-fx')) throw new Error(theme + ': legacy particle rail still present');
         }
         return theme;
       });
@@ -110,48 +109,68 @@ export async function exerciseSidebarPerformance({ webContents, pointer, read, w
       else root.setAttribute('data-theme', originalTheme);
     }
   })()`)
-  await read(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`)
-  const waveTransform = await read(`getComputedStyle(document.querySelector('.sb-run-wave')).transform`)
-  await wait(`getComputedStyle(document.querySelector('.sb-run-wave')).transform !== ${JSON.stringify(waveTransform)}`)
+  const orbSpin = await read(`(async () => {
+    const orb = document.querySelector('.sb-run-orb')
+    const animation = orb.getAnimations({ subtree: true }).find(item => item.animationName === 'sb-run-spin')
+    animation.pause(); await animation.ready
+    const duration = Number(animation.effect.getComputedTiming().duration)
+    animation.currentTime = 0
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const start = getComputedStyle(orb, '::before').transform
+    animation.currentTime = duration / 2
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const half = getComputedStyle(orb, '::before').transform
+    animation.play()
+    return { duration, easing: animation.effect.getTiming().easing, start, half }
+  })()`)
+  check(orbSpin.duration === 3200 && orbSpin.easing === 'linear' && orbSpin.start !== orbSpin.half,
+    `Running orb did not rotate on the refined 3.2s linear orbit: ${JSON.stringify(orbSpin)}`)
   // A background task can block while the run stays live. Prove the affected row moves
-  // before the wait, shows a waiting state with no run effect during it, then moves again.
+  // before the wait, shows a static attention dot during it, then resumes its orb.
   const movingRow = index => `(() => {
     const row = document.querySelectorAll('.sb-sess-row[data-live="true"]')[${index}]
     if (!row) return { effects: false, moving: false }
-    const effects = Boolean(row.querySelector('.sb-run-orb, .sb-run-fx'))
+    const orb = row.querySelector('.sb-run-orb')
+    const effects = Boolean(orb)
+    const marker = row.querySelector('.sb-row-marker > *')?.className ?? ''
     const moving = row.getAnimations({ subtree: true }).some(animation =>
       animation.playState === 'running' &&
       animation.effect.getComputedTiming().endTime === Infinity &&
-      animation.effect.target?.matches?.('.sb-run-wave, .sb-run-dust'))
-    return { effects, moving, state: row.dataset.runState, label: row.querySelector('.sb-run-state')?.textContent }
+      ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName) &&
+      animation.effect.target?.matches?.('.sb-run-orb'))
+    return { effects, moving, marker, state: row.dataset.runState, label: row.querySelector('.sb-run-state')?.textContent }
   })()`
   const beforeWait = await read(movingRow(1))
-  check(beforeWait.effects && beforeWait.moving && beforeWait.state === 'running', `Background row did not start moving: ${JSON.stringify(beforeWait)}`)
+  check(beforeWait.effects && beforeWait.moving && beforeWait.state === 'running' && beforeWait.marker === 'sb-run-orb', `Background row did not start moving: ${JSON.stringify(beforeWait)}`)
   await click('#background-wait')
   await wait(`(() => {
     const row = document.querySelectorAll('.sb-sess-row[data-live="true"]')[1]
     if (!row || row.dataset.runState !== 'waiting' || !row.querySelector('.sb-run-state[data-run-state="waiting"]')?.textContent.includes('等待')) return false
-    if (row.querySelector('.sb-run-orb, .sb-run-fx')) return false
-    return row.getAnimations({ subtree: true }).every(animation =>
+    if (row.querySelector('.sb-run-orb')) return false
+    return Boolean(row.querySelector('.sb-marker-dot')) && row.getAnimations({ subtree: true }).every(animation =>
       animation.playState !== 'running' || animation.effect.getComputedTiming().endTime !== Infinity)
   })()`)
   const duringWait = await read(movingRow(1))
-  check(duringWait.state === 'waiting' && !duringWait.effects && !duringWait.moving && duringWait.label?.includes('等待'), `Background wait kept run effects: ${JSON.stringify(duringWait)}`)
+  check(duringWait.state === 'waiting' && !duringWait.effects && !duringWait.moving && duringWait.marker === 'sb-marker-dot' && duringWait.label?.includes('等待'), `Background wait kept run effects: ${JSON.stringify(duringWait)}`)
   await click('#background-wait')
   await wait(`(() => {
     const row = document.querySelectorAll('.sb-sess-row[data-live="true"]')[1]
     return row?.dataset.runState === 'running' && row.dataset.active === 'true' &&
-      Boolean(row.querySelector('.sb-run-fx .sb-run-dust')) && !row.querySelector('.sb-run-orb') &&
+      Boolean(row.querySelector('.sb-run-orb')) && !row.querySelector('.sb-run-fx') &&
       row.getAnimations({ subtree: true }).some(animation =>
         animation.playState === 'running' &&
         animation.effect.getComputedTiming().endTime === Infinity &&
-        animation.effect.target?.matches?.('.sb-run-wave, .sb-run-dust'))
+        ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName) &&
+        animation.effect.target?.matches?.('.sb-run-orb'))
   })()`)
   const afterWait = await read(movingRow(1))
-  check(afterWait.effects && afterWait.moving && afterWait.state === 'running', `Background row did not resume after the wait: ${JSON.stringify(afterWait)}`)
+  check(afterWait.effects && afterWait.moving && afterWait.state === 'running' && afterWait.marker === 'sb-run-orb', `Background row did not resume after the wait: ${JSON.stringify(afterWait)}`)
   try {
     await webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-    await wait(`matchMedia('(prefers-reduced-motion: reduce)').matches && Array.from(document.querySelectorAll('.sb-run-fx, .sb-run-orb')).every(node => node.getAnimations({ subtree: true }).every(animation => animation.playState !== 'running' || animation.effect.getComputedTiming().endTime !== Infinity))`)
+    await wait(`matchMedia('(prefers-reduced-motion: reduce)').matches && Array.from(document.querySelectorAll('.sb-run-orb')).every(node => {
+      const before = getComputedStyle(node, '::before'), after = getComputedStyle(node, '::after')
+      return before.animationName === 'none' && after.animationName === 'none'
+    })`)
   } finally {
     await webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
     webContents.debugger.detach()

@@ -5,7 +5,8 @@ import { useMemo, useRef, useState, type MouseEvent } from 'react'
 import type { DesktopRemoteAPI, RemoteSessionRef } from '@shared/desktop-remote'
 import type { ProjectMeta } from '../env'
 import { SESSION_MESSAGING_COPY } from '../constants/session-messaging-copy'
-import { REMOTE_SESSION_COPY as copy, SIDEBAR_PROJECT_COPY as projectCopy } from '../constants/copy'
+import { REMOTE_SESSION_COPY as copy, SIDEBAR_PROJECT_COPY as projectCopy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/copy'
+import type { ActivityGroup } from '../sidebar-activity'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
 import { SidebarProjectMenu } from './SidebarProjectMenu'
 import { ProjectDialog } from './SidebarProjectDialog'
@@ -23,6 +24,8 @@ import { ProviderGlyph } from './ProviderGlyph'
 import type { ComposerDraftStore } from '../composer-drafts'
 import { remoteDraftKey } from './RemoteChat'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
+import { SidebarRunEffects, type SidebarRowMarkerKind } from './SidebarRunEffects'
+import { SidebarWorktreeMark } from './SidebarWorktreeMark'
 
 export interface ActiveRemoteLocation {
   connectionId: string
@@ -87,6 +90,7 @@ export function useRemoteProjectGroups(query: string, archived = false) {
 export function SidebarRemoteProjects({
   groups,
   layout = 'projects',
+  activityGroup,
   active,
   draftStore,
   collapsed,
@@ -99,6 +103,7 @@ export function SidebarRemoteProjects({
 }: {
   groups: RemoteProjectGroup[]
   layout?: 'projects' | 'activity'
+  activityGroup?: ActivityGroup
   active: ActiveRemoteLocation | null
   draftStore?: ComposerDraftStore
   collapsed: ReadonlySet<string>
@@ -241,8 +246,12 @@ export function SidebarRemoteProjects({
                   // A blocked run is still active; the host reports how many questions it waits on.
                   const waitingAnswer = running ? session.pendingQuestions ?? 0 : 0
                   const unread = catalogs.get(group.connection.id)?.unreadSessionKeys?.has(remoteSessionAttentionKey(group.connection.id, session))
+                  const worktree = Boolean(session.projectCwd && session.projectCwd !== session.cwd)
+                  const marker: SidebarRowMarkerKind = activityGroup ?? (
+                    waitingAnswer > 0 ? 'attention' : running ? 'working' : unread ? 'updates' : 'none'
+                  )
                   return (
-                    <div className="sb-sess-row" key={session.sessionId}>
+                    <div className="sb-sess-row" key={session.sessionId} data-active={selected ? 'true' : undefined} data-run-state={running ? (waitingAnswer > 0 ? 'waiting' : 'running') : session.lastRunOutcome}>
                       <button
                         type="button"
                         className={['sb-sess', selected && 'active', running && 'running', waitingAnswer > 0 && 'waiting', unread && 'unread'].filter(Boolean).join(' ')}
@@ -253,22 +262,23 @@ export function SidebarRemoteProjects({
                         onContextMenu={(event) => openMenu(event, group, session)}
                         onClick={() => onPickSession(group.connection.id, session)}
                       >
+                        <SidebarRunEffects kind={marker} />
                         <span className="sb-session-main">
-                          {provider ? <ProviderGlyph className="sb-provider" provider={provider} /> : <Icon name="cube" className="sb-provider" />}
                           {draftStore && <SessionDraftIndicator store={draftStore} draftKey={remoteDraftKey(group.connection.id, session.cwd, session.externalSessionId)} />}
-                          <span className="sb-sesstext">{session.label || '(无预览)'}</span>
-                          {layout === 'activity' && <span className="sb-host-tag" data-state={group.state}>{group.connection.label}</span>}
+                          <span className="sb-sesstext">{session.label || sessionCopy.noPreview}</span>
                         </span>
                         <span className="sb-session-meta">
-                          {Boolean(session.pinnedAt) && <Icon name="pin" />}
+                          {provider ? <ProviderGlyph className="sb-provider" provider={provider} /> : <Icon name="cube" className="sb-provider" />}
+                          {worktree && <SidebarWorktreeMark />}
+                          {layout === 'activity' && <span className="sb-host-tag" data-state={group.state}><Icon name="laptop" />{group.connection.label}</span>}
                           {session.needsDesktopApproval && group.state === 'connected'
                             ? <span className="sb-question-pending" role="status">{SESSION_MESSAGING_COPY.grant.desktop}</span>
                             : <span className="sb-sesstime">{relTime(session.ts)}</span>}
+                          {running && <span className="sb-running sb-sr-only" role="status"
+                            aria-label={waitingAnswer > 0 ? copy.waitingAnswerLabel(waitingAnswer) : copy.runningLabel}
+                            title={waitingAnswer > 0 ? copy.waitingAnswerLabel(waitingAnswer) : copy.runningLabel}>{waitingAnswer > 0 ? copy.waitingAnswerLabel(waitingAnswer) : copy.runningLabel}</span>}
+                          {unread && <span className="sb-unread" role="status" aria-label={copy.unreadResult} title={copy.unreadResult} />}
                         </span>
-                        {running && <span className="sb-running" role="status"
-                          aria-label={waitingAnswer > 0 ? copy.waitingAnswerLabel(waitingAnswer) : copy.runningLabel}
-                          title={waitingAnswer > 0 ? copy.waitingAnswerLabel(waitingAnswer) : copy.runningLabel} />}
-                        {unread && <span className="sb-unread" role="status" aria-label={copy.unreadResult} title={copy.unreadResult} />}
                       </button>
                       <span className="sb-sess-acts" title={!group.canManage ? copy.upgrade(group.connection.label) : undefined}>
                         <button type="button" className="sb-act" aria-haspopup="menu" disabled={!group.canManage || pending}
