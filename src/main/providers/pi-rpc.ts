@@ -48,6 +48,7 @@ export class PiRpcProcess {
   private processExited = false
   private closed = false
   private catalogResponses = 0
+  private foregroundTurns = 0
   private catalogTrace?: PerformanceTrace
   private readonly identity: ReturnType<typeof captureProcessIdentity>
   private readonly closeEvent: Promise<void>
@@ -117,8 +118,12 @@ export class PiRpcProcess {
       }
     }
     // Private control frames are consumed before the native recorder and the user log.
-    const foreground = this.listeners.size > 0
-    if (this.observer.observe(message, foreground) === 'private') return
+    const foreground = this.foregroundTurns > 0
+    const verdict = this.observer.observe(message, foreground)
+    // The foreground turn ends at settle, before pi-run finishes async finalization and detaches
+    // its listener. A later agent_start belongs to a native continuation, not that old turn.
+    if (foreground && message.type === 'agent_settled') this.foregroundTurns = 0
+    if (verdict === 'private') return
     for (const listener of this.sessionListeners) {
       if (listener(message, foreground)) return
     }
@@ -128,6 +133,14 @@ export class PiRpcProcess {
   /** Attach the turn's trace and session sinks; a reused process replaces them, not its state. */
   bindObserver(bindings: PiSessionBindings): void {
     this.observer.bind(bindings)
+  }
+
+  beginForegroundTurn(): void {
+    this.foregroundTurns += 1
+  }
+
+  endForegroundTurn(): void {
+    this.foregroundTurns = Math.max(0, this.foregroundTurns - 1)
   }
 
   private fail(error: Error): void {

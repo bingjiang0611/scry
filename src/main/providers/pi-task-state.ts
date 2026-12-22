@@ -345,6 +345,11 @@ export class PiTaskState {
       }
       if (!complete) continue
       if (PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) || task.evidence === 'lost') continue
+      // A snapshot generated before this task's latest evidence cannot judge its absence.
+      if (task.lastEvidenceAt > snapshot.generatedAt) continue
+      // Synthetic launch rows have no async identity and can never appear in a Bridge snapshot;
+      // their lifecycle belongs to applyToolResult.
+      if (task.toolCallId !== undefined && task.runId === `tool:${task.toolCallId}`) continue
       task.missingSnapshots += 1
       if (task.missingSnapshots >= 1) {
         if (task.evidence === 'confirmed' || task.evidence === 'partial') {
@@ -661,11 +666,14 @@ export class PiTaskState {
   }
 
   /** Confirmed work that still owes the session a result. Unknown/absent rows are not work. */
-  activeTasks(): PiTaskRecord[] {
-    return this.allTasks().filter((task) =>
-      !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) &&
+  isActive(task: PiTaskRecord): boolean {
+    return !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) &&
       task.state !== 'unknown' &&
-      (task.evidence === 'confirmed' || task.evidence === 'partial'))
+      (task.evidence === 'confirmed' || task.evidence === 'partial')
+  }
+
+  activeTasks(): PiTaskRecord[] {
+    return this.allTasks().filter((task) => this.isActive(task))
   }
 
   pendingDeliveries(): PiDeliveryRecord[] {

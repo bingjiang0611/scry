@@ -193,6 +193,16 @@ describe('Pi session observer', () => {
     expect(observer.observe({ type: 'extension_ui_request', method: 'notify', message: 'hello' })).toBe('public')
   })
 
+  it('drops a tracked task once it is downgraded to unconfirmed', () => {
+    const { observer, wakes } = bound()
+    observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
+    observer.observe({ type: 'agent_settled' })
+    expect(observer.backgroundPinIds()).toEqual(['tool:call-1'])
+    observer.observe({ type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent', result: {} })
+    expect(observer.backgroundPinIds()).toEqual([])
+    expect(wakes).toEqual([])
+  })
+
   it('tracks the same task once across tool, widget and event evidence', () => {
     const { observer } = bound()
     observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })

@@ -15,7 +15,7 @@ import { PiBridgeChannel, type PiBridgeCapabilities, NO_PI_BRIDGE_CAPABILITIES }
 import {
   PiTaskState, parseAsyncSnapshot, boundedToolProgress, PI_TASK_TERMINAL_STATES,
   type PiDeliveryOwner, type PiDeliveryPhase, type PiDeliveryRecord, type PiTaskKind,
-  type PiTaskRunState, type PiTaskWire
+  type PiTaskRecord, type PiTaskRunState, type PiTaskWire
 } from './pi-task-state'
 
 export type PiObserveVerdict = 'private' | 'public'
@@ -501,7 +501,22 @@ export class PiSessionObserver {
   private afterChange(): void {
     this.publish()
     this.#bindings?.onTasks?.(this.backgroundWork())
+    this.pruneTrackedAtSettle()
     this.evaluateWake()
+  }
+
+  private trackedTaskLives(task: PiTaskRecord): boolean {
+    return PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) || this.tasks.isActive(task)
+  }
+
+  /** Unconfirmed or lost tasks no longer owe a result and must not keep polling or wake blocked. */
+  private pruneTrackedAtSettle(): void {
+    if (!this.#trackedAtSettle) return
+    this.#trackedAtSettle = this.#trackedAtSettle.filter((runId) => {
+      const task = this.tasks.task(runId)
+      return task !== undefined && this.trackedTaskLives(task)
+    })
+    if (this.#trackedAtSettle.length === 0) this.stopTrackPoll()
   }
 
   private evaluateWake(): void {
@@ -590,7 +605,7 @@ export class PiSessionObserver {
     const ids = new Set(this.tasks.activeTasks().map((task) => task.attemptId ?? task.runId))
     for (const runId of this.#trackedAtSettle ?? []) {
       const task = this.tasks.task(runId)
-      if (task) ids.add(task.attemptId ?? task.runId)
+      if (task && this.trackedTaskLives(task)) ids.add(task.attemptId ?? task.runId)
     }
     return [...ids]
   }
