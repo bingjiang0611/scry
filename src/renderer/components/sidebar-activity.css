@@ -58,8 +58,50 @@
 }
 
 :root .sidebar .sb-activity-heading-icon .sb-run-orb {
+  position: relative;
   width: 13px;
   height: 13px;
+  display: grid;
+  place-items: center;
+}
+
+:root .sidebar .sb-activity-heading-icon .sb-run-orb::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid color-mix(in srgb, var(--fg) 12%, transparent);
+  border-top-color: var(--accent);
+  border-right-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 50%;
+  corner-shape: round;
+  animation: sb-run-spin 3.2s linear infinite;
+}
+
+:root .sidebar .sb-activity-heading-icon .sb-run-orb::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent) 35%, white), var(--accent) 70%);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 30%, transparent);
+  animation: sb-run-breathe 2.8s ease-in-out infinite;
+}
+
+@keyframes sb-run-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes sb-run-breathe {
+  0%, 100% { transform: scale(.88); opacity: .72; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  :root .sidebar .sb-activity-heading-icon .sb-run-orb::before,
+  :root .sidebar .sb-activity-heading-icon .sb-run-orb::after {
+    animation: none;
+  }
 }
 
 .sb-activity-heading[data-activity-group='attention'] .sb-activity-heading-icon { color: var(--warn); }

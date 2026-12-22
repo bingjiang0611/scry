@@ -119,7 +119,8 @@ describe('sidebar activity projection', () => {
       expect(sidebarActivity([{ ...catalog[0], sessions: [{ ...catalog[0].sessions[0], ...change }] }], empty, empty, '', [], unread)).toEqual([])
     }
     expect(sidebarActivity([{ ...catalog[0], cwd: '/another' }], empty, empty, '', [], unread)).toEqual([])
-    expect(sidebarActivity(source, empty, empty, '', [], unread)[0].group).toBe('completed')
+    // A completed run stays in review until its unread result is seen, then settles as completed.
+    expect(sidebarActivity(source, empty, empty, '', [], unread)[0].group).toBe('updates')
     expect(sidebarActivity(source, empty, empty, '', [], empty)[0].group).toBe('completed')
   })
 

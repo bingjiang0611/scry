@@ -6,7 +6,6 @@ import type { DesktopRemoteAPI, RemoteSessionRef } from '@shared/desktop-remote'
 import type { ProjectMeta } from '../env'
 import { SESSION_MESSAGING_COPY } from '../constants/session-messaging-copy'
 import { REMOTE_SESSION_COPY as copy, SIDEBAR_PROJECT_COPY as projectCopy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/copy'
-import type { ActivityGroup } from '../sidebar-activity'
 import { SessionRenameMenu, type SessionMenuTarget } from './SessionRename'
 import { SidebarProjectMenu } from './SidebarProjectMenu'
 import { ProjectDialog } from './SidebarProjectDialog'
@@ -24,7 +23,6 @@ import { ProviderGlyph } from './ProviderGlyph'
 import type { ComposerDraftStore } from '../composer-drafts'
 import { remoteDraftKey } from './RemoteChat'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
-import { SidebarRunEffects, type SidebarRowMarkerKind } from './SidebarRunEffects'
 import { SidebarWorktreeMark } from './SidebarWorktreeMark'
 
 export interface ActiveRemoteLocation {
@@ -72,6 +70,7 @@ export function useRemoteProjectGroups(query: string, archived = false) {
         key: JSON.stringify([connection.id, cwd]),
         connection,
         state,
+        ...(entry?.unreadSessionKeys ? { unreadSessionKeys: entry.unreadSessionKeys } : {}),
         cwd,
         name: projectRef?.label ?? basename(cwd),
         ...(projectRef?.pinnedAt ? { pinnedAt: projectRef.pinnedAt } : {}),
@@ -90,7 +89,6 @@ export function useRemoteProjectGroups(query: string, archived = false) {
 export function SidebarRemoteProjects({
   groups,
   layout = 'projects',
-  activityGroup,
   active,
   draftStore,
   collapsed,
@@ -103,7 +101,6 @@ export function SidebarRemoteProjects({
 }: {
   groups: RemoteProjectGroup[]
   layout?: 'projects' | 'activity'
-  activityGroup?: ActivityGroup
   active: ActiveRemoteLocation | null
   draftStore?: ComposerDraftStore
   collapsed: ReadonlySet<string>
@@ -247,9 +244,6 @@ export function SidebarRemoteProjects({
                   const waitingAnswer = running ? session.pendingQuestions ?? 0 : 0
                   const unread = catalogs.get(group.connection.id)?.unreadSessionKeys?.has(remoteSessionAttentionKey(group.connection.id, session))
                   const worktree = Boolean(session.projectCwd && session.projectCwd !== session.cwd)
-                  const marker: SidebarRowMarkerKind = waitingAnswer > 0 ? 'attention' : activityGroup ?? (
-                    running ? 'working' : unread ? 'updates' : 'none'
-                  )
                   return (
                     <div className="sb-sess-row" key={session.sessionId} data-active={selected ? 'true' : undefined} data-run-state={running ? (waitingAnswer > 0 ? 'waiting' : 'running') : session.lastRunOutcome}>
                       <button
@@ -262,7 +256,6 @@ export function SidebarRemoteProjects({
                         onContextMenu={(event) => openMenu(event, group, session)}
                         onClick={() => onPickSession(group.connection.id, session)}
                       >
-                        <SidebarRunEffects kind={marker} />
                         <span className="sb-session-main">
                           {draftStore && <SessionDraftIndicator store={draftStore} draftKey={remoteDraftKey(group.connection.id, session.cwd, session.externalSessionId)} />}
                           <span className="sb-sesstext">{session.label || sessionCopy.noPreview}</span>

@@ -2,7 +2,8 @@
 
 ## Sub-features
 
-- 会话行：所有视图统一 52px 两行。第一行标题/草稿；第二行先后是 Provider 品牌标、worktree 的 branch 标、主机/相对时间或状态。左侧 gutter 用琥珀点/蓝色光球/绿色点/灰色勾表达需要回复/进行中/待查看/已完成；可访问状态仍在 `role=status`/`aria-label`，不显示轮数和「后台命令运行中」「等待回答」可见文案。
+- 会话行：所有视图统一 52px 两行。第一行标题/草稿；第二行先后是 Provider 品牌标、worktree 的 branch 标、主机/相对时间或状态。行内不再显示左侧 gutter 状态图标，状态图标只保留在动态分组标题上；可访问状态仍在 `role=status`/`aria-label`，不显示轮数和「后台命令运行中」「等待回答」可见文案。
+- 活动分组：未读的完成结果先进「待查看」，用户查看（未读清除）后进入「已完成」；未读的失败、取消、中断结果同样留在「待查看」。
 - 行内操作：置顶、重命名、存档、删除入口在设置里；hover/选中时操作区渐变淡出，按钮不占固定盒子。
 - 侧栏视图：`项目` 和 `动态` 两个页签，顶部不再显示「动态」标题；动态按「需要回复 / 进行中 / 待查看 / 已完成」分组，组头是可折叠按钮（`aria-expanded`），组内不显示计数。
 - 搜索：对会话预览和项目名过滤；动态搜索无结果有单独空态。
@@ -15,7 +16,7 @@
 ## 怎么验证
 
 - 单测：`npx vitest run src/renderer/sidebar-activity.test.ts src/renderer/sidebar-activity-side-chat.test.ts src/renderer/sidebar-run-state.test.ts src/renderer/components/SidebarDrafts.test.tsx src/renderer/components/SidebarLiveRow.test.tsx src/renderer/session-archive-effects.test.ts`
-- 渲染夹具：`node scripts/session-capability-ui-smoke.mjs --sidebar-activity-only` 覆盖统一 52px、Provider/branch 顺序、光球与完成勾动效、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理；只证明组件状态与分组映射，不证明主进程落盘。
+- 渲染夹具：`node scripts/session-capability-ui-smoke.mjs --sidebar-activity-only` 覆盖统一 52px、Provider/branch 顺序、分组标题光球、行无 gutter 图标、未读完成先进待查看、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理；只证明组件状态与分组映射，不证明主进程落盘。
 - 动效单测：`npx vitest run src/renderer/motion.test.ts src/renderer/radius-system.test.ts src/renderer/design-system.test.ts src/renderer/components/SidebarLiveRow.test.tsx`。
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-conversation-ownership-only`，再跑 `node scripts/electron-security-smoke.mjs --dev-unified-conversation-only` 覆盖对话管理路径。
 - 发送一轮并等它真正结算，确认行进入正确分组；失败、取消、需要回答各准备一次。
