@@ -1,5 +1,9 @@
 # 性能机会日志
 
+## 工作区项目刷新合并（2026-12-22，L1）
+
+`useWorkspaceState.loadProjects` 在已有 `listProjects` / `catalogHealth` 读取在途时只记一次尾随刷新，不再并发重复调用；排队的新刷新会使旧请求序号失效，避免旧快照覆盖乐观更新。首屏 hydration 仍独立完成。`useWorkspaceState.test.ts` 3 项行为测试与 `npm run typecheck` 通过；只证明重复 IPC 被合并和旧结果被丢弃，尚无 L2/L3 毫秒或真实会话采样。提交见本轮分支。
+
 ## 默认关闭常驻性能采集并按需复用 trace 图片（2026-12-22，L1）
 
 真实 0.2.253 运行 2 小时写入约 16 万条 `remote.client.request` trace，同时每 5 秒采样全进程资源、每 5 秒运行渲染器 rAF 监控；这些自身采集常驻消耗 CPU/磁盘。现在普通启动默认不写性能日志，只有 `SCRY_PERF_RECORD=1` 或 `SCRY_PERF_LOG=1` 才开启磁盘记录；`SCRY_PERF_RECORD=0` 仍强制关闭。trace 快照重置时若图片数量未变，直接复用已有附件，不重复发起每张图片的 control 查询。提交 `4c00d2e87`、`0f0309970`、`c8310f632`；受影响 72 项单测与 `npm run typecheck` 通过。已备份并替换本机 `/Applications/Scry.app` 为开发打包构建（`99996d30bd51`）：前台开启记录的 60 秒样本 Tab 工作集中位 251 MB、GPU/Browser/Tab 平均 CPU 1.0%/1.3%/7.3%，继续日常使用仍不足以做 L3 倍数结论。
