@@ -2,13 +2,11 @@ import { useEffect, useSyncExternalStore } from 'react'
 import type { DesktopRemoteConnection, RemoteSessionRef } from '@shared/desktop-remote'
 import { remoteSessionAttentionKey } from '@shared/remote-session-attention'
 import {
-  applyRemoteCatalogUpdate,
   getRemoteCatalogEntry,
   getRemoteCatalogSnapshot,
-  invalidateRemoteCatalog,
-  refreshRemoteCatalog,
   subscribeRemoteCatalogs,
-  viewRemoteSession
+  viewRemoteSession,
+  watchConnectedRemoteCatalogs
 } from '../remote-catalog-store'
 
 export type { RemoteCatalogEntry } from '../remote-catalog-store'
@@ -58,21 +56,6 @@ export function useConnectedCatalogLoader(connections: readonly DesktopRemoteCon
   const subscribedIds = connected.map(connection => connection.id).join('\u0000')
   useEffect(() => {
     if (!subscribedIds) return
-    const ids = new Set(subscribedIds.split('\u0000'))
-    const unsubscribe = window.scry.onDesktopRemoteUpdate?.((update) => {
-      if (ids.has(update.connectionId)) applyRemoteCatalogUpdate(update)
-    })
-    const refreshVisible = (): void => {
-      for (const id of ids) {
-        if (typeof document !== 'undefined' && document.hidden) invalidateRemoteCatalog(id)
-        else void refreshRemoteCatalog(id)
-      }
-    }
-    refreshVisible()
-    document.addEventListener('visibilitychange', refreshVisible)
-    return () => {
-      unsubscribe?.()
-      document.removeEventListener('visibilitychange', refreshVisible)
-    }
+    return watchConnectedRemoteCatalogs(subscribedIds.split('\u0000'))
   }, [subscribedIds])
 }
