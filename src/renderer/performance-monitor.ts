@@ -71,20 +71,49 @@ export function installRendererPerformanceMonitor(
 ): () => void {
   diagnosticsEnabled = true
   const accumulator = new RendererPerformanceAccumulator()
+  const frameIdleMs = 400
+  const animationCheckMs = 250
   let stopped = false
   let lastFrame = performance.now()
   let windowStarted = lastFrame
+  let lastActivity = document.visibilityState === 'visible' ? lastFrame : -Infinity
+  let lastAnimationCheck = -Infinity
   let frameId = 0
   let timerId = 0
   let observer: PerformanceObserver | null = null
+  let mutations: MutationObserver | null = null
+
+  const hasRunningAnimations = (): boolean => {
+    const getAnimations = (document as Document & { getAnimations?: () => Array<{ playState?: string }> }).getAnimations
+    if (typeof getAnimations !== 'function') return false
+    try {
+      return getAnimations.call(document).some((animation) => animation.playState === 'running')
+    } catch {
+      return false
+    }
+  }
 
   const frame = (now: number): void => {
+    frameId = 0
     if (stopped) return
     if (document.visibilityState === 'visible' && now - lastFrame <= 60_000) accumulator.recordFrame(now - lastFrame)
     lastFrame = now
+    if (now - lastActivity > frameIdleMs && now - lastAnimationCheck >= animationCheckMs) {
+      lastAnimationCheck = now
+      if (hasRunningAnimations()) lastActivity = now
+    }
+    if (now - lastActivity > frameIdleMs) return
     frameId = requestAnimationFrame(frame)
   }
-  frameId = requestAnimationFrame(frame)
+
+  const wakeFrames = (): void => {
+    if (stopped || document.visibilityState !== 'visible') return
+    lastActivity = performance.now()
+    if (frameId === 0) {
+      lastFrame = lastActivity
+      frameId = requestAnimationFrame(frame)
+    }
+  }
 
   try {
     observer = new PerformanceObserver((list) => {
@@ -97,10 +126,36 @@ export function installRendererPerformanceMonitor(
     observer = null
   }
 
+  try {
+    mutations = new MutationObserver(wakeFrames)
+    mutations.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class', 'style', 'hidden', 'aria-busy', 'aria-expanded', 'open', 'data-state', 'data-live']
+    })
+  } catch {
+    mutations = null
+  }
+
+  const activityEvents = [
+    'pointerdown', 'pointermove', 'keydown', 'wheel', 'scroll', 'touchstart',
+    'animationstart', 'animationiteration', 'transitionrun'
+  ] as const
+  for (const event of activityEvents) window.addEventListener(event, wakeFrames, { capture: true, passive: true })
+
   const resetWindow = (): void => {
+    if (frameId !== 0) {
+      cancelAnimationFrame(frameId)
+      frameId = 0
+    }
     lastFrame = performance.now()
+    lastActivity = document.visibilityState === 'visible' ? lastFrame : -Infinity
+    lastAnimationCheck = -Infinity
     windowStarted = lastFrame
     accumulator.snapshotAndReset(1)
+    if (lastActivity !== -Infinity) wakeFrames()
   }
   document.addEventListener('visibilitychange', resetWindow)
   timerId = window.setInterval(() => {
@@ -112,15 +167,19 @@ export function installRendererPerformanceMonitor(
     }
     windowStarted = now
   }, windowMs)
+  if (document.visibilityState === 'visible') wakeFrames()
 
   return () => {
     diagnosticsEnabled = false
     lastMarkedRun = null
     performance.clearMarks(historyOutputMark)
     stopped = true
-    cancelAnimationFrame(frameId)
+    if (frameId !== 0) cancelAnimationFrame(frameId)
+    frameId = 0
     window.clearInterval(timerId)
     observer?.disconnect()
+    mutations?.disconnect()
+    for (const event of activityEvents) window.removeEventListener(event, wakeFrames, { capture: true })
     document.removeEventListener('visibilitychange', resetWindow)
   }
 }

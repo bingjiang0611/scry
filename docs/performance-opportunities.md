@@ -1,5 +1,9 @@
 # 性能机会日志
 
+## Renderer 性能监控改为活动驱动（2026-12-22，L1）
+
+`installRendererPerformanceMonitor` 不再在空闲页面持续请求 rAF；只有 DOM 变更、输入/滚动事件或运行中的 CSS 动画才开启帧采样，无活动 400ms 后停止；长任务观察保持完整窗口。前台真实记录会话观察与局限见[实验记录](performance-experiments/20261222-l3-foreground-recording.md)。新增监控行为测试、`performance-monitor.test.ts` 与 `shared/performance.test.ts` 共 4 项及 `npm run typecheck` 通过；真实前台复测未做，避免测量监控继续把空闲页推高到 120fps。
+
 ## 桌面连接状态无远端主机时停止轮询（2026-12-22，L1）
 
 `desktop-connections-store` 在成功读到空远端主机列表后不再保持 3 秒 `desktopRemote:list` 定时轮询；首次订阅与窗口恢复可见仍读取一次，手动刷新发现主机后自动恢复轮询，读取失败也会保留重试。`desktop-connections-store.test.ts`、`useVisibilityPolling.test.ts` 与 `protocol-v3-retirement.test.ts` 共 21 项及 `npm run typecheck` 通过；尚无 L2/L3 毫秒或真实空闲采样。
