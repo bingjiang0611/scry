@@ -40,7 +40,9 @@ export async function exerciseSidebarActivityContinuation({ contents, screenshot
   contents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' })
   await wait(`document.querySelector('.sb-search input').value === ''`)
   await click('.sb-search-toggle')
-  await wait(`document.querySelector('.sb-activity-heading-btn')?.getAttribute('aria-expanded') === 'true' && document.querySelectorAll('.sb-activity-item[data-activity-group="${firstGroupId}"]').length === ${beforeCollapse}`)
+  await wait(`document.querySelector('.sb-activity-heading-btn')?.getAttribute('aria-expanded') === 'false' && document.querySelectorAll('.sb-activity-item[data-activity-group="${firstGroupId}"]').length === 0`)
+  await click(firstHeadingButton)
+  await wait(`document.querySelectorAll('.sb-activity-item[data-activity-group="${firstGroupId}"]').length === ${beforeCollapse}`)
 
   // A watched running row settles into the gray completed check with a 480ms, non-bouncing reveal.
   await read(`window.activityRow = document.querySelector(${JSON.stringify(row)}); window.activityFixture.setPhase('completed')`)

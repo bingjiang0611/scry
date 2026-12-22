@@ -83,12 +83,11 @@ export const SessionRow = memo(function SessionRow({
   const unreadMark = unread && !waitingForAnswer
     ? <span className="sb-unread" role="status" aria-label={copy.unread} title={copy.unread} />
     : null
-  const marker: SidebarRowMarkerKind = activityGroup ?? (
-    waitingForAnswer || presentation.state === 'waiting'
-      ? 'attention'
-      : running || (live && presentation.state === 'running')
-        ? 'working'
-        : unread ? 'updates' : 'none'
+  const waiting = waitingForAnswer || presentation.state === 'waiting'
+  const marker: SidebarRowMarkerKind = waiting ? 'attention' : activityGroup ?? (
+    running || (live && presentation.state === 'running')
+      ? 'working'
+      : unread ? 'updates' : 'none'
   )
   // Only worktree sessions grouped under another project root carry their execution cwd.
   const isWorktree = Boolean(session.cwd)

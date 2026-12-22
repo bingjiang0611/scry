@@ -90,8 +90,8 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   })
   const settle = useRunSettled({ presentation, runKey: conversation.turnCount, blocked })
   const { live } = settle
-  const { lastTurn } = conversation
-  const provider = lastTurn?.providerId
+  const { lastTurn, activeRunId } = conversation
+  const provider = !activeRunId || activeRunId === lastTurn?.runId ? lastTurn?.providerId : undefined
   const unreadMark = unread && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />
   const statusText = conversationStatusText({
     deleting,
@@ -100,12 +100,11 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     presentation,
     runLabel: settle.label
   })
-  const marker: SidebarRowMarkerKind = activityGroup ?? (
-    deleting || blocked || waitingForAnswer || presentation.state === 'waiting'
-      ? 'attention'
-      : running || (live && presentation.state === 'running')
-        ? 'working'
-        : unread ? 'updates' : 'none'
+  const waiting = waitingForAnswer || presentation.state === 'waiting'
+  const marker: SidebarRowMarkerKind = deleting || blocked || waiting ? 'attention' : activityGroup ?? (
+    running || (live && presentation.state === 'running')
+      ? 'working'
+      : unread ? 'updates' : 'none'
   )
   // 删档会把行从侧栏移除，删除中不允许再改元数据。存档只写元数据，运行中的对话由
   // 宿主先停止本轮运行；受阻或投递结果未知的对话同样可存档。

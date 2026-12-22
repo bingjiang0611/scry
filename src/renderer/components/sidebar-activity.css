@@ -35,6 +35,14 @@
   background: var(--surface-hover);
 }
 
+.sb-activity-heading-btn:disabled {
+  cursor: default;
+}
+
+.sb-activity-heading-btn:disabled:hover {
+  background: transparent;
+}
+
 .sb-activity-heading-icon {
   width: 14px;
   height: 14px;

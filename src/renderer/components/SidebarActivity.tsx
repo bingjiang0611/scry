@@ -24,17 +24,19 @@ export function SidebarActivity({ entries, renderEntry, query = '', onClearSearc
   const root = useRef<HTMLDivElement>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<ActivityGroup>>(new Set())
   const [heldEntries, setHeldEntries] = useState<ActivityEntry[] | null>(null)
-  const [arrivals, setArrivals] = useState({ source: entries, keys: [] as string[] })
+  const [arrivals, setArrivals] = useState({ source: entries, query, keys: [] as string[] })
+  const searching = query.trim().length > 0
   // Promote observed state changes, not guessed timestamps or conversation revisions.
   // Adjust derived state before commit so the list moves once, without an intermediate layout.
-  if (arrivals.source !== entries) {
+  if (arrivals.source !== entries || arrivals.query !== query) {
+    const sameQuery = arrivals.query === query
     const previous = new Map(arrivals.source.map(entry => [entry.key, entry.group]))
     const changed = entries.filter(entry => !previous.has(entry.key) || previous.get(entry.key) !== entry.group)
     const moved = changed.filter(entry => previous.has(entry.key)).map(entry => entry.key)
     const live = new Set(entries.map(entry => entry.key))
     const movedKeys = new Set(moved)
-    setArrivals({ source: entries, keys: [...moved, ...arrivals.keys.filter(key => live.has(key) && !movedKeys.has(key))].slice(0, GROUP_LIMIT * activityGroups.length) })
-    if (changed.length) {
+    setArrivals({ source: entries, query, keys: [...moved, ...arrivals.keys.filter(key => live.has(key) && !movedKeys.has(key))].slice(0, GROUP_LIMIT * activityGroups.length) })
+    if (changed.length && sameQuery && !searching) {
       const arrivedGroups = new Set(changed.map(entry => entry.group))
       setCollapsedGroups(previous => {
         const next = new Set(previous)
@@ -70,6 +72,7 @@ export function SidebarActivity({ entries, renderEntry, query = '', onClearSearc
   useFlipList(root, displayed, GROUP_LIMIT * activityGroups.length + activityGroups.length)
 
   const toggleGroup = (groupId: ActivityGroup): void => {
+    if (searching) return
     setCollapsedGroups(previous => {
       const next = new Set(previous)
       next.has(groupId) ? next.delete(groupId) : next.add(groupId)
@@ -77,7 +80,6 @@ export function SidebarActivity({ entries, renderEntry, query = '', onClearSearc
     })
   }
 
-  const searching = query.trim().length > 0
   const children: ReactNode[] = []
   for (const group of activityGroups) {
     const items = displayed.filter((entry) => entry.group === group.id)
@@ -85,7 +87,7 @@ export function SidebarActivity({ entries, renderEntry, query = '', onClearSearc
     const headingId = `sidebar-activity-${group.id}`
     const collapsed = !searching && collapsedGroups.has(group.id)
     children.push(<h3 key={group.id} id={headingId} className="sb-activity-heading" data-motion-key={group.id} data-activity-group={group.id}>
-      <button type="button" className="sb-activity-heading-btn" aria-expanded={!collapsed} onClick={() => toggleGroup(group.id)}>
+      <button type="button" className="sb-activity-heading-btn" aria-expanded={!collapsed} disabled={searching} onClick={() => toggleGroup(group.id)}>
         <span className="sb-activity-heading-icon" aria-hidden="true">
           {group.id === 'working' ? <span className="sb-run-orb" /> : <Icon name={GROUP_ICONS[group.id]} />}
         </span>

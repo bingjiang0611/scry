@@ -98,13 +98,15 @@ describe('session run row', () => {
 
   it('keeps background waiting and quiet static on the attention dot', () => {
     for (const work of [backgroundWork({ phase: 'waiting' }), backgroundWork({ quiet: true })]) {
-      const html = renderSession({}, { running: true, backgroundWork: work })
-      expect(html).toContain('data-live="true"')
-      expect(html).toContain('data-run-state="waiting"')
-      expect(html).toContain('class="sb-marker-dot"')
-      expect(html).not.toContain('sb-run-orb')
-      expect(html).not.toContain('sb-run-done')
-      expect(html).not.toContain('class="sb-running"')
+      for (const activityGroup of [undefined, 'working'] as const) {
+        const html = renderSession({}, { running: true, backgroundWork: work, activityGroup })
+        expect(html).toContain('data-live="true"')
+        expect(html).toContain('data-run-state="waiting"')
+        expect(html).toContain('class="sb-marker-dot"')
+        expect(html).not.toContain('sb-run-orb')
+        expect(html).not.toContain('sb-run-done')
+        expect(html).not.toContain('class="sb-running"')
+      }
     }
   })
 
@@ -173,7 +175,7 @@ describe('managed conversation run row', () => {
   it('shows the latest turn provider on every row that has one', () => {
     const lastTurn = { runId: 'run-b', providerId: 'codex' } as const
     expect(renderConversation({ lastTurn })).toContain('data-provider="codex"')
-    expect(renderConversation({ lastTurn, activeRunId: 'run-c' })).toContain('data-provider="codex"')
+    expect(renderConversation({ lastTurn, activeRunId: 'run-c' })).not.toContain('data-provider=')
     const finished = { lastTurn, activeRunId: undefined, lastRunOutcome: 'completed' } as const
     expect(renderConversation(finished, { unread: true })).toContain('data-provider="codex"')
     expect(renderConversation(finished)).toContain('data-provider="codex"')
@@ -189,6 +191,19 @@ describe('managed conversation run row', () => {
     expect(html).toContain('class="sb-run-orb"')
     expect(html).toContain('data-conversation-act="archive"')
     expect(html).not.toContain('disabled=""')
+  })
+
+  it('omits a stale provider glyph while a different run is active', () => {
+    const html = renderConversation({
+      activeRunId: 'run-new',
+      lastTurn: { runId: 'run-old', providerId: 'claude' }
+    })
+    expect(html).not.toContain('provider-glyph')
+    const matched = renderConversation({
+      activeRunId: 'run-b',
+      lastTurn: { runId: 'run-b', providerId: 'codex' }
+    })
+    expect(matched).toContain('provider-glyph')
   })
 
   it('keeps a waiting question compact and still', () => {
@@ -275,18 +290,20 @@ describe('managed conversation run row', () => {
       taskId: 'job1', toolUseId: 'call-1', tool: 'Bash', description: 'job1',
       observedAt: 1, kind: 'command', state: 'running'
     }] })
-    const html = renderConversation({
-      activeRunId: undefined,
-      lastRunOutcome: 'completed',
-      lastTurn: { runId: 'run-b', providerId: 'pi' }
-    }, { backgroundWork: work })
-    expect(html).toContain('data-live="true"')
-    expect(html).toContain('data-run-state="waiting"')
-    expect(html).toContain('后台命令运行中')
-    expect(html).not.toContain('2 轮')
-    expect(html).toContain('data-provider="pi"')
-    expect(html).toContain('class="sb-marker-dot"')
-    expect(html).not.toContain('sb-run-orb')
+    for (const activityGroup of [undefined, 'working'] as const) {
+      const html = renderConversation({
+        activeRunId: undefined,
+        lastRunOutcome: 'completed',
+        lastTurn: { runId: 'run-b', providerId: 'pi' }
+      }, { backgroundWork: work, activityGroup })
+      expect(html).toContain('data-live="true"')
+      expect(html).toContain('data-run-state="waiting"')
+      expect(html).toContain('后台命令运行中')
+      expect(html).not.toContain('2 轮')
+      expect(html).toContain('data-provider="pi"')
+      expect(html).toContain('class="sb-marker-dot"')
+      expect(html).not.toContain('sb-run-orb')
+    }
   })
 
   it('does not mistake an in-flight delivery note for a block', () => {

@@ -247,8 +247,8 @@ export function SidebarRemoteProjects({
                   const waitingAnswer = running ? session.pendingQuestions ?? 0 : 0
                   const unread = catalogs.get(group.connection.id)?.unreadSessionKeys?.has(remoteSessionAttentionKey(group.connection.id, session))
                   const worktree = Boolean(session.projectCwd && session.projectCwd !== session.cwd)
-                  const marker: SidebarRowMarkerKind = activityGroup ?? (
-                    waitingAnswer > 0 ? 'attention' : running ? 'working' : unread ? 'updates' : 'none'
+                  const marker: SidebarRowMarkerKind = waitingAnswer > 0 ? 'attention' : activityGroup ?? (
+                    running ? 'working' : unread ? 'updates' : 'none'
                   )
                   return (
                     <div className="sb-sess-row" key={session.sessionId} data-active={selected ? 'true' : undefined} data-run-state={running ? (waitingAnswer > 0 ? 'waiting' : 'running') : session.lastRunOutcome}>
