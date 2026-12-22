@@ -73,7 +73,7 @@ export function sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath
   }
   const showPanel = async () => {
     if (await evaluate(`document.querySelector('.app.right-panel-hidden') != null`)) {
-      await click('.panel-pill:not(.summary-pill)')
+      await click('.panel-pill:not(.summary-pill)[aria-pressed]')
       await wait(`document.querySelector('.app.right-panel-hidden') == null`)
     }
   }

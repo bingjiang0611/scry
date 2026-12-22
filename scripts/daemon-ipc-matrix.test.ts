@@ -15,8 +15,8 @@ describe('daemon IPC routing matrix', () => {
     // W35 added workspaceSelection:prepare and conversation:discardEmpty.
     // Seven snapshot operations and three editor operations are served only by the desktop window.
     // Remote project actions add desktopRemote:projectAction; archived conversation listing
-    // and Qoder auth access/settings channels bring the count to 224.
-    expect(matrix.channels).toBe(224)
+    // Qoder auth access/settings channels and DingTalk channels bring the count to 231.
+    expect(matrix.channels).toBe(231)
     expect(matrix.defects).toEqual([])
     expect(matrix.rows.filter((row) => row.route === 'main').length).toBeGreaterThan(0)
     expect(matrix.rows.filter((row) => row.route === 'forward').length).toBeGreaterThan(0)
@@ -62,14 +62,14 @@ describe('daemon IPC routing matrix', () => {
 
   it('fails when the preload invokes a channel the registration scan did not find', () => {
     const invoked = preloadChannels()
-    expect(invoked.size).toBe(224)
+    expect(invoked.size).toBe(231)
     const missed = buildMatrix(routing, undefined, new Set([...invoked, 'agent:registeredSomeNewWay']))
     expect(missed.defects).toEqual([{ channel: 'agent:registeredSomeNewWay', problem: expect.stringContaining('registration scan did not find it') }])
   })
 
   it('reads its own inputs instead of trusting an empty scan', () => {
     const channels = collectChannels().map((entry) => entry.channel)
-    expect(channels.length).toBe(224)
+    expect(channels.length).toBe(231)
     // Registered through a handler table and through the `handle(` parameter name; both
     // were missing from the first scan, which only matched handleTrusted('literal').
     expect(channels).toContain('sourceControl:read')

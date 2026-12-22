@@ -48,6 +48,7 @@ Scry 桌面端和宿主能力的按功能区清单，给改功能的人查「去
 - [terminal](terminal.md)：终端面板、Shell 会话、历史、录制和证据状态。
 - [artifacts](artifacts.md)：Artifacts 预览、快照版本、发布、反馈和删除级联。
 - [open-artifacts](open-artifacts.md)：可编辑作品（设计稿、文档、幻灯片）、自动保存和项目文件。
+- [dingtalk-sidebar](dingtalk-sidebar.md)：右侧工作台「阿里钉」只读页签、引用和 Agent 读工具。
 
 ### 设置与集成
 

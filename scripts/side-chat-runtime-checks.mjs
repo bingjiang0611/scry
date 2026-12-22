@@ -110,7 +110,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   await send(CHILD_COMPOSER, 'side chat hold hidden')
   await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`)
   const hideCounts = counts()
-  await click('.panel-pill:not(.summary-pill)')
+  await click('.panel-pill:not(.summary-pill)[aria-pressed]')
   await wait(`document.querySelector('.app.right-panel-hidden') != null`)
   // Hiding runs a structural transition; the slot keeps `data-pane-leaving` (and its
   // space) until it ends, so the "hidden" snapshot is taken after the animation settles.
@@ -140,7 +140,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   await expectHiddenChildLiftsParent({ evaluate, check, clickAt, wait, childId, hidden })
   await capture('runtime-child-hidden')
   const showCounts = counts()
-  await click('.panel-pill:not(.summary-pill)')
+  await click('.panel-pill:not(.summary-pill)[aria-pressed]')
   await wait(`document.querySelector('.app.right-panel-hidden') == null`)
   await wait(`document.querySelector('${CHILD_PANEL} .side-chat-surface') != null`)
   await wait(`document.querySelector('${CHILD_PANEL} .runtime-composer .run-status') != null`, 20000)
@@ -253,7 +253,7 @@ export async function exerciseSideChatRuntime({ cdp, evaluate, check, ipcCountsP
   await clickAt(`[...document.querySelectorAll('.sb-sess')][${parentIndex}]`)
   await wait(`[...document.querySelectorAll('.sb-sess')][${parentIndex}].classList.contains('active') === true`)
   await idle()
-  if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)').getAttribute('aria-pressed') !== 'true'`)) await showPanel()
+  if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]').getAttribute('aria-pressed') !== 'true'`)) await showPanel()
   const reopenedOwn = await openChild()
   check(reopenedOwn.mounted.length === 1 && reopenedOwn.mounted[0] === childId,
     `selecting the first parent again must show its own child only: ${json(reopenedOwn)}`)

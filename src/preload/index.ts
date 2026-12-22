@@ -13,6 +13,7 @@ import type { QoderAuthAccessSnapshot } from '../shared/qoder-auth-access'
 import type { GitDiffScope, WorkspaceDiffSnapshotResult } from '../shared/workspace-diff'
 import type { DiffCommitPage, DiffCommitPageRequest, DiffCommitSnapshot, DiffCommitSnapshotRequest } from '../shared/diff-history'
 import type { SourceControlApi } from '../shared/source-control'
+import type { DingTalkApi } from '../shared/dingtalk'
 import { createSourceControlBridge } from './source-control-bridge'
 import type { ConversationSummary } from '../shared/conversation-api'
 import type { BackgroundTaskInspectResult, BackgroundTaskStopResult, BackgroundWork } from '../shared/background-work'
@@ -131,6 +132,16 @@ export type { TraceBacklogState, TraceBatchReceipt }
 
 const sourceControl: SourceControlApi = createSourceControlBridge(ipcRenderer)
 
+const dingtalk: DingTalkApi = {
+  status: () => ipcRenderer.invoke('dingtalk:status'),
+  setAgentRead: (enabled) => ipcRenderer.invoke('dingtalk:setAgentRead', enabled),
+  conversations: (input) => ipcRenderer.invoke('dingtalk:conversations', input ?? {}),
+  messages: (input) => ipcRenderer.invoke('dingtalk:messages', input),
+  image: (input) => ipcRenderer.invoke('dingtalk:image', input),
+  downloadAttachment: (input) => ipcRenderer.invoke('dingtalk:downloadAttachment', input),
+  quote: (input) => ipcRenderer.invoke('dingtalk:quote', input)
+}
+
 const api = {
   rendererReady: (): void => ipcRenderer.send('app:rendererReady'),
   setTheme: (theme: 'dark' | 'light'): Promise<true> => ipcRenderer.invoke('app:setTheme', theme),
@@ -149,6 +160,7 @@ const api = {
   chooseFolder: (): Promise<string | null> => ipcRenderer.invoke('agent:chooseFolder'),
   clipboardImage: (): Promise<AgentInputAttachment | null> => ipcRenderer.invoke('agent:clipboardImage'),
   sourceControl,
+  dingtalk,
   workspaceSelection: workspaceSelectionApi,
   conversations: conversationsApi,
   workspaceList: (request: WorkspaceListRequest): Promise<WorkspaceListResult> => ipcRenderer.invoke('workspace:list', request),

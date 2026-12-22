@@ -17,7 +17,7 @@ export async function runStructure({ driver }) {
         await click('[data-remote-session="old-native"]')
         await wait(remoteShown, 'remote context selected')
         await wait('document.querySelector(".chat")?.textContent.includes("Remote history paragraph 79")', 'remote history loaded')
-        if (await read('document.querySelector(".panel-pill:not(.summary-pill)").getAttribute("aria-pressed") !== "true"')) await click('.panel-pill:not(.summary-pill)')
+        if (await read('document.querySelector(".panel-pill:not(.summary-pill)[aria-pressed]").getAttribute("aria-pressed") !== "true"')) await click('.panel-pill:not(.summary-pill)[aria-pressed]')
         await wait('document.querySelector("#remote-right-surface-pane").getBoundingClientRect().width > 0', 'remote pane visible')
         await click(remotePanel + ' button[aria-label="添加 Surface"]')
         await click('.surface-menu [role=menuitem]', '文件')
