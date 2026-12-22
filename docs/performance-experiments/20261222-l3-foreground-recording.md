@@ -39,3 +39,13 @@ Renderer 诊断监控改为活动驱动：只在可见页面有 DOM 变更、指
 - 同版本仍观察到 `ipc.desktopRemote:list` 32 次/93 秒（约 20 次/分钟）；因用户配置了远端主机，空列表停止轮询分支未触发，后续改用快照未变时不发布来减少 React 重绘。
 
 该复测只有单个短会话，不能替代 ≥2 会话 L3；但它直接验证了 renderer 监控的观测者开销：记录开启时 CPU 从旧样本的约 20.7% 单核降到约 1.5% 末值，空闲帧为 0。
+
+## 后续构建复测（2026-12-22）
+
+- `7d3ad4dd95d7`（提交 `9349c0eb3`）前台会话 `6dcb5626...` 共 10 分钟、122 个 `resource` 样本：进程工作集均值 449.3 MB、p95 532.9 MB、末值 373.5 MB；CPU 合计均值 1.95%、p95 5.19%、末值 1.09%（末样本 Browser 1.09%、GPU 0%、Utility 0%、Tab 0%）。35 个 renderer 样本仅启动探针 1 个有帧，其余 0 帧；trace 前列为 `remote.client.request` 69、`ipc.desktopRemote:list` 59。
+- `c4afdaff1` 安装后的构建 `a8fb28dedbac` 在窗口隐藏的 7 分钟内记录 87 个 `resource` 样本：工作集均值 483.1 MB、末值 423.6 MB；CPU 均值 1.22%、末值 1.20%；renderer 样本 0（隐藏窗口跳过），trace 只有 44 个 `remote.client.request`，没有保留可见窗口时的 `desktopRemote:list` 轮询。该构建已替换安装，并带 `SCRY_PERF_RECORD=1` 启动。
+
+## 剩余边界与未完成项
+
+- 旧截图 3.4 GB 的 1/100 是 34 MB；当前仅 Electron 的 Browser/GPU/Utility/Tab 进程工作集就约 424 MB，加上 daemon 约 60–100 MB，无法用 Electron 架构达到字面 100 倍内存；空载 CPU 已从记录开启时的约 20% 单核降到约 1%，但这不能替代同负载下的 100 倍证明。
+- PR #420 的 `c4afdaff1`、`9349c0eb3`、`6433aa549` 均未出现 review-kit PR 审查评论（分别等待 15 分钟超时）；本地 `review-kit auto` quick 通过，不能当作 PR 自动审查通过。`packaged-electron` 仍是既有失败。
