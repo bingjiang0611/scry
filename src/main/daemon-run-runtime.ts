@@ -371,12 +371,28 @@ export class DaemonRunRuntime {
     if (read.kind === 'snapshot' && read.run) cursor.latest = read.run
     if (read.run && !read.run.done && questions) this.#publishQuestions(cursor, questions)
     const plan = planDelivery(cursor.pushed, read)
-    if (read.kind === 'delta' && read.run && !plan.resyncRequired) {
+    if (read.kind === 'delta' && plan.resyncRequired) {
+      // Keep the last adopted revision and visible view until a snapshot confirms the
+      // rewritten history. Valid appended events still go out now, but the renderer
+      // must not clear resync until the snapshot arrives.
+      for (const event of plan.events) this.#delivered(cursor, event)
+      cursor.pushed = plan.pushed
+      if (!cursor.resyncRequired) this.#deps.send('agent:traceHealth', this.#bridge.snapshot())
+      cursor.resyncRequired = true
+      return plan.events.length > 0
+    }
+    if (read.kind === 'delta' && cursor.resyncRequired) {
+      // A resync snapshot is still outstanding. A fully applied delta may deliver new
+      // items, but it must not clear the resync flag or refresh the visible run view.
+      for (const event of plan.events) this.#delivered(cursor, event)
+      cursor.pushed = plan.pushed
+      cursor.after = read.cursor
+      return plan.events.length > 0
+    }
+    if (read.kind === 'delta' && read.run) {
       // A delta carries the latest run metadata and the full item list is `plan.pushed`.
       // Keep the authoritative view current so a late snapshot read does not return the
-      // first frame while the renderer already shows later output. A resync keeps the
-      // previous view until the full snapshot replaces it, because plan.pushed still
-      // contains the stale item for a non-append rewrite.
+      // first frame while the renderer already shows later output.
       const base = cursor.latest ?? ({ ...read.run, items: [] } as ActiveRun)
       // Terminal delivery flips `done` after the final trace and bridge flush (runView ordering).
       cursor.latest = { ...base, ...read.run, items: plan.pushed, done: base.done } as ActiveRun
@@ -384,13 +400,6 @@ export class DaemonRunRuntime {
     for (const event of plan.events) this.#delivered(cursor, event)
     cursor.pushed = plan.pushed
     cursor.after = read.cursor
-    if (plan.resyncRequired) {
-      // One health note per divergence, not one per poll: the renderer answers by
-      // re-reading a snapshot, which clears it.
-      if (!cursor.resyncRequired) this.#deps.send('agent:traceHealth', this.#bridge.snapshot())
-      cursor.resyncRequired = true
-      return plan.events.length > 0
-    }
     cursor.resyncRequired = false
     return plan.events.length > 0
   }
