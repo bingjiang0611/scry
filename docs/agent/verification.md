@@ -184,4 +184,4 @@ npm run install:mac
 发版说明里要写明这个下限，并提醒已执行过 `scry init` 的工作区用独立 CLI 重新 init：
 旧 hook 若仍指向 App 包内的 CLI，会按 skip 退出、不再产生记录。
 
-完成对应验证后，按 [AGENTS.md](../../.agents/AGENTS.md) 执行提交前快审（代码改动跑 `review-kit auto --repo . --mode quick --source agent`，纯文档对照 [本地提交前自查](pr-workflow.md#local-preflight) 核对 diff、引用与边界）。处理发现的问题后，在任务分支只提交本任务改动，按 [PR 工作流](pr-workflow.md) 推送并开 PR，开 PR 后跟进 review-kit 审查评论（最多 3 轮）。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并（2026-12-14 维护者授权），发布与关闭他人 PR 仍须维护者明确要求。
+完成对应验证后，按 [AGENTS.md](../../.agents/AGENTS.md) 执行提交前自审：代码改动先跑本次相关本地检查，再完整跑完 `review-kit auto --repo . --mode quick --source agent`（不得因等待久或工具默认超时提前终止；quick 单次模型调用默认上限 300 秒、standard 约 600 秒，长时改用后台任务等待），纯文档对照 [本地提交前自查](pr-workflow.md#local-preflight) 核对 diff、引用与边界。处理发现的问题并重验通过后，在未合入的任务分支只提交本任务改动，按 [PR 工作流](pr-workflow.md) 推送并开非 Draft PR；开 PR 或推新提交后跟进 review-kit 审查评论（最多 15 分钟、最多 3 轮），处理并在 PR 回填结果。自审通过前和 PR 审查跟进结束（或确认超时）前，不得向用户汇报完成。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并（2026-12-14 维护者授权），发布与关闭他人 PR 仍须维护者明确要求。
