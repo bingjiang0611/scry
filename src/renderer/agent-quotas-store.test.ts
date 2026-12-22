@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { QUOTA_PROVIDER_IDS, type AgentQuota, type QuotaProviderId } from '@shared/agent-quota'
-import { createAgentQuotaStore, parseQuotaSnapshot } from './useAgentQuotas'
+import { createAgentQuotaStore, parseQuotaSnapshot } from './agent-quotas-store'
 
 const quotaFor = (providerId: QuotaProviderId): AgentQuota => ({
   providerId, status: 'available', source: 'test', observedAt: 5,

@@ -122,3 +122,42 @@ export function invalidateRemoteCatalog(connectionId: string): void {
   const retained = snapshot.get(connectionId)
   if (retained) publish(connectionId, { ...retained, stale: true })
 }
+
+export interface RemoteCatalogWatchEnvironment {
+  isHidden: () => boolean
+  addVisibilityListener: (listener: () => void) => void
+  removeVisibilityListener: (listener: () => void) => void
+  subscribeUpdate: (listener: (update: DesktopRemoteUpdate) => void) => (() => void) | undefined
+}
+
+const browserWatchEnvironment = (): RemoteCatalogWatchEnvironment => ({
+  isHidden: () => typeof document !== 'undefined' && document.hidden,
+  addVisibilityListener: listener => document.addEventListener('visibilitychange', listener),
+  removeVisibilityListener: listener => document.removeEventListener('visibilitychange', listener),
+  subscribeUpdate: listener => window.scry.onDesktopRemoteUpdate?.(listener)
+})
+
+// Keep host session activity fresh while the window is visible. Failed reads keep
+// the last snapshot, and hiding marks retained snapshots stale until a fresh read.
+export function watchConnectedRemoteCatalogs(
+  connectionIds: readonly string[],
+  environment: RemoteCatalogWatchEnvironment = browserWatchEnvironment()
+): () => void {
+  const ids = new Set(connectionIds)
+  if (ids.size === 0) return () => {}
+  const unsubscribe = environment.subscribeUpdate((update) => {
+    if (ids.has(update.connectionId)) applyRemoteCatalogUpdate(update)
+  })
+  const refreshVisible = (): void => {
+    for (const id of ids) {
+      if (environment.isHidden()) invalidateRemoteCatalog(id)
+      else void refreshRemoteCatalog(id)
+    }
+  }
+  refreshVisible()
+  environment.addVisibilityListener(refreshVisible)
+  return () => {
+    unsubscribe?.()
+    environment.removeVisibilityListener(refreshVisible)
+  }
+}

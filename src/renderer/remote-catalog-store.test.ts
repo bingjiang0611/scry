@@ -5,7 +5,8 @@ import {
   forgetRemoteCatalog,
   getRemoteCatalogEntry,
   invalidateRemoteCatalog,
-  refreshRemoteCatalog
+  refreshRemoteCatalog,
+  watchConnectedRemoteCatalogs
 } from './remote-catalog-store'
 
 function catalog(label: string): DesktopRemoteCatalog {
@@ -98,5 +99,37 @@ describe('remote catalog store', () => {
     await pending
 
     expect(getRemoteCatalogEntry(connectionId)).toBeUndefined()
+  })
+
+  it('watches connected catalogs, filters pushed updates, and marks retained history stale when hidden', async () => {
+    const visibilityListeners = new Set<() => void>()
+    let pushListener: ((update: { connectionId: string; catalog?: DesktopRemoteCatalog }) => void) | undefined
+    let unsubscribed = false
+    let hidden = false
+    const environment = {
+      isHidden: () => hidden,
+      addVisibilityListener: (listener: () => void) => { visibilityListeners.add(listener) },
+      removeVisibilityListener: (listener: () => void) => { visibilityListeners.delete(listener) },
+      subscribeUpdate: (listener: (update: { connectionId: string; catalog?: DesktopRemoteCatalog }) => void) => {
+        pushListener = listener
+        return () => { unsubscribed = true }
+      }
+    }
+    catalogRead.mockResolvedValue(catalog('watched'))
+
+    const stop = watchConnectedRemoteCatalogs([connectionId], environment)
+    expect(catalogRead).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(getRemoteCatalogEntry(connectionId)?.catalog).toEqual(catalog('watched')))
+
+    pushListener?.({ connectionId: 'other-host', catalog: catalog('ignored') })
+    expect(getRemoteCatalogEntry('other-host')).toBeUndefined()
+
+    hidden = true
+    for (const listener of visibilityListeners) listener()
+    expect(getRemoteCatalogEntry(connectionId)?.stale).toBe(true)
+
+    stop()
+    expect(unsubscribed).toBe(true)
+    expect(visibilityListeners.size).toBe(0)
   })
 })
