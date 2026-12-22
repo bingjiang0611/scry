@@ -184,4 +184,4 @@ npm run install:mac
 发版说明里要写明这个下限，并提醒已执行过 `scry init` 的工作区用独立 CLI 重新 init：
 旧 hook 若仍指向 App 包内的 CLI，会按 skip 退出、不再产生记录。
 
-完成对应验证后，按 [AGENTS.md](../../.agents/AGENTS.md) 执行提交前快审（代码改动跑 `review-kit auto --repo . --mode quick --source agent`，纯文档对照 [本地提交前自查](pr-workflow.md#local-preflight) 核对 diff、引用与边界）。处理发现的问题后，在任务分支只提交本任务改动，按 [PR 工作流](pr-workflow.md) 推送并开 PR，开 PR 后跟进 review-kit 审查评论（最多 3 轮）。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并（2026-12-14 维护者授权），发布与关闭他人 PR 仍须维护者明确要求。
+完成对应验证后，按 [AGENTS.md 的提交前自审与 PR 审查跟进](../../.agents/AGENTS.md#提交前自审与-pr-审查跟进) 执行提交前自审、PR 审查跟进和最终汇报；纯文档对照 [本地提交前自查](pr-workflow.md#local-preflight) 核对 diff、引用与边界。执行方不自合并、不 approve；核验方核验通过后可直接 squash 合并（2026-12-14 维护者授权），发布与关闭他人 PR 仍须维护者明确要求。
