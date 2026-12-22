@@ -18,7 +18,7 @@ export interface DingTalkError {
 export type DingTalkResult<T> = { ok: true; value: T } | { ok: false; error: DingTalkError }
 
 export type DingTalkStatus =
-  | { state: 'ready'; profile: string; corpName: string; userName: string; userId: string }
+  | { state: 'ready'; profile: string; corpName: string; userName: string; userId: string; agentRead: boolean }
   | { state: 'unauthenticated'; profile: string; message: string }
   | { state: 'profile_missing'; message: string }
   | { state: 'dws_missing'; message: string }
@@ -137,6 +137,7 @@ export interface DingTalkDownloadedAttachment {
 
 export interface DingTalkApi {
   status: () => Promise<DingTalkStatus>
+  setAgentRead: (enabled: boolean) => Promise<DingTalkResult<{ agentRead: boolean }>>
   conversations: (input?: { cursor?: number; limit?: number }) => Promise<DingTalkResult<DingTalkConversationPage>>
   messages: (input: { conversationId: string; kind: 'group' | 'direct'; limit?: number }) => Promise<DingTalkResult<DingTalkMessagePage>>
   image: (input: DingTalkImageRequest) => Promise<DingTalkResult<DingTalkImagePreview>>
@@ -148,6 +149,7 @@ export const DINGTALK_LIMITS = {
   conversations: 100,
   messages: 100,
   quoteMessages: 20,
+  quoteChars: 8000,
   quoteAttachments: 5,
   quoteBytes: 20 * 1024 * 1024,
   quoteImageBytes: 1536 * 1024,

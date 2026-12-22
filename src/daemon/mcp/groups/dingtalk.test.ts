@@ -61,6 +61,32 @@ describe('dingtalk read tool group', () => {
     expect(tools.conversations).toHaveBeenCalledWith({ limit: 100 })
   })
 
+  it('paginates and reports an incomplete scan instead of claiming truncation is false', async () => {
+    const conversations = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true as const,
+        value: {
+          items: [{ id: 'c1', name: '发布群', kind: 'group' as const, preview: '', time: '', unread: 0, mention: false }],
+          nextCursor: 2
+        }
+      })
+      .mockResolvedValue({
+        ok: true as const,
+        value: {
+          items: [{ id: 'c2', name: '发布二群', kind: 'group' as const, preview: '', time: '', unread: 0, mention: false }],
+          nextCursor: null
+        }
+      })
+    const group = createDingTalkGroup('/data', fakeTools({ conversations }))
+    const result = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_search_conversations',
+      args: { query: '发布', limit: 1 }, seq: 1
+    })
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({ total: 2, truncated: true, conversations: [{ id: 'c1' }] })
+    expect(conversations).toHaveBeenNthCalledWith(1, { limit: 100 })
+    expect(conversations).toHaveBeenNthCalledWith(2, { limit: 100, cursor: 2 })
+  })
+
   it('reads messages and downloads attachments through the shared client contract', async () => {
     const tools = fakeTools()
     const group = createDingTalkGroup('/data', tools)

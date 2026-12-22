@@ -83,6 +83,10 @@ describe('dws output normalization', () => {
     expect(page.items[1]).toMatchObject({ senderName: '李四', mine: false, text: '请看附件' })
     expect(page.items[1]!.attachments[0]).toMatchObject({ kind: 'file', name: '方案.pdf', ext: 'PDF', size: 2048, mediaId: 'media-file-1' })
     expect(page.items[2]!.attachments[0]).toMatchObject({ kind: 'image', name: 'a.jpg', mimeType: 'image/jpeg' })
+    const unknown = normalizeMessageList({
+      messages: [{ openMessageId: 'm4', senderName: '甲', createTime: 1766370600000, attachments: [{ type: 'image', name: 'shot.heic', mediaId: 'media-heic' }] }]
+    }, { conversationId: 'cid-1', currentUserId: 'u1', currentUserName: '甲' })
+    expect(unknown.items[0]!.attachments[0]).toMatchObject({ kind: 'image', name: 'shot.heic', mimeType: '' })
   })
 
   it('reads auth status and profile list variants', () => {

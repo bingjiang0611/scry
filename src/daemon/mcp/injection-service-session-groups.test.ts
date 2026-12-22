@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -90,6 +90,29 @@ describe('the injection service registers the session group', () => {
     expect(JSON.stringify(capabilities)).not.toContain('scry_artifact_publish')
     const refused = await callRaw(injection!.url!, injection!.credential, 'scry_artifact_publish')
     expect(refused.error).toBeTruthy()
+  })
+
+  it('only grants dingtalk.read after the user explicitly opts in', async () => {
+    for (const key of ['sess-dingtalk-off', 'sess-dingtalk-on']) {
+      exec('session.create', `create-${key}`, { sessionKey: key, provider: 'codex', profile: null, cwd: '/w' })
+      exec('run.submit', `submit-${key}`, {
+        runId: `run-${key}`, sessionKey: key, provider: 'codex', profile: null, cwd: '/w',
+        claimMode: 'immediate', promptPreview: 'dingtalk'
+      })
+    }
+    const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => ({ sink, subscribeHub: hub }) })
+    services.push(service)
+    try {
+      const off = await service.ensure({ sessionKey: 'sess-dingtalk-off', providerSessionKey: 'psess-dingtalk-off', providerId: 'codex' })
+      const offCapabilities = await call(off!.url!, off!.credential, 'scry_capabilities', {})
+      expect(JSON.stringify(offCapabilities)).not.toContain('scry_dingtalk_')
+      writeFileSync(join(dir, 'dingtalk.json'), JSON.stringify({ agentRead: true }))
+      const on = await service.ensure({ sessionKey: 'sess-dingtalk-on', providerSessionKey: 'psess-dingtalk-on', providerId: 'codex' })
+      const onCapabilities = await call(on!.url!, on!.credential, 'scry_capabilities', {})
+      expect(JSON.stringify(onCapabilities)).toContain('scry_dingtalk_search_conversations')
+    } finally {
+      rmSync(join(dir, 'dingtalk.json'), { force: true })
+    }
   })
 
   it('advertises and dispatches scry_artifact_publish for a managed conversation session', async () => {

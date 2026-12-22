@@ -44,7 +44,12 @@ const COPY = {
   fileDownloading: '正在下载…',
   fileDownloaded: '已下载',
   fileDownloadFailed: '下载失败，点击重试',
-  moreMessages: '还有更多消息，当前只显示最近 50 条。'
+  moreMessages: '还有更多消息，当前只显示最近 50 条。',
+  agentRead: 'Agent 读取',
+  agentReadSaving: '正在保存…',
+  agentReadOnHint: 'Agent 读取已开启：新一轮 Agent 可读取当前钉钉账号的会话和消息；再次点击关闭。',
+  agentReadOffHint: '默认关闭。开启后，新一轮 Agent 可读取当前钉钉账号的会话和消息。',
+  agentReadFailed: '未能保存 Agent 读取开关'
 } as const
 
 function errorText(error: DingTalkError): string {
@@ -175,9 +180,12 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   const [quoting, setQuoting] = useState(false)
   const [quoteNotice, setQuoteNotice] = useState<string | null>(null)
   const [quoteError, setQuoteError] = useState<string | null>(null)
+  const [agentReadSaving, setAgentReadSaving] = useState(false)
+  const [agentReadError, setAgentReadError] = useState<string | null>(null)
   const [imagePreview, setImagePreview] = useState<ImagePreviewState | null>(null)
   const [downloads, setDownloads] = useState<Record<string, AttachmentDownloadState>>({})
   const messageRequest = useRef(0)
+  const quoteRequest = useRef(0)
 
   const loadStatus = useCallback(async (): Promise<void> => {
     if (!api) {
@@ -255,6 +263,8 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   }, [api])
 
   const openConversation = (conversation: DingTalkConversation): void => {
+    quoteRequest.current += 1
+    setQuoting(false)
     setSelectedId(conversation.id)
     setMessages([])
     setMsgState('loading')
@@ -300,29 +310,54 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
 
   const quoteSelected = async (): Promise<void> => {
     if (!api || !selected || selectedMessages.length === 0) return
+    const request = ++quoteRequest.current
+    const conversation = selected
+    const messagesToQuote = selectedMessages
     setQuoting(true)
     setQuoteNotice(null)
     setQuoteError(null)
     try {
       const result = await api.quote({
-        conversationId: selected.id,
-        conversationName: selected.name,
-        messages: selectedMessages.map(({ id, senderName, at, text, attachments }) => ({ id, senderName, at, text, attachments }))
+        conversationId: conversation.id,
+        conversationName: conversation.name,
+        messages: messagesToQuote.map(({ id, senderName, at, text, attachments }) => ({ id, senderName, at, text, attachments }))
       })
+      if (request !== quoteRequest.current) return
       if (!result.ok) {
         setQuoteError(errorText(result.error))
         return
       }
       onQuote(result.value)
-      const count = selectedMessages.length
+      const count = messagesToQuote.length
       setSelectedMessageIds(new Set())
       setQuoteNotice(result.value.failures.length > 0
         ? `已引用 ${count} 条消息。部分附件未下载：${result.value.failures.map((failure) => `${failure.name}（${failure.message}）`).join('；')}`
         : `已引用 ${count} 条消息到输入框。`)
     } catch (error) {
+      if (request !== quoteRequest.current) return
       setQuoteError(error instanceof Error ? error.message : '引用失败')
     } finally {
-      setQuoting(false)
+      if (request === quoteRequest.current) setQuoting(false)
+    }
+  }
+
+  const toggleAgentRead = async (): Promise<void> => {
+    if (!api || status?.state !== 'ready' || agentReadSaving) return
+    setAgentReadSaving(true)
+    setAgentReadError(null)
+    try {
+      const result = await api.setAgentRead(!status.agentRead)
+      if (!result.ok) {
+        setAgentReadError(errorText(result.error))
+        return
+      }
+      setStatus((current) => current?.state === 'ready'
+        ? { ...current, agentRead: result.value.agentRead }
+        : current)
+    } catch (error) {
+      setAgentReadError(error instanceof Error ? error.message : COPY.agentReadFailed)
+    } finally {
+      setAgentReadSaving(false)
     }
   }
 
@@ -428,6 +463,17 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
           <span className="dingtalk-name">{status.userName || '钉钉'}</span>
           {status.corpName && <span className="dingtalk-corp">{status.corpName}</span>}
         </div>
+        <Button
+          variant="quiet"
+          size="sm"
+          className="dingtalk-agent-read"
+          aria-pressed={status.agentRead}
+          disabled={agentReadSaving}
+          title={status.agentRead ? COPY.agentReadOnHint : COPY.agentReadOffHint}
+          onClick={() => void toggleAgentRead()}
+        >
+          {agentReadSaving ? COPY.agentReadSaving : COPY.agentRead}
+        </Button>
         <IconButton
           label={COPY.refreshConversations}
           size="sm"
@@ -437,6 +483,9 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
           <Icon name="refresh" />
         </IconButton>
       </header>
+      {agentReadError && (
+        <Notice tone="bad" size="sm" role="alert">{`${COPY.agentReadFailed}：${agentReadError}`}</Notice>
+      )}
       <div className="dingtalk-body" data-narrow={narrow ? 'true' : 'false'}>
         {showList && (
           <aside className="dingtalk-list" aria-label="钉钉会话">

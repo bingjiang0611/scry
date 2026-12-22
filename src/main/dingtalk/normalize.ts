@@ -114,12 +114,13 @@ function extensionOf(name: string): string {
 
 function imageMime(name: string): string {
   switch (extensionOf(name)) {
+    case 'png': return 'image/png'
     case 'jpg':
     case 'jpeg': return 'image/jpeg'
     case 'gif': return 'image/gif'
     case 'webp': return 'image/webp'
     case 'bmp': return 'image/bmp'
-    default: return 'image/png'
+    default: return ''
   }
 }
 

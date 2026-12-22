@@ -114,9 +114,10 @@ describe('preload IPC boundary', () => {
   })
 
   it('exposes only fixed DingTalk business operations on main', async () => {
-    expect(Object.keys(api.dingtalk).sort()).toEqual(['conversations', 'downloadAttachment', 'image', 'messages', 'quote', 'status'])
+    expect(Object.keys(api.dingtalk).sort()).toEqual(['conversations', 'downloadAttachment', 'image', 'messages', 'quote', 'setAgentRead', 'status'])
     const channels: Record<string, string> = {
       status: 'dingtalk:status',
+      setAgentRead: 'dingtalk:setAgentRead',
       conversations: 'dingtalk:conversations',
       messages: 'dingtalk:messages',
       image: 'dingtalk:image',
@@ -126,8 +127,8 @@ describe('preload IPC boundary', () => {
     const namespace = api.dingtalk as unknown as Record<string, (input?: unknown) => Promise<unknown>>
     for (const [method, channel] of Object.entries(channels)) {
       electron.invoke.mockClear()
-      await (method === 'status' ? namespace[method]() : namespace[method]({ fixture: method }))
-      expect(electron.invoke, method).toHaveBeenCalledWith(channel, ...(method === 'status' ? [] : [{ fixture: method }]))
+      await (method === 'status' ? namespace[method]() : namespace[method](method === 'setAgentRead' ? true : { fixture: method }))
+      expect(electron.invoke, method).toHaveBeenCalledWith(channel, ...(method === 'status' ? [] : [method === 'setAgentRead' ? true : { fixture: method }]))
     }
   })
 

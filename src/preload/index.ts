@@ -134,6 +134,7 @@ const sourceControl: SourceControlApi = createSourceControlBridge(ipcRenderer)
 
 const dingtalk: DingTalkApi = {
   status: () => ipcRenderer.invoke('dingtalk:status'),
+  setAgentRead: (enabled) => ipcRenderer.invoke('dingtalk:setAgentRead', enabled),
   conversations: (input) => ipcRenderer.invoke('dingtalk:conversations', input ?? {}),
   messages: (input) => ipcRenderer.invoke('dingtalk:messages', input),
   image: (input) => ipcRenderer.invoke('dingtalk:image', input),

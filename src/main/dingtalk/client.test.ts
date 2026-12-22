@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -63,7 +63,7 @@ describe('DingTalkClient', () => {
       }, calls)
     })
     await expect(client.status()).resolves.toEqual({
-      state: 'ready', profile: 'corp:1', corpName: '阿里巴巴', userName: '鲍炳江', userId: '383448'
+      state: 'ready', profile: 'corp:1', corpName: '阿里巴巴', userName: '鲍炳江', userId: '383448', agentRead: false
     })
     const authCall = calls.find((call) => call.args[0] === 'auth')
     expect(authCall?.channel).toBe('chan-1')
@@ -223,6 +223,55 @@ describe('DingTalkClient', () => {
       conversationName: '群',
       messages: [{ id: 'm1', senderName: '甲', at: '2026-12-22 10:00', text: '', attachments: [null as never] }]
     })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+  })
+
+  it('persists the explicit Agent read opt-in and reports it in status', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1', channel: 'chan-1' })
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      runner: async (options) => options.args[0] === 'auth' ? readyAuth : { ok: true, value: {}, stdout: '' }
+    })
+    await expect(client.status()).resolves.toMatchObject({ state: 'ready', agentRead: false })
+    await expect(client.setAgentRead(true)).resolves.toEqual({ ok: true, value: { agentRead: true } })
+    await expect(client.status()).resolves.toMatchObject({ state: 'ready', agentRead: true })
+    const saved = JSON.parse(await readFile(join(dir, 'dingtalk.json'), 'utf8'))
+    expect(saved).toEqual({ profile: 'corp:1', channel: 'chan-1', agentRead: true })
+    await expect(client.setAgentRead(false)).resolves.toEqual({ ok: true, value: { agentRead: false } })
+    await expect(client.setAgentRead('yes' as never)).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+  })
+
+  it('rejects unsupported image extensions instead of treating them as PNG', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1' })
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      runner: async (options) => options.args[0] === 'auth' ? readyAuth : { ok: true, value: {}, stdout: '' }
+    })
+    await expect(client.image({ conversationId: 'cid-1', messageId: 'm1', mediaId: 'media-1', name: 'shot.heic' }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'invalid_input', message: '当前不支持预览该图片格式' } })
+    const quoted = await client.quote({
+      conversationId: 'cid-1', conversationName: '群',
+      messages: [{
+        id: 'm1', senderName: '甲', at: '2026-12-22 10:00', text: '',
+        attachments: [{ kind: 'image', id: 'img-1', name: 'shot.heic', mimeType: '', mediaId: 'media-1', size: 10 }]
+      }]
+    })
+    expect(quoted.ok && quoted.value.failures).toEqual([{ name: 'shot.heic', message: '当前输入框不支持该图片格式' }])
+  })
+
+  it('rejects quoted text beyond the total character cap', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1' })
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      runner: async (options) => options.args[0] === 'auth' ? readyAuth : { ok: true, value: {}, stdout: '' }
+    })
+    const result = await client.quote({
+      conversationId: 'cid-1', conversationName: '群',
+      messages: [{ id: 'm1', senderName: '甲', at: '2026-12-22 10:00', text: 'x'.repeat(DINGTALK_LIMITS.quoteChars + 1), attachments: [] }]
+    })
+    expect(result).toMatchObject({ ok: false, error: { code: 'too_large' } })
   })
 
   it('prunes expired and oversized media cache entries', async () => {

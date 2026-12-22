@@ -6,6 +6,7 @@ import { DingTalkClient } from '../dingtalk/client'
 export function registerDingTalkHandlers(handleTrusted: TrustedRegistrar, userData: string): void {
   const client = new DingTalkClient({ userData })
   handleTrusted('dingtalk:status', () => client.status())
+  handleTrusted('dingtalk:setAgentRead', (_event, enabled: boolean) => client.setAgentRead(enabled))
   handleTrusted('dingtalk:conversations', (_event, input?: { cursor?: number; limit?: number }) => client.conversations(input ?? {}))
   handleTrusted('dingtalk:messages', (_event, input: { conversationId: string; kind: 'group' | 'direct'; limit?: number }) => client.messages(input))
   handleTrusted('dingtalk:image', (_event, input: DingTalkImageRequest) => client.image(input))

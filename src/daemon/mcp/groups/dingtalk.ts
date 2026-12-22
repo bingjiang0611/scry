@@ -4,6 +4,7 @@ import type { ToolGroup } from '../tool-group'
 import { toolError, toolText } from './tool-result'
 
 export const DINGTALK_GROUP = 'dingtalk.read'
+const SEARCH_MAX_PAGES = 5
 
 export interface DingTalkReadTools {
   conversations: DingTalkClient['conversations']
@@ -37,7 +38,7 @@ export function createDingTalkGroup(userDataDir: string, client: DingTalkReadToo
     tools: [
       {
         name: 'scry_dingtalk_search_conversations',
-        description: 'Search read-only DingTalk conversations visible to the signed-in dws profile. Returns conversation ids, names, kinds, previews and unread counts; use the id with scry_dingtalk_read_messages.',
+        description: 'Search read-only DingTalk conversations visible to the signed-in dws profile (scans up to 500 conversations). Returns conversation ids, names, kinds, previews and unread counts; use the id with scry_dingtalk_read_messages.',
         inputSchema: {
           type: 'object',
           additionalProperties: false,
@@ -90,17 +91,27 @@ export function createDingTalkGroup(userDataDir: string, client: DingTalkReadToo
         }
         const limit = limitArg(input.limit, 20, 50)
         if (limit === undefined) return toolError('invalid_input', 'limit must be an integer between 1 and 50')
-        const result = await client.conversations({ limit: 100 })
-        if (!result.ok) return fail(result)
         const query = typeof rawQuery === 'string' ? rawQuery.trim().toLowerCase() : ''
-        const matched = query
-          ? result.value.items.filter((conversation) =>
-            conversation.name.toLowerCase().includes(query) || conversation.preview.toLowerCase().includes(query))
-          : result.value.items
+        const matched = []
+        let cursor: number | undefined
+        let complete = false
+        for (let page = 0; page < SEARCH_MAX_PAGES; page += 1) {
+          const result = await client.conversations({ limit: 100, ...(cursor !== undefined ? { cursor } : {}) })
+          if (!result.ok) return fail(result)
+          matched.push(...(query
+            ? result.value.items.filter((conversation) =>
+              conversation.name.toLowerCase().includes(query) || conversation.preview.toLowerCase().includes(query))
+            : result.value.items))
+          if (result.value.nextCursor === null) {
+            complete = true
+            break
+          }
+          cursor = result.value.nextCursor
+        }
         return toolText({
           conversations: matched.slice(0, limit),
           total: matched.length,
-          truncated: matched.length > limit
+          truncated: matched.length > limit || !complete
         })
       }
       if (tool === 'scry_dingtalk_read_messages') {

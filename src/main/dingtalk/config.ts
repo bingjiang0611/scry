@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** Machine-local settings; never committed and never holds DingTalk tokens. */
@@ -6,13 +7,15 @@ export interface DingTalkConfig {
   profile?: string
   channel?: string
   binary?: string
+  /** Explicit opt-in before DingTalk read tools are issued to Agent sessions. */
+  agentRead?: boolean
 }
 
 export function dingTalkConfigPath(userData: string): string {
   return join(userData, 'dingtalk.json')
 }
 
-export async function readDingTalkConfig(userData: string): Promise<DingTalkConfig> {
+async function readRawDingTalkConfig(userData: string): Promise<Record<string, unknown>> {
   let raw: string
   try {
     raw = await readFile(dingTalkConfigPath(userData), 'utf8')
@@ -26,8 +29,11 @@ export async function readDingTalkConfig(userData: string): Promise<DingTalkConf
   } catch {
     throw new Error('dingtalk.json 不是合法的 JSON')
   }
-  if (!parsed || typeof parsed !== 'object') return {}
-  const record = parsed as Record<string, unknown>
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+}
+
+export async function readDingTalkConfig(userData: string): Promise<DingTalkConfig> {
+  const record = await readRawDingTalkConfig(userData)
   const pick = (key: string): string | undefined => {
     const value = record[key]
     return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
@@ -35,6 +41,21 @@ export async function readDingTalkConfig(userData: string): Promise<DingTalkConf
   return {
     ...(pick('profile') ? { profile: pick('profile') } : {}),
     ...(pick('channel') ? { channel: pick('channel') } : {}),
-    ...(pick('binary') ? { binary: pick('binary') } : {})
+    ...(pick('binary') ? { binary: pick('binary') } : {}),
+    ...(record.agentRead === true ? { agentRead: true } : {})
+  }
+}
+
+export async function setDingTalkAgentRead(userData: string, agentRead: boolean): Promise<void> {
+  const record = await readRawDingTalkConfig(userData)
+  const target = dingTalkConfigPath(userData)
+  const temp = `${target}.${process.pid}.${randomUUID()}.tmp`
+  await mkdir(userData, { recursive: true, mode: 0o700 })
+  try {
+    await writeFile(temp, `${JSON.stringify({ ...record, agentRead }, null, 2)}\n`, { mode: 0o600 })
+    await rename(temp, target)
+  } catch (error) {
+    await unlink(temp).catch(() => undefined)
+    throw error
   }
 }

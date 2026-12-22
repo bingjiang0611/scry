@@ -89,6 +89,7 @@ Daemon
 ```ts
 interface DingTalkApi {
   status(): Promise<DingTalkStatus>
+  setAgentRead(enabled: boolean): Promise<DingTalkResult<{ agentRead: boolean }>>
   conversations(input?: { cursor?: number; limit?: number }): Promise<DingTalkResult<DingTalkConversationPage>>
   messages(input: { conversationId: string; kind: 'group' | 'direct'; limit?: number }): Promise<DingTalkResult<DingTalkMessagePage>>
   image(input: DingTalkImageRequest): Promise<DingTalkResult<DingTalkImagePreview>>
@@ -184,7 +185,7 @@ interface DingTalkApi {
 - 由 daemon 进程直接跑一次性命令，不依赖 Scry 窗口是否打开。
 - `scry_dingtalk_read_messages` 只返回附件元数据；需要读取内容时再调 `scry_dingtalk_download_attachment`，返回受限的本地路径和类型，由 Agent 自己的文件/图片工具读取。下载工具限制大小与次数，输出路径固定在 `userData/dingtalk-media/`。
 - 第一版只读。发送/回复单独建写入组，`access: 'write'`，不默认授予，并要求逐次确认。
-- 当前 `createDaemonInjection` 在提供 `userDataDir` 时把 `dingtalk.read` 加入默认工具组；各 Provider 的授予路径与 Pi 的 MCP 路径仍需按 §8 验证。
+- `dingtalk.read` 默认不授予任何 Agent 会话；用户在阿里钉页签显式打开「Agent 读取」开关（写入 `userData/dingtalk.json` 的 `agentRead: true`）后，新一轮 Agent 才会拿到工具组。
 - 接入前需核实各 Provider 的工具组授予方式，以及 Pi 是否同样接入了内置 MCP 端点（见 §8）。
 
 ### 4.7 事件流（后续阶段）
@@ -225,7 +226,7 @@ interface DingTalkApi {
 ## 8. 开放问题
 
 1. **真实登录态字段校准（阻塞 M0/M1 验收）**：本机 `dws auth status` 与 `dws profile list` 已核对，但 `chat +conversation-list` 当前返回 `ENTERPRISE_NOT_AUTHORIZED`（`server_key: im`），旧渠道码返回 `CHANNEL_NOT_AUTHORIZED`。会话/消息字段映射目前只在夹具上验证，需要在可用登录态下用真实 JSON 校准。
-2. **工具组授予**：当前 `createDaemonInjection` 会为默认会话加入 `dingtalk.read`；各 Provider 如何决定 `granted` 工具组列表、Pi 的 MCP 路径是否覆盖，仍需核实。
+2. **工具组授予**：已改为必须由用户在阿里钉页签显式开启「Agent 读取」（`dingtalk.json` 的 `agentRead: true`）；Provider 的创建/更新会话路径与 Pi MCP 路径的真实授予效果仍需在可用登录态下核实。
 3. **事件流并发**：`dws event consume` 与一次性查询命令同时运行是否受 `~/.dws/.data.lock` 影响，需要实测。
 4. **账号范围**：第一版固定一个 profile 是否够用，还是需要界面内切换组织；本稿默认先用单 profile，多 profile 留到后续。
 5. **标签归属**：当前设计沿用现有右侧栏的「每会话独立标签」。如果希望全局一直显示，需要单独定义与现有会话工作区的存储关系。

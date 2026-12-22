@@ -771,6 +771,11 @@
       "why": "读取 dws 登录与 profile 状态"
     },
     {
+      "channel": "dingtalk:setAgentRead",
+      "route": "main",
+      "why": "保存是否允许 Agent 会话读取钉钉的显式开关"
+    },
+    {
       "channel": "dingtalk:conversations",
       "route": "main",
       "why": "通过 dws 只读列出钉钉会话"

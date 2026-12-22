@@ -60,8 +60,8 @@ export async function verifySideChatWorkbenchAfterRestart({ cdp, evaluate, check
     `[...document.querySelectorAll('.sb-sess')].map(row => row.textContent.slice(0, 40))`))}`)
   await clickAt(`[...document.querySelectorAll('.sb-sess')][${parentIndex}]`)
   await wait(`[...document.querySelectorAll('.sb-sess')][${parentIndex}].classList.contains('active') === true`)
-  if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)').getAttribute('aria-pressed') !== 'true'`)) {
-    await clickAt(`document.querySelector('.panel-pill:not(.summary-pill)')`)
+  if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]').getAttribute('aria-pressed') !== 'true'`)) {
+    await clickAt(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]')`)
   }
   await wait(`document.querySelector('${SIDE_CHAT_SURFACE} .surface-tabs [role="tab"]') != null`)
   await idle()

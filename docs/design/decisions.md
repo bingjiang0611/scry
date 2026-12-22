@@ -251,3 +251,7 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 全局 `:where(*)` 的 `corner-shape: superellipse(1.25)` 在总览长列表里代价很高。100 轮会话切换时，Chromium 148 的一帧里 Paint 约 9 ms、PrePaint 约 3.5 ms；把总览子树改为 `round` 后分别降到 0.7 ms 和 0.5 ms。全局规则改为 `corner-shape: var(--corner-shape, superellipse(1.25))`，总览根节点设 `--corner-shape: round`，其余界面不变。用通配后代选择器也能达到同样效果，但会话数据页的布局多约 0.6 ms，所以选了继承变量。
 
 外观：同一 100 轮首屏截图（1800×1710）有 5,800 个像素不同，全部在圆角抗锯齿边缘，单通道最大差 13/255，肉眼无法分辨。验证：`design:audit` 无发现；`design-system`、`radius-system`、`motion` 与 primitives 共 72 项通过（`radius-system.test.ts` 新增总览变量断言）；`ui-contract-check.mjs` 无新选择器、无失效钩子，37 条固定值断言都不涉及圆角；`session-capability-ui-smoke.mjs --overview-only` 通过，并新增轮次标签计算样式 `corner-shape` 必须为 `round` 的断言（在 #387 代码上读到 `superellipse(1.25)`，会失败）。性能证据见 `docs/performance-experiments/20261220-overview-corner-paint.md`。
+
+## 阿里钉页签的 Agent 读取开关与引用提示（2026-12-22）
+
+阿里钉页签头部新增「Agent 读取」开关，默认关闭；开启后在本机 `userData/dingtalk.json` 写入 `agentRead: true`，下一轮 Agent 才会获得 `dingtalk.read` 工具组。样式只使用语义 token：开启态用 `--accent-soft` 底色与 `--accent` 文字。同时修正右侧工作区 toggle 的 smoke 选择器，避免命中新增的额度面板按钮。验证：单测、类型检查与隔离 test 实例截图（页签、会话消息、开启开关与引用到输入框）；真实登录态未验证。

@@ -229,9 +229,10 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           onClose={(kind) => dispatchSurface({ type: 'close', kind })}
           onHide={() => surface.onAction({ type: 'hide' })}
           onToggleMaximized={() => surface.onAction({ type: 'toggle-maximized' })}
-          unavailable={{ artifacts: ARTIFACT_COPY.unavailable }}
+          unavailable={{ artifacts: ARTIFACT_COPY.unavailable, dingtalk: '远端会话暂不支持阿里钉，请在本地会话中使用。' }}
           contents={{
             artifacts: <EmptyState size="card" picture="box" title={ARTIFACT_COPY.unavailable} />,
+            dingtalk: <EmptyState size="card" picture="message" title="远端会话暂不支持阿里钉，请在本地会话中使用。" />,
             overview: archiveUnavailable
               ? <EmptyState size="card" picture="overview" title={WORKBENCH_EMPTY_COPY.historyUnavailable} />
               : <OverviewPanel

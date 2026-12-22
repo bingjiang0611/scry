@@ -1,5 +1,6 @@
 import { createHistoryGroup, createHistorySnapshotStore } from './groups/history'
 import { createDingTalkGroup, DINGTALK_GROUP } from './groups/dingtalk'
+import { readDingTalkConfig } from '../../main/dingtalk/config'
 import { conversationAttentionKey } from '../../shared/session-attention'
 import { ARTIFACT_GROUP, createArtifactGroup } from './groups/artifacts'
 import { publishForCaller } from './artifact-publisher'
@@ -179,7 +180,10 @@ export async function startDaemonInjectionService(input: {
         histories.keep(scope.providerSessionKey, scope.history)
       }
       const managed = scope.projectionKeys?.some(key => scope.sessionKey === conversationAttentionKey(key))
-      const defaults = scope.groups ?? ['history.read', ...(await sessionGroups()), ...(userDataDir ? [DINGTALK_GROUP] : [])]
+      const dingTalkEnabled = userDataDir
+        ? await readDingTalkConfig(userDataDir).then(config => config.agentRead === true).catch(() => false)
+        : false
+      const defaults = scope.groups ?? ['history.read', ...(await sessionGroups()), ...(dingTalkEnabled ? [DINGTALK_GROUP] : [])]
       return host.ensure({
         sessionKey: scope.sessionKey,
         providerSessionKey: scope.providerSessionKey,
