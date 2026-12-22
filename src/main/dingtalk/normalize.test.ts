@@ -3,7 +3,8 @@ import {
   normalizeAuthStatus,
   normalizeConversationList,
   normalizeMessageList,
-  normalizeProfileList
+  normalizeProfileList,
+  normalizeSelfOpenDingTalkId
 } from './normalize'
 
 describe('dws output normalization', () => {
@@ -89,6 +90,97 @@ describe('dws output normalization', () => {
     expect(unknown.items[0]!.attachments[0]).toMatchObject({ kind: 'image', name: 'shot.heic', mimeType: '' })
   })
 
+  it('maps dws sender fields and resource-backed image messages', () => {
+    const page = normalizeMessageList({
+      result: {
+        messages: [
+          {
+            openMessageId: 'm1',
+            sender: '喜胖',
+            senderOpenDingTalkId: 'open-me',
+            sendType: 'user',
+            messageType: 'image',
+            createTime: '2026-12-17 15:47:18',
+            content: '[图片消息](mediaId=$iwEc) 注意：如需下载使用dws chat message download-media命令下载',
+            resources: [{
+              resourceId: '@lQDPJyIg',
+              resourceIdType: 'mediaId',
+              resourceType: 'image',
+              url: 'http://example.com/lQDPJyIg_589_1280.jpg?x-oss-expires=1'
+            }]
+          },
+          {
+            openMessageId: 'm2',
+            sender: '森启',
+            senderOpenDingTalkId: 'open-other',
+            messageType: 'text',
+            createTime: '2026-12-17 15:48:00',
+            content: '收到'
+          }
+        ],
+        hasMore: false
+      }
+    }, {
+      conversationId: 'cid-1',
+      currentUserId: '383448',
+      currentUserName: '鲍炳江',
+      currentUserOpenId: 'open-me'
+    })
+    expect(page.items[0]).toMatchObject({ senderName: '喜胖', senderId: 'open-me', mine: true, text: '' })
+    expect(page.items[0]!.attachments[0]).toMatchObject({
+      kind: 'image',
+      name: '图片1.jpg',
+      mimeType: 'image/jpeg',
+      mediaId: '@lQDPJyIg'
+    })
+    expect(page.items[1]).toMatchObject({ senderName: '森启', senderId: 'open-other', mine: false, text: '收到' })
+  })
+
+  it('keeps own-message detection when the open id is unavailable but sender userId is present', () => {
+    const page = normalizeMessageList({
+      messages: [{
+        openMessageId: 'm1',
+        sender: '喜胖',
+        senderOpenDingTalkId: 'open-me',
+        senderUserId: '383448',
+        createTime: '2026-12-17 15:47:18',
+        content: 'hi'
+      }]
+    }, { conversationId: 'cid-1', currentUserId: '383448', currentUserName: '鲍炳江' })
+    expect(page.items[0]).toMatchObject({ senderName: '喜胖', senderId: 'open-me', mine: true })
+  })
+
+  it('maps direct chat resourceRefs image messages without a url', () => {
+    const page = normalizeMessageList({
+      complete: false,
+      count: 1,
+      hasMore: true,
+      messages: [
+        {
+          conversationId: 'cid-direct',
+          createTime: '2026-12-21 18:09:15',
+          messageId: 'msg-direct-1',
+          messageType: 'image',
+          sender: '喜胖',
+          text: '[图片消息](mediaId=$iwEd) 注意：如需下载使用dws chat message download-media命令下载',
+          resourceRefs: [{
+            resourceId: '$iwEd',
+            type: 'mediaId',
+            download: { ready: true, arguments: { 'resource-id': '$iwEd' } }
+          }]
+        }
+      ]
+    }, { conversationId: 'cid-direct' })
+    expect(page.hasMore).toBe(true)
+    expect(page.items[0]).toMatchObject({ senderName: '喜胖', text: '' })
+    expect(page.items[0]!.attachments[0]).toMatchObject({
+      kind: 'image',
+      name: '图片1.png',
+      mimeType: 'image/png',
+      mediaId: '$iwEd'
+    })
+  })
+
   it('reads pagination metadata from nested wrapper payloads', () => {
     const conversations = normalizeConversationList({
       data: { conversations: [{ openConversationId: 'cid-1', title: '发布群' }], nextCursor: 100 }
@@ -110,5 +202,10 @@ describe('dws output normalization', () => {
     expect(normalizeProfileList({ currentProfile: 'corp:1' })).toBe('corp:1')
     expect(normalizeProfileList({ profiles: [{ corpId: 'corp', userId: '1' }] })).toBe('corp:1')
     expect(normalizeProfileList({ profiles: [] })).toBeUndefined()
+    expect(normalizeSelfOpenDingTalkId({
+      result: [{ orgEmployeeModel: { openDingTalkId: 'open-me', userId: '383448' } }],
+      success: true
+    })).toBe('open-me')
+    expect(normalizeSelfOpenDingTalkId({ result: {} })).toBeUndefined()
   })
 })

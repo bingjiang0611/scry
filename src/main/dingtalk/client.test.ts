@@ -232,6 +232,66 @@ describe('DingTalkClient', () => {
     ])
   })
 
+  it('maps dws message senders and image resources through the self open id', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1' })
+    const calls: RunDwsOptions[] = []
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      runner: scriptedRunner((options) => {
+        if (options.args[0] === 'auth') return readyAuth
+        if (options.args[0] === 'contact') {
+          return {
+            ok: true,
+            value: { result: [{ orgEmployeeModel: { openDingTalkId: 'open-me', userId: '383448', orgUserName: '鲍炳江' } }], success: true },
+            stdout: ''
+          }
+        }
+        return {
+          ok: true,
+          value: {
+            result: {
+              messages: [
+                {
+                  openMessageId: 'm1',
+                  sender: '喜胖',
+                  senderOpenDingTalkId: 'open-me',
+                  messageType: 'image',
+                  createTime: '2026-12-17 15:47:18',
+                  content: '[图片消息](mediaId=$iwEc) 注意：如需下载使用dws chat message download-media命令下载',
+                  resources: [{ resourceId: '@lQDPJyIg', resourceType: 'image', resourceIdType: 'mediaId', url: 'http://example.com/lQDP_589_1280.jpg' }]
+                },
+                {
+                  openMessageId: 'm2',
+                  sender: '森启',
+                  senderOpenDingTalkId: 'open-other',
+                  messageType: 'text',
+                  createTime: '2026-12-17 15:48:00',
+                  content: '收到'
+                }
+              ],
+              hasMore: false
+            }
+          },
+          stdout: ''
+        }
+      }, calls)
+    })
+    const page = await client.messages({ conversationId: 'cid-1', kind: 'group', limit: 20 })
+    expect(page.ok).toBe(true)
+    if (!page.ok) return
+    expect(page.value.items[0]).toMatchObject({ senderName: '喜胖', senderId: 'open-me', mine: true, text: '' })
+    expect(page.value.items[0]!.attachments[0]).toMatchObject({
+      kind: 'image', name: '图片1.jpg', mimeType: 'image/jpeg', mediaId: '@lQDPJyIg'
+    })
+    expect(page.value.items[1]).toMatchObject({ senderName: '森启', mine: false, text: '收到' })
+    const selfCall = calls.find((item) => item.args.includes('get-self'))
+    expect(selfCall?.args).toEqual(['contact', 'user', 'get-self', '--format', 'json', '--profile', 'corp:1'])
+    const second = await client.messages({ conversationId: 'cid-1', kind: 'group', limit: 20 })
+    expect(second.ok).toBe(true)
+    expect(calls.filter((item) => item.args.includes('get-self'))).toHaveLength(1)
+  })
+
   it('downloads images into the bounded media cache and reuses the cached file', async () => {
     const dir = await userDataWithConfig({ profile: 'corp:1' })
     const calls: RunDwsOptions[] = []
@@ -241,12 +301,14 @@ describe('DingTalkClient', () => {
       runner: scriptedRunner(async (options) => {
         if (options.args[0] === 'auth') return readyAuth
         const output = options.args[options.args.indexOf('--output') + 1]!
-        await writeFile(output, Buffer.from([1, 2, 3]))
-        return { ok: true, value: {}, stdout: '' }
+        await writeFile(output, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]))
+        return { ok: true, value: undefined, stdout: '[INFO] 下载完成' }
       }, calls)
     })
     const first = await client.image({ conversationId: 'cid-1', messageId: 'm1', mediaId: 'media-1', name: '../../evil.png' })
-    expect(first).toEqual({ ok: true, value: { dataUrl: 'data:image/png;base64,AQID' } })
+    expect(first).toEqual({ ok: true, value: { dataUrl: 'data:image/png;base64,iVBORw0KGgoBAgM=' } })
+    const downloadOption = calls.find((item) => item.args.includes('download-media'))
+    expect(downloadOption?.acceptNonJson).toBe(true)
     const downloadCall = calls.find((item) => item.args.includes('download-media'))
     const output = downloadCall?.args[downloadCall.args.indexOf('--output') + 1]!
     expect(output.startsWith(join(dir, 'dingtalk-media') + '/')).toBe(true)
@@ -429,7 +491,9 @@ describe('DingTalkClient', () => {
         if (options.args[0] === 'auth') return readyAuth
         const output = options.args[options.args.indexOf('--output') + 1]!
         const name = options.args[options.args.indexOf('--resource-id') + 1]
-        await writeFile(output, Buffer.from(name === 'media-1' ? [1, 2, 3] : [4, 5]))
+        await writeFile(output, name === 'media-1'
+          ? Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+          : Buffer.from([4, 5]))
         return { ok: true, value: {}, stdout: '' }
       }, calls)
     })
@@ -465,8 +529,77 @@ describe('DingTalkClient', () => {
     expect(result.value.text).toContain('文件已下载：')
     expect(result.value.text).toContain('未下载：无媒体.txt（缺少可下载的媒体标识）')
     expect(result.value.images).toEqual([
-      { attachmentId: 'img-1', name: 'shot.png', mimeType: 'image/png', dataBase64: 'AQID', size: 3 }
+      { attachmentId: 'img-1', name: 'shot.png', mimeType: 'image/png', dataBase64: 'iVBORw0KGgoBAgM=', size: 11 }
     ])
     expect(result.value.failures).toEqual([{ name: '无媒体.txt', message: '缺少可下载的媒体标识' }])
+  })
+
+  it('keeps quoted mime types supported and drops freshly cached non-image bytes', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1' })
+    const calls: RunDwsOptions[] = []
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      runner: scriptedRunner(async (options) => {
+        if (options.args[0] === 'auth') return readyAuth
+        const output = options.args[options.args.indexOf('--output') + 1]!
+        const resourceId = options.args[options.args.indexOf('--resource-id') + 1]
+        if (resourceId === 'media-bmp') {
+          await writeFile(output, Buffer.from([0x42, 0x4d, 0x00, 0x00]))
+        } else {
+          const imageCalls = calls.filter((item) => item.args.includes('media-bad')).length
+          await writeFile(output, imageCalls > 1
+            ? Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+            : Buffer.from('<html>bad</html>'))
+        }
+        return { ok: true, value: undefined, stdout: '[INFO] download done' }
+      }, calls)
+    })
+    const quote = await client.quote({
+      conversationId: 'cid-1',
+      conversationName: '发布群',
+      messages: [{
+        id: 'm1', senderName: '甲', at: '2026-12-22 10:00', text: '',
+        attachments: [{ kind: 'image', id: 'img-bmp', name: 'shot.png', mimeType: 'image/png', mediaId: 'media-bmp', size: 4 }]
+      }]
+    })
+    expect(quote.ok).toBe(true)
+    if (quote.ok) {
+      expect(quote.value.images).toEqual([])
+      expect(quote.value.failures).toEqual([{ name: 'shot.png', message: '当前输入框不支持该图片格式' }])
+    }
+
+    const first = await client.image({ conversationId: 'cid-1', messageId: 'm1', mediaId: 'media-bad', name: 'bad.png' })
+    expect(first).toMatchObject({ ok: false, error: { code: 'download_failed' } })
+    const second = await client.image({ conversationId: 'cid-1', messageId: 'm1', mediaId: 'media-bad', name: 'bad.png' })
+    expect(second.ok).toBe(true)
+    expect(calls.filter((item) => item.args.includes('media-bad'))).toHaveLength(2)
+  })
+
+  it('serializes dws invocations per profile', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1' })
+    let active = 0
+    let maxActive = 0
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      runner: async (options) => {
+        if (options.args[0] === 'auth') return readyAuth
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        const output = options.args[options.args.indexOf('--output') + 1]!
+        await writeFile(output, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]))
+        active -= 1
+        return { ok: true, value: undefined, stdout: '' }
+      }
+    })
+    await client.status()
+    const [left, right] = await Promise.all([
+      client.image({ conversationId: 'cid-1', messageId: 'm1', mediaId: '--profile', name: 'a.png' }),
+      client.image({ conversationId: 'cid-1', messageId: 'm2', mediaId: 'media-b', name: 'b.png' })
+    ])
+    expect(left.ok && right.ok).toBe(true)
+    expect(maxActive).toBe(1)
   })
 })
