@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -183,5 +183,48 @@ describe('native continuation usage ledger', () => {
     expect(mirrorSessionTranscript).not.toHaveBeenCalled()
     expect(control!.runState.error).toContain('ownership io')
     expect(send).toHaveBeenCalledWith('agent:dataUpdated', { kind: 'turn_recorded', runId: binding.runId })
+  })
+
+  it('keeps the prepared conversation identity when archiving fails', async () => {
+    let control: RunControl | undefined
+    const send = vi.fn()
+    const mirrorSessionTranscript = vi.fn(async () => undefined)
+    const store = {
+      loadOwnership: async () => new Map([['conv-1', {
+        id: 'conv-1', cwd: '/work', revision: 1, turns: [],
+        bindings: [{
+          providerId: 'pi', agentProfileId: 'profile-a', nativeSessionId: 'session-full-id',
+          continuationKey: 'continuation-key'
+        }]
+      }]]),
+      begin: vi.fn(),
+      settle: vi.fn()
+    }
+    const host = createNativeContinuationHost({
+      runs: {
+        register: (_run: unknown, next: RunControl) => { control = next },
+        remove: vi.fn(),
+        notifyChanged: vi.fn()
+      } as never,
+      publishTrace: vi.fn(),
+      conversationStore: () => store as never,
+      nextRunSequence: () => 5,
+      mirrorSessionTranscript,
+      renderer: { send }
+    })
+    const binding = host.start({
+      profileId: 'profile-a', cwd: '/work', sessionId: 'session-full-id', startedAt: Date.now()
+    }, () => undefined)!
+    rmSync(userDataDir, { recursive: true, force: true })
+    writeFileSync(userDataDir, 'not a directory')
+    binding.finish({ status: 'completed' })
+    await control!.settled
+    expect(control!.runState.error).toBeTruthy()
+    expect(control!.runState.conversationId).toBe('conv-1')
+    expect(send).toHaveBeenCalledWith('agent:dataUpdated', { kind: 'conversation_changed', conversationId: 'conv-1' })
+    expect(send).toHaveBeenCalledWith('agent:turnDone', expect.objectContaining({
+      sessionId: 'conv-1', externalSessionId: 'session-full-id'
+    }))
+    await expect.poll(() => mirrorSessionTranscript.mock.calls.length).toBe(1)
   })
 })
