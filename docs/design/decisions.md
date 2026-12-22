@@ -263,3 +263,7 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 侧栏统一两行会话行与安静分组（2026-12-22）
 
 所有会话行（项目视图、动态视图、远端会话）统一为 52px 两行：第一行只显示标题/草稿，第二行以 Provider 品牌标开头，其后依次是 worktree 的 branch 标（本地 `SessionMeta.cwd` 仅在按 `projectCwd` 归组时出现，远端按 `projectCwd !== cwd` 判断）、主机/相对时间或状态。左侧固定 16px gutter 由同一套 `SidebarRunEffects` 标记驱动：需要回复琥珀点、进行中蓝色旋转光球（3.2s linear + 2.8s breathe）、待查看绿色点、已完成灰色勾（480ms ease-out），reduced-motion 停转保留形状；删掉旧 canvas 粒子轨与「后台命令运行中」「等待回答」可见文案、轮数与组计数，可访问状态留在 sr-only 与 `aria-label`。动态视图改安静分组：组头是带 `aria-expanded` 的 30px 折叠按钮（图标 + 规则线 + 箭头），去掉侧栏顶部「动态」标题；hover/选中操作区改为渐变淡出与 140ms 淡入，选中态是平静底色 + 1px 蓝色描边 + 2px 蓝色左轨，不移动行。验证：项目 design audit 无发现、`npm run typecheck` 通过、renderer 相关 444 条单测通过、`session-capability-ui-smoke.mjs --sidebar-activity-only` 通过（统一 52px、Provider/branch 顺序、orb 动效、480ms 灰勾、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理）；真实 App 未单独截全窗口图。
+
+## 额度卡片去掉「剩余」前缀与头部时间（2026-12-22）
+
+Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再加「剩余」前缀；每个 Agent 卡片头部去掉单独的观察时间，来源和观察时间保留在卡片标题的悬停提示里。删除 `.quota-source`，箭头改为 `margin-left: auto` 继续贴右。验证：`QuotaView.test.tsx` 6 项通过、`npm run typecheck`、`npm run design:audit` 无发现、`ui-contract-check.mjs` 无失效钩子；真实 Electron 截图未重拍。
