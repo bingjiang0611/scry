@@ -8,6 +8,7 @@ import { ViewChrome } from './ViewChrome'
 const now = Date.UTC(2026, 11, 12)
 const snapshot = { status: 'available', source: '本机快照', observedAt: now - 60_000 } as const
 const render = (...quotas: AgentQuota[]) => renderToStaticMarkup(<QuotaGroups quotas={quotas} now={now} />)
+const text = (html: string) => html.replace(/<[^>]+>/g, ' ')
 
 describe('Agent 额度', () => {
   it('在分析和机器之间标明当前页', () => {
@@ -52,7 +53,8 @@ describe('Agent 额度', () => {
     )
     expect(html).toContain('AI Ultra')
     expect(html).toContain('9 小时 8 分')
-    expect(html).toContain('剩余 2%')
+    expect(html).toContain('2%')
+    expect(text(html)).not.toContain('剩余')
     expect(html).not.toContain('额度不足')
     expect(html).toMatch(/Qoder.*个人额度.*675.*1,000.*积分.*加量包.*33 积分/)
     expect(html).toContain('未提供')
@@ -76,6 +78,7 @@ describe('Agent 额度', () => {
     expect(html).not.toContain('不可用')
     expect(html).toContain('0%')
     expect(html).toContain('本机快照')
+    expect(text(html)).not.toContain('采样')
   })
 
   it('舍入后不会把少量剩余写成用尽或满额', () => {
