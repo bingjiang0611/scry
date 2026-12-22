@@ -48,6 +48,8 @@ export class PiRpcProcess {
   private processExited = false
   private closed = false
   private catalogResponses = 0
+  private foregroundTurns = 0
+  private foregroundCycle = false
   private catalogTrace?: PerformanceTrace
   private readonly identity: ReturnType<typeof captureProcessIdentity>
   private readonly closeEvent: Promise<void>
@@ -117,8 +119,19 @@ export class PiRpcProcess {
       }
     }
     // Private control frames are consumed before the native recorder and the user log.
-    if (this.observer.observe(message) === 'private') return
-    const foreground = this.listeners.size > 0
+    const starting = message.type === 'agent_start'
+    const foreground = starting
+      ? this.foregroundTurns > 0 && !this.observer.nativeTurnActive
+      : this.foregroundCycle
+    if (starting && foreground) this.foregroundCycle = true
+    const verdict = this.observer.observe(message, foreground)
+    // The foreground turn ends at settle, before pi-run finishes async finalization and detaches
+    // its listener. A nil-cycle native settle must not consume a newer waiting host run.
+    if (foreground && message.type === 'agent_settled') {
+      this.foregroundCycle = false
+      this.foregroundTurns = Math.max(0, this.foregroundTurns - 1)
+    }
+    if (verdict === 'private') return
     for (const listener of this.sessionListeners) {
       if (listener(message, foreground)) return
     }
@@ -128,6 +141,15 @@ export class PiRpcProcess {
   /** Attach the turn's trace and session sinks; a reused process replaces them, not its state. */
   bindObserver(bindings: PiSessionBindings): void {
     this.observer.bind(bindings)
+  }
+
+  beginForegroundTurn(): void {
+    this.foregroundTurns += 1
+  }
+
+  endForegroundTurn(): void {
+    this.foregroundTurns = Math.max(0, this.foregroundTurns - 1)
+    if (this.foregroundTurns === 0) this.foregroundCycle = false
   }
 
   private fail(error: Error): void {
@@ -433,9 +455,16 @@ export class RotomRpcPool {
   }
 
   async invalidate(context: ProviderContext): Promise<void> {
-    // A busy entry belongs to a turn still using that process. Closing it surfaces in
-    // that turn as "Pi RPC 已关闭"; only idle sessions are disposable warm state.
-    const matches = this.entriesFor(context).filter((entry) => !entry.busy)
+    // A busy entry belongs to a turn still using that process. A native continuation or
+    // background-pinned entry is also still in use even though its foreground run settled.
+    // A workspace-wide reset (new conversation, catalog refresh) must keep that work alive;
+    // an explicit session reset still releases the named session so a non-reusable process
+    // is replaced instead of leaving two writers on the same native session.
+    const preserveLiveWork = !context.externalSessionId
+    const matches = this.entriesFor(context).filter((entry) =>
+      !entry.busy &&
+      (!preserveLiveWork || (entry.backgroundTasks === 0 && !entry.value.rpc.observer?.nativeTurnActive))
+    )
     await Promise.all(matches.map((entry) => this.registry.release(entry.key, 'error', entry.generation)))
   }
 
