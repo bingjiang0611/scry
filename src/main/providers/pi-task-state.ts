@@ -322,7 +322,7 @@ export class PiTaskState {
   }
 
   /** Merge a widget or Bridge v1 snapshot. Out-of-order evidence is ignored, never reversed. */
-  applySnapshot(snapshot: AsyncSnapshot, at: number, options: { source?: PiTaskSource; complete?: boolean; bridgeRevision?: number; runId?: string } = {}): PiTaskSnapshot | undefined {
+  applySnapshot(snapshot: AsyncSnapshot, at: number, options: { source?: PiTaskSource; complete?: boolean; bridgeRevision?: number; runId?: string; omissionCutoffAt?: number } = {}): PiTaskSnapshot | undefined {
     if (this.#lost) return undefined
     if (this.#lastSnapshotAt >= 0 && snapshot.generatedAt < this.#lastSnapshotAt) return undefined
     this.#lastSnapshotAt = snapshot.generatedAt
@@ -345,9 +345,14 @@ export class PiTaskState {
       }
       if (!complete) continue
       if (PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) || task.evidence === 'lost') continue
+      // A snapshot read before this task's latest evidence cannot judge its absence.
+      if (task.lastEvidenceAt > (options.omissionCutoffAt ?? snapshot.generatedAt)) continue
+      // Synthetic launch rows have no async identity and can never appear in a Bridge snapshot;
+      // their lifecycle belongs to applyToolResult.
+      if (task.toolCallId !== undefined && task.runId === `tool:${task.toolCallId}`) continue
       task.missingSnapshots += 1
       if (task.missingSnapshots >= 1) {
-        if (task.evidence === 'confirmed') {
+        if (task.evidence === 'confirmed' || task.evidence === 'partial') {
           task.evidence = 'unconfirmed'
           task.revision = this.bump()
         }
@@ -475,10 +480,23 @@ export class PiTaskState {
   applyToolResult(evidence: PiToolEvidence & { runId?: string }, at: number): PiTaskSnapshot | undefined {
     if (this.#lost) return undefined
     const parsed = parseToolEvidence(evidence, at)
-    if (parsed.length === 0) return undefined
+    const provisionalKey = evidence.toolCallId
+      ? this.key(`tool:${evidence.toolCallId}`, `tool:${evidence.toolCallId}`) : undefined
+    if (parsed.length === 0) {
+      // The tool call ended without an async identity or status. Keep the card visible as
+      // unconfirmed, but stop treating it as live work that pins the process forever.
+      const provisional = provisionalKey ? this.#tasks.get(provisionalKey) : undefined
+      if (provisional && provisional.evidence === 'partial') {
+        provisional.evidence = 'unconfirmed'
+        provisional.lastEvidenceAt = at
+        provisional.revision = this.bump()
+        return this.snapshot()
+      }
+      return undefined
+    }
     let changed = false
     for (const row of parsed) {
-      const provisional = evidence.toolCallId ? this.#tasks.get(this.key(`tool:${evidence.toolCallId}`, `tool:${evidence.toolCallId}`)) : undefined
+      const provisional = provisionalKey ? this.#tasks.get(provisionalKey) : undefined
       if (provisional) {
         this.#tasks.delete(this.key(provisional.runId, provisional.attemptId))
         row.observedAt = provisional.observedAt
@@ -651,11 +669,14 @@ export class PiTaskState {
   }
 
   /** Confirmed work that still owes the session a result. Unknown/absent rows are not work. */
-  activeTasks(): PiTaskRecord[] {
-    return this.allTasks().filter((task) =>
-      !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) &&
+  isActive(task: PiTaskRecord): boolean {
+    return !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) &&
       task.state !== 'unknown' &&
-      (task.evidence === 'confirmed' || task.evidence === 'partial'))
+      (task.evidence === 'confirmed' || task.evidence === 'partial')
+  }
+
+  activeTasks(): PiTaskRecord[] {
+    return this.allTasks().filter((task) => this.isActive(task))
   }
 
   pendingDeliveries(): PiDeliveryRecord[] {
