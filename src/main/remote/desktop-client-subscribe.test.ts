@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { setup, ssh, statusSnapshot } from './desktop-client-fixtures'
+import { DesktopDetailSubscription } from './desktop-client-history'
 
 const row = (sessionKey: string, seq: number) => ({
   sessionKey, cwd: '/workspace', provider: 'codex', profile: null, title: sessionKey, ts: seq,
@@ -205,5 +206,39 @@ it('reads an older detail page by cursor and returns the next one', async () => 
   } finally {
     await fixture.client.dispose()
     await rm(fixture.directory, { recursive: true, force: true })
+  }
+})
+
+it('refreshes the watched detail page when a catalog scan discovers a transcript change', async () => {
+  let eventsReplied = false
+  let changed = 0
+  const page = { kind: 'remoteHistory', history: {
+    source: 'trace_archive', status: 'available', historyScope: 'session', hasOlder: false,
+    turns: [{ userText: '后台任务结果', items: [] }]
+  } }
+  const subscription = new DesktopDetailSubscription({
+    hostId: 'host-a',
+    session: { sessionKey: 'native-one', cwd: '/workspace', providerId: 'pi', externalSessionId: 'native-one' },
+    read: async (request) => {
+      if (!request.known) return { subscribe: {
+        hostId: 'host-a', logId: 'log-a', seq: 1, mode: 'snapshot',
+        snapshot: { detail: { turns: [], firstPage: page } }
+      } }
+      if (!eventsReplied) {
+        eventsReplied = true
+        return { subscribe: {
+          hostId: 'host-a', logId: 'log-a', seq: 2, mode: 'events',
+          events: [{ seq: 2, type: 'session.discovered', stream: 'session:native-one', at: 2, sessionKey: 'native-one', payload: {} }]
+        } }
+      }
+      return new Promise(() => {})
+    },
+    changed: () => { changed += 1 }
+  })
+  try {
+    await subscription.open()
+    await expect.poll(() => changed).toBe(1)
+  } finally {
+    subscription.close()
   }
 })

@@ -137,30 +137,15 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
         await previous
         try {
           try {
-          const found = await findConversation(deps.conversationStore(), meta)
-          if (!found) throw new Error('原生续跑找不到所属对话')
-          conversation = found.conversation
-          binding = found.binding
-          runState.conversationId = conversation.id
-          runState.attentionKey = conversationAttentionKey(conversation.id)
-          if (conversation && binding) {
-            const deliverBackground = (work: BackgroundWork): void => {
-              for (const turn of conversation!.turns) {
-                if (turn.origin !== 'dispatch') continue
-                const projected = backgroundWorkForRun(work, turn.runId)
-                if (projected.tasks.length > 0) {
-                  deps.renderer.send('agent:backgroundWork', {
-                    runId: turn.runId,
-                    work: { ...projected, conversationId: conversation!.id }
-                  })
-                }
-              }
-            }
-            const convergeBackground = async (attempt: number): Promise<void> => {
-              const work = await result.backgroundWork?.()
-              if (!work) return
-              deliverBackground(work)
-              if (work.phase === 'waiting' && attempt < 5) setTimeout(() => void convergeBackground(attempt + 1), 1_000).unref?.()
+            // Remote sessions have no local conversation binding. Their history is read
+            // from the trace archive and Pi's native transcript, so archive every native
+            // continuation before deciding whether a conversation turn can be written.
+            const found = await findConversation(deps.conversationStore(), meta)
+            if (found) {
+              conversation = found.conversation
+              binding = found.binding
+              runState.conversationId = conversation.id
+              runState.attentionKey = conversationAttentionKey(conversation.id)
             }
             await archiveTraceTurn({
               agentProfileId: meta.profileId,
@@ -174,35 +159,54 @@ export function createNativeContinuationHost(deps: NativeContinuationDeps): PiNa
               done: true,
               status
             })
-            // Projection may need the just-written archive for externalized text bodies.
-            const refs = await nativeAssistantItemsFromTrace({
-              userData: storageUserDataDir(),
-              conversation: { cwd: conversation.cwd },
-              runId,
-              items: runState.items
-            })
-            await deps.conversationStore().begin(conversation.id, {
-              expectedRevision: conversation.revision,
-              commandId: `native:${runId}`,
-              runId,
-              target: {
-                providerId: binding.providerId,
-                agentProfileId: binding.agentProfileId,
-                continuationKey: binding.continuationKey
-              },
-              payloadHash: digest(`native\0${runId}`),
-              items: refs,
-              selectedItems: []
-            })
-            conversation = await deps.conversationStore().settle(conversation.id, runId, {
-              status: 'accepted',
-              nativeSessionId,
-              outcome: status === 'completed' ? 'completed' : status,
-              nativeItems: refs
-            }, refs, { sessionId: nativeSessionId })
-            void convergeBackground(0)
-          }
-        } catch (error) {
+            if (conversation && binding) {
+              const deliverBackground = (work: BackgroundWork): void => {
+                for (const turn of conversation!.turns) {
+                  if (turn.origin !== 'dispatch') continue
+                  const projected = backgroundWorkForRun(work, turn.runId)
+                  if (projected.tasks.length > 0) {
+                    deps.renderer.send('agent:backgroundWork', {
+                      runId: turn.runId,
+                      work: { ...projected, conversationId: conversation!.id }
+                    })
+                  }
+                }
+              }
+              const convergeBackground = async (attempt: number): Promise<void> => {
+                const work = await result.backgroundWork?.()
+                if (!work) return
+                deliverBackground(work)
+                if (work.phase === 'waiting' && attempt < 5) setTimeout(() => void convergeBackground(attempt + 1), 1_000).unref?.()
+              }
+              // Projection may need the just-written archive for externalized text bodies.
+              const refs = await nativeAssistantItemsFromTrace({
+                userData: storageUserDataDir(),
+                conversation: { cwd: conversation.cwd },
+                runId,
+                items: runState.items
+              })
+              await deps.conversationStore().begin(conversation.id, {
+                expectedRevision: conversation.revision,
+                commandId: `native:${runId}`,
+                runId,
+                target: {
+                  providerId: binding.providerId,
+                  agentProfileId: binding.agentProfileId,
+                  continuationKey: binding.continuationKey
+                },
+                payloadHash: digest(`native\0${runId}`),
+                items: refs,
+                selectedItems: []
+              })
+              conversation = await deps.conversationStore().settle(conversation.id, runId, {
+                status: 'accepted',
+                nativeSessionId,
+                outcome: status === 'completed' ? 'completed' : status,
+                nativeItems: refs
+              }, refs, { sessionId: nativeSessionId })
+              void convergeBackground(0)
+            }
+          } catch (error) {
           runState.error = String((error as Error).message ?? error)
           runState.errorHint = '原生续跑已结束，但归档或历史写入失败。'
           }
