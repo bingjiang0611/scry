@@ -100,6 +100,21 @@ describe('desktop connections store', () => {
     expect(list).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps the snapshot identity when a polling result is unchanged', async () => {
+    const environment = testEnvironment()
+    const list = vi.fn(async () => [connection('mac2')])
+    const store = createDesktopConnectionsStore({ list, environment })
+    const observed = vi.fn()
+    const unsubscribe = store.subscribe(observed)
+    await vi.waitFor(() => expect(store.getSnapshot().loaded).toBe(true))
+    const before = store.getSnapshot()
+    const published = observed.mock.calls.length
+    await store.refresh()
+    expect(store.getSnapshot()).toBe(before)
+    expect(observed).toHaveBeenCalledTimes(published)
+    unsubscribe()
+  })
+
   it('does not poll an empty host list until a manual refresh finds hosts', async () => {
     const environment = testEnvironment()
     const list = vi.fn<() => Promise<DesktopRemoteConnection[]>>()

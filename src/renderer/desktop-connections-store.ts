@@ -43,6 +43,12 @@ export function createDesktopConnectionsStore(options: DesktopConnectionsStoreOp
       try {
         const connections = await list()
         if (request !== revision) return
+        const unchanged = snapshot.loaded && snapshot.error === null && !snapshot.refreshing &&
+          JSON.stringify(connections) === JSON.stringify(snapshot.connections)
+        if (unchanged) {
+          polling.syncSchedule()
+          return
+        }
         snapshot = { connections, loaded: true, refreshing: false, error: null }
       } catch (error) {
         if (request !== revision) return

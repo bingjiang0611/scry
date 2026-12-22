@@ -1,5 +1,9 @@
 # 性能机会日志
 
+## 桌面连接轮询结果未变时不发布快照（2026-12-22，L1）
+
+`desktop-connections-store` 在 3 秒轮询返回相同主机列表且无刷新/错误状态变化时保留原 snapshot 身份，不再通知订阅者，避免每次轮询触发所有 `useDesktopConnections` 组件重绘；首次加载、可见性刷新和错误恢复仍发布。`desktop-connections-store.test.ts` 新增未变化不发布测试；相关 22 项与 `npm run typecheck` 通过。前台记录复测见[实验记录](performance-experiments/20261222-l3-foreground-recording.md)（记录开启时末值 CPU 约 1.5%、空闲 0 帧，仍只有单短会话）。提交 `9349c0eb3` 后尚未重新打包安装此小改动。
+
 ## Renderer 性能监控改为活动驱动（2026-12-22，L1）
 
 `installRendererPerformanceMonitor` 不再在空闲页面持续请求 rAF；只有 DOM 变更、输入/滚动事件或运行中的 CSS 动画才开启帧采样，无活动 400ms 后停止；长任务观察保持完整窗口。前台真实记录会话观察与局限见[实验记录](performance-experiments/20261222-l3-foreground-recording.md)。新增监控行为测试、`performance-monitor.test.ts` 与 `shared/performance.test.ts` 共 4 项及 `npm run typecheck` 通过；真实前台复测未做，避免测量监控继续把空闲页推高到 120fps。
