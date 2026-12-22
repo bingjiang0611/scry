@@ -60,7 +60,7 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
         <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
       </span>}
       <div className="quota-value">
-        <strong>{percent != null ? copy.remaining(formatPercent(percent)) : units ? copy.remaining(units) : copy.missing}</strong>
+        <strong>{percent != null ? formatPercent(percent) : units || copy.missing}</strong>
         {percent != null && units && <small>{units}</small>}
       </div>
     </div>
@@ -77,14 +77,12 @@ function QuotaGroup({ quota, now, open, onToggle, onHeaderFocus, onHeaderBlur }:
   return <section className="quota-group">
     <h2>
       <Button variant="quiet" aria-expanded={open} onClick={onToggle}
+        title={copy.observed(quota.source, stamp.format(quota.observedAt))}
         onFocus={event => onHeaderFocus(event.currentTarget)}
         onBlur={event => onHeaderBlur(event.currentTarget)}>
         <ProviderGlyph provider={quota.providerId} />
         <strong>{name}</strong>
         {quota.plan && <span className="quota-plan" title={quota.plan}>{quota.plan}</span>}
-        <time className="quota-source" title={copy.observed(quota.source, stamp.format(quota.observedAt))}>
-          {stamp.format(quota.observedAt)}
-        </time>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} />
       </Button>
     </h2>

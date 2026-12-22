@@ -117,7 +117,8 @@ describe('remote sidebar activity evidence', () => {
     const html = renderToStaticMarkup(<RemoteSidebar />)
     expect(html).toContain('Remote work')
     expect(html.includes('class="sb-running sb-sr-only"')).toBe(state === 'connected')
-    expect(html.includes('class="sb-run-orb"')).toBe(state === 'connected')
+    expect(html).not.toContain('sb-row-marker')
+    expect(html).not.toContain('sb-run-orb')
     expect(html).toContain('provider-glyph sb-provider')
   })
 

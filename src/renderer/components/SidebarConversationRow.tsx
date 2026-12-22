@@ -2,7 +2,6 @@ import { memo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'reac
 import type { BackgroundWork } from '@shared/background-work'
 import type { ConversationSummary } from '@shared/conversation-api'
 import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
-import type { ActivityGroup } from '../sidebar-activity'
 import { SIDEBAR_CONVERSATION_COPY as copy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/sidebar-copy'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 import { pointerAnchor, type OverlayAnchor } from '../hooks/useOverlayPosition'
@@ -11,7 +10,6 @@ import { useRunSettled } from '../hooks/useRunSettled'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { ConversationRenameMenu } from './SessionRename'
 import { Icon } from './primitives/Icon'
-import { SidebarRunEffects, type SidebarRowMarkerKind } from './SidebarRunEffects'
 import { ProviderGlyph } from './ProviderGlyph'
 
 export interface ConversationMenuTargetState {
@@ -43,7 +41,6 @@ function conversationStatusText({
 /** Managed conversations reuse the session row shell: the button is the row, actions are its sibling. */
 export const SidebarConversationRow = memo(function SidebarConversationRow({
   conversation,
-  activityGroup,
   active,
   motionKey,
   draftStore,
@@ -56,7 +53,6 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   onRename
 }: {
   conversation: ConversationSummary
-  activityGroup?: ActivityGroup
   active: boolean
   motionKey?: string
   draftStore?: ComposerDraftStore
@@ -100,15 +96,6 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     presentation,
     runLabel: settle.label
   })
-  const waiting = waitingForAnswer || presentation.state === 'waiting'
-  const settling = settle.phase === 'settling' && presentation.state === 'completed'
-  const marker: SidebarRowMarkerKind = deleting || blocked || waiting ? 'attention' : activityGroup ?? (
-    settling
-      ? 'completed'
-      : running || (live && presentation.state === 'running')
-        ? 'working'
-        : unread ? 'updates' : 'none'
-  )
   // 删档会把行从侧栏移除，删除中不允许再改元数据。存档只写元数据，运行中的对话由
   // 宿主先停止本轮运行；受阻或投递结果未知的对话同样可存档。
   const canRename = Boolean(onRename) && !deleting
@@ -128,7 +115,6 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     data-live={live ? 'true' : undefined}
     data-active={active ? 'true' : undefined}
     data-run-state={presentation.state}
-    data-settled={settle.phase === 'settling' ? 'true' : undefined}
   >
     <button
       ref={anchorRef}
@@ -139,7 +125,6 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
       onContextMenu={canRename ? openMenu : undefined}
       onClick={() => onPick?.(conversation)}
     >
-      <SidebarRunEffects kind={marker} done={settle.done} />
       <span className="sb-session-main">
         {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })} />}
         <span className="sb-sesstext" title={conversation.cwd}>{conversation.title}</span>

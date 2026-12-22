@@ -1,12 +1,10 @@
 import { exerciseSidebarActivityContinuation } from './sidebar-activity-ui-continuation.mjs'
 
-// The running mark is one CSS orb in the left gutter: its ::before rotates (3.2s)
+// The running group heading carries one CSS orb: its ::before rotates (3.2s)
 // and ::after breathes (2.8s). Verify real animations without pixel sampling.
-export async function sampleRunMotion({ theme, title, rowSelector, check, read }) {
+export async function sampleRunMotion({ theme, title, check, read }) {
   const result = await read(`(async () => {
-    const button = document.querySelector(${JSON.stringify(rowSelector)});
-    const wrapper = button.closest('.sb-sess-row');
-    const orb = wrapper.querySelector('.sb-row-marker .sb-run-orb');
+    const orb = document.querySelector('.sb-activity-heading[data-activity-group="working"] .sb-activity-heading-icon .sb-run-orb');
     if (!orb) return { orb: false };
     const before = getComputedStyle(orb, '::before');
     const after = getComputedStyle(orb, '::after');
@@ -40,7 +38,7 @@ export async function sampleRunMotion({ theme, title, rowSelector, check, read }
       half
     };
   })()`)
-  check(result.orb, `${title} ${theme} running row has no gutter orb: ${JSON.stringify(result)}`)
+  check(result.orb, `${title} ${theme} running heading has no orb: ${JSON.stringify(result)}`)
   check(result.spin && result.breathe && result.beforeAnimations === 'sb-run-spin' && result.afterAnimations === 'sb-run-breathe',
     `${title} ${theme} orb motion is not the refined 3.2s spin + 2.8s breathe: ${JSON.stringify(result)}`)
   check(result.borderRadius === '50%' && result.accentColor === result.accent, `${title} ${theme} orb left the accent/dot geometry: ${JSON.stringify(result)}`)
@@ -93,8 +91,8 @@ export async function exerciseSidebarActivity(contents, screenshotPrefix) {
       document.querySelector('.sb-proj-head').offsetHeight === 32 &&
       providerFirst(live) && providerFirst(history) &&
       Boolean(meta(live)?.closest('.sb-session-meta')) &&
-      document.querySelector('.sb-sess-row .sb-row-marker') != null;
-  })()`), 'Every sidebar row must use the unified 52px two-line layout with provider-first meta')
+      document.querySelector('.sb-row-marker') == null;
+  })()`), 'Every sidebar row must use the unified 52px two-line layout with provider-first meta and no gutter icon')
   if (screenshotPrefix) require('node:fs').writeFileSync(`${screenshotPrefix}-projects.png`, (await contents.capturePage({ x: 0, y: 0, width: 280, height: 650 })).toPNG())
   const projectTypography = await read(`(() => {
     const style = getComputedStyle(document.querySelector('.sb-sess .sb-sesstext'));
@@ -111,17 +109,14 @@ export async function exerciseSidebarActivity(contents, screenshotPrefix) {
   const titleAnimations = `document.querySelector(${JSON.stringify(row)}).querySelector('.sb-sesstext').getAnimations()`
   check(await read(`${titleAnimations}.length === 0`), 'A working title still carries a text animation')
   const unselectedMotion = await read(`(() => {
-    const button = document.querySelector(${JSON.stringify(row)})
-    const wrapper = button.closest('.sb-sess-row')
-    const orb = wrapper.querySelector('.sb-row-marker .sb-run-orb')
+    const wrapper = document.querySelector(${JSON.stringify(row)}).closest('.sb-sess-row')
+    const orb = document.querySelector('.sb-activity-heading[data-activity-group="working"] .sb-activity-heading-icon .sb-run-orb')
     const spin = orb?.getAnimations({ subtree: true }).find(item => item.animationName === 'sb-run-spin')
-    return { live: wrapper.dataset.live, orb: Boolean(orb), noParticles: !wrapper.querySelector('.sb-run-fx'),
-      infinite: Boolean(spin) && spin.effect.getComputedTiming().endTime === Infinity,
-      gutter: orb ? Math.round(orb.getBoundingClientRect().left - button.getBoundingClientRect().left) : -1 }
+    return { live: wrapper.dataset.live, orb: Boolean(orb), rowMarker: Boolean(wrapper.querySelector('.sb-row-marker')),
+      infinite: Boolean(spin) && spin.effect.getComputedTiming().endTime === Infinity }
   })()`)
-  check(unselectedMotion.live === 'true' && unselectedMotion.orb && unselectedMotion.noParticles && unselectedMotion.infinite,
-    `Unselected running row has no moving gutter orb: ${JSON.stringify(unselectedMotion)}`)
-  check(unselectedMotion.gutter >= 0 && unselectedMotion.gutter <= 16, `Running orb left its left gutter: ${JSON.stringify(unselectedMotion)}`)
+  check(unselectedMotion.live === 'true' && unselectedMotion.orb && !unselectedMotion.rowMarker && unselectedMotion.infinite,
+    `Unselected running row lost its live state or the heading orb: ${JSON.stringify(unselectedMotion)}`)
   check(await read(`Array.from(document.querySelectorAll('[data-activity-group="completed"] .sb-sesstext')).every(title => title.getAnimations().length === 0 && getComputedStyle(title).webkitTextFillColor !== 'rgba(0, 0, 0, 0)')`), 'Completed titles inherited run motion')
   check(await read(`(() => {
     const wrapper = document.querySelector(${JSON.stringify(row)}).closest('.sb-sess-row')
@@ -136,11 +131,10 @@ export async function exerciseSidebarActivity(contents, screenshotPrefix) {
     const wrapper = document.querySelector(${JSON.stringify(row)}).closest('.sb-sess-row')
     const selected = wrapper.querySelector('.sb-sess')
     const shadow = getComputedStyle(selected).boxShadow
-    return wrapper.dataset.active === 'true' && Boolean(wrapper.querySelector('.sb-run-orb')) &&
-      !wrapper.querySelector('.sb-run-fx') &&
+    return wrapper.dataset.active === 'true' && !wrapper.querySelector('.sb-row-marker') &&
       shadow.includes('inset') && !shadow.includes('8px') &&
       getComputedStyle(selected, '::before').backgroundColor !== 'rgba(0, 0, 0, 0)'
-  })()`), 'Selected running row lost its quiet surface, left rail or orb')
+  })()`), 'Selected running row lost its quiet surface, left rail or clean row')
   await wait(`Number(getComputedStyle(document.querySelector(${JSON.stringify(row)}).closest('.sb-sess-row').querySelector('.sb-sess-acts')).opacity) === 1`)
   await read('window.activityFixture.setLongTitle(true)')
   await wait(`document.querySelector(${JSON.stringify(row)}).textContent.includes('/design-loop ios')`)
@@ -156,7 +150,7 @@ export async function exerciseSidebarActivity(contents, screenshotPrefix) {
     await wait(`getComputedStyle(document.querySelector('.sidebar')).backgroundColor === '${theme === 'light' ? 'rgb(247, 247, 245)' : 'rgb(24, 24, 24)'}'`)
     await wait(`document.querySelector('.sidebar').getAnimations({ subtree: true }).every(animation => animation.effect.getComputedTiming().endTime === Infinity)`)
     check(await read(`getComputedStyle(document.querySelector(${JSON.stringify(row)}).querySelector('.sb-sesstext')).webkitTextFillColor !== 'rgba(0, 0, 0, 0)'`), `Long ${theme} running title is not opaque`)
-    await sampleMotion({ theme, title: 'Long', rowSelector: row })
+    await sampleMotion({ theme, title: 'Long' })
     if (screenshotPrefix) require('node:fs').writeFileSync(`${screenshotPrefix}-live-${theme}.png`, (await contents.capturePage({ x: 0, y: 0, width: 280, height: 650 })).toPNG())
   }
   await read(`window.activityFixture.setLongTitle(false); document.documentElement.dataset.theme = 'dark'`)
