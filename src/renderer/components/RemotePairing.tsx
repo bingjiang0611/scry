@@ -2,13 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import type { RemotePairingCode } from '../../shared/remote'
 import { REMOTE_ACCESS_COPY as copy } from '../constants/copy'
-import { projectRemote, confirmArguments, type PendingRow, type RemotePairingViewModel } from '../remote-pairing'
+import { confirmArguments, type PendingRow } from '../remote-pairing'
 import { RemoteHostPanel } from './DesktopRemote'
 import { Icon } from './primitives/Icon'
 import { EmptyState } from './primitives/EmptyState'
 import { ModalCloseButton } from './primitives/ModalCloseButton'
 import { ModalFrame, requestModalClose } from './Modals'
-import { useVisibilityPolling } from '../hooks/useVisibilityPolling'
+import { useRemotePairing } from '../hooks/useRemotePairing'
+import { invalidateRemotePairing, refreshRemotePairing } from '../remote-pairing-store'
 import { Button } from './primitives/Button'
 
 // Draw the scannable scry1: device code as a QR onto a canvas (CSP-safe: no
@@ -38,50 +39,17 @@ function DeviceCodeQR({ code }: { code: string }): JSX.Element {
 // 有不同授权，所以仍是两块界面。
 export function InboundDevices(): JSX.Element {
   const titleId = useId()
-  const [vm, setVm] = useState<RemotePairingViewModel | null>(null)
+  const { view: vm, refreshing, readError } = useRemotePairing()
   const [code, setCode] = useState<RemotePairingCode | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [readError, setReadError] = useState<string | null>(null)
-  const [refreshing, setRefreshing] = useState(true)
-  const revision = useRef(0)
-  const reading = useRef<{ revision: number; promise: Promise<void> } | undefined>(undefined)
-
-  const refresh = useCallback(function readStatus(): Promise<void> {
-    const pending = reading.current
-    if (pending) return pending.revision === revision.current ? pending.promise : pending.promise.then(() => {
-      if (!document.hidden) return readStatus()
-    })
-    const request = ++revision.current
-    const promise = (async () => {
-      try {
-        const status = await window.scry.remoteStatus()
-        if (request !== revision.current) return
-        setVm(projectRemote(status))
-        setReadError(null)
-        setRefreshing(false)
-      } catch (reason) {
-        if (request !== revision.current) return
-        setVm(null)
-        setReadError(String((reason as Error)?.message ?? reason))
-        setRefreshing(false)
-      }
-    })().finally(() => { reading.current = undefined })
-    reading.current = { revision: request, promise }
-    return promise
-  }, [])
-
-  useVisibilityPolling('remote-pairing', refresh, 2000, () => {
-    revision.current += 1
-    setRefreshing(true)
-  })
 
   const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true); setError(null)
-    try { await action(); await refresh() }
+    try { await action(); await refreshRemotePairing() }
     catch (reason) { setError(String((reason as Error)?.message ?? reason)) }
     finally { setBusy(false) }
-  }, [refresh])
+  }, [])
 
   const beginPairing = useCallback(() => run(async () => { setCode(await window.scry.remoteBeginPairing()) }), [run])
   const confirm = useCallback((row: PendingRow) => run(async () => {
@@ -139,7 +107,7 @@ export function InboundDevices(): JSX.Element {
           </article>
         </div>
         {readError && <EmptyState size="card" picture="alert" title={copy.remoteStatusReadFailed} announcement="alert"
-          actions={[{ label: copy.refresh, icon: 'refresh', busy: refreshing, onClick: () => { setRefreshing(true); void refresh() } }]} />}
+          actions={[{ label: copy.refresh, icon: 'refresh', busy: refreshing, onClick: () => { invalidateRemotePairing(); void refreshRemotePairing() } }]} />}
         {error && <p className="remote-pairing__error" role="alert">{error}</p>}
 
         {vm?.kind === 'enabled' && vm.pending.length > 0 && (
