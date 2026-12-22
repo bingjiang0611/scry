@@ -1,4 +1,6 @@
 import { conversationProject } from '@shared/unbound-chat'
+import type { DingTalkQuote } from '@shared/dingtalk'
+import { isSupportedImageMimeType } from '@shared/runtime'
 import { useSessionCollaboration } from './hooks/useSessionCollaboration'
 import type { AppShellProps } from './app-shell-types'
 import { EmptyState } from './components/primitives/EmptyState'
@@ -26,7 +28,7 @@ import { SideChatSurface } from './components/SideChatSurface'
 import { useArtifacts } from './hooks/useArtifacts'
 import { useEventCallback } from './hooks/useEventCallback'
 import { ARTIFACT_COPY } from './constants/artifact-copy'
-import { updateComposerDraft } from './composer-drafts'
+import { clipboardAttachmentToDraft, updateComposerDraft } from './composer-drafts'
 import { focusComposerUnlessFocusMoved } from './composer-focus'
 import { useRightWorkbench } from './hooks/useRightWorkbench'
 import { terminalTurnCount } from './side-chat-scope'
@@ -35,6 +37,7 @@ import { useConversationAttention } from './hooks/useConversationAttention'
 import { SIDE_CHAT_COPY } from './constants/side-chat-copy'
 import { SourceControlPanel } from './components/SourceControlPanel'
 import { AgentsSurface } from './components/AgentsSurface'
+import { DingTalkSurface } from './components/DingTalkSurface'
 import { PinnedSummaryHost } from './components/PinnedSummary'
 import { useBackgroundNoticeOpening } from './hooks/useBackgroundNoticeOpening'
 import { useRevealTurnInChat } from './hooks/useRevealTurnInChat'
@@ -116,6 +119,34 @@ export function AppShell(props: AppShellProps) {
   const referenceArtifact = (reference: string): void => {
     draftStore.update(drafts => updateComposerDraft(drafts, draftKey, draft => ({
       ...draft, input: draft.input ? `${draft.input}\n${reference}` : reference
+    })).drafts)
+    if (!primaryPaneVisible) handleRightSurfaceAction({ type: 'hide' })
+    focusComposerUnlessFocusMoved(taRef, document.activeElement)
+  }
+  const referenceDingTalkQuote = (quote: DingTalkQuote): void => {
+    const unsupportedImages: string[] = []
+    const attachments = quote.images.flatMap((image) => {
+      if (!isSupportedImageMimeType(image.mimeType)) {
+        unsupportedImages.push(image.name)
+        return []
+      }
+      return [clipboardAttachmentToDraft({
+        kind: 'image',
+        name: image.name,
+        mimeType: image.mimeType,
+        dataBase64: image.dataBase64,
+        size: image.size,
+        ...(image.width !== undefined ? { width: image.width } : {}),
+        ...(image.height !== undefined ? { height: image.height } : {})
+      })]
+    })
+    const quoteText = unsupportedImages.length > 0
+      ? `${quote.text}\n未引用图片：${unsupportedImages.join('、')}（当前输入框不支持该图片格式）`
+      : quote.text
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey, draft => ({
+      ...draft,
+      input: draft.input ? `${draft.input}\n${quoteText}` : quoteText,
+      attachments: attachments.length > 0 ? [...draft.attachments, ...attachments] : draft.attachments
     })).drafts)
     if (!primaryPaneVisible) handleRightSurfaceAction({ type: 'hide' })
     focusComposerUnlessFocusMoved(taRef, document.activeElement)
@@ -240,7 +271,8 @@ export function AppShell(props: AppShellProps) {
                       history={view === 'chat' && chatProps.onLoadOlderTurns ? { hasOlder: chatProps.historyWindow?.hasOlder ?? false,
                         loading: chatProps.historyOlderLoading ?? false, load: chatProps.onLoadOlderTurns } : undefined} />,
                     terminal: <Suspense fallback={<DelayedSkeletonRows loading rows={4} label={TERMINAL_EMPTY_COPY.restoring} />}><TerminalSurface cwd={surface.cwd} scopeId={surface.id} active={current && panelVisible && surface.state.activeId === 'terminal'} /></Suspense>,
-                    agents: current ? <AgentsSurface collaboration={collaboration} turns={displayedTurns} busy={displayedBusy} /> : null
+                    agents: current ? <AgentsSurface collaboration={collaboration} turns={displayedTurns} busy={displayedBusy} /> : null,
+                    dingtalk: current ? <DingTalkSurface onQuote={referenceDingTalkQuote} /> : null
                   }}
                 />
               </div>

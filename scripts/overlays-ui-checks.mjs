@@ -126,7 +126,7 @@ export async function exerciseOverlays(contents) {
 
   await click(css('.sb-new'))
   await wait(`${css('.runtime-composer textarea')} != null`)
-  if (await read(`document.querySelector('.app').classList.contains('right-panel-hidden') || !document.getElementById('right-surface-pane')`)) await click(css('.panel-pill:not(.summary-pill)'))
+  if (await read(`document.querySelector('.app').classList.contains('right-panel-hidden') || !document.getElementById('right-surface-pane')`)) await click(css('.panel-pill:not(.summary-pill)[aria-pressed]'))
   const plus = '[data-session-surface-current="true"] .surface-add-wrap > button'
   // A hidden right pane stays mounted under display:none, so the button exists with a 0x0 box,
   // and the native pill click above is handled asynchronously. Wait for the opened, laid-out

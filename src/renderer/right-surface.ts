@@ -1,6 +1,6 @@
 import { ARTIFACT_COPY } from './constants/artifact-copy'
 
-export const RIGHT_SURFACE_KINDS = ['overview', 'files', 'diff', 'source-control', 'terminal', 'agents', 'artifacts'] as const
+export const RIGHT_SURFACE_KINDS = ['overview', 'files', 'diff', 'source-control', 'terminal', 'agents', 'artifacts', 'dingtalk'] as const
 
 export type RightSurfaceKind = (typeof RIGHT_SURFACE_KINDS)[number]
 
@@ -8,7 +8,7 @@ export interface RightSurfaceDefinition {
   kind: RightSurfaceKind
   label: string
   description: string
-  icon: 'overview' | 'folder' | 'diff' | 'terminal' | 'agents' | 'box'
+  icon: 'overview' | 'folder' | 'diff' | 'terminal' | 'agents' | 'box' | 'message'
 }
 
 export const RIGHT_SURFACE_DEFINITIONS: readonly RightSurfaceDefinition[] = [
@@ -53,6 +53,12 @@ export const RIGHT_SURFACE_DEFINITIONS: readonly RightSurfaceDefinition[] = [
     label: ARTIFACT_COPY.label,
     description: ARTIFACT_COPY.description,
     icon: 'box'
+  },
+  {
+    kind: 'dingtalk',
+    label: '阿里钉',
+    description: '查看钉钉会话与消息，把选中的消息引用到输入框。',
+    icon: 'message'
   }
 ]
 

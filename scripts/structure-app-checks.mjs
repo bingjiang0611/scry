@@ -86,16 +86,16 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
       closeTimes.push({ theme, modal: name, ...await verifyNativeModalExit(cdp, evaluate, selector, trigger) })
     }
 
-    if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)').getAttribute('aria-pressed') !== 'true'`)) {
-      await click('.panel-pill:not(.summary-pill)')
-      await wait(`document.querySelector('.panel-pill:not(.summary-pill)').getAttribute('aria-pressed') === 'true'`)
+    if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]').getAttribute('aria-pressed') !== 'true'`)) {
+      await click('.panel-pill:not(.summary-pill)[aria-pressed]')
+      await wait(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]').getAttribute('aria-pressed') === 'true'`)
       await idle()
     }
-    await click('.panel-pill:not(.summary-pill)')
+    await click('.panel-pill:not(.summary-pill)[aria-pressed]')
     await wait(`document.querySelector('.app.right-panel-hidden') != null && ${panes}.length > 0`)
     check(await evaluate(`document.querySelector('#right-surface-pane[data-pane-leaving]')?.inert === true && getComputedStyle(document.querySelector('#right-surface-pane')).pointerEvents === 'none'`), 'Outgoing pane retained interaction authority')
     check(await evaluate(`(async () => { const widths = []; for (let i = 0; i < 4; i++) { await new Promise(requestAnimationFrame); widths.push(document.getElementById('main-pane').getBoundingClientRect().width); } return widths.every(width => width === widths[0]); })()`), 'F interpolated transcript width')
-    await click('.panel-pill:not(.summary-pill)')
+    await click('.panel-pill:not(.summary-pill)[aria-pressed]')
     await wait(`document.querySelector('.app.right-panel-hidden') == null`)
     await idle()
     await click('#right-surface-pane [data-session-surface-current="true"] [aria-label="最大化右侧工作区"]')
@@ -187,11 +187,11 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
   }
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   try {
-    await click('.panel-pill:not(.summary-pill)')
+    await click('.panel-pill:not(.summary-pill)[aria-pressed]')
     await wait(`${panes}.length > 0`)
     check(await evaluate(`${panes}.every(a => a.effect.getTiming().duration === 150 && a.effect.getKeyframes().every(frame => !frame.transform || frame.transform === 'none'))`), 'Reduced F pane retained spatial animation')
     await idle()
-    await click('.panel-pill:not(.summary-pill)')
+    await click('.panel-pill:not(.summary-pill)[aria-pressed]')
     await idle()
   } finally { await cdp.send('Emulation.setEmulatedMedia', { features: [] }) }
   const sideChat = await exerciseSideChatApp({ cdp, evaluate, capture, check, click, idle, pointFor, wait,

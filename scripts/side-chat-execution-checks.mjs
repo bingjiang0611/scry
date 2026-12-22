@@ -244,8 +244,8 @@ export async function verifySideChatRestart({ cdp, evaluate, check, documentEpoc
   await clickAt(`[...document.querySelectorAll('.sb-sess')][${parentIndex}]`)
   await wait(`[...document.querySelectorAll('.sb-sess')][${parentIndex}].classList.contains('active') === true`)
   await idle()
-  if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)').getAttribute('aria-pressed') !== 'true'`)) {
-    await clickAt(`document.querySelector('.panel-pill:not(.summary-pill)')`)
+  if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]').getAttribute('aria-pressed') !== 'true'`)) {
+    await clickAt(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]')`)
   }
   await wait(`document.querySelector('#right-surface-pane [data-session-surface-current="true"]') != null`)
   await idle()
@@ -265,7 +265,7 @@ export async function verifySideChatRestart({ cdp, evaluate, check, documentEpoc
     const pane = document.querySelector('#right-surface-pane')
     const surface = pane.querySelector('[data-session-surface-current="true"]')
     return {
-      panelPressed: document.querySelector('.panel-pill:not(.summary-pill)')?.getAttribute('aria-pressed') ?? null,
+      panelPressed: document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]')?.getAttribute('aria-pressed') ?? null,
       tabs: [...pane.querySelectorAll('[data-side-chat-tab-id]')].map(node => node.dataset.sideChatTabId),
       selectedTab: surface.querySelector('[data-side-chat-tab-id][aria-selected="true"]')?.dataset.sideChatTabId ?? null,
       childId: surface.querySelector('${CHILD_PANEL} .side-chat-surface')?.dataset.sideChatId ?? null,
