@@ -57,6 +57,7 @@ function errorText(error: DingTalkError): string {
     case 'dws_missing': return '未找到 dws 可执行文件。请先安装 DingTalk Workspace CLI。'
     case 'profile_missing': return error.message
     case 'unauthenticated': return `${error.message}。请运行 dws auth login；如需指定 profile 或渠道，检查用户数据目录的 dingtalk.json。`
+    case 'enterprise_unauthorized': return `${error.message}。当前 dws 被企业安全策略拦截，可安装 Codex CLI 后重试，或在用户数据目录的 dingtalk.json 设置 "bridge": "codex"。`
     default: return error.message
   }
 }

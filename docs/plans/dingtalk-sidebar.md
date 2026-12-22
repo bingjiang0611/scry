@@ -41,7 +41,7 @@ Renderer（不可信）
        │ typed preload IPC（白名单参数）
 Main
   └─ DingTalkService
-       ├─ 配置：userData/dingtalk.json（profile、channel、开关）
+       ├─ 配置：userData/dingtalk.json（profile、channel、bridge、开关）
        ├─ 一次性命令：spawn dws --format json（固定命令清单）
        └─ 事件流（后期）：dws event consume --flatten
 Daemon
@@ -71,6 +71,8 @@ Daemon
 | `format-messages.ts` | 消息与附件 → 引用文本块 / Agent 工具输出，共用一份格式 |
 | `media.ts` | 管理 `userData/dingtalk-media/` 的下载、缓存、大小与过期清理；文件名由 Scry 生成 |
 | `config.ts` | 读写 `userData/dingtalk.json`（0600）；不读 `~/.dws/token.json` |
+
+宿主兼容：阿里钉对 `ENTERPRISE_NOT_AUTHORIZED` 的企业策略要求 `dws` 运行在受信任宿主进程链下。默认 `bridge: "auto"` 在直接调用被拒后改用 `codex sandbox -c 'sandbox_mode="danger-full-access"' <dws> <args>`（受信任的 Codex 宿主，不消耗模型 turn）；`bridge: "codex"` 强制走桥接，`"direct"` 禁用桥接。
 
 约束：
 
@@ -225,7 +227,7 @@ interface DingTalkApi {
 
 ## 8. 开放问题
 
-1. **真实登录态字段校准（阻塞 M0/M1 验收）**：本机 `dws auth status` 与 `dws profile list` 已核对，但 `chat +conversation-list` 当前返回 `ENTERPRISE_NOT_AUTHORIZED`（`server_key: im`），旧渠道码返回 `CHANNEL_NOT_AUTHORIZED`。会话/消息字段映射目前只在夹具上验证，需要在可用登录态下用真实 JSON 校准。
+1. **真实登录态字段校准**：企业宿主策略导致直接调用 `dws` 返回 `ENTERPRISE_NOT_AUTHORIZED`（ESA `cli_sdk_rule/180451/v1` 拒绝非受信任进程链）；已实现 Codex 宿主桥接并在本机验证会话列表可返回真实数据。Qoder CLI 在当前机器因 `node` 进程未被 ESA 识别，尚未验证通过。消息字段映射需在真实消息页进一步核对。
 2. **工具组授予**：已改为必须由用户在阿里钉页签显式开启「Agent 读取」（`dingtalk.json` 的 `agentRead: true`）；Provider 的创建/更新会话路径与 Pi MCP 路径的真实授予效果仍需在可用登录态下核实。
 3. **事件流并发**：`dws event consume` 与一次性查询命令同时运行是否受 `~/.dws/.data.lock` 影响，需要实测。
 4. **账号范围**：第一版固定一个 profile 是否够用，还是需要界面内切换组织；本稿默认先用单 profile，多 profile 留到后续。

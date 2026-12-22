@@ -7,6 +7,8 @@ export interface DingTalkConfig {
   profile?: string
   channel?: string
   binary?: string
+  /** `auto` retries ENTERPRISE_NOT_AUTHORIZED through Codex's trusted host chain; `direct` never bridges. */
+  bridge?: 'auto' | 'codex' | 'direct'
   /** Explicit opt-in before DingTalk read tools are issued to Agent sessions. */
   agentRead?: boolean
 }
@@ -38,10 +40,12 @@ export async function readDingTalkConfig(userData: string): Promise<DingTalkConf
     const value = record[key]
     return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
   }
+  const bridge = record.bridge === 'auto' || record.bridge === 'codex' || record.bridge === 'direct' ? record.bridge : undefined
   return {
     ...(pick('profile') ? { profile: pick('profile') } : {}),
     ...(pick('channel') ? { channel: pick('channel') } : {}),
     ...(pick('binary') ? { binary: pick('binary') } : {}),
+    ...(bridge ? { bridge } : {}),
     ...(record.agentRead === true ? { agentRead: true } : {})
   }
 }

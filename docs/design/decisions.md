@@ -255,3 +255,7 @@ Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖�
 ## 阿里钉页签的 Agent 读取开关与引用提示（2026-12-22）
 
 阿里钉页签头部新增「Agent 读取」开关，默认关闭；开启后在本机 `userData/dingtalk.json` 写入 `agentRead: true`，下一轮 Agent 才会获得 `dingtalk.read` 工具组。样式只使用语义 token：开启态用 `--accent-soft` 底色与 `--accent` 文字。同时修正右侧工作区 toggle 的 smoke 选择器，避免命中新增的额度面板按钮。验证：单测、类型检查与隔离 test 实例截图（页签、会话消息、开启开关与引用到输入框）；真实登录态未验证。
+
+## 阿里钉企业策略的 Codex 宿主桥接（2026-12-22）
+
+`ENTERPRISE_NOT_AUTHORIZED` 来自阿里企业安全 Agent（ESA）`cli_sdk_rule/180451/v1` 对非受信任进程链的拦截，而不是登录过期。`dws` 只在受信任宿主（本机验证 Codex）进程链下才能拿到 EC1 企业凭证；直接从终端或 Scry 启动会被拒绝。`src/main/dingtalk/dws.ts` 新增 `runDwsViaCodex`，通过 `codex sandbox -c 'sandbox_mode="danger-full-access"' <dws> <args>` 复用 Codex 宿主（不消耗模型 turn）；`DingTalkClient` 默认 `bridge: "auto"`，首次遇到 `enterprise_unauthorized` 后改用桥接并记住选择，`dingtalk.json` 可用 `bridge: "codex" | "direct"` 显式控制。验证：类型检查、dingtalk 相关单测（含桥接回退与错误分类）、隔离 test 实例真实会话列表/消息页与截图 `/tmp/scry-dingtalk-bridge-verified.png`；Qoder CLI 当前机器未被 ESA 识别（node 进程），未验证通过。

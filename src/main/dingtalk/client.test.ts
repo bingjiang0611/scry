@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DINGTALK_LIMITS, type DingTalkQuoteRequest } from '../../shared/dingtalk'
 import { DingTalkClient, pruneMediaCache } from './client'
-import type { RunDwsOptions, RunDwsResult } from './dws'
+import type { RunDwsOptions, RunDwsResult, RunDwsViaCodexOptions } from './dws'
+import { classifyDwsError } from './dws'
 
 const tempDirs: string[] = []
 
@@ -76,6 +77,72 @@ describe('DingTalkClient', () => {
       runner: async () => ({ ok: false, error: { code: 'unauthenticated', message: 'ENTERPRISE_NOT_AUTHORIZED' } })
     })
     await expect(unauth.status()).resolves.toMatchObject({ state: 'unauthenticated', profile: 'corp:1' })
+  })
+
+  it('classifies ENTERPRISE_NOT_AUTHORIZED as enterprise_unauthorized', () => {
+    expect(classifyDwsError({
+      error: { server_error_code: 'ENTERPRISE_NOT_AUTHORIZED', message: 'DWS 应用凭证验证未通过' }
+    })).toEqual({ code: 'enterprise_unauthorized', message: 'ENTERPRISE_NOT_AUTHORIZED: DWS 应用凭证验证未通过' })
+  })
+
+  it('bridges through Codex after an enterprise rejection and reuses the bridge', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1', bridge: 'auto' })
+    const directCalls: RunDwsOptions[] = []
+    const codexCalls: RunDwsViaCodexOptions[] = []
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      resolveCodex: async () => '/fake/codex',
+      runner: scriptedRunner((options) => {
+        if (options.args[0] === 'auth') return readyAuth
+        if (options.args[1] === '+conversation-list') {
+          return { ok: false, error: { code: 'enterprise_unauthorized', message: 'ENTERPRISE_NOT_AUTHORIZED: DWS 应用凭证验证未通过' } }
+        }
+        return { ok: false, error: { code: 'command_failed', message: 'unexpected' } }
+      }, directCalls),
+      codexRunner: async (options) => {
+        codexCalls.push(options)
+        return { ok: true, value: { conversations: [{ openConversationId: 'cid-1', title: '发布群' }] }, stdout: '' }
+      }
+    })
+    await expect(client.conversations()).resolves.toMatchObject({ ok: true, value: { items: [{ id: 'cid-1' }] } })
+    await expect(client.conversations()).resolves.toMatchObject({ ok: true })
+    expect(directCalls.filter((call) => call.args[1] === '+conversation-list')).toHaveLength(1)
+    expect(codexCalls).toHaveLength(2)
+    expect(codexCalls[0]).toMatchObject({ binary: '/fake/dws', codexBinary: '/fake/codex' })
+    expect(codexCalls[0]?.args.slice(0, 2)).toEqual(['chat', '+conversation-list'])
+  })
+
+  it('reports enterprise_unauthorized when Codex bridge is unavailable or disabled', async () => {
+    const rejected: RunDwsResult = {
+      ok: false,
+      error: { code: 'enterprise_unauthorized', message: 'ENTERPRISE_NOT_AUTHORIZED: DWS 应用凭证验证未通过' }
+    }
+    const autoDir = await userDataWithConfig({ profile: 'corp:1' })
+    const auto = new DingTalkClient({
+      userData: autoDir,
+      resolveBinary: fakeBinary,
+      resolveCodex: async () => null,
+      runner: async (options) => options.args[0] === 'auth' ? readyAuth : rejected
+    })
+    await expect(auto.conversations()).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'enterprise_unauthorized', message: expect.stringContaining('Codex') }
+    })
+
+    const directDir = await userDataWithConfig({ profile: 'corp:1', bridge: 'direct' })
+    let resolveCodexCalled = false
+    const direct = new DingTalkClient({
+      userData: directDir,
+      resolveBinary: fakeBinary,
+      resolveCodex: async () => {
+        resolveCodexCalled = true
+        return '/fake/codex'
+      },
+      runner: async (options) => options.args[0] === 'auth' ? readyAuth : rejected
+    })
+    await expect(direct.conversations()).resolves.toMatchObject({ ok: false, error: { code: 'enterprise_unauthorized' } })
+    expect(resolveCodexCalled).toBe(false)
   })
 
   it('lists conversations with bounded limits and maps malformed output', async () => {

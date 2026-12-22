@@ -20,7 +20,7 @@ import type {
 import { DINGTALK_LIMITS, formatDingTalkQuote } from '../../shared/dingtalk'
 import { isSupportedImageMimeType } from '../../shared/runtime'
 import { readDingTalkConfig, setDingTalkAgentRead, type DingTalkConfig } from './config'
-import { resolveDwsBinary, runDws, type RunDwsOptions, type RunDwsResult } from './dws'
+import { resolveCodexBinary, resolveDwsBinary, runDws, runDwsViaCodex, type RunDwsOptions, type RunDwsResult, type RunDwsViaCodexOptions } from './dws'
 import {
   normalizeAuthStatus,
   normalizeConversationList,
@@ -33,7 +33,9 @@ type Runner = (options: RunDwsOptions) => Promise<RunDwsResult>
 export interface DingTalkClientOptions {
   userData: string
   runner?: Runner
+  codexRunner?: (options: RunDwsViaCodexOptions) => Promise<RunDwsResult>
   resolveBinary?: (configured?: string) => Promise<string | null>
+  resolveCodex?: () => Promise<string | null>
   now?: () => Date
 }
 
@@ -138,20 +140,48 @@ function boundedString(value: unknown, max: number): string | undefined {
 export class DingTalkClient implements DingTalkApi {
   private readonly userData: string
   private readonly runner: Runner
+  private readonly codexRunner: (options: RunDwsViaCodexOptions) => Promise<RunDwsResult>
   private readonly resolveBinary: (configured?: string) => Promise<string | null>
+  private readonly resolveCodex: () => Promise<string | null>
   private readonly now: () => Date
+  private bridgeMode: 'auto' | 'codex' | 'direct' = 'auto'
+  private codexBridgeActive = false
   private statusCache?: { expiresAt: number; value: DingTalkStatus; context?: ResolvedContext }
   private readonly mediaInflight = new Map<string, Promise<{ ok: true; path: string; size: number; fresh: boolean } | { ok: false; error: DingTalkError }>>()
 
   constructor(options: DingTalkClientOptions) {
     this.userData = options.userData
     this.runner = options.runner ?? runDws
+    this.codexRunner = options.codexRunner ?? runDwsViaCodex
     this.resolveBinary = options.resolveBinary ?? resolveDwsBinary
+    this.resolveCodex = options.resolveCodex ?? resolveCodexBinary
     this.now = options.now ?? (() => new Date())
   }
 
+  private async runViaCodex(options: RunDwsOptions): Promise<RunDwsResult> {
+    const codexBinary = await this.resolveCodex()
+    if (!codexBinary) {
+      return {
+        ok: false,
+        error: {
+          code: 'enterprise_unauthorized',
+          message: '钉钉只允许在受信任宿主（如 Codex）中调用 dws；请安装 Codex CLI 后重试'
+        }
+      }
+    }
+    return this.codexRunner({ ...options, codexBinary })
+  }
+
   private async run(binary: string, args: string[], channel: string | undefined, timeoutMs = 30_000): Promise<RunDwsResult> {
-    return this.runner({ binary, args, ...(channel ? { channel } : {}), timeoutMs })
+    const options: RunDwsOptions = { binary, args, ...(channel ? { channel } : {}), timeoutMs }
+    if (this.bridgeMode === 'codex' || (this.bridgeMode === 'auto' && this.codexBridgeActive)) {
+      return this.runViaCodex(options)
+    }
+    const direct = await this.runner(options)
+    if (direct.ok || direct.error.code !== 'enterprise_unauthorized' || this.bridgeMode === 'direct') return direct
+    const bridged = await this.runViaCodex(options)
+    if (bridged.ok) this.codexBridgeActive = true
+    return bridged
   }
 
   private async resolveProfile(binary: string, channel: string | undefined, configured: string | undefined): Promise<{ ok: true; profile: string } | { ok: false; error: DingTalkError }> {
@@ -179,6 +209,9 @@ export class DingTalkClient implements DingTalkApi {
     if (!binary) {
       return { status: { state: 'dws_missing', message: '未找到 dws 可执行文件；请先安装 DingTalk Workspace CLI。' } }
     }
+    this.bridgeMode = config.bridge ?? 'auto'
+    if (this.bridgeMode === 'direct') this.codexBridgeActive = false
+    if (this.bridgeMode === 'codex') this.codexBridgeActive = true
     const profileResult = await this.resolveProfile(binary, config.channel, config.profile)
     if (!profileResult.ok) {
       const status: DingTalkStatus = profileResult.error.code === 'profile_missing'

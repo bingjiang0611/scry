@@ -3,6 +3,7 @@ export type DingTalkErrorCode =
   | 'dws_missing'
   | 'profile_missing'
   | 'unauthenticated'
+  | 'enterprise_unauthorized'
   | 'timeout'
   | 'command_failed'
   | 'invalid_output'

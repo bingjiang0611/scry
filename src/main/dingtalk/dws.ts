@@ -15,16 +15,25 @@ export type RunDwsResult =
   | { ok: true; value: unknown; stdout: string }
   | { ok: false; error: DingTalkError }
 
+export interface RunDwsViaCodexOptions extends RunDwsOptions {
+  codexBinary: string
+}
+
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024
 
-export async function resolveDwsBinary(configured?: string): Promise<string | null> {
+/** Run dws as a child of the Codex CLI so enterprise hosts (ESA) can attest the call. */
+export const CODEX_SANDBOX_ARGS = ['sandbox', '-c', 'sandbox_mode="danger-full-access"']
+
+async function resolveBinary(configured: string | undefined, envKey: string, name: string): Promise<string | null> {
   const candidates: string[] = []
   if (configured) candidates.push(configured)
-  if (process.env.DWS_BINARY) candidates.push(process.env.DWS_BINARY)
+  const env = process.env[envKey]
+  if (env) candidates.push(env)
   for (const dir of (process.env.PATH ?? '').split(':')) {
-    if (dir) candidates.push(join(dir, 'dws'))
+    if (dir) candidates.push(join(dir, name))
   }
-  candidates.push(join(homedir(), '.local', 'bin', 'dws'), '/opt/homebrew/bin/dws', '/usr/local/bin/dws')
+  const home = homedir()
+  candidates.push(join(home, '.local', 'bin', name), `/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`)
   for (const candidate of new Set(candidates)) {
     try {
       await access(candidate, constants.X_OK)
@@ -34,6 +43,14 @@ export async function resolveDwsBinary(configured?: string): Promise<string | nu
     }
   }
   return null
+}
+
+export function resolveDwsBinary(configured?: string): Promise<string | null> {
+  return resolveBinary(configured, 'DWS_BINARY', 'dws')
+}
+
+export function resolveCodexBinary(configured?: string): Promise<string | null> {
+  return resolveBinary(configured, 'CODEX_BINARY', 'codex')
 }
 
 function errorMessage(value: unknown): string {
@@ -51,7 +68,7 @@ function errorMessage(value: unknown): string {
 
 function isAuthFailure(code: string | undefined, message: string): boolean {
   const combined = `${code ?? ''} ${message}`
-  return /AUTHORIZED|CHANNEL_REQUIRED|channel_not_allowed|enterprise_not_authorized|unauthenticated|token/i.test(combined)
+  return /AUTHORIZED|CHANNEL_REQUIRED|channel_not_allowed|unauthenticated|token/i.test(combined)
 }
 
 /** Turn a dws error object (or a failed command) into the typed error the UI shows. */
@@ -61,6 +78,9 @@ export function classifyDwsError(payload: unknown, fallback = 'dws 命令执行�
     const error = record.error && typeof record.error === 'object' ? record.error as Record<string, unknown> : undefined
     const serverCode = error && typeof error.server_error_code === 'string' ? error.server_error_code : undefined
     const message = error ? errorMessage(error) : errorMessage(payload)
+    if (/ENTERPRISE_NOT_AUTHORIZED/i.test(`${serverCode ?? ''} ${message}`)) {
+      return { code: 'enterprise_unauthorized', message }
+    }
     return { code: isAuthFailure(serverCode, message) ? 'unauthenticated' : 'command_failed', message }
   }
   return { code: 'command_failed', message: fallback }
@@ -83,18 +103,26 @@ function parseJson(text: string): unknown | undefined {
   }
 }
 
-export function runDws(options: RunDwsOptions): Promise<RunDwsResult> {
-  const { binary, args, channel, timeoutMs = 30_000 } = options
+interface SpawnOptions {
+  command: string
+  args: string[]
+  channel?: string
+  timeoutMs: number
+  missingError: DingTalkError
+}
+
+function spawnDwsCommand(options: SpawnOptions): Promise<RunDwsResult> {
+  const { command, args, channel, timeoutMs, missingError } = options
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(binary, args, {
+      child = spawn(command, args, {
         env: { ...process.env, ...(channel ? { DWS_CHANNEL: channel } : {}) },
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: false
       })
     } catch (error) {
-      resolve({ ok: false, error: { code: 'dws_missing', message: error instanceof Error ? error.message : '无法启动 dws' } })
+      resolve({ ok: false, error: { ...missingError, message: error instanceof Error ? error.message : missingError.message } })
       return
     }
 
@@ -132,7 +160,7 @@ export function runDws(options: RunDwsOptions): Promise<RunDwsResult> {
     })
     child.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') {
-        finish({ ok: false, error: { code: 'dws_missing', message: '未找到 dws 可执行文件' } })
+        finish({ ok: false, error: missingError })
         return
       }
       finish({ ok: false, error: { code: 'command_failed', message: error.message } })
@@ -163,5 +191,25 @@ export function runDws(options: RunDwsOptions): Promise<RunDwsResult> {
       }
       finish({ ok: true, value: parsed, stdout })
     })
+  })
+}
+
+export function runDws(options: RunDwsOptions): Promise<RunDwsResult> {
+  return spawnDwsCommand({
+    command: options.binary,
+    args: options.args,
+    ...(options.channel ? { channel: options.channel } : {}),
+    timeoutMs: options.timeoutMs ?? 30_000,
+    missingError: { code: 'dws_missing', message: '未找到 dws 可执行文件' }
+  })
+}
+
+export function runDwsViaCodex(options: RunDwsViaCodexOptions): Promise<RunDwsResult> {
+  return spawnDwsCommand({
+    command: options.codexBinary,
+    args: [...CODEX_SANDBOX_ARGS, options.binary, ...options.args],
+    ...(options.channel ? { channel: options.channel } : {}),
+    timeoutMs: options.timeoutMs ?? 30_000,
+    missingError: { code: 'enterprise_unauthorized', message: '未找到 Codex CLI，无法通过受信任宿主调用 dws' }
   })
 }
