@@ -1,5 +1,9 @@
 # 性能机会日志
 
+## 桌面连接状态无远端主机时停止轮询（2026-12-22，L1）
+
+`desktop-connections-store` 在成功读到空远端主机列表后不再保持 3 秒 `desktopRemote:list` 定时轮询；首次订阅与窗口恢复可见仍读取一次，手动刷新发现主机后自动恢复轮询，读取失败也会保留重试。`desktop-connections-store.test.ts`、`useVisibilityPolling.test.ts` 与 `protocol-v3-retirement.test.ts` 共 21 项及 `npm run typecheck` 通过；尚无 L2/L3 毫秒或真实空闲采样。
+
 ## 工作区项目刷新合并（2026-12-22，L1）
 
 `useWorkspaceState.loadProjects` 在已有 `listProjects` / `catalogHealth` 读取在途时只记一次尾随刷新，不再并发重复调用；排队的新刷新会使旧请求序号失效，避免旧快照覆盖乐观更新。首屏 hydration 仍独立完成。`useWorkspaceState.test.ts` 3 项行为测试与 `npm run typecheck` 通过；只证明重复 IPC 被合并和旧结果被丢弃，尚无 L2/L3 毫秒或真实会话采样。提交见本轮分支。

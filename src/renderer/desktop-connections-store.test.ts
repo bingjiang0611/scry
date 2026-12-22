@@ -88,7 +88,7 @@ describe('desktop connections store', () => {
 
   it('starts polling on the first listener and stops after the last unsubscribes', async () => {
     const environment = testEnvironment()
-    const list = vi.fn(async () => [])
+    const list = vi.fn(async () => [connection('mac2')])
     const store = createDesktopConnectionsStore({ list, environment })
     const unsubscribe = store.subscribe(() => {})
     expect(list).toHaveBeenCalledTimes(1)
@@ -98,5 +98,22 @@ describe('desktop connections store', () => {
     unsubscribe()
     environment.tick()
     expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not poll an empty host list until a manual refresh finds hosts', async () => {
+    const environment = testEnvironment()
+    const list = vi.fn<() => Promise<DesktopRemoteConnection[]>>()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([connection('mac2')])
+    const store = createDesktopConnectionsStore({ list, environment })
+    const unsubscribe = store.subscribe(() => {})
+    expect(list).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(store.getSnapshot().loaded).toBe(true))
+    environment.tick()
+    expect(list).toHaveBeenCalledTimes(1)
+    await store.refresh()
+    environment.tick()
+    expect(list).toHaveBeenCalledTimes(3)
+    unsubscribe()
   })
 })
