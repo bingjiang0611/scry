@@ -23,7 +23,7 @@ export interface PendingRemoteWorktreeSubmit {
 import { remoteQueueKey } from '../remote-prompt-queue'
 import type { SlashCmd } from '@shared/trace'
 import { useDesktopConnections } from '../hooks/useDesktopConnections'
-import { useRemoteCatalogs } from '../hooks/useRemoteCatalogs'
+import { useRemoteCatalog } from '../hooks/useRemoteCatalogs'
 import { type RemoteTraceView } from '../remote-trace'
 import { bridge, desktopProviderKey, historyTurns } from './DesktopRemote'
 import { readRemoteProviderKey } from '../remote-run-controls'
@@ -48,7 +48,7 @@ export function useRemoteChatFoundation({ connectionId, cwd, session, preparedHi
   const connection = connections.find((item) => item.id === connectionId)
   const connected = !connectionRefreshing && !readError && connection?.state === 'connected'
   const host = connection?.label ?? '远程主机'
-  const catalogEntry = useRemoteCatalogs().get(connectionId)
+  const catalogEntry = useRemoteCatalog(connectionId)
   const catalog = catalogEntry?.catalog
   const catalogReady = catalog !== undefined && !catalogEntry?.stale && !catalogEntry?.error
   const [providerSelection, setProviderSelection] = useState(() => {

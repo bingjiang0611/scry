@@ -87,7 +87,8 @@ export async function exerciseSessionCache(contents) {
   await control('resolve-b'); await ready('cache-b')
 
   await control('emit-degraded-health')
-  await wait(`JSON.parse(document.getElementById('cache-state').textContent).recoveryReads > 0`)
+  await wait(`JSON.parse(document.getElementById('cache-state').textContent).healthEvents === 1`)
+  check((await stateOf()).recoveryReads === 0, 'Idle degraded health recovered an unrelated run')
   const beforeCache = await stateOf()
   await control('arm-buffer-on-selection')
   await select('cache-a'); await pending('cache-a')

@@ -24,6 +24,8 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "mcpguard": "tsc -p tsconfig.cli.json && node out/cli/shared/mcpguard/bin.js",
+    "fixtures:list": "node scripts/renderer-fixtures.mjs --list",
+    "fixtures:shot": "node scripts/renderer-fixtures.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "check:staged-file-size": "node scripts/check-staged-file-size.mjs",
     "check:commit-identity": "node scripts/check-commit-identity.mjs",
