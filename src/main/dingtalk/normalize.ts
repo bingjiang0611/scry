@@ -87,15 +87,20 @@ function normalizeShortTime(value: unknown, now: Date): string {
   return sameDay ? `${date.getHours()}:${pad(date.getMinutes())}` : `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-function listFrom(payload: unknown, keys: readonly string[]): unknown[] | null {
-  if (Array.isArray(payload)) return payload
+interface ListEnvelope {
+  items: unknown[]
+  container?: Record<string, unknown>
+}
+
+function listEnvelope(payload: unknown, keys: readonly string[]): ListEnvelope | null {
+  if (Array.isArray(payload)) return { items: payload }
   const record = recordOf(payload)
   if (!record) return null
   for (const key of keys) {
-    if (Array.isArray(record[key])) return record[key] as unknown[]
+    if (Array.isArray(record[key])) return { items: record[key] as unknown[], container: record }
   }
-  const data = recordOf(record.data) ?? recordOf(record.result)
-  if (data) return listFrom(data, keys)
+  const nested = recordOf(record.data) ?? recordOf(record.result)
+  if (nested) return listEnvelope(nested, keys)
   return null
 }
 
@@ -232,8 +237,9 @@ function normalizeMessageAttachments(record: Record<string, unknown>, messageId:
 }
 
 export function normalizeConversationList(payload: unknown, now: Date = new Date()): DingTalkConversationPage {
-  const rawItems = listFrom(payload, ['conversations', 'items', 'list', 'data'])
-  if (!rawItems) throw new InvalidDwsOutput('会话列表缺少数组字段')
+  const envelope = listEnvelope(payload, ['conversations', 'items', 'list', 'data'])
+  if (!envelope) throw new InvalidDwsOutput('会话列表缺少数组字段')
+  const rawItems = envelope.items
   const items: DingTalkConversation[] = []
   for (const raw of rawItems) {
     const record = recordOf(raw)
@@ -253,8 +259,8 @@ export function normalizeConversationList(payload: unknown, now: Date = new Date
     items.push({ id, name, kind, preview, time: normalizeShortTime(timeValue, now), unread: Math.max(0, Math.trunc(unread)), mention })
   }
   if (rawItems.length > 0 && items.length === 0) throw new InvalidDwsOutput('会话列表没有可识别的会话')
-  const record = recordOf(payload)
-  const nextCursorRaw = record ? pick(record, ['nextCursor', 'cursor']) : undefined
+  const container = envelope.container
+  const nextCursorRaw = container ? pick(container, ['nextCursor', 'cursor']) : undefined
   const nextCursor = numberOf(nextCursorRaw)
   return { items, nextCursor: nextCursor !== undefined ? nextCursor : null }
 }
@@ -263,8 +269,9 @@ export function normalizeMessageList(
   payload: unknown,
   input: { conversationId: string; currentUserId?: string; currentUserName?: string }
 ): DingTalkMessagePage {
-  const rawItems = listFrom(payload, ['messages', 'items', 'list', 'data'])
-  if (!rawItems) throw new InvalidDwsOutput('消息列表缺少数组字段')
+  const envelope = listEnvelope(payload, ['messages', 'items', 'list', 'data'])
+  if (!envelope) throw new InvalidDwsOutput('消息列表缺少数组字段')
+  const rawItems = envelope.items
   const items: DingTalkMessage[] = []
   for (const raw of rawItems) {
     const record = recordOf(raw)
@@ -291,8 +298,8 @@ export function normalizeMessageList(
     })
   }
   if (rawItems.length > 0 && items.length === 0) throw new InvalidDwsOutput('消息列表没有可识别的消息')
-  const record = recordOf(payload)
-  const hasMore = record ? booleanOf(pick(record, ['hasMore', 'has_more'])) : false
+  const container = envelope.container
+  const hasMore = container ? booleanOf(pick(container, ['hasMore', 'has_more'])) : false
   return { items, hasMore }
 }
 
@@ -307,7 +314,7 @@ export interface NormalizedAuthStatus {
 export function normalizeAuthStatus(payload: unknown): NormalizedAuthStatus {
   const record = recordOf(payload)
   if (!record) throw new InvalidDwsOutput('auth status 输出不是对象')
-  const authenticated = Boolean(record.authenticated)
+  const authenticated = booleanOf(record.authenticated)
   if (authenticated) {
     return {
       authenticated: true,

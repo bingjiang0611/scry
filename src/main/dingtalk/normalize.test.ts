@@ -89,11 +89,24 @@ describe('dws output normalization', () => {
     expect(unknown.items[0]!.attachments[0]).toMatchObject({ kind: 'image', name: 'shot.heic', mimeType: '' })
   })
 
+  it('reads pagination metadata from nested wrapper payloads', () => {
+    const conversations = normalizeConversationList({
+      data: { conversations: [{ openConversationId: 'cid-1', title: '发布群' }], nextCursor: 100 }
+    })
+    expect(conversations.nextCursor).toBe(100)
+    const messages = normalizeMessageList({
+      result: { messages: [{ openMessageId: 'm1', senderName: '甲', createTime: 1766370600000, text: 'hi' }], hasMore: true }
+    }, { conversationId: 'cid-1' })
+    expect(messages.hasMore).toBe(true)
+  })
+
   it('reads auth status and profile list variants', () => {
     expect(normalizeAuthStatus({ authenticated: true, corp_name: '阿里巴巴', user_name: '鲍炳江', user_id: '383448' }))
       .toEqual({ authenticated: true, corpName: '阿里巴巴', userName: '鲍炳江', userId: '383448' })
     expect(normalizeAuthStatus({ authenticated: false, message: 'token 过期' }))
       .toEqual({ authenticated: false, message: 'token 过期' })
+    expect(normalizeAuthStatus({ authenticated: 'false' })).toMatchObject({ authenticated: false })
+    expect(normalizeAuthStatus({ authenticated: 'true' })).toMatchObject({ authenticated: true })
     expect(normalizeProfileList({ currentProfile: 'corp:1' })).toBe('corp:1')
     expect(normalizeProfileList({ profiles: [{ corpId: 'corp', userId: '1' }] })).toBe('corp:1')
     expect(normalizeProfileList({ profiles: [] })).toBeUndefined()

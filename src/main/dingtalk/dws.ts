@@ -68,7 +68,7 @@ function errorMessage(value: unknown): string {
 
 function isAuthFailure(code: string | undefined, message: string): boolean {
   const combined = `${code ?? ''} ${message}`
-  return /AUTHORIZED|CHANNEL_REQUIRED|channel_not_allowed|unauthenticated|token/i.test(combined)
+  return /AUTHORIZED|CHANNEL_REQUIRED|channel_not_allowed|unauthenticated|unauthorized|invalid_token|token_expired|token_invalid|missing_token/i.test(combined)
 }
 
 /** Turn a dws error object (or a failed command) into the typed error the UI shows. */
@@ -138,21 +138,36 @@ function spawnDwsCommand(options: SpawnOptions): Promise<RunDwsResult> {
       resolve(result)
     }
 
-    const timer = setTimeout(() => {
-      timedOut = true
+    const killWithGrace = (): void => {
       child.kill('SIGTERM')
       const force = setTimeout(() => {
-        if (!settled) child.kill('SIGKILL')
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // Child already exited.
+        }
       }, 2_000)
       force.unref?.()
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      killWithGrace()
     }, timeoutMs)
 
+    let stdoutBytes = 0
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8')
-      if (stdout.length > MAX_STDOUT_BYTES) {
+      if (tooLarge) return
+      stdoutBytes += chunk.length
+      if (stdoutBytes > MAX_STDOUT_BYTES) {
         tooLarge = true
-        child.kill('SIGTERM')
+        stdout = ''
+        child.stdout?.removeAllListeners('data')
+        child.stdout?.resume()
+        killWithGrace()
+        return
       }
+      stdout += chunk.toString('utf8')
     })
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString('utf8')
@@ -166,12 +181,12 @@ function spawnDwsCommand(options: SpawnOptions): Promise<RunDwsResult> {
       finish({ ok: false, error: { code: 'command_failed', message: error.message } })
     })
     child.on('close', (code) => {
-      if (timedOut) {
-        finish({ ok: false, error: { code: 'timeout', message: 'dws 命令超时' } })
-        return
-      }
       if (tooLarge) {
         finish({ ok: false, error: { code: 'invalid_output', message: 'dws 返回内容过大' } })
+        return
+      }
+      if (timedOut) {
+        finish({ ok: false, error: { code: 'timeout', message: 'dws 命令超时' } })
         return
       }
       const parsed = parseJson(stdout)

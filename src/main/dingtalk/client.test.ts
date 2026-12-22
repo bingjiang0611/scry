@@ -83,6 +83,8 @@ describe('DingTalkClient', () => {
     expect(classifyDwsError({
       error: { server_error_code: 'ENTERPRISE_NOT_AUTHORIZED', message: 'DWS 应用凭证验证未通过' }
     })).toEqual({ code: 'enterprise_unauthorized', message: 'ENTERPRISE_NOT_AUTHORIZED: DWS 应用凭证验证未通过' })
+    expect(classifyDwsError({ message: 'max_tokens exceeded' }).code).toBe('command_failed')
+    expect(classifyDwsError({ message: 'invalid_token' }).code).toBe('unauthenticated')
   })
 
   it('bridges through Codex after an enterprise rejection and reuses the bridge', async () => {
