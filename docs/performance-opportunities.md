@@ -2,7 +2,7 @@
 
 ## 默认关闭常驻性能采集并按需复用 trace 图片（2026-12-22，L1）
 
-真实 0.2.253 运行 2 小时写入约 16 万条 `remote.client.request` trace，同时每 5 秒采样全进程资源、每 5 秒运行渲染器 rAF 监控；这些自身采集常驻消耗 CPU/磁盘。现在普通启动默认不写性能日志，只有 `SCRY_PERF_RECORD=1` 或 `SCRY_PERF_LOG=1` 才开启磁盘记录；`SCRY_PERF_RECORD=0` 仍强制关闭。trace 快照重置时若图片数量未变，直接复用已有附件，不重复发起每张图片的 control 查询。提交 `4c00d2e87` 及本采集改动；受影响 72 项单测与 `npm run typecheck` 通过。L2/L3 尚待新构建安装后复测。
+真实 0.2.253 运行 2 小时写入约 16 万条 `remote.client.request` trace，同时每 5 秒采样全进程资源、每 5 秒运行渲染器 rAF 监控；这些自身采集常驻消耗 CPU/磁盘。现在普通启动默认不写性能日志，只有 `SCRY_PERF_RECORD=1` 或 `SCRY_PERF_LOG=1` 才开启磁盘记录；`SCRY_PERF_RECORD=0` 仍强制关闭。trace 快照重置时若图片数量未变，直接复用已有附件，不重复发起每张图片的 control 查询。提交 `4c00d2e87`、`0f0309970`、`c8310f632`；受影响 72 项单测与 `npm run typecheck` 通过。已备份并替换本机 `/Applications/Scry.app` 为开发打包构建（`99996d30bd51`）：前台开启记录的 60 秒样本 Tab 工作集中位 251 MB、GPU/Browser/Tab 平均 CPU 1.0%/1.3%/7.3%，继续日常使用仍不足以做 L3 倍数结论。
 
 ## 本地实时 trace：delta 读取与合并（2026-12-21，L1）
 
