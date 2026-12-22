@@ -208,12 +208,16 @@ export class DingTalkClient implements DingTalkApi {
     binary: string,
     args: string[],
     channel: string | undefined,
+    profile: string,
     timeoutMs = 30_000,
     extra: Pick<RunDwsOptions, 'acceptNonJson'> = {}
   ): Promise<RunDwsResult> {
-    const profileIndex = args.indexOf('--profile')
-    const profile = profileIndex >= 0 ? args[profileIndex + 1] ?? '' : ''
-    return this.serializeProfile(profile, () => this.runNow(binary, args, channel, timeoutMs, extra))
+    const deadline = Date.now() + timeoutMs
+    return this.serializeProfile(profile, () => {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return Promise.resolve({ ok: false, error: { code: 'timeout', message: 'dws 命令排队超时' } })
+      return this.runNow(binary, args, channel, remaining, extra)
+    })
   }
 
   private async runNow(
@@ -236,7 +240,7 @@ export class DingTalkClient implements DingTalkApi {
 
   private async resolveProfile(binary: string, channel: string | undefined, configured: string | undefined): Promise<{ ok: true; profile: string } | { ok: false; error: DingTalkError }> {
     if (configured) return { ok: true, profile: configured }
-    const result = await this.run(binary, ['profile', 'list', '--format', 'json'], channel)
+    const result = await this.run(binary, ['profile', 'list', '--format', 'json'], channel, '')
     if (!result.ok) {
       if (result.error.code === 'dws_missing') return { ok: false, error: result.error }
       return { ok: false, error: { code: 'profile_missing', message: `无法读取 dws profile: ${result.error.message}` } }
@@ -272,7 +276,7 @@ export class DingTalkClient implements DingTalkApi {
       return { status }
     }
     const profile = profileResult.profile
-    const result = await this.run(binary, ['auth', 'status', '--format', 'json', '--profile', profile], config.channel)
+    const result = await this.run(binary, ['auth', 'status', '--format', 'json', '--profile', profile], config.channel, profile)
     if (!result.ok) {
       if (result.error.code === 'unauthenticated') {
         return { status: { state: 'unauthenticated', profile, message: result.error.message } }
@@ -353,7 +357,7 @@ export class DingTalkClient implements DingTalkApi {
       ...(cursor !== undefined ? ['--cursor', String(cursor)] : []),
       '--format', 'json', '--profile', context.profile
     ]
-    const result = await this.run(context.binary, args, context.channel)
+    const result = await this.run(context.binary, args, context.channel, context.profile)
     if (!result.ok) return { ok: false, error: result.error }
     try {
       return { ok: true, value: normalizeConversationList(result.value, this.now()) }
@@ -376,11 +380,9 @@ export class DingTalkClient implements DingTalkApi {
     const args = input.kind === 'group'
       ? ['chat', 'message', 'list', '--group', conversationId, '--time', dingTalkTime(since), '--direction', 'newer', '--limit', String(limit), '--format', 'json', '--profile', context.profile]
       : ['chat', '+chat-messages', '--conversation-id', conversationId, '--limit', String(limit), '--format', 'json', '--profile', context.profile]
-    const [result, currentUserOpenId] = await Promise.all([
-      this.run(context.binary, args, context.channel, 45_000),
-      this.resolveSelfOpenId(context)
-    ])
+    const result = await this.run(context.binary, args, context.channel, context.profile, 45_000)
     if (!result.ok) return { ok: false, error: result.error }
+    const currentUserOpenId = await this.resolveSelfOpenId(context)
     try {
       return {
         ok: true,
@@ -397,28 +399,30 @@ export class DingTalkClient implements DingTalkApi {
   }
 
   private async resolveSelfOpenId(context: ResolvedContext): Promise<string | undefined> {
-    const cached = this.selfOpenIdCache.get(context.profile)
+    const key = `${context.profile}\u0000${context.userId}`
+    const cached = this.selfOpenIdCache.get(key)
     if (cached && cached.expiresAt > Date.now()) return cached.openId
-    const running = this.selfOpenIdInflight.get(context.profile)
+    const running = this.selfOpenIdInflight.get(key)
     if (running) return running
     const task = (async () => {
       const result = await this.run(
         context.binary,
         ['contact', 'user', 'get-self', '--format', 'json', '--profile', context.profile],
         context.channel,
-        15_000
+        context.profile,
+        5_000
       )
       const openId = result.ok ? normalizeSelfOpenDingTalkId(result.value) : undefined
       if (!openId) {
-        this.selfOpenIdCache.set(context.profile, { expiresAt: Date.now() + 60_000 })
+        this.selfOpenIdCache.set(key, { expiresAt: Date.now() + 60_000 })
         return undefined
       }
-      this.selfOpenIdCache.set(context.profile, { openId, expiresAt: Date.now() + 60 * 60 * 1000 })
+      this.selfOpenIdCache.set(key, { openId, expiresAt: Date.now() + 60 * 60 * 1000 })
       return openId
     })().finally(() => {
-      if (this.selfOpenIdInflight.get(context.profile) === task) this.selfOpenIdInflight.delete(context.profile)
+      if (this.selfOpenIdInflight.get(key) === task) this.selfOpenIdInflight.delete(key)
     })
-    this.selfOpenIdInflight.set(context.profile, task)
+    this.selfOpenIdInflight.set(key, task)
     return task
   }
 
@@ -478,7 +482,7 @@ export class DingTalkClient implements DingTalkApi {
         '--output', temp,
         '--format', 'json',
         '--profile', context.profile
-      ], context.channel, 60_000, { acceptNonJson: true })
+      ], context.channel, context.profile, 60_000, { acceptNonJson: true })
       if (!result.ok) {
         return { ok: false, error: { code: 'download_failed', message: `${input.name}: ${result.error.message}` } }
       }
@@ -687,10 +691,11 @@ export class DingTalkClient implements DingTalkApi {
         try {
           const bytes = await readFile(downloaded.path)
           const detected = detectImageMime(bytes)
-          if (detected !== undefined && !isSupportedImageMimeType(detected)) {
+          if (!detected || !isSupportedImageMimeType(detected)) {
+            if (downloaded.fresh) await unlink(downloaded.path).catch(() => undefined)
             totalBytes -= downloaded.size
             imageBytes -= downloaded.size
-            const failure = '当前输入框不支持该图片格式'
+            const failure = detected ? '当前输入框不支持该图片格式' : '下载的内容不是受支持的图片格式'
             failures.push({ name: attachment.name, message: failure })
             notDownloadedByAttachmentId.set(attachment.id, failure)
             continue
@@ -698,7 +703,7 @@ export class DingTalkClient implements DingTalkApi {
           images.push({
             attachmentId: attachment.id,
             name: attachment.name,
-            mimeType: detected ?? mimeType ?? imageMime(downloaded.path),
+            mimeType: detected,
             dataBase64: bytes.toString('base64'),
             size: downloaded.size,
             ...(attachment.width !== undefined ? { width: attachment.width } : {}),

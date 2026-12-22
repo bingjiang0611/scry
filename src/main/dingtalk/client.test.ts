@@ -596,7 +596,7 @@ describe('DingTalkClient', () => {
     })
     await client.status()
     const [left, right] = await Promise.all([
-      client.image({ conversationId: 'cid-1', messageId: 'm1', mediaId: 'media-a', name: 'a.png' }),
+      client.image({ conversationId: 'cid-1', messageId: 'm1', mediaId: '--profile', name: 'a.png' }),
       client.image({ conversationId: 'cid-1', messageId: 'm2', mediaId: 'media-b', name: 'b.png' })
     ])
     expect(left.ok && right.ok).toBe(true)
