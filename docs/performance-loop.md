@@ -41,11 +41,11 @@
 
 ## 日常记录
 
-正常启动默认写入 `<Electron userData>/performance/performance-0.jsonl`，轮转文件保存在同一目录。macOS 默认目录通常是 `~/Library/Application Support/scry/performance`；以实际 userData 为准，不扫描用户会话文件。
+默认按需记录：普通启动不写性能日志；设置 `SCRY_PERF_RECORD=1` 或 `SCRY_PERF_LOG=1` 后才写入 `<Electron userData>/performance/performance-0.jsonl`，轮转文件保存在同一目录。macOS 默认目录通常是 `~/Library/Application Support/scry/performance`；以实际 userData 为准，不扫描用户会话文件。默认关闭可避免常驻 trace 采样、渲染器帧循环和磁盘刷新带来的自身开销。
 
 - 只记录代码定义的操作/阶段、数值、Provider ID、结果状态、时间、构建身份和环境；不记录提示词、路径、附件、工具正文、错误正文、账号或凭据。
 - 没有遥测服务器、自动上传或新特权 IPC。采集异常 fail open，仅固定警告，不阻断 Agent。
-- `SCRY_PERF_RECORD=0` 关闭磁盘记录。`SCRY_PERF_LOG=1` 独立开启原有 stdout 诊断；只关闭磁盘而保留 PERF_LOG 仍会启用监测。
+- `SCRY_PERF_RECORD=1` 开启磁盘记录；`SCRY_PERF_RECORD=0` 强制关闭磁盘记录。`SCRY_PERF_LOG=1` 开启 stdout 诊断并在未显式设置 `SCRY_PERF_RECORD=0` 时同时启用磁盘记录。
 - 内存待写队列上限 256 KiB，另有一批最多同等大小的在途写入；每 5 秒刷新。当前文件 `performance-0.jsonl` 不超过 5 MiB；写满或启动时发现尾部截断，就改名为带单调排序戳的归档 `performance-<UTC>-<随机>.jsonl`，在后台 gzip 成 `.jsonl.gz`（不阻塞写入）。排序戳跨同毫秒轮转、时钟回退及重启保持递增；真实采集时间仍以记录内的 `recordedAt` 为准，不据文件名推断采集时刻（[乱序修复与验证](research/performance-journal-order-diagnosis.md)）。归档总大小上限 64 MiB，超出时先删最旧的。2026-10-16 用本机真实记录实测压缩约 22 倍，按当日记录速度（约 4 MB/小时）估算可保留约 340 小时的使用记录；实际天数随使用量变化，不作承诺。旧版的 `performance-[1-3].jsonl` 在下次启动时迁移为归档；压缩中断留下的 `.gz.partial` 会删除，未压缩的归档会补压缩。`snapshot` 与 `report` 同时读取新旧格式。
 - 已存在的同毫秒旧归档可能有顺序歧义，不能据随机后缀推断原始顺序；排序戳不是精确事件时间。迁移旧版固定文件槽时按 `3 → 2 → 1` 顺序，不用可能相同或回退的 mtime 判定先后。
 - 溢出不阻塞业务，累计 dropped count；正常退出写入 health 记录。进行中的 session、崩溃、磁盘错误和未刷新的最后窗口不等于完整数据。读取崩溃尾行保留问题标记，不能给改善结论；新启动不把 JSON 拼在截断尾行后。

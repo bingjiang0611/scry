@@ -1,5 +1,9 @@
 # 性能机会日志
 
+## 默认关闭常驻性能采集并按需复用 trace 图片（2026-12-22，L1）
+
+真实 0.2.253 运行 2 小时写入约 16 万条 `remote.client.request` trace，同时每 5 秒采样全进程资源、每 5 秒运行渲染器 rAF 监控；这些自身采集常驻消耗 CPU/磁盘。现在普通启动默认不写性能日志，只有 `SCRY_PERF_RECORD=1` 或 `SCRY_PERF_LOG=1` 才开启磁盘记录；`SCRY_PERF_RECORD=0` 仍强制关闭。trace 快照重置时若图片数量未变，直接复用已有附件，不重复发起每张图片的 control 查询。提交 `4c00d2e87` 及本采集改动；受影响 72 项单测与 `npm run typecheck` 通过。L2/L3 尚待新构建安装后复测。
+
 ## 本地实时 trace：delta 读取与合并（2026-12-21，L1）
 
 真实 0.2.253 运行态 15 分钟窗口有 2,904 次远程 bulk 与 5,807 次 control `remote.client.request`（约 75 ms 循环，control 查询 kind 未确认，留作远程路径后续线索）。本地 daemon trace 读取改为首读携带 `delta: {}`、后续携带 `after`，delta 只应用变更项且不重读图片；`DaemonRunRuntime` 把并发 hint 合并为尾随读取，terminal 排在其后。受影响 60 项单测、`npm run typecheck`、`trace.delivery`/`terminal.delivery` L1 计数 ratchet 与隔离 App 端到端（80 块流 + 1 附件共 37 次远程请求）通过。L2/L3 未验证，详见[实验记录](performance-experiments/20261221-live-trace-delta-coalescing.md)。
