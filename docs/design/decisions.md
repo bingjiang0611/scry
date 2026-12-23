@@ -271,3 +271,7 @@ Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再�
 ## 侧栏行去掉状态图标，完成结果先进待查看（2026-12-23）
 
 所有侧栏会话行（项目视图、动态视图、远端）不再渲染左侧 16px gutter 标记，删除 `SidebarRunEffects` 及 `sb-row-marker`/`sb-marker-dot`/`sb-run-done` 样式；状态图标只保留在动态视图的分组标题上（需要回复/待查看/已完成图标与进行中旋转光球）。活动分组规则调整为未读优先：运行结束后的未读结果（包括 `completed`）先进入「待查看」，用户查看清除未读后才进入「已完成」；远端会话同样使用 catalog 的 `unreadSessionKeys`。验证：受影响单测 70 条通过、`npm run typecheck` 通过；隔离 Electron UI 脚本已同步更新。
+
+## 运行中单行胶囊：去掉输入框滚动条，放宽模型名与权限控件留白（2026-12-23）
+
+单行胶囊 textarea 的 1.55 行高加 4px 内边距为 27.25px，超过 24px 高度，Chromium 在输入区右缘画出竖向滚动条，紧挨 Pi 品牌标时像多余的灰色竖条。现将胶囊单行 textarea 设为 28px 高、24px 行高并隐藏溢出；模型名上限从 `min(260px, 38cqi)` 放宽到 `min(360px, 42cqi)`，宽栏里 `tokenswitch / Deepseek-…` 不再截断；`data-compact-permission='true'` 时去掉 `.run-control-select` 为已隐藏 label/chevron 预留的 8/24px 内边距，权限图标与发送键恢复 4px 间距。验证：临时 fixture 深浅主题截图确认无滚动条、模型全名完整、权限与发送间距 4px；`design:audit`、`ui-contract-check.mjs`、design-system/radius-system/motion/primitives 72 项、renderer 1818 项、`typecheck` 通过；真实 App 未单独截图。
