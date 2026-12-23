@@ -114,11 +114,19 @@ describe('preload IPC boundary', () => {
   })
 
   it('exposes only fixed DingTalk business operations on main', async () => {
-    expect(Object.keys(api.dingtalk).sort()).toEqual(['conversations', 'downloadAttachment', 'image', 'messages', 'quote', 'setAgentRead', 'status'])
+    expect(Object.keys(api.dingtalk).sort()).toEqual([
+      'conversations', 'downloadAttachment', 'image', 'mentions', 'messages', 'quote',
+      'recentConversations', 'searchConversations', 'searchMessages', 'setAgentRead', 'status', 'unreadConversations'
+    ])
     const channels: Record<string, string> = {
       status: 'dingtalk:status',
       setAgentRead: 'dingtalk:setAgentRead',
       conversations: 'dingtalk:conversations',
+      recentConversations: 'dingtalk:recentConversations',
+      unreadConversations: 'dingtalk:unreadConversations',
+      mentions: 'dingtalk:mentions',
+      searchConversations: 'dingtalk:searchConversations',
+      searchMessages: 'dingtalk:searchMessages',
       messages: 'dingtalk:messages',
       image: 'dingtalk:image',
       downloadAttachment: 'dingtalk:downloadAttachment',

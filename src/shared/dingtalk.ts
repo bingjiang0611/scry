@@ -28,16 +28,52 @@ export type DingTalkStatus =
 export interface DingTalkConversation {
   id: string
   name: string
-  kind: 'group' | 'direct'
+  kind?: 'group' | 'direct'
   preview: string
+  lastSender?: string
   time: string
-  unread: number
+  unread: boolean
   mention: boolean
 }
 
 export interface DingTalkConversationPage {
   items: DingTalkConversation[]
   nextCursor: number | null
+}
+
+export interface DingTalkRecentWindow {
+  start: string
+  end: string
+}
+
+export interface DingTalkRecentConversationPage {
+  items: DingTalkConversation[]
+  nextCursor: string | null
+  window: DingTalkRecentWindow
+}
+
+export interface DingTalkUnreadConversation {
+  id: string
+  name: string
+}
+
+export interface DingTalkMessageHit {
+  conversationId: string
+  conversationName: string
+  messageId: string
+  senderName: string
+  at: string
+  text: string
+}
+
+export interface DingTalkMessageSearchPage {
+  items: DingTalkMessageHit[]
+  hasMore: boolean
+}
+
+export interface DingTalkConversationSearchPage {
+  items: DingTalkUnreadConversation[]
+  truncated: boolean
 }
 
 interface DingTalkAttachmentBase {
@@ -61,6 +97,17 @@ export interface DingTalkFileAttachment extends DingTalkAttachmentBase {
 
 export type DingTalkAttachment = DingTalkImageAttachment | DingTalkFileAttachment
 
+export interface DingTalkQuotedMessage {
+  senderName: string
+  at: string
+  text: string
+}
+
+export interface DingTalkReaction {
+  emoji: string
+  count: number
+}
+
 export interface DingTalkMessage {
   id: string
   conversationId: string
@@ -70,11 +117,14 @@ export interface DingTalkMessage {
   text: string
   mine: boolean
   attachments: DingTalkAttachment[]
+  quoted?: DingTalkQuotedMessage
+  reactions?: DingTalkReaction[]
 }
 
 export interface DingTalkMessagePage {
   items: DingTalkMessage[]
   hasMore: boolean
+  nextTime: string | null
 }
 
 export interface DingTalkQuoteImage {
@@ -140,7 +190,12 @@ export interface DingTalkApi {
   status: () => Promise<DingTalkStatus>
   setAgentRead: (enabled: boolean) => Promise<DingTalkResult<{ agentRead: boolean }>>
   conversations: (input?: { cursor?: number; limit?: number }) => Promise<DingTalkResult<DingTalkConversationPage>>
-  messages: (input: { conversationId: string; kind: 'group' | 'direct'; limit?: number }) => Promise<DingTalkResult<DingTalkMessagePage>>
+  recentConversations: (input?: { cursor?: string; limit?: number; start?: string; end?: string }) => Promise<DingTalkResult<DingTalkRecentConversationPage>>
+  unreadConversations: (input?: { count?: number }) => Promise<DingTalkResult<{ items: DingTalkUnreadConversation[] }>>
+  mentions: (input?: { days?: number; limit?: number }) => Promise<DingTalkResult<{ items: DingTalkMessageHit[] }>>
+  searchConversations: (input: { query: string; limit?: number }) => Promise<DingTalkResult<DingTalkConversationSearchPage>>
+  searchMessages: (input: { query: string; days?: number; limit?: number }) => Promise<DingTalkResult<DingTalkMessageSearchPage>>
+  messages: (input: { conversationId: string; kind?: 'group' | 'direct'; limit?: number; before?: string }) => Promise<DingTalkResult<DingTalkMessagePage>>
   image: (input: DingTalkImageRequest) => Promise<DingTalkResult<DingTalkImagePreview>>
   downloadAttachment: (input: DingTalkAttachmentRequest) => Promise<DingTalkResult<DingTalkDownloadedAttachment>>
   quote: (input: DingTalkQuoteRequest) => Promise<DingTalkResult<DingTalkQuote>>
@@ -155,7 +210,12 @@ export const DINGTALK_LIMITS = {
   quoteBytes: 20 * 1024 * 1024,
   quoteImageBytes: 1536 * 1024,
   quoteImageTotalBytes: 2 * 1024 * 1024,
-  previewBytes: 8 * 1024 * 1024
+  previewBytes: 8 * 1024 * 1024,
+  recent: 50,
+  mentions: 50,
+  unread: 50,
+  searchMessages: 50,
+  conversationScan: 500
 } as const
 
 export function formatDingTalkSize(bytes: number | undefined): string | undefined {

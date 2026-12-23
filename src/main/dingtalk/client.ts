@@ -6,16 +6,21 @@ import type {
   DingTalkAttachment,
   DingTalkAttachmentRequest,
   DingTalkConversationPage,
+  DingTalkConversationSearchPage,
   DingTalkDownloadedAttachment,
   DingTalkError,
   DingTalkImagePreview,
   DingTalkImageRequest,
+  DingTalkMessageHit,
   DingTalkMessagePage,
+  DingTalkMessageSearchPage,
   DingTalkQuote,
   DingTalkQuoteImage,
   DingTalkQuoteRequest,
+  DingTalkRecentConversationPage,
   DingTalkResult,
-  DingTalkStatus
+  DingTalkStatus,
+  DingTalkUnreadConversation
 } from '../../shared/dingtalk'
 import { DINGTALK_LIMITS, formatDingTalkQuote } from '../../shared/dingtalk'
 import { isSupportedImageMimeType } from '../../shared/runtime'
@@ -24,8 +29,12 @@ import { resolveCodexBinary, resolveDwsBinary, runDws, runDwsViaCodex, type RunD
 import {
   normalizeAuthStatus,
   normalizeConversationList,
+  normalizeMessageHits,
   normalizeMessageList,
-  normalizeProfileList
+  normalizeMessageSearchResult,
+  normalizeProfileList,
+  normalizeRecentConversations,
+  normalizeUnreadConversations
 } from './normalize'
 
 type Runner = (options: RunDwsOptions) => Promise<RunDwsResult>
@@ -56,9 +65,20 @@ function statusToError(status: Exclude<DingTalkStatus, { state: 'ready' }>): Din
   }
 }
 
+const DINGTALK_TIME_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/
+
 function dingTalkTime(date: Date): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function dingTalkIsoTime(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const offset = -date.getTimezoneOffset()
+  const sign = offset >= 0 ? '+' : '-'
+  const hours = pad(Math.floor(Math.abs(offset) / 60))
+  const minutes = pad(Math.abs(offset) % 60)
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${sign}${hours}:${minutes}`
 }
 
 const IMAGE_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
@@ -248,7 +268,7 @@ export class DingTalkClient implements DingTalkApi {
       userName: auth.userName ?? ''
     }
     return {
-      status: { state: 'ready', profile, corpName: auth.corpName ?? '', userName: auth.userName ?? '', userId: auth.userId ?? '', agentRead: config.agentRead === true },
+      status: { state: 'ready', profile, corpName: auth.corpName ?? '', userName: auth.userName ?? '', userId: auth.userId ?? '', agentRead: config.agentRead },
       context
     }
   }
@@ -313,20 +333,27 @@ export class DingTalkClient implements DingTalkApi {
     }
   }
 
-  async messages(input: { conversationId: string; kind: 'group' | 'direct'; limit?: number }): Promise<DingTalkResult<DingTalkMessagePage>> {
+  async messages(input: { conversationId: string; kind?: 'group' | 'direct'; limit?: number; before?: string }): Promise<DingTalkResult<DingTalkMessagePage>> {
     if (!input || typeof input !== 'object') return { ok: false, error: { code: 'invalid_input', message: '会话请求无效' } }
     const conversationId = boundedString(input.conversationId, 512)
     if (!conversationId) return { ok: false, error: { code: 'invalid_input', message: '会话 ID 无效' } }
-    if (input.kind !== 'group' && input.kind !== 'direct') return { ok: false, error: { code: 'invalid_input', message: '会话类型无效' } }
+    if (input.kind !== undefined && input.kind !== 'group' && input.kind !== 'direct') {
+      return { ok: false, error: { code: 'invalid_input', message: '会话类型无效' } }
+    }
+    const before = input.before === undefined ? undefined : boundedString(input.before, 32)
+    if (input.before !== undefined && (!before || !DINGTALK_TIME_PATTERN.test(before))) {
+      return { ok: false, error: { code: 'invalid_input', message: '分页时间无效' } }
+    }
     const ready = await this.readyContext()
     if (!ready.ok) return ready
     const { context } = ready
     const limitRaw = input.limit
-    const limit = Number.isInteger(limitRaw) ? Math.min(Math.max(limitRaw as number, 1), DINGTALK_LIMITS.messages) : 50
-    const since = new Date(this.now().getTime() - 30 * 24 * 60 * 60 * 1000)
-    const args = input.kind === 'group'
-      ? ['chat', 'message', 'list', '--group', conversationId, '--time', dingTalkTime(since), '--direction', 'newer', '--limit', String(limit), '--format', 'json', '--profile', context.profile]
-      : ['chat', '+chat-messages', '--conversation-id', conversationId, '--limit', String(limit), '--format', 'json', '--profile', context.profile]
+    const limit = Number.isInteger(limitRaw) ? Math.min(Math.max(limitRaw as number, 1), DINGTALK_LIMITS.messages) : 30
+    const args = [
+      'chat', '+chat-messages', '--conversation-id', conversationId, '--limit', String(limit),
+      ...(before ? ['--time', before, '--direction', 'older'] : []),
+      '--format', 'json', '--profile', context.profile
+    ]
     const result = await this.run(context.binary, args, context.channel, 45_000)
     if (!result.ok) return { ok: false, error: result.error }
     try {
@@ -340,6 +367,135 @@ export class DingTalkClient implements DingTalkApi {
       }
     } catch (error) {
       return { ok: false, error: { code: 'invalid_output', message: error instanceof Error ? error.message : '无法解析消息列表' } }
+    }
+  }
+
+  async recentConversations(input?: { cursor?: string; limit?: number; start?: string; end?: string }): Promise<DingTalkResult<DingTalkRecentConversationPage>> {
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const { context } = ready
+    const limit = Number.isInteger(input?.limit) ? Math.min(Math.max(input!.limit as number, 1), DINGTALK_LIMITS.recent) : 30
+    const cursor = boundedString(input?.cursor, 2048)
+    const startInput = input?.start === undefined ? undefined : boundedString(input.start, 32)
+    const endInput = input?.end === undefined ? undefined : boundedString(input.end, 32)
+    if ((input?.start !== undefined || input?.end !== undefined) &&
+      (!startInput || !endInput || !DINGTALK_TIME_PATTERN.test(startInput) || !DINGTALK_TIME_PATTERN.test(endInput))) {
+      return { ok: false, error: { code: 'invalid_input', message: '最近会话时间窗口无效' } }
+    }
+    const now = this.now()
+    const end = endInput ?? dingTalkTime(now)
+    const start = startInput ?? dingTalkTime(new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000))
+    const args = [
+      'chat', 'message', 'list-all',
+      '--start', start, '--end', end,
+      '--limit', String(limit),
+      ...(cursor ? ['--cursor', cursor] : []),
+      '--format', 'json', '--profile', context.profile
+    ]
+    const result = await this.run(context.binary, args, context.channel, 45_000)
+    if (!result.ok) return { ok: false, error: result.error }
+    try {
+      return {
+        ok: true,
+        value: { ...normalizeRecentConversations(result.value, now), window: { start, end } }
+      }
+    } catch (error) {
+      return { ok: false, error: { code: 'invalid_output', message: error instanceof Error ? error.message : '无法解析最近会话' } }
+    }
+  }
+
+  async unreadConversations(input?: { count?: number }): Promise<DingTalkResult<{ items: DingTalkUnreadConversation[] }>> {
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const { context } = ready
+    const count = Number.isInteger(input?.count) ? Math.min(Math.max(input!.count as number, 1), DINGTALK_LIMITS.unread) : DINGTALK_LIMITS.unread
+    const args = ['chat', '+unread-chats', '--count', String(count), '--format', 'json', '--profile', context.profile]
+    const result = await this.run(context.binary, args, context.channel, 45_000)
+    if (!result.ok) return { ok: false, error: result.error }
+    try {
+      return { ok: true, value: { items: normalizeUnreadConversations(result.value) } }
+    } catch (error) {
+      return { ok: false, error: { code: 'invalid_output', message: error instanceof Error ? error.message : '无法解析未读会话' } }
+    }
+  }
+
+  async mentions(input?: { days?: number; limit?: number }): Promise<DingTalkResult<{ items: DingTalkMessageHit[] }>> {
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const { context } = ready
+    const days = Number.isInteger(input?.days) ? Math.min(Math.max(input!.days as number, 1), 30) : 7
+    const limit = Number.isInteger(input?.limit) ? Math.min(Math.max(input!.limit as number, 1), DINGTALK_LIMITS.mentions) : DINGTALK_LIMITS.mentions
+    const args = [
+      'chat', '+at-me', '--days', String(days), '--limit', String(limit),
+      '--format', 'json', '--profile', context.profile
+    ]
+    const result = await this.run(context.binary, args, context.channel, 45_000)
+    if (!result.ok) return { ok: false, error: result.error }
+    try {
+      return { ok: true, value: { items: normalizeMessageHits(result.value) } }
+    } catch (error) {
+      return { ok: false, error: { code: 'invalid_output', message: error instanceof Error ? error.message : '无法解析 @我 消息' } }
+    }
+  }
+
+  async searchConversations(input: { query: string; limit?: number }): Promise<DingTalkResult<DingTalkConversationSearchPage>> {
+    if (!input || typeof input !== 'object') return { ok: false, error: { code: 'invalid_input', message: '搜索请求无效' } }
+    if (typeof input.query !== 'string' || input.query.length > 200) {
+      return { ok: false, error: { code: 'invalid_input', message: '搜索词无效' } }
+    }
+    const query = input.query.trim().toLowerCase()
+    if (!query) return { ok: false, error: { code: 'invalid_input', message: '搜索词无效' } }
+    const limit = Number.isInteger(input.limit) ? Math.min(Math.max(input.limit as number, 1), 100) : 50
+    const matched = new Map<string, DingTalkUnreadConversation>()
+    let cursor: number | undefined
+    let complete = false
+    let capped = false
+    const maxPages = Math.ceil(DINGTALK_LIMITS.conversationScan / 100)
+    for (let page = 0; page < maxPages; page += 1) {
+      const result = await this.conversations({ limit: 100, ...(cursor !== undefined ? { cursor } : {}) })
+      if (!result.ok) return result
+      for (const item of result.value.items) {
+        if (!item.name.toLowerCase().includes(query) || matched.has(item.id)) continue
+        if (matched.size < limit) {
+          matched.set(item.id, { id: item.id, name: item.name })
+        } else {
+          capped = true
+          break
+        }
+      }
+      if (capped) break
+      if (result.value.nextCursor === null) {
+        complete = true
+        break
+      }
+      cursor = result.value.nextCursor
+    }
+    return { ok: true, value: { items: [...matched.values()], truncated: !complete || capped } }
+  }
+
+  async searchMessages(input: { query: string; days?: number; limit?: number }): Promise<DingTalkResult<DingTalkMessageSearchPage>> {
+    if (!input || typeof input !== 'object') return { ok: false, error: { code: 'invalid_input', message: '搜索请求无效' } }
+    const query = boundedString(input.query, 200)
+    if (!query) return { ok: false, error: { code: 'invalid_input', message: '搜索词无效' } }
+    const days = Number.isInteger(input.days) ? Math.min(Math.max(input.days as number, 1), 30) : 7
+    const limit = Number.isInteger(input.limit) ? Math.min(Math.max(input.limit as number, 1), DINGTALK_LIMITS.searchMessages) : 20
+    const ready = await this.readyContext()
+    if (!ready.ok) return ready
+    const { context } = ready
+    const end = this.now()
+    const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000)
+    const args = [
+      'chat', 'message', 'search', '--query', query,
+      '--start', dingTalkIsoTime(start), '--end', dingTalkIsoTime(end),
+      '--limit', String(limit),
+      '--format', 'json', '--profile', context.profile
+    ]
+    const result = await this.run(context.binary, args, context.channel, 45_000)
+    if (!result.ok) return { ok: false, error: result.error }
+    try {
+      return { ok: true, value: normalizeMessageSearchResult(result.value, limit) }
+    } catch (error) {
+      return { ok: false, error: { code: 'invalid_output', message: error instanceof Error ? error.message : '无法解析消息搜索' } }
     }
   }
 

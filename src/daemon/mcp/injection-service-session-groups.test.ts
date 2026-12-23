@@ -92,8 +92,9 @@ describe('the injection service registers the session group', () => {
     expect(refused.error).toBeTruthy()
   })
 
-  it('only grants dingtalk.read after the user explicitly opts in', async () => {
-    for (const key of ['sess-dingtalk-off', 'sess-dingtalk-on']) {
+  it('grants dingtalk.read by default and drops it after an explicit opt-out', async () => {
+    const keys = ['sess-dingtalk-default', 'sess-dingtalk-off', 'sess-dingtalk-on']
+    for (const key of keys) {
       exec('session.create', `create-${key}`, { sessionKey: key, provider: 'codex', profile: null, cwd: '/w' })
       exec('run.submit', `submit-${key}`, {
         runId: `run-${key}`, sessionKey: key, provider: 'codex', profile: null, cwd: '/w',
@@ -103,6 +104,10 @@ describe('the injection service registers the session group', () => {
     const service = await startDaemonInjectionService({ userDataDir: dir, authority: () => ({ sink, subscribeHub: hub }) })
     services.push(service)
     try {
+      const fallback = await service.ensure({ sessionKey: 'sess-dingtalk-default', providerSessionKey: 'psess-dingtalk-default', providerId: 'codex' })
+      const fallbackCapabilities = await call(fallback!.url!, fallback!.credential, 'scry_capabilities', {})
+      expect(JSON.stringify(fallbackCapabilities)).toContain('scry_dingtalk_search_conversations')
+      writeFileSync(join(dir, 'dingtalk.json'), JSON.stringify({ agentRead: false }))
       const off = await service.ensure({ sessionKey: 'sess-dingtalk-off', providerSessionKey: 'psess-dingtalk-off', providerId: 'codex' })
       const offCapabilities = await call(off!.url!, off!.credential, 'scry_capabilities', {})
       expect(JSON.stringify(offCapabilities)).not.toContain('scry_dingtalk_')

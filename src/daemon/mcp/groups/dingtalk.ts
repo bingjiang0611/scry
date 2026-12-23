@@ -8,8 +8,20 @@ const SEARCH_MAX_PAGES = 5
 
 export interface DingTalkReadTools {
   conversations: DingTalkClient['conversations']
+  recentConversations: DingTalkClient['recentConversations']
   messages: DingTalkClient['messages']
   downloadAttachment: DingTalkClient['downloadAttachment']
+}
+
+interface ConversationMatch {
+  id: string
+  name: string
+  kind?: 'group' | 'direct'
+  preview: string
+  lastSender?: string
+  time: string
+  unread: boolean
+  mention: boolean
 }
 
 function stringArg(value: unknown, max: number): string | undefined {
@@ -38,7 +50,7 @@ export function createDingTalkGroup(userDataDir: string, client: DingTalkReadToo
     tools: [
       {
         name: 'scry_dingtalk_search_conversations',
-        description: 'Search read-only DingTalk conversations visible to the signed-in dws profile (scans up to 500 conversations). Returns conversation ids, names, kinds, previews and unread counts; use the id with scry_dingtalk_read_messages.',
+        description: 'Search read-only DingTalk conversations visible to the signed-in dws profile (recent activity plus a scan of up to 500 conversation names). Returns conversation ids, names, kinds, latest message previews and times; use the id with scry_dingtalk_read_messages.',
         inputSchema: {
           type: 'object',
           additionalProperties: false,
@@ -51,11 +63,11 @@ export function createDingTalkGroup(userDataDir: string, client: DingTalkReadToo
       },
       {
         name: 'scry_dingtalk_read_messages',
-        description: 'Read recent messages (up to 50) from one DingTalk conversation identified by scry_dingtalk_search_conversations. Returns sender, time, text and attachment metadata. Attachments are downloaded only by scry_dingtalk_download_attachment.',
+        description: 'Read recent messages (up to 50) from one DingTalk conversation identified by scry_dingtalk_search_conversations. Returns sender, time, text, quoted message, reactions and attachment metadata. Attachments are downloaded only by scry_dingtalk_download_attachment.',
         inputSchema: {
           type: 'object',
           additionalProperties: false,
-          required: ['conversationId', 'kind'],
+          required: ['conversationId'],
           properties: {
             conversationId: { type: 'string', maxLength: 512 },
             kind: { type: 'string', enum: ['group', 'direct'] },
@@ -92,35 +104,56 @@ export function createDingTalkGroup(userDataDir: string, client: DingTalkReadToo
         const limit = limitArg(input.limit, 20, 50)
         if (limit === undefined) return toolError('invalid_input', 'limit must be an integer between 1 and 50')
         const query = typeof rawQuery === 'string' ? rawQuery.trim().toLowerCase() : ''
-        const matched = []
-        let cursor: number | undefined
+        const matched = new Map<string, ConversationMatch>()
+        const matches = (conversation: ConversationMatch): boolean => !query ||
+          conversation.name.toLowerCase().includes(query) ||
+          conversation.preview.toLowerCase().includes(query) ||
+          (conversation.lastSender ?? '').toLowerCase().includes(query)
         let complete = false
+        const recent = await client.recentConversations({ limit: 50 })
+        const recentUnavailable = !recent.ok
+        const recentTruncated = recent.ok && recent.value.nextCursor !== null
+        if (recent.ok) {
+          for (const conversation of recent.value.items) {
+            if (matches(conversation)) matched.set(conversation.id, conversation)
+          }
+        }
+        let cursor: number | undefined
+        let listError: Extract<Awaited<ReturnType<DingTalkReadTools['conversations']>>, { ok: false }>['error'] | undefined
         for (let page = 0; page < SEARCH_MAX_PAGES; page += 1) {
           const result = await client.conversations({ limit: 100, ...(cursor !== undefined ? { cursor } : {}) })
-          if (!result.ok) return fail(result)
-          matched.push(...(query
-            ? result.value.items.filter((conversation) =>
-              conversation.name.toLowerCase().includes(query) || conversation.preview.toLowerCase().includes(query))
-            : result.value.items))
+          if (!result.ok) { listError = result.error; break }
+          for (const conversation of result.value.items) {
+            if (!matched.has(conversation.id) && matches(conversation)) {
+              matched.set(conversation.id, conversation)
+            }
+          }
           if (result.value.nextCursor === null) {
             complete = true
             break
           }
           cursor = result.value.nextCursor
         }
+        if (matched.size === 0 && listError) {
+          return toolError(listError.code, listError.message)
+        }
+        const conversations = [...matched.values()]
         return toolText({
-          conversations: matched.slice(0, limit),
-          total: matched.length,
-          truncated: matched.length > limit || !complete
+          conversations: conversations.slice(0, limit),
+          total: conversations.length,
+          truncated: conversations.length > limit || !complete || recentUnavailable || recentTruncated,
+          recentUnavailable
         })
       }
       if (tool === 'scry_dingtalk_read_messages') {
         const conversationId = stringArg(input.conversationId, 512)
         if (!conversationId) return toolError('invalid_input', 'conversationId is required')
-        if (input.kind !== 'group' && input.kind !== 'direct') return toolError('invalid_input', 'kind must be group or direct')
+        if (input.kind !== undefined && input.kind !== 'group' && input.kind !== 'direct') {
+          return toolError('invalid_input', 'kind must be group or direct')
+        }
         const limit = limitArg(input.limit, 30, 50)
         if (limit === undefined) return toolError('invalid_input', 'limit must be an integer between 1 and 50')
-        const result = await client.messages({ conversationId, kind: input.kind, limit })
+        const result = await client.messages({ conversationId, ...(input.kind !== undefined ? { kind: input.kind } : {}), limit })
         if (!result.ok) return fail(result)
         return toolText({ conversationId, messages: result.value.items, hasMore: result.value.hasMore })
       }

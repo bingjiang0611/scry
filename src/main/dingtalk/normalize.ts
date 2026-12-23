@@ -3,7 +3,13 @@ import type {
   DingTalkConversation,
   DingTalkConversationPage,
   DingTalkMessage,
-  DingTalkMessagePage
+  DingTalkMessageHit,
+  DingTalkMessagePage,
+  DingTalkMessageSearchPage,
+  DingTalkQuotedMessage,
+  DingTalkReaction,
+  DingTalkRecentConversationPage,
+  DingTalkUnreadConversation
 } from '../../shared/dingtalk'
 
 export class InvalidDwsOutput extends Error {
@@ -92,6 +98,18 @@ interface ListEnvelope {
   container?: Record<string, unknown>
 }
 
+function unwrapResult(payload: unknown): unknown {
+  let current = payload
+  for (let depth = 0; depth < 3; depth += 1) {
+    const record = recordOf(current)
+    if (!record) return current
+    const nested = recordOf(record.result) ?? recordOf(record.data)
+    if (!nested) return current
+    current = nested
+  }
+  return current
+}
+
 function listEnvelope(payload: unknown, keys: readonly string[]): ListEnvelope | null {
   if (Array.isArray(payload)) return { items: payload }
   const record = recordOf(payload)
@@ -102,6 +120,25 @@ function listEnvelope(payload: unknown, keys: readonly string[]): ListEnvelope |
   const nested = recordOf(record.data) ?? recordOf(record.result)
   if (nested) return listEnvelope(nested, keys)
   return null
+}
+
+function groupedEnvelope(payload: unknown): { groups: unknown[]; container: Record<string, unknown> } | null {
+  const record = recordOf(unwrapResult(payload))
+  if (!record || !Array.isArray(record.conversationMessagesList)) return null
+  return { groups: record.conversationMessagesList as unknown[], container: record }
+}
+
+function senderOf(record: Record<string, unknown>): { name?: string; id?: string } {
+  const senderRecord = recordOf(record.sender)
+  const name = textOf(pick(record, ['senderName', 'senderNick', 'nick', 'creatorName', 'sender'])) ??
+    (senderRecord ? textOf(pick(senderRecord, ['name', 'nick', 'senderName'])) : undefined)
+  const id = textOf(pick(record, ['senderId', 'senderOpenDingTalkId', 'openDingTalkId', 'senderUserId', 'userId'])) ??
+    (senderRecord ? textOf(pick(senderRecord, ['senderId', 'senderOpenDingTalkId', 'openDingTalkId', 'userId', 'id'])) : undefined)
+  return { ...(name ? { name } : {}), ...(id ? { id } : {}) }
+}
+
+function collapseText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
 }
 
 function isImageType(value: string | undefined): boolean {
@@ -144,7 +181,7 @@ function normalizeAttachmentRecord(input: {
   fallbackName?: string
 }): DingTalkAttachment | null {
   const { record, messageId, index, fallbackType, fallbackName } = input
-  const type = textOf(pick(record, ['msgType', 'type', 'attachmentType', 'kind'])) ?? fallbackType
+  const type = textOf(pick(record, ['msgType', 'type', 'attachmentType', 'resourceType', 'kind'])) ?? fallbackType
   const mediaId = textOf(pick(record, ['mediaId', 'resourceId', 'downloadMediaId'])) ?? undefined
   const rawName = textOf(pick(record, ['fileName', 'name', 'title', 'fileTitle'])) ?? fallbackName
   const isImage = isImageType(type) || (!isFileType(type) && Boolean(rawName && /\.(png|jpe?g|gif|webp|bmp)$/i.test(rawName)))
@@ -225,6 +262,21 @@ function normalizeMessageAttachments(record: Record<string, unknown>, messageId:
     })
     if (attachments.length > 0) return attachments
   }
+  const refs = pick(record, ['resourceRefs'])
+  if (Array.isArray(refs)) {
+    refs.forEach((item, index) => {
+      const itemRecord = recordOf(item)
+      if (!itemRecord) return
+      const normalized = normalizeAttachmentRecord({
+        record: { ...itemRecord, type: msgType ?? itemRecord.type },
+        messageId,
+        index,
+        fallbackType: msgType
+      })
+      if (normalized) attachments.push(normalized)
+    })
+    if (attachments.length > 0) return attachments
+  }
   const topLevel = normalizeAttachmentRecord({
     record,
     messageId,
@@ -249,20 +301,174 @@ export function normalizeConversationList(payload: unknown, now: Date = new Date
     const name = textOf(pick(record, ['title', 'name', 'conversationName', 'nick', 'nickname', 'displayName'])) ?? id
     const rawKind = pick(record, ['conversationType', 'type', 'conversationKind', 'kind'])
     const kindText = typeof rawKind === 'number' ? String(rawKind) : (textOf(rawKind) ?? '').toLowerCase()
-    const kind: DingTalkConversation['kind'] = ['1', 'single', 'direct', 'p2p', 'private'].includes(kindText) ? 'direct' : 'group'
+    const kind: DingTalkConversation['kind'] = kindText === ''
+      ? undefined
+      : (['1', 'single', 'direct', 'p2p', 'private'].includes(kindText) ? 'direct' : 'group')
     const lastMessage = pick(record, ['lastMessage', 'lastMsg', 'lastMessageSummary', 'preview', 'lastText', 'summary'])
     let preview = typeof lastMessage === 'string' ? lastMessage.trim() : textFromObject(lastMessage) ?? ''
     if (!preview) preview = textOf(pick(record, ['lastMessageText', 'lastContent'])) ?? ''
     const timeValue = pick(record, ['lastMessageTime', 'lastTime', 'gmtModified', 'updateTime', 'modifiedTime', 'lastMessageCreateTime', 'createTime'])
-    const unread = numberOf(pick(record, ['unreadCount', 'unread', 'unreadNum', 'unreadMessageCount'])) ?? 0
-    const mention = booleanOf(pick(record, ['mention', 'atMe', 'hasAtMe', 'atMeFlag'])) || (numberOf(pick(record, ['atMeCount', 'mentionCount'])) ?? 0) > 0
-    items.push({ id, name, kind, preview, time: normalizeShortTime(timeValue, now), unread: Math.max(0, Math.trunc(unread)), mention })
+    const unreadCount = numberOf(pick(record, ['unreadCount', 'unread', 'unreadNum', 'unreadMessageCount'])) ?? 0
+    const unread = booleanOf(pick(record, ['unread'])) || unreadCount > 0
+    const mention = booleanOf(pick(record, ['mention', 'atMe', 'hasAtMe', 'atMeFlag'])) ||
+      booleanOf(pick(record, ['atMe'])) ||
+      (numberOf(pick(record, ['atMeCount', 'mentionCount'])) ?? 0) > 0
+    items.push({ id, name, ...(kind ? { kind } : {}), preview, time: normalizeShortTime(timeValue, now), unread, mention })
   }
   if (rawItems.length > 0 && items.length === 0) throw new InvalidDwsOutput('会话列表没有可识别的会话')
   const container = envelope.container
   const nextCursorRaw = container ? pick(container, ['nextCursor', 'cursor']) : undefined
   const nextCursor = numberOf(nextCursorRaw)
   return { items, nextCursor: nextCursor !== undefined ? nextCursor : null }
+}
+
+export function normalizeRecentConversations(
+  payload: unknown,
+  now: Date = new Date()
+): Omit<DingTalkRecentConversationPage, 'window'> {
+  const envelope = groupedEnvelope(payload)
+  if (!envelope) throw new InvalidDwsOutput('最近消息缺少会话分组')
+  const items: DingTalkConversation[] = []
+  for (const raw of envelope.groups) {
+    const group = recordOf(raw)
+    if (!group) continue
+    const id = textOf(pick(group, ['openConversationId', 'conversationId', 'id']))
+    if (!id) continue
+    const name = textOf(pick(group, ['title', 'conversationName', 'name'])) ?? id
+    const single = group.singleChat
+    const kind: DingTalkConversation['kind'] = typeof single === 'boolean' ? (single ? 'direct' : 'group') : undefined
+    const rawMessages = Array.isArray(group.messages) ? group.messages : []
+    let latest: Record<string, unknown> | undefined
+    let latestTime = -Infinity
+    for (const rawMessage of rawMessages) {
+      const message = recordOf(rawMessage)
+      if (!message) continue
+      const parsed = parseTime(pick(message, ['createTime', 'gmtCreate', 'sendTime', 'time', 'timestamp', 'createAt']))
+      const at = parsed?.getTime() ?? -Infinity
+      if (!latest || at > latestTime) {
+        latest = message
+        latestTime = at
+      }
+    }
+    const sender = latest ? senderOf(latest) : {}
+    const preview = latest ? collapseText(messageText(latest)) : ''
+    const timeValue = latest ? pick(latest, ['createTime', 'gmtCreate', 'sendTime', 'time', 'timestamp', 'createAt']) : undefined
+    items.push({
+      id,
+      name,
+      ...(kind ? { kind } : {}),
+      preview,
+      ...(sender.name ? { lastSender: sender.name } : {}),
+      time: normalizeShortTime(timeValue, now),
+      unread: false,
+      mention: false
+    })
+  }
+  if (envelope.groups.length > 0 && items.length === 0) throw new InvalidDwsOutput('最近消息没有可识别的会话')
+  const nextCursor = booleanOf(envelope.container.hasMore) ? textOf(envelope.container.nextCursor) ?? null : null
+  return { items, nextCursor }
+}
+
+export function normalizeUnreadConversations(payload: unknown): DingTalkUnreadConversation[] {
+  const envelope = listEnvelope(unwrapResult(payload), ['conversations', 'items', 'list'])
+  if (!envelope) throw new InvalidDwsOutput('未读会话缺少列表')
+  const items: DingTalkUnreadConversation[] = []
+  for (const raw of envelope.items) {
+    const record = recordOf(raw)
+    if (!record) continue
+    const id = textOf(pick(record, ['conversationId', 'openConversationId', 'id']))
+    if (!id) continue
+    items.push({ id, name: textOf(pick(record, ['name', 'conversationName', 'title'])) ?? id })
+  }
+  return items
+}
+
+export function normalizeMessageHits(payload: unknown): DingTalkMessageHit[] {
+  const envelope = listEnvelope(unwrapResult(payload), ['messages', 'items', 'list'])
+  if (!envelope) throw new InvalidDwsOutput('@我 消息缺少列表')
+  const items: DingTalkMessageHit[] = []
+  for (const raw of envelope.items) {
+    const record = recordOf(raw)
+    if (!record) continue
+    const conversationId = textOf(pick(record, ['conversationId', 'openConversationId'])) ?? ''
+    const conversationName = textOf(pick(record, ['conversation', 'conversationName', 'title'])) ?? conversationId
+    const messageId = textOf(pick(record, ['messageId', 'openMessageId', 'msgId', 'id']))
+    if (!messageId) continue
+    const sender = senderOf(record)
+    items.push({
+      conversationId,
+      conversationName,
+      messageId,
+      senderName: sender.name ?? '未知发送人',
+      at: normalizeDateTime(pick(record, ['time', 'createTime', 'sendTime', 'gmtCreate'])),
+      text: collapseText(messageText(record))
+    })
+  }
+  return items
+}
+
+export function normalizeMessageSearchResult(payload: unknown, maxItems = 50): DingTalkMessageSearchPage {
+  const envelope = groupedEnvelope(payload)
+  if (!envelope) throw new InvalidDwsOutput('消息搜索缺少会话分组')
+  const items: DingTalkMessageHit[] = []
+  for (const rawGroup of envelope.groups) {
+    const group = recordOf(rawGroup)
+    if (!group) continue
+    const conversationId = textOf(pick(group, ['openConversationId', 'conversationId'])) ?? ''
+    const conversationName = textOf(pick(group, ['title', 'conversationName'])) ?? conversationId
+    const rawMessages = Array.isArray(group.messages) ? group.messages : []
+    for (const rawMessage of rawMessages) {
+      if (items.length >= maxItems) break
+      const record = recordOf(rawMessage)
+      if (!record) continue
+      const messageId = textOf(pick(record, ['openMessageId', 'messageId', 'msgId', 'id']))
+      if (!messageId) continue
+      const sender = senderOf(record)
+      items.push({
+        conversationId,
+        conversationName,
+        messageId,
+        senderName: sender.name ?? '未知发送人',
+        at: normalizeDateTime(pick(record, ['createTime', 'sendTime', 'time'])),
+        text: collapseText(messageText(record))
+      })
+    }
+  }
+  return { items, hasMore: booleanOf(envelope.container.hasMore) }
+}
+
+function normalizeQuotedMessage(record: Record<string, unknown>): DingTalkQuotedMessage | undefined {
+  const quoted = recordOf(pick(record, ['quotedMessage', 'quoted']))
+  if (!quoted) return undefined
+  const sender = senderOf(quoted)
+  const text = messageText(quoted)
+  if (!sender.name && !text) return undefined
+  return {
+    senderName: sender.name ?? '未知发送人',
+    at: normalizeDateTime(pick(quoted, ['createTime', 'sendTime', 'time', 'gmtCreate'])),
+    text
+  }
+}
+
+function reactionCount(entry: Record<string, unknown>): number | null {
+  const raw = numberOf(pick(entry, ['count', 'total']))
+  if (raw === undefined) return 1
+  const count = Math.trunc(raw)
+  return count <= 0 ? null : count
+}
+
+function normalizeReactions(record: Record<string, unknown>): DingTalkReaction[] {
+  const raw = pick(record, ['reactions', 'reaction'])
+  const entries = Array.isArray(raw)
+    ? raw
+    : (recordOf(raw) && Array.isArray(recordOf(raw)!.counts) ? recordOf(raw)!.counts as unknown[] : [])
+  return entries.flatMap((item) => {
+    const entry = recordOf(item)
+    if (!entry) return []
+    const emoji = textOf(pick(entry, ['emoji', 'name', 'text', 'code']))
+    const count = reactionCount(entry)
+    return emoji && count !== null ? [{ emoji, count }] : []
+  })
 }
 
 export function normalizeMessageList(
@@ -278,14 +484,14 @@ export function normalizeMessageList(
     if (!record) continue
     const id = textOf(pick(record, ['openMessageId', 'messageId', 'msgId', 'id']))
     if (!id) continue
-    const senderRecord = recordOf(record.sender)
-    const senderName = textOf(pick(record, ['senderName', 'senderNick', 'nick', 'creatorName'])) ??
-      (senderRecord ? textOf(pick(senderRecord, ['name', 'nick', 'senderName'])) : undefined) ?? '未知发送人'
-    const senderId = textOf(pick(record, ['senderId', 'openDingTalkId', 'senderUserId', 'userId'])) ??
-      (senderRecord ? textOf(pick(senderRecord, ['senderId', 'openDingTalkId', 'userId', 'id'])) : undefined) ?? ''
+    const sender = senderOf(record)
+    const senderName = sender.name ?? '未知发送人'
+    const senderId = sender.id ?? ''
     const atValue = pick(record, ['createTime', 'gmtCreate', 'sendTime', 'time', 'timestamp', 'createAt'])
     const mine = (input.currentUserId !== undefined && senderId !== '' && senderId === input.currentUserId) ||
       (input.currentUserName !== undefined && senderName === input.currentUserName)
+    const quoted = normalizeQuotedMessage(record)
+    const reactions = normalizeReactions(record)
     items.push({
       id,
       conversationId: input.conversationId,
@@ -294,13 +500,17 @@ export function normalizeMessageList(
       at: normalizeDateTime(atValue),
       text: messageText(record),
       mine,
-      attachments: normalizeMessageAttachments(record, id)
+      attachments: normalizeMessageAttachments(record, id),
+      ...(quoted ? { quoted } : {}),
+      ...(reactions.length > 0 ? { reactions } : {})
     })
   }
   if (rawItems.length > 0 && items.length === 0) throw new InvalidDwsOutput('消息列表没有可识别的消息')
   const container = envelope.container
   const hasMore = container ? booleanOf(pick(container, ['hasMore', 'has_more'])) : false
-  return { items, hasMore }
+  const nextPage = container ? recordOf(container.nextPage) : undefined
+  const nextTime = nextPage ? textOf(pick(nextPage, ['time'])) ?? null : null
+  return { items, hasMore, nextTime }
 }
 
 export interface NormalizedAuthStatus {
