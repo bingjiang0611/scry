@@ -237,9 +237,11 @@
 
 .runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .input,
 .runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) textarea {
-  height: 24px;
-  min-height: 24px;
+  height: 28px;
+  min-height: 28px;
   padding: 2px 4px;
+  line-height: 24px;
+  overflow: hidden;
 }
 
 /* 单行胶囊里 Agent 只显示真实品牌标，省出横向输入空间；完整名保留在 tooltip 与弹层里。 */
@@ -409,6 +411,10 @@
   display: none;
 }
 
+.runtime-composer .composer-bottom[data-compact-permission='true'] .run-control-select {
+  padding: 0;
+}
+
 .runtime-composer .composer-bottom[data-compact-permission='true'] .permission-mode-trigger {
   width: 32px;
   padding: 0;
@@ -556,7 +562,7 @@
 
 .runtime-composer .model-effort-model {
   /* 限定符（provider / model）比裸模型名长；底栏中间留白足够，不靠截断省空间。 */
-  max-width: min(260px, 38cqi);
+  max-width: min(360px, 42cqi);
   color: var(--fg);
 }
 
