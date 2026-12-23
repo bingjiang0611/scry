@@ -28,7 +28,7 @@ export const CONVERSATION_COPY = {
   pendingUnknownRestored: (reason: string): string =>
     `上一轮发送结果未知${reason ? `（${CONVERSATION_COPY.sendRefusal(reason)}）` : ''}；原文与图片已放回输入框，确认后可重新发送。`,
   pendingUnknownKept: (reason: string): string =>
-    `上一轮发送结果未知${reason ? `（${CONVERSATION_COPY.sendRefusal(reason)}）` : ''}；已解除发送锁定，当前草稿保持不变。`,
+    `上一轮发送结果未知${reason ? `（${CONVERSATION_COPY.sendRefusal(reason)}）` : ''}；当前草稿保持不变，上一轮原文仍保留在待核对记录中；清空输入框后可恢复。`,
   pendingCheckFailed: (reason: string): string => `核对发送状态失败：${reason}`,
   pendingDuplicate: '已找到原发送记录，没有再次发送。',
   pendingDispatchUnknown: '发送结果尚未确认。原文与图片已保留，不会自动重发。',

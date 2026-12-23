@@ -116,7 +116,7 @@ export async function beginFork(
     requireValue(source.revision === request.expectedRevision && !source.deletion && !source.archivedAt, '源对话已变化或不可执行，请重新读取')
     requireValue(!source.fork || source.fork.status === 'accepted', '源分支尚未确认')
     const turns = projectedTurns(source)
-    requireValue(!turns.some(turn => turn.origin === 'dispatch' && ['pending', 'unknown'].includes(turn.delivery.status)), '源对话投递尚未收敛')
+    requireValue(!turns.some(turn => turn.origin === 'dispatch' && turn.delivery.status === 'pending'), '源对话投递尚未收敛')
     requireValue(![...(await ledger.loadOwnership()).values()].some(item => item.fork?.sourceConversationId === sourceId && ['pending', 'unknown'].includes(item.fork.status)), '此源对话已有未确认的原生分支，不能再次创建')
     const index = turns.findIndex(turn => turn.runId === request.sourceRunId)
     requireValue(index >= 0, '分支轮次不属于源对话')
@@ -181,7 +181,7 @@ export async function beginDeletion(
     if (cascade && conversation.sideChat) conversation.archivedAt ??= Date.now()
     requireValue(!conversation.fork || !['pending', 'unknown'].includes(conversation.fork.status), '原生分支尚未收敛，不能删除')
     requireValue(Boolean(conversation.archivedAt), '请先存档统一对话')
-    requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' && ['pending', 'unknown'].includes(turn.delivery.status)), '投递未收敛，不能删除')
+    requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' && turn.delivery.status === 'pending'), '投递未收敛，不能删除')
     conversation.deletion = { status: 'pending', fingerprint }
     conversation.revision++
     await ledger.persist(ledger.checked(conversation))

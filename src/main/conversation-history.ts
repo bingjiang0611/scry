@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { readRecorderContentPage, writeRecorderContent } from '../shared/turn-capture/content-store'
 import { isToolContentRef, type ContentRef } from '../shared/tool-content'
 import {
-  conversationItemKey, conversationItemRole, omittedItemCount, sideChatSnapshotIndexOf, splitOmittedItems,
-  unarchivedAcceptedTurns, type Conversation, type ConversationItemRef,
+  conversationItemKey, conversationItemRole, omittedItemCount, projectedTurns, sideChatSnapshotIndexOf, splitOmittedItems,
+  uncertainDeliveryTurns, unarchivedAcceptedTurns, type Conversation, type ConversationItemRef,
   type DispatchedConversationTurn, type OmittedItemRange
 } from '../shared/conversation'
 import { historicalInputBytes, historicalInputPrefix } from './providers/historical-input'
@@ -74,21 +74,22 @@ export async function prepareConversationHandoff(
     return selectSideChatHistory(userData, conversation, missingItems, input, allowOmission, nativeTarget?.bindingId)
   }
   const unarchived = unarchivedAcceptedTurns(conversation)
-  if (!missingItems.length) {
-    if (!unarchived.length) return { selectedItems: [], budget: input }
-    // Nothing textual is missing, but an accepted turn has no body: seal a note-only artifact so the
-    // Provider is told the content gap rather than being left to assume the turn does not exist.
+  const uncertainRuns = new Set(projectedTurns(conversation)
+    .filter(turn => turn.origin === 'dispatch' && turn.delivery.status === 'unknown').map(turn => turn.runId))
+  const readable = missingItems.filter(item => !uncertainRuns.has(item.runId))
+  if (!readable.length) {
+    if (!unarchived.length && !uncertainRuns.size) return { selectedItems: [], budget: input }
+    // Nothing textual is readable, but a turn body is missing or uncertain: seal a note-only
+    // artifact so the Provider is told the content gap instead of assuming the turn does not exist.
     return { budget: input, selectedItems: [], history: await sealHistory(userData, conversation, [], [], []) }
   }
-  const { messages, contextUsage } = await readConversationHistoryMessages(userData, conversation, missingItems, nativeTarget)
+  const { messages, contextUsage } = await readConversationHistoryMessages(userData, conversation, readable, nativeTarget)
   const budget = { ...input, ...(contextUsage ? { contextUsage } : {}) }
   const selection = selectHistory({
     messages,
     budget: handoffBudget(budget),
-    cost: selected => historicalInputBytes(historyTextFor(selected, handoffCoverage({
-      conversationId: conversation.id, selected: selected.length, omitted: messages.length - selected.length,
-      unarchived: unarchivedAcceptedTurns(conversation)
-    })))
+    cost: selected => historicalInputBytes(historyTextFor(selected, coverageFor(conversation, selected.length,
+      messages.length - selected.length)))
   })
   if (selection.omitted.length && !allowOmission) throw new Error('目标 Provider 未提供已验证的历史检索工具，不能省略历史')
   const omitted = selection.omitted.map(message => message.ref)
@@ -129,8 +130,14 @@ async function selectSideChatHistory(
   if (snapshot?.format !== 4) throw new Error('侧聊快照不是可按下标读取的清单格式')
   const root = conversationHistoryRoot(userData, conversation)
   const positions = sideChatContextPositions(conversation, bindingId).missing
-  const others = missingItems.filter(item => sideChatSnapshotIndexOf(snapshot, item) < 0)
-  if (!positions.length && !others.length) return { selectedItems: [], budget: input }
+  const uncertainRuns = new Set(projectedTurns(conversation)
+    .filter(turn => turn.origin === 'dispatch' && turn.delivery.status === 'unknown').map(turn => turn.runId))
+  const others = missingItems.filter(item => sideChatSnapshotIndexOf(snapshot, item) < 0 && !uncertainRuns.has(item.runId))
+  if (!positions.length && !others.length) {
+    const gap = unarchivedAcceptedTurns(conversation).length > 0 || uncertainRuns.size > 0
+    return { selectedItems: [], budget: input,
+      ...(gap ? { history: await sealHistory(userData, conversation, [], [], []) } : {}) }
+  }
   const { messages: rest, contextUsage } = others.length
     ? await readConversationHistoryMessages(userData, conversation, others) : { messages: [] as HistoryMessage[] }
   const budget = { ...input, ...(contextUsage ? { contextUsage } : {}) }
@@ -162,10 +169,7 @@ async function selectSideChatHistory(
   const cost = async (chosen: readonly number[]): Promise<number> => {
     const messages: HistoryMessage[] = []
     for (const position of chosen) messages.push(await messageAt(position))
-    return historicalInputBytes(historyTextFor(messages, handoffCoverage({
-      conversationId: conversation.id, selected: chosen.length, omitted: total - chosen.length,
-      unarchived: unarchivedAcceptedTurns(conversation)
-    })))
+    return historicalInputBytes(historyTextFor(messages, coverageFor(conversation, chosen.length, total - chosen.length)))
   }
   const chosen: number[] = []
   const tryAdd = async (position: number): Promise<void> => {
@@ -247,6 +251,14 @@ export async function prepareConversationHistory(
   return sealHistory(userData, conversation, messages, omittedItems, omittedRanges)
 }
 
+function coverageFor(conversation: Conversation, selected: number, omitted: number): string {
+  return handoffCoverage({
+    conversationId: conversation.id, selected, omitted,
+    unarchived: unarchivedAcceptedTurns(conversation),
+    uncertain: uncertainDeliveryTurns(conversation)
+  })
+}
+
 async function sealHistory(
   userData: string,
   conversation: Conversation,
@@ -255,10 +267,7 @@ async function sealHistory(
   omittedRanges: OmittedItemRange[] = []
 ): Promise<ContentRef> {
   const omitted = omittedItemCount({ omittedItems, omittedRanges })
-  const coverage = handoffCoverage({
-    conversationId: conversation.id, selected: messages.length, omitted,
-    unarchived: unarchivedAcceptedTurns(conversation)
-  })
+  const coverage = coverageFor(conversation, messages.length, omitted)
   const context = contextFor(messages, coverage, omitted > 0)
   const artifact: HistoryArtifact = {
     version: 2, conversationId: conversation.id, cwd: conversation.cwd, messages,
@@ -330,7 +339,8 @@ export async function loadConversationHistory(
     ? value.coverage === undefined ? undefined : legacyCoverage(conversation.id, messages, omittedItemIds)
     : handoffCoverage({
         conversationId: conversation.id, selected: messages.length, omitted,
-        unarchived: unarchivedAcceptedTurns(conversation, turn.ordinal)
+        unarchived: unarchivedAcceptedTurns(conversation, turn.ordinal),
+        uncertain: uncertainDeliveryTurns(conversation, turn.ordinal)
       })
   const omissionsMatch = value.version === 1
     ? JSON.stringify(value.omittedItemIds ?? []) === JSON.stringify(omittedItemIds)

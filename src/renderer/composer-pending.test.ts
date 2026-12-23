@@ -372,7 +372,7 @@ describe('pending reconciliation outside the mounted view', () => {
         delivery: { status: 'unknown', reason: 'host_restarted' } }]
     })
     const draft = drafts.getSnapshot().get('draft')!
-    expect(draft.pending).toBeUndefined()
+    expect(draft.pending).toMatchObject({ commandId: 'command-unknown', prompt: 'original question' })
     expect(draft.input).toBe('new draft')
     expect(draft.attachments).toEqual([])
   })

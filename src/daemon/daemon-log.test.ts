@@ -54,6 +54,13 @@ describe('daemon log', () => {
     expect(statSync(path).mode & 0o777).toBe(0o600)
   })
 
+  it('returns a no-op sink instead of throwing when the log directory cannot be created', () => {
+    const blocker = join(root(), 'not-a-directory')
+    writeFileSync(blocker, 'x')
+    const sink = createDaemonLogSink(blocker)
+    expect(() => sink('line')).not.toThrow()
+  })
+
   it('leaves a log under the limit alone', () => {
     const userData = root()
     const path = precreateDaemonLog(userData)

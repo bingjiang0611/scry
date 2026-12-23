@@ -94,12 +94,15 @@ export function settlePendingSubmission({
   const resolution = resolvePendingSubmission(current, turns)
   if (resolution.kind !== 'accepted' && resolution.kind !== 'unknown') return resolution
   // The host has a terminal verdict for this command: accepted clears the receipt, while a
-  // terminal unknown (for example host_restarted) is still decided, so it must not trap the
-  // composer. Restore the original content for an explicit resend; never send it by itself.
-  draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
-    draft => resolution.kind === 'unknown'
+  // terminal unknown (for example host_restarted) is still decided, so it must not trap an
+  // untouched composer. Restore the original content for an explicit resend; never send it
+  // by itself. A draft the user already edited keeps both its new content and its receipt.
+  draftStore.update(drafts => updateComposerDraft(drafts, draftKey, draft => {
+    if (resolution.kind === 'accepted') return clearPendingSubmission(draft, commandId)
+    return !draft.input.trim() && draft.attachments.length === 0
       ? restoreUnknownSubmission(draft, commandId)
-      : clearPendingSubmission(draft, commandId)).drafts)
+      : draft
+  }).drafts)
   draftStore.flushDrafts()
   return resolution
 }

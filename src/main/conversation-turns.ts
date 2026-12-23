@@ -6,7 +6,7 @@ import { conversationCoverage, conversationItemKey, sameConversationTarget,
   sideChatSnapshotIndexOf, sideChatSnapshotMessageCount,
   SIDE_CHAT_DEFAULT_TITLE,
   type Conversation, type ConversationDelivery, type ConversationItemRef, type ConversationArchiveRef,
-  type ConversationTarget, type ConversationTurn, type DispatchedConversationTurn } from '../shared/conversation'
+  projectedTurns, type ConversationTarget, type ConversationTurn, type DispatchedConversationTurn } from '../shared/conversation'
 import { captureTitle } from './conversation-side-chat-source'
 import { isCommandId } from '../shared/runtime'
 import type { ProviderHistoricalContext } from './providers/types'
@@ -175,16 +175,20 @@ export async function beginConversationTurn(
     // A frozen snapshot contributes compact ranges instead of one record reference per
     // omitted message, so a large child's conversation record stays small. A v4 child's
     // ranges cover the whole manifest outside the covered and inline positions.
+    // A terminal unknown turn has no auditable body: it is reported in the handoff coverage
+    // note but never added to the omission ledger whose items are expected to be readable.
+    const uncertainRuns = new Set(projectedTurns(conversation)
+      .filter(turn => turn.origin === 'dispatch' && turn.delivery.status === 'unknown').map(turn => turn.runId))
+    const readableMissing = plan.missingItems.filter(item => !uncertainRuns.has(item.runId))
     const omitted = snapshot?.format === 4 && omittedPositions !== undefined
       ? {
-          items: plan.missingItems.filter(item => sideChatSnapshotIndexOf(snapshot, item) < 0 && !selected.has(conversationItemKey(item))),
+          items: readableMissing.filter(item => sideChatSnapshotIndexOf(snapshot, item) < 0 && !selected.has(conversationItemKey(item))),
           ranges: sideChatOmittedRanges(snapshot, omittedPositions)
         }
       : splitOmittedItems(conversation,
-        plan.missingItems.filter((item) => !selected.has(conversationItemKey(item))))
-    // A sealed artifact exists exactly when something is handed off: inline items or an
-    // omission ledger. A body too large to inline is an omission, so it still seals one.
-    const handoff = importedItems.length > 0 || omitted.items.length > 0 || omitted.ranges.length > 0
+        readableMissing.filter((item) => !selected.has(conversationItemKey(item))))
+    // A sealed artifact exists exactly when something is handed off or a content gap must be named.
+    const handoff = importedItems.length > 0 || omitted.items.length > 0 || omitted.ranges.length > 0 || uncertainRuns.size > 0
     const history = request.preparedHistory ?? (handoff
       ? await prepareConversationHistory(ledger.userData, conversation, importedItems, omitted.items, omitted.ranges)
       : undefined)
@@ -248,6 +252,12 @@ export async function settleConversationTurn(
       return conversation
     }
     requireValue(turn.delivery.status === 'pending' || turn.delivery.status === 'unknown', '不能改写已经确认的投递结果')
+    // Once the user moved on with a newer turn, an unknown attempt stays unknown: rewriting it
+    // afterwards would either duplicate history or invalidate the newer turn's sealed coverage.
+    if (turn.delivery.status === 'unknown') {
+      requireValue(!conversation.turns.some(candidate => candidate.runId !== runId && candidate.ordinal > turn.ordinal),
+        '未收敛投递之后已有新轮次，不能再改写旧投递')
+    }
     items(final)
     requireValue(subset(turn.items, final), '不能改写已冻结的本轮输入引用')
     if (delivery.status === 'accepted') {

@@ -192,12 +192,31 @@ describe('unified conversation identity and durable coverage', () => {
   it('accepts a new explicit command after a terminal unknown delivery while keeping it unknown', async () => {
     await store.begin(initial.id, request())
     const stopped = await store.settle(initial.id, 'b2', { status: 'unknown', reason: 'host_restarted' }, [item('b2', 'user')])
-    expect(planConversationContinuation(stopped, claude).kind).not.toBe('blocked')
-    const next = await store.begin(initial.id, { ...request(stopped, claude, 'command-after-unknown'), expectedRevision: stopped.revision })
+    const continuation = planConversationContinuation(stopped, claude)
+    expect(continuation.kind).not.toBe('blocked')
+    if (continuation.kind === 'blocked') throw new Error('unreachable')
+    expect(continuation.missingItems).toEqual([item('b2', 'user')])
+    const prepared = await store.prepareHandoff(stopped, continuation.missingItems,
+      { userText: 'next', attachments: [] }, true)
+    expect(prepared.selectedItems).toEqual([])
+    expect(prepared.history).toBeDefined()
+    const next = await store.begin(initial.id, {
+      ...request(stopped, claude, 'command-after-unknown'), selectedItems: prepared.selectedItems,
+      preparedHistory: prepared.history, expectedRevision: stopped.revision
+    })
     expect(next.disposition).toBe('created')
+    const context = await store.history(initial.id, next.turn.runId)
+    expect(context?.text).toContain('unknown delivery outcome')
+    expect(context?.text).toContain('Turn 2')
     const reloaded = (await store.read(initial.id))!
     expect(reloaded.turns.find(turn => turn.runId === 'b2')).toMatchObject({ delivery: { status: 'unknown', reason: 'host_restarted' } })
     expect(reloaded.turns.at(-1)?.runId).toBe(next.turn.runId)
+    const own = [item('b2', 'user'), item('b2', 'answer')]
+    await expect(store.settle(initial.id, 'b2', {
+      status: 'accepted', nativeSessionId: 'native-b', outcome: 'completed', nativeItems: own
+    }, own, { sessionId: 'native-b' })).rejects.toThrow('新轮次')
+    await expect(store.settle(initial.id, 'b2', { status: 'not_sent', reason: 'late refusal' }, own))
+      .rejects.toThrow('新轮次')
   })
 
   it('retains the same intent if publication succeeded but the write acknowledgement failed', async () => {

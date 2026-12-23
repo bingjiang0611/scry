@@ -135,6 +135,14 @@ export function unarchivedAcceptedTurns(conversation: Pick<Conversation, 'turns'
     .map((turn) => turn.ordinal)
 }
 
+/** Terminal unknown turns stay visible but have no auditable body to hand over. */
+export function uncertainDeliveryTurns(conversation: Pick<Conversation, 'turns'>, beforeOrdinal?: number): number[] {
+  return visibleConversationTurns(conversation)
+    .filter((turn) => turn.origin === 'dispatch' && turn.delivery.status === 'unknown' &&
+      (beforeOrdinal === undefined || turn.ordinal < beforeOrdinal))
+    .map((turn) => turn.ordinal)
+}
+
 export interface ConversationDeletionResult extends Omit<DeleteSessionResult, 'deleted'> {
   deleted: string[]
   failed: Array<DeleteSessionResult['failed'][number] & { reason?: DeleteSessionResult['reason'] }>
@@ -243,8 +251,7 @@ export function conversationContextItems(
   const snapshot = conversation.sideChat?.snapshot
   return [
     ...(snapshot === undefined ? [] : frozenRefs(snapshot, snapshotRefs)),
-    ...projectedTurns(conversation).flatMap(turn =>
-      turn.origin === 'dispatch' && turn.delivery.status === 'unknown' ? [] : turn.items)
+    ...projectedTurns(conversation).flatMap(turn => turn.items)
   ]
 }
 
