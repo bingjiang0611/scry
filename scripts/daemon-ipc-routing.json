@@ -781,6 +781,31 @@
       "why": "通过 dws 只读列出钉钉会话"
     },
     {
+      "channel": "dingtalk:recentConversations",
+      "route": "main",
+      "why": "通过 dws 只读读取最近活跃钉钉会话及摘要"
+    },
+    {
+      "channel": "dingtalk:unreadConversations",
+      "route": "main",
+      "why": "通过 dws 只读读取未读钉钉会话"
+    },
+    {
+      "channel": "dingtalk:mentions",
+      "route": "main",
+      "why": "通过 dws 只读读取 @我 的钉钉消息"
+    },
+    {
+      "channel": "dingtalk:searchConversations",
+      "route": "main",
+      "why": "通过 dws 只读搜索全部钉钉会话名称"
+    },
+    {
+      "channel": "dingtalk:searchMessages",
+      "route": "main",
+      "why": "通过 dws 只读搜索钉钉消息"
+    },
+    {
       "channel": "dingtalk:messages",
       "route": "main",
       "why": "通过 dws 只读读取钉钉消息"

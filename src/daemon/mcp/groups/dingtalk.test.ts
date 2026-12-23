@@ -5,12 +5,13 @@ import { toolError } from './tool-result'
 
 function fakeTools(overrides: Partial<DingTalkReadTools> = {}): DingTalkReadTools {
   return {
+    recentConversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: null, window: { start: '', end: '' } } })),
     conversations: vi.fn(async () => ({
       ok: true as const,
       value: {
         items: [
-          { id: 'c1', name: '发布群', kind: 'group' as const, preview: '今晚发版', time: '10:00', unread: 1, mention: false },
-          { id: 'c2', name: '张三', kind: 'direct' as const, preview: '你好', time: '09:00', unread: 0, mention: false }
+          { id: 'c1', name: '发布群', kind: 'group' as const, preview: '今晚发版', time: '10:00', unread: true, mention: false },
+          { id: 'c2', name: '张三', kind: 'direct' as const, preview: '你好', time: '09:00', unread: false, mention: false }
         ],
         nextCursor: null
       }
@@ -24,7 +25,8 @@ function fakeTools(overrides: Partial<DingTalkReadTools> = {}): DingTalkReadTool
             at: '2026-12-22 10:00', text: 'hi', mine: false, attachments: []
           }
         ],
-        hasMore: false
+        hasMore: false,
+        nextTime: null
       }
     })),
     downloadAttachment: vi.fn(async () => ({ ok: true as const, value: { path: '/data/dingtalk-media/a.pdf', size: 12 } })),
@@ -66,14 +68,14 @@ describe('dingtalk read tool group', () => {
       .mockResolvedValueOnce({
         ok: true as const,
         value: {
-          items: [{ id: 'c1', name: '发布群', kind: 'group' as const, preview: '', time: '', unread: 0, mention: false }],
+          items: [{ id: 'c1', name: '发布群', kind: 'group' as const, preview: '', time: '', unread: false, mention: false }],
           nextCursor: 2
         }
       })
       .mockResolvedValue({
         ok: true as const,
         value: {
-          items: [{ id: 'c2', name: '发布二群', kind: 'group' as const, preview: '', time: '', unread: 0, mention: false }],
+          items: [{ id: 'c2', name: '发布二群', kind: 'group' as const, preview: '', time: '', unread: false, mention: false }],
           nextCursor: null
         }
       })
@@ -85,6 +87,37 @@ describe('dingtalk read tool group', () => {
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({ total: 2, truncated: true, conversations: [{ id: 'c1' }] })
     expect(conversations).toHaveBeenNthCalledWith(1, { limit: 100 })
     expect(conversations).toHaveBeenNthCalledWith(2, { limit: 100, cursor: 2 })
+  })
+
+  it('marks search results as degraded when recent activity fails but the name scan succeeds', async () => {
+    const tools = fakeTools({
+      recentConversations: vi.fn(async () => ({ ok: false as const, error: { code: 'timeout' as const, message: 'timed out' } })),
+      conversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: null } }))
+    })
+    const group = createDingTalkGroup('/data', tools)
+    const result = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_search_conversations',
+      args: { query: '不存在' }, seq: 1
+    })
+    expect(result.isError).not.toBe(true)
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      conversations: [], total: 0, truncated: true, recentUnavailable: true
+    })
+  })
+
+  it('reports truncation when recent activity is paginated', async () => {
+    const tools = fakeTools({
+      recentConversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: 'next', window: { start: '', end: '' } } })),
+      conversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: null } }))
+    })
+    const group = createDingTalkGroup('/data', tools)
+    const result = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_search_conversations',
+      args: { query: '不存在' }, seq: 1
+    })
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      conversations: [], total: 0, truncated: true, recentUnavailable: false
+    })
   })
 
   it('reads messages and downloads attachments through the shared client contract', async () => {
