@@ -6,6 +6,7 @@ import type {
   DingTalkAttachment,
   DingTalkAttachmentRequest,
   DingTalkConversationPage,
+  DingTalkConversationSearchPage,
   DingTalkDownloadedAttachment,
   DingTalkError,
   DingTalkImagePreview,
@@ -437,28 +438,39 @@ export class DingTalkClient implements DingTalkApi {
     }
   }
 
-  async searchConversations(input: { query: string; limit?: number }): Promise<DingTalkResult<{ items: DingTalkUnreadConversation[] }>> {
+  async searchConversations(input: { query: string; limit?: number }): Promise<DingTalkResult<DingTalkConversationSearchPage>> {
     if (!input || typeof input !== 'object') return { ok: false, error: { code: 'invalid_input', message: '搜索请求无效' } }
-    if (input.query !== undefined && (typeof input.query !== 'string' || input.query.length > 200)) {
+    if (typeof input.query !== 'string' || input.query.length > 200) {
       return { ok: false, error: { code: 'invalid_input', message: '搜索词无效' } }
     }
-    const query = typeof input.query === 'string' ? input.query.trim().toLowerCase() : ''
+    const query = input.query.trim().toLowerCase()
+    if (!query) return { ok: false, error: { code: 'invalid_input', message: '搜索词无效' } }
     const limit = Number.isInteger(input.limit) ? Math.min(Math.max(input.limit as number, 1), 100) : 50
     const matched = new Map<string, DingTalkUnreadConversation>()
     let cursor: number | undefined
+    let complete = false
+    let capped = false
     const maxPages = Math.ceil(DINGTALK_LIMITS.conversationScan / 100)
-    for (let page = 0; page < maxPages && matched.size < limit; page += 1) {
+    for (let page = 0; page < maxPages; page += 1) {
       const result = await this.conversations({ limit: 100, ...(cursor !== undefined ? { cursor } : {}) })
       if (!result.ok) return result
       for (const item of result.value.items) {
-        if (query && !item.name.toLowerCase().includes(query)) continue
-        if (!matched.has(item.id)) matched.set(item.id, { id: item.id, name: item.name })
-        if (matched.size >= limit) break
+        if (!item.name.toLowerCase().includes(query) || matched.has(item.id)) continue
+        if (matched.size < limit) {
+          matched.set(item.id, { id: item.id, name: item.name })
+        } else {
+          capped = true
+          break
+        }
       }
-      if (result.value.nextCursor === null) break
+      if (capped) break
+      if (result.value.nextCursor === null) {
+        complete = true
+        break
+      }
       cursor = result.value.nextCursor
     }
-    return { ok: true, value: { items: [...matched.values()] } }
+    return { ok: true, value: { items: [...matched.values()], truncated: !complete || capped } }
   }
 
   async searchMessages(input: { query: string; days?: number; limit?: number }): Promise<DingTalkResult<DingTalkMessageSearchPage>> {

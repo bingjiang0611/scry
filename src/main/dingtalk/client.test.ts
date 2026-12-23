@@ -353,8 +353,16 @@ describe('DingTalkClient', () => {
       }, calls)
     })
     await expect(client.searchConversations({ query: '发布', limit: 10 })).resolves.toEqual({
-      ok: true, value: { items: [{ id: 'cid-1', name: '发布群' }] }
+      ok: true, value: { items: [{ id: 'cid-1', name: '发布群' }], truncated: false }
     })
+    await expect(client.searchConversations({ query: '群', limit: 1 })).resolves.toEqual({
+      ok: true, value: { items: [{ id: 'cid-1', name: '发布群' }], truncated: true }
+    })
+    await expect(client.searchConversations({ query: '群', limit: 2 })).resolves.toEqual({
+      ok: true,
+      value: { items: [{ id: 'cid-1', name: '发布群' }, { id: 'cid-2', name: '其他群' }], truncated: false }
+    })
+    await expect(client.searchConversations({ query: '   ' })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
     expect(calls.find((item) => item.args.includes('+conversation-list'))?.args).toEqual([
       'chat', '+conversation-list', '--limit', '100', '--format', 'json', '--profile', 'corp:1'
     ])

@@ -112,6 +112,7 @@ export function createDingTalkGroup(userDataDir: string, client: DingTalkReadToo
         let complete = false
         const recent = await client.recentConversations({ limit: 50 })
         const recentUnavailable = !recent.ok
+        const recentTruncated = recent.ok && recent.value.nextCursor !== null
         if (recent.ok) {
           for (const conversation of recent.value.items) {
             if (matches(conversation)) matched.set(conversation.id, conversation)
@@ -140,7 +141,7 @@ export function createDingTalkGroup(userDataDir: string, client: DingTalkReadToo
         return toolText({
           conversations: conversations.slice(0, limit),
           total: conversations.length,
-          truncated: conversations.length > limit || !complete || recentUnavailable,
+          truncated: conversations.length > limit || !complete || recentUnavailable || recentTruncated,
           recentUnavailable
         })
       }

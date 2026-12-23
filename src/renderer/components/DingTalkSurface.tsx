@@ -81,8 +81,10 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   const [searchResults, setSearchResults] = useState<DingTalkUnreadConversation[]>([])
   const [searchState, setSearchState] = useState<LoadState>('idle')
   const [searchError, setSearchError] = useState<string | null>(null)
+  const [searchTruncated, setSearchTruncated] = useState(false)
 
   const recentRequest = useRef(0)
+  const recentFullLoading = useRef(false)
   const unreadRequest = useRef(0)
   const mentionsRequest = useRef(0)
   const searchRequest = useRef(0)
@@ -104,6 +106,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   const [quoteNotice, setQuoteNotice] = useState<string | null>(null)
   const [quoteError, setQuoteError] = useState<string | null>(null)
   const quoteRequest = useRef(0)
+  const imageRequest = useRef(0)
 
   const [downloads, setDownloads] = useState<Record<string, { state: 'loading' | 'ready' | 'error'; path?: string; error?: string }>>({})
   const [imagePreview, setImagePreview] = useState<
@@ -118,6 +121,9 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     if (!trimmed) {
       searchRequest.current += 1
       setDebouncedQuery('')
+      setSearchResults([])
+      setSearchTruncated(false)
+      setSearchState('idle')
       return
     }
     const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 250)
@@ -126,8 +132,13 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
 
   const loadRecent = useCallback(async (cursor?: string, window?: { start: string; end: string }): Promise<void> => {
     if (!api) return
+    if (cursor !== undefined && recentFullLoading.current) return
     const request = ++recentRequest.current
-    if (cursor === undefined) {
+    const isFull = cursor === undefined
+    if (isFull) {
+      recentFullLoading.current = true
+      setRecentCursor(null)
+      setRecentWindow(null)
       setRecentState('loading')
       setRecentError(null)
     } else {
@@ -157,7 +168,10 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
       setRecentError(error instanceof Error ? error.message : COPY.fallbackRecentError)
       if (cursor === undefined) setRecentState('error')
     } finally {
-      if (request === recentRequest.current) setRecentMoreLoading(false)
+      if (request === recentRequest.current) {
+        setRecentMoreLoading(false)
+        if (isFull) recentFullLoading.current = false
+      }
     }
   }, [api])
 
@@ -210,6 +224,8 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     const request = ++searchRequest.current
     setSearchState('loading')
     setSearchError(null)
+    setSearchResults([])
+    setSearchTruncated(false)
     try {
       const result = await api.searchConversations({ query: searchQuery, limit: 50 })
       if (request !== searchRequest.current) return
@@ -220,6 +236,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
         return
       }
       setSearchResults(result.value.items)
+      setSearchTruncated(result.value.truncated)
       setSearchState('ready')
     } catch (error) {
       if (request !== searchRequest.current) return
@@ -292,17 +309,22 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     }
   }, [agentOpen])
 
+  const closeImagePreview = useCallback((): void => {
+    imageRequest.current += 1
+    setImagePreview(null)
+  }, [])
+
   useEffect(() => {
     if (!imagePreview) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.stopPropagation()
-        setImagePreview(null)
+        closeImagePreview()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [imagePreview])
+  }, [imagePreview, closeImagePreview])
 
   const loadMessages = useCallback(async (conversation: SelectedConversation, before?: string): Promise<void> => {
     if (!api) return
@@ -310,6 +332,9 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
       messageRequest.current += 1
       pendingOlderScroll.current = null
       setLoadingOlder(false)
+      setSelectedMessageIds(new Set())
+      setQuoteNotice(null)
+      setQuoteError(null)
       setMessageState('loading')
       setMessageError(null)
       setMessages([])
@@ -357,6 +382,8 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
 
   const openConversation = (conversation: SelectedConversation): void => {
     selectedIdRef.current = conversation.id
+    imageRequest.current += 1
+    setImagePreview(null)
     setQuoting(false)
     setQuoteNotice(null)
     setQuoteError(null)
@@ -369,6 +396,8 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     messageRequest.current += 1
     selectedIdRef.current = null
     pendingOlderScroll.current = null
+    imageRequest.current += 1
+    setImagePreview(null)
     setSelected(null)
     setMessages([])
     setSelectedMessageIds(new Set())
@@ -431,17 +460,17 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   const toggleMessage = (messageId: string): void => {
     setQuoteError(null)
     setQuoteNotice(null)
-    setSelectedMessageIds((current) => {
-      const next = new Set(current)
-      if (next.has(messageId)) {
-        next.delete(messageId)
-      } else if (next.size >= selectionLimit) {
-        setQuoteNotice(COPY.quoteSelectionLimit(selectionLimit))
-      } else {
-        next.add(messageId)
-      }
-      return next
-    })
+    if (selectedMessageIds.has(messageId)) {
+      const next = new Set(selectedMessageIds)
+      next.delete(messageId)
+      setSelectedMessageIds(next)
+    } else if (selectedMessageIds.size >= selectionLimit) {
+      setQuoteNotice(COPY.quoteSelectionLimit(selectionLimit))
+    } else {
+      const next = new Set(selectedMessageIds)
+      next.add(messageId)
+      setSelectedMessageIds(next)
+    }
   }
 
   const selectableMessages = messages.slice(-selectionLimit)
@@ -464,6 +493,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
 
   const openImage = async (message: DingTalkMessage, attachment: DingTalkImageAttachment): Promise<void> => {
     if (!api || !selected || !attachment.mediaId) return
+    const request = ++imageRequest.current
     setImagePreview({ state: 'loading', name: attachment.name })
     try {
       const result = await api.image({
@@ -472,10 +502,12 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
         mediaId: attachment.mediaId,
         name: attachment.name
       })
+      if (request !== imageRequest.current) return
       setImagePreview(result.ok
         ? { state: 'ready', name: attachment.name, dataUrl: result.value.dataUrl }
         : { state: 'error', name: attachment.name, error: errorText(result.error) })
     } catch (error) {
+      if (request !== imageRequest.current) return
       setImagePreview({ state: 'error', name: attachment.name, error: error instanceof Error ? error.message : COPY.fallbackImageError })
     }
   }
@@ -722,10 +754,13 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
                       {searchError}
                     </Notice>
                   )}
-                  {searchState === 'ready' && searchResults.length === 0 && (
-                    <EmptyState size="row" picture="message" title={COPY.searchEmpty} description={COPY.searchEmptyDetail} />
+                  {searchState === 'ready' && searchTruncated && (
+                    <Notice tone="info" size="sm" role="status">{COPY.searchTruncated}</Notice>
                   )}
-                  {searchResults.length > 0 && (
+                  {searchState === 'ready' && searchResults.length === 0 && (
+                    <ListEmptyState title={COPY.searchEmpty} detail={COPY.searchEmptyDetail} />
+                  )}
+                  {searchState === 'ready' && searchResults.length > 0 && (
                     <ul className="dingtalk-conversations">
                       {searchResults.map(renderSimpleConversation)}
                     </ul>
@@ -740,20 +775,24 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
                     </Notice>
                   )}
                   {recentState === 'ready' && recent.length === 0 && (
-                    <EmptyState size="row" picture="message" title={COPY.emptyRecent} description={COPY.emptyRecentDetail} />
+                    <ListEmptyState title={COPY.emptyRecent} detail={COPY.emptyRecentDetail} />
                   )}
                   {recent.length > 0 && (
                     <ul className="dingtalk-conversations">
                       {recent.map(renderConversation)}
                     </ul>
                   )}
-                  {recentCursor !== null && (
+                  {recentCursor !== null && recentState === 'ready' && (
                     <Button
                       variant="quiet"
                       size="sm"
                       className="dingtalk-load-more"
                       disabled={recentMoreLoading}
-                      onClick={() => void loadRecent(recentCursor, recentWindow ?? undefined)}
+                      onClick={() => {
+                        if (recentState === 'ready' && !recentMoreLoading) {
+                          void loadRecent(recentCursor, recentWindow ?? undefined)
+                        }
+                      }}
                     >
                       {recentMoreLoading ? COPY.loadingMore : COPY.loadMoreRecent}
                     </Button>
@@ -768,7 +807,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
                     </Notice>
                   )}
                   {unreadState === 'ready' && unread.length === 0 && (
-                    <EmptyState size="row" picture="message" title={COPY.emptyUnread} description={COPY.emptyUnreadDetail} />
+                    <ListEmptyState title={COPY.emptyUnread} detail={COPY.emptyUnreadDetail} />
                   )}
                   {unread.length > 0 && (
                     <ul className="dingtalk-conversations">
@@ -799,7 +838,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
                     </Notice>
                   )}
                   {mentionsState === 'ready' && mentions.length === 0 && (
-                    <EmptyState size="row" picture="message" title={COPY.emptyMentions} description={COPY.emptyMentionsDetail} />
+                    <ListEmptyState title={COPY.emptyMentions} detail={COPY.emptyMentionsDetail} />
                   )}
                   {mentions.length > 0 && (
                     <ul className="dingtalk-conversations">
@@ -869,7 +908,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
                     </Notice>
                   )}
                   {messageState === 'ready' && messages.length === 0 && (
-                    <EmptyState size="row" picture="message" title={COPY.emptyMessages} description={COPY.emptyMessagesDetail} />
+                    <ListEmptyState title={COPY.emptyMessages} detail={COPY.emptyMessagesDetail} />
                   )}
                   {msgHasMore && (
                     msgNextTime
@@ -973,11 +1012,11 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
       </div>
       {imagePreview && (
         <OverlayPortal>
-          <div className="dingtalk-image-overlay" role="presentation" onClick={() => setImagePreview(null)}>
+          <div className="dingtalk-image-overlay" role="presentation" onClick={closeImagePreview}>
             <div className="dingtalk-image-dialog" role="dialog" aria-modal="true" aria-label={COPY.imageDialog} onClick={(event) => event.stopPropagation()}>
               <div className="dingtalk-image-head">
                 <strong>{imagePreview.name}</strong>
-                <IconButton label={COPY.closeImage} size="sm" onClick={() => setImagePreview(null)}>
+                <IconButton label={COPY.closeImage} size="sm" onClick={closeImagePreview}>
                   <Icon name="x" />
                 </IconButton>
               </div>
@@ -992,6 +1031,15 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
           </div>
         </OverlayPortal>
       )}
+    </div>
+  )
+}
+
+function ListEmptyState({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="dingtalk-empty-state">
+      <EmptyState size="row" picture="message" title={title} />
+      <p className="dingtalk-empty-detail">{detail}</p>
     </div>
   )
 }

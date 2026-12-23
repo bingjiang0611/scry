@@ -71,6 +71,11 @@ export interface DingTalkMessageSearchPage {
   hasMore: boolean
 }
 
+export interface DingTalkConversationSearchPage {
+  items: DingTalkUnreadConversation[]
+  truncated: boolean
+}
+
 interface DingTalkAttachmentBase {
   id: string
   name: string
@@ -188,7 +193,7 @@ export interface DingTalkApi {
   recentConversations: (input?: { cursor?: string; limit?: number; start?: string; end?: string }) => Promise<DingTalkResult<DingTalkRecentConversationPage>>
   unreadConversations: (input?: { count?: number }) => Promise<DingTalkResult<{ items: DingTalkUnreadConversation[] }>>
   mentions: (input?: { days?: number; limit?: number }) => Promise<DingTalkResult<{ items: DingTalkMessageHit[] }>>
-  searchConversations: (input: { query: string; limit?: number }) => Promise<DingTalkResult<{ items: DingTalkUnreadConversation[] }>>
+  searchConversations: (input: { query: string; limit?: number }) => Promise<DingTalkResult<DingTalkConversationSearchPage>>
   searchMessages: (input: { query: string; days?: number; limit?: number }) => Promise<DingTalkResult<DingTalkMessageSearchPage>>
   messages: (input: { conversationId: string; kind?: 'group' | 'direct'; limit?: number; before?: string }) => Promise<DingTalkResult<DingTalkMessagePage>>
   image: (input: DingTalkImageRequest) => Promise<DingTalkResult<DingTalkImagePreview>>

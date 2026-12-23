@@ -105,6 +105,21 @@ describe('dingtalk read tool group', () => {
     })
   })
 
+  it('reports truncation when recent activity is paginated', async () => {
+    const tools = fakeTools({
+      recentConversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: 'next', window: { start: '', end: '' } } })),
+      conversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: null } }))
+    })
+    const group = createDingTalkGroup('/data', tools)
+    const result = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_search_conversations',
+      args: { query: '不存在' }, seq: 1
+    })
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      conversations: [], total: 0, truncated: true, recentUnavailable: false
+    })
+  })
+
   it('reads messages and downloads attachments through the shared client contract', async () => {
     const tools = fakeTools()
     const group = createDingTalkGroup('/data', tools)
