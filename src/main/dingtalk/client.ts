@@ -64,6 +64,8 @@ function statusToError(status: Exclude<DingTalkStatus, { state: 'ready' }>): Din
   }
 }
 
+const DINGTALK_TIME_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/
+
 function dingTalkTime(date: Date): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
@@ -338,7 +340,7 @@ export class DingTalkClient implements DingTalkApi {
       return { ok: false, error: { code: 'invalid_input', message: '会话类型无效' } }
     }
     const before = input.before === undefined ? undefined : boundedString(input.before, 32)
-    if (input.before !== undefined && (!before || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(before))) {
+    if (input.before !== undefined && (!before || !DINGTALK_TIME_PATTERN.test(before))) {
       return { ok: false, error: { code: 'invalid_input', message: '分页时间无效' } }
     }
     const ready = await this.readyContext()
@@ -367,17 +369,24 @@ export class DingTalkClient implements DingTalkApi {
     }
   }
 
-  async recentConversations(input?: { cursor?: string; limit?: number }): Promise<DingTalkResult<DingTalkRecentConversationPage>> {
+  async recentConversations(input?: { cursor?: string; limit?: number; start?: string; end?: string }): Promise<DingTalkResult<DingTalkRecentConversationPage>> {
     const ready = await this.readyContext()
     if (!ready.ok) return ready
     const { context } = ready
     const limit = Number.isInteger(input?.limit) ? Math.min(Math.max(input!.limit as number, 1), DINGTALK_LIMITS.recent) : 30
     const cursor = boundedString(input?.cursor, 2048)
-    const end = this.now()
-    const start = new Date(end.getTime() - 3 * 24 * 60 * 60 * 1000)
+    const startInput = input?.start === undefined ? undefined : boundedString(input.start, 32)
+    const endInput = input?.end === undefined ? undefined : boundedString(input.end, 32)
+    if ((input?.start !== undefined || input?.end !== undefined) &&
+      (!startInput || !endInput || !DINGTALK_TIME_PATTERN.test(startInput) || !DINGTALK_TIME_PATTERN.test(endInput))) {
+      return { ok: false, error: { code: 'invalid_input', message: '最近会话时间窗口无效' } }
+    }
+    const now = this.now()
+    const end = endInput ?? dingTalkTime(now)
+    const start = startInput ?? dingTalkTime(new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000))
     const args = [
       'chat', 'message', 'list-all',
-      '--start', dingTalkTime(start), '--end', dingTalkTime(end),
+      '--start', start, '--end', end,
       '--limit', String(limit),
       ...(cursor ? ['--cursor', cursor] : []),
       '--format', 'json', '--profile', context.profile
@@ -385,7 +394,10 @@ export class DingTalkClient implements DingTalkApi {
     const result = await this.run(context.binary, args, context.channel, 45_000)
     if (!result.ok) return { ok: false, error: result.error }
     try {
-      return { ok: true, value: normalizeRecentConversations(result.value, this.now()) }
+      return {
+        ok: true,
+        value: { ...normalizeRecentConversations(result.value, now), window: { start, end } }
+      }
     } catch (error) {
       return { ok: false, error: { code: 'invalid_output', message: error instanceof Error ? error.message : '无法解析最近会话' } }
     }

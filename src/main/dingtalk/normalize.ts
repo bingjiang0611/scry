@@ -325,7 +325,7 @@ export function normalizeConversationList(payload: unknown, now: Date = new Date
 export function normalizeRecentConversations(
   payload: unknown,
   now: Date = new Date()
-): DingTalkRecentConversationPage {
+): Omit<DingTalkRecentConversationPage, 'window'> {
   const envelope = groupedEnvelope(payload)
   if (!envelope) throw new InvalidDwsOutput('最近消息缺少会话分组')
   const items: DingTalkConversation[] = []

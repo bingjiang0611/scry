@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   DingTalkAttachment,
   DingTalkConversation,
@@ -67,6 +67,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   const [recentCursor, setRecentCursor] = useState<string | null>(null)
   const [recentState, setRecentState] = useState<LoadState>('idle')
   const [recentError, setRecentError] = useState<string | null>(null)
+  const [recentWindow, setRecentWindow] = useState<{ start: string; end: string } | null>(null)
   const [recentMoreLoading, setRecentMoreLoading] = useState(false)
 
   const [unread, setUnread] = useState<DingTalkUnreadConversation[]>([])
@@ -95,6 +96,8 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   const [loadingOlder, setLoadingOlder] = useState(false)
   const messageRequest = useRef(0)
   const regionRef = useRef<HTMLDivElement>(null)
+  const pendingOlderScroll = useRef<{ height: number; top: number } | null>(null)
+  const selectedIdRef = useRef<string | null>(null)
 
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(() => new Set())
   const [quoting, setQuoting] = useState(false)
@@ -121,7 +124,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     return () => window.clearTimeout(timer)
   }, [query])
 
-  const loadRecent = useCallback(async (cursor?: string): Promise<void> => {
+  const loadRecent = useCallback(async (cursor?: string, window?: { start: string; end: string }): Promise<void> => {
     if (!api) return
     const request = ++recentRequest.current
     if (cursor === undefined) {
@@ -133,7 +136,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     }
     try {
       const result = await api.recentConversations(cursor !== undefined
-        ? { cursor, limit: 30 }
+        ? { cursor, limit: 30, ...(window ? { start: window.start, end: window.end } : {}) }
         : { limit: 30 })
       if (request !== recentRequest.current) return
       if (!result.ok) {
@@ -147,6 +150,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
         return [...current, ...result.value.items.filter((item) => !seen.has(item.id))]
       })
       setRecentCursor(result.value.nextCursor)
+      setRecentWindow(result.value.window)
       setRecentState('ready')
     } catch (error) {
       if (request !== recentRequest.current) return
@@ -249,15 +253,25 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   }, [loadStatus])
 
   useEffect(() => {
-    if (status?.state !== 'ready') return
-    if (debouncedQuery) {
-      void runSearch(debouncedQuery)
-      return
-    }
+    if (status?.state !== 'ready' || debouncedQuery) return
     if (mode === 'recent' && recentState === 'idle') void loadRecent()
     if (mode === 'unread' && unreadState === 'idle') void loadUnread()
     if (mode === 'mentions' && mentionsState === 'idle') void loadMentions()
-  }, [status?.state, mode, debouncedQuery, recentState, unreadState, mentionsState, loadRecent, loadUnread, loadMentions, runSearch])
+  }, [status?.state, mode, debouncedQuery, recentState, unreadState, mentionsState, loadRecent, loadUnread, loadMentions])
+
+  useEffect(() => {
+    if (status?.state !== 'ready' || !debouncedQuery) return
+    void runSearch(debouncedQuery)
+  }, [status?.state, debouncedQuery, runSearch])
+
+  useLayoutEffect(() => {
+    const pending = pendingOlderScroll.current
+    if (!pending) return
+    pendingOlderScroll.current = null
+    if (regionRef.current) {
+      regionRef.current.scrollTop = Math.max(0, regionRef.current.scrollHeight - pending.height + pending.top)
+    }
+  }, [messages])
 
   useEffect(() => {
     if (!agentOpen) return
@@ -294,6 +308,8 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     if (!api) return
     if (before === undefined) {
       messageRequest.current += 1
+      pendingOlderScroll.current = null
+      setLoadingOlder(false)
       setMessageState('loading')
       setMessageError(null)
       setMessages([])
@@ -313,6 +329,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
       })
       if (request !== messageRequest.current) return
       if (!result.ok) {
+        if (before !== undefined) pendingOlderScroll.current = null
         setMessageError(result.error)
         setMessageState('error')
         return
@@ -330,6 +347,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
       setMessageState('ready')
     } catch (error) {
       if (request !== messageRequest.current) return
+      if (before !== undefined) pendingOlderScroll.current = null
       setMessageError({ code: 'invalid_output', message: error instanceof Error ? error.message : COPY.fallbackMessagesError })
       setMessageState('error')
     } finally {
@@ -338,7 +356,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   }, [api])
 
   const openConversation = (conversation: SelectedConversation): void => {
-    quoteRequest.current += 1
+    selectedIdRef.current = conversation.id
     setQuoting(false)
     setQuoteNotice(null)
     setQuoteError(null)
@@ -349,7 +367,8 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
 
   const closeConversation = (): void => {
     messageRequest.current += 1
-    quoteRequest.current += 1
+    selectedIdRef.current = null
+    pendingOlderScroll.current = null
     setSelected(null)
     setMessages([])
     setSelectedMessageIds(new Set())
@@ -365,16 +384,11 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   const loadOlder = (): void => {
     if (!selected || !msgNextTime || loadingOlder) return
     const region = regionRef.current
-    const previousHeight = region?.scrollHeight ?? 0
-    const previousTop = region?.scrollTop ?? 0
+    pendingOlderScroll.current = {
+      height: region?.scrollHeight ?? 0,
+      top: region?.scrollTop ?? 0
+    }
     void loadMessages(selected, msgNextTime)
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        if (regionRef.current) {
-          regionRef.current.scrollTop = Math.max(0, regionRef.current.scrollHeight - previousHeight + previousTop)
-        }
-      })
-    })
   }
 
   const selectMode = (nextMode: ListMode): void => {
@@ -430,15 +444,19 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     })
   }
 
+  const selectableMessages = messages.slice(-selectionLimit)
+  const allSelectableSelected = selectableMessages.length > 0 &&
+    selectableMessages.every((message) => selectedMessageIds.has(message.id))
+
   const selectAll = (): void => {
     setQuoteError(null)
     setQuoteNotice(null)
-    setSelectedMessageIds((current) => {
-      if (current.size === messages.length) return new Set()
-      const recent = messages.slice(-selectionLimit)
-      if (messages.length > selectionLimit) setQuoteNotice(COPY.quoteSelectionLimit(selectionLimit))
-      return new Set(recent.map((message) => message.id))
-    })
+    if (allSelectableSelected) {
+      setSelectedMessageIds(new Set())
+      return
+    }
+    if (messages.length > selectionLimit) setQuoteNotice(COPY.quoteSelectionLimit(selectionLimit))
+    setSelectedMessageIds(new Set(selectableMessages.map((message) => message.id)))
   }
 
   const selectedMessages = messages.filter((message) => selectedMessageIds.has(message.id))
@@ -490,13 +508,14 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     if (!api || !selected || quoting) return
     const batch = selectedMessages
     if (batch.length === 0) return
+    const conversationId = selected.id
     const request = ++quoteRequest.current
     setQuoting(true)
     setQuoteError(null)
     setQuoteNotice(null)
     try {
       const result = await api.quote({
-        conversationId: selected.id,
+        conversationId,
         conversationName: selected.name,
         messages: batch.map((message) => ({
           id: message.id,
@@ -506,19 +525,23 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
           attachments: message.attachments
         }))
       })
-      if (request !== quoteRequest.current) return
       if (!result.ok) {
-        setQuoteError(errorText(result.error))
+        if (request === quoteRequest.current && selectedIdRef.current === conversationId) {
+          setQuoteError(errorText(result.error))
+        }
         return
       }
       onQuote(result.value)
-      setSelectedMessageIds(new Set())
-      setQuoteNotice(result.value.failures.length > 0
-        ? COPY.quoteDoneWithFailures(batch.length, result.value.failures.map((failure) => `${failure.name}（${failure.message}）`).join('；'))
-        : COPY.quoteDone(batch.length))
+      if (selectedIdRef.current === conversationId) {
+        setSelectedMessageIds(new Set())
+        setQuoteNotice(result.value.failures.length > 0
+          ? COPY.quoteDoneWithFailures(batch.length, result.value.failures.map((failure) => `${failure.name}（${failure.message}）`).join('；'))
+          : COPY.quoteDone(batch.length))
+      }
     } catch (error) {
-      if (request !== quoteRequest.current) return
-      setQuoteError(error instanceof Error ? error.message : COPY.fallbackQuoteError)
+      if (request === quoteRequest.current && selectedIdRef.current === conversationId) {
+        setQuoteError(error instanceof Error ? error.message : COPY.fallbackQuoteError)
+      }
     } finally {
       if (request === quoteRequest.current) setQuoting(false)
     }
@@ -730,7 +753,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
                       size="sm"
                       className="dingtalk-load-more"
                       disabled={recentMoreLoading}
-                      onClick={() => void loadRecent(recentCursor)}
+                      onClick={() => void loadRecent(recentCursor, recentWindow ?? undefined)}
                     >
                       {recentMoreLoading ? COPY.loadingMore : COPY.loadMoreRecent}
                     </Button>
@@ -823,7 +846,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
                   </div>
                   {messages.length > 0 && (
                     <Button variant="quiet" size="sm" onClick={selectAll}>
-                      {selectedMessageIds.size === messages.length
+                      {allSelectableSelected
                         ? COPY.clearSelection
                         : messages.length > selectionLimit ? COPY.selectRecent(selectionLimit) : COPY.selectAll}
                     </Button>

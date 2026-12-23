@@ -187,7 +187,7 @@ interface DingTalkApi {
 - 由 daemon 进程直接跑一次性命令，不依赖 Scry 窗口是否打开。
 - `scry_dingtalk_read_messages` 只返回附件元数据；需要读取内容时再调 `scry_dingtalk_download_attachment`，返回受限的本地路径和类型，由 Agent 自己的文件/图片工具读取。下载工具限制大小与次数，输出路径固定在 `userData/dingtalk-media/`。
 - 第一版只读。发送/回复单独建写入组，`access: 'write'`，不默认授予，并要求逐次确认。
-- `dingtalk.read` 默认不授予任何 Agent 会话；用户在阿里钉页签显式打开「Agent 读取」开关（写入 `userData/dingtalk.json` 的 `agentRead: true`）后，新一轮 Agent 才会拿到工具组。
+- `dingtalk.read` 已于 2026-12-23 按维护者要求改为默认开启（`agentRead` 缺省或 `true` 授予；显式 `false` 或非法值关闭）；页签顶部「Agent 读取」弹层可随时关闭，下一轮 Agent 生效，已发出的工具在当前运行内保留。
 - 接入前需核实各 Provider 的工具组授予方式，以及 Pi 是否同样接入了内置 MCP 端点（见 §8）。
 
 ### 4.7 事件流（后续阶段）
@@ -228,7 +228,7 @@ interface DingTalkApi {
 ## 8. 开放问题
 
 1. **真实登录态字段校准**：企业宿主策略导致直接调用 `dws` 返回 `ENTERPRISE_NOT_AUTHORIZED`（ESA `cli_sdk_rule/180451/v1` 拒绝非受信任进程链）；已实现 Codex 宿主桥接并在本机验证会话列表可返回真实数据。Qoder CLI 在当前机器因 `node` 进程未被 ESA 识别，尚未验证通过。消息字段映射需在真实消息页进一步核对。
-2. **工具组授予**：已改为必须由用户在阿里钉页签显式开启「Agent 读取」（`dingtalk.json` 的 `agentRead: true`）；Provider 的创建/更新会话路径与 Pi MCP 路径的真实授予效果仍需在可用登录态下核实。
+2. **工具组授予**：默认开启 `dingtalk.read`（`dingtalk.json` 缺省或 `agentRead: true`）；用户可在阿里钉页签顶部弹层显式关闭；Provider 的创建/更新会话路径与 Pi MCP 路径的真实授予效果仍需在可用登录态下核实。
 3. **事件流并发**：`dws event consume` 与一次性查询命令同时运行是否受 `~/.dws/.data.lock` 影响，需要实测。
 4. **账号范围**：第一版固定一个 profile 是否够用，还是需要界面内切换组织；本稿默认先用单 profile，多 profile 留到后续。
 5. **标签归属**：当前设计沿用现有右侧栏的「每会话独立标签」。如果希望全局一直显示，需要单独定义与现有会话工作区的存储关系。

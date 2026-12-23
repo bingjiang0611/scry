@@ -41,9 +41,15 @@ export interface DingTalkConversationPage {
   nextCursor: number | null
 }
 
+export interface DingTalkRecentWindow {
+  start: string
+  end: string
+}
+
 export interface DingTalkRecentConversationPage {
   items: DingTalkConversation[]
   nextCursor: string | null
+  window: DingTalkRecentWindow
 }
 
 export interface DingTalkUnreadConversation {
@@ -179,7 +185,7 @@ export interface DingTalkApi {
   status: () => Promise<DingTalkStatus>
   setAgentRead: (enabled: boolean) => Promise<DingTalkResult<{ agentRead: boolean }>>
   conversations: (input?: { cursor?: number; limit?: number }) => Promise<DingTalkResult<DingTalkConversationPage>>
-  recentConversations: (input?: { cursor?: string; limit?: number }) => Promise<DingTalkResult<DingTalkRecentConversationPage>>
+  recentConversations: (input?: { cursor?: string; limit?: number; start?: string; end?: string }) => Promise<DingTalkResult<DingTalkRecentConversationPage>>
   unreadConversations: (input?: { count?: number }) => Promise<DingTalkResult<{ items: DingTalkUnreadConversation[] }>>
   mentions: (input?: { days?: number; limit?: number }) => Promise<DingTalkResult<{ items: DingTalkMessageHit[] }>>
   searchConversations: (input: { query: string; limit?: number }) => Promise<DingTalkResult<{ items: DingTalkUnreadConversation[] }>>

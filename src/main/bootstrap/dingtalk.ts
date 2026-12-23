@@ -8,7 +8,7 @@ export function registerDingTalkHandlers(handleTrusted: TrustedRegistrar, userDa
   handleTrusted('dingtalk:status', () => client.status())
   handleTrusted('dingtalk:setAgentRead', (_event, enabled: boolean) => client.setAgentRead(enabled))
   handleTrusted('dingtalk:conversations', (_event, input?: { cursor?: number; limit?: number }) => client.conversations(input ?? {}))
-  handleTrusted('dingtalk:recentConversations', (_event, input?: { cursor?: string; limit?: number }) => client.recentConversations(input ?? {}))
+  handleTrusted('dingtalk:recentConversations', (_event, input?: { cursor?: string; limit?: number; start?: string; end?: string }) => client.recentConversations(input ?? {}))
   handleTrusted('dingtalk:unreadConversations', (_event, input?: { count?: number }) => client.unreadConversations(input ?? {}))
   handleTrusted('dingtalk:mentions', (_event, input?: { days?: number; limit?: number }) => client.mentions(input ?? {}))
   handleTrusted('dingtalk:searchConversations', (_event, input: { query: string; limit?: number }) => client.searchConversations(input))

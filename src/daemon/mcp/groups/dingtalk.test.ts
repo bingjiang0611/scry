@@ -5,7 +5,7 @@ import { toolError } from './tool-result'
 
 function fakeTools(overrides: Partial<DingTalkReadTools> = {}): DingTalkReadTools {
   return {
-    recentConversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: null } })),
+    recentConversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: null, window: { start: '', end: '' } } })),
     conversations: vi.fn(async () => ({
       ok: true as const,
       value: {
@@ -87,6 +87,22 @@ describe('dingtalk read tool group', () => {
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({ total: 2, truncated: true, conversations: [{ id: 'c1' }] })
     expect(conversations).toHaveBeenNthCalledWith(1, { limit: 100 })
     expect(conversations).toHaveBeenNthCalledWith(2, { limit: 100, cursor: 2 })
+  })
+
+  it('marks search results as degraded when recent activity fails but the name scan succeeds', async () => {
+    const tools = fakeTools({
+      recentConversations: vi.fn(async () => ({ ok: false as const, error: { code: 'timeout' as const, message: 'timed out' } })),
+      conversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: null } }))
+    })
+    const group = createDingTalkGroup('/data', tools)
+    const result = await group.handle({
+      caller: {} as never, group: DINGTALK_GROUP, tool: 'scry_dingtalk_search_conversations',
+      args: { query: '不存在' }, seq: 1
+    })
+    expect(result.isError).not.toBe(true)
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      conversations: [], total: 0, truncated: true, recentUnavailable: true
+    })
   })
 
   it('reads messages and downloads attachments through the shared client contract', async () => {

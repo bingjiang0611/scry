@@ -282,13 +282,26 @@ describe('DingTalkClient', () => {
     const recent = await client.recentConversations({ limit: 500 })
     expect(recent).toMatchObject({
       ok: true,
-      value: { nextCursor: null, items: [{ id: 'cid-1', name: '发布群', kind: 'group', preview: '今晚发版', lastSender: '张三', time: '10:32', unread: false }] }
+      value: {
+        nextCursor: null,
+        window: { start: '2026-12-20 20:00:00', end: '2026-12-23 20:00:00' },
+        items: [{ id: 'cid-1', name: '发布群', kind: 'group', preview: '今晚发版', lastSender: '张三', time: '10:32', unread: false }]
+      }
     })
     const listCall = calls.find((item) => item.args.includes('list-all'))
     expect(listCall?.args).toEqual([
       'chat', 'message', 'list-all', '--start', '2026-12-20 20:00:00', '--end', '2026-12-23 20:00:00',
       '--limit', '50', '--format', 'json', '--profile', 'corp:1'
     ])
+    const nextPage = await client.recentConversations({
+      cursor: 'cursor-1', limit: 30, start: '2026-12-20 20:00:00', end: '2026-12-23 20:00:00'
+    })
+    expect(nextPage).toMatchObject({ ok: true, value: { window: { start: '2026-12-20 20:00:00', end: '2026-12-23 20:00:00' } } })
+    expect(calls.filter((item) => item.args.includes('list-all')).at(-1)?.args).toEqual([
+      'chat', 'message', 'list-all', '--start', '2026-12-20 20:00:00', '--end', '2026-12-23 20:00:00',
+      '--limit', '30', '--cursor', 'cursor-1', '--format', 'json', '--profile', 'corp:1'
+    ])
+    await expect(client.recentConversations({ start: 'bad', end: '2026-12-23 20:00:00' })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
     await expect(client.unreadConversations({ count: 999 })).resolves.toEqual({ ok: true, value: { items: [{ id: 'cid-1', name: '发布群' }] } })
     const unreadCall = calls.find((item) => item.args.includes('+unread-chats'))
     expect(unreadCall?.args).toEqual(['chat', '+unread-chats', '--count', '50', '--format', 'json', '--profile', 'corp:1'])
