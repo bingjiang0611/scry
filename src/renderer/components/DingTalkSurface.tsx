@@ -85,6 +85,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
 
   const recentRequest = useRef(0)
   const recentFullLoading = useRef(false)
+  const recentHasRows = useRef(false)
   const unreadRequest = useRef(0)
   const mentionsRequest = useRef(0)
   const searchRequest = useRef(0)
@@ -117,15 +118,16 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
   >(null)
 
   useEffect(() => {
+    searchRequest.current += 1
+    setSearchResults([])
+    setSearchTruncated(false)
     const trimmed = query.trim()
     if (!trimmed) {
-      searchRequest.current += 1
       setDebouncedQuery('')
-      setSearchResults([])
-      setSearchTruncated(false)
       setSearchState('idle')
       return
     }
+    setSearchState('loading')
     const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 250)
     return () => window.clearTimeout(timer)
   }, [query])
@@ -137,8 +139,6 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
     const isFull = cursor === undefined
     if (isFull) {
       recentFullLoading.current = true
-      setRecentCursor(null)
-      setRecentWindow(null)
       setRecentState('loading')
       setRecentError(null)
     } else {
@@ -152,7 +152,7 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
       if (request !== recentRequest.current) return
       if (!result.ok) {
         setRecentError(errorText(result.error))
-        if (cursor === undefined) setRecentState('error')
+        if (cursor === undefined) setRecentState(recentHasRows.current ? 'ready' : 'error')
         return
       }
       setRecent((current) => {
@@ -160,13 +160,14 @@ export function DingTalkSurface({ onQuote }: { onQuote: (quote: DingTalkQuote) =
         const seen = new Set(current.map((item) => item.id))
         return [...current, ...result.value.items.filter((item) => !seen.has(item.id))]
       })
+      recentHasRows.current = result.value.items.length > 0 || (cursor !== undefined && recentHasRows.current)
       setRecentCursor(result.value.nextCursor)
       setRecentWindow(result.value.window)
       setRecentState('ready')
     } catch (error) {
       if (request !== recentRequest.current) return
       setRecentError(error instanceof Error ? error.message : COPY.fallbackRecentError)
-      if (cursor === undefined) setRecentState('error')
+      if (cursor === undefined) setRecentState(recentHasRows.current ? 'ready' : 'error')
     } finally {
       if (request === recentRequest.current) {
         setRecentMoreLoading(false)

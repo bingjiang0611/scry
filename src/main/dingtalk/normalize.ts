@@ -450,25 +450,24 @@ function normalizeQuotedMessage(record: Record<string, unknown>): DingTalkQuoted
   }
 }
 
+function reactionCount(entry: Record<string, unknown>): number | null {
+  const raw = numberOf(pick(entry, ['count', 'total']))
+  if (raw === undefined) return 1
+  const count = Math.trunc(raw)
+  return count <= 0 ? null : count
+}
+
 function normalizeReactions(record: Record<string, unknown>): DingTalkReaction[] {
   const raw = pick(record, ['reactions', 'reaction'])
-  if (Array.isArray(raw)) {
-    return raw.flatMap((item) => {
-      const entry = recordOf(item)
-      if (!entry) return []
-      const emoji = textOf(pick(entry, ['emoji', 'name', 'text', 'code']))
-      const count = numberOf(pick(entry, ['count', 'total']))
-      return emoji ? [{ emoji, count: count && count > 0 ? Math.trunc(count) : 1 }] : []
-    })
-  }
-  const container = recordOf(raw)
-  const counts = container && Array.isArray(container.counts) ? container.counts : []
-  return counts.flatMap((item) => {
+  const entries = Array.isArray(raw)
+    ? raw
+    : (recordOf(raw) && Array.isArray(recordOf(raw)!.counts) ? recordOf(raw)!.counts as unknown[] : [])
+  return entries.flatMap((item) => {
     const entry = recordOf(item)
     if (!entry) return []
     const emoji = textOf(pick(entry, ['emoji', 'name', 'text', 'code']))
-    const count = numberOf(pick(entry, ['count', 'total']))
-    return emoji ? [{ emoji, count: count && count > 0 ? Math.trunc(count) : 1 }] : []
+    const count = reactionCount(entry)
+    return emoji && count !== null ? [{ emoji, count }] : []
   })
 }
 

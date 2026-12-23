@@ -126,6 +126,16 @@ describe('dws output normalization', () => {
     expect(page.items[1]!.attachments[0]).toMatchObject({ kind: 'image', mediaId: 'res-1', name: '图片1.png' })
   })
 
+  it('drops non-positive reaction counts and defaults missing counts to one', () => {
+    const page = normalizeMessageList({
+      messages: [{
+        messageId: 'm1', sender: '甲', createTime: '2026-12-23 10:00:00', text: 'hi',
+        reactions: { counts: [{ emoji: 'OK', count: 0 }, { emoji: '+1', count: -2 }, { emoji: 'heart' }, { emoji: 'smile', count: 3 }] }
+      }]
+    }, { conversationId: 'cid-1' })
+    expect(page.items[0]?.reactions).toEqual([{ emoji: 'heart', count: 1 }, { emoji: 'smile', count: 3 }])
+  })
+
   it('maps the raw message list shape with a string sender and senderOpenDingTalkId', () => {
     const page = normalizeMessageList({
       result: {
