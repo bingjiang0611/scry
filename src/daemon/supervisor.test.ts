@@ -49,6 +49,25 @@ describe('daemon supervisor', () => {
     })
   })
 
+  it('records bounded unexpected exit evidence without raw stderr', async () => {
+    const directory = root()
+    const lines: string[] = []
+    const result = await superviseDaemon({
+      directory, maxRestarts: 0, log: line => { lines.push(line) },
+      launch: async () => ({ code: 1, signal: null, runtimeMs: 1200 })
+    })
+    expect(result).toEqual({ status: 'exhausted', attempts: 1 })
+    expect(lines).toEqual(['daemon.supervisor-exit code=1 signal=null runtimeMs=1200 attempts=1'])
+
+    const second: string[] = []
+    await superviseDaemon({
+      directory: root(), maxRestarts: 0, log: line => { second.push(line) },
+      launch: async () => ({ code: 1, signal: 'SIGKILL', runtimeMs: 5, reason: 'remote_lease_owner_alive' })
+    })
+    expect(second[0]).toContain('signal=SIGKILL')
+    expect(second[0]).toContain('reason=remote_lease_owner_alive')
+  })
+
   it('does not restart a clean exit or an already-running peer', async () => {
     for (const code of [0, 3]) {
       let launches = 0

@@ -69,6 +69,18 @@ export function pendingContent(pending: ComposerPendingSubmission): PendingConte
   return { prompt: pending.prompt, attachments: pending.attachments }
 }
 
+export function restoreUnknownSubmission(draft: ComposerDraft, commandId: string): ComposerDraft {
+  const pending = draft.pending
+  if (!pending || pending.commandId !== commandId) return draft
+  const { pending: _pending, ...rest } = draft
+  // Restore only into an untouched draft; mixing text from one submission with attachments
+  // from another would make the user send content they never paired.
+  const untouched = !draft.input.trim() && draft.attachments.length === 0
+  return untouched
+    ? { ...rest, input: pending.prompt, attachments: pending.attachments }
+    : rest
+}
+
 export function settlePendingSubmission({
   draftStore, draftKey, commandId, turns
 }: {
@@ -80,9 +92,14 @@ export function settlePendingSubmission({
   const current = settleOwnedPending(draftStore.getSnapshot().get(draftKey)?.pending, commandId)
   if (!current) return undefined
   const resolution = resolvePendingSubmission(current, turns)
-  if (resolution.kind !== 'accepted') return resolution
+  if (resolution.kind !== 'accepted' && resolution.kind !== 'unknown') return resolution
+  // The host has a terminal verdict for this command: accepted clears the receipt, while a
+  // terminal unknown (for example host_restarted) is still decided, so it must not trap the
+  // composer. Restore the original content for an explicit resend; never send it by itself.
   draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
-    draft => clearPendingSubmission(draft, commandId)).drafts)
+    draft => resolution.kind === 'unknown'
+      ? restoreUnknownSubmission(draft, commandId)
+      : clearPendingSubmission(draft, commandId)).drafts)
   draftStore.flushDrafts()
   return resolution
 }

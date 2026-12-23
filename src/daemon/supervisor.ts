@@ -22,6 +22,8 @@ export interface SupervisorOptions {
   sleep?: (ms: number) => Promise<void>
   now?: () => number
   stopSignal?: AbortSignal
+  /** Bounded lifecycle evidence; never receives raw child stderr. */
+  log?: (line: string) => void
 }
 export type SupervisorResult =
   | { status: 'stopped'; attempts: number }
@@ -71,6 +73,7 @@ export async function superviseDaemon(options: SupervisorOptions): Promise<Super
       return { status: 'failed', attempts, reason }
     }
     if ((lastExit.runtimeMs ?? 0) >= stableRunMs) restarts = 0
+    options.log?.(`daemon.supervisor-exit code=${lastExit.code ?? 'null'} signal=${lastExit.signal ?? 'null'} runtimeMs=${lastExit.runtimeMs ?? 'unknown'} attempts=${attempts}${lastExit.reason ? ` reason=${lastExit.reason}` : ''}`)
     if (restarts >= maxRestarts) break
     const delay = Math.min(maxDelayMs, baseDelayMs * (2 ** restarts))
     restarts += 1

@@ -195,7 +195,7 @@ export function decodeConversation(value: unknown): Conversation {
       } else if (delivery.status === 'not_sent' || delivery.status === 'unknown') {
         requireValue(text(delivery.reason), '缺少投递结果说明')
       } else requireValue(delivery.status === 'pending', '投递状态无效')
-      if (delivery.status === 'pending' || delivery.status === 'unknown') {
+      if (delivery.status === 'pending') {
         requireValue(index === data.turns.length - 1, '未收敛投递后出现了新轮次')
       }
     }

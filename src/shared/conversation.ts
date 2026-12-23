@@ -243,7 +243,8 @@ export function conversationContextItems(
   const snapshot = conversation.sideChat?.snapshot
   return [
     ...(snapshot === undefined ? [] : frozenRefs(snapshot, snapshotRefs)),
-    ...projectedTurns(conversation).flatMap(turn => turn.items)
+    ...projectedTurns(conversation).flatMap(turn =>
+      turn.origin === 'dispatch' && turn.delivery.status === 'unknown' ? [] : turn.items)
   ]
 }
 
@@ -321,8 +322,10 @@ export function planConversationContinuation(
   if (conversation.deletion) return { kind: 'blocked', reason: '统一对话正在删除或已删除，不能恢复执行' }
   if (conversation.fork && conversation.fork.status !== 'accepted') return { kind: 'blocked', reason: conversation.fork.reason ?? '原生分支尚未确认，不能发送或重试创建' }
   const turns = visibleConversationTurns(conversation)
-  const unsettled = turns.find((turn) => turn.origin === 'dispatch' &&
-    (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown'))
+  // Only an in-flight delivery blocks a new turn. A terminal `unknown` receipt (for example
+  // host_restarted) is already decided and visible in history; the user may send a new turn
+  // explicitly, while the unknown turn is never accepted or replayed automatically.
+  const unsettled = turns.find((turn) => turn.origin === 'dispatch' && turn.delivery.status === 'pending')
   if (unsettled) return {
     kind: 'blocked', runId: unsettled.runId,
     reason: '当前对话存在未收敛的投递；先核查原尝试，不能自动重发或切换执行'

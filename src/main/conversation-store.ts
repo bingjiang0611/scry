@@ -329,7 +329,7 @@ export class ConversationStore implements ConversationLedger {
         (input.nativeSessionId === undefined || candidate.nativeSessionId === input.nativeSessionId))
       requireValue(binding !== undefined, '统一对话原生绑定不匹配')
       const blocked = conversation.turns.find((turn) => turn.origin === 'dispatch' && turn.runId !== input.runId &&
-        (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown'))
+        turn.delivery.status === 'pending')
       requireValue(blocked === undefined, '统一对话存在未收敛投递')
     })
   }

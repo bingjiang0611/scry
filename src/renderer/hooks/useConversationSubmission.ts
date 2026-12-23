@@ -68,11 +68,15 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
 
   const settlePending = useCallback((commandId: string, turns: ConversationPage['turns']): void => {
     // A stale lookup or an older page settles nothing: only the named receipt may clear.
+    const before = draftStore.getSnapshot().get(draftKey)
+    const untouched = !before?.input.trim() && (before?.attachments.length ?? 0) === 0
     const resolution = settlePendingSubmission({ draftStore, draftKey, commandId, turns })
     if (!resolution) return
     setHealth(resolution)
-    if (resolution.kind !== 'accepted') return
-    onNotice(CONVERSATION_COPY.pendingSettledAccepted)
+    if (resolution.kind === 'accepted') onNotice(CONVERSATION_COPY.pendingSettledAccepted)
+    else if (resolution.kind === 'unknown') onNotice(untouched
+      ? CONVERSATION_COPY.pendingUnknownRestored(resolution.reason ?? '')
+      : CONVERSATION_COPY.pendingUnknownKept(resolution.reason ?? ''))
   }, [draftKey, draftStore, onNotice])
 
   const checkPending = useCallback(async (): Promise<PendingResolution | undefined> => {

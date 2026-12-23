@@ -6,7 +6,7 @@ import {
 } from './composer-drafts'
 import {
   DURABLE_WRITE_FAILED, PENDING_CAPACITY_FULL, clearPendingSubmission, continuePendingSubmission, pendingRecovery,
-  reconcilePendingDrafts, resolvePendingSubmission, runSubmission
+  reconcilePendingDrafts, resolvePendingSubmission, runSubmission, settlePendingSubmission
 } from './composer-pending'
 
 afterEach(() => vi.useRealTimers())
@@ -344,6 +344,39 @@ describe('bounded pending capacity', () => {
 })
 
 describe('pending reconciliation outside the mounted view', () => {
+  it('settles a terminal unknown receipt by restoring the original without sending', () => {
+    const drafts = store(new Map([['draft', {
+      input: '', attachments: [],
+      pending: { ...pendingReceipt('command-unknown', [image('shot.png')]), prompt: 'original question' }
+    }]]))
+    const resolution = settlePendingSubmission({
+      draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown',
+      turns: [{ ordinal: 1, runId: 'run-unknown', bindingId: 'binding', providerId: 'codex', commandId: 'command-unknown',
+        delivery: { status: 'unknown', reason: 'host_restarted' } }]
+    })
+    expect(resolution).toEqual({ kind: 'unknown', reason: 'host_restarted' })
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.input).toBe('original question')
+    expect(draft.attachments[0]).toMatchObject({ name: 'shot.png', dataBase64: 'aGVsbG8=' })
+  })
+
+  it('does not mix an unknown receipt with a newer draft', () => {
+    const drafts = store(new Map([['draft', {
+      input: 'new draft', attachments: [],
+      pending: { ...pendingReceipt('command-unknown', [image('shot.png')]), prompt: 'original question' }
+    }]]))
+    settlePendingSubmission({
+      draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown',
+      turns: [{ ordinal: 1, runId: 'run-unknown', bindingId: 'binding', providerId: 'codex', commandId: 'command-unknown',
+        delivery: { status: 'unknown', reason: 'host_restarted' } }]
+    })
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.input).toBe('new draft')
+    expect(draft.attachments).toEqual([])
+  })
+
   it('clears only authoritative accepted receipts and keeps every unresolved original', async () => {
     const rows: Array<[string, ComposerDraft]> = []
     for (let index = 0; index < MAX_PENDING_DRAFTS; index++) {

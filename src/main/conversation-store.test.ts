@@ -179,12 +179,25 @@ describe('unified conversation identity and durable coverage', () => {
     const recovered = await restarted.recover(initial.id, new Set())
     const attempt = recovered.turns[1]
     expect(attempt.origin === 'dispatch' && attempt.delivery.status).toBe('unknown')
-    expect(planConversationContinuation(recovered, claude).kind).toBe('blocked')
+    // A terminal unknown receipt no longer blocks a new explicit turn; the unknown turn itself
+    // stays unresolved and the same command cannot be replayed.
+    expect(planConversationContinuation(recovered, claude).kind).not.toBe('blocked')
     expect((await restarted.begin(initial.id, input)).disposition).toBe('duplicate')
     // Only an explicit, authoritative acceptance reconciliation resolves the barrier.
     const settled = await accepted(recovered, 'b2', 'native-b')
     expect(planConversationContinuation(settled, codex)).toMatchObject({ kind: 'resume', missingItems: [] })
     expect((await restarted.recover(initial.id, new Set())).revision).toBe(settled.revision)
+  })
+
+  it('accepts a new explicit command after a terminal unknown delivery while keeping it unknown', async () => {
+    await store.begin(initial.id, request())
+    const stopped = await store.settle(initial.id, 'b2', { status: 'unknown', reason: 'host_restarted' }, [item('b2', 'user')])
+    expect(planConversationContinuation(stopped, claude).kind).not.toBe('blocked')
+    const next = await store.begin(initial.id, { ...request(stopped, claude, 'command-after-unknown'), expectedRevision: stopped.revision })
+    expect(next.disposition).toBe('created')
+    const reloaded = (await store.read(initial.id))!
+    expect(reloaded.turns.find(turn => turn.runId === 'b2')).toMatchObject({ delivery: { status: 'unknown', reason: 'host_restarted' } })
+    expect(reloaded.turns.at(-1)?.runId).toBe(next.turn.runId)
   })
 
   it('retains the same intent if publication succeeded but the write acknowledgement failed', async () => {
@@ -249,17 +262,6 @@ describe('unified conversation identity and durable coverage', () => {
     expect(rebuilt.bindings).toHaveLength(2)
     expect(rebuilt.turns[0]).toEqual(initial.turns[0])
     expect(planConversationContinuation(rebuilt, claude)).toMatchObject({ kind: 'resume', nativeSessionId: 'native-a-v2', missingItems: [] })
-  })
-
-  it('cannot retire a binding to erase an unknown delivery barrier', async () => {
-    const started = await store.begin(initial.id, request(initial, claude, 'a2'))
-    const unknown = await store.recover(initial.id, new Set())
-    await expect(store.retireBinding(initial.id, unknown.revision, initial.bindings[0].id, 'ignore unknown'))
-      .rejects.toThrow('未收敛')
-    const reloaded = (await store.read(initial.id))!
-    expect(reloaded.bindings[0].retiredReason).toBeUndefined()
-    expect(reloaded.turns.at(-1)?.runId).toBe(started.turn.runId)
-    expect(planConversationContinuation(reloaded, claude).kind).toBe('blocked')
   })
 
   it('validates selection order, source ownership and immutable frozen input', async () => {

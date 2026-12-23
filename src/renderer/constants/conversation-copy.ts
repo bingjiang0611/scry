@@ -25,6 +25,10 @@ export const CONVERSATION_COPY = {
   liveStreamLimited: '同时只能实时显示两个视图的运行输出。请先关闭另一个正在查看运行的视图；两个运行本身都不会被中断。',
   // 发送回执的结果文案：只描述权威记录证明了什么。
   pendingSettledAccepted: '已确认发送；待核对内容已清理。',
+  pendingUnknownRestored: (reason: string): string =>
+    `上一轮发送结果未知${reason ? `（${CONVERSATION_COPY.sendRefusal(reason)}）` : ''}；原文与图片已放回输入框，确认后可重新发送。`,
+  pendingUnknownKept: (reason: string): string =>
+    `上一轮发送结果未知${reason ? `（${CONVERSATION_COPY.sendRefusal(reason)}）` : ''}；已解除发送锁定，当前草稿保持不变。`,
   pendingCheckFailed: (reason: string): string => `核对发送状态失败：${reason}`,
   pendingDuplicate: '已找到原发送记录，没有再次发送。',
   pendingDispatchUnknown: '发送结果尚未确认。原文与图片已保留，不会自动重发。',
