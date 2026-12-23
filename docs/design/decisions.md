@@ -271,3 +271,7 @@ Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再�
 ## 侧栏行去掉状态图标，完成结果先进待查看（2026-12-23）
 
 所有侧栏会话行（项目视图、动态视图、远端）不再渲染左侧 16px gutter 标记，删除 `SidebarRunEffects` 及 `sb-row-marker`/`sb-marker-dot`/`sb-run-done` 样式；状态图标只保留在动态视图的分组标题上（需要回复/待查看/已完成图标与进行中旋转光球）。活动分组规则调整为未读优先：运行结束后的未读结果（包括 `completed`）先进入「待查看」，用户查看清除未读后才进入「已完成」；远端会话同样使用 catalog 的 `unreadSessionKeys`。验证：受影响单测 70 条通过、`npm run typecheck` 通过；隔离 Electron UI 脚本已同步更新。
+
+## 阿里钉收件箱优先：最近活跃、全部会话搜索与 Agent 读取默认开启（2026-12-23）
+
+阿里钉页签改为收件箱优先：默认通过 `dws chat message list-all` 读取最近 3 天活跃会话（摘要、最后发送人、时间），提供「最近 / 未读 / @我」分组（`Tabs` primitive）和按会话名的全量搜索（最近活跃摘要优先，再扫描最多 500 个会话名）。点会话进入详情，窄栏切换列表/详情，宽栏并排；消息渲染引用上下文、表情 chip，支持「加载更早消息」（`nextPage.time` → `--time ... --direction older`）。`dingtalk.read` 工具组默认开启（`dingtalk.json` 缺省或 `agentRead === true` 视为开启，显式 `false` 或非法值按关闭处理），页签顶部改为状态 pill + 弹层说明账号级只读授权并支持显式关闭；移除「暂无消息摘要」占位。文案集中到 `src/renderer/constants/dingtalk-copy.ts`，样式只用语义 token；新增选择器已在 `ui-contract-check.mjs` 第 1 节逐条确认，无失效 smoke 钩子，未改动第 3 节断言。验证：`npm run typecheck`、钉钉/预载/MCP/IPC 矩阵单测、design audit 无发现、design-system/radius/motion 测试通过；隔离 Electron 真机 UI 未运行，依赖 CI。

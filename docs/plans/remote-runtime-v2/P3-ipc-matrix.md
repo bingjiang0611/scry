@@ -2,8 +2,8 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：231 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 90，split 8，forward 23，new-op 110
+- 生产特权 IPC channel：236 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 95，split 8，forward 23，new-op 110
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 20 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 35 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
@@ -126,10 +126,15 @@
 | `dingtalk:conversations` | main | `—` | — | — | 通过 dws 只读列出钉钉会话 |
 | `dingtalk:downloadAttachment` | main | `—` | — | — | 按需下载钉钉文件到受限媒体缓存 |
 | `dingtalk:image` | main | `—` | — | — | 按需下载钉钉图片到受限媒体缓存后预览 |
+| `dingtalk:mentions` | main | `—` | — | — | 通过 dws 只读读取 @我 的钉钉消息 |
 | `dingtalk:messages` | main | `—` | — | — | 通过 dws 只读读取钉钉消息 |
 | `dingtalk:quote` | main | `—` | — | — | 准备引用文本并下载受限附件 |
+| `dingtalk:recentConversations` | main | `—` | — | — | 通过 dws 只读读取最近活跃钉钉会话及摘要 |
+| `dingtalk:searchConversations` | main | `—` | — | — | 通过 dws 只读搜索全部钉钉会话名称 |
+| `dingtalk:searchMessages` | main | `—` | — | — | 通过 dws 只读搜索钉钉消息 |
 | `dingtalk:setAgentRead` | main | `—` | — | — | 保存是否允许 Agent 会话读取钉钉的显式开关 |
 | `dingtalk:status` | main | `—` | — | — | 读取 dws 登录与 profile 状态 |
+| `dingtalk:unreadConversations` | main | `—` | — | — | 通过 dws 只读读取未读钉钉会话 |
 | `editor:create` | main | `—` | — | — | 为当前会话创建本机可编辑作品 |
 | `editor:list` | main | `—` | — | — | 读取当前会话的本机可编辑作品列表 |
 | `editor:show` | main | `—` | — | — | 在独立视图中打开当前会话的本机编辑器 |

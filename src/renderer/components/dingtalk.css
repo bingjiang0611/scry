@@ -18,9 +18,52 @@
   border-bottom: 1px solid var(--border3);
 }
 
-.dingtalk-agent-read[aria-pressed='true'] {
+.dingtalk-agent {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.dingtalk-agent-read[data-on='true'] {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.dingtalk-agent-popover {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  z-index: var(--layer-dropdown);
+  width: 300px;
+  max-width: 80vw;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+
+.dingtalk-agent-popover strong {
+  font-size: var(--text-md);
+}
+
+.dingtalk-agent-popover p {
+  margin: 0;
+  color: var(--dim);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.dingtalk-agent-popover .dingtalk-agent-scope {
+  color: var(--fg);
+}
+
+.dingtalk-agent-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 
 .dingtalk-identity {
@@ -59,10 +102,48 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--border3);
+}
+
+.dingtalk-list-head {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--border3);
+}
+
+.dingtalk-search-input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel2);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.dingtalk-search-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.dingtalk-search-input::placeholder {
+  color: var(--dim);
+}
+
+.dingtalk-list-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2);
   overflow-y: auto;
-  border-right: 1px solid var(--border3);
 }
 
 .dingtalk-body[data-narrow='true'] > * {
@@ -157,6 +238,15 @@
 .dingtalk-badge.mention {
   background: var(--warn-soft);
   color: var(--warn);
+}
+
+.dingtalk-unread-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  corner-shape: round;
+  background: var(--accent);
 }
 
 .dingtalk-load-more {
@@ -277,6 +367,53 @@
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.dingtalk-quoted {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-1) var(--space-2);
+  border-left: 2px solid var(--border2);
+  border-radius: var(--r-xs);
+  background: var(--panel3);
+}
+
+.dingtalk-quoted-meta {
+  color: var(--dim);
+  font-size: var(--text-xs);
+}
+
+.dingtalk-quoted-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dingtalk-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.dingtalk-reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border3);
+  border-radius: var(--r-pill);
+  corner-shape: round;
+  background: var(--panel3);
+  color: var(--dim);
+  font-size: var(--text-xs);
 }
 
 .dingtalk-attachments {

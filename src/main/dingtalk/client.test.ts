@@ -64,7 +64,7 @@ describe('DingTalkClient', () => {
       }, calls)
     })
     await expect(client.status()).resolves.toEqual({
-      state: 'ready', profile: 'corp:1', corpName: '阿里巴巴', userName: '鲍炳江', userId: '383448', agentRead: false
+      state: 'ready', profile: 'corp:1', corpName: '阿里巴巴', userName: '鲍炳江', userId: '383448', agentRead: true
     })
     const authCall = calls.find((call) => call.args[0] === 'auth')
     expect(authCall?.channel).toBe('chan-1')
@@ -174,8 +174,8 @@ describe('DingTalkClient', () => {
       ok: true,
       value: {
         items: [
-          { id: 'cid-1', name: '发布群', kind: 'group', preview: '', time: '', unread: 2, mention: false },
-          { id: 'cid-2', name: '张三', kind: 'direct', preview: '', time: '', unread: 0, mention: false }
+          { id: 'cid-1', name: '发布群', kind: 'group', preview: '', time: '', unread: true, mention: false },
+          { id: 'cid-2', name: '张三', kind: 'direct', preview: '', time: '', unread: false, mention: false }
         ],
         nextCursor: 9
       }
@@ -193,7 +193,7 @@ describe('DingTalkClient', () => {
     await expect(malformed.conversations()).resolves.toMatchObject({ ok: false, error: { code: 'invalid_output' } })
   })
 
-  it('uses group message listing and direct chat projection with the right arguments', async () => {
+  it('reads projected messages with +chat-messages and pages older with nextTime', async () => {
     const dir = await userDataWithConfig({ profile: 'corp:1' })
     const calls: RunDwsOptions[] = []
     const client = new DingTalkClient({
@@ -202,34 +202,163 @@ describe('DingTalkClient', () => {
       now: () => new Date(2026, 11, 22, 12, 0, 0),
       runner: scriptedRunner((options) => {
         if (options.args[0] === 'auth') return readyAuth
-        if (options.args[1] === 'message') {
-          return {
-            ok: true,
-            value: { messages: [{ openMessageId: 'm1', senderNick: '鲍炳江', senderId: '383448', createTime: '2026-12-22 10:30:00', text: 'hi' }] },
-            stdout: ''
-          }
-        }
         return {
           ok: true,
-          value: { items: [{ messageId: 'm2', senderName: '李四', createTime: '2026-12-22 10:31:00', content: 'direct' }] },
+          value: {
+            messages: [{
+              messageId: 'm1', sender: '鲍炳江', createTime: '2026-12-22 10:30:00', text: 'hi',
+              quotedMessage: { sender: '李四', content: '原文', createTime: '2026-12-22 10:00:00' },
+              reactions: { counts: [{ emoji: 'OK', count: 2 }] }
+            }],
+            hasMore: true,
+            nextPage: { time: '2026-12-22 10:30:00' }
+          },
           stdout: ''
         }
       }, calls)
     })
-    const group = await client.messages({ conversationId: 'cid-1', kind: 'group', limit: 20 })
-    expect(group.ok && group.value.items[0]?.mine).toBe(true)
-    const groupCall = calls.find((item) => item.args.includes('--group'))
-    expect(groupCall?.args).toEqual([
-      'chat', 'message', 'list', '--group', 'cid-1', '--time', '2026-11-22 12:00:00',
-      '--direction', 'newer', '--limit', '20', '--format', 'json', '--profile', 'corp:1'
+    const page = await client.messages({ conversationId: 'cid-1', kind: 'group', limit: 20 })
+    expect(page.ok && page.value).toMatchObject({
+      hasMore: true,
+      nextTime: '2026-12-22 10:30:00',
+      items: [{
+        id: 'm1', senderName: '鲍炳江', mine: true, text: 'hi',
+        quoted: { senderName: '李四', at: '2026-12-22 10:00', text: '原文' },
+        reactions: [{ emoji: 'OK', count: 2 }]
+      }]
+    })
+    expect(calls.find((item) => item.args.includes('+chat-messages'))?.args).toEqual([
+      'chat', '+chat-messages', '--conversation-id', 'cid-1', '--limit', '20', '--format', 'json', '--profile', 'corp:1'
     ])
 
-    const direct = await client.messages({ conversationId: 'cid-2', kind: 'direct', limit: 20 })
-    expect(direct.ok && direct.value.items[0]).toMatchObject({ senderName: '李四', text: 'direct', mine: false })
-    const directCall = calls.find((item) => item.args.includes('+chat-messages'))
-    expect(directCall?.args).toEqual([
-      'chat', '+chat-messages', '--conversation-id', 'cid-2', '--limit', '20', '--format', 'json', '--profile', 'corp:1'
+    const older = await client.messages({ conversationId: 'cid-2', before: '2026-12-22 10:30:00', limit: 2 })
+    expect(older.ok).toBe(true)
+    expect(calls.filter((item) => item.args.includes('+chat-messages')).at(-1)?.args).toEqual([
+      'chat', '+chat-messages', '--conversation-id', 'cid-2', '--limit', '2',
+      '--time', '2026-12-22 10:30:00', '--direction', 'older',
+      '--format', 'json', '--profile', 'corp:1'
     ])
+    await expect(client.messages({ conversationId: 'cid-1', before: 'not a time' })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+    await expect(client.messages({ conversationId: 'cid-1', kind: 'nope' as never })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+  })
+
+  it('loads recent activity, unread chats and mentions from dws', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1' })
+    const calls: RunDwsOptions[] = []
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      now: () => new Date(2026, 11, 23, 20, 0, 0),
+      runner: scriptedRunner((options) => {
+        if (options.args[0] === 'auth') return readyAuth
+        if (options.args.includes('list-all')) {
+          return {
+            ok: true,
+            value: {
+              result: {
+                conversationMessagesList: [{
+                  title: '发布群', singleChat: false, openConversationId: 'cid-1',
+                  messages: [{ sender: '张三', content: '今晚发版', createTime: '2026-12-23 10:32:00' }]
+                }],
+                hasMore: false
+              }
+            },
+            stdout: ''
+          }
+        }
+        if (options.args.includes('+unread-chats')) {
+          return { ok: true, value: { conversations: [{ conversationId: 'cid-1', name: '发布群' }] }, stdout: '' }
+        }
+        if (options.args.includes('+at-me')) {
+          return {
+            ok: true,
+            value: { messages: [{ conversation: '发布群', conversationId: 'cid-1', messageId: 'm1', sender: '张三', text: '@鲍炳江 看下', time: '2026-12-23 12:11:59' }] },
+            stdout: ''
+          }
+        }
+        return { ok: false, error: { code: 'command_failed', message: 'unexpected' } }
+      }, calls)
+    })
+    const recent = await client.recentConversations({ limit: 500 })
+    expect(recent).toMatchObject({
+      ok: true,
+      value: { nextCursor: null, items: [{ id: 'cid-1', name: '发布群', kind: 'group', preview: '今晚发版', lastSender: '张三', time: '10:32', unread: false }] }
+    })
+    const listCall = calls.find((item) => item.args.includes('list-all'))
+    expect(listCall?.args).toEqual([
+      'chat', 'message', 'list-all', '--start', '2026-12-20 20:00:00', '--end', '2026-12-23 20:00:00',
+      '--limit', '50', '--format', 'json', '--profile', 'corp:1'
+    ])
+    await expect(client.unreadConversations({ count: 999 })).resolves.toEqual({ ok: true, value: { items: [{ id: 'cid-1', name: '发布群' }] } })
+    const unreadCall = calls.find((item) => item.args.includes('+unread-chats'))
+    expect(unreadCall?.args).toEqual(['chat', '+unread-chats', '--count', '50', '--format', 'json', '--profile', 'corp:1'])
+    await expect(client.mentions()).resolves.toMatchObject({
+      ok: true,
+      value: { items: [{ conversationId: 'cid-1', conversationName: '发布群', messageId: 'm1', senderName: '张三', text: '@鲍炳江 看下' }] }
+    })
+    const mentionCall = calls.find((item) => item.args.includes('+at-me'))
+    expect(mentionCall?.args).toEqual(['chat', '+at-me', '--days', '7', '--limit', '50', '--format', 'json', '--profile', 'corp:1'])
+  })
+
+  it('searches all conversation names and messages with bounded windows', async () => {
+    const dir = await userDataWithConfig({ profile: 'corp:1' })
+    const calls: RunDwsOptions[] = []
+    const client = new DingTalkClient({
+      userData: dir,
+      resolveBinary: fakeBinary,
+      now: () => new Date(2026, 11, 23, 20, 0, 0),
+      runner: scriptedRunner((options) => {
+        if (options.args[0] === 'auth') return readyAuth
+        if (options.args.includes('+conversation-list')) {
+          return {
+            ok: true,
+            value: {
+              conversations: [
+                { openConversationId: 'cid-1', conversationName: '发布群' },
+                { openConversationId: 'cid-2', conversationName: '其他群' }
+              ]
+            },
+            stdout: ''
+          }
+        }
+        if (options.args.includes('search')) {
+          return {
+            ok: true,
+            value: {
+              result: {
+                conversationMessagesList: [{
+                  title: '发布群', openConversationId: 'cid-1',
+                  messages: [{ openMessageId: 'm1', sender: '张三', content: '今晚发布', createTime: '2026-12-23 10:00:00' }]
+                }],
+                hasMore: false
+              }
+            },
+            stdout: ''
+          }
+        }
+        return { ok: false, error: { code: 'command_failed', message: 'unexpected' } }
+      }, calls)
+    })
+    await expect(client.searchConversations({ query: '发布', limit: 10 })).resolves.toEqual({
+      ok: true, value: { items: [{ id: 'cid-1', name: '发布群' }] }
+    })
+    expect(calls.find((item) => item.args.includes('+conversation-list'))?.args).toEqual([
+      'chat', '+conversation-list', '--limit', '100', '--format', 'json', '--profile', 'corp:1'
+    ])
+    await expect(client.searchMessages({ query: '发布', days: 3, limit: 10 })).resolves.toEqual({
+      ok: true,
+      value: {
+        items: [{ conversationId: 'cid-1', conversationName: '发布群', messageId: 'm1', senderName: '张三', at: '2026-12-23 10:00', text: '今晚发布' }],
+        hasMore: false
+      }
+    })
+    const searchCall = calls.find((item) => item.args.includes('search'))
+    expect(searchCall?.args).toEqual([
+      'chat', 'message', 'search', '--query', '发布',
+      '--start', '2026-12-20T20:00:00+08:00', '--end', '2026-12-23T20:00:00+08:00',
+      '--limit', '10', '--format', 'json', '--profile', 'corp:1'
+    ])
+    await expect(client.searchMessages({ query: '   ' })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
   })
 
   it('downloads images into the bounded media cache and reuses the cached file', async () => {
@@ -294,19 +423,37 @@ describe('DingTalkClient', () => {
     })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
   })
 
-  it('persists the explicit Agent read opt-in and reports it in status', async () => {
+  it('treats malformed Agent read values as off and missing values as on', async () => {
+    const malformed = await userDataWithConfig({ profile: 'corp:1', agentRead: 'false' })
+    const malformedClient = new DingTalkClient({
+      userData: malformed,
+      resolveBinary: fakeBinary,
+      runner: async (options) => options.args[0] === 'auth' ? readyAuth : { ok: true, value: {}, stdout: '' }
+    })
+    await expect(malformedClient.status()).resolves.toMatchObject({ state: 'ready', agentRead: false })
+    const legacy = await userDataWithConfig({ profile: 'corp:1' })
+    const legacyClient = new DingTalkClient({
+      userData: legacy,
+      resolveBinary: fakeBinary,
+      runner: async (options) => options.args[0] === 'auth' ? readyAuth : { ok: true, value: {}, stdout: '' }
+    })
+    await expect(legacyClient.status()).resolves.toMatchObject({ state: 'ready', agentRead: true })
+  })
+
+  it('defaults Agent read to on and persists an explicit opt-out', async () => {
     const dir = await userDataWithConfig({ profile: 'corp:1', channel: 'chan-1' })
     const client = new DingTalkClient({
       userData: dir,
       resolveBinary: fakeBinary,
       runner: async (options) => options.args[0] === 'auth' ? readyAuth : { ok: true, value: {}, stdout: '' }
     })
+    await expect(client.status()).resolves.toMatchObject({ state: 'ready', agentRead: true })
+    await expect(client.setAgentRead(false)).resolves.toEqual({ ok: true, value: { agentRead: false } })
     await expect(client.status()).resolves.toMatchObject({ state: 'ready', agentRead: false })
+    const saved = JSON.parse(await readFile(join(dir, 'dingtalk.json'), 'utf8'))
+    expect(saved).toEqual({ profile: 'corp:1', channel: 'chan-1', agentRead: false })
     await expect(client.setAgentRead(true)).resolves.toEqual({ ok: true, value: { agentRead: true } })
     await expect(client.status()).resolves.toMatchObject({ state: 'ready', agentRead: true })
-    const saved = JSON.parse(await readFile(join(dir, 'dingtalk.json'), 'utf8'))
-    expect(saved).toEqual({ profile: 'corp:1', channel: 'chan-1', agentRead: true })
-    await expect(client.setAgentRead(false)).resolves.toEqual({ ok: true, value: { agentRead: false } })
     await expect(client.setAgentRead('yes' as never)).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
   })
 

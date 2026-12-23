@@ -5,12 +5,13 @@ import { toolError } from './tool-result'
 
 function fakeTools(overrides: Partial<DingTalkReadTools> = {}): DingTalkReadTools {
   return {
+    recentConversations: vi.fn(async () => ({ ok: true as const, value: { items: [], nextCursor: null } })),
     conversations: vi.fn(async () => ({
       ok: true as const,
       value: {
         items: [
-          { id: 'c1', name: '发布群', kind: 'group' as const, preview: '今晚发版', time: '10:00', unread: 1, mention: false },
-          { id: 'c2', name: '张三', kind: 'direct' as const, preview: '你好', time: '09:00', unread: 0, mention: false }
+          { id: 'c1', name: '发布群', kind: 'group' as const, preview: '今晚发版', time: '10:00', unread: true, mention: false },
+          { id: 'c2', name: '张三', kind: 'direct' as const, preview: '你好', time: '09:00', unread: false, mention: false }
         ],
         nextCursor: null
       }
@@ -24,7 +25,8 @@ function fakeTools(overrides: Partial<DingTalkReadTools> = {}): DingTalkReadTool
             at: '2026-12-22 10:00', text: 'hi', mine: false, attachments: []
           }
         ],
-        hasMore: false
+        hasMore: false,
+        nextTime: null
       }
     })),
     downloadAttachment: vi.fn(async () => ({ ok: true as const, value: { path: '/data/dingtalk-media/a.pdf', size: 12 } })),
@@ -66,14 +68,14 @@ describe('dingtalk read tool group', () => {
       .mockResolvedValueOnce({
         ok: true as const,
         value: {
-          items: [{ id: 'c1', name: '发布群', kind: 'group' as const, preview: '', time: '', unread: 0, mention: false }],
+          items: [{ id: 'c1', name: '发布群', kind: 'group' as const, preview: '', time: '', unread: false, mention: false }],
           nextCursor: 2
         }
       })
       .mockResolvedValue({
         ok: true as const,
         value: {
-          items: [{ id: 'c2', name: '发布二群', kind: 'group' as const, preview: '', time: '', unread: 0, mention: false }],
+          items: [{ id: 'c2', name: '发布二群', kind: 'group' as const, preview: '', time: '', unread: false, mention: false }],
           nextCursor: null
         }
       })

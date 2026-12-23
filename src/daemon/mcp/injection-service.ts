@@ -181,7 +181,7 @@ export async function startDaemonInjectionService(input: {
       }
       const managed = scope.projectionKeys?.some(key => scope.sessionKey === conversationAttentionKey(key))
       const dingTalkEnabled = userDataDir
-        ? await readDingTalkConfig(userDataDir).then(config => config.agentRead === true).catch(() => false)
+        ? await readDingTalkConfig(userDataDir).then(config => config.agentRead).catch(() => false)
         : false
       const defaults = scope.groups ?? ['history.read', ...(await sessionGroups()), ...(dingTalkEnabled ? [DINGTALK_GROUP] : [])]
       return host.ensure({
