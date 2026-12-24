@@ -263,16 +263,23 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       void refresh().catch(error => { if (mounted.current) setError(`请求已登记，但读取状态失败：${message(error)}`) })
     }
   })
-  const { pending, pendingHealth, working: submitting, checkPending, continuePending, settlePending } = submission
+  const { pending, pendingHealth, working: submitting, checkPending, continuePending, settlePending, dismissReceipt } = submission
+  const receipts = drafts.get(draftKey)?.receipts
   const turns = useMemo<Turn[]>(() => projectConversationTurns({ pageTurns: page?.turns ?? [], activeRunId, live,
     cwd: conversation.cwd, ...(pending ? { pending: { commandId: pending.commandId, prompt: pending.prompt } } : {}) }),
   [page, live, activeRunId, conversation.cwd, pending])
   useEffect(() => { onProjection({ conversationId: conversation.id, turns, busy: Boolean(activeRunId), atNewest: true }) }, [conversation.id, turns, activeRunId, onProjection])
   useEffect(() => {
     if (!page || submitting) return
-    if (pending && page.summary.revision <= pending.expectedRevision) return
-    if (pending) settlePending(pending.commandId, page.turns)
-  }, [page, pending, submitting, settlePending])
+    if (pending && page.summary.revision > pending.expectedRevision) {
+      if (page.nextBeforeOrdinal !== undefined && !page.turns.some(turn => turn.commandId === pending.commandId)) {
+        void checkPending()
+      } else {
+        settlePending(pending.commandId, page.turns)
+      }
+    }
+    for (const receipt of receipts ?? []) settlePending(receipt.commandId, page.turns)
+  }, [page, pending, receipts, submitting, settlePending, checkPending])
   const pendingBlocked = conversationPendingBlocksSend({
     pending,
     pendingHealth,
@@ -319,6 +326,17 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     busyRef.current = true
     try { await submission.submit(resendContent(pending)) } finally { busyRef.current = false }
   }
+  const resendReceipt = async (commandId: string): Promise<void> => {
+    const receipt = draftStore.getSnapshot().get(draftKey)?.receipts?.find(item => item.commandId === commandId)
+    if (busyRef.current || !receipt || blockedReason || pendingBlocked) return
+    busyRef.current = true
+    try {
+      await submission.submit({
+        content: { prompt: receipt.prompt, attachments: receipt.attachments },
+        preserveDraft: true
+      })
+    } finally { busyRef.current = false }
+  }
   const forkUnsupported = Boolean(conversation.sideChat)
   const forkableRunIds = useMemo(() => forkableRunIdsOf(conversation, page), [conversation, page])
   const rewindRunIds = useMemo(() => rewindRunIdsOf(page), [page])
@@ -358,7 +376,9 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     conversation={conversation} liveVisible={liveVisible} draftKey={draftKey} page={page} input={input} missing={missing}
     olderLoading={olderLoading} onLoadOlder={() => { void loadOlder() }}
     working={working || submitting} submitting={submitting} managing={managing} forkAttempt={forkAttempt}
-    pending={pending} pendingHealth={pendingHealth} onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }} onContinuePending={() => { void continuePending() }}
+    pending={pending} pendingHealth={pendingHealth} receipts={receipts}
+    onCheckPending={() => { void checkPending() }} onResendPending={() => { void resend() }} onContinuePending={() => { void continuePending() }}
+    onResendReceipt={commandId => { void resendReceipt(commandId) }} onDismissReceipt={commandId => dismissReceipt(commandId)}
     deleting={deleting} activeRunId={activeRunId} firstHandoff={firstHandoff}
     drafts={drafts} live={live} forkableRunIds={forkableRunIds} forkUnsupported={forkUnsupported} rewindRunIds={rewindRunIds} error={error} notice={notice}
     refreshButton={refreshButton} chatProps={chatProps} setError={setError} setNotice={setNotice}

@@ -25,13 +25,13 @@ export const CONVERSATION_COPY = {
   liveStreamLimited: '同时只能实时显示两个视图的运行输出。请先关闭另一个正在查看运行的视图；两个运行本身都不会被中断。',
   // 发送回执的结果文案：只描述权威记录证明了什么。
   pendingSettledAccepted: '已确认发送；待核对内容已清理。',
-  pendingUnknownRestored: (reason: string): string =>
-    `上一轮发送结果未知${reason ? `（${CONVERSATION_COPY.sendRefusal(reason)}）` : ''}；原文与图片已放回输入框，确认后可重新发送。`,
-  pendingUnknownKept: (reason: string): string =>
-    `上一轮发送结果未知${reason ? `（${CONVERSATION_COPY.sendRefusal(reason)}）` : ''}；当前草稿保持不变，上一轮原文仍保留在待核对记录中；清空输入框后可恢复。`,
+  pendingUnknownReceipt: (reason: string): string =>
+    `上一轮发送结果未知${reason ? `（${CONVERSATION_COPY.sendRefusal(reason)}）` : ''}；原文与图片已保存在历史回执中，不会自动重发，当前草稿保持不变。`,
   pendingCheckFailed: (reason: string): string => `核对发送状态失败：${reason}`,
   pendingDuplicate: '已找到原发送记录，没有再次发送。',
   pendingDispatchUnknown: '发送结果尚未确认。原文与图片已保留，不会自动重发。',
+  deliveryUnconfirmed: (reason: string): string =>
+    `投递未确认：${reason ? CONVERSATION_COPY.sendRefusal(reason) : '宿主未提供原因'}。这一轮未确认为已接受，提交内容已保留，不会自动重发。`,
   pendingNotSent: '已确认没有发送：宿主在投递前拒绝了本次请求。原文与图片已保留，可显式重发。',
   // 内部拒绝码只给日志和记录用，展示给用户时说清楚发生了什么。
   sendRefusal: (reason: string): string => {

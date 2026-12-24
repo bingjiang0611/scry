@@ -4,6 +4,7 @@
 
 - 新建会话：空工作区空态、项目行 `+`、已绑定项目的新会话；首条发送建立 managed conversation。
 - 输入框：`描述任务` 文本域、草稿恢复、发送快捷键、图片粘贴/附件、历史提示；异常与恢复提示统一外置到输入框上方 `ComposerAttention`，宿主队列/本机待交付/重启恢复统一收进可折叠 `ComposerTray` 并支持行内编辑不覆盖主草稿；常态运行状态在当前轮末尾展示，工具栏在有草稿时并排保留独立停止与显式排队按钮。
+- 未知投递历史回执：仅宿主明确记录该条 unknown 时，原文与图片移到独立持久回执，不填入/覆盖新草稿、不阻塞发送；可查看原文图片，明确勾选风险后作为新消息重发或移除，新消息后保留旧回执，迟到 accepted 清理对应回执。
 - 上下文控件：工作目录/执行位置、Provider/Agent（含扫描加载态与菜单内版本建议）、模型和推理强度、权限模式、worktree 和分支选择（纯环境胶囊，不挂状态段落）。
 - Slash 命令：按当前 Provider/主机读取命令清单，支持刷新、加载失败和空清单。
 - 缺失 CLI 或发送失败时保留草稿和附件，不走假成功。
@@ -14,12 +15,13 @@
 
 ## 怎么验证
 
-- 单测：`npx vitest run src/renderer/managed-first-send.test.ts src/renderer/composer-drafts.test.ts src/renderer/composer-focus.test.ts src/renderer/composer-pending.test.ts src/renderer/workspace-drafts.test.ts src/renderer/components/model-picker-options.test.tsx src/renderer/components/Pickers.test.tsx`
+- 单测：`npx vitest run src/renderer/composer-pending.test.ts src/renderer/composer-pending-preparation.test.ts src/renderer/composer-drafts.test.ts src/renderer/conversation-queue-steer.test.ts src/renderer/components/PendingSubmissionDialog.test.tsx src/renderer/components/render.test.tsx --maxWorkers 1`（另含 managed-first-send、focus、workspace-drafts、Pickers）
 - UI 夹具：`node scripts/model-picker-ui-smoke.mjs`、`npm run test:provider-menu:ui`。它们使用受控 provider 清单，不能证明真实 CLI 发现。
 - 真实 App：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only --workspace-start`；发送与附件路径看 `npm run test:conversation:ipc:prebuilt`。
 - 首条发送后核对副作用：conversation id 已建立并出现在重开后的列表，用户消息已写入 archive/ledger，Provider 收到所选模型/权限参数，工作区已绑定。
 - 刷新/重开页面后草稿、附件和选中的 provider/model 应一致；写盘失败时草稿仍在且不显示已发送。
-- 发送过程中和会话首屏读取中不应闪过"发送结果待核对"或"正在读取对话"的黄色警告；真实未知/未发送回执才显示待核对提示。
+- 发送过程中和会话首屏读取中不应闪过"发送结果待核对"或"正在读取对话"的黄色警告；只有 IPC 丢回复、宿主 pending 或 absent 的未收敛回执继续阻塞，宿主明确 unknown 才转为独立历史回执。
+- 历史回执与新手稿并存时：发送仍可用、新文字与图片不被覆盖；重开仍能读回回执与新手稿；勾选风险前重发按钮禁用。
 - 分别走发送成功、缺失 CLI、发送被拒绝、队列中、创建中，以及 slash 命令加载失败和空清单。
 
 ## Gotchas

@@ -142,9 +142,9 @@ export async function exerciseLlmPerformanceFinish(contents, win, screenshot, na
     await wait(`innerWidth === ${width}`)
     if (await read(`[${quotas}, ...${quotas}.querySelectorAll('.quota-row, .quota-group .btn')].some(node => node.scrollWidth > node.clientWidth)`)) throw new Error('Quota content overflows at ' + width)
   }
-  await click('.quota-page [aria-expanded="true"]')
+  await click('.quota-page .quota-group:last-child h2 button')
   await wait(`!${quotas}.textContent.includes('Gemini')`)
-  await click('.quota-page [aria-expanded="false"]')
+  await click('.quota-page .quota-group:last-child h2 button')
   await wait(`${quotas}.textContent.includes('Gemini')`)
   await click('.quota-page [aria-label="刷新额度"]')
   await wait(`${quotas}.textContent.includes('420') && !${quotas}.textContent.includes('675')`)

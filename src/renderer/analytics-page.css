@@ -136,7 +136,7 @@
   padding: var(--space-4) var(--space-5);
   border: 0;
   border-radius: var(--r-lg);
-  background: var(--surface-subtle);
+  background: var(--panel2);
   box-shadow: none;
 }
 

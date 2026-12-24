@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { COMPOSER_DRAFT_SAVE_INTERVAL_MS, clipboardAttachmentToDraft, composerDraftKey, createComposerDraftStore, fileToDraftAttachment, persistComposerDraftStore, readComposerDrafts, updateComposerDraft, writeComposerDrafts, type ComposerDraft } from './composer-drafts'
+import { COMPOSER_DRAFT_SAVE_INTERVAL_MS, MAX_UNKNOWN_RECEIPTS, clipboardAttachmentToDraft, composerDraftKey, createComposerDraftStore, fileToDraftAttachment, persistComposerDraftStore, readComposerDrafts, updateComposerDraft, writeComposerDrafts, type ComposerDraft } from './composer-drafts'
 import { migrateSessionComposerDraft, updateSessionComposerDraft } from './App'
 
 afterEach(() => vi.useRealTimers())
@@ -175,4 +175,69 @@ describe('composer drafts', () => {
     expect([...restored.keys()]).toEqual([...drafts.keys()])
     for (const key of pendingKeys) expect(restored.get(key)?.pending?.commandId).toBe(drafts.get(key)?.pending?.commandId)
   })
+  it('round-trips bounded history receipts and revokes previews when an explicit removal drops them', () => {
+    const storage = new MemoryStorage()
+    const receipt = (index: number) => ({
+      commandId: `command-old-${index}`, conversationId: 'child-1', prompt: `old-${index}`,
+      attachments: [attachment(`old-${index}.png`)], reason: 'host_restarted', submittedAt: index + 1
+    })
+    const drafts = new Map<string, ComposerDraft>([['key', {
+      input: 'next draft', attachments: [], receipts: Array.from({ length: MAX_UNKNOWN_RECEIPTS }, (_, index) => receipt(index))
+    }]])
+    expect(writeComposerDrafts(storage, drafts)).toBe(true)
+    expect(storage.value).not.toContain('blob:old-0.png')
+    const restored = readComposerDrafts(storage).get('key')!
+    expect(restored.receipts).toHaveLength(MAX_UNKNOWN_RECEIPTS)
+    expect(restored.receipts?.[0].attachments[0].previewUrl).toBe('data:image/png;base64,aGVsbG8=')
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', { revokeObjectURL: revoke })
+    const store = createComposerDraftStore(drafts)
+    const dropped = store.getSnapshot().get('key')!.receipts![0]
+    const refused = updateComposerDraft(store.getSnapshot(), 'key', draft => ({
+      ...draft, receipts: [...(draft.receipts ?? []), receipt(MAX_UNKNOWN_RECEIPTS)]
+    }))
+    expect(refused.refused).toBe('pending-capacity')
+    expect(refused.drafts.get('key')?.receipts).toHaveLength(MAX_UNKNOWN_RECEIPTS)
+    store.update(current => updateComposerDraft(current, 'key', draft => ({
+      ...draft, receipts: (draft.receipts ?? []).filter(item => item.commandId !== dropped.commandId)
+    })).drafts)
+    expect(store.getSnapshot().get('key')?.receipts).toHaveLength(MAX_UNKNOWN_RECEIPTS - 1)
+    expect(store.getSnapshot().get('key')?.receipts?.some(item => item.commandId === dropped.commandId)).toBe(false)
+    expect(revoke).toHaveBeenCalledWith('blob:old-0.png')
+    vi.unstubAllGlobals()
+  })
+
+  it('bounds mixed pending and history receipts to one unresolved capacity on read', () => {
+    const rows: Array<[string, unknown]> = []
+    for (let index = 0; index < 5; index++) {
+      rows.push([`pending-${index}`, {
+        input: '', attachments: [], pending: {
+          commandId: `command-pending-${index}`, conversationId: 'child-1', prompt: 'question', attachments: [],
+          target: { providerId: 'codex', permissionMode: 'default' }, selectedItems: [],
+          expectedRevision: 3, expectedContinuationKey: 'identity:codex:default', phase: 'unknown', submittedAt: index + 1
+        }
+      }])
+    }
+    for (let index = 0; index < 8; index++) {
+      rows.push([`receipt-${index}`, {
+        input: '', attachments: [], receipts: [{
+          commandId: `command-old-${index}`, conversationId: 'child-1', prompt: `old-${index}`,
+          attachments: [], reason: 'host_restarted', submittedAt: index + 1
+        }]
+      }])
+    }
+    const storage = new MemoryStorage()
+    storage.setItem('unused', JSON.stringify(rows))
+    const restored = readComposerDrafts(storage)
+    let unresolved = 0
+    for (const draft of restored.values()) {
+      if (draft.pending) unresolved += 1
+      unresolved += draft.receipts?.length ?? 0
+    }
+    expect(unresolved).toBe(MAX_UNKNOWN_RECEIPTS)
+    expect(restored.size).toBe(MAX_UNKNOWN_RECEIPTS)
+    expect([...restored.values()].filter(draft => draft.pending)).toHaveLength(5)
+    expect([...restored.values()].flatMap(draft => draft.receipts ?? [])).toHaveLength(3)
+  })
+
 })

@@ -4,6 +4,8 @@ import type { Turn } from '../../format'
 import { transcriptGrowthAboveEdge } from '../../chat-scroll'
 import { AssistantTurn, UserMessage } from '../ChatTurn'
 import { WorktreeSetupCard } from '../WorktreeSetupCard'
+import { Notice } from '../primitives/Notice'
+import { CONVERSATION_COPY } from '../../constants/conversation-copy'
 import { useBackgroundWork } from '../../hooks/useBackgroundWork'
 import type { BackgroundWork } from '@shared/background-work'
 import type { ChatViewProps } from './types'
@@ -188,6 +190,10 @@ const TranscriptTurn = memo(function TranscriptTurn({
     style={windowed ? { contentVisibility: 'visible', ...(!mounted ? { height: height.current } : {}) } : undefined}
   >
     {mounted && <>
+      {turn.delivery?.status === 'unknown' && <Notice tone="warn" layout="strip"
+        className="conversation-history-notice turn-delivery-notice" role="status">
+        {CONVERSATION_COPY.deliveryUnconfirmed(turn.delivery.reason)}
+      </Notice>}
       <UserMessage text={turn.userText} attachments={turn.attachments} />
       {turn.pendingStart && workspaceSetup ? (
         <WorktreeSetupCard

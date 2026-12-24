@@ -101,6 +101,7 @@ interface ConversationTurnBase {
 export interface ImportedConversationTurn extends ConversationTurnBase {
   origin: 'imported'
   nativeItems: ConversationItemRef[]
+  uncertainReason?: string
 }
 
 export interface DispatchedConversationTurn extends ConversationTurnBase {
@@ -135,10 +136,13 @@ export function unarchivedAcceptedTurns(conversation: Pick<Conversation, 'turns'
     .map((turn) => turn.ordinal)
 }
 
-/** Terminal unknown turns stay visible but have no auditable body to hand over. */
+export function isUncertainTurn(turn: ConversationTurn): boolean {
+  return turn.origin === 'dispatch' ? turn.delivery.status === 'unknown' : turn.uncertainReason !== undefined
+}
+
 export function uncertainDeliveryTurns(conversation: Pick<Conversation, 'turns'>, beforeOrdinal?: number): number[] {
   return visibleConversationTurns(conversation)
-    .filter((turn) => turn.origin === 'dispatch' && turn.delivery.status === 'unknown' &&
+    .filter((turn) => isUncertainTurn(turn) &&
       (beforeOrdinal === undefined || turn.ordinal < beforeOrdinal))
     .map((turn) => turn.ordinal)
 }
@@ -251,7 +255,8 @@ export function conversationContextItems(
   const snapshot = conversation.sideChat?.snapshot
   return [
     ...(snapshot === undefined ? [] : frozenRefs(snapshot, snapshotRefs)),
-    ...projectedTurns(conversation).flatMap(turn => turn.items)
+    ...projectedTurns(conversation).flatMap(turn =>
+      turn.origin === 'imported' && turn.uncertainReason !== undefined ? [] : turn.items)
   ]
 }
 
@@ -308,8 +313,9 @@ export function conversationCoverage(conversation: Pick<Conversation, 'turns' | 
   }
   for (const turn of conversation.turns) {
     if (turn.discardedAt !== undefined || turn.bindingId !== bindingId) continue
-    if (turn.origin === 'imported') native(turn.nativeItems)
-    else if (turn.delivery.status === 'accepted') {
+    if (turn.origin === 'imported') {
+      if (turn.uncertainReason === undefined) native(turn.nativeItems)
+    } else if (turn.delivery.status === 'accepted') {
       for (const item of turn.importedItems) {
         if (!discarded.has(item.runId)) covered.set(conversationItemKey(item), item)
       }
@@ -329,9 +335,6 @@ export function planConversationContinuation(
   if (conversation.deletion) return { kind: 'blocked', reason: '统一对话正在删除或已删除，不能恢复执行' }
   if (conversation.fork && conversation.fork.status !== 'accepted') return { kind: 'blocked', reason: conversation.fork.reason ?? '原生分支尚未确认，不能发送或重试创建' }
   const turns = visibleConversationTurns(conversation)
-  // Only an in-flight delivery blocks a new turn. A terminal `unknown` receipt (for example
-  // host_restarted) is already decided and visible in history; the user may send a new turn
-  // explicitly, while the unknown turn is never accepted or replayed automatically.
   const unsettled = turns.find((turn) => turn.origin === 'dispatch' && turn.delivery.status === 'pending')
   if (unsettled) return {
     kind: 'blocked', runId: unsettled.runId,

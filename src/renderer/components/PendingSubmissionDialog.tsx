@@ -20,15 +20,23 @@ import { Button } from './primitives/Button'
  * show the exact characters that were submitted. Images reopen the existing lightbox, so
  * there is one image-inspection surface in the product rather than a second one here.
  */
-export function PendingSubmissionDialog({ pending, state, onClose }: {
-  pending: ComposerPendingSubmission
-  state: PendingRecoveryState
+export function PendingSubmissionDialog({ pending, state, onClose, onResend, onDismiss, onCheck, working = false }: {
+  pending: Pick<ComposerPendingSubmission, 'commandId' | 'prompt' | 'attachments'>
+  state: PendingRecoveryState | 'unknown_receipt'
   onClose: () => void
+  onResend?: () => void
+  onDismiss?: () => void
+  onCheck?: () => void
+  working?: boolean
 }) {
   const titleId = `pending-submission-title-${useId().replaceAll(':', '')}`
   const closeRef = useRef<HTMLButtonElement>(null)
   const [preview, setPreview] = useState<AgentInputAttachment | null>(null)
+  const [riskAcknowledged, setRiskAcknowledged] = useState(false)
   const images = pending.attachments
+  const stateText = state === 'not_sent' ? SIDE_CHAT_COPY.pendingStates.notSent
+    : state === 'unknown_receipt' ? SIDE_CHAT_COPY.pendingStates.unknownReceipt
+      : SIDE_CHAT_COPY.pendingStates.unresolved
   return <>
     <ModalFrame labelledBy={titleId} initialFocusRef={closeRef} className="pending-submission-modal"
       onClose={onClose}>
@@ -37,7 +45,7 @@ export function PendingSubmissionDialog({ pending, state, onClose }: {
         <header className="pending-submission-header">
           <div>
             <h3 id={titleId}>{SIDE_CHAT_COPY.pendingInspectTitle}</h3>
-            <p>{state === 'not_sent' ? SIDE_CHAT_COPY.pendingStates.notSent : SIDE_CHAT_COPY.pendingStates.unresolved}</p>
+            <p>{stateText}</p>
           </div>
           <Button ref={closeRef} onClick={onClose}
             aria-label={SIDE_CHAT_COPY.pendingInspectClose}>{SIDE_CHAT_COPY.pendingInspectClose}</Button>
@@ -61,9 +69,27 @@ export function PendingSubmissionDialog({ pending, state, onClose }: {
             </div>
           </>}
         </div>
-        <footer className="pending-submission-footer">
-          <p>{SIDE_CHAT_COPY.pendingInspectReadonly}</p>
-        </footer>
+        {state === 'unknown_receipt'
+          ? <footer className="pending-submission-footer pending-submission-history">
+              {onResend && <>
+                <label className="pending-submission-risk">
+                  <input type="checkbox" checked={riskAcknowledged} disabled={working}
+                    onChange={event => setRiskAcknowledged(event.target.checked)} />
+                  <span>{SIDE_CHAT_COPY.pendingRiskAck}</span>
+                </label>
+                <p>{SIDE_CHAT_COPY.pendingRiskResendDetail}</p>
+              </>}
+              <div className="pending-submission-actions">
+                {onCheck && <Button onClick={onCheck} disabled={working}>{SIDE_CHAT_COPY.pendingCheck}</Button>}
+                {onDismiss && <Button onClick={onDismiss} disabled={working}>{SIDE_CHAT_COPY.pendingDismiss}</Button>}
+                {onResend && <Button variant="primary" onClick={onResend} disabled={working || !riskAcknowledged}>
+                  {SIDE_CHAT_COPY.pendingRiskResend}
+                </Button>}
+              </div>
+            </footer>
+          : <footer className="pending-submission-footer">
+              <p>{SIDE_CHAT_COPY.pendingInspectReadonly}</p>
+            </footer>}
       </section>
     </ModalFrame>
     {preview && <ImageLightbox attachment={preview} onClose={() => setPreview(null)} />}

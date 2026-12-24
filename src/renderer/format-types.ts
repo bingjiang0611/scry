@@ -20,6 +20,7 @@ export interface Turn {
   attachments?: AgentInputAttachment[]
   items: TraceEvent[]
   done: boolean
+  delivery?: { status: 'unknown'; reason: string }
   error?: string
   errorHint?: string
 }

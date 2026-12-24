@@ -8,6 +8,7 @@ import type { DaemonLaunchedBy } from './daemon-config'
 export interface DaemonExit {
   code: number | null
   signal: NodeJS.Signals | null
+  pid?: number
   runtimeMs?: number
   reason?: string
   stopRequested?: boolean
@@ -34,8 +35,56 @@ export type SupervisorResult =
 
 const FAILURE_FILE = 'supervisor-failure.json'
 const STOP_TIMEOUT_REASON = 'daemon_stop_timeout'
+const REASON_LINE = /^(?:daemon|remote)_[a-z0-9_]+/
+const MODE_REASON = /^(?:daemon_enrollment_secret_mode|daemon_socket_mode)_[0-7]{1,3}$/
+const KNOWN_REASONS = new Set([
+  'daemon_configuration_failed',
+  'daemon_startup_blocked',
+  'daemon_startup_failed',
+  'daemon_stop_timeout',
+  'daemon_paths_missing',
+  'daemon_config_invalid_scry_daemon_launched_by',
+  'daemon_config_invalid_scry_daemon_packaged',
+  'daemon_config_version_conflict',
+  'daemon_config_missing_scry_daemon_state_dir',
+  'daemon_config_missing_scry_daemon_user_data_dir',
+  'daemon_config_missing_scry_daemon_app_path',
+  'daemon_config_missing_scry_daemon_resources_path',
+  'daemon_config_missing_scry_daemon_app_version',
+  'daemon_config_missing_scry_daemon_packaged',
+  'daemon_lock_identity_unavailable',
+  'daemon_userdata_owned',
+  'daemon_enrollment_secret_corrupt',
+  'daemon_socket_path_too_long',
+  'daemon_capability_unavailable',
+  'remote_lease_directory_not_private',
+  'remote_lease_invalid_file',
+  'remote_lease_incomplete',
+  'remote_lease_invalid_owner',
+  'remote_lease_identity_unverifiable',
+  'remote_lease_owner_alive',
+  'remote_lease_identity_changed',
+  'remote_lease_identity_unavailable',
+  'remote_host_service_disposed',
+  'remote_lan_listener_not_listening'
+])
+
+type SupervisorExitOutcome = 'restart' | 'exhausted' | 'failed' | 'stopped' | 'stop-timeout' | 'already-running'
 
 export const DAEMON_STOP_TIMEOUT_MS = 25_000
+
+function safeReason(reason: string | undefined): string | undefined {
+  if (!reason) return undefined
+  return KNOWN_REASONS.has(reason) || MODE_REASON.test(reason) ? reason : undefined
+}
+
+function reasonFromDiagnostic(diagnostic: string): string | undefined {
+  for (const line of diagnostic.split('\n')) {
+    const reason = safeReason(line.match(REASON_LINE)?.[0])
+    if (reason) return reason
+  }
+  return undefined
+}
 
 function atomicJson(path: string, value: unknown): void {
   const temp = `${path}.tmp-${process.pid}`
@@ -55,26 +104,48 @@ export async function superviseDaemon(options: SupervisorOptions): Promise<Super
   let attempts = 0
   let restarts = 0
   let lastExit: DaemonExit = { code: null, signal: null }
+  let lastReason: string | undefined
+  const recordExit = (outcome: SupervisorExitOutcome, reason: string | undefined): void => {
+    const line = `daemon.supervisor-exit code=${lastExit.code ?? 'null'} signal=${lastExit.signal ?? 'null'} runtimeMs=${lastExit.runtimeMs ?? 'unknown'} attempts=${attempts} pid=${lastExit.pid ?? 'null'} at=${now()} outcome=${outcome}${reason ? ` reason=${reason}` : ''}`
+    try { options.log?.(line) } catch { return }
+  }
   while (true) {
     if (options.stopSignal?.aborted) return { status: 'stopped', attempts }
     attempts += 1
     lastExit = await options.launch()
-    if (lastExit.stopRequested) return { status: lastExit.reason === STOP_TIMEOUT_REASON ? 'stop-timeout' : 'stopped', attempts }
-    if (lastExit.code === 0) return { status: 'stopped', attempts }
-    if (lastExit.code === 3) return { status: 'already-running', attempts }
+    const reason = safeReason(lastExit.reason)
+    lastReason = reason
+    if (lastExit.stopRequested) {
+      const outcome = lastExit.reason === STOP_TIMEOUT_REASON ? 'stop-timeout' : 'stopped'
+      recordExit(outcome, reason)
+      return { status: outcome, attempts }
+    }
+    if (lastExit.code === 0) {
+      recordExit('stopped', reason)
+      return { status: 'stopped', attempts }
+    }
+    if (lastExit.code === 3) {
+      recordExit('already-running', reason)
+      return { status: 'already-running', attempts }
+    }
     if (lastExit.code === 2) {
-      const reason = lastExit.reason ?? 'daemon_configuration_failed'
-      atomicJson(join(options.directory, FAILURE_FILE), { version: 1, failedAt: now(), attempts, lastExit: { code: lastExit.code, signal: lastExit.signal }, reason })
-      return { status: 'failed', attempts, reason }
+      const failureReason = reason ?? 'daemon_configuration_failed'
+      recordExit('failed', failureReason)
+      atomicJson(join(options.directory, FAILURE_FILE), { version: 1, failedAt: now(), attempts, lastExit: { code: lastExit.code, signal: lastExit.signal }, reason: failureReason })
+      return { status: 'failed', attempts, reason: failureReason }
     }
     if (lastExit.code === EXIT_DETERMINISTIC_STARTUP) {
-      const reason = lastExit.reason ?? 'daemon_startup_blocked'
-      atomicJson(join(options.directory, FAILURE_FILE), { version: 1, failedAt: now(), attempts, lastExit: { code: lastExit.code, signal: lastExit.signal }, reason })
-      return { status: 'failed', attempts, reason }
+      const failureReason = reason ?? 'daemon_startup_blocked'
+      recordExit('failed', failureReason)
+      atomicJson(join(options.directory, FAILURE_FILE), { version: 1, failedAt: now(), attempts, lastExit: { code: lastExit.code, signal: lastExit.signal }, reason: failureReason })
+      return { status: 'failed', attempts, reason: failureReason }
     }
     if ((lastExit.runtimeMs ?? 0) >= stableRunMs) restarts = 0
-    options.log?.(`daemon.supervisor-exit code=${lastExit.code ?? 'null'} signal=${lastExit.signal ?? 'null'} runtimeMs=${lastExit.runtimeMs ?? 'unknown'} attempts=${attempts}${lastExit.reason ? ` reason=${lastExit.reason}` : ''}`)
-    if (restarts >= maxRestarts) break
+    if (restarts >= maxRestarts) {
+      recordExit('exhausted', reason)
+      break
+    }
+    recordExit('restart', reason)
     const delay = Math.min(maxDelayMs, baseDelayMs * (2 ** restarts))
     restarts += 1
     await sleep(delay)
@@ -85,7 +156,7 @@ export async function superviseDaemon(options: SupervisorOptions): Promise<Super
     failedAt: now(),
     attempts,
     lastExit: { code: lastExit.code, signal: lastExit.signal },
-    ...(lastExit.reason ? { reason: lastExit.reason } : {})
+    ...(lastReason ? { reason: lastReason } : {})
   })
   return { status: 'exhausted', attempts }
 }
@@ -206,7 +277,7 @@ export function launchDaemonOnce(input: {
       stopRequested = true
       child.kill('SIGTERM')
       stopTimer = setTimeout(() => {
-        resolve({ code: null, signal: null, runtimeMs: Date.now() - startedAt, reason: STOP_TIMEOUT_REASON, stopRequested })
+        resolve({ code: null, signal: null, ...(child.pid !== undefined ? { pid: child.pid } : {}), runtimeMs: Date.now() - startedAt, reason: STOP_TIMEOUT_REASON, stopRequested })
       }, input.stopTimeoutMs ?? DAEMON_STOP_TIMEOUT_MS)
     }
     child.once('error', (error) => {
@@ -215,8 +286,8 @@ export function launchDaemonOnce(input: {
     child.once('exit', (code, signal) => {
       if (stopTimer) clearTimeout(stopTimer)
       input.signal?.removeEventListener('abort', stop)
-      const reason = diagnostic.match(/(?:^|\n)((?:daemon|remote)_[a-z0-9_]+)/)?.[1]
-      resolve({ code, signal, runtimeMs: Date.now() - startedAt, ...(reason ? { reason } : {}), ...(stopRequested ? { stopRequested } : {}) })
+      const reason = reasonFromDiagnostic(diagnostic)
+      resolve({ code, signal, ...(child.pid !== undefined ? { pid: child.pid } : {}), runtimeMs: Date.now() - startedAt, ...(reason ? { reason } : {}), ...(stopRequested ? { stopRequested } : {}) })
     })
     if (input.signal?.aborted) stop()
     else input.signal?.addEventListener('abort', stop, { once: true })

@@ -14,11 +14,42 @@ function footprint(conversation: Conversation, bindingId: string): Set<string> {
   ])
 }
 
+export function hasUnresolvedDelivery(conversation: Conversation): boolean {
+  return conversation.turns.some(turn => turn.origin === 'dispatch' &&
+    (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown'))
+}
+
+function deletionAliases(conversation: Conversation, providerId: string): Set<string> {
+  const aliases = new Set<string>()
+  for (const binding of conversation.bindings) {
+    if (binding.providerId === providerId && binding.nativeSessionId) aliases.add(binding.nativeSessionId)
+  }
+  for (const turn of conversation.turns) {
+    const binding = conversation.bindings.find(item => item.id === turn.bindingId)
+    if (binding?.providerId !== providerId) continue
+    aliases.add(turn.runId)
+    if (turn.archive) aliases.add(turn.archive.sessionId)
+  }
+  return aliases
+}
+
+function unresolvedDeliveryOverlaps(conversation: Conversation, providerId: string, cwd: string, aliases: Set<string>): boolean {
+  if (conversation.cwd !== cwd) return false
+  return conversation.turns.some(turn => {
+    if (turn.origin !== 'dispatch') return false
+    if (turn.delivery.status !== 'pending' && turn.delivery.status !== 'unknown') return false
+    const binding = conversation.bindings.find(item => item.id === turn.bindingId)
+    if (binding?.providerId !== providerId) return false
+    return [binding.nativeSessionId, turn.runId, turn.archive?.sessionId]
+      .some(alias => alias !== undefined && aliases.has(alias))
+  })
+}
+
 /** Completed owners released their catalog references; shared history alone is not ownership. */
 export function liveConversationDeletionCatalog(conversations: Conversation[], catalog: AppSession[]): AppSession[] {
   const released = new Set<string>()
   for (const conversation of conversations) {
-    if (conversation.deletion?.status !== 'complete') continue
+    if (conversation.deletion?.status !== 'complete' || hasUnresolvedDelivery(conversation)) continue
     for (const binding of conversation.bindings) {
       if (binding.historyOnly || !binding.nativeSessionId) continue
       for (const alias of footprint(conversation, binding.id)) {
@@ -30,6 +61,34 @@ export function liveConversationDeletionCatalog(conversations: Conversation[], c
     alias && released.has(JSON.stringify([session.cwd, session.providerId, session.agentProfileId ?? null, alias]))))
 }
 
+export function assertConversationDeletionAllowed(conversation: Conversation, others: Conversation[],
+  options: { cascade?: boolean } = {}): void {
+  if (!conversation.archivedAt && !(options.cascade && conversation.sideChat)) throw new Error('请先存档统一对话，再预览删除')
+  if (conversation.fork && ['pending', 'unknown'].includes(conversation.fork.status)) throw new Error('原生分支尚未确认，不能删除恢复证据')
+  if (conversation.turns.some(turn => turn.origin === 'dispatch' && turn.delivery.status === 'pending')) {
+    throw new Error('投递仍未收敛，不能删除其归属和恢复证据')
+  }
+  for (const other of others) {
+    if (other.id === conversation.id || other.cwd !== conversation.cwd) continue
+    if (other.deletion?.status === 'complete' && !hasUnresolvedDelivery(other)) continue
+    const forkBinding = other.bindings.find(binding => binding.id === other.fork?.bindingId)
+    if (other.fork && ['pending', 'unknown'].includes(other.fork.status) && conversation.bindings.some(binding => binding.providerId === forkBinding?.providerId)) {
+      throw new Error('同一 Provider 存在未确认的原生分支，不能证明删除范围安全')
+    }
+    for (const providerId of new Set(conversation.bindings.map(binding => binding.providerId))) {
+      const aliases = deletionAliases(conversation, providerId)
+      if (other.turns.some(turn => {
+        if (turn.origin !== 'dispatch') return false
+        const binding = other.bindings.find(item => item.id === turn.bindingId)
+        if (binding?.providerId !== providerId || binding.nativeSessionId) return false
+        if (turn.delivery.status === 'pending') return true
+        if (turn.delivery.status !== 'unknown') return false
+        return [turn.runId, turn.archive?.sessionId].some(alias => alias !== undefined && aliases.has(alias))
+      })) throw new Error('同一 Provider 的物理存储仍有未确认投递，不能证明删除范围安全')
+    }
+  }
+}
+
 /**
  * `cascade` plans a side chat that is deleted together with its parent. The archive step is
  * the user's deliberate act on the parent; a child has no row of its own to archive, so
@@ -37,24 +96,7 @@ export function liveConversationDeletionCatalog(conversations: Conversation[], c
  */
 export function planConversationDeletion(conversation: Conversation, others: Conversation[], catalog: AppSession[] = [],
   options: { cascade?: boolean } = {}): ConversationDeletionPreview {
-  if (!conversation.archivedAt && !(options.cascade && conversation.sideChat)) throw new Error('请先存档统一对话，再预览删除')
-  if (conversation.fork && ['pending', 'unknown'].includes(conversation.fork.status)) throw new Error('原生分支尚未确认，不能删除恢复证据')
-  if (conversation.turns.some(turn => turn.origin === 'dispatch' && (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown'))) {
-    throw new Error('投递仍未收敛，不能删除其归属和恢复证据')
-  }
-  for (const other of others) {
-    if (other.id === conversation.id || other.cwd !== conversation.cwd || other.deletion?.status === 'complete') continue
-    const forkBinding = other.bindings.find(binding => binding.id === other.fork?.bindingId)
-    if (other.fork && ['pending', 'unknown'].includes(other.fork.status) && conversation.bindings.some(binding => binding.providerId === forkBinding?.providerId)) {
-      throw new Error('同一 Provider 存在未确认的原生分支，不能证明删除范围安全')
-    }
-    if (other.turns.some(turn => {
-      if (turn.origin !== 'dispatch') return false
-      const binding = other.bindings.find(binding => binding.id === turn.bindingId)!
-      return conversation.bindings.some(target => target.providerId === binding.providerId) &&
-        (turn.delivery.status === 'unknown' || (turn.delivery.status === 'pending' && !binding.nativeSessionId))
-    })) throw new Error('同一 Provider 的物理存储仍有未确认投递，不能证明删除范围安全')
-  }
+  assertConversationDeletionAllowed(conversation, others, options)
   const targets = new Map<string, ConversationDeletionTarget>()
   for (const binding of conversation.bindings) {
     const aliases = footprint(conversation, binding.id)
@@ -88,6 +130,31 @@ export function planConversationDeletion(conversation: Conversation, others: Con
   // Until deletion has per-run reference accounting, retain the whole native
   // evidence group when any part is shared. The preview makes this explicit.
   if (sharedWith.length) for (const target of targets.values()) target.sharedWith = sharedWith
+  const uncertain = new Map<string, Set<string>>()
+  const addUncertain = (providerId: string, marker: string) => {
+    const markers = uncertain.get(providerId) ?? new Set<string>()
+    markers.add(marker)
+    uncertain.set(providerId, markers)
+  }
+  const ownUnknownProviders = new Set(conversation.turns.flatMap(turn => {
+    if (turn.origin !== 'dispatch' || turn.delivery.status !== 'unknown') return []
+    const binding = conversation.bindings.find(item => item.id === turn.bindingId)
+    return binding ? [binding.providerId] : []
+  }))
+  for (const target of targets.values()) {
+    if (ownUnknownProviders.has(target.providerId)) addUncertain(target.providerId, `uncertain:${conversation.id}`)
+    const targetAliases = new Set([target.externalSessionId, ...target.runIds])
+    for (const other of others) {
+      if (other.id === conversation.id) continue
+      if (unresolvedDeliveryOverlaps(other, target.providerId, conversation.cwd, targetAliases)) {
+        addUncertain(target.providerId, `uncertain:${other.id}`)
+      }
+    }
+  }
+  for (const target of targets.values()) {
+    const markers = uncertain.get(target.providerId)
+    if (markers) target.sharedWith = [...new Set([...target.sharedWith, ...markers])].sort()
+  }
   const plan = { conversationId: conversation.id, revision: conversation.revision, targets: [...targets.values()],
     ...(conversation.deletion?.status === 'complete' ? { reclaim: true as const } : {}) }
   return { ...plan, fingerprint: createHash('sha256').update(JSON.stringify(plan)).digest('hex') }
@@ -121,7 +188,8 @@ export function resolveConversationDeletionRuns(preview: ConversationDeletionPre
   for (const target of targets) {
     target.runIds.sort()
     for (const other of others) {
-      if (other.id !== preview.conversationId && other.deletion?.status !== 'complete' && other.turns.some(turn => target.runIds.includes(turn.runId) &&
+      if (other.id !== preview.conversationId && (other.deletion?.status !== 'complete' || hasUnresolvedDelivery(other)) &&
+        other.turns.some(turn => target.runIds.includes(turn.runId) &&
         other.bindings.some(binding => binding.id === turn.bindingId && binding.providerId === target.providerId))) shared.add(other.id)
     }
     for (const session of catalog) {

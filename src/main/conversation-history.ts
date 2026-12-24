@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readRecorderContentPage, writeRecorderContent } from '../shared/turn-capture/content-store'
 import { isToolContentRef, type ContentRef } from '../shared/tool-content'
 import {
-  conversationItemKey, conversationItemRole, omittedItemCount, projectedTurns, sideChatSnapshotIndexOf, splitOmittedItems,
+  conversationItemKey, conversationItemRole, isUncertainTurn, omittedItemCount, projectedTurns, sideChatSnapshotIndexOf, splitOmittedItems,
   uncertainDeliveryTurns, unarchivedAcceptedTurns, type Conversation, type ConversationItemRef,
   type DispatchedConversationTurn, type OmittedItemRange
 } from '../shared/conversation'
@@ -75,7 +75,7 @@ export async function prepareConversationHandoff(
   }
   const unarchived = unarchivedAcceptedTurns(conversation)
   const uncertainRuns = new Set(projectedTurns(conversation)
-    .filter(turn => turn.origin === 'dispatch' && turn.delivery.status === 'unknown').map(turn => turn.runId))
+    .filter(isUncertainTurn).map(turn => turn.runId))
   const readable = missingItems.filter(item => !uncertainRuns.has(item.runId))
   if (!readable.length) {
     if (!unarchived.length && !uncertainRuns.size) return { selectedItems: [], budget: input }
@@ -131,7 +131,7 @@ async function selectSideChatHistory(
   const root = conversationHistoryRoot(userData, conversation)
   const positions = sideChatContextPositions(conversation, bindingId).missing
   const uncertainRuns = new Set(projectedTurns(conversation)
-    .filter(turn => turn.origin === 'dispatch' && turn.delivery.status === 'unknown').map(turn => turn.runId))
+    .filter(isUncertainTurn).map(turn => turn.runId))
   const others = missingItems.filter(item => sideChatSnapshotIndexOf(snapshot, item) < 0 && !uncertainRuns.has(item.runId))
   if (!positions.length && !others.length) {
     const gap = unarchivedAcceptedTurns(conversation).length > 0 || uncertainRuns.size > 0

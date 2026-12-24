@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { daemonLaunchEnvironment, launchDaemonOnce, superviseDaemon } from './supervisor'
+import { createDaemonLogSink, precreateDaemonLog, daemonLogPath } from './daemon-log'
 
 const waitFor = async (predicate: () => boolean): Promise<void> => {
   const deadline = Date.now() + 5_000
@@ -53,19 +54,141 @@ describe('daemon supervisor', () => {
     const directory = root()
     const lines: string[] = []
     const result = await superviseDaemon({
-      directory, maxRestarts: 0, log: line => { lines.push(line) },
+      directory, maxRestarts: 0, now: () => 4321, log: line => { lines.push(line) },
       launch: async () => ({ code: 1, signal: null, runtimeMs: 1200 })
     })
     expect(result).toEqual({ status: 'exhausted', attempts: 1 })
-    expect(lines).toEqual(['daemon.supervisor-exit code=1 signal=null runtimeMs=1200 attempts=1'])
+    expect(lines).toEqual(['daemon.supervisor-exit code=1 signal=null runtimeMs=1200 attempts=1 pid=null at=4321 outcome=exhausted'])
 
     const second: string[] = []
     await superviseDaemon({
-      directory: root(), maxRestarts: 0, log: line => { second.push(line) },
-      launch: async () => ({ code: 1, signal: 'SIGKILL', runtimeMs: 5, reason: 'remote_lease_owner_alive' })
+      directory: root(), maxRestarts: 1, now: () => 4321, log: line => { second.push(line) },
+      launch: async () => ({ code: 1, signal: 'SIGKILL', pid: 77, runtimeMs: 5, reason: 'remote_lease_owner_alive' }),
+      sleep: async () => undefined
     })
-    expect(second[0]).toContain('signal=SIGKILL')
-    expect(second[0]).toContain('reason=remote_lease_owner_alive')
+    expect(second[0]).toBe('daemon.supervisor-exit code=1 signal=SIGKILL runtimeMs=5 attempts=1 pid=77 at=4321 outcome=restart reason=remote_lease_owner_alive')
+  })
+
+  it('logs restart, stop, timeout, peer and startup failure outcomes distinctly with pid and time', async () => {
+    const directory = root()
+    const lines: string[] = []
+    let launches = 0
+    const result = await superviseDaemon({
+      directory, maxRestarts: 1, now: () => 5000, log: line => { lines.push(line) },
+      sleep: async () => undefined,
+      launch: async () => {
+        launches += 1
+        return launches === 1
+          ? { code: 1, signal: null, pid: 11, runtimeMs: 100, reason: 'daemon_userdata_owned' }
+          : { code: 0, signal: null, pid: 12, runtimeMs: 50 }
+      }
+    })
+    expect(result).toEqual({ status: 'stopped', attempts: 2 })
+    expect(lines).toEqual([
+      'daemon.supervisor-exit code=1 signal=null runtimeMs=100 attempts=1 pid=11 at=5000 outcome=restart reason=daemon_userdata_owned',
+      'daemon.supervisor-exit code=0 signal=null runtimeMs=50 attempts=2 pid=12 at=5000 outcome=stopped'
+    ])
+
+    for (const scenario of [
+      { exit: { code: 3, signal: null, pid: 21, runtimeMs: 5 }, outcome: 'already-running', line: 'daemon.supervisor-exit code=3 signal=null runtimeMs=5 attempts=1 pid=21 at=5000 outcome=already-running' },
+      { exit: { code: 4, signal: null, pid: 22, runtimeMs: 5, reason: 'daemon_startup_blocked' }, outcome: 'failed', line: 'daemon.supervisor-exit code=4 signal=null runtimeMs=5 attempts=1 pid=22 at=5000 outcome=failed reason=daemon_startup_blocked' },
+      { exit: { code: 1, signal: null, pid: 23, runtimeMs: 5, stopRequested: true }, outcome: 'stopped', line: 'daemon.supervisor-exit code=1 signal=null runtimeMs=5 attempts=1 pid=23 at=5000 outcome=stopped' },
+      { exit: { code: null, signal: null, pid: 24, runtimeMs: 5, reason: 'daemon_stop_timeout', stopRequested: true }, outcome: 'stop-timeout', line: 'daemon.supervisor-exit code=null signal=null runtimeMs=5 attempts=1 pid=24 at=5000 outcome=stop-timeout reason=daemon_stop_timeout' }
+    ] as const) {
+      const captured: string[] = []
+      const outcome = await superviseDaemon({
+        directory: root(), now: () => 5000, log: line => { captured.push(line) },
+        launch: async () => scenario.exit as never
+      })
+      expect(outcome.status).toBe(scenario.outcome)
+      expect(captured).toEqual([scenario.line])
+    }
+  })
+
+  it('drops unknown prefixed and unbounded reasons from exit logs and failure records', async () => {
+    for (const reason of ['daemon_secret_path_users_me', 'remote_secret_token_abcdef123', 'token /Users/me/secret']) {
+      const directory = root()
+      const lines: string[] = []
+      const result = await superviseDaemon({
+        directory, now: () => 1234, log: line => { lines.push(line) },
+        launch: async () => ({ code: 2, signal: null, pid: 99, runtimeMs: 5, reason })
+      })
+      expect(result).toEqual({ status: 'failed', attempts: 1, reason: 'daemon_configuration_failed' })
+      expect(lines).toEqual(['daemon.supervisor-exit code=2 signal=null runtimeMs=5 attempts=1 pid=99 at=1234 outcome=failed reason=daemon_configuration_failed'])
+      const record = readFileSync(join(directory, 'supervisor-failure.json'), 'utf8')
+      expect(record).toContain('daemon_configuration_failed')
+      expect(record).not.toContain('secret')
+      expect(record).not.toContain('/Users/me')
+    }
+  })
+
+  it('accepts verified startup failure codes and rejects prefix-only lookalikes from stderr', async () => {
+    const directory = root()
+    const accepted = join(directory, 'accepted.mjs')
+    writeFileSync(accepted, "process.stderr.write('daemon_config_missing_scry_daemon_state_dir\\n'); process.exit(4)\n")
+    await expect(launchDaemonOnce({ executable: process.execPath, daemonEntry: accepted, env: process.env }))
+      .resolves.toMatchObject({ code: 4, reason: 'daemon_config_missing_scry_daemon_state_dir' })
+    const mode = join(directory, 'mode.mjs')
+    writeFileSync(mode, "process.stderr.write('daemon_socket_mode_644\\n'); process.exit(4)\n")
+    await expect(launchDaemonOnce({ executable: process.execPath, daemonEntry: mode, env: process.env }))
+      .resolves.toMatchObject({ code: 4, reason: 'daemon_socket_mode_644' })
+    const rejected = join(directory, 'rejected.mjs')
+    writeFileSync(rejected, "process.stderr.write('daemon_secret_path_users_me_abcdef\\n'); process.exit(1)\n")
+    const result = await launchDaemonOnce({ executable: process.execPath, daemonEntry: rejected, env: process.env })
+    expect(result.reason).toBeUndefined()
+    expect(JSON.stringify(result)).not.toContain('secret')
+    expect(JSON.stringify(result)).not.toContain('users_me')
+  })
+
+  it('keeps restarting when the log sink throws', async () => {
+    const directory = root()
+    let launches = 0
+    const result = await superviseDaemon({
+      directory, maxRestarts: 1, sleep: async () => undefined,
+      log: () => { throw new Error('disk full') },
+      launch: async () => { launches += 1; return { code: 1, signal: null, runtimeMs: 5 } }
+    })
+    expect(result).toEqual({ status: 'exhausted', attempts: 2 })
+    expect(launches).toBe(2)
+    expect(JSON.parse(readFileSync(join(directory, 'supervisor-failure.json'), 'utf8'))).toMatchObject({
+      attempts: 2, lastExit: { code: 1, signal: null }
+    })
+  })
+
+  it('writes exit and recovery evidence to daemon.log across a real restart, with pid and time', async () => {
+    const directory = root()
+    const stateDirectory = join(directory, 'state')
+    const userDataDir = join(directory, 'user')
+    const entry = join(directory, 'crash-once.mjs')
+    const counter = join(directory, 'runs')
+    precreateDaemonLog(userDataDir)
+    const logPath = daemonLogPath(userDataDir)
+    writeFileSync(entry, [
+      "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'",
+      `const counter = ${JSON.stringify(counter)}`,
+      `const log = ${JSON.stringify(logPath)}`,
+      'let runs = 0',
+      "try { runs = Number(readFileSync(counter, 'utf8')) } catch {}",
+      'writeFileSync(counter, String(runs + 1))',
+      "if (runs === 0) { process.stderr.write('daemon_lock_identity_unavailable: /Users/me/secret\\n'); process.exit(1) }",
+      "appendFileSync(log, 'daemon.orchestration-on-ready recoveredInterrupted=2\\n')",
+      'process.exit(0)'
+    ].join('\n'))
+    const sink = createDaemonLogSink(userDataDir)
+    const result = await superviseDaemon({
+      directory: stateDirectory,
+      maxRestarts: 1,
+      sleep: async () => undefined,
+      log: (line) => { sink(line) },
+      launch: () => launchDaemonOnce({ executable: process.execPath, daemonEntry: entry, env: process.env })
+    })
+    expect(result).toEqual({ status: 'stopped', attempts: 2 })
+    const log = readFileSync(logPath, 'utf8')
+    expect(log).not.toContain('secret')
+    expect(log).not.toContain('/Users/me')
+    expect(log).toMatch(/daemon\.supervisor-exit code=1 signal=null runtimeMs=\d+ attempts=1 pid=\d+ at=\d+ outcome=restart reason=daemon_lock_identity_unavailable/)
+    expect(log).toContain('daemon.orchestration-on-ready recoveredInterrupted=2')
+    expect(log).toMatch(/daemon\.supervisor-exit code=0 signal=null runtimeMs=\d+ attempts=2 pid=\d+ at=\d+ outcome=stopped/)
   })
 
   it('does not restart a clean exit or an already-running peer', async () => {

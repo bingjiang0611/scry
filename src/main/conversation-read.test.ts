@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readConversationPage } from './conversation-read'
 import { conversationSummary } from './conversation-summary'
 import { HISTORY_PAGE_BUDGET } from '../shared/session-history'
-import type { Conversation, DispatchedConversationTurn } from '../shared/conversation'
+import type { Conversation, DispatchedConversationTurn, ImportedConversationTurn } from '../shared/conversation'
 import { visibleConversationTurns } from '../shared/conversation'
 
 /**
@@ -81,6 +81,31 @@ describe('D6/G7: unified conversation page budget', () => {
     expect(first.nextBeforeOrdinal).toBe((first.turns[0]?.ordinal ?? 1) - 1)
   })
 })
+describe('uncertain imported page turns', () => {
+  const UNCERTAIN = '已尝试投递，尚无可归属的原生接收回执'
+
+  it('passes uncertainReason through only for uncertain imported turns on every page', async () => {
+    const conversation = conversationOf(40)
+    const gap: ImportedConversationTurn = {
+      ordinal: 1, origin: 'imported', runId: 'run-1', bindingId: 'binding-1', items: [],
+      nativeItems: [], uncertainReason: UNCERTAIN
+    }
+    const ordinary: ImportedConversationTurn = {
+      ordinal: 2, origin: 'imported', runId: 'run-2', bindingId: 'binding-1', items: [], nativeItems: []
+    }
+    conversation.turns[0] = gap
+    conversation.turns[1] = ordinary
+
+    const first = await readConversationPage(depsOf(conversation) as never, new Set(), conversation.id)
+    expect(first.turns.every((turn) => !('uncertainReason' in turn))).toBe(true)
+
+    const older = await readConversationPage(depsOf(conversation) as never, new Set(), conversation.id, first.nextBeforeOrdinal)
+    expect(older.turns[0]).toMatchObject({ ordinal: 1, delivery: { status: 'imported' }, uncertainReason: UNCERTAIN })
+    expect(older.turns[1]).toMatchObject({ ordinal: 2, delivery: { status: 'imported' } })
+    expect('uncertainReason' in older.turns[1]).toBe(false)
+  })
+})
+
 describe('G6: a discarded turn leaves every reader', () => {
   it('identifies the provider of the latest visible turn without guessing a missing binding', () => {
     const conversation = conversationOf(2)

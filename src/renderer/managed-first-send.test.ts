@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ConversationApi, ConversationSummary } from '@shared/conversation-api'
 import type { PreparedWorkspace, WorkspaceStartSelection } from '@shared/workspace-selection'
-import { createComposerDraftStore, composerDraftKey, type ComposerDraftAttachment } from './composer-drafts'
-import { DURABLE_WRITE_FAILED } from './composer-pending'
+import {
+  createComposerDraftStore, composerDraftKey, readComposerDrafts, writeComposerDrafts,
+  MAX_PENDING_DRAFTS, type ComposerDraftAttachment, type ComposerPendingSubmission,
+  type ComposerUnknownReceipt
+} from './composer-drafts'
+import { DURABLE_WRITE_FAILED, PENDING_CAPACITY_FULL, settlePendingSubmission } from './composer-pending'
 import {
   conversationDraftKey, conversationModelKey, prepareWorkspaceWithReceipt, runManagedFirstSend
 } from './managed-first-send'
@@ -73,7 +77,7 @@ describe('runManagedFirstSend', () => {
     expect(request.selectedItems).toEqual([])
     const key = conversationDraftKey(created)
     expect(drafts.getSnapshot().has(sourceKey)).toBe(false)
-    expect(drafts.getSnapshot().get(key)?.pending).toBeUndefined()
+    expect(drafts.getSnapshot().get(key)?.pending?.phase).toBe('dispatched')
   })
 
   it('prepares the selected worktree cwd before creating the conversation there', async () => {
@@ -175,6 +179,215 @@ describe('runManagedFirstSend', () => {
     expect(api.send).not.toHaveBeenCalled()
     expect(api.discardEmpty).toHaveBeenCalledExactlyOnceWith('conversation-1')
     expect(drafts.getSnapshot()).toBe(before)
+  })
+})
+
+
+function pendingReceipt(commandId: string): ComposerPendingSubmission {
+  return {
+    commandId, conversationId: `conversation-${commandId}`, prompt: `question ${commandId}`, attachments: [],
+    target: { providerId: 'codex', permissionMode: 'default' }, selectedItems: [], expectedRevision: 0,
+    expectedContinuationKey: 'continuation:codex', phase: 'unknown', submittedAt: 1
+  }
+}
+
+describe('runManagedFirstSend: durable receipts', () => {
+  it('keeps the dispatched receipt with its original images after startup acceptance', async () => {
+    const storage = { data: undefined as string | undefined,
+      setItem: (_key: string, value: string) => { storage.data = value },
+      getItem: () => storage.data ?? null,
+      removeItem: () => { storage.data = undefined } }
+    const { api, drafts, created } = fixture()
+    drafts.attachPersistence(() => writeComposerDrafts(storage, drafts.getSnapshot()))
+    const outcome = await runManagedFirstSend({
+      api, draftStore: drafts, sourceDraftKey: sourceKey, cwd,
+      target, prompt: 'design a page', attachments: [{ kind: 'image', name: 'design.png', mimeType: 'image/png', dataBase64: 'AA' }],
+      draftAttachments: [attachment]
+    })
+    expect(outcome).toEqual({ status: 'sent', conversation: created })
+    const key = conversationDraftKey(created)
+    const pending = readComposerDrafts(storage).get(key)?.pending
+    expect(pending).toMatchObject({
+      conversationId: created.id, prompt: 'design a page', phase: 'dispatched'
+    })
+    expect(pending?.attachments).toEqual([expect.objectContaining({ name: 'design.png', dataBase64: 'AA' })])
+    const resolution = settlePendingSubmission({ draftStore: drafts, draftKey: key, commandId: pending!.commandId,
+      turns: [{ commandId: pending!.commandId, delivery: { status: 'unknown', reason: 'host_restarted' } }] as never })
+    expect(resolution).toEqual({ kind: 'unknown', reason: 'host_restarted' })
+    const restored = drafts.getSnapshot().get(key)
+    expect(restored?.input).toBe('')
+    expect(restored?.attachments).toEqual([])
+    expect(restored?.pending).toBeUndefined()
+    expect(restored?.receipts).toEqual([expect.objectContaining({
+      commandId: pending!.commandId, prompt: 'design a page', reason: 'host_restarted',
+      attachments: [expect.objectContaining({ name: 'design.png', dataBase64: 'AA' })]
+    })])
+  })
+
+  it('refuses to dispatch when eight history receipts fill unresolved capacity and preserves every receipt and draft', async () => {
+    const { api, drafts } = fixture()
+    const receipts: ComposerUnknownReceipt[] = Array.from({ length: MAX_PENDING_DRAFTS }, (_, index) => ({
+      commandId: `command-old-${index}`, conversationId: `conversation-old-${index}`, prompt: `old-${index}`,
+      attachments: [], reason: 'host_restarted', submittedAt: index + 1
+    }))
+    drafts.update(current => new Map([...current, ['history', { input: '', attachments: [], receipts }]]))
+    const before = drafts.getSnapshot()
+    const outcome = await runManagedFirstSend({
+      api, draftStore: drafts, sourceDraftKey: sourceKey, cwd,
+      target, prompt: 'design a page',
+      attachments: [{ kind: 'image', name: 'design.png', mimeType: 'image/png', dataBase64: 'AA' }],
+      draftAttachments: [attachment]
+    })
+    expect(outcome).toEqual({ status: 'not-prepared', reason: PENDING_CAPACITY_FULL })
+    expect(api.create).not.toHaveBeenCalled()
+    expect(api.send).not.toHaveBeenCalled()
+    expect(drafts.getSnapshot()).toBe(before)
+    expect(drafts.getSnapshot().get('history')?.receipts?.map(receipt => receipt.commandId))
+      .toEqual(receipts.map(receipt => receipt.commandId))
+    expect(drafts.getSnapshot().get(sourceKey)).toMatchObject({ input: '请发布一个设计稿', attachments: [attachment] })
+  })
+
+  it('refuses a ninth first send when eight pending receipts fill capacity and keeps the oldest', async () => {
+    const { api, drafts } = fixture()
+    drafts.update(current => {
+      const next = new Map(current)
+      for (let index = 0; index < 8; index += 1) {
+        const pending = pendingReceipt(`command-${index}`)
+        next.set(`pending-${index}`, { input: '', attachments: [], pending })
+      }
+      return next
+    })
+    const before = drafts.getSnapshot()
+    const outcome = await runManagedFirstSend({
+      api, draftStore: drafts, sourceDraftKey: sourceKey, cwd,
+      target, prompt: 'ninth', attachments: [], draftAttachments: []
+    })
+    expect(outcome).toEqual({ status: 'not-prepared', reason: PENDING_CAPACITY_FULL })
+    expect(api.create).not.toHaveBeenCalled()
+    expect(api.send).not.toHaveBeenCalled()
+    expect(drafts.getSnapshot()).toBe(before)
+    expect(drafts.getSnapshot().has('pending-0')).toBe(true)
+  })
+
+  it('checks pending capacity after the preparation await so a concurrent receipt refuses the send', async () => {
+    const { api, drafts, created } = fixture()
+    drafts.update(current => {
+      const next = new Map(current)
+      for (let index = 0; index < 7; index += 1) {
+        const pending = pendingReceipt(`command-${index}`)
+        next.set(`pending-${index}`, { input: '', attachments: [], pending })
+      }
+      return next
+    })
+    const preview = api.preview as ReturnType<typeof vi.fn>
+    preview.mockImplementationOnce(async (conversationId: string, request: typeof target) => {
+      drafts.update(current => {
+        const next = new Map(current)
+        next.set('pending-7', { input: '', attachments: [], pending: pendingReceipt('command-7') })
+        return next
+      })
+      return {
+        conversationId, revision: 0,
+        target: { providerId: request.providerId, continuationKey: `continuation:${request.providerId}` },
+        continuation: { kind: 'fresh' as const, missingItems: [] }, missingItems: []
+      }
+    })
+    const outcome = await runManagedFirstSend({
+      api, draftStore: drafts, sourceDraftKey: sourceKey, cwd,
+      target, prompt: 'ninth', attachments: [], draftAttachments: []
+    })
+    expect(outcome).toEqual({ status: 'not-prepared', reason: PENDING_CAPACITY_FULL })
+    expect(api.send).not.toHaveBeenCalled()
+    expect(api.discardEmpty).toHaveBeenCalledExactlyOnceWith(created.id)
+    expect(drafts.getSnapshot().get(sourceKey)?.input).toBe('请发布一个设计稿')
+    expect([...drafts.getSnapshot().values()].filter(draft => draft.pending)).toHaveLength(8)
+  })
+
+  it('preserves a newer source draft and other receipts when the durable write fails', async () => {
+    const { api, drafts, created } = fixture()
+    const newerDraft = { input: 'typed while saving', attachments: [] }
+    const other = pendingReceipt('other-command')
+    drafts.attachPersistence(() => {
+      drafts.update(current => {
+        const next = new Map(current)
+        next.set(sourceKey, newerDraft)
+        next.set('other', { input: '', attachments: [], pending: other })
+        return next
+      })
+      return false
+    })
+    const outcome = await runManagedFirstSend({
+      api, draftStore: drafts, sourceDraftKey: sourceKey, cwd,
+      target, prompt: 'design', attachments: [], draftAttachments: []
+    })
+    expect(outcome).toEqual({ status: 'not-prepared', reason: DURABLE_WRITE_FAILED })
+    expect(api.send).not.toHaveBeenCalled()
+    expect(drafts.getSnapshot().get(sourceKey)).toEqual(newerDraft)
+    expect(drafts.getSnapshot().get('other')?.pending).toEqual(other)
+    expect(drafts.getSnapshot().has(conversationDraftKey(created))).toBe(false)
+  })
+
+  it('keeps text and images added to the source draft while preparation is in flight', async () => {
+    const { api, drafts, created } = fixture()
+    const later: ComposerDraftAttachment = {
+      id: 'attachment-2', previewUrl: 'data:image/png;base64,BB',
+      kind: 'image', name: 'later.png', mimeType: 'image/png', dataBase64: 'BB'
+    }
+    const preview = api.preview as ReturnType<typeof vi.fn>
+    preview.mockImplementationOnce(async (conversationId: string, request: typeof target) => {
+      drafts.update(current => new Map(current).set(sourceKey, {
+        input: 'typed while preparing', attachments: [attachment, later]
+      }))
+      return {
+        conversationId, revision: 0,
+        target: { providerId: request.providerId, continuationKey: `continuation:${request.providerId}` },
+        continuation: { kind: 'fresh' as const, missingItems: [] }, missingItems: []
+      }
+    })
+    const outcome = await runManagedFirstSend({
+      api, draftStore: drafts, sourceDraftKey: sourceKey, cwd,
+      target, prompt: 'design a page', attachments: [{ kind: 'image', name: 'design.png', mimeType: 'image/png', dataBase64: 'AA' }],
+      draftAttachments: [attachment]
+    })
+    expect(outcome).toEqual({ status: 'sent', conversation: created })
+    const key = conversationDraftKey(created)
+    expect(drafts.getSnapshot().get(sourceKey)).toEqual({
+      input: 'typed while preparing', attachments: [later]
+    })
+    expect(drafts.getSnapshot().get(key)?.pending).toMatchObject({
+      commandId: expect.any(String), prompt: 'design a page', phase: 'dispatched', attachments: [attachment]
+    })
+  })
+
+  it('preserves a newer source draft during a proven not_sent rollback', async () => {
+    const { api, drafts, created } = fixture({
+      send: async () => {
+        drafts.update(current => new Map(current).set(sourceKey, { input: 'next question', attachments: [] }))
+        return { status: 'not_sent', reason: 'permission denied' }
+      }
+    })
+    const outcome = await runManagedFirstSend({
+      api, draftStore: drafts, sourceDraftKey: sourceKey, cwd,
+      target, prompt: 'design', attachments: [attachment], draftAttachments: [attachment]
+    })
+    expect(outcome).toEqual({ status: 'not-sent', reason: 'permission denied' })
+    expect(drafts.getSnapshot().get(sourceKey)?.input).toBe('next question')
+    expect(drafts.getSnapshot().has(conversationDraftKey(created))).toBe(false)
+  })
+
+  it('keeps a draft edited while preview is in flight when preparation refuses', async () => {
+    const { api, drafts } = fixture()
+    const edited = { input: 'new text', attachments: [] }
+    ;(api.preview as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+      drafts.update(current => new Map(current).set(sourceKey, edited))
+      throw new Error('profile not registered')
+    })
+    const outcome = await runManagedFirstSend({
+      api, draftStore: drafts, sourceDraftKey: sourceKey, cwd,
+      target, prompt: 'design', attachments: [], draftAttachments: []
+    })
+    expect(outcome).toEqual({ status: 'not-prepared', reason: 'profile not registered' })
+    expect(drafts.getSnapshot().get(sourceKey)).toEqual(edited)
   })
 })
 

@@ -162,6 +162,8 @@ export function decodeConversation(value: unknown): Conversation {
     if (turn.origin === 'imported') {
       items(turn.nativeItems)
       requireValue(data.sideChat === undefined, '侧聊不能包含导入的执行轮次')
+      requireValue(turn.uncertainReason === undefined || text(turn.uncertainReason), '导入轮次的不确定说明无效')
+      requireValue(turn.uncertainReason === undefined || turn.nativeItems.length === 0, '不确定轮次不能声称原生覆盖')
       requireValue((binding.nativeSessionId !== undefined && subset(turn.nativeItems, turn.items)) || (binding.historyOnly === true && turn.nativeItems.length === 0), '导入轮次的原生覆盖无效')
     } else {
       requireValue(turn.origin === 'dispatch', '轮次来源无效')

@@ -4,8 +4,10 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ConversationService } from './conversation-service'
-import { ConversationStore } from './conversation-store'
+import { ConversationStore, decodeConversation } from './conversation-store'
 import { liveConversationDeletionCatalog, planConversationDeletion } from './conversation-deletion'
+import { markConversationTurnsDiscarded } from './conversation-turn-discard'
+import type { ProviderHistoricalContext } from './providers/types'
 import { SESSION_TITLE_MAX_LENGTH } from '../shared/session-title'
 import { conversationCoverage, type Conversation, type ConversationItemRef, type ConversationTarget } from '../shared/conversation'
 
@@ -53,6 +55,25 @@ async function acceptedTurn(
   return store.settle(conversation.id, runId, {
     status: 'accepted', nativeSessionId, outcome: 'completed', nativeItems: finalItems
   }, finalItems, archive ? { sessionId: nativeSessionId, providerTurnId: `turn-${runId}` } : undefined)
+}
+
+async function unknownTurn(
+  store: ConversationStore,
+  conversation: Conversation,
+  runId: string,
+  archive?: { sessionId: string; providerTurnId?: string },
+  finalItems = [item(runId, 'user')]
+): Promise<Conversation> {
+  await store.begin(conversation.id, {
+    expectedRevision: conversation.revision,
+    commandId: `source-command-${runId}`,
+    runId,
+    target,
+    payloadHash: hash(`payload:${runId}`),
+    items: finalItems,
+    selectedItems: []
+  })
+  return store.settle(conversation.id, runId, { status: 'unknown', reason: 'host_restarted' }, finalItems, archive)
 }
 
 function service(
@@ -310,5 +331,182 @@ describe('native conversation fork backend', () => {
     const summary = await forkService.fork(forkRequest(source, 'run-a', 'collision-fork-1'))
     const branch = (await store.read(summary.id))!
     expect(branch.fork).toMatchObject({ status: 'unknown', reason: expect.stringContaining('新的原生分支身份') })
+  })
+
+  it('forks a later archived turn across a host-restart unknown gap and reports it in the child handoff', async () => {
+    const { cwd, userData, store } = await fixture()
+    let source = await store.create(cwd)
+    source = await acceptedTurn(store, source, 'run-a', 'native-a')
+    const gapItems = [item('run-b', 'user')]
+    source = await unknownTurn(store, source, 'run-b', undefined, gapItems)
+    source = await acceptedTurn(store, source, 'run-c', 'native-a')
+    const sourceRevision = source.revision
+    let sentContext: ProviderHistoricalContext | undefined
+    const forkService = service(store, async ({ beforeFork }) => {
+      await beforeFork()
+      return 'native-fork-c'
+    }, async (_request, { managedConversation }) => {
+      sentContext = managedConversation.historicalContext
+      await managedConversation.onTerminal({
+        status: 'completed',
+        finalItems: [item(managedConversation.runId, 'assistant')],
+        receipt: {
+          contextHash: managedConversation.historicalContext?.contentHash ?? null, status: 'accepted', textHash: managedConversation.inputTextHash, nativeSessionId: 'native-fork-c',
+          source: 'codex_turn_start_response'
+        },
+        archive: { sessionId: 'native-fork-c' }
+      })
+      return { runId: managedConversation.runId }
+    })
+
+    const summary = await forkService.fork(forkRequest(source, 'run-c'))
+    const branch = (await store.read(summary.id))!
+    expect(branch.fork).toMatchObject({ status: 'accepted', sourceRunId: 'run-c' })
+    expect(branch.turns.map((turn) => [turn.runId, turn.ordinal])).toEqual([['run-a', 1], ['run-b', 2], ['run-c', 3]])
+    const gap = branch.turns[1]
+    expect(gap).toMatchObject({ origin: 'imported', items: gapItems })
+    expect(gap.origin === 'imported' ? gap.uncertainReason : undefined).toContain('host_restarted')
+    expect(gap.archive).toBeUndefined()
+    expect(branch.fork!.inheritedItems.map((entry) => entry.runId)).toEqual(['run-a', 'run-a', 'run-c', 'run-c'])
+    const unchanged = (await store.read(source.id))!
+    expect(unchanged.revision).toBe(sourceRevision)
+    expect(unchanged.turns[1]).toMatchObject({ origin: 'dispatch', items: gapItems, delivery: { status: 'unknown', reason: 'host_restarted' } })
+    expect(unchanged.turns[1].archive).toBeUndefined()
+    const reloaded = (await new ConversationStore(userData).read(branch.id))!
+    const reloadedGap = reloaded.turns[1]
+    expect(reloadedGap.origin === 'imported' ? reloadedGap.uncertainReason : undefined).toContain('host_restarted')
+
+    const sent = await forkService.send({
+      conversationId: branch.id, expectedRevision: branch.revision, expectedContinuationKey: target.continuationKey,
+      commandId: 'branch-send-gap', prompt: 'continue', providerId: 'codex', selectedItems: [], permissionMode: 'default'
+    })
+    expect(sent, sent.status === 'not_sent' ? sent.reason : undefined).toMatchObject({ status: 'accepted', disposition: 'created' })
+    expect(sentContext?.text).toContain('unknown delivery outcome')
+    expect(sentContext?.text).toContain('Turn 2')
+    expect(sentContext?.text).not.toContain('Turn 1')
+    const afterSend = (await store.read(branch.id))!
+    expect(afterSend.turns.filter((turn) => turn.runId === 'run-b')).toHaveLength(1)
+  })
+
+  it('keeps an archived unknown prefix turn uncertain instead of handing it over or replaying it', async () => {
+    const { cwd, userData, store } = await fixture()
+    let source = await store.create(cwd)
+    source = await acceptedTurn(store, source, 'run-a', 'native-a')
+    const gapItems = [item('run-b', 'user'), item('run-b', 'assistant')]
+    const gapArchive = { sessionId: 'native-a', providerTurnId: 'turn-run-b' }
+    source = await unknownTurn(store, source, 'run-b', gapArchive, gapItems)
+    source = await acceptedTurn(store, source, 'run-c', 'native-a')
+    let sentContext: ProviderHistoricalContext | undefined
+    const forkService = service(store, async ({ beforeFork }) => {
+      await beforeFork()
+      return 'native-fork-c'
+    }, async (_request, { managedConversation }) => {
+      sentContext = managedConversation.historicalContext
+      await managedConversation.onTerminal({
+        status: 'completed',
+        finalItems: [item(managedConversation.runId, 'assistant')],
+        receipt: {
+          contextHash: managedConversation.historicalContext?.contentHash ?? null, status: 'accepted', textHash: managedConversation.inputTextHash, nativeSessionId: 'native-fork-c',
+          source: 'codex_turn_start_response'
+        },
+        archive: { sessionId: 'native-fork-c' }
+      })
+      return { runId: managedConversation.runId }
+    })
+
+    const summary = await forkService.fork(forkRequest(source, 'run-c'))
+    const branch = (await store.read(summary.id))!
+    expect(branch.fork!.inheritedItems.map((entry) => entry.runId)).toEqual(['run-a', 'run-a', 'run-c', 'run-c'])
+    const gap = branch.turns[1]
+    expect(gap).toMatchObject({ origin: 'imported', items: gapItems, archive: gapArchive })
+    expect(gap.origin === 'imported' ? gap.uncertainReason : undefined).toContain('host_restarted')
+    expect(conversationCoverage(branch, branch.fork!.bindingId)).toEqual(branch.fork!.inheritedItems)
+    const sourceGap = (await store.read(source.id))!.turns[1]
+    expect(sourceGap).toMatchObject({ origin: 'dispatch', archive: gapArchive, delivery: { status: 'unknown', reason: 'host_restarted' } })
+    const reloaded = (await new ConversationStore(userData).read(branch.id))!
+    const reloadedGap = reloaded.turns[1]
+    expect(reloadedGap.origin === 'imported' ? reloadedGap.uncertainReason : undefined).toContain('host_restarted')
+    const invalidCoverage = structuredClone(branch)
+    const invalidCoverageGap = invalidCoverage.turns[1]
+    if (invalidCoverageGap.origin !== 'imported') throw new Error('unreachable')
+    invalidCoverageGap.nativeItems = invalidCoverageGap.items
+    expect(() => decodeConversation(invalidCoverage)).toThrow('不确定轮次不能声称原生覆盖')
+    const invalidReason = structuredClone(branch)
+    const invalidReasonGap = invalidReason.turns[1]
+    if (invalidReasonGap.origin !== 'imported') throw new Error('unreachable')
+    invalidReasonGap.uncertainReason = ''
+    expect(() => decodeConversation(invalidReason)).toThrow('不确定说明')
+
+    const sent = await forkService.send({
+      conversationId: branch.id, expectedRevision: branch.revision, expectedContinuationKey: target.continuationKey,
+      commandId: 'branch-send-archived-gap', prompt: 'continue', providerId: 'codex', selectedItems: [], permissionMode: 'default'
+    })
+    expect(sent).toMatchObject({ status: 'accepted', disposition: 'created' })
+    expect(sentContext?.text).toContain('unknown delivery outcome')
+    expect(sentContext?.text).toContain('Turn 2')
+    expect(sentContext?.text).toContain('"messages":[]')
+    const afterSend = (await store.read(branch.id))!
+    expect(afterSend.turns.filter((turn) => turn.runId === 'run-b')).toHaveLength(1)
+    expect(afterSend.turns[1]).toMatchObject({ origin: 'imported', archive: gapArchive })
+  })
+
+  it('keeps child gap ordinals aligned when the source discarded an earlier turn', async () => {
+    const { cwd, store } = await fixture()
+    let source = await store.create(cwd)
+    source = await acceptedTurn(store, source, 'run-a', 'native-a')
+    source = await acceptedTurn(store, source, 'run-discarded', 'native-a')
+    source = await unknownTurn(store, source, 'run-b')
+    source = await acceptedTurn(store, source, 'run-c', 'native-a')
+    await markConversationTurnsDiscarded(store, { id: source.id, runIds: new Set(['run-discarded']), at: 0 })
+    source = (await store.read(source.id))!
+    let sentContext: ProviderHistoricalContext | undefined
+    const forkService = service(store, async ({ beforeFork }) => {
+      await beforeFork()
+      return 'native-fork-c'
+    }, async (_request, { managedConversation }) => {
+      sentContext = managedConversation.historicalContext
+      await managedConversation.onTerminal({
+        status: 'completed',
+        finalItems: [item(managedConversation.runId, 'assistant')],
+        receipt: {
+          contextHash: managedConversation.historicalContext?.contentHash ?? null, status: 'accepted', textHash: managedConversation.inputTextHash, nativeSessionId: 'native-fork-c',
+          source: 'codex_turn_start_response'
+        },
+        archive: { sessionId: 'native-fork-c' }
+      })
+      return { runId: managedConversation.runId }
+    })
+
+    const summary = await forkService.fork(forkRequest(source, 'run-c'))
+    const branch = (await store.read(summary.id))!
+    expect(branch.turns.map((turn) => [turn.runId, turn.ordinal])).toEqual([['run-a', 1], ['run-b', 2], ['run-c', 3]])
+    expect(branch.fork!.inheritedItems.map((entry) => entry.runId)).toEqual(['run-a', 'run-a', 'run-c', 'run-c'])
+    const sent = await forkService.send({
+      conversationId: branch.id, expectedRevision: branch.revision, expectedContinuationKey: target.continuationKey,
+      commandId: 'branch-send-ordinal', prompt: 'continue', providerId: 'codex', selectedItems: [], permissionMode: 'default'
+    })
+    expect(sent).toMatchObject({ status: 'accepted', disposition: 'created' })
+    expect(sentContext?.text).toContain('Turn 2')
+    expect(sentContext?.text).not.toContain('Turn 3')
+  })
+
+  it('still rejects accepted prefix turns without archives and unknown fork targets', async () => {
+    const { cwd, store } = await fixture()
+    let source = await store.create(cwd)
+    source = await acceptedTurn(store, source, 'run-a', 'native-a')
+    source = await acceptedTurn(store, source, 'run-missing', 'native-a', false)
+    source = await acceptedTurn(store, source, 'run-c', 'native-a')
+    let calls = 0
+    await expect(service(store, async () => { calls++; return 'never' }).fork(forkRequest(source, 'run-c')))
+      .rejects.toThrow('分支历史缺少已提交归档')
+    expect(calls).toBe(0)
+
+    const targetFixture = await fixture()
+    let withUnknown = await targetFixture.store.create(targetFixture.cwd)
+    withUnknown = await acceptedTurn(targetFixture.store, withUnknown, 'run-a', 'native-a')
+    withUnknown = await unknownTurn(targetFixture.store, withUnknown, 'run-unknown')
+    await expect(service(targetFixture.store, async () => { calls++; return 'never' }).fork(forkRequest(withUnknown, 'run-unknown')))
+      .rejects.toThrow('可验证')
+    expect(calls).toBe(0)
   })
 })

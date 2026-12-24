@@ -13,6 +13,7 @@ import { parseSend } from './conversation-request'
 import { ConversationTurnBeginUncertainError } from './conversation-turns'
 import { sideChatAttentionKey } from './conversation-side-chat-attention'
 import { decideResumeFallback, RESUME_FALLBACK_RETIRED, resumeFallbackCommandId } from './conversation-resume-fallback'
+import { findResumeFallbackTurn } from './conversation-fallback-chain'
 import {
   ConversationSettlementUncertainError, duplicateResult, prepareDispatch, type DispatchPlan
 } from './conversation-dispatch-plan'
@@ -94,7 +95,13 @@ export async function sendConversationMessage(
       selectedItems: request.selectedItems
     })
     if (intentHash !== existing.intentHash) throw new Error('同一命令 ID 不能替换请求内容或目标')
-    return duplicateResult(existing.runId, existing.delivery)
+    const fallback = findResumeFallbackTurn(conversation, existing)
+    return duplicateResult(existing.runId, existing.delivery,
+      fallback ? { runId: fallback.runId, delivery: fallback.delivery } : undefined)
+  }
+  if (options.freshSession !== true && conversation.turns.some(turn =>
+    turn.origin === 'dispatch' && resumeFallbackCommandId(turn.commandId) === request.commandId)) {
+    throw new Error('resume fallback 命令只能由宿主创建，输入未投递')
   }
   if (conversation.deletion) return { status: 'not_sent', reason: '统一对话正在删除或已删除，不能发送' }
   // Resolved before any durable intent and before the run registers, so its first question
@@ -118,7 +125,7 @@ export async function sendConversationMessage(
       error instanceof ConversationSettlementUncertainError) throw error
     return { status: 'not_sent', reason: reasonOf(error) }
   }
-  if (plan.kind === 'duplicate') return duplicateResult(plan.runId, plan.delivery)
+  if (plan.kind === 'duplicate') return duplicateResult(plan.runId, plan.delivery, plan.fallback)
   const { begun, prepared, context, target, payload } = plan
   const runId = begun.turn.runId
   const requestHash = hash(JSON.stringify({

@@ -83,11 +83,21 @@ export interface ComposerPendingSubmission {
   submittedAt: number
 }
 
+export interface ComposerUnknownReceipt {
+  commandId: string
+  conversationId: string
+  prompt: string
+  attachments: ComposerDraftAttachment[]
+  reason: string
+  submittedAt: number
+}
+
 export interface ComposerDraft {
   workspace?: WorkspaceDraftSelection
   input: string
   attachments: ComposerDraftAttachment[]
   pending?: ComposerPendingSubmission
+  receipts?: ComposerUnknownReceipt[]
 }
 
 interface StoredPending {
@@ -104,16 +114,50 @@ interface StoredPending {
   submittedAt: number
 }
 
+interface StoredUnknownReceipt {
+  commandId: string
+  conversationId: string
+  prompt: string
+  attachments: AgentInputAttachment[]
+  reason: string
+  submittedAt: number
+}
+
 interface StoredDraft {
   workspace?: WorkspaceDraftSelection
   input: string
   attachments: AgentInputAttachment[]
   pending?: StoredPending
+  receipts?: StoredUnknownReceipt[]
 }
 
 const STORAGE_KEY = 'scry.composer-drafts.v1'
 export const MAX_DRAFTS = 32
 export const MAX_PENDING_DRAFTS = 8
+export const MAX_UNKNOWN_RECEIPTS = 8
+export const MAX_UNRESOLVED_SUBMISSIONS = MAX_PENDING_DRAFTS
+
+export function unresolvedSubmissionCount(drafts: ReadonlyMap<string, ComposerDraft>): number {
+  let count = 0
+  for (const draft of drafts.values()) {
+    if (draft.pending) count += 1
+    count += draft.receipts?.length ?? 0
+  }
+  return count
+}
+
+function unresolvedSubmissionIds(drafts: ReadonlyMap<string, ComposerDraft>): Set<string> {
+  const ids = new Set<string>()
+  for (const draft of drafts.values()) {
+    if (draft.pending) ids.add(draft.pending.commandId)
+    for (const receipt of draft.receipts ?? []) ids.add(receipt.commandId)
+  }
+  return ids
+}
+
+export function hasUnresolvedSubmissionCapacity(drafts: ReadonlyMap<string, ComposerDraft>): boolean {
+  return unresolvedSubmissionCount(drafts) < MAX_UNRESOLVED_SUBMISSIONS
+}
 
 export const NOT_SENT_REASON_LIMIT = 2000
 
@@ -229,6 +273,39 @@ function validPending(value: unknown): value is StoredPending {
     Number.isSafeInteger(pending.submittedAt) && Number(pending.submittedAt) > 0
 }
 
+function validUnknownReceipt(value: unknown): value is StoredUnknownReceipt {
+  if (!value || typeof value !== 'object') return false
+  const receipt = value as Partial<StoredUnknownReceipt>
+  return typeof receipt.commandId === 'string' && isCommandId(receipt.commandId) &&
+    typeof receipt.conversationId === 'string' && receipt.conversationId.length > 0 &&
+    typeof receipt.prompt === 'string' &&
+    Array.isArray(receipt.attachments) && receipt.attachments.every(validAttachment) &&
+    typeof receipt.reason === 'string' && receipt.reason.length <= NOT_SENT_REASON_LIMIT &&
+    Number.isSafeInteger(receipt.submittedAt) && Number(receipt.submittedAt) > 0
+}
+
+function unknownReceipt(value: StoredUnknownReceipt): ComposerUnknownReceipt {
+  return {
+    commandId: value.commandId,
+    conversationId: value.conversationId,
+    prompt: value.prompt,
+    attachments: value.attachments.map(draftAttachment),
+    reason: value.reason,
+    submittedAt: value.submittedAt
+  }
+}
+
+function storedUnknownReceipt(receipt: ComposerUnknownReceipt): StoredUnknownReceipt {
+  return {
+    commandId: receipt.commandId,
+    conversationId: receipt.conversationId,
+    prompt: receipt.prompt,
+    attachments: receipt.attachments.map(({ id: _id, previewUrl: _previewUrl, ...attachment }) => attachment),
+    reason: receipt.reason.slice(0, NOT_SENT_REASON_LIMIT),
+    submittedAt: receipt.submittedAt
+  }
+}
+
 function pendingSubmission(value: StoredPending): ComposerPendingSubmission {
   return {
     commandId: value.commandId,
@@ -293,10 +370,17 @@ export function readComposerDrafts(storage: Pick<Storage, 'getItem'>): ReadonlyM
     const rows = parsed.filter((row): row is [string, StoredDraft] =>
       Array.isArray(row) && row.length === 2 && typeof row[0] === 'string' && Boolean(row[1]) && typeof row[1] === 'object')
     const pendingRows = rows.filter(([, value]) => value && typeof value === 'object' && validPending(value.pending))
-    const retained = new Set(pendingRows.slice(-MAX_PENDING_DRAFTS))
-    const remaining = Math.max(MAX_DRAFTS - retained.size, 0)
-    const ordinaryRows = rows.filter((row) => !retained.has(row) && !pendingRows.includes(row))
-    for (const row of ordinaryRows.slice(-remaining)) retained.add(row)
+    const retainedPending = new Set(pendingRows.slice(-MAX_PENDING_DRAFTS))
+    const remainingUnresolved = Math.max(MAX_UNRESOLVED_SUBMISSIONS - retainedPending.size, 0)
+    const receiptRows = rows.filter(([, value]) => value && typeof value === 'object' &&
+      Array.isArray(value.receipts) && value.receipts.some(validUnknownReceipt))
+    const retainedReceipts = new Set(remainingUnresolved > 0 ? receiptRows.slice(-remainingUnresolved) : [])
+    const protectedRows = new Set([...retainedPending, ...retainedReceipts])
+    const pendingSet = new Set(pendingRows)
+    const receiptSet = new Set(receiptRows)
+    const remaining = Math.max(MAX_DRAFTS - protectedRows.size, 0)
+    const ordinaryRows = rows.filter((row) => !pendingSet.has(row) && !receiptSet.has(row))
+    const retained = new Set([...protectedRows, ...ordinaryRows.slice(-remaining)])
     for (const row of rows) {
       if (!retained.has(row)) continue
       const value = row[1]
@@ -304,10 +388,16 @@ export function readComposerDrafts(storage: Pick<Storage, 'getItem'>): ReadonlyM
       const attachments = value.attachments.filter(validAttachment).map(draftAttachment)
       const workspace = readWorkspaceDraft(value.workspace)
       const pending = validPending(value.pending) ? pendingSubmission(value.pending) : undefined
-      if (!value.input && attachments.length === 0 && !workspace && !pending) continue
-      drafts.set(row[0], { input: value.input, attachments, ...(workspace ? { workspace } : {}), ...(pending ? { pending } : {}) })
+      const receipts = Array.isArray(value.receipts)
+        ? value.receipts.filter(validUnknownReceipt).slice(-MAX_UNKNOWN_RECEIPTS).map(unknownReceipt)
+        : []
+      if (!value.input && attachments.length === 0 && !workspace && !pending && receipts.length === 0) continue
+      drafts.set(row[0], {
+        input: value.input, attachments, ...(workspace ? { workspace } : {}),
+        ...(pending ? { pending } : {}), ...(receipts.length ? { receipts } : {})
+      })
     }
-    return drafts
+    return trimUnknownReceipts(drafts)
   } catch {
     return new Map()
   }
@@ -318,13 +408,16 @@ export function writeComposerDrafts(
   drafts: ReadonlyMap<string, ComposerDraft>
 ): boolean {
   try {
-    const entries = [...drafts.entries()].filter(([, draft]) =>
-      draft.input.length > 0 || draft.attachments.length > 0 || Boolean(draft.workspace) || Boolean(draft.pending))
+    const bounded = trimUnknownReceipts(drafts)
+    const entries = [...bounded.entries()].filter(([, draft]) =>
+      draft.input.length > 0 || draft.attachments.length > 0 || Boolean(draft.workspace) ||
+      Boolean(draft.pending) || (draft.receipts?.length ?? 0) > 0)
     const rows: Array<[string, StoredDraft]> = entries.map(([key, draft]) => [key, {
       ...(draft.workspace ? { workspace: draft.workspace } : {}),
       input: draft.input,
       attachments: draft.attachments.map(({ id: _id, previewUrl: _previewUrl, ...attachment }) => attachment),
-      ...(draft.pending ? { pending: storedPending(draft.pending) } : {})
+      ...(draft.pending ? { pending: storedPending(draft.pending) } : {}),
+      ...(draft.receipts?.length ? { receipts: draft.receipts.map(storedUnknownReceipt) } : {})
     }])
     if (rows.length === 0) storage.removeItem(STORAGE_KEY)
     else storage.setItem(STORAGE_KEY, JSON.stringify(rows))
@@ -335,9 +428,11 @@ export function writeComposerDrafts(
 }
 
 function previewUrlsOf(draft: ComposerDraft): string[] {
-  return [...draft.attachments, ...(draft.pending?.attachments ?? [])]
-    .map(attachment => attachment.previewUrl)
-    .filter(url => url.startsWith('blob:'))
+  return [
+    ...draft.attachments,
+    ...(draft.pending?.attachments ?? []),
+    ...(draft.receipts ?? []).flatMap(receipt => receipt.attachments)
+  ].map(attachment => attachment.previewUrl).filter(url => url.startsWith('blob:'))
 }
 
 function referencedPreviewUrls(drafts: ReadonlyMap<string, ComposerDraft>): Set<string> {
@@ -366,6 +461,36 @@ function releaseDraftPreviews(draft: ComposerDraft, live: ReadonlyMap<string, Co
   }
 }
 
+function trimUnknownReceipts(drafts: ReadonlyMap<string, ComposerDraft>): ReadonlyMap<string, ComposerDraft> {
+  let total = 0
+  let pendingCount = 0
+  for (const draft of drafts.values()) {
+    if (draft.pending) pendingCount += 1
+    total += draft.receipts?.length ?? 0
+  }
+  const receiptBudget = Math.min(MAX_UNKNOWN_RECEIPTS, Math.max(MAX_UNRESOLVED_SUBMISSIONS - pendingCount, 0))
+  if (total <= receiptBudget) return drafts
+  const items: Array<{ key: string; receipt: ComposerUnknownReceipt; order: number }> = []
+  let order = 0
+  for (const [key, draft] of drafts) {
+    for (const receipt of draft.receipts ?? []) items.push({ key, receipt, order: order++ })
+  }
+  const ordered = [...items].sort((a, b) => a.receipt.submittedAt - b.receipt.submittedAt || a.order - b.order)
+  const kept = receiptBudget > 0 ? ordered.slice(-receiptBudget) : []
+  const keep = new Set(kept.map(item => item.receipt))
+  const next = new Map(drafts)
+  for (const [key, draft] of drafts) {
+    if (!draft.receipts?.length) continue
+    const receipts = draft.receipts.filter(receipt => keep.has(receipt))
+    if (receipts.length === draft.receipts.length) continue
+    const { receipts: _receipts, ...rest } = draft
+    if (receipts.length) next.set(key, { ...rest, receipts })
+    else if (rest.input || rest.attachments.length > 0 || rest.pending || rest.workspace) next.set(key, rest)
+    else next.delete(key)
+  }
+  return next
+}
+
 export function updateComposerDraft(
   drafts: ReadonlyMap<string, ComposerDraft>,
   key: string,
@@ -373,18 +498,26 @@ export function updateComposerDraft(
 ): { drafts: ReadonlyMap<string, ComposerDraft>; evicted: ComposerDraft[]; refused?: 'pending-capacity' } {
   const current = drafts.get(key) ?? { input: '', attachments: [] }
   const nextDraft = update(current)
-  const next = new Map(drafts)
-  next.delete(key)
-  if (nextDraft.input || nextDraft.attachments.length > 0 || nextDraft.pending) next.set(key, nextDraft)
-  let pendingCount = 0
-  for (const draft of next.values()) if (draft.pending) pendingCount += 1
-  if (pendingCount > MAX_PENDING_DRAFTS) return { drafts, evicted: [], refused: 'pending-capacity' }
+  const beforeUnresolved = unresolvedSubmissionCount(drafts)
+  const beforeIds = unresolvedSubmissionIds(drafts)
+  const raw = new Map(drafts)
+  raw.delete(key)
+  if (nextDraft.input || nextDraft.attachments.length > 0 || nextDraft.pending || (nextDraft.receipts?.length ?? 0) > 0) {
+    raw.set(key, nextDraft)
+  }
+  const afterUnresolved = unresolvedSubmissionCount(raw)
+  const addedUnresolved = [...unresolvedSubmissionIds(raw)].some(id => !beforeIds.has(id))
+  if (afterUnresolved > MAX_UNRESOLVED_SUBMISSIONS && (addedUnresolved || afterUnresolved > beforeUnresolved)) {
+    return { drafts, evicted: [], refused: 'pending-capacity' }
+  }
+  const next = new Map(trimUnknownReceipts(raw))
   const evicted: ComposerDraft[] = []
   for (const candidate of [...next.keys()]) {
     if (next.size <= MAX_DRAFTS) break
-    if (candidate === key || next.get(candidate)?.pending) continue
-    const removed = next.get(candidate)
-    if (removed) evicted.push(removed)
+    const existing = next.get(candidate)
+    if (candidate === key || existing?.pending || (existing?.receipts?.length ?? 0) > 0) continue
+    if (!existing) continue
+    evicted.push(existing)
     next.delete(candidate)
   }
   return { drafts: next, evicted }
