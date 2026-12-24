@@ -10,7 +10,7 @@ const generatedFiles = new Set([
   'experiments/remote-g0/generated/wire.ts',
   'experiments/remote-g0/swift/Sources/RemoteTransport/Wire.swift'
 ])
-const binaryExtensions = new Set(['.png', '.icns'])
+const binaryExtensions = new Set(['.png', '.icns', '.woff2'])
 
 function git(args, input) {
   return execFileSync('git', args, { encoding: 'utf8', input, maxBuffer: 16 * 1024 * 1024 })
