@@ -188,7 +188,7 @@ export function resolveConversationDeletionRuns(preview: ConversationDeletionPre
   for (const target of targets) {
     target.runIds.sort()
     for (const other of others) {
-      if (other.id !== preview.conversationId && (other.deletion?.status !== 'complete' || hasUnresolvedDelivery(other)) &&
+      if (other.id !== preview.conversationId && other.deletion?.status !== 'complete' &&
         other.turns.some(turn => target.runIds.includes(turn.runId) &&
         other.bindings.some(binding => binding.id === turn.bindingId && binding.providerId === target.providerId))) shared.add(other.id)
     }

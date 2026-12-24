@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ConversationForkRequest, ConversationMetadataChange, ConversationPage, ConversationSummary } from '@shared/conversation-api'
-import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
+import { composerDraftKey, type ComposerDraftAttachment, type ComposerDraftStore } from '../composer-drafts'
 import { forkableRunIdsOf, rewindRunIdsOf } from '../conversation-view-availability'
 export { forkableRunIdsOf, rewindRunIdsOf } from '../conversation-view-availability'
 import type { ConversationHostChatProps } from '../conversation-chat-props'
@@ -298,17 +298,26 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
       setQueueRefresh((value) => value + 1)
     }
   }
-  const queuePrompt = async (): Promise<void> => {
-    if (!queueTarget) { setError(CONVERSATION_COPY.piProfileNotRegistered('当前 Agent')); return }
-    const queued = { text: input, attachments: drafts.get(draftKey)?.attachments ?? [] }
+  const queueContent = async (
+    text: string,
+    attachments: ComposerDraftAttachment[],
+    preserveDraft = false
+  ): Promise<boolean> => {
+    if (!queueTarget) { setError(CONVERSATION_COPY.piProfileNotRegistered('当前 Agent')); return false }
     const request = conversationQueueRequest({
-      conversation, target: queueTarget, text: queued.text,
-      attachments: inputAttachments(queued.attachments), activeRunId
+      conversation, target: queueTarget, text,
+      attachments: inputAttachments(attachments), activeRunId
     })
-    if (!request) return
-    if (await dispatchConversationQueue({ request, ...queued, getCurrentDraft: currentDraft, setInput, setAttachments, setError })) {
-      setQueueRefresh((value) => value + 1)
-    }
+    if (!request) return false
+    const queued = await dispatchConversationQueue({
+      request, text, attachments, preserveDraft,
+      getCurrentDraft: currentDraft, setInput, setAttachments, setError
+    })
+    if (queued) setQueueRefresh((value) => value + 1)
+    return queued
+  }
+  const queuePrompt = async (): Promise<void> => {
+    await queueContent(input, drafts.get(draftKey)?.attachments ?? [])
   }
   const send = async (): Promise<void> => {
     if (busyRef.current || sendBlocked) return
@@ -331,6 +340,10 @@ export function ConversationView({ conversation, draftStore, chatProps, initialA
     if (busyRef.current || !receipt || blockedReason || pendingBlocked) return
     busyRef.current = true
     try {
+      if (shouldQueuePrompt(Boolean(activeRunId), hostQueue.queueDepth)) {
+        await queueContent(receipt.prompt, receipt.attachments, true)
+        return
+      }
       await submission.submit({
         content: { prompt: receipt.prompt, attachments: receipt.attachments },
         preserveDraft: true

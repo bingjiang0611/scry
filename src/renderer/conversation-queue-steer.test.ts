@@ -143,6 +143,38 @@ describe('queued dispatch keeps the live draft', () => {
     expect(draft.attachments.map(item => item.id)).toEqual(['a', 'b'])
   })
 
+  it('keeps the visible draft when a stored unknown receipt is queued', async () => {
+    const draft: LiveDraft = { input: 'current draft', attachments: [attachment('b')] }
+    const start = vi.fn(async () => undefined)
+    vi.stubGlobal('window', { scry: { start } })
+    expect(await dispatchConversationQueue({
+      request, text: 'stored prompt', attachments: [attachment('a')], preserveDraft: true,
+      getCurrentDraft: () => draft,
+      setInput: (input) => { draft.input = input },
+      setAttachments: (attachments) => { draft.attachments = attachments },
+      setError: () => undefined
+    })).toBe(true)
+    expect(start).toHaveBeenCalledWith(request)
+    expect(draft.input).toBe('current draft')
+    expect(draft.attachments.map(item => item.id)).toEqual(['b'])
+  })
+
+  it('keeps the visible draft when a stored unknown receipt queue dispatch fails', async () => {
+    const draft: LiveDraft = { input: 'current draft', attachments: [attachment('b')] }
+    vi.stubGlobal('window', { scry: { start: async () => { throw new Error('host refused') } } })
+    const error = vi.fn()
+    expect(await dispatchConversationQueue({
+      request, text: 'stored prompt', attachments: [attachment('a')], preserveDraft: true,
+      getCurrentDraft: () => draft,
+      setInput: (input) => { draft.input = input },
+      setAttachments: (attachments) => { draft.attachments = attachments },
+      setError: error
+    })).toBe(false)
+    expect(draft.input).toBe('current draft')
+    expect(draft.attachments.map(item => item.id)).toEqual(['b'])
+    expect(error).toHaveBeenLastCalledWith(expect.stringContaining('host refused'))
+  })
+
   it('never sends an empty queued edit', async () => {
     const editQueuedRun = vi.fn()
     vi.stubGlobal('window', { scry: { editQueuedRun } })

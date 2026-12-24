@@ -212,6 +212,28 @@ describe('logical deletion scope and durable fence', () => {
   })
 
 
+  it('keeps preview and resolved scope identical for a completed owner with an unresolved delivery', async () => {
+    const archive = async (id: string) => store.updateMetadata(id, (await store.read(id))!.revision, { kind: 'archive', archived: true })
+    const unknown = await store.create(cwd, {
+      target: { providerId: 'codex', continuationKey: 'identity' }, nativeSessionId: 'native-A',
+      turns: [{ runId: 'run-a', archive: { sessionId: 'native-A' }, items: [{ runId: 'run-a', itemId: 'user', contentHash: hash('a') }], nativeItems: [] }]
+    })
+    await store.begin(unknown.id, { expectedRevision: unknown.revision, commandId: 'unknown-command', runId: 'unknown-run',
+      target: { providerId: 'codex', continuationKey: 'identity' }, payloadHash: hash('prompt'), items: [], selectedItems: [] })
+    await store.settle(unknown.id, 'unknown-run', { status: 'unknown', reason: 'host restarted' }, [])
+    const unresolved = await archive(unknown.id)
+    const completed = { ...unresolved, deletion: { status: 'complete' as const, fingerprint: hash('delete'), result: success } }
+    const alias = await archive((await store.create(cwd, {
+      target: { providerId: 'codex', continuationKey: 'identity' }, nativeSessionId: 'native-C',
+      turns: [{ runId: 'run-c', archive: { sessionId: 'native-A' }, items: [{ runId: 'run-c', itemId: 'user', contentHash: hash('c') }], nativeItems: [] }]
+    })).id)
+    const preview = planConversationDeletion(alias, [alias, completed])
+    expect(preview.targets.every(target => target.sharedWith.includes(`uncertain:${unresolved.id}`))).toBe(true)
+    const resolved = resolveConversationDeletionRuns(preview, () => ({ status: 'ready', conflicts: [], runIds: [] }), [completed])
+    expect(resolved.fingerprint).toBe(preview.fingerprint)
+    expect(resolved.targets.every(target => target.sharedWith.includes(`uncertain:${unresolved.id}`))).toBe(true)
+  })
+
   it('allows an independent conversation when another has an unbound unknown turn followed by an accepted turn', async () => {
     const archive = async (id: string) => store.updateMetadata(id, (await store.read(id))!.revision, { kind: 'archive', archived: true })
     const a = await store.create(cwd)
