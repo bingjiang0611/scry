@@ -36,7 +36,8 @@ async function persist(items: TraceEvent[], args: { failed?: boolean; requestedM
     runState: { runId: 'run', done: true, userText: 'test', items }
   })
   await persistPerformance(args.failed === true, 'external-session', observedAt)
-  return (await readLlmPerformanceHistory(userDataDir)).rows
+  // 样本日期是固定的。不传 now 时，读取会按墙钟丢掉 30 天前的记录。
+  return (await readLlmPerformanceHistory(userDataDir, Date.parse(observedAt) + 1_000)).rows
 }
 
 describe('LLM 性能记录的模型归属', () => {
