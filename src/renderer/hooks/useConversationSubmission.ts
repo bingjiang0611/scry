@@ -75,7 +75,7 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
     const hadReceipt = before?.receipts?.some(receipt => receipt.commandId === commandId) ?? false
     const resolution = settlePendingSubmission({ draftStore, draftKey, commandId, turns })
     if (!resolution) return
-    setHealth(resolution)
+    if (hadPending) setHealth(resolution)
     if (resolution.kind === 'accepted' && (hadPending || hadReceipt)) onNotice(CONVERSATION_COPY.pendingSettledAccepted)
     else if (resolution.kind === 'unknown' && hadPending) onNotice(CONVERSATION_COPY.pendingUnknownReceipt(resolution.reason ?? ''))
   }, [draftKey, draftStore, onNotice])
