@@ -286,10 +286,10 @@ export async function settleConversationTurn(
     }
     turn.items = final
     turn.delivery = delivery
-    if (archiveRef) {
-      turn.archive = archiveRef
-      delete turn.submittedPrompt
-    }
+    if (archiveRef) turn.archive = archiveRef
+    // Settlement is terminal. The running display no longer needs this copy, and a
+    // no-archive outcome must not keep the raw prompt in the index.
+    delete turn.submittedPrompt
     conversation.revision++
     const checked = ledger.checked(conversation)
     beforePersist?.({ conversationId: id, runId, ordinal: turn.ordinal, conversation: checked, delivery })
@@ -355,6 +355,7 @@ export function recoverConversationTurns(conversation: Conversation, liveRunIds:
         ? { status: verdict.status, reason: verdict.reason }
         : { status: 'unknown', reason: '未找到活动 owner，且缺少原生投递确认；不会自动重发' }
     })()
+    delete turn.submittedPrompt
     changed = true
   }
   return changed

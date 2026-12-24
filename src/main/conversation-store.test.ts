@@ -86,6 +86,20 @@ describe('unified conversation identity and durable coverage', () => {
     expect(turn?.origin === 'dispatch' ? turn.submittedPrompt : 'wrong-origin').toBeUndefined()
   })
 
+  it('drops the submitted prompt when the turn ends without an archive', async () => {
+    await store.begin(initial.id, {
+      ...request(initial, claude, 'refused-run'),
+      firstQuestion: 'why is the icon like this'
+    })
+    const own = [item('refused-run', 'user')]
+    const settled = await store.settle(initial.id, 'refused-run', {
+      status: 'not_sent', reason: 'adapter proved pre-input refusal'
+    }, own)
+    const turn = settled.turns.find(candidate => candidate.runId === 'refused-run')
+    expect(turn?.origin === 'dispatch' ? turn.submittedPrompt : 'wrong-origin').toBeUndefined()
+    expect(await readFile(file(), 'utf8')).not.toContain('why is the icon like this')
+  })
+
   it('omits a submitted prompt that would overflow the conversation index', async () => {
     const begun = await store.begin(initial.id, {
       ...request(initial, claude, 'huge-run'),

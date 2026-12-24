@@ -116,9 +116,9 @@ export interface DispatchedConversationTurn extends ConversationTurnBase {
   history?: ContentRef
   delivery: ConversationDelivery
   /**
-   * User text of this dispatch, kept until the archive can show it. A running
-   * turn has no archived history; without this, a cleared local receipt renders
-   * the turn as empty.
+   * User text of this dispatch, kept only while delivery is still pending.
+   * Settlement and deletion remove it. A running turn has no archive yet;
+   * without this copy, a cleared local receipt renders the turn as empty.
    */
   submittedPrompt?: string
 }

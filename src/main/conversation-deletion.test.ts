@@ -269,6 +269,19 @@ describe('logical deletion scope and durable fence', () => {
     expect((await new ConversationStore(userData).read(conversation.id))?.deletion).toBeUndefined()
   })
 
+  it('scrubs a submitted prompt from the deletion tombstone', async () => {
+    const conversation = await seed('native')
+    const path = join(userData, 'conversations', `${conversation.id}.json`)
+    const raw = JSON.parse(await readFile(path, 'utf8')) as { turns: Array<{ submittedPrompt?: string }> }
+    raw.turns[0].submittedPrompt = 'why is the icon like this'
+    await writeFile(path, `${JSON.stringify(raw)}\n`)
+    const loaded = await store.read(conversation.id)
+    expect(loaded?.turns[0]).toMatchObject({ submittedPrompt: 'why is the icon like this' })
+    await store.beginDeletion(conversation.id, loaded!.revision, hash('scrub-prompt'))
+    await store.finishDeletion(conversation.id, hash('scrub-prompt'), success)
+    expect(await readFile(path, 'utf8')).not.toContain('why is the icon like this')
+  })
+
   it('hides tombstones from the catalog and refuses body reads, sends, and runtime preparation', async () => {
     const conversation = await seed('native')
     const loadItemText = vi.fn(async () => 'must not load')
