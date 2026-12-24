@@ -104,6 +104,17 @@ describe('uncertain imported page turns', () => {
     expect(older.turns[1]).toMatchObject({ ordinal: 2, delivery: { status: 'imported' } })
     expect('uncertainReason' in older.turns[1]).toBe(false)
   })
+
+  it('exposes the submitted prompt while the running turn has no archive', async () => {
+    const conversation = conversationOf(1)
+    const turn = conversation.turns[0] as DispatchedConversationTurn
+    delete turn.archive
+    turn.delivery = { status: 'pending' }
+    turn.submittedPrompt = 'why is the icon like this'
+    const page = await readConversationPage(depsOf(conversation) as never, new Set([turn.runId]), conversation.id)
+    expect(page.turns[0]?.submittedPrompt).toBe('why is the icon like this')
+    expect(page.turns[0]?.history).toBeUndefined()
+  })
 })
 
 describe('G6: a discarded turn leaves every reader', () => {

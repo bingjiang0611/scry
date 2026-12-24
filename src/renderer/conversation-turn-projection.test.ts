@@ -26,6 +26,48 @@ describe('conversation timeline projection', () => {
     expect(projected[0]?.userText).toBe('')
   })
 
+  it('shows the turn’s stored prompt when the live stream and local receipt are absent', () => {
+    const projected = projectConversationTurns({
+      pageTurns: [pageTurn('run-1', { submittedPrompt: 'why is the icon like this' })],
+      activeRunId: 'run-1', live: undefined, cwd: '/repo'
+    })
+    expect(projected[0]?.userText).toBe('why is the icon like this')
+  })
+
+  it('does not replace the turn’s stored prompt with another submission', () => {
+    const projected = projectConversationTurns({
+      pageTurns: [pageTurn('run-1', { submittedPrompt: 'stored' })],
+      activeRunId: 'run-1', live: undefined, cwd: '/repo',
+      pending: { commandId: 'another-command', prompt: 'not this one' }
+    })
+    expect(projected[0]?.userText).toBe('stored')
+  })
+
+  it('fills an empty live stream from the turn’s own prompt', () => {
+    const live = { runId: 'run-1', userText: '', items: [{ kind: 'model' }], done: false } as unknown as ActiveRun
+    const projected = projectConversationTurns({
+      pageTurns: [pageTurn('run-1', { submittedPrompt: 'why is the icon like this' })],
+      activeRunId: 'run-1', live, cwd: '/repo',
+      pending: { commandId: 'another-command', prompt: 'not this one' }
+    })
+    expect(projected[0]?.userText).toBe('why is the icon like this')
+    expect(projected[0]?.items).toEqual([{ kind: 'model' }])
+  })
+
+  it('keeps a live stream’s own user text', () => {
+    const live = { runId: 'run-1', userText: 'live question', items: [], done: false } as unknown as ActiveRun
+    const projected = projectConversationTurns({
+      pageTurns: [pageTurn('run-1', { submittedPrompt: 'stored' })],
+      activeRunId: 'run-1', live, cwd: '/repo'
+    })
+    expect(projected[0]?.userText).toBe('live question')
+  })
+
+  it('does not invent a settled turn from a stored prompt', () => {
+    const turns = [pageTurn('run-1', { submittedPrompt: 'kept', delivery: { status: 'unknown', reason: 'no receipt' } })]
+    expect(projectConversationTurns({ pageTurns: turns, activeRunId: undefined, live: undefined, cwd: '/repo' })).toEqual([])
+  })
+
   it('uses the live stream for the running turn and the archive for settled ones', () => {
     const live = { runId: 'run-2', userText: 'live question', items: [], done: false } as unknown as ActiveRun
     const settled = { runId: 'run-1', userText: 'old question', items: [], done: true }

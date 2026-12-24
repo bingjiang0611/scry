@@ -218,6 +218,7 @@ export async function finishDeletion(
       delete conversation.pinnedAt
       for (const binding of conversation.bindings) if (binding.nativeSessionId || binding.historyOnly) binding.retiredReason = '已删除的统一对话'
       for (const turn of conversation.turns) {
+        if ('submittedPrompt' in turn) delete turn.submittedPrompt
         if (turn.origin === 'dispatch' && turn.delivery.status === 'not_sent') turn.delivery.reason = '已删除的统一对话'
       }
     }

@@ -115,6 +115,7 @@ export interface DispatchedConversationTurn extends ConversationTurnBase {
   historyPolicy?: 'retrievable-v1'
   history?: ContentRef
   delivery: ConversationDelivery
+  submittedPrompt?: string
 }
 
 export interface OmittedItemRange {

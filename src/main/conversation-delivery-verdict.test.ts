@@ -62,6 +62,23 @@ describe('ADR 014 plan B: one delivery verdict for every entry', () => {
       .toMatchObject({ status: 'unknown' })
   })
 
+  it('drops the submitted prompt when startup recovery ends an orphaned turn', () => {
+    const orphaned = baseConversation([{
+      ...acceptedTurn(1, { archive: undefined }),
+      delivery: { status: 'pending' },
+      submittedPrompt: 'why is the icon like this'
+    }])
+    expect(recoverConversationTurns(orphaned, new Set())).toBe(true)
+    expect(orphaned.turns[0].origin === 'dispatch' ? orphaned.turns[0].submittedPrompt : 'kept').toBeUndefined()
+    const live = baseConversation([{
+      ...acceptedTurn(1, { archive: undefined }),
+      delivery: { status: 'pending' },
+      submittedPrompt: 'still running'
+    }])
+    expect(recoverConversationTurns(live, new Set(['run-1']))).toBe(false)
+    expect(live.turns[0].origin === 'dispatch' ? live.turns[0].submittedPrompt : '').toBe('still running')
+  })
+
   it('switches Provider after an accepted-but-unarchived turn and names the content gap', async () => {
     const userData = mkdtempSync(join(tmpdir(), 'scry-w34-verdict-'))
     try {
