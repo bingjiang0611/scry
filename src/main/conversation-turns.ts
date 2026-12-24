@@ -14,6 +14,7 @@ import { prepareConversationHandoff, prepareConversationHistory, loadConversatio
 import { planHistory } from './conversation-history-source'
 import type { NativeHandoffTarget } from './conversation-history'
 import type { HandoffBudgetInput } from './conversation-handoff-budget'
+import { MAX_CONVERSATION_BYTES } from './conversation-schema'
 import { conversationIntentHash, hashPattern, items, requireValue, subset, target, type ConversationLedger } from './conversation-store'
 
 /**
@@ -104,6 +105,13 @@ function assertSideChatContextIntact(
   const lost = snapshot.items
     .filter(item => !covered.has(conversationItemKey(item.ref)) && !missingKeys.has(conversationItemKey(item.ref)))
   requireValue(lost.length === 0, '侧聊冻结快照上下文缺失，输入未投递')
+}
+
+/** Drop the prompt rather than fail the send if the index cannot hold it. */
+function attachSubmittedPrompt(conversation: Conversation, turn: DispatchedConversationTurn, prompt: string | undefined): void {
+  if (!prompt) return
+  turn.submittedPrompt = prompt
+  if (Buffer.byteLength(JSON.stringify(conversation)) + 1 > MAX_CONVERSATION_BYTES) delete turn.submittedPrompt
 }
 
 export async function beginConversationTurn(
@@ -214,6 +222,7 @@ export async function beginConversationTurn(
         conversation.title = captureTitle(request.firstQuestion, conversation.sideChat ? SIDE_CHAT_DEFAULT_TITLE : `对话 ${conversation.id.slice(0, 8)}`)
       }
       conversation.revision++
+      attachSubmittedPrompt(conversation, turn, request.firstQuestion)
       const checked = ledger.checked(conversation)
       await loadConversationHistory(ledger.userData, checked, turn)
       await ledger.persist(checked)
@@ -277,7 +286,10 @@ export async function settleConversationTurn(
     }
     turn.items = final
     turn.delivery = delivery
-    if (archiveRef) turn.archive = archiveRef
+    if (archiveRef) {
+      turn.archive = archiveRef
+      delete turn.submittedPrompt
+    }
     conversation.revision++
     const checked = ledger.checked(conversation)
     beforePersist?.({ conversationId: id, runId, ordinal: turn.ordinal, conversation: checked, delivery })

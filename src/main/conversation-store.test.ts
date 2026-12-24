@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as io from '../shared/turn-capture/io'
 import { ADMISSION_DEADLINE_MS } from './context-admission'
+import { MAX_CONVERSATION_BYTES } from './conversation-schema'
 import { ConversationStore, decodeConversation, type BeginConversationTurn } from './conversation-store'
 import { upsertTraceArchiveTurn } from './transcript-archive'
 import { markConversationTurnsDiscarded } from './conversation-turn-discard'
@@ -71,6 +72,36 @@ function file(id = initial.id): string {
 }
 
 describe('unified conversation identity and durable coverage', () => {
+  it('keeps the submitted prompt until the archive can show the turn', async () => {
+    const begun = await store.begin(initial.id, {
+      ...request(initial, claude, 'prompt-run'),
+      firstQuestion: 'why is the icon like this'
+    })
+    expect(begun.turn.submittedPrompt).toBe('why is the icon like this')
+    const own = [item('prompt-run', 'user')]
+    const settled = await store.settle(initial.id, 'prompt-run', {
+      status: 'accepted', nativeSessionId: 'native-a', outcome: 'completed', nativeItems: own
+    }, own, { sessionId: 'native-a' })
+    const turn = settled.turns.find(candidate => candidate.runId === 'prompt-run')
+    expect(turn?.origin === 'dispatch' ? turn.submittedPrompt : 'wrong-origin').toBeUndefined()
+  })
+
+  it('omits a submitted prompt that would overflow the conversation index', async () => {
+    const begun = await store.begin(initial.id, {
+      ...request(initial, claude, 'huge-run'),
+      firstQuestion: 'x'.repeat(MAX_CONVERSATION_BYTES)
+    })
+    expect(begun.disposition).toBe('created')
+    expect(begun.turn.submittedPrompt).toBeUndefined()
+  })
+
+  it('rejects a non-string submitted prompt', async () => {
+    await store.begin(initial.id, { ...request(initial, claude, 'bad-prompt'), firstQuestion: 'ok' })
+    const raw = JSON.parse(await readFile(file(), 'utf8')) as { turns: Array<{ submittedPrompt?: unknown }> }
+    raw.turns.at(-1)!.submittedPrompt = 1
+    expect(() => decodeConversation(raw)).toThrow('已提交原文无效')
+  })
+
   it('keeps discarded turns on disk but excludes them from cross-Provider handoff and native coverage', async () => {
     await store.begin(initial.id, request(initial, claude, 'discard-me'))
     await accepted(initial, 'discard-me', 'native-a')

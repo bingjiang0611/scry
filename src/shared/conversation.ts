@@ -115,6 +115,12 @@ export interface DispatchedConversationTurn extends ConversationTurnBase {
   historyPolicy?: 'retrievable-v1'
   history?: ContentRef
   delivery: ConversationDelivery
+  /**
+   * User text of this dispatch, kept until the archive can show it. A running
+   * turn has no archived history; without this, a cleared local receipt renders
+   * the turn as empty.
+   */
+  submittedPrompt?: string
 }
 
 export interface OmittedItemRange {

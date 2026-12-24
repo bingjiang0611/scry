@@ -79,6 +79,8 @@ export interface ConversationPage {
     bindingId: string
     providerId: ProviderId
     commandId?: string
+    /** User text stored on the dispatch, shown while this turn has no archive or live text. */
+    submittedPrompt?: string
     delivery: ConversationDelivery | { status: 'imported' }
     uncertainReason?: string
     fallback?: ConversationFallbackOutcome

@@ -169,6 +169,7 @@ export function decodeConversation(value: unknown): Conversation {
       requireValue(turn.origin === 'dispatch', '轮次来源无效')
       requireValue(typeof turn.commandId === 'string' && isCommandId(turn.commandId) && !commandIds.has(turn.commandId), '对话命令 ID 无效或重复')
       commandIds.add(turn.commandId)
+      requireValue(turn.submittedPrompt === undefined || typeof turn.submittedPrompt === 'string', '已提交原文无效')
       requireValue(typeof turn.intentHash === 'string' && hashPattern.test(turn.intentHash), '对话请求指纹无效')
       requireValue(turn.resumeSessionId === null || (text(turn.resumeSessionId) && turn.resumeSessionId === binding.nativeSessionId), '原生恢复身份不一致')
       items(turn.importedItems)

@@ -76,6 +76,7 @@ export async function readConversationPage(
       bindingId: turn.bindingId,
       providerId: binding.providerId,
       ...(turn.origin === 'dispatch' ? { commandId: turn.commandId } : {}),
+      ...(turn.origin === 'dispatch' && turn.submittedPrompt ? { submittedPrompt: turn.submittedPrompt } : {}),
       delivery: turn.origin === 'imported' ? { status: 'imported' as const } : turn.delivery,
       ...(turn.origin === 'imported' && turn.uncertainReason !== undefined ? { uncertainReason: turn.uncertainReason } : {}),
       ...(fallback ? {
