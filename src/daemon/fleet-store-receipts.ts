@@ -25,14 +25,18 @@ export function readReceipt<T>(
   core: FleetStoreCore,
   op: string,
   clientRequestId: string | undefined,
-  hash: string
+  hash: string,
+  legacyHashFor?: (subjectId: string | null) => string | undefined
 ): ReceiptLookup<T> {
   if (clientRequestId === undefined) return { found: false }
   const row = core.db
-    .prepare('SELECT request_hash, response_json FROM fleet_idempotency WHERE client_request_id = ?')
-    .get(receiptKey(op, clientRequestId)) as { request_hash?: string; response_json?: string } | undefined
+    .prepare('SELECT request_hash, response_json, subject_id FROM fleet_idempotency WHERE client_request_id = ?')
+    .get(receiptKey(op, clientRequestId)) as
+    | { request_hash?: string; response_json?: string; subject_id?: string | null }
+    | undefined
   if (!row) return { found: false }
-  if (row.request_hash !== hash) {
+  const legacyHash = row.request_hash === hash ? undefined : legacyHashFor?.(row.subject_id ?? null)
+  if (row.request_hash !== hash && row.request_hash !== legacyHash) {
     throw new FleetStoreError('idempotency_conflict', `clientRequestId reused with a different ${op} payload`)
   }
   return { found: true, value: JSON.parse(String(row.response_json)) as T }

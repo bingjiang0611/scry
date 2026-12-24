@@ -150,8 +150,47 @@ public struct FleetScheduleMutationPlan: Equatable, Sendable {
     case reload
   }
 
+  /// The schedules screen state a successful write applies to. Only rows loaded
+  /// for the active host and filter can be patched in place.
+  public enum ListState: Equatable, Sendable {
+    case idle
+    case loading
+    case loaded
+    case failed
+    case unsupported
+  }
+
   public let change: Change
   public let totalDelta: Int
+
+  public static func make(
+    listState: ListState,
+    loadedFilterMatches: Bool,
+    created: Bool,
+    existedInPage: Bool,
+    matchesFilter: Bool
+  ) -> FleetScheduleMutationPlan {
+    switch listState {
+    case .idle, .loading, .failed:
+      return FleetScheduleMutationPlan(change: .reload, totalDelta: 0)
+    case .unsupported:
+      return FleetScheduleMutationPlan(change: .ignore, totalDelta: 0)
+    case .loaded:
+      guard loadedFilterMatches else { return FleetScheduleMutationPlan(change: .reload, totalDelta: 0) }
+      return make(created: created, existedInPage: existedInPage, matchesFilter: matchesFilter)
+    }
+  }
+
+  /// A confirmed deletion can remove a row from the loaded page only when that
+  /// page belongs to the active host and filter; other states reload, except an
+  /// unsupported host.
+  public static func removalNeedsReload(listState: ListState, loadedFilterMatches: Bool) -> Bool {
+    switch listState {
+    case .idle, .loading, .failed: return true
+    case .unsupported: return false
+    case .loaded: return !loadedFilterMatches
+    }
+  }
 
   public static func make(
     created: Bool,

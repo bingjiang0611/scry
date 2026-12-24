@@ -380,6 +380,7 @@ export interface FleetStore {
   listOccurrences(scheduleId: string): FleetOccurrence[]
   createRun(input: FleetRunCreateInput): FleetRunMutationResult
   getRun(runId: string): ScheduleRun | null
+  getRunByExecutionRunId(executionRunId: string): ScheduleRun | null
   getRunRecord(runId: string): FleetRunSyncRecord | null
   updateRunStatus(input: FleetRunStatusUpdate): FleetRunUpdateResult
   listRuns(query?: FleetRunQuery): FleetRunPage

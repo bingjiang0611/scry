@@ -579,14 +579,13 @@ export function createFleetHostAdapter(input: FleetHostAdapterInput): FleetHostA
       iphone: async ({ deviceId }) => resolveIphoneCaller(input, localId, now, deviceId),
       mcp: async ({ caller }) => await resolveMcpCaller(input, localId, caller)
     }
-    const voterIds = approvedStableMachineIds(transport, localId)
     const deps: FleetRuntimeOptions = {
       localId,
       db: opened.db,
       transport,
       clock: now,
       ...(input.groupId !== undefined ? { groupId: input.groupId } : {}),
-      voterIds,
+      voterIds: () => approvedStableMachineIds(transport, localId),
       localProbes,
       execution,
       callers,

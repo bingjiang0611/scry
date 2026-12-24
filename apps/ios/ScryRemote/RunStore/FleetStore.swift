@@ -114,6 +114,7 @@ final class FleetStore {
   private(set) var schedulesMoreFailure: FleetFailure?
   private(set) var schedulesLoadingMore = false
   var scheduleFilter: ScheduleFilter = .all
+  private var schedulesLoadedFilter: ScheduleFilter?
   private var schedulesToken = 0
 
   private(set) var machines: LoadState<[FleetMachineSummary]> = .idle
@@ -200,6 +201,7 @@ final class FleetStore {
     schedulesMoreFailure = nil
     schedulesLoadingMore = false
     scheduleFilter = .all
+    schedulesLoadedFilter = nil
     machines = .idle
     dependencyCandidates = .idle
     providers = [:]
@@ -247,10 +249,12 @@ final class FleetStore {
     schedulesToken += 1
     let token = schedulesToken
     let filter = scheduleFilter
-    if keepVisible, schedules.value != nil {
+    let canKeepVisible = keepVisible && schedules.value != nil && schedulesLoadedFilter == filter
+    if canKeepVisible {
       schedulesRefreshing = true
     } else {
       schedules = .loading
+      schedulesLoadedFilter = nil
       schedulesRefreshing = false
     }
     schedulesLoadingMore = false
@@ -261,24 +265,43 @@ final class FleetStore {
       let data = try await client.fleet(try request.encoded(), write: false)
       let page = try FleetDecode.schedules(data)
       guard token == schedulesToken, scopeID == activeScopeID else { return }
+      guard filter == scheduleFilter else {
+        // The list now shows another filter; a reply for the old one cannot land.
+        resetSchedulesAfterFilterChange()
+        return
+      }
       schedulesRefreshing = false
       schedules = .loaded(page.schedules)
+      schedulesLoadedFilter = filter
       schedulesNextCursor = page.nextCursor
       schedulesTotal = page.total
       fleetUnsupported = false
     } catch {
       guard token == schedulesToken, scopeID == activeScopeID else { return }
+      guard filter == scheduleFilter else {
+        resetSchedulesAfterFilterChange()
+        return
+      }
       schedulesRefreshing = false
       let failure = FleetFailure.classify(error)
       if failure.isUnsupported {
         fleetUnsupported = true
         schedules = .unsupported(failure)
+        schedulesLoadedFilter = nil
       } else if schedules.value != nil {
         schedulesRefreshFailure = failure
       } else {
         schedules = .failed(failure)
+        schedulesLoadedFilter = nil
       }
     }
+  }
+
+  private func resetSchedulesAfterFilterChange() {
+    schedules = .idle
+    schedulesLoadedFilter = nil
+    schedulesRefreshing = false
+    schedulesLoadingMore = false
   }
 
   func loadMoreSchedules() async {
@@ -290,6 +313,7 @@ final class FleetStore {
     let scopeID = activeScopeID
     let token = schedulesToken
     let filter = scheduleFilter
+    guard schedulesLoadedFilter == filter else { return }
     schedulesLoadingMore = true
     schedulesMoreFailure = nil
     do {
@@ -297,6 +321,10 @@ final class FleetStore {
       let data = try await client.fleet(try request.encoded(), write: false)
       let page = try FleetDecode.schedules(data)
       guard token == schedulesToken, scopeID == activeScopeID else { return }
+      guard filter == scheduleFilter, schedulesLoadedFilter == filter else {
+        resetSchedulesAfterFilterChange()
+        return
+      }
       schedulesLoadingMore = false
       if case let .loaded(existing) = schedules {
         var merged = existing
@@ -310,6 +338,10 @@ final class FleetStore {
     } catch {
       guard token == schedulesToken, scopeID == activeScopeID else { return }
       schedulesLoadingMore = false
+      guard filter == scheduleFilter else {
+        resetSchedulesAfterFilterChange()
+        return
+      }
       schedulesMoreFailure = FleetFailure.classify(error)
     }
   }
@@ -936,25 +968,43 @@ final class FleetStore {
     return .succeeded
   }
 
+  private var schedulesListState: FleetScheduleMutationPlan.ListState {
+    switch schedules {
+    case .idle: return .idle
+    case .loading: return .loading
+    case .loaded: return .loaded
+    case .failed: return .failed
+    case .unsupported: return .unsupported
+    }
+  }
+
   @discardableResult
   private func applySchedule(_ schedule: FleetSchedule, created: Bool) -> Bool {
-    let wasLoading = schedules.isLoading
+    let listState = schedulesListState
+    let loadedFilterMatches = schedulesLoadedFilter == scheduleFilter
     invalidateSchedulesReads()
     schedulesRefreshFailure = nil
     schedulesMoreFailure = nil
-    guard case let .loaded(existing) = schedules else { return wasLoading }
-    let index = existing.firstIndex(where: { $0.id == schedule.id })
-    let plan = FleetScheduleMutationPlan.make(created: created, existedInPage: index != nil,
-                                              matchesFilter: scheduleFilter.matches(schedule.state))
+    var existing: [FleetSchedule] = []
+    var index: Int?
+    if case let .loaded(rows) = schedules {
+      existing = rows
+      index = rows.firstIndex(where: { $0.id == schedule.id })
+    }
+    let plan = FleetScheduleMutationPlan.make(
+      listState: listState, loadedFilterMatches: loadedFilterMatches, created: created,
+      existedInPage: index != nil, matchesFilter: scheduleFilter.matches(schedule.state))
     switch plan.change {
     case .replace:
+      guard let index else { return true }
       var updated = existing
-      if let index { updated[index] = schedule }
+      updated[index] = schedule
       schedules = .loaded(updated)
       return false
     case .remove:
+      guard let index else { return true }
       var updated = existing
-      if let index { updated.remove(at: index) }
+      updated.remove(at: index)
       schedules = .loaded(updated)
       schedulesTotal = max(0, schedulesTotal + plan.totalDelta)
       return false
@@ -965,20 +1015,22 @@ final class FleetStore {
     case .ignore:
       return false
     case .reload:
-      // Updating a row that is not on the loaded page leaves both its position
-      // and whether it newly matches the filter unknown; reload instead of guessing.
+      // Idle, failed or in-flight lists, a changed filter and rows outside the
+      // loaded page have no trustworthy local rows to patch; reload the host list.
       return true
     }
   }
 
   @discardableResult
   private func removeSchedule(_ scheduleId: String) -> Bool {
-    let wasLoading = schedules.isLoading
+    let listState = schedulesListState
+    let loadedFilterMatches = schedulesLoadedFilter == scheduleFilter
     invalidateSchedulesReads()
     schedulesRefreshFailure = nil
     schedulesMoreFailure = nil
-    var needsReload = wasLoading
-    if case let .loaded(existing) = schedules {
+    var needsReload = FleetScheduleMutationPlan.removalNeedsReload(
+      listState: listState, loadedFilterMatches: loadedFilterMatches)
+    if !needsReload, case let .loaded(existing) = schedules {
       let updated = existing.filter { $0.id != scheduleId }
       if updated.count == existing.count {
         needsReload = true
@@ -986,8 +1038,6 @@ final class FleetStore {
         schedulesTotal = max(0, schedulesTotal - 1)
         schedules = .loaded(updated)
       }
-    } else {
-      needsReload = true
     }
     history[scheduleId] = nil
     historyNextCursor[scheduleId] = nil

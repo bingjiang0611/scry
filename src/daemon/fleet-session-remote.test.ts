@@ -79,6 +79,15 @@ function seedRun(instance: Instance, sessionKey: string, runId: string, permissi
   } as never).kind).toBe('accepted')
 }
 
+function seedSession(instance: Instance, sessionKey: string, cwd: string, title: string): void {
+  instance.sink.authorizeActor(LOCAL_USER_ACTOR)
+  const create = { sessionKey, provider: 'claude', profile: null, cwd, title }
+  expect(instance.sink.execute({
+    type: 'session.create', commandId: `seed-session:${sessionKey}`, actor: LOCAL_USER_ACTOR, scope: 'local', at: 1_700_000_000_000,
+    payload: create, payloadSha256: sha256Hex(canonicalJson(create))
+  } as never).kind).toBe('accepted')
+}
+
 function makeInstance(network: TestNetwork, id: string, peerAuthorized: string): Instance {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `scry-fleet-remote-${id.slice(0, 1)}-`)))
   roots.push(root)
@@ -97,7 +106,7 @@ function makeInstance(network: TestNetwork, id: string, peerAuthorized: string):
     db: sink.handle.db,
     transport: network.transportFor(id),
     clock: () => 1_710_000_000_000,
-    voterIds: [A, B],
+    voterIds: () => [A, B],
     localProbes: { observe: async () => ({
       name: id, platform: 'macos' as const,
       metrics: {
@@ -171,6 +180,33 @@ describe('fleet session cross-machine ownership through the real runtime', () =>
     const read = await mcpA.request({ op: 'session.read', machineId: B, sessionKey, limit: 5 }) as { session: FleetSessionSummary; items: unknown[] }
     expect(read.session).toMatchObject({ sessionKey, machineId: B, cwd: b.workspace, title: 'Cross-host task' })
     expect(Array.isArray(read.items)).toBe(true)
+
+    seedSession(b, 'b-extra-session', b.workspace, 'Second B workspace session')
+    seedSession(b, 'b-other-session', b.other, 'Other B workspace session')
+    const pages: Array<{ sessions: Array<{ sessionKey: string; machineId: string | null; cwd: string | null }>; nextCursor: string | null; total: number }> = []
+    let listCursor: string | undefined
+    do {
+      const page = await mcpA.request({
+        op: 'session.list',
+        machineId: B,
+        ...(listCursor !== undefined ? { cursor: listCursor } : {}),
+        limit: 1
+      } as never) as { sessions: Array<{ sessionKey: string; machineId: string | null; cwd: string | null }>; nextCursor: string | null; total: number }
+      pages.push(page)
+      listCursor = page.nextCursor ?? undefined
+    } while (listCursor !== undefined)
+    expect(pages.length).toBeGreaterThanOrEqual(2)
+    for (const page of pages) {
+      expect(page.total).toBe(2)
+      expect(page.sessions.length).toBeLessThanOrEqual(1)
+      for (const row of page.sessions) {
+        expect(row.machineId).toBe(B)
+        expect(row.cwd).toBe(b.workspace)
+      }
+    }
+    const listedKeys = pages.flatMap((page) => page.sessions.map((row) => row.sessionKey))
+    expect(new Set(listedKeys)).toEqual(new Set([sessionKey, 'b-extra-session']))
+    expect(listedKeys).not.toContain('b-other-session')
 
     const waited = await mcpA.request({ op: 'session.wait', machineId: B, sessionKey, sinceSeq: 0, timeoutMs: 50 }) as { sessionKey: string; timedOut: boolean }
     expect(waited).toMatchObject({ sessionKey, timedOut: false })

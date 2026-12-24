@@ -16,6 +16,7 @@ import {
   createIphoneAuthority,
   createMcpAuthority,
   type FleetCallerAuthority,
+  type FleetCallerWorkspace,
   type FleetScheduleTarget,
   type FleetSessionTarget
 } from './fleet-policy'
@@ -88,7 +89,9 @@ interface HarnessOptions {
   lookupSchedule?: (scheduleId: string) => Promise<FleetScheduleTarget | null>
   lookupNotification?: (id: string) => Promise<{ scheduleId: string | null; sessionKey: string | null } | null>
   schedulerResult?: (request: FleetRequest) => unknown
+  executorResult?: (request: FleetRequest) => unknown
   resolveSessionMachine?: (sessionKey: string) => Promise<string | null>
+  mapForwardedWorkspace?: (workspace: FleetCallerWorkspace) => FleetCallerWorkspace | null | Promise<FleetCallerWorkspace | null>
   plan?: (scheduleId: string) => Promise<FleetSyncedPlan | null>
   right?: (input: { scheduleId: string; runId?: string; machineId: string }) => Promise<FleetExecutionRight | null>
   trustPeer?: (peerId: string) => { id: string; label: string | null } | null
@@ -105,7 +108,7 @@ interface Harness {
   rightInputs: Array<{ scheduleId: string; runId?: string; machineId: string }>
 }
 
-function scheduleRecord(id: string, path = '/repo/mine'): Schedule {
+function scheduleRecord(id: string, path = '/repo/mine', updatedAt = 2): Schedule {
   return {
     id,
     name: id,
@@ -122,7 +125,7 @@ function scheduleRecord(id: string, path = '/repo/mine'): Schedule {
     revision: 2,
     origin: { kind: 'user', surface: 'desktop' },
     createdAt: 1,
-    updatedAt: 2,
+    updatedAt,
     nextRunAt: null
   }
 }
@@ -185,13 +188,14 @@ function makeRouter(localId: string, network: Map<string, FakeTransport>, option
       handle: async (request, context) => {
         calls.push({ label: 'executor', request, context })
         if (options.executorThrows) throw Object.assign(new Error(options.executorThrows.message), options.executorThrows.code ? { code: options.executorThrows.code } : {})
-        return { handled: 'executor', op: request.op, source: context.source }
+        return options.executorResult ? options.executorResult(request) : { handled: 'executor', op: request.op, source: context.source }
       }
     },
     ...(options.lookupSession ? { lookupSession: options.lookupSession } : {}),
     ...(options.lookupSchedule ? { lookupSchedule: options.lookupSchedule } : {}),
     ...(options.lookupNotification ? { lookupNotification: options.lookupNotification } : {}),
     ...(options.resolveSessionMachine ? { resolveSessionMachine: options.resolveSessionMachine } : {}),
+    ...(options.mapForwardedWorkspace ? { mapForwardedWorkspace: options.mapForwardedWorkspace } : {}),
     ...(options.trustPeer ? { trustPeer: options.trustPeer } : {})
   }
   const router = createFleetRouter(deps)
@@ -294,18 +298,24 @@ describe('fleet router local FleetPort', () => {
 
   it('binds MCP session targets to the caller workspace and filters list results', async () => {
     const net = network()
-    const h = makeRouter('mac2', net)
-    const routerH = makeRouter('mac1', net, { lookupSession: async (key) => (key === 'mine' ? { machineId: 'mac1', cwd: '/repo/mine/sub' } : key === 'other' ? { machineId: 'mac1', cwd: '/repo/other' } : null) })
+    const executorResult = (request: FleetRequest) => request.op === 'session.list'
+      ? { sessions: [], nextCursor: null, total: 0 }
+      : { handled: 'executor', op: request.op }
+    const h = makeRouter('mac2', net, { executorResult })
+    const routerH = makeRouter('mac1', net, {
+      lookupSession: async (key) => (key === 'mine' ? { machineId: 'mac1', cwd: '/repo/mine/sub' } : key === 'other' ? { machineId: 'mac1', cwd: '/repo/other' } : null),
+      executorResult
+    })
     const port = routerH.router.portFor(sourceOf(mcp()))
     await expect(port.request({ op: 'session.read', sessionKey: 'mine', limit: 5 })).resolves.toMatchObject({ handled: 'executor' })
     await expectFleetError(port.request({ op: 'session.read', sessionKey: 'other', limit: 5 }), 'workspace_not_allowed')
     const remoteList = await port.request({ op: 'session.list', machineId: 'mac2', limit: 5 })
-    expect(remoteList).toMatchObject({ handled: 'executor' })
+    expect(remoteList).toMatchObject({ sessions: [], nextCursor: null, total: 0 })
     expect(h.calls).toHaveLength(1)
     expect(h.calls[0].request).toMatchObject({ op: 'session.list', machineId: 'mac2', scope: 'workspace', cwd: '/repo/mine' })
     expect(h.calls[0].context.proxy).toMatchObject({ peerId: 'mac1', surface: 'mcp' })
     const list = await port.request({ op: 'session.list', limit: 5 })
-    expect(list).toMatchObject({ handled: 'executor' })
+    expect(list).toMatchObject({ sessions: [], nextCursor: null, total: 0 })
     expect(routerH.calls.at(-1)?.request).toMatchObject({ op: 'session.list', scope: 'workspace', cwd: '/repo/mine' })
     expect(routerH.calls).toHaveLength(2)
   })
@@ -315,16 +325,23 @@ describe('fleet router local FleetPort', () => {
     const h = makeRouter('mac1', net, {
       lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
       lookupNotification: async (id) => (id === 'n-mine' ? { scheduleId: 'mine', sessionKey: null } : id === 'n-other' ? { scheduleId: 'other', sessionKey: null } : null),
-      schedulerResult: (request) => (request.op === 'notification.list'
-        ? { notifications: [{ id: 'n-mine', scheduleId: 'mine', sessionKey: null, readAt: null }, { id: 'n-other', scheduleId: 'other', sessionKey: null, readAt: null }], nextCursor: null, total: 2, unread: 2 }
-        : { handled: 'scheduler', op: request.op })
+      schedulerResult: (request) => {
+        if (request.op === 'notification.list') {
+          return { notifications: [{ id: 'n-mine', scheduleId: 'mine', sessionKey: null, readAt: null, createdAt: 2 }, { id: 'n-other', scheduleId: 'other', sessionKey: null, readAt: null, createdAt: 1 }], nextCursor: null, total: 2, unread: 2 }
+        }
+        if (request.op === 'notification.read') {
+          return { notifications: request.ids.map((id) => ({ id, scheduleId: id === 'n-mine' ? 'mine' : 'other', sessionKey: null, readAt: null })) }
+        }
+        return { handled: 'scheduler', op: request.op }
+      }
     })
     const port = h.router.portFor(sourceOf(mcp()))
-    await expect(port.request({ op: 'notification.read', ids: ['n-mine'] })).resolves.toMatchObject({ handled: 'scheduler' })
+    await expect(port.request({ op: 'notification.read', ids: ['n-mine'] })).resolves.toMatchObject({ notifications: [{ id: 'n-mine' }] })
     await expectFleetError(port.request({ op: 'notification.read', ids: ['n-other'] }), 'workspace_not_allowed')
     expect(h.calls).toHaveLength(1)
     await expect(port.request({ op: 'notification.list', limit: 5 })).resolves.toMatchObject({
       notifications: [{ id: 'n-mine' }],
+      nextCursor: null,
       total: 1,
       unread: 1
     })
@@ -333,6 +350,486 @@ describe('fleet router local FleetPort', () => {
     const unwiredPort = unwired.router.portFor(sourceOf(mcp('mac2')))
     await expectFleetError(unwiredPort.request({ op: 'notification.read', ids: ['n-mine'] }), 'target_not_allowed')
     expect(unwired.calls).toHaveLength(0)
+  })
+
+  it('scopes MCP notification pages by workspace before paginating and counting', async () => {
+    const net = network()
+    const note = (id: string, scheduleId: string, readAt: number | null, createdAt: number) => ({
+      id, kind: 'agent', severity: 'info', title: id, body: '', scheduleId, runId: null, sessionKey: null,
+      channels: ['center'], createdAt, readAt
+    })
+    const pages = new Map<string | undefined, unknown>([
+      [undefined, {
+        notifications: [note('n1', 'mine', null, 10), note('n2', 'mine', 5, 9)],
+        nextCursor: 'host-2',
+        total: 4,
+        unread: 4
+      }],
+      ['host-2', {
+        notifications: [note('n3', 'other', null, 8), note('n4', 'mine', null, 4)],
+        nextCursor: null,
+        total: 4,
+        unread: 4
+      }]
+    ])
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+      schedulerResult: (request) => {
+        if (request.op !== 'notification.list') return { handled: 'scheduler', op: request.op }
+        const page = pages.get('cursor' in request ? request.cursor : undefined)
+        if (!page) throw new Error(`unexpected host cursor: ${'cursor' in request ? request.cursor : 'none'}`)
+        return page
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'notification.list', limit: 2 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({
+      notifications: [{ id: 'n1' }, { id: 'n2' }],
+      total: 3,
+      unread: 2
+    })
+    expect(typeof first.nextCursor).toBe('string')
+    expect(first.nextCursor).not.toBe('host-2')
+    const second = await port.request({ op: 'notification.list', limit: 2, cursor: first.nextCursor ?? undefined })
+    expect(second).toMatchObject({ notifications: [{ id: 'n4' }], total: 3, unread: 2, nextCursor: null })
+  })
+
+  it('keeps later visible notifications when earlier host pages contain none', async () => {
+    const net = network()
+    const note = (id: string, scheduleId: string, createdAt: number) => ({
+      id, kind: 'agent', severity: 'info', title: id, body: '', scheduleId, runId: null, sessionKey: null,
+      channels: ['center'], createdAt, readAt: null
+    })
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+      schedulerResult: (request) => {
+        if (request.op !== 'notification.list') return { handled: 'scheduler', op: request.op }
+        const cursor = 'cursor' in request ? request.cursor : undefined
+        if (cursor === undefined) {
+          return { notifications: [note('n-ext', 'other', 10)], nextCursor: 'host-2', total: 2, unread: 2 }
+        }
+        return { notifications: [note('n-vis', 'mine', 9)], nextCursor: null, total: 2, unread: 2 }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    await expect(port.request({ op: 'notification.list', limit: 5 })).resolves.toMatchObject({
+      notifications: [{ id: 'n-vis' }],
+      total: 1,
+      unread: 1,
+      nextCursor: null
+    })
+  })
+
+  it('applies unreadOnly after workspace scoping and keeps unread counts inside the workspace', async () => {
+    const net = network()
+    const note = (id: string, scheduleId: string, readAt: number | null, createdAt: number) => ({
+      id, kind: 'agent', severity: 'info', title: id, body: '', scheduleId, runId: null, sessionKey: null,
+      channels: ['center'], createdAt, readAt
+    })
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+      schedulerResult: (request) => {
+        if (request.op !== 'notification.list') return { handled: 'scheduler', op: request.op }
+        const cursor = 'cursor' in request ? request.cursor : undefined
+        if (cursor === undefined) {
+          return {
+            notifications: [note('n1', 'mine', null, 10), note('n2', 'mine', 5, 9)],
+            nextCursor: 'host-2',
+            total: 4,
+            unread: 4
+          }
+        }
+        return {
+          notifications: [note('n3', 'mine', null, 8), note('n-ext', 'other', null, 7)],
+          nextCursor: null,
+          total: 4,
+          unread: 4
+        }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'notification.list', unreadOnly: true, limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ notifications: [{ id: 'n1' }], total: 2, unread: 2 })
+    expect(typeof first.nextCursor).toBe('string')
+    await expect(port.request({
+      op: 'notification.list',
+      unreadOnly: true,
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({ notifications: [{ id: 'n3' }], total: 2, unread: 2, nextCursor: null })
+  })
+
+  it('matches production notification since/before inclusive filters after workspace scoping', async () => {
+    const net = network()
+    const note = (id: string, scheduleId: string, readAt: number | null, createdAt: number) => ({
+      id, kind: 'agent', severity: 'info', title: id, body: '', scheduleId, runId: null, sessionKey: null,
+      channels: ['center'], createdAt, readAt
+    })
+    const pages = new Map<string | undefined, unknown>([
+      [undefined, {
+        notifications: [note('n10', 'mine', 5, 10), note('n9', 'mine', null, 9)],
+        nextCursor: 'host-2',
+        total: 5,
+        unread: 5
+      }],
+      ['host-2', {
+        notifications: [note('n8-ext', 'other', null, 8), note('n8', 'mine', null, 8), note('n7', 'mine', null, 7)],
+        nextCursor: null,
+        total: 5,
+        unread: 5
+      }]
+    ])
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+      schedulerResult: (request) => {
+        if (request.op !== 'notification.list') return { handled: 'scheduler', op: request.op }
+        return pages.get('cursor' in request ? request.cursor : undefined)
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'notification.list', since: 8, before: 9, limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({
+      notifications: [{ id: 'n9' }],
+      total: 2,
+      unread: 3
+    })
+    expect(typeof first.nextCursor).toBe('string')
+    await expect(port.request({
+      op: 'notification.list',
+      since: 8,
+      before: 9,
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({ notifications: [{ id: 'n8' }], total: 2, unread: 3, nextCursor: null })
+  })
+
+  it('fails closed on malformed scoped notification pages without returning raw payloads', async () => {
+    const visibleNote = {
+      id: 'n1', kind: 'agent', severity: 'info', title: 'n1', body: '', scheduleId: 'mine', runId: null, sessionKey: null,
+      channels: ['center'], createdAt: 1, readAt: null
+    }
+    const malformedPages: Array<(cursor: string | undefined) => unknown> = [
+      (cursor) => cursor === undefined ? { notifications: { secret: 'other-workspace' }, nextCursor: null } : null,
+      (cursor) => cursor === undefined ? 'raw-notification-secret' : null,
+      (cursor) => cursor === undefined ? { notifications: [], nextCursor: 42 } : null,
+      (cursor) => cursor === undefined
+        ? { notifications: [visibleNote], nextCursor: 'host-2', total: 2, unread: 2 }
+        : { notifications: 'raw-second-page-secret', nextCursor: null }
+    ]
+    for (const pageFor of malformedPages) {
+      const h = makeRouter('mac1', network(), {
+        lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+        schedulerResult: (request) => {
+          if (request.op !== 'notification.list') return { handled: 'scheduler', op: request.op }
+          return pageFor('cursor' in request ? request.cursor : undefined)
+        }
+      })
+      const port = h.router.portFor(sourceOf(mcp()))
+      const error = await expectFleetError(port.request({ op: 'notification.list', limit: 5 }), 'handler_failed')
+      expect(JSON.stringify(error)).not.toContain('secret')
+    }
+  })
+
+  it('paginates notifications by stable key when the first page is marked read', async () => {
+    const net = network()
+    const note = (id: string, scheduleId: string, readAt: number | null, createdAt: number) => ({
+      id, kind: 'agent', severity: 'info', title: id, body: '', scheduleId, runId: null, sessionKey: null,
+      channels: ['center'], createdAt, readAt
+    })
+    let items = [note('n1', 'mine', null, 10), note('n2', 'mine', null, 9), note('n3', 'mine', null, 8), note('n-ext', 'other', null, 11)]
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+      schedulerResult: (request) => {
+        if (request.op !== 'notification.list') return { handled: 'scheduler', op: request.op }
+        return { notifications: items, nextCursor: null, total: items.length, unread: items.length }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'notification.list', unreadOnly: true, limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ notifications: [{ id: 'n1' }], total: 3, unread: 3 })
+    expect(typeof first.nextCursor).toBe('string')
+    items = items.map((item) => item.id === 'n1' ? { ...item, readAt: 5 } : item)
+    const second = await port.request({
+      op: 'notification.list',
+      unreadOnly: true,
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    }) as { nextCursor: string | null }
+    expect(second).toMatchObject({ notifications: [{ id: 'n2' }], total: 2, unread: 2 })
+    expect(typeof second.nextCursor).toBe('string')
+    await expect(port.request({
+      op: 'notification.list',
+      unreadOnly: true,
+      limit: 1,
+      cursor: second.nextCursor ?? undefined
+    })).resolves.toMatchObject({ notifications: [{ id: 'n3' }], total: 2, unread: 2, nextCursor: null })
+  })
+
+  it('paginates notifications by stable key when newer rows are inserted', async () => {
+    const net = network()
+    const note = (id: string, scheduleId: string, createdAt: number) => ({
+      id, kind: 'agent', severity: 'info', title: id, body: '', scheduleId, runId: null, sessionKey: null,
+      channels: ['center'], createdAt, readAt: null
+    })
+    let items = [note('n1', 'mine', 10), note('n2', 'mine', 9)]
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+      schedulerResult: (request) => {
+        if (request.op !== 'notification.list') return { handled: 'scheduler', op: request.op }
+        return { notifications: items, nextCursor: null, total: items.length, unread: items.length }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'notification.list', limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ notifications: [{ id: 'n1' }], total: 2, unread: 2 })
+    items = [note('n4', 'mine', 11), ...items]
+    await expect(port.request({
+      op: 'notification.list',
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({ notifications: [{ id: 'n2' }], total: 3, unread: 3, nextCursor: null })
+  })
+
+  it('paginates schedules by stable key when a newer schedule is inserted', async () => {
+    const net = network()
+    let schedules = [
+      scheduleRecord('s1', '/repo/mine', 10),
+      scheduleRecord('s2', '/repo/mine', 9),
+      scheduleRecord('s3', '/repo/mine', 8),
+      scheduleRecord('ext', '/repo/other', 11)
+    ]
+    const h = makeRouter('mac1', net, {
+      schedulerResult: (request) => {
+        if (request.op !== 'schedule.list') return { handled: 'scheduler', op: request.op }
+        return { schedules, nextCursor: null, total: schedules.length }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'schedule.list', limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ schedules: [{ id: 's1' }], total: 3 })
+    schedules = [scheduleRecord('s4', '/repo/mine', 12), ...schedules]
+    await expect(port.request({
+      op: 'schedule.list',
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({ schedules: [{ id: 's2' }], total: 4, nextCursor: expect.any(String) })
+  })
+
+  it('paginates sessions by stable session-ledger anchor when a session is inserted ahead', async () => {
+    const net = network()
+    let sessions = [
+      { sessionKey: 's1', cwd: '/repo/mine/sub' },
+      { sessionKey: 's2', cwd: '/repo/mine' },
+      { sessionKey: 's3', cwd: '/repo/mine' },
+      { sessionKey: 's-ext', cwd: '/repo/other' }
+    ]
+    const h = makeRouter('mac1', net, {
+      executorResult: (request) => {
+        if (request.op !== 'session.list') return { handled: 'executor', op: request.op }
+        return { sessions, nextCursor: null, total: sessions.length }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'session.list', limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ sessions: [{ sessionKey: 's1' }], total: 3 })
+    sessions = [{ sessionKey: 's0', cwd: '/repo/mine' }, ...sessions]
+    await expect(port.request({
+      op: 'session.list',
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({ sessions: [{ sessionKey: 's2' }], total: 4, nextCursor: expect.any(String) })
+  })
+
+  it('fails explicitly when a session cursor anchor disappears', async () => {
+    const net = network()
+    let sessions = [
+      { sessionKey: 's1', cwd: '/repo/mine/sub' },
+      { sessionKey: 's2', cwd: '/repo/mine' }
+    ]
+    const h = makeRouter('mac1', net, {
+      executorResult: (request) => {
+        if (request.op !== 'session.list') return { handled: 'executor', op: request.op }
+        return { sessions, nextCursor: null, total: sessions.length }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'session.list', limit: 1 }) as { nextCursor: string | null }
+    sessions = sessions.filter((session) => session.sessionKey !== 's1')
+    const error = await expectFleetError(port.request({
+      op: 'session.list',
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    }), 'invalid_request')
+    expect(error.message).toBe('invalid_cursor')
+    await expectFleetError(port.request({ op: 'session.list', cursor: 'not-a-scoped-cursor' }), 'invalid_request')
+  })
+
+  it('keeps session cursors compact for long session keys', async () => {
+    const net = network()
+    const longKey = 'a'.repeat(512)
+    const h = makeRouter('mac1', net, {
+      executorResult: (request) => {
+        if (request.op !== 'session.list') return { handled: 'executor', op: request.op }
+        return {
+          sessions: [{ sessionKey: longKey, cwd: '/repo/mine' }, { sessionKey: 's2', cwd: '/repo/mine' }],
+          nextCursor: null,
+          total: 2
+        }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'session.list', limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ sessions: [{ sessionKey: longKey }], total: 2 })
+    expect(first.nextCursor).toEqual(expect.any(String))
+    expect(first.nextCursor!.length).toBeLessThanOrEqual(512)
+    await expect(port.request({
+      op: 'session.list',
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({ sessions: [{ sessionKey: 's2' }], total: 2, nextCursor: null })
+  })
+
+  it('fails closed when authorized scoped rows lack stable key fields', async () => {
+    const cases: Array<{ op: 'notification.list' | 'schedule.list' | 'session.list'; result: unknown }> = [
+      {
+        op: 'notification.list',
+        result: { notifications: [{ id: 'n1', kind: 'agent', severity: 'info', title: 'n1', body: '', scheduleId: 'mine', runId: null, sessionKey: null, channels: ['center'], createdAt: 'bad', readAt: null }], nextCursor: null, total: 1, unread: 1 }
+      },
+      {
+        op: 'schedule.list',
+        result: { schedules: [{ ...scheduleRecord('s1', '/repo/mine'), updatedAt: 'bad' }], nextCursor: null, total: 1 }
+      },
+      {
+        op: 'session.list',
+        result: { sessions: [{ cwd: '/repo/mine' }], nextCursor: null, total: 1 }
+      }
+    ]
+    for (const item of cases) {
+      const h = makeRouter('mac1', network(), {
+        lookupSchedule: async () => ({ workspaceRefs: [{ kind: 'path', path: '/repo/mine' }] }),
+        schedulerResult: (request) => request.op === item.op ? item.result : { handled: 'scheduler', op: request.op },
+        executorResult: (request) => request.op === item.op ? item.result : { handled: 'executor', op: request.op }
+      })
+      const port = h.router.portFor(sourceOf(mcp()))
+      await expectFleetError(port.request({ op: item.op, limit: 5 } as never), 'handler_failed')
+    }
+  })
+
+  it('looks up each notification schedule or session once per request', async () => {
+    const net = network()
+    const note = (id: string, scheduleId: string | null, sessionKey: string | null, createdAt: number) => ({
+      id, kind: 'agent', severity: 'info', title: id, body: '', scheduleId, runId: null, sessionKey,
+      channels: ['center'], createdAt, readAt: null
+    })
+    let scheduleLookups = 0
+    let sessionLookups = 0
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => {
+        scheduleLookups += 1
+        return { workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }
+      },
+      lookupSession: async () => {
+        sessionLookups += 1
+        return { machineId: 'mac1', cwd: '/repo/mine' }
+      },
+      schedulerResult: (request) => request.op === 'notification.list'
+        ? {
+            notifications: [
+              note('n1', 'mine', null, 10),
+              note('n2', 'mine', null, 9),
+              note('n3', null, 'sess-mine', 8),
+              note('n4', null, 'sess-mine', 7)
+            ],
+            nextCursor: null,
+            total: 4,
+            unread: 4
+          }
+        : { handled: 'scheduler', op: request.op }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    await expect(port.request({ op: 'notification.list', limit: 4 })).resolves.toMatchObject({
+      notifications: [{ id: 'n1' }, { id: 'n2' }, { id: 'n3' }, { id: 'n4' }],
+      total: 4,
+      unread: 4,
+      nextCursor: null
+    })
+    expect(scheduleLookups).toBe(1)
+    expect(sessionLookups).toBe(1)
+  })
+
+  it('scopes MCP schedules before paginating across host pages', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net, {
+      schedulerResult: (request) => {
+        if (request.op !== 'schedule.list') return { handled: 'scheduler', op: request.op }
+        const cursor = 'cursor' in request ? request.cursor : undefined
+        if (cursor === undefined) {
+          return { schedules: [scheduleRecord('s1', '/repo/mine')], nextCursor: 'host-2', total: 3 }
+        }
+        return {
+          schedules: [scheduleRecord('ext', '/repo/other'), scheduleRecord('s2', '/repo/mine')],
+          nextCursor: null,
+          total: 3
+        }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'schedule.list', limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ schedules: [{ id: 's1' }], total: 2 })
+    expect(typeof first.nextCursor).toBe('string')
+    await expect(port.request({ op: 'schedule.list', limit: 1, cursor: first.nextCursor ?? undefined })).resolves.toMatchObject({
+      schedules: [{ id: 's2' }],
+      total: 2,
+      nextCursor: null
+    })
+  })
+
+  it('scopes MCP session lists before paginating across host pages', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net, {
+      executorResult: (request) => {
+        if (request.op !== 'session.list') return { handled: 'executor', op: request.op }
+        const cursor = 'cursor' in request ? request.cursor : undefined
+        if (cursor === undefined) {
+          return {
+            sessions: [{ sessionKey: 's1', cwd: '/repo/mine/sub' }],
+            nextCursor: 'host-2',
+            total: 3
+          }
+        }
+        return {
+          sessions: [{ sessionKey: 's-ext', cwd: '/repo/other' }, { sessionKey: 's2', cwd: '/repo/mine' }],
+          nextCursor: null,
+          total: 3
+        }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'session.list', limit: 1 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ sessions: [{ sessionKey: 's1' }], total: 2 })
+    expect(typeof first.nextCursor).toBe('string')
+    await expect(port.request({ op: 'session.list', limit: 1, cursor: first.nextCursor ?? undefined })).resolves.toMatchObject({
+      sessions: [{ sessionKey: 's2' }],
+      total: 2,
+      nextCursor: null
+    })
+  })
+
+  it('fails closed when a scoped host list cursor does not advance', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async () => ({ workspaceRefs: [{ kind: 'path', path: '/repo/mine' }] }),
+      schedulerResult: (request) => request.op === 'notification.list'
+        ? {
+            notifications: [{ id: 'n1', scheduleId: 'mine', sessionKey: null, readAt: null, createdAt: 1 }],
+            nextCursor: 'stuck',
+            total: 1,
+            unread: 1
+          }
+        : { handled: 'scheduler', op: request.op }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    await expectFleetError(port.request({ op: 'notification.list', limit: 5 }), 'handler_failed')
   })
 
   it('applies MCP schedule workspace checks through the schedule lookup', async () => {
@@ -401,6 +898,149 @@ describe('fleet router remote session forwarding', () => {
     const maxedPort = mac1.router.portFor(sourceOf(maxed))
     await expectFleetError(maxedPort.request({ op: 'session.send', sessionKey: 'mine', message: 'hi', clientRequestId: 'm3' }), 'hop_limit_exceeded')
     expect(mac1.transport.calls).toHaveLength(1)
+  })
+
+  it('validates remote MCP session lists against the target machine without re-filtering by the caller workspace', async () => {
+    const net = network()
+    const remoteWorkspace = { key: 'git:/remote/repo', cwd: '/remote/repo', repository: 'origin/mine' }
+    const mac2 = makeRouter('mac2', net, {
+      mapForwardedWorkspace: (workspace) => workspace.repository === 'origin/mine' ? remoteWorkspace : null,
+      executorResult: (request) => {
+        if (request.op !== 'session.list') return { handled: 'executor', op: request.op }
+        return {
+          sessions: [
+            { sessionKey: 'b2', cwd: '/remote/repo/sub', machineId: 'mac2' },
+            { sessionKey: 'b1', cwd: '/remote/repo', machineId: 'mac2' },
+            { sessionKey: 'b-hidden', cwd: '/remote/other', machineId: 'mac2' }
+          ],
+          nextCursor: null,
+          total: 3
+        }
+      }
+    })
+    const mac1 = makeRouter('mac1', net)
+    const port = mac1.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'session.list', machineId: 'mac2', limit: 1 }) as {
+      sessions: Array<{ sessionKey: string; cwd: string; machineId: string }>
+      nextCursor: string | null
+      total: number
+    }
+    expect(first).toMatchObject({
+      sessions: [{ sessionKey: 'b1', cwd: '/remote/repo', machineId: 'mac2' }],
+      total: 2,
+      nextCursor: expect.any(String)
+    })
+    expect(mac2.calls[0].request).toMatchObject({ op: 'session.list', machineId: 'mac2', scope: 'workspace', cwd: '/remote/repo' })
+    await expect(port.request({
+      op: 'session.list',
+      machineId: 'mac2',
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({
+      sessions: [{ sessionKey: 'b2', cwd: '/remote/repo/sub', machineId: 'mac2' }],
+      total: 2,
+      nextCursor: null
+    })
+  })
+
+  it('walks a peer scoped session cursor before applying caller pagination', async () => {
+    const net = network()
+    const remoteWorkspace = { key: 'git:/remote/repo', cwd: '/remote/repo', repository: 'origin/mine' }
+    const rows = Array.from({ length: 101 }, (_, index) => ({
+      sessionKey: `session-${String(index).padStart(3, '0')}`,
+      cwd: '/remote/repo',
+      machineId: 'mac2'
+    }))
+    makeRouter('mac2', net, {
+      mapForwardedWorkspace: () => remoteWorkspace,
+      executorResult: (request) => request.op === 'session.list'
+        ? { sessions: rows, nextCursor: null, total: rows.length }
+        : { handled: 'executor', op: request.op }
+    })
+    const mac1 = makeRouter('mac1', net)
+    const port = mac1.router.portFor(sourceOf(mcp()))
+    const keys: string[] = []
+    const pageSizes: number[] = []
+    let cursor: string | undefined
+    for (let guard = 0; guard < 10; guard += 1) {
+      const page = await port.request({
+        op: 'session.list',
+        machineId: 'mac2',
+        limit: 50,
+        ...(cursor !== undefined ? { cursor } : {})
+      }) as { sessions: Array<{ sessionKey: string }>; nextCursor: string | null; total: number }
+      expect(page.total).toBe(101)
+      keys.push(...page.sessions.map((session) => session.sessionKey))
+      pageSizes.push(page.sessions.length)
+      if (page.nextCursor === null) break
+      cursor = page.nextCursor
+    }
+    expect(pageSizes).toEqual([50, 50, 1])
+    expect(keys).toEqual(rows.map((row) => row.sessionKey))
+  })
+
+  it('walks a legacy remote peer cursor and still returns a validated caller-scoped page', async () => {
+    const net = network()
+    const mac2 = makeRouter('mac2', net)
+    const rawCursor = Buffer.from('100:b2').toString('base64url')
+    mac2.transport.handler = async (_peerId, raw) => {
+      const request = raw as { id: string; payload: { cursor?: string } }
+      const result = request.payload.cursor === undefined
+        ? {
+            sessions: [{ sessionKey: 'b2', cwd: '/remote/repo', machineId: 'mac2' }],
+            nextCursor: rawCursor,
+            total: 2
+          }
+        : {
+            sessions: [{ sessionKey: 'b1', cwd: '/remote/repo', machineId: 'mac2' }],
+            nextCursor: null,
+            total: 2
+          }
+      return { kind: 'fleet.rpc.reply', version: 1, id: request.id, ok: true, result }
+    }
+    const mac1 = makeRouter('mac1', net)
+    const port = mac1.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'session.list', machineId: 'mac2', limit: 1 }) as {
+      sessions: Array<{ sessionKey: string }>
+      nextCursor: string | null
+      total: number
+    }
+    expect(first).toMatchObject({ sessions: [{ sessionKey: 'b1' }], total: 2, nextCursor: expect.any(String) })
+    expect(first.nextCursor).not.toBe(rawCursor)
+    await expect(port.request({
+      op: 'session.list',
+      machineId: 'mac2',
+      limit: 1,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({
+      sessions: [{ sessionKey: 'b2' }],
+      total: 2,
+      nextCursor: null
+    })
+  })
+
+  it('fails closed when a remote session page has wrong-machine or unmapped-path rows', async () => {
+    const net = network()
+    const mac2 = makeRouter('mac2', net)
+    const mac1 = makeRouter('mac1', net)
+    const port = mac1.router.portFor(sourceOf(mcp()))
+    const respond = (result: unknown) => {
+      mac2.transport.handler = async (_peerId, raw) => ({
+        kind: 'fleet.rpc.reply',
+        version: 1,
+        id: (raw as { id: string }).id,
+        ok: true,
+        result
+      })
+    }
+    respond({ sessions: [{ sessionKey: 'wrong', cwd: '/remote/repo', machineId: 'mac1' }], nextCursor: null, total: 1 })
+    await expectFleetError(port.request({ op: 'session.list', machineId: 'mac2', limit: 5 }), 'workspace_not_allowed')
+    respond({ sessions: [{ sessionKey: 'relative', cwd: 'remote/repo', machineId: 'mac2' }], nextCursor: null, total: 1 })
+    await expectFleetError(port.request({ op: 'session.list', machineId: 'mac2', limit: 5 }), 'workspace_not_allowed')
+    respond({ sessions: [{ sessionKey: 'unnormalized', cwd: '/remote/repo/../other', machineId: 'mac2' }], nextCursor: null, total: 1 })
+    await expectFleetError(port.request({ op: 'session.list', machineId: 'mac2', limit: 5 }), 'workspace_not_allowed')
+    respond('raw-remote-secret')
+    await expectFleetError(port.request({ op: 'session.list', machineId: 'mac2', limit: 5 }), 'handler_failed')
   })
 
   it('refuses unpaired, offline or unknown remote targets', async () => {

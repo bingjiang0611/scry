@@ -96,7 +96,7 @@ interface FinalizeOutcome {
   startedAt?: number | null
   sessionKey?: string | null
   executionRunId?: string | null
-  stopReason?: ScheduleRunStopReason
+  stopReason?: ScheduleRunStopReason | null
   error?: string | null
 }
 
@@ -479,17 +479,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   }
 
   function findRunByTrustedId(runId: string): ScheduleRun | null {
-    const direct = store.getRun(runId)
-    if (direct) return direct
-    let cursor: string | undefined
-    for (let page = 0; page < 10; page++) {
-      const result = store.listRuns(cursor === undefined ? { limit: PAGE_LIMIT } : { limit: PAGE_LIMIT, cursor })
-      const found = result.runs.find((run) => run.runId === runId)
-      if (found) return found
-      if (result.nextCursor === null) break
-      cursor = result.nextCursor
-    }
-    return null
+    return store.getRun(runId) ?? store.getRunByExecutionRunId(runId)
   }
 
   async function notifyFromRunInternal(runId: string, summary: FleetSchedulerNotifySummary): Promise<FleetNotification | null> {
@@ -528,6 +518,11 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     const current = store.getRun(runId)
     if (!current) return null
     if (isTerminalStatus(current.status)) return current
+    // An accepted stop request is provisional until recheck confirms the outcome. A run that
+    // finishes naturally (succeeded/failed/skipped) must not retain that stop reason.
+    const stopReason = isTerminalStatus(outcome.status) && outcome.status !== 'stopped'
+      ? null
+      : outcome.stopReason
     const update: FleetSchedulerRunStatusUpdate = {
       runId,
       status: outcome.status,
@@ -535,7 +530,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       ...(outcome.endedAt !== undefined ? { endedAt: outcome.endedAt } : {}),
       ...(outcome.sessionKey !== undefined ? { sessionKey: outcome.sessionKey } : {}),
       ...(outcome.executionRunId !== undefined ? { executionRunId: outcome.executionRunId } : {}),
-      ...(outcome.stopReason !== undefined ? { stopReason: outcome.stopReason } : {}),
+      ...(stopReason !== undefined ? { stopReason } : {}),
       ...(outcome.error !== undefined ? { error: outcome.error } : {})
     }
     const updated = store.updateRunStatus(update).run
@@ -1264,7 +1259,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     } catch (error) {
       result = { status: 'unknown', reason: errorText(error) } as const
     }
-    if (result.status === 'stopped' || result.status === 'accepted') {
+    if (result.status === 'stopped') {
       const stopped = await applyRunOutcome(run.id, {
         status: 'stopped',
         endedAt: now(),
@@ -1276,6 +1271,18 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
           : {})
       })
       return stopped ?? run
+    }
+    if (result.status === 'accepted') {
+      // The launcher only accepted the stop request. Persist the requested reason for the later
+      // terminal outcome, but keep the run unresolved so it retains the schedule slot and queued
+      // work until a recheck observes the terminal execution state.
+      const current = store.getRun(run.id) ?? run
+      if (isTerminalStatus(current.status) || current.stopReason === stopReason) return current
+      return store.updateRunStatus({
+        runId: current.id,
+        status: current.status,
+        stopReason
+      }).run
     }
     if (result.status === 'not_running' || result.status === 'not_found') {
       let rechecked

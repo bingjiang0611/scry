@@ -1,5 +1,6 @@
 import type { ScheduleDraft } from '../shared/fleet'
 import type { FleetStoreCore } from './fleet-store-core'
+import { authorizedMemberIds } from './fleet-store-groups'
 import { planSyncRecordFromRow, readScheduleRow, type ScheduleRow } from './fleet-store-plans'
 import type { FleetPlanSyncRecord } from './fleet-store-types'
 
@@ -55,6 +56,17 @@ export function comparePlanSyncRecords(left: FleetPlanSyncRecord, right: FleetPl
     if (a !== b) return a < b ? -1 : 1
   }
   return 0
+}
+
+function trustedVoterSnapshot(core: FleetStoreCore, record: FleetPlanSyncRecord): boolean {
+  const voters = record.permission.voterIds
+  if (voters.length === 0 || new Set(voters).size !== voters.length) return false
+  const authorized = authorizedMemberIds(core, record.permission.groupId)
+  if (authorized.length === 0) return false
+  const allowed = new Set(authorized)
+  // A plan may carry an authorized subset snapshot (e.g. A,B fixed before the group later
+  // gains C). Keep that snapshot verbatim rather than recomputing existing quorum.
+  return voters.every((voterId) => allowed.has(voterId))
 }
 
 function insertPlan(core: FleetStoreCore, record: FleetPlanSyncRecord): void {
@@ -121,6 +133,7 @@ export function applyPlanSyncRecord(
   return core.tx(() => {
     const existingRow = readScheduleRow(core, record.id) as ScheduleRow | undefined
     if (!existingRow) {
+      if (!trustedVoterSnapshot(core, record)) return 'blocked'
       insertPlan(core, record)
       return 'applied'
     }

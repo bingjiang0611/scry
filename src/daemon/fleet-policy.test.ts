@@ -9,7 +9,8 @@ import {
   filterFleetResultForAuthority,
   forwardedCallerFromAuthority,
   validFleetAuthority,
-  workspaceRefAllowed
+  workspaceRefAllowed,
+  type FleetResultFilterContext
 } from './fleet-policy'
 import type { FleetRequest, Schedule } from '../shared/fleet'
 
@@ -197,27 +198,27 @@ describe('fleet policy forwarded caller ceiling', () => {
 describe('fleet policy result filtering', () => {
   const mcpAuthority = mcp()
   const schedule = (id: string, path: string) => ({ id, workspace: { kind: 'machine_paths', paths: { mac1: path } } }) as unknown as Schedule
+  const notificationLookups: FleetResultFilterContext = {
+    lookupSchedule: (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+    lookupSession: (key) => ({ machineId: 'mac1', cwd: key === 'sess-mine' ? '/repo/mine' : '/repo/other' })
+  }
 
-  it('drops rows outside the MCP caller workspace from lists and notifications', async () => {
-    const filteredSessions = await filterFleetResultForAuthority(
+  it('refuses MCP list pages that still contain rows outside the caller workspace', async () => {
+    await expect(filterFleetResultForAuthority(
       mcpAuthority,
       { op: 'session.list', limit: 20 },
-      { sessions: [{ sessionKey: 'a', cwd: '/repo/mine/sub' }, { sessionKey: 'b', cwd: '/repo/other' }, { sessionKey: 'c', cwd: null }], nextCursor: null, total: 3 },
+      { sessions: [{ sessionKey: 'a', cwd: '/repo/mine/sub' }, { sessionKey: 'b', cwd: '/repo/other' }, { sessionKey: 'c', cwd: null }], nextCursor: 'host-cursor', total: 3 },
       {}
-    ) as { sessions: Array<{ sessionKey: string }>; total: number }
-    expect(filteredSessions.sessions.map((row) => row.sessionKey)).toEqual(['a'])
-    expect(filteredSessions.total).toBe(1)
+    )).rejects.toMatchObject({ code: 'workspace_not_allowed' })
 
-    const filteredSchedules = await filterFleetResultForAuthority(
+    await expect(filterFleetResultForAuthority(
       mcpAuthority,
       { op: 'schedule.list', limit: 20 },
-      { schedules: [schedule('mine', '/repo/mine'), schedule('other', '/repo/other')], nextCursor: null, total: 2 },
+      { schedules: [schedule('mine', '/repo/mine'), schedule('other', '/repo/other')], nextCursor: 'host-cursor', total: 2 },
       {}
-    ) as { schedules: Array<{ id: string }>; total: number }
-    expect(filteredSchedules.schedules.map((row) => row.id)).toEqual(['mine'])
-    expect(filteredSchedules.total).toBe(1)
+    )).rejects.toMatchObject({ code: 'workspace_not_allowed' })
 
-    const filteredNotifications = await filterFleetResultForAuthority(
+    await expect(filterFleetResultForAuthority(
       mcpAuthority,
       { op: 'notification.list', limit: 20 },
       {
@@ -227,18 +228,146 @@ describe('fleet policy result filtering', () => {
           { id: 'n3', scheduleId: null, sessionKey: 'sess-mine', readAt: 5 },
           { id: 'n4', scheduleId: null, sessionKey: null, readAt: null }
         ],
-        nextCursor: null,
+        nextCursor: 'host-cursor',
         total: 4,
         unread: 3
       },
+      notificationLookups
+    )).rejects.toMatchObject({ code: 'workspace_not_allowed' })
+  })
+
+  it('passes a fully scoped MCP page through without rewriting counts or pagination', async () => {
+    const sessions = await filterFleetResultForAuthority(
+      mcpAuthority,
+      { op: 'session.list', limit: 20 },
+      { sessions: [{ sessionKey: 'a', cwd: '/repo/mine' }], nextCursor: 'sess-cursor', total: 25 },
+      {}
+    ) as { sessions: unknown[]; nextCursor: string | null; total: number }
+    expect(sessions.sessions).toHaveLength(1)
+    expect(sessions.total).toBe(25)
+    expect(sessions.nextCursor).toBe('sess-cursor')
+
+    const schedules = await filterFleetResultForAuthority(
+      mcpAuthority,
+      { op: 'schedule.list', limit: 20 },
+      { schedules: [schedule('mine', '/repo/mine')], nextCursor: 'sched-cursor', total: 7 },
+      {}
+    ) as { schedules: unknown[]; nextCursor: string | null; total: number }
+    expect(schedules.schedules).toHaveLength(1)
+    expect(schedules.total).toBe(7)
+    expect(schedules.nextCursor).toBe('sched-cursor')
+
+    const notifications = await filterFleetResultForAuthority(
+      mcpAuthority,
+      { op: 'notification.list', limit: 20 },
       {
-        lookupSchedule: (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
-        lookupSession: (key) => ({ machineId: 'mac1', cwd: key === 'sess-mine' ? '/repo/mine' : '/repo/other' })
-      }
-    ) as { notifications: Array<{ id: string }>; total: number; unread: number }
-    expect(filteredNotifications.notifications.map((row) => row.id)).toEqual(['n1', 'n3'])
-    expect(filteredNotifications.total).toBe(2)
-    expect(filteredNotifications.unread).toBe(1)
+        notifications: [
+          { id: 'n1', scheduleId: 'mine', sessionKey: null, readAt: null },
+          { id: 'n3', scheduleId: null, sessionKey: 'sess-mine', readAt: 5 }
+        ],
+        nextCursor: 'note-cursor',
+        total: 9,
+        unread: 4
+      },
+      notificationLookups
+    ) as { notifications: unknown[]; nextCursor: string | null; total: number; unread: number }
+    expect(notifications.notifications).toHaveLength(2)
+    expect(notifications.total).toBe(9)
+    expect(notifications.unread).toBe(4)
+    expect(notifications.nextCursor).toBe('note-cursor')
+  })
+
+  it('validates remote session pages against the target machine and mapped path', async () => {
+    const valid = {
+      sessions: [{ sessionKey: 'remote-1', cwd: '/remote/repo/sub', machineId: 'mac2' }],
+      nextCursor: 'remote-cursor',
+      total: 1
+    }
+    await expect(filterFleetResultForAuthority(
+      mcpAuthority,
+      { op: 'session.list', machineId: 'mac2', limit: 20 },
+      valid,
+      {}
+    )).resolves.toEqual(valid)
+    await expect(filterFleetResultForAuthority(
+      mcpAuthority,
+      { op: 'session.list', machineId: 'mac2', limit: 20 },
+      {
+        ...valid,
+        sessions: [{ ...valid.sessions[0], title: 'remote', pendingQuestions: 1, extra: 'drop-me' }]
+      },
+      {}
+    )).resolves.toEqual({
+      ...valid,
+      sessions: [{ ...valid.sessions[0], title: 'remote', pendingQuestions: 1 }]
+    })
+    for (const invalid of [
+      { ...valid, sessions: [{ ...valid.sessions[0], machineId: 'mac1' }] },
+      { ...valid, sessions: [{ ...valid.sessions[0], cwd: 'relative/repo' }] },
+      { ...valid, sessions: [{ ...valid.sessions[0], cwd: '/remote/repo/../other' }] }
+    ]) {
+      await expect(filterFleetResultForAuthority(
+        mcpAuthority,
+        { op: 'session.list', machineId: 'mac2', limit: 20 },
+        invalid,
+        {}
+      )).rejects.toMatchObject({ code: 'workspace_not_allowed' })
+    }
+    for (const malformed of [
+      { ...valid, total: 0 },
+      { sessions: 'raw-remote-secret', nextCursor: null, total: 1 }
+    ]) {
+      await expect(filterFleetResultForAuthority(
+        mcpAuthority,
+        { op: 'session.list', machineId: 'mac2', limit: 20 },
+        malformed,
+        {}
+      )).rejects.toMatchObject({ code: 'handler_failed' })
+    }
+  })
+
+  it('refuses an MCP notification page even when every row on it is hidden', async () => {
+    await expect(filterFleetResultForAuthority(
+      mcpAuthority,
+      { op: 'notification.list', limit: 20 },
+      {
+        notifications: [{ id: 'n2', scheduleId: 'other', sessionKey: null, readAt: null }],
+        nextCursor: 'host-cursor',
+        total: 9,
+        unread: 4
+      },
+      notificationLookups
+    )).rejects.toMatchObject({ code: 'workspace_not_allowed' })
+  })
+
+  it('keeps notification.read payloads free of list-only counters', async () => {
+    const filtered = await filterFleetResultForAuthority(
+      mcpAuthority,
+      { op: 'notification.read', ids: ['n1', 'n2'] },
+      {
+        notifications: [
+          { id: 'n1', scheduleId: 'mine', sessionKey: null, readAt: null },
+          { id: 'n2', scheduleId: 'other', sessionKey: null, readAt: null }
+        ]
+      },
+      notificationLookups
+    )
+    expect(filtered).toEqual({ notifications: [{ id: 'n1', scheduleId: 'mine', sessionKey: null, readAt: null }] })
+  })
+
+  it('fails closed on malformed MCP list pages instead of returning raw payloads', async () => {
+    const cases: Array<{ request: FleetRequest; result: unknown }> = [
+      { request: { op: 'session.list', limit: 20 }, result: 'raw-session-secret' },
+      { request: { op: 'session.list', limit: 20 }, result: { sessions: { secret: 'other' } } },
+      { request: { op: 'schedule.list', limit: 20 }, result: { schedules: 'raw-schedule-secret' } },
+      { request: { op: 'notification.list', limit: 20 }, result: 'raw-notification-secret' },
+      { request: { op: 'notification.list', limit: 20 }, result: { notifications: { secret: 'other' } } },
+      { request: { op: 'notification.read', ids: ['n1'] }, result: { notifications: 'raw-read-secret' } }
+    ]
+    for (const { request, result } of cases) {
+      await expect(filterFleetResultForAuthority(mcpAuthority, request, result, notificationLookups))
+        .rejects.toMatchObject({ code: 'handler_failed', message: 'fleet list returned a malformed page' })
+    }
   })
 
   it('filters machine workspace listings for MCP and leaves other surfaces untouched', async () => {

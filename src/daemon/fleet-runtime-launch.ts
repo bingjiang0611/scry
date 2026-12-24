@@ -68,7 +68,6 @@ export interface FleetLaunchControllerDeps {
   authorizeWorkspace: (cwd: string, scope: 'local' | 'remote') => string
   verifyBranch?: (cwd: string, branch: string) => boolean | Promise<boolean>
   groupId: string
-  voterIds: readonly string[]
   callPeer: (peerId: string, request: FleetPeerCallRequest) => Promise<unknown>
   /** Local persisted claim view for one occurrence; proves the issuer's elected authorization. */
   claimStatus?: (occurrenceId: string) => FleetClaimStatusView | undefined
@@ -545,7 +544,12 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     return { term: ballot.term, voterIds: [...ballot.voterIds].sort() }
   }
 
-  function checkClaimAuthorization(binding: LaunchBinding, schedule: Schedule, issuerPeerId: string): void {
+  function checkClaimAuthorization(
+    binding: LaunchBinding,
+    schedule: Schedule,
+    expectedVoterIds: readonly string[],
+    issuerPeerId: string
+  ): void {
     if (binding.trigger === 'manual') return
     const proof = binding.claimProof
     if (!proof) {
@@ -557,7 +561,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     }
     const plan = status.plan
     const expectedMode = schedule.strict ? 'strict' : 'available'
-    if (plan.occurrenceId !== binding.runId || plan.mode !== expectedMode || !sameVoterSet(plan.voterIds, deps.voterIds)) {
+    if (plan.occurrenceId !== binding.runId || plan.mode !== expectedMode || !sameVoterSet(plan.voterIds, expectedVoterIds)) {
       throw new FleetRouterError('issuer_not_authorized', 'claim plan does not match the local schedule occurrence')
     }
     if (
@@ -599,8 +603,8 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     if (schedule.placement.mode === 'fixed' && !schedule.placement.machineIds.includes(localId)) {
       throw new FleetRouterError('target_not_allowed', 'fixed schedule placement does not include this machine')
     }
-    if (record.permission.groupId !== deps.groupId || !sameVoterSet(record.permission.voterIds, deps.voterIds)) {
-      throw new FleetRouterError('plan_permission_mismatch', 'local plan group or voters do not match the fixed runtime group')
+    if (record.permission.groupId !== deps.groupId || !record.permission.voterIds.includes(localId)) {
+      throw new FleetRouterError('plan_permission_mismatch', 'local plan group or voters do not authorize this machine')
     }
     if (!record.permission.voterIds.includes(issuerPeerId)) {
       throw new FleetRouterError('issuer_not_authorized', 'launch issuer is not a voter in the local plan')
@@ -617,7 +621,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     if (!(await workspaceAllowed(schedule.workspace, binding.workspace))) {
       throw new FleetRouterError('workspace_not_allowed', 'launch workspace is outside the local plan workspace binding')
     }
-    checkClaimAuthorization(binding, schedule, issuerPeerId)
+    checkClaimAuthorization(binding, schedule, record.permission.voterIds, issuerPeerId)
     return {
       prompt: schedule.prompt,
       title: schedule.name,
@@ -913,6 +917,33 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     }
   }
 
+  function stopOutcomeAfterRequest(
+    executionRunId: string,
+    sessionKey: string | null
+  ): FleetSchedulerStopResult {
+    const state = session.runState(executionRunId)
+    const keyField = sessionKey !== null && sessionKey.length > 0 ? { sessionKey } : {}
+    if (!state) {
+      return { status: 'unknown', reason: 'execution_not_found', ...keyField, executionRunId }
+    }
+    const resolvedKey = state.sessionKey ?? sessionKey
+    const resolvedKeyField = resolvedKey !== null && resolvedKey.length > 0 ? { sessionKey: resolvedKey } : {}
+    if (!TERMINAL_LIFECYCLES.has(state.lifecycle)) {
+      return {
+        status: 'accepted',
+        reason: state.stopState === 'requested' ? 'stop_requested' : 'stop_accepted',
+        ...resolvedKeyField,
+        executionRunId
+      }
+    }
+    // Only a cancelled/interrupted execution is a confirmed stop. A run that completed or failed
+    // naturally keeps its own terminal classification and is reconciled by recheck instead.
+    if (state.lifecycle === 'cancelled' || state.lifecycle === 'interrupted') {
+      return { status: 'stopped', ...resolvedKeyField, executionRunId }
+    }
+    return { status: 'not_running', reason: `execution_${state.lifecycle}`, ...resolvedKeyField, executionRunId }
+  }
+
   async function stopReceipt(receipt: FleetRuntimeLaunchReceipt, reason?: string): Promise<FleetSchedulerStopResult> {
     if (!receipt.executionRunId) {
       return { status: 'not_found', reason: 'execution_not_recorded', sessionKey: receipt.sessionKey }
@@ -930,11 +961,8 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
         ...(reason !== undefined ? { reason } : {}),
         caller
       })
-      return {
-        status: 'stopped',
-        sessionKey: result.sessionKey,
-        executionRunId: result.runId ?? receipt.executionRunId
-      }
+      const executionRunId = result.runId ?? receipt.executionRunId
+      return stopOutcomeAfterRequest(executionRunId, result.sessionKey ?? receipt.sessionKey)
     } catch (error) {
       if (error instanceof FleetSessionError) {
         if (error.code === 'session_not_found') return { status: 'not_found', reason: error.code, sessionKey: receipt.sessionKey }
@@ -983,7 +1011,8 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
         ...(options.reason !== undefined ? { reason: options.reason } : {}),
         caller
       })
-      return { status: 'stopped', sessionKey: result.sessionKey, executionRunId: result.runId ?? run.runId }
+      const executionRunId = result.runId ?? run.runId
+      return stopOutcomeAfterRequest(executionRunId, result.sessionKey ?? run.sessionKey)
     } catch (error) {
       if (error instanceof FleetSessionError) {
         if (error.code === 'session_not_found') return { status: 'not_found', reason: error.code }

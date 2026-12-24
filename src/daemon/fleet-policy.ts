@@ -651,7 +651,94 @@ export async function fleetNotificationTargetVisible(
   return target.scheduleId !== null || target.sessionKey !== null
 }
 
-async function notificationVisible(
+export function fleetSessionRowVisible(row: unknown, workspace: FleetCallerWorkspace): boolean {
+  if (!isRecord(row)) return false
+  const cwd = typeof row.cwd === 'string' ? row.cwd : null
+  return cwd !== null && pathWithin(cwd, workspace.cwd)
+}
+
+/**
+ * Remote session lists are already authorized and filtered by the target machine against
+ * its mapped workspace. The caller only validates target-machine provenance and a safe
+ * mapped path without re-applying its local workspace root.
+ */
+export function fleetRemoteSessionRowVisible(row: unknown, machineId: string): boolean {
+  if (!isRecord(row)) return false
+  if (typeof row.sessionKey !== 'string' || row.sessionKey.length === 0 || row.sessionKey.length > 512 || row.sessionKey.includes('\0')) {
+    return false
+  }
+  if (row.machineId !== machineId) return false
+  const cwd = row.cwd
+  return typeof cwd === 'string' && cwd.length > 0 && cwd.length <= 1024 && !cwd.includes('\0') &&
+    isAbsolute(cwd) && resolve(cwd) === cwd
+}
+
+function sanitizeRemoteSessionRow(row: unknown, machineId: string): Record<string, unknown> | null {
+  if (!fleetRemoteSessionRowVisible(row, machineId)) return null
+  const source = row as Record<string, unknown>
+  const sanitized: Record<string, unknown> = {
+    sessionKey: source.sessionKey,
+    cwd: source.cwd,
+    machineId: source.machineId
+  }
+  for (const field of ['title', 'provider', 'profile', 'activeRunId', 'lastRunOutcome'] as const) {
+    if (field in source) {
+      const value = source[field]
+      if (value !== null && typeof value !== 'string') return null
+      sanitized[field] = value
+    }
+  }
+  for (const field of ['pendingQuestions', 'revSeq'] as const) {
+    if (field in source) {
+      const value = source[field]
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return null
+      sanitized[field] = value
+    }
+  }
+  return sanitized
+}
+
+export function validateFleetRemoteSessionListPage(value: unknown, machineId: string): {
+  sessions: unknown[]
+  nextCursor: string | null
+  total: number
+} {
+  if (!isRecord(value) || !Array.isArray(value.sessions)) throw workspaceListMalformed()
+  let nextCursor: string | null = null
+  if (value.nextCursor !== null) {
+    if (typeof value.nextCursor !== 'string' || value.nextCursor.length === 0 || value.nextCursor.length > 512 ||
+      !/^[A-Za-z0-9_-]+$/.test(value.nextCursor)) {
+      throw workspaceListMalformed()
+    }
+    nextCursor = value.nextCursor
+  }
+  const total = value.total
+  if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 || total < value.sessions.length) {
+    throw workspaceListMalformed()
+  }
+  const sessions: unknown[] = []
+  for (const row of value.sessions) {
+    const sanitized = sanitizeRemoteSessionRow(row, machineId)
+    if (!sanitized) {
+      throw Object.assign(new Error('fleet list included rows outside the target machine workspace'), {
+        code: 'workspace_not_allowed'
+      })
+    }
+    sessions.push(sanitized)
+  }
+  return { sessions, nextCursor, total }
+}
+
+export function fleetScheduleRowVisible(schedule: unknown, workspace: FleetCallerWorkspace): boolean {
+  if (!isRecord(schedule) || !isRecord(schedule.workspace)) return false
+  try {
+    return scheduleVisible(workspaceRefsForSchedule(schedule.workspace as unknown as ScheduleWorkspace), workspace)
+  } catch {
+    return false
+  }
+}
+
+export async function fleetNotificationVisible(
   notification: unknown,
   workspace: FleetCallerWorkspace,
   context: FleetResultFilterContext
@@ -667,22 +754,40 @@ async function notificationVisible(
   )
 }
 
-async function filterNotifications(value: unknown, workspace: FleetCallerWorkspace, context: FleetResultFilterContext): Promise<unknown> {
-  if (!isRecord(value) || !Array.isArray(value.notifications)) return value
+function workspaceListLeak(): Error {
+  return Object.assign(new Error('fleet list included rows outside the caller workspace'), {
+    code: 'workspace_not_allowed'
+  })
+}
+
+function workspaceListMalformed(): Error {
+  return Object.assign(new Error('fleet list returned a malformed page'), {
+    code: 'handler_failed'
+  })
+}
+
+async function filterNotifications(
+  value: unknown,
+  workspace: FleetCallerWorkspace,
+  context: FleetResultFilterContext,
+  list: boolean
+): Promise<unknown> {
+  if (!isRecord(value) || !Array.isArray(value.notifications)) throw workspaceListMalformed()
   const notifications: unknown[] = []
   for (const notification of value.notifications) {
-    if (await notificationVisible(notification, workspace, context)) notifications.push(notification)
+    if (await fleetNotificationVisible(notification, workspace, context)) notifications.push(notification)
   }
-  if (value.notifications.length !== 0 && notifications.length === 0) return { ...value, notifications, total: 0, unread: 0 }
-  const unread = notifications.filter((item) => isRecord(item) && item.readAt === null).length
-  return typeof value.unread === 'number'
-    ? { ...value, notifications, total: notifications.length, unread }
-    : { ...value, notifications }
+  if (notifications.length === value.notifications.length) return value
+  // Production list routes scope before paginating and counting. A list page that still
+  // withholds rows is refused instead of guessing totals or leaking host cursors.
+  if (list) throw workspaceListLeak()
+  return { ...value, notifications }
 }
 
 /**
- * Defense in depth for MCP callers: whatever a module returns, rows that cannot be
- * proven to belong to the caller workspace are removed before crossing the port.
+ * Defense in depth for MCP callers. Production list routes scope by workspace before paginating
+ * and counting, so a list page that still contains rows outside the caller workspace is refused
+ * instead of guessing totals or exposing host cursors. Other responses drop unprovable rows.
  */
 export async function filterFleetResultForAuthority(
   authority: FleetCallerAuthority,
@@ -692,32 +797,37 @@ export async function filterFleetResultForAuthority(
 ): Promise<unknown> {
   if (authority.surface !== 'mcp') return result
   const workspace = authority.workspace
-  if (!workspace || !isRecord(result)) return result
+  if (!workspace) return result
+  const scopedList =
+    request.op === 'session.list' ||
+    request.op === 'schedule.list' ||
+    request.op === 'notification.list' ||
+    request.op === 'notification.read'
+  if (!isRecord(result)) {
+    if (scopedList) throw workspaceListMalformed()
+    return result
+  }
   if (request.op === 'machine.list' && Array.isArray(result.machines) && context.pairedMachines) {
     const machines = result.machines.filter((machine) => isRecord(machine) && typeof machine.id === 'string' && context.pairedMachines!.has(machine.id))
     return { ...result, machines }
   }
-  if (request.op === 'session.list' && Array.isArray(result.sessions)) {
-    const sessions = result.sessions.filter((row) => {
-      if (!isRecord(row)) return false
-      const cwd = typeof row.cwd === 'string' ? row.cwd : null
-      return cwd !== null && pathWithin(cwd, workspace.cwd)
-    })
-    return { ...result, sessions, total: sessions.length }
+  if (request.op === 'session.list') {
+    if (!Array.isArray(result.sessions)) throw workspaceListMalformed()
+    if (request.machineId !== undefined && request.machineId !== authority.machineId) {
+      return validateFleetRemoteSessionListPage(result, request.machineId)
+    }
+    const sessions = result.sessions.filter((row) => fleetSessionRowVisible(row, workspace))
+    if (sessions.length === result.sessions.length) return result
+    throw workspaceListLeak()
   }
-  if (request.op === 'schedule.list' && Array.isArray(result.schedules)) {
-    const schedules = result.schedules.filter((schedule) => {
-      if (!isRecord(schedule) || !isRecord(schedule.workspace)) return false
-      try {
-        return scheduleVisible(workspaceRefsForSchedule(schedule.workspace as unknown as ScheduleWorkspace), workspace)
-      } catch {
-        return false
-      }
-    })
-    return { ...result, schedules, total: schedules.length }
+  if (request.op === 'schedule.list') {
+    if (!Array.isArray(result.schedules)) throw workspaceListMalformed()
+    const schedules = result.schedules.filter((schedule) => fleetScheduleRowVisible(schedule, workspace))
+    if (schedules.length === result.schedules.length) return result
+    throw workspaceListLeak()
   }
-  if (request.op === 'notification.list') return filterNotifications(result, workspace, context)
-  if (request.op === 'notification.read') return filterNotifications(result, workspace, context)
+  if (request.op === 'notification.list') return filterNotifications(result, workspace, context, true)
+  if (request.op === 'notification.read') return filterNotifications(result, workspace, context, false)
   if (request.op === 'machine.workspaces' && Array.isArray(result.workspaces)) {
     const workspaces = result.workspaces.filter((entry) => {
       if (!isRecord(entry) || typeof entry.path !== 'string') return false

@@ -38,6 +38,7 @@ import {
   ensureOccurrence as ensureOccurrenceRecord,
   getOccurrence as getOccurrenceRecord,
   getRun as getRunRecord,
+  getRunByExecutionRunId as getRunByExecutionRunIdRecord,
   getRunRecord as readRunRecord,
   listOccurrences as listOccurrencesRecord,
   listRuns as listRunsRecord
@@ -128,6 +129,7 @@ export function createFleetStore(
     listOccurrences: (scheduleId) => listOccurrencesRecord(core, scheduleId),
     createRun: (input) => createRunRecord(core, input),
     getRun: (runId) => getRunRecord(core, runId),
+    getRunByExecutionRunId: (executionRunId) => getRunByExecutionRunIdRecord(core, executionRunId),
     getRunRecord: (runId) => readRunRecord(core, runId),
     updateRunStatus: (input) => updateRunStatusRecord(core, input),
     listRuns: (query) => listRunsRecord(core, query),

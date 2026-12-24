@@ -126,6 +126,8 @@ export interface FleetSchedulerStore {
     replayed: boolean
   }
   getRun(runId: string): ScheduleRun | null
+  /** Exact-id lookup for an execution run id reported by a trusted agent caller. */
+  getRunByExecutionRunId(executionRunId: string): ScheduleRun | null
   updateRunStatus(input: FleetSchedulerRunStatusUpdate): { run: ScheduleRun; replayed: boolean }
   listRuns(query?: {
     scheduleId?: string
@@ -246,6 +248,7 @@ export interface FleetSchedulerLaunchResult {
 export interface FleetSchedulerRecheckResult extends FleetSchedulerLaunchResult {}
 
 export interface FleetSchedulerStopResult {
+  /** `accepted` acknowledges an asynchronous stop request, not a terminal execution state. */
   status: 'stopped' | 'accepted' | 'not_running' | 'not_found' | 'unknown'
   reason?: string | null
   sessionKey?: string | null

@@ -174,19 +174,29 @@ export function createSchedule(core: FleetStoreCore, input: FleetScheduleCreateI
   const scheduleId = input.id ?? randomUUID()
   if (!validId(scheduleId)) throw new FleetStoreError('invalid_store_input', 'invalid_schedule_id')
   // Computed nextRunAt is resolved inside the transaction, so it must stay out of the retry hash.
-  const hash = requestHash({
+  const hashFor = (voterIds: string[] | undefined): string => requestHash({
     draft,
     origin: input.origin,
     groupId,
-    voterIds: input.voterIds,
+    voterIds,
     permissionCeiling: ceiling,
     id: input.id,
     ...(scheduleNextRun
       ? { scheduleNextRun: true, callerPermissionCeiling: input.callerPermissionCeiling }
       : { nextRunAt: explicitNextRunAt })
   })
+  const hash = hashFor(input.voterIds)
   return core.tx(() => {
-    const replay = readReceipt<Schedule>(core, 'schedule.create', input.clientRequestId, hash)
+    // Older runtimes hashed the explicit voter list; accept that hash only when replaying by stored snapshot.
+    const legacyHashFor = input.voterIds === undefined
+      ? (scheduleId: string | null): string | undefined => {
+          if (!scheduleId) return undefined
+          const row = readScheduleRow(core, scheduleId)
+          if (!row) return undefined
+          return hashFor(JSON.parse(String(row.voter_ids_json)) as string[])
+        }
+      : undefined
+    const replay = readReceipt<Schedule>(core, 'schedule.create', input.clientRequestId, hash, legacyHashFor)
     if (replay.found) return { schedule: replay.value, replayed: true }
     if (readScheduleRow(core, scheduleId)) throw new FleetStoreError('schedule_exists')
     const permission = validatePermissionInput(core, groupId, input.voterIds, ceiling)

@@ -337,6 +337,13 @@ export function getRun(core: FleetStoreCore, runId: string): ScheduleRun | null 
   return row ? scheduleRunFromRow(row) : null
 }
 
+export function getRunByExecutionRunId(core: FleetStoreCore, executionRunId: string): ScheduleRun | null {
+  const row = core.db
+    .prepare('SELECT * FROM fleet_run WHERE execution_run_id = ? AND canonical_run_id IS NULL ORDER BY created_at DESC, id ASC LIMIT 1')
+    .get(executionRunId) as RunRow | undefined
+  return row ? scheduleRunFromRow(row) : null
+}
+
 export function getRunRecord(core: FleetStoreCore, runId: string): FleetRunSyncRecord | null {
   const row = resolveCanonicalRunRow(core, runId)
   return row ? runSyncRecordFromRow(row) : null

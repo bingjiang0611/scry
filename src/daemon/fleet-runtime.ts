@@ -94,7 +94,8 @@ export interface FleetRuntimeOptions {
   transport: FleetTransport
   clock?: () => number
   groupId?: string
-  voterIds: readonly string[]
+  /** Current approved stable voters (local plus paired); re-read for each new plan and group refresh. */
+  voterIds: () => readonly string[]
   localProbes: FleetLocalMachineProbes
   execution: FleetRuntimeExecutionDeps
   callers?: FleetRuntimeCallers
@@ -144,6 +145,16 @@ function peerActorFor(peerId: string): string {
   return /^[0-9a-f]{64}$/.test(peerId) ? `peer:${peerId}` : `peer:${sha256Hex(peerId)}`
 }
 
+function normalizeVoterIds(voters: readonly string[]): string[] {
+  if (!Array.isArray(voters) || voters.length === 0 || voters.length > 64) throw new Error('fleet_runtime_invalid_voter_ids')
+  const seen = new Set<string>()
+  for (const id of voters) {
+    if (!validId(id) || seen.has(id)) throw new Error('fleet_runtime_invalid_voter_ids')
+    seen.add(id)
+  }
+  return [...voters].sort()
+}
+
 function assertConfig(options: FleetRuntimeOptions): void {
   if (!options || typeof options !== 'object') throw new Error('fleet_runtime_options_required')
   if (!validId(options.localId)) throw new Error('fleet_runtime_invalid_local_id')
@@ -153,14 +164,7 @@ function assertConfig(options: FleetRuntimeOptions): void {
   if (!options.execution || typeof options.execution.authorizeWorkspace !== 'function' || !options.execution.sink || !options.execution.commit) {
     throw new Error('fleet_runtime_execution_required')
   }
-  const voters = options.voterIds
-  if (!Array.isArray(voters) || voters.length === 0 || voters.length > 64) throw new Error('fleet_runtime_invalid_voter_ids')
-  const seen = new Set<string>()
-  for (const id of voters) {
-    if (!validId(id) || seen.has(id)) throw new Error('fleet_runtime_invalid_voter_ids')
-    seen.add(id)
-  }
-  if (!seen.has(options.localId)) throw new Error('fleet_runtime_local_not_voter')
+  if (typeof options.voterIds !== 'function') throw new Error('fleet_runtime_invalid_voter_ids')
   const groupId = options.groupId ?? FLEET_DEFAULT_GROUP_ID
   if (!validId(groupId)) throw new Error('fleet_runtime_invalid_group_id')
 }
@@ -169,7 +173,6 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
   assertConfig(options)
   const localId = options.localId
   const groupId = options.groupId ?? FLEET_DEFAULT_GROUP_ID
-  const voterIds = [...options.voterIds]
   const clock = options.clock ?? Date.now
   const report = options.onError ?? ((error: unknown, context: string) => {
     const message = error instanceof Error ? error.message : String(error)
@@ -180,7 +183,28 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
   const execution = options.execution
 
   const store: FleetStore = createFleetStore(db, localId, { clock, defaultGroupId: groupId })
-  ensureGroupVoters(store, groupId, voterIds, localId)
+
+  function readApprovedVoterIds(): string[] {
+    const voters = normalizeVoterIds(options.voterIds())
+    if (!voters.includes(localId)) throw new Error('fleet_runtime_local_not_voter')
+    return voters
+  }
+
+  function currentVoterIds(): string[] {
+    const voters = readApprovedVoterIds()
+    syncGroupVoters(store, groupId, voters, localId)
+    return voters
+  }
+  currentVoterIds()
+
+  function refreshVotersForSync(): void {
+    try {
+      currentVoterIds()
+    } catch (error) {
+      report(error, 'voters.refresh')
+      throw error
+    }
+  }
 
   let router: FleetRouter | undefined
   const moduleTransport = {
@@ -236,7 +260,6 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     authorizeWorkspace: execution.authorizeWorkspace,
     ...(execution.verifyBranch !== undefined ? { verifyBranch: execution.verifyBranch } : {}),
     groupId,
-    voterIds,
     callPeer: (peerId, request) => {
       if (!router) return Promise.reject(new FleetRouterError('transport_failed', 'fleet runtime is not ready'))
       return router.callPeer(peerId, request)
@@ -272,7 +295,11 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     getSchedule: (scheduleId) => store.getSchedule(scheduleId),
     getScheduleRecord: (scheduleId) => store.getScheduleRecord(scheduleId),
     listSchedules: (query) => store.listSchedules(query),
-    createSchedule: (input) => store.createSchedule({ ...input, groupId, voterIds }),
+    createSchedule: (input) => {
+      // Reconcile the group first; the store snapshots authorized members after the receipt check.
+      currentVoterIds()
+      return store.createSchedule({ ...input, groupId })
+    },
     updateSchedule: (input) => store.updateSchedule(input),
     deleteSchedule: (input) => store.deleteSchedule(input),
     completeSchedule: (input) => store.completeSchedule(input),
@@ -555,6 +582,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     },
     sync: {
       handlePeer: async (peer, request) => {
+        refreshVotersForSync()
         const result = await syncModule.handle(peer.id, request)
         try {
           await prepareClaimPlans()
@@ -685,6 +713,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
   const syncIntervalMs = Math.max(10, options.sync?.intervalMs ?? 2000)
 
   async function syncNow(): Promise<FleetSyncRunResult> {
+    refreshVotersForSync()
     const result = await syncModule.sync()
     try {
       await prepareClaimPlans()
@@ -768,16 +797,22 @@ function onlySummaryKeys(value: Record<string, unknown>): boolean {
   return Object.keys(value).every((key) => key === 'body' || key === 'title' || key === 'severity')
 }
 
-function ensureGroupVoters(
+function syncGroupVoters(
   store: FleetStore,
   groupId: string,
   voterIds: readonly string[],
   localId: string
 ): void {
   const origin: FleetOrigin = { kind: 'user', surface: 'desktop', machineId: localId }
+  const desired = new Set(voterIds)
   const existing = store.getGroup(groupId)
   if (!existing) {
     store.createGroup({ id: groupId, label: groupId, origin, members: [...voterIds] })
+    return
+  }
+  for (const member of existing.members) {
+    if (member.machineId === localId || !member.authorized || desired.has(member.machineId)) continue
+    store.setGroupMember(groupId, member.machineId, false, { origin })
   }
   for (const machineId of voterIds) {
     if (store.isGroupMember(groupId, machineId)) continue

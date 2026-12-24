@@ -1,7 +1,13 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   parseFleetRequest,
   FLEET_SCHEMA_VERSION,
+  FLEET_NOTIFICATION_LIST_DEFAULT_LIMIT,
+  FLEET_NOTIFICATION_LIST_MAX_LIMIT,
+  FLEET_SCHEDULE_LIST_DEFAULT_LIMIT,
+  FLEET_SCHEDULE_LIST_MAX_LIMIT,
+  FLEET_SESSION_LIST_DEFAULT_LIMIT,
+  FLEET_SESSION_LIST_MAX_LIMIT,
   type FleetOrigin,
   type FleetPort,
   type FleetRequest,
@@ -15,6 +21,11 @@ import {
   createForwardedAuthority,
   filterFleetResultForAuthority,
   fleetNotificationTargetVisible,
+  fleetNotificationVisible,
+  fleetRemoteSessionRowVisible,
+  fleetScheduleRowVisible,
+  fleetSessionRowVisible,
+  validateFleetRemoteSessionListPage,
   forwardedCallerFromAuthority,
   validFleetAuthority,
   fleetCapabilityForRequest,
@@ -24,6 +35,7 @@ import {
   type FleetCallerAuthority,
   type FleetCallerWorkspace,
   type FleetForwardedCaller,
+  type FleetResultFilterContext,
   type FleetScheduleTarget,
   type FleetSessionTarget
 } from './fleet-policy'
@@ -385,23 +397,347 @@ function proxyClaimFor(authority: FleetCallerAuthority): FleetForwardedCaller {
 async function resolveLookups(
   deps: FleetRouterDeps,
   request: FleetRequest,
-  preset?: { schedule?: FleetScheduleTarget | null }
+  preset?: { schedule?: FleetScheduleTarget | null },
+  lookups: Pick<FleetResultFilterContext, 'lookupSession' | 'lookupSchedule'> = deps
 ): Promise<{ session: FleetSessionTarget | null | undefined; schedule: FleetScheduleTarget | null | undefined }> {
   const sessionKey = fleetRequestSessionKey(request)
   const scheduleId = fleetRequestScheduleId(request)
   const session = sessionKey === undefined
     ? null
-    : deps.lookupSession
-      ? await deps.lookupSession(sessionKey)
+    : lookups.lookupSession
+      ? await lookups.lookupSession(sessionKey)
       : undefined
   const schedule = scheduleId === undefined
     ? null
     : preset?.schedule !== undefined
       ? preset.schedule
-      : deps.lookupSchedule
-        ? await deps.lookupSchedule(scheduleId)
+      : lookups.lookupSchedule
+        ? await lookups.lookupSchedule(scheduleId)
         : undefined
   return { session, schedule }
+}
+
+const SCOPED_LIST_CURSOR_VERSION = 2
+const SCOPED_LIST_MAX_CURSOR_LENGTH = 512
+const SCOPED_LIST_MAX_HOST_PAGES = 1000
+
+interface HostListPage {
+  items: unknown[]
+  nextCursor: string | null
+}
+
+type TimedCursor = { kind: 'notification' | 'schedule'; t: number; id: string }
+type ScopedListCursor = TimedCursor | { kind: 'session'; anchor: string }
+
+interface TimedListEntry {
+  item: unknown
+  t: number
+  id: string
+}
+
+interface SessionListEntry {
+  item: unknown
+  sessionKey: string
+  anchor: string
+}
+
+function invalidScopedCursor(): FleetRouterError {
+  return new FleetRouterError('invalid_request', 'invalid_cursor')
+}
+
+function validKeyId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('\0')
+}
+
+function validTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function encodeScopedListCursor(cursor: ScopedListCursor): string {
+  const encoded = Buffer.from(JSON.stringify({ v: SCOPED_LIST_CURSOR_VERSION, ...cursor }), 'utf8').toString('base64url')
+  if (encoded.length === 0 || encoded.length > SCOPED_LIST_MAX_CURSOR_LENGTH) {
+    throw new FleetRouterError('handler_failed', 'fleet list cursor is too long')
+  }
+  return encoded
+}
+
+function decodeScopedListCursor(cursor: string | undefined): ScopedListCursor | null | undefined {
+  if (cursor === undefined) return undefined
+  if (cursor.length === 0 || cursor.length > SCOPED_LIST_MAX_CURSOR_LENGTH || !/^[A-Za-z0-9_-]+$/.test(cursor)) return null
+  let raw: unknown
+  try {
+    raw = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
+  } catch {
+    return null
+  }
+  if (!isRecord(raw) || raw.v !== SCOPED_LIST_CURSOR_VERSION) return null
+  if (raw.kind === 'notification' || raw.kind === 'schedule') {
+    if (Object.keys(raw).length !== 4 || !validTimestamp(raw.t) || !validKeyId(raw.id)) return null
+    return { kind: raw.kind, t: raw.t, id: raw.id }
+  }
+  if (raw.kind === 'session') {
+    if (Object.keys(raw).length !== 3 || typeof raw.anchor !== 'string' || !/^[0-9a-f]{64}$/.test(raw.anchor)) return null
+    return { kind: 'session', anchor: raw.anchor }
+  }
+  return null
+}
+
+function decodeTimedCursor(
+  rawCursor: string | undefined,
+  kind: TimedCursor['kind']
+): TimedCursor | undefined {
+  const decoded = decodeScopedListCursor(rawCursor)
+  if (decoded === null) throw invalidScopedCursor()
+  if (decoded === undefined) return undefined
+  if (decoded.kind !== kind) throw invalidScopedCursor()
+  return decoded
+}
+
+function decodeSessionCursor(rawCursor: string | undefined): string | undefined {
+  const decoded = decodeScopedListCursor(rawCursor)
+  if (decoded === null) throw invalidScopedCursor()
+  if (decoded === undefined) return undefined
+  if (decoded.kind !== 'session') throw invalidScopedCursor()
+  return decoded.anchor
+}
+
+function timedListEntry(item: unknown, field: 'createdAt' | 'updatedAt'): TimedListEntry {
+  if (!isRecord(item) || !validKeyId(item.id) || !validTimestamp(item[field])) {
+    throw new FleetRouterError('handler_failed', `fleet list row ${field} key is malformed`)
+  }
+  return { item, t: item[field], id: item.id }
+}
+
+function compareTimedEntries(left: TimedListEntry, right: TimedListEntry): number {
+  if (left.t !== right.t) return right.t - left.t
+  if (left.id === right.id) return 0
+  return left.id < right.id ? -1 : 1
+}
+
+function afterTimedCursor(entry: TimedListEntry, cursor: TimedCursor): boolean {
+  return entry.t < cursor.t || (entry.t === cursor.t && entry.id > cursor.id)
+}
+
+// Session keys can be up to 512 characters; the cursor stores a fixed-size digest that still pins the exact key in the authorized list.
+function sessionAnchorFor(sessionKey: string): string {
+  return createHash('sha256').update(sessionKey).digest('hex')
+}
+
+function sessionListEntry(item: unknown): SessionListEntry {
+  if (!isRecord(item) || typeof item.sessionKey !== 'string' || item.sessionKey.length === 0 || item.sessionKey.length > 512 || item.sessionKey.includes('\0')) {
+    throw new FleetRouterError('handler_failed', 'fleet list row sessionKey is malformed')
+  }
+  return { item, sessionKey: item.sessionKey, anchor: sessionAnchorFor(item.sessionKey) }
+}
+
+function compareSessionEntries(left: SessionListEntry, right: SessionListEntry): number {
+  if (left.sessionKey === right.sessionKey) return 0
+  return left.sessionKey < right.sessionKey ? -1 : 1
+}
+
+function hostListPage(raw: unknown, key: 'notifications' | 'schedules' | 'sessions'): HostListPage | null {
+  if (!isRecord(raw) || !Array.isArray(raw[key])) return null
+  const nextCursor = raw.nextCursor
+  if (nextCursor !== undefined && nextCursor !== null && typeof nextCursor !== 'string') return null
+  return { items: raw[key] as unknown[], nextCursor: typeof nextCursor === 'string' ? nextCursor : null }
+}
+
+/**
+ * Workspace-scoped list pagination: walk host pages, keep rows the caller workspace may see,
+ * then sort and page only those rows by a stable key. Caller cursors are scoped keys, never
+ * host cursors or offsets, and raw-cursor cycles fail closed.
+ */
+async function collectAuthorizedList(
+  fetchPage: (cursor: string | undefined) => Promise<unknown>,
+  key: 'notifications' | 'schedules' | 'sessions',
+  visible: (item: unknown) => boolean | Promise<boolean>
+): Promise<unknown[]> {
+  const firstRaw = await fetchPage(undefined)
+  const firstPage = hostListPage(firstRaw, key)
+  // A malformed host page cannot be scoped safely; never return its raw payload.
+  if (firstPage === null) throw new FleetRouterError('handler_failed', `fleet list returned no ${key}`)
+  const items: unknown[] = []
+  const seen = new Set<string>()
+  let page = firstPage
+  let cursor: string | undefined
+  for (let pages = 0; ; pages += 1) {
+    if (pages >= SCOPED_LIST_MAX_HOST_PAGES) {
+      throw new FleetRouterError('handler_failed', 'fleet list scan exceeded page limit')
+    }
+    for (const item of page.items) {
+      if (await visible(item)) items.push(item)
+    }
+    if (page.nextCursor === null) return items
+    if (page.nextCursor === cursor || seen.has(page.nextCursor)) {
+      throw new FleetRouterError('handler_failed', 'fleet list cursor did not advance')
+    }
+    seen.add(page.nextCursor)
+    cursor = page.nextCursor
+    const raw = await fetchPage(cursor)
+    const next = hostListPage(raw, key)
+    if (next === null) throw new FleetRouterError('handler_failed', `fleet list returned no ${key}`)
+    page = next
+  }
+}
+
+async function scopedScheduleList(
+  workspace: FleetCallerWorkspace,
+  request: Extract<FleetRequest, { op: 'schedule.list' }>,
+  handle: (request: FleetRequest) => Promise<unknown>
+): Promise<unknown> {
+  const cursor = decodeTimedCursor(request.cursor, 'schedule')
+  const items = await collectAuthorizedList(
+    async (hostCursor) => await handle({
+      op: 'schedule.list',
+      ...(request.state !== undefined ? { state: request.state } : {}),
+      ...(hostCursor !== undefined ? { cursor: hostCursor } : {}),
+      limit: FLEET_SCHEDULE_LIST_MAX_LIMIT
+    }),
+    'schedules',
+    (schedule) => fleetScheduleRowVisible(schedule, workspace)
+  )
+  const entries = items.map((item) => timedListEntry(item, 'updatedAt')).sort(compareTimedEntries)
+  const matching = cursor === undefined ? entries : entries.filter((entry) => afterTimedCursor(entry, cursor))
+  const limit = request.limit ?? FLEET_SCHEDULE_LIST_DEFAULT_LIMIT
+  const pageEntries = matching.slice(0, limit)
+  const last = pageEntries[pageEntries.length - 1]
+  const nextCursor = matching.length > limit && last
+    ? encodeScopedListCursor({ kind: 'schedule', t: last.t, id: last.id })
+    : null
+  return { schedules: pageEntries.map((entry) => entry.item), nextCursor, total: entries.length }
+}
+
+async function scopedNotificationList(
+  workspace: FleetCallerWorkspace,
+  request: Extract<FleetRequest, { op: 'notification.list' }>,
+  handle: (request: FleetRequest) => Promise<unknown>,
+  lookups: Pick<FleetResultFilterContext, 'lookupSession' | 'lookupSchedule'>
+): Promise<unknown> {
+  const cursor = decodeTimedCursor(request.cursor, 'notification')
+  const items = await collectAuthorizedList(
+    async (hostCursor) => await handle({
+      op: 'notification.list',
+      ...(hostCursor !== undefined ? { cursor: hostCursor } : {}),
+      limit: FLEET_NOTIFICATION_LIST_MAX_LIMIT
+    }),
+    'notifications',
+    (notification) => fleetNotificationVisible(notification, workspace, lookups)
+  )
+  const entries = items.map((item) => timedListEntry(item, 'createdAt')).sort(compareTimedEntries)
+  const unread = entries.filter((entry) => isRecord(entry.item) && entry.item.readAt === null).length
+  const matching = entries.filter((entry) => {
+    const item = entry.item
+    if (!isRecord(item)) return false
+    if (request.unreadOnly === true && item.readAt !== null) return false
+    if (request.since !== undefined && entry.t < request.since) return false
+    if (request.before !== undefined && entry.t > request.before) return false
+    return true
+  })
+  const afterCursor = cursor === undefined ? matching : matching.filter((entry) => afterTimedCursor(entry, cursor))
+  const limit = request.limit ?? FLEET_NOTIFICATION_LIST_DEFAULT_LIMIT
+  const pageEntries = afterCursor.slice(0, limit)
+  const last = pageEntries[pageEntries.length - 1]
+  const nextCursor = afterCursor.length > limit && last
+    ? encodeScopedListCursor({ kind: 'notification', t: last.t, id: last.id })
+    : null
+  return { notifications: pageEntries.map((entry) => entry.item), nextCursor, total: matching.length, unread }
+}
+
+function sessionListPage(
+  items: unknown[],
+  request: Extract<FleetRequest, { op: 'session.list' }>,
+  anchor: string | undefined
+): unknown {
+  const entries = items.map(sessionListEntry).sort(compareSessionEntries)
+  let start = 0
+  if (anchor !== undefined) {
+    const index = entries.findIndex((entry) => entry.anchor === anchor)
+    // The session key anchor is gone (archived/removed); do not guess an offset.
+    if (index === -1) throw invalidScopedCursor()
+    start = index + 1
+  }
+  const limit = request.limit ?? FLEET_SESSION_LIST_DEFAULT_LIMIT
+  const pageEntries = entries.slice(start, start + limit)
+  const last = pageEntries[pageEntries.length - 1]
+  const nextCursor = start + pageEntries.length < entries.length && last
+    ? encodeScopedListCursor({ kind: 'session', anchor: last.anchor })
+    : null
+  return { sessions: pageEntries.map((entry) => entry.item), nextCursor, total: entries.length }
+}
+
+async function scopedSessionList(
+  workspace: FleetCallerWorkspace,
+  request: Extract<FleetRequest, { op: 'session.list' }>,
+  handle: (request: FleetRequest) => Promise<unknown>
+): Promise<unknown> {
+  const anchor = decodeSessionCursor(request.cursor)
+  const { cursor: _cursor, limit: _limit, ...base } = request
+  const items = await collectAuthorizedList(
+    async (hostCursor) => await handle({
+      ...base,
+      ...(hostCursor !== undefined ? { cursor: hostCursor } : {}),
+      limit: FLEET_SESSION_LIST_MAX_LIMIT
+    }),
+    'sessions',
+    (session) => fleetSessionRowVisible(session, workspace)
+  )
+  return sessionListPage(items, request, anchor)
+}
+
+/**
+ * MCP callers listing a remote machine: the target already mapped the forwarded workspace,
+ * authorized it against its own path and paginated its scoped rows. Validate every remote
+ * page/row (target machine and mapped path) instead of re-filtering with the caller's root,
+ * and keep the caller's stable session-key pagination while walking old or new peer cursors.
+ */
+async function scopedRemoteSessionList(
+  request: Extract<FleetRequest, { op: 'session.list' }>,
+  targetMachineId: string,
+  handle: (request: FleetRequest) => Promise<unknown>
+): Promise<unknown> {
+  const anchor = decodeSessionCursor(request.cursor)
+  const { cursor: _cursor, limit: _limit, ...base } = request
+  const items = await collectAuthorizedList(
+    async (hostCursor) => validateFleetRemoteSessionListPage(await handle({
+      ...base,
+      ...(hostCursor !== undefined ? { cursor: hostCursor } : {}),
+      limit: FLEET_SESSION_LIST_MAX_LIMIT
+    }), targetMachineId),
+    'sessions',
+    (session) => fleetRemoteSessionRowVisible(session, targetMachineId)
+  )
+  return sessionListPage(items, request, anchor)
+}
+
+function createRequestLookupCache(
+  deps: FleetRouterDeps
+): Pick<FleetResultFilterContext, 'lookupSession' | 'lookupSchedule'> {
+  const sessionLookups = new Map<string, Promise<FleetSessionTarget | null>>()
+  const scheduleLookups = new Map<string, Promise<FleetScheduleTarget | null>>()
+  const lookupSession = deps.lookupSession
+  const lookupSchedule = deps.lookupSchedule
+  const cache: Pick<FleetResultFilterContext, 'lookupSession' | 'lookupSchedule'> = {}
+  if (lookupSession) {
+    cache.lookupSession = (sessionKey) => {
+      let pending = sessionLookups.get(sessionKey)
+      if (!pending) {
+        pending = Promise.resolve().then(() => lookupSession(sessionKey))
+        sessionLookups.set(sessionKey, pending)
+      }
+      return pending
+    }
+  }
+  if (lookupSchedule) {
+    cache.lookupSchedule = (scheduleId) => {
+      let pending = scheduleLookups.get(scheduleId)
+      if (!pending) {
+        pending = Promise.resolve().then(() => lookupSchedule(scheduleId))
+        scheduleLookups.set(scheduleId, pending)
+      }
+      return pending
+    }
+  }
+  return cache
 }
 
 function sessionPeer(deps: FleetRouterDeps, request: FleetRequest): Promise<string | null> {
@@ -544,7 +880,11 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
     })
   }
 
-  async function checkNotificationRead(authority: FleetCallerAuthority, request: FleetRequest): Promise<void> {
+  async function checkNotificationRead(
+    authority: FleetCallerAuthority,
+    request: FleetRequest,
+    lookups: Pick<FleetResultFilterContext, 'lookupSession' | 'lookupSchedule'>
+  ): Promise<void> {
     if (authority.surface !== 'mcp' || request.op !== 'notification.read') return
     const workspace = authority.workspace
     if (!workspace) throw new FleetRouterError('invalid_authority', 'MCP authority requires a workspace')
@@ -554,16 +894,14 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
     for (const id of request.ids) {
       const target = await deps.lookupNotification(id)
       if (target === null) continue
-      const visible = await fleetNotificationTargetVisible(target, workspace, {
-        lookupSession: deps.lookupSession,
-        lookupSchedule: deps.lookupSchedule
-      })
+      const visible = await fleetNotificationTargetVisible(target, workspace, lookups)
       if (!visible) throw new FleetRouterError('workspace_not_allowed', 'notification is outside the caller workspace')
     }
   }
 
   async function dispatchLocal(authority: FleetCallerAuthority, request: FleetRequest): Promise<unknown> {
-    const lookups = await resolveLookups(deps, request)
+    const requestLookups = createRequestLookupCache(deps)
+    const lookups = await resolveLookups(deps, request, undefined, requestLookups)
     const authorization = authorizeFleetRequest(authority, request, {
       pairedMachines: pairedMachineIds(deps),
       session: lookups.session,
@@ -571,15 +909,31 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
     })
     if (!authorization.ok) throw new FleetRouterError(authorization.code, authorization.message)
     const effective = authorization.request
-    await checkNotificationRead(authority, effective)
+    await checkNotificationRead(authority, effective, requestLookups)
     const prefix = opPrefix(effective.op)
+    const workspace = authority.surface === 'mcp' ? authority.workspace : undefined
     let result: unknown
     if (prefix === 'machine') result = await deps.machines.handle(effective, localContext(authority))
-    else if (prefix === 'session') result = await dispatchSession(authority, effective)
-    else result = await deps.scheduler.handle(effective, localContext(authority))
+    else if (prefix === 'session') {
+      if (workspace && effective.op === 'session.list') {
+        const remoteMachineId = effective.machineId !== undefined && effective.machineId !== localId
+          ? effective.machineId
+          : undefined
+        result = remoteMachineId !== undefined
+          ? await scopedRemoteSessionList(effective, remoteMachineId, (next) => dispatchSession(authority, next))
+          : await scopedSessionList(workspace, effective, (next) => dispatchSession(authority, next))
+      } else {
+        result = await dispatchSession(authority, effective)
+      }
+    } else if (workspace && effective.op === 'schedule.list') {
+      result = await scopedScheduleList(workspace, effective, (next) => deps.scheduler.handle(next, localContext(authority)))
+    } else if (workspace && effective.op === 'notification.list') {
+      result = await scopedNotificationList(workspace, effective, (next) => deps.scheduler.handle(next, localContext(authority)), requestLookups)
+    } else {
+      result = await deps.scheduler.handle(effective, localContext(authority))
+    }
     return await filterFleetResultForAuthority(authority, effective, result, {
-      lookupSession: deps.lookupSession,
-      lookupSchedule: deps.lookupSchedule,
+      ...requestLookups,
       pairedMachines: pairedMachineIds(deps)
     })
   }
@@ -710,6 +1064,7 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
         throw new FleetRouterError('forbidden', 'remote peers cannot create or modify schedules; plans sync through sync.*')
       }
     }
+    const requestLookups = createRequestLookupCache(deps)
     if (prefix === 'schedule' && SCHEDULE_PEER_GUARDED.has(request.op)) {
       if (!authority.caps.has(fleetCapabilityForRequest(request))) {
         throw new FleetRouterError('capability_denied', 'forwarded caller lacks the capability for this schedule op')
@@ -718,7 +1073,7 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
       const plan = await verifyScheduleExecution(deps, peer, guarded)
       const lookups = await resolveLookups(deps, request, {
         schedule: { workspaceRefs: workspaceRefsForSchedule(plan.schedule.workspace) }
-      })
+      }, requestLookups)
       const authorization = authorizeFleetRequest(authority, request, {
         pairedMachines: pairedMachineIds(deps),
         session: lookups.session,
@@ -727,25 +1082,34 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
       if (!authorization.ok) throw new FleetRouterError(authorization.code, authorization.message)
       const result = await deps.scheduler.handle(authorization.request, context)
       return await filterFleetResultForAuthority(authority, authorization.request, result, {
-        lookupSession: deps.lookupSession,
-        lookupSchedule: deps.lookupSchedule,
+        ...requestLookups,
         pairedMachines: pairedMachineIds(deps)
       })
     }
-    const lookups = await resolveLookups(deps, request)
+    const lookups = await resolveLookups(deps, request, undefined, requestLookups)
     const authorization = authorizeFleetRequest(authority, request, {
       pairedMachines: pairedMachineIds(deps),
       session: lookups.session,
       schedule: lookups.schedule
     })
     if (!authorization.ok) throw new FleetRouterError(authorization.code, authorization.message)
-    await checkNotificationRead(authority, authorization.request)
+    const effective = authorization.request
+    await checkNotificationRead(authority, effective, requestLookups)
+    const workspace = authority.surface === 'mcp' ? authority.workspace : undefined
     let result: unknown
-    if (prefix === 'session') result = await deps.executor.handle(authorization.request, context)
-    else result = await deps.scheduler.handle(authorization.request, context)
-    return await filterFleetResultForAuthority(authority, authorization.request, result, {
-      lookupSession: deps.lookupSession,
-      lookupSchedule: deps.lookupSchedule,
+    if (prefix === 'session') {
+      result = workspace && effective.op === 'session.list'
+        ? await scopedSessionList(workspace, effective, (next) => deps.executor.handle(next, context))
+        : await deps.executor.handle(effective, context)
+    } else if (workspace && effective.op === 'schedule.list') {
+      result = await scopedScheduleList(workspace, effective, (next) => deps.scheduler.handle(next, context))
+    } else if (workspace && effective.op === 'notification.list') {
+      result = await scopedNotificationList(workspace, effective, (next) => deps.scheduler.handle(next, context), requestLookups)
+    } else {
+      result = await deps.scheduler.handle(effective, context)
+    }
+    return await filterFleetResultForAuthority(authority, effective, result, {
+      ...requestLookups,
       pairedMachines: pairedMachineIds(deps)
     })
   }

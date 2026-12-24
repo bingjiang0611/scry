@@ -159,6 +159,32 @@ describe('fleet store plans', () => {
     reopened.close()
   })
 
+  it('replays a legacy explicit-voter receipt after the group voter snapshot changes', () => {
+    const path = tempDbFile()
+    clock = 10_000
+    const handle = storeAt(path)
+    handle.store.setGroupMember('local', 'mac-b', true, { origin: originA })
+    const created = handle.store.createSchedule({
+      draft: draft(),
+      origin: originA,
+      clientRequestId: 'legacy-receipt',
+      voterIds: ['mac-a', 'mac-b']
+    })
+    expect(handle.store.getScheduleRecord(created.schedule.id)?.permission.voterIds).toEqual(['mac-a', 'mac-b'])
+
+    handle.store.setGroupMember('local', 'mac-b', false, { origin: originA })
+    handle.store.setGroupMember('local', 'mac-c', true, { origin: originA })
+    const replay = handle.store.createSchedule({
+      draft: draft(),
+      origin: originA,
+      clientRequestId: 'legacy-receipt'
+    })
+    expect(replay.replayed).toBe(true)
+    expect(replay.schedule.id).toBe(created.schedule.id)
+    expect(handle.store.getScheduleRecord(created.schedule.id)?.permission.voterIds).toEqual(['mac-a', 'mac-b'])
+    handle.close()
+  })
+
   it('retains immutable voter snapshot and permission ceiling, validates group membership', () => {
     const path = tempDbFile()
     const handle = storeAt(path)
@@ -370,6 +396,8 @@ describe('fleet store runs and occurrences', () => {
       executionRunId: 'exec-1'
     })
     expect(terminal.run).toMatchObject({ status: 'succeeded', endedAt: clock, runId: 'exec-1' })
+    expect(handle.store.getRunByExecutionRunId('exec-1')?.id).toBe(expectedOccurrence)
+    expect(handle.store.getRunByExecutionRunId('exec-missing')).toBeNull()
     expect(() => handle.store.updateRunStatus({ runId: expectedOccurrence, status: 'failed' }))
       .toThrowError(expect.objectContaining({ code: 'terminal_run_immutable' }))
     expect(() => handle.store.updateRunStatus({ runId: expectedOccurrence, status: 'succeeded', error: 'late' }))
@@ -410,6 +438,41 @@ describe('fleet store runs and occurrences', () => {
     expect(reopened.store.getRun(expectedOccurrence)?.status).toBe('succeeded')
     expect(reopened.store.getOccurrence(expectedOccurrence)?.runId).toBe(expectedOccurrence)
     reopened.close()
+  })
+
+  it('looks up an execution run id exactly beyond the first 1000 listed runs', () => {
+    const path = tempDbFile()
+    const handle = storeAt(path)
+    clock = 1_000
+    handle.store.createSchedule({ draft: draft(), origin: originA, id: 'sched-paged' })
+    handle.store.createRun({
+      id: 'run-old',
+      scheduleId: 'sched-paged',
+      trigger: 'manual',
+      scheduledFor: 1,
+      origin: originA
+    })
+    handle.store.updateRunStatus({ runId: 'run-old', status: 'running', executionRunId: 'exec-old' })
+    for (let index = 0; index < 1_000; index++) {
+      handle.store.createRun({
+        id: `run-new-${index}`,
+        scheduleId: 'sched-paged',
+        trigger: 'manual',
+        scheduledFor: 10_000 + index,
+        origin: originA
+      })
+    }
+    const firstPage = handle.store.listRuns({ limit: 100 })
+    expect(firstPage.runs.some((run) => run.id === 'run-old')).toBe(false)
+    let cursor = firstPage.nextCursor
+    for (let page = 0; page < 9 && cursor !== null; page++) {
+      const listed = handle.store.listRuns({ limit: 100, cursor })
+      expect(listed.runs.some((run) => run.id === 'run-old')).toBe(false)
+      cursor = listed.nextCursor
+    }
+    expect(handle.store.getRunByExecutionRunId('exec-old')?.id).toBe('run-old')
+    expect(handle.store.getRunByExecutionRunId('exec-missing')).toBeNull()
+    handle.close()
   })
 })
 

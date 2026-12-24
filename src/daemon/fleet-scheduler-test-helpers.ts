@@ -215,6 +215,12 @@ export function createFakeStore(
       const run = state.runs.get(runId)
       return run ? clone(run) : null
     },
+    getRunByExecutionRunId(executionRunId) {
+      const matches = [...state.runs.values()]
+        .filter((run) => run.runId === executionRunId)
+        .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+      return matches[0] ? clone(matches[0]) : null
+    },
     updateRunStatus(input: FleetSchedulerRunStatusUpdate) {
       state.updates.push(clone(input))
       const run = state.runs.get(input.runId)

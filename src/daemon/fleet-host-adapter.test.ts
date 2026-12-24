@@ -349,7 +349,7 @@ describe('fleet host adapter', () => {
     expect(databaseList[0]?.file).toBe(dbFile)
     expect(dbFile).not.toContain('orch')
     // Voters are the approved stable pairing set: local + paired (even offline), never pending/unpaired.
-    expect(adapter.deps.voterIds).toEqual([LOCAL_ID, PEER_ID])
+    expect(adapter.deps.voterIds()).toEqual([LOCAL_ID, PEER_ID])
     expect(adapter.deps.trustPeer?.(PEER_ID)).toEqual({ id: PEER_ID, label: 'Paired Mac (offline)' })
     expect(adapter.deps.trustPeer?.('mac-pending-online')).toBeNull()
     expect(adapter.deps.trustPeer?.('mac-unpaired-online')).toBeNull()
@@ -405,6 +405,80 @@ describe('fleet host adapter', () => {
     await adapter.dispose()
     expect(host.transport.closeCalls).toBe(1)
     expect(() => adapter.db.prepare('SELECT 1')).toThrow()
+  })
+
+  it('refreshes approved voters for new schedules and group sync when pairing changes at runtime', async () => {
+    const host = prepareHost()
+    const adapter = adapterFor(host)
+    const draft = (name: string) => ({
+      name,
+      prompt: 'voter snapshot check',
+      trigger: { kind: 'once', at: NOW + 60_000 },
+      workspace: { kind: 'machine_paths', paths: { [LOCAL_ID]: host.repoDir } },
+      placement: { mode: 'prefer', machineIds: [LOCAL_ID] },
+      strict: true,
+      models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+      notification: { policy: 'never', channels: [] },
+      overlap: 'skip',
+      dependsOn: []
+    })
+    const storedVoters = (scheduleId: string): string[] => {
+      const row = adapter.db.prepare('SELECT voter_ids_json FROM fleet_schedule WHERE id = ?').get(scheduleId) as
+        | { voter_ids_json: string }
+        | undefined
+      return row ? JSON.parse(row.voter_ids_json) as string[] : []
+    }
+    const members = (): { machine_id: string; authorized: number }[] =>
+      adapter.db.prepare('SELECT machine_id, authorized FROM fleet_group_member WHERE group_id = ? ORDER BY machine_id')
+        .all('local') as { machine_id: string; authorized: number }[]
+
+    const first = await adapter.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'voters-before',
+      draft: draft('before pairing change')
+    } as never) as { schedule: { id: string } }
+    expect(storedVoters(first.schedule.id)).toEqual([LOCAL_ID, PEER_ID])
+
+    // Runtime pairing change: forget the old peer and approve a new offline peer.
+    host.transport.peerStatuses.splice(0, host.transport.peerStatuses.length,
+      { id: PEER_ID, label: 'Forgotten Mac', online: true, state: 'unpaired' },
+      { id: 'mac-new-paired-offline', label: 'New Paired Mac', online: false, state: 'paired' },
+      { id: 'mac-pending-online', label: 'Pending Mac', online: true, state: 'pending' }
+    )
+    expect(adapter.deps.voterIds()).toEqual([LOCAL_ID, 'mac-new-paired-offline'])
+    expect(adapter.deps.trustPeer?.(PEER_ID)).toBeNull()
+    expect(adapter.deps.trustPeer?.('mac-new-paired-offline')).toEqual({
+      id: 'mac-new-paired-offline',
+      label: 'New Paired Mac'
+    })
+    expect(adapter.deps.trustPeer?.('mac-pending-online')).toBeNull()
+    await expect(host.transport.handler?.(PEER_ID, {})).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'peer_unauthorized' }
+    })
+
+    await adapter.runtime.sync()
+    expect(members().find((member) => member.machine_id === 'mac-new-paired-offline')?.authorized).toBe(1)
+    expect(members().find((member) => member.machine_id === PEER_ID)?.authorized).toBe(0)
+    expect(members().find((member) => member.machine_id === 'mac-pending-online')).toBeUndefined()
+
+    // Retrying the same clientRequestId after membership changes replays the original receipt.
+    const replayed = await adapter.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'voters-before',
+      draft: draft('before pairing change')
+    } as never) as { schedule: { id: string } }
+    expect(replayed.schedule.id).toBe(first.schedule.id)
+    expect(storedVoters(first.schedule.id)).toEqual([LOCAL_ID, PEER_ID])
+
+    const second = await adapter.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'voters-after',
+      draft: draft('after pairing change')
+    } as never) as { schedule: { id: string } }
+    expect(storedVoters(second.schedule.id)).toEqual([LOCAL_ID, 'mac-new-paired-offline'])
+    // Existing plans keep their fixed occurrence snapshot; forgetting a voter never lowers quorum.
+    expect(storedVoters(first.schedule.id)).toEqual([LOCAL_ID, PEER_ID])
   })
 
   it('resolves desktop, iPhone, and MCP authority per request from verified endpoint and live run identity', async () => {
@@ -607,7 +681,7 @@ describe('fleet host adapter', () => {
     const adapter = adapterFor(injected)
     expect(factoryDeps?.db).toBe(adapter.db)
     expect(factoryDeps?.localId).toBe(LOCAL_ID)
-    expect(factoryDeps?.voterIds).toEqual([LOCAL_ID, PEER_ID])
+    expect(factoryDeps?.voterIds()).toEqual([LOCAL_ID, PEER_ID])
     expect(factoryDeps?.trustPeer?.(PEER_ID)).toEqual({ id: PEER_ID, label: 'Paired Mac (offline)' })
     await adapter.start()
     expect(starts).toBe(1)

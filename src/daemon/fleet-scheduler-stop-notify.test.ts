@@ -180,6 +180,119 @@ describe('fleet scheduler stop', () => {
     expect(stopped[0].stopReason).toBe('schedule_deleted')
     expect(h.stopCalls).toHaveLength(0)
   })
+
+  it('keeps the run and queued successor active when launch.stop only accepts the request', async () => {
+    const schedule = quietSchedule({ notification: { policy: 'always', channels: ['center'] } })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [
+        makeRun({
+          id: 'run-running',
+          scheduleId: schedule.id,
+          status: 'running',
+          scheduledFor: NOW,
+          machineId: 'mac1',
+          sessionKey: 'sess-1',
+          runId: 'exec-1',
+          startedAt: NOW
+        }),
+        makeRun({
+          id: 'run-queued',
+          scheduleId: schedule.id,
+          status: 'pending',
+          scheduledFor: NOW + 1_000,
+          queuedFromRunId: 'run-running'
+        })
+      ],
+      recheckIntervalMs: 3_600_000,
+      stop: () => ({ status: 'accepted', reason: 'stop_requested', sessionKey: 'sess-1', executionRunId: 'exec-1' })
+    })
+
+    const result = await h.core.stopRun({ runId: 'run-running', reason: 'cancel please' })
+    expect(result.status).toBe('running')
+    expect(result.stopReason).toBe('user')
+    expect(result.endedAt).toBeNull()
+    expect(notifications(h)).toHaveLength(0)
+    expect(h.delivered).toHaveLength(0)
+    expect(h.state.runs.get('run-queued')?.status).toBe('pending')
+    expect(h.startCalls).toHaveLength(0)
+
+    h.setRecheck(() => ({ status: 'running' }))
+    await h.core.recheck()
+    expect(h.state.runs.get('run-running')?.status).toBe('running')
+    expect(h.state.runs.get('run-running')?.stopReason).toBe('user')
+    expect(h.state.runs.get('run-queued')?.status).toBe('pending')
+    expect(notifications(h)).toHaveLength(0)
+    expect(h.startCalls).toHaveLength(0)
+
+    h.advance(500)
+    h.setRecheck(() => ({ status: 'stopped', endedAt: NOW + 500 }))
+    await h.core.recheck()
+    expect(h.state.runs.get('run-running')).toMatchObject({ status: 'stopped', endedAt: NOW + 500, stopReason: 'user' })
+    expect(notifications(h)).toHaveLength(1)
+    expect(notifications(h)[0]?.severity).toBe('warning')
+    expect(h.state.runs.get('run-queued')?.status).toBe('running')
+    expect(h.startCalls).toHaveLength(1)
+  })
+
+  it('retains the accepted stop reason across a restart when recheck observes stopped', async () => {
+    const schedule = quietSchedule()
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({
+        id: 'run-1',
+        scheduleId: schedule.id,
+        status: 'running',
+        machineId: 'mac1',
+        sessionKey: 'sess-1',
+        runId: 'exec-1',
+        startedAt: NOW
+      })],
+      recheckIntervalMs: 3_600_000,
+      stop: () => ({ status: 'accepted', reason: 'stop_requested', sessionKey: 'sess-1', executionRunId: 'exec-1' })
+    })
+    await h.core.stopRun({ runId: 'run-1', reason: 'cancel please' })
+    expect(h.state.runs.get('run-1')).toMatchObject({ status: 'running', stopReason: 'user', endedAt: null })
+
+    h.advance(100)
+    h.setRecheck(() => ({ status: 'stopped', endedAt: NOW + 100 }))
+    const restarted = createFleetSchedulerCore(h.deps)
+    await restarted.recover()
+    expect(h.state.runs.get('run-1')).toMatchObject({
+      status: 'stopped',
+      stopReason: 'user',
+      endedAt: NOW + 100
+    })
+  })
+
+  it.each(['succeeded', 'failed'] as const)('does not keep an accepted stop reason when recheck resolves %s', async (status) => {
+    const schedule = quietSchedule()
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({
+        id: 'run-1',
+        scheduleId: schedule.id,
+        status: 'running',
+        machineId: 'mac1',
+        sessionKey: 'sess-1',
+        runId: 'exec-1',
+        startedAt: NOW
+      })],
+      recheckIntervalMs: 3_600_000,
+      stop: () => ({ status: 'accepted', reason: 'stop_requested', sessionKey: 'sess-1', executionRunId: 'exec-1' })
+    })
+    await h.core.stopRun({ runId: 'run-1', reason: 'cancel please' })
+    expect(h.state.runs.get('run-1')?.stopReason).toBe('user')
+
+    h.advance(200)
+    h.setRecheck(() => ({ status, endedAt: NOW + 200, ...(status === 'failed' ? { reason: 'execution_failed' } : {}) }))
+    const restarted = createFleetSchedulerCore(h.deps)
+    await restarted.recover()
+    expect(h.state.runs.get('run-1')).toMatchObject({ status, stopReason: null })
+  })
 })
 
 describe('fleet scheduler notifications', () => {
@@ -605,6 +718,45 @@ describe('fleet scheduler notifications', () => {
       schedules: [dueSchedule({ notification: { policy: 'always', channels: ['center'] } })]
     })
     expect(await h.core.notifyFromRun('missing', { body: 'x' })).toBeNull()
+  })
+
+  it('finds an old execution by exact id beyond the first 1000 listed runs', async () => {
+    const schedule = quietSchedule({ notification: { policy: 'agent', channels: ['desktop'] } })
+    const target = makeRun({
+      id: 'run-old',
+      scheduleId: schedule.id,
+      status: 'succeeded',
+      scheduledFor: NOW,
+      sessionKey: 'sess-old',
+      runId: 'exec-old'
+    })
+    const newer = Array.from({ length: 1_000 }, (_, index) =>
+      makeRun({
+        id: `run-new-${index}`,
+        scheduleId: schedule.id,
+        status: 'succeeded',
+        scheduledFor: NOW + 1_000 + index,
+        createdAt: NOW + index
+      })
+    )
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [target, ...newer],
+      recheckIntervalMs: 3_600_000
+    })
+
+    const notification = await h.core.notifyFromRun('exec-old', { body: 'old execution finished' })
+    expect(notification).toMatchObject({
+      kind: 'agent',
+      runId: 'run-old',
+      scheduleId: schedule.id,
+      sessionKey: 'sess-old',
+      body: 'old execution finished'
+    })
+    expect(notifications(h)).toHaveLength(1)
+    expect(h.delivered).toHaveLength(1)
+    expect(await h.core.notifyFromRun('exec-missing', { body: 'x' })).toBeNull()
   })
 })
 

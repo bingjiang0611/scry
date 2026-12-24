@@ -156,6 +156,38 @@ final class FleetLocalStateTests: XCTestCase {
       current: 5, newlyRead: 1, unreadOnly: true, hasUnknownIDs: true))
   }
 
+  func testScheduleWritePlanReloadsIdleFailedInFlightAndFilterChangedLists() {
+    let idle = FleetScheduleMutationPlan.make(listState: .idle, loadedFilterMatches: true,
+                                              created: false, existedInPage: true, matchesFilter: true)
+    XCTAssertEqual(idle.change, .reload)
+    let loading = FleetScheduleMutationPlan.make(listState: .loading, loadedFilterMatches: true,
+                                                 created: true, existedInPage: false, matchesFilter: true)
+    XCTAssertEqual(loading.change, .reload)
+    let failed = FleetScheduleMutationPlan.make(listState: .failed, loadedFilterMatches: true,
+                                                created: false, existedInPage: true, matchesFilter: true)
+    XCTAssertEqual(failed.change, .reload)
+    let unsupported = FleetScheduleMutationPlan.make(listState: .unsupported, loadedFilterMatches: true,
+                                                     created: false, existedInPage: true, matchesFilter: true)
+    XCTAssertEqual(unsupported.change, .ignore)
+    let changedFilter = FleetScheduleMutationPlan.make(listState: .loaded, loadedFilterMatches: false,
+                                                       created: false, existedInPage: true, matchesFilter: true)
+    XCTAssertEqual(changedFilter.change, .reload)
+    XCTAssertEqual(changedFilter.totalDelta, 0)
+    let loaded = FleetScheduleMutationPlan.make(listState: .loaded, loadedFilterMatches: true,
+                                                created: true, existedInPage: false, matchesFilter: true)
+    XCTAssertEqual(loaded.change, .insert)
+    XCTAssertEqual(loaded.totalDelta, 1)
+  }
+
+  func testScheduleRemovalReloadReflectsListStateAndFilterMatch() {
+    XCTAssertTrue(FleetScheduleMutationPlan.removalNeedsReload(listState: .idle, loadedFilterMatches: true))
+    XCTAssertTrue(FleetScheduleMutationPlan.removalNeedsReload(listState: .loading, loadedFilterMatches: true))
+    XCTAssertTrue(FleetScheduleMutationPlan.removalNeedsReload(listState: .failed, loadedFilterMatches: true))
+    XCTAssertTrue(FleetScheduleMutationPlan.removalNeedsReload(listState: .loaded, loadedFilterMatches: false))
+    XCTAssertFalse(FleetScheduleMutationPlan.removalNeedsReload(listState: .loaded, loadedFilterMatches: true))
+    XCTAssertFalse(FleetScheduleMutationPlan.removalNeedsReload(listState: .unsupported, loadedFilterMatches: true))
+  }
+
   func testOlderSessionPagesRetainOnlyForContiguousBaseExtension() {
     let older = [FleetSessionPageAnchor(itemId: "s:10", seq: 10), FleetSessionPageAnchor(itemId: "s:20", seq: 20)]
     let previousBase = [FleetSessionPageAnchor(itemId: "s:30", seq: 30), FleetSessionPageAnchor(itemId: "s:40", seq: 40)]

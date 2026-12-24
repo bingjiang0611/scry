@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
+import { recordTerminalWithSink } from '../host-runtime/orchestration/authority-commands'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
@@ -25,6 +26,7 @@ import { workspaceKeyForCwd } from './workspace-key'
 const A = 'a'.repeat(64)
 const B = 'b'.repeat(64)
 const C = 'c'.repeat(64)
+const D = 'd'.repeat(64)
 
 interface Endpoint {
   id: string
@@ -163,8 +165,12 @@ function makeInstance(
   network: TestNetwork,
   id: string,
   clock: Clock,
-  voterIds: readonly string[] = [A, B, C],
-  options?: { resolveRepository?: (repository: string) => Promise<string> }
+  voterIds: readonly string[] | (() => readonly string[]) = [A, B, C],
+  options?: {
+    resolveRepository?: (repository: string) => Promise<string>
+    onError?: (error: unknown, context: string) => void
+    sync?: { intervalMs?: number }
+  }
 ): Instance {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `scry-fleet-runtime-${id.slice(0, 2)}-`)))
   tempRoots.push(root)
@@ -214,7 +220,7 @@ function makeInstance(
     db,
     transport: network.transportFor(id),
     clock: () => clock.now,
-    voterIds,
+    voterIds: typeof voterIds === 'function' ? voterIds : () => voterIds,
     localProbes: { observe: async () => observationFor(workspace) },
     execution: {
       sink,
@@ -233,7 +239,8 @@ function makeInstance(
     deliverNotification: (notification) => {
       notifications.push(notification)
     },
-    onError: () => undefined
+    onError: options?.onError ?? (() => undefined),
+    ...(options?.sync !== undefined ? { sync: options.sync } : {})
   })
   const instance: Instance = {
     id,
@@ -269,6 +276,15 @@ function seedSession(instance: Instance, sessionKey: string, cwd: string, title:
 function rpcEnvelope(id: string, op: string, payload: unknown): Record<string, unknown> {
   return { kind: 'fleet.rpc', version: 1, id, op, payload }
 }
+async function waitForCondition(predicate: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('timed out waiting for condition')
+}
+
 
 describe('fleet runtime composition', () => {
   it('schedules through the public port, elects an issuer, runs on another machine, and exposes schedule-scoped session views', async () => {
@@ -350,6 +366,13 @@ describe('fleet runtime composition', () => {
       limit: 5
     } as never) as { session: { sessionKey: string; machineId: string | null } }
     expect(iphoneRead.session).toMatchObject({ sessionKey: run.sessionKey, machineId: B })
+    const iphoneResolved = await a.runtime.iphonePort({ deviceId: 'iphone-device-1' }).request({
+      op: 'session.read',
+      sessionKey: run.sessionKey,
+      limit: 5
+    } as never) as { session: { sessionKey: string; machineId: string | null }; items: unknown[] }
+    expect(iphoneResolved.session).toMatchObject({ sessionKey: run.sessionKey, machineId: B })
+    expect(Array.isArray(iphoneResolved.items)).toBe(true)
 
     const readResolved = await a.runtime.desktopPort.request({
       op: 'session.read',
@@ -401,22 +424,23 @@ describe('fleet runtime composition', () => {
     }
     expect(rechecked.runs[0]?.status).toBe('running')
 
-    const stopped = await a.runtime.desktopPort.request({
+    const stopRequested = await a.runtime.desktopPort.request({
       op: 'schedule.stop',
       scheduleId: schedule.id,
       runId: run.id,
       reason: 'test stop',
       clientRequestId: 'stop-1'
     } as never) as { run: ScheduleRun }
-    expect(stopped.run.status).toBe('stopped')
+    expect(stopRequested.run.status).toBe('running')
+    expect(stopRequested.run.stopReason).toBe('user')
     expect(b.sink.getRun(run.runId!)?.stopState).toBe('requested')
     await a.runtime.sync()
-    const stoppedOnB = await b.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: schedule.id } as never) as {
+    const pendingStopOnB = await b.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: schedule.id } as never) as {
       runs: ScheduleRun[]
     }
-    expect(stoppedOnB.runs[0]?.status).toBe('stopped')
+    expect(pendingStopOnB.runs[0]?.status).toBe('running')
 
-    const sessionKey = stopped.run.sessionKey ?? run.sessionKey!
+    const sessionKey = stopRequested.run.sessionKey ?? run.sessionKey!
     const listOnB = async () => {
       const page = await b.runtime.desktopPort.request({ op: 'session.list', limit: 10 } as never) as {
         sessions: { sessionKey: string }[]
@@ -620,7 +644,82 @@ describe('fleet runtime composition', () => {
     await expect(inboundB(D, rpcEnvelope('r11', 'runtime.launch.recheck', { version: 1, runId, scheduleId })))
       .resolves.toMatchObject({ ok: false, error: { code: 'issuer_not_authorized' } })
     const stopped = await inboundB(A, rpcEnvelope('r12', 'runtime.launch.stop', { version: 1, runId, scheduleId, reason: 'user stop' }))
-    expect(stopped).toMatchObject({ ok: true, result: { status: 'stopped' } })
+    expect(stopped).toMatchObject({ ok: true, result: { status: 'accepted' } })
+  })
+
+  it('keeps a schedule run active after an accepted stop until recheck observes the terminal execution', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const dueAt = clock.now + 10_000
+    const network = makeNetwork([A])
+    const a = makeInstance(network, A, clock)
+    const draft = {
+      name: 'stop-accepted',
+      prompt: 'stop after acceptance',
+      trigger: { kind: 'once', at: dueAt },
+      workspace: { kind: 'machine_paths', paths: { [A]: a.workspace } },
+      placement: { mode: 'fixed', machineIds: [A] },
+      strict: false,
+      models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+      notification: { policy: 'always', channels: ['desktop'] },
+      overlap: 'skip',
+      dependsOn: []
+    }
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'stop-accepted-create',
+      draft
+    } as never) as { schedule: { id: string } }
+    clock.now = dueAt + 500
+    await a.runtime.tick()
+    const history = async () =>
+      (await a.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: created.schedule.id } as never) as {
+        runs: ScheduleRun[]
+      }).runs
+    const run = (await history())[0]!
+    expect(run.status).toBe('running')
+    expect(run.runId).toBeTruthy()
+    const dispatchPayload = { runId: run.runId!, step: 'admitted_and_dispatched' as const, evidence: ['test:dispatch'] }
+    expect(a.sink.execute({
+      type: 'run.effect_result',
+      commandId: `effect:test-dispatch:${run.runId}`,
+      actor: `effect:p4-${run.runId}`,
+      scope: 'system',
+      at: clock.now,
+      payload: dispatchPayload,
+      payloadSha256: sha256Hex(canonicalJson(dispatchPayload))
+    }).kind).toBe('accepted')
+    expect(a.sink.getRun(run.runId!)?.lifecycle).toBe('dispatched')
+
+    const stopReply = await a.runtime.desktopPort.request({
+      op: 'schedule.stop',
+      scheduleId: created.schedule.id,
+      runId: run.id,
+      reason: 'user asked to stop',
+      clientRequestId: 'stop-accepted-1'
+    } as never) as { run: ScheduleRun }
+    expect(stopReply.run.status).toBe('running')
+    expect(stopReply.run.stopReason).toBe('user')
+    expect(a.sink.getRun(run.runId!)?.stopState).toBe('requested')
+    expect(a.notifications).toHaveLength(0)
+
+    clock.now += 6_000
+    await a.runtime.tick()
+    expect((await history())[0]?.status).toBe('running')
+    expect(a.notifications).toHaveLength(0)
+
+    recordTerminalWithSink(a.sink, () => clock.now, {
+      runId: run.runId!,
+      step: 'interrupted',
+      reason: 'stop_requested',
+      evidence: ['provider:test']
+    })
+    expect(a.sink.getRun(run.runId!)?.lifecycle).toBe('interrupted')
+    clock.now += 6_000
+    await a.runtime.tick()
+    expect((await history())[0]?.status).toBe('stopped')
+    expect(a.notifications).toHaveLength(1)
+    expect(a.notifications[0]).toMatchObject({ kind: 'schedule_run', severity: 'warning', runId: run.id })
+    expect(a.notifications[0]?.body).toContain('status=stopped')
   })
 
   it('elects a strict three-voter issuer and runs on another machine without the target winning the claim', async () => {
@@ -674,6 +773,364 @@ describe('fleet runtime composition', () => {
       scheduleId: created.schedule.id
     } as never) as { runs: ScheduleRun[] }
     expect(historyB.runs.map((item) => item.id)).toEqual([run.id])
+  })
+
+  it('blocks a new synced plan whose voter snapshot contains an unauthorized voter', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const dueAt = clock.now + 10_000
+    const network = makeNetwork([A, B])
+    const a = makeInstance(network, A, clock, [A, B, C])
+    const b = makeInstance(network, B, clock, [A, B])
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'untrusted-sync',
+      draft: {
+        name: 'untrusted-sync',
+        prompt: 'untrusted plan voters',
+        trigger: { kind: 'once', at: dueAt },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+        placement: { mode: 'prefer', machineIds: [B] },
+        strict: true,
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    } as never) as { schedule: { id: string } }
+    await a.runtime.sync()
+    await b.runtime.sync()
+    const listed = await b.runtime.desktopPort.request({ op: 'schedule.list', limit: 10 } as never) as {
+      schedules: { id: string }[]
+    }
+    expect(listed.schedules.map((schedule) => schedule.id)).not.toContain(created.schedule.id)
+  })
+
+  it('accepts an authorized voter snapshot subset after the receiver gains a new voter', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const dueAt = clock.now + 10_000
+    const network = makeNetwork([A, B, C])
+    let votersOnB: readonly string[] = [A, B]
+    const a = makeInstance(network, A, clock, [A, B])
+    const b = makeInstance(network, B, clock, () => votersOnB)
+    const c = makeInstance(network, C, clock, [A, B, C])
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'trusted-sync-subset',
+      draft: {
+        name: 'trusted-sync-subset',
+        prompt: 'authorized subset voters',
+        trigger: { kind: 'once', at: dueAt },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace, [C]: c.workspace } },
+        placement: { mode: 'fixed', machineIds: [B] },
+        strict: true,
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    } as never) as { schedule: { id: string } }
+
+    // B gains C before the fixed A,B snapshot is first synced; it remains an authorized subset.
+    votersOnB = [A, B, C]
+    await a.runtime.sync()
+    await b.runtime.sync()
+    await c.runtime.sync()
+    for (const receiver of [b]) {
+      const listed = await receiver.runtime.desktopPort.request({ op: 'schedule.list', limit: 10 } as never) as {
+        schedules: { id: string }[]
+      }
+      expect(listed.schedules.map((schedule) => schedule.id)).toContain(created.schedule.id)
+    }
+    const storedVoters = (instance: Instance, scheduleId: string): string[] => {
+      const row = instance.db.prepare('SELECT voter_ids_json FROM fleet_schedule WHERE id = ?').get(scheduleId) as
+        | { voter_ids_json: string }
+        | undefined
+      return row ? JSON.parse(row.voter_ids_json) as string[] : []
+    }
+    const planVoters = (instance: Instance, occurrenceId: string): string[] | null => {
+      const row = instance.db.prepare('SELECT voter_ids FROM fleet_claim_plan WHERE occurrence_id = ?').get(occurrenceId) as
+        | { voter_ids: string }
+        | undefined
+      return row ? JSON.parse(row.voter_ids) as string[] : null
+    }
+    const occurrenceId = fleetOccurrenceId(created.schedule.id, dueAt)
+    expect(storedVoters(b, created.schedule.id)).toEqual([A, B])
+    expect(planVoters(b, occurrenceId)).toEqual([A, B])
+    // C is an authorized group member but not in the plan snapshot, so it does not join quorum.
+    expect(storedVoters(c, created.schedule.id)).toEqual([A, B])
+    expect(planVoters(c, occurrenceId)).toEqual([A, B])
+  })
+
+  it('snapshots voters per occurrence while new schedules use the live approved pairing set', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const dueAt = clock.now + 10_000
+    const dueAtNew = clock.now + 20_000
+    const network = makeNetwork([A, B, C])
+    let votersOnB: readonly string[] = [A, B, C]
+    const a = makeInstance(network, A, clock, [A, B, C])
+    const b = makeInstance(network, B, clock, () => votersOnB)
+    const c = makeInstance(network, C, clock, [A, B, C])
+    const draft = (name: string, at: number) => ({
+      name,
+      prompt: 'voter snapshot checks',
+      trigger: { kind: 'once', at },
+      workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace, [C]: c.workspace } },
+      placement: { mode: 'fixed', machineIds: [B] },
+      strict: true,
+      models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+      notification: { policy: 'never', channels: [] },
+      overlap: 'skip',
+      dependsOn: []
+    })
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'snapshot-first',
+      draft: draft('snapshot-first', dueAt)
+    } as never) as { schedule: { id: string } }
+    await a.runtime.sync()
+    await b.runtime.sync()
+    const firstOccurrence = fleetOccurrenceId(created.schedule.id, dueAt)
+    const planVoters = (instance: Instance, occurrenceId: string): string[] | null => {
+      const row = instance.db.prepare('SELECT voter_ids FROM fleet_claim_plan WHERE occurrence_id = ?').get(occurrenceId) as
+        | { voter_ids: string }
+        | undefined
+      return row ? JSON.parse(row.voter_ids) as string[] : null
+    }
+    const storedVoters = (instance: Instance, scheduleId: string): string[] => {
+      const row = instance.db.prepare('SELECT voter_ids_json FROM fleet_schedule WHERE id = ?').get(scheduleId) as
+        | { voter_ids_json: string }
+        | undefined
+      return row ? JSON.parse(row.voter_ids_json) as string[] : []
+    }
+    expect(planVoters(b, firstOccurrence)).toEqual([A, B, C])
+
+    // The approved pairing set shrinks on B; its existing occurrence keeps the fixed snapshot.
+    votersOnB = [A, B]
+    await b.runtime.sync()
+    expect(planVoters(b, firstOccurrence)).toEqual([A, B, C])
+
+    const next = await b.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'snapshot-next',
+      draft: draft('snapshot-next', dueAtNew)
+    } as never) as { schedule: { id: string } }
+    expect(storedVoters(b, next.schedule.id)).toEqual([A, B])
+    await b.runtime.sync()
+    expect(planVoters(b, fleetOccurrenceId(next.schedule.id, dueAtNew))).toEqual([A, B])
+
+    // The existing occurrence still runs with its original three-voter majority snapshot.
+    network.setOnline(C, false)
+    clock.now = dueAt + 500
+    await a.runtime.tick()
+    const history = await a.runtime.desktopPort.request({
+      op: 'schedule.history',
+      scheduleId: created.schedule.id
+    } as never) as { runs: ScheduleRun[] }
+    expect(history.runs).toHaveLength(1)
+    const run = history.runs[0]!
+    expect(run.status).toBe('running')
+    expect(run.machineId).toBe(B)
+    expect(b.sink.getSession(run.sessionKey!)).toBeDefined()
+    expect(planVoters(b, firstOccurrence)).toEqual([A, B, C])
+  })
+
+  it('aborts the first outbound sync when approved voter refresh fails and resumes after recovery', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A, B])
+    let failVoters = false
+    const errors: Array<{ error: unknown; context: string }> = []
+    const a = makeInstance(network, A, clock, () => {
+      if (failVoters) throw new Error('voter_source_unavailable')
+      return [A, B]
+    }, { onError: (error, context) => { errors.push({ error, context }) } })
+    const b = makeInstance(network, B, clock)
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'voter-fail-outbound',
+      draft: {
+        name: 'voter-fail-outbound',
+        prompt: 'outbound voter refresh failure',
+        trigger: { kind: 'once', at: clock.now + 10_000 },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+        placement: { mode: 'prefer', machineIds: [B] },
+        strict: true,
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    } as never) as { schedule: { id: string } }
+    const scheduleIdsOnB = async (): Promise<string[]> => {
+      const listed = await b.runtime.desktopPort.request({ op: 'schedule.list', limit: 10 } as never) as {
+        schedules: { id: string }[]
+      }
+      return listed.schedules.map((schedule) => schedule.id)
+    }
+    expect(await scheduleIdsOnB()).not.toContain(created.schedule.id)
+    failVoters = true
+    await expect(a.runtime.sync()).rejects.toThrow('voter_source_unavailable')
+    expect(errors.some((entry) => entry.context === 'voters.refresh')).toBe(true)
+    expect(await scheduleIdsOnB()).not.toContain(created.schedule.id)
+
+    failVoters = false
+    const recovered = await a.runtime.sync()
+    expect(recovered.peers).toContainEqual(expect.objectContaining({ peerId: B, status: 'synced' }))
+    expect(await scheduleIdsOnB()).toContain(created.schedule.id)
+  })
+
+  it('rejects the first inbound sync when approved voter refresh fails and resumes after recovery', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A, B])
+    let failVoters = false
+    const errors: Array<{ error: unknown; context: string }> = []
+    const a = makeInstance(network, A, clock, () => {
+      if (failVoters) throw new Error('voter_source_unavailable')
+      return [A, B]
+    }, { onError: (error, context) => { errors.push({ error, context }) } })
+    const b = makeInstance(network, B, clock)
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'voter-fail-inbound',
+      draft: {
+        name: 'voter-fail-inbound',
+        prompt: 'inbound voter refresh failure',
+        trigger: { kind: 'once', at: clock.now + 10_000 },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+        placement: { mode: 'prefer', machineIds: [B] },
+        strict: true,
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    } as never) as { schedule: { id: string } }
+    failVoters = true
+    const failed = await network.inbound(A)(B, rpcEnvelope('sync-fail-in', 'sync.pull', {
+      op: 'sync.pull',
+      version: 1,
+      cursor: 0
+    }))
+    expect(failed).toMatchObject({
+      ok: false,
+      error: { code: 'handler_failed', message: 'voter_source_unavailable' }
+    })
+    expect(errors.some((entry) => entry.context === 'voters.refresh')).toBe(true)
+
+    failVoters = false
+    const recovered = await b.runtime.sync()
+    expect(recovered.peers).toContainEqual(expect.objectContaining({ peerId: A, status: 'synced' }))
+    const listedOnB = await b.runtime.desktopPort.request({ op: 'schedule.list', limit: 10 } as never) as {
+      schedules: { id: string }[]
+    }
+    expect(listedOnB.schedules.map((schedule) => schedule.id)).toContain(created.schedule.id)
+  })
+
+  it('keeps timer sync failures contained and resumes after voter refresh recovers', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A, B])
+    let failVoters = false
+    const errors: Array<{ error: unknown; context: string }> = []
+    const a = makeInstance(network, A, clock, () => {
+      if (failVoters) throw new Error('voter_source_unavailable')
+      return [A, B]
+    }, {
+      onError: (error, context) => { errors.push({ error, context }) },
+      sync: { intervalMs: 10 }
+    })
+    const b = makeInstance(network, B, clock)
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'voter-fail-timer',
+      draft: {
+        name: 'voter-fail-timer',
+        prompt: 'timer voter refresh failure',
+        trigger: { kind: 'once', at: clock.now + 10_000 },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+        placement: { mode: 'prefer', machineIds: [B] },
+        strict: true,
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    } as never) as { schedule: { id: string } }
+    const scheduleIdsOnB = async (): Promise<string[]> => {
+      const listed = await b.runtime.desktopPort.request({ op: 'schedule.list', limit: 10 } as never) as {
+        schedules: { id: string }[]
+      }
+      return listed.schedules.map((schedule) => schedule.id)
+    }
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    failVoters = true
+    try {
+      await a.runtime.start()
+      // start() reports one sync failure; the timer must report at least one more without crashing.
+      await waitForCondition(() => errors.filter((entry) => entry.context === 'sync').length >= 2)
+      expect(errors.some((entry) => entry.context === 'voters.refresh')).toBe(true)
+
+      failVoters = false
+      await waitForCondition(async () => (await scheduleIdsOnB()).includes(created.schedule.id))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+      await a.runtime.stop()
+    }
+  })
+
+  it('does not lower strict quorum when the approved pairing set shrinks after the occurrence plan is stored', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const dueAt = clock.now + 10_000
+    const network = makeNetwork([A, B, C, D])
+    const initial = [A, B, C, D]
+    let votersOnA: readonly string[] = initial
+    const a = makeInstance(network, A, clock, () => votersOnA)
+    makeInstance(network, B, clock, initial)
+    makeInstance(network, C, clock, initial)
+    makeInstance(network, D, clock, initial)
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'quorum-shrink',
+      draft: {
+        name: 'quorum-shrink',
+        prompt: 'strict quorum keeps its snapshot',
+        trigger: { kind: 'once', at: dueAt },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace } },
+        placement: { mode: 'prefer', machineIds: [B] },
+        strict: true,
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    } as never) as { schedule: { id: string } }
+    await a.runtime.sync()
+    const occurrenceId = fleetOccurrenceId(created.schedule.id, dueAt)
+    const planVoters = (): string[] => {
+      const row = a.db.prepare('SELECT voter_ids FROM fleet_claim_plan WHERE occurrence_id = ?').get(occurrenceId) as
+        | { voter_ids: string }
+        | undefined
+      return row ? JSON.parse(row.voter_ids) as string[] : []
+    }
+    expect(planVoters()).toEqual([A, B, C, D])
+
+    votersOnA = [A, B, C]
+    await a.runtime.sync()
+    expect(planVoters()).toEqual([A, B, C, D])
+
+    network.setOnline(C, false)
+    network.setOnline(D, false)
+    clock.now = dueAt + 500
+    await a.runtime.tick()
+    const history = await a.runtime.desktopPort.request({
+      op: 'schedule.history',
+      scheduleId: created.schedule.id
+    } as never) as { runs: ScheduleRun[] }
+    expect(history.runs).toHaveLength(1)
+    expect(history.runs[0]).toMatchObject({ status: 'failed', error: 'quorum_unmet', machineId: null, sessionKey: null })
+    expect(planVoters()).toEqual([A, B, C, D])
   })
 
   it('executes when a non-owner peer ticks before the owner', async () => {
