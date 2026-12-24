@@ -97,6 +97,96 @@ public struct FleetSessionPageAnchor: Equatable, Sendable {
   }
 }
 
+/// Monotonic generation for reads that must ignore out-of-order replies.
+public struct FleetReadGeneration: Equatable, Sendable {
+  private var value = 0
+
+  public init() {}
+
+  public mutating func begin() -> Int {
+    value += 1
+    return value
+  }
+
+  public mutating func invalidate() {
+    value += 1
+  }
+
+  public func accepts(_ token: Int) -> Bool {
+    token == value
+  }
+}
+
+/// Whether an already-loaded list may start loading its next page. A refresh
+/// in progress uses the same token as the list but still holds the old cursor,
+/// so paging must wait for the refresh to replace that cursor first.
+public struct FleetPagingGate: Equatable, Sendable {
+  public let hasLoadedValue: Bool
+  public let hasCursor: Bool
+  public let isRefreshing: Bool
+  public let isLoadingMore: Bool
+
+  public init(hasLoadedValue: Bool, hasCursor: Bool, isRefreshing: Bool, isLoadingMore: Bool) {
+    self.hasLoadedValue = hasLoadedValue
+    self.hasCursor = hasCursor
+    self.isRefreshing = isRefreshing
+    self.isLoadingMore = isLoadingMore
+  }
+
+  public var canStartMore: Bool {
+    hasLoadedValue && hasCursor && !isRefreshing && !isLoadingMore
+  }
+}
+
+/// How a successful schedule write changes a loaded filtered page and its total.
+/// An update for a row that is not on the loaded page cannot tell whether the
+/// filter membership changed, so it asks the caller to reload the host list.
+public struct FleetScheduleMutationPlan: Equatable, Sendable {
+  public enum Change: Equatable, Sendable {
+    case replace
+    case insert
+    case remove
+    case ignore
+    case reload
+  }
+
+  public let change: Change
+  public let totalDelta: Int
+
+  public static func make(
+    created: Bool,
+    existedInPage: Bool,
+    matchesFilter: Bool
+  ) -> FleetScheduleMutationPlan {
+    if existedInPage {
+      return matchesFilter
+        ? FleetScheduleMutationPlan(change: .replace, totalDelta: 0)
+        : FleetScheduleMutationPlan(change: .remove, totalDelta: -1)
+    }
+    if created {
+      return matchesFilter
+        ? FleetScheduleMutationPlan(change: .insert, totalDelta: 1)
+        : FleetScheduleMutationPlan(change: .ignore, totalDelta: 0)
+    }
+    return FleetScheduleMutationPlan(change: .reload, totalDelta: 0)
+  }
+}
+
+/// Total for a filtered list after newly read notifications. Unknown ids leave
+/// the total untrusted and ask for a host reload instead of guessing a delta.
+public enum FleetFilteredTotalRule {
+  public static func afterNotificationRead(
+    current: Int,
+    newlyRead: Int,
+    unreadOnly: Bool,
+    hasUnknownIDs: Bool
+  ) -> Int? {
+    if hasUnknownIDs { return nil }
+    guard unreadOnly else { return current }
+    return max(0, current - max(0, newlyRead))
+  }
+}
+
 public enum FleetSessionOlderRetention {
   /// Retains already-read older pages across a same-session refresh only when
   /// the refreshed base still starts with every turn of the previous base and

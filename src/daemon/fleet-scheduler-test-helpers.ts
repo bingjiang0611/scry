@@ -281,6 +281,10 @@ export function createFakeStore(
       }
       state.notifications.set(id, notification)
       return { notification: clone(notification), created: true }
+    },
+    getNotification(notificationId) {
+      const notification = state.notifications.get(notificationId)
+      return notification ? clone(notification) : null
     }
   }
   return { store, state }

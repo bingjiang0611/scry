@@ -143,6 +143,7 @@ final class FleetStore {
   private(set) var notificationsLoadingMore = false
   var notificationsUnreadOnly = false
   private var notificationsToken = 0
+  private var unreadRead = FleetReadGeneration()
   private(set) var unreadCountForBadge = 0
   private(set) var fleetUnsupported = false
   private var lastUnreadRefresh: Date?
@@ -188,6 +189,7 @@ final class FleetStore {
     dependencyCandidatesToken += 1
     placementProbeToken += 1
     notificationsToken += 1
+    unreadRead.invalidate()
     for key in historyTokens.keys { historyTokens[key, default: 0] += 1 }
     for key in sessionTokens.keys { sessionTokens[key, default: 0] += 1 }
     schedules = .idle
@@ -280,7 +282,11 @@ final class FleetStore {
   }
 
   func loadMoreSchedules() async {
-    guard let client, !schedulesLoadingMore, let cursor = schedulesNextCursor else { return }
+    let gate = FleetPagingGate(hasLoadedValue: schedules.value != nil,
+                               hasCursor: schedulesNextCursor != nil,
+                               isRefreshing: schedulesRefreshing,
+                               isLoadingMore: schedulesLoadingMore)
+    guard let client, gate.canStartMore, let cursor = schedulesNextCursor else { return }
     let scopeID = activeScopeID
     let token = schedulesToken
     let filter = scheduleFilter
@@ -450,8 +456,11 @@ final class FleetStore {
   }
 
   func loadMoreHistory(scheduleId: String) async {
-    guard let client, !historyLoadingMore.contains(scheduleId),
-          let cursor = historyNextCursor[scheduleId], history[scheduleId]?.value != nil else { return }
+    let gate = FleetPagingGate(hasLoadedValue: history[scheduleId]?.value != nil,
+                               hasCursor: historyNextCursor[scheduleId] != nil,
+                               isRefreshing: historyRefreshing.contains(scheduleId),
+                               isLoadingMore: historyLoadingMore.contains(scheduleId))
+    guard let client, gate.canStartMore, let cursor = historyNextCursor[scheduleId] else { return }
     let scopeID = activeScopeID
     let token = historyTokens[scheduleId]
     historyLoadingMore.insert(scheduleId)
@@ -487,6 +496,7 @@ final class FleetStore {
     let scopeID = activeScopeID
     notificationsToken += 1
     let token = notificationsToken
+    let unreadToken = unreadRead.begin()
     let unreadOnly = notificationsUnreadOnly
     if keepVisible, notifications.value != nil {
       notificationsRefreshing = true
@@ -506,9 +516,11 @@ final class FleetStore {
       notifications = .loaded(page.notifications)
       notificationsNextCursor = page.nextCursor
       notificationsTotal = page.total
-      notificationsUnread = page.unread
-      unreadCountForBadge = page.unread
-      lastUnreadRefresh = Date()
+      if unreadRead.accepts(unreadToken) {
+        notificationsUnread = page.unread
+        unreadCountForBadge = page.unread
+        lastUnreadRefresh = Date()
+      }
       fleetUnsupported = false
     } catch {
       guard token == notificationsToken, scopeID == activeScopeID else { return }
@@ -526,10 +538,14 @@ final class FleetStore {
   }
 
   func loadMoreNotifications() async {
-    guard let client, !notificationsLoadingMore, let cursor = notificationsNextCursor,
-          notifications.value != nil else { return }
+    let gate = FleetPagingGate(hasLoadedValue: notifications.value != nil,
+                               hasCursor: notificationsNextCursor != nil,
+                               isRefreshing: notificationsRefreshing,
+                               isLoadingMore: notificationsLoadingMore)
+    guard let client, gate.canStartMore, let cursor = notificationsNextCursor else { return }
     let scopeID = activeScopeID
     let token = notificationsToken
+    let unreadToken = unreadRead.begin()
     let unreadOnly = notificationsUnreadOnly
     notificationsLoadingMore = true
     notificationsMoreFailure = nil
@@ -548,8 +564,10 @@ final class FleetStore {
       }
       notificationsNextCursor = page.nextCursor
       notificationsTotal = page.total
-      notificationsUnread = page.unread
-      unreadCountForBadge = page.unread
+      if unreadRead.accepts(unreadToken) {
+        notificationsUnread = page.unread
+        unreadCountForBadge = page.unread
+      }
     } catch {
       guard token == notificationsToken, scopeID == activeScopeID else { return }
       notificationsLoadingMore = false
@@ -563,16 +581,18 @@ final class FleetStore {
     if !force, let lastUnreadRefresh, Date().timeIntervalSince(lastUnreadRefresh) < 5 { return }
     guard let client else { return }
     let scopeID = activeScopeID
+    let token = unreadRead.begin()
     do {
       let request = FleetRequest.notificationList(unreadOnly: true, cursor: nil, limit: 1)
       let data = try await client.fleet(try request.encoded(), write: false)
       let page = try FleetDecode.notifications(data)
-      guard scopeID == activeScopeID else { return }
+      guard unreadRead.accepts(token), scopeID == activeScopeID else { return }
       unreadCountForBadge = page.unread
+      notificationsUnread = page.unread
       lastUnreadRefresh = Date()
       fleetUnsupported = false
     } catch {
-      guard scopeID == activeScopeID else { return }
+      guard unreadRead.accepts(token), scopeID == activeScopeID else { return }
       let failure = FleetFailure.classify(error)
       if failure.isUnsupported { fleetUnsupported = true }
     }
@@ -642,8 +662,12 @@ final class FleetStore {
 
   func loadOlderSession(sessionKey: String, machineId: String?) async {
     let key = SessionReadKey(machineId: machineId, sessionKey: sessionKey)
-    guard let client, let state = sessions[key], state.base.value != nil,
-          state.olderHasMore, !state.olderLoading, let beforeSeq = state.olderNextSeq else { return }
+    guard let client, let state = sessions[key] else { return }
+    let gate = FleetPagingGate(hasLoadedValue: state.base.value != nil,
+                               hasCursor: state.olderHasMore && state.olderNextSeq != nil,
+                               isRefreshing: state.refreshing,
+                               isLoadingMore: state.olderLoading)
+    guard gate.canStartMore, let beforeSeq = state.olderNextSeq else { return }
     let scopeID = activeScopeID
     let token = sessionTokens[key]
     modifySession(key) { $0.olderLoading = true; $0.olderFailure = nil }
@@ -787,15 +811,20 @@ final class FleetStore {
     do {
       let data = try await client.fleet(encoded, write: true)
       let result = try Self.decodeWriteResult(pending.request, data: data)
-      writes.settle(pending, in: scopeID, as: .succeeded)
       guard activeScopeID == scopeID else {
         // The host answered for the previous host; the newly selected scope's
         // lists and notice stay untouched. A retry success clears the previous
         // host's stale unknown notice without replaying the write.
+        writes.settle(pending, in: scopeID, as: .succeeded)
         setNotice(nil, for: scopeID)
         return .succeeded
       }
-      return applyWriteSuccess(pending, result: result)
+      // Keep the same-host write slot occupied through applyWriteSuccess. A
+      // required reload started here must not be invalidated by another write
+      // on this host that would then finish without its own reload.
+      let outcome = await applyWriteSuccess(pending, result: result)
+      writes.settle(pending, in: scopeID, as: .succeeded)
+      return outcome
     } catch {
       let failure = FleetFailure.classify(error)
       let indeterminate = failure.isIndeterminateForWrite
@@ -831,83 +860,150 @@ final class FleetStore {
     }
   }
 
-  private func applyWriteSuccess(_ pending: PendingWrite, result: WriteResult) -> WriteOutcome {
+  private func invalidateSchedulesReads() {
+    schedulesToken += 1
+    schedulesRefreshing = false
+    schedulesLoadingMore = false
+  }
+
+  private func invalidateHistoryReads(_ scheduleId: String) {
+    historyTokens[scheduleId, default: 0] += 1
+    historyRefreshing.remove(scheduleId)
+    historyLoadingMore.remove(scheduleId)
+  }
+
+  private func invalidateNotificationReads() {
+    notificationsToken += 1
+    notificationsRefreshing = false
+    notificationsLoadingMore = false
+  }
+
+  private func invalidateUnreadReads() {
+    unreadRead.invalidate()
+  }
+
+  private func applyWriteSuccess(_ pending: PendingWrite, result: WriteResult) async -> WriteOutcome {
+    let scopeID = pending.scopeID
     switch (pending.request, result) {
     case let (.scheduleCreate, .schedule(schedule)):
-      applySchedule(schedule)
-      return succeed("已创建「\(schedule.name)」")
+      let needsReload = applySchedule(schedule, created: true)
+      let outcome = succeed("已创建「\(schedule.name)」", scopeID: scopeID)
+      if needsReload { await loadSchedules(keepVisible: schedules.value != nil) }
+      return outcome
     case let (.scheduleUpdate(_, _, patch, _), .schedule(schedule)):
-      applySchedule(schedule)
-      if patch.isStateOnly {
-        return succeed(schedule.state == .paused ? "已暂停「\(schedule.name)」" : "已恢复「\(schedule.name)」")
-      }
-      return succeed("已保存「\(schedule.name)」")
+      let needsReload = applySchedule(schedule, created: false)
+      let message = patch.isStateOnly
+        ? (schedule.state == .paused ? "已暂停「\(schedule.name)」" : "已恢复「\(schedule.name)」")
+        : "已保存「\(schedule.name)」"
+      let outcome = succeed(message, scopeID: scopeID)
+      if needsReload { await loadSchedules(keepVisible: schedules.value != nil) }
+      return outcome
     case let (.scheduleDelete, .deleted(deletion)):
       guard deletion.deleted else {
-        setNotice(.failed("主机未删除该定时任务", code: nil), for: activeWriteScope)
+        setNotice(.failed("主机未删除该定时任务", code: nil), for: scopeID)
         return .failed("主机未删除该定时任务")
       }
-      removeSchedule(deletion.scheduleId)
-      return succeed("已删除定时任务")
+      let needsReload = removeSchedule(deletion.scheduleId)
+      let outcome = succeed("已删除定时任务", scopeID: scopeID)
+      if needsReload { await loadSchedules(keepVisible: schedules.value != nil) }
+      return outcome
     case let (.scheduleRun, .run(run)):
-      recordRun(run, scheduleId: run.scheduleId)
-      return succeed("已提交立即运行（\(FleetPresentation.runStatus(run.status))）")
+      let needsReload = recordRun(run, scheduleId: run.scheduleId)
+      let outcome = succeed("已提交立即运行（\(FleetPresentation.runStatus(run.status))）", scopeID: scopeID)
+      if needsReload { await loadHistory(scheduleId: run.scheduleId, keepVisible: history[run.scheduleId]?.value != nil) }
+      return outcome
     case let (.scheduleStop(_, _, _), .run(run)):
-      recordRun(run, scheduleId: run.scheduleId)
-      return succeed("已请求停止（\(FleetPresentation.runStatus(run.status))）")
+      let needsReload = recordRun(run, scheduleId: run.scheduleId)
+      let outcome = succeed("已请求停止（\(FleetPresentation.runStatus(run.status))）", scopeID: scopeID)
+      if needsReload { await loadHistory(scheduleId: run.scheduleId, keepVisible: history[run.scheduleId]?.value != nil) }
+      return outcome
     case let (.notificationRead(ids), .notifications(updated)):
-      applyNotificationRead(ids: ids, updated: updated)
-      if notificationsUnread > 0 {
-        return succeed("已标记为已读；还有 \(notificationsUnread) 条未读")
-      }
-      return succeed("已标记为已读")
+      let needsReload = applyNotificationRead(ids: ids, updated: updated)
+      let message = notificationsUnread > 0
+        ? "已标记为已读；还有 \(notificationsUnread) 条未读"
+        : "已标记为已读"
+      let outcome = succeed(message, scopeID: scopeID)
+      if needsReload { await loadNotifications(keepVisible: notifications.value != nil) }
+      return outcome
     default:
-      setNotice(.failed(FleetCopy.invalidReply, code: nil), for: activeWriteScope)
+      setNotice(.failed(FleetCopy.invalidReply, code: nil), for: scopeID)
       return .failed(FleetCopy.invalidReply)
     }
   }
 
-  private func succeed(_ message: String) -> WriteOutcome {
-    setNotice(.success(message), for: activeWriteScope)
+  private func succeed(_ message: String, scopeID: String? = nil) -> WriteOutcome {
+    setNotice(.success(message), for: scopeID ?? activeWriteScope)
     return .succeeded
   }
 
-  private func applySchedule(_ schedule: FleetSchedule) {
-    guard case let .loaded(existing) = schedules else { return }
-    var updated = existing
-    let matches = scheduleFilter.matches(schedule.state)
-    if let index = updated.firstIndex(where: { $0.id == schedule.id }) {
-      if matches {
-        updated[index] = schedule
-      } else {
-        updated.remove(at: index)
-      }
-    } else if matches {
-      updated.insert(schedule, at: 0)
-      schedulesTotal += 1
+  @discardableResult
+  private func applySchedule(_ schedule: FleetSchedule, created: Bool) -> Bool {
+    let wasLoading = schedules.isLoading
+    invalidateSchedulesReads()
+    schedulesRefreshFailure = nil
+    schedulesMoreFailure = nil
+    guard case let .loaded(existing) = schedules else { return wasLoading }
+    let index = existing.firstIndex(where: { $0.id == schedule.id })
+    let plan = FleetScheduleMutationPlan.make(created: created, existedInPage: index != nil,
+                                              matchesFilter: scheduleFilter.matches(schedule.state))
+    switch plan.change {
+    case .replace:
+      var updated = existing
+      if let index { updated[index] = schedule }
+      schedules = .loaded(updated)
+      return false
+    case .remove:
+      var updated = existing
+      if let index { updated.remove(at: index) }
+      schedules = .loaded(updated)
+      schedulesTotal = max(0, schedulesTotal + plan.totalDelta)
+      return false
+    case .insert:
+      schedules = .loaded([schedule] + existing)
+      schedulesTotal = max(0, schedulesTotal + plan.totalDelta)
+      return false
+    case .ignore:
+      return false
+    case .reload:
+      // Updating a row that is not on the loaded page leaves both its position
+      // and whether it newly matches the filter unknown; reload instead of guessing.
+      return true
     }
-    schedules = .loaded(updated)
   }
 
-  private func removeSchedule(_ scheduleId: String) {
+  @discardableResult
+  private func removeSchedule(_ scheduleId: String) -> Bool {
+    let wasLoading = schedules.isLoading
+    invalidateSchedulesReads()
+    schedulesRefreshFailure = nil
+    schedulesMoreFailure = nil
+    var needsReload = wasLoading
     if case let .loaded(existing) = schedules {
       let updated = existing.filter { $0.id != scheduleId }
-      if updated.count != existing.count {
+      if updated.count == existing.count {
+        needsReload = true
+      } else {
         schedulesTotal = max(0, schedulesTotal - 1)
+        schedules = .loaded(updated)
       }
-      schedules = .loaded(updated)
+    } else {
+      needsReload = true
     }
     history[scheduleId] = nil
     historyNextCursor[scheduleId] = nil
-    historyRefreshing.remove(scheduleId)
+    invalidateHistoryReads(scheduleId)
     historyRefreshFailure[scheduleId] = nil
     historyMoreFailure[scheduleId] = nil
-    historyLoadingMore.remove(scheduleId)
-    historyTokens[scheduleId] = (historyTokens[scheduleId] ?? 0) + 1
+    return needsReload
   }
 
-  private func recordRun(_ run: FleetScheduleRun, scheduleId: String) {
-    guard case let .loaded(page) = history[scheduleId] else { return }
+  @discardableResult
+  private func recordRun(_ run: FleetScheduleRun, scheduleId: String) -> Bool {
+    let wasLoading = history[scheduleId]?.isLoading == true
+    invalidateHistoryReads(scheduleId)
+    historyRefreshFailure[scheduleId] = nil
+    historyMoreFailure[scheduleId] = nil
+    guard case let .loaded(page) = history[scheduleId] else { return wasLoading }
     var runs = page.runs
     var inserted = false
     if let index = runs.firstIndex(where: { $0.id == run.id }) {
@@ -918,12 +1014,22 @@ final class FleetStore {
     }
     history[scheduleId] = .loaded(FleetScheduleRunPage(runs: runs, nextCursor: page.nextCursor,
                                                        total: page.total + (inserted ? 1 : 0)))
+    return false
   }
 
-  private func applyNotificationRead(ids: [String], updated: [FleetNotification]) {
+  @discardableResult
+  private func applyNotificationRead(ids: [String], updated: [FleetNotification]) -> Bool {
+    let wasLoading = notifications.isLoading
+    let wasUnreadOnly = notificationsUnreadOnly
+    let existingIDs = Set((notifications.value ?? []).map(\.id))
+    invalidateNotificationReads()
+    invalidateUnreadReads()
+    notificationsRefreshFailure = nil
+    notificationsMoreFailure = nil
     let updatedByID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     let idSet = Set(ids)
     var newlyRead = 0
+    var needsReload = wasLoading
     if case let .loaded(existing) = notifications {
       var list: [FleetNotification] = []
       for item in existing {
@@ -936,13 +1042,25 @@ final class FleetStore {
           current = item
         }
         if item.isUnread && !current.isUnread { newlyRead += 1 }
-        if notificationsUnreadOnly && !current.isUnread { continue }
+        if wasUnreadOnly && !current.isUnread { continue }
         list.append(current)
       }
       notifications = .loaded(list)
+      let appliedUnknownIDs = idSet.subtracting(existingIDs).contains { updatedByID[$0] != nil }
+      if let total = FleetFilteredTotalRule.afterNotificationRead(
+        current: notificationsTotal, newlyRead: newlyRead,
+        unreadOnly: wasUnreadOnly, hasUnknownIDs: appliedUnknownIDs
+      ) {
+        notificationsTotal = total
+      } else {
+        needsReload = true
+      }
+    } else {
+      needsReload = true
     }
     notificationsUnread = max(0, notificationsUnread - newlyRead)
     unreadCountForBadge = notificationsUnread
+    return needsReload
   }
 
   private static func newClientRequestId() -> String {

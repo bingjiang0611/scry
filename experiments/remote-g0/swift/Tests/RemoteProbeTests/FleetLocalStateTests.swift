@@ -101,6 +101,61 @@ final class FleetLocalStateTests: XCTestCase {
     XCTAssertEqual(state.inFlight(for: "A"), writeA)
   }
 
+  func testPagingGateBlocksMoreWhileRefreshingOrLoading() {
+    let ready = FleetPagingGate(hasLoadedValue: true, hasCursor: true, isRefreshing: false, isLoadingMore: false)
+    XCTAssertTrue(ready.canStartMore)
+    XCTAssertFalse(FleetPagingGate(hasLoadedValue: true, hasCursor: true,
+                                   isRefreshing: true, isLoadingMore: false).canStartMore)
+    XCTAssertFalse(FleetPagingGate(hasLoadedValue: true, hasCursor: true,
+                                   isRefreshing: false, isLoadingMore: true).canStartMore)
+    XCTAssertFalse(FleetPagingGate(hasLoadedValue: false, hasCursor: true,
+                                   isRefreshing: false, isLoadingMore: false).canStartMore)
+    XCTAssertFalse(FleetPagingGate(hasLoadedValue: true, hasCursor: false,
+                                   isRefreshing: false, isLoadingMore: false).canStartMore)
+  }
+
+  func testReadGenerationRejectsOutOfOrderAndInvalidatedReplies() {
+    var generation = FleetReadGeneration()
+    let first = generation.begin()
+    let second = generation.begin()
+    XCTAssertFalse(generation.accepts(first))
+    XCTAssertTrue(generation.accepts(second))
+    generation.invalidate()
+    XCTAssertFalse(generation.accepts(second))
+    let third = generation.begin()
+    XCTAssertTrue(generation.accepts(third))
+  }
+
+  func testScheduleMutationPlanAvoidsDoubleDecrementAndReloadsUnknownRows() {
+    let replaced = FleetScheduleMutationPlan.make(created: false, existedInPage: true, matchesFilter: true)
+    XCTAssertEqual(replaced.change, .replace)
+    XCTAssertEqual(replaced.totalDelta, 0)
+    let removed = FleetScheduleMutationPlan.make(created: false, existedInPage: true, matchesFilter: false)
+    XCTAssertEqual(removed.change, .remove)
+    XCTAssertEqual(removed.totalDelta, -1)
+    let inserted = FleetScheduleMutationPlan.make(created: true, existedInPage: false, matchesFilter: true)
+    XCTAssertEqual(inserted.change, .insert)
+    XCTAssertEqual(inserted.totalDelta, 1)
+    let ignored = FleetScheduleMutationPlan.make(created: true, existedInPage: false, matchesFilter: false)
+    XCTAssertEqual(ignored.change, .ignore)
+    XCTAssertEqual(ignored.totalDelta, 0)
+    // A second view of the removed row is absent from the page: reload, no second -1.
+    let unknown = FleetScheduleMutationPlan.make(created: false, existedInPage: false, matchesFilter: false)
+    XCTAssertEqual(unknown.change, .reload)
+    XCTAssertEqual(unknown.totalDelta, 0)
+  }
+
+  func testNotificationTotalRuleHandlesUnreadOnlyAndUnknownIDs() {
+    XCTAssertEqual(FleetFilteredTotalRule.afterNotificationRead(
+      current: 5, newlyRead: 2, unreadOnly: true, hasUnknownIDs: false), 3)
+    XCTAssertEqual(FleetFilteredTotalRule.afterNotificationRead(
+      current: 5, newlyRead: 2, unreadOnly: false, hasUnknownIDs: false), 5)
+    XCTAssertEqual(FleetFilteredTotalRule.afterNotificationRead(
+      current: 1, newlyRead: 2, unreadOnly: true, hasUnknownIDs: false), 0)
+    XCTAssertNil(FleetFilteredTotalRule.afterNotificationRead(
+      current: 5, newlyRead: 1, unreadOnly: true, hasUnknownIDs: true))
+  }
+
   func testOlderSessionPagesRetainOnlyForContiguousBaseExtension() {
     let older = [FleetSessionPageAnchor(itemId: "s:10", seq: 10), FleetSessionPageAnchor(itemId: "s:20", seq: 20)]
     let previousBase = [FleetSessionPageAnchor(itemId: "s:30", seq: 30), FleetSessionPageAnchor(itemId: "s:40", seq: 40)]

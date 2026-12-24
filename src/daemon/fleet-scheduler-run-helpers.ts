@@ -12,6 +12,8 @@ import type {
 
 export const ACTIVE_RUN_STATUSES: readonly ScheduleRunStatus[] = ['pending', 'starting', 'running']
 export const TERMINAL_RUN_STATUSES: readonly ScheduleRunStatus[] = ['succeeded', 'failed', 'stopped', 'skipped']
+/** Non-terminal runs still hold the schedule slot; `unknown` may still execute until reconciliation. */
+export const UNRESOLVED_RUN_STATUSES: readonly ScheduleRunStatus[] = ['pending', 'starting', 'running', 'unknown']
 
 export function isTerminalStatus(status: ScheduleRunStatus): boolean {
   return TERMINAL_RUN_STATUSES.includes(status)
@@ -31,14 +33,31 @@ export function dependencyOccurrenceId(scheduleId: string, dependencyRunIds: str
   return `occ_dep_${digest(`${scheduleId}\u0000${sorted.join('\u0000')}`)}`
 }
 
-/** One stable notification id per (run, kind); store insert is idempotent by id. */
-export function notificationIdFor(runId: string, kind: 'schedule_run' | 'agent'): string {
-  return `ntf_${digest(`${kind}\u0000${runId}`)}`
+/**
+ * Stable notification id per (kind, run, state). Auto run notifications include the state so a
+ * terminal outcome is not swallowed by an earlier `unknown` alert; agent notifications stay
+ * idempotent per run.
+ */
+export function notificationIdFor(
+  runId: string,
+  kind: 'schedule_run' | 'agent',
+  status?: ScheduleRunStatus
+): string {
+  const state = status === undefined ? '' : `\u0000${status}`
+  return `ntf_${digest(`${kind}\u0000${runId}${state}`)}`
 }
 
-export function shouldAutoNotify(policy: FleetNotificationPolicy, status: ScheduleRunStatus): boolean {
+export function shouldAutoNotify(
+  policy: FleetNotificationPolicy,
+  status: ScheduleRunStatus,
+  hasUnknownAlert = false
+): boolean {
   if (policy === 'always') return status !== 'skipped' && status !== 'pending'
-  if (policy === 'failure') return status === 'failed' || status === 'unknown'
+  if (policy === 'failure') {
+    if (status === 'failed' || status === 'unknown') return true
+    // Only correct a terminal resolution when an earlier unknown alert was persisted.
+    return hasUnknownAlert && isTerminalStatus(status)
+  }
   return false
 }
 

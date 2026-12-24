@@ -136,6 +136,8 @@ export interface FleetSchedulerStore {
     limit?: number
   }): FleetScheduleRunPage
   addNotification(input: FleetSchedulerNotificationCreateInput): { notification: FleetNotification; created: boolean }
+  /** Exact-id lookup for checking a prior persisted alert without scanning notifications. */
+  getNotification(notificationId: string): FleetNotification | null
 }
 
 export interface FleetSchedulerTargetAttempt {

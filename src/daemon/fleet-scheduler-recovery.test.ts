@@ -64,8 +64,14 @@ describe('fleet scheduler restart recovery', () => {
     const resolved = h.state.runs.get('run-1') as ScheduleRun
     expect(resolved.status).toBe('succeeded')
     expect(resolved.endedAt).toBe(NOW + 5_000)
-    expect(notifications(h)).toHaveLength(1)
-    expect(h.delivered).toHaveLength(1)
+    expect(notifications(h)).toHaveLength(2)
+    const finalNotification = notifications(h).find(
+      (notification) => notification.title === 'Schedule "test schedule" succeeded'
+    )
+    expect(finalNotification?.severity).toBe('success')
+    expect(finalNotification?.body).toContain('status=succeeded')
+    expect(h.delivered).toHaveLength(2)
+    expect(h.delivered[1]).toEqual(finalNotification)
   })
 
   it('adopts a running execution that finished while the daemon was down', async () => {
@@ -249,6 +255,115 @@ describe('fleet scheduler overlap and manual runs', () => {
     await h.core.recover()
     expect(runs(h)).toHaveLength(1)
     expect(h.delivered).toHaveLength(1)
+  })
+
+  it('skips a due occurrence while a previous run is unknown under skip policy', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [makeSchedule({ id: 'sched-1', nextRunAt: NOW, overlap: 'skip' })],
+      recheckIntervalMs: largeInterval,
+      start: () => ({ status: 'unknown', reason: 'channel_closed' })
+    })
+    await h.core.tick()
+    expect(runs(h)[0].status).toBe('unknown')
+    h.advance(60_000)
+    await h.core.tick()
+    expect(h.startCalls).toHaveLength(1)
+    const second = runs(h).find((run) => run.scheduledFor === NEXT) as ScheduleRun
+    expect(second.status).toBe('skipped')
+  })
+
+  it('queues under queue_once while the owner is unknown and releases after terminal reconciliation', async () => {
+    let starts = 0
+    const h = createHarness({
+      now: NOW,
+      schedules: [makeSchedule({ id: 'sched-1', nextRunAt: NOW, overlap: 'queue_once' })],
+      recheckIntervalMs: largeInterval,
+      start: (request) => {
+        starts += 1
+        return starts === 1
+          ? { status: 'unknown', reason: 'channel_closed' }
+          : { status: 'started', sessionKey: `sess-${request.runId}`, executionRunId: `exec-${request.runId}` }
+      }
+    })
+    await h.core.tick()
+    const firstId = runs(h)[0].id
+    expect((h.state.runs.get(firstId) as ScheduleRun).status).toBe('unknown')
+
+    h.advance(60_000)
+    await h.core.tick()
+    const queuedA = runs(h).find((run) => run.scheduledFor === NEXT) as ScheduleRun
+    expect(queuedA.status).toBe('pending')
+    expect(queuedA.queuedFromRunId).toBe(firstId)
+
+    h.advance(60_000)
+    await h.core.tick()
+    expect((h.state.runs.get(queuedA.id) as ScheduleRun).status).toBe('skipped')
+    const queuedB = runs(h).find((run) => run.scheduledFor === NEXT + 60_000) as ScheduleRun
+    expect(queuedB.status).toBe('pending')
+    expect(queuedB.queuedFromRunId).toBe(firstId)
+    expect(h.startCalls).toHaveLength(1)
+
+    h.setRecheck((run) =>
+      run.id === firstId ? { status: 'succeeded', endedAt: NOW + 120_000 } : { status: 'running' }
+    )
+    await h.core.recheck()
+    expect((h.state.runs.get(firstId) as ScheduleRun).status).toBe('succeeded')
+    expect(h.startCalls.map((call) => call.runId)).toEqual([firstId, queuedB.id])
+    expect((h.state.runs.get(queuedB.id) as ScheduleRun).status).toBe('running')
+  })
+
+  it('does not release a queued run while its owner is unknown and dispatches it after terminal reconciliation', async () => {
+    const schedule = quietSchedule()
+    const active = makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'running', machineId: 'mac1' })
+    const queued = makeRun({
+      id: 'run-2',
+      scheduleId: schedule.id,
+      status: 'pending',
+      scheduledFor: NOW + 60_000,
+      queuedFromRunId: 'run-1'
+    })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [active, queued],
+      recheckIntervalMs: largeInterval,
+      recheck: () => ({ status: 'unknown', reason: 'execution_unknown' })
+    })
+    await h.core.recover()
+    expect((h.state.runs.get('run-1') as ScheduleRun).status).toBe('unknown')
+    expect((h.state.runs.get('run-2') as ScheduleRun).status).toBe('pending')
+    expect(h.startCalls).toHaveLength(0)
+
+    h.setRecheck((run) => (run.id === 'run-1' ? { status: 'succeeded', endedAt: NOW } : { status: 'running' }))
+    await h.core.recheck()
+    expect((h.state.runs.get('run-1') as ScheduleRun).status).toBe('succeeded')
+    expect(h.startCalls.map((call) => call.runId)).toEqual(['run-2'])
+    expect((h.state.runs.get('run-2') as ScheduleRun).status).toBe('running')
+  })
+
+  it('still runs manual triggers in parallel while a run is unknown', async () => {
+    let starts = 0
+    const h = createHarness({
+      now: NOW,
+      schedules: [makeSchedule({ id: 'sched-1', nextRunAt: NOW, overlap: 'skip' })],
+      recheckIntervalMs: largeInterval,
+      start: (request) => {
+        starts += 1
+        return starts === 1
+          ? { status: 'unknown', reason: 'channel_closed' }
+          : { status: 'started', sessionKey: `sess-${request.runId}`, executionRunId: `exec-${request.runId}` }
+      }
+    })
+    await h.core.tick()
+    expect(runs(h)[0].status).toBe('unknown')
+    const manual = await h.core.triggerManualRun({
+      scheduleId: 'sched-1',
+      origin: { kind: 'user', surface: 'desktop' },
+      clientRequestId: 'manual-unknown'
+    })
+    expect(manual.status).toBe('running')
+    expect(h.startCalls).toHaveLength(2)
   })
 
   it('runs manual triggers immediately even while another run is active and is idempotent', async () => {

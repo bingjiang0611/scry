@@ -79,7 +79,7 @@ THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR 
 
 ## Croner
 
-Scry depends on `croner` 11.2.0 (npm) for cron schedule evaluation, distributed under the MIT License, Copyright (c) 2015-2026 Hexagon <github.com/Hexagon>. The package ships its LICENSE and README with the bundled dependency.
+Scry depends on `croner` 11.2.0 (npm) for cron schedule evaluation, distributed under the MIT License, Copyright (c) 2015-2026 Hexagon <github.com/Hexagon>. The app bundle includes the package's LICENSE with the bundled dependency.
 
 ## Other dependencies
 

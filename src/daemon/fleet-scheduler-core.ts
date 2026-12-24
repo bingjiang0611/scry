@@ -20,6 +20,7 @@ import type {
 } from './fleet-scheduler-ports'
 import {
   ACTIVE_RUN_STATUSES,
+  UNRESOLVED_RUN_STATUSES,
   agentNotifyAllowed,
   autoNotificationBody,
   autoNotificationTitle,
@@ -387,15 +388,47 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     }
   }
 
-  async function notifyAuto(run: ScheduleRun, lookup?: ScheduleLookup | null): Promise<FleetNotification | null> {
+  function isLegacyUnknownAlert(notification: FleetNotification, run: ScheduleRun): boolean {
+    if (
+      notification.kind !== 'schedule_run' ||
+      notification.runId !== run.id ||
+      notification.scheduleId !== run.scheduleId ||
+      notification.severity !== 'failure'
+    ) return false
+    if (!notification.title.startsWith('Schedule \"') || !notification.title.endsWith('\" unknown')) {
+      return false
+    }
+    const parts = notification.body.split('; ')
+    return parts.includes('status=unknown') &&
+      parts.some((part) => part.startsWith('trigger=')) &&
+      parts.some((part) => part.startsWith('scheduledFor='))
+  }
+
+  function priorUnknownAlert(run: ScheduleRun): FleetNotification | null {
+    const exact = store.getNotification(notificationIdFor(run.id, 'schedule_run', 'unknown'))
+    if (exact) return exact
+    const legacy = store.getNotification(notificationIdFor(run.id, 'schedule_run'))
+    return legacy && isLegacyUnknownAlert(legacy, run) ? legacy : null
+  }
+
+  async function notifyAuto(
+    run: ScheduleRun,
+    lookup?: ScheduleLookup | null
+  ): Promise<FleetNotification | null> {
     const resolved = lookup ?? lookupSchedule(run.scheduleId)
     if (!resolved) return null
     const policy = resolved.schedule.notification.policy
-    if (!shouldAutoNotify(policy, run.status)) return null
+    const needsCorrection =
+      policy === 'failure' && isTerminalStatus(run.status) && run.status !== 'failed'
+    const priorUnknown = needsCorrection || run.status === 'unknown' ? priorUnknownAlert(run) : null
+    const hasUnknownAlert = priorUnknown !== null
+    if (!shouldAutoNotify(policy, run.status, hasUnknownAlert)) return null
     const channels = resolved.schedule.notification.channels
     if (channels.length === 0) return null
+    // A legacy unknown alert already notified this run; do not send a second unknown alert.
+    if (run.status === 'unknown' && priorUnknown) return priorUnknown
     const added = store.addNotification({
-      id: notificationIdFor(run.id, 'schedule_run'),
+      id: notificationIdFor(run.id, 'schedule_run', run.status),
       kind: 'schedule_run',
       severity: notificationSeverity(run.status),
       title: autoNotificationTitle(resolved.schedule, run.status),
@@ -512,7 +545,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       await notifyAuto(updated, lookup)
     }
     if (updated.status === 'succeeded') await triggerDependents(updated)
-    if (isTerminalStatus(updated.status) || updated.status === 'unknown') {
+    if (isTerminalStatus(updated.status)) {
       await releaseQueued(updated.scheduleId)
     }
     return updated
@@ -734,7 +767,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
 
   async function startOwnedOccurrence(input: OwnedOccurrence): Promise<ScheduleRun | null> {
     const schedule = input.lookup.schedule
-    const active = listRunsPaged({ scheduleId: schedule.id, status: [...ACTIVE_RUN_STATUSES] }).filter(
+    const active = listRunsPaged({ scheduleId: schedule.id, status: [...UNRESOLVED_RUN_STATUSES] }).filter(
       (run) => run.id !== input.occurrenceId && run.scheduleId === schedule.id
     )
     if (active.length > 0 && schedule.overlap === 'skip') {
@@ -745,7 +778,8 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       for (const queued of active) {
         if (queued.status === 'pending' && queued.queuedFromRunId !== null) await supersedeQueuedRun(queued)
       }
-      const anchor = active.find((run) => run.status === 'running' || run.status === 'starting') ?? active[0]
+      // Anchor to the executing/uncertain owner, never to a queued run superseded above.
+      const anchor = active.find((run) => run.status !== 'pending') ?? active[0]
       const created = createOccurrenceRun(input, { status: 'pending', queuedFromRunId: anchor.id })
       return created.run
     }
@@ -776,7 +810,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       })
     }
     if (current.queuedFromRunId !== null) {
-      const active = listRunsPaged({ scheduleId: current.scheduleId, status: [...ACTIVE_RUN_STATUSES] }).filter(
+      const active = listRunsPaged({ scheduleId: current.scheduleId, status: [...UNRESOLVED_RUN_STATUSES] }).filter(
         (run) => run.id !== current.id
       )
       if (active.length > 0) return current
@@ -887,8 +921,9 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       (run) => run.scheduleId === scheduleId && run.status === 'pending'
     )
     if (pending.length === 0) return
-    const active = listRunsPaged({ scheduleId, status: ['starting', 'running'] }).filter(
-      (run) => run.scheduleId === scheduleId
+    // Only a terminal status releases queued work; an unknown owner may still be executing.
+    const active = listRunsPaged({ scheduleId, status: [...UNRESOLVED_RUN_STATUSES] }).filter(
+      (run) => run.scheduleId === scheduleId && run.status !== 'pending'
     )
     if (active.length > 0) return
     const lookup = lookupSchedule(scheduleId)

@@ -332,6 +332,75 @@ describe('fleet schedule actions', () => {
     expect(payloads('schedule.update')[0].patch).toEqual({ name: 'Renamed' })
   })
 
+  it('does not let an earlier refresh revive a deleted schedule or leave loading stuck', async () => {
+    const schedule = scheduleFixture()
+    const paused = scheduleFixture({ id: 'sch_p', state: 'paused' })
+    let listCalls = 0
+    let resolveFilter!: (value: unknown) => void
+    request.mockImplementation(async (payload) => {
+      switch (payload.op) {
+        case 'schedule.list':
+          listCalls += 1
+          if (listCalls === 1) return { schedules: [schedule, paused], nextCursor: null, total: 2 }
+          if (listCalls === 2) return new Promise((resolve) => { resolveFilter = resolve })
+          return { schedules: [], nextCursor: null, total: 0 }
+        case 'schedule.delete':
+          return { deleted: true, scheduleId: schedule.id }
+        default:
+          throw new Error(`unexpected ${payload.op}`)
+      }
+    })
+    await refreshFleetSchedules()
+    setFleetScheduleFilter('active')
+    await flush()
+    expect(fleetSnapshot().schedules.status).toBe('loading')
+    const deleted = await deleteFleetSchedule(schedule)
+    expect(deleted).toEqual({ ok: true, value: true })
+    expect(payloads('schedule.list').at(-1)).toMatchObject({ state: 'active' })
+    expect(payloads('schedule.list').at(-1)?.cursor).toBeUndefined()
+    expect(fleetSnapshot().schedules.items).toEqual([])
+    expect(fleetSnapshot().schedules.total).toBe(0)
+    expect(fleetSnapshot().schedules.filter).toBe('active')
+    expect(fleetSnapshot().schedules.status).toBe('ready')
+    expect(fleetSnapshot().schedules.loadingMore).toBe(false)
+    resolveFilter({ schedules: [schedule], nextCursor: null, total: 1 })
+    await flush()
+    expect(fleetSnapshot().schedules.items).toEqual([])
+    expect(fleetSnapshot().schedules.total).toBe(0)
+    expect(fleetSnapshot().schedules.status).toBe('ready')
+  })
+
+  it('does not let stale load-more or history replies resurrect a deleted schedule', async () => {
+    const schedule = scheduleFixture()
+    const extra = scheduleFixture({ id: 'sch_2', name: 'Second' })
+    let resolveMore!: (value: unknown) => void
+    let resolveHistory!: (value: unknown) => void
+    request.mockImplementation(async (payload) => {
+      switch (payload.op) {
+        case 'schedule.list':
+          if (payload.cursor === 'c1') return new Promise((resolve) => { resolveMore = resolve })
+          return { schedules: [schedule], nextCursor: 'c1', total: 2 }
+        case 'schedule.history':
+          return new Promise((resolve) => { resolveHistory = resolve })
+        case 'schedule.delete':
+          return { deleted: true, scheduleId: schedule.id }
+        default:
+          throw new Error(`unexpected ${payload.op}`)
+      }
+    })
+    await refreshFleetSchedules()
+    const more = loadMoreFleetSchedules()
+    const history = refreshFleetHistory(schedule.id)
+    await flush()
+    await deleteFleetSchedule(schedule)
+    resolveMore({ schedules: [extra, schedule], nextCursor: null, total: 2 })
+    resolveHistory({ runs: [runFixture()], nextCursor: null, total: 1 })
+    await Promise.all([more, history])
+    expect(fleetSnapshot().schedules.items).toEqual([])
+    expect(fleetSnapshot().schedules.loadingMore).toBe(false)
+    expect(fleetSnapshot().histories[schedule.id]).toBeUndefined()
+  })
+
   it('deletes with revision, removes the row and its history', async () => {
     const schedule = scheduleFixture()
     request.mockImplementation(async (payload) => {
@@ -578,6 +647,85 @@ describe('fleet notification center', () => {
     expect(fleetSnapshot().notifications.unread).toBe(1)
     expect(fleetSnapshot().unreadBadge).toBe(1)
     expect(payloads('notification.list')[0]).toMatchObject({ unreadOnly: true, limit: 1 })
+  })
+
+  it('does not let an older notification refresh undo a confirmed read', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    const other = notificationFixture({ id: 'n2', title: 'Other' })
+    let resolveList!: (value: unknown) => void
+    let listCalls = 0
+    request.mockImplementation(async (payload) => {
+      if (payload.op === 'notification.list') {
+        if (payload.unreadOnly && payload.limit === 1) {
+          return { notifications: [], nextCursor: null, total: 2, unread: 1 }
+        }
+        listCalls += 1
+        if (listCalls === 1) {
+          return { notifications: [unread, other], nextCursor: null, total: 2, unread: 2 }
+        }
+        if (listCalls === 2) return new Promise((resolve) => { resolveList = resolve })
+        return { notifications: [{ ...unread, readAt: 20_000 }, other], nextCursor: null, total: 2, unread: 1 }
+      }
+      if (payload.op === 'notification.read') {
+        return { notifications: [{ ...unread, readAt: 20_000 }] }
+      }
+      throw new Error(`unexpected ${payload.op}`)
+    })
+    await refreshFleetNotifications()
+    const stale = refreshFleetNotifications()
+    await flush()
+    const result = await markFleetNotificationRead('n1')
+    expect(result.ok).toBe(true)
+    resolveList({ notifications: [unread, other], nextCursor: null, total: 2, unread: 2 })
+    await stale
+    expect(fleetSnapshot().notifications.items.find((item) => item.id === 'n1')?.readAt).toBe(20_000)
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+    expect(fleetSnapshot().notifications.status).toBe('ready')
+  })
+
+  it('reloads the current all filter when mark-read interrupts a filter refresh', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    const read = notificationFixture({ id: 'n2', readAt: 5, title: 'Read earlier' })
+    let allListCalls = 0
+    let resolveAll!: (value: unknown) => void
+    request.mockImplementation(async (payload) => {
+      if (payload.op === 'notification.list') {
+        if (payload.unreadOnly) {
+          return { notifications: [unread], nextCursor: null, total: 1, unread: 1 }
+        }
+        allListCalls += 1
+        if (allListCalls === 1) return new Promise((resolve) => { resolveAll = resolve })
+        return { notifications: [{ ...unread, readAt: 20_000 }, read], nextCursor: null, total: 2, unread: 0 }
+      }
+      if (payload.op === 'notification.read') {
+        return { notifications: [{ ...unread, readAt: 20_000 }] }
+      }
+      throw new Error(`unexpected ${payload.op}`)
+    })
+    setFleetNotificationsUnreadOnly(true)
+    await flush()
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n1'])
+    setFleetNotificationsUnreadOnly(false)
+    await flush()
+    expect(fleetSnapshot().notifications.status).toBe('loading')
+
+    const result = await markFleetNotificationRead('n1')
+    expect(result.ok).toBe(true)
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n1', 'n2'])
+    expect(fleetSnapshot().notifications.items[0].readAt).toBe(20_000)
+    expect(fleetSnapshot().notifications.total).toBe(2)
+    expect(fleetSnapshot().notifications.unread).toBe(0)
+    expect(fleetSnapshot().unreadBadge).toBe(0)
+    expect(fleetSnapshot().notifications.status).toBe('ready')
+
+    resolveAll({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+    await flush()
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n1', 'n2'])
+    expect(fleetSnapshot().notifications.items[0].readAt).toBe(20_000)
+    expect(fleetSnapshot().notifications.total).toBe(2)
+    expect(fleetSnapshot().notifications.unread).toBe(0)
+    expect(fleetSnapshot().notifications.status).toBe('ready')
   })
 
   it('removes a read notification from the unread-only list', async () => {

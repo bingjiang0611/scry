@@ -451,17 +451,25 @@ export async function deleteFleetSchedule(schedule: Schedule): Promise<FleetActi
       revision: schedule.revision,
       clientRequestId: newClientRequestId('delete')
     })
+    schedulesSeq += 1
+    historySeq[schedule.id] = (historySeq[schedule.id] ?? 0) + 1
+    const wasLoading = state.schedules.status === 'loading'
     const histories = { ...state.histories }
     delete histories[schedule.id]
     const wasPresent = state.schedules.items.some((item) => item.id === schedule.id)
     set({
       schedules: {
         ...state.schedules,
+        status: wasLoading ? 'loading' : state.schedules.status,
         items: state.schedules.items.filter((item) => item.id !== schedule.id),
-        total: wasPresent ? Math.max(0, state.schedules.total - 1) : state.schedules.total
+        total: wasPresent ? Math.max(0, state.schedules.total - 1) : state.schedules.total,
+        loadingMore: false
       },
       histories
     })
+    // An in-flight refresh may be loading a different filter; invalidate it and
+    // read the current filter again instead of marking the old page ready.
+    if (wasLoading) await refreshFleetSchedules()
     return { ok: true, value: true }
   } catch (error) {
     return { ok: false, error: fleetErrorReason(error) }
@@ -889,14 +897,34 @@ export async function markFleetNotificationRead(notificationId: string): Promise
   setBusy(key, true)
   try {
     const result = await request({ op: 'notification.read', ids: [notificationId] })
+    notificationsSeq += 1
+    unreadSeq += 1
+    const wasLoading = state.notifications.status === 'loading'
     const before = state.notifications.items.find((item) => item.id === notificationId)
     const wasUnread = before !== undefined ? before.readAt === null : false
     const items = applyReadResult(result.notifications, state.notifications.items)
     const unread = wasUnread ? Math.max(0, state.notifications.unread - 1) : state.notifications.unread
     const unreadBadge =
       wasUnread && state.unreadBadge !== null ? Math.max(0, state.unreadBadge - 1) : state.unreadBadge
-    set({ notifications: { ...state.notifications, items, unread }, unreadBadge })
-    if (state.notifications.unreadOnly) await refreshFleetNotifications()
+    const filterOutRead = state.notifications.unreadOnly
+      ? items.filter((item) => item.id !== notificationId || item.readAt === null)
+      : items
+    set({
+      notifications: {
+        ...state.notifications,
+        status: wasLoading ? 'loading' : state.notifications.status,
+        items: filterOutRead,
+        total: state.notifications.unreadOnly && wasUnread
+          ? Math.max(0, state.notifications.total - 1)
+          : state.notifications.total,
+        unread,
+        loadingMore: false
+      },
+      unreadBadge
+    })
+    // A loading list may belong to the previous filter (for example unread-only
+    // switched back to all); re-read the current filter instead of trusting it.
+    if (wasLoading || state.notifications.unreadOnly) await refreshFleetNotifications()
     else void refreshFleetUnreadBadge()
     return { ok: true, value: result.notifications }
   } catch (error) {

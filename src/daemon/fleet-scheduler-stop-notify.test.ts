@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FleetNotification, Schedule, ScheduleRun } from '../shared/fleet'
+import { createFleetSchedulerCore } from './fleet-scheduler-core'
+import { notificationIdFor } from './fleet-scheduler-run-helpers'
 import { createHarness, makeSchedule, type SchedulerHarness } from './fleet-scheduler-test-harness'
 
 const NOW = 1_700_000_060_000
@@ -19,6 +21,27 @@ function runs(h: SchedulerHarness): ScheduleRun[] {
 
 function notifications(h: SchedulerHarness): FleetNotification[] {
   return [...h.state.notifications.values()]
+}
+
+function legacyNotificationFor(
+  run: ScheduleRun,
+  schedule: Schedule,
+  status: 'unknown' | 'failed',
+  displayName = schedule.name
+): FleetNotification {
+  return {
+    id: notificationIdFor(run.id, 'schedule_run'),
+    kind: 'schedule_run',
+    severity: 'failure',
+    title: `Schedule "${displayName}" ${status}`,
+    body: `Schedule "${displayName}" (${schedule.id}) run ${run.id}; trigger=${run.trigger}; status=${status}; scheduledFor=${run.scheduledFor}`,
+    scheduleId: schedule.id,
+    runId: run.id,
+    sessionKey: run.sessionKey,
+    channels: ['center'],
+    createdAt: NOW - 1_000,
+    readAt: null
+  }
 }
 
 function makeRun(overrides: Partial<ScheduleRun> & { id: string; scheduleId: string }): ScheduleRun {
@@ -206,6 +229,310 @@ describe('fleet scheduler notifications', () => {
     expect(runs(failed)[0].status).toBe('failed')
     expect(notifications(failed)).toHaveLength(1)
     expect(failed.delivered[0].severity).toBe('failure')
+  })
+
+  it('always policy delivers the terminal outcome after an unknown alert once', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ notification: { policy: 'always', channels: ['center'] } })],
+      recheckIntervalMs: 3_600_000
+    })
+    await h.core.tick()
+    h.setRecheck(() => ({ status: 'unknown', reason: 'execution_unknown' }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(1)
+    expect(notifications(h)[0]).toMatchObject({
+      severity: 'failure',
+      title: 'Schedule "test schedule" unknown'
+    })
+
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    const finalNotification = notifications(h).find(
+      (notification) => notification.title === 'Schedule "test schedule" succeeded'
+    )
+    expect(finalNotification?.severity).toBe('success')
+    expect(finalNotification?.body).toContain('status=succeeded')
+    expect(h.delivered).toHaveLength(2)
+    expect(h.delivered[1]).toEqual(finalNotification)
+
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    expect(h.delivered).toHaveLength(2)
+  })
+
+  it('failure policy delivers a success correction when an unknown run resolves to succeeded', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ notification: { policy: 'failure', channels: ['center'] } })],
+      recheckIntervalMs: 3_600_000
+    })
+    await h.core.tick()
+    h.setRecheck(() => ({ status: 'unknown', reason: 'execution_unknown' }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(1)
+    expect(notifications(h)[0].severity).toBe('failure')
+
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    const finalNotification = notifications(h).find(
+      (notification) => notification.title === 'Schedule "test schedule" succeeded'
+    )
+    expect(finalNotification?.severity).toBe('success')
+    expect(finalNotification?.body).toContain('status=succeeded')
+    expect(h.delivered).toHaveLength(2)
+    expect(h.delivered[1]).toEqual(finalNotification)
+
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    expect(h.delivered).toHaveLength(2)
+  })
+
+  it('failure policy corrects a prior unknown alert after an intermediate running recheck', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ notification: { policy: 'failure', channels: ['center'] } })],
+      recheckIntervalMs: 3_600_000
+    })
+    await h.core.tick()
+    const runId = runs(h)[0].id
+    h.setRecheck(() => ({ status: 'unknown', reason: 'execution_unknown' }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(1)
+    expect(notifications(h)[0].title).toBe('Schedule "test schedule" unknown')
+
+    h.setRecheck(() => ({ status: 'running', startedAt: NOW - 1_000 }))
+    await h.core.recheck()
+    expect((h.state.runs.get(runId) as ScheduleRun).status).toBe('running')
+    expect(notifications(h)).toHaveLength(1)
+    expect(h.delivered).toHaveLength(1)
+
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    const finalNotification = notifications(h).find(
+      (notification) => notification.title === 'Schedule "test schedule" succeeded'
+    )
+    expect(finalNotification?.severity).toBe('success')
+    expect(finalNotification?.body).toContain('status=succeeded')
+    expect(h.delivered).toHaveLength(2)
+    expect(h.delivered[1]).toEqual(finalNotification)
+
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    expect(h.delivered).toHaveLength(2)
+  })
+
+  it('failure policy corrects a persisted unknown alert after restart and an intermediate running recheck', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ notification: { policy: 'failure', channels: ['center'] } })],
+      recheckIntervalMs: 3_600_000
+    })
+    await h.core.tick()
+    const runId = runs(h)[0].id
+    h.setRecheck(() => ({ status: 'unknown', reason: 'execution_unknown' }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(1)
+
+    const rebuilt = createFleetSchedulerCore(h.deps)
+    h.setRecheck(() => ({ status: 'running', startedAt: NOW - 1_000 }))
+    await rebuilt.recover()
+    expect((h.state.runs.get(runId) as ScheduleRun).status).toBe('running')
+    expect(notifications(h)).toHaveLength(1)
+
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    await rebuilt.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    const finalNotification = notifications(h).find(
+      (notification) => notification.title === 'Schedule "test schedule" succeeded'
+    )
+    expect(finalNotification?.severity).toBe('success')
+    expect(finalNotification?.body).toContain('status=succeeded')
+    expect(h.delivered).toHaveLength(2)
+    expect(h.delivered[1]).toEqual(finalNotification)
+
+    await rebuilt.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    expect(h.delivered).toHaveLength(2)
+  })
+
+  it('failure policy corrects a legacy unknown alert once even after the schedule was renamed', async () => {
+    const schedule = quietSchedule({ name: 'renamed schedule', notification: { policy: 'failure', channels: ['center'] } })
+    const run = makeRun({ id: 'run-legacy', scheduleId: schedule.id, status: 'unknown', error: 'execution_unknown' })
+    const legacy = legacyNotificationFor(run, schedule, 'unknown', 'old schedule name')
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [run],
+      recheckIntervalMs: 3_600_000
+    })
+    h.state.notifications.set(legacy.id, legacy)
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    const rebuilt = createFleetSchedulerCore(h.deps)
+    await rebuilt.recover()
+    expect(notifications(h)).toHaveLength(2)
+    const correction = notifications(h).find((notification) => notification.id === notificationIdFor(run.id, 'schedule_run', 'succeeded'))
+    expect(correction?.severity).toBe('success')
+    expect(correction?.title).toBe('Schedule "renamed schedule" succeeded')
+    expect(correction?.body).toContain('status=succeeded')
+    expect(h.delivered).toEqual([correction])
+
+    await rebuilt.recover()
+    expect(notifications(h)).toHaveLength(2)
+    expect(h.delivered).toHaveLength(1)
+  })
+
+  it('failure policy does not resend a legacy unknown alert on restart', async () => {
+    const schedule = quietSchedule({ notification: { policy: 'failure', channels: ['center'] } })
+    const run = makeRun({ id: 'run-legacy-running', scheduleId: schedule.id, status: 'starting' })
+    const legacy = legacyNotificationFor(run, schedule, 'unknown')
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [run],
+      recheckIntervalMs: 3_600_000
+    })
+    h.state.notifications.set(legacy.id, legacy)
+    h.setRecheck(() => ({ status: 'unknown', reason: 'execution_unknown' }))
+    const rebuilt = createFleetSchedulerCore(h.deps)
+    await rebuilt.recover()
+    expect((h.state.runs.get(run.id) as ScheduleRun).status).toBe('unknown')
+    expect(notifications(h)).toHaveLength(1)
+    expect(notifications(h)[0].id).toBe(legacy.id)
+    expect(h.state.notifications.has(notificationIdFor(run.id, 'schedule_run', 'unknown'))).toBe(false)
+    expect(h.delivered).toHaveLength(0)
+
+    await rebuilt.recover()
+    expect(notifications(h)).toHaveLength(1)
+    expect(h.delivered).toHaveLength(0)
+  })
+
+  it('failure policy does not treat a legacy failed alert as a prior unknown alert', async () => {
+    const schedule = quietSchedule({ notification: { policy: 'failure', channels: ['center'] } })
+    const run = makeRun({ id: 'run-legacy-failed', scheduleId: schedule.id, status: 'unknown', error: 'execution_unknown' })
+    const legacy = legacyNotificationFor(run, schedule, 'failed')
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [run],
+      recheckIntervalMs: 3_600_000
+    })
+    h.state.notifications.set(legacy.id, legacy)
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    const rebuilt = createFleetSchedulerCore(h.deps)
+    await rebuilt.recover()
+    expect((h.state.runs.get(run.id) as ScheduleRun).status).toBe('succeeded')
+    expect(notifications(h)).toHaveLength(1)
+    expect(notifications(h)[0].id).toBe(legacy.id)
+    expect(h.delivered).toHaveLength(0)
+  })
+
+  it('exact new unknown alert id takes priority over an unrelated legacy alert', async () => {
+    const schedule = quietSchedule({ notification: { policy: 'failure', channels: ['center'] } })
+    const run = makeRun({ id: 'run-priority', scheduleId: schedule.id, status: 'unknown', error: 'execution_unknown' })
+    const legacyFailed = legacyNotificationFor(run, schedule, 'failed')
+    const newUnknown: FleetNotification = {
+      ...legacyNotificationFor(run, schedule, 'unknown'),
+      id: notificationIdFor(run.id, 'schedule_run', 'unknown')
+    }
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [run],
+      recheckIntervalMs: 3_600_000
+    })
+    h.state.notifications.set(legacyFailed.id, legacyFailed)
+    h.state.notifications.set(newUnknown.id, newUnknown)
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    const rebuilt = createFleetSchedulerCore(h.deps)
+    await rebuilt.recover()
+    expect(notifications(h)).toHaveLength(3)
+    const correction = notifications(h).find((notification) => notification.id === notificationIdFor(run.id, 'schedule_run', 'succeeded'))
+    expect(correction?.severity).toBe('success')
+    expect(h.delivered).toEqual([correction])
+  })
+
+  it('failure policy does not fabricate a correction when no unknown alert was persisted', async () => {
+    const schedule = quietSchedule({ notification: { policy: 'failure', channels: ['center'] } })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'unknown', error: 'execution_unknown' })],
+      recheckIntervalMs: 3_600_000
+    })
+    h.setRecheck(() => ({ status: 'running', startedAt: NOW - 1_000 }))
+    await h.core.recover()
+    expect(notifications(h)).toHaveLength(0)
+
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    await h.core.recheck()
+    expect((h.state.runs.get('run-1') as ScheduleRun).status).toBe('succeeded')
+    expect(notifications(h)).toHaveLength(0)
+    expect(h.delivered).toHaveLength(0)
+  })
+
+  it('failure policy delivers the failed notification when an unknown run resolves to failed', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ notification: { policy: 'failure', channels: ['center'] } })],
+      recheckIntervalMs: 3_600_000
+    })
+    await h.core.tick()
+    h.setRecheck(() => ({ status: 'unknown', reason: 'execution_unknown' }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(1)
+
+    h.setRecheck(() => ({ status: 'failed', endedAt: NOW, reason: 'boom' }))
+    await h.core.recheck()
+    expect(notifications(h)).toHaveLength(2)
+    const finalNotification = notifications(h).find(
+      (notification) => notification.title === 'Schedule "test schedule" failed'
+    )
+    expect(finalNotification?.severity).toBe('failure')
+    expect(finalNotification?.body).toContain('status=failed')
+    expect(finalNotification?.body).toContain('error=boom')
+    expect(h.delivered).toHaveLength(2)
+    expect(h.delivered[1]).toEqual(finalNotification)
+  })
+
+  it('keeps agent and never policies unchanged when an unknown run resolves', async () => {
+    const agent = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ notification: { policy: 'agent', channels: ['desktop'] } })],
+      recheckIntervalMs: 3_600_000
+    })
+    await agent.core.tick()
+    agent.setRecheck(() => ({ status: 'unknown', reason: 'execution_unknown' }))
+    await agent.core.recheck()
+    agent.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    await agent.core.recheck()
+    expect(notifications(agent)).toHaveLength(0)
+    expect(agent.delivered).toHaveLength(0)
+    const run = runs(agent)[0]
+    const first = await agent.core.notifyFromRun(run.id, { body: 'agent summary' })
+    expect(first?.kind).toBe('agent')
+    expect(agent.delivered).toHaveLength(1)
+    const again = await agent.core.notifyFromRun(run.id, { body: 'second summary' })
+    expect(again?.id).toBe(first?.id)
+    expect(again?.body).toBe('agent summary')
+    expect(agent.delivered).toHaveLength(1)
+
+    const never = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ notification: { policy: 'never', channels: [] } })],
+      recheckIntervalMs: 3_600_000
+    })
+    await never.core.tick()
+    never.setRecheck(() => ({ status: 'unknown', reason: 'execution_unknown' }))
+    await never.core.recheck()
+    never.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    await never.core.recheck()
+    expect(notifications(never)).toHaveLength(0)
+    expect(never.delivered).toHaveLength(0)
+    expect(await never.core.notifyFromRun(runs(never)[0].id, { body: 'hidden' })).toBeNull()
   })
 
   it('agent policy sends only notifyFromRun, bound to the trusted run and once', async () => {
