@@ -1,0 +1,7 @@
+// Copy to ScryRemotePush.xcconfig (same directory) to opt into real APNs.
+// Requires a paid Apple Developer team, a provisioning profile with the Push
+// Notifications capability, and an APNs key for the same Team ID + bundle ID.
+// Default builds without this overlay keep the empty entitlements file.
+CODE_SIGN_ENTITLEMENTS = ScryRemote/ScryRemotePush.entitlements
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+APS_ENVIRONMENT = development

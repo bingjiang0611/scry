@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openOrchestrationDatabase, type OrchestrationDbHandle } from '../../../host-runtime/orchestration/db'
-import { createSessionToolSource, decodeListCursor, encodeListCursor, type SessionSourceCommit } from './session-source'
+import { createSessionToolSource, decodeListCursor, encodeListCursor, type SessionSourceBodies, type SessionSourceCommit } from './session-source'
 
 const handles: OrchestrationDbHandle[] = []
 const dirs: string[] = []
@@ -77,13 +77,14 @@ function run(
     origin?: string
     owner?: string
     prompt?: string
+    body?: string
   }
 ): void {
   db.prepare(
     `INSERT INTO orch_p_run
-       (run_id, session_key, owner_actor, scope, origin, provider, profile, cwd, prompt_preview,
+       (run_id, session_key, owner_actor, scope, origin, provider, profile, cwd, prompt_preview, body,
         lifecycle, intent_seq, rev_seq)
-     VALUES (@runId, @sessionKey, @owner, 'local', @origin, 'codex', NULL, '/work', @prompt,
+     VALUES (@runId, @sessionKey, @owner, 'local', @origin, 'codex', NULL, '/work', @prompt, @body,
              @lifecycle, @intentSeq, @revSeq)`
   ).run({
     runId: input.runId,
@@ -91,6 +92,7 @@ function run(
     owner: input.owner ?? 'agent:session',
     origin: input.origin ?? 'agent',
     prompt: input.prompt ?? '',
+    body: input.body ?? null,
     lifecycle: input.lifecycle,
     intentSeq: input.intentSeq ?? 1,
     revSeq: input.revSeq
@@ -99,12 +101,22 @@ function run(
 
 function turn(
   db: OrchestrationDbHandle['db'],
-  input: { sessionKey: string; ordinal: number; runId: string; revSeq: number; author?: string; preview?: string; delivery?: string }
+  input: {
+    sessionKey: string
+    ordinal: number
+    runId: string
+    revSeq: number
+    author?: string
+    preview?: string
+    delivery?: string
+    contentRef?: string
+    outcome?: string
+  }
 ): void {
   db.prepare(
     `INSERT INTO orch_p_turn
-       (session_key, ordinal, run_id, ordinal_origin, user_text_preview, delivery, rev_seq, author)
-     VALUES (@sessionKey, @ordinal, @runId, 'native', @preview, @delivery, @revSeq, @author)`
+       (session_key, ordinal, run_id, ordinal_origin, user_text_preview, delivery, rev_seq, author, content_ref, outcome)
+     VALUES (@sessionKey, @ordinal, @runId, 'native', @preview, @delivery, @revSeq, @author, @contentRef, @outcome)`
   ).run({
     sessionKey: input.sessionKey,
     ordinal: input.ordinal,
@@ -112,7 +124,9 @@ function turn(
     preview: input.preview ?? 'hi',
     delivery: input.delivery ?? 'accepted',
     revSeq: input.revSeq,
-    author: input.author ?? 'agent'
+    author: input.author ?? 'agent',
+    contentRef: input.contentRef ?? null,
+    outcome: input.outcome ?? null
   })
 }
 
@@ -183,6 +197,45 @@ describe('session tool source', () => {
     expect(before?.items.map((row) => row.seq)).toEqual([20, 30])
     const missing = source.readSession({ callerSessionKey: 'b', sessionKey: 'nope', view: 'turns', limit: 2, maxCharsPerItem: 2000 })
     expect(missing).toBeUndefined()
+  })
+
+  it('reads the full prompt and the finalized assistant body, never a recorder path', () => {
+    const { db, commit } = fixture()
+    session(db, { sessionKey: 's', ts: 1, revSeq: 1, cwd: '/work', root: 's' })
+    const prompt = 'deploy please'
+    const reply = 'Visible reply: deploy please'
+    const body = (sha: string, text: string): string =>
+      JSON.stringify({ storage: 'inline', sha256: sha, bytes: Buffer.byteLength(text), inline: text })
+    const promptRef = body('prompt-sha', prompt)
+    const replyRef = body('reply-sha', reply)
+    run(db, { runId: 'run-1', sessionKey: 's', revSeq: 10, lifecycle: 'settled', prompt, body: promptRef })
+    turn(db, {
+      sessionKey: 's', ordinal: 1, runId: 'run-1', revSeq: 11, author: 'user', preview: prompt, contentRef: replyRef,
+      outcome: JSON.stringify({ status: 'available', quality: 'exact', value: 'settled', source: ['trace-archive'] })
+    })
+    run(db, { runId: 'run-2', sessionKey: 's', revSeq: 12, lifecycle: 'settled', prompt: 'legacy prompt' })
+    turn(db, {
+      sessionKey: 's', ordinal: 2, runId: 'run-2', revSeq: 13, preview: 'legacy prompt',
+      contentRef: 'trace-archive-turns-v1/codex/cwd/sid/turn.json'
+    })
+    const texts = new Map([['prompt-sha', prompt], ['reply-sha', reply]])
+    const bodies: SessionSourceBodies = {
+      readBody: (ref) => {
+        const text = texts.get(ref.sha256)
+        if (text === undefined) throw new Error('unknown body')
+        return Buffer.from(text, 'utf8')
+      }
+    }
+    const source = createSessionToolSource({ db, commit, bodies })
+    const page = source.readSession({ callerSessionKey: 's', sessionKey: 's', view: 'turns', limit: 20, maxCharsPerItem: 2000 })
+    expect(page?.items[0]).toMatchObject({ seq: 11, author: 'user', text: `${prompt}\n\n${reply}` })
+    expect(page?.items[0].outcome).toContain('"value":"settled"')
+    // A recorder path is not readable content; the preview stays visible instead.
+    expect(page?.items[1]).toMatchObject({ seq: 13, text: 'legacy prompt' })
+    expect(source.readItem({ callerSessionKey: 's', sessionKey: 's', itemId: 's:11', limit: 2000 })?.text)
+      .toBe(`${prompt}\n\n${reply}`)
+    const activity = source.readSession({ callerSessionKey: 's', sessionKey: 's', view: 'activity', limit: 20, maxCharsPerItem: 2000 })
+    expect(activity?.items.find((row) => row.seq === 10)?.text).toBe(prompt)
   })
 
   it('keeps reads inside the caller workspace frame', () => {

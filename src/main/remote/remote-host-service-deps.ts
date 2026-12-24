@@ -7,6 +7,7 @@ import type { RelayTransport } from './relay-client'
 import type { RunOutputStore } from './run-output-log'
 import type { ProviderOperationGate } from '../provider-operation-gate'
 import type { LocalEndpointHandlers } from './host-local-ops'
+import type { AuthenticatedRemoteRoute } from './authenticated-remote-route'
 
 export interface RemoteHostServiceDependencies {
   // Direct route for paired phones on the same network. Bootstrap passes it by
@@ -50,6 +51,10 @@ export interface RemoteHostServiceDependencies {
   // background task, adopt after reconnect) and the App channels it answers (local
   // ops). Served on the local endpoint only.
   localEndpoint?: LocalEndpointHandlers
+  // Extra device-facing ops registered through the narrow authenticated route seam.
+  remoteRoutes?: readonly AuthenticatedRemoteRoute[]
+  // Runs after a device grant is revoked; keep side channels (push bindings) in step.
+  onPeerRevoked?: (certificateSHA256: string) => void | Promise<void>
   readHistory?(query: RemoteHistoryQuery): Promise<RemoteHistoryTurn[]>
   readHistoryPreview?(query: RemoteHistoryQuery): Promise<RemoteHistoryPreview>
   readHistoryVersion?(query: RemoteHistoryQuery): Promise<import('./remote-gateway').RemoteHistoryVersion>

@@ -1,0 +1,685 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import type {
+  FleetNotification,
+  FleetRequest,
+  FleetSessionListRow,
+  FleetSessionReadPage,
+  MachineSummary,
+  Schedule,
+  ScheduleDraft,
+  ScheduleRun
+} from '@shared/fleet'
+import { pickFleetCopy } from './constants/fleet-copy'
+import {
+  closeFleetSession,
+  consumeFleetEntry,
+  createFleetSchedule,
+  deleteFleetSchedule,
+  ensureFleetLoaded,
+  fleetSnapshot,
+  loadMoreFleetHistory,
+  loadMoreFleetNotifications,
+  loadMoreFleetSchedules,
+  loadMoreFleetSessions,
+  markAllFleetNotificationsRead,
+  markFleetNotificationRead,
+  openFleetSession,
+  refreshFleetHistory,
+  refreshFleetMachines,
+  refreshFleetNotifications,
+  refreshFleetSchedules,
+  refreshFleetSessions,
+  refreshFleetUnreadBadge,
+  requestFleetEntry,
+  resetFleetStore,
+  runFleetScheduleNow,
+  setFleetLocale,
+  setFleetNotificationsUnreadOnly,
+  setFleetScheduleFilter,
+  setFleetScheduleState,
+  stopFleetRun,
+  updateFleetSchedule,
+  loadOlderFleetSession
+} from './fleet-store'
+
+const request = vi.fn<(req: FleetRequest) => Promise<unknown>>()
+const storage = new Map<string, string>()
+
+function installWindow(withFleet = true): void {
+  vi.stubGlobal('window', {
+    scry: withFleet ? { fleet: { request } } : {},
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value) }
+    }
+  })
+}
+
+const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
+const ops = (): string[] => request.mock.calls.map(([payload]) => payload.op)
+const payloads = <T extends FleetRequest['op']>(op: T): Extract<FleetRequest, { op: T }>[] =>
+  request.mock.calls.map(([payload]) => payload).filter((payload) => payload.op === op) as Extract<FleetRequest, { op: T }>[]
+
+function scheduleFixture(overrides: Partial<Schedule> = {}): Schedule {
+  return {
+    id: 'sch_1',
+    name: 'Nightly',
+    prompt: 'Review the repository',
+    state: 'active',
+    revision: 3,
+    strict: false,
+    trigger: { kind: 'cron', expression: '0 9 * * *', timezone: 'Asia/Shanghai' },
+    workspace: { kind: 'git_repo', repository: 'github.com/acme/scry' },
+    placement: { mode: 'auto' },
+    models: { preferred: { provider: 'claude', model: 'sonnet' }, fallbacks: [] },
+    notification: { policy: 'failure', channels: ['center'] },
+    overlap: 'skip',
+    dependsOn: [],
+    origin: { kind: 'user', surface: 'desktop' },
+    createdAt: 1_000,
+    updatedAt: 2_000,
+    nextRunAt: 5_000,
+    ...overrides
+  }
+}
+
+function runFixture(overrides: Partial<ScheduleRun> = {}): ScheduleRun {
+  return {
+    id: 'run_1',
+    scheduleId: 'sch_1',
+    trigger: 'scheduled',
+    status: 'succeeded',
+    scheduledFor: 4_000,
+    queuedFromRunId: null,
+    dependencyRunId: null,
+    createdAt: 4_000,
+    startedAt: 4_100,
+    endedAt: 4_500,
+    machineId: 'mac1',
+    machineReason: 'auto',
+    sessionKey: 'native:abc',
+    runId: 'scry_run_1',
+    model: { provider: 'claude', model: 'sonnet' },
+    stopReason: null,
+    error: null,
+    clientRequestId: 'run-1',
+    origin: { kind: 'schedule', scheduleId: 'sch_1', runId: 'run_1' },
+    ...overrides
+  }
+}
+
+function notificationFixture(overrides: Partial<FleetNotification> = {}): FleetNotification {
+  return {
+    id: 'n1',
+    kind: 'schedule_run',
+    severity: 'failure',
+    title: 'Nightly failed',
+    body: 'Machine offline',
+    scheduleId: 'sch_1',
+    runId: 'run_1',
+    sessionKey: 'native:abc',
+    channels: ['center'],
+    createdAt: 10_000,
+    readAt: null,
+    ...overrides
+  }
+}
+
+function sessionRowFixture(overrides: Partial<FleetSessionListRow> = {}): FleetSessionListRow {
+  return {
+    sessionKey: 'native:abc',
+    title: 'Nightly session',
+    provider: 'claude',
+    profile: null,
+    cwd: '/srv/scry',
+    activeRunId: null,
+    lastRunOutcome: 'completed',
+    pendingQuestions: 0,
+    revSeq: 12,
+    machineId: 'mac1',
+    ...overrides
+  }
+}
+
+function machineFixture(overrides: Partial<MachineSummary> = {}): MachineSummary {
+  return {
+    id: 'mac1',
+    name: 'Mac 1',
+    platform: 'macos',
+    availability: 'available',
+    paired: true,
+    lastSeenAt: 9_000,
+    ...overrides
+  }
+}
+
+const draftFixture = (): ScheduleDraft => ({
+  name: 'Nightly',
+  prompt: 'Review the repository',
+  trigger: { kind: 'cron', expression: '0 9 * * *', timezone: 'Asia/Shanghai' },
+  workspace: { kind: 'git_repo', repository: 'github.com/acme/scry' },
+  placement: { mode: 'auto' },
+  strict: false,
+  models: { preferred: { provider: 'claude', model: 'sonnet' }, fallbacks: [] },
+  notification: { policy: 'failure', channels: ['center'] },
+  overlap: 'skip',
+  dependsOn: []
+})
+
+beforeEach(() => {
+  storage.clear()
+  request.mockReset()
+  installWindow()
+  resetFleetStore()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetFleetStore()
+})
+
+describe('fleet store availability and loading', () => {
+  it('reports unavailable without a fleet port and never fakes data', async () => {
+    installWindow(false)
+    resetFleetStore()
+    ensureFleetLoaded()
+    expect(fleetSnapshot().availability).toBe('unavailable')
+    const result = await refreshFleetSchedules()
+    expect(result).toEqual({ ok: false, error: '' })
+    expect(fleetSnapshot().schedules.status).toBe('error')
+    expect(fleetSnapshot().schedules.items).toEqual([])
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('loads schedules, machines, notifications and unread badge on open', async () => {
+    request.mockImplementation(async (payload) => {
+      switch (payload.op) {
+        case 'schedule.list':
+          return { schedules: [scheduleFixture()], nextCursor: null, total: 1 }
+        case 'machine.list':
+          return { machines: [machineFixture()] }
+        case 'notification.list':
+          if (payload.unreadOnly && payload.limit === 1) {
+            return { notifications: [], nextCursor: null, total: 2, unread: 2 }
+          }
+          return { notifications: [notificationFixture()], nextCursor: null, total: 1, unread: 2 }
+        default:
+          throw new Error(`unexpected ${payload.op}`)
+      }
+    })
+    ensureFleetLoaded()
+    await flush()
+    expect(fleetSnapshot().availability).toBe('available')
+    expect(ops().sort()).toEqual(['machine.list', 'notification.list', 'notification.list', 'schedule.list'])
+    expect(fleetSnapshot().schedules.items.map((item) => item.id)).toEqual(['sch_1'])
+    expect(fleetSnapshot().machines.items.map((item) => item.id)).toEqual(['mac1'])
+    expect(fleetSnapshot().unreadBadge).toBe(2)
+    expect(fleetSnapshot().notifications.unread).toBe(2)
+  })
+})
+
+describe('fleet schedule actions', () => {
+  it('lists, filters and pages schedules with cursor de-duplication', async () => {
+    const active = scheduleFixture({ id: 'sch_a', name: 'A' })
+    const paused = scheduleFixture({ id: 'sch_p', name: 'P', state: 'paused' })
+    const completed = scheduleFixture({ id: 'sch_c', name: 'C', state: 'completed' })
+    request
+      .mockResolvedValueOnce({ schedules: [active, paused], nextCursor: 'c1', total: 3 })
+      .mockResolvedValueOnce({ schedules: [paused, completed], nextCursor: null, total: 3 })
+    const first = await refreshFleetSchedules('active')
+    expect(first.ok).toBe(true)
+    expect(payloads('schedule.list')[0]).toEqual({ op: 'schedule.list', state: 'active', limit: 50 })
+    expect(fleetSnapshot().schedules.filter).toBe('active')
+    expect(fleetSnapshot().schedules.cursor).toBe('c1')
+    expect(fleetSnapshot().schedules.total).toBe(3)
+
+    const second = await loadMoreFleetSchedules()
+    expect(second.ok).toBe(true)
+    expect(payloads('schedule.list')[1]).toEqual({ op: 'schedule.list', state: 'active', cursor: 'c1', limit: 50 })
+    expect(fleetSnapshot().schedules.items.map((item) => item.id)).toEqual(['sch_a', 'sch_p', 'sch_c'])
+    expect(fleetSnapshot().schedules.cursor).toBeNull()
+  })
+
+  it('ignores a stale load-more failure after a refresh', async () => {
+    let rejectMore!: (error: Error) => void
+    request
+      .mockResolvedValueOnce({ schedules: [scheduleFixture()], nextCursor: 'c1', total: 2 })
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectMore = reject }))
+    await refreshFleetSchedules()
+    const more = loadMoreFleetSchedules()
+    await flush()
+    request.mockResolvedValueOnce({ schedules: [scheduleFixture({ id: 'sch_2' })], nextCursor: null, total: 1 })
+    await refreshFleetSchedules()
+    rejectMore(new Error('stale page offline'))
+    expect(await more).toEqual({ ok: false, error: 'stale page offline' })
+    expect(fleetSnapshot().schedules.status).toBe('ready')
+    expect(fleetSnapshot().schedules.error).toBeNull()
+    expect(fleetSnapshot().schedules.loadingMore).toBe(false)
+  })
+
+  it('switches filters, preserves stale items on error and surfaces the reason', async () => {
+    request
+      .mockResolvedValueOnce({ schedules: [scheduleFixture()], nextCursor: null, total: 1 })
+      .mockRejectedValueOnce(new Error("Error invoking remote method 'fleet': Error: daemon offline"))
+    await refreshFleetSchedules()
+    setFleetScheduleFilter('paused')
+    await flush()
+    expect(payloads('schedule.list')[1]).toMatchObject({ op: 'schedule.list', state: 'paused' })
+    expect(fleetSnapshot().schedules.status).toBe('error')
+    expect(fleetSnapshot().schedules.error).toBe('daemon offline')
+    expect(fleetSnapshot().schedules.items.map((item) => item.id)).toEqual(['sch_1'])
+  })
+
+  it('creates a schedule through the port, resets a mismatched filter and reloads the list', async () => {
+    const created = scheduleFixture({ id: 'sch_new', name: 'New' })
+    let resolveCreate!: (value: unknown) => void
+    const createPromise = new Promise((resolve) => { resolveCreate = resolve })
+    request.mockImplementation(async (payload) => {
+      if (payload.op === 'schedule.create') return createPromise
+      if (payload.op === 'schedule.list') {
+        return { schedules: payload.state === 'paused' ? [] : [created], nextCursor: null, total: 1 }
+      }
+      throw new Error(`unexpected ${payload.op}`)
+    })
+    await refreshFleetSchedules('paused')
+    request.mockClear()
+    const pending = createFleetSchedule(draftFixture())
+    await flush()
+    expect(fleetSnapshot().busy.create).toBe(true)
+    resolveCreate({ schedule: created })
+    const result = await pending
+    expect(result).toEqual({ ok: true, value: created })
+    expect(fleetSnapshot().busy.create).toBeUndefined()
+    const createCall = payloads('schedule.create')[0]
+    expect(createCall.draft).toEqual(draftFixture())
+    expect(createCall.clientRequestId.startsWith('create-')).toBe(true)
+    expect(createCall.clientRequestId.length).toBeLessThanOrEqual(200)
+    expect(fleetSnapshot().schedules.filter).toBe('all')
+    expect(fleetSnapshot().schedules.items.map((item) => item.id)).toEqual(['sch_new'])
+  })
+
+  it('keeps the filter when a created schedule matches it', async () => {
+    const created = scheduleFixture({ id: 'sch_new', state: 'active' })
+    request.mockImplementation(async (payload) => {
+      if (payload.op === 'schedule.create') return { schedule: created }
+      return { schedules: [created], nextCursor: null, total: 1 }
+    })
+    await refreshFleetSchedules('active')
+    request.mockClear()
+    await createFleetSchedule(draftFixture())
+    expect(fleetSnapshot().schedules.filter).toBe('active')
+    expect(payloads('schedule.list')[0]).toMatchObject({ state: 'active' })
+  })
+
+  it('updates with the current revision and drives pause and resume through the same patch', async () => {
+    const schedule = scheduleFixture()
+    const updated = { ...schedule, revision: 4, state: 'paused' as const }
+    request.mockImplementation(async (payload) => {
+      if (payload.op === 'schedule.update') return { schedule: updated }
+      return { schedules: [updated], nextCursor: null, total: 1 }
+    })
+    const result = await setFleetScheduleState(schedule, 'paused')
+    expect(result.ok).toBe(true)
+    const updateCall = payloads('schedule.update')[0]
+    expect(updateCall.scheduleId).toBe('sch_1')
+    expect(updateCall.revision).toBe(3)
+    expect(updateCall.patch).toEqual({ state: 'paused' })
+    expect(updateCall.clientRequestId.startsWith('update-')).toBe(true)
+    expect(ops()).toContain('schedule.list')
+
+    request.mockClear()
+    await updateFleetSchedule('sch_1', 4, { name: 'Renamed' })
+    expect(payloads('schedule.update')[0].patch).toEqual({ name: 'Renamed' })
+  })
+
+  it('deletes with revision, removes the row and its history', async () => {
+    const schedule = scheduleFixture()
+    request.mockImplementation(async (payload) => {
+      switch (payload.op) {
+        case 'schedule.delete':
+          return { deleted: true, scheduleId: schedule.id }
+        case 'schedule.list':
+          return { schedules: [schedule], nextCursor: null, total: 1 }
+        case 'schedule.history':
+          return { runs: [runFixture()], nextCursor: null, total: 1 }
+        default:
+          throw new Error(`unexpected ${payload.op}`)
+      }
+    })
+    await refreshFleetSchedules()
+    await refreshFleetHistory(schedule.id)
+    request.mockClear()
+    const result = await deleteFleetSchedule(schedule)
+    expect(result).toEqual({ ok: true, value: true })
+    const deleteCall = payloads('schedule.delete')[0]
+    expect(deleteCall).toMatchObject({ scheduleId: 'sch_1', revision: 3 })
+    expect(deleteCall.clientRequestId.startsWith('delete-')).toBe(true)
+    expect(fleetSnapshot().schedules.items).toEqual([])
+    expect(fleetSnapshot().schedules.total).toBe(0)
+    expect(fleetSnapshot().histories.sch_1).toBeUndefined()
+  })
+
+  it('runs a schedule now and refreshes schedule list and open history', async () => {
+    const schedule = scheduleFixture()
+    const manualRun = runFixture({ id: 'run_manual', trigger: 'manual', status: 'running', endedAt: null })
+    request.mockImplementation(async (payload) => {
+      switch (payload.op) {
+        case 'schedule.list':
+          return { schedules: [schedule], nextCursor: null, total: 1 }
+        case 'schedule.history':
+          return { runs: [manualRun], nextCursor: null, total: 1 }
+        case 'schedule.run':
+          return { run: manualRun }
+        default:
+          throw new Error(`unexpected ${payload.op}`)
+      }
+    })
+    await refreshFleetSchedules()
+    await refreshFleetHistory(schedule.id)
+    request.mockClear()
+    const result = await runFleetScheduleNow(schedule.id)
+    expect(result.ok).toBe(true)
+    expect(payloads('schedule.run')[0].scheduleId).toBe('sch_1')
+    expect(payloads('schedule.run')[0].clientRequestId.startsWith('run-')).toBe(true)
+    expect(ops()).toEqual(['schedule.run', 'schedule.list', 'schedule.history'])
+    expect(fleetSnapshot().histories.sch_1.runs.map((run) => run.id)).toEqual(['run_manual'])
+    expect(fleetSnapshot().busy['run:sch_1']).toBeUndefined()
+  })
+
+  it('stops a run and refreshes the loaded history', async () => {
+    const schedule = scheduleFixture()
+    const running = runFixture({ id: 'run_live', status: 'running', endedAt: null, stopReason: null })
+    const stopped = runFixture({ id: 'run_live', status: 'stopped', stopReason: 'user' })
+    request.mockImplementation(async (payload) => {
+      switch (payload.op) {
+        case 'schedule.history':
+          return { runs: [stopped], nextCursor: null, total: 1 }
+        case 'schedule.stop':
+          return { run: stopped }
+        default:
+          throw new Error(`unexpected ${payload.op}`)
+      }
+    })
+    await refreshFleetHistory(schedule.id)
+    request.mockClear()
+    const result = await stopFleetRun(schedule.id, running.id)
+    expect(result).toEqual({ ok: true, value: stopped })
+    expect(payloads('schedule.stop')[0]).toMatchObject({ scheduleId: 'sch_1', runId: 'run_live' })
+    expect(ops()).toEqual(['schedule.stop', 'schedule.history'])
+    expect(fleetSnapshot().histories.sch_1.runs[0].status).toBe('stopped')
+  })
+
+  it('ignores stale history responses and pages older runs', async () => {
+    const runOld = runFixture({ id: 'run_old' })
+    const runNew = runFixture({ id: 'run_new' })
+    let resolveFirst!: (value: unknown) => void
+    request
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ runs: [runNew], nextCursor: 'older', total: 2 })
+    const first = refreshFleetHistory('sch_1')
+    const second = refreshFleetHistory('sch_1')
+    await second
+    resolveFirst({ runs: [runOld], nextCursor: null, total: 1 })
+    await first
+    expect(fleetSnapshot().histories.sch_1.runs.map((run) => run.id)).toEqual(['run_new'])
+
+    request.mockResolvedValueOnce({ runs: [runNew, runOld], nextCursor: null, total: 2 })
+    await loadMoreFleetHistory('sch_1')
+    expect(payloads('schedule.history').at(-1)).toMatchObject({ cursor: 'older' })
+    expect(fleetSnapshot().histories.sch_1.runs.map((run) => run.id)).toEqual(['run_new', 'run_old'])
+  })
+
+  it('keeps history errors visible without clearing loaded runs', async () => {
+    const run = runFixture()
+    request
+      .mockResolvedValueOnce({ runs: [run], nextCursor: 'c', total: 2 })
+      .mockRejectedValueOnce(new Error('history offline'))
+    await refreshFleetHistory('sch_1')
+    const result = await refreshFleetHistory('sch_1')
+    expect(result).toEqual({ ok: false, error: 'history offline' })
+    expect(fleetSnapshot().histories.sch_1.status).toBe('error')
+    expect(fleetSnapshot().histories.sch_1.runs.map((item) => item.id)).toEqual(['run_1'])
+    expect(fleetSnapshot().histories.sch_1.error).toBe('history offline')
+  })
+})
+
+describe('fleet sessions', () => {
+  it('lists scheduled sessions separately and pages with dedupe', async () => {
+    const row = sessionRowFixture()
+    const second = sessionRowFixture({ sessionKey: 'native:def', title: 'Second' })
+    request
+      .mockResolvedValueOnce({ sessions: [row], nextCursor: 'c1', total: 2 })
+      .mockResolvedValueOnce({ sessions: [row, second], nextCursor: null, total: 2 })
+    await refreshFleetSessions()
+    expect(payloads('session.list')[0]).toEqual({ op: 'session.list', limit: 20 })
+    await loadMoreFleetSessions()
+    expect(payloads('session.list')[1]).toEqual({ op: 'session.list', cursor: 'c1', limit: 20 })
+    expect(fleetSnapshot().sessions.items.map((item) => item.sessionKey)).toEqual(['native:abc', 'native:def'])
+  })
+
+  it('reads a session, pages older items and closes cleanly', async () => {
+    const summary = {
+      sessionKey: 'native:abc',
+      title: 'Nightly session',
+      provider: 'claude',
+      profile: null,
+      cwd: '/srv/scry',
+      activeRunId: null,
+      status: 'idle',
+      machineId: 'mac2'
+    }
+    const item = (seq: number) => ({
+      itemId: `native:abc:${seq}`,
+      seq,
+      ordinal: seq,
+      author: 'agent' as const,
+      origin: 'local' as const,
+      delivery: 'recorded',
+      outcome: null,
+      text: `message ${seq}`,
+      textTruncated: false,
+      nextTextOffset: null
+    })
+    const firstPage: FleetSessionReadPage = { session: summary, items: [item(10), item(11)], nextSeq: null, hasMore: true }
+    const olderPage: FleetSessionReadPage = { session: summary, items: [item(8), item(9), item(10)], nextSeq: null, hasMore: false }
+    request
+      .mockResolvedValueOnce(firstPage)
+      .mockResolvedValueOnce(olderPage)
+    await openFleetSession('native:abc', 'mac2')
+    expect(payloads('session.read')[0]).toEqual({
+      op: 'session.read',
+      sessionKey: 'native:abc',
+      machineId: 'mac2',
+      view: 'turns',
+      limit: 20
+    })
+    expect(fleetSnapshot().sessionDetail?.status).toBe('ready')
+    await loadOlderFleetSession()
+    expect(payloads('session.read')[1]).toMatchObject({ beforeSeq: 10, sessionKey: 'native:abc', machineId: 'mac2' })
+    const page = fleetSnapshot().sessionDetail?.page
+    expect(page?.items.map((entry) => entry.seq)).toEqual([8, 9, 10, 11])
+    expect(page?.hasMore).toBe(false)
+
+    closeFleetSession()
+    expect(fleetSnapshot().sessionDetail).toBeNull()
+  })
+
+  it('records session read errors on the detail without throwing', async () => {
+    request.mockRejectedValueOnce(new Error('session not found'))
+    const result = await openFleetSession('native:missing', null)
+    expect(result).toEqual({ ok: false, error: 'session not found' })
+    expect(fleetSnapshot().sessionDetail?.status).toBe('error')
+    expect(fleetSnapshot().sessionDetail?.error).toBe('session not found')
+    expect(payloads('session.read')[0]).toEqual({
+      op: 'session.read',
+      sessionKey: 'native:missing',
+      view: 'turns',
+      limit: 20
+    })
+  })
+
+  it('loads machines and keeps the error reason when the list fails', async () => {
+    request.mockResolvedValueOnce({ machines: [machineFixture()] })
+    await refreshFleetMachines()
+    expect(fleetSnapshot().machines.items).toHaveLength(1)
+    request.mockRejectedValueOnce(new Error('machine list failed'))
+    await refreshFleetMachines()
+    expect(fleetSnapshot().machines.status).toBe('error')
+    expect(fleetSnapshot().machines.error).toBe('machine list failed')
+    expect(fleetSnapshot().machines.items).toHaveLength(1)
+  })
+})
+
+describe('fleet notification center', () => {
+  it('loads notifications, switches to unread-only and pages', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    const read = notificationFixture({ id: 'n2', readAt: 9_999, title: 'Done' })
+    const other = notificationFixture({ id: 'n3', title: 'Other' })
+    request
+      .mockResolvedValueOnce({ notifications: [unread, read], nextCursor: 'c1', total: 3, unread: 2 })
+      .mockResolvedValueOnce({ notifications: [unread, read], nextCursor: 'c2', total: 2, unread: 2 })
+    await refreshFleetNotifications()
+    expect(payloads('notification.list')[0]).toEqual({ op: 'notification.list', limit: 100 })
+    expect(fleetSnapshot().notifications.unread).toBe(2)
+    expect(fleetSnapshot().unreadBadge).toBe(2)
+
+    setFleetNotificationsUnreadOnly(true)
+    await flush()
+    expect(payloads('notification.list')[1]).toMatchObject({ unreadOnly: true, limit: 100 })
+    expect(fleetSnapshot().notifications.unreadOnly).toBe(true)
+
+    request.mockResolvedValueOnce({ notifications: [unread, other], nextCursor: null, total: 2, unread: 2 })
+    await loadMoreFleetNotifications()
+    expect(payloads('notification.list')[2]).toMatchObject({ unreadOnly: true, cursor: 'c2', limit: 100 })
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n1', 'n2', 'n3'])
+  })
+
+  it('marks one notification read and updates unread counts and the badge', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    const read = notificationFixture({ id: 'n2', readAt: 1 })
+    request.mockImplementation(async (payload) => {
+      if (payload.op === 'notification.list') {
+        if (payload.unreadOnly && payload.limit === 1) {
+          return { notifications: [], nextCursor: null, total: 2, unread: 1 }
+        }
+        return { notifications: [unread, read], nextCursor: null, total: 2, unread: 2 }
+      }
+      if (payload.op === 'notification.read') {
+        return { notifications: [{ ...unread, readAt: 20_000 }] }
+      }
+      throw new Error(`unexpected ${payload.op}`)
+    })
+    await refreshFleetNotifications()
+    request.mockClear()
+    const result = await markFleetNotificationRead('n1')
+    expect(result.ok).toBe(true)
+    expect(payloads('notification.read')[0]).toEqual({ op: 'notification.read', ids: ['n1'] })
+    expect(fleetSnapshot().notifications.items.find((item) => item.id === 'n1')?.readAt).toBe(20_000)
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+    expect(payloads('notification.list')[0]).toMatchObject({ unreadOnly: true, limit: 1 })
+  })
+
+  it('removes a read notification from the unread-only list', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    const other = notificationFixture({ id: 'n3', title: 'Other' })
+    request.mockResolvedValueOnce({ notifications: [unread, other], nextCursor: null, total: 2, unread: 2 })
+    setFleetNotificationsUnreadOnly(true)
+    await flush()
+    request.mockReset()
+    request.mockImplementation(async (payload) => {
+      if (payload.op === 'notification.read') return { notifications: [{ ...unread, readAt: 5 }] }
+      return { notifications: [other], nextCursor: null, total: 1, unread: 1 }
+    })
+    const result = await markFleetNotificationRead('n1')
+    expect(result.ok).toBe(true)
+    expect(ops()).toEqual(['notification.read', 'notification.list'])
+    expect(payloads('notification.list')[0]).toMatchObject({ unreadOnly: true })
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n3'])
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+  })
+
+  it('keeps state truthful when marking read fails', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    request
+      .mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+      .mockRejectedValueOnce(new Error('read rejected'))
+    await refreshFleetNotifications()
+    const result = await markFleetNotificationRead('n1')
+    expect(result).toEqual({ ok: false, error: 'read rejected' })
+    expect(fleetSnapshot().notifications.items[0].readAt).toBeNull()
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+    expect(fleetSnapshot().busy['read:n1']).toBeUndefined()
+    expect(fleetSnapshot().notifications.items[0].readAt).toBeNull()
+  })
+
+  it('marks all unread notifications across pages and chunks ids to the contract limit', async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => notificationFixture({ id: `n${index}` }))
+    const secondPage = Array.from({ length: 50 }, (_, index) => notificationFixture({ id: `n${100 + index}` }))
+    request.mockImplementation(async (payload) => {
+      if (payload.op === 'notification.list') {
+        if (payload.unreadOnly && payload.limit === 1) {
+          return { notifications: [], nextCursor: null, total: 0, unread: 0 }
+        }
+        if (payload.unreadOnly && payload.cursor === undefined) {
+          return { notifications: firstPage, nextCursor: 'page2', total: 150, unread: 150 }
+        }
+        if (payload.unreadOnly && payload.cursor === 'page2') {
+          return { notifications: secondPage, nextCursor: null, total: 150, unread: 150 }
+        }
+        return { notifications: [], nextCursor: null, total: 0, unread: 0 }
+      }
+      if (payload.op === 'notification.read') {
+        return { notifications: payload.ids.map((id) => notificationFixture({ id, readAt: 1 })) }
+      }
+      throw new Error(`unexpected ${payload.op}`)
+    })
+    const result = await markAllFleetNotificationsRead()
+    expect(result).toEqual({ ok: true, value: 150 })
+    const reads = payloads('notification.read').map((payload) => payload.ids)
+    expect(reads.map((ids) => ids.length)).toEqual([100, 50])
+    expect(reads[0][0]).toBe('n0')
+    expect(reads[1][49]).toBe('n149')
+    expect(fleetSnapshot().unreadBadge).toBe(0)
+    expect(fleetSnapshot().notifications.unread).toBe(0)
+    expect(fleetSnapshot().busy.readAll).toBeUndefined()
+  })
+
+  it('keeps the last known badge when the unread refresh fails', async () => {
+    request.mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 0, unread: 4 })
+    await refreshFleetUnreadBadge()
+    expect(fleetSnapshot().unreadBadge).toBe(4)
+    request.mockRejectedValueOnce(new Error('offline'))
+    const result = await refreshFleetUnreadBadge()
+    expect(result).toEqual({ ok: false, error: 'offline' })
+    expect(fleetSnapshot().unreadBadge).toBe(4)
+  })
+})
+
+describe('fleet locale and entry', () => {
+  it('persists the locale and restores it after a reset', () => {
+    setFleetLocale('en')
+    expect(storage.get('scry.fleet.locale')).toBe('en')
+    resetFleetStore()
+    expect(fleetSnapshot().locale).toBe('en')
+    setFleetLocale('zh')
+    expect(storage.get('scry.fleet.locale')).toBe('zh')
+    expect(pickFleetCopy(fleetSnapshot().locale).page.title).toBe('定时任务')
+  })
+
+  it('falls back to Chinese when stored locale is unknown', () => {
+    storage.set('scry.fleet.locale', 'fr')
+    resetFleetStore()
+    expect(fleetSnapshot().locale).toBe('zh')
+  })
+
+  it('delivers a one-shot fleet tab entry', () => {
+    expect(consumeFleetEntry()).toBeNull()
+    requestFleetEntry('sessions')
+    expect(fleetSnapshot().fleetEntry?.tab).toBe('sessions')
+    expect(consumeFleetEntry()).toBe('sessions')
+    expect(fleetSnapshot().fleetEntry).toBeNull()
+    expect(consumeFleetEntry()).toBeNull()
+  })
+})

@@ -65,6 +65,8 @@ export interface DaemonLocalEndpointDeps {
   }) => Promise<{ ok: true; outcome: 'accepted' } | { ok: false; reason: string; outcome: 'rejected' | 'unknown' | 'refused' }>
   /** D5: checkpoint capture and rollback; the host owns the git side. */
   checkpoints?: import('../checkpoint-service').CheckpointService
+  /** Fleet bridge: injected port factory, scoped by verified caller. */
+  fleet?: import('../../shared/fleet-host').FleetPortFactory
   log?: (line: string) => void
 }
 

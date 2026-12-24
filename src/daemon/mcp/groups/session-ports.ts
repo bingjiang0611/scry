@@ -4,6 +4,7 @@ import type {
   SessionMessageRequest,
   SessionMessageResult
 } from '../../../shared/session-messaging'
+import type { FleetPortForCaller } from './fleet'
 
 export type SessionView = 'turns' | 'activity'
 export type SessionScope = 'workspace' | 'all'
@@ -149,5 +150,7 @@ export interface SessionGroupDeps {
   requests?: (caller: string, sessionKey?: string) => unknown[]
   source: SessionToolSource
   commands: SessionMessageCommands
+  /** Remote path for the optional `machineId` argument; absent keeps every call local. */
+  fleetPortForCaller?: FleetPortForCaller
   now?: () => number
 }

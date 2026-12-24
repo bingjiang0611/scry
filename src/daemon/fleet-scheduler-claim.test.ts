@@ -1,0 +1,323 @@
+import { describe, expect, it } from 'vitest'
+import type { Schedule, ScheduleRun } from '../shared/fleet'
+import { createHarness, makeSchedule } from './fleet-scheduler-test-harness'
+
+const NOW = 1_700_000_060_000
+const NEXT = 1_700_000_120_000
+
+function dueSchedule(overrides: Partial<Schedule> = {}): Schedule {
+  return makeSchedule({ id: 'sched-1', nextRunAt: NOW, ...overrides })
+}
+
+function runs(h: ReturnType<typeof createHarness>): ScheduleRun[] {
+  return [...h.state.runs.values()]
+}
+
+describe('fleet scheduler distributed claim', () => {
+  it('decides and begins the occurrence claim before launch, then records started and completed', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ strict: true })],
+      claim: true,
+      recheckIntervalMs: 3_600_000
+    })
+    await h.core.tick()
+    expect(h.claimCalls.registered).toHaveLength(1)
+    expect(h.claimCalls.decide).toHaveLength(1)
+    const plan = h.claimCalls.decide[0]
+    expect(h.claimCalls.registered[0]).toEqual(plan)
+    expect(plan.mode).toBe('strict')
+    expect(plan.voterIds).toEqual(['mac1', 'mac2', 'mac3'])
+    expect(plan.occurrenceId).toBe(runs(h)[0].id)
+    expect(h.claimCalls.beginStart).toEqual([plan.occurrenceId])
+    expect(h.startCalls).toHaveLength(1)
+    expect(h.startCalls[0].runId).toBe(plan.occurrenceId)
+    expect(h.claimCalls.started).toEqual([{ occurrenceId: plan.occurrenceId, runRef: `exec-${plan.occurrenceId}` }])
+    expect(h.claimCalls.completed).toEqual([])
+
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW }))
+    await h.core.recheck()
+    expect(h.claimCalls.completed).toEqual([plan.occurrenceId])
+  })
+
+  it('uses available mode for non-strict schedules', async () => {
+    const h = createHarness({ now: NOW, schedules: [dueSchedule({ strict: false })], claim: true })
+    await h.core.tick()
+    expect(h.claimCalls.decide[0].mode).toBe('available')
+    expect(h.startCalls).toHaveLength(1)
+  })
+
+  it('waits and retries when the claim decision is pending without creating a run', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      claimRetryDelayMs: 1_000,
+      decide: () => ({ status: 'pending', reason: 'no_candidate' })
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+    expect(runs(h)).toHaveLength(0)
+    expect(h.startCalls).toHaveLength(0)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NOW)
+
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+
+    h.advance(1_000)
+    h.setDecide(() => ({ status: 'execute' }))
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(2)
+    expect(runs(h)).toHaveLength(1)
+    expect(h.startCalls).toHaveLength(1)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
+  it('never launches or advances the plan when delegated to the elected owner', async () => {
+    const decision = { status: 'delegated' as const }
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      decide: () => decision
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+    expect(h.claimCalls.beginStart).toHaveLength(0)
+    expect(h.startCalls).toHaveLength(0)
+    expect(runs(h)).toHaveLength(0)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NOW)
+  })
+
+  it.each([
+    ['already_started', { status: 'already_started' as const, phase: 'starting' as const }],
+    ['unknown', { status: 'unknown' as const, reason: 'previous_start_unknown' }],
+    ['revote_not_released', { status: 'unknown' as const, reason: 'revote_not_released' }]
+  ])('never launches or records a local run when the claim is %s', async (_label, decision) => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      decide: () => decision
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+    expect(h.claimCalls.beginStart).toHaveLength(0)
+    expect(h.startCalls).toHaveLength(0)
+    expect(runs(h)).toHaveLength(0)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
+  it.each(['revote_not_released', 'vote_conflict'] as const)(
+    'records a visible unconfirmed notification without creating a duplicate run when the claim is unknown (%s)',
+    async (reason) => {
+      const h = createHarness({
+        now: NOW,
+        schedules: [dueSchedule()],
+        claim: true,
+        decide: () => ({ status: 'unknown' as const, reason })
+      })
+      await h.core.tick()
+      expect(h.claimCalls.decide).toHaveLength(1)
+      expect(h.claimCalls.beginStart).toHaveLength(0)
+      expect(h.startCalls).toHaveLength(0)
+      expect(runs(h)).toHaveLength(0)
+      expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+      const occurrenceId = h.claimCalls.decide[0]!.occurrenceId
+      expect(h.state.occurrences.get(occurrenceId)?.runId).toBeNull()
+      const notifications = [...h.state.notifications.values()]
+      expect(notifications).toHaveLength(1)
+      expect(notifications[0]).toMatchObject({
+        kind: 'schedule_run',
+        severity: 'failure',
+        scheduleId: 'sched-1',
+        runId: null,
+        title: 'Schedule "test schedule" unconfirmed'
+      })
+      expect(notifications[0]!.body).toContain(occurrenceId)
+      expect(notifications[0]!.body).toContain(reason)
+      expect(notifications[0]!.body).toContain('no local run was created')
+      expect(h.delivered).toHaveLength(1)
+
+      await h.core.tick()
+      expect(h.claimCalls.decide).toHaveLength(1)
+      expect(runs(h)).toHaveLength(0)
+      expect(h.state.notifications.size).toBe(1)
+    }
+  )
+
+  it.each([
+    ['already_started', { status: 'already_started' as const, phase: 'starting' as const }],
+    ['previous_start_unknown', { status: 'unknown' as const, reason: 'previous_start_unknown' }]
+  ])('keeps the started/uncertain claim no-duplicate behavior without an unconfirmed notification (%s)', async (_label, decision) => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      decide: () => decision
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+    expect(h.claimCalls.beginStart).toHaveLength(0)
+    expect(h.startCalls).toHaveLength(0)
+    expect(runs(h)).toHaveLength(0)
+    expect(h.state.notifications.size).toBe(0)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
+  it('backs off delegated timer wakeups with claimRetryDelayMs instead of spinning at 0ms', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      claimRetryDelayMs: 1_000,
+      recheckIntervalMs: 3_600_000,
+      decide: () => ({ status: 'delegated' })
+    })
+    await h.core.start()
+    expect(h.claimCalls.decide).toHaveLength(1)
+    expect(h.timers).toHaveLength(1)
+    expect(h.timers[0]!.delayMs).toBe(1_000)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NOW)
+
+    h.advance(1_000)
+    await h.fireTimer()
+    expect(h.claimCalls.decide).toHaveLength(2)
+    expect(h.timers).toHaveLength(2)
+    expect(h.timers[1]!.delayMs).toBe(1_000)
+    expect(h.timers.every((timer) => timer.delayMs > 0)).toBe(true)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NOW)
+    await h.core.stop()
+  })
+
+  it('backs off 0ms timer spin when a schedule tick throws', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      claimRetryDelayMs: 700,
+      recheckIntervalMs: 3_600_000
+    })
+    h.deps.store.ensureOccurrence = () => {
+      throw new Error('store down')
+    }
+    await h.core.start()
+    expect(h.errors.some((entry) => entry.context === 'schedule:sched-1')).toBe(true)
+    expect(h.timers.length).toBeGreaterThan(0)
+    expect(h.timers[h.timers.length - 1]!.delayMs).toBe(700)
+    expect(h.timers.every((timer) => timer.delayMs > 0)).toBe(true)
+    await h.core.stop()
+  })
+
+  it('fails a strict occurrence when the fixed majority is unreachable', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ strict: true })],
+      claim: true,
+      decide: () => ({ status: 'pending', reason: 'no_quorum' })
+    })
+    await h.core.tick()
+    expect(h.startCalls).toHaveLength(0)
+    expect(h.claimCalls.beginStart).toHaveLength(0)
+    expect(runs(h)).toHaveLength(1)
+    expect(runs(h)[0]).toMatchObject({ status: 'failed', error: 'quorum_unmet' })
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
+  it('releases a prepared grant when beginStart is not authorized', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      beginStart: (occurrenceId) => ({ status: 'not_authorized', phase: 'prepared', reason: 'released', occurrenceId })
+    })
+    await h.core.tick()
+    expect(h.startCalls).toHaveLength(0)
+    expect(runs(h)).toHaveLength(0)
+    expect(h.claimCalls.released).toHaveLength(1)
+    expect(h.claimCalls.released[0]).toBe(h.claimCalls.decide[0].occurrenceId)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
+  it('advances without release when beginStart reports already_started', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      beginStart: () => ({ status: 'already_started', phase: 'started' })
+    })
+    await h.core.tick()
+    expect(h.startCalls).toHaveLength(0)
+    expect(runs(h)).toHaveLength(0)
+    expect(h.claimCalls.released).toHaveLength(0)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
+  it('fails a strict occurrence with quorum_unmet when no claim capability is configured', async () => {
+    const h = createHarness({ now: NOW, schedules: [dueSchedule({ strict: true })] })
+    await h.core.tick()
+    expect(h.startCalls).toHaveLength(0)
+    const run = runs(h)[0]
+    expect(run.status).toBe('failed')
+    expect(run.error).toBe('quorum_unmet')
+    expect(h.delivered).toHaveLength(1)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
+  it('does not dispatch a pending run whose persisted claim belongs to another executor', async () => {
+    let executor: string | null = 'mac2'
+    const schedule = makeSchedule({ id: 'sched-1', nextRunAt: NOW + 3_600_000 })
+    const pendingRun: ScheduleRun = {
+      id: 'occ-remote',
+      scheduleId: schedule.id,
+      trigger: 'scheduled',
+      status: 'pending',
+      scheduledFor: NOW,
+      queuedFromRunId: null,
+      dependencyRunId: null,
+      createdAt: NOW,
+      startedAt: null,
+      endedAt: null,
+      machineId: null,
+      machineReason: null,
+      sessionKey: null,
+      runId: null,
+      model: null,
+      stopReason: null,
+      error: null,
+      clientRequestId: null,
+      origin: { kind: 'schedule', scheduleId: schedule.id, runId: 'occ-remote' }
+    }
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [pendingRun],
+      claim: true,
+      claimLocalId: 'mac1',
+      claimStatus: () => ({ state: { phase: 'starting', executorId: executor } })
+    })
+    await h.core.recover()
+    expect(h.startCalls).toHaveLength(0)
+    expect((h.state.runs.get('occ-remote') as ScheduleRun).status).toBe('pending')
+
+    executor = 'mac1'
+    await h.core.recover()
+    expect(h.startCalls).toHaveLength(1)
+    expect((h.state.runs.get('occ-remote') as ScheduleRun).status).toBe('running')
+  })
+
+  it('fails a strict occurrence with quorum_unmet when the voter set is empty', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ strict: true })],
+      claim: true,
+      voterIds: []
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(0)
+    expect(h.startCalls).toHaveLength(0)
+    const run = runs(h)[0]
+    expect(run.status).toBe('failed')
+    expect(run.error).toBe('quorum_unmet')
+  })
+})

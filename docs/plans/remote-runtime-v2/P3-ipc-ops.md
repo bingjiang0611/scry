@@ -8,6 +8,7 @@
 
 | op | 调用方 | 用户路径 | 请求 | 响应 | 授权 |
 |---|---|---|---|---|---|
+| `fleetDesktop` | local | compose | FleetRequest（parseFleetRequest 严格白名单校验） | FleetResult（注入 FleetPort 的返回值） | 仅本机 desktop renderer；daemon 重验请求与配对 scope，并交给已授权 FleetPort 决定 |
 | `backgroundWork` | local | controls | { op:'backgroundWork', method:'activeBackgroundWork', args: [] } | Array<{ runId, work: BackgroundWork }>：仍在运行的 Pi 会话后台工作投影；能找到所属对话时带 conversationId | 本机 grant（scope: local）；只读，不读取用户数据文件 |
 | `billing` | local | analytics | { op:'billing', method, args: [] }（三个通道都没有参数）；同步走 long lane（分页，每页 20 秒） | main 同一处理函数的 billingState / 同步 / fixture 导入结果 | 本机 grant；与进程内相同：无额外开关（进程内 fixture 导入也没有开发开关，原文档写错了）；admin key 只从 daemon 的 shell 环境读取 |
 | `conversation` | local | history | { op:'conversation', method, id?, cwd?, cursor?, request? } | 现有 conversationService 结果（列表/正文/预览/更新/删除回执） | 已验证 peer + scope: local；每次按 cwd 归属与对话归属重验，删除需指纹确认 |

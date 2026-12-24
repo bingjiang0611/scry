@@ -1,0 +1,128 @@
+import XCTest
+@testable import RemoteTransport
+
+private struct FleetPendingFixture: Equatable {
+  let clientRequestId: String
+  let op: String
+}
+
+final class FleetLocalStateTests: XCTestCase {
+  func testInFlightWritesAreScopedAndLateReplyOnlySettlesItsOwnScope() {
+    var state = FleetScopedWrites<FleetPendingFixture>()
+    let writeA = FleetPendingFixture(clientRequestId: "a-1", op: "schedule.create")
+    let writeB = FleetPendingFixture(clientRequestId: "b-1", op: "schedule.run")
+
+    state.activate("A")
+    XCTAssertTrue(state.start(writeA, in: "A"))
+    XCTAssertTrue(state.isActiveBlocked)
+    XCTAssertFalse(state.start(FleetPendingFixture(clientRequestId: "a-2", op: "schedule.delete"), in: "A"))
+
+    // Switching hosts keeps A's in-flight write but does not block B.
+    state.activate("B")
+    XCTAssertFalse(state.isActiveBlocked)
+    XCTAssertNil(state.activeInFlight)
+    XCTAssertEqual(state.inFlight(for: "A"), writeA)
+    XCTAssertTrue(state.start(writeB, in: "B"))
+    XCTAssertEqual(state.activeInFlight, writeB)
+
+    // A's late success settles only A; B's write remains in flight.
+    XCTAssertTrue(state.settle(writeA, in: "A", as: .succeeded))
+    XCTAssertNil(state.inFlight(for: "A"))
+    XCTAssertEqual(state.activeInFlight, writeB)
+    XCTAssertTrue(state.isBlocked(for: "B"))
+
+    state.activate("A")
+    XCTAssertFalse(state.isActiveBlocked)
+    XCTAssertNil(state.activeInFlight)
+  }
+
+  func testUnknownWriteSurvivesScopeSwitchAndRetriesOnlyWithSameRequestOnRequest() {
+    var state = FleetScopedWrites<FleetPendingFixture>()
+    let writeA = FleetPendingFixture(clientRequestId: "a-unknown", op: "schedule.update")
+    let writeB = FleetPendingFixture(clientRequestId: "b-unknown", op: "notification.read")
+
+    state.activate("A")
+    XCTAssertTrue(state.start(writeA, in: "A"))
+    XCTAssertTrue(state.settle(writeA, in: "A", as: .unknown))
+    XCTAssertNil(state.activeInFlight)
+    XCTAssertEqual(state.activeUnresolved, writeA)
+    XCTAssertTrue(state.isActiveBlocked)
+
+    // B stays writable while A retains the exact unresolved request identity.
+    state.activate("B")
+    XCTAssertFalse(state.isActiveBlocked)
+    XCTAssertTrue(state.start(writeB, in: "B"))
+    XCTAssertTrue(state.settle(writeB, in: "B", as: .unknown))
+    XCTAssertEqual(state.unresolved(for: "B"), writeB)
+
+    // Returning to A neither loses the pending write nor replays it.
+    state.activate("A")
+    XCTAssertEqual(state.activeUnresolved, writeA)
+    XCTAssertEqual(state.activeUnresolved?.clientRequestId, "a-unknown")
+    XCTAssertNil(state.activeInFlight)
+    XCTAssertTrue(state.isActiveBlocked)
+
+    // Only an explicit retry of the same request may start again.
+    let differentRequest = FleetPendingFixture(clientRequestId: "a-new", op: "schedule.update")
+    XCTAssertFalse(state.retry(differentRequest, in: "A"))
+    XCTAssertNil(state.inFlight(for: "A"))
+    XCTAssertEqual(state.unresolved(for: "A"), writeA)
+    XCTAssertTrue(state.retry(writeA, in: "A"))
+    XCTAssertEqual(state.inFlight(for: "A"), writeA)
+    XCTAssertEqual(state.unresolved(for: "A"), writeA)
+
+    // An unknown retry keeps the original request; a definite answer clears it.
+    XCTAssertTrue(state.settle(writeA, in: "A", as: .unknown))
+    XCTAssertEqual(state.unresolved(for: "A"), writeA)
+    XCTAssertNil(state.inFlight(for: "A"))
+    XCTAssertTrue(state.retry(writeA, in: "A"))
+    XCTAssertTrue(state.settle(writeA, in: "A", as: .failed))
+    XCTAssertNil(state.unresolved(for: "A"))
+    XCTAssertNil(state.inFlight(for: "A"))
+    XCTAssertFalse(state.isActiveBlocked)
+  }
+
+  func testStaleOrCrossScopeSettlementChangesNothing() {
+    var state = FleetScopedWrites<FleetPendingFixture>()
+    let writeA = FleetPendingFixture(clientRequestId: "a-1", op: "schedule.create")
+    let writeB = FleetPendingFixture(clientRequestId: "b-1", op: "schedule.create")
+
+    state.activate("A")
+    XCTAssertTrue(state.start(writeA, in: "A"))
+    state.activate("B")
+    XCTAssertTrue(state.start(writeB, in: "B"))
+
+    // A late reply for a different request, or on the wrong scope, cannot clear B.
+    XCTAssertFalse(state.settle(FleetPendingFixture(clientRequestId: "a-old", op: "schedule.create"), in: "A", as: .succeeded))
+    XCTAssertEqual(state.inFlight(for: "A"), writeA)
+    XCTAssertFalse(state.settle(writeA, in: "B", as: .unknown))
+    XCTAssertEqual(state.inFlight(for: "B"), writeB)
+    XCTAssertNil(state.unresolved(for: "B"))
+    XCTAssertEqual(state.inFlight(for: "A"), writeA)
+  }
+
+  func testOlderSessionPagesRetainOnlyForContiguousBaseExtension() {
+    let older = [FleetSessionPageAnchor(itemId: "s:10", seq: 10), FleetSessionPageAnchor(itemId: "s:20", seq: 20)]
+    let previousBase = [FleetSessionPageAnchor(itemId: "s:30", seq: 30), FleetSessionPageAnchor(itemId: "s:40", seq: 40)]
+
+    // Identical or extended base keeps already-read older pages.
+    XCTAssertTrue(FleetSessionOlderRetention.canRetainOlder(
+      older: older, previousBase: previousBase, refreshedBase: previousBase))
+    XCTAssertTrue(FleetSessionOlderRetention.canRetainOlder(
+      older: older, previousBase: previousBase, refreshedBase: previousBase + [FleetSessionPageAnchor(itemId: "s:50", seq: 50)]))
+
+    // A shifted, shortened or overlapping base must not be spliced with stale pages.
+    XCTAssertFalse(FleetSessionOlderRetention.canRetainOlder(
+      older: older, previousBase: previousBase, refreshedBase: [FleetSessionPageAnchor(itemId: "s:40", seq: 40), FleetSessionPageAnchor(itemId: "s:50", seq: 50)]))
+    XCTAssertFalse(FleetSessionOlderRetention.canRetainOlder(
+      older: older, previousBase: previousBase, refreshedBase: [FleetSessionPageAnchor(itemId: "s:30", seq: 30)]))
+    XCTAssertFalse(FleetSessionOlderRetention.canRetainOlder(
+      older: older + [FleetSessionPageAnchor(itemId: "s:30", seq: 30)], previousBase: previousBase, refreshedBase: previousBase))
+    XCTAssertFalse(FleetSessionOlderRetention.canRetainOlder(
+      older: [FleetSessionPageAnchor(itemId: "s:20", seq: 20), FleetSessionPageAnchor(itemId: "s:25", seq: 30)],
+      previousBase: previousBase,
+      refreshedBase: previousBase))
+    XCTAssertFalse(FleetSessionOlderRetention.canRetainOlder(
+      older: [], previousBase: previousBase, refreshedBase: previousBase))
+  }
+}

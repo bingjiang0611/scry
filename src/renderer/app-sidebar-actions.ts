@@ -4,6 +4,7 @@ import type { RemotePromptQueueStore } from './remote-prompt-queue'
 import type { AppView, RemoteTarget } from './app-types'
 import { remoteDraftKey } from './components/RemoteChat'
 import { useEventCallback } from './hooks/useEventCallback'
+import { openFleetSession, requestFleetEntry } from './fleet-store'
 
 export interface AppSidebarActionsContext {
   startNewConversation: () => Promise<void>
@@ -76,12 +77,23 @@ export function useAppSidebarActions(context: AppSidebarActionsContext) {
     quotaActive: view === 'quota',
     machinesActive: view === 'machines',
     metaPromptsActive: view === 'meta-prompts',
+    fleetActive: view === 'fleet',
     onAnalytics: useEventCallback(() => changeView('analytics')),
     onQuota: useEventCallback(() => changeView('quota')),
     onMachines: useEventCallback(() => changeView('machines')),
     onSkills: useEventCallback(openSkills),
     onMcp: useEventCallback(openMcp),
     onMetaPrompts: useEventCallback(openMetaPrompts),
+    onFleet: useEventCallback(() => changeView('fleet')),
+    onOpenFleetSession: useEventCallback((sessionKey: string, machineId: string | null) => {
+      requestFleetEntry('sessions')
+      void openFleetSession(sessionKey, machineId)
+      changeView('fleet')
+    }),
+    onOpenAllFleetSessions: useEventCallback(() => {
+      requestFleetEntry('sessions')
+      changeView('fleet')
+    }),
     onSettings: useEventCallback(() => setSettingsTab('appearance'))
   }
   return sidebarActions

@@ -1,8 +1,9 @@
-import { app, type BrowserWindow, safeStorage, shell } from 'electron'
+import { Notification, app, type BrowserWindow, safeStorage, shell } from 'electron'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { daemonLogPath } from '../../daemon/daemon-log'
 import { showHostAdminSystemNotification } from './host-admin-notifications'
+import type { FleetNotification } from '../../shared/fleet'
 import { daemonLaunchTarget, spawnDaemonSupervisor } from './daemon-launch'
 import { unsafeCredentialStorageReason } from './remote-connections'
 import { readDaemonLaunchFailure } from '../daemon-launch-failure'
@@ -71,6 +72,9 @@ export function appDaemonModeDeps(input: {
       }
     })
     : undefined
+  const fleetNotifications = createFleetDesktopNotifier({
+    getWindow: () => input.getWindow?.() ?? null
+  })
   return {
     userDataDir,
     daemonStateDirectory,
@@ -117,6 +121,7 @@ export function appDaemonModeDeps(input: {
     onHostAdmin: (notice) => showHostAdminSystemNotification(notice, {
       getWindow: () => input.getWindow?.() ?? null
     }),
+    onFleetNotification: (notification) => { fleetNotifications.notify(notification) },
     // The pump stops on its own after a failure; without this line the reason would be
     // dropped and the window would just never update.
     onWarn: (message, detail) => {
@@ -142,5 +147,56 @@ export function appDaemonModeDeps(input: {
         return await serviceLaunch.fallbackAfterTimeout()
       }
     } : {})
+  }
+}
+
+export interface FleetDesktopNotifierDeps {
+  getWindow: () => BrowserWindow | null
+  NotificationCtor?: typeof Notification
+  maxRemembered?: number
+}
+
+export interface FleetDesktopNotifier {
+  /** Returns true when a native notification was shown. */
+  notify(notification: FleetNotification): boolean
+}
+
+const DEFAULT_MAX_REMEMBERED = 512
+
+/**
+ * Native desktop notifications for the fleet scheduler. The daemon decides policy and
+ * channels; this only shows unread desktop notifications once per id while the App runs.
+ * No resident process is added: without a running App, the hint waits in the daemon.
+ */
+export function createFleetDesktopNotifier(deps: FleetDesktopNotifierDeps): FleetDesktopNotifier {
+  const seen = new Set<string>()
+  const maxRemembered = Math.max(1, deps.maxRemembered ?? DEFAULT_MAX_REMEMBERED)
+  const remember = (id: string): void => {
+    seen.add(id)
+    while (seen.size > maxRemembered) {
+      const oldest = seen.values().next().value
+      if (oldest === undefined) break
+      seen.delete(oldest)
+    }
+  }
+  return {
+    notify(notification) {
+      if (!notification.channels.includes('desktop')) return false
+      if (notification.readAt !== null) return false
+      if (seen.has(notification.id)) return false
+      // Remember before asking Electron so an unsupported platform cannot retry forever.
+      remember(notification.id)
+      const Ctor = deps.NotificationCtor ?? Notification
+      if (!Ctor || typeof Ctor.isSupported !== 'function' || !Ctor.isSupported()) return false
+      const item = new Ctor({ title: notification.title, body: notification.body })
+      item.on('click', () => {
+        const win = deps.getWindow()
+        if (!win || win.isDestroyed()) return
+        win.show()
+        win.focus()
+      })
+      item.show()
+      return true
+    }
   }
 }

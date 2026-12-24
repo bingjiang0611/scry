@@ -21,6 +21,7 @@ import { handoffCursorLocalOps, hostQueueLocalOps, queueEditLocalOps, queueRelea
 import { restartNoteLocalOps } from './local-ops/restart-note'
 import { hostMetricsLocalOps } from './local-ops/host-metrics'
 import { sessionMessagingLocalOps } from './local-ops/session-messaging'
+import { fleetLocalOps } from './local-ops/fleet'
 
 export type { DaemonLocalEndpointDeps } from './local-ops/deps'
 
@@ -155,6 +156,7 @@ export function daemonLocalEndpoint(endpointDeps: DaemonLocalEndpointDeps): Loca
       ...restartNoteLocalOps(deps),
       ...hostMetricsLocalOps(deps),
       ...sessionMessagingLocalOps(deps),
+      ...fleetLocalOps(deps),
       ...deps.terminal.localOps
     }),
     ...(deps.subscribe ? { subscribe: deps.subscribe } : {}),

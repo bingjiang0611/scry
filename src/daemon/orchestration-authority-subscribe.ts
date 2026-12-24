@@ -219,6 +219,10 @@ export function forwardAppHintToSubscribeHub(
     hub.emitHostNotice(event.notice)
     return
   }
+  if (event.kind === 'fleetNotification') {
+    hub.emitFleetNotification(event.notification)
+    return
+  }
   if (event.kind === 'attention') {
     hub.emitAttention(event.snapshot)
     return

@@ -1,0 +1,279 @@
+import { describe, expect, it } from 'vitest'
+import type { FleetNotification, Schedule, ScheduleRun } from '../shared/fleet'
+import { createHarness, makeSchedule, type SchedulerHarness } from './fleet-scheduler-test-harness'
+
+const NOW = 1_700_000_060_000
+const NEXT = 1_700_000_120_000
+
+function makeRun(overrides: Partial<ScheduleRun> & { id: string; scheduleId: string }): ScheduleRun {
+  const base: ScheduleRun = {
+    id: overrides.id,
+    scheduleId: overrides.scheduleId,
+    trigger: 'scheduled',
+    status: 'pending',
+    scheduledFor: NOW,
+    queuedFromRunId: null,
+    dependencyRunId: null,
+    createdAt: NOW,
+    startedAt: null,
+    endedAt: null,
+    machineId: null,
+    machineReason: null,
+    sessionKey: null,
+    runId: null,
+    model: null,
+    stopReason: null,
+    error: null,
+    clientRequestId: null,
+    origin: { kind: 'schedule', scheduleId: overrides.scheduleId, runId: overrides.id }
+  }
+  return { ...base, ...overrides }
+}
+
+function quietSchedule(overrides: Partial<Schedule> = {}): Schedule {
+  return makeSchedule({ id: 'sched-1', nextRunAt: NOW + 3_600_000, ...overrides })
+}
+
+function runs(h: SchedulerHarness): ScheduleRun[] {
+  return [...h.state.runs.values()]
+}
+
+function notifications(h: SchedulerHarness): FleetNotification[] {
+  return [...h.state.notifications.values()]
+}
+
+describe('fleet scheduler restart recovery', () => {
+  it('rechecks a starting run and marks interrupted startup unknown without re-dispatch', async () => {
+    const schedule = quietSchedule({ notification: { policy: 'always', channels: ['center'] } })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'starting', machineId: 'mac1' })],
+      recheck: () => ({ status: 'not_started', reason: 'no_receipt' })
+    })
+    await h.core.recover()
+    expect(h.startCalls).toHaveLength(0)
+    const run = h.state.runs.get('run-1') as ScheduleRun
+    expect(run.status).toBe('unknown')
+    expect(run.error).toBe('start_interrupted')
+    expect(notifications(h)).toHaveLength(1)
+    expect(h.delivered).toHaveLength(1)
+
+    h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW + 5_000 }))
+    await h.core.recheck()
+    const resolved = h.state.runs.get('run-1') as ScheduleRun
+    expect(resolved.status).toBe('succeeded')
+    expect(resolved.endedAt).toBe(NOW + 5_000)
+    expect(notifications(h)).toHaveLength(1)
+    expect(h.delivered).toHaveLength(1)
+  })
+
+  it('adopts a running execution that finished while the daemon was down', async () => {
+    const schedule = quietSchedule({ notification: { policy: 'always', channels: ['center'] } })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [
+        makeRun({
+          id: 'run-1',
+          scheduleId: schedule.id,
+          status: 'running',
+          startedAt: NOW - 10_000,
+          machineId: 'mac1',
+          sessionKey: 'sess-1',
+          runId: 'exec-1'
+        })
+      ],
+      recheck: () => ({ status: 'succeeded', endedAt: NOW - 1_000 })
+    })
+    await h.core.recover()
+    const run = h.state.runs.get('run-1') as ScheduleRun
+    expect(run.status).toBe('succeeded')
+    expect(run.startedAt).toBe(NOW - 10_000)
+    expect(run.endedAt).toBe(NOW - 1_000)
+    expect(h.delivered[0].severity).toBe('success')
+  })
+
+  it('marks a lost running execution unknown and never re-launches it', async () => {
+    const schedule = quietSchedule()
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'running', machineId: 'mac1' })],
+      recheck() {
+        throw new Error('peer unreachable')
+      }
+    })
+    await h.core.recover()
+    expect(h.startCalls).toHaveLength(0)
+    const run = h.state.runs.get('run-1') as ScheduleRun
+    expect(run.status).toBe('unknown')
+    expect(run.error).toBe('recheck_error:peer unreachable')
+    await h.core.recover()
+    expect(h.startCalls).toHaveLength(0)
+  })
+
+  it('dispatches pending runs on recovery', async () => {
+    const schedule = quietSchedule()
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'pending' })]
+    })
+    await h.core.recover()
+    expect(h.startCalls.map((call) => call.runId)).toEqual(['run-1'])
+    expect((h.state.runs.get('run-1') as ScheduleRun).status).toBe('running')
+  })
+
+  it('keeps a queued pending run waiting while the active run is live, then dispatches it', async () => {
+    const schedule = quietSchedule()
+    const active = makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'running', machineId: 'mac1' })
+    const queued = makeRun({
+      id: 'run-2',
+      scheduleId: schedule.id,
+      status: 'pending',
+      scheduledFor: NOW + 60_000,
+      queuedFromRunId: 'run-1'
+    })
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [active, queued],
+      recheck: (run) => (run.id === 'run-1' ? { status: 'succeeded', endedAt: NOW } : { status: 'running' })
+    })
+    await h.core.recover()
+    expect(h.startCalls.map((call) => call.runId)).toEqual(['run-2'])
+    expect((h.state.runs.get('run-1') as ScheduleRun).status).toBe('succeeded')
+    expect((h.state.runs.get('run-2') as ScheduleRun).status).toBe('running')
+  })
+
+  it('adopts a starting execution reported as running', async () => {
+    const schedule = quietSchedule()
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'starting', machineId: 'mac1' })],
+      recheck: () => ({ status: 'running', startedAt: NOW - 500, executionRunId: 'exec-9', sessionKey: 'sess-9' })
+    })
+    await h.core.recover()
+    const run = h.state.runs.get('run-1') as ScheduleRun
+    expect(run.status).toBe('running')
+    expect(run.startedAt).toBe(NOW - 500)
+    expect(run.runId).toBe('exec-9')
+    expect(run.sessionKey).toBe('sess-9')
+    expect(h.startCalls).toHaveLength(0)
+  })
+
+  it('repairs an active schedule left without nextRunAt', async () => {
+    const interval = quietSchedule({ id: 'sched-interval', nextRunAt: null })
+    const once = quietSchedule({ id: 'sched-once', trigger: { kind: 'once', at: NOW - 10_000 }, nextRunAt: null })
+    const h = createHarness({ now: NOW, schedules: [interval, once] })
+    await h.core.recover()
+    const repaired = h.state.schedules.get('sched-interval') as Schedule
+    expect(repaired.nextRunAt).toBe(1_700_000_060_000 + 60_000)
+    const completed = h.state.schedules.get('sched-once') as Schedule
+    expect(completed.state).toBe('completed')
+    expect(completed.nextRunAt).toBeNull()
+  })
+})
+
+describe('fleet scheduler overlap and manual runs', () => {
+  const largeInterval = 3_600_000
+
+  it('skips a due occurrence while a run is active under skip policy', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [makeSchedule({ id: 'sched-1', nextRunAt: NOW, overlap: 'skip' })],
+      recheckIntervalMs: largeInterval
+    })
+    await h.core.tick()
+    h.advance(60_000)
+    await h.core.tick()
+    expect(h.startCalls).toHaveLength(1)
+    const all = runs(h)
+    expect(all).toHaveLength(2)
+    const second = all.find((run) => run.scheduledFor === NEXT) as ScheduleRun
+    expect(second.status).toBe('skipped')
+    expect(second.scheduledFor).toBe(NEXT)
+    const schedule = h.state.schedules.get('sched-1') as Schedule
+    expect(schedule.nextRunAt).toBe(1_700_000_180_000)
+  })
+
+  it('queues only the latest occurrence under queue_once and dispatches it after the active run ends', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [makeSchedule({ id: 'sched-1', nextRunAt: NOW, overlap: 'queue_once' })],
+      recheckIntervalMs: largeInterval,
+      recheck: (run) => (run.id === firstId ? { status: 'succeeded', endedAt: NOW + 120_000 } : { status: 'running' })
+    })
+    await h.core.tick()
+    const firstId = runs(h)[0].id
+    h.advance(60_000)
+    await h.core.tick()
+    const queuedA = runs(h).find((run) => run.scheduledFor === NEXT) as ScheduleRun
+    expect(queuedA.status).toBe('pending')
+    expect(queuedA.queuedFromRunId).toBe(firstId)
+
+    h.advance(60_000)
+    await h.core.tick()
+    const queuedA2 = h.state.runs.get(queuedA.id) as ScheduleRun
+    expect(queuedA2.status).toBe('skipped')
+    expect(queuedA2.error).toBe('superseded_by_queued')
+    const queuedB = runs(h).find((run) => run.scheduledFor === 1_700_000_180_000) as ScheduleRun
+    expect(queuedB.status).toBe('pending')
+    expect(queuedB.queuedFromRunId).toBe(firstId)
+    expect(h.startCalls).toHaveLength(1)
+
+    await h.core.recheck()
+    expect((h.state.runs.get(firstId) as ScheduleRun).status).toBe('succeeded')
+    expect(h.startCalls.map((call) => call.runId)).toEqual([firstId, queuedB.id])
+    expect((h.state.runs.get(queuedB.id) as ScheduleRun).status).toBe('running')
+  })
+
+  it('records a missed failure after sleep without catching up or dispatching', async () => {
+    const sleepNow = NOW + 3_600_000
+    const h = createHarness({
+      now: sleepNow,
+      schedules: [makeSchedule({ id: 'sched-1', trigger: { kind: 'once', at: NOW }, nextRunAt: NOW })]
+    })
+    await h.core.recover()
+    expect(h.startCalls).toHaveLength(0)
+    const runsList = runs(h)
+    expect(runsList).toHaveLength(1)
+    expect(runsList[0].status).toBe('failed')
+    expect(runsList[0].error).toBe('missed_occurrence:3600000ms_late')
+    expect(runsList[0].scheduledFor).toBe(NOW)
+    expect(h.state.schedules.get('sched-1')?.state).toBe('completed')
+    expect(h.delivered).toHaveLength(1)
+
+    await h.core.recover()
+    expect(runs(h)).toHaveLength(1)
+    expect(h.delivered).toHaveLength(1)
+  })
+
+  it('runs manual triggers immediately even while another run is active and is idempotent', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [makeSchedule({ id: 'sched-1', nextRunAt: NOW })],
+      recheckIntervalMs: largeInterval
+    })
+    await h.core.tick()
+    expect(h.startCalls).toHaveLength(1)
+    const manual = await h.core.triggerManualRun({
+      scheduleId: 'sched-1',
+      origin: { kind: 'user', surface: 'desktop' },
+      clientRequestId: 'manual-1'
+    })
+    expect(manual.trigger).toBe('manual')
+    expect(manual.status).toBe('running')
+    expect(manual.origin).toEqual({ kind: 'user', surface: 'desktop' })
+    expect(h.startCalls).toHaveLength(2)
+    const again = await h.core.triggerManualRun({
+      scheduleId: 'sched-1',
+      origin: { kind: 'user', surface: 'desktop' },
+      clientRequestId: 'manual-1'
+    })
+    expect(again.id).toBe(manual.id)
+    expect(h.startCalls).toHaveLength(2)
+  })
+})

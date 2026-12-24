@@ -77,6 +77,10 @@ This license becomes null and void if any of the above conditions are not met.
 DISCLAIMER
 THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 
+## Croner
+
+Scry depends on `croner` 11.2.0 (npm) for cron schedule evaluation, distributed under the MIT License, Copyright (c) 2015-2026 Hexagon <github.com/Hexagon>. The package ships its LICENSE and README with the bundled dependency.
+
 ## Other dependencies
 
 Other npm dependencies retain the license metadata and notices shipped by their respective authors. A source checkout does not include `node_modules`. Any future binary distribution must preserve all notices required by the exact dependency versions bundled in that release.

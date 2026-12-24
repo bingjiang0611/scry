@@ -56,6 +56,8 @@ export interface SessionCredentialRegistry {
   revokeProviderSession(providerSessionKey: string): number
   /** Revoked on session archive or delete. */
   revokeSession(sessionKey: string): number
+  /** Snapshot of live credential scopes (identifiers only, never secret text). */
+  list(): readonly SessionCredentialRecord[]
   /** Revoked on daemon restart and App exit. */
   revokeAll(): number
   /** Drops credentials idle for at least the configured TTL. */
@@ -154,6 +156,10 @@ export function createSessionCredentialRegistry(options: {
         expired: false
       })
       return { credential, generation }
+    },
+
+    list() {
+      return [...byHash.values()].map((entry) => entry.record)
     },
 
     resolve(credential) {

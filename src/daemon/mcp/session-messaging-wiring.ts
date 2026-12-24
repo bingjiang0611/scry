@@ -6,6 +6,7 @@ import { messageHistory } from '../message-approval'
 import { workspaceKeyForCwd } from '../workspace-key'
 import { sendSessionMessage } from '../session-messaging'
 import { createCapabilitiesToolGroup } from './groups/capabilities'
+import type { FleetPortForCaller } from './groups/fleet'
 import { createSessionToolGroup } from './groups/session'
 import type { SessionMessageCommands } from './groups/session-ports'
 import { createSessionToolSource } from './groups/session-source'
@@ -47,7 +48,8 @@ export const SESSION_MESSAGING_GROUPS: readonly string[] = ['session', 'capabili
 
 export function registerSessionMessagingGroups(
   groups: ToolGroupRegistry,
-  authority: () => SessionMessagingAuthority | undefined
+  authority: () => SessionMessagingAuthority | undefined,
+  fleetPortForCaller?: FleetPortForCaller
 ): boolean {
   const live = authority()
   if (!live) return false
@@ -56,10 +58,12 @@ export function registerSessionMessagingGroups(
     commit: {
       commitSeq: () => live.subscribeHub.commitSeq,
       waitForWake: (timeoutMs, signal) => live.subscribeHub.waitForWake(timeoutMs, signal)
-    }
+    },
+    bodies: { readBody: (ref) => live.sink.bodyStore.readBody(ref) }
   })
   groups.register(createSessionToolGroup({ source, commands: sessionMessageCommands(authority),
-    requests: (caller, key) => messageHistory(live.sink, caller, key) }))
+    requests: (caller, key) => messageHistory(live.sink, caller, key),
+    ...(fleetPortForCaller ? { fleetPortForCaller } : {}) }))
   groups.register(
     createCapabilitiesToolGroup({
       orchestration: () => ({ available: true }),

@@ -2,8 +2,8 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：236 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 95，split 8，forward 23，new-op 110
+- 生产特权 IPC channel：237 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 95，split 8，forward 23，new-op 111
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
 - 统一对话（`conversation:*`，共 20 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
 - 桌面远程客户端（`desktopRemote:*`，共 35 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
@@ -138,6 +138,7 @@
 | `editor:create` | main | `—` | — | — | 为当前会话创建本机可编辑作品 |
 | `editor:list` | main | `—` | — | — | 读取当前会话的本机可编辑作品列表 |
 | `editor:show` | main | `—` | — | — | 在独立视图中打开当前会话的本机编辑器 |
+| `fleet:request` | new-op | `fleetDesktop:request` | compose | — | daemon 本地端点校验 FleetRequest，再交给注入的已授权 FleetPort；未知结果不自动重试 |
 | `hostMetrics:read` | new-op | `localHostMetrics:read` | resources-shell | — | 机器页「本机」资源（P8 §5）：只有 daemon 能跑 ps，main 不允许引入 child_process；返回值含 PID，只在本机 grant 下发 |
 | `remote:backgroundService:quit` | main | `—` | — | — | 原生二次确认框、向 daemon.lock 登记且身份复核一致的进程发 SIGTERM、app.quit；撤销或停止中 App 无法调用 daemon op |
 | `remote:backgroundService:reconnect` | main | `—` | — | — | §13.2 链路：本机 grant 已被撤销，App 不能再调用 daemon 的任何 op；确认框、按身份停止、删除被拒的本机凭据、重新入网都在 App |

@@ -1,5 +1,6 @@
 import type { RemoteHistoryTurnsPage } from './remote-history-turns'
 import type { HostAdminNotice } from './host-admin'
+import type { FleetNotification } from './fleet'
 import type { AgentDataUpdated, AgentQuestionRequest, RuntimeProvider } from './runtime'
 import type { SessionAttentionSnapshot } from './session-attention'
 import type { SessionHistoryPage } from './session-history'
@@ -158,6 +159,7 @@ export type SubscribeHint =
   | { kind: 'terminal' }
   | { kind: 'oauth'; url: string }
   | { kind: 'hostNotice'; notice: HostAdminNotice }
+  | { kind: 'fleetNotification'; notification: FleetNotification }
   | { kind: 'attention'; snapshot: SessionAttentionSnapshot }
   | { kind: 'window'; channel: string; payload: Record<string, unknown> }
   | { kind: 'data'; event: AgentDataUpdated }

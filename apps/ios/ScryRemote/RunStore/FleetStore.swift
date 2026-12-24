@@ -1,0 +1,951 @@
+import Foundation
+import Observation
+import RemoteTransport
+
+// The transport seam the store writes against. RemoteRunClient conforms in
+// FleetClientBridge.swift; isolation checks supply a fake.
+protocol FleetTransport {
+  func fleet(_ request: Data, write: Bool) async throws -> Data
+}
+
+// Phone-side state for schedules, run history, notifications and result
+// sessions. Every value shown comes from a host reply; a lost write reply stays
+// unresolved (not success, not failure) and is retried with the same request.
+@MainActor
+@Observable
+final class FleetStore {
+  enum LoadState<T: Equatable>: Equatable {
+    case idle
+    case loading
+    case loaded(T)
+    case failed(FleetFailure)
+    case unsupported(FleetFailure)
+
+    var value: T? {
+      if case let .loaded(value) = self { return value }
+      return nil
+    }
+    var failure: FleetFailure? {
+      switch self {
+      case let .failed(failure), let .unsupported(failure): return failure
+      default: return nil
+      }
+    }
+    var isLoading: Bool {
+      if case .loading = self { return true }
+      return false
+    }
+    var isUnsupported: Bool {
+      if case .unsupported = self { return true }
+      return false
+    }
+  }
+
+  enum ScheduleFilter: String, CaseIterable, Identifiable, Sendable {
+    case all, active, paused, completed
+
+    var id: String { rawValue }
+
+    var title: String {
+      switch self {
+      case .all: return "全部"
+      case .active: return "已启用"
+      case .paused: return "已暂停"
+      case .completed: return "已完成"
+      }
+    }
+
+    var requestValue: String? { self == .all ? nil : rawValue }
+
+    func matches(_ state: ScheduleState) -> Bool {
+      switch self {
+      case .all: return true
+      case .active: return state == .active
+      case .paused: return state == .paused
+      case .completed: return state == .completed
+      }
+    }
+  }
+
+  struct PendingWrite: Equatable, Sendable {
+    let scopeID: String
+    let request: FleetRequest
+    let clientRequestId: String
+  }
+
+  enum Notice: Equatable {
+    case success(String)
+    case failed(String, code: String?)
+    case unknown(PendingWrite, detail: String?)
+  }
+
+  enum WriteOutcome: Equatable {
+    case succeeded
+    case failed(String)
+    case unknown(String)
+  }
+
+  struct SessionReadKey: Hashable, Sendable {
+    let machineId: String?
+    let sessionKey: String
+  }
+
+  struct SessionReadState: Equatable {
+    var base: LoadState<FleetSessionReadPage> = .idle
+    var older: [FleetSessionItem] = []
+    var olderNextSeq: Int?
+    var olderHasMore = false
+    var olderLoading = false
+    var olderFailure: FleetFailure?
+    var refreshing = false
+    var refreshFailure: FleetFailure?
+
+    var items: [FleetSessionItem] { older + (base.value?.items ?? []) }
+  }
+
+  private(set) var activeScopeID: String?
+  private var client: (any FleetTransport)?
+
+  private(set) var schedules: LoadState<[FleetSchedule]> = .idle
+  private(set) var schedulesNextCursor: String?
+  private(set) var schedulesTotal = 0
+  private(set) var schedulesRefreshing = false
+  private(set) var schedulesRefreshFailure: FleetFailure?
+  private(set) var schedulesMoreFailure: FleetFailure?
+  private(set) var schedulesLoadingMore = false
+  var scheduleFilter: ScheduleFilter = .all
+  private var schedulesToken = 0
+
+  private(set) var machines: LoadState<[FleetMachineSummary]> = .idle
+  private(set) var dependencyCandidates: LoadState<[FleetSchedule]> = .idle
+  private var dependencyCandidatesToken = 0
+  private var machinesToken = 0
+  private(set) var providers: [String: LoadState<FleetProvidersEnvelope>] = [:]
+  private var providerTokens: [String: Int] = [:]
+  private(set) var placementProbe: LoadState<FleetMachineSelectionResult> = .idle
+  private var placementProbeToken = 0
+
+  private(set) var history: [String: LoadState<FleetScheduleRunPage>] = [:]
+  private(set) var historyNextCursor: [String: String] = [:]
+  private(set) var historyRefreshing: Set<String> = []
+  private(set) var historyRefreshFailure: [String: FleetFailure] = [:]
+  private(set) var historyMoreFailure: [String: FleetFailure] = [:]
+  private(set) var historyLoadingMore: Set<String> = []
+  private var historyTokens: [String: Int] = [:]
+
+  private(set) var notifications: LoadState<[FleetNotification]> = .idle
+  private(set) var notificationsNextCursor: String?
+  private(set) var notificationsTotal = 0
+  private(set) var notificationsUnread = 0
+  private(set) var notificationsRefreshing = false
+  private(set) var notificationsRefreshFailure: FleetFailure?
+  private(set) var notificationsMoreFailure: FleetFailure?
+  private(set) var notificationsLoadingMore = false
+  var notificationsUnreadOnly = false
+  private var notificationsToken = 0
+  private(set) var unreadCountForBadge = 0
+  private(set) var fleetUnsupported = false
+  private var lastUnreadRefresh: Date?
+
+  private(set) var sessions: [SessionReadKey: SessionReadState] = [:]
+  private var sessionTokens: [SessionReadKey: Int] = [:]
+
+  private var noticeByScope: [String: Notice] = [:]
+  private var writes = FleetScopedWrites<PendingWrite>()
+
+  init(client: (any FleetTransport)? = nil) {
+    self.client = client
+  }
+
+  private var activeWriteScope: String { activeScopeID ?? "" }
+
+  var notice: Notice? { noticeByScope[activeWriteScope] }
+  var writeInFlight: PendingWrite? { writes.activeInFlight }
+  var unresolvedWrite: PendingWrite? { writes.activeUnresolved }
+  var isWriteBlocked: Bool { writes.isActiveBlocked }
+
+  var activeUnresolvedWrite: PendingWrite? {
+    guard activeScopeID != nil else { return nil }
+    return writes.activeUnresolved
+  }
+
+  // MARK: - Scope & lifecycle
+
+  // Views call this before loading. Switching hosts drops the active host's
+  // lists; each host keeps its own in-flight or unconfirmed write and notice
+  // until a definite answer or an explicit retry. Switching never replays one.
+  func activate(scopeID: String, client: (any FleetTransport)?) {
+    self.client = client
+    writes.activate(scopeID)
+    guard activeScopeID != scopeID else { return }
+    activeScopeID = scopeID
+    resetLoadedState()
+  }
+
+  private func resetLoadedState() {
+    schedulesToken += 1
+    machinesToken += 1
+    dependencyCandidatesToken += 1
+    placementProbeToken += 1
+    notificationsToken += 1
+    for key in historyTokens.keys { historyTokens[key, default: 0] += 1 }
+    for key in sessionTokens.keys { sessionTokens[key, default: 0] += 1 }
+    schedules = .idle
+    schedulesNextCursor = nil
+    schedulesTotal = 0
+    schedulesRefreshing = false
+    schedulesRefreshFailure = nil
+    schedulesMoreFailure = nil
+    schedulesLoadingMore = false
+    scheduleFilter = .all
+    machines = .idle
+    dependencyCandidates = .idle
+    providers = [:]
+    providerTokens = [:]
+    placementProbe = .idle
+    history = [:]
+    historyNextCursor = [:]
+    historyRefreshing = []
+    historyRefreshFailure = [:]
+    historyMoreFailure = [:]
+    historyLoadingMore = []
+    historyTokens = [:]
+    notifications = .idle
+    notificationsNextCursor = nil
+    notificationsTotal = 0
+    notificationsUnread = 0
+    notificationsRefreshing = false
+    notificationsRefreshFailure = nil
+    notificationsMoreFailure = nil
+    notificationsLoadingMore = false
+    notificationsUnreadOnly = false
+    unreadCountForBadge = 0
+    fleetUnsupported = false
+    lastUnreadRefresh = nil
+    sessions = [:]
+    sessionTokens = [:]
+  }
+
+  private func setNotice(_ notice: Notice?, for scopeID: String) {
+    noticeByScope[scopeID] = notice
+  }
+
+  func dismissNotice() {
+    setNotice(nil, for: activeWriteScope)
+  }
+
+  // MARK: - Schedules
+
+  func loadSchedules(keepVisible: Bool = false) async {
+    guard let client else {
+      if schedules.value == nil { schedules = .failed(FleetFailure(kind: .unpaired)) }
+      return
+    }
+    let scopeID = activeScopeID
+    schedulesToken += 1
+    let token = schedulesToken
+    let filter = scheduleFilter
+    if keepVisible, schedules.value != nil {
+      schedulesRefreshing = true
+    } else {
+      schedules = .loading
+      schedulesRefreshing = false
+    }
+    schedulesLoadingMore = false
+    schedulesRefreshFailure = nil
+    schedulesMoreFailure = nil
+    do {
+      let request = FleetRequest.scheduleList(state: filter.requestValue, cursor: nil, limit: nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.schedules(data)
+      guard token == schedulesToken, scopeID == activeScopeID else { return }
+      schedulesRefreshing = false
+      schedules = .loaded(page.schedules)
+      schedulesNextCursor = page.nextCursor
+      schedulesTotal = page.total
+      fleetUnsupported = false
+    } catch {
+      guard token == schedulesToken, scopeID == activeScopeID else { return }
+      schedulesRefreshing = false
+      let failure = FleetFailure.classify(error)
+      if failure.isUnsupported {
+        fleetUnsupported = true
+        schedules = .unsupported(failure)
+      } else if schedules.value != nil {
+        schedulesRefreshFailure = failure
+      } else {
+        schedules = .failed(failure)
+      }
+    }
+  }
+
+  func loadMoreSchedules() async {
+    guard let client, !schedulesLoadingMore, let cursor = schedulesNextCursor else { return }
+    let scopeID = activeScopeID
+    let token = schedulesToken
+    let filter = scheduleFilter
+    schedulesLoadingMore = true
+    schedulesMoreFailure = nil
+    do {
+      let request = FleetRequest.scheduleList(state: filter.requestValue, cursor: cursor, limit: nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.schedules(data)
+      guard token == schedulesToken, scopeID == activeScopeID else { return }
+      schedulesLoadingMore = false
+      if case let .loaded(existing) = schedules {
+        var merged = existing
+        for item in page.schedules where !merged.contains(where: { $0.id == item.id }) {
+          merged.append(item)
+        }
+        schedules = .loaded(merged)
+      }
+      schedulesNextCursor = page.nextCursor
+      schedulesTotal = page.total
+    } catch {
+      guard token == schedulesToken, scopeID == activeScopeID else { return }
+      schedulesLoadingMore = false
+      schedulesMoreFailure = FleetFailure.classify(error)
+    }
+  }
+
+  // MARK: - Machines & providers
+
+  func loadMachines(keepVisible: Bool = false) async {
+    guard let client else {
+      if machines.value == nil { machines = .failed(FleetFailure(kind: .unpaired)) }
+      return
+    }
+    let scopeID = activeScopeID
+    machinesToken += 1
+    let token = machinesToken
+    if !keepVisible || machines.value == nil { machines = .loading }
+    do {
+      let data = try await client.fleet(try FleetRequest.machineList.encoded(), write: false)
+      let list = try FleetDecode.machines(data)
+      guard token == machinesToken, scopeID == activeScopeID else { return }
+      machines = .loaded(list)
+    } catch {
+      guard token == machinesToken, scopeID == activeScopeID else { return }
+      let failure = FleetFailure.classify(error)
+      if failure.isUnsupported {
+        machines = .unsupported(failure)
+      } else if machines.value == nil {
+        machines = .failed(failure)
+      }
+    }
+  }
+
+  // Dependencies pick from the complete schedule list, independent of the list
+  // screen's current filter. Only the host's first page is available here.
+  func loadDependencyCandidates() async {
+    guard let client else {
+      if dependencyCandidates.value == nil { dependencyCandidates = .failed(FleetFailure(kind: .unpaired)) }
+      return
+    }
+    let scopeID = activeScopeID
+    dependencyCandidatesToken += 1
+    let token = dependencyCandidatesToken
+    if dependencyCandidates.value == nil { dependencyCandidates = .loading }
+    do {
+      let request = FleetRequest.scheduleList(state: nil, cursor: nil, limit: FleetLimits.scheduleListMaxLimit)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.schedules(data)
+      guard token == dependencyCandidatesToken, scopeID == activeScopeID else { return }
+      dependencyCandidates = .loaded(page.schedules)
+    } catch {
+      guard token == dependencyCandidatesToken, scopeID == activeScopeID else { return }
+      let failure = FleetFailure.classify(error)
+      if failure.isUnsupported {
+        dependencyCandidates = .unsupported(failure)
+      } else if dependencyCandidates.value == nil {
+        dependencyCandidates = .failed(failure)
+      }
+    }
+  }
+
+  func loadProviders(machineId: String, refresh: Bool = false) async {
+    guard let client else {
+      providers[machineId] = .failed(FleetFailure(kind: .unpaired))
+      return
+    }
+    let scopeID = activeScopeID
+    providerTokens[machineId, default: 0] += 1
+    let token = providerTokens[machineId]
+    if providers[machineId]?.value == nil { providers[machineId] = .loading }
+    do {
+      let request = FleetRequest.machineProviders(machineId: machineId, refresh: refresh ? true : nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let result = try FleetDecode.providers(data)
+      guard token == providerTokens[machineId], scopeID == activeScopeID else { return }
+      providers[machineId] = .loaded(result)
+    } catch {
+      guard token == providerTokens[machineId], scopeID == activeScopeID else { return }
+      let failure = FleetFailure.classify(error)
+      providers[machineId] = failure.isUnsupported ? .unsupported(failure) : .failed(failure)
+    }
+  }
+
+  func probePlacement(placement: SchedulePlacement, workspace: ScheduleWorkspace?,
+                      models: FleetModelPlan?) async {
+    guard let client else {
+      placementProbe = .failed(FleetFailure(kind: .unpaired))
+      return
+    }
+    let scopeID = activeScopeID
+    placementProbeToken += 1
+    let token = placementProbeToken
+    placementProbe = .loading
+    do {
+      let request = FleetRequest.machineSelect(placement: placement, workspace: workspace, models: models)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let result = try FleetDecode.selection(data)
+      guard token == placementProbeToken, scopeID == activeScopeID else { return }
+      placementProbe = .loaded(result)
+    } catch {
+      guard token == placementProbeToken, scopeID == activeScopeID else { return }
+      let failure = FleetFailure.classify(error)
+      placementProbe = failure.isUnsupported ? .unsupported(failure) : .failed(failure)
+    }
+  }
+
+  // MARK: - Run history
+
+  func loadHistory(scheduleId: String, keepVisible: Bool = false) async {
+    guard let client else {
+      if history[scheduleId]?.value == nil { history[scheduleId] = .failed(FleetFailure(kind: .unpaired)) }
+      return
+    }
+    let scopeID = activeScopeID
+    historyTokens[scheduleId, default: 0] += 1
+    let token = historyTokens[scheduleId]
+    if keepVisible, history[scheduleId]?.value != nil {
+      historyRefreshing.insert(scheduleId)
+    } else {
+      history[scheduleId] = .loading
+      historyRefreshing.remove(scheduleId)
+    }
+    historyLoadingMore.remove(scheduleId)
+    historyRefreshFailure[scheduleId] = nil
+    historyMoreFailure[scheduleId] = nil
+    do {
+      let request = FleetRequest.scheduleHistory(scheduleId: scheduleId, cursor: nil, limit: nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.runs(data)
+      guard token == historyTokens[scheduleId], scopeID == activeScopeID else { return }
+      historyRefreshing.remove(scheduleId)
+      history[scheduleId] = .loaded(page)
+      historyNextCursor[scheduleId] = page.nextCursor
+    } catch {
+      guard token == historyTokens[scheduleId], scopeID == activeScopeID else { return }
+      historyRefreshing.remove(scheduleId)
+      let failure = FleetFailure.classify(error)
+      if failure.isUnsupported {
+        history[scheduleId] = .unsupported(failure)
+      } else if history[scheduleId]?.value != nil {
+        historyRefreshFailure[scheduleId] = failure
+      } else {
+        history[scheduleId] = .failed(failure)
+      }
+    }
+  }
+
+  func loadMoreHistory(scheduleId: String) async {
+    guard let client, !historyLoadingMore.contains(scheduleId),
+          let cursor = historyNextCursor[scheduleId], history[scheduleId]?.value != nil else { return }
+    let scopeID = activeScopeID
+    let token = historyTokens[scheduleId]
+    historyLoadingMore.insert(scheduleId)
+    historyMoreFailure[scheduleId] = nil
+    do {
+      let request = FleetRequest.scheduleHistory(scheduleId: scheduleId, cursor: cursor, limit: nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.runs(data)
+      guard token == historyTokens[scheduleId], scopeID == activeScopeID else { return }
+      historyLoadingMore.remove(scheduleId)
+      if case let .loaded(existing) = history[scheduleId] {
+        var merged = existing.runs
+        for run in page.runs where !merged.contains(where: { $0.id == run.id }) {
+          merged.append(run)
+        }
+        history[scheduleId] = .loaded(FleetScheduleRunPage(runs: merged, nextCursor: page.nextCursor, total: page.total))
+      }
+      historyNextCursor[scheduleId] = page.nextCursor
+    } catch {
+      guard token == historyTokens[scheduleId], scopeID == activeScopeID else { return }
+      historyLoadingMore.remove(scheduleId)
+      historyMoreFailure[scheduleId] = FleetFailure.classify(error)
+    }
+  }
+
+  // MARK: - Notifications
+
+  func loadNotifications(keepVisible: Bool = false) async {
+    guard let client else {
+      if notifications.value == nil { notifications = .failed(FleetFailure(kind: .unpaired)) }
+      return
+    }
+    let scopeID = activeScopeID
+    notificationsToken += 1
+    let token = notificationsToken
+    let unreadOnly = notificationsUnreadOnly
+    if keepVisible, notifications.value != nil {
+      notificationsRefreshing = true
+    } else {
+      notifications = .loading
+      notificationsRefreshing = false
+    }
+    notificationsLoadingMore = false
+    notificationsRefreshFailure = nil
+    notificationsMoreFailure = nil
+    do {
+      let request = FleetRequest.notificationList(unreadOnly: unreadOnly, cursor: nil, limit: nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.notifications(data)
+      guard token == notificationsToken, scopeID == activeScopeID else { return }
+      notificationsRefreshing = false
+      notifications = .loaded(page.notifications)
+      notificationsNextCursor = page.nextCursor
+      notificationsTotal = page.total
+      notificationsUnread = page.unread
+      unreadCountForBadge = page.unread
+      lastUnreadRefresh = Date()
+      fleetUnsupported = false
+    } catch {
+      guard token == notificationsToken, scopeID == activeScopeID else { return }
+      notificationsRefreshing = false
+      let failure = FleetFailure.classify(error)
+      if failure.isUnsupported {
+        fleetUnsupported = true
+        notifications = .unsupported(failure)
+      } else if notifications.value != nil {
+        notificationsRefreshFailure = failure
+      } else {
+        notifications = .failed(failure)
+      }
+    }
+  }
+
+  func loadMoreNotifications() async {
+    guard let client, !notificationsLoadingMore, let cursor = notificationsNextCursor,
+          notifications.value != nil else { return }
+    let scopeID = activeScopeID
+    let token = notificationsToken
+    let unreadOnly = notificationsUnreadOnly
+    notificationsLoadingMore = true
+    notificationsMoreFailure = nil
+    do {
+      let request = FleetRequest.notificationList(unreadOnly: unreadOnly, cursor: cursor, limit: nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.notifications(data)
+      guard token == notificationsToken, scopeID == activeScopeID else { return }
+      notificationsLoadingMore = false
+      if case let .loaded(existing) = notifications {
+        var merged = existing
+        for item in page.notifications where !merged.contains(where: { $0.id == item.id }) {
+          merged.append(item)
+        }
+        notifications = .loaded(merged)
+      }
+      notificationsNextCursor = page.nextCursor
+      notificationsTotal = page.total
+      notificationsUnread = page.unread
+      unreadCountForBadge = page.unread
+    } catch {
+      guard token == notificationsToken, scopeID == activeScopeID else { return }
+      notificationsLoadingMore = false
+      notificationsMoreFailure = FleetFailure.classify(error)
+    }
+  }
+
+  // Badge-only read; failures stay silent in the drawer so no screen claims a
+  // count it did not receive.
+  func refreshUnreadCount(force: Bool = false) async {
+    if !force, let lastUnreadRefresh, Date().timeIntervalSince(lastUnreadRefresh) < 5 { return }
+    guard let client else { return }
+    let scopeID = activeScopeID
+    do {
+      let request = FleetRequest.notificationList(unreadOnly: true, cursor: nil, limit: 1)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.notifications(data)
+      guard scopeID == activeScopeID else { return }
+      unreadCountForBadge = page.unread
+      lastUnreadRefresh = Date()
+      fleetUnsupported = false
+    } catch {
+      guard scopeID == activeScopeID else { return }
+      let failure = FleetFailure.classify(error)
+      if failure.isUnsupported { fleetUnsupported = true }
+    }
+  }
+
+  // MARK: - Result session
+
+  func loadSession(sessionKey: String, machineId: String?, keepVisible: Bool = false) async {
+    let key = SessionReadKey(machineId: machineId, sessionKey: sessionKey)
+    guard let client else {
+      let failure = FleetFailure(kind: .unpaired)
+      modifySession(key) { if $0.base.value == nil { $0.base = .failed(failure) } }
+      return
+    }
+    let scopeID = activeScopeID
+    sessionTokens[key, default: 0] += 1
+    let token = sessionTokens[key]
+    modifySession(key) {
+      $0.refreshFailure = nil
+      $0.olderFailure = nil
+      $0.olderLoading = false
+      if keepVisible, $0.base.value != nil {
+        $0.refreshing = true
+      } else {
+        $0.base = .loading
+        $0.refreshing = false
+      }
+    }
+    do {
+      let request = FleetRequest.sessionRead(sessionKey: sessionKey, machineId: machineId, view: "turns",
+                                             beforeSeq: nil, afterSeq: nil, limit: nil, maxCharsPerItem: nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.session(data)
+      guard token == sessionTokens[key], scopeID == activeScopeID else { return }
+      modifySession(key) {
+        let keepOlder = keepVisible && FleetSessionOlderRetention.canRetainOlder(
+          older: $0.older.map { item in FleetSessionPageAnchor(itemId: item.itemId, seq: item.seq) },
+          previousBase: ($0.base.value?.items ?? []).map { item in
+            FleetSessionPageAnchor(itemId: item.itemId, seq: item.seq)
+          },
+          refreshedBase: page.items.map { item in FleetSessionPageAnchor(itemId: item.itemId, seq: item.seq) }
+        )
+        $0.refreshing = false
+        $0.base = .loaded(page)
+        if !keepOlder {
+          $0.older = []
+          $0.olderNextSeq = page.nextSeq
+          $0.olderHasMore = page.hasMore && page.nextSeq != nil
+        }
+        $0.olderFailure = nil
+      }
+    } catch {
+      guard token == sessionTokens[key], scopeID == activeScopeID else { return }
+      let failure = FleetFailure.classify(error)
+      modifySession(key) {
+        $0.refreshing = false
+        if failure.isUnsupported {
+          $0.base = .unsupported(failure)
+        } else if $0.base.value != nil {
+          $0.refreshFailure = failure
+        } else {
+          $0.base = .failed(failure)
+        }
+      }
+    }
+  }
+
+  func loadOlderSession(sessionKey: String, machineId: String?) async {
+    let key = SessionReadKey(machineId: machineId, sessionKey: sessionKey)
+    guard let client, let state = sessions[key], state.base.value != nil,
+          state.olderHasMore, !state.olderLoading, let beforeSeq = state.olderNextSeq else { return }
+    let scopeID = activeScopeID
+    let token = sessionTokens[key]
+    modifySession(key) { $0.olderLoading = true; $0.olderFailure = nil }
+    do {
+      let request = FleetRequest.sessionRead(sessionKey: sessionKey, machineId: machineId, view: "turns",
+                                             beforeSeq: beforeSeq, afterSeq: nil, limit: nil, maxCharsPerItem: nil)
+      let data = try await client.fleet(try request.encoded(), write: false)
+      let page = try FleetDecode.session(data)
+      guard token == sessionTokens[key], scopeID == activeScopeID else { return }
+      modifySession(key) {
+        $0.olderLoading = false
+        var merged = page.items
+        let pageIDs = Set(merged.map(\.itemId))
+        merged.append(contentsOf: $0.older.filter { !pageIDs.contains($0.itemId) })
+        $0.older = merged
+        $0.olderNextSeq = page.nextSeq
+        $0.olderHasMore = page.hasMore && page.nextSeq != nil
+      }
+    } catch {
+      guard token == sessionTokens[key], scopeID == activeScopeID else { return }
+      modifySession(key) {
+        $0.olderLoading = false
+        $0.olderFailure = FleetFailure.classify(error)
+      }
+    }
+  }
+
+  private func modifySession(_ key: SessionReadKey, _ body: (inout SessionReadState) -> Void) {
+    var state = sessions[key] ?? SessionReadState()
+    body(&state)
+    sessions[key] = state
+  }
+
+  // MARK: - Writes
+
+  func createSchedule(_ draft: ScheduleDraft) async -> WriteOutcome {
+    let clientRequestId = Self.newClientRequestId()
+    let request = FleetRequest.scheduleCreate(clientRequestId: clientRequestId, draft: draft)
+    return await beginWrite(request, clientRequestId: clientRequestId)
+  }
+
+  func saveSchedule(_ schedule: FleetSchedule, draft: ScheduleDraft) async -> WriteOutcome {
+    let clientRequestId = Self.newClientRequestId()
+    let request = FleetRequest.scheduleUpdate(scheduleId: schedule.id, revision: schedule.revision,
+                                              patch: .draft(draft), clientRequestId: clientRequestId)
+    return await beginWrite(request, clientRequestId: clientRequestId)
+  }
+
+  func setScheduleState(_ schedule: FleetSchedule, state: ScheduleStateInput) async -> WriteOutcome {
+    let clientRequestId = Self.newClientRequestId()
+    let request = FleetRequest.scheduleUpdate(scheduleId: schedule.id, revision: schedule.revision,
+                                              patch: .state(state), clientRequestId: clientRequestId)
+    return await beginWrite(request, clientRequestId: clientRequestId)
+  }
+
+  func deleteSchedule(_ schedule: FleetSchedule) async -> WriteOutcome {
+    let clientRequestId = Self.newClientRequestId()
+    let request = FleetRequest.scheduleDelete(scheduleId: schedule.id, revision: schedule.revision,
+                                              clientRequestId: clientRequestId)
+    return await beginWrite(request, clientRequestId: clientRequestId)
+  }
+
+  func runSchedule(_ schedule: FleetSchedule) async -> WriteOutcome {
+    let clientRequestId = Self.newClientRequestId()
+    let request = FleetRequest.scheduleRun(scheduleId: schedule.id, clientRequestId: clientRequestId)
+    return await beginWrite(request, clientRequestId: clientRequestId)
+  }
+
+  func stopRun(scheduleId: String, runId: String) async -> WriteOutcome {
+    let clientRequestId = Self.newClientRequestId()
+    let request = FleetRequest.scheduleStop(scheduleId: scheduleId, runId: runId,
+                                            clientRequestId: clientRequestId)
+    return await beginWrite(request, clientRequestId: clientRequestId)
+  }
+
+  func markNotificationsRead(ids: [String]) async -> WriteOutcome {
+    guard !ids.isEmpty else { return .succeeded }
+    let unique = Array(Set(ids)).sorted()
+    let request = FleetRequest.notificationRead(ids: Array(unique.prefix(FleetLimits.maxNotificationIds)))
+    return await beginWrite(request, clientRequestId: Self.newClientRequestId())
+  }
+
+  func markAllLoadedNotificationsRead() async -> WriteOutcome {
+    guard let list = notifications.value else { return .failed(FleetCopy.notificationsEmpty) }
+    let ids = Array(list.filter(\.isUnread).prefix(FleetLimits.maxNotificationIds)).map(\.id)
+    guard !ids.isEmpty else {
+      setNotice(.success(FleetCopy.unreadOnlyEmpty), for: activeWriteScope)
+      return .succeeded
+    }
+    return await markNotificationsRead(ids: ids)
+  }
+
+  func retryUnresolvedWrite() async -> WriteOutcome {
+    guard let scopeID = activeScopeID else { return .failed(FleetCopy.writeBusy) }
+    guard writes.inFlight(for: scopeID) == nil else { return .failed(FleetCopy.writeBusy) }
+    guard let pending = writes.unresolved(for: scopeID) else { return .succeeded }
+    guard pending.scopeID == scopeID else { return .failed(FleetCopy.writeBusy) }
+    return await performWrite(pending, retry: true)
+  }
+
+  private func beginWrite(_ request: FleetRequest, clientRequestId: String) async -> WriteOutcome {
+    guard !isWriteBlocked else {
+      setNotice(.failed(FleetCopy.writeBusy, code: nil), for: activeWriteScope)
+      return .failed(FleetCopy.writeBusy)
+    }
+    guard let scopeID = activeScopeID else {
+      setNotice(.failed(FleetCopy.writeBusy, code: nil), for: activeWriteScope)
+      return .failed(FleetCopy.writeBusy)
+    }
+    let pending = PendingWrite(scopeID: scopeID, request: request, clientRequestId: clientRequestId)
+    return await performWrite(pending)
+  }
+
+  private func performWrite(_ pending: PendingWrite, retry: Bool = false) async -> WriteOutcome {
+    let scopeID = pending.scopeID
+    guard let client else {
+      let message = FleetCopy.unpairedTitle + "。" + FleetCopy.unpairedDetail
+      setNotice(.failed(message, code: nil), for: scopeID)
+      return .failed(message)
+    }
+    guard pending.scopeID == activeScopeID else {
+      setNotice(.failed(FleetCopy.writeBusy, code: nil), for: activeWriteScope)
+      return .failed(FleetCopy.writeBusy)
+    }
+    let started = retry
+      ? writes.retry(pending, in: scopeID)
+      : writes.start(pending, in: scopeID)
+    guard started else {
+      setNotice(.failed(FleetCopy.writeBusy, code: nil), for: activeWriteScope)
+      return .failed(FleetCopy.writeBusy)
+    }
+    let encoded: Data
+    do {
+      encoded = try pending.request.encoded()
+    } catch {
+      writes.settle(pending, in: scopeID, as: .failed)
+      let failure = FleetFailure.classify(error)
+      setNotice(.failed(failure.message, code: failure.code), for: scopeID)
+      return .failed(failure.message)
+    }
+    do {
+      let data = try await client.fleet(encoded, write: true)
+      let result = try Self.decodeWriteResult(pending.request, data: data)
+      writes.settle(pending, in: scopeID, as: .succeeded)
+      guard activeScopeID == scopeID else {
+        // The host answered for the previous host; the newly selected scope's
+        // lists and notice stay untouched. A retry success clears the previous
+        // host's stale unknown notice without replaying the write.
+        setNotice(nil, for: scopeID)
+        return .succeeded
+      }
+      return applyWriteSuccess(pending, result: result)
+    } catch {
+      let failure = FleetFailure.classify(error)
+      let indeterminate = failure.isIndeterminateForWrite
+      writes.settle(pending, in: scopeID, as: indeterminate ? .unknown : .failed)
+      if indeterminate {
+        setNotice(.unknown(pending, detail: failure.detail), for: scopeID)
+        return .unknown(failure.message)
+      }
+      setNotice(.failed(failure.message, code: failure.code), for: scopeID)
+      return .failed(failure.message)
+    }
+  }
+
+  private enum WriteResult {
+    case schedule(FleetSchedule)
+    case deleted(FleetDeleteResult)
+    case run(FleetScheduleRun)
+    case notifications([FleetNotification])
+  }
+
+  private static func decodeWriteResult(_ request: FleetRequest, data: Data) throws -> WriteResult {
+    switch request {
+    case .scheduleCreate, .scheduleUpdate:
+      return .schedule(try FleetDecode.schedule(data))
+    case .scheduleDelete:
+      return .deleted(try FleetDecode.deleteResult(data))
+    case .scheduleRun, .scheduleStop:
+      return .run(try FleetDecode.run(data))
+    case .notificationRead:
+      return .notifications(try FleetDecode.readNotifications(data))
+    default:
+      throw FleetDecodeError.invalidReply("not a write request")
+    }
+  }
+
+  private func applyWriteSuccess(_ pending: PendingWrite, result: WriteResult) -> WriteOutcome {
+    switch (pending.request, result) {
+    case let (.scheduleCreate, .schedule(schedule)):
+      applySchedule(schedule)
+      return succeed("已创建「\(schedule.name)」")
+    case let (.scheduleUpdate(_, _, patch, _), .schedule(schedule)):
+      applySchedule(schedule)
+      if patch.isStateOnly {
+        return succeed(schedule.state == .paused ? "已暂停「\(schedule.name)」" : "已恢复「\(schedule.name)」")
+      }
+      return succeed("已保存「\(schedule.name)」")
+    case let (.scheduleDelete, .deleted(deletion)):
+      guard deletion.deleted else {
+        setNotice(.failed("主机未删除该定时任务", code: nil), for: activeWriteScope)
+        return .failed("主机未删除该定时任务")
+      }
+      removeSchedule(deletion.scheduleId)
+      return succeed("已删除定时任务")
+    case let (.scheduleRun, .run(run)):
+      recordRun(run, scheduleId: run.scheduleId)
+      return succeed("已提交立即运行（\(FleetPresentation.runStatus(run.status))）")
+    case let (.scheduleStop(_, _, _), .run(run)):
+      recordRun(run, scheduleId: run.scheduleId)
+      return succeed("已请求停止（\(FleetPresentation.runStatus(run.status))）")
+    case let (.notificationRead(ids), .notifications(updated)):
+      applyNotificationRead(ids: ids, updated: updated)
+      if notificationsUnread > 0 {
+        return succeed("已标记为已读；还有 \(notificationsUnread) 条未读")
+      }
+      return succeed("已标记为已读")
+    default:
+      setNotice(.failed(FleetCopy.invalidReply, code: nil), for: activeWriteScope)
+      return .failed(FleetCopy.invalidReply)
+    }
+  }
+
+  private func succeed(_ message: String) -> WriteOutcome {
+    setNotice(.success(message), for: activeWriteScope)
+    return .succeeded
+  }
+
+  private func applySchedule(_ schedule: FleetSchedule) {
+    guard case let .loaded(existing) = schedules else { return }
+    var updated = existing
+    let matches = scheduleFilter.matches(schedule.state)
+    if let index = updated.firstIndex(where: { $0.id == schedule.id }) {
+      if matches {
+        updated[index] = schedule
+      } else {
+        updated.remove(at: index)
+      }
+    } else if matches {
+      updated.insert(schedule, at: 0)
+      schedulesTotal += 1
+    }
+    schedules = .loaded(updated)
+  }
+
+  private func removeSchedule(_ scheduleId: String) {
+    if case let .loaded(existing) = schedules {
+      let updated = existing.filter { $0.id != scheduleId }
+      if updated.count != existing.count {
+        schedulesTotal = max(0, schedulesTotal - 1)
+      }
+      schedules = .loaded(updated)
+    }
+    history[scheduleId] = nil
+    historyNextCursor[scheduleId] = nil
+    historyRefreshing.remove(scheduleId)
+    historyRefreshFailure[scheduleId] = nil
+    historyMoreFailure[scheduleId] = nil
+    historyLoadingMore.remove(scheduleId)
+    historyTokens[scheduleId] = (historyTokens[scheduleId] ?? 0) + 1
+  }
+
+  private func recordRun(_ run: FleetScheduleRun, scheduleId: String) {
+    guard case let .loaded(page) = history[scheduleId] else { return }
+    var runs = page.runs
+    var inserted = false
+    if let index = runs.firstIndex(where: { $0.id == run.id }) {
+      runs[index] = run
+    } else {
+      runs.insert(run, at: 0)
+      inserted = true
+    }
+    history[scheduleId] = .loaded(FleetScheduleRunPage(runs: runs, nextCursor: page.nextCursor,
+                                                       total: page.total + (inserted ? 1 : 0)))
+  }
+
+  private func applyNotificationRead(ids: [String], updated: [FleetNotification]) {
+    let updatedByID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    let idSet = Set(ids)
+    var newlyRead = 0
+    if case let .loaded(existing) = notifications {
+      var list: [FleetNotification] = []
+      for item in existing {
+        var current = updatedByID[item.id] ?? item
+        if idSet.contains(item.id), let replacement = updatedByID[item.id] {
+          current = replacement
+        } else if idSet.contains(item.id), current.readAt == nil {
+          // The host returned {notifications} for the ids it applied; one that is
+          // absent was not reported as read, so it stays unread here.
+          current = item
+        }
+        if item.isUnread && !current.isUnread { newlyRead += 1 }
+        if notificationsUnreadOnly && !current.isUnread { continue }
+        list.append(current)
+      }
+      notifications = .loaded(list)
+    }
+    notificationsUnread = max(0, notificationsUnread - newlyRead)
+    unreadCountForBadge = notificationsUnread
+  }
+
+  private static func newClientRequestId() -> String {
+    "iphone-" + UUID().uuidString.lowercased()
+  }
+}

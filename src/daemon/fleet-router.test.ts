@@ -1,0 +1,682 @@
+import { describe, expect, it } from 'vitest'
+import {
+  createFleetRouter,
+  FleetRouterError,
+  isFleetOutcomeUnknown,
+  type FleetCallContext,
+  type FleetCallerSource,
+  type FleetExecutionRight,
+  type FleetRouterDeps,
+  type FleetSyncedPlan,
+  type FleetTransport,
+  type FleetTransportPeer
+} from './fleet-router'
+import {
+  createDesktopAuthority,
+  createIphoneAuthority,
+  createMcpAuthority,
+  type FleetCallerAuthority,
+  type FleetScheduleTarget,
+  type FleetSessionTarget
+} from './fleet-policy'
+import type { FleetRequest, Schedule } from '../shared/fleet'
+
+const CALLER = { sessionKey: 'sess-1', providerSessionKey: 'prov-1', runId: 'run-1', hop: 0, grantId: 'grant-1' }
+const WORKSPACE = { key: 'git:/repo/mine', cwd: '/repo/mine', repository: 'origin/mine' }
+
+class FakeTransport implements FleetTransport {
+  readonly localId: string
+  readonly network: Map<string, FakeTransport>
+  peerList: FleetTransportPeer[]
+  handler?: (peerId: string, request: unknown) => Promise<unknown>
+  calls: Array<{ peerId: string; request: unknown }> = []
+  closed = false
+  failNext?: 'throw' | 'garbage'
+  delayMs = 0
+
+  constructor(localId: string, network: Map<string, FakeTransport>, peers: FleetTransportPeer[] = []) {
+    this.localId = localId
+    this.network = network
+    this.peerList = peers
+    network.set(localId, this)
+  }
+
+  peers(): readonly FleetTransportPeer[] {
+    return this.peerList
+  }
+
+  handle(handler: (peerId: string, request: unknown) => Promise<unknown>): void {
+    this.handler = handler
+  }
+
+  async call(peerId: string, request: unknown): Promise<unknown> {
+    this.calls.push({ peerId, request })
+    if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs))
+    if (this.failNext === 'throw') {
+      this.failNext = undefined
+      throw Object.assign(new Error('fleet_peer_offline'), { code: 'fleet_peer_offline' })
+    }
+    if (this.failNext === 'garbage') {
+      this.failNext = undefined
+      return { garbage: true }
+    }
+    const target = this.network.get(peerId)
+    if (!target?.handler) throw Object.assign(new Error('fleet_peer_offline'), { code: 'fleet_peer_offline' })
+    const wire = JSON.parse(JSON.stringify(request)) as unknown
+    const reply = await target.handler(this.localId, wire)
+    return JSON.parse(JSON.stringify(reply)) as unknown
+  }
+
+  close(): void {
+    this.closed = true
+  }
+
+  async deliver(peerId: string, request: unknown): Promise<unknown> {
+    if (!this.handler) throw new Error('no handler')
+    return await this.handler(peerId, request)
+  }
+}
+
+interface RecordedCall {
+  label: string
+  request: FleetRequest
+  context: FleetCallContext
+}
+
+interface HarnessOptions {
+  lookupSession?: (sessionKey: string) => Promise<FleetSessionTarget | null>
+  lookupSchedule?: (scheduleId: string) => Promise<FleetScheduleTarget | null>
+  lookupNotification?: (id: string) => Promise<{ scheduleId: string | null; sessionKey: string | null } | null>
+  schedulerResult?: (request: FleetRequest) => unknown
+  resolveSessionMachine?: (sessionKey: string) => Promise<string | null>
+  plan?: (scheduleId: string) => Promise<FleetSyncedPlan | null>
+  right?: (input: { scheduleId: string; runId?: string; machineId: string }) => Promise<FleetExecutionRight | null>
+  trustPeer?: (peerId: string) => { id: string; label: string | null } | null
+  executorThrows?: { code?: string; message: string }
+  peers?: FleetTransportPeer[]
+  transport?: FakeTransport
+}
+
+interface Harness {
+  router: ReturnType<typeof createFleetRouter>
+  transport: FakeTransport
+  calls: RecordedCall[]
+  peerCalls: Array<{ label: string; peer: { id: string; label: string | null }; request: unknown }>
+  rightInputs: Array<{ scheduleId: string; runId?: string; machineId: string }>
+}
+
+function scheduleRecord(id: string, path = '/repo/mine'): Schedule {
+  return {
+    id,
+    name: id,
+    prompt: 'prompt',
+    trigger: { kind: 'once', at: 1 },
+    workspace: { kind: 'machine_paths', paths: { mac2: path } },
+    placement: { mode: 'auto' },
+    strict: false,
+    models: { preferred: { provider: 'pi', model: 'm' }, fallbacks: [] },
+    notification: { policy: 'never', channels: [] },
+    overlap: 'skip',
+    dependsOn: [],
+    state: 'active',
+    revision: 2,
+    origin: { kind: 'user', surface: 'desktop' },
+    createdAt: 1,
+    updatedAt: 2,
+    nextRunAt: null
+  }
+}
+
+function planFor(scheduleId: string, overrides: Partial<FleetSyncedPlan> = {}): FleetSyncedPlan {
+  const schedule = overrides.schedule ?? scheduleRecord(scheduleId)
+  return { id: schedule.id, revision: schedule.revision, state: schedule.state, workspace: schedule.workspace, schedule, complete: true, syncedAt: 10, sourceMachineId: 'mac1', ...overrides }
+}
+
+function rightFor(scheduleId: string, machineId = 'mac2', overrides: Partial<FleetExecutionRight> = {}): FleetExecutionRight {
+  return { scheduleId, runId: null, machineId, revision: 2, grantedAt: 10, expiresAt: null, ...overrides }
+}
+
+function makeRouter(localId: string, network: Map<string, FakeTransport>, options: HarnessOptions = {}): Harness {
+  const calls: RecordedCall[] = []
+  const peerCalls: Harness['peerCalls'] = []
+  const rightInputs: Harness['rightInputs'] = []
+  const defaultPeers: FleetTransportPeer[] = localId === 'mac1'
+    ? [{ id: 'mac2', label: 'mac2', online: true }]
+    : [{ id: 'mac1', label: 'mac1', online: true }]
+  const transport = options.transport ?? new FakeTransport(localId, network, options.peers ?? defaultPeers)
+  const deps: FleetRouterDeps = {
+    transport,
+    machines: {
+      handle: async (request, context) => {
+        calls.push({ label: 'machines', request, context })
+        return { handled: 'machines', op: request.op }
+      },
+      handlePeer: async (peer, request) => {
+        peerCalls.push({ label: 'machines', peer, request })
+        return { peer: peer.id, op: 'machines' }
+      }
+    },
+    sync: {
+      handlePeer: async (peer, request) => {
+        peerCalls.push({ label: 'sync', peer, request })
+        return { peer: peer.id, op: 'sync' }
+      }
+    },
+    quorum: {
+      handlePeer: async (peer, request) => {
+        peerCalls.push({ label: 'quorum', peer, request })
+        return { peer: peer.id, op: 'claim' }
+      },
+      executionRight: async (input) => {
+        rightInputs.push(input)
+        return options.right ? await options.right(input) : null
+      }
+    },
+    plans: {
+      localPlan: async (scheduleId) => (options.plan ? await options.plan(scheduleId) : null)
+    },
+    scheduler: {
+      handle: async (request, context) => {
+        calls.push({ label: 'scheduler', request, context })
+        return options.schedulerResult ? options.schedulerResult(request) : { handled: 'scheduler', op: request.op }
+      }
+    },
+    executor: {
+      handle: async (request, context) => {
+        calls.push({ label: 'executor', request, context })
+        if (options.executorThrows) throw Object.assign(new Error(options.executorThrows.message), options.executorThrows.code ? { code: options.executorThrows.code } : {})
+        return { handled: 'executor', op: request.op, source: context.source }
+      }
+    },
+    ...(options.lookupSession ? { lookupSession: options.lookupSession } : {}),
+    ...(options.lookupSchedule ? { lookupSchedule: options.lookupSchedule } : {}),
+    ...(options.lookupNotification ? { lookupNotification: options.lookupNotification } : {}),
+    ...(options.resolveSessionMachine ? { resolveSessionMachine: options.resolveSessionMachine } : {}),
+    ...(options.trustPeer ? { trustPeer: options.trustPeer } : {})
+  }
+  const router = createFleetRouter(deps)
+  return { router, transport, calls, peerCalls, rightInputs }
+}
+
+function sourceOf(authority: FleetCallerAuthority | null | (() => Promise<FleetCallerAuthority | null>)): FleetCallerSource {
+  return { resolve: typeof authority === 'function' ? authority : async () => authority }
+}
+
+function desktop(machineId = 'mac1'): FleetCallerAuthority {
+  return createDesktopAuthority({ machineId })
+}
+
+function iphone(machineId = 'mac1'): FleetCallerAuthority {
+  const authority = createIphoneAuthority({ deviceId: 'device-1', paired: true, machineId })
+  if (!authority) throw new Error('iphone authority expected')
+  return authority
+}
+
+function mcp(machineId = 'mac1', caps?: Parameters<typeof createMcpAuthority>[0]['caps'], caller = CALLER): FleetCallerAuthority {
+  const authority = createMcpAuthority({ caller, workspace: WORKSPACE, machineId, ...(caps ? { caps } : {}) })
+  if (!authority) throw new Error('mcp authority expected')
+  return authority
+}
+
+function envelope(id: string, op: string, payload: unknown, proxy?: unknown): Record<string, unknown> {
+  return { kind: 'fleet.rpc', version: 1, id, op, payload, ...(proxy !== undefined ? { proxy } : {}) }
+}
+
+function desktopProxy(machineId = 'mac1'): Record<string, unknown> {
+  return { surface: 'desktop', origin: { kind: 'user', surface: 'desktop', machineId }, caps: ['machine.read', 'session.read', 'session.write', 'schedule.read', 'schedule.write', 'schedule.run', 'notification.read', 'notification.write'], hops: 1 }
+}
+
+async function expectFleetError(promise: Promise<unknown>, code: string): Promise<FleetRouterError> {
+  try {
+    await promise
+  } catch (error) {
+    expect(error).toBeInstanceOf(FleetRouterError)
+    const fleet = error as FleetRouterError
+    expect(fleet.code).toBe(code)
+    return fleet
+  }
+  throw new Error(`expected FleetRouterError ${code}`)
+}
+
+function network(): Map<string, FakeTransport> {
+  return new Map()
+}
+
+describe('fleet router local FleetPort', () => {
+  it('validates parameters and routes machine, schedule, notification and local session ops', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net)
+    const port = h.router.portFor(sourceOf(desktop()))
+    await expect(port.request({ op: 'machine.list' })).resolves.toMatchObject({ handled: 'machines' })
+    await expect(port.request({ op: 'schedule.list', limit: 5 })).resolves.toMatchObject({ handled: 'scheduler' })
+    await expect(port.request({ op: 'notification.list', limit: 5 })).resolves.toMatchObject({ handled: 'scheduler' })
+    await expect(port.request({ op: 'session.create', clientRequestId: 'c1', machineId: 'mac1', workspace: { kind: 'path', path: '/repo/mine' }, model: { provider: 'pi', model: 'm' }, prompt: 'hello' })).resolves.toMatchObject({ handled: 'executor', source: 'local' })
+    expect(h.calls.map((call) => call.label)).toEqual(['machines', 'scheduler', 'scheduler', 'executor'])
+    expect(h.calls[0].context).toMatchObject({ source: 'local', origin: { kind: 'user', surface: 'desktop', machineId: 'mac1' }, localId: 'mac1' })
+    expect(h.calls[0].context.proxy).toBeUndefined()
+    expect(h.transport.calls).toHaveLength(0)
+
+    await expectFleetError(port.request({ op: 'schedule.list', caller: 'local_user' } as never), 'invalid_request')
+    await expectFleetError(port.request({ op: 'schedule.list', origin: { kind: 'user', surface: 'desktop' } } as never), 'invalid_request')
+    await expectFleetError(port.request({ op: 'bogus.op' } as never), 'invalid_request')
+    expect(h.calls).toHaveLength(4)
+  })
+
+  it('re-resolves caller authority per call so revocation takes effect immediately', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net)
+    let current: FleetCallerAuthority | null = iphone()
+    const port = h.router.portFor(sourceOf(() => Promise.resolve(current)))
+    await expect(port.request({ op: 'machine.list' })).resolves.toMatchObject({ handled: 'machines' })
+    current = null
+    await expectFleetError(port.request({ op: 'machine.list' }), 'unauthorized')
+    expect(h.calls).toHaveLength(1)
+
+    current = createIphoneAuthority({ deviceId: 'device-1', paired: true, revoked: true })
+    await expectFleetError(port.request({ op: 'machine.list' }), 'unauthorized')
+  })
+
+  it('enforces tier caps, workspace scope and paired machines before any module runs', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net)
+    const narrow = h.router.portFor(sourceOf(mcp('mac1', ['session.read'])))
+    await expectFleetError(narrow.request({ op: 'machine.list' }), 'capability_denied')
+    await expectFleetError(narrow.request({ op: 'schedule.list' }), 'capability_denied')
+    expect(h.calls).toHaveLength(0)
+
+    const full = h.router.portFor(sourceOf(mcp()))
+    await expectFleetError(full.request({ op: 'session.create', clientRequestId: 'c1', machineId: 'mac1', workspace: { kind: 'path', path: '/repo/other' }, model: { provider: 'pi', model: 'm' }, prompt: 'hello' }), 'workspace_not_allowed')
+    await expectFleetError(full.request({ op: 'machine.status', machineId: 'mac9' }), 'machine_not_paired')
+    await expectFleetError(full.request({ op: 'session.create', clientRequestId: 'c1', machineId: 'mac9', workspace: { kind: 'path', path: '/repo/mine' }, model: { provider: 'pi', model: 'm' }, prompt: 'hello' }), 'machine_not_paired')
+    expect(h.calls).toHaveLength(0)
+    expect(h.transport.calls).toHaveLength(0)
+  })
+
+  it('binds MCP session targets to the caller workspace and filters list results', async () => {
+    const net = network()
+    const h = makeRouter('mac2', net)
+    const routerH = makeRouter('mac1', net, { lookupSession: async (key) => (key === 'mine' ? { machineId: 'mac1', cwd: '/repo/mine/sub' } : key === 'other' ? { machineId: 'mac1', cwd: '/repo/other' } : null) })
+    const port = routerH.router.portFor(sourceOf(mcp()))
+    await expect(port.request({ op: 'session.read', sessionKey: 'mine', limit: 5 })).resolves.toMatchObject({ handled: 'executor' })
+    await expectFleetError(port.request({ op: 'session.read', sessionKey: 'other', limit: 5 }), 'workspace_not_allowed')
+    const remoteList = await port.request({ op: 'session.list', machineId: 'mac2', limit: 5 })
+    expect(remoteList).toMatchObject({ handled: 'executor' })
+    expect(h.calls).toHaveLength(1)
+    expect(h.calls[0].request).toMatchObject({ op: 'session.list', machineId: 'mac2', scope: 'workspace', cwd: '/repo/mine' })
+    expect(h.calls[0].context.proxy).toMatchObject({ peerId: 'mac1', surface: 'mcp' })
+    const list = await port.request({ op: 'session.list', limit: 5 })
+    expect(list).toMatchObject({ handled: 'executor' })
+    expect(routerH.calls.at(-1)?.request).toMatchObject({ op: 'session.list', scope: 'workspace', cwd: '/repo/mine' })
+    expect(routerH.calls).toHaveLength(2)
+  })
+
+  it('verifies workspace containment before an MCP caller can mark notifications read or list them', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+      lookupNotification: async (id) => (id === 'n-mine' ? { scheduleId: 'mine', sessionKey: null } : id === 'n-other' ? { scheduleId: 'other', sessionKey: null } : null),
+      schedulerResult: (request) => (request.op === 'notification.list'
+        ? { notifications: [{ id: 'n-mine', scheduleId: 'mine', sessionKey: null, readAt: null }, { id: 'n-other', scheduleId: 'other', sessionKey: null, readAt: null }], nextCursor: null, total: 2, unread: 2 }
+        : { handled: 'scheduler', op: request.op })
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    await expect(port.request({ op: 'notification.read', ids: ['n-mine'] })).resolves.toMatchObject({ handled: 'scheduler' })
+    await expectFleetError(port.request({ op: 'notification.read', ids: ['n-other'] }), 'workspace_not_allowed')
+    expect(h.calls).toHaveLength(1)
+    await expect(port.request({ op: 'notification.list', limit: 5 })).resolves.toMatchObject({
+      notifications: [{ id: 'n-mine' }],
+      total: 1,
+      unread: 1
+    })
+
+    const unwired = makeRouter('mac2', net)
+    const unwiredPort = unwired.router.portFor(sourceOf(mcp('mac2')))
+    await expectFleetError(unwiredPort.request({ op: 'notification.read', ids: ['n-mine'] }), 'target_not_allowed')
+    expect(unwired.calls).toHaveLength(0)
+  })
+
+  it('applies MCP schedule workspace checks through the schedule lookup', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] })
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    await expect(port.request({ op: 'schedule.get', scheduleId: 'mine' })).resolves.toMatchObject({ handled: 'scheduler' })
+    await expectFleetError(port.request({ op: 'schedule.get', scheduleId: 'other' }), 'workspace_not_allowed')
+    await expectFleetError(port.request({ op: 'schedule.run', scheduleId: 'other', clientRequestId: 'r1' }), 'workspace_not_allowed')
+    expect(h.calls).toHaveLength(1)
+  })
+})
+
+describe('fleet router remote session forwarding', () => {
+  it('forwards session ops to the target machine under a trusted proxy identity without re-forwarding', async () => {
+    const net = network()
+    const mac1 = makeRouter('mac1', net, { resolveSessionMachine: async (key) => (key === 'remote-sess' ? 'mac2' : null) })
+    const mac2 = makeRouter('mac2', net, { resolveSessionMachine: async () => 'mac3' })
+    const port = mac1.router.portFor(sourceOf(desktop()))
+    const created = await port.request({ op: 'session.create', clientRequestId: 'c1', machineId: 'mac2', workspace: { kind: 'path', path: '/repo/mine' }, model: { provider: 'pi', model: 'm' }, prompt: 'hello' })
+    expect(created).toMatchObject({ handled: 'executor', source: 'peer' })
+    expect(mac1.transport.calls).toHaveLength(1)
+    const sent = mac1.transport.calls[0].request as Record<string, unknown>
+    expect(sent).toMatchObject({ kind: 'fleet.rpc', version: 1, op: 'session.create', proxy: { surface: 'desktop', origin: { kind: 'user', surface: 'desktop', machineId: 'mac1' }, hops: 1 } })
+    expect(mac2.calls).toHaveLength(1)
+    expect(mac2.calls[0].context).toMatchObject({ source: 'peer', localId: 'mac2', peerId: 'mac1', proxy: { peerId: 'mac1', surface: 'desktop', origin: { kind: 'user', surface: 'desktop', machineId: 'mac1' }, hop: 1 } })
+
+    const read = await port.request({ op: 'session.read', sessionKey: 'remote-sess', limit: 5 })
+    expect(read).toMatchObject({ handled: 'executor', source: 'peer' })
+    // The target never forwards onward, even when its session catalog points elsewhere.
+    expect(mac2.transport.calls).toHaveLength(0)
+    expect(mac2.calls).toHaveLength(2)
+    expect(mac2.calls[1].context.peerId).toBe('mac1')
+  })
+
+  it('keeps iphone origin and caller ceiling on ordinary remote sessions', async () => {
+    const net = network()
+    const mac1 = makeRouter('mac1', net, { resolveSessionMachine: async () => 'mac2' })
+    const mac2 = makeRouter('mac2', net)
+    const port = mac1.router.portFor(sourceOf(iphone()))
+    await expect(port.request({ op: 'session.read', sessionKey: 'remote-sess', limit: 5 })).resolves.toMatchObject({ handled: 'executor', source: 'peer' })
+    expect(mac2.calls[0].context.authority.surface).toBe('iphone')
+    expect(mac2.calls[0].context.origin).toEqual({ kind: 'user', surface: 'iphone', machineId: 'mac1' })
+    expect(mac2.calls[0].context.proxy).toMatchObject({ surface: 'iphone', hop: 1 })
+    const sent = mac1.transport.calls[0].request as Record<string, unknown>
+    expect((sent.proxy as Record<string, unknown>).deviceId).toBeUndefined()
+    await expectFleetError(port.request({ op: 'session.send', sessionKey: 'remote-sess', message: 'hi', clientRequestId: 'm1' }), 'capability_denied')
+    expect(mac1.transport.calls).toHaveLength(1)
+  })
+
+  it('keeps MCP remote sessions inside the caller workspace and respects hop limits', async () => {
+    const net = network()
+    const lookup = async (key: string) => ({ machineId: 'mac2', cwd: key === 'mine' ? '/repo/mine' : '/repo/other' })
+    const mac1 = makeRouter('mac1', net, { resolveSessionMachine: async () => 'mac2', lookupSession: lookup })
+    const mac2 = makeRouter('mac2', net, { lookupSession: lookup })
+    const port = mac1.router.portFor(sourceOf(mcp()))
+    await expect(port.request({ op: 'session.send', sessionKey: 'mine', message: 'hi', clientRequestId: 'm1' })).resolves.toMatchObject({ handled: 'executor', source: 'peer' })
+    expect(mac2.calls[0].context.proxy).toMatchObject({ surface: 'mcp', workspace: WORKSPACE, hop: 1 })
+    expect(mac2.calls[0].context.authority.agent).toMatchObject({ sessionKey: 'sess-1', runId: 'run-1', hop: 1 })
+    await expectFleetError(port.request({ op: 'session.send', sessionKey: 'other-workspace', message: 'hi', clientRequestId: 'm2' }), 'workspace_not_allowed')
+    expect(mac2.calls).toHaveLength(1)
+
+    const maxed = mcp('mac1', undefined, { ...CALLER, hop: 3 })
+    const maxedPort = mac1.router.portFor(sourceOf(maxed))
+    await expectFleetError(maxedPort.request({ op: 'session.send', sessionKey: 'mine', message: 'hi', clientRequestId: 'm3' }), 'hop_limit_exceeded')
+    expect(mac1.transport.calls).toHaveLength(1)
+  })
+
+  it('refuses unpaired, offline or unknown remote targets', async () => {
+    const net = network()
+    const mac1 = makeRouter('mac1', net)
+    const port = mac1.router.portFor(sourceOf(desktop()))
+    await expectFleetError(port.request({ op: 'session.create', clientRequestId: 'c1', machineId: 'mac9', workspace: { kind: 'path', path: '/repo/mine' }, model: { provider: 'pi', model: 'm' }, prompt: 'hello' }), 'machine_not_paired')
+    mac1.transport.peerList = [{ id: 'mac2', label: 'mac2', online: false }]
+    await expectFleetError(port.request({ op: 'session.create', clientRequestId: 'c1', machineId: 'mac2', workspace: { kind: 'path', path: '/repo/mine' }, model: { provider: 'pi', model: 'm' }, prompt: 'hello' }), 'machine_unavailable')
+    expect(mac1.transport.calls).toHaveLength(0)
+  })
+})
+
+const ALL_CAPS = ['machine.read', 'session.read', 'session.write', 'schedule.read', 'schedule.write', 'schedule.run', 'notification.read', 'notification.write']
+
+function mcpProxy(overrides: Record<string, unknown> = {}, agentOverrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    surface: 'mcp',
+    origin: { kind: 'agent', sessionKey: 'sess-1' },
+    caps: ALL_CAPS,
+    workspace: WORKSPACE,
+    agent: { sessionKey: 'sess-1', runId: 'run-1', hop: 0, grantId: 'g', ...agentOverrides },
+    hops: 1,
+    ...overrides
+  }
+}
+
+function replyError(reply: unknown, code: string): void {
+  expect(reply).toMatchObject({ kind: 'fleet.rpc.reply', version: 1, ok: false, error: { code } })
+}
+
+describe('fleet router inbound fleetPeer RPC', () => {
+  it('routes machine/sync/claim RPC strictly by prefix to their modules', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net)
+    await expect(h.transport.deliver('mac2', envelope('i1', 'machine.status', { machineId: 'mac1' }))).resolves.toMatchObject({ ok: true, result: { peer: 'mac2', op: 'machines' } })
+    await expect(h.transport.deliver('mac2', envelope('i2', 'sync.pull', { cursor: 0 }))).resolves.toMatchObject({ ok: true, result: { peer: 'mac2', op: 'sync' } })
+    await expect(h.transport.deliver('mac2', envelope('i3', 'claim.acquire', { occurrenceId: 'o1' }))).resolves.toMatchObject({ ok: true, result: { peer: 'mac2', op: 'claim' } })
+    expect(h.peerCalls.map((call) => call.label)).toEqual(['machines', 'sync', 'quorum'])
+    expect(h.peerCalls[0].request).toEqual({ machineId: 'mac1' })
+    expect(h.peerCalls[1].request).toEqual({ cursor: 0 })
+    expect(h.peerCalls[2].request).toEqual({ occurrenceId: 'o1' })
+
+    await expect(h.transport.deliver('mac2', envelope('i4', 'machine.status', {}, desktopProxy()))).resolves.toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    replyError(await h.transport.deliver('mac2', envelope('i5', 'bogus.op', {})), 'unknown_op')
+    replyError(await h.transport.deliver('mac2', envelope('i6', 'session.read', { op: 'session.read', sessionKey: 's' })), 'invalid_authority')
+    replyError(await h.transport.deliver('mac2', envelope('i7', 'session.read', { op: 'session.send', sessionKey: 's' }, desktopProxy())), 'invalid_request')
+    replyError(await h.transport.deliver('mac2', envelope('i8', 'session.read', { op: 'session.read', sessionKey: 's' }, { ...desktopProxy(), hops: 2 })), 'loop_detected')
+    replyError(await h.transport.deliver('mac2', { ...envelope('i9', 'machine.status', {}), extra: true }), 'invalid_request')
+    expect(h.peerCalls).toHaveLength(3)
+  })
+
+  it('requires a paired fleetPeer for every inbound request', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net)
+    replyError(await h.transport.deliver('intruder', envelope('p1', 'machine.status', {})), 'peer_unauthorized')
+    replyError(await h.transport.deliver('intruder', envelope('p2', 'session.read', { op: 'session.read', sessionKey: 's' }, desktopProxy())), 'peer_unauthorized')
+    h.transport.peerList = [{ id: 'mac2', label: 'mac2', online: false }]
+    replyError(await h.transport.deliver('mac2', envelope('p3', 'machine.status', {})), 'peer_unauthorized')
+    const trusted = makeRouter('mac3', net, { trustPeer: (peerId) => (peerId === 'mac2' ? { id: 'mac2', label: 'paired' } : null) })
+    await expect(trusted.transport.deliver('mac2', envelope('p4', 'machine.status', {}))).resolves.toMatchObject({ ok: true })
+    expect(h.peerCalls).toHaveLength(0)
+    expect(h.calls).toHaveLength(0)
+  })
+
+  it('gates cross-machine schedule execution, status and stop on synced plan and execution right', async () => {
+    const net = network()
+    let plan: FleetSyncedPlan | null = null
+    let right: FleetExecutionRight | null = null
+    const h = makeRouter('mac2', net, {
+      plan: async () => plan,
+      right: async () => right
+    })
+    const run = envelope('s1', 'schedule.run', { op: 'schedule.run', scheduleId: 'sch-1', clientRequestId: 'cr-1' }, desktopProxy('mac1'))
+    replyError(await h.transport.deliver('mac1', run), 'plan_missing')
+    plan = planFor('sch-1')
+    replyError(await h.transport.deliver('mac1', run), 'execution_right_missing')
+    right = rightFor('sch-1')
+    right = { ...right, peerId: 'mac3' }
+    replyError(await h.transport.deliver('mac1', run), 'execution_right_missing')
+    right = { ...rightFor('sch-1'), expiresAt: 5 }
+    replyError(await h.transport.deliver('mac1', run), 'execution_right_expired')
+    plan = planFor('sch-1', { schedule: { ...scheduleRecord('sch-1'), state: 'paused' }, state: 'paused' })
+    right = rightFor('sch-1')
+    replyError(await h.transport.deliver('mac1', run), 'schedule_inactive')
+    expect(h.calls).toHaveLength(0)
+
+    plan = planFor('sch-1')
+    await expect(h.transport.deliver('mac1', run)).resolves.toMatchObject({ ok: true, result: { handled: 'scheduler' } })
+    expect(h.calls.at(-1)?.context).toMatchObject({ source: 'peer', peerId: 'mac1', proxy: { peerId: 'mac1', surface: 'desktop' } })
+
+    const history = envelope('s2', 'schedule.history', { op: 'schedule.history', scheduleId: 'sch-1', limit: 5 }, desktopProxy('mac1'))
+    await expect(h.transport.deliver('mac1', history)).resolves.toMatchObject({ ok: true })
+    const get = envelope('s3', 'schedule.get', { op: 'schedule.get', scheduleId: 'sch-1' }, desktopProxy('mac1'))
+    await expect(h.transport.deliver('mac1', get)).resolves.toMatchObject({ ok: true })
+
+    const stop = (runId: string) => envelope(`stop-${runId}`, 'schedule.stop', { op: 'schedule.stop', scheduleId: 'sch-1', runId, clientRequestId: 'cr-2' }, desktopProxy('mac1'))
+    right = rightFor('sch-1', 'mac2', { runId: 'other-run' })
+    replyError(await h.transport.deliver('mac1', stop('wanted-run')), 'execution_right_missing')
+    right = rightFor('sch-1', 'mac2', { runId: 'wanted-run' })
+    await expect(h.transport.deliver('mac1', stop('wanted-run'))).resolves.toMatchObject({ ok: true })
+    expect(h.calls).toHaveLength(4)
+  })
+
+  it('refuses remote schedule creation and filters remote schedule status by the forwarded MCP workspace', async () => {
+    const net = network()
+    const h = makeRouter('mac2', net, { plan: async () => planFor('sch-1', { schedule: scheduleRecord('sch-1', '/repo/other') }), right: async () => rightFor('sch-1') })
+    const createDraft = {
+      draft: {
+        name: 'n',
+        prompt: 'p',
+        trigger: { kind: 'once', at: 1 },
+        workspace: { kind: 'machine_paths', paths: { mac2: '/repo/other' } },
+        placement: { mode: 'auto' },
+        models: { preferred: { provider: 'pi', model: 'm' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] },
+        overlap: 'skip',
+        dependsOn: []
+      }
+    }
+    replyError(await h.transport.deliver('mac1', envelope('c1', 'schedule.create', { op: 'schedule.create', clientRequestId: 'x', ...createDraft }, desktopProxy('mac1'))), 'forbidden')
+    replyError(await h.transport.deliver('mac1', envelope('c2', 'schedule.update', { op: 'schedule.update', scheduleId: 'sch-1', revision: 1, patch: { name: 'x' }, clientRequestId: 'x' }, desktopProxy('mac1'))), 'forbidden')
+    replyError(await h.transport.deliver('mac1', envelope('c3', 'schedule.delete', { op: 'schedule.delete', scheduleId: 'sch-1', revision: 1, clientRequestId: 'x' }, desktopProxy('mac1'))), 'forbidden')
+    replyError(await h.transport.deliver('mac1', envelope('c4', 'schedule.get', { op: 'schedule.get', scheduleId: 'sch-1' }, mcpProxy())), 'workspace_not_allowed')
+    await expect(h.transport.deliver('mac1', envelope('c5', 'schedule.list', { op: 'schedule.list', limit: 5 }, desktopProxy('mac1')))).resolves.toMatchObject({ ok: true })
+    await expect(h.transport.deliver('mac1', envelope('c6', 'notification.list', { op: 'notification.list', limit: 5 }, desktopProxy('mac1')))).resolves.toMatchObject({ ok: true })
+    expect(h.calls.map((call) => call.request.op)).toEqual(['schedule.list', 'notification.list'])
+  })
+
+  it('denies a forwarded MCP caller without schedule capability before touching plan or claim state', async () => {
+    const net = network()
+    const h = makeRouter('mac2', net, { plan: async () => planFor('sch-1'), right: async () => rightFor('sch-1') })
+    const proxy = mcpProxy({ caps: ['session.read'] })
+    replyError(await h.transport.deliver('mac1', envelope('g1', 'schedule.run', { op: 'schedule.run', scheduleId: 'sch-1', clientRequestId: 'cr-1' }, proxy)), 'capability_denied')
+    expect(h.rightInputs).toHaveLength(0)
+    expect(h.calls).toHaveLength(0)
+  })
+
+  it('serves ordinary remote sessions under pairing and originator ceiling, including MCP workspace and hop bounds', async () => {
+    const net = network()
+    const h = makeRouter('mac2', net, {
+      lookupSession: async (key) => ({ machineId: 'mac2', cwd: key === 'mine' ? '/repo/mine' : '/repo/other' })
+    })
+    const read = (key: string, proxy: unknown) => envelope(`r-${key}`, 'session.read', { op: 'session.read', sessionKey: key, limit: 5 }, proxy)
+    await expect(h.transport.deliver('mac1', read('sess-a', desktopProxy('mac1')))).resolves.toMatchObject({ ok: true, result: { handled: 'executor', source: 'peer' } })
+    expect(h.calls.at(-1)?.context.proxy).toMatchObject({ peerId: 'mac1', surface: 'desktop', hop: 1 })
+    await expect(h.transport.deliver('mac1', read('mine', mcpProxy()))).resolves.toMatchObject({ ok: true })
+    expect(h.calls.at(-1)?.context.authority.agent).toMatchObject({ hop: 1 })
+    replyError(await h.transport.deliver('mac1', read('other', mcpProxy())), 'workspace_not_allowed')
+    replyError(await h.transport.deliver('mac1', read('mine', mcpProxy({}, { hop: 3 }))), 'hop_limit_exceeded')
+    const moved = envelope('m1', 'session.read', { op: 'session.read', sessionKey: 'mine', machineId: 'mac3', limit: 5 }, desktopProxy('mac1'))
+    replyError(await h.transport.deliver('mac1', moved), 'not_local')
+    const chained = envelope('m2', 'session.read', { op: 'session.read', sessionKey: 'mine', machineId: 'mac1', limit: 5 }, desktopProxy('mac1'))
+    replyError(await h.transport.deliver('mac1', chained), 'not_local')
+    expect(h.calls).toHaveLength(2)
+    expect(h.transport.calls).toHaveLength(0)
+  })
+})
+
+describe('fleet router callPeer and failure semantics', () => {
+  it('sends internal and proxied module RPC and rejects invalid call shapes', async () => {
+    const net = network()
+    const mac1 = makeRouter('mac1', net)
+    const mac2 = makeRouter('mac2', net)
+    await expect(mac1.router.callPeer('mac2', { op: 'machine.status', payload: { machineId: 'mac1' } })).resolves.toEqual({ peer: 'mac1', op: 'machines' })
+    await expectFleetError(mac1.router.callPeer('mac2', { op: 'machine.status', payload: {}, authority: desktop('mac1') }), 'invalid_request')
+    await expectFleetError(mac1.router.callPeer('mac2', { op: 'session.read', payload: { op: 'session.read', sessionKey: 's', limit: 5 } }), 'invalid_authority')
+    await expectFleetError(mac1.router.callPeer('mac2', { op: 'session.read', payload: { op: 'session.send', sessionKey: 's', message: 'm', clientRequestId: 'c' }, authority: desktop('mac1') }), 'invalid_request')
+    await expectFleetError(mac1.router.callPeer('mac2', { op: 'bogus.op', payload: {} }), 'unknown_op')
+    await expect(mac1.router.callPeer('mac2', { op: 'session.read', payload: { op: 'session.read', sessionKey: 's', limit: 5 }, authority: desktop('mac1') })).resolves.toMatchObject({ handled: 'executor', source: 'peer' })
+    expect(mac2.calls).toHaveLength(1)
+    mac1.transport.peerList = [{ id: 'mac2', label: 'mac2', online: false }]
+    await expectFleetError(mac1.router.callPeer('mac2', { op: 'machine.status', payload: {} }), 'machine_unavailable')
+  })
+
+  it('lets the scheduler call a remote schedule guarded by plan and execution right, with unknown outcome preserved', async () => {
+    const net = network()
+    const mac1 = makeRouter('mac1', net)
+    const mac2 = makeRouter('mac2', net, { plan: async (id) => planFor(id), right: async (input) => rightFor(input.scheduleId, 'mac2') })
+    const request = { op: 'schedule.run' as const, scheduleId: 'sch-1', clientRequestId: 'cr-1' }
+    await expect(mac1.router.callPeer('mac2', { op: 'schedule.run', payload: request, authority: desktop('mac1') })).resolves.toMatchObject({ handled: 'scheduler' })
+    expect(mac2.calls.at(-1)?.context.proxy).toMatchObject({ peerId: 'mac1', surface: 'desktop', hop: 1 })
+    mac1.transport.failNext = 'throw'
+    const lost = await expectFleetError(mac1.router.callPeer('mac2', { op: 'schedule.run', payload: request, authority: desktop('mac1'), unknownOnFailure: true, idempotencyKey: 'cr-1' }), 'outcome_unknown')
+    expect(lost.outcomeUnknown).toBe(true)
+  })
+
+  it('reports unknown outcome for lost writes and never silently retries them', async () => {
+    const net = network()
+    const mac1 = makeRouter('mac1', net)
+    const mac2 = makeRouter('mac2', net)
+    const port = mac1.router.portFor(sourceOf(desktop()))
+    mac1.transport.failNext = 'throw'
+    const create = { op: 'session.create' as const, clientRequestId: 'c1', machineId: 'mac2', workspace: { kind: 'path' as const, path: '/repo/mine' }, model: { provider: 'pi' as const, model: 'm' }, prompt: 'hello' }
+    const first = await expectFleetError(port.request(create), 'outcome_unknown')
+    expect(first.outcomeUnknown).toBe(true)
+    expect(isFleetOutcomeUnknown(first)).toBe(true)
+    expect(mac1.transport.calls).toHaveLength(1)
+    expect(mac2.calls).toHaveLength(0)
+    await expect(port.request(create)).resolves.toMatchObject({ handled: 'executor', source: 'peer' })
+    expect(mac1.transport.calls).toHaveLength(2)
+    expect(mac2.calls).toHaveLength(1)
+    expect(mac2.calls[0].request).toMatchObject({ op: 'session.create', clientRequestId: 'c1' })
+
+    mac1.transport.failNext = 'throw'
+    const readError = await expectFleetError(port.request({ op: 'session.read', sessionKey: 's', machineId: 'mac2', limit: 5 }), 'transport_failed')
+    expect(readError.outcomeUnknown).toBe(false)
+    mac1.transport.failNext = 'garbage'
+    await expectFleetError(port.request({ op: 'session.interrupt', sessionKey: 's', machineId: 'mac2' }), 'outcome_unknown')
+    mac1.transport.failNext = 'garbage'
+    const readGarbage = await expectFleetError(port.request({ op: 'session.read', sessionKey: 's', machineId: 'mac2', limit: 5 }), 'invalid_reply')
+    expect(readGarbage.outcomeUnknown).toBe(false)
+  })
+
+  it('coalesces callPeer writes per proxy caller identity', async () => {
+    const net = network()
+    const mac1 = makeRouter('mac1', net)
+    const mac2 = makeRouter('mac2', net, {
+      lookupSession: async () => ({ machineId: 'mac2', cwd: '/repo/mine/sub', workspaceKey: WORKSPACE.key })
+    })
+    mac1.transport.delayMs = 25
+    const payload = { op: 'session.read' as const, sessionKey: 's', limit: 5 }
+    const call = (authority: FleetCallerAuthority) =>
+      mac1.router.callPeer('mac2', { op: 'session.read', payload, authority, idempotencyKey: 'same' })
+
+    const [desktopA, desktopB] = await Promise.all([call(desktop('mac1')), call(desktop('mac1'))])
+    expect(desktopA).toEqual(desktopB)
+    expect(mac1.transport.calls).toHaveLength(1)
+    expect(mac2.calls).toHaveLength(1)
+
+    mac1.transport.calls.length = 0
+    mac2.calls.length = 0
+    const [desktopReply, iphoneReply] = await Promise.all([call(desktop('mac1')), call(iphone('mac1'))])
+    expect(desktopReply).toEqual(iphoneReply)
+    expect(mac1.transport.calls).toHaveLength(2)
+    expect(mac2.calls).toHaveLength(2)
+    const surfaces = mac1.transport.calls
+      .map((entry) => (entry.request as { proxy?: { surface?: string } }).proxy?.surface)
+      .sort()
+    expect(surfaces).toEqual(['desktop', 'iphone'])
+
+    mac1.transport.calls.length = 0
+    mac2.calls.length = 0
+    const callerA = { ...CALLER, sessionKey: 'sess-a', runId: 'run-a' }
+    const callerB = { ...CALLER, sessionKey: 'sess-b', runId: 'run-b' }
+    await Promise.all([
+      call(mcp('mac1', undefined, callerA)),
+      call(mcp('mac1', undefined, callerB))
+    ])
+    expect(mac1.transport.calls).toHaveLength(2)
+    expect(mac2.calls).toHaveLength(2)
+  })
+
+  it('coalesces concurrent identical idempotent writes', async () => {
+    const net = network()
+    const mac1 = makeRouter('mac1', net)
+    const mac2 = makeRouter('mac2', net)
+    mac1.transport.delayMs = 25
+    const port = mac1.router.portFor(sourceOf(desktop()))
+    const send = { op: 'session.send' as const, sessionKey: 's', machineId: 'mac2', message: 'hi', clientRequestId: 'same' }
+    const [a, b] = await Promise.all([port.request(send), port.request(send)])
+    expect(a).toEqual(b)
+    expect(mac1.transport.calls).toHaveLength(1)
+    expect(mac2.calls).toHaveLength(1)
+    await port.request({ ...send, clientRequestId: 'other' })
+    expect(mac1.transport.calls).toHaveLength(2)
+    expect(mac2.calls).toHaveLength(2)
+  })
+
+  it('maps module errors and closes the transport', async () => {
+    const net = network()
+    const h = makeRouter('mac1', net, { executorThrows: { code: 'session_not_found', message: 'missing session' } })
+    const port = h.router.portFor(sourceOf(desktop()))
+    const failure = await expectFleetError(port.request({ op: 'session.read', sessionKey: 's', limit: 5 }), 'session_not_found')
+    expect(failure.outcomeUnknown).toBe(false)
+    h.router.close()
+    expect(h.transport.closed).toBe(true)
+  })
+})

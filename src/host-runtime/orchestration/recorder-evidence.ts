@@ -27,7 +27,28 @@ interface ArchiveTurnFile {
     error?: string
     completedAt?: string
     ts?: number
+    turnEvidence?: {
+      assistant?: {
+        status?: string
+        quality?: string
+        value?: { text?: unknown }
+      }
+    }
   }>
+}
+
+interface ArchiveTerminalEvidence {
+  evidence: RecorderTerminalEvidence
+  assistantText?: string
+}
+
+function archivedAssistantText(turn: NonNullable<ArchiveTurnFile['turns']>[number]): string | undefined {
+  const assistant = turn.turnEvidence?.assistant
+  if (assistant?.status !== 'available' || assistant.quality !== 'exact') return undefined
+  // Only the aggregated assistant answer is content: tool results and hidden spans stay out.
+  return typeof assistant.value?.text === 'string' && assistant.value.text.length > 0
+    ? assistant.value.text
+    : undefined
 }
 
 function parseArchiveTurnEvidence(
@@ -35,7 +56,7 @@ function parseArchiveTurnEvidence(
   filePath: string,
   fileName: string,
   runId: string
-): RecorderTerminalEvidence | undefined {
+): ArchiveTerminalEvidence | undefined {
   try {
     const stat = lstatSync(filePath)
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32 * 1024 * 1024) return undefined
@@ -50,36 +71,78 @@ function parseArchiveTurnEvidence(
         ? turn.ts
         : Date.now()
     const isFailed = turn.status === 'error' || turn.status === 'failed' || Boolean(turn.error)
+    const assistantText = archivedAssistantText(turn)
     return {
-      outcome: isFailed ? 'failed' : 'settled',
-      settledAt,
-      ...(isFailed && turn.error ? { reason: turn.error } : {}),
-      contentRef: relative(userDataDir, filePath),
-      evidence: [`trace-archive:${fileName}`]
+      evidence: {
+        outcome: isFailed ? 'failed' : 'settled',
+        settledAt,
+        ...(isFailed && turn.error ? { reason: turn.error } : {}),
+        contentRef: relative(userDataDir, filePath),
+        evidence: [`trace-archive:${fileName}`]
+      },
+      ...(assistantText ? { assistantText } : {})
     }
   } catch {
     return undefined
   }
 }
 
+function findTurnFileByMetadataSidecar(
+  userDataDir: string,
+  provider: string,
+  cwdName: string,
+  sidName: string,
+  sidDir: string,
+  runId: string
+): ArchiveTerminalEvidence | undefined {
+  const metaDir = join(userDataDir, 'trace-archive-metadata-v1', provider, cwdName, sidName)
+  if (!existsSync(metaDir)) return undefined
+  try {
+    for (const sidecarEntry of readdirSync(metaDir, { withFileTypes: true })) {
+      if (!sidecarEntry.isFile() || !sidecarEntry.name.endsWith('.meta-v1.json')) continue
+      const sidecarPath = join(metaDir, sidecarEntry.name)
+      try {
+        const stat = lstatSync(sidecarPath)
+        if (!stat.isFile() || stat.isSymbolicLink()) continue
+        const sidecar = JSON.parse(readFileSync(sidecarPath, 'utf8')) as { runId?: unknown; file?: unknown }
+        if (sidecar.runId !== runId || typeof sidecar.file !== 'string' || !/^turn-[a-f0-9]{64}\.json$/.test(sidecar.file)) continue
+        const found = parseArchiveTurnEvidence(userDataDir, join(sidDir, sidecar.file), sidecar.file, runId)
+        if (found) return found
+      } catch {
+        // A sidecar being replaced or unreadable must not hide another matching turn.
+      }
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
 function findInTraceArchive(
   userDataDir: string,
   runId: string,
   hint: { provider: string | null; cwd: string | null }
-): RecorderTerminalEvidence | undefined {
+): ArchiveTerminalEvidence | undefined {
   const root = join(userDataDir, 'trace-archive-turns-v1')
   if (!existsSync(root)) return undefined
   const fileName = turnFileNameForRun(runId)
 
-  const searchCwdDir = (cwdDir: string): RecorderTerminalEvidence | undefined => {
+  const searchCwdDir = (provider: string, cwdName: string): ArchiveTerminalEvidence | undefined => {
+    const cwdDir = join(root, provider, cwdName)
     try {
       if (!lstatSync(cwdDir).isDirectory()) return undefined
       for (const sidEntry of readdirSync(cwdDir, { withFileTypes: true })) {
         if (!sidEntry.isDirectory() || sidEntry.isSymbolicLink()) continue
-        const candidate = join(cwdDir, sidEntry.name, fileName)
-        if (!existsSync(candidate)) continue
-        const found = parseArchiveTurnEvidence(userDataDir, candidate, fileName, runId)
-        if (found) return found
+        const sidDir = join(cwdDir, sidEntry.name)
+        const candidate = join(sidDir, fileName)
+        if (existsSync(candidate)) {
+          const found = parseArchiveTurnEvidence(userDataDir, candidate, fileName, runId)
+          if (found) return found
+        }
+        // Published archives are keyed by provider turn id when the Provider reports one, so the
+        // run-id file name is not enough; the metadata sidecar maps runId back to the segment file.
+        const viaMetadata = findTurnFileByMetadataSidecar(userDataDir, provider, cwdName, sidEntry.name, sidDir, runId)
+        if (viaMetadata) return viaMetadata
       }
     } catch {
       return undefined
@@ -90,7 +153,7 @@ function findInTraceArchive(
   if (hint.provider && hint.cwd) {
     const key = ownedCwdKey(hint.cwd)
     if (key) {
-      const direct = searchCwdDir(join(root, hint.provider, key))
+      const direct = searchCwdDir(hint.provider, key)
       if (direct) return direct
     }
   }
@@ -101,7 +164,7 @@ function findInTraceArchive(
       const providerDir = join(root, providerEntry.name)
       for (const cwdEntry of readdirSync(providerDir, { withFileTypes: true })) {
         if (!cwdEntry.isDirectory() || cwdEntry.isSymbolicLink()) continue
-        const found = searchCwdDir(join(providerDir, cwdEntry.name))
+        const found = searchCwdDir(providerEntry.name, cwdEntry.name)
         if (found) return found
       }
     }
@@ -150,11 +213,25 @@ export function createRecorderEvidenceFinder(
     // letting the closed handle throw from a timer nobody can catch.
     if (!sink.handle.db.open) return undefined
     const run = sink.getRun(runId)
-    const fromArchive = findInTraceArchive(userDataDir, runId, {
-      provider: run?.provider ?? null,
-      cwd: run?.cwd ?? null
-    })
-    if (fromArchive) return fromArchive
+    const candidates = [run?.appRunId, runId].filter(
+      (candidate, index, all): candidate is string =>
+        typeof candidate === 'string' && candidate.length > 0 && all.indexOf(candidate) === index
+    )
+    for (const candidate of candidates) {
+      const found = findInTraceArchive(userDataDir, candidate, {
+        provider: run?.provider ?? null,
+        cwd: run?.cwd ?? null
+      })
+      if (!found) continue
+      if (!found.assistantText) return found.evidence
+      try {
+        // The assistant text becomes a PreparedBody so session.read uses the same body store as prompts.
+        const body = sink.bodyStore.prepareBody(found.assistantText)
+        return { ...found.evidence, contentRef: JSON.stringify(body) }
+      } catch {
+        return found.evidence
+      }
+    }
     return findInScryDbSpans(userDataDir, runId)
   }
 }

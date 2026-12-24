@@ -96,6 +96,11 @@ export interface RemoteDispatcherDependencies {
   /** P4-2 authoritative terminal settlement hook after executor finishes. */
   onSettled?(runId: string, lifecycle: TerminalRunLifecycle, detail?: string): void
   /**
+   * Progress for outbox runs the ledger does not track (submitted outside the remote gateway).
+   * The authority still owns the marker; the ledger is only the device mirror.
+   */
+  onUnledgeredProgress?(runId: string, detail: string): void
+  /**
    * R5: the ledger is keyed by a v4 run id, which differs from the canonical id an outbox row carries.
    * Every ledger read/write goes through this mapping; the executor and the authority keep the
    * canonical id.
@@ -122,6 +127,7 @@ export class RemoteDispatcher {
   #leaseOwner = `dispatcher:${process.pid}`
   #beforeDispatch?: RemoteDispatcherDependencies['beforeDispatch']
   #onSettled?: RemoteDispatcherDependencies['onSettled']
+  #onUnledgeredProgress?: RemoteDispatcherDependencies['onUnledgeredProgress']
   #rewriteDetail?: RemoteDispatcherDependencies['rewriteDetail']
   #ledgerIdForRun?: RemoteDispatcherDependencies['ledgerIdForRun']
   #inflight = new Set<string>()
@@ -138,6 +144,7 @@ export class RemoteDispatcher {
     this.#effectExecutor = deps.effectExecutor
     this.#beforeDispatch = deps.beforeDispatch
     this.#onSettled = deps.onSettled
+    this.#onUnledgeredProgress = deps.onUnledgeredProgress
     this.#rewriteDetail = deps.rewriteDetail
     this.#ledgerIdForRun = deps.ledgerIdForRun
     this.#readOutboxBody = deps.readOutboxBody
@@ -370,15 +377,22 @@ export class RemoteDispatcher {
     admission?: { accepted(): void; failed(reason: string): void }
   ): void {
     const progress = (mark?: string): void => {
+      if (mark === undefined) return
       // Best-effort progress: never fail execution because a marker could not
       // be recorded, but never fabricate one either.
+      let ledgerState: RunLifecycle | undefined
+      try { ledgerState = this.#ledger.runState(ledgerRunId) } catch { ledgerState = undefined }
+      if (ledgerState === undefined) {
+        try { this.#onUnledgeredProgress?.(runId, mark) } catch { /* observation only */ }
+        return
+      }
       try { this.#ledger.markProgress(ledgerRunId, mark) } catch { /* run already terminal */ }
     }
     let outputCaptureFailed = false
     const markOutputCaptureFailed = (): void => {
       if (outputCaptureFailed) return
       outputCaptureFailed = true
-      try { this.#ledger.markProgress(ledgerRunId, 'output_capture_failed') } catch { /* run already terminal */ }
+      progress('output_capture_failed')
     }
     const output = (chunk: { kind: 'output' | 'reasoning' | 'tool' | 'tool_result'; text: string }): void => {
       // Output persistence must never fail the Agent, but the durable lifecycle must expose

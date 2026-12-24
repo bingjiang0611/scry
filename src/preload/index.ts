@@ -6,6 +6,7 @@ import { runTracesApi } from './run-traces'
 import { backgroundServiceApi } from './background-service'
 import { machinesApi } from './machines'
 import { sessionMessagingApi } from './session-messaging'
+import { fleetApi } from './fleet'
 import { terminalApi } from './terminal'
 import { workspaceSelectionApi } from './workspace-selection'
 import type { ArtifactBounds, ArtifactCapture, ArtifactRef, ArtifactSize, ArtifactVersion, EditorArtifact, EditorKind } from '../shared/artifacts'
@@ -314,6 +315,7 @@ const api = {
   ...backgroundServiceApi,
   ...machinesApi,
   ...sessionMessagingApi,
+  ...fleetApi,
   qoderAuthAccess: (): Promise<QoderAuthAccessSnapshot> => ipcRenderer.invoke('app:qoderAuthAccess'),
   openFilesAndFoldersSettings: (): Promise<boolean> => ipcRenderer.invoke('app:openFilesAndFoldersSettings')
 }

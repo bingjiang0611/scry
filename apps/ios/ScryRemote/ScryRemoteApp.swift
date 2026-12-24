@@ -3,8 +3,17 @@ import RemoteTransport
 
 @main
 struct ScryRemoteApp: App {
-  @StateObject private var model = AppModel()
+  @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var appDelegate
+  @StateObject private var model: AppModel
   init() {
+    let model = AppModel()
+    _model = StateObject(wrappedValue: model)
+    PushAppDelegate.onToken = { token in
+      Task { @MainActor in PushRegistrationController.shared.receivedToken(token) }
+    }
+    PushAppDelegate.onFailure = { error in
+      Task { @MainActor in PushRegistrationController.shared.receivedRegistrationFailure(error) }
+    }
     #if DEBUG
     RemoteSelfTest.runIfRequested()
     RemoteSelfTest.runCatalogRefreshChecksIfRequested()
@@ -37,7 +46,9 @@ struct ScryRemoteApp: App {
       .overlay(alignment: .top) {
         if model.canShowWorkspace { HostNoticeBanner() }
       }
-      .environmentObject(model).environment(model.targetCoordinator)
+      .environmentObject(model).environment(model.targetCoordinator).environment(model.fleet)
+      .environment(model.push)
+      .task { await model.push.refresh() }
     }
   }
 }
@@ -76,6 +87,8 @@ struct RootView: View {
         }
       case .settings: SettingsView()
       case let .toolPanel(kind): ToolPanelView(kind: kind)
+      case .fleet: FleetSchedulesView()
+      case .notifications: FleetNotificationsView()
       }
     }
   }
@@ -206,6 +219,7 @@ struct RootView: View {
         }
       case .active:
         Task { await RemoteSessionRegistry.shared.setForeground(true) }
+        Task { await model.push.refresh() }
         if model.canShowWorkspace { targets.foregrounded() }
       default: break
       }
@@ -218,6 +232,7 @@ struct RootView: View {
       // onChange(of: scenePhase) does not fire for the launch phase.
       let launchedActive = scenePhase == .active
       Task { await RemoteSessionRegistry.shared.setForeground(launchedActive) }
+      if launchedActive { Task { await model.push.refresh() } }
       #if DEBUG
       model.applyUIPreviewArguments(runStore: run)
       run.applyUIPreviewArguments()

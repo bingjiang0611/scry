@@ -43,7 +43,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
   }
 }
 
-enum Route: Hashable { case home, newSession, chat, pair, transcript, settings, toolPanel(ToolKind) }
+enum Route: Hashable { case home, newSession, chat, pair, transcript, settings, toolPanel(ToolKind), fleet, notifications }
 
 // The session the owner opened to READ its past conversation (read-only replay).
 // Plain identity fields (no transport coupling); externalSessionId is required -
@@ -166,6 +166,8 @@ final class AppModel: ObservableObject {
   private var pairingTask: Task<Void, Never>?
   private let connections: RemoteConnectionStore
   let targetCoordinator: ExecutionTargetCoordinator
+  let push: PushRegistrationController
+  let fleet = FleetStore()
 
   @Published private(set) var sessions: [Session] = []
 
@@ -182,8 +184,10 @@ final class AppModel: ObservableObject {
   var connectionHost: String? { connections.load()?.relayHost }
 
   init(connections: RemoteConnectionStore = RemoteConnectionStore(), historyDisk: RemoteHistoryCache = RemoteHistoryCache(),
-       stateDirectory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("ScryRemote", isDirectory: true)) {
+       stateDirectory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("ScryRemote", isDirectory: true),
+       push: PushRegistrationController? = nil) {
     self.connections = connections
+    self.push = push ?? PushRegistrationController.shared
     self.targetCoordinator = ExecutionTargetCoordinator(connections: connections, historyDisk: historyDisk, stateDirectory: stateDirectory)
     if let host = connections.load()?.relayHost { link = .offline(host: host) }
   }
@@ -257,6 +261,8 @@ final class AppModel: ObservableObject {
       case "pair": route = .pair
       case "settings": route = .settings
       case "transcript": route = .transcript
+      case "fleet": route = .fleet
+      case "notifications": route = .notifications
       default: break
       }
     }
@@ -378,6 +384,7 @@ final class AppModel: ObservableObject {
     try targetCoordinator.prepareConnectionReplacement(connection)
     connections.save(connection)
     targetCoordinator.connectionChanged()
+    push.connectionChanged()
     openedSession = nil
     readOnlyTranscript = false
     showRunQuestion = false
@@ -425,10 +432,14 @@ final class AppModel: ObservableObject {
   func destructiveUnpair(runStore: RemoteRunStore) async {
     destructiveActionError = nil
     do {
+      // Best-effort push revocation uses the still-present grant; local unpair
+      // must not be blocked by an unreachable host.
+      await push.revokeBeforeUnpair()
       try await targetCoordinator.clearAllState()
       try RemoteKeychain().clearAll()
       connections.clear()
       targetCoordinator.connectionChanged()
+      push.resetForUnpair()
       pairingTask?.cancel(); pairingTask = nil
       pairing = .idle; link = .notPaired; connectionObservation = .unverified; connectionNotice = nil; route = .home
       query = ""; sessions = []; drafts = [:]; draftAliases = [:]
