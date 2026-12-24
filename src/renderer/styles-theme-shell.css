@@ -1,3 +1,19 @@
+@font-face {
+  font-family: "Inter Variable";
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  src: url("./fonts/InterVariable-Italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --bg: #07090d;
@@ -58,7 +74,7 @@
   --modal-overlay: rgba(0, 0, 0, 0.7);
   --diff-add-fg: #a6e3bd;
   --diff-del-fg: #f2aaa7;
-  --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  --font-ui: "Inter Variable", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono-families: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas;
   --font-mono: var(--mono-families), monospace;
   /* Type scale: the only font sizes components may use. Off-scale sizes are
@@ -222,7 +238,7 @@ body {
   background: var(--bg);
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "ss01", "cv11";
+  font-optical-sizing: auto;
   background-image: none;
 }
 

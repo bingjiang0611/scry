@@ -38,7 +38,7 @@ colors:
   ios-negative: "#E68C90"
 typography:
   desktop-body:
-    fontFamily: "-apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Segoe UI\", system-ui, sans-serif"
+    fontFamily: "\"Inter Variable\", \"PingFang SC\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
     fontSize: 14px
     lineHeight: 1.55
     letterSpacing: "-0.004em"
@@ -189,7 +189,7 @@ iOS：canvas／surface／message 承载画布、导航背景和消息背景；in
 - 组件只用上表 token。半像素字号（10.5、11.5、12.5、13.5）不进入 scale：相邻档位只差 1px，再加半档只会制造无法区分的层级。
 - 允许的例外只有三类：`inherit`／`0`；Markdown 内部的相对 `em` 比例；欢迎页等展示标题的 `clamp()` 流式字号。
 - 大号数字（总览主指标、用量总额等）上限是 `--text-2xl`，不另设展示字号。
-- 等宽字体与界面字体共用同一字号 scale。`--font-mono` 声明 JetBrains Mono 及系统回退，不代表字体已随包分发。
+- 等宽字体与界面字体共用同一字号 scale。`--font-mono` 声明 JetBrains Mono 及系统回退，不代表字体已随包分发。界面拉丁字使用随包分发的 Inter Variable；汉字不在该文件里，落到苹方或后面的系统回退。字号驱动它的光学尺寸轴（14–32）。不要用 `letter-spacing` 去收拉丁字宽，中文会一起被压扁。
 
 ### 字重
 

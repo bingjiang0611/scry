@@ -135,6 +135,7 @@
 
 body {
   font: var(--text-base)/1.55 var(--font-ui);
+  font-optical-sizing: auto;
   letter-spacing: -0.004em;
 }
 
