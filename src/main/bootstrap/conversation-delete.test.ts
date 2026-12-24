@@ -139,6 +139,35 @@ describe('deleting a conversation takes its side chats along', () => {
     expect(preview.fingerprint).toBe((await prepareConversationDeletion((await current.store.read(parent.id))!)).fingerprint)
   })
 
+  it('previews and deletes an isolated conversation while retaining a bounded unknown session as logical only', async () => {
+    const { current, invoke, archivedParent, archive, status, cleaned } = await setup()
+    const unresolvedParent = await archivedParent()
+    current.pending = true
+    await sendTurn(current, unresolvedParent.id, 'terminal-unknown-turn', 'unknown question')
+    current.pending = false
+    const pendingRun = (await current.store.read(unresolvedParent.id))!.turns.at(-1)!.runId
+    await current.store.settle(unresolvedParent.id, pendingRun, { status: 'unknown', reason: 'host restarted' }, [])
+    await archive(unresolvedParent.id)
+    const isolated = await archivedParent()
+    await archive(isolated.id)
+
+    const isolatedPreview = await invoke<ConversationDeletionPreview>('conversation:previewDeletion', isolated.id)
+    expect(isolatedPreview.targets.every(target => target.sharedWith.length === 0)).toBe(true)
+    const isolatedResult = await invoke<ConversationDeletionResult>('conversation:delete', isolated.id, isolatedPreview.fingerprint)
+    expect(isolatedResult).toMatchObject({ ok: true, failed: [] })
+    expect(await status(isolated.id)).toBe('complete')
+
+    const cleanedBefore = cleaned.length
+    const unknownPreview = await invoke<ConversationDeletionPreview>('conversation:previewDeletion', unresolvedParent.id)
+    expect(unknownPreview.targets.some(target => target.sharedWith.some(item => item.startsWith('uncertain:')))).toBe(true)
+    const unknownResult = await invoke<ConversationDeletionResult>('conversation:delete', unresolvedParent.id, unknownPreview.fingerprint)
+    expect(unknownResult).toMatchObject({ ok: true, failed: [] })
+    expect(unknownResult.retained.join('\n')).toContain('uncertain')
+    expect(cleaned.length).toBe(cleanedBefore)
+    expect(await status(unresolvedParent.id)).toBe('complete')
+    expect((await current.store.read(unresolvedParent.id))!.deletion?.retainedCopies).toBe(true)
+  })
+
   it('refuses a delete whose confirmed scope no longer covers every side chat', async () => {
     const { invoke, child, archivedParent, archive, status } = await setup()
     const parent = await archivedParent()

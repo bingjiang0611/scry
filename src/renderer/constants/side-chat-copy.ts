@@ -23,8 +23,16 @@ export const SIDE_CHAT_COPY = {
   pendingContinueDetail: '若宿主尚未收到，将发送原文与图片；已登记的请求不会重复执行。',
   pendingStates: {
     unresolved: '发送结果待核对。原文与图片已保留，不会自动重发。',
-    notSent: '已确认未发送。可按原内容重新发送。'
+    notSent: '已确认未发送。可按原内容重新发送。',
+    unknownReceipt: '宿主已记录这次发送结果为未知。原文与图片保存在独立历史回执里，不会自动重发，也不会填入当前草稿。'
   },
+  unknownReceiptTitle: (reason: string): string =>
+    `上一轮发送结果未知${reason ? `（${reason}）` : ''}`,
+  unknownReceiptDetail: '原文与图片保留在历史回执中；当前草稿未改变。',
+  pendingRiskAck: '我确认：重新发送可能让同一内容被投递两次。',
+  pendingRiskResend: '确认风险并重新发送',
+  pendingRiskResendDetail: '重发会创建一条新消息；旧历史回执会保留到宿主确认结果或手动移除。',
+  pendingDismiss: '移除回执',
   // 原文回执：这里显示的是提交那一份，跟随手编辑的新草稿无关。
   pendingInspect: '查看原文与图片',
   pendingInspectTitle: '这次发送的原文与图片',

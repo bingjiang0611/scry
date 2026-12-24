@@ -8,6 +8,7 @@ import type { ProviderHistoricalContext } from './providers/types'
 import type { ConversationServiceDeps } from './conversation-service-deps'
 import { dispatchPayloadHash, targetRequest } from './conversation-summary'
 import { historyCursor, planHistory } from './conversation-history-source'
+import { findResumeFallbackTurn } from './conversation-fallback-chain'
 
 const reasonOf = (error: unknown): string => String((error as Error)?.message ?? error)
 
@@ -20,7 +21,8 @@ export interface PreparedDispatch {
 }
 
 export type DispatchPlan =
-  | { kind: 'duplicate'; runId: string; delivery?: ConversationDelivery }
+  | { kind: 'duplicate'; runId: string; delivery?: ConversationDelivery;
+      fallback?: { runId: string; delivery: ConversationDelivery } }
   | ({ kind: 'ready' } & PreparedDispatch)
 
 /**
@@ -31,9 +33,21 @@ export type DispatchPlan =
  * be upgraded to accepted nor be replayed as a new dispatch: the caller gets an unknown
  * outcome and the command is never re-executed.
  */
-export function duplicateResult(runId: string, delivery?: ConversationDelivery): ConversationSendResult {
+export function duplicateResult(
+  runId: string,
+  delivery?: ConversationDelivery,
+  fallback?: { runId: string; delivery: ConversationDelivery }
+): ConversationSendResult {
   if (delivery?.status === 'accepted') return { status: 'accepted', runId, disposition: 'duplicate' }
-  if (delivery?.status === 'not_sent') return { status: 'not_sent', reason: delivery.reason }
+  if (delivery?.status === 'not_sent') {
+    if (fallback?.delivery.status === 'accepted') {
+      return { status: 'accepted', runId: fallback.runId, disposition: 'duplicate' }
+    }
+    if (fallback && fallback.delivery.status !== 'not_sent') {
+      throw new Error('该命令的投递结果尚未确认；不会自动重发')
+    }
+    return { status: 'not_sent', reason: delivery.reason }
+  }
   throw new Error('该命令的投递结果尚未确认；不会自动重发')
 }
 
@@ -124,7 +138,11 @@ export async function prepareDispatch(
     preparedHistory: prepared.history
   })
   if (begun.disposition === 'duplicate') {
-    return { kind: 'duplicate', runId: begun.turn.runId, delivery: begun.turn.delivery }
+    const fallback = findResumeFallbackTurn(begun.conversation, begun.turn)
+    return {
+      kind: 'duplicate', runId: begun.turn.runId, delivery: begun.turn.delivery,
+      ...(fallback ? { fallback: { runId: fallback.runId, delivery: fallback.delivery } } : {})
+    }
   }
   let context: ProviderHistoricalContext | undefined
   try {

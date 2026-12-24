@@ -176,7 +176,7 @@ describe('logical conversation migration and metadata', () => {
     expect(archived.archivedAt).toBeGreaterThan(0)
     const restored = await store.updateMetadata(conversation.id, archived.revision, { kind: 'archive', archived: false })
     expect(restored.archivedAt).toBeUndefined()
-    expect(planConversationContinuation(restored, input(0).target).kind).toBe('blocked')
+    expect(planConversationContinuation(restored, input(0).target).kind).not.toBe('blocked')
   })
 
   it('allows archiving a pending delivery only for runs the host is stopping', async () => {

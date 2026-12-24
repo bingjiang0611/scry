@@ -2,10 +2,11 @@ import { useCallback, useMemo, type Dispatch, type MutableRefObject, type SetSta
 import type { ActiveRun } from '@shared/trace'
 import type { AgentQuestionResponse } from '@shared/runtime'
 import type { ConversationForkRequest, ConversationMetadataChange, ConversationPage, ConversationSummary } from '@shared/conversation-api'
-import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission } from '../composer-drafts'
+import type { ComposerDraft, ComposerDraftStore, ComposerPendingSubmission, ComposerUnknownReceipt } from '../composer-drafts'
 import { pendingRecovery, type PendingResolution } from '../composer-pending'
 import { conversationPendingBlocksSend } from '../conversation-blocking'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
+import { unconfirmedDeliveryReason } from '../conversation-turn-projection'
 import { COMPOSER_ATTENTION_COPY } from '../constants/composer-attention-copy'
 import { SIDE_CHAT_COPY } from '../constants/side-chat-copy'
 import type { ComposerAttentionItem } from './chat-view/composer-attention'
@@ -23,13 +24,14 @@ import { Notice } from './primitives/Notice'
 const message = ipcErrorMessage
 
 export function ConversationViewBody({
-  conversation, draftKey, page, input, missing, working, submitting = false, managing, pending, pendingHealth, onCheckPending, onResendPending, onContinuePending, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth,
+  conversation, draftKey, page, input, missing, working, submitting = false, managing, pending, pendingHealth, receipts, onCheckPending, onResendPending, onContinuePending, onResendReceipt, onDismissReceipt, forkAttempt, deleting, activeRunId, firstHandoff, drafts, live, forkableRunIds, forkUnsupported, rewindRunIds, error, notice, refreshButton, chatProps, setError, setNotice, updateMetadata, setDeleting, send, fork, refresh, onOpenConversation, mounted, changedRef, setReload, draftStore, turns, blockedReason, setInput, addPastedImages, addClipboardImage, removeDraftAttachment, liveHealth,
   queueWhileBusy, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, editingQueuedRunId, onCancelQueuedRunEdit, steerBlockedReason, olderLoading, onLoadOlder
 }: {
   conversation: ConversationSummary; liveVisible?: boolean; draftKey: string; page?: ConversationPage; input: string
   missing: ConversationPage['turns']; working: boolean; submitting?: boolean; managing: boolean
-  pending?: ComposerPendingSubmission; pendingHealth?: PendingResolution
+  pending?: ComposerPendingSubmission; pendingHealth?: PendingResolution; receipts?: ComposerUnknownReceipt[]
   onCheckPending: () => void; onResendPending: () => void; onContinuePending: () => void
+  onResendReceipt?: (commandId: string) => void; onDismissReceipt?: (commandId: string) => void
   forkAttempt?: ConversationForkRequest; deleting: boolean
   activeRunId?: string; firstHandoff?: boolean
   drafts: ReadonlyMap<string, ComposerDraft>; draftStore: ComposerDraftStore; turns: Turn[]; blockedReason: string | null; setInput: (value: string) => void; live?: ActiveRun; forkableRunIds: ReadonlySet<string>; rewindRunIds?: ReadonlySet<string>
@@ -68,6 +70,7 @@ export function ConversationViewBody({
     queueWhileBusy: queueWhileBusy ?? true
   })
   const [inspectingPending, setInspectingPending] = useState(false)
+  const [inspectingReceiptId, setInspectingReceiptId] = useState<string>()
   const recovery = recoveryState ? {
     state: recoveryState.state,
     explanation: recoveryState.state === 'not_sent'
@@ -129,6 +132,24 @@ export function ConversationViewBody({
       ]
     })
   }
+  for (const receipt of receipts ?? []) {
+    recoveryAttentionItems.push({
+      key: `conversation-unknown-receipt:${receipt.commandId}`,
+      tone: 'warn',
+      priority: 3,
+      highRisk: true,
+      role: 'status',
+      title: SIDE_CHAT_COPY.unknownReceiptTitle(CONVERSATION_COPY.sendRefusal(receipt.reason)),
+      detail: SIDE_CHAT_COPY.unknownReceiptDetail,
+      className: 'conversation-recovery conversation-unknown-receipt',
+      dataAttributes: { 'data-unknown-receipt': receipt.commandId },
+      action: {
+        label: SIDE_CHAT_COPY.pendingInspect,
+        onClick: () => setInspectingReceiptId(receipt.commandId)
+      }
+    })
+  }
+  const inspectingReceipt = (receipts ?? []).find(receipt => receipt.commandId === inspectingReceiptId)
   const visibleBlockedReason = page ? blockedReason : null
   return <main className="unified-conversation conversation-chat" aria-label="对话" data-conversation-id={conversation.id}>
     <ConversationStatusNotice summary={page?.summary ?? conversation} input={input} busy={managing || working} activeRunId={activeRunId}
@@ -136,8 +157,11 @@ export function ConversationViewBody({
       onRestore={() => { void updateMetadata({ kind: 'archive', archived: false }).catch(error => setError(message(error))) }}
       onDelete={() => setDeleting(true)}
       onCopyDraft={() => { void window.scry.copyText(input).then(() => setNotice(CONVERSATION_COPY.copied)).catch(error => setError(message(error))) }} />
-    {missing.map(turn => <Notice layout="strip" className="conversation-history-notice" role="status" key={turn.runId}
-      action={<Button size="sm" onClick={recheck}>{CONVERSATION_COPY.refresh}</Button>}>第 {turn.ordinal} 轮：{turn.unavailableReason ?? '正在等待运行记录'}{turn.delivery.status === 'unknown' || turn.delivery.status === 'not_sent' ? `；${CONVERSATION_COPY.sendRefusal(turn.delivery.reason)}` : ''}</Notice>)}
+    {missing.map(turn => {
+      const reason = unconfirmedDeliveryReason(turn)
+      return <Notice layout="strip" className="conversation-history-notice" role="status" key={turn.runId}
+        action={<Button size="sm" onClick={recheck}>{CONVERSATION_COPY.refresh}</Button>}>第 {turn.ordinal} 轮：{turn.unavailableReason ?? '正在等待运行记录'}{reason !== undefined ? `；${CONVERSATION_COPY.deliveryUnconfirmed(reason)}` : turn.delivery.status === 'not_sent' ? `；${CONVERSATION_COPY.sendRefusal(turn.delivery.reason)}` : ''}</Notice>
+    })}
     {page?.summary.fork?.status === 'accepted' && !page.summary.deletion && <Notice layout="strip" className="conversation-history-notice" role="status">
       创建分支不会发送消息或回退文件。分支点之前的历史为共享只读副本。
       <Button size="sm" disabled={working} onClick={() => {
@@ -186,6 +210,19 @@ export function ConversationViewBody({
     />
     {pending && recovery && inspectingPending && <PendingSubmissionDialog pending={pending} state={recovery.state}
       onClose={() => setInspectingPending(false)} />}
+    {inspectingReceipt && <PendingSubmissionDialog pending={inspectingReceipt} state="unknown_receipt" working={working}
+      onClose={() => setInspectingReceiptId(undefined)}
+      onCheck={onCheckPending}
+      onDismiss={onDismissReceipt ? () => {
+        const commandId = inspectingReceipt.commandId
+        setInspectingReceiptId(undefined)
+        onDismissReceipt(commandId)
+      } : undefined}
+      onResend={onResendReceipt ? () => {
+        const commandId = inspectingReceipt.commandId
+        setInspectingReceiptId(undefined)
+        onResendReceipt(commandId)
+      } : undefined} />}
     {deleting && page && <ConversationDeleteDialog id={conversation.id} onChanged={() => { changedRef.current(); void refresh().catch(error => setError(message(error))) }} onClose={attempted => {
       setDeleting(false)
       if (attempted) requestAnimationFrame(() => refreshButton.current?.focus())

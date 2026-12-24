@@ -1,7 +1,8 @@
 import type { ConversationPage, ConversationSendRequest, ConversationSendResult } from '@shared/conversation-api'
 import { isAgentPermissionMode, type AgentInputAttachment } from '@shared/runtime'
 import { NOT_SENT_REASON_LIMIT, updateComposerDraft, type ComposerDraft, type ComposerDraftAttachment,
-  type ComposerDraftStore, type ComposerPendingSubmission } from './composer-drafts'
+  type ComposerDraftStore, type ComposerPendingSubmission, type ComposerUnknownReceipt } from './composer-drafts'
+import { readReceiptTurns } from './receipt-lookup'
 
 export type PendingResolution =
   | { kind: 'accepted' }
@@ -16,7 +17,7 @@ export function resolvePendingSubmission(
 ): PendingResolution {
   const turn = turns.find(candidate => candidate.commandId === pending.commandId)
   if (!turn) return { kind: 'absent' }
-  const delivery = turn.delivery
+  const delivery = turn.fallback?.delivery ?? turn.delivery
   if (delivery.status === 'accepted') return { kind: 'accepted' }
   if (delivery.status === 'not_sent') return { kind: 'not_sent' }
   if (delivery.status === 'pending') return { kind: 'pending' }
@@ -27,13 +28,17 @@ export function resolvePendingSubmission(
 export function dispatchedDraft(
   draft: ComposerDraft,
   pending: ComposerPendingSubmission,
-  submittedIds: ReadonlySet<string>
+  submittedIds: ReadonlySet<string>,
+  preserveDraft = false
 ): ComposerDraft {
-  const input = draft.input === pending.prompt ? '' : draft.input
+  const input = preserveDraft || draft.input !== pending.prompt ? draft.input : ''
   return {
     ...(draft.workspace ? { workspace: draft.workspace } : {}),
     input,
-    attachments: draft.attachments.filter(attachment => !submittedIds.has(attachment.id)),
+    attachments: preserveDraft
+      ? draft.attachments
+      : draft.attachments.filter(attachment => !submittedIds.has(attachment.id)),
+    ...(draft.receipts?.length ? { receipts: draft.receipts } : {}),
     pending
   }
 }
@@ -69,6 +74,27 @@ export function pendingContent(pending: ComposerPendingSubmission): PendingConte
   return { prompt: pending.prompt, attachments: pending.attachments }
 }
 
+export function unknownReceiptFromPending(
+  pending: ComposerPendingSubmission,
+  reason: string | undefined
+): ComposerUnknownReceipt {
+  return {
+    commandId: pending.commandId,
+    conversationId: pending.conversationId,
+    prompt: pending.prompt,
+    attachments: pending.attachments,
+    reason: (reason ?? '').slice(0, NOT_SENT_REASON_LIMIT),
+    submittedAt: pending.submittedAt
+  }
+}
+
+export function removeUnknownReceipt(draft: ComposerDraft, commandId: string): ComposerDraft {
+  if (!draft.receipts?.some(receipt => receipt.commandId === commandId)) return draft
+  const receipts = draft.receipts.filter(receipt => receipt.commandId !== commandId)
+  const { receipts: _receipts, ...rest } = draft
+  return receipts.length ? { ...rest, receipts } : rest
+}
+
 export function settlePendingSubmission({
   draftStore, draftKey, commandId, turns
 }: {
@@ -77,12 +103,40 @@ export function settlePendingSubmission({
   commandId: string
   turns: ConversationPage['turns']
 }): PendingResolution | undefined {
-  const current = settleOwnedPending(draftStore.getSnapshot().get(draftKey)?.pending, commandId)
-  if (!current) return undefined
-  const resolution = resolvePendingSubmission(current, turns)
-  if (resolution.kind !== 'accepted') return resolution
-  draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
-    draft => clearPendingSubmission(draft, commandId)).drafts)
+  const before = draftStore.getSnapshot().get(draftKey)
+  const ownedPending = settleOwnedPending(before?.pending, commandId)
+  const ownedReceipt = before?.receipts?.find(receipt => receipt.commandId === commandId)
+  if (!ownedPending && !ownedReceipt) return undefined
+  const resolution = resolvePendingSubmission({ commandId }, turns)
+  if (resolution.kind === 'accepted') {
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
+      draft => removeUnknownReceipt(clearPendingSubmission(draft, commandId), commandId)).drafts)
+    draftStore.flushDrafts()
+    return resolution
+  }
+  if (resolution.kind !== 'unknown') return resolution
+  const reason = (resolution.reason ?? '').slice(0, NOT_SENT_REASON_LIMIT)
+  if (!ownedPending) {
+    if (ownedReceipt?.reason === reason) return resolution
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey, draft => {
+      if (!draft.receipts?.some(receipt => receipt.commandId === commandId)) return draft
+      return {
+        ...draft,
+        receipts: draft.receipts.map(receipt =>
+          receipt.commandId === commandId ? { ...receipt, reason } : receipt)
+      }
+    }).drafts)
+    draftStore.flushDrafts()
+    return resolution
+  }
+  const receipt = unknownReceiptFromPending(ownedPending, resolution.reason)
+  draftStore.update(drafts => updateComposerDraft(drafts, draftKey, draft => {
+    if (draft.pending?.commandId !== commandId &&
+      !draft.receipts?.some(item => item.commandId === commandId)) return draft
+    const { pending: _pending, ...rest } = clearPendingSubmission(draft, commandId)
+    const receipts = [...(rest.receipts ?? []).filter(item => item.commandId !== commandId), receipt]
+    return { ...rest, receipts }
+  }).drafts)
   draftStore.flushDrafts()
   return resolution
 }
@@ -91,23 +145,37 @@ export async function reconcilePendingDrafts({
   draftStore, read, conversationId
 }: {
   draftStore: Pick<ComposerDraftStore, 'getSnapshot' | 'update' | 'flushDrafts'>
-  read: (conversationId: string) => Promise<ConversationPage>
+  read: (conversationId: string, beforeOrdinal?: number) => Promise<ConversationPage>
   conversationId?: string
 }): Promise<void> {
   const targets = [...draftStore.getSnapshot()].flatMap(([draftKey, draft]) => {
+    const byConversation = new Map<string, string[]>()
     const pending = draft.pending
-    if (!pending || pending.notSent) return []
-    if (conversationId !== undefined && pending.conversationId !== conversationId) return []
-    return [{ draftKey, commandId: pending.commandId, conversationId: pending.conversationId }]
-  })
-  await Promise.all(targets.map(async ({ draftKey, commandId, conversationId: target }) => {
-    let page: ConversationPage
-    try {
-      page = await read(target)
-    } catch {
-      return
+    if (pending && !pending.notSent) {
+      const ids = byConversation.get(pending.conversationId) ?? []
+      ids.push(pending.commandId)
+      byConversation.set(pending.conversationId, ids)
     }
-    settlePendingSubmission({ draftStore, draftKey, commandId, turns: page.turns })
+    for (const receipt of draft.receipts ?? []) {
+      const ids = byConversation.get(receipt.conversationId) ?? []
+      if (!ids.includes(receipt.commandId)) ids.push(receipt.commandId)
+      byConversation.set(receipt.conversationId, ids)
+    }
+    return [...byConversation].flatMap(([target, commandIds]) => {
+      if (conversationId !== undefined && target !== conversationId) return []
+      return [{ draftKey, conversationId: target, commandIds }]
+    })
+  })
+  await Promise.all(targets.map(async ({ draftKey, commandIds, conversationId: target }) => {
+    for (const commandId of commandIds) {
+      let turns: ConversationPage['turns']
+      try {
+        turns = await readReceiptTurns(read, target, commandId)
+      } catch {
+        continue
+      }
+      settlePendingSubmission({ draftStore, draftKey, commandId, turns })
+    }
   }))
 }
 
@@ -123,6 +191,7 @@ export interface SubmissionInput {
   prompt: string
   attachments: ComposerDraftAttachment[]
   replaceCommandId?: string
+  preserveDraft?: boolean
 }
 
 export async function runSubmission({
@@ -168,7 +237,8 @@ export async function runSubmission({
   let refused: boolean = false
   draftStore.update(drafts => {
     const result = updateComposerDraft(drafts, draftKey, draft => dispatchedDraft(
-      input.replaceCommandId ? clearPendingSubmission(draft, input.replaceCommandId) : draft, submission, submittedIds))
+      input.replaceCommandId ? clearPendingSubmission(draft, input.replaceCommandId) : draft,
+      submission, submittedIds, input.preserveDraft))
     if (result.refused) { refused = true; return drafts }
     return result.drafts
   })

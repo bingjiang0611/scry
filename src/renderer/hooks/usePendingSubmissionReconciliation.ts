@@ -10,7 +10,7 @@ export function usePendingSubmissionReconciliation({
   useEffect(() => {
     const api = window.scry.conversations
     const reconcile = (conversationId?: string): void => {
-      void reconcilePendingDrafts({ draftStore, conversationId, read: id => api.read(id) })
+      void reconcilePendingDrafts({ draftStore, conversationId, read: (id, beforeOrdinal) => api.read(id, beforeOrdinal) })
     }
     reconcile()
     const off = window.scry.onDataUpdated?.(event => {

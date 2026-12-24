@@ -316,10 +316,11 @@ describe('DingTalkClient', () => {
   it('searches all conversation names and messages with bounded windows', async () => {
     const dir = await userDataWithConfig({ profile: 'corp:1' })
     const calls: RunDwsOptions[] = []
+    const now = new Date('2026-12-23T20:00:00+08:00')
     const client = new DingTalkClient({
       userData: dir,
       resolveBinary: fakeBinary,
-      now: () => new Date(2026, 11, 23, 20, 0, 0),
+      now: () => now,
       runner: scriptedRunner((options) => {
         if (options.args[0] === 'auth') return readyAuth
         if (options.args.includes('+conversation-list')) {
@@ -376,9 +377,14 @@ describe('DingTalkClient', () => {
     const searchCall = calls.find((item) => item.args.includes('search'))
     expect(searchCall?.args).toEqual([
       'chat', 'message', 'search', '--query', '发布',
-      '--start', '2026-12-20T20:00:00+08:00', '--end', '2026-12-23T20:00:00+08:00',
+      '--start', expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/),
+      '--end', expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/),
       '--limit', '10', '--format', 'json', '--profile', 'corp:1'
     ])
+    const startArg = searchCall!.args[searchCall!.args.indexOf('--start') + 1]!
+    const endArg = searchCall!.args[searchCall!.args.indexOf('--end') + 1]!
+    expect(Date.parse(endArg)).toBe(now.getTime())
+    expect(Date.parse(startArg)).toBe(now.getTime() - 3 * 24 * 60 * 60 * 1000)
     await expect(client.searchMessages({ query: '   ' })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
   })
 

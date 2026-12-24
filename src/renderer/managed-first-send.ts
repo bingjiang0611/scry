@@ -9,12 +9,17 @@ import type { PreparedWorkspace, WorkspaceStartSelection } from '@shared/workspa
 import { isWorkspaceStartCancelledError } from '@shared/workspace-selection'
 import {
   composerDraftKey,
+  hasUnresolvedSubmissionCapacity,
+  updateComposerDraft,
   type ComposerDraft,
   type ComposerDraftAttachment,
   type ComposerDraftStore,
   type ComposerPendingSubmission
 } from './composer-drafts'
-import { markPendingNotSent, DURABLE_WRITE_FAILED } from './composer-pending'
+import {
+  clearPendingSubmission, dispatchedDraft, markPendingNotSent, updatePendingPhase,
+  DURABLE_WRITE_FAILED, PENDING_CAPACITY_FULL
+} from './composer-pending'
 import { prepareConversationSend } from './conversation-handoff'
 import { workspaceCopy } from './constants/workspace-copy'
 
@@ -100,9 +105,48 @@ function targetSnapshot(target: ConversationTargetRequest): ComposerPendingSubmi
   }
 }
 
-function withPending(drafts: ReadonlyMap<string, ComposerDraft>, key: string, pending: ComposerPendingSubmission): ReadonlyMap<string, ComposerDraft> {
+function sameDraftContent(a: ComposerDraft, b: ComposerDraft | undefined): boolean {
+  return b !== undefined && a.input === b.input &&
+    a.attachments.length === b.attachments.length &&
+    a.attachments.every((item, index) => item.id === b.attachments[index]?.id) &&
+    JSON.stringify(a.workspace ?? null) === JSON.stringify(b.workspace ?? null)
+}
+
+function sourceAfterTransfer(
+  current: ComposerDraft | undefined,
+  baseline: ComposerDraft | undefined,
+  prompt: string,
+  submittedIds: ReadonlySet<string>
+): ComposerDraft | undefined {
+  if (!current || sameDraftContent(current, baseline)) return undefined
+  const input = current.input === prompt || current.input === baseline?.input ? '' : current.input
+  const attachments = current.attachments.filter(item => !submittedIds.has(item.id))
+  if (!input && attachments.length === 0 && !current.workspace) return undefined
+  return {
+    ...(current.workspace ? { workspace: current.workspace } : {}),
+    input,
+    attachments
+  }
+}
+
+function restoreOwnedReceipt(
+  drafts: ReadonlyMap<string, ComposerDraft>,
+  conversationKey: string,
+  commandId: string,
+  sourceKey: string,
+  sourceDraft: ComposerDraft | undefined,
+  insertedSource: ComposerDraft | undefined
+): ReadonlyMap<string, ComposerDraft> {
+  const current = drafts.get(conversationKey)
+  if (current?.pending?.commandId !== commandId) return drafts
   const next = new Map(drafts)
-  next.set(key, { input: '', attachments: [], pending })
+  const cleared = clearPendingSubmission(current, commandId)
+  if (cleared.input || cleared.attachments.length > 0 || cleared.workspace || cleared.pending) next.set(conversationKey, cleared)
+  else next.delete(conversationKey)
+  if (next.get(sourceKey) === insertedSource) {
+    if (sourceDraft) next.set(sourceKey, sourceDraft)
+    else next.delete(sourceKey)
+  }
   return next
 }
 
@@ -115,6 +159,10 @@ function withPending(drafts: ReadonlyMap<string, ComposerDraft>, key: string, pe
  * so the user can inspect it without an automatic resend.
  */
 export async function runManagedFirstSend(args: ManagedFirstSendArgs): Promise<ManagedFirstSendOutcome> {
+  if (!hasUnresolvedSubmissionCapacity(args.draftStore.getSnapshot())) {
+    return { status: 'not-prepared', reason: PENDING_CAPACITY_FULL }
+  }
+  const sourceAtStart = args.draftStore.getSnapshot().get(args.sourceDraftKey)
   let preparedWorkspace: PreparedWorkspace | undefined
   if (args.workspace) {
     if (!args.prepareWorkspace) return { status: 'not-prepared', reason: workspaceCopy.unknown }
@@ -158,13 +206,30 @@ export async function runManagedFirstSend(args: ManagedFirstSendArgs): Promise<M
     phase: 'unknown',
     submittedAt: args.now?.() ?? Date.now()
   }
+  const submittedIds = new Set(args.draftAttachments.map(item => item.id))
+  let refused = false
+  let insertedSource: ComposerDraft | undefined
   args.draftStore.update(drafts => {
-    const next = new Map(withPending(drafts, conversationKey, pending))
-    next.delete(args.sourceDraftKey)
-    return next
+    const base = new Map(drafts)
+    insertedSource = sourceAfterTransfer(sourceDraft, sourceAtStart, args.prompt, submittedIds)
+    if (insertedSource) base.set(args.sourceDraftKey, insertedSource)
+    else base.delete(args.sourceDraftKey)
+    const result = updateComposerDraft(base, conversationKey, draft => dispatchedDraft(draft, pending, submittedIds))
+    if (result.refused) {
+      refused = true
+      return drafts
+    }
+    return result.drafts
   })
+  if (refused) {
+    await discardEmptyQuietly(args.api, conversation.id)
+    return { status: 'not-prepared', reason: PENDING_CAPACITY_FULL }
+  }
+  const insertedDrafts = args.draftStore.getSnapshot()
   if (args.draftStore.flushDrafts() !== true) {
-    args.draftStore.update(() => previousDrafts)
+    args.draftStore.update(drafts => drafts === insertedDrafts
+      ? previousDrafts
+      : restoreOwnedReceipt(drafts, conversationKey, commandId, args.sourceDraftKey, sourceDraft, insertedSource))
     await discardEmptyQuietly(args.api, conversation.id)
     return { status: 'not-prepared', reason: DURABLE_WRITE_FAILED }
   }
@@ -173,36 +238,23 @@ export async function runManagedFirstSend(args: ManagedFirstSendArgs): Promise<M
     if (result.status === 'not_sent') {
       const discarded = await discardEmptyQuietly(args.api, conversation.id)
       if (discarded) {
-        args.draftStore.update(drafts => {
-          const next = new Map(drafts)
-          next.delete(conversationKey)
-          if (sourceDraft) next.set(args.sourceDraftKey, sourceDraft)
-          return next
-        })
+        args.draftStore.update(drafts => restoreOwnedReceipt(
+          drafts, conversationKey, commandId, args.sourceDraftKey, sourceDraft, insertedSource))
         args.draftStore.flushDrafts()
         return { status: 'not-sent', reason: result.reason, ...(preparedWorkspace ? { preparedWorkspace } : {}) }
       }
-      args.draftStore.update(drafts => {
-        const draft = drafts.get(conversationKey)
-        if (!draft?.pending || draft.pending.commandId !== commandId) return drafts
-        const next = new Map(drafts)
-        next.set(conversationKey, markPendingNotSent(draft, commandId, result.reason))
-        return next
-      })
+      args.draftStore.update(drafts => updateComposerDraft(drafts, conversationKey,
+        draft => markPendingNotSent(draft, commandId, result.reason)).drafts)
       args.draftStore.flushDrafts()
       return { status: 'unknown', conversation, reason: result.reason, ...(preparedWorkspace ? { preparedWorkspace } : {}) }
     }
-    args.draftStore.update(drafts => {
-      const draft = drafts.get(conversationKey)
-      if (!draft?.pending || draft.pending.commandId !== commandId) return drafts
-      const { pending: _pending, ...rest } = draft
-      const next = new Map(drafts)
-      next.set(conversationKey, rest)
-      return next
-    })
+    args.draftStore.update(drafts => updateComposerDraft(drafts, conversationKey,
+      draft => updatePendingPhase(draft, commandId, 'dispatched')).drafts)
     args.draftStore.flushDrafts()
     return { status: 'sent', conversation, ...(preparedWorkspace ? { preparedWorkspace } : {}) }
   } catch (error) {
+    args.draftStore.update(drafts => updateComposerDraft(drafts, conversationKey,
+      draft => updatePendingPhase(draft, commandId, 'unknown')).drafts)
     args.draftStore.flushDrafts()
     return { status: 'unknown', conversation, reason: messageOf(error), ...(preparedWorkspace ? { preparedWorkspace } : {}) }
   }

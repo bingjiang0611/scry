@@ -62,6 +62,12 @@ export interface ConversationSummary {
   blockedReason?: string
 }
 
+export interface ConversationFallbackOutcome {
+  commandId: string
+  runId: string
+  delivery: ConversationDelivery
+}
+
 export interface ConversationPage {
   summary: ConversationSummary
   projection?: { sessionKey: string; revSeq: number; legacyBefore?: true }
@@ -74,6 +80,8 @@ export interface ConversationPage {
     providerId: ProviderId
     commandId?: string
     delivery: ConversationDelivery | { status: 'imported' }
+    uncertainReason?: string
+    fallback?: ConversationFallbackOutcome
     history?: LoadedSessionTurn
     unavailableReason?: string
   }>

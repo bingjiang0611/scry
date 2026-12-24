@@ -49,8 +49,14 @@ export function precreateDaemonLog(userDataDir: string): string {
 // supervisor starts it with stdout ignored. Anything the host wants kept must be appended to the
 // same file the launcher already pointed at, or it is lost.
 export function createDaemonLogSink(userDataDir: string): (line: string) => void {
-  mkdirSync(join(userDataDir, 'logs'), { recursive: true, mode: 0o700 })
-  const fd = openSync(daemonLogPath(userDataDir), 'a', 0o600)
+  let fd: number
+  try {
+    mkdirSync(join(userDataDir, 'logs'), { recursive: true, mode: 0o700 })
+    fd = openSync(daemonLogPath(userDataDir), 'a', 0o600)
+  } catch {
+    // A log that cannot be opened must never stop the supervisor from launching the daemon.
+    return () => undefined
+  }
   return (line: string) => {
     try { writeSync(fd, `${line}\n`) } catch { /* a failed log write must not stop the daemon */ }
   }

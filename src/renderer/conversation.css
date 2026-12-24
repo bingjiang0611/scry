@@ -6,6 +6,7 @@
 .conversation-recovery { margin: 0; padding: 8px 24px; font-size: var(--text-sm); line-height: 1.6; overflow-wrap: anywhere; }
 /* Strip notices span the transcript column; the notice primitive owns their tone and padding. */
 .conversation-history-notice { padding-inline: var(--space-6); }
+.turn-delivery-notice { margin-bottom: var(--space-2); }
 .conversation-recovery { display: flex; gap: 8px; flex-wrap: wrap; }
 .conversation-history-notice details { max-height: 180px; overflow: auto; }
 
@@ -36,3 +37,7 @@
 .pending-submission-image figcaption { font-size: var(--text-xs); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pending-submission-footer { flex: none; padding: 8px 16px 12px; border-top: 1px solid var(--border); }
 .pending-submission-footer p { margin: 0; font-size: var(--text-xs); line-height: 1.5; color: var(--dim2); }
+.pending-submission-history { display: flex; flex-direction: column; gap: 8px; }
+.pending-submission-risk { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-sm); line-height: 1.5; }
+.pending-submission-risk input { margin-top: 2px; }
+.pending-submission-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }

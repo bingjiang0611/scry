@@ -66,7 +66,7 @@ describe('ADR 014 plan B: one delivery verdict for every entry', () => {
     const userData = mkdtempSync(join(tmpdir(), 'scry-w34-verdict-'))
     try {
       const conversation = baseConversation([acceptedTurn(1, { archive: undefined })])
-      // The switch is not blocked: only pending or unknown turns block a handoff.
+      // The switch is not blocked: only a pending (in-flight) turn blocks a handoff.
       const plan = planConversationContinuation(conversation, { providerId: 'codex', continuationKey: 'codex:default' })
       if (plan.kind !== 'fresh') throw new Error(`expected a fresh handoff, got ${plan.kind}`)
       expect(plan.missingItems).toEqual([])

@@ -2,6 +2,7 @@ import { readdir, unlink } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { ContextAdmission } from './context-admission'
+import { hasUnresolvedDelivery } from './conversation-deletion'
 import { conversationLedgerPath, readConversationLedger } from './conversation-ledger-read'
 import { writeFileAtomicExclusive, writeJsonAtomic } from '../shared/turn-capture/io'
 import type { ConversationMetadataChange } from '../shared/conversation-api'
@@ -237,16 +238,41 @@ export class ConversationStore implements ConversationLedger {
       // A separate, explicitly fresh conversation does not resume the unknown writer.
       // Main separately fences live managed writers until runtime settlement.
       const deletionOwnerId = deletion?.ownerId
+      const owner = deletionOwnerId === undefined ? undefined : conversations.get(deletionOwnerId)
       if (deletionOwnerId !== undefined) {
-        const owner = conversations.get(deletionOwnerId)
         requireValue(owner?.deletion?.status === 'pending' && owner.cwd === scope.cwd, '缺少持久化删除授权')
         const bindings = owner.bindings.filter(binding => binding.providerId === scope.providerId && binding.agentProfileId === scope.agentProfileId)
         requireValue(Boolean(scope.nativeSessionId) && (bindings.some(binding => binding.nativeSessionId === scope.nativeSessionId) ||
           owner.turns.some(turn => bindings.some(binding => binding.id === turn.bindingId) && (turn.runId === scope.nativeSessionId || turn.archive?.sessionId === scope.nativeSessionId))), '删除目标不属于该对话')
       }
       if (!scope.nativeSessionId) return
+      const targetAliases = new Set<string>([scope.nativeSessionId])
+      if (owner) for (const binding of owner.bindings) {
+        if (binding.providerId !== scope.providerId) continue
+        if (binding.nativeSessionId) targetAliases.add(binding.nativeSessionId)
+        for (const turn of owner.turns) {
+          if (turn.bindingId !== binding.id) continue
+          targetAliases.add(turn.runId)
+          if (turn.archive) targetAliases.add(turn.archive.sessionId)
+        }
+      }
+      const unresolvedAliases = (turn: Conversation['turns'][number], binding: ConversationBinding | undefined): string[] =>
+        [binding?.nativeSessionId, turn.runId, turn.archive?.sessionId].filter((alias): alias is string => alias !== undefined)
       for (const conversation of conversations.values()) {
-        if (conversation.cwd !== scope.cwd || conversation.id === deletionOwnerId || (deletionOwnerId && conversation.deletion?.status === 'complete')) continue
+        if (conversation.cwd !== scope.cwd || conversation.id === deletionOwnerId) continue
+        if (deletionOwnerId && conversation.deletion?.status === 'complete') {
+          if (conversation.deletion.retainedCopies && hasUnresolvedDelivery(conversation) && conversation.turns.some(turn => {
+            if (turn.origin !== 'dispatch') return false
+            if (turn.delivery.status !== 'pending' && turn.delivery.status !== 'unknown') return false
+            const binding = conversation.bindings.find(candidate => candidate.id === turn.bindingId)
+            if (binding?.providerId !== scope.providerId) return false
+            if (turn.delivery.status === 'pending' && !binding.nativeSessionId) return true
+            return unresolvedAliases(turn, binding).some(alias => targetAliases.has(alias))
+          })) {
+            throw new Error(`统一对话 ${conversation.id} 存在未确认投递，无法证明该原生会话可由旧入口写入或删除`)
+          }
+          continue
+        }
         // Runtime identity is profile-scoped; physical App copies are not.
         const matches = (binding: ConversationBinding): boolean => binding.providerId === scope.providerId &&
           (deletion !== undefined || binding.agentProfileId === scope.agentProfileId)
@@ -264,8 +290,16 @@ export class ConversationStore implements ConversationLedger {
             throw new Error(`会话归档已归属统一对话 ${conversation.id}，不能从旧入口写入或删除`)
           }
           if (turn.origin !== 'dispatch') continue
-          if (matches(binding) && (turn.delivery.status === 'unknown' ||
-            (turn.delivery.status === 'pending' && !binding.nativeSessionId))) {
+          if (!matches(binding)) continue
+          const unresolved = turn.delivery.status === 'unknown' || (turn.delivery.status === 'pending' && !binding.nativeSessionId)
+          if (deletion === undefined) {
+            if (unresolved) throw new Error(`统一对话 ${conversation.id} 存在未确认投递，无法证明该原生会话可由旧入口写入或删除`)
+            continue
+          }
+          if (turn.delivery.status === 'pending' && !binding.nativeSessionId) {
+            throw new Error(`统一对话 ${conversation.id} 存在未确认投递，无法证明该原生会话可由旧入口写入或删除`)
+          }
+          if (turn.delivery.status === 'unknown' && unresolvedAliases(turn, binding).some(alias => targetAliases.has(alias))) {
             throw new Error(`统一对话 ${conversation.id} 存在未确认投递，无法证明该原生会话可由旧入口写入或删除`)
           }
         }
@@ -329,7 +363,7 @@ export class ConversationStore implements ConversationLedger {
         (input.nativeSessionId === undefined || candidate.nativeSessionId === input.nativeSessionId))
       requireValue(binding !== undefined, '统一对话原生绑定不匹配')
       const blocked = conversation.turns.find((turn) => turn.origin === 'dispatch' && turn.runId !== input.runId &&
-        (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown'))
+        turn.delivery.status === 'pending')
       requireValue(blocked === undefined, '统一对话存在未收敛投递')
     })
   }

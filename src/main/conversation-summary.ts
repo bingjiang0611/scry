@@ -24,7 +24,7 @@ export function conversationSummary(conversation: Conversation, activeRunIds: Re
   const providerId = latest && conversation.bindings.find(binding => binding.id === latest.bindingId)?.providerId
   const lastRunOutcome = latest?.origin === 'dispatch' && latest.delivery.status === 'accepted' ? latest.delivery.outcome : undefined
   const pending = visible.find((turn) => turn.origin === 'dispatch' &&
-    (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown')) as Extract<Conversation['turns'][number], { origin: 'dispatch' }> | undefined
+    turn.delivery.status === 'pending') as Extract<Conversation['turns'][number], { origin: 'dispatch' }> | undefined
   return {
     id: conversation.id,
     cwd: conversation.cwd,
@@ -52,7 +52,7 @@ export function conversationSummary(conversation: Conversation, activeRunIds: Re
     ...(latest && providerId ? { lastTurn: { runId: latest.runId, providerId } } : {}),
     ...(lastRunOutcome ? { lastRunOutcome } : {}),
     ...(activeRunIds.has(pending?.runId ?? '') ? { activeRunId: pending?.runId } : {}),
-    ...(pending ? { blockedReason: pending.delivery.status === 'unknown' ? pending.delivery.reason : activeRunIds.has(pending.runId) ? '当前轮仍在投递' : '投递结果尚未确认，且没有可关联的运行；请重启核查' } : {})
+    ...(pending ? { blockedReason: activeRunIds.has(pending.runId) ? '当前轮仍在投递' : '投递结果尚未确认，且没有可关联的运行；请重启核查' } : {})
   }
 }
 

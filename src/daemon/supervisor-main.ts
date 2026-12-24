@@ -2,6 +2,7 @@ import { dirname, join, resolve } from 'node:path'
 import { launchDaemonOnce, superviseDaemon } from './supervisor'
 import { prepareSupervisorLaunch, type SupervisorLaunchPlan } from './supervisor-entry'
 import { scryBundleVersion } from '../shared/build-identity'
+import { createDaemonLogSink } from './daemon-log'
 
 let plan: SupervisorLaunchPlan
 try { plan = prepareSupervisorLaunch(process.env, { pid: process.pid, bundleVersion: scryBundleVersion() }) } catch (error) {
@@ -19,6 +20,7 @@ process.on('SIGINT', () => abort.abort())
 const result = await superviseDaemon({
   directory: stateDirectory,
   stopSignal: abort.signal,
+  log: createDaemonLogSink(plan.config.userDataDir),
   launch: () => launchDaemonOnce({ executable, daemonEntry, env, signal: abort.signal })
 })
 if (result.status === 'stop-timeout') {

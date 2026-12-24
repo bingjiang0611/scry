@@ -2,6 +2,12 @@ import type { ConversationPage } from '@shared/conversation-api'
 import type { ActiveRun } from '@shared/trace'
 import type { Turn } from './format'
 
+export function unconfirmedDeliveryReason(turn: ConversationPage['turns'][number]): string | undefined {
+  if (turn.delivery.status === 'unknown') return turn.delivery.reason
+  if (turn.delivery.status !== 'imported') return undefined
+  return turn.uncertainReason
+}
+
 /**
  * Timeline turns of one conversation page.
  *
@@ -23,8 +29,10 @@ export function projectConversationTurns({ pageTurns, activeRunId, live, cwd, pe
     const running = activeRunId === turn.runId
     const history = running && live?.runId === turn.runId ? live : turn.history
     if (history) {
+      const reason = unconfirmedDeliveryReason(turn)
+      const delivery = reason === undefined ? undefined : { status: 'unknown' as const, reason }
       return [{ ...history, runId: turn.runId, ordinal: turn.ordinal, done: history.done === true,
-        providerId: turn.providerId, cwd }]
+        providerId: turn.providerId, cwd, ...(delivery ? { delivery } : {}) }]
     }
     if (!running) return []
     return [{ runId: turn.runId, ordinal: turn.ordinal, providerId: turn.providerId, cwd,

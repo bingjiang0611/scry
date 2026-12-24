@@ -49,7 +49,8 @@ export function decideResumeFallback(input: {
  */
 export function resumeFallbackCommandId(commandId: string): string {
   const digest = createHash('sha256').update(commandId).digest('hex').slice(0, 16)
-  return `${commandId.slice(0, 100)}:resume-fallback:${digest}`
+  const suffix = `:resume-fallback:${digest}`
+  return `${commandId.slice(0, Math.min(100, 128 - suffix.length))}${suffix}`
 }
 
 /**

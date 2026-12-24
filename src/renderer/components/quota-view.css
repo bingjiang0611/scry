@@ -329,5 +329,6 @@
   .quota-page .quota-sheet { padding: var(--space-5) var(--space-4); }
   .quota-page .quota-block { padding: 0 var(--space-3) 2px; }
   .quota-page .quota-row-main { gap: var(--space-3); }
+  .quota-page .quota-track { min-width: 0; }
   .quota-page .quota-value strong { font-size: var(--text-lg); }
 }
