@@ -54,7 +54,7 @@ struct FleetFailure: Equatable, Sendable {
 
   var isAuthorization: Bool {
     if case let .host(code) = kind {
-      return ["device_not_authorized", "grant_expired", "grant_revoked"].contains(code)
+      return ["device_not_authorized", "grant_expired", "grant_revoked", "unauthorized"].contains(code)
     }
     return false
   }
@@ -258,6 +258,7 @@ enum FleetCopy {
   static let provenanceHost = "内容来自已配对的 Mac 主机"
   static func runsCount(_ count: Int) -> String { "共 \(count) 次运行" }
   static func unreadSummary(_ count: Int) -> String { "\(count) 条未读" }
+  static let unreadUnavailable = "未读数暂不可用，请刷新"
   static func emptyFilteredSchedules(_ filter: String) -> String { "没有\(filter)的定时任务" }
   static let noSession = "这次运行没有返回结果会话。"
   static let resultSessionOpen = "查看结果会话"
@@ -312,7 +313,7 @@ enum FleetCopy {
       return "请更新并完全重启 Mac 端的 Scry。"
     case "protocol_upgrade_client", "protocol_mismatch":
       return "请更新 iPhone 上的 Scry，再连接这台 Mac。"
-    case "device_not_authorized", "grant_expired", "grant_revoked":
+    case "device_not_authorized", "grant_expired", "grant_revoked", "unauthorized":
       return "访问授权已失效，请重新配对。"
     case "invalid_request":
       return "主机拒绝了请求（invalid_request），请检查填写内容。"
@@ -320,7 +321,7 @@ enum FleetCopy {
       return editRevisionConflict
     case "schedule_not_found", "not_found":
       return "定时任务不存在，可能已被删除，请刷新列表。"
-    case "machine_unavailable", "machine_not_found":
+    case "machine_unavailable", "machine_not_found", "unpaired", "fleet_unknown_peer":
       return "所选机器不可用或不存在，请刷新机器列表。"
     case "quorum_unmet":
       return "没有机器同时满足严格防重复要求。"

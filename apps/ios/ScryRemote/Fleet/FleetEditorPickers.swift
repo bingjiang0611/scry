@@ -166,6 +166,7 @@ struct FleetModelPickerView: View {
 
   @ViewBuilder private func providersArea(_ machineId: String) -> some View {
     let state = store.providers[machineId] ?? .idle
+    let refreshFailure = store.providersRefreshFailure[machineId]
     switch state {
     case .idle, .loading:
       PlaceholderRows(label: FleetCopy.readingProviders, count: 3, rowHeight: 44, icon: false)
@@ -175,47 +176,54 @@ struct FleetModelPickerView: View {
       }
       .padding(.horizontal, 16)
     case let .loaded(envelope):
-      if envelope.providers.isEmpty {
-        Text("\(FleetCopy.noProviders)。\(FleetCopy.noProvidersDetail)")
-          .font(Typography.meta).foregroundStyle(Palette.dim2)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal, 16)
-      } else {
-        VStack(alignment: .leading, spacing: 10) {
-          ForEach(envelope.providers, id: \.providerId) { provider in
-            FleetCard {
-              HStack(spacing: 8) {
-                Text(FleetPresentation.providerLabel(provider.providerId))
-                  .font(Typography.rowTitle.weight(.semibold)).foregroundStyle(Palette.provider(provider.providerId))
-                Spacer(minLength: 0)
-                FleetStatusPill(text: FleetPresentation.providerAvailability(provider.availability),
-                                tint: providerTint(provider.availability))
-              }
-              if let models = provider.models, !models.isEmpty {
-                VStack(spacing: 0) {
-                  ForEach(models, id: \.self) { model in
-                    Button {
-                      onSelect(FleetModelChoice(provider: provider.providerId, model: model, effort: nil))
-                    } label: {
-                      HStack(spacing: 8) {
-                        Text(model).font(Typography.reply).foregroundStyle(Palette.fg)
-                          .lineLimit(2).multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                        Text(FleetCopy.modelPickerUse).font(Typography.meta.weight(.semibold))
-                          .foregroundStyle(Palette.accentText)
-                      }
-                      .frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("fleet-pick-model-\(provider.providerId)-\(model)")
-                  }
-                }
-              } else {
-                Text(FleetCopy.modelPickerEmptyModels).font(Typography.meta).foregroundStyle(Palette.dim2)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
-            }
+      VStack(alignment: .leading, spacing: 12) {
+        if let refreshFailure {
+          FleetRefreshFailureBanner(failure: refreshFailure) {
+            Task { await store.loadProviders(machineId: machineId, refresh: true) }
+          }
+        }
+        if envelope.providers.isEmpty {
+          Text("\(FleetCopy.noProviders)。\(FleetCopy.noProvidersDetail)")
+            .font(Typography.meta).foregroundStyle(Palette.dim2)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16)
+        } else {
+          VStack(alignment: .leading, spacing: 10) {
+            ForEach(envelope.providers, id: \.providerId) { provider in
+              FleetCard {
+                HStack(spacing: 8) {
+                  Text(FleetPresentation.providerLabel(provider.providerId))
+                    .font(Typography.rowTitle.weight(.semibold)).foregroundStyle(Palette.provider(provider.providerId))
+                  Spacer(minLength: 0)
+                  FleetStatusPill(text: FleetPresentation.providerAvailability(provider.availability),
+                                  tint: providerTint(provider.availability))
+                }
+                if let models = provider.models, !models.isEmpty {
+                  VStack(spacing: 0) {
+                    ForEach(models, id: \.self) { model in
+                      Button {
+                        onSelect(FleetModelChoice(provider: provider.providerId, model: model, effort: nil))
+                      } label: {
+                        HStack(spacing: 8) {
+                          Text(model).font(Typography.reply).foregroundStyle(Palette.fg)
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                          Spacer(minLength: 0)
+                          Text(FleetCopy.modelPickerUse).font(Typography.meta.weight(.semibold))
+                            .foregroundStyle(Palette.accentText)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                      }
+                      .buttonStyle(.plain)
+                      .accessibilityIdentifier("fleet-pick-model-\(provider.providerId)-\(model)")
+                    }
+                  }
+                } else {
+                  Text(FleetCopy.modelPickerEmptyModels).font(Typography.meta).foregroundStyle(Palette.dim2)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+              }
+              .padding(.horizontal, 16)
+            }
           }
         }
       }

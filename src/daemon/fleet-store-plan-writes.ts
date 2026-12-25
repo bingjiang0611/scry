@@ -123,6 +123,23 @@ function resolveNextOccurrence(trigger: ScheduleDraft['trigger'], now: number): 
   }
 }
 
+function resolveStateChange(
+  current: Schedule,
+  trigger: ScheduleDraft['trigger'],
+  targetState: ScheduleState,
+  triggerChanged: boolean,
+  now: number
+): { state: ScheduleState; nextRunAt: number | null | undefined } {
+  if (targetState === 'paused') return { state: 'paused', nextRunAt: null }
+  if (targetState === 'active' && (current.state === 'paused' || triggerChanged || current.nextRunAt === null)) {
+    const resolved = resolveNextOccurrence(trigger, now)
+    return resolved === null
+      ? { state: 'completed', nextRunAt: null }
+      : { state: 'active', nextRunAt: resolved }
+  }
+  return { state: targetState, nextRunAt: undefined }
+}
+
 function normalizedCronExpression(expression: unknown): string | null {
   return typeof expression === 'string' ? expression.trim().split(/\s+/).join(' ').toUpperCase() : null
 }
@@ -173,27 +190,17 @@ export function updateSchedule(core: FleetStoreCore, input: FleetScheduleUpdateI
     let state: ScheduleState | undefined = merged.state ?? undefined
     let nextRunAt = explicitNextRunAt
     if (scheduleNextRun) {
-      const targetState = merged.state ?? current.state
       const triggerChanged =
         input.patch.trigger !== undefined && !sameTrigger(current.trigger, merged.draft.trigger)
-      if (targetState === 'paused') {
-        state = 'paused'
-        nextRunAt = null
-      } else if (
-        targetState === 'active' &&
-        (current.state === 'paused' || triggerChanged || current.nextRunAt === null)
-      ) {
-        const resolved = resolveNextOccurrence(merged.draft.trigger, now)
-        if (resolved === null) {
-          state = 'completed'
-          nextRunAt = null
-        } else {
-          state = 'active'
-          nextRunAt = resolved
-        }
-      } else {
-        nextRunAt = undefined
-      }
+      const resolved = resolveStateChange(
+        current,
+        merged.draft.trigger,
+        merged.state ?? current.state,
+        triggerChanged,
+        now
+      )
+      state = resolved.state
+      nextRunAt = resolved.nextRunAt
     }
     const next = writeScheduleRow(core, row, {
       draft: merged.draft,
@@ -270,12 +277,15 @@ export function setScheduleState(core: FleetStoreCore, input: FleetScheduleState
     const row = requireLiveRow(core, input.scheduleId)
     if (String(row.state) === 'completed') throw new FleetStoreError('schedule_completed')
     assertRevision(row, input.expectedRevision)
+    const current = scheduleFromRow(row)
     const revision = Number(row.revision) + 1
     const now = core.now()
+    const resolved = resolveStateChange(current, current.trigger, input.state, false, now)
     const next = writeScheduleRow(core, row, {
-      state: input.state,
+      state: resolved.state,
       revision,
       updatedAt: now,
+      nextRunAt: resolved.nextRunAt,
       origin: input.origin
     })
     appendPlanChange(core, next)
@@ -285,7 +295,7 @@ export function setScheduleState(core: FleetStoreCore, input: FleetScheduleState
       entityId: input.scheduleId,
       groupId: String(next.group_id),
       origin: input.origin,
-      detail: { state: input.state, revision }
+      detail: { state: next.state, revision, nextRunAt: next.next_run_at }
     })
     const schedule = scheduleFromRow(next)
     writeReceipt(core, 'schedule.state', input.clientRequestId, input.scheduleId, hash, schedule)

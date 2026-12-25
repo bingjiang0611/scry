@@ -712,6 +712,43 @@ describe('fleet scheduler notifications', () => {
     expect(h.delivered).toHaveLength(0)
   })
 
+  it.each([
+    ['always', 'running'],
+    ['always', 'succeeded'],
+    ['always', 'failed'],
+    ['always', 'unknown'],
+    ['failure', 'running'],
+    ['failure', 'failed'],
+    ['failure', 'unknown']
+  ] as const)('%s policy rejects the agent notification for a %s run', async (policy, status) => {
+    const schedule = quietSchedule({ notification: { policy, channels: ['center'] } })
+    const run = makeRun({
+      id: 'run-1',
+      scheduleId: schedule.id,
+      status,
+      machineId: status === 'running' ? 'mac1' : null
+    })
+    const h = createHarness({ now: NOW, schedules: [schedule], runs: [run], recheckIntervalMs: 3_600_000 })
+    const agentNotifications = notifications(h).filter((notification) => notification.kind === 'agent')
+    expect(agentNotifications).toHaveLength(0)
+    expect(await h.core.notifyFromRun(run.id, { body: 'hidden' })).toBeNull()
+    expect(notifications(h).filter((notification) => notification.kind === 'agent')).toHaveLength(0)
+    expect(h.delivered.filter((notification) => notification.kind === 'agent')).toHaveLength(0)
+  })
+
+  it.each(['running', 'succeeded', 'failed', 'unknown'] as const)('agent policy allows the agent notification for a %s run', async (status) => {
+    const schedule = quietSchedule({ notification: { policy: 'agent', channels: ['desktop'] } })
+    const run = makeRun({
+      id: 'run-1',
+      scheduleId: schedule.id,
+      status,
+      machineId: status === 'running' ? 'mac1' : null
+    })
+    const h = createHarness({ now: NOW, schedules: [schedule], runs: [run], recheckIntervalMs: 3_600_000 })
+    expect(await h.core.notifyFromRun(run.id, { body: 'note' })).toMatchObject({ kind: 'agent' })
+    expect(h.delivered).toHaveLength(1)
+  })
+
   it('returns null for an unknown run id', async () => {
     const h = createHarness({
       now: NOW,

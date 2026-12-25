@@ -124,6 +124,7 @@ final class FleetStore {
   private var dependencyCandidatesToken = 0
   private var machinesToken = 0
   private(set) var providers: [String: LoadState<FleetProvidersEnvelope>] = [:]
+  private(set) var providersRefreshFailure: [String: FleetFailure] = [:]
   private var providerTokens: [String: Int] = [:]
   private(set) var placementProbe: LoadState<FleetMachineSelectionResult> = .idle
   private var placementProbeToken = 0
@@ -139,15 +140,18 @@ final class FleetStore {
   private(set) var notifications: LoadState<[FleetNotification]> = .idle
   private(set) var notificationsNextCursor: String?
   private(set) var notificationsTotal = 0
-  private(set) var notificationsUnread = 0
+  /// Host-confirmed unread count for the active scope. Nil means the retained
+  /// count is stale or unknown and must not be presented as an exact value.
+  var confirmedUnread: Int? {
+    unreadAuthority.isConfirmed ? unreadAuthority.unread : nil
+  }
   private(set) var notificationsRefreshing = false
   private(set) var notificationsRefreshFailure: FleetFailure?
   private(set) var notificationsMoreFailure: FleetFailure?
   private(set) var notificationsLoadingMore = false
   var notificationsUnreadOnly = false
   private var notificationsToken = 0
-  private var unreadRead = FleetReadGeneration()
-  private(set) var unreadCountForBadge = 0
+  private var unreadAuthority = FleetUnreadAuthority()
   private(set) var fleetUnsupported = false
   private var lastUnreadRefresh: Date?
 
@@ -213,7 +217,7 @@ final class FleetStore {
     dependencyCandidatesToken += 1
     placementProbeToken += 1
     notificationsToken += 1
-    unreadRead.invalidate()
+    unreadAuthority.activate(scopeID: activeScopeID)
     schedules = .idle
     schedulesNextCursor = nil
     schedulesTotal = 0
@@ -226,6 +230,7 @@ final class FleetStore {
     machines = .idle
     dependencyCandidates = .idle
     providers = [:]
+    providersRefreshFailure = [:]
     providerTokens = [:]
     placementProbe = .idle
     history = [:]
@@ -238,13 +243,11 @@ final class FleetStore {
     notifications = .idle
     notificationsNextCursor = nil
     notificationsTotal = 0
-    notificationsUnread = 0
     notificationsRefreshing = false
     notificationsRefreshFailure = nil
     notificationsMoreFailure = nil
     notificationsLoadingMore = false
     notificationsUnreadOnly = false
-    unreadCountForBadge = 0
     fleetUnsupported = false
     lastUnreadRefresh = nil
     sessions = [:]
@@ -465,22 +468,42 @@ final class FleetStore {
     }
   }
 
+  // A transient refresh failure keeps the last loaded list for this machine
+  // and exposes a retry banner. A failed pairing or authorization, an
+  // unsupported host, or an answer for an unusable target drops the cache.
+  private static func retainsProviderList(after failure: FleetFailure) -> Bool {
+    switch failure.kind {
+    case .offline, .invalidReply, .busy:
+      return true
+    case .unpaired, .unsupported, .cancelled:
+      return false
+    case let .host(code):
+      if failure.isAuthorization || failure.isUnsupported { return false }
+      return !["unpaired", "fleet_unknown_peer", "invalid_request",
+               "machine_unavailable", "machine_not_found", "not_found"].contains(code)
+    }
+  }
+
   func loadProviders(machineId: String, refresh: Bool = false) async {
     guard let client else {
       providers[machineId] = .failed(FleetFailure(kind: .unpaired))
+      providersRefreshFailure[machineId] = nil
       return
     }
     let previousProviders = providers[machineId]
+    let previousRefreshFailure = providersRefreshFailure[machineId]
     let scopeID = activeScopeID
     let token = nextReadToken()
     providerTokens[machineId] = token
     if providers[machineId]?.value == nil { providers[machineId] = .loading }
+    providersRefreshFailure[machineId] = nil
     do {
       let request = FleetRequest.machineProviders(machineId: machineId, refresh: refresh ? true : nil)
       let data = try await client.fleet(try request.encoded(), write: false)
       let result = try FleetDecode.providers(data)
       guard token == providerTokens[machineId], scopeID == activeScopeID else { return }
       providers[machineId] = .loaded(result)
+      providersRefreshFailure[machineId] = nil
     } catch {
       let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == providerTokens[machineId],
                                                scopeIsActive: scopeID == activeScopeID)
@@ -489,9 +512,18 @@ final class FleetStore {
         return
       case .restore:
         providers[machineId] = previousProviders.map { Self.restoredAfterCancellation($0) }
+        providersRefreshFailure[machineId] = previousRefreshFailure
       case .report:
         let failure = FleetFailure.classify(error)
-        providers[machineId] = failure.isUnsupported ? .unsupported(failure) : .failed(failure)
+        if failure.isUnsupported {
+          providers[machineId] = .unsupported(failure)
+          providersRefreshFailure[machineId] = nil
+        } else if providers[machineId]?.value != nil, Self.retainsProviderList(after: failure) {
+          providersRefreshFailure[machineId] = failure
+        } else {
+          providers[machineId] = .failed(failure)
+          providersRefreshFailure[machineId] = nil
+        }
       }
     }
   }
@@ -631,7 +663,7 @@ final class FleetStore {
     let scopeID = activeScopeID
     notificationsToken += 1
     let token = notificationsToken
-    let unreadToken = unreadRead.begin()
+    let unreadRequest = unreadAuthority.begin(scopeID: scopeID)
     let unreadOnly = notificationsUnreadOnly
     if keepVisible, notifications.value != nil {
       notificationsRefreshing = true
@@ -651,9 +683,7 @@ final class FleetStore {
       notifications = .loaded(page.notifications)
       notificationsNextCursor = page.nextCursor
       notificationsTotal = page.total
-      if unreadRead.accepts(unreadToken) {
-        notificationsUnread = page.unread
-        unreadCountForBadge = page.unread
+      if let unreadRequest, unreadAuthority.apply(unreadRequest, unread: page.unread) {
         lastUnreadRefresh = Date()
       }
       fleetUnsupported = false
@@ -692,7 +722,7 @@ final class FleetStore {
     guard let client, gate.canStartMore, let cursor = notificationsNextCursor else { return }
     let scopeID = activeScopeID
     let token = notificationsToken
-    let unreadToken = unreadRead.begin()
+    let unreadRequest = unreadAuthority.begin(scopeID: scopeID)
     let unreadOnly = notificationsUnreadOnly
     let previousMoreFailure = notificationsMoreFailure
     notificationsLoadingMore = true
@@ -712,9 +742,8 @@ final class FleetStore {
       }
       notificationsNextCursor = page.nextCursor
       notificationsTotal = page.total
-      if unreadRead.accepts(unreadToken) {
-        notificationsUnread = page.unread
-        unreadCountForBadge = page.unread
+      if let unreadRequest {
+        unreadAuthority.apply(unreadRequest, unread: page.unread)
       }
     } catch {
       let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == notificationsToken,
@@ -731,18 +760,17 @@ final class FleetStore {
     if !force, let lastUnreadRefresh, Date().timeIntervalSince(lastUnreadRefresh) < 5 { return }
     guard let client else { return }
     let scopeID = activeScopeID
-    let token = unreadRead.begin()
+    guard let unreadRequest = unreadAuthority.begin(scopeID: scopeID) else { return }
     do {
       let request = FleetRequest.notificationList(unreadOnly: true, cursor: nil, limit: 1)
       let data = try await client.fleet(try request.encoded(), write: false)
       let page = try FleetDecode.notifications(data)
-      guard unreadRead.accepts(token), scopeID == activeScopeID else { return }
-      unreadCountForBadge = page.unread
-      notificationsUnread = page.unread
+      guard scopeID == activeScopeID,
+            unreadAuthority.apply(unreadRequest, unread: page.unread) else { return }
       lastUnreadRefresh = Date()
       fleetUnsupported = false
     } catch {
-      guard unreadRead.accepts(token), scopeID == activeScopeID else { return }
+      guard scopeID == activeScopeID, unreadAuthority.acceptsFailure(unreadRequest) else { return }
       let failure = FleetFailure.classify(error)
       if failure.isUnsupported { fleetUnsupported = true }
     }
@@ -1027,7 +1055,7 @@ final class FleetStore {
       // Keep the same-host write slot occupied through applyWriteSuccess. A
       // required reload started here must not be invalidated by another write
       // on this host that would then finish without its own reload.
-      let outcome = await applyWriteSuccess(pending, result: result)
+      let outcome = await applyWriteSuccess(pending, result: result, generation: generation)
       guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
       writes.settle(pending, in: scopeID, as: .succeeded)
       return outcome
@@ -1085,11 +1113,7 @@ final class FleetStore {
     notificationsLoadingMore = false
   }
 
-  private func invalidateUnreadReads() {
-    unreadRead.invalidate()
-  }
-
-  private func applyWriteSuccess(_ pending: PendingWrite, result: WriteResult) async -> WriteOutcome {
+  private func applyWriteSuccess(_ pending: PendingWrite, result: WriteResult, generation: Int) async -> WriteOutcome {
     let scopeID = pending.scopeID
     switch (pending.request, result) {
     case let (.scheduleCreate, .schedule(schedule)):
@@ -1126,12 +1150,23 @@ final class FleetStore {
       return outcome
     case let (.notificationRead(ids), .notifications(updated)):
       let needsReload = applyNotificationRead(ids: ids, updated: updated)
-      let message = notificationsUnread > 0
-        ? "已标记为已读；还有 \(notificationsUnread) 条未读"
-        : "已标记为已读"
-      let outcome = succeed(message, scopeID: scopeID)
-      if needsReload { await loadNotifications(keepVisible: notifications.value != nil) }
-      return outcome
+      if needsReload {
+        await loadNotifications(keepVisible: notifications.value != nil)
+        // An unpair during the reload cleared this write's slot; the late
+        // settlement must not refresh or write an old notice into a new pairing.
+        guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
+      }
+      if activeScopeID == scopeID, !unreadAuthority.isConfirmed {
+        await refreshUnreadCount(force: true)
+        guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
+      }
+      let message: String
+      if activeScopeID == scopeID, unreadAuthority.isConfirmed, unreadAuthority.unread > 0 {
+        message = "已标记为已读；还有 \(unreadAuthority.unread) 条未读"
+      } else {
+        message = "已标记为已读"
+      }
+      return succeed(message, scopeID: scopeID)
     default:
       setNotice(.failed(FleetCopy.invalidReply, code: nil), for: scopeID)
       return .failed(FleetCopy.invalidReply)
@@ -1248,7 +1283,8 @@ final class FleetStore {
     let wasUnreadOnly = notificationsUnreadOnly
     let existingIDs = Set((notifications.value ?? []).map(\.id))
     invalidateNotificationReads()
-    invalidateUnreadReads()
+    unreadAuthority.invalidateAfterWrite()
+    lastUnreadRefresh = nil
     notificationsRefreshFailure = nil
     notificationsMoreFailure = nil
     let updatedByID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -1283,8 +1319,6 @@ final class FleetStore {
     } else {
       needsReload = true
     }
-    notificationsUnread = max(0, notificationsUnread - newlyRead)
-    unreadCountForBadge = notificationsUnread
     return needsReload
   }
 

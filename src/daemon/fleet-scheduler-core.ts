@@ -493,7 +493,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     if (!run) return null
     const lookup = lookupSchedule(run.scheduleId)
     if (!lookup) return null
-    if (!agentNotifyAllowed(lookup.schedule.notification.policy, run.status)) return null
+    if (!agentNotifyAllowed(lookup.schedule.notification.policy)) return null
     const channels = lookup.schedule.notification.channels
     if (channels.length === 0) return null
     const title =

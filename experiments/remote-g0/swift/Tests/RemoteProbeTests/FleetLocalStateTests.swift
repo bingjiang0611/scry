@@ -234,16 +234,125 @@ final class FleetLocalStateTests: XCTestCase {
                                    isRefreshing: false, isLoadingMore: false).canStartMore)
   }
 
-  func testReadGenerationRejectsOutOfOrderAndInvalidatedReplies() {
-    var generation = FleetReadGeneration()
-    let first = generation.begin()
-    let second = generation.begin()
-    XCTAssertFalse(generation.accepts(first))
-    XCTAssertTrue(generation.accepts(second))
-    generation.invalidate()
-    XCTAssertFalse(generation.accepts(second))
-    let third = generation.begin()
-    XCTAssertTrue(generation.accepts(third))
+  func testUnreadAuthorityLaterFailureDoesNotSuppressEarlierSuccess() {
+    var authority = FleetUnreadAuthority()
+    authority.activate(scopeID: "A")
+    let list = authority.begin(scopeID: "A")!
+    let badge = authority.begin(scopeID: "A")!
+
+    // The badge starts later and fails; a failed read never applies, so the
+    // earlier list success still becomes the authoritative snapshot.
+    XCTAssertTrue(authority.acceptsFailure(badge))
+    XCTAssertTrue(authority.apply(list, unread: 4))
+    XCTAssertEqual(authority.unread, 4)
+    XCTAssertTrue(authority.isConfirmed)
+
+    // A later successful read replaces the snapshot, and the older badge reply
+    // still cannot land afterwards.
+    let next = authority.begin(scopeID: "A")!
+    XCTAssertTrue(authority.apply(next, unread: 1))
+    XCTAssertEqual(authority.unread, 1)
+    XCTAssertFalse(authority.apply(badge, unread: 9))
+    XCTAssertEqual(authority.unread, 1)
+  }
+
+  func testUnreadAuthorityNewerSuccessReplacesOlderAndRejectsLateOlderReply() {
+    var ordered = FleetUnreadAuthority()
+    ordered.activate(scopeID: "A")
+    let olderList = ordered.begin(scopeID: "A")!
+    let newerBadge = ordered.begin(scopeID: "A")!
+
+    // Successes in request order replace each other.
+    XCTAssertTrue(ordered.apply(olderList, unread: 5))
+    XCTAssertTrue(ordered.apply(newerBadge, unread: 2))
+    XCTAssertEqual(ordered.unread, 2)
+    XCTAssertTrue(ordered.isConfirmed)
+
+    // A newer success arriving first cannot be overwritten by an older reply,
+    // and a stale failure from that older request is ignored too.
+    var outOfOrder = FleetUnreadAuthority()
+    outOfOrder.activate(scopeID: "A")
+    let older = outOfOrder.begin(scopeID: "A")!
+    let newer = outOfOrder.begin(scopeID: "A")!
+    XCTAssertTrue(outOfOrder.apply(newer, unread: 3))
+    XCTAssertFalse(outOfOrder.apply(older, unread: 7))
+    XCTAssertFalse(outOfOrder.acceptsFailure(older))
+    XCTAssertEqual(outOfOrder.unread, 3)
+    XCTAssertTrue(outOfOrder.isConfirmed)
+  }
+
+  func testUnreadAuthorityIsolatesScopeSwitchesAndStaleRequests() {
+    var authority = FleetUnreadAuthority()
+    authority.activate(scopeID: "A")
+    let oldA = authority.begin(scopeID: "A")!
+    XCTAssertTrue(authority.apply(oldA, unread: 6))
+
+    // Switching hosts drops the previous count and rejects its replies.
+    authority.activate(scopeID: "B")
+    XCTAssertEqual(authority.unread, 0)
+    XCTAssertFalse(authority.isConfirmed)
+    XCTAssertNil(authority.begin(scopeID: "A"))
+    XCTAssertNil(authority.begin(scopeID: nil))
+    let b = authority.begin(scopeID: "B")!
+
+    // Returning to A does not let a request from before the switch land.
+    authority.activate(scopeID: "A")
+    XCTAssertFalse(authority.apply(oldA, unread: 9))
+    XCTAssertFalse(authority.apply(b, unread: 8))
+    XCTAssertEqual(authority.unread, 0)
+    XCTAssertFalse(authority.isConfirmed)
+
+    authority.activate(scopeID: nil)
+    XCTAssertFalse(authority.isConfirmed)
+    XCTAssertNil(authority.begin(scopeID: nil))
+  }
+
+  func testUnreadAuthorityWriteInvalidatesPreWriteReadsAndKeepsOldValueUntilFreshQuery() {
+    var authority = FleetUnreadAuthority()
+    authority.activate(scopeID: "A")
+    let preWriteBadge = authority.begin(scopeID: "A")!
+    XCTAssertTrue(authority.apply(preWriteBadge, unread: 5))
+
+    let list = authority.begin(scopeID: "A")!
+    let more = authority.begin(scopeID: "A")!
+    authority.invalidateAfterWrite()
+
+    // A successful write keeps the last value visible but unconfirmed, and
+    // rejects every read that started before it.
+    XCTAssertEqual(authority.unread, 5)
+    XCTAssertFalse(authority.isConfirmed)
+    XCTAssertFalse(authority.apply(list, unread: 4))
+    XCTAssertFalse(authority.apply(more, unread: 4))
+    XCTAssertFalse(authority.acceptsFailure(more))
+    XCTAssertEqual(authority.unread, 5)
+
+    // Only a fresh host query confirms the post-write count.
+    let fresh = authority.begin(scopeID: "A")!
+    XCTAssertTrue(authority.apply(fresh, unread: 3))
+    XCTAssertEqual(authority.unread, 3)
+    XCTAssertTrue(authority.isConfirmed)
+  }
+
+  func testUnreadAuthorityKeepsPostWriteValueWhenFreshQueryFailsOrRepeatsHostCount() {
+    var authority = FleetUnreadAuthority()
+    authority.activate(scopeID: "A")
+
+    // The host already applied the write before answering a pre-write badge
+    // read; a repeated host snapshot after the write must not subtract again.
+    let preWriteBadge = authority.begin(scopeID: "A")!
+    XCTAssertTrue(authority.apply(preWriteBadge, unread: 3))
+    authority.invalidateAfterWrite()
+
+    let failedFresh = authority.begin(scopeID: "A")!
+    // The fresh query fails: its failure is reported but nothing is applied.
+    XCTAssertTrue(authority.acceptsFailure(failedFresh))
+    XCTAssertEqual(authority.unread, 3)
+    XCTAssertFalse(authority.isConfirmed)
+
+    let confirmedFresh = authority.begin(scopeID: "A")!
+    XCTAssertTrue(authority.apply(confirmedFresh, unread: 3))
+    XCTAssertEqual(authority.unread, 3)
+    XCTAssertTrue(authority.isConfirmed)
   }
 
   func testScheduleMutationPlanAvoidsDoubleDecrementAndReloadsUnknownRows() {

@@ -165,130 +165,142 @@ export function createFleetPush(deps: FleetPushServiceDependencies): FleetPushSe
     if (!loaded.enabled) {
       return { status: 'disabled', accepted: 0, failed: 0, rejected: 0, skipped: 0, reason: loaded.reason }
     }
-    const signal = options.signal
     const budgetMs = Math.max(1, Math.floor(deps.notifyBudgetMs ?? FLEET_PUSH_NOTIFY_BUDGET_MS))
     const deadline = Math.min(options.deadlineAt ?? Number.POSITIVE_INFINITY, Date.now() + budgetMs)
-    const stopRequested = (): boolean => signal?.aborted === true || Date.now() >= deadline
-    if (stopRequested()) {
-      log('fleet-push notify status=failed reason=aborted')
-      return abortedResult(0)
-    }
-    let bindings: FleetPushBinding[]
-    try { bindings = store.read() } catch {
-      log('fleet-push notify status=failed reason=store_unavailable')
-      return { status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped: 0, reason: 'store_unavailable' }
-    }
-    // Snapshot bindings to remove, keyed by certificate. Cleanup is a compare-and-swap:
-    // a binding re-registered while sends are in flight must survive the cleanup.
-    const removals = new Map<string, FleetPushBinding>()
-    let skipped = 0
-    const eligible: FleetPushBinding[] = []
-    for (const binding of bindings) {
-      if (!deps.authorizesDevice(binding.certificateSHA256)) {
-        removals.set(binding.certificateSHA256, binding)
-        skipped++
-        continue
+    // One shared stop for the whole call. Once the deadline timer or the caller
+    // abort fires, it stays stopped even if the timer fired a tick before
+    // Date.now reaches the deadline, so no worker can start another batch.
+    const stop = createNotifyStop(options.signal, deadline)
+    try {
+      if (stop.stopped()) {
+        log('fleet-push notify status=failed reason=aborted')
+        return abortedResult(0)
       }
-      if (!bindingMatchesConfig(binding, loaded.config)) {
-        skipped++
-        continue
+      let bindings: FleetPushBinding[]
+      try { bindings = store.read() } catch {
+        log('fleet-push notify status=failed reason=store_unavailable')
+        return { status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped: 0, reason: 'store_unavailable' }
       }
-      eligible.push(binding)
-    }
-    const removeBindings = (): void => {
-      if (removals.size === 0) return
-      try { store.removeUnchanged(removals.values()) } catch { log('fleet-push notify cleanup=store_failed') }
-    }
-    if (eligible.length === 0) {
-      removeBindings()
-      log(`fleet-push notify status=no_devices accepted=0 failed=0 rejected=0 skipped=${skipped}`)
-      return { status: 'no_devices', accepted: 0, failed: 0, rejected: 0, skipped }
-    }
-    if (stopRequested()) {
-      removeBindings()
-      log(`fleet-push notify status=failed reason=aborted skipped=${skipped}`)
-      return abortedResult(skipped)
-    }
-    let signer: FleetPushApnsSigner
-    const keyResult = await readSigningKeyWithinBudget(loaded.config, deps, signal, deadline)
-    if (keyResult.kind === 'aborted') {
-      removeBindings()
-      log(`fleet-push notify status=failed reason=aborted skipped=${skipped}`)
-      return abortedResult(skipped)
-    }
-    if (keyResult.kind === 'identity_unavailable') {
-      removeBindings()
-      log('fleet-push notify status=failed reason=identity_unavailable')
-      return { status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped, reason: 'identity_unavailable' }
-    }
-    try { signer = createSigner(loaded.config, keyResult.pem, deps) } catch {
-      removeBindings()
-      log('fleet-push notify status=failed reason=identity_unavailable')
-      return { status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped, reason: 'identity_unavailable' }
-    }
-    if (stopRequested()) {
-      removeBindings()
-      log(`fleet-push notify status=failed reason=aborted skipped=${skipped}`)
-      return abortedResult(skipped)
-    }
-    let accepted = 0
-    let failed = 0
-    let rejected = 0
-    await mapConcurrent(eligible, FLEET_PUSH_NOTIFY_CONCURRENCY, async (binding) => {
-      // No new send starts once the caller aborts or the shared budget expires.
-      if (stopRequested()) {
-        failed++
-        return
+      // Snapshot bindings to remove, keyed by certificate. Cleanup is a compare-and-swap:
+      // a binding re-registered while sends are in flight must survive the cleanup.
+      const removals = new Map<string, FleetPushBinding>()
+      let skipped = 0
+      const eligible: FleetPushBinding[] = []
+      for (const binding of bindings) {
+        if (!deps.authorizesDevice(binding.certificateSHA256)) {
+          removals.set(binding.certificateSHA256, binding)
+          skipped++
+          continue
+        }
+        if (!bindingMatchesConfig(binding, loaded.config)) {
+          skipped++
+          continue
+        }
+        eligible.push(binding)
       }
-      // Re-check the grant and the stored binding snapshot immediately before
-      // each send: a revoke or token/config replacement during keychain read or
-      // another in-flight batch must not send the old snapshot.
-      if (!deps.authorizesDevice(binding.certificateSHA256)) {
-        removals.set(binding.certificateSHA256, binding)
-        skipped++
-        return
+      const removeBindings = (): void => {
+        if (removals.size === 0) return
+        try { store.removeUnchanged(removals.values()) } catch { log('fleet-push notify cleanup=store_failed') }
       }
-      let current: boolean
-      try { current = store.isCurrent(binding) } catch {
-        failed++
-        return
+      if (eligible.length === 0) {
+        removeBindings()
+        log(`fleet-push notify status=no_devices accepted=0 failed=0 rejected=0 skipped=${skipped}`)
+        return { status: 'no_devices', accepted: 0, failed: 0, rejected: 0, skipped }
       }
-      if (!current) {
-        skipped++
-        return
+      if (stop.stopped()) {
+        removeBindings()
+        log(`fleet-push notify status=failed reason=aborted skipped=${skipped}`)
+        return abortedResult(skipped)
       }
-      if (stopRequested()) {
-        failed++
-        return
+      let signer: FleetPushApnsSigner
+      const keyResult = await readSigningKeyWithinBudget(loaded.config, deps, stop.signal)
+      if (keyResult.kind === 'aborted') {
+        removeBindings()
+        log(`fleet-push notify status=failed reason=aborted skipped=${skipped}`)
+        return abortedResult(skipped)
       }
-      const nowMs = now()
-      const request: FleetPushApnsRequest = buildFleetPushApnsRequest({
-        environment: loaded.config.environment,
-        bundleId: loaded.config.bundleId,
-        token: binding.token,
-        kind,
-        authorization: signer.authorization(nowMs),
-        nowMs
+      if (keyResult.kind === 'identity_unavailable') {
+        removeBindings()
+        log('fleet-push notify status=failed reason=identity_unavailable')
+        return { status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped, reason: 'identity_unavailable' }
+      }
+      try { signer = createSigner(loaded.config, keyResult.pem, deps) } catch {
+        removeBindings()
+        log('fleet-push notify status=failed reason=identity_unavailable')
+        return { status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped, reason: 'identity_unavailable' }
+      }
+      if (stop.stopped()) {
+        removeBindings()
+        log(`fleet-push notify status=failed reason=aborted skipped=${skipped}`)
+        return abortedResult(skipped)
+      }
+      let accepted = 0
+      let failed = 0
+      let rejected = 0
+      await mapConcurrent(eligible, FLEET_PUSH_NOTIFY_CONCURRENCY, async (binding) => {
+        // No new send starts once the caller aborts or the shared budget expires.
+        if (stop.stopped()) {
+          failed++
+          return
+        }
+        // Re-check the grant and the stored binding snapshot immediately before
+        // each send: a revoke or token/config replacement during keychain read or
+        // another in-flight batch must not send the old snapshot.
+        if (!deps.authorizesDevice(binding.certificateSHA256)) {
+          removals.set(binding.certificateSHA256, binding)
+          skipped++
+          return
+        }
+        let current: boolean
+        try { current = store.isCurrent(binding) } catch {
+          failed++
+          return
+        }
+        if (!current) {
+          skipped++
+          return
+        }
+        if (stop.stopped()) {
+          failed++
+          return
+        }
+        const nowMs = now()
+        const request: FleetPushApnsRequest = buildFleetPushApnsRequest({
+          environment: loaded.config.environment,
+          bundleId: loaded.config.bundleId,
+          token: binding.token,
+          kind,
+          authorization: signer.authorization(nowMs),
+          nowMs
+        })
+        // Signing is synchronous and can consume the remaining budget after
+        // the check above; never launch a send past the deadline.
+        if (stop.stopped()) {
+          failed++
+          return
+        }
+        const outcome = await sendFleetPushWithinBudget(transport, request, stop.signal)
+        if (outcome === 'accepted') {
+          // HTTP 200 means APNs accepted the request, not that the phone displayed it.
+          accepted++
+        } else if (outcome === 'rejected') {
+          rejected++
+          removals.set(binding.certificateSHA256, binding)
+        } else {
+          failed++
+        }
       })
-      const outcome = await sendFleetPushWithinBudget(transport, request, deadline, signal)
-      if (outcome === 'accepted') {
-        // HTTP 200 means APNs accepted the request, not that the phone displayed it.
-        accepted++
-      } else if (outcome === 'rejected') {
-        rejected++
-        removals.set(binding.certificateSHA256, binding)
-      } else {
-        failed++
-      }
-    })
-    removeBindings()
-    const statusValue: FleetPushNotifyResult['status'] = accepted > 0
-      ? (failed > 0 || rejected > 0 ? 'partial' : 'accepted')
-      : failed > 0 || rejected > 0
-        ? 'failed'
-        : skipped > 0 ? 'no_devices' : 'failed'
-    log(`fleet-push notify status=${statusValue} accepted=${accepted} failed=${failed} rejected=${rejected} skipped=${skipped}`)
-    return { status: statusValue, accepted, failed, rejected, skipped }
+      removeBindings()
+      const statusValue: FleetPushNotifyResult['status'] = accepted > 0
+        ? (failed > 0 || rejected > 0 ? 'partial' : 'accepted')
+        : failed > 0 || rejected > 0
+          ? 'failed'
+          : skipped > 0 ? 'no_devices' : 'failed'
+      log(`fleet-push notify status=${statusValue} accepted=${accepted} failed=${failed} rejected=${rejected} skipped=${skipped}`)
+      return { status: statusValue, accepted, failed, rejected, skipped }
+    } finally {
+      stop.dispose()
+    }
   }
 
   const remoteRoute = createFleetPushRemoteRoute({ registrationStatus, register, revoke })
@@ -329,17 +341,62 @@ async function mapConcurrent<T>(
   await Promise.all(runners)
 }
 
-// Race one send against the shared notify deadline and caller abort. The send
-// promise keeps a terminal handler attached, so a late rejection is consumed
-// instead of surfacing as an unhandled rejection; timed-out sends are not retried
-// and the abort signal lets the real HTTP/2 transport destroy its session.
+interface NotifyStop {
+  readonly signal: AbortSignal
+  // Aborts the shared signal when wall time has reached the deadline even if
+  // the timer has not fired yet.
+  stopped(): boolean
+  dispose(): void
+}
+
+// Owns the single deadline timer and caller-abort listener for one notify call.
+// Aborting the shared signal is the only stop state, so an early-firing timer
+// and a synchronous deadline check converge on the same terminal state.
+function createNotifyStop(upstream: AbortSignal | undefined, deadline: number): NotifyStop {
+  const controller = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const stopNow = (): void => {
+    if (controller.signal.aborted) return
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    controller.abort()
+  }
+  if (upstream?.aborted) {
+    stopNow()
+  } else {
+    upstream?.addEventListener('abort', stopNow, { once: true })
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) stopNow()
+    else timer = setTimeout(stopNow, remaining)
+  }
+  return {
+    signal: controller.signal,
+    stopped: () => {
+      if (!controller.signal.aborted && Date.now() >= deadline) stopNow()
+      return controller.signal.aborted
+    },
+    dispose: () => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      upstream?.removeEventListener('abort', stopNow)
+    }
+  }
+}
+
+// Race one send against the shared notify stop. The send promise keeps a
+// terminal handler attached, so a late rejection is consumed instead of
+// surfacing as an unhandled rejection; timed-out sends are not retried and the
+// abort signal lets the real HTTP/2 transport destroy its session.
 async function sendFleetPushWithinBudget(
   transport: FleetPushApnsTransport,
   request: FleetPushApnsRequest,
-  deadline: number,
-  signal: AbortSignal | undefined
+  signal: AbortSignal
 ): Promise<'accepted' | 'rejected' | 'failed'> {
-  if (signal?.aborted || Date.now() >= deadline) return 'failed'
+  if (signal.aborted) return 'failed'
   const sendController = new AbortController()
   let send: Promise<{ status: number; reason?: string }>
   try {
@@ -357,31 +414,22 @@ async function sendFleetPushWithinBudget(
     },
     (): 'failed' => 'failed'
   )
-  let timer: NodeJS.Timeout | undefined
-  let abortListener: (() => void) | undefined
+  let stopNow: (() => void) | undefined
   const stop = new Promise<'failed'>((resolve) => {
-    let stopped = false
-    const stopNow = (): void => {
-      if (stopped) return
-      stopped = true
-      if (timer !== undefined) clearTimeout(timer)
-      if (signal && abortListener) signal.removeEventListener('abort', abortListener)
+    stopNow = () => {
       sendController.abort()
       resolve('failed')
     }
-    abortListener = stopNow
-    if (signal?.aborted) {
+    if (signal.aborted) {
       stopNow()
       return
     }
-    signal?.addEventListener('abort', stopNow, { once: true })
-    timer = setTimeout(stopNow, Math.max(1, deadline - Date.now()))
+    signal.addEventListener('abort', stopNow, { once: true })
   })
   try {
     return await Promise.race([observed, stop])
   } finally {
-    if (timer !== undefined) clearTimeout(timer)
-    if (signal && abortListener) signal.removeEventListener('abort', abortListener)
+    if (stopNow) signal.removeEventListener('abort', stopNow)
   }
 }
 
@@ -395,32 +443,25 @@ type SigningKeyRead =
 async function readSigningKeyWithinBudget(
   config: FleetPushConfig,
   deps: FleetPushServiceDependencies,
-  signal: AbortSignal | undefined,
-  deadline: number
+  signal: AbortSignal
 ): Promise<SigningKeyRead> {
-  if (signal?.aborted || Date.now() >= deadline) return { kind: 'aborted' }
-  const controller = new AbortController()
-  const abort = (): void => controller.abort()
-  signal?.addEventListener('abort', abort, { once: true })
-  let timer: NodeJS.Timeout | undefined
-  const remaining = deadline - Date.now()
-  if (Number.isFinite(remaining)) timer = setTimeout(abort, Math.max(1, remaining))
+  if (signal.aborted) return { kind: 'aborted' }
+  let onAbort: (() => void) | undefined
   const stopped = new Promise<SigningKeyRead>((resolve) => {
-    if (controller.signal.aborted) { resolve({ kind: 'aborted' }); return }
-    controller.signal.addEventListener('abort', () => resolve({ kind: 'aborted' }), { once: true })
+    onAbort = () => resolve({ kind: 'aborted' })
+    signal.addEventListener('abort', onAbort, { once: true })
   })
   const read = readFleetPushSigningKey(config, {
     ...(deps.readKeychainSecret ? { readKeychainSecret: deps.readKeychainSecret } : {}),
-    signal: controller.signal
+    signal
   }).then(
     (pem): SigningKeyRead => ({ kind: 'ok', pem }),
     (): SigningKeyRead => ({ kind: 'identity_unavailable' })
   )
   try {
     const result = await Promise.race([read, stopped])
-    return controller.signal.aborted ? { kind: 'aborted' } : result
+    return signal.aborted ? { kind: 'aborted' } : result
   } finally {
-    signal?.removeEventListener('abort', abort)
-    if (timer !== undefined) clearTimeout(timer)
+    if (onAbort) signal.removeEventListener('abort', onAbort)
   }
 }

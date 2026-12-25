@@ -170,7 +170,7 @@ struct SidebarDrawer: View {
       fleetEntry(symbol: "calendar.badge.clock", title: FleetCopy.schedulesTitle, badge: nil,
                  identifier: "drawer-fleet-schedules") { model.route = .fleet }
       fleetEntry(symbol: Symbol.bell, title: FleetCopy.notificationsTitle,
-                 badge: fleet.unreadCountForBadge, identifier: "drawer-fleet-notifications") {
+                 badge: fleet.confirmedUnread, identifier: "drawer-fleet-notifications") {
         model.route = .notifications
       }
     }

@@ -1,7 +1,8 @@
-// Pure phone-side state for Fleet writes and session pagination. These rules
-// decide which host's pending write is active and whether older session pages
-// may survive a refresh; keeping them here makes the transitions testable
-// without SwiftUI, a network or a live host.
+// Pure phone-side state for Fleet writes, unread counts and session pagination.
+// These rules decide which host's pending write is active, which unread host
+// snapshot is authoritative and whether older session pages may survive a
+// refresh; keeping them here makes the transitions testable without SwiftUI, a
+// network or a live host.
 
 /// Tracks in-flight and unconfirmed Fleet writes per host scope. A write that
 /// timed out or lost its reply keeps the original request (including its
@@ -123,23 +124,78 @@ public struct FleetSessionPageAnchor: Equatable, Sendable {
   }
 }
 
-/// Monotonic generation for reads that must ignore out-of-order replies.
-public struct FleetReadGeneration: Equatable, Sendable {
-  private var value = 0
+/// Authoritative unread count for the active host scope. Each unread-bearing
+/// read gets a sequence when it starts; a successful reply replaces the count
+/// only when it belongs to the current scope and is newer than every success
+/// already applied. Failed or cancelled reads advance nothing, so a later
+/// failure or cancel cannot suppress an earlier read that still succeeds, and
+/// an older reply arriving late cannot overwrite a newer success. A successful
+/// write invalidates every read started before it while keeping the last
+/// confirmed value visible until a fresh host read succeeds.
+public struct FleetUnreadAuthority: Equatable, Sendable {
+  public struct Request: Equatable, Sendable {
+    let scopeID: String
+    let sequence: Int
+  }
+
+  private var scopeID: String?
+  private var nextSequence = 0
+  private var appliedSequence = 0
+  public private(set) var unread = 0
+  /// Whether `unread` comes from a host snapshot accepted since the last scope
+  /// switch or successful write. A false value is a retained old count, so
+  /// callers must not present it as an exact remaining count.
+  public private(set) var isConfirmed = false
 
   public init() {}
 
-  public mutating func begin() -> Int {
-    value += 1
-    return value
+  /// Switches the visible host scope, dropping the previous count and rejecting
+  /// every read started before the switch, even if the user later returns to
+  /// the same scope.
+  public mutating func activate(scopeID: String?) {
+    guard scopeID != self.scopeID else { return }
+    self.scopeID = scopeID
+    unread = 0
+    isConfirmed = false
+    appliedSequence = nextSequence
   }
 
-  public mutating func invalidate() {
-    value += 1
+  /// Starts a read for the active scope. Reads for another scope or an unpair
+  /// state get no request.
+  public mutating func begin(scopeID: String?) -> Request? {
+    guard let scopeID, scopeID == self.scopeID else { return nil }
+    nextSequence += 1
+    return Request(scopeID: scopeID, sequence: nextSequence)
   }
 
-  public func accepts(_ token: Int) -> Bool {
-    token == value
+  /// Applies a successful host snapshot only when its request belongs to the
+  /// current scope and is newer than every success already applied. Returns
+  /// whether the snapshot was applied.
+  @discardableResult
+  public mutating func apply(_ request: Request, unread: Int) -> Bool {
+    guard request.scopeID == scopeID,
+          request.sequence > appliedSequence,
+          request.sequence <= nextSequence else { return false }
+    appliedSequence = request.sequence
+    self.unread = max(0, unread)
+    isConfirmed = true
+    return true
+  }
+
+  /// Whether a failed read may still change state for its scope. Failures never
+  /// advance the applied snapshot, and a failure superseded by a newer success
+  /// or a write boundary is ignored.
+  public func acceptsFailure(_ request: Request) -> Bool {
+    request.scopeID == scopeID
+      && request.sequence > appliedSequence
+      && request.sequence == nextSequence
+  }
+
+  /// A successful write invalidates every read started before it. The last
+  /// value stays visible but unconfirmed until a fresh host read succeeds.
+  public mutating func invalidateAfterWrite() {
+    appliedSequence = nextSequence
+    isConfirmed = false
   }
 }
 

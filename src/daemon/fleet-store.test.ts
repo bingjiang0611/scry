@@ -369,6 +369,94 @@ describe('fleet store plans', () => {
     handle.close()
   })
 
+  it('adjusts nextRunAt on direct state changes and preserves an active due point', () => {
+    const path = tempDbFile()
+    clock = 10_000
+    const handle = storeAt(path)
+    handle.store.createSchedule({
+      draft: draft(),
+      origin: originA,
+      id: 'sched-state',
+      scheduleNextRun: true
+    })
+    expect(handle.store.getSchedule('sched-state')).toMatchObject({ state: 'active', nextRunAt: 61_000 })
+
+    clock = 61_500
+    const stillActive = handle.store.setScheduleState({
+      scheduleId: 'sched-state',
+      state: 'active',
+      expectedRevision: 1,
+      origin: originB,
+      clientRequestId: 'state-active'
+    })
+    expect(stillActive).toMatchObject({
+      replayed: false,
+      schedule: { state: 'active', revision: 2, nextRunAt: 61_000 }
+    })
+
+    clock = 70_000
+    const paused = handle.store.setScheduleState({
+      scheduleId: 'sched-state',
+      state: 'paused',
+      expectedRevision: 2,
+      origin: originA
+    })
+    expect(paused.schedule).toMatchObject({ state: 'paused', revision: 3, nextRunAt: null })
+
+    clock = 200_000
+    const resumed = handle.store.setScheduleState({
+      scheduleId: 'sched-state',
+      state: 'active',
+      expectedRevision: 3,
+      origin: originA
+    })
+    expect(resumed.schedule).toMatchObject({ state: 'active', revision: 4, nextRunAt: 241_000 })
+
+    const replay = handle.store.setScheduleState({
+      scheduleId: 'sched-state',
+      state: 'active',
+      expectedRevision: 1,
+      origin: originB,
+      clientRequestId: 'state-active'
+    })
+    expect(replay).toEqual({ ...stillActive, replayed: true })
+
+    const stateAudit = handle.store.listAudit({ entityId: 'sched-state' }).filter((entry) => entry.action === 'schedule.state')
+    expect(stateAudit).toHaveLength(3)
+    expect(stateAudit.map((entry) => entry.detail)).toEqual([
+      { state: 'active', revision: 2, nextRunAt: 61_000 },
+      { state: 'paused', revision: 3, nextRunAt: null },
+      { state: 'active', revision: 4, nextRunAt: 241_000 }
+    ])
+    handle.close()
+  })
+
+  it('completes a paused once plan on resume when its occurrence is past', () => {
+    const path = tempDbFile()
+    clock = 10_000
+    const handle = storeAt(path)
+    const at = 20_000
+    handle.store.createSchedule({
+      draft: { ...draft('Once'), trigger: { kind: 'once', at } },
+      origin: originA,
+      id: 'sched-once-state',
+      scheduleNextRun: true
+    })
+    handle.store.setScheduleState({ scheduleId: 'sched-once-state', state: 'paused', expectedRevision: 1, origin: originA })
+    clock = at + 1_000
+    const resumed = handle.store.setScheduleState({
+      scheduleId: 'sched-once-state',
+      state: 'active',
+      expectedRevision: 2,
+      origin: originA
+    })
+    expect(resumed.schedule).toMatchObject({ state: 'completed', revision: 3, nextRunAt: null })
+    expect(() =>
+      handle.store.setScheduleState({ scheduleId: 'sched-once-state', state: 'active', expectedRevision: 3, origin: originA })
+    ).toThrowError(expect.objectContaining({ code: 'schedule_completed' }))
+    handle.close()
+  })
+
   it('replays a legacy explicit-voter receipt after the group voter snapshot changes', () => {
     const path = tempDbFile()
     clock = 10_000

@@ -1,5 +1,5 @@
 import 'reflect-metadata'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -692,6 +692,110 @@ describe('fleet push APNs acceptance', () => {
     expect(result).toEqual({ status: 'failed', accepted: 0, failed: 6, rejected: 0, skipped: 0 })
     expect(timedOut).toHaveLength(FLEET_PUSH_NOTIFY_CONCURRENCY)
     expect(timedOutSignals.every((signal) => signal.aborted)).toBe(true)
+  })
+
+  it('does not start another batch when the deadline timer fires before Date.now reaches the deadline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const dateNow = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    try {
+      writeConfig()
+      const peers = Array.from({ length: 6 }, (_, index) => index.toString(16).padStart(2, '0').repeat(32))
+      const tokens = Array.from({ length: 6 }, (_, index) => (index + 1).toString(16).padStart(2, '0').repeat(32))
+      const timedOut: FleetPushApnsRequest[] = []
+      const timedOutSignals: AbortSignal[] = []
+      const hanging = service({
+        notifyBudgetMs: 30,
+        transport: {
+          send(request, options) {
+            timedOut.push(request)
+            if (options?.signal) timedOutSignals.push(options.signal)
+            return new Promise<FleetPushApnsResponse>(() => { /* never settles */ })
+          }
+        }
+      })
+      peers.forEach((peer, index) => hanging.register(peer, { token: tokens[index] }))
+      const pending = hanging.notify('attention')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(timedOut).toHaveLength(FLEET_PUSH_NOTIFY_CONCURRENCY)
+      // A coarse OS timer can fire a tick before the wall clock reaches the deadline.
+      dateNow.mockReturnValue(1_000_029)
+      await vi.advanceTimersByTimeAsync(31)
+      await expect(pending).resolves.toEqual({ status: 'failed', accepted: 0, failed: 6, rejected: 0, skipped: 0 })
+      expect(timedOut).toHaveLength(FLEET_PUSH_NOTIFY_CONCURRENCY)
+      expect(timedOutSignals.every((signal) => signal.aborted)).toBe(true)
+    } finally {
+      dateNow.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not start another batch when the clock crosses the deadline before the timer runs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const dateNow = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    try {
+      writeConfig()
+      const peers = Array.from({ length: 6 }, (_, index) => index.toString(16).padStart(2, '0').repeat(32))
+      const tokens = Array.from({ length: 6 }, (_, index) => (index + 1).toString(16).padStart(2, '0').repeat(32))
+      const sent: FleetPushApnsRequest[] = []
+      const resolvers: Array<() => void> = []
+      const push = service({
+        notifyBudgetMs: 30,
+        transport: {
+          send(request) {
+            sent.push(request)
+            if (sent.length > FLEET_PUSH_NOTIFY_CONCURRENCY) return Promise.resolve({ status: 200 })
+            return new Promise<FleetPushApnsResponse>((resolve) => {
+              resolvers.push(() => resolve({ status: 200 }))
+            })
+          }
+        }
+      })
+      peers.forEach((peer, index) => push.register(peer, { token: tokens[index] }))
+      const pending = push.notify('attention')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sent).toHaveLength(FLEET_PUSH_NOTIFY_CONCURRENCY)
+      // Wall time reaches the deadline while the deadline timer is still queued.
+      dateNow.mockReturnValue(1_000_030)
+      for (const resolve of resolvers) resolve()
+      await expect(pending).resolves.toEqual({ status: 'partial', accepted: 4, failed: 2, rejected: 0, skipped: 0 })
+      expect(sent).toHaveLength(FLEET_PUSH_NOTIFY_CONCURRENCY)
+    } finally {
+      dateNow.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('checks the deadline after signing before starting a send', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const dateNow = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    let signing = false
+    try {
+      writeConfig()
+      const sent: FleetPushApnsRequest[] = []
+      const push = service({
+        notifyBudgetMs: 30,
+        now: () => {
+          if (signing) {
+            dateNow.mockReturnValue(1_000_030)
+            return 1_000_030
+          }
+          return 1_000_000
+        },
+        transport: {
+          async send(request) {
+            sent.push(request)
+            return { status: 200 }
+          }
+        }
+      })
+      push.register(PEER_A, { token: TOKEN_A })
+      signing = true
+      await expect(push.notify('attention')).resolves.toEqual({ status: 'failed', accepted: 0, failed: 1, rejected: 0, skipped: 0 })
+      expect(sent).toEqual([])
+    } finally {
+      dateNow.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it('destroys a stalled HTTP/2 session on timeout or caller abort instead of leaving it open', async () => {

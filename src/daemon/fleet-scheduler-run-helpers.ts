@@ -61,10 +61,8 @@ export function shouldAutoNotify(
   return false
 }
 
-export function agentNotifyAllowed(policy: FleetNotificationPolicy, status: ScheduleRunStatus): boolean {
-  if (policy === 'never') return false
-  if (policy === 'failure') return status === 'failed' || status === 'unknown'
-  return true
+export function agentNotifyAllowed(policy: FleetNotificationPolicy): boolean {
+  return policy === 'agent'
 }
 
 export function notificationSeverity(status: ScheduleRunStatus): FleetNotificationSeverity {

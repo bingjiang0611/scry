@@ -88,8 +88,8 @@ struct FleetSchedulesView: View {
       ZStack(alignment: .topTrailing) {
         Image(systemName: Symbol.bell).font(.system(size: 19))
           .foregroundStyle(Palette.fg)
-        if store.unreadCountForBadge > 0 {
-          Text(FleetCopy.unreadCount(store.unreadCountForBadge))
+        if let unread = store.confirmedUnread, unread > 0 {
+          Text(FleetCopy.unreadCount(unread))
             .font(.system(size: 9, weight: .bold))
             .foregroundStyle(Palette.onAccent)
             .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
@@ -100,10 +100,13 @@ struct FleetSchedulesView: View {
       .frame(width: 44, height: 44).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(store.unreadCountForBadge > 0
-      ? "\(FleetCopy.notificationsTitle)，\(FleetCopy.unreadSummary(store.unreadCountForBadge))"
-      : FleetCopy.notificationsTitle)
+    .accessibilityLabel(bellAccessibilityLabel)
     .accessibilityIdentifier("fleet-open-notifications")
+  }
+
+  private var bellAccessibilityLabel: String {
+    guard let unread = store.confirmedUnread, unread > 0 else { return FleetCopy.notificationsTitle }
+    return "\(FleetCopy.notificationsTitle)，\(FleetCopy.unreadSummary(unread))"
   }
 
   private var filterControl: some View {
