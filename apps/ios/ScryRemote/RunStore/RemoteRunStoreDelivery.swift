@@ -359,7 +359,7 @@ extension RemoteRunStore {
         sentAttachments = []
       }
     }
-    if wasFocused || !hasUncertainSubmission {
+    if wasFocused {
       submitError = nil
     }
     if pending.routing.queueBehindRunId != nil, queuedSendNoticeIdentity == pending.identity {

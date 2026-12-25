@@ -191,7 +191,9 @@ extension RemoteRunStore {
         self.applyReconciledIntentStatus(intentId: pending.intentId, receipt: receipt, client: client)
       } catch {
         guard !Task.isCancelled, self.dataGeneration == requestGeneration else { return }
-        self.submitError = Self.uncertainRecoveryNotice
+        if self.pendingSubmission?.intentId == id {
+          self.submitError = Self.uncertainRecoveryNotice
+        }
       }
     }
   }
@@ -214,7 +216,9 @@ extension RemoteRunStore {
       deliveryFinished(pending, result: .accepted(receipt), client: client)
     } else {
       reconciledUnrecordedIntents.insert(intentId)
-      submitError = Self.uncertainRecoveryNotice
+      if pendingSubmission?.intentId == intentId {
+        submitError = Self.uncertainRecoveryNotice
+      }
     }
   }
 

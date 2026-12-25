@@ -402,6 +402,39 @@ extension RemoteRunStore {
       backgroundStore.outbox.map(\.intentId) == [focusedPending.intentId] &&
       backgroundStore.pendingSubmission?.intentId == focusedPending.intentId &&
       backgroundStore.submitError == Self.uncertainRecoveryNotice))
+    // Background verification (nil or failure) and discard must not overwrite
+    // or clear an unrelated error owned by the focused run.
+    let focusedErrorDirectory = directory.appendingPathComponent("background-preserves-focused-error")
+    try FileManager.default.createDirectory(at: focusedErrorDirectory, withIntermediateDirectories: true)
+    let focusedErrorStore = RemoteRunStore(connections: connections, stateDirectory: focusedErrorDirectory)
+    let focusedObservedPending = PendingSubmission(intentId: "focused-observed", routing: routing,
+                                                   identity: identity, uncertainty: "delivery_attempted", attempted: true)
+    let failingCheckPending = PendingSubmission(intentId: "background-failing-check", routing: attachmentRouting,
+                                                identity: identity, uncertainty: "delivery_attempted", attempted: true)
+    focusedErrorStore.outbox = [focusedObservedPending, attachmentPending, failingCheckPending]
+    guard focusedErrorStore.persistOutbox([focusedObservedPending, attachmentPending, failingCheckPending]) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    let focusedObservationError = "观察失败：中继已关闭"
+    focusedErrorStore.pendingSubmission = focusedObservedPending
+    focusedErrorStore.submitError = focusedObservationError
+    await markReconciledUnrecorded(focusedErrorStore, intentId: attachmentPending.intentId)
+    let errorAfterNilReconcile = focusedErrorStore.submitError
+    focusedErrorStore.intentStatusFixture = { _ in throw CocoaError(.fileReadUnknown) }
+    focusedErrorStore.reconcileUncertain(intentId: failingCheckPending.intentId)
+    await focusedErrorStore.deliveryTasks[failingCheckPending.intentId]?.value
+    let errorAfterFailedReconcile = focusedErrorStore.submitError
+    let focusedBackgroundAllowed = focusedErrorStore.canDiscardUncertainSend(intentId: attachmentPending.intentId)
+    let focusedBackgroundDiscard = focusedErrorStore.discardUncertainSend(intentId: attachmentPending.intentId)
+    checks.append(("uncertain.backgroundReconcileAndDiscardPreserveFocusedError",
+      errorAfterNilReconcile == focusedObservationError &&
+      errorAfterFailedReconcile == focusedObservationError &&
+      focusedBackgroundAllowed &&
+      focusedBackgroundDiscard?.prompt == attachmentRouting.prompt &&
+      focusedBackgroundDiscard?.attachments == [attachment] &&
+      focusedErrorStore.outbox.map(\.intentId) == [focusedObservedPending.intentId, failingCheckPending.intentId] &&
+      focusedErrorStore.pendingSubmission?.intentId == focusedObservedPending.intentId &&
+      focusedErrorStore.submitError == focusedObservationError))
     // deliveryFinished updates the outbox copy's uncertainty but leaves the
     // pendingSubmission copy stale. Background discard must still preserve the
     // focused notice by checking outbox-backed hasUncertainSubmission.
