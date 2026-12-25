@@ -37,6 +37,12 @@ import {
 import type { FleetTransport } from './fleet-router'
 import { sessionAuthorityFrom } from './mcp/session-messaging-wiring'
 import { workspaceKeyForCwd } from './workspace-key'
+import {
+  createFleetPushDeliveryQueue,
+  emptyFleetPushDeliverySnapshot,
+  type FleetPushDeliverySnapshot
+} from './fleet-push-delivery'
+import type { FleetPushNotifyOptions } from './fleet-push-types'
 
 const MAX_MACHINE_ID = 128
 const WORKSPACE_GIT_DEADLINE_MS = 250
@@ -110,7 +116,7 @@ export interface FleetHostTransport extends FleetTransport {
 }
 
 export interface FleetHostPush {
-  notify(kind: 'attention' | 'run_completed' | 'run_failed'): Promise<unknown> | unknown
+  notify(kind: 'attention' | 'run_completed' | 'run_failed', options?: FleetPushNotifyOptions): Promise<unknown> | unknown
 }
 
 export interface FleetHostAdapterInput {
@@ -157,6 +163,8 @@ export interface FleetHostAdapter {
   readonly db: Database.Database
   readonly localProbes: FleetLocalMachineProbes
   readonly stateDirectory: string
+  /** Observable counters for background iPhone notification delivery. */
+  pushDeliveryStatus(): FleetPushDeliverySnapshot
   start(): Promise<void>
   stop(): Promise<void>
   dispose(): Promise<void>
@@ -571,6 +579,17 @@ export function createFleetHostAdapter(input: FleetHostAdapterInput): FleetHostA
     }
     const localProbes = createFleetLocalProbes(probeOptions)
     const execution = buildExecutionDeps(input)
+    const reportPushError = input.onError ?? ((error: unknown, context: string) => {
+      const message = error instanceof Error ? error.message : String(error)
+      console.warn(`[fleet-push:${localId}] ${context}: ${message.slice(0, 120)}`)
+    })
+    const fleetPush = input.fleetPush
+    const pushDelivery = fleetPush
+      ? createFleetPushDeliveryQueue({
+          notify: (kind, context) => fleetPush.notify(kind, context),
+          onError: reportPushError
+        })
+      : undefined
     const callers: FleetRuntimeCallers = {
       desktop: async ({ localId: requestedLocalId }) => {
         if (requestedLocalId !== localId) return null
@@ -592,8 +611,11 @@ export function createFleetHostAdapter(input: FleetHostAdapterInput): FleetHostA
       trustPeer: (peerId) => stablePeerIdentity(transport, peerId),
       deliverNotification: async (notification: FleetNotification) => {
         input.publishHint?.({ kind: 'fleetNotification', notification })
-        if (input.fleetPush && notification.channels.includes('iphone')) {
-          await input.fleetPush.notify(fleetPushKindForNotification(notification))
+        if (pushDelivery && notification.channels.includes('iphone')) {
+          // Hand the push to the bounded background queue: the scheduler awaits
+          // deliverNotification inside its serial section, so a slow APNs
+          // transport must not block tick, stop or run transitions.
+          pushDelivery.enqueue(fleetPushKindForNotification(notification))
         }
       },
       ...(input.onError !== undefined ? { onError: input.onError } : {})
@@ -603,6 +625,7 @@ export function createFleetHostAdapter(input: FleetHostAdapterInput): FleetHostA
     const dispose = async (): Promise<void> => {
       if (closed) return
       closed = true
+      pushDelivery?.close()
       try {
         await runtime.stop()
       } finally {
@@ -615,6 +638,7 @@ export function createFleetHostAdapter(input: FleetHostAdapterInput): FleetHostA
       db: opened.db,
       localProbes,
       stateDirectory,
+      pushDeliveryStatus: () => pushDelivery?.status() ?? emptyFleetPushDeliverySnapshot(),
       start: () => runtime.start(),
       stop: dispose,
       dispose

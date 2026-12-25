@@ -82,6 +82,10 @@ export interface FleetSessionTarget {
   machineId: string | null
   cwd: string | null
   workspaceKey?: string
+  /** Schedule the owning run belongs to; absent for ordinary sessions. */
+  scheduleId?: string | null
+  /** Run row id bound to this scheduled session; absent for ordinary sessions. */
+  runId?: string | null
 }
 
 export interface FleetScheduleTarget {
@@ -611,6 +615,8 @@ export interface FleetResultFilterContext {
   lookupSession?: (sessionKey: string) => Promise<FleetSessionTarget | null> | FleetSessionTarget | null
   lookupSchedule?: (scheduleId: string) => Promise<FleetScheduleTarget | null> | FleetScheduleTarget | null
   pairedMachines?: ReadonlySet<string>
+  /** Local machine id, so remote session proofs can tell the local host apart. */
+  localId?: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -629,7 +635,26 @@ function scheduleVisible(refs: readonly FleetWorkspaceRef[], workspace: FleetCal
 
 export interface FleetNotificationTarget {
   scheduleId: string | null
+  runId: string | null
   sessionKey: string | null
+}
+
+/**
+ * A schedule notification may name a session that executed on a paired remote machine, where
+ * this host cannot observe the session cwd. Allow it only when the session lookup proves the
+ * same schedule and run binding on a paired non-local machine. The notification's visible
+ * scheduleId never widens an unrelated session.
+ */
+function remoteScheduleSessionVisible(
+  session: FleetSessionTarget,
+  target: FleetNotificationTarget,
+  context: FleetResultFilterContext
+): boolean {
+  if (target.scheduleId === null || target.runId === null) return false
+  if (session.scheduleId !== target.scheduleId || session.runId !== target.runId) return false
+  if (context.localId === undefined) return false
+  if (session.machineId === null || session.machineId === context.localId) return false
+  return context.pairedMachines?.has(session.machineId) === true
 }
 
 /** True only when every target a notification names resolves inside the caller workspace. */
@@ -646,7 +671,9 @@ export async function fleetNotificationTargetVisible(
   if (target.sessionKey !== null) {
     if (!context.lookupSession) return false
     const session = await context.lookupSession(target.sessionKey)
-    if (!sessionTargetVisible(session, workspace)) return false
+    const visible = sessionTargetVisible(session, workspace) ||
+      (session !== null && remoteScheduleSessionVisible(session, target, context))
+    if (!visible) return false
   }
   return target.scheduleId !== null || target.sessionKey !== null
 }
@@ -747,6 +774,7 @@ export async function fleetNotificationVisible(
   return await fleetNotificationTargetVisible(
     {
       scheduleId: typeof notification.scheduleId === 'string' ? notification.scheduleId : null,
+      runId: typeof notification.runId === 'string' ? notification.runId : null,
       sessionKey: typeof notification.sessionKey === 'string' ? notification.sessionKey : null
     },
     workspace,

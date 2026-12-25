@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
@@ -26,6 +26,7 @@ import {
 } from './fleet-host-adapter'
 import type { FleetRuntime, FleetRuntimeOptions } from './fleet-runtime'
 import { workspaceKeyForCwd } from './workspace-key'
+import { createFleetPushDeliveryQueue } from './fleet-push-delivery'
 
 const NOW = 1_710_000_000_000
 const LOCAL_ID = 'mac-local'
@@ -36,6 +37,10 @@ const EXPIRED_CERT = 'c'.repeat(64)
 const REVOKED_CERT = 'd'.repeat(64)
 
 const prepared: PreparedHost[] = []
+
+async function flush(): Promise<void> {
+  for (let index = 0; index < 6; index++) await Promise.resolve()
+}
 
 afterEach(async () => {
   for (const host of prepared.splice(0).reverse()) {
@@ -111,7 +116,7 @@ class FakeTransport implements FleetHostTransport {
 
 interface HostOptions {
   publishHint?: (hint: { kind: 'fleetNotification'; notification: FleetNotification }) => void
-  fleetPush?: { notify(kind: 'attention' | 'run_completed' | 'run_failed'): Promise<unknown> | unknown }
+  fleetPush?: NonNullable<FleetHostAdapterInput['fleetPush']>
   createRuntime?: (options: FleetRuntimeOptions) => FleetRuntime
   localId?: string
   localPeerCertificate?: () => string | undefined
@@ -614,16 +619,20 @@ describe('fleet host adapter', () => {
     const failed = notification({ id: 'n-failure', severity: 'failure', channels: ['desktop', 'iphone'] })
     await deliver!(failed)
     expect(host.hints).toEqual([{ kind: 'fleetNotification', notification: failed }])
+    await flush()
     expect(host.pushes).toEqual(['run_failed'])
 
     await deliver!(notification({ id: 'n-complete', severity: 'success', channels: ['iphone'] }))
+    await flush()
     expect(host.pushes).toEqual(['run_failed', 'run_completed'])
 
     await deliver!(notification({ id: 'n-agent', kind: 'agent', severity: 'info', channels: ['iphone'] }))
+    await flush()
     expect(host.pushes).toEqual(['run_failed', 'run_completed', 'attention'])
 
     const desktopOnly = notification({ id: 'n-desktop', kind: 'system', severity: 'warning', channels: ['desktop'] })
     await deliver!(desktopOnly)
+    await flush()
     // Hints still reach the desktop stream for the notification center; push is channel-gated.
     expect(host.hints).toHaveLength(4)
     expect(host.pushes).toHaveLength(3)
@@ -631,6 +640,161 @@ describe('fleet host adapter', () => {
     expect(fleetPushKindForNotification(notification({ kind: 'system', severity: 'info' }))).toBe('attention')
     expect(fleetPushKindForNotification(notification({ kind: 'schedule_run', severity: 'failure' }))).toBe('run_failed')
     expect(fleetPushKindForNotification(notification({ kind: 'schedule_run', severity: 'success' }))).toBe('run_completed')
+  })
+
+  it('publishes hints immediately and delivers iPhone pushes in the background with observable status', async () => {
+    let release: (() => void) | undefined
+    const pushes: string[] = []
+    const host = prepareHost({
+      fleetPush: {
+        notify: (kind) => {
+          pushes.push(kind)
+          return new Promise((resolve) => {
+            release = () => resolve({ status: 'accepted', accepted: 1, failed: 0, rejected: 0, skipped: 0 })
+          })
+        }
+      }
+    })
+    const adapter = adapterFor(host)
+    const note = notification({ id: 'n-slow', channels: ['desktop', 'iphone'], severity: 'failure' })
+    await adapter.deps.deliverNotification!(note)
+    expect(host.hints).toEqual([{ kind: 'fleetNotification', notification: note }])
+    expect(adapter.pushDeliveryStatus()).toMatchObject({ queued: 0, inFlight: 1, completed: 0 })
+    await flush()
+    expect(pushes).toEqual(['run_failed'])
+    release?.()
+    await flush()
+    expect(adapter.pushDeliveryStatus()).toMatchObject({ queued: 0, inFlight: 0, completed: 1 })
+  })
+
+  it('reports background push failures through onError without unhandled rejection', async () => {
+    const token = 'ab'.repeat(32)
+    const errors: Array<{ error: unknown; context: string }> = []
+    const host = prepareHost({
+      fleetPush: { notify: async () => { throw new Error(`leaked ${token}`) } },
+      onError: (error, context) => { errors.push({ error, context }) }
+    })
+    const adapter = adapterFor(host)
+    await expect(adapter.deps.deliverNotification!(notification({ channels: ['iphone'] }))).resolves.toBeUndefined()
+    await flush()
+    expect(adapter.pushDeliveryStatus()).toMatchObject({ completed: 0, failed: 1, inFlight: 0 })
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.context).toBe('fleetPush.delivery')
+    expect((errors[0]?.error as Error).message).toBe('fleet_push_delivery_failed')
+    expect(JSON.stringify(errors)).not.toContain(token)
+
+    const resultErrors: Array<{ error: unknown; context: string }> = []
+    const failedResult = prepareHost({
+      fleetPush: {
+        notify: () => ({ status: 'failed', accepted: 0, failed: 1, rejected: 0, skipped: 0 })
+      },
+      onError: (error, context) => { resultErrors.push({ error, context }) }
+    })
+    const failedAdapter = adapterFor(failedResult)
+    await failedAdapter.deps.deliverNotification!(notification({ channels: ['iphone'] }))
+    await flush()
+    expect(failedAdapter.pushDeliveryStatus()).toMatchObject({ completed: 0, failed: 1 })
+    expect(resultErrors).toHaveLength(1)
+    expect(resultErrors[0]?.context).toBe('fleetPush.delivery')
+    expect((resultErrors[0]?.error as Error).message).toBe('fleet_push_delivery_failed')
+  })
+
+  it('logs only controlled error codes when a background push fails without onError', async () => {
+    const token = 'cd'.repeat(32)
+    const warnings: string[] = []
+    const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(' '))
+    })
+    try {
+      const host = prepareHost({
+        fleetPush: { notify: async () => { throw new Error(`leaked ${token}`) } }
+      })
+      const adapter = adapterFor(host)
+      await adapter.deps.deliverNotification!(notification({ channels: ['iphone'] }))
+      await flush()
+    } finally {
+      spy.mockRestore()
+    }
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('fleet_push_delivery_failed')
+    expect(warnings.join('\n')).not.toContain(token)
+  })
+
+  it('bounds background delivery concurrency, queue depth, and total time', async () => {
+    const calls: string[] = []
+    const contexts: Array<{ signal: AbortSignal; deadlineAt: number }> = []
+    const errors: Array<{ error: unknown; context: string }> = []
+    const queue = createFleetPushDeliveryQueue({
+      notify: (kind, context) => {
+        calls.push(kind)
+        contexts.push(context)
+        return new Promise(() => { /* never settles */ })
+      },
+      onError: (error, context) => { errors.push({ error, context }) },
+      maxConcurrent: 2,
+      maxPending: 2,
+      timeoutMs: 40
+    })
+    expect(queue.enqueue('attention')).toBe(true)
+    expect(queue.enqueue('run_completed')).toBe(true)
+    expect(queue.enqueue('run_failed')).toBe(true)
+    expect(queue.enqueue('attention')).toBe(true)
+    expect(queue.enqueue('run_failed')).toBe(false)
+    expect(queue.status()).toMatchObject({ queued: 2, inFlight: 2, dropped: 1 })
+    await flush()
+    expect(calls).toEqual(['attention', 'run_completed'])
+    expect(contexts).toHaveLength(2)
+    expect(contexts.every((context) => Number.isFinite(context.deadlineAt))).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(queue.status()).toMatchObject({ queued: 0, inFlight: 0, failed: 4, timedOut: 4, dropped: 1 })
+    expect(contexts.every((context) => context.signal.aborted)).toBe(true)
+    expect(errors.filter((entry) => entry.context === 'fleetPush.delivery')).toHaveLength(4)
+    expect(errors.some((entry) => entry.context === 'fleetPush.dropped')).toBe(true)
+    expect(calls).toEqual(['attention', 'run_completed'])
+    queue.close()
+  })
+
+  it('does not invoke notify when the queue closes before the start microtask', async () => {
+    const calls: string[] = []
+    const queue = createFleetPushDeliveryQueue({
+      notify: (kind) => {
+        calls.push(kind)
+        return new Promise(() => { /* never settles */ })
+      },
+      onError: () => undefined,
+      timeoutMs: 10_000
+    })
+    expect(queue.enqueue('attention')).toBe(true)
+    queue.close()
+    await flush()
+    expect(calls).toEqual([])
+    expect(queue.status()).toMatchObject({ queued: 0, inFlight: 0, failed: 1 })
+  })
+
+  it('does not let a slow push block adapter stop and closes background work', async () => {
+    const errors: Array<{ error: unknown; context: string }> = []
+    let pushSignal: AbortSignal | undefined
+    const host = prepareHost({
+      fleetPush: {
+        notify: (_kind, options) => {
+          pushSignal = options?.signal
+          return new Promise(() => { /* never settles */ })
+        }
+      },
+      onError: (error, context) => { errors.push({ error, context }) }
+    })
+    const adapter = adapterFor(host)
+    await adapter.deps.deliverNotification!(notification({ channels: ['iphone'] }))
+    await flush()
+    expect(adapter.pushDeliveryStatus()).toMatchObject({ inFlight: 1 })
+    expect(pushSignal?.aborted).toBe(false)
+    const started = Date.now()
+    await adapter.dispose()
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(adapter.pushDeliveryStatus()).toMatchObject({ inFlight: 0, queued: 0, failed: 1 })
+    expect(pushSignal?.aborted).toBe(true)
+    expect(errors[0]?.context).toBe('fleetPush.delivery')
+    expect((errors[0]?.error as Error).message).toBe('fleet_push_delivery_closed')
   })
 
   it('rejects invalid host identity, closes its database on factory failure, and honors the injected runtime lifecycle', async () => {

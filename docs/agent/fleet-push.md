@@ -45,7 +45,9 @@ daemon 的 fleet 运行时（`fleet-host-adapter` → `FleetRuntime.deliverNotif
 const result = await host.fleetPush.notify('attention') // 'attention' | 'run_completed' | 'run_failed'
 ```
 
-`notify` 只在发送前和发送时重验：绑定设备的 grant 仍存在且仍有 `network` 访问权（`authorizesCertificate(fingerprint, 'network')`），否则跳过并清理该绑定；`environment` / `bundleId` 与当前配置一致的绑定才发送。返回 `{ status, accepted, failed, rejected, skipped, reason? }`，其中 `status` 为 `accepted`（全部 HTTP 200）/ `partial` / `failed` / `no_devices` / `disabled`；不包含 token 或密钥。设备 grant 被撤销时，`RemoteHostService.revokeDevice` 还会经 `onPeerRevoked` 钩子立即删除绑定。
+`notify` 只在发送前、读取签名密钥后和每条绑定真正发送前重验：绑定设备的 grant 仍存在且仍有 `network` 访问权（`authorizesCertificate(fingerprint, 'network')`），否则跳过并清理该绑定；发送前还会用 `sameBinding` 比较当前存储绑定与规划时的快照，显式撤销或换 token/配置后旧快照不会发送；`environment` / `bundleId` 与当前配置一致的绑定才发送，旧配置绑定在 `registrationStatus` 中报告为未注册并允许重新注册。`notify` 限制同时发送的绑定数（4）和整体发送预算（15s，可被调用方绝对截止时间收紧），超时或调用方 `AbortSignal` 中止后不再启动新发送，真实 HTTP/2 传输会强制销毁未完成会话。返回 `{ status, accepted, failed, rejected, skipped, reason? }`，其中 `status` 为 `accepted`（全部 HTTP 200）/ `partial` / `failed` / `no_devices` / `disabled`，`reason` 说明 `disabled` / 身份 / 存储 / `aborted` 等未发送原因；不包含 token 或密钥。设备 grant 被撤销时，`RemoteHostService.revokeDevice` 还会经 `onPeerRevoked` 钩子立即删除绑定。
+
+fleet 运行时的后台推送投递有界且不阻塞 scheduler：桌面 hint 立即可见，iPhone 推送进入有并发上限、等待队列上限和从入队到结束总时间预算的后台队列；超时或 adapter stop 通过 `AbortSignal` 与绝对截止时间通知 `notify`，队列关闭后不再调用 `notify`，迟到结果与 rejection 被消费且不重试。投递超时、队列满、关闭和失败结果通过 `onError`（未注入时 `console.warn`）只输出受控错误码（如 `fleet_push_delivery_failed`），不输出原始异常或 token；adapter 的 `pushDeliveryStatus()` 暴露队列/在途/完成/失败/超时/丢弃计数。
 
 ## 现有 remote 路由如何注册
 
@@ -78,7 +80,12 @@ const route: AuthenticatedRemoteRoute = {
 - 默认工程没有 `aps-environment` entitlement，Debug/Personal Team 默认构建保持可编译；只有把 `apps/ios/ScryRemotePush.xcconfig.example` 复制为 `apps/ios/ScryRemotePush.xcconfig`（已被 gitignore）并填入具有 Push Notifications 能力的付费 Team / 描述文件后，才通过 `#include?` 启用 `ScryRemote/ScryRemotePush.entitlements`。`APS_ENVIRONMENT` 按构建配置填 `development` 或 `production`。
 - `ScryRemoteApp` 安装 `PushAppDelegate` 并把 `model.push`（`PushRegistrationController`）放入环境。管理页面可调用 `await push.enable()` / `await push.disable()`，并读取 `push.state` / `push.hostState`。
 - 启用时先请求系统通知权限，再向 APNs 注册；token 只在内存中等待已认证网关连接上传，不写入偏好设置或日志。未配对、权限被拒绝、主机未配置、缺少 entitlement、旧主机不支持该 `op` 都会显示为对应的显式状态，不报告为已注册。
-- 令牌轮换在每次前台刷新时重新向 APNs 注册并上传（同一前台周期内相同 token 不重复发送）。解绑 / 撤销设备时先携带现有配对凭据尝试向主机撤销绑定（最多等 8 秒；网络不可达不阻塞本机解绑，但不能算作已撤销），再清除本地凭据与推送 opt-in。
+- 令牌轮换在每次前台刷新时重新向 APNs 注册并上传（同一前台周期内相同 token 不重复发送）。
+- 推送 opt-in 只属于当前已配对的 host/device identity；写入时先持久化身份（含主机名）再发布开关，同一 host/device 仅路由变化时保留开关。更换配对后新主机不会继承旧主机的 opt-in：先为旧身份记录手动撤销提醒，再清本机 opt-in 并注销 APNs，不使用新凭据尝试撤销旧绑定。旧版仅有布尔 opt-in 且无身份标识时，若已有持久配对且旧开关为 true，升级只迁移为该旧身份的待确认撤销记录，不把未确认身份当作已开启推送；迁移记录持久化成功后才清旧开关，离线解绑仍会尝试幂等 revoke，未确认时保留待处理提示。解绑先在入队前冻结当前配对目标，进行中禁用入口并拒重复触发；排队或撤销期间若发生新配对，不使用新凭据替旧请求撤销，也不清除新配对状态或凭据；旧身份结果按旧身份结算：不同身份或无配对记为手动提醒，同 host/device 重新配对时丢弃旧自动重试，不追加自动撤销记录，也不提示用户撤销当前设备；`clearAllState` 等异步清理后再次校验配对代次再清凭据。
+- 凭据读取区分三种状态：已存在、明确缺失、暂时不可用。只有明确缺失凭据或身份变化才把待重试记录转为手动提醒；暂时不可用时保留重试意图，但不自动发出撤销请求。
+- 解绑 / 禁用 / 待确认重试直接调用幂等 `revoke`，不先查 `status` 跳过；`status.registered == false` 可能由 `environment`/`bundleId` 不匹配导致，不能证明旧绑定已删除。只有 `revoke` 收据明确 `registered == false` 才确认撤销并清除待确认记录；同身份新凭据仍存在时刷新会直接重试；用户明确重新注册同身份成功可替代旧记录；撤销错误只持久化有限原因码。
+- 未确认撤销以非敏感旧身份（hostId、deviceId、主机名、阶段、有限原因码）持久化；本机凭据清除后无法再自动重试时，在设置或未配对页提示到 Mac 的「机器 → 已配对的设备 → 允许访问本机 → 已授权设备」吊销旧 iPhone 授权（仅清除 iPhone 本机配对不会删除 Mac 上的推送绑定）。用户明确点击「已在 Mac 上吊销，关闭提示」只按对应旧 manual 身份移除本机提醒，不发请求、不声称主机已证实。
+- 撤销尝试使用 8 秒超时任务，但底层共享控制通道请求若不可取消，任务组仍会等待该请求结束，因此这不是撤销请求断开或本地解绑等待时间的硬上限；撤销失败或未确认时仍继续清理本地凭据与推送 opt-in，但不会把未确认结果报告为已撤销。
 - 通知内容只展示固定摘要；不包含任务正文，点击通知不执行任何操作。
 
 ## 已实现与未验证

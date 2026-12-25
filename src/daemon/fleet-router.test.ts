@@ -87,7 +87,7 @@ interface RecordedCall {
 interface HarnessOptions {
   lookupSession?: (sessionKey: string) => Promise<FleetSessionTarget | null>
   lookupSchedule?: (scheduleId: string) => Promise<FleetScheduleTarget | null>
-  lookupNotification?: (id: string) => Promise<{ scheduleId: string | null; sessionKey: string | null } | null>
+  lookupNotification?: (id: string) => Promise<{ scheduleId: string | null; runId: string | null; sessionKey: string | null } | null>
   schedulerResult?: (request: FleetRequest) => unknown
   executorResult?: (request: FleetRequest) => unknown
   resolveSessionMachine?: (sessionKey: string) => Promise<string | null>
@@ -324,7 +324,7 @@ describe('fleet router local FleetPort', () => {
     const net = network()
     const h = makeRouter('mac1', net, {
       lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
-      lookupNotification: async (id) => (id === 'n-mine' ? { scheduleId: 'mine', sessionKey: null } : id === 'n-other' ? { scheduleId: 'other', sessionKey: null } : null),
+      lookupNotification: async (id) => (id === 'n-mine' ? { scheduleId: 'mine', runId: null, sessionKey: null } : id === 'n-other' ? { scheduleId: 'other', runId: null, sessionKey: null } : null),
       schedulerResult: (request) => {
         if (request.op === 'notification.list') {
           return { notifications: [{ id: 'n-mine', scheduleId: 'mine', sessionKey: null, readAt: null, createdAt: 2 }, { id: 'n-other', scheduleId: 'other', sessionKey: null, readAt: null, createdAt: 1 }], nextCursor: null, total: 2, unread: 2 }
@@ -588,6 +588,66 @@ describe('fleet router local FleetPort', () => {
       limit: 1,
       cursor: first.nextCursor ?? undefined
     })).resolves.toMatchObject({ notifications: [{ id: 'n2' }], total: 3, unread: 3, nextCursor: null })
+  })
+
+  it('scopes, paginates, counts and marks remote schedule notifications read only on exact same-plan proof', async () => {
+    const net = network()
+    const note = (id: string, scheduleId: string, runId: string | null, sessionKey: string | null, readAt: number | null, createdAt: number) => ({
+      id, kind: 'agent', severity: 'info', title: id, body: '', scheduleId, runId, sessionKey,
+      channels: ['center'], createdAt, readAt
+    })
+    const notes = [
+      note('n-local', 'mine', null, null, null, 30),
+      note('n-remote', 'mine', 'run-remote', 'remote-sess', null, 25),
+      note('n-wrong-run', 'mine', 'run-remote', 'wrong-run-sess', null, 20),
+      note('n-other', 'other', 'run-other', 'other-schedule-sess', null, 15),
+      note('n-remote-read', 'mine', 'run-remote', 'remote-sess', 5, 10)
+    ]
+    const sessions: Record<string, FleetSessionTarget> = {
+      'remote-sess': { machineId: 'mac2', cwd: null, scheduleId: 'mine', runId: 'run-remote' },
+      'wrong-run-sess': { machineId: 'mac2', cwd: null, scheduleId: 'mine', runId: 'run-other' },
+      'other-schedule-sess': { machineId: 'mac2', cwd: null, scheduleId: 'other', runId: 'run-other' }
+    }
+    const h = makeRouter('mac1', net, {
+      lookupSchedule: async (id) => ({ workspaceRefs: [{ kind: 'path', path: id === 'mine' ? '/repo/mine' : '/repo/other' }] }),
+      lookupSession: async (key) => sessions[key] ?? null,
+      lookupNotification: async (id) => {
+        const row = notes.find((entry) => entry.id === id)
+        return row ? { scheduleId: row.scheduleId, runId: row.runId, sessionKey: row.sessionKey } : null
+      },
+      schedulerResult: (request) => {
+        if (request.op === 'notification.list') {
+          return { notifications: notes, nextCursor: null, total: notes.length, unread: notes.length }
+        }
+        if (request.op === 'notification.read') {
+          return { notifications: notes.filter((entry) => request.ids.includes(entry.id)) }
+        }
+        return { handled: 'scheduler', op: request.op }
+      }
+    })
+    const port = h.router.portFor(sourceOf(mcp()))
+    const first = await port.request({ op: 'notification.list', limit: 2 }) as { nextCursor: string | null }
+    expect(first).toMatchObject({ notifications: [{ id: 'n-local' }, { id: 'n-remote' }], total: 3, unread: 2 })
+    expect(typeof first.nextCursor).toBe('string')
+    await expect(port.request({
+      op: 'notification.list',
+      limit: 2,
+      cursor: first.nextCursor ?? undefined
+    })).resolves.toMatchObject({ notifications: [{ id: 'n-remote-read' }], total: 3, unread: 2, nextCursor: null })
+
+    const before = h.calls.length
+    await expect(port.request({ op: 'notification.read', ids: ['n-remote'] })).resolves.toMatchObject({
+      notifications: [{ id: 'n-remote' }]
+    })
+    expect(h.calls).toHaveLength(before + 1)
+    expect(h.calls.at(-1)?.request).toMatchObject({ op: 'notification.read', ids: ['n-remote'] })
+
+    for (const id of ['n-wrong-run', 'n-other']) {
+      await expectFleetError(port.request({ op: 'notification.read', ids: [id] }), 'workspace_not_allowed')
+    }
+    expect(h.calls).toHaveLength(before + 1)
+    // Direct session authorization still requires a verifiable local session workspace.
+    await expectFleetError(port.request({ op: 'session.read', sessionKey: 'remote-sess', limit: 5 }), 'workspace_not_allowed')
   })
 
   it('paginates schedules by stable key when a newer schedule is inserted', async () => {

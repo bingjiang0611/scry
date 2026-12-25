@@ -117,13 +117,14 @@ export function validatePrivateKeyPem(pem: string): void {
   }
 }
 
-function defaultReadKeychainSecret(service: string, account: string): Promise<string> {
+function defaultReadKeychainSecret(service: string, account: string, signal?: AbortSignal): Promise<string> {
   if (process.platform !== 'darwin') return Promise.reject(new Error('keychain_unavailable'))
   return new Promise((resolve, reject) => {
     execFile('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       timeout: 5_000,
       maxBuffer: MAX_IDENTITY_BYTES,
-      encoding: 'utf8'
+      encoding: 'utf8',
+      ...(signal ? { signal } : {})
     }, (error, stdout) => {
       if (error) { reject(new Error('identity_unavailable')); return }
       resolve(stdout)
@@ -132,7 +133,8 @@ function defaultReadKeychainSecret(service: string, account: string): Promise<st
 }
 
 export interface FleetPushIdentityDependencies {
-  readKeychainSecret?: (service: string, account: string) => Promise<string>
+  readKeychainSecret?: (service: string, account: string, signal?: AbortSignal) => Promise<string>
+  signal?: AbortSignal
 }
 
 // Read the private signing key only when a send needs it. The key never enters
@@ -141,6 +143,7 @@ export async function readFleetPushSigningKey(
   config: FleetPushConfig,
   deps: FleetPushIdentityDependencies = {}
 ): Promise<string> {
+  if (deps.signal?.aborted) throw new Error('identity_unavailable')
   let pem: string
   if (config.identity.kind === 'file') {
     if (safeFileStat(config.identity.path) !== 'ok') throw new Error('identity_unavailable')
@@ -152,7 +155,7 @@ export async function readFleetPushSigningKey(
     }
   } else {
     const reader = deps.readKeychainSecret ?? defaultReadKeychainSecret
-    try { pem = await reader(config.identity.service, config.identity.account) }
+    try { pem = await reader(config.identity.service, config.identity.account, deps.signal) }
     catch { throw new Error('identity_unavailable') }
   }
   validatePrivateKeyPem(pem)

@@ -135,6 +135,7 @@ export interface FleetLocalExecutorModule {
 
 export interface FleetNotificationLookup {
   scheduleId: string | null
+  runId: string | null
   sessionKey: string | null
 }
 
@@ -611,7 +612,7 @@ async function scopedNotificationList(
   workspace: FleetCallerWorkspace,
   request: Extract<FleetRequest, { op: 'notification.list' }>,
   handle: (request: FleetRequest) => Promise<unknown>,
-  lookups: Pick<FleetResultFilterContext, 'lookupSession' | 'lookupSchedule'>
+  context: FleetResultFilterContext
 ): Promise<unknown> {
   const cursor = decodeTimedCursor(request.cursor, 'notification')
   const items = await collectAuthorizedList(
@@ -621,7 +622,7 @@ async function scopedNotificationList(
       limit: FLEET_NOTIFICATION_LIST_MAX_LIMIT
     }),
     'notifications',
-    (notification) => fleetNotificationVisible(notification, workspace, lookups)
+    (notification) => fleetNotificationVisible(notification, workspace, context)
   )
   const entries = items.map((item) => timedListEntry(item, 'createdAt')).sort(compareTimedEntries)
   const unread = entries.filter((entry) => isRecord(entry.item) && entry.item.readAt === null).length
@@ -883,7 +884,7 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
   async function checkNotificationRead(
     authority: FleetCallerAuthority,
     request: FleetRequest,
-    lookups: Pick<FleetResultFilterContext, 'lookupSession' | 'lookupSchedule'>
+    context: FleetResultFilterContext
   ): Promise<void> {
     if (authority.surface !== 'mcp' || request.op !== 'notification.read') return
     const workspace = authority.workspace
@@ -894,22 +895,24 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
     for (const id of request.ids) {
       const target = await deps.lookupNotification(id)
       if (target === null) continue
-      const visible = await fleetNotificationTargetVisible(target, workspace, lookups)
+      const visible = await fleetNotificationTargetVisible(target, workspace, context)
       if (!visible) throw new FleetRouterError('workspace_not_allowed', 'notification is outside the caller workspace')
     }
   }
 
   async function dispatchLocal(authority: FleetCallerAuthority, request: FleetRequest): Promise<unknown> {
+    const pairedMachines = pairedMachineIds(deps)
     const requestLookups = createRequestLookupCache(deps)
+    const visibility: FleetResultFilterContext = { ...requestLookups, pairedMachines, localId }
     const lookups = await resolveLookups(deps, request, undefined, requestLookups)
     const authorization = authorizeFleetRequest(authority, request, {
-      pairedMachines: pairedMachineIds(deps),
+      pairedMachines,
       session: lookups.session,
       schedule: lookups.schedule
     })
     if (!authorization.ok) throw new FleetRouterError(authorization.code, authorization.message)
     const effective = authorization.request
-    await checkNotificationRead(authority, effective, requestLookups)
+    await checkNotificationRead(authority, effective, visibility)
     const prefix = opPrefix(effective.op)
     const workspace = authority.surface === 'mcp' ? authority.workspace : undefined
     let result: unknown
@@ -928,14 +931,11 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
     } else if (workspace && effective.op === 'schedule.list') {
       result = await scopedScheduleList(workspace, effective, (next) => deps.scheduler.handle(next, localContext(authority)))
     } else if (workspace && effective.op === 'notification.list') {
-      result = await scopedNotificationList(workspace, effective, (next) => deps.scheduler.handle(next, localContext(authority)), requestLookups)
+      result = await scopedNotificationList(workspace, effective, (next) => deps.scheduler.handle(next, localContext(authority)), visibility)
     } else {
       result = await deps.scheduler.handle(effective, localContext(authority))
     }
-    return await filterFleetResultForAuthority(authority, effective, result, {
-      ...requestLookups,
-      pairedMachines: pairedMachineIds(deps)
-    })
+    return await filterFleetResultForAuthority(authority, effective, result, visibility)
   }
 
   function portFor(source: FleetCallerSource): FleetPort {
@@ -1064,7 +1064,9 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
         throw new FleetRouterError('forbidden', 'remote peers cannot create or modify schedules; plans sync through sync.*')
       }
     }
+    const pairedMachines = pairedMachineIds(deps)
     const requestLookups = createRequestLookupCache(deps)
+    const visibility: FleetResultFilterContext = { ...requestLookups, pairedMachines, localId }
     if (prefix === 'schedule' && SCHEDULE_PEER_GUARDED.has(request.op)) {
       if (!authority.caps.has(fleetCapabilityForRequest(request))) {
         throw new FleetRouterError('capability_denied', 'forwarded caller lacks the capability for this schedule op')
@@ -1075,26 +1077,23 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
         schedule: { workspaceRefs: workspaceRefsForSchedule(plan.schedule.workspace) }
       }, requestLookups)
       const authorization = authorizeFleetRequest(authority, request, {
-        pairedMachines: pairedMachineIds(deps),
+        pairedMachines,
         session: lookups.session,
         schedule: lookups.schedule
       })
       if (!authorization.ok) throw new FleetRouterError(authorization.code, authorization.message)
       const result = await deps.scheduler.handle(authorization.request, context)
-      return await filterFleetResultForAuthority(authority, authorization.request, result, {
-        ...requestLookups,
-        pairedMachines: pairedMachineIds(deps)
-      })
+      return await filterFleetResultForAuthority(authority, authorization.request, result, visibility)
     }
     const lookups = await resolveLookups(deps, request, undefined, requestLookups)
     const authorization = authorizeFleetRequest(authority, request, {
-      pairedMachines: pairedMachineIds(deps),
+      pairedMachines,
       session: lookups.session,
       schedule: lookups.schedule
     })
     if (!authorization.ok) throw new FleetRouterError(authorization.code, authorization.message)
     const effective = authorization.request
-    await checkNotificationRead(authority, effective, requestLookups)
+    await checkNotificationRead(authority, effective, visibility)
     const workspace = authority.surface === 'mcp' ? authority.workspace : undefined
     let result: unknown
     if (prefix === 'session') {
@@ -1104,14 +1103,11 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
     } else if (workspace && effective.op === 'schedule.list') {
       result = await scopedScheduleList(workspace, effective, (next) => deps.scheduler.handle(next, context))
     } else if (workspace && effective.op === 'notification.list') {
-      result = await scopedNotificationList(workspace, effective, (next) => deps.scheduler.handle(next, context), requestLookups)
+      result = await scopedNotificationList(workspace, effective, (next) => deps.scheduler.handle(next, context), visibility)
     } else {
       result = await deps.scheduler.handle(effective, context)
     }
-    return await filterFleetResultForAuthority(authority, effective, result, {
-      ...requestLookups,
-      pairedMachines: pairedMachineIds(deps)
-    })
+    return await filterFleetResultForAuthority(authority, effective, result, visibility)
   }
 
   async function handleInbound(peerId: string, raw: unknown): Promise<unknown> {

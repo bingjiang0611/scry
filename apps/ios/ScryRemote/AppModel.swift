@@ -164,6 +164,8 @@ final class AppModel: ObservableObject {
   @Published private(set) var connectionObservation: RemoteRunStore.ConnectionObservation = .unverified
   @Published private(set) var connectionNotice: String?
   private var pairingTask: Task<Void, Never>?
+  private var pairingGeneration = 0
+  @Published private(set) var destructiveUnpairInProgress = false
   private let connections: RemoteConnectionStore
   let targetCoordinator: ExecutionTargetCoordinator
   let push: PushRegistrationController
@@ -315,13 +317,15 @@ final class AppModel: ObservableObject {
             // the same host again without a fresh QR (key + cert stay in Keychain).
             let connection = RemoteConnection(relayHost: code.relayHost, relayPort: code.relayPort,
               relayTLS: code.relayTLS.rawValue, hostId: code.hostId, anchorPEM: code.anchorPEM, deviceId: deviceId)
-            try await self?.setPaired(deviceId: deviceId, host: code.relayHost, connection: connection, runStore: runStore)
+            try await self?.setPaired(deviceId: deviceId, host: code.relayHost, connection: connection,
+                                      runStore: runStore, change: .newGrant)
             return
           case let .denied(reason):
             // A host may already know this device key while its public relay
             // coordinates changed (for example, LAN -> official WSS). If the
             // existing grant pins the exact same host identity and CA, retain
-            // that grant and update routing only; no secret/key material changes.
+            // that grant and update routing only; no secret/key material changes
+            // and no new grant or authorization is created.
             if reason == "device_key_already_registered",
                let existing = self?.connections.load(),
                existing.hostId == code.hostId,
@@ -329,7 +333,8 @@ final class AppModel: ObservableObject {
               let migrated = RemoteConnection(relayHost: code.relayHost, relayPort: code.relayPort,
                 relayTLS: code.relayTLS.rawValue, hostId: existing.hostId,
                 anchorPEM: existing.anchorPEM, deviceId: existing.deviceId)
-              try await self?.setPaired(deviceId: existing.deviceId, host: code.relayHost, connection: migrated, runStore: runStore)
+              try await self?.setPaired(deviceId: existing.deviceId, host: code.relayHost, connection: migrated,
+                                        runStore: runStore, change: .routingOnly)
               return
             }
             await self?.setPairing(.failed(Self.pairingDeniedFailure(reason)))
@@ -380,11 +385,13 @@ final class AppModel: ObservableObject {
       link = connectionHost.map { .offline(host: $0) } ?? .notPaired
     }
   }
-  private func setPaired(deviceId: String, host: String, connection: RemoteConnection, runStore: RemoteRunStore) throws {
+  private func setPaired(deviceId: String, host: String, connection: RemoteConnection, runStore: RemoteRunStore,
+                         change: G0Transport.FleetPushPairingChange) throws {
     try targetCoordinator.prepareConnectionReplacement(connection)
     connections.save(connection)
+    pairingGeneration += 1
     targetCoordinator.connectionChanged()
-    push.connectionChanged()
+    push.connectionChanged(change)
     openedSession = nil
     readOnlyTranscript = false
     showRunQuestion = false
@@ -432,18 +439,32 @@ final class AppModel: ObservableObject {
   // trap local unpair. If local cleanup fails, keep the credentials and report
   // the partial push change instead of claiming an untouched pair or success.
   func destructiveUnpair(runStore: RemoteRunStore) async {
+    guard !destructiveUnpairInProgress else { return }
+    destructiveUnpairInProgress = true
+    defer { destructiveUnpairInProgress = false }
     destructiveActionError = nil
     // Best-effort push revocation uses the still-present grant; local unpair
-    // must not be blocked by an unreachable host.
-    let pushRevoked = await push.revokeBeforeUnpair()
+    // must not be blocked by an unreachable host. An unconfirmed result is
+    // persisted as non-sensitive pending state and shown on the unpaired screen.
+    let generation = pairingGeneration
+    let connectionBeforeRevoke = connections.load()
+    let pushRevocation = await push.revokeBeforeUnpair()
+    // A re-pair while revocation was in flight owns the new credentials; do
+    // not clear them with the old pairing's stale unpair result.
+    guard pairingGeneration == generation, connections.load() == connectionBeforeRevoke else { return }
     do {
       try await targetCoordinator.clearAllState()
+      // clearAllState is async; re-check before removing credentials that a
+      // newer pairing may now own.
+      guard pairingGeneration == generation, connections.load() == connectionBeforeRevoke else { return }
       try RemoteKeychain().clearAll()
     } catch {
-      destructiveActionError = ConnectionCopy.clearPairingLocalFailure("\(error)", pushRevoked: pushRevoked)
+      guard pairingGeneration == generation, connections.load() == connectionBeforeRevoke else { return }
+      destructiveActionError = ConnectionCopy.clearPairingLocalFailure("\(error)", pushRevocation: pushRevocation)
       return
     }
     connections.clear()
+    pairingGeneration += 1
     targetCoordinator.connectionChanged()
     push.resetForUnpair()
     fleet.resetForUnpair()

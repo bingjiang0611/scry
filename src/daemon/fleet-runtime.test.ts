@@ -170,14 +170,16 @@ function makeInstance(
     resolveRepository?: (repository: string) => Promise<string>
     onError?: (error: unknown, context: string) => void
     sync?: { intervalMs?: number }
+    /** Shared checkout path, for machines that mount the same canonical workspace directory. */
+    workspacePath?: string
   }
 ): Instance {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `scry-fleet-runtime-${id.slice(0, 2)}-`)))
   tempRoots.push(root)
-  const workspace = join(root, 'workspace')
+  const workspace = options?.workspacePath !== undefined ? realpathSync(options.workspacePath) : join(root, 'workspace')
   const other = join(root, 'other')
   const userData = join(root, 'user-data')
-  mkdirSync(workspace)
+  if (options?.workspacePath === undefined) mkdirSync(workspace)
   mkdirSync(other)
   mkdirSync(userData)
   const db = new Database(join(root, 'fleet.sqlite'))
@@ -558,6 +560,82 @@ describe('fleet runtime composition', () => {
     const again = await b.runtime.notifyFromRun(caller, { body: 'again' })
     expect(again?.id).toBe(notification!.id)
     expect(b.notifications).toHaveLength(1)
+  })
+
+  it('lists and marks read a local schedule notification whose run executed on a paired Mac', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const dueAt = clock.now + 10_000
+    const shared = realpathSync(mkdtempSync(join(tmpdir(), 'scry-fleet-shared-')))
+    tempRoots.push(shared)
+    const network = makeNetwork([A, B])
+    const a = makeInstance(network, A, clock, [A, B], { workspacePath: shared })
+    const b = makeInstance(network, B, clock, [A, B], { workspacePath: shared })
+    const draft = {
+      name: 'remote-notify',
+      prompt: 'run on the paired mac',
+      trigger: { kind: 'once', at: dueAt },
+      workspace: { kind: 'machine_paths', paths: { [A]: shared, [B]: shared } },
+      placement: { mode: 'prefer', machineIds: [B] },
+      strict: false,
+      models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+      notification: { policy: 'agent', channels: ['desktop'] },
+      overlap: 'skip',
+      dependsOn: []
+    }
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'remote-notify-create',
+      draft
+    } as never) as { schedule: { id: string } }
+    const schedule = created.schedule
+    await a.runtime.sync()
+    clock.now = dueAt + 500
+    await a.runtime.tick()
+    const historyA = await a.runtime.desktopPort.request({
+      op: 'schedule.history',
+      scheduleId: schedule.id
+    } as never) as { runs: ScheduleRun[] }
+    const run = historyA.runs[0]!
+    expect(run.status).toBe('running')
+    expect(run.machineId).toBe(B)
+    expect(run.sessionKey).toBeTruthy()
+    expect(a.sink.getSession(run.sessionKey!)).toBeUndefined()
+    expect(b.sink.getSession(run.sessionKey!)).toBeDefined()
+
+    const caller: AgentCallerIdentity = {
+      sessionKey: 'caller-session',
+      providerSessionKey: 'psess-caller',
+      runId: run.runId!,
+      hop: 0,
+      grantId: 'grant:caller'
+    }
+    a.activeAgents.set(`${caller.sessionKey}:${caller.runId}`, { workspaceCwd: shared, permissionMode: 'default' })
+    const notification = await a.runtime.notifyFromRun(caller, { body: 'nightly done', title: 'Nightly' })
+    expect(notification).toMatchObject({ scheduleId: schedule.id, runId: run.id, sessionKey: run.sessionKey, readAt: null })
+
+    const mcp = a.runtime.mcpPort({ caller })
+    const listed = await mcp.request({ op: 'notification.list', limit: 1 } as never) as {
+      notifications: { id: string; sessionKey: string | null; readAt: number | null }[]
+      nextCursor: string | null
+      total: number
+      unread: number
+    }
+    expect(listed).toMatchObject({
+      notifications: [expect.objectContaining({ id: notification!.id, sessionKey: run.sessionKey, readAt: null })],
+      nextCursor: null,
+      total: 1,
+      unread: 1
+    })
+    const read = await mcp.request({ op: 'notification.read', ids: [notification!.id] } as never) as {
+      notifications: { id: string; sessionKey: string | null }[]
+    }
+    expect(read.notifications).toEqual([expect.objectContaining({ id: notification!.id, sessionKey: run.sessionKey })])
+    await expect(mcp.request({ op: 'notification.list', limit: 1 } as never)).resolves.toMatchObject({
+      notifications: [expect.objectContaining({ id: notification!.id, readAt: expect.any(Number) })],
+      total: 1,
+      unread: 0,
+      nextCursor: null
+    })
   })
 
   it('binds the narrow launch RPC to trusted issuer, local revision, permission, model path, workspace and idempotency', async () => {

@@ -4,9 +4,18 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateKeyPairSync, verify } from 'node:crypto'
-import { createFleetPush, type FleetPushService } from './fleet-push'
+import { EventEmitter } from 'node:events'
+import type { ClientHttp2Session } from 'node:http2'
+import { createFleetPush, FLEET_PUSH_NOTIFY_CONCURRENCY, type FleetPushService } from './fleet-push'
 import { createFleetPushRemoteRoute } from './fleet-push-remote'
-import { buildFleetPushPayload, FleetPushApnsSigner, type FleetPushApnsRequest, type FleetPushApnsResponse, type FleetPushApnsTransport } from './fleet-push-apns'
+import {
+  buildFleetPushPayload,
+  FleetPushApnsSigner,
+  Http2FleetPushApnsTransport,
+  type FleetPushApnsRequest,
+  type FleetPushApnsResponse,
+  type FleetPushApnsTransport
+} from './fleet-push-apns'
 import { FleetPushError } from './fleet-push-types'
 import { normalizeApnsDeviceToken } from './fleet-push-store'
 import { requestOn, withPairedHost } from '../main/remote/desktop-host-fixtures'
@@ -63,6 +72,19 @@ function fakeTransport(replies: FleetPushApnsResponse[] = [], sent: FleetPushApn
   }
 }
 
+function fakeApnsSession(events: string[]): ClientHttp2Session {
+  const session = new EventEmitter() as EventEmitter & {
+    request(headers: unknown): EventEmitter & { end(body: string): void }
+    close(): void
+    destroy(): void
+  }
+  const stream = Object.assign(new EventEmitter(), { end() {} })
+  session.request = () => stream
+  session.close = () => { events.push('close') }
+  session.destroy = () => { events.push('destroy') }
+  return session as unknown as ClientHttp2Session
+}
+
 function service(options: {
   authorizes?: (peer: string) => boolean
   transport?: FleetPushApnsTransport
@@ -70,12 +92,14 @@ function service(options: {
   readKeychainSecret?: (service: string, account: string) => Promise<string>
   platform?: NodeJS.Platform
   configPath?: string
+  notifyBudgetMs?: number
 } = {}): FleetPushService {
   return createFleetPush({
     stateDirectory: directory,
     configPath: options.configPath ?? configPath,
     authorizesDevice: options.authorizes ?? (() => true),
     ...(options.transport ? { transport: options.transport } : {}),
+    ...(options.notifyBudgetMs !== undefined ? { notifyBudgetMs: options.notifyBudgetMs } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.readKeychainSecret ? { readKeychainSecret: options.readKeychainSecret } : {}),
     ...(options.platform ? { platform: options.platform } : {})
@@ -196,6 +220,53 @@ describe('fleet push binding store and registration', () => {
     expect(() => push.registrationStatus(PEER_A)).toThrow(FleetPushError)
     expect(await push.notify('attention')).toMatchObject({ status: 'failed', accepted: 0, reason: 'store_unavailable' })
     expect(sent).toEqual([])
+  })
+
+  it('reports a binding from an old environment or bundleId as unregistered and allows re-registration', async () => {
+    writeConfig()
+    const sent: FleetPushApnsRequest[] = []
+    const push = service({ transport: fakeTransport([], sent) })
+    push.register(PEER_A, { token: TOKEN_A, platform: 'ios' })
+    expect(push.registrationStatus(PEER_A)).toEqual({ enabled: true, registered: true })
+
+    writeConfig({ environment: 'production' })
+    expect(push.registrationStatus(PEER_A)).toEqual({ enabled: true, registered: false })
+    expect(await push.notify('attention')).toEqual({ status: 'no_devices', accepted: 0, failed: 0, rejected: 0, skipped: 1 })
+    expect(sent).toEqual([])
+
+    writeConfig({ environment: 'production', bundleId: 'com.scry.remote.next' })
+    expect(push.registrationStatus(PEER_A)).toEqual({ enabled: true, registered: false })
+    expect(push.register(PEER_A, { token: TOKEN_B, platform: 'ios' })).toEqual({ enabled: true, registered: true })
+    expect(push.registrationStatus(PEER_A)).toEqual({ enabled: true, registered: true })
+    expect(await push.notify('attention')).toEqual({ status: 'accepted', accepted: 1, failed: 0, rejected: 0, skipped: 0 })
+    expect(sent[0]).toMatchObject({ host: 'api.push.apple.com', path: `/3/device/${TOKEN_B.toLowerCase()}` })
+    expect(sent[0]?.headers['apns-topic']).toBe('com.scry.remote.next')
+  })
+
+  it('does not let an in-flight rejection delete a token re-registered under a changed config', async () => {
+    writeConfig()
+    const sent: FleetPushApnsRequest[] = []
+    let calls = 0
+    const push = service({
+      transport: {
+        async send(request) {
+          sent.push(request)
+          calls++
+          if (calls === 1) {
+            writeConfig({ environment: 'production', bundleId: 'com.scry.remote.next' })
+            push.register(PEER_A, { token: TOKEN_B })
+            return { status: 410, reason: 'Unregistered' }
+          }
+          return { status: 200 }
+        }
+      }
+    })
+    push.register(PEER_A, { token: TOKEN_A })
+    const result = await push.notify('attention')
+    expect(result).toEqual({ status: 'failed', accepted: 0, failed: 0, rejected: 1, skipped: 0 })
+    expect(push.registrationStatus(PEER_A)).toEqual({ enabled: true, registered: true })
+    expect(await push.notify('attention')).toMatchObject({ status: 'accepted', accepted: 1 })
+    expect(sent.at(-1)).toMatchObject({ host: 'api.push.apple.com', path: `/3/device/${TOKEN_B.toLowerCase()}` })
   })
 })
 
@@ -394,6 +465,182 @@ describe('fleet push APNs acceptance', () => {
     expect(iat(second.slice('bearer '.length))).toBe(iat(first.slice('bearer '.length)) + 61)
   })
 
+  it('rechecks revocation and the current binding snapshot immediately before each send', async () => {
+    writeConfig()
+    const sent: FleetPushApnsRequest[] = []
+    let allowed = true
+    const push = service({
+      authorizes: () => allowed,
+      transport: {
+        async send(request) {
+          sent.push(request)
+          allowed = false
+          return { status: 200 }
+        }
+      }
+    })
+    push.register(PEER_A, { token: TOKEN_A })
+    push.register(PEER_B, { token: TOKEN_B })
+    const result = await push.notify('attention')
+    expect(result).toEqual({ status: 'accepted', accepted: 1, failed: 0, rejected: 0, skipped: 1 })
+    expect(sent).toHaveLength(1)
+    expect(push.registrationStatus(PEER_B)).toEqual({ enabled: true, registered: false })
+  })
+
+  it('skips snapshots revoked or replaced while the signing key is being read', async () => {
+    writeConfig({ identity: { kind: 'keychain', service: 'svc', account: 'acct' } })
+    const sent: FleetPushApnsRequest[] = []
+    let mutate: (() => void) | undefined
+    const push = createFleetPush({
+      stateDirectory: directory,
+      configPath,
+      authorizesDevice: () => true,
+      transport: fakeTransport([], sent),
+      readKeychainSecret: async () => {
+        mutate?.()
+        mutate = undefined
+        return privateKeyPem
+      }
+    })
+    push.register(PEER_A, { token: TOKEN_A })
+    mutate = () => { push.revoke(PEER_A) }
+    expect(await push.notify('attention')).toEqual({ status: 'no_devices', accepted: 0, failed: 0, rejected: 0, skipped: 1 })
+    expect(sent).toEqual([])
+    expect(push.registrationStatus(PEER_A)).toEqual({ enabled: true, registered: false })
+
+    push.register(PEER_A, { token: TOKEN_A })
+    mutate = () => { push.register(PEER_A, { token: TOKEN_B }) }
+    expect(await push.notify('attention')).toEqual({ status: 'no_devices', accepted: 0, failed: 0, rejected: 0, skipped: 1 })
+    expect(sent).toEqual([])
+    expect(push.registrationStatus(PEER_A)).toEqual({ enabled: true, registered: true })
+    expect(await push.notify('attention')).toMatchObject({ status: 'accepted', accepted: 1 })
+    expect(sent.at(-1)?.path).toBe(`/3/device/${TOKEN_B.toLowerCase()}`)
+  })
+
+  it('skips a binding changed while an earlier send in the same batch is in flight', async () => {
+    writeConfig()
+    const sent: FleetPushApnsRequest[] = []
+    let mutated = false
+    const push = service({
+      transport: {
+        async send(request) {
+          sent.push(request)
+          if (!mutated && request.path === `/3/device/${TOKEN_A.toLowerCase()}`) {
+            mutated = true
+            push.register(PEER_B, { token: TOKEN_C })
+          }
+          return { status: 200 }
+        }
+      }
+    })
+    push.register(PEER_A, { token: TOKEN_A })
+    push.register(PEER_B, { token: TOKEN_B })
+    const first = await push.notify('attention')
+    expect(first).toEqual({ status: 'accepted', accepted: 1, failed: 0, rejected: 0, skipped: 1 })
+    expect(sent.map((request) => request.path)).toEqual([`/3/device/${TOKEN_A.toLowerCase()}`])
+    const second = await push.notify('attention')
+    expect(second).toMatchObject({ status: 'accepted', accepted: 2 })
+    expect(sent.slice(1).map((request) => request.path).sort()).toEqual([
+      `/3/device/${TOKEN_A.toLowerCase()}`,
+      `/3/device/${TOKEN_C.toLowerCase()}`
+    ])
+
+    const revokedSent: FleetPushApnsRequest[] = []
+    const revokedPush = service({
+      transport: {
+        async send(request) {
+          revokedSent.push(request)
+          if (request.path === `/3/device/${TOKEN_A.toLowerCase()}`) revokedPush.revoke(PEER_B)
+          return { status: 200 }
+        }
+      }
+    })
+    revokedPush.register(PEER_A, { token: TOKEN_A })
+    revokedPush.register(PEER_B, { token: TOKEN_B })
+    expect(await revokedPush.notify('attention'))
+      .toEqual({ status: 'accepted', accepted: 1, failed: 0, rejected: 0, skipped: 1 })
+    expect(revokedSent.map((request) => request.path)).toEqual([`/3/device/${TOKEN_A.toLowerCase()}`])
+    expect(revokedPush.registrationStatus(PEER_B)).toEqual({ enabled: true, registered: false })
+  })
+
+  it('does not send after a keychain read resolves late or past the notify deadline', async () => {
+    writeConfig({ identity: { kind: 'keychain', service: 'svc', account: 'acct' } })
+    const sent: FleetPushApnsRequest[] = []
+    let resolveKey: ((pem: string) => void) | undefined
+    const push = createFleetPush({
+      stateDirectory: directory,
+      configPath,
+      authorizesDevice: () => true,
+      transport: fakeTransport([], sent),
+      readKeychainSecret: () => new Promise<string>((resolve) => { resolveKey = resolve })
+    })
+    push.register(PEER_A, { token: TOKEN_A })
+    const controller = new AbortController()
+    const pending = push.notify('attention', { signal: controller.signal })
+    expect(resolveKey).toBeDefined()
+    controller.abort()
+    expect(await pending).toEqual({ status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped: 0, reason: 'aborted' })
+    resolveKey?.(privateKeyPem)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(sent).toEqual([])
+
+    const sentOnDeadline: FleetPushApnsRequest[] = []
+    const deadlinePush = createFleetPush({
+      stateDirectory: directory,
+      configPath,
+      authorizesDevice: () => true,
+      transport: fakeTransport([], sentOnDeadline),
+      notifyBudgetMs: 20,
+      readKeychainSecret: () => new Promise<string>(() => { /* never settles */ })
+    })
+    deadlinePush.register(PEER_A, { token: TOKEN_A })
+    const started = Date.now()
+    expect(await deadlinePush.notify('attention'))
+      .toEqual({ status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped: 0, reason: 'aborted' })
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(sentOnDeadline).toEqual([])
+  })
+
+  it('stops starting sends after abort or an expired deadline even when a transport ignores the signal', async () => {
+    writeConfig()
+    const peers = Array.from({ length: 6 }, (_, index) => index.toString(16).padStart(2, '0').repeat(32))
+    const tokens = Array.from({ length: 6 }, (_, index) => (index + 1).toString(16).padStart(2, '0').repeat(32))
+    const sent: FleetPushApnsRequest[] = []
+    const signals: AbortSignal[] = []
+    const push = service({
+      transport: {
+        send(request, options) {
+          sent.push(request)
+          if (options?.signal) signals.push(options.signal)
+          return new Promise(() => { /* ignores abort */ })
+        }
+      }
+    })
+    peers.forEach((peer, index) => push.register(peer, { token: tokens[index] }))
+    const controller = new AbortController()
+    const pending = push.notify('attention', { signal: controller.signal })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(sent).toHaveLength(FLEET_PUSH_NOTIFY_CONCURRENCY)
+    controller.abort()
+    expect(await pending).toEqual({ status: 'failed', accepted: 0, failed: 6, rejected: 0, skipped: 0 })
+    expect(sent).toHaveLength(FLEET_PUSH_NOTIFY_CONCURRENCY)
+    expect(signals.every((signal) => signal.aborted)).toBe(true)
+
+    const sentAfterDeadline: FleetPushApnsRequest[] = []
+    const expiredPush = service({
+      transport: {
+        send(request) {
+          sentAfterDeadline.push(request)
+          return new Promise(() => { /* ignores abort */ })
+        }
+      }
+    })
+    peers.forEach((peer, index) => expiredPush.register(peer, { token: tokens[index] }))
+    expect(await expiredPush.notify('attention', { deadlineAt: Date.now() - 1 }))
+      .toEqual({ status: 'failed', accepted: 0, failed: 0, rejected: 0, skipped: 0, reason: 'aborted' })
+    expect(sentAfterDeadline).toEqual([])
+  })
+
   it('rejects an unknown push kind without touching bindings or transports', async () => {
     writeConfig()
     const sent: FleetPushApnsRequest[] = []
@@ -403,6 +650,75 @@ describe('fleet push APNs acceptance', () => {
     expect(result).toMatchObject({ status: 'failed', accepted: 0, failed: 0, reason: 'invalid_kind' })
     expect(sent).toEqual([])
     expect(push.registrationStatus(PEER_A)).toEqual({ enabled: true, registered: true })
+  })
+
+  it('bounds concurrent APNs sends and the total notify budget without retrying', async () => {
+    writeConfig()
+    const peers = Array.from({ length: 6 }, (_, index) => index.toString(16).padStart(2, '0').repeat(32))
+    const tokens = Array.from({ length: 6 }, (_, index) => (index + 1).toString(16).padStart(2, '0').repeat(32))
+    let active = 0
+    let peak = 0
+    const peakPush = service({
+      transport: {
+        async send() {
+          active++
+          peak = Math.max(peak, active)
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          active--
+          return { status: 200 }
+        }
+      }
+    })
+    peers.forEach((peer, index) => peakPush.register(peer, { token: tokens[index] }))
+    expect(await peakPush.notify('attention')).toMatchObject({ status: 'accepted', accepted: 6 })
+    expect(peak).toBeLessThanOrEqual(FLEET_PUSH_NOTIFY_CONCURRENCY)
+
+    const timedOut: FleetPushApnsRequest[] = []
+    const timedOutSignals: AbortSignal[] = []
+    const hanging = service({
+      notifyBudgetMs: 30,
+      transport: {
+        send(request, options) {
+          timedOut.push(request)
+          if (options?.signal) timedOutSignals.push(options.signal)
+          return new Promise<FleetPushApnsResponse>(() => { /* never settles */ })
+        }
+      }
+    })
+    peers.forEach((peer, index) => hanging.register(peer, { token: tokens[index] }))
+    const started = Date.now()
+    const result = await hanging.notify('attention')
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result).toEqual({ status: 'failed', accepted: 0, failed: 6, rejected: 0, skipped: 0 })
+    expect(timedOut).toHaveLength(FLEET_PUSH_NOTIFY_CONCURRENCY)
+    expect(timedOutSignals.every((signal) => signal.aborted)).toBe(true)
+  })
+
+  it('destroys a stalled HTTP/2 session on timeout or caller abort instead of leaving it open', async () => {
+    const timeoutEvents: string[] = []
+    const timeoutTransport = new Http2FleetPushApnsTransport({
+      timeoutMs: 20,
+      connect: () => fakeApnsSession(timeoutEvents)
+    })
+    const request: FleetPushApnsRequest = {
+      host: 'api.sandbox.push.apple.com',
+      path: `/3/device/${TOKEN_A.toLowerCase()}`,
+      headers: { ':method': 'POST', ':path': `/3/device/${TOKEN_A.toLowerCase()}` },
+      body: '{}'
+    }
+    await expect(timeoutTransport.send(request)).rejects.toThrow('apns_timeout')
+    expect(timeoutEvents).toEqual(['destroy'])
+
+    const abortEvents: string[] = []
+    const abortTransport = new Http2FleetPushApnsTransport({
+      timeoutMs: 10_000,
+      connect: () => fakeApnsSession(abortEvents)
+    })
+    const controller = new AbortController()
+    const pending = abortTransport.send(request, { signal: controller.signal })
+    controller.abort()
+    await expect(pending).rejects.toThrow('apns_aborted')
+    expect(abortEvents).toEqual(['destroy'])
   })
 })
 

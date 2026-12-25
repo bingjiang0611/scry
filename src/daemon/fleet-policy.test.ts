@@ -7,10 +7,13 @@ import {
   createMcpAuthority,
   createScheduleAuthority,
   filterFleetResultForAuthority,
+  fleetNotificationTargetVisible,
   forwardedCallerFromAuthority,
   validFleetAuthority,
   workspaceRefAllowed,
-  type FleetResultFilterContext
+  type FleetNotificationTarget,
+  type FleetResultFilterContext,
+  type FleetSessionTarget
 } from './fleet-policy'
 import type { FleetRequest, Schedule } from '../shared/fleet'
 
@@ -160,6 +163,69 @@ describe('fleet policy request authorization', () => {
     expect(workspaceRefAllowed({ kind: 'repository', repository: '/repo/mine' }, WORKSPACE)).toBe(true)
     expect(workspaceRefAllowed({ kind: 'repository', repository: 'origin/other' }, WORKSPACE)).toBe(false)
     expect(workspaceRefAllowed({ kind: 'repository', repository: WORKSPACE.key }, WORKSPACE)).toBe(true)
+  })
+})
+
+describe('fleet notification remote schedule session visibility', () => {
+  const visibleSchedule = { workspaceRefs: [{ kind: 'path' as const, path: '/repo/mine' }] }
+  const hiddenSchedule = { workspaceRefs: [{ kind: 'path' as const, path: '/repo/other' }] }
+  const baseContext: FleetResultFilterContext = {
+    lookupSchedule: (id) => (id === 'mine' ? visibleSchedule : id === 'other' ? hiddenSchedule : null),
+    lookupSession: () => null,
+    pairedMachines: PAIRED,
+    localId: 'mac1'
+  }
+  const target: FleetNotificationTarget = { scheduleId: 'mine', runId: 'run-remote', sessionKey: 'remote-sess' }
+
+  it('allows a notification only when the visible plan, run and paired remote machine prove the same session', async () => {
+    const context: FleetResultFilterContext = {
+      ...baseContext,
+      lookupSession: (key) => key === 'remote-sess'
+        ? { machineId: 'mac2', cwd: null, scheduleId: 'mine', runId: 'run-remote' }
+        : null
+    }
+    await expect(fleetNotificationTargetVisible(target, WORKSPACE, context)).resolves.toBe(true)
+  })
+
+  it('rejects wrong bindings, local directories and cross-workspace remote sessions', async () => {
+    const cases: Array<{
+      label: string
+      session: FleetSessionTarget | null
+      target?: FleetNotificationTarget
+      context?: Partial<FleetResultFilterContext>
+    }> = [
+      { label: 'different schedule binding', session: { machineId: 'mac2', cwd: null, scheduleId: 'other', runId: 'run-remote' } },
+      { label: 'different run binding', session: { machineId: 'mac2', cwd: null, scheduleId: 'mine', runId: 'run-other' } },
+      { label: 'unbound remote session', session: { machineId: 'mac2', cwd: null } },
+      { label: 'local machine wrong directory', session: { machineId: 'mac1', cwd: '/repo/other', scheduleId: 'mine', runId: 'run-remote' } },
+      { label: 'local machine unknown directory', session: { machineId: 'mac1', cwd: null, scheduleId: 'mine', runId: 'run-remote' } },
+      { label: 'unpaired remote machine', session: { machineId: 'mac9', cwd: null, scheduleId: 'mine', runId: 'run-remote' } },
+      { label: 'missing notification run id', session: { machineId: 'mac2', cwd: null, scheduleId: 'mine', runId: 'run-remote' }, target: { scheduleId: 'mine', runId: null, sessionKey: 'remote-sess' } },
+      { label: 'schedule outside workspace', session: { machineId: 'mac2', cwd: null, scheduleId: 'other', runId: 'run-other' }, target: { scheduleId: 'other', runId: 'run-other', sessionKey: 'remote-sess' } },
+      { label: 'missing paired machine context', session: { machineId: 'mac2', cwd: null, scheduleId: 'mine', runId: 'run-remote' }, context: { pairedMachines: undefined } },
+      { label: 'missing local machine context', session: { machineId: 'mac2', cwd: null, scheduleId: 'mine', runId: 'run-remote' }, context: { localId: undefined } }
+    ]
+    for (const entry of cases) {
+      const context: FleetResultFilterContext = {
+        ...baseContext,
+        ...entry.context,
+        lookupSession: () => entry.session
+      }
+      await expect(fleetNotificationTargetVisible(entry.target ?? target, WORKSPACE, context), entry.label).resolves.toBe(false)
+    }
+  })
+
+  it('keeps direct MCP session authorization unchanged when the remote session cwd is unknown', () => {
+    const authority = mcp()
+    const session: FleetSessionTarget = { machineId: 'mac2', cwd: null, scheduleId: 'mine', runId: 'run-remote' }
+    expect(authorizeFleetRequest(authority, { op: 'session.read', sessionKey: 'remote-sess', limit: 5 }, {
+      pairedMachines: PAIRED,
+      session
+    })).toMatchObject({ ok: false, code: 'workspace_not_allowed' })
+    expect(authorizeFleetRequest(authority, { op: 'session.read', sessionKey: 'remote-sess', machineId: 'mac2', limit: 5 }, {
+      pairedMachines: PAIRED,
+      session
+    })).toMatchObject({ ok: false, code: 'workspace_not_allowed' })
   })
 })
 

@@ -88,6 +88,13 @@ export class FleetPushBindingStore {
     return this.read().find((binding) => binding.certificateSHA256 === certificateSHA256)
   }
 
+  // True only while the stored binding still matches the snapshot a send was
+  // planned from; a revoke or re-registration (new token/config) invalidates it.
+  isCurrent(binding: FleetPushBinding): boolean {
+    const current = this.read().find((existing) => existing.certificateSHA256 === binding.certificateSHA256)
+    return current !== undefined && sameBinding(current, binding)
+  }
+
   upsert(binding: FleetPushBinding): void {
     if (!isBinding(binding)) throw new FleetPushError('invalid_push_token')
     const current = this.read()

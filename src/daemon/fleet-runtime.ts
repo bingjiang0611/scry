@@ -392,13 +392,16 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     return {
       machineId,
       cwd,
-      ...(cwd ? { workspaceKey: keyFor(cwd) } : {})
+      ...(cwd ? { workspaceKey: keyFor(cwd) } : {}),
+      ...(run ? { scheduleId: run.scheduleId, runId: run.id } : receipt ? { scheduleId: receipt.scheduleId, runId: receipt.runId } : {})
     }
   }
 
-  function lookupNotification(id: string): { scheduleId: string | null; sessionKey: string | null } | null {
+  function lookupNotification(id: string): { scheduleId: string | null; runId: string | null; sessionKey: string | null } | null {
     const notification = store.getNotification(id)
-    return notification ? { scheduleId: notification.scheduleId, sessionKey: notification.sessionKey } : null
+    return notification
+      ? { scheduleId: notification.scheduleId, runId: notification.runId, sessionKey: notification.sessionKey }
+      : null
   }
 
   async function resolveSessionMachine(sessionKey: string): Promise<string | null> {

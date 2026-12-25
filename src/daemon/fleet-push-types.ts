@@ -17,6 +17,13 @@ export interface FleetPushRegistration {
   reason?: FleetPushDisabledReason
 }
 
+export interface FleetPushNotifyOptions {
+  /** Aborted when the caller (background queue timeout or shutdown) stops waiting. */
+  signal?: AbortSignal
+  /** Absolute wall-clock deadline in milliseconds; no send starts after it. */
+  deadlineAt?: number
+}
+
 // APNs HTTP 200 is an acceptance by APNs, never proof of arrival on the device.
 export type FleetPushNotifyStatus = 'accepted' | 'partial' | 'failed' | 'no_devices' | 'disabled'
 
@@ -26,7 +33,7 @@ export interface FleetPushNotifyResult {
   failed: number
   rejected: number
   skipped: number
-  reason?: FleetPushDisabledReason | 'identity_unavailable' | 'store_unavailable' | 'invalid_kind'
+  reason?: FleetPushDisabledReason | 'identity_unavailable' | 'store_unavailable' | 'invalid_kind' | 'aborted'
 }
 
 export type FleetPushErrorCode =

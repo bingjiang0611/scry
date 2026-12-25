@@ -1,4 +1,4 @@
-import { connect } from 'node:http2'
+import { connect, type ClientHttp2Session } from 'node:http2'
 import { createPrivateKey, sign, type KeyObject } from 'node:crypto'
 import type { FleetPushEnvironment, FleetPushKind } from './fleet-push-types'
 
@@ -31,7 +31,7 @@ export interface FleetPushApnsResponse {
 }
 
 export interface FleetPushApnsTransport {
-  send(request: FleetPushApnsRequest): Promise<FleetPushApnsResponse>
+  send(request: FleetPushApnsRequest, options?: { signal?: AbortSignal }): Promise<FleetPushApnsResponse>
 }
 
 function base64url(value: string | Buffer): string {
@@ -139,25 +139,41 @@ export function buildFleetPushApnsRequest(input: {
 
 export class Http2FleetPushApnsTransport implements FleetPushApnsTransport {
   readonly #timeoutMs: number
+  readonly #connect: (url: string) => ClientHttp2Session
 
-  constructor(options: { timeoutMs?: number } = {}) {
+  constructor(options: { timeoutMs?: number; connect?: (url: string) => ClientHttp2Session } = {}) {
     this.#timeoutMs = options.timeoutMs ?? 10_000
+    this.#connect = options.connect ?? ((url) => connect(url))
   }
 
-  send(request: FleetPushApnsRequest): Promise<FleetPushApnsResponse> {
+  send(request: FleetPushApnsRequest, options: { signal?: AbortSignal } = {}): Promise<FleetPushApnsResponse> {
+    const signal = options.signal
+    if (signal?.aborted) return Promise.reject(new Error('apns_aborted'))
     return new Promise((resolve, reject) => {
-      const session = connect(`https://${request.host}`)
+      const session = this.#connect(`https://${request.host}`)
       let settled = false
       let timer: NodeJS.Timeout | undefined
-      const finish = (error?: Error, response?: FleetPushApnsResponse): void => {
+      let abortListener: (() => void) | undefined
+      const finish = (error?: Error, response?: FleetPushApnsResponse, force = false): void => {
         if (settled) return
         settled = true
         if (timer) clearTimeout(timer)
-        try { session.close() } catch { /* the session may already be closed */ }
+        if (signal && abortListener) signal.removeEventListener('abort', abortListener)
+        if (force) {
+          // A timeout or abort may still be waiting on TCP/TLS or a stalled stream;
+          // destroy the session so the residual connection cannot linger.
+          try { session.destroy() } catch { /* the session may already be destroyed */ }
+        } else {
+          try { session.close() } catch { /* the session may already be closed */ }
+        }
         if (error) reject(error)
         else resolve(response ?? { status: 0 })
       }
-      timer = setTimeout(() => finish(new Error('apns_timeout')), this.#timeoutMs)
+      if (signal) {
+        abortListener = () => finish(new Error('apns_aborted'), undefined, true)
+        signal.addEventListener('abort', abortListener, { once: true })
+      }
+      timer = setTimeout(() => finish(new Error('apns_timeout'), undefined, true), this.#timeoutMs)
       session.on('error', () => finish(new Error('apns_transport_failed')))
       let stream
       try { stream = session.request(request.headers) } catch {

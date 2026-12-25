@@ -97,7 +97,7 @@ struct SettingsView: View {
             Text(ConnectionCopy.clearLocalPairing)
               .font(.system(size: 14, weight: .medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
           }
-          .disabled(targets.hasPendingWork || targets.recoveryUnavailable || run.historyCacheClearing)
+          .disabled(targets.hasPendingWork || targets.recoveryUnavailable || run.historyCacheClearing || model.destructiveUnpairInProgress)
           if targets.recoveryUnavailable {
             Text(ConnectionCopy.targetRecoveryUnavailable).font(.caption).foregroundStyle(Palette.dim)
           } else if targets.hasPendingWork {
@@ -115,6 +115,7 @@ struct SettingsView: View {
     .sheet(isPresented: $showArchived) { ArchivedSessionsView().environment(run) }
     .confirmationDialog(ConnectionCopy.clearPairingTitle, isPresented: $confirmUnpair, titleVisibility: .visible) {
       Button(ConnectionCopy.clearPairingAction, role: .destructive) { Task { await model.destructiveUnpair(runStore: run) } }
+        .disabled(model.destructiveUnpairInProgress)
       Button(ConnectionCopy.cancel, role: .cancel) {}
     } message: {
       Text(ConnectionCopy.clearPairingMessage)
@@ -136,6 +137,11 @@ struct SettingsView: View {
       if let hostState = push.hostState {
         Text(PushCopy.hostLine(hostState)).font(.system(size: 11)).foregroundStyle(Palette.dim2)
           .fixedSize(horizontal: false, vertical: true)
+      }
+      if !push.pendingRevocations.isEmpty {
+        PushPendingRevocationNotice(entries: push.pendingRevocations.entries) { identity in
+          push.acknowledgeManualMacRevoke(identity: identity)
+        }
       }
       HStack(spacing: 10) {
         Button { Task { await push.enable() } } label: {
