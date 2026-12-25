@@ -49,6 +49,7 @@ import { buildIdentity } from '../shared/build-identity'
 import { HostMetricsSampler, createHostMetricsSources } from './host-metrics'
 import { rememberPiCatalogPrices } from '../main/db-model-prices'
 import { createSessionMessagingAdmin } from './session-messaging-admin'
+import { createDaemonToolPanels } from './tool-panels'
 
 export type { DaemonHostProcess, DaemonHostProcessOptions } from './host-process-types'
 
@@ -301,7 +302,14 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     shellEnvironment: warmShellEnv,
     ...bridgedWorkbenchShellInputs(targetBridge.shellOps),
     historyHandlers: createRemoteHistoryHandlers(runtime, options.userDataDir),
-    toolPanels: undefined,
+    toolPanels: createDaemonToolPanels({
+      userDataDir: options.userDataDir,
+      providerRegistry: providers.providerRegistry,
+      activeRuns: () => pipeline.runs.activeStates(),
+      homeDir: workspace.homeDir,
+      currentCwd: () => currentCwd,
+      remoteProjectRoots: workspace.remoteProjectRoots
+    }),
     managedLaunches: conversationSend.launches,
     messageLaunch: messageLaunch(authority.sink, catalog.conversationService,
       id => publishData({ kind: 'conversation_changed', conversationId: id })),

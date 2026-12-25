@@ -226,9 +226,18 @@ export function shapeLlmPanel(history: LlmPerformanceHistory, running: LlmPerfor
 }
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const
+const DETAIL_IN_TITLE_RULES = new Set(['MCP-ENV-001', 'MCP-SECRET-001', 'MCP-FS-001'])
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+// Finding titles and recommendations can name credential keys or broad filesystem
+// roots. The device gets the finding, not identifiers grounded in the Mac's paths.
+function deviceFindingText(text: string, ruleId: string, limit: number): string {
+  const withoutDetail = DETAIL_IN_TITLE_RULES.has(ruleId) ? text.split(': ')[0] : text
+  const redacted = withoutDetail.replace(/(^|[\s(（])(?:~\/|\/)[^\s,;:()]+/g, '$1<path>')
+  return redacted.slice(0, limit)
 }
 
 export function shapeMcpScan(raw: unknown): ToolPanelMcpScan | undefined {
@@ -253,15 +262,17 @@ export function shapeMcpScan(raw: unknown): ToolPanelMcpScan | undefined {
         return typeof value?.targetId === 'string' ? [value.targetId] : []
       })
       : []
+    const ruleId = String(rule.id ?? '')
+    const title = typeof finding.title === 'string' ? finding.title : ruleId || 'finding'
     return [{
-      id: typeof finding.findingInstanceId === 'string' ? finding.findingInstanceId : String(rule.id ?? 'finding'),
-      title: typeof finding.title === 'string' ? finding.title.slice(0, 200) : String(rule.id ?? 'finding'),
+      id: typeof finding.findingInstanceId === 'string' ? finding.findingInstanceId : ruleId || 'finding',
+      title: deviceFindingText(title, ruleId, 200),
       severity,
       confidence: typeof finding.confidence === 'string' ? finding.confidence : 'possible',
       decision: String(policy.decision ?? 'pass'),
-      ruleId: String(rule.id ?? ''),
+      ruleId,
       targets: targets.slice(0, 8),
-      recommendation: typeof finding.recommendation === 'string' ? finding.recommendation.slice(0, 400) : ''
+      recommendation: typeof finding.recommendation === 'string' ? deviceFindingText(finding.recommendation, '', 400) : ''
     }]
   })
   return {

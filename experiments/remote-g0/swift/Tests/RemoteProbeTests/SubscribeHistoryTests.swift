@@ -65,9 +65,9 @@ final class SubscribeHistoryDetailCursorTests: XCTestCase {
   func testAnOlderPageReadKeepsTheNewestPageAndReportsItsOwnCursor() throws {
     let session = G0Transport.SubscriptionSession(sessionKey: "session", providerId: "codex", cwd: "/test",
       externalSessionId: "native", agentProfileId: nil)
-    let page = try G0Transport.RunHistoryTurnsPage(turns: [], offset: 6, totalTurns: 9, hasOlder: true,
+    let page = G0Transport.RunHistoryTurnsPage(turns: [], offset: 6, totalTurns: 9, hasOlder: true,
       snapshot: "archive:transcript:0:0:0:sig", source: "indexed_archive", completeness: "partial")
-    var detail = G0Transport.SubscriptionDetail(session: session,
+    let detail = G0Transport.SubscriptionDetail(session: session,
       cursor: G0Transport.SubscriptionCursor(hostId: "mac", logId: "log", seq: 1), page: page)
     XCTAssertEqual(detail.page?.offset, 6)
     // The older read returns its own page and cursor without touching this one.
@@ -82,7 +82,7 @@ final class SubscribeHistoryDetailCursorTests: XCTestCase {
 // not the newest page again.
 final class HistoryPageBudgetTests: XCTestCase {
   private func page(turns count: Int, offset: Int, total: Int) throws -> G0Transport.RunHistoryTurnsPage {
-    try G0Transport.RunHistoryTurnsPage(turns: (0..<count).map { G0Transport.RunHistoryTurn(userText: "t\($0)", items: []) },
+    G0Transport.RunHistoryTurnsPage(turns: (0..<count).map { G0Transport.RunHistoryTurn(userText: "t\($0)", items: []) },
       offset: offset, totalTurns: total, hasOlder: offset > 0,
       snapshot: "archive:transcript:0:0:0:sig", source: "indexed_archive",
       completeness: offset == 0 && offset + count == total ? "complete" : "partial")
