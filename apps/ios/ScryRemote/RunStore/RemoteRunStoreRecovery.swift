@@ -9,6 +9,7 @@ extension RemoteRunStore {
 
   func saveRecoveryCheckpoint(intentId: String?, routing: RemoteRunClient.Routing?,
                                       identity: SessionIdentity, runId: String?) -> Bool {
+    if skipsStateIOUnderTestMode { return true }
     guard let connection = loadConnection(), let url = recoveryURL else {
       submitError = "无法保存恢复记录：尚未配对或存储目录不可用"
       return false
@@ -46,9 +47,7 @@ extension RemoteRunStore {
   // Write the outbox before the first send: a message that is not on disk would
   // be forgotten by a killed app even though the host may never have received it.
   func persistOutbox(_ items: [PendingSubmission]) -> Bool {
-    #if DEBUG
-    if mockMode || ProcessInfo.processInfo.arguments.contains("-historyCacheTest") { return true }
-    #endif
+    if skipsStateIOUnderTestMode { return true }
     guard let url = outboxURL else {
       submitError = "无法保存待发送消息：存储目录不可用"
       return false
@@ -102,12 +101,28 @@ extension RemoteRunStore {
   }
 
   func clearRecoveryCheckpoint() {
-    #if DEBUG
-    if mockMode || ProcessInfo.processInfo.arguments.contains("-historyCacheTest") { return }
-    #endif
+    if skipsStateIOUnderTestMode { return }
     guard let url = recoveryURL else { return }
     do { try Self.removeStateFile(at: url) }
     catch { submitError = "无法清除恢复记录：\(Self.describe(error))" }
+  }
+
+  // Remove active-run.json only when it still points at this unacknowledged
+  // intent (no bound run). A corrupt or unreadable record is left untouched.
+  @discardableResult
+  func clearPendingRecoveryCheckpoint(intentId: String) -> Bool {
+    if skipsStateIOUnderTestMode { return true }
+    guard let url = recoveryURL else { return true }
+    guard let data = try? Data(contentsOf: url),
+          let checkpoint = try? JSONDecoder().decode(RecoveryCheckpoint.self, from: data),
+          checkpoint.intentId == intentId, checkpoint.runId == nil else { return true }
+    do {
+      try Self.removeStateFile(at: url)
+      return true
+    } catch {
+      submitError = "无法清除恢复记录：\(Self.describe(error))"
+      return false
+    }
   }
 
   static func removeStateFile(at url: URL) throws {

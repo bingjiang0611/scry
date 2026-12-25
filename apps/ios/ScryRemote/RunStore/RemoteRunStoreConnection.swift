@@ -160,11 +160,7 @@ extension RemoteRunStore {
   // Used by destructive unpair and grant replacement. Storage failure must
   // reach the caller before it removes the credentials or claims success.
   func clearAllState() throws {
-    #if DEBUG
-    let skipDisk = mockMode || ProcessInfo.processInfo.arguments.contains("-historyCacheTest")
-    #else
-    let skipDisk = false
-    #endif
+    let skipDisk = skipsStateIOUnderTestMode
     if !skipDisk {
       if let url = outboxURL { try Self.removeStateFile(at: url) }
       if let url = recoveryURL { try Self.removeStateFile(at: url) }
@@ -177,7 +173,7 @@ extension RemoteRunStore {
     liveActionRunId = nil; liveActionError = nil; liveAnsweredQuestions = []; liveAnswerIds = [:]
     pollTask?.cancel(); pollTask = nil
     for task in deliveryTasks.values { task.cancel() }
-    deliveryTasks = [:]; pausedDeliveries = []; attemptedDeliveryIntentIds = []
+    deliveryTasks = [:]; reconcileTokens = [:]; pausedDeliveries = []; attemptedDeliveryIntentIds = []
     // Persisted files were removed successfully before releasing their state.
     outbox = []
     catalogTask?.cancel(); catalogTask = nil

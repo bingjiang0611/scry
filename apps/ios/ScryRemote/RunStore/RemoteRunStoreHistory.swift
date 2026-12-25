@@ -7,6 +7,12 @@ extension RemoteRunStore {
   var historyPageSource: String? { historyWindow?.source }
   var historyNativeUnavailable: Bool { historyWindow?.sourceWarning == "native_unavailable" }
   var historyPageOffset: Int { historyWindow?.offset ?? 0 }
+
+  static func historyCacheWriteNotice(_ fallback: String, error: Error) -> String {
+    RemoteHistoryCache.isTemporaryProtectionFailure(error)
+      ? "设备锁屏，暂未写入手机缓存；解锁后重新打开会话会再次写入。"
+      : "\(fallback)：\(Self.describe(error))"
+  }
   // Show protected local data before opening the relay. Only an authenticated
   // host response can mark it current/reachable. The single memory entry keeps
   // large transcripts bounded; other conversations reopen from disk off-main.
@@ -175,7 +181,7 @@ extension RemoteRunStore {
                 let saved = try await disk.writeWindow(recent, key: key, epoch: diskEpoch)
                 if current(), !saved { self.historyStorageNotice = "最近历史窗口未保存到手机缓存" }
               } catch {
-                if current() { self.historyStorageNotice = "最近历史窗口未保存到手机缓存：\(Self.describe(error))" }
+                if current() { self.historyStorageNotice = Self.historyCacheWriteNotice("最近历史窗口未保存到手机缓存", error: error) }
               }
               return
             } catch let error as G0Transport.RunError {
@@ -208,7 +214,7 @@ extension RemoteRunStore {
                 let saved = try await disk.writePreview(preview, key: key, epoch: diskEpoch)
                 if current(), !saved { self.historyStorageNotice = "首屏镜像未保存到手机缓存" }
               } catch {
-                if current() { self.historyStorageNotice = "首屏镜像保存失败：\(Self.describe(error))" }
+                if current() { self.historyStorageNotice = Self.historyCacheWriteNotice("首屏镜像保存失败", error: error) }
               }
             } else if case .available = self.historyPreview {} else {
               self.historyPreview = .unavailable(preview.reason ?? "首屏证据不可用")
@@ -250,7 +256,7 @@ extension RemoteRunStore {
                 self.historyStorageNotice = saved ? nil : "会话超过 64 MB，仅保留本次内存；未写入手机缓存"
               }
             } catch {
-              if current() { self.historyStorageNotice = "本地缓存保存失败：\(Self.describe(error))" }
+              if current() { self.historyStorageNotice = Self.historyCacheWriteNotice("本地缓存保存失败", error: error) }
             }
           } catch { failed(error) }
         }

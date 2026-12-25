@@ -173,6 +173,11 @@ extension RemoteRunStore {
     let runId: String?
   }
 
+  // Shown while an outbox entry has no confirmed receipt. The user can
+  // explicitly retry the same intentId (the host ledger dedupes it) or discard
+  // the entry and recover the prompt into the draft; neither action is implicit.
+  static let uncertainRecoveryNotice = "尚未确认这条消息的执行结果。已保留消息和原执行主机，不会自动改投或重发。可重新发送（同一请求 ID，Mac 会去重）或放弃并放回草稿。"
+
   // parent-facing contract for navigation and composer admission.
   var hasUnresolvedRun: Bool {
     Self.unresolvedState(pending: pendingSubmission != nil, runId: runId,

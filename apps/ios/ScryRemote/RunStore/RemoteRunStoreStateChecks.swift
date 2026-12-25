@@ -59,7 +59,9 @@ extension RemoteRunStore {
     let provider = G0Transport.RunProviderRef(id: "pi", label: "Pi", available: true,
       agentProfileId: "profile-a", models: models, efforts: efforts)
     store.providers = .loaded([provider])
+    store.chosen = .init(path: "/repo", label: "repo")
     store.chooseProvider(provider)
+    store.applyProviderControls(provider, cwd: "/repo")
     store.chooseModel(models[0].selectionId)
     store.chooseEffort("high")
     let a = SessionIdentity.opened(providerId: "pi", agentProfileId: "profile-a", cwd: "/repo", externalSessionId: "a")
@@ -89,7 +91,10 @@ extension RemoteRunStore {
     store.chooseModel(nil)
     open(a); open(b)
     checks.append(("model.explicitAutoIsRemembered", store.chosenModelId == nil && store.controlsReady))
-    store.resetNewTaskContext(); store.chooseProvider(provider)
+    store.resetNewTaskContext()
+    store.chosen = .init(path: "/repo", label: "repo")
+    store.chooseProvider(provider)
+    store.applyProviderControls(provider, cwd: "/repo")
     checks.append(("model.newTaskPreferenceIsSeparate", store.chosenModelId == models[0].selectionId && store.chosenEffort == "high"))
     open(b)
     checks.append(("model.returnFromNewTaskRestoresSameSession", store.chosenModelId == nil && store.chosenEffort == nil))
@@ -155,6 +160,9 @@ extension RemoteRunStore {
     // deletion. Exercise the real admission and projection methods in memory.
     let store = RemoteRunStore(stateDirectory: nil)
     store.mockMode = true
+    store.chosen = .init(path: "/fixture", label: "fixture")
+    store.providerControlsLoaded = true
+    store.providerControlsCwd = "/fixture"
     var checks: [(String, Bool)] = []
     let identity = SessionIdentity.new(providerId: "codex", cwd: "/fixture")
     let routing = RemoteRunClient.Routing(cwd: "/fixture", providerId: "codex", agentProfileId: nil, prompt: "same prompt")
@@ -259,6 +267,96 @@ extension RemoteRunStore {
                      TurnOutcomeNote(lifecycle: lifecycle, hasOutput: false)?.text.contains("未读取到输出") == true))
     }
     checks.append(("outcome.truncationVisible", TurnOutcomeNote(lifecycle: .settled, hasOutput: true, truncated: true)?.text.contains("截断") == true))
+    return checks
+  }
+
+  // Isolated disk fixture for explicit recovery of an unconfirmed send: restart
+  // keeps uncertainty paused, a nil ledger receipt is honest, retry reuses the
+  // intentId and discard returns the prompt without leaving the session busy.
+  static func selfTestUncertainSendRecovery(directory: URL) async throws -> [(String, Bool)] {
+    let suite = "ScryUncertainRecovery.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let connections = RemoteConnectionStore(defaults: defaults)
+    let connection = RemoteConnection(relayHost: "fixture.invalid", relayPort: 443, relayTLS: "system",
+      hostId: "host-uncertain", anchorPEM: "anchor", deviceId: "grant")
+    connections.save(connection)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let identity = SessionIdentity.opened(providerId: "pi", cwd: "/repo", externalSessionId: "session")
+    let routing = RemoteRunClient.Routing(cwd: "/repo", providerId: "pi", agentProfileId: nil, prompt: "keep original prompt")
+    let pending = PendingSubmission(intentId: "uncertain-intent", routing: routing, identity: identity,
+                                    uncertainty: "delivery_attempted", attempted: true)
+    let store = RemoteRunStore(connections: connections, stateDirectory: directory)
+    store.outbox = [pending]
+    guard store.persistOutbox([pending]),
+          store.saveRecoveryCheckpoint(intentId: pending.intentId, routing: routing, identity: identity, runId: nil) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    // a) Restart after an attempted send keeps uncertainty paused; nothing auto-submits.
+    let restarted = RemoteRunStore(connections: connections, stateDirectory: directory)
+    var checks = [
+      ("uncertain.restartKeepsUncertaintyPaused",
+       restarted.outbox.first?.intentId == pending.intentId &&
+       restarted.outbox.first?.uncertainty == "delivery_attempted" &&
+       restarted.pendingSubmission?.intentId == pending.intentId &&
+       restarted.hasUncertainSubmission && restarted.hasUnresolvedRun &&
+       restarted.deliveryTasks.isEmpty)
+    ]
+    // b) A nil ledger status is not proof of non-execution: uncertainty stays and
+    // the notice names both explicit choices.
+    restarted.intentStatusFixture = { _ in nil }
+    restarted.reconcileUncertain(intentId: pending.intentId)
+    await restarted.deliveryTasks[pending.intentId]?.value
+    checks.append(("uncertain.reconcileNilKeepsUncertainty",
+      restarted.outbox.first?.uncertainty == "delivery_attempted" &&
+      restarted.hasUncertainSubmission && restarted.pendingSubmission?.intentId == pending.intentId &&
+      restarted.submitError?.contains("重新发送") == true &&
+      restarted.submitError?.contains("草稿") == true &&
+      !(restarted.submitError ?? "").contains("未执行")))
+    // c) Explicit retry keeps the same intentId, clears the pause and starts delivery.
+    restarted.retryUncertainSend(intentId: pending.intentId)
+    let retried = restarted.outbox.first(where: { $0.intentId == pending.intentId })
+    checks.append(("uncertain.retryReusesIntentAndResumes",
+      retried?.intentId == pending.intentId && retried?.uncertainty == nil && retried?.failure == nil &&
+      retried?.attempted == true && restarted.pendingSubmission?.intentId == pending.intentId &&
+      restarted.pendingSubmission?.uncertainty == nil && restarted.submitError == nil &&
+      !restarted.observationInterrupted && restarted.deliveryTasks[pending.intentId] != nil))
+    restarted.deliveryTasks[pending.intentId]?.cancel()
+    restarted.deliveryTasks[pending.intentId] = nil
+    // d) Explicit discard releases the focused pause, clears its recovery
+    // checkpoint, and returns the original prompt for the draft.
+    let discardDirectory = directory.appendingPathComponent("discard")
+    try FileManager.default.createDirectory(at: discardDirectory, withIntermediateDirectories: true)
+    let discardStore = RemoteRunStore(connections: connections, stateDirectory: discardDirectory)
+    discardStore.outbox = [pending]
+    guard discardStore.persistOutbox([pending]),
+          discardStore.saveRecoveryCheckpoint(intentId: pending.intentId, routing: routing, identity: identity, runId: nil) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    discardStore.pendingSubmission = pending
+    discardStore.activeSessionIdentity = identity
+    discardStore.activeRouting = routing
+    discardStore.prompt = routing.prompt
+    discardStore.lifecycle = .submitting
+    discardStore.observationInterrupted = true
+    discardStore.submitError = Self.uncertainRecoveryNotice
+    let recovered = discardStore.discardUncertainSend(intentId: pending.intentId)
+    checks.append(("uncertain.discardReleasesAndReturnsPrompt",
+      recovered == routing.prompt && discardStore.outbox.isEmpty &&
+      discardStore.pendingSubmission == nil && !discardStore.hasUnresolvedRun &&
+      discardStore.submitError == nil && !discardStore.observationInterrupted &&
+      discardStore.recoveryURL.map { !FileManager.default.fileExists(atPath: $0.path) } == true))
+    checks.append(("uncertain.discardIsExplicitOnly",
+      discardStore.discardUncertainSend(intentId: pending.intentId) == nil))
+    // A background uncertain entry with no failure is still explicitly discardable.
+    let backgroundDirectory = directory.appendingPathComponent("background")
+    try FileManager.default.createDirectory(at: backgroundDirectory, withIntermediateDirectories: true)
+    let backgroundStore = RemoteRunStore(connections: connections, stateDirectory: backgroundDirectory)
+    backgroundStore.outbox = [pending]
+    guard backgroundStore.persistOutbox([pending]) else { throw CocoaError(.fileWriteUnknown) }
+    let backgroundPrompt = backgroundStore.discardUncertainSend(intentId: pending.intentId)
+    checks.append(("uncertain.discardBackgroundReturnsPrompt",
+      backgroundPrompt == routing.prompt && backgroundStore.outbox.isEmpty && backgroundStore.pendingSubmission == nil))
     return checks
   }
 }

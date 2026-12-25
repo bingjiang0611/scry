@@ -136,7 +136,7 @@ extension RemoteRunStore {
           let saved = try await self.historyDisk.writeWindow(combined, key: key, epoch: epoch)
           if self.historyRequestGeneration == request, !saved { self.historyStorageNotice = "已读取历史超过手机缓存容量，本次仅保留在内存中。" }
         } catch {
-          if self.historyRequestGeneration == request { self.historyStorageNotice = "历史窗口保存失败：\(Self.describe(error))" }
+          if self.historyRequestGeneration == request { self.historyStorageNotice = Self.historyCacheWriteNotice("历史窗口保存失败", error: error) }
         }
       } catch {
         guard !Task.isCancelled, self.isCurrent(requestGeneration, identity: identity),

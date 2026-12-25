@@ -73,6 +73,22 @@ extension RemoteSelfTest {
         let cache = RemoteHistoryCache(directory: root, byteLimit: 1_000_000, entryLimit: 2)
         let epoch = await cache.epoch
         check("save", try await cache.write(snapshot, key: key, epoch: epoch))
+        let failureRoot = root.appendingPathComponent("write-failure")
+        let failureCache = RemoteHistoryCache(directory: failureRoot)
+        _ = try await failureCache.write(snapshot, key: key, epoch: 0)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: failureRoot.path)
+        var failedWrite = false
+        do {
+          _ = try await failureCache.write(RemoteHistorySnapshot(turns: [], fingerprint: "rejected", fetchedAt: Date()),
+                                           key: key, epoch: 0)
+        } catch { failedWrite = true }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: failureRoot.path)
+        let preserved = try await failureCache.read(key)
+        check("failedWritePreservesExistingCache", failedWrite && preserved?.fingerprint == snapshot.fingerprint)
+        let replacement = RemoteHistorySnapshot(turns: [], fingerprint: "after-unlock", fetchedAt: Date())
+        let recoveredWrite = try await failureCache.write(replacement, key: key, epoch: 0)
+        let recoveredRead = try await failureCache.read(key)
+        check("failedWriteRecoversAfterUnlock", recoveredWrite && recoveredRead?.fingerprint == "after-unlock")
         let cachedPreview = try JSONDecoder().decode(G0Transport.RunHistoryPreview.self, from: Data("{\"status\":\"available\",\"source\":\"indexed_archive\",\"turns\":[],\"partial\":true,\"truncated\":false,\"bytes\":32}".utf8))
         check("previewMirrorSave", try await cache.writePreview(cachedPreview, key: key, epoch: epoch))
         check("previewMirrorRead", try await cache.readPreview(key) == cachedPreview)

@@ -52,7 +52,10 @@ extension RemoteRunStore {
     checks.append(("identity.restoresFinalHostNotGateway", identity.scope?.hostId == a.hostId && identity.scope?.gatewayIdentity == gateway))
     let followUp = RemoteRunStore(connections: connections, historyDisk: disk, stateDirectory: directory.appendingPathComponent("follow-up"), targetScope: a)
     followUp.activeSessionIdentity = identity; followUp.liveExternalSessionId = "old-profile-a-session"
+    followUp.chosen = .init(path: "/repo", label: "repo")
     followUp.chosenProvider = .init(id: "pi", label: "Pi B", available: true, agentProfileId: "profile-b")
+    followUp.providerControlsLoaded = true
+    followUp.providerControlsCwd = "/repo"
     followUp.updateTargetAvailability(true)
     let queued = followUp.submitFollowUp(prompt: "offline fixture", providerId: "pi", agentProfileId: "profile-b", cwd: "/repo", resume: "same-session")
     for task in followUp.deliveryTasks.values { task.cancel() }

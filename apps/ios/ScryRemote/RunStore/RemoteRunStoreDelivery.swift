@@ -207,7 +207,7 @@ extension RemoteRunStore {
       remaining[index].uncertainty = code
       if focused {
         observationInterrupted = true
-        submitError = ConnectionCopy.targetResultUnknown
+        submitError = Self.uncertainRecoveryNotice
       }
     case let .rejected(code):
       // A definitive host reply is connection evidence even when it rejects
@@ -254,6 +254,80 @@ extension RemoteRunStore {
     let remaining = outbox.filter { $0.intentId != intentId }
     _ = persistOutbox(remaining)
     outbox = remaining
+  }
+
+  // Explicit user retry of an entry whose delivery receipt is unconfirmed. It
+  // reuses the SAME intentId so the host ledger dedupes any earlier attempt;
+  // relaunch never calls this on its own.
+  func retryUncertainSend(intentId: String) {
+    guard !historyOnly,
+          let index = outbox.firstIndex(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return }
+    var updated = outbox
+    updated[index].uncertainty = nil
+    updated[index].failure = nil
+    updated[index].attempted = true
+    guard persistOutbox(updated) else { return }
+    outbox = updated
+    let pending = updated[index]
+    deliveryTasks[intentId]?.cancel()
+    deliveryTasks[intentId] = nil
+    reconcileTokens[intentId] = nil
+    pausedDeliveries.remove(intentId)
+    if pendingSubmission?.intentId == intentId {
+      pendingSubmission = pending
+      activeRouting = pending.routing
+      activeSessionIdentity = pending.identity
+      prompt = pending.routing.prompt
+      lifecycle = .submitting
+      observationInterrupted = false
+      terminalDrainCompleted = false
+      submitError = nil
+      _ = saveRecoveryCheckpoint(intentId: pending.intentId, routing: pending.routing,
+                                 identity: pending.identity, runId: nil)
+    } else if pending.routing.queueBehindRunId != nil {
+      queuedSendNotice = ConversationCopy.queuedForHost
+      queuedSendNoticeIdentity = pending.identity
+    }
+    startDelivery(pending)
+  }
+
+  // Explicit user discard of an unconfirmed send (even with failure == nil).
+  // Returns the original prompt so the caller can keep the user's input in the
+  // draft, and releases the focused pause/checkpoint so the session is usable.
+  @discardableResult
+  func discardUncertainSend(intentId: String) -> String? {
+    guard !historyOnly,
+          let index = outbox.firstIndex(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return nil }
+    let pending = outbox[index]
+    var remaining = outbox
+    remaining.remove(at: index)
+    guard persistOutbox(remaining) else { return nil }
+    outbox = remaining
+    deliveryTasks[intentId]?.cancel()
+    deliveryTasks[intentId] = nil
+    reconcileTokens[intentId] = nil
+    pausedDeliveries.remove(intentId)
+    let wasFocused = pendingSubmission?.intentId == intentId
+    if wasFocused {
+      pendingSubmission = nil
+      if runId == nil {
+        lifecycle = .unknown
+        observationInterrupted = false
+        terminalDrainCompleted = false
+        activeRouting = nil
+        prompt = nil
+        sentAttachments = []
+      }
+    }
+    let checkpointCleared = clearPendingRecoveryCheckpoint(intentId: intentId)
+    if checkpointCleared, wasFocused || submitError == ConnectionCopy.targetResultUnknown || submitError == Self.uncertainRecoveryNotice {
+      submitError = nil
+    }
+    if pending.routing.queueBehindRunId != nil, queuedSendNoticeIdentity == pending.identity {
+      queuedSendNotice = nil
+      queuedSendNoticeIdentity = nil
+    }
+    return pending.routing.prompt
   }
 
   func adoptSubmission(_ outcome: G0Transport.RunSubmitOutcome, pending: PendingSubmission,

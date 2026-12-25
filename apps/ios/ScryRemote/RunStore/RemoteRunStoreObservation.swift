@@ -174,18 +174,44 @@ extension RemoteRunStore {
           let pending = outbox.first(where: { $0.intentId == id && $0.uncertainty != nil }),
           deliveryTasks[id] == nil, let client = makeClient() else { return }
     let requestGeneration = dataGeneration
+    let token = UUID()
+    reconcileTokens[id] = token
     deliveryTasks[id] = Task { [weak self] in
       guard let self else { return }
-      defer { self.deliveryTasks.removeValue(forKey: id) }
+      defer { self.finishReconcile(intentId: id, token: token) }
       do {
-        let receipt = try await client.intentStatus(intentId: id)
+        let receipt: G0Transport.RunSubmitOutcome?
+        #if DEBUG
+        if let fixture = self.intentStatusFixture { receipt = try await fixture(id) }
+        else { receipt = try await client.intentStatus(intentId: id) }
+        #else
+        receipt = try await client.intentStatus(intentId: id)
+        #endif
         guard !Task.isCancelled, self.dataGeneration == requestGeneration else { return }
-        if let receipt { self.deliveryFinished(pending, result: .accepted(receipt), client: client) }
-        else { self.submitError = ConnectionCopy.targetResultUnknown }
+        self.applyReconciledIntentStatus(intentId: pending.intentId, receipt: receipt, client: client)
       } catch {
         guard !Task.isCancelled, self.dataGeneration == requestGeneration else { return }
-        self.submitError = ConnectionCopy.targetResultUnknown
+        self.submitError = Self.uncertainRecoveryNotice
       }
+    }
+  }
+
+  private func finishReconcile(intentId: String, token: UUID) {
+    guard reconcileTokens[intentId] == token else { return }
+    reconcileTokens[intentId] = nil
+    deliveryTasks[intentId] = nil
+  }
+
+  // A host receipt resolves delivery. A nil status is NOT proof of
+  // non-execution: keep the intent and its uncertainty, and tell the user both
+  // explicit choices (retry the same intentId or discard back to draft).
+  func applyReconciledIntentStatus(intentId: String, receipt: G0Transport.RunSubmitOutcome?,
+                                   client: RemoteRunClient) {
+    guard let pending = outbox.first(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return }
+    if let receipt {
+      deliveryFinished(pending, result: .accepted(receipt), client: client)
+    } else {
+      submitError = Self.uncertainRecoveryNotice
     }
   }
 

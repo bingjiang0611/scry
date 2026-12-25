@@ -301,7 +301,7 @@ final class AppModel: ObservableObject {
           if Task.isCancelled { return }
           switch progress {
           case let .awaitingConfirmation(fingerprint):
-            await self?.setPairing(.awaitingConfirmation(fingerprint: fingerprint))
+            self?.setPairing(.awaitingConfirmation(fingerprint: fingerprint))
             try await Task.sleep(nanoseconds: 2_000_000_000)
             progress = try await client.refresh(code: code, deviceLabel: label)
           case let .paired(deviceId, _):
@@ -309,7 +309,7 @@ final class AppModel: ObservableObject {
             // the same host again without a fresh QR (key + cert stay in Keychain).
             let connection = RemoteConnection(relayHost: code.relayHost, relayPort: code.relayPort,
               relayTLS: code.relayTLS.rawValue, hostId: code.hostId, anchorPEM: code.anchorPEM, deviceId: deviceId)
-            try await self?.setPaired(deviceId: deviceId, host: code.relayHost, connection: connection, runStore: runStore)
+            try self?.setPaired(deviceId: deviceId, host: code.relayHost, connection: connection, runStore: runStore)
             return
           case let .denied(reason):
             // A host may already know this device key while its public relay
@@ -323,21 +323,21 @@ final class AppModel: ObservableObject {
               let migrated = RemoteConnection(relayHost: code.relayHost, relayPort: code.relayPort,
                 relayTLS: code.relayTLS.rawValue, hostId: existing.hostId,
                 anchorPEM: existing.anchorPEM, deviceId: existing.deviceId)
-              try await self?.setPaired(deviceId: existing.deviceId, host: code.relayHost, connection: migrated, runStore: runStore)
+              try self?.setPaired(deviceId: existing.deviceId, host: code.relayHost, connection: migrated, runStore: runStore)
               return
             }
-            await self?.setPairing(.failed(Self.pairingDeniedFailure(reason)))
+            self?.setPairing(.failed(Self.pairingDeniedFailure(reason)))
             return
           case let .revoked(deviceId):
-            await self?.setPairing(.failed(.init(message: ConnectionCopy.pairingRevoked,
+            self?.setPairing(.failed(.init(message: ConnectionCopy.pairingRevoked,
                                                   technicalDetail: "deviceId=\(deviceId)")))
             return
           }
         }
-        await self?.setPairing(.failed(.init(message: ConnectionCopy.pairingTimeout)))
+        self?.setPairing(.failed(.init(message: ConnectionCopy.pairingTimeout)))
       } catch {
         if Task.isCancelled { return }
-        await self?.setPairing(.failed(.init(message: ConnectionCopy.pairingConnectionFailed,
+        self?.setPairing(.failed(.init(message: ConnectionCopy.pairingConnectionFailed,
                                              technicalDetail: String(reflecting: error))))
       }
     }
