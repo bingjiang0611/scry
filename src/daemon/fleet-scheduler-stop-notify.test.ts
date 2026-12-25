@@ -141,6 +141,518 @@ describe('fleet scheduler stop', () => {
     expect(result.endedAt).toBe(NOW - 10)
   })
 
+  it.each(['not_running', 'not_found'] as const)(
+    'marks the run unknown and holds queued work when stop reports %s and recheck throws',
+    async (stopStatus) => {
+      const schedule = quietSchedule()
+      const h = createHarness({
+        now: NOW,
+        schedules: [schedule],
+        runs: [
+          makeRun({
+            id: 'run-running',
+            scheduleId: schedule.id,
+            status: 'running',
+            scheduledFor: NOW,
+            machineId: 'mac1',
+            startedAt: NOW - 100,
+            sessionKey: 'sess-1',
+            runId: 'exec-1'
+          }),
+          makeRun({
+            id: 'run-queued',
+            scheduleId: schedule.id,
+            status: 'pending',
+            scheduledFor: NOW + 1_000,
+            queuedFromRunId: 'run-running'
+          })
+        ],
+        recheckIntervalMs: 3_600_000,
+        stop: () => ({ status: stopStatus, sessionKey: 'sess-1', executionRunId: 'exec-1' }),
+        recheck: () => {
+          throw new Error('peer unreachable')
+        }
+      })
+
+      const result = await h.core.stopRun({ runId: 'run-running', reason: 'cancel please' })
+      expect(result).toMatchObject({
+        status: 'unknown',
+        stopReason: null,
+        startedAt: NOW - 100,
+        sessionKey: 'sess-1',
+        runId: 'exec-1',
+        error: 'recheck_error:peer unreachable'
+      })
+      expect(result.endedAt).toBe(NOW)
+      expect(h.state.runs.get('run-queued')?.status).toBe('pending')
+      expect(h.startCalls).toHaveLength(0)
+      expect(notifications(h)).toHaveLength(1)
+      expect(notifications(h)[0]?.severity).toBe('failure')
+
+      h.setRecheck(() => ({ status: 'succeeded', endedAt: NOW + 500 }))
+      await h.core.recheck()
+      expect(h.state.runs.get('run-running')).toMatchObject({
+        status: 'succeeded',
+        endedAt: NOW + 500,
+        stopReason: null
+      })
+      expect(h.startCalls.map((call) => call.runId)).toEqual(['run-queued'])
+      expect(h.state.runs.get('run-queued')?.status).toBe('running')
+    }
+  )
+
+  it.each([
+    ['not_running', 'not_started'],
+    ['not_running', 'unknown'],
+    ['not_found', 'not_started'],
+    ['not_found', 'unknown']
+  ] as const)(
+    'marks the run unknown when stop reports %s and recheck reports %s',
+    async (stopStatus, recheckStatus) => {
+      const schedule = quietSchedule()
+      const h = createHarness({
+        now: NOW,
+        schedules: [schedule],
+        runs: [
+          makeRun({
+            id: 'run-running',
+            scheduleId: schedule.id,
+            status: 'running',
+            scheduledFor: NOW,
+            machineId: 'mac1',
+            startedAt: NOW - 100
+          }),
+          makeRun({
+            id: 'run-queued',
+            scheduleId: schedule.id,
+            status: 'pending',
+            scheduledFor: NOW + 1_000,
+            queuedFromRunId: 'run-running'
+          })
+        ],
+        recheckIntervalMs: 3_600_000,
+        stop: () => ({ status: stopStatus }),
+        recheck: () =>
+          recheckStatus === 'not_started'
+            ? ({ status: 'not_started', reason: 'execution_not_recorded' } as const)
+            : ({ status: 'unknown', reason: 'execution_unknown' } as const)
+      })
+
+      const result = await h.core.stopRun({ runId: 'run-running', reason: 'cancel please' })
+      expect(result.status).toBe('unknown')
+      expect(result.stopReason).toBeNull()
+      expect(result.endedAt).toBe(NOW)
+      expect(result.error).toBe(recheckStatus === 'not_started' ? 'execution_not_found' : 'execution_unknown')
+      expect(h.state.runs.get('run-queued')?.status).toBe('pending')
+      expect(h.startCalls).toHaveLength(0)
+
+      h.setRecheck(() => ({ status: 'failed', endedAt: NOW + 500, reason: 'execution_failed' }))
+      await h.core.recheck()
+      expect(h.state.runs.get('run-running')).toMatchObject({
+        status: 'failed',
+        endedAt: NOW + 500,
+        stopReason: null,
+        error: 'execution_failed'
+      })
+      expect(h.startCalls.map((call) => call.runId)).toEqual(['run-queued'])
+      expect(h.state.runs.get('run-queued')?.status).toBe('running')
+    }
+  )
+
+  it.each([
+    ['not_running', 'running'],
+    ['not_running', 'started'],
+    ['not_found', 'running'],
+    ['not_found', 'started']
+  ] as const)(
+    'keeps execution active when stop reports %s and recheck confirms %s',
+    async (stopStatus, recheckStatus) => {
+      const schedule = quietSchedule()
+      const h = createHarness({
+        now: NOW,
+        schedules: [schedule],
+        runs: [
+          makeRun({
+            id: 'run-running',
+            scheduleId: schedule.id,
+            status: 'starting',
+            scheduledFor: NOW,
+            machineId: 'mac1'
+          }),
+          makeRun({
+            id: 'run-queued',
+            scheduleId: schedule.id,
+            status: 'pending',
+            scheduledFor: NOW + 1_000,
+            queuedFromRunId: 'run-running'
+          })
+        ],
+        recheckIntervalMs: 3_600_000,
+        stop: () => ({ status: stopStatus }),
+        recheck: () => ({
+          status: recheckStatus,
+          startedAt: NOW - 100,
+          sessionKey: 'sess-confirmed',
+          executionRunId: 'exec-confirmed'
+        })
+      })
+
+      const result = await h.core.stopRun({ runId: 'run-running', reason: 'cancel please' })
+      expect(result).toMatchObject({
+        status: 'running',
+        startedAt: NOW - 100,
+        sessionKey: 'sess-confirmed',
+        runId: 'exec-confirmed',
+        stopReason: null,
+        endedAt: null
+      })
+      expect(h.state.runs.get('run-queued')?.status).toBe('pending')
+      expect(h.startCalls).toHaveLength(0)
+      expect(notifications(h)).toHaveLength(0)
+    }
+  )
+
+  it.each(['not_running', 'not_found'] as const)(
+    'adopts confirmed terminal fields and stop reason when stop reports %s',
+    async (stopStatus) => {
+      const schedule = quietSchedule({ notification: { policy: 'always', channels: ['center'] } })
+      const h = createHarness({
+        now: NOW,
+        schedules: [schedule],
+        runs: [
+          makeRun({
+            id: 'run-running',
+            scheduleId: schedule.id,
+            status: 'running',
+            scheduledFor: NOW,
+            machineId: 'mac1',
+            startedAt: NOW - 500,
+            sessionKey: 'sess-old',
+            runId: 'exec-old'
+          }),
+          makeRun({
+            id: 'run-queued',
+            scheduleId: schedule.id,
+            status: 'pending',
+            scheduledFor: NOW + 1_000,
+            queuedFromRunId: 'run-running'
+          })
+        ],
+        recheckIntervalMs: 3_600_000,
+        stop: () => ({ status: stopStatus }),
+        recheck: () => ({
+          status: 'stopped',
+          startedAt: NOW - 400,
+          endedAt: NOW - 5,
+          sessionKey: 'sess-recheck',
+          executionRunId: 'exec-recheck'
+        })
+      })
+
+      const result = await h.core.stopRun({ runId: 'run-running', reason: 'cancel please' })
+      expect(result).toMatchObject({
+        status: 'stopped',
+        stopReason: 'user',
+        startedAt: NOW - 400,
+        endedAt: NOW - 5,
+        sessionKey: 'sess-recheck',
+        runId: 'exec-recheck',
+        error: null
+      })
+      expect(notifications(h)).toHaveLength(1)
+      expect(notifications(h)[0]?.severity).toBe('warning')
+      expect(h.state.runs.get('run-queued')?.status).toBe('running')
+      expect(h.startCalls.map((call) => call.runId)).toEqual(['run-queued'])
+    }
+  )
+
+  it.each(['not_running', 'not_found'] as const)(
+    'keeps stop-confirmed execution identity when recheck omits it after %s',
+    async (stopStatus) => {
+      const schedule = quietSchedule()
+      const h = createHarness({
+        now: NOW,
+        schedules: [schedule],
+        runs: [
+          makeRun({
+            id: 'run-running',
+            scheduleId: schedule.id,
+            status: 'running',
+            scheduledFor: NOW,
+            machineId: 'mac1',
+            startedAt: NOW - 100
+          })
+        ],
+        recheckIntervalMs: 3_600_000,
+        stop: () => ({ status: stopStatus, sessionKey: 'sess-stop', executionRunId: 'exec-stop' }),
+        recheck: () => ({ status: 'succeeded', endedAt: NOW + 5 })
+      })
+
+      const result = await h.core.stopRun({ runId: 'run-running', reason: 'cancel please' })
+      expect(result).toMatchObject({
+        status: 'succeeded',
+        startedAt: NOW - 100,
+        endedAt: NOW + 5,
+        sessionKey: 'sess-stop',
+        runId: 'exec-stop',
+        stopReason: null,
+        error: null
+      })
+    }
+  )
+
+  it.each(['not_running', 'not_found'] as const)(
+    'marks unresolved runs unknown across a full schedule stop when stop reports %s',
+    async (stopStatus) => {
+      const schedule = quietSchedule({ state: 'paused', nextRunAt: null })
+      const h = createHarness({
+        now: NOW,
+        schedules: [schedule],
+        runs: [
+          makeRun({
+            id: 'run-running',
+            scheduleId: schedule.id,
+            status: 'running',
+            scheduledFor: NOW,
+            machineId: 'mac1'
+          }),
+          makeRun({
+            id: 'run-starting',
+            scheduleId: schedule.id,
+            status: 'starting',
+            scheduledFor: NOW + 1_000,
+            machineId: 'mac1'
+          }),
+          makeRun({
+            id: 'run-pending',
+            scheduleId: schedule.id,
+            status: 'pending',
+            scheduledFor: NOW + 2_000,
+            queuedFromRunId: 'run-running'
+          })
+        ],
+        recheckIntervalMs: 3_600_000,
+        stop: () => ({ status: stopStatus }),
+        recheck: (run) =>
+          run.id === 'run-running'
+            ? ({ status: 'not_started', reason: 'execution_not_found' } as const)
+            : ({ status: 'unknown', reason: 'execution_lost' } as const)
+      })
+
+      const stopped = await h.core.stopScheduleRuns('sched-1', 'schedule_paused', 'paused by user')
+      expect(stopped.map((run) => run.id).sort()).toEqual(['run-pending', 'run-running', 'run-starting'])
+      expect(h.state.runs.get('run-running')).toMatchObject({
+        status: 'unknown',
+        error: 'execution_not_found',
+        stopReason: null
+      })
+      expect(h.state.runs.get('run-starting')).toMatchObject({
+        status: 'unknown',
+        error: 'execution_lost',
+        stopReason: null
+      })
+      expect(h.state.runs.get('run-pending')).toMatchObject({ status: 'stopped', stopReason: 'schedule_paused' })
+      expect(h.stopCalls.map((call) => call.run.id).sort()).toEqual(['run-running', 'run-starting'])
+      expect(h.startCalls).toHaveLength(0)
+
+      h.setRecheck((run) =>
+        run.id === 'run-running'
+          ? { status: 'succeeded', endedAt: NOW + 10 }
+          : { status: 'stopped', endedAt: NOW + 20 }
+      )
+      await h.core.recheck()
+      expect(h.state.runs.get('run-running')).toMatchObject({
+        status: 'succeeded',
+        endedAt: NOW + 10,
+        stopReason: null
+      })
+      expect(h.state.runs.get('run-starting')).toMatchObject({
+        status: 'stopped',
+        endedAt: NOW + 20,
+        stopReason: null
+      })
+    }
+  )
+
+  it('keeps the occurrence unresolved and skips overlap while the stopped run is unknown', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule({ overlap: 'skip' })],
+      recheckIntervalMs: 3_600_000,
+      stop: () => ({ status: 'not_running' }),
+      recheck: () => ({ status: 'unknown', reason: 'execution_unknown' })
+    })
+    await h.core.tick()
+    const first = runs(h)[0]
+    expect(first.status).toBe('running')
+
+    const result = await h.core.stopRun({ runId: first.id, reason: 'cancel please' })
+    expect(result.status).toBe('unknown')
+
+    h.advance(60_000)
+    await h.core.tick()
+    expect(h.startCalls).toHaveLength(1)
+    expect(runs(h).filter((run) => run.scheduledFor === NOW)).toHaveLength(1)
+    expect(h.state.runs.get(first.id)?.status).toBe('unknown')
+    const overlap = runs(h).find((run) => run.scheduledFor === NOW + 60_000)
+    expect(overlap?.status).toBe('skipped')
+  })
+
+  it('clears endedAt and error when an unknown run rechecks as running', async () => {
+    const schedule = quietSchedule()
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'running', machineId: 'mac1', startedAt: NOW - 500 })],
+      recheckIntervalMs: 3_600_000,
+      recheck: () => ({ status: 'unknown', reason: 'execution_unknown' })
+    })
+    await h.core.recheck()
+    expect(h.state.runs.get('run-1')).toMatchObject({
+      status: 'unknown',
+      startedAt: NOW - 500,
+      endedAt: NOW,
+      error: 'execution_unknown'
+    })
+    expect(notifications(h)).toHaveLength(1)
+
+    h.setRecheck(() => ({ status: 'running', startedAt: NOW - 500 }))
+    await h.core.recheck()
+    expect(h.state.runs.get('run-1')).toMatchObject({
+      status: 'running',
+      startedAt: NOW - 500,
+      endedAt: null,
+      error: null
+    })
+    expect(notifications(h)).toHaveLength(1)
+    expect(h.delivered).toHaveLength(1)
+  })
+
+  it('keeps known execution identity when recheck reports null or omitted identity', async () => {
+    const schedule = quietSchedule()
+    let calls = 0
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [
+        makeRun({
+          id: 'run-1',
+          scheduleId: schedule.id,
+          status: 'running',
+          machineId: 'mac1',
+          startedAt: NOW - 500,
+          sessionKey: 'sess-1',
+          runId: 'exec-1'
+        })
+      ],
+      recheckIntervalMs: 3_600_000,
+      recheck: () => {
+        calls += 1
+        return calls === 1
+          ? { status: 'running', sessionKey: null, executionRunId: null }
+          : { status: 'running' }
+      }
+    })
+    await h.core.recheck()
+    await h.core.recheck()
+    expect(h.state.runs.get('run-1')).toMatchObject({
+      status: 'running',
+      startedAt: NOW - 500,
+      endedAt: null,
+      error: null,
+      sessionKey: 'sess-1',
+      runId: 'exec-1'
+    })
+    expect(h.state.updates).toHaveLength(0)
+  })
+
+  it.each(['unknown', 'not_started', 'throws'] as const)(
+    'updates stop-confirmed identity on an unknown run when recheck reports %s',
+    async (recheckCase) => {
+      const schedule = quietSchedule()
+      const h = createHarness({
+        now: NOW,
+        schedules: [schedule],
+        runs: [
+          makeRun({
+            id: 'run-running',
+            scheduleId: schedule.id,
+            status: 'unknown',
+            scheduledFor: NOW,
+            machineId: 'mac1',
+            startedAt: NOW - 500,
+            endedAt: NOW - 100,
+            error: 'execution_unknown',
+            sessionKey: 'sess-old',
+            runId: 'exec-old'
+          }),
+          makeRun({
+            id: 'run-queued',
+            scheduleId: schedule.id,
+            status: 'pending',
+            scheduledFor: NOW + 1_000,
+            queuedFromRunId: 'run-running'
+          })
+        ],
+        recheckIntervalMs: 3_600_000,
+        stop: () => ({ status: 'not_running', sessionKey: 'sess-new', executionRunId: 'exec-new' }),
+        recheck: () => {
+          if (recheckCase === 'throws') throw new Error('peer unreachable')
+          return recheckCase === 'not_started'
+            ? { status: 'not_started' as const, reason: 'execution_not_found' }
+            : { status: 'unknown' as const, reason: 'execution_lost' }
+        }
+      })
+
+      const result = await h.core.stopRun({ runId: 'run-running', reason: 'cancel please' })
+      expect(result).toMatchObject({
+        status: 'unknown',
+        startedAt: NOW - 500,
+        endedAt: NOW - 100,
+        sessionKey: 'sess-new',
+        runId: 'exec-new',
+        error: 'execution_unknown',
+        stopReason: null
+      })
+      expect(h.state.runs.get('run-queued')?.status).toBe('pending')
+      expect(h.startCalls).toHaveLength(0)
+      expect(notifications(h)).toHaveLength(0)
+      expect(h.delivered).toHaveLength(0)
+      expect(h.state.updates).toHaveLength(1)
+
+      h.setStop(() => ({ status: 'not_running', sessionKey: null, executionRunId: null }))
+      const again = await h.core.stopRun({ runId: 'run-running', reason: 'cancel again' })
+      expect(again).toMatchObject({
+        status: 'unknown',
+        sessionKey: 'sess-new',
+        runId: 'exec-new',
+        error: 'execution_unknown'
+      })
+      expect(h.state.updates).toHaveLength(1)
+      expect(notifications(h)).toHaveLength(0)
+    }
+  )
+
+  it('does not regress a terminal run when a recheck observes running during stop', async () => {
+    const schedule = quietSchedule()
+    const h = createHarness({
+      now: NOW,
+      schedules: [schedule],
+      runs: [makeRun({ id: 'run-1', scheduleId: schedule.id, status: 'running', machineId: 'mac1', startedAt: NOW })],
+      recheckIntervalMs: 3_600_000,
+      recheck: () => ({ status: 'running', startedAt: NOW + 100 })
+    })
+    h.setStop(() => {
+      const current = h.state.runs.get('run-1') as ScheduleRun
+      h.state.runs.set('run-1', { ...current, status: 'succeeded', endedAt: NOW, error: null })
+      return { status: 'not_running' }
+    })
+
+    const result = await h.core.stopRun({ runId: 'run-1' })
+    expect(result).toMatchObject({ status: 'succeeded', endedAt: NOW, error: null })
+    expect(h.state.updates).toHaveLength(0)
+  })
+
   it('rejects stopping an unknown run id', async () => {
     const h = createHarness({ now: NOW, schedules: [quietSchedule()] })
     await expect(h.core.stopRun({ runId: 'missing' })).rejects.toThrow('run_not_found')

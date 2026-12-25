@@ -15,6 +15,7 @@ import type {
   FleetSchedulerDeps,
   FleetSchedulerNotifySummary,
   FleetSchedulerOccurrence,
+  FleetSchedulerRecheckResult,
   FleetSchedulerRunStatusUpdate,
   FleetSchedulerStore
 } from './fleet-scheduler-ports'
@@ -112,6 +113,13 @@ const MAX_PAGES = 100
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message
   return String(error)
+}
+
+function firstConfirmedString(...values: Array<string | null | undefined>): string | undefined {
+  for (const value of values) {
+    if (value !== undefined && value !== null) return value
+  }
+  return undefined
 }
 
 function scheduleOrigin(scheduleId: string, runId: string): FleetOrigin {
@@ -561,15 +569,29 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     const current = store.getRun(runId)
     if (!current) return null
     if (isTerminalStatus(current.status)) return current
-    if (current.status === 'unknown' && current.error === reason) return current
+    const startedAt = extra.startedAt ?? current.startedAt
+    const sessionKey = firstConfirmedString(extra.sessionKey, current.sessionKey)
+    const executionRunId = firstConfirmedString(extra.executionRunId, current.runId)
+    if (current.status === 'unknown') {
+      const nextReason = current.error ?? reason
+      const changes: Omit<FleetSchedulerRunStatusUpdate, 'runId' | 'status'> = {}
+      if (nextReason !== current.error) changes.error = nextReason
+      if (startedAt !== null && startedAt !== current.startedAt) changes.startedAt = startedAt
+      if (sessionKey !== undefined && sessionKey !== current.sessionKey) changes.sessionKey = sessionKey
+      if (executionRunId !== undefined && executionRunId !== current.runId) changes.executionRunId = executionRunId
+      if (Object.keys(changes).length === 0) return current
+      // Evidence-only updates on an already unknown run stay silent: no second alert, queue
+      // release, or claim completion; the run remains unresolved until a recheck resolves it.
+      return store.updateRunStatus({ runId: current.id, status: 'unknown', ...changes }).run
+    }
     return applyRunOutcome(
       runId,
       {
         status: 'unknown',
         endedAt: extra.endedAt ?? now(),
-        ...(extra.startedAt !== undefined ? { startedAt: extra.startedAt } : {}),
-        ...(extra.sessionKey !== undefined ? { sessionKey: extra.sessionKey } : {}),
-        ...(extra.executionRunId !== undefined ? { executionRunId: extra.executionRunId } : {}),
+        ...(startedAt !== null ? { startedAt } : {}),
+        ...(sessionKey !== undefined ? { sessionKey } : {}),
+        ...(executionRunId !== undefined ? { executionRunId } : {}),
         error: reason
       },
       options
@@ -968,54 +990,82 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     await dispatchPendingRun(next.id)
   }
 
-  async function recheckRun(run: ScheduleRun): Promise<void> {
-    let outcome
+  async function safeRecheck(run: ScheduleRun): Promise<FleetSchedulerRecheckResult> {
     try {
-      outcome = await deps.launch.recheck(run)
+      return await deps.launch.recheck(run)
     } catch (error) {
-      outcome = { status: 'unknown', reason: `recheck_error:${errorText(error)}` } as const
+      return { status: 'unknown', reason: `recheck_error:${errorText(error)}` }
     }
+  }
+
+  async function applyRecheckOutcome(
+    run: ScheduleRun,
+    outcome: FleetSchedulerRecheckResult,
+    options: {
+      stopReason?: ScheduleRunStopReason
+      confirmedSessionKey?: string | null
+      confirmedExecutionRunId?: string | null
+    } = {}
+  ): Promise<ScheduleRun | null> {
+    const current = store.getRun(run.id)
+    if (!current) return null
+    if (isTerminalStatus(current.status)) return current
+    const sessionKey = firstConfirmedString(outcome.sessionKey, options.confirmedSessionKey, current.sessionKey)
+    const executionRunId = firstConfirmedString(
+      outcome.executionRunId,
+      options.confirmedExecutionRunId,
+      current.runId
+    )
+    const startedAt = outcome.startedAt ?? current.startedAt ?? null
     if (outcome.status === 'started' || outcome.status === 'running') {
-      if (
-        run.status === 'running' &&
-        outcome.sessionKey === undefined &&
-        outcome.executionRunId === undefined &&
-        outcome.startedAt === undefined
-      ) {
-        return
-      }
+      const changed =
+        current.status !== 'running' ||
+        current.startedAt !== startedAt ||
+        current.endedAt !== null ||
+        current.error !== null ||
+        (sessionKey !== undefined && sessionKey !== current.sessionKey) ||
+        (executionRunId !== undefined && executionRunId !== current.runId)
+      if (!changed) return current
       const updated = store.updateRunStatus({
-        runId: run.id,
+        runId: current.id,
         status: 'running',
-        startedAt: outcome.startedAt ?? run.startedAt ?? now(),
-        ...(outcome.sessionKey !== undefined ? { sessionKey: outcome.sessionKey } : {}),
-        ...(outcome.executionRunId !== undefined ? { executionRunId: outcome.executionRunId } : {})
+        startedAt: startedAt ?? now(),
+        endedAt: null,
+        error: null,
+        ...(sessionKey !== undefined && sessionKey !== current.sessionKey ? { sessionKey } : {}),
+        ...(executionRunId !== undefined && executionRunId !== current.runId ? { executionRunId } : {})
       }).run
       await claimRecordStarted(updated)
-      return
+      return updated
     }
     if (outcome.status === 'succeeded' || outcome.status === 'failed' || outcome.status === 'stopped') {
-      await applyRunOutcome(run.id, {
+      return applyRunOutcome(current.id, {
         status: outcome.status,
-        startedAt: outcome.startedAt ?? run.startedAt,
+        startedAt,
         endedAt: outcome.endedAt ?? now(),
-        ...(outcome.sessionKey !== undefined ? { sessionKey: outcome.sessionKey } : {}),
-        ...(outcome.executionRunId !== undefined ? { executionRunId: outcome.executionRunId } : {}),
-        error: outcome.status === 'failed' ? (outcome.reason ?? run.error ?? 'execution_failed') : null
+        ...(sessionKey !== undefined ? { sessionKey } : {}),
+        ...(executionRunId !== undefined ? { executionRunId } : {}),
+        ...(outcome.status === 'stopped' && options.stopReason !== undefined
+          ? { stopReason: options.stopReason }
+          : {}),
+        error: outcome.status === 'failed' ? (outcome.reason ?? current.error ?? 'execution_failed') : null
       })
-      return
     }
-    if (outcome.status === 'not_started') {
-      if (run.status === 'unknown') return
-      await markUnknownRun(run.id, run.status === 'running' ? 'execution_not_found' : 'start_interrupted')
-      return
-    }
-    if (run.status === 'unknown') return
-    await markUnknownRun(run.id, outcome.reason ?? 'execution_unknown', {
-      startedAt: outcome.startedAt ?? run.startedAt ?? null,
-      ...(outcome.sessionKey !== undefined ? { sessionKey: outcome.sessionKey } : {}),
-      ...(outcome.executionRunId !== undefined ? { executionRunId: outcome.executionRunId } : {})
+    const reason =
+      outcome.status === 'not_started'
+        ? current.status === 'running'
+          ? 'execution_not_found'
+          : 'start_interrupted'
+        : (outcome.reason ?? 'execution_unknown')
+    return markUnknownRun(current.id, reason, {
+      ...(outcome.startedAt !== null && outcome.startedAt !== undefined ? { startedAt: outcome.startedAt } : {}),
+      ...(sessionKey !== undefined ? { sessionKey } : {}),
+      ...(executionRunId !== undefined ? { executionRunId } : {})
     })
+  }
+
+  async function recheckRun(run: ScheduleRun): Promise<void> {
+    await applyRecheckOutcome(run, await safeRecheck(run))
   }
 
   async function processRuns(forceRecheck: boolean): Promise<void> {
@@ -1359,31 +1409,12 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       }).run
     }
     if (result.status === 'not_running' || result.status === 'not_found') {
-      let rechecked
-      try {
-        rechecked = await deps.launch.recheck(run)
-      } catch {
-        rechecked = undefined
-      }
-      if (
-        rechecked &&
-        (rechecked.status === 'succeeded' || rechecked.status === 'failed' || rechecked.status === 'stopped')
-      ) {
-        const updated = await applyRunOutcome(run.id, {
-          status: rechecked.status,
-          startedAt: rechecked.startedAt ?? run.startedAt,
-          endedAt: rechecked.endedAt ?? now(),
-          error: rechecked.status === 'failed' ? (rechecked.reason ?? run.error ?? 'execution_failed') : null
-        })
-        return updated ?? run
-      }
-      const stopped = await applyRunOutcome(run.id, {
-        status: 'stopped',
-        endedAt: now(),
+      const updated = await applyRecheckOutcome(run, await safeRecheck(run), {
         stopReason,
-        error: null
+        confirmedSessionKey: result.sessionKey ?? null,
+        confirmedExecutionRunId: result.executionRunId ?? null
       })
-      return stopped ?? run
+      return updated ?? (store.getRun(run.id) ?? run)
     }
     const unknown = await markUnknownRun(run.id, `stop_unknown:${result.reason ?? 'unknown'}`)
     return unknown ?? run
