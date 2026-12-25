@@ -286,6 +286,11 @@ extension RemoteRunStore {
     let routing = RemoteRunClient.Routing(cwd: "/repo", providerId: "pi", agentProfileId: nil, prompt: "keep original prompt")
     let pending = PendingSubmission(intentId: "uncertain-intent", routing: routing, identity: identity,
                                     uncertainty: "delivery_attempted", attempted: true)
+    func markReconciledAbsent(_ store: RemoteRunStore, intentId: String) async {
+      store.intentStatusFixture = { _ in nil }
+      store.reconcileUncertain(intentId: intentId)
+      await store.deliveryTasks[intentId]?.value
+    }
     let store = RemoteRunStore(connections: connections, stateDirectory: directory)
     store.outbox = [pending]
     guard store.persistOutbox([pending]),
@@ -310,6 +315,7 @@ extension RemoteRunStore {
     checks.append(("uncertain.reconcileNilKeepsUncertainty",
       restarted.outbox.first?.uncertainty == "delivery_attempted" &&
       restarted.hasUncertainSubmission && restarted.pendingSubmission?.intentId == pending.intentId &&
+      restarted.canDiscardUncertainSend(intentId: pending.intentId) &&
       restarted.submitError?.contains("重新发送") == true &&
       restarted.submitError?.contains("草稿") == true &&
       !(restarted.submitError ?? "").contains("未执行")))
@@ -320,6 +326,8 @@ extension RemoteRunStore {
       retried?.intentId == pending.intentId && retried?.uncertainty == nil && retried?.failure == nil &&
       retried?.attempted == true && restarted.pendingSubmission?.intentId == pending.intentId &&
       restarted.pendingSubmission?.uncertainty == nil && restarted.submitError == nil &&
+      !restarted.reconciledAbsentIntents.contains(pending.intentId) &&
+      !restarted.canDiscardUncertainSend(intentId: pending.intentId) &&
       !restarted.observationInterrupted && restarted.deliveryTasks[pending.intentId] != nil))
     restarted.deliveryTasks[pending.intentId]?.cancel()
     restarted.deliveryTasks[pending.intentId] = nil
@@ -340,23 +348,51 @@ extension RemoteRunStore {
     discardStore.lifecycle = .submitting
     discardStore.observationInterrupted = true
     discardStore.submitError = Self.uncertainRecoveryNotice
+    let savedBeforeReconcile = (try? Data(contentsOf: discardStore.outboxURL!))
+      .flatMap { try? JSONDecoder().decode(OutboxFile.self, from: $0) }
+    let unverifiedPrompt = discardStore.discardUncertainSend(intentId: pending.intentId)
+    checks.append(("uncertain.discardRequiresReconciledAbsent",
+      !discardStore.canDiscardUncertainSend(intentId: pending.intentId) &&
+      unverifiedPrompt == nil &&
+      discardStore.outbox.map(\.intentId) == [pending.intentId] &&
+      discardStore.pendingSubmission?.intentId == pending.intentId &&
+      discardStore.lifecycle == .submitting &&
+      savedBeforeReconcile?.items.first?.uncertainty == "delivery_attempted" &&
+      discardStore.recoveryURL.map { FileManager.default.fileExists(atPath: $0.path) } == true))
+    await markReconciledAbsent(discardStore, intentId: pending.intentId)
+    let discardAllowed = discardStore.canDiscardUncertainSend(intentId: pending.intentId)
     let recovered = discardStore.discardUncertainSend(intentId: pending.intentId)
     checks.append(("uncertain.discardReleasesAndReturnsPrompt",
-      recovered == routing.prompt && discardStore.outbox.isEmpty &&
+      discardAllowed &&
+      recovered?.prompt == routing.prompt && recovered?.attachments == routing.attachments &&
+      !discardStore.reconciledAbsentIntents.contains(pending.intentId) &&
+      discardStore.outbox.isEmpty &&
       discardStore.pendingSubmission == nil && !discardStore.hasUnresolvedRun &&
       discardStore.submitError == nil && !discardStore.observationInterrupted &&
       discardStore.recoveryURL.map { !FileManager.default.fileExists(atPath: $0.path) } == true))
     checks.append(("uncertain.discardIsExplicitOnly",
       discardStore.discardUncertainSend(intentId: pending.intentId) == nil))
-    // A background uncertain entry with no failure is still explicitly discardable.
+    // A background uncertain entry with no failure is still explicitly discardable,
+    // and returns the complete attachment list alongside the prompt.
+    let attachment = RemoteRunClient.Attachment(kind: .text, name: "note.txt", mimeType: "text/plain",
+                                                dataBase64: "cmF3", size: 3)
+    let attachmentRouting = RemoteRunClient.Routing(cwd: "/repo", providerId: "pi", agentProfileId: nil,
+                                                    prompt: "keep prompt with attachment", attachments: [attachment])
+    let attachmentPending = PendingSubmission(intentId: "uncertain-with-attachment", routing: attachmentRouting,
+                                              identity: identity, uncertainty: "delivery_attempted", attempted: true)
     let backgroundDirectory = directory.appendingPathComponent("background")
     try FileManager.default.createDirectory(at: backgroundDirectory, withIntermediateDirectories: true)
     let backgroundStore = RemoteRunStore(connections: connections, stateDirectory: backgroundDirectory)
-    backgroundStore.outbox = [pending]
-    guard backgroundStore.persistOutbox([pending]) else { throw CocoaError(.fileWriteUnknown) }
-    let backgroundPrompt = backgroundStore.discardUncertainSend(intentId: pending.intentId)
+    backgroundStore.outbox = [attachmentPending]
+    guard backgroundStore.persistOutbox([attachmentPending]) else { throw CocoaError(.fileWriteUnknown) }
+    await markReconciledAbsent(backgroundStore, intentId: attachmentPending.intentId)
+    let backgroundAllowed = backgroundStore.canDiscardUncertainSend(intentId: attachmentPending.intentId)
+    let backgroundRecovered = backgroundStore.discardUncertainSend(intentId: attachmentPending.intentId)
     checks.append(("uncertain.discardBackgroundReturnsPrompt",
-      backgroundPrompt == routing.prompt && backgroundStore.outbox.isEmpty && backgroundStore.pendingSubmission == nil))
+      backgroundAllowed &&
+      backgroundRecovered?.prompt == attachmentRouting.prompt &&
+      backgroundRecovered?.attachments == [attachment] &&
+      backgroundStore.outbox.isEmpty && backgroundStore.pendingSubmission == nil))
     // A corrupt checkpoint must not survive discard and revive the entry on relaunch.
     let corruptDirectory = directory.appendingPathComponent("corrupt")
     try FileManager.default.createDirectory(at: corruptDirectory, withIntermediateDirectories: true)
@@ -367,9 +403,11 @@ extension RemoteRunStore {
     }
     try Data("not a checkpoint".utf8).write(to: corruptRecovery)
     corruptStore.pendingSubmission = pending
+    await markReconciledAbsent(corruptStore, intentId: pending.intentId)
     let corruptPrompt = corruptStore.discardUncertainSend(intentId: pending.intentId)
     checks.append(("uncertain.discardRemovesCorruptCheckpoint",
-      corruptPrompt == routing.prompt && corruptStore.outbox.isEmpty &&
+      corruptPrompt?.prompt == routing.prompt && corruptPrompt?.attachments == routing.attachments &&
+      corruptStore.outbox.isEmpty &&
       corruptStore.pendingSubmission == nil && !FileManager.default.fileExists(atPath: corruptRecovery.path)))
     // If the checkpoint cannot be removed, discard keeps the outbox entry and
     // surfaces the failure instead of losing consistency.
@@ -382,14 +420,46 @@ extension RemoteRunStore {
     }
     try Data("not a checkpoint".utf8).write(to: blockedRecovery)
     blockedStore.pendingSubmission = pending
+    await markReconciledAbsent(blockedStore, intentId: pending.intentId)
+    let blockedAllowed = blockedStore.canDiscardUncertainSend(intentId: pending.intentId)
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: blockedDirectory.path)
     let blockedPrompt = blockedStore.discardUncertainSend(intentId: pending.intentId)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blockedDirectory.path)
     checks.append(("uncertain.discardKeepsOutboxWhenCheckpointCannotBeRemoved",
-      blockedPrompt == nil && blockedStore.outbox.count == 1 &&
+      blockedAllowed && blockedPrompt == nil && blockedStore.outbox.count == 1 &&
       blockedStore.pendingSubmission?.intentId == pending.intentId &&
       FileManager.default.fileExists(atPath: blockedRecovery.path) &&
       (blockedStore.submitError ?? "").contains("无法清除恢复记录")))
+    // F2: retry with no usable client must keep the uncertainty pause intact
+    // instead of clearing it and getting stuck in .submitting.
+    let unavailableSuite = "ScryUncertainUnavailable.\(UUID().uuidString)"
+    let unavailableDefaults = UserDefaults(suiteName: unavailableSuite)!
+    defer { unavailableDefaults.removePersistentDomain(forName: unavailableSuite) }
+    let unavailableConnections = RemoteConnectionStore(defaults: unavailableDefaults)
+    unavailableConnections.save(connection)
+    let unavailableDirectory = directory.appendingPathComponent("unavailable")
+    try FileManager.default.createDirectory(at: unavailableDirectory, withIntermediateDirectories: true)
+    let unavailableStore = RemoteRunStore(connections: unavailableConnections, stateDirectory: unavailableDirectory)
+    unavailableStore.outbox = [pending]
+    guard unavailableStore.persistOutbox([pending]) else { throw CocoaError(.fileWriteUnknown) }
+    unavailableStore.pendingSubmission = pending
+    unavailableStore.activeSessionIdentity = identity
+    unavailableStore.activeRouting = routing
+    unavailableStore.prompt = routing.prompt
+    unavailableStore.lifecycle = .unknown
+    unavailableStore.observationInterrupted = true
+    unavailableConnections.clear()
+    unavailableStore.retryUncertainSend(intentId: pending.intentId)
+    let savedUncertain = (try? Data(contentsOf: unavailableStore.outboxURL!))
+      .flatMap { try? JSONDecoder().decode(OutboxFile.self, from: $0) }
+    checks.append(("uncertain.retryWithoutClientKeepsUncertainty",
+      unavailableStore.outbox.first?.uncertainty == "delivery_attempted" &&
+      unavailableStore.pendingSubmission?.intentId == pending.intentId &&
+      unavailableStore.pendingSubmission?.uncertainty == "delivery_attempted" &&
+      unavailableStore.lifecycle == .unknown && unavailableStore.hasUncertainSubmission &&
+      unavailableStore.hasUnresolvedRun && unavailableStore.deliveryTasks[pending.intentId] == nil &&
+      savedUncertain?.items.first?.uncertainty == "delivery_attempted" &&
+      (unavailableStore.submitError ?? "").contains("无法重新发送")))
     return checks
   }
 }

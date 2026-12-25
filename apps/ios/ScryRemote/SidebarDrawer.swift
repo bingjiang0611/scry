@@ -246,6 +246,7 @@ struct SidebarDrawer: View {
     let store = statusStore
     guard store.hasConnection else { return Palette.dim2 }
     if store.reachable == false { return Palette.bad }
+    if !store.executionTargetAvailable { return Palette.warn }
     if store.reachable == true { return Palette.ok }
     return Palette.warn
   }
@@ -253,6 +254,7 @@ struct SidebarDrawer: View {
     let store = statusStore
     guard store.hasConnection else { return ConnectionCopy.statusNotPaired }
     if store.reachable == false { return ConnectionCopy.statusOffline }
+    if !store.executionTargetAvailable { return ConnectionCopy.statusTargetUnavailable }
     if store.reachable == true { return ConnectionCopy.statusConnected }
     return ConnectionCopy.statusUnverified
   }
@@ -374,6 +376,7 @@ struct SidebarDrawer: View {
               if pending.uncertainty != nil {
                 UnknownSendRecoveryBar(
                   onReconcile: { store.reconcileUncertain(intentId: pending.intentId) },
+                  canDiscard: store.canDiscardUncertainSend(intentId: pending.intentId),
                   onResend: { store.retryUncertainSend(intentId: pending.intentId) },
                   onDiscard: { discardUnknownSend(pending, store: store) })
               }
@@ -399,7 +402,7 @@ struct SidebarDrawer: View {
   private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission, store: RemoteRunStore) {
     let draft = model.composerDraft(for: .conversation(pending.identity))
     let restored = store.discardUncertainSend(intentId: pending.intentId)
-    restoreDiscardedPrompt(restored, into: draft)
+    restoreDiscardedSend(restored, into: draft)
   }
 
   private func projectName(_ cwd: String) -> String { cwd.split(separator: "/").last.map(String.init) ?? cwd }

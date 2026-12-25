@@ -209,8 +209,10 @@ extension RemoteRunStore {
                                    client: RemoteRunClient) {
     guard let pending = outbox.first(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return }
     if let receipt {
+      reconciledAbsentIntents.remove(intentId)
       deliveryFinished(pending, result: .accepted(receipt), client: client)
     } else {
+      reconciledAbsentIntents.insert(intentId)
       submitError = Self.uncertainRecoveryNotice
     }
   }

@@ -151,8 +151,13 @@ struct SettingsView: View {
           Button {
             guard !retryingConnection else { return }
             retryingConnection = true
-            Task {
-              _ = await targets.refreshHome()
+            Task { @MainActor in
+              let local = targets.localStore
+              _ = await local.refreshSessions()
+              if let reachable = local.reachable {
+                model.markReachable(reachable)
+              }
+              model.markObservation(local.connectionObservation)
               retryingConnection = false
             }
           } label: {

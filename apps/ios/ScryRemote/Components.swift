@@ -450,20 +450,31 @@ struct SessionStatusStrip: View {
 // Explicit recovery for an outbox message whose delivery result is unknown.
 // Reconcile stays available wherever it was already offered; resend and discard
 // are always explicit user choices instead of silent retries.
-func restoreDiscardedPrompt(_ restored: String?, into draft: Binding<AppModel.ComposerDraft>) {
+func restoreDiscardedSend(_ restored: RemoteRunStore.DiscardedUncertainSend?, into draft: Binding<AppModel.ComposerDraft>) {
   guard let restored else { return }
-  let restoredTrimmed = restored.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard !restoredTrimmed.isEmpty else { return }
-  let existing = draft.wrappedValue.text.trimmingCharacters(in: .whitespacesAndNewlines)
-  if existing.isEmpty {
-    draft.wrappedValue.text = restored
-  } else if !existing.contains(restoredTrimmed) {
-    draft.wrappedValue.text = existing + "\n\n" + restoredTrimmed
+  let originalText = draft.wrappedValue.text
+  let existingTrimmed = originalText.trimmingCharacters(in: .whitespacesAndNewlines)
+  let restoredTrimmed = restored.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+  if !restoredTrimmed.isEmpty {
+    if existingTrimmed.isEmpty {
+      draft.wrappedValue.text = restored.prompt
+    } else if !existingTrimmed.contains(restoredTrimmed) {
+      draft.wrappedValue.text = originalText + "\n\n" + restoredTrimmed
+    }
   }
+  var attachments = draft.wrappedValue.attachments
+  for wire in restored.attachments {
+    guard let data = Data(base64Encoded: wire.dataBase64) else { continue }
+    let kind: DraftAttachment.Kind = wire.kind == .image ? .image : .text
+    guard !attachments.contains(where: { $0.name == wire.name && $0.data == data }) else { continue }
+    attachments.append(DraftAttachment(kind: kind, name: wire.name, mimeType: wire.mimeType, data: data))
+  }
+  draft.wrappedValue.attachments = attachments
 }
 
 struct UnknownSendRecoveryBar: View {
   var onReconcile: (() -> Void)? = nil
+  let canDiscard: Bool
   let onResend: () -> Void
   let onDiscard: () -> Void
 
@@ -481,7 +492,9 @@ struct UnknownSendRecoveryBar: View {
   @ViewBuilder private var buttons: some View {
     if let onReconcile { actionButton(ConnectionCopy.reconcileResult, id: "unknown-send-reconcile", action: onReconcile) }
     actionButton(ConnectionCopy.resendUnknown, id: "unknown-send-resend", action: onResend)
-    actionButton(ConnectionCopy.discardUnknown, id: "unknown-send-discard", action: onDiscard)
+    if canDiscard {
+      actionButton(ConnectionCopy.discardUnknown, id: "unknown-send-discard", action: onDiscard)
+    }
   }
 
   private func actionButton(_ title: String, id: String, action: @escaping () -> Void) -> some View {

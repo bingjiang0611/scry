@@ -110,7 +110,7 @@ enum ConnectionCopy {
   static let targetRecoveryUnavailable = "无法核实原执行主机的待处理消息。请先恢复主机信息，暂不能替换或清除配对。"
   static let pendingBeforePair = "仍有消息在发送或任务未结束，完成后再重新配对。"
   static let pendingBeforeUnpair = "仍有消息待发送、结果待核实或任务未结束。完成后再清除配对，不会停止主机上的运行。"
-  static let targetResultUnknown = "尚未确认这条消息的执行结果。已保留消息和原执行主机，不会自动改投或重发。"
+  static let targetResultUnknown = "尚未确认这条消息的执行结果。请先核实发送结果，或用同一请求 ID 重新发送；核实确认未执行后才能放弃并放回草稿。"
   static let reconcileResult = "核实发送结果"
   static let resendUnknown = "重新发送"
   static let discardUnknown = "放弃并放回草稿"

@@ -254,6 +254,9 @@ final class RemoteRunStore {
   // cannot remove the delivery task that replaced it.
   var reconcileTokens: [String: UUID] = [:]
   var pausedDeliveries = Set<String>()
+  // Intent ids the Mac explicitly reported as absent during this session.
+  // Only these uncertain entries may be discarded back to the draft.
+  var reconciledAbsentIntents = Set<String>()
   // MainActor-local mirror of markers already written or reserved for write.
   // It prevents a later stale snapshot from erasing another item's marker.
   var attemptedDeliveryIntentIds = Set<String>()

@@ -101,12 +101,14 @@ struct SessionTranscriptView: View {
       if !readOnly, let pending = run.pendingSubmission, run.hasUncertainSubmission,
          run.activeSessionIdentity == sessionIdentity {
         UnknownSendRecoveryBar(
+          canDiscard: run.canDiscardUncertainSend(intentId: pending.intentId),
           onResend: { run.retryUncertainSend(intentId: pending.intentId) },
           onDiscard: { discardUnknownSend(pending) })
           .padding(.horizontal, 12).padding(.top, 6)
       }
       if !readOnly, let pending = backgroundSend, pending.uncertainty != nil {
         UnknownSendRecoveryBar(
+          canDiscard: run.canDiscardUncertainSend(intentId: pending.intentId),
           onResend: { run.retryUncertainSend(intentId: pending.intentId) },
           onDiscard: { discardUnknownSend(pending) })
           .padding(.horizontal, 12).padding(.top, 6)
@@ -307,7 +309,7 @@ struct SessionTranscriptView: View {
   private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission) {
     let target = composer
     let restored = run.discardUncertainSend(intentId: pending.intentId)
-    restoreDiscardedPrompt(restored, into: target)
+    restoreDiscardedSend(restored, into: target)
   }
 
 

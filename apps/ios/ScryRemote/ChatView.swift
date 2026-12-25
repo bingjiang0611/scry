@@ -57,6 +57,7 @@ struct ChatView: View {
       if let status { SessionStatusStrip(status: status) }
       if let pending = run.pendingSubmission, run.hasUncertainSubmission {
         UnknownSendRecoveryBar(
+          canDiscard: run.canDiscardUncertainSend(intentId: pending.intentId),
           onResend: { run.retryUncertainSend(intentId: pending.intentId) },
           onDiscard: { discardUnknownSend(pending) })
           .padding(.horizontal, 12).padding(.top, 6)
@@ -171,7 +172,7 @@ struct ChatView: View {
   private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission) {
     let target = composer
     let restored = run.discardUncertainSend(intentId: pending.intentId)
-    restoreDiscardedPrompt(restored, into: target)
+    restoreDiscardedSend(restored, into: target)
   }
 
   private var footer: some View {

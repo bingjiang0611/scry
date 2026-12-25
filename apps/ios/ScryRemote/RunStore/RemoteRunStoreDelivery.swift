@@ -233,6 +233,7 @@ extension RemoteRunStore {
     // A stale file only causes a deduped resend after relaunch; keep going.
     _ = persistOutbox(remaining)
     outbox = remaining
+    reconciledAbsentIntents.formIntersection(Set(remaining.map(\.intentId)))
   }
 
   // Messages sent from a screen the user has since left. They keep sending in
@@ -254,6 +255,7 @@ extension RemoteRunStore {
     let remaining = outbox.filter { $0.intentId != intentId }
     _ = persistOutbox(remaining)
     outbox = remaining
+    reconciledAbsentIntents.remove(intentId)
   }
 
   // Explicit user retry of an entry whose delivery receipt is unconfirmed. It
@@ -262,12 +264,24 @@ extension RemoteRunStore {
   func retryUncertainSend(intentId: String) {
     guard !historyOnly,
           let index = outbox.firstIndex(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return }
+    // A retry must have a usable transport before clearing the uncertainty
+    // pause; otherwise the item would be stuck in .submitting with no recovery.
+    #if DEBUG
+    let hasClient = mockMode || makeClient() != nil
+    #else
+    let hasClient = makeClient() != nil
+    #endif
+    guard hasClient else {
+      submitError = "尚未配对或缺少连接凭据，无法重新发送；已保留原消息与结果未知状态。"
+      return
+    }
     var updated = outbox
     updated[index].uncertainty = nil
     updated[index].failure = nil
     updated[index].attempted = true
     guard persistOutbox(updated) else { return }
     outbox = updated
+    reconciledAbsentIntents.remove(intentId)
     let pending = updated[index]
     deliveryTasks[intentId]?.cancel()
     deliveryTasks[intentId] = nil
@@ -291,11 +305,25 @@ extension RemoteRunStore {
     startDelivery(pending)
   }
 
+  struct DiscardedUncertainSend {
+    let prompt: String
+    let attachments: [RemoteRunClient.Attachment]
+  }
+
+  func canDiscardUncertainSend(intentId: String) -> Bool {
+    reconciledAbsentIntents.contains(intentId) &&
+      outbox.contains { $0.intentId == intentId && $0.uncertainty != nil }
+  }
+
   // Explicit user discard of an unconfirmed send (even with failure == nil).
-  // Returns the original prompt so the caller can keep the user's input in the
-  // draft, and releases the focused pause/checkpoint so the session is usable.
+  // Only a Mac-confirmed absent intent may be abandoned; a new draft would
+  // otherwise submit under a fresh intentId and duplicate an accepted run.
+  // Returns the original prompt and attachments so the caller can keep the
+  // user's input in the draft, and releases the focused pause/checkpoint so the
+  // session is usable. Only cleanup success returns a value.
   @discardableResult
-  func discardUncertainSend(intentId: String) -> String? {
+  func discardUncertainSend(intentId: String) -> DiscardedUncertainSend? {
+    guard canDiscardUncertainSend(intentId: intentId) else { return nil }
     guard !historyOnly,
           let index = outbox.firstIndex(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return nil }
     let pending = outbox[index]
@@ -306,6 +334,7 @@ extension RemoteRunStore {
     remaining.remove(at: index)
     guard persistOutbox(remaining) else { return nil }
     outbox = remaining
+    reconciledAbsentIntents.remove(intentId)
     deliveryTasks[intentId]?.cancel()
     deliveryTasks[intentId] = nil
     reconcileTokens[intentId] = nil
@@ -329,7 +358,8 @@ extension RemoteRunStore {
       queuedSendNotice = nil
       queuedSendNoticeIdentity = nil
     }
-    return pending.routing.prompt
+    return DiscardedUncertainSend(prompt: pending.routing.prompt,
+                                  attachments: pending.routing.attachments)
   }
 
   func adoptSubmission(_ outcome: G0Transport.RunSubmitOutcome, pending: PendingSubmission,

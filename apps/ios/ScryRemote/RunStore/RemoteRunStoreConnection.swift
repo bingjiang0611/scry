@@ -174,6 +174,7 @@ extension RemoteRunStore {
     pollTask?.cancel(); pollTask = nil
     for task in deliveryTasks.values { task.cancel() }
     deliveryTasks = [:]; reconcileTokens = [:]; pausedDeliveries = []; attemptedDeliveryIntentIds = []
+    reconciledAbsentIntents = []
     // Persisted files were removed successfully before releasing their state.
     outbox = []
     catalogTask?.cancel(); catalogTask = nil
