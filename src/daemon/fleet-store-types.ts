@@ -28,6 +28,8 @@ export type FleetStoreErrorCode =
   | 'schedule_completed'
   | 'revision_conflict'
   | 'idempotency_conflict'
+  | 'dependency_cycle'
+  | 'unknown_dependency'
   | 'run_not_found'
   | 'invalid_run_transition'
   | 'terminal_run_immutable'

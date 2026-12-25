@@ -162,6 +162,13 @@ interface DependencyRetry {
   retryAt: number
 }
 
+interface RetryAfter {
+  retryAt: number
+  /** Schedule version and occurrence the backoff belongs to; edits or plan changes discard it. */
+  revision: number
+  nextRunAt: number | null
+}
+
 function defaultTimer() {
   return {
     setTimeout(callback: () => void, delayMs: number): unknown {
@@ -183,7 +190,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   const recheckIntervalMs = Math.max(1, deps.recheckIntervalMs ?? DEFAULT_RECHECK_INTERVAL_MS)
   const claimRetryDelayMs = Math.max(1, deps.claimRetryDelayMs ?? DEFAULT_CLAIM_RETRY_DELAY_MS)
   const report = deps.onError ?? ((error: unknown, context: string) => console.warn(`[fleet-scheduler] ${context}: ${errorText(error)}`))
-  const retryAfter = new Map<string, number>()
+  const retryAfter = new Map<string, RetryAfter>()
   const dependencyRetries = new Map<string, DependencyRetry>()
   let running = false
   let timerHandle: unknown
@@ -240,6 +247,27 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     return schedule ? { schedule, deleted: false, voterIds: [] } : null
   }
 
+  function setRetryAfter(schedule: Schedule, retryAt: number): void {
+    retryAfter.set(schedule.id, { retryAt, revision: schedule.revision, nextRunAt: schedule.nextRunAt })
+  }
+
+  function retryAfterFor(schedule: Schedule): RetryAfter | undefined {
+    const retry = retryAfter.get(schedule.id)
+    if (!retry) return undefined
+    if (retry.revision !== schedule.revision || retry.nextRunAt !== schedule.nextRunAt) {
+      retryAfter.delete(schedule.id)
+      return undefined
+    }
+    return retry
+  }
+
+  function pruneRetryAfter(activeSchedules: readonly Schedule[]): void {
+    const activeIds = new Set(activeSchedules.map((schedule) => schedule.id))
+    for (const scheduleId of retryAfter.keys()) {
+      if (!activeIds.has(scheduleId)) retryAfter.delete(scheduleId)
+    }
+  }
+
   function arm(): void {
     if (!running) return
     if (timerHandle !== undefined) {
@@ -250,6 +278,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     let earliest = at + recheckIntervalMs
     const activeSchedules = listSchedulesPaged('active')
     const activeIds = new Set(activeSchedules.map((schedule) => schedule.id))
+    pruneRetryAfter(activeSchedules)
     for (const [scheduleId, retry] of dependencyRetries) {
       if (!activeIds.has(scheduleId)) {
         dependencyRetries.delete(scheduleId)
@@ -259,8 +288,8 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     }
     for (const schedule of activeSchedules) {
       if (schedule.nextRunAt === null) continue
-      const retryAt = retryAfter.get(schedule.id)
-      const target = schedule.nextRunAt <= at ? Math.max(schedule.nextRunAt, retryAt ?? 0) : schedule.nextRunAt
+      const retry = retryAfterFor(schedule)
+      const target = schedule.nextRunAt <= at ? Math.max(schedule.nextRunAt, retry?.retryAt ?? 0) : schedule.nextRunAt
       if (target < earliest) earliest = target
     }
     let delay = Math.max(0, Math.min(earliest - at, recheckIntervalMs))
@@ -1171,7 +1200,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     }
     const claim = await claimOccurrence(lookup, occurrenceId)
     if (claim.status === 'retry') {
-      retryAfter.set(schedule.id, at + claimRetryDelayMs)
+      setRetryAfter(schedule, at + claimRetryDelayMs)
       return
     }
     retryAfter.delete(schedule.id)
@@ -1180,7 +1209,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       // launch is validated against the same due revision on this machine, and timer wakeups
       // wait for sync with the same bounded retry backoff as a pending claim.
       if (claim.delegated === true) {
-        retryAfter.set(schedule.id, at + claimRetryDelayMs)
+        setRetryAfter(schedule, at + claimRetryDelayMs)
         return
       }
       if (claim.unconfirmed !== undefined) {
@@ -1252,7 +1281,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     }
     const claim = await claimOccurrence(lookup, occurrenceId)
     if (claim.status === 'retry') {
-      retryAfter.set(schedule.id, at + claimRetryDelayMs)
+      setRetryAfter(schedule, at + claimRetryDelayMs)
       return
     }
     retryAfter.delete(schedule.id)
@@ -1260,7 +1289,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       // Without claim authority for this occurrence, never record a local missed failure: the
       // elected owner finalizes it and an already-started/uncertain claim may still execute.
       if (claim.delegated === true) {
-        retryAfter.set(schedule.id, at + claimRetryDelayMs)
+        setRetryAfter(schedule, at + claimRetryDelayMs)
         return
       }
       if (claim.unconfirmed !== undefined) {
@@ -1322,13 +1351,14 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       report(error, 'tick.list')
       return
     }
+    pruneRetryAfter(schedules)
     for (const schedule of schedules) {
-      const retryAt = retryAfter.get(schedule.id)
-      if (retryAt !== undefined && at < retryAt) continue
+      const retry = retryAfterFor(schedule)
+      if (retry !== undefined && at < retry.retryAt) continue
       try {
         await processScheduleTick(schedule, at)
       } catch (error) {
-        retryAfter.set(schedule.id, at + claimRetryDelayMs)
+        setRetryAfter(schedule, at + claimRetryDelayMs)
         report(error, `schedule:${schedule.id}`)
       }
     }

@@ -56,6 +56,21 @@ function installWindow(withFleet = true): void {
 }
 
 const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
+
+function deferred<T = unknown>(): {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (error: Error) => void
+} {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 const ops = (): string[] => request.mock.calls.map(([payload]) => payload.op)
 const payloads = <T extends FleetRequest['op']>(op: T): Extract<FleetRequest, { op: T }>[] =>
   request.mock.calls.map(([payload]) => payload).filter((payload) => payload.op === op) as Extract<FleetRequest, { op: T }>[]
@@ -802,6 +817,308 @@ describe('fleet notification center', () => {
     const result = await refreshFleetUnreadBadge()
     expect(result).toEqual({ ok: false, error: 'offline' })
     expect(fleetSnapshot().unreadBadge).toBe(4)
+  })
+
+  it('keeps a newer badge snapshot when an older list refresh arrives late', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    const listReply = deferred()
+    request
+      .mockImplementationOnce(() => listReply.promise)
+      .mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 3, unread: 1 })
+    const refreshing = refreshFleetNotifications()
+    await refreshFleetUnreadBadge()
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+
+    listReply.resolve({ notifications: [unread], nextCursor: null, total: 1, unread: 3 })
+    await refreshing
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n1'])
+    expect(fleetSnapshot().notifications.status).toBe('ready')
+  })
+
+  it('keeps a newer list snapshot when an older badge reply arrives late', async () => {
+    const badgeReply = deferred()
+    request
+      .mockImplementationOnce(() => badgeReply.promise)
+      .mockResolvedValueOnce({
+        notifications: [notificationFixture({ id: 'n1' })],
+        nextCursor: null,
+        total: 1,
+        unread: 2
+      })
+    const badge = refreshFleetUnreadBadge()
+    await refreshFleetNotifications()
+    expect(fleetSnapshot().notifications.unread).toBe(2)
+    expect(fleetSnapshot().unreadBadge).toBe(2)
+
+    badgeReply.resolve({ notifications: [], nextCursor: null, total: 5, unread: 5 })
+    await badge
+    expect(fleetSnapshot().notifications.unread).toBe(2)
+    expect(fleetSnapshot().unreadBadge).toBe(2)
+  })
+
+  it('does not let a later-started failed read suppress an earlier successful snapshot', async () => {
+    const listReply = deferred()
+    request
+      .mockImplementationOnce(() => listReply.promise)
+      .mockRejectedValueOnce(new Error('badge offline'))
+    const list = refreshFleetNotifications()
+    const badge = refreshFleetUnreadBadge()
+    expect(await badge).toEqual({ ok: false, error: 'badge offline' })
+    listReply.resolve({ notifications: [], nextCursor: null, total: 4, unread: 4 })
+    await list
+    expect(fleetSnapshot().notifications.unread).toBe(4)
+    expect(fleetSnapshot().unreadBadge).toBe(4)
+    expect(fleetSnapshot().notifications.status).toBe('ready')
+
+    const badgeReply = deferred()
+    request
+      .mockImplementationOnce(() => badgeReply.promise)
+      .mockRejectedValueOnce(new Error('list offline'))
+    const earlierBadge = refreshFleetUnreadBadge()
+    const laterList = refreshFleetNotifications()
+    expect(await laterList).toEqual({ ok: false, error: 'list offline' })
+    badgeReply.resolve({ notifications: [], nextCursor: null, total: 4, unread: 4 })
+    await earlierBadge
+    expect(fleetSnapshot().notifications.unread).toBe(4)
+    expect(fleetSnapshot().unreadBadge).toBe(4)
+  })
+
+  it('keeps notifications.unread and the badge on the same confirmed snapshot', async () => {
+    request
+      .mockResolvedValueOnce({
+        notifications: [notificationFixture({ id: 'n1' })],
+        nextCursor: null,
+        total: 1,
+        unread: 2
+      })
+      .mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 2, unread: 0 })
+    await refreshFleetNotifications()
+    await refreshFleetUnreadBadge()
+    expect(fleetSnapshot().notifications.unread).toBe(0)
+    expect(fleetSnapshot().unreadBadge).toBe(0)
+  })
+
+  it('fences older reads when loadMore succeeds and when a newer badge succeeds first', async () => {
+    request.mockResolvedValueOnce({
+      notifications: [notificationFixture({ id: 'n1' })],
+      nextCursor: 'c1',
+      total: 2,
+      unread: 2
+    })
+    await refreshFleetNotifications()
+
+    const oldBadgeReply = deferred()
+    request.mockImplementationOnce(() => oldBadgeReply.promise)
+    const oldBadge = refreshFleetUnreadBadge()
+    request.mockResolvedValueOnce({
+      notifications: [notificationFixture({ id: 'n2' })],
+      nextCursor: null,
+      total: 2,
+      unread: 1
+    })
+    await loadMoreFleetNotifications()
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n1', 'n2'])
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+    oldBadgeReply.resolve({ notifications: [], nextCursor: null, total: 4, unread: 4 })
+    await oldBadge
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+
+    request.mockResolvedValueOnce({
+      notifications: [notificationFixture({ id: 'n1' })],
+      nextCursor: 'c1',
+      total: 2,
+      unread: 2
+    })
+    await refreshFleetNotifications()
+    const moreReply = deferred()
+    request.mockImplementationOnce(() => moreReply.promise)
+    const more = loadMoreFleetNotifications()
+    request.mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 1, unread: 1 })
+    await refreshFleetUnreadBadge()
+    moreReply.resolve({
+      notifications: [notificationFixture({ id: 'n2' })],
+      nextCursor: null,
+      total: 2,
+      unread: 2
+    })
+    await more
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+  })
+
+  it('fences in-flight notification reads across a store reset', async () => {
+    const oldListReply = deferred()
+    const oldBadgeReply = deferred()
+    request
+      .mockImplementationOnce(() => oldListReply.promise)
+      .mockImplementationOnce(() => oldBadgeReply.promise)
+    const staleList = refreshFleetNotifications()
+    const staleBadge = refreshFleetUnreadBadge()
+    resetFleetStore()
+    request
+      .mockResolvedValueOnce({
+        notifications: [notificationFixture({ id: 'n_new' })],
+        nextCursor: null,
+        total: 1,
+        unread: 2
+      })
+      .mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 2, unread: 2 })
+    await Promise.all([refreshFleetNotifications(), refreshFleetUnreadBadge()])
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n_new'])
+    expect(fleetSnapshot().notifications.unread).toBe(2)
+    expect(fleetSnapshot().unreadBadge).toBe(2)
+
+    oldListReply.resolve({
+      notifications: [notificationFixture({ id: 'n_old' })],
+      nextCursor: null,
+      total: 9,
+      unread: 9
+    })
+    oldBadgeReply.resolve({ notifications: [], nextCursor: null, total: 9, unread: 9 })
+    await Promise.all([staleList, staleBadge])
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n_new'])
+    expect(fleetSnapshot().notifications.unread).toBe(2)
+    expect(fleetSnapshot().unreadBadge).toBe(2)
+  })
+
+  it('does not show a guessed unread count when the post-read recount fails', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    request
+      .mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+      .mockResolvedValueOnce({ notifications: [{ ...unread, readAt: 20_000 }] })
+      .mockRejectedValueOnce(new Error('recount offline'))
+    await refreshFleetNotifications()
+    const result = await markFleetNotificationRead('n1')
+    expect(result.ok).toBe(true)
+    expect(fleetSnapshot().notifications.items[0].readAt).toBe(20_000)
+    expect(fleetSnapshot().notifications.unread).toBeNull()
+    expect(fleetSnapshot().unreadBadge).toBeNull()
+  })
+
+  it('recounts from the host after a read without double-subtracting a concurrent read', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    const other = notificationFixture({ id: 'n2', title: 'Other' })
+    const readReply = deferred()
+    const recountReply = deferred()
+    request
+      .mockResolvedValueOnce({ notifications: [unread, other], nextCursor: null, total: 2, unread: 2 })
+      .mockImplementationOnce(() => readReply.promise)
+      .mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 1, unread: 1 })
+      .mockImplementationOnce(() => recountReply.promise)
+    await refreshFleetNotifications()
+    const marking = markFleetNotificationRead('n1')
+    await flush()
+    await refreshFleetUnreadBadge()
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+
+    readReply.resolve({ notifications: [{ ...unread, readAt: 20_000 }] })
+    await flush()
+    expect(fleetSnapshot().notifications.unread).toBeNull()
+    expect(fleetSnapshot().unreadBadge).toBeNull()
+
+    recountReply.resolve({ notifications: [], nextCursor: null, total: 1, unread: 1 })
+    expect((await marking).ok).toBe(true)
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+  })
+
+  it('keeps mark-all unread counts unknown when host recounts fail', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    request.mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+    await refreshFleetNotifications()
+    request
+      .mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+      .mockResolvedValueOnce({ notifications: [{ ...unread, readAt: 1 }] })
+      .mockRejectedValueOnce(new Error('list offline'))
+      .mockRejectedValueOnce(new Error('badge offline'))
+    const result = await markAllFleetNotificationsRead()
+    expect(result).toEqual({ ok: true, value: 1 })
+    expect(fleetSnapshot().notifications.unread).toBeNull()
+    expect(fleetSnapshot().unreadBadge).toBeNull()
+  })
+
+  it('fences each confirmed mark-all batch and ignores late snapshots after a partial failure', async () => {
+    const batch = Array.from({ length: 100 }, (_, index) => notificationFixture({ id: `n${index}` }))
+    const tail = notificationFixture({ id: 'n100' })
+    request.mockResolvedValueOnce({
+      notifications: [batch[0]],
+      nextCursor: null,
+      total: 101,
+      unread: 101
+    })
+    await refreshFleetNotifications()
+    const staleListReply = deferred()
+    const staleBadgeReply = deferred()
+    request
+      .mockImplementationOnce(() => staleListReply.promise)
+      .mockImplementationOnce(() => staleBadgeReply.promise)
+    const staleList = refreshFleetNotifications()
+    const staleBadge = refreshFleetUnreadBadge()
+    request
+      .mockResolvedValueOnce({ notifications: batch, nextCursor: 'page2', total: 101, unread: 101 })
+      .mockResolvedValueOnce({ notifications: [tail], nextCursor: null, total: 101, unread: 101 })
+      .mockResolvedValueOnce({ notifications: batch.map((item) => ({ ...item, readAt: 1 })) })
+      .mockRejectedValueOnce(new Error('second batch offline'))
+      .mockRejectedValueOnce(new Error('recount list offline'))
+      .mockRejectedValueOnce(new Error('recount badge offline'))
+    const result = await markAllFleetNotificationsRead()
+    expect(result).toEqual({ ok: false, error: 'second batch offline' })
+    const writes = payloads('notification.read').map((payload) => payload.ids)
+    expect(writes.map((ids) => ids.length)).toEqual([100, 1])
+    expect(writes.flat()).toHaveLength(101)
+    expect(fleetSnapshot().notifications.unread).toBeNull()
+    expect(fleetSnapshot().unreadBadge).toBeNull()
+    expect(fleetSnapshot().notifications.status).toBe('error')
+
+    staleListReply.resolve({
+      notifications: [notificationFixture({ id: 'n_stale' })],
+      nextCursor: null,
+      total: 101,
+      unread: 101
+    })
+    staleBadgeReply.resolve({ notifications: [], nextCursor: null, total: 101, unread: 101 })
+    await Promise.all([staleList, staleBadge])
+    expect(fleetSnapshot().notifications.items.map((item) => item.id)).toEqual(['n0'])
+    expect(fleetSnapshot().notifications.unread).toBeNull()
+    expect(fleetSnapshot().unreadBadge).toBeNull()
+  })
+
+  it('keeps the confirmed snapshot when mark-all fails before writing any batch', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    request.mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+    await refreshFleetNotifications()
+    request
+      .mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+      .mockRejectedValueOnce(new Error('first batch offline'))
+      .mockRejectedValueOnce(new Error('recount list offline'))
+      .mockRejectedValueOnce(new Error('recount badge offline'))
+    const result = await markAllFleetNotificationsRead()
+    expect(result).toEqual({ ok: false, error: 'first batch offline' })
+    expect(payloads('notification.read').map((payload) => payload.ids)).toEqual([['n1']])
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
+    expect(fleetSnapshot().notifications.status).toBe('error')
+  })
+
+  it('keeps the confirmed snapshot when mark-all has nothing to write and recounts fail', async () => {
+    const unread = notificationFixture({ id: 'n1' })
+    request.mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+    await refreshFleetNotifications()
+    request
+      .mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 0, unread: 0 })
+      .mockRejectedValueOnce(new Error('recount list offline'))
+      .mockRejectedValueOnce(new Error('recount badge offline'))
+    const result = await markAllFleetNotificationsRead()
+    expect(result).toEqual({ ok: true, value: 0 })
+    expect(ops().filter((op) => op === 'notification.read')).toEqual([])
+    expect(fleetSnapshot().notifications.unread).toBe(1)
+    expect(fleetSnapshot().unreadBadge).toBe(1)
   })
 })
 

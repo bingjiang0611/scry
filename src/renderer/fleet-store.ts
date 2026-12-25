@@ -85,7 +85,7 @@ export interface FleetState {
     items: FleetNotification[]
     cursor: string | null
     total: number
-    unread: number
+    unread: number | null
     error: string | null
     loadingMore: boolean
   }
@@ -160,7 +160,7 @@ function initialState(): FleetState {
       items: [],
       cursor: null,
       total: 0,
-      unread: 0,
+      unread: null,
       error: null,
       loadingMore: false
     },
@@ -174,8 +174,12 @@ let state: FleetState = initialState()
 const listeners = new Set<() => void>()
 let schedulesSeq = 0
 let sessionsSeq = 0
-let notificationsSeq = 0
-let unreadSeq = 0
+// Shared unread snapshot ordering: every unread-bearing read gets a sequence,
+// and only a successful snapshot newer than the applied watermark changes the
+// unread count and badge. Failed reads never advance the watermark.
+let notificationReadSeq = 0
+let appliedNotificationReadSeq = 0
+let notificationListToken = 0
 let sessionDetailSeq = 0
 let fleetEntrySeq = 0
 let historySeq: Record<string, number> = {}
@@ -183,6 +187,32 @@ let historySeq: Record<string, number> = {}
 function set(next: Partial<FleetState>): void {
   state = { ...state, ...next }
   for (const listener of listeners) listener()
+}
+
+function beginNotificationRead(): number {
+  notificationReadSeq += 1
+  return notificationReadSeq
+}
+
+function claimNotificationSnapshot(seq: number): boolean {
+  if (seq <= appliedNotificationReadSeq) return false
+  appliedNotificationReadSeq = seq
+  return true
+}
+
+/** A successful write (or reset) fences every read started before it. */
+function fenceNotificationReads(): void {
+  appliedNotificationReadSeq = notificationReadSeq
+  notificationListToken += 1
+}
+
+/** A confirmed write makes the previous unread count unconfirmed until a host recount. */
+function invalidateUnreadAfterWrite(): void {
+  fenceNotificationReads()
+  set({
+    notifications: { ...state.notifications, unread: null, loadingMore: false },
+    unreadBadge: null
+  })
 }
 
 export function subscribeFleet(listener: () => void): () => void {
@@ -211,8 +241,9 @@ export function fleetSessionsSnapshot(): FleetState['sessions'] {
 export function resetFleetStore(): void {
   schedulesSeq = 0
   sessionsSeq = 0
-  notificationsSeq = 0
-  unreadSeq = 0
+  // Notification counters stay monotonic so reads from before the reset cannot
+  // match a fresh request or pass the watermark.
+  fenceNotificationReads()
   sessionDetailSeq = 0
   fleetEntrySeq = 0
   historySeq = {}
@@ -800,7 +831,8 @@ export function setFleetNotificationsUnreadOnly(unreadOnly: boolean): void {
 }
 
 export async function refreshFleetNotifications(): Promise<FleetActionResult<FleetNotificationPage>> {
-  const seq = ++notificationsSeq
+  const token = ++notificationListToken
+  const seq = beginNotificationRead()
   const unreadOnly = state.notifications.unreadOnly
   set({ notifications: { ...state.notifications, status: 'loading', error: null, loadingMore: false } })
   try {
@@ -809,25 +841,35 @@ export async function refreshFleetNotifications(): Promise<FleetActionResult<Fle
       ...(unreadOnly ? { unreadOnly: true } : {}),
       limit: FLEET_NOTIFICATION_LIST_MAX_LIMIT
     })
-    if (seq !== notificationsSeq) return { ok: true, value: page }
+    const { notifications: items, nextCursor, total, unread } = page
+    const unreadFresh = claimNotificationSnapshot(seq)
+    if (token !== notificationListToken) {
+      if (unreadFresh) {
+        set({
+          unreadBadge: unread,
+          notifications: { ...state.notifications, unread }
+        })
+      }
+      return { ok: true, value: page }
+    }
     set({
       notifications: {
         ...state.notifications,
         unreadOnly,
         status: 'ready',
-        items: page.notifications,
-        cursor: page.nextCursor,
-        total: page.total,
-        unread: page.unread,
+        items,
+        cursor: nextCursor,
+        total,
+        unread: unreadFresh ? unread : state.notifications.unread,
         error: null,
         loadingMore: false
       },
-      unreadBadge: page.unread
+      ...(unreadFresh ? { unreadBadge: unread } : {})
     })
     return { ok: true, value: page }
   } catch (error) {
     const reason = fleetErrorReason(error)
-    if (seq === notificationsSeq) {
+    if (token === notificationListToken) {
       set({ notifications: { ...state.notifications, status: 'error', error: reason, loadingMore: false } })
     }
     return { ok: false, error: reason }
@@ -839,7 +881,8 @@ export async function loadMoreFleetNotifications(): Promise<FleetActionResult<Fl
   if (!cursor || state.notifications.loadingMore || state.notifications.status === 'loading') {
     return { ok: true, value: null }
   }
-  const seq = notificationsSeq
+  const token = notificationListToken
+  const seq = beginNotificationRead()
   const unreadOnly = state.notifications.unreadOnly
   set({ notifications: { ...state.notifications, loadingMore: true, error: null } })
   try {
@@ -849,25 +892,35 @@ export async function loadMoreFleetNotifications(): Promise<FleetActionResult<Fl
       cursor,
       limit: FLEET_NOTIFICATION_LIST_MAX_LIMIT
     })
-    if (seq !== notificationsSeq) return { ok: true, value: page }
+    const { notifications: pageItems, nextCursor, total, unread } = page
+    const unreadFresh = claimNotificationSnapshot(seq)
+    if (token !== notificationListToken) {
+      if (unreadFresh) {
+        set({
+          unreadBadge: unread,
+          notifications: { ...state.notifications, unread }
+        })
+      }
+      return { ok: true, value: page }
+    }
     const seen = new Set(state.notifications.items.map((item) => item.id))
     set({
       notifications: {
         ...state.notifications,
         status: 'ready',
-        items: [...state.notifications.items, ...page.notifications.filter((item) => !seen.has(item.id))],
-        cursor: page.nextCursor,
-        total: page.total,
-        unread: page.unread,
+        items: [...state.notifications.items, ...pageItems.filter((item) => !seen.has(item.id))],
+        cursor: nextCursor,
+        total,
+        unread: unreadFresh ? unread : state.notifications.unread,
         error: null,
         loadingMore: false
       },
-      unreadBadge: page.unread
+      ...(unreadFresh ? { unreadBadge: unread } : {})
     })
     return { ok: true, value: page }
   } catch (error) {
     const reason = fleetErrorReason(error)
-    if (seq === notificationsSeq) {
+    if (token === notificationListToken) {
       set({ notifications: { ...state.notifications, loadingMore: false, error: reason } })
     }
     return { ok: false, error: reason }
@@ -875,14 +928,18 @@ export async function loadMoreFleetNotifications(): Promise<FleetActionResult<Fl
 }
 
 export async function refreshFleetUnreadBadge(): Promise<FleetActionResult<number>> {
-  const seq = ++unreadSeq
+  const seq = beginNotificationRead()
   try {
     const page = await request({ op: 'notification.list', unreadOnly: true, limit: 1 })
-    if (seq !== unreadSeq) return { ok: true, value: page.unread }
-    set({ unreadBadge: page.unread })
-    return { ok: true, value: page.unread }
+    const unread = page.unread
+    if (!claimNotificationSnapshot(seq)) return { ok: true, value: unread }
+    set({
+      unreadBadge: unread,
+      notifications: { ...state.notifications, unread }
+    })
+    return { ok: true, value: unread }
   } catch (error) {
-    // Keep the last known count: a failed read is not evidence of zero unread.
+    // Keep the last confirmed count: a failed read is not evidence of zero unread.
     return { ok: false, error: fleetErrorReason(error) }
   }
 }
@@ -897,35 +954,32 @@ export async function markFleetNotificationRead(notificationId: string): Promise
   setBusy(key, true)
   try {
     const result = await request({ op: 'notification.read', ids: [notificationId] })
-    notificationsSeq += 1
-    unreadSeq += 1
     const wasLoading = state.notifications.status === 'loading'
-    const before = state.notifications.items.find((item) => item.id === notificationId)
-    const wasUnread = before !== undefined ? before.readAt === null : false
+    const wasUnreadOnly = state.notifications.unreadOnly
+    fenceNotificationReads()
     const items = applyReadResult(result.notifications, state.notifications.items)
-    const unread = wasUnread ? Math.max(0, state.notifications.unread - 1) : state.notifications.unread
-    const unreadBadge =
-      wasUnread && state.unreadBadge !== null ? Math.max(0, state.unreadBadge - 1) : state.unreadBadge
-    const filterOutRead = state.notifications.unreadOnly
-      ? items.filter((item) => item.id !== notificationId || item.readAt === null)
-      : items
+    const before = state.notifications.items.find((item) => item.id === notificationId)
+    const after = items.find((item) => item.id === notificationId)
+    const newlyRead =
+      before !== undefined && before.readAt === null && after !== undefined && after.readAt !== null
+    const nextItems = wasUnreadOnly ? items.filter((item) => item.readAt === null) : items
+    const total =
+      wasUnreadOnly && newlyRead ? Math.max(0, state.notifications.total - 1) : state.notifications.total
     set({
       notifications: {
         ...state.notifications,
         status: wasLoading ? 'loading' : state.notifications.status,
-        items: filterOutRead,
-        total: state.notifications.unreadOnly && wasUnread
-          ? Math.max(0, state.notifications.total - 1)
-          : state.notifications.total,
-        unread,
+        items: nextItems,
+        total,
+        unread: null,
         loadingMore: false
       },
-      unreadBadge
+      unreadBadge: null
     })
-    // A loading list may belong to the previous filter (for example unread-only
-    // switched back to all); re-read the current filter instead of trusting it.
-    if (wasLoading || state.notifications.unreadOnly) await refreshFleetNotifications()
-    else void refreshFleetUnreadBadge()
+    // A write keeps the count unknown until the host confirms it again; also a
+    // loading list may belong to the previous filter, so re-read that filter.
+    if (wasLoading || wasUnreadOnly) await refreshFleetNotifications()
+    else await refreshFleetUnreadBadge()
     return { ok: true, value: result.notifications }
   } catch (error) {
     return { ok: false, error: fleetErrorReason(error) }
@@ -939,6 +993,7 @@ const MARK_ALL_PAGE_LIMIT = 10
 export async function markAllFleetNotificationsRead(): Promise<FleetActionResult<number>> {
   const key = fleetBusyKeys.readAll
   setBusy(key, true)
+  let wrote = false
   try {
     const ids: string[] = []
     const seen = new Set<string>()
@@ -962,13 +1017,18 @@ export async function markAllFleetNotificationsRead(): Promise<FleetActionResult
     }
     for (let index = 0; index < ids.length; index += FLEET_MAX_NOTIFICATION_IDS) {
       await request({ op: 'notification.read', ids: ids.slice(index, index + FLEET_MAX_NOTIFICATION_IDS) })
+      wrote = true
+      invalidateUnreadAfterWrite()
     }
     await refreshFleetNotifications()
     await refreshFleetUnreadBadge()
     return { ok: true, value: ids.length }
   } catch (error) {
-    void refreshFleetNotifications()
-    void refreshFleetUnreadBadge()
+    // Only a confirmed batch makes the previous count stale; a failure before
+    // any write keeps the last confirmed snapshot instead of inventing an unknown.
+    if (wrote) invalidateUnreadAfterWrite()
+    await refreshFleetNotifications()
+    await refreshFleetUnreadBadge()
     return { ok: false, error: fleetErrorReason(error) }
   } finally {
     setBusy(key, false)

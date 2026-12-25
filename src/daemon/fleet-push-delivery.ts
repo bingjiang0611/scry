@@ -85,6 +85,11 @@ export function createFleetPushDeliveryQueue(options: FleetPushDeliveryQueueOpti
   const active = new Set<() => void>()
   const counts = { completed: 0, failed: 0, timedOut: 0, dropped: 0 }
   let closed = false
+  // Timers can fire slightly before the wall clock reaches the scheduled
+  // deadline. Remember the furthest deadline already observed as elapsed so
+  // drain expires same-deadline queued items without cancelling later ones.
+  let expiredThrough = -Infinity
+  const isExpired = (deadlineAt: number): boolean => deadlineAt <= Math.max(now(), expiredThrough)
 
   const report = (error: unknown, context: string): void => {
     try { options.onError(error, context) } catch { /* reporting must not break delivery */ }
@@ -94,7 +99,7 @@ export function createFleetPushDeliveryQueue(options: FleetPushDeliveryQueueOpti
     if (closed) return
     while (active.size < maxConcurrent && pending.length > 0) {
       const item = pending.shift() as PendingDelivery
-      if (now() >= item.deadlineAt) {
+      if (isExpired(item.deadlineAt)) {
         item.controller.abort()
         counts.timedOut += 1
         counts.failed += 1
@@ -130,6 +135,7 @@ export function createFleetPushDeliveryQueue(options: FleetPushDeliveryQueueOpti
     active.add(abort)
     const remaining = Math.max(1, item.deadlineAt - now())
     timer = setTimeout(() => {
+      expiredThrough = Math.max(expiredThrough, item.deadlineAt)
       controller.abort()
       finish(new Error('fleet_push_delivery_timeout'), true)
     }, remaining)
@@ -139,6 +145,12 @@ export function createFleetPushDeliveryQueue(options: FleetPushDeliveryQueueOpti
     Promise.resolve()
       .then(() => {
         if (settled || controller.signal.aborted) return undefined
+        if (isExpired(item.deadlineAt)) {
+          expiredThrough = Math.max(expiredThrough, item.deadlineAt)
+          controller.abort()
+          finish(new Error('fleet_push_delivery_timeout'), true)
+          return undefined
+        }
         return options.notify(item.kind, { signal: controller.signal, deadlineAt: item.deadlineAt })
       })
       .then((result) => {

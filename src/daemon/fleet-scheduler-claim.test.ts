@@ -393,6 +393,120 @@ describe('fleet scheduler distributed claim', () => {
     expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(expectedNext)
   })
 
+  it('drops a claim retry backoff when the schedule is edited before the backoff expires', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      claimRetryDelayMs: 1_000,
+      decide: () => ({ status: 'pending', reason: 'no_candidate' })
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+    expect(runs(h)).toHaveLength(0)
+
+    h.advance(100)
+    const current = h.state.schedules.get('sched-1') as Schedule
+    h.state.schedules.set('sched-1', {
+      ...current,
+      revision: current.revision + 1,
+      name: 'edited',
+      updatedAt: NOW + 100
+    })
+    h.setDecide(() => ({ status: 'execute' }))
+    await h.core.tick()
+
+    expect(h.claimCalls.decide).toHaveLength(2)
+    expect(runs(h)).toHaveLength(1)
+    expect(h.startCalls).toHaveLength(1)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
+  it('does not delay a resumed schedule with the pre-pause backoff when the pause was never observed', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      claimRetryDelayMs: 1_000,
+      decide: () => ({ status: 'pending', reason: 'no_candidate' })
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+
+    h.advance(50)
+    const paused: Schedule = {
+      ...(h.state.schedules.get('sched-1') as Schedule),
+      state: 'paused',
+      nextRunAt: null,
+      revision: 2,
+      updatedAt: NOW + 50
+    }
+    h.state.schedules.set('sched-1', paused)
+    h.state.schedules.set('sched-1', {
+      ...paused,
+      state: 'active',
+      nextRunAt: NOW + 50,
+      revision: 3,
+      updatedAt: NOW + 50
+    })
+    h.setDecide(() => ({ status: 'execute' }))
+    await h.core.tick()
+
+    expect(h.claimCalls.decide).toHaveLength(2)
+    expect(runs(h)).toHaveLength(1)
+    expect(h.startCalls).toHaveLength(1)
+  })
+
+  it('discards a deleted schedule retry backoff so a re-created schedule with the same id is not delayed', async () => {
+    const removed = dueSchedule()
+    const h = createHarness({
+      now: NOW,
+      schedules: [removed],
+      claim: true,
+      claimRetryDelayMs: 1_000,
+      decide: () => ({ status: 'pending', reason: 'no_candidate' })
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+
+    h.state.deleted.add('sched-1')
+    h.advance(100)
+    await h.core.tick()
+    expect(runs(h)).toHaveLength(0)
+
+    h.state.deleted.delete('sched-1')
+    h.state.schedules.set('sched-1', { ...removed })
+    h.setDecide(() => ({ status: 'execute' }))
+    await h.core.tick()
+
+    expect(h.claimCalls.decide).toHaveLength(2)
+    expect(runs(h)).toHaveLength(1)
+    expect(h.startCalls).toHaveLength(1)
+  })
+
+  it('does not let a retry backoff for one occurrence delay the next occurrence of the same revision', async () => {
+    const h = createHarness({
+      now: NOW,
+      schedules: [dueSchedule()],
+      claim: true,
+      claimRetryDelayMs: 1_000,
+      decide: () => ({ status: 'pending', reason: 'no_candidate' })
+    })
+    await h.core.tick()
+    expect(h.claimCalls.decide).toHaveLength(1)
+    expect(runs(h)).toHaveLength(0)
+
+    h.advance(100)
+    const current = h.state.schedules.get('sched-1') as Schedule
+    h.state.schedules.set('sched-1', { ...current, nextRunAt: NOW + 100 })
+    h.setDecide(() => ({ status: 'execute' }))
+    await h.core.tick()
+
+    expect(h.claimCalls.decide).toHaveLength(2)
+    expect(runs(h)).toHaveLength(1)
+    expect(runs(h)[0]!.scheduledFor).toBe(NOW + 100)
+  })
+
   it('backs off missed delegated claim retries until claimRetryDelayMs', async () => {
     const lateNow = NOW + 5_000
     const h = createHarness({

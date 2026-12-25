@@ -16,6 +16,7 @@ import {
   loadMoreFleetSchedules,
   loadMoreFleetSessions,
   markAllFleetNotificationsRead,
+  markFleetNotificationRead,
   openFleetSession,
   refreshFleetNotifications,
   refreshFleetSchedules,
@@ -627,6 +628,76 @@ describe('fleet notification center', () => {
     expect(html).toContain(en.notifications.title)
     expect(html).toContain(en.notifications.markAllRead)
     expect(html).toContain(en.notifications.unreadCount(1))
+  })
+
+  it('hides the unread count while a post-read recount is unconfirmed and shows a confirmed zero', async () => {
+    const unread = notificationFixture()
+    request
+      .mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+      .mockResolvedValueOnce({ notifications: [{ ...unread, readAt: 20_000 }] })
+      .mockRejectedValueOnce(new Error('recount offline'))
+    await refreshFleetNotifications()
+    await markFleetNotificationRead('n1')
+    expect(fleetSnapshot().notifications.unread).toBeNull()
+    const unknown = renderToStaticMarkup(
+      <FleetNotificationCenter copy={zh} onOpenSchedule={() => {}} onOpenSession={() => {}} />
+    )
+    expect(unknown).not.toContain(zh.notifications.unreadCount(0))
+    expect(unknown).not.toContain(zh.notifications.unreadCount(1))
+
+    request.mockResolvedValueOnce({ notifications: [], nextCursor: null, total: 0, unread: 0 })
+    await refreshFleetNotifications()
+    const confirmed = renderToStaticMarkup(
+      <FleetNotificationCenter copy={zh} onOpenSchedule={() => {}} onOpenSession={() => {}} />
+    )
+    expect(confirmed).toContain(zh.notifications.unreadCount(0))
+  })
+
+  it('hides the unread count while a mark-all recount is unconfirmed', async () => {
+    const unread = notificationFixture()
+    request.mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+    await refreshFleetNotifications()
+    request
+      .mockResolvedValueOnce({ notifications: [unread], nextCursor: null, total: 1, unread: 1 })
+      .mockResolvedValueOnce({ notifications: [{ ...unread, readAt: 1 }] })
+      .mockRejectedValueOnce(new Error('list offline'))
+      .mockRejectedValueOnce(new Error('badge offline'))
+    await markAllFleetNotificationsRead()
+    expect(fleetSnapshot().notifications.unread).toBeNull()
+    const html = renderToStaticMarkup(
+      <FleetNotificationCenter copy={zh} onOpenSchedule={() => {}} onOpenSession={() => {}} />
+    )
+    expect(html).not.toContain(zh.notifications.unreadCount(0))
+    expect(html).not.toContain(zh.notifications.unreadCount(1))
+  })
+
+  it('hides the old unread count after a partially confirmed mark-all fails its recount', async () => {
+    const batch = Array.from({ length: 100 }, (_, index) => notificationFixture({ id: `n${index}` }))
+    const tail = notificationFixture({ id: 'n100' })
+    request.mockResolvedValueOnce({
+      notifications: [batch[0]],
+      nextCursor: null,
+      total: 101,
+      unread: 101
+    })
+    await refreshFleetNotifications()
+    request
+      .mockResolvedValueOnce({ notifications: batch, nextCursor: 'page2', total: 101, unread: 101 })
+      .mockResolvedValueOnce({ notifications: [tail], nextCursor: null, total: 101, unread: 101 })
+      .mockResolvedValueOnce({ notifications: batch.map((item) => ({ ...item, readAt: 1 })) })
+      .mockRejectedValueOnce(new Error('second batch offline'))
+      .mockRejectedValueOnce(new Error('recount list offline'))
+      .mockRejectedValueOnce(new Error('recount badge offline'))
+    const result = await markAllFleetNotificationsRead()
+    expect(result).toEqual({ ok: false, error: 'second batch offline' })
+    expect(fleetSnapshot().notifications.unread).toBeNull()
+    expect(fleetSnapshot().unreadBadge).toBeNull()
+    const html = renderToStaticMarkup(
+      <FleetNotificationCenter copy={zh} onOpenSchedule={() => {}} onOpenSession={() => {}} />
+    )
+    expect(html).not.toContain(zh.notifications.unreadCount(101))
+    expect(html).not.toContain(zh.notifications.unreadCount(0))
+    expect(html).not.toContain(zh.notifications.unreadCount(1))
   })
 })
 

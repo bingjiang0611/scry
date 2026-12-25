@@ -733,7 +733,8 @@ describe('fleet host adapter', () => {
       onError: (error, context) => { errors.push({ error, context }) },
       maxConcurrent: 2,
       maxPending: 2,
-      timeoutMs: 40
+      timeoutMs: 40,
+      now: () => NOW
     })
     expect(queue.enqueue('attention')).toBe(true)
     expect(queue.enqueue('run_completed')).toBe(true)
@@ -752,6 +753,96 @@ describe('fleet host adapter', () => {
     expect(errors.some((entry) => entry.context === 'fleetPush.dropped')).toBe(true)
     expect(calls).toEqual(['attention', 'run_completed'])
     queue.close()
+  })
+
+  it('does not start expired queued deliveries when the outer timeout fires before Date.now reaches the deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const calls: string[] = []
+      const queue = createFleetPushDeliveryQueue({
+        notify: (kind) => {
+          calls.push(kind)
+          return new Promise(() => { /* never settles */ })
+        },
+        onError: () => undefined,
+        maxConcurrent: 1,
+        maxPending: 4,
+        timeoutMs: 40,
+        now: () => 1_000
+      })
+      expect(queue.enqueue('attention')).toBe(true)
+      expect(queue.enqueue('run_completed')).toBe(true)
+      await flush()
+      expect(calls).toEqual(['attention'])
+      vi.advanceTimersByTime(40)
+      await flush()
+      expect(calls).toEqual(['attention'])
+      expect(queue.status()).toMatchObject({ queued: 0, inFlight: 0, failed: 2, timedOut: 2 })
+      queue.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not invoke notify when the start microtask crosses the delivery deadline', async () => {
+    const calls: string[] = []
+    let clock = 1_000
+    const queue = createFleetPushDeliveryQueue({
+      notify: (kind) => {
+        calls.push(kind)
+        return new Promise(() => { /* never settles */ })
+      },
+      onError: () => undefined,
+      timeoutMs: 40,
+      now: () => clock
+    })
+    expect(queue.enqueue('attention')).toBe(true)
+    clock = 1_040
+    await flush()
+    expect(calls).toEqual([])
+    expect(queue.status()).toMatchObject({ queued: 0, inFlight: 0, failed: 1, timedOut: 1 })
+    queue.close()
+  })
+
+  it('keeps a newer delivery with a later deadline and continues after a normal release', async () => {
+    vi.useFakeTimers()
+    try {
+      const calls: string[] = []
+      const resolvers = new Map<string, () => void>()
+      let clock = 1_000
+      const queue = createFleetPushDeliveryQueue({
+        notify: (kind) => {
+          calls.push(kind)
+          return new Promise<void>((resolve) => { resolvers.set(kind, resolve) })
+        },
+        onError: () => undefined,
+        maxConcurrent: 1,
+        maxPending: 4,
+        timeoutMs: 40,
+        now: () => clock
+      })
+      expect(queue.enqueue('attention')).toBe(true)
+      clock = 1_020
+      expect(queue.enqueue('run_completed')).toBe(true)
+      await flush()
+      expect(calls).toEqual(['attention'])
+      clock = 1_040
+      vi.advanceTimersByTime(40)
+      await flush()
+      expect(calls).toEqual(['attention', 'run_completed'])
+      resolvers.get('run_completed')?.()
+      await flush()
+      clock = 1_050
+      expect(queue.enqueue('run_failed')).toBe(true)
+      await flush()
+      expect(calls).toEqual(['attention', 'run_completed', 'run_failed'])
+      resolvers.get('run_failed')?.()
+      await flush()
+      expect(queue.status()).toMatchObject({ queued: 0, inFlight: 0, completed: 2, failed: 1, timedOut: 1 })
+      queue.close()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not invoke notify when the queue closes before the start microtask', async () => {

@@ -104,6 +104,20 @@ async function create(service: ReturnType<typeof setup>['service'], name = 'Nigh
   return result.schedule
 }
 
+function countChanges(db: FleetDatabase, scheduleId: string): number {
+  const row = db
+    .prepare('SELECT COUNT(*) AS count FROM fleet_change WHERE entity_kind = ? AND entity_id = ?')
+    .get('schedule', scheduleId) as { count?: number } | undefined
+  return Number(row?.count ?? 0)
+}
+
+function countReceipts(db: FleetDatabase, clientRequestId: string): number {
+  const row = db
+    .prepare("SELECT COUNT(*) AS count FROM fleet_idempotency WHERE client_request_id LIKE '%|' || ?")
+    .get(clientRequestId) as { count?: number } | undefined
+  return Number(row?.count ?? 0)
+}
+
 describe('fleet service schedule lifecycle', () => {
   it('creates schedules with computed nextRunAt, caller permission ceiling and idempotent replay', async () => {
     const { store, service } = setup()
@@ -414,6 +428,205 @@ describe('fleet service dependencies', () => {
       defaultCaller
     )
     expect(linked.schedule.dependsOn).toEqual([c.id])
+  })
+})
+
+describe('fleet service dependency receipts', () => {
+  it('replays create and update after their dependency is deleted without rewriting', async () => {
+    const { db, store, service } = setup()
+    const prerequisite = await create(service, 'Prerequisite')
+    const dependent = await create(service, 'Dependent')
+    const linkRequest = {
+      op: 'schedule.update' as const,
+      scheduleId: dependent.id,
+      revision: dependent.revision,
+      patch: { dependsOn: [prerequisite.id] },
+      clientRequestId: 'link-dependent'
+    }
+    const linked = await service.request(linkRequest, defaultCaller)
+    expect(linked.schedule).toMatchObject({ revision: 2, dependsOn: [prerequisite.id] })
+    const dependentChanges = countChanges(db, dependent.id)
+
+    await service.request(
+      {
+        op: 'schedule.delete',
+        scheduleId: prerequisite.id,
+        revision: prerequisite.revision,
+        clientRequestId: 'delete-prerequisite'
+      },
+      defaultCaller
+    )
+    const replayedUpdate = await service.request(linkRequest, defaultCaller)
+    expect(replayedUpdate.schedule).toEqual(linked.schedule)
+    expect(store.getSchedule(dependent.id)).toEqual(linked.schedule)
+    expect(countChanges(db, dependent.id)).toBe(dependentChanges)
+    expect(countReceipts(db, 'link-dependent')).toBe(1)
+
+    const childRequest = {
+      op: 'schedule.create' as const,
+      clientRequestId: 'create-child',
+      draft: draft({ name: 'Child', dependsOn: [dependent.id] })
+    }
+    const child = await service.request(childRequest, defaultCaller)
+    const childChanges = countChanges(db, child.schedule.id)
+    await service.request(
+      {
+        op: 'schedule.delete',
+        scheduleId: dependent.id,
+        revision: linked.schedule.revision,
+        clientRequestId: 'delete-dependent'
+      },
+      defaultCaller
+    )
+    const replayedCreate = await service.request(childRequest, defaultCaller)
+    expect(replayedCreate.schedule).toEqual(child.schedule)
+    expect(store.getSchedule(child.schedule.id)).toEqual(child.schedule)
+    expect(countChanges(db, child.schedule.id)).toBe(childChanges)
+    expect(countReceipts(db, 'create-child')).toBe(1)
+    expect(store.listSchedules({ state: 'all' }).total).toBe(1)
+    expect(store.getSchedule(dependent.id)).toBeNull()
+  })
+
+  it('rejects conflicting retries after dependency deletion and new invalid graphs without writing', async () => {
+    const { db, store, service } = setup()
+    const prerequisite = await create(service, 'Prerequisite')
+    const dependent = await create(service, 'Dependent')
+    const linkRequest = {
+      op: 'schedule.update' as const,
+      scheduleId: dependent.id,
+      revision: dependent.revision,
+      patch: { dependsOn: [prerequisite.id] },
+      clientRequestId: 'link-dependent'
+    }
+    const linked = await service.request(linkRequest, defaultCaller)
+    await service.request(
+      {
+        op: 'schedule.delete',
+        scheduleId: prerequisite.id,
+        revision: prerequisite.revision,
+        clientRequestId: 'delete-prerequisite'
+      },
+      defaultCaller
+    )
+    await expect(
+      service.request({ ...linkRequest, patch: { dependsOn: [prerequisite.id], name: 'Changed' } }, defaultCaller)
+    ).rejects.toMatchObject({ code: 'idempotency_conflict' })
+
+    const childRequest = {
+      op: 'schedule.create' as const,
+      clientRequestId: 'create-child',
+      draft: draft({ name: 'Child', dependsOn: [dependent.id] })
+    }
+    const child = await service.request(childRequest, defaultCaller)
+    await service.request(
+      {
+        op: 'schedule.delete',
+        scheduleId: dependent.id,
+        revision: linked.schedule.revision,
+        clientRequestId: 'delete-dependent'
+      },
+      defaultCaller
+    )
+    await expect(
+      service.request({ ...childRequest, draft: draft({ name: 'Changed child', dependsOn: [dependent.id] }) }, defaultCaller)
+    ).rejects.toMatchObject({ code: 'idempotency_conflict' })
+
+    const beforeInvalid = countChanges(db, child.schedule.id)
+    await expect(
+      service.request(
+        {
+          op: 'schedule.create',
+          clientRequestId: 'new-missing-dependency',
+          draft: draft({ name: 'Missing', dependsOn: ['missing'] })
+        },
+        defaultCaller
+      )
+    ).rejects.toMatchObject({ code: 'unknown_dependency' })
+    await expect(
+      service.request(
+        {
+          op: 'schedule.update',
+          scheduleId: child.schedule.id,
+          revision: child.schedule.revision,
+          patch: { dependsOn: ['missing'] },
+          clientRequestId: 'new-update-missing-dependency'
+        },
+        defaultCaller
+      )
+    ).rejects.toMatchObject({ code: 'unknown_dependency' })
+    expect(store.getSchedule(child.schedule.id)).toEqual(child.schedule)
+    expect(countChanges(db, child.schedule.id)).toBe(beforeInvalid)
+    expect(countReceipts(db, 'new-missing-dependency')).toBe(0)
+    expect(countReceipts(db, 'new-update-missing-dependency')).toBe(0)
+
+    const first = await create(service, 'Cycle first')
+    const second = (
+      await service.request(
+        {
+          op: 'schedule.create',
+          clientRequestId: 'cycle-second',
+          draft: draft({ name: 'Cycle second', dependsOn: [first.id] })
+        },
+        defaultCaller
+      )
+    ).schedule
+    await expect(
+      service.request(
+        {
+          op: 'schedule.update',
+          scheduleId: first.id,
+          revision: first.revision,
+          patch: { dependsOn: [second.id] },
+          clientRequestId: 'cycle-close'
+        },
+        defaultCaller
+      )
+    ).rejects.toMatchObject({ code: 'dependency_cycle' })
+    await expect(
+      service.request(
+        {
+          op: 'schedule.update',
+          scheduleId: first.id,
+          revision: first.revision,
+          patch: { dependsOn: [first.id] },
+          clientRequestId: 'cycle-self'
+        },
+        defaultCaller
+      )
+    ).rejects.toMatchObject({ code: 'dependency_cycle' })
+    expect(store.getSchedule(first.id)).toEqual(first)
+    expect(store.getSchedule(child.schedule.id)).toEqual(child.schedule)
+    expect(store.getSchedule(dependent.id)).toBeNull()
+    expect(countReceipts(db, 'cycle-close')).toBe(0)
+  })
+
+  it('rejects replays when the caller permission ceiling is lowered', async () => {
+    const { db, store, service } = setup()
+    const createRequest = {
+      op: 'schedule.create' as const,
+      clientRequestId: 'create-privileged',
+      draft: draft({ name: 'Privileged' })
+    }
+    const privileged = await service.request(createRequest, fullCaller)
+    const updateRequest = {
+      op: 'schedule.update' as const,
+      scheduleId: privileged.schedule.id,
+      revision: privileged.schedule.revision,
+      patch: { name: 'Privileged update' },
+      clientRequestId: 'update-privileged'
+    }
+    const updated = await service.request(updateRequest, fullCaller)
+    const changes = countChanges(db, privileged.schedule.id)
+
+    await expect(service.request(updateRequest, defaultCaller)).rejects.toMatchObject({
+      code: 'permission_ceiling_exceeded'
+    })
+    expect(store.getSchedule(privileged.schedule.id)).toEqual(updated.schedule)
+    expect(countChanges(db, privileged.schedule.id)).toBe(changes)
+    await expect(service.request(createRequest, defaultCaller)).rejects.toMatchObject({
+      code: 'idempotency_conflict'
+    })
+    expect(store.listSchedules({ state: 'all' }).total).toBe(1)
   })
 })
 

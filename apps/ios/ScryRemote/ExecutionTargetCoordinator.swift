@@ -110,6 +110,7 @@ final class ExecutionTargetCoordinator {
   private static let retainedLimit = 64
   #if DEBUG
   var targetCatalogFixture: (() async throws -> G0Transport.ExecutionTargetCatalog)?
+  var clearHistoryCacheWait: (() async throws -> Void)?
   #endif
 
   init(connections: RemoteConnectionStore = RemoteConnectionStore(), historyDisk: RemoteHistoryCache = RemoteHistoryCache(), defaults: UserDefaults? = nil,
@@ -367,7 +368,12 @@ final class ExecutionTargetCoordinator {
   func clearAllState() async throws {
     guard !recoveryUnavailable else { throw RemoteRunStore.ConnectionReplacementError.recoveryUnavailable }
     guard !hasPendingWork else { throw RemoteRunStore.ConnectionReplacementError.pendingWork }
+    // Remove only the descriptor owned by the pairing this cleanup started for.
+    let descriptorKey = self.descriptorKey
     for store in stores.values { try store.clearAllState() }
+    #if DEBUG
+    if let clearHistoryCacheWait { try await clearHistoryCacheWait() }
+    #endif
     try await localStore.clearHistoryCache()
     if let descriptorKey { defaults.removeObject(forKey: descriptorKey) }
   }

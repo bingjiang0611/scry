@@ -165,6 +165,58 @@ function resolveNextOccurrence(trigger: ScheduleDraft['trigger'], now: number): 
   }
 }
 
+export function assertDependencyGraph(
+  core: FleetStoreCore,
+  scheduleId: string | null,
+  dependsOn: readonly string[]
+): void {
+  if (!Array.isArray(dependsOn)) {
+    throw new FleetStoreError('invalid_store_input', 'invalid_depends_on')
+  }
+  if (dependsOn.length === 0) return
+  const live = liveDependencyEdges(core)
+  for (const dependency of dependsOn) {
+    if (typeof dependency !== 'string' || dependency.length === 0) {
+      throw new FleetStoreError('invalid_store_input', 'invalid_depends_on')
+    }
+    if (scheduleId !== null && dependency === scheduleId) {
+      throw new FleetStoreError('dependency_cycle', 'schedule must not depend on itself')
+    }
+    if (!live.has(dependency)) {
+      throw new FleetStoreError('unknown_dependency', `dependency ${dependency} is not a live schedule`)
+    }
+  }
+  if (scheduleId === null) return
+  const visited = new Set<string>()
+  const reachesSelf = (id: string): boolean => {
+    if (id === scheduleId) return true
+    if (visited.has(id)) return false
+    visited.add(id)
+    const edges = live.get(id) ?? []
+    return edges.some(reachesSelf)
+  }
+  for (const dependency of dependsOn) {
+    if (reachesSelf(dependency)) {
+      throw new FleetStoreError('dependency_cycle', `dependency ${dependency} would close a cycle`)
+    }
+  }
+}
+
+function liveDependencyEdges(core: FleetStoreCore): Map<string, string[]> {
+  const rows = core.db
+    .prepare('SELECT id, draft_json FROM fleet_schedule WHERE deleted_at IS NULL')
+    .all() as Array<{ id?: unknown; draft_json?: unknown }>
+  const live = new Map<string, string[]>()
+  for (const row of rows) {
+    const draft = JSON.parse(String(row.draft_json)) as { dependsOn?: unknown }
+    const edges = Array.isArray(draft?.dependsOn)
+      ? draft.dependsOn.filter((item): item is string => typeof item === 'string')
+      : []
+    live.set(String(row.id), edges)
+  }
+  return live
+}
+
 export function createSchedule(core: FleetStoreCore, input: FleetScheduleCreateInput): FleetScheduleMutationResult {
   const draft = normalizeDraft(input.draft)
   const groupId = input.groupId ?? core.defaultGroupId
@@ -198,6 +250,7 @@ export function createSchedule(core: FleetStoreCore, input: FleetScheduleCreateI
       : undefined
     const replay = readReceipt<Schedule>(core, 'schedule.create', input.clientRequestId, hash, legacyHashFor)
     if (replay.found) return { schedule: replay.value, replayed: true }
+    assertDependencyGraph(core, null, draft.dependsOn ?? [])
     if (readScheduleRow(core, scheduleId)) throw new FleetStoreError('schedule_exists')
     const permission = validatePermissionInput(core, groupId, input.voterIds, ceiling)
     const now = core.now()

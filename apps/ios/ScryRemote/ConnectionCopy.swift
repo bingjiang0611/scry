@@ -211,6 +211,7 @@ enum ConnectionCopy {
   static let pairingRevoked = "这台 iPhone 的访问已在 Mac 上撤销。请重新生成配对码并获得授权。"
   static let pairingTimeout = "等待 Mac 确认超时。请确认 Mac 上仍显示配对请求，然后重试。"
   static let pairingConnectionFailed = "无法连接到 Mac 完成配对。请确认 Mac 上的 Scry 保持打开并检查网络，然后重试。"
+  static let pairingUnavailableWhileUnpairing = "正在清除本机配对。请等待清理完成后再连接 Mac。"
 
   static let connectionSection = "连接"
   static let localDataSection = "本地数据"

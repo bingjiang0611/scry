@@ -1,6 +1,5 @@
 import { validateTrigger } from '../shared/fleet-clock'
 import {
-  FLEET_SCHEDULE_LIST_MAX_LIMIT,
   type FleetNotification,
   type FleetNotificationPage,
   type FleetOrigin,
@@ -226,51 +225,6 @@ function assertWithinCeiling(caller: AgentPermissionMode, plan: AgentPermissionM
   }
 }
 
-function liveSchedules(store: FleetServiceStore): Map<string, Schedule> {
-  const live = new Map<string, Schedule>()
-  let cursor: string | undefined
-  for (;;) {
-    const page = store.listSchedules({
-      state: 'all',
-      limit: FLEET_SCHEDULE_LIST_MAX_LIMIT,
-      ...(cursor === undefined ? {} : { cursor })
-    })
-    for (const schedule of page.schedules) live.set(schedule.id, schedule)
-    if (page.nextCursor === null || page.nextCursor === cursor) break
-    cursor = page.nextCursor
-  }
-  return live
-}
-
-function assertDependencyGraph(
-  scheduleId: string | null,
-  dependsOn: readonly string[],
-  live: ReadonlyMap<string, Schedule>
-): void {
-  for (const dependency of dependsOn) {
-    if (scheduleId !== null && dependency === scheduleId) {
-      throw new FleetServiceError('dependency_cycle', 'schedule must not depend on itself')
-    }
-    if (!live.has(dependency)) {
-      throw new FleetServiceError('unknown_dependency', `dependency ${dependency} is not a live schedule`)
-    }
-  }
-  if (scheduleId === null || dependsOn.length === 0) return
-  const visited = new Set<string>()
-  const reachesSelf = (id: string): boolean => {
-    if (id === scheduleId) return true
-    if (visited.has(id)) return false
-    visited.add(id)
-    const edges = live.get(id)?.dependsOn ?? []
-    return edges.some(reachesSelf)
-  }
-  for (const dependency of dependsOn) {
-    if (reachesSelf(dependency)) {
-      throw new FleetServiceError('dependency_cycle', `dependency ${dependency} would close a cycle`)
-    }
-  }
-}
-
 export function createFleetService(deps: FleetServiceDeps): FleetService {
   const { store, clock, scheduler } = deps
 
@@ -300,9 +254,7 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
     const ceiling = callerCeiling(caller)
     const draft = input.draft
     validateTrigger(draft.trigger)
-    const live = draft.dependsOn.length === 0 ? null : liveSchedules(store)
-    if (live) assertDependencyGraph(null, draft.dependsOn, live)
-    // The store writes plan, nextRunAt, receipt and change log in one transaction.
+    // The store validates dependencies after its receipt replay and writes plan, nextRunAt, receipt and change log in one transaction.
     return store.createSchedule({
       draft,
       origin: caller.origin,
@@ -318,12 +270,9 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
     const record = store.getScheduleRecord(input.scheduleId)
     if (!record) throw new FleetServiceError('schedule_not_found', `schedule ${input.scheduleId} was not found`)
     assertWithinCeiling(ceiling, record.permission.permissionCeiling)
-    // Deleted or completed plans can still match an earlier update receipt; let the store replay it untouched.
+    // Deleted or completed plans can still match an earlier update receipt; the store replays it before validating dependencies.
     if (record.deletedAt === null && record.schedule.state !== 'completed') {
       if (input.patch.trigger !== undefined) validateTrigger(input.patch.trigger)
-      if (input.patch.dependsOn !== undefined) {
-        assertDependencyGraph(input.scheduleId, input.patch.dependsOn, liveSchedules(store))
-      }
     }
     return store.updateSchedule({
       scheduleId: input.scheduleId,

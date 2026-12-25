@@ -59,6 +59,7 @@ sources = [app / (name + '.swift') for name in ('RemoteSessionRegistry', 'Remote
 # The run store is one type split across RunStore/. RemoteSelfTest* builds screenshot fixtures
 # with UIKit, which a macOS command-line check cannot import; nothing here calls them.
 sources += sorted(path for path in (app / 'RunStore').glob('*.swift') if not path.name.startswith('RemoteSelfTest'))
+sources += [app / 'Fleet/FleetCopy.swift', app / 'Fleet/FleetModels.swift']
 with tempfile.TemporaryDirectory(prefix='scry-catalog-binary-') as temporary:
     executable = Path(temporary) / 'catalog-refresh-checks'
     # Classic SwiftPM keeps .swiftmodule files in Modules/; the XCBuild layout keeps them next to
@@ -81,7 +82,26 @@ with tempfile.TemporaryDirectory(prefix='scry-catalog-binary-') as temporary:
     details_snapshot = Path(temporary) / 'CatalogRefreshDetailsSnapshot.swift'
     details_snapshot.write_text('import Foundation\n' +
         home[home.index('struct CatalogRefreshDetailsSnapshot:'):home.index('struct CatalogRefreshBanner:')])
-    command += [str(details_snapshot)]
+    # AppModel only needs the push lifecycle methods here; UIKit/APNs itself is
+    # not part of a macOS command-line check. Pairing checks still exercise the
+    # real AppModel, coordinator, store and history cache.
+    pairing_stubs = Path(temporary) / 'PairingCheckStubs.swift'
+    pairing_stubs.write_text('''import Foundation
+import RemoteTransport
+
+@MainActor
+final class PushRegistrationController {
+  static let shared = PushRegistrationController()
+  init(defaults: UserDefaults = .standard, keychain: RemoteKeychain = RemoteKeychain(),
+       connections: RemoteConnectionStore = RemoteConnectionStore()) {
+    _ = defaults; _ = keychain; _ = connections
+  }
+  func connectionChanged(_ change: G0Transport.FleetPushPairingChange) {}
+  func revokeBeforeUnpair() async -> G0Transport.FleetPushRevocationResult { .notNeeded }
+  func resetForUnpair() {}
+}
+''')
+    command += [str(details_snapshot), str(pairing_stubs)]
     command += [str(source) for source in sources]
     command += [str(app / 'Theme.swift'), str(view_models), str(Path(__file__).with_name(f'{check}.swift'))]
     command += [*objects, '-o', str(executable)]

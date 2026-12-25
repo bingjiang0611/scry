@@ -38,6 +38,7 @@ export function FleetNotificationCenter({
   const [announcement, setAnnouncement] = useState<string>('')
   const notifications = state.notifications
   const markingAll = Boolean(state.busy[fleetBusyKeys.readAll])
+  const unread = notifications.unread
   const loading = notifications.status === 'loading'
   const error = reasonText(notifications.error, copy)
 
@@ -73,7 +74,9 @@ export function FleetNotificationCenter({
           <p className="fleet-hint">{copy.notifications.hint}</p>
         </div>
         <div className="fleet-panel-actions">
-          <span className="fleet-list-count">{copy.notifications.unreadCount(notifications.unread)}</span>
+          {unread !== null && (
+            <span className="fleet-list-count">{copy.notifications.unreadCount(unread)}</span>
+          )}
           <Button
             size="sm"
             disabled={loading}
@@ -97,8 +100,8 @@ export function FleetNotificationCenter({
         />
         <Button
           size="sm"
-          variant={notifications.unread > 0 ? 'primary' : 'secondary'}
-          disabled={notifications.unread === 0 || markingAll}
+          variant={unread !== null && unread > 0 ? 'primary' : 'secondary'}
+          disabled={unread === 0 || markingAll}
           aria-busy={markingAll || undefined}
           onClick={markAllRead}
         >

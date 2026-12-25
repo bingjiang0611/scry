@@ -4,6 +4,7 @@ import { nextOccurrence } from '../shared/fleet-clock'
 import { isAgentPermissionMode, originMachineId, type FleetStoreCore } from './fleet-store-core'
 import {
   appendPlanChange,
+  assertDependencyGraph,
   readScheduleRow,
   scheduleFromRow,
   type ScheduleRow
@@ -182,6 +183,9 @@ export function updateSchedule(core: FleetStoreCore, input: FleetScheduleUpdateI
     if (replay.found) return { schedule: replay.value, replayed: true }
     const row = requireLiveRow(core, input.scheduleId)
     if (String(row.state) === 'completed') throw new FleetStoreError('schedule_completed')
+    if (input.patch?.dependsOn !== undefined) {
+      assertDependencyGraph(core, input.scheduleId, input.patch.dependsOn)
+    }
     assertRevision(row, input.expectedRevision)
     const current = scheduleFromRow(row)
     const merged = mergePatch(current, input.patch)
