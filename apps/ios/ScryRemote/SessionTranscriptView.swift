@@ -98,6 +98,19 @@ struct SessionTranscriptView: View {
       .conversationArrival()
       .task(id: splitRevision) { await refreshSplitBlocks() }
       statusStrip
+      if !readOnly, let pending = run.pendingSubmission, run.hasUncertainSubmission,
+         run.activeSessionIdentity == sessionIdentity {
+        UnknownSendRecoveryBar(
+          onResend: { run.retryUncertainSend(intentId: pending.intentId) },
+          onDiscard: { discardUnknownSend(pending) })
+          .padding(.horizontal, 12).padding(.top, 6)
+      }
+      if !readOnly, let pending = backgroundSend, pending.uncertainty != nil {
+        UnknownSendRecoveryBar(
+          onResend: { run.retryUncertainSend(intentId: pending.intentId) },
+          onDiscard: { discardUnknownSend(pending) })
+          .padding(.horizontal, 12).padding(.top, 6)
+      }
       if !readOnly { footer }
     }
     .background(Palette.main)
@@ -147,8 +160,8 @@ struct SessionTranscriptView: View {
       if phase == .active, controlsVisible, !readOnly, historyAllowsControls, !runBusy, !run.providerControlsLoading { reloadProviders() }
     }
     .onChange(of: otherLive?.runId, initial: true) { _, _ in run.followDetached(otherLive) }
-    .onChange(of: historyAllowsControls) {
-      if !readOnly && historyAllowsControls { loadSessionControls() }
+    .onChange(of: historyAllowsControls) { _, allows in
+      if allows && !readOnly { loadSessionControls() }
     }
     .task(id: followingLatest ? sessionIdentity : nil) {
       guard followingLatest, let s = session else { return }
@@ -289,6 +302,14 @@ struct SessionTranscriptView: View {
     guard let s = session else { return }
     if controlsMatch { run.retryProviderControls() }
     else { run.loadSessionProviderControls(providerId: s.providerId, agentProfileId: s.agentProfileId, cwd: s.cwd, force: true) }
+  }
+
+  private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission) {
+    let target = composer
+    guard let restored = run.discardUncertainSend(intentId: pending.intentId), !restored.isEmpty else { return }
+    if target.wrappedValue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      target.wrappedValue.text = restored
+    }
   }
 
 

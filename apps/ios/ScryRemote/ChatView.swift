@@ -55,6 +55,12 @@ struct ChatView: View {
       }
       .id(run.activeSessionIdentity)
       if let status { SessionStatusStrip(status: status) }
+      if let pending = run.pendingSubmission, run.hasUncertainSubmission {
+        UnknownSendRecoveryBar(
+          onResend: { run.retryUncertainSend(intentId: pending.intentId) },
+          onDiscard: { discardUnknownSend(pending) })
+          .padding(.horizontal, 12).padding(.top, 6)
+      }
       footer
     }
     .background(Palette.main)
@@ -160,6 +166,14 @@ struct ChatView: View {
                                                                    perform: { if run.restoredControlsBlockSend, run.useProviderDefaultsForRestoredControls() { return }; run.retryProviderControls() }))
     }
     return nil
+  }
+
+  private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission) {
+    let target = composer
+    guard let restored = run.discardUncertainSend(intentId: pending.intentId), !restored.isEmpty else { return }
+    if target.wrappedValue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      target.wrappedValue.text = restored
+    }
   }
 
   private var footer: some View {

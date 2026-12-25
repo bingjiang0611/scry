@@ -11,22 +11,24 @@ struct ToolPanelView: View {
   @Environment(ExecutionTargetCoordinator.self) var targets
   @State private var rangeDays = 7
   @State private var retrying = false
+  @State private var loadingTimedOut = false
+  @State private var loadGeneration = 0
 
   private var panel: G0Transport.ToolPanelPayload? {
     if case let .loaded(payload) = run.toolPanel { return payload }
     return nil
   }
 
+  // Paired != reachable: only a real reply can authorize showing loaded data.
+  private var hostUnverified: Bool { !run.hasConnection || run.reachable == false }
+
   var body: some View {
     VStack(spacing: 0) {
       RemoteHeader(title: kind.title, backAction: { model.goBack() }) {
-        if case .loading = run.toolPanel {
-          // The body's placeholder rows are this wait's one indicator; keep the slot.
-          Color.clear.frame(width: 44, height: 44)
-        } else {
-          PlainIcon(symbol: "arrow.clockwise", label: ConnectionCopy.toolRefresh) {
-            Task { await load() }
-          }
+        // Keep the refresh control real in every state, including loading and
+        // failure, so the user is never stuck on a dead transparent slot.
+        PlainIcon(symbol: "arrow.clockwise", label: ConnectionCopy.toolRefresh) {
+          Task { await load() }
         }
       }
       ScrollView {
@@ -35,12 +37,14 @@ struct ToolPanelView: View {
           if kind == .analytics { analyticsRange }
           if kind == .mcpTrust && defaultProviderId == nil {
             providerDiscoveryState
-          } else if retrying {
-            failedState
           } else {
             switch run.toolPanel {
             case .idle, .loading:
-              PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0)
+              if hostUnverified || loadingTimedOut {
+                failedState
+              } else {
+                PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0)
+              }
             case let .failed(reason):
               if reason == ConnectionCopy.panelUnsupported || reason == ConnectionCopy.toolMissingCapability {
                 EmptyState(title: reason, symbol: nil, size: .card)
@@ -77,21 +81,25 @@ struct ToolPanelView: View {
     case .mcpTrust: ConnectionCopy.mcpReadFailed
     }
     return EmptyState(title: title, detail: ConnectionCopy.toolReadFailedDetail(panelHost), symbol: "exclamationmark.triangle",
-                      action: .init(label: ConnectionCopy.readAgain, refresh: true, busy: retrying, perform: {
-      retrying = true
-      Task { await load(); retrying = false }
+                      action: .init(label: ConnectionCopy.readAgain, refresh: true, busy: retrying && !loadingTimedOut, perform: {
+      Task { retrying = true; await load(); retrying = false }
+    })).frame(minHeight: 260)
+  }
+
+  private var providerReadFailure: some View {
+    EmptyState(title: ConnectionCopy.providersUnreadable, detail: ConnectionCopy.providersUnreadableDetail,
+               symbol: "exclamationmark.triangle", action: .init(label: ConnectionCopy.refreshProviders, refresh: true, perform: {
+      run.loadProviders(force: true)
     })).frame(minHeight: 260)
   }
 
   @ViewBuilder private var providerDiscoveryState: some View {
     switch run.providers {
     case .idle, .loading:
-      PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0)
+      if hostUnverified { providerReadFailure }
+      else { PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0) }
     case .failed:
-      EmptyState(title: ConnectionCopy.providersUnreadable, detail: ConnectionCopy.providersUnreadableDetail,
-                 symbol: "exclamationmark.triangle", action: .init(label: ConnectionCopy.refreshProviders, refresh: true, perform: {
-        run.loadProviders(force: true)
-      })).frame(minHeight: 260)
+      providerReadFailure
     case .empty, .loaded:
       EmptyState(title: ConnectionCopy.toolNoProvider, detail: ConnectionCopy.noProvidersDetail, symbol: Symbol.agent,
                  action: .init(label: ConnectionCopy.refreshProviders, refresh: true, perform: {
@@ -103,6 +111,17 @@ struct ToolPanelView: View {
   private var refreshKey: String { "\(kind.rawValue)-\(rangeDays)-\(kind == .mcpTrust ? defaultProviderId ?? "" : "")" }
 
   private func load() async {
+    loadGeneration += 1
+    let generation = loadGeneration
+    loadingTimedOut = false
+    // A stalled relay request must not pin the panel on placeholder rows forever.
+    let timeout = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(12))
+      guard !Task.isCancelled, generation == loadGeneration,
+            case .loading = run.toolPanel else { return }
+      loadingTimedOut = true
+    }
+    defer { timeout.cancel() }
     switch kind {
     case .analytics:
       await run.loadToolPanel(kind: .analytics, rangeDays: rangeDays)

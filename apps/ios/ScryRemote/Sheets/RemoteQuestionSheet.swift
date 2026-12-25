@@ -11,8 +11,10 @@ struct RemoteQuestionSheet: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @State private var answers: [String: String]
-  @State private var selections: [String: Set<String>]
+  // Index-keyed local state: duplicate question wording must not collapse two
+  // prompts into one answer field. The wire map is keyed by wording below.
+  @State private var answers: [Int: String]
+  @State private var selections: [Int: Set<String>]
 
   init(request: G0Transport.RunQuestionRequest, subtitle: String, submitting: Bool, error: String?,
        onAnswer: @escaping ([String: String]) -> Void, onCancel: @escaping () -> Void) {
@@ -26,18 +28,32 @@ struct RemoteQuestionSheet: View {
     _selections = State(initialValue: [:])
   }
 
+  private func answerValue(at index: Int, question: G0Transport.RunQuestionPrompt) -> String {
+    if question.multiSelect {
+      let selected = selections[index] ?? []
+      return question.options.map(\.label).filter(selected.contains).joined(separator: ", ")
+    }
+    return (answers[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   private var complete: Bool {
-    request.questions.allSatisfy { question in
-      if question.multiSelect { return !(selections[question.question] ?? []).isEmpty }
-      return !(answers[question.question] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    request.questions.enumerated().allSatisfy { index, question in
+      !answerValue(at: index, question: question).isEmpty
     }
   }
 
   private var resolvedAnswers: [String: String] {
-    var resolved = answers
-    for question in request.questions where question.multiSelect {
-      let selected = selections[question.question] ?? []
-      resolved[question.question] = question.options.map(\.label).filter(selected.contains).joined(separator: ", ")
+    // The host protocol maps answers by prompt wording. When two prompts share
+    // the same wording, merge distinct values instead of silently overwriting.
+    var resolved: [String: String] = [:]
+    for (index, question) in request.questions.enumerated() {
+      let value = answerValue(at: index, question: question)
+      guard !value.isEmpty else { continue }
+      if let existing = resolved[question.question], existing != value {
+        resolved[question.question] = existing + "\n" + value
+      } else {
+        resolved[question.question] = value
+      }
     }
     return resolved
   }
@@ -61,10 +77,10 @@ struct RemoteQuestionSheet: View {
               if question.inputMode != nil {
                 Group {
                   if question.inputMode == "multiline" {
-                    TextEditor(text: textBinding(question.question))
+                    TextEditor(text: textBinding(index))
                       .scrollContentBackground(.hidden).frame(minHeight: 120)
                   } else {
-                    TextField(SheetCopy.inputPlaceholder, text: textBinding(question.question))
+                    TextField(SheetCopy.inputPlaceholder, text: textBinding(index))
                   }
                 }
                 .font(Typography.reply).foregroundStyle(Palette.fg).padding(12).frame(minHeight: 44)
@@ -74,21 +90,21 @@ struct RemoteQuestionSheet: View {
               } else if question.multiSelect {
                 ForEach(question.options, id: \.label) { option in
                   Button {
-                    var selected = selections[question.question] ?? []
+                    var selected = selections[index] ?? []
                     if selected.contains(option.label) { selected.remove(option.label) } else { selected.insert(option.label) }
-                    selections[question.question] = selected
+                    selections[index] = selected
                   } label: {
-                    optionRow(option, selected: (selections[question.question] ?? []).contains(option.label),
+                    optionRow(option, selected: (selections[index] ?? []).contains(option.label),
                               multiple: true)
                   }
                   .buttonStyle(.plain)
                   .accessibilityLabel(option.label)
-                  .accessibilityValue((selections[question.question] ?? []).contains(option.label) ? SheetCopy.optionSelected : SheetCopy.optionNotSelected)
+                  .accessibilityValue((selections[index] ?? []).contains(option.label) ? SheetCopy.optionSelected : SheetCopy.optionNotSelected)
                   .accessibilityHint(SheetCopy.toggleOption)
-                  .accessibilityAddTraits((selections[question.question] ?? []).contains(option.label) ? .isSelected : [])
+                  .accessibilityAddTraits((selections[index] ?? []).contains(option.label) ? .isSelected : [])
                 }
               } else if question.options.count >= 6 {
-                Picker(SheetCopy.chooseOption, selection: textBinding(question.question)) {
+                Picker(SheetCopy.chooseOption, selection: textBinding(index)) {
                   Text(SheetCopy.chooseOption).tag("")
                   ForEach(question.options, id: \.label) { option in
                     Text(option.label).tag(option.label)
@@ -96,19 +112,19 @@ struct RemoteQuestionSheet: View {
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("question-picker-\(index)")
-                if let selected = selectedOption(for: question) {
+                if let selected = selectedOption(at: index, for: question) {
                   selectedOptionPreview(selected)
                 }
               } else {
                 // Short option lists stay visible at once, one tap to choose.
                 ForEach(question.options, id: \.label) { option in
-                  Button { answers[question.question] = option.label } label: {
-                    optionRow(option, selected: answers[question.question] == option.label, multiple: false)
+                  Button { answers[index] = option.label } label: {
+                    optionRow(option, selected: answers[index] == option.label, multiple: false)
                   }
                   .buttonStyle(.plain)
                   .accessibilityLabel(option.label)
-                  .accessibilityValue(answers[question.question] == option.label ? SheetCopy.optionSelected : SheetCopy.optionNotSelected)
-                  .accessibilityAddTraits(answers[question.question] == option.label ? .isSelected : [])
+                  .accessibilityValue(answers[index] == option.label ? SheetCopy.optionSelected : SheetCopy.optionNotSelected)
+                  .accessibilityAddTraits(answers[index] == option.label ? .isSelected : [])
                 }
               }
             }
@@ -149,12 +165,12 @@ struct RemoteQuestionSheet: View {
     .presentationDragIndicator(.visible)
   }
 
-  private func textBinding(_ key: String) -> Binding<String> {
-    Binding(get: { answers[key] ?? "" }, set: { answers[key] = $0 })
+  private func textBinding(_ index: Int) -> Binding<String> {
+    Binding(get: { answers[index] ?? "" }, set: { answers[index] = $0 })
   }
 
-  private func selectedOption(for question: G0Transport.RunQuestionPrompt) -> G0Transport.RunQuestionOption? {
-    guard let answer = answers[question.question], !answer.isEmpty else { return nil }
+  private func selectedOption(at index: Int, for question: G0Transport.RunQuestionPrompt) -> G0Transport.RunQuestionOption? {
+    guard let answer = answers[index], !answer.isEmpty else { return nil }
     return question.options.first { $0.label == answer }
   }
 

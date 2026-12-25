@@ -7,6 +7,8 @@ struct SettingsView: View {
   @State private var confirmUnpair = false
   @State private var cacheNotice: String?
   @State private var showArchived = false
+  @State private var showConnection = false
+  @State private var retryingConnection = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -16,8 +18,8 @@ struct SettingsView: View {
       List {
         Section(ConnectionCopy.connectionSection) {
           settingRow(Symbol.laptop, ConnectionCopy.pairedMac, model.statusText(),
-                     trailing: model.link.isConnected ? Palette.ok : Palette.dim2) {
-            model.route = .pair
+                     trailing: connectionStatusColor) {
+            if model.hasConnection { showConnection = true } else { model.route = .pair }
           }
         }
         .listRowBackground(Palette.panel2)
@@ -102,12 +104,89 @@ struct SettingsView: View {
     }
     .background(Palette.main)
     .sheet(isPresented: $showArchived) { ArchivedSessionsView().environment(run) }
+    .sheet(isPresented: $showConnection) { connectionSheet }
     .confirmationDialog(ConnectionCopy.clearPairingTitle, isPresented: $confirmUnpair, titleVisibility: .visible) {
       Button(ConnectionCopy.clearPairingAction, role: .destructive) { Task { await model.destructiveUnpair(runStore: run) } }
       Button(ConnectionCopy.cancel, role: .cancel) {}
     } message: {
       Text(ConnectionCopy.clearPairingMessage)
     }
+  }
+
+  private var connectionStatusColor: Color {
+    switch model.link {
+    case .connected: return Palette.ok
+    case .pairing: return Palette.warn
+    case .offline:
+      if case .transportFailure = model.connectionObservation { return Palette.bad }
+      return Palette.warn
+    case .notPaired: return Palette.dim2
+    }
+  }
+
+  // Connection details stay inside a sheet so dismissing returns to Settings;
+  // re-pairing is a separate, explicit action rather than the default tap.
+  private var connectionSheet: some View {
+    NavigationStack {
+      List {
+        Section(ConnectionCopy.connectionStatus) {
+          HStack(spacing: 10) {
+            Circle().fill(connectionStatusColor).frame(width: 8, height: 8).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(ConnectionCopy.pairedMac).font(.system(size: 14.5, weight: .medium))
+              Text(model.statusText()).font(.system(size: 11)).foregroundStyle(Palette.dim)
+            }
+          }
+          .padding(.vertical, 4)
+          if let host = model.connectionHost {
+            LabeledContent(SheetCopy.host, value: host)
+          }
+          if let notice = model.connectionNotice {
+            Text(notice).font(.system(size: 12)).foregroundStyle(Palette.warnText)
+          }
+          Text(ConnectionCopy.connectionStatusDetail).font(.caption).foregroundStyle(Palette.dim)
+          Text(ConnectionCopy.connectionSheetNote).font(.caption).foregroundStyle(Palette.dim2)
+        }
+        Section {
+          Button {
+            guard !retryingConnection else { return }
+            retryingConnection = true
+            Task {
+              _ = await targets.refreshHome()
+              retryingConnection = false
+            }
+          } label: {
+            HStack(spacing: 8) {
+              if retryingConnection { ProgressView().controlSize(.small) }
+              Text(retryingConnection ? ConnectionCopy.retryingConnection : ConnectionCopy.retryConnection)
+                .font(.system(size: 14.5, weight: .medium))
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          }
+          .disabled(retryingConnection)
+          Text(ConnectionCopy.connectionRetryDetail).font(.caption).foregroundStyle(Palette.dim)
+        }
+        Section {
+          Button(ConnectionCopy.changePairing) {
+            showConnection = false
+            model.route = .pair
+          }
+          .font(.system(size: 14.5, weight: .medium)).frame(minHeight: 44)
+        }
+      }
+      .listStyle(.insetGrouped)
+      .scrollContentBackground(.hidden)
+      .background(Palette.main)
+      .navigationTitle(ConnectionCopy.connectionStatus)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(SheetCopy.close) { showConnection = false }
+        }
+      }
+    }
+    .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
   }
 
   private func settingRow(_ symbol: String, _ title: String, _ detail: String, trailing: Color? = nil,

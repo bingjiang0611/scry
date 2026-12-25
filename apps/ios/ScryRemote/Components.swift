@@ -144,6 +144,9 @@ struct PlaceholderRows: View {
           Spacer(minLength: 0)
         }
         .frame(minHeight: rowHeight).padding(.horizontal, horizontalPadding)
+        // Decorative stand-in text must never enter the accessibility tree;
+        // the whole placeholder is exposed below as one honest loading label.
+        .accessibilityHidden(true)
       }
     }
     .foregroundStyle(Palette.dim2)
@@ -155,6 +158,7 @@ struct PlaceholderRows: View {
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(label)
+    .accessibilityHidden(!visible)
   }
 }
 
@@ -218,11 +222,11 @@ struct EmptyState: View {
     }
     .opacity(appeared ? 1 : 0)
     .offset(y: appeared || reduceMotion ? 0 : 6)
-    .onAppear { withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.3)) { appeared = true } }
+    .onAppear { withAnimation(Motion.animation(.enter, reduceMotion: reduceMotion)) { appeared = true } }
     .onChange(of: title, initial: true) { _, title in
       if announce { AccessibilityNotification.Announcement(title).post() }
     }
-    .transition(.opacity.animation(.easeOut(duration: 0.18)))
+    .transition(Motion.transition(.rowIn, reduceMotion: reduceMotion))
   }
 
   @ViewBuilder private var artwork: some View {
@@ -251,7 +255,7 @@ struct EmptyState: View {
         if action.refresh {
           Image(systemName: "arrow.clockwise")
             .rotationEffect(.degrees(action.busy && !reduceMotion ? 360 : 0))
-            .animation(action.busy && !reduceMotion ? .linear(duration: 0.8).repeatForever(autoreverses: false) : nil, value: action.busy)
+            .animation(action.busy && !reduceMotion ? Motion.animation(.enter, reduceMotion: false).repeatForever(autoreverses: false) : nil, value: action.busy)
             .accessibilityHidden(true)
         }
         Text(action.label)
@@ -319,7 +323,8 @@ struct StatusDot: View {
     switch link {
     case .connected: return Palette.ok
     case .pairing: return Palette.warn
-    case .notPaired, .offline: return Palette.dim2
+    case .offline: return Palette.warn
+    case .notPaired: return Palette.dim2
     }
   }
 }
@@ -439,6 +444,41 @@ struct SessionStatusStrip: View {
     .padding(.horizontal, 12).padding(.top, 8)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("session-runtime-status")
+  }
+}
+
+// Explicit recovery for an outbox message whose delivery result is unknown.
+// Reconcile stays available wherever it was already offered; resend and discard
+// are always explicit user choices instead of silent retries.
+struct UnknownSendRecoveryBar: View {
+  var onReconcile: (() -> Void)? = nil
+  let onResend: () -> Void
+  let onDiscard: () -> Void
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 2) { buttons }
+      VStack(alignment: .leading, spacing: 2) { buttons }
+    }
+    .padding(.horizontal, 6).padding(.vertical, 2)
+    .background(Palette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("unknown-send-recovery")
+  }
+
+  @ViewBuilder private var buttons: some View {
+    if let onReconcile { actionButton(ConnectionCopy.reconcileResult, id: "unknown-send-reconcile", action: onReconcile) }
+    actionButton(ConnectionCopy.resendUnknown, id: "unknown-send-resend", action: onResend)
+    actionButton(ConnectionCopy.discardUnknown, id: "unknown-send-discard", action: onDiscard)
+  }
+
+  private func actionButton(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(title).font(Typography.meta.weight(.semibold)).foregroundStyle(Palette.warnText)
+        .padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(id)
   }
 }
 
