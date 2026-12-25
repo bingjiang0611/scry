@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { FleetOrigin, ScheduleDraft } from '../shared/fleet'
+import type { FleetOrigin, ScheduleDraft, ScheduleTrigger } from '../shared/fleet'
+import { nextOccurrence } from '../shared/fleet-clock'
 import { createFleetStore, fleetOccurrenceId } from './fleet-store'
 import type { FleetDatabase } from './fleet-store'
 
@@ -157,6 +158,215 @@ describe('fleet store plans', () => {
     const restored = reopened.store.restoreSchedule({ scheduleId: 'sched-1', expectedRevision: 4, origin: originA })
     expect(restored.schedule).toMatchObject({ state: 'active', revision: 5 })
     reopened.close()
+  })
+
+  it('keeps nextRunAt when a full-draft update resends an unchanged trigger', () => {
+    const path = tempDbFile()
+    clock = 1_000_000
+    const handle = storeAt(path)
+    const created = handle.store.createSchedule({
+      draft: draft(),
+      origin: originA,
+      id: 'sched-full-draft',
+      scheduleNextRun: true
+    })
+    expect(created.schedule).toMatchObject({ state: 'active', nextRunAt: 1_021_000 })
+    // The due occurrence is still within its late tolerance; an unchanged trigger must not skip it.
+    clock = 1_021_500
+    const edited = handle.store.updateSchedule({
+      scheduleId: 'sched-full-draft',
+      expectedRevision: 1,
+      patch: {
+        name: 'Renamed on iPhone',
+        prompt: 'Edited prompt',
+        trigger: { anchorAt: 1_000, everyMs: 60_000, kind: 'interval' }
+      },
+      origin: originB,
+      clientRequestId: 'ios-full-draft',
+      scheduleNextRun: true
+    })
+    expect(edited.schedule).toMatchObject({
+      state: 'active',
+      revision: 2,
+      name: 'Renamed on iPhone',
+      prompt: 'Edited prompt',
+      nextRunAt: 1_021_000
+    })
+    handle.close()
+  })
+
+  it('treats normalized cron expressions and reordered trigger fields as unchanged', () => {
+    const path = tempDbFile()
+    clock = 1_000_000
+    const handle = storeAt(path)
+    const cron: ScheduleTrigger = { kind: 'cron', expression: '0 3 * * MON', timezone: 'UTC' }
+    const expected = nextOccurrence(cron, clock)
+    if (expected === null) throw new Error('expected a future cron occurrence')
+    const created = handle.store.createSchedule({
+      draft: { ...draft('Cron'), trigger: cron },
+      origin: originA,
+      id: 'sched-cron-normalized',
+      scheduleNextRun: true
+    })
+    expect(created.schedule.nextRunAt).toBe(expected)
+    clock = expected + 1_000
+    const edited = handle.store.updateSchedule({
+      scheduleId: 'sched-cron-normalized',
+      expectedRevision: 1,
+      patch: {
+        prompt: 'Edited prompt',
+        trigger: { timezone: 'UTC', expression: '  0   3 * * mon  ', kind: 'cron' } as ScheduleTrigger
+      },
+      origin: originB,
+      scheduleNextRun: true
+    })
+    expect(edited.schedule).toMatchObject({ state: 'active', nextRunAt: expected })
+
+    clock = expected + 2_000
+    const changed = handle.store.updateSchedule({
+      scheduleId: 'sched-cron-normalized',
+      expectedRevision: 2,
+      patch: { trigger: { kind: 'cron', expression: '0 4 * * MON', timezone: 'UTC' } },
+      origin: originB,
+      scheduleNextRun: true
+    })
+    expect(changed.schedule.nextRunAt).toBe(nextOccurrence({ kind: 'cron', expression: '0 4 * * MON', timezone: 'UTC' }, clock))
+    handle.close()
+  })
+
+  it('does not complete a due once plan when an update resends its unchanged trigger', () => {
+    const path = tempDbFile()
+    clock = 1_000_000
+    const handle = storeAt(path)
+    const at = 1_010_000
+    const created = handle.store.createSchedule({
+      draft: { ...draft('Once'), trigger: { kind: 'once', at } },
+      origin: originA,
+      id: 'sched-once-update',
+      scheduleNextRun: true
+    })
+    expect(created.schedule).toMatchObject({ state: 'active', nextRunAt: at })
+    clock = at + 1_000
+    const edited = handle.store.updateSchedule({
+      scheduleId: 'sched-once-update',
+      expectedRevision: 1,
+      patch: { name: 'Renamed', trigger: { at, kind: 'once' } as ScheduleTrigger },
+      origin: originB,
+      scheduleNextRun: true
+    })
+    expect(edited.schedule).toMatchObject({ state: 'active', revision: 2, nextRunAt: at })
+    handle.close()
+  })
+
+  it('recomputes a missing nextRunAt for an active plan on update', () => {
+    const path = tempDbFile()
+    clock = 1_000_000
+    const handle = storeAt(path)
+    handle.store.createSchedule({ draft: draft(), origin: originA, id: 'sched-missing-next' })
+    expect(handle.store.getSchedule('sched-missing-next')).toMatchObject({ state: 'active', nextRunAt: null })
+    const repaired = handle.store.updateSchedule({
+      scheduleId: 'sched-missing-next',
+      expectedRevision: 1,
+      patch: { name: 'Renamed' },
+      origin: originB,
+      scheduleNextRun: true
+    })
+    expect(repaired.schedule).toMatchObject({ state: 'active', nextRunAt: 1_021_000 })
+    handle.close()
+  })
+
+  it('restores a deleted plan with the next future occurrence', () => {
+    const path = tempDbFile()
+    clock = 10_000
+    const handle = storeAt(path)
+    handle.store.createSchedule({
+      draft: draft(),
+      origin: originA,
+      id: 'sched-restore',
+      scheduleNextRun: true
+    })
+    expect(handle.store.getSchedule('sched-restore')?.nextRunAt).toBe(61_000)
+    handle.store.deleteSchedule({ scheduleId: 'sched-restore', expectedRevision: 1, origin: originA })
+    expect(handle.store.getScheduleRecord('sched-restore')?.schedule.nextRunAt).toBeNull()
+
+    clock = 120_000
+    const restored = handle.store.restoreSchedule({
+      scheduleId: 'sched-restore',
+      expectedRevision: 2,
+      origin: originB,
+      clientRequestId: 'restore-interval'
+    })
+    expect(restored).toMatchObject({
+      replayed: false,
+      schedule: { state: 'active', revision: 3, nextRunAt: 121_000 }
+    })
+    const record = handle.store.getScheduleRecord('sched-restore')
+    expect(record).toMatchObject({
+      deletedAt: null,
+      deletedOrigin: null,
+      deletedByMachine: null,
+      updatedByOrigin: originB
+    })
+
+    clock = 130_000
+    const replay = handle.store.restoreSchedule({
+      scheduleId: 'sched-restore',
+      expectedRevision: 2,
+      origin: originB,
+      clientRequestId: 'restore-interval'
+    })
+    expect(replay).toEqual({ ...restored, replayed: true })
+    expect(handle.store.getSchedule('sched-restore')?.revision).toBe(3)
+    expect(() =>
+      handle.store.restoreSchedule({
+        scheduleId: 'sched-restore',
+        expectedRevision: 3,
+        origin: originB,
+        clientRequestId: 'restore-interval'
+      })
+    ).toThrowError(expect.objectContaining({ code: 'idempotency_conflict' }))
+    handle.close()
+  })
+
+  it('restores a deleted once plan to active or completed from its future occurrence', () => {
+    const path = tempDbFile()
+    clock = 100_000
+    const handle = storeAt(path)
+    const futureAt = 110_000
+    handle.store.createSchedule({
+      draft: { ...draft('Future once'), trigger: { kind: 'once', at: futureAt } },
+      origin: originA,
+      id: 'sched-future-once',
+      scheduleNextRun: true
+    })
+    handle.store.deleteSchedule({ scheduleId: 'sched-future-once', expectedRevision: 1, origin: originA })
+    const active = handle.store.restoreSchedule({
+      scheduleId: 'sched-future-once',
+      expectedRevision: 2,
+      origin: originA
+    })
+    expect(active.schedule).toMatchObject({ state: 'active', revision: 3, nextRunAt: futureAt })
+
+    const expiredAt = 120_000
+    handle.store.createSchedule({
+      draft: { ...draft('Expired once'), trigger: { kind: 'once', at: expiredAt } },
+      origin: originA,
+      id: 'sched-expired-once',
+      scheduleNextRun: true
+    })
+    handle.store.deleteSchedule({ scheduleId: 'sched-expired-once', expectedRevision: 1, origin: originA })
+    clock = expiredAt + 1_000
+    const expired = handle.store.restoreSchedule({
+      scheduleId: 'sched-expired-once',
+      expectedRevision: 2,
+      origin: originA
+    })
+    expect(expired.schedule).toMatchObject({ state: 'completed', revision: 3, nextRunAt: null })
+    expect(handle.store.getScheduleRecord('sched-expired-once')?.deletedAt).toBeNull()
+    expect(handle.store.listSchedules({ state: 'active' }).schedules.map((schedule) => schedule.id)).toEqual([
+      'sched-future-once'
+    ])
+    handle.close()
   })
 
   it('replays a legacy explicit-voter receipt after the group voter snapshot changes', () => {

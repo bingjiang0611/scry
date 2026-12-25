@@ -100,7 +100,35 @@ struct FleetEditorState: Equatable, Sendable {
   var name: String = ""
   var prompt: String = ""
 
-  var triggerKind: FleetTriggerKind = .cron
+  var triggerKind: FleetTriggerKind = .cron {
+    // Switching from a preset to raw Cron carries the preset's current time;
+    // otherwise cronExpression keeps its initial default. Keep the host's exact
+    // expression while the controls are untouched.
+    didSet {
+      guard triggerKind == .cron, oldValue != .cron else { return }
+      switch oldValue {
+      case .once, .interval, .cron:
+        return
+      default:
+        break
+      }
+      let current = Self.detectCronPreset(cronExpression)
+      if current?.kind == oldValue, current?.minute == minute, current?.hour == hour,
+         current?.weekday == weeklyWeekday, current?.day == monthlyDay {
+        return
+      }
+      switch oldValue {
+      case .daily:
+        cronExpression = Self.dailyCron(hour: hour, minute: minute)
+      case .weekly:
+        cronExpression = Self.weeklyCron(hour: hour, minute: minute, calendarWeekday: weeklyWeekday)
+      case .monthly:
+        cronExpression = Self.monthlyCron(hour: hour, minute: minute, day: monthlyDay)
+      case .once, .interval, .cron:
+        break
+      }
+    }
+  }
   var onceAt: Date = Date()
   var intervalCount: Int = 30
   var intervalUnit: FleetIntervalUnit = .minutes
@@ -202,6 +230,7 @@ struct FleetEditorState: Equatable, Sendable {
       intervalAnchorOriginalDate = anchorDate
     case let .cron(expression, timezone):
       self.timezone = timezone
+      cronExpression = expression
       if let preset = Self.detectCronPreset(expression) {
         triggerKind = preset.kind
         minute = preset.minute
@@ -210,7 +239,6 @@ struct FleetEditorState: Equatable, Sendable {
         monthlyDay = preset.day
       } else {
         triggerKind = .cron
-        cronExpression = expression
       }
     }
   }

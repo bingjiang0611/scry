@@ -6,6 +6,27 @@ private struct FleetPendingFixture: Equatable {
   let op: String
 }
 
+private struct FleetTestReadError: Error {}
+
+private actor FleetReadTaskGate {
+  private var released = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    if released { return }
+    await withCheckedContinuation { continuation in
+      if released { continuation.resume() } else { waiters.append(continuation) }
+    }
+  }
+
+  func release() {
+    released = true
+    let pending = waiters
+    waiters = []
+    for continuation in pending { continuation.resume() }
+  }
+}
+
 final class FleetLocalStateTests: XCTestCase {
   func testInFlightWritesAreScopedAndLateReplyOnlySettlesItsOwnScope() {
     var state = FleetScopedWrites<FleetPendingFixture>()
@@ -101,6 +122,105 @@ final class FleetLocalStateTests: XCTestCase {
     XCTAssertEqual(state.inFlight(for: "A"), writeA)
   }
 
+  func testReleaseWithoutRetryClearsOnlyExactActiveScopeRequestAndNeverReplays() {
+    var state = FleetScopedWrites<FleetPendingFixture>()
+    let writeA = FleetPendingFixture(clientRequestId: "a-unknown", op: "schedule.create")
+    let writeB = FleetPendingFixture(clientRequestId: "b-unknown", op: "schedule.run")
+    let otherA = FleetPendingFixture(clientRequestId: "a-other", op: "schedule.create")
+
+    state.activate("A")
+    XCTAssertTrue(state.start(writeA, in: "A"))
+    XCTAssertTrue(state.settle(writeA, in: "A", as: .unknown))
+    state.activate("B")
+    XCTAssertTrue(state.start(writeB, in: "B"))
+    XCTAssertTrue(state.settle(writeB, in: "B", as: .unknown))
+
+    // While B is active, releasing A's request for the host the user left is refused.
+    XCTAssertFalse(state.release(writeA, in: "A"))
+    XCTAssertEqual(state.unresolved(for: "A"), writeA)
+
+    // A different request identity in the active scope cannot release B's unknown write.
+    XCTAssertFalse(state.release(otherA, in: "B"))
+    XCTAssertEqual(state.unresolved(for: "B"), writeB)
+
+    state.activate("A")
+    XCTAssertFalse(state.release(otherA, in: "A"))
+    XCTAssertEqual(state.unresolved(for: "A"), writeA)
+
+    // Only the exact request identity in the active scope is released.
+    XCTAssertTrue(state.release(writeA, in: "A"))
+    XCTAssertNil(state.unresolved(for: "A"))
+    XCTAssertNil(state.inFlight(for: "A"))
+    XCTAssertFalse(state.isActiveBlocked)
+    // The other host's unknown write is untouched.
+    XCTAssertEqual(state.unresolved(for: "B"), writeB)
+    // Releasing never replays: retry has nothing to resend, and a late reply
+    // cannot resurrect the released request.
+    XCTAssertFalse(state.retry(writeA, in: "A"))
+    XCTAssertFalse(state.settle(writeA, in: "A", as: .succeeded))
+    XCTAssertNil(state.unresolved(for: "A"))
+    XCTAssertNil(state.inFlight(for: "A"))
+  }
+
+  func testReleaseRefusesWhileRetryIsInFlight() {
+    var state = FleetScopedWrites<FleetPendingFixture>()
+    let write = FleetPendingFixture(clientRequestId: "a-unknown", op: "schedule.update")
+    state.activate("A")
+    XCTAssertTrue(state.start(write, in: "A"))
+    XCTAssertTrue(state.settle(write, in: "A", as: .unknown))
+    XCTAssertTrue(state.retry(write, in: "A"))
+    XCTAssertFalse(state.release(write, in: "A"))
+    XCTAssertEqual(state.inFlight(for: "A"), write)
+    XCTAssertEqual(state.unresolved(for: "A"), write)
+  }
+
+  func testUnpairResetClearsEveryScopeWriteAndLateRepliesCannotResurrect() {
+    var state = FleetScopedWrites<FleetPendingFixture>()
+    let inFlightA = FleetPendingFixture(clientRequestId: "a-flight", op: "schedule.run")
+    let unknownA = FleetPendingFixture(clientRequestId: "a-unknown", op: "schedule.update")
+    let unknownB = FleetPendingFixture(clientRequestId: "b-unknown", op: "notification.read")
+
+    state.activate("A")
+    XCTAssertTrue(state.start(unknownA, in: "A"))
+    XCTAssertTrue(state.settle(unknownA, in: "A", as: .unknown))
+    state.activate("B")
+    XCTAssertTrue(state.start(unknownB, in: "B"))
+    XCTAssertTrue(state.settle(unknownB, in: "B", as: .unknown))
+
+    // Switching hosts keeps every host's pending write; it never resets them.
+    let generationBeforeSwitch = state.generation
+    state.activate("A")
+    XCTAssertEqual(state.generation, generationBeforeSwitch)
+    XCTAssertEqual(state.unresolved(for: "A"), unknownA)
+    XCTAssertEqual(state.unresolved(for: "B"), unknownB)
+
+    // A successful unpair drops all pending writes and advances the generation.
+    let generation = state.generation
+    state.resetForUnpair()
+    XCTAssertGreaterThan(state.generation, generation)
+    XCTAssertNil(state.activeUnresolved)
+    XCTAssertFalse(state.isActiveBlocked)
+    XCTAssertNil(state.unresolved(for: "A"))
+    XCTAssertNil(state.unresolved(for: "B"))
+    XCTAssertNil(state.inFlight(for: "A"))
+    XCTAssertFalse(state.release(unknownA, in: "A"))
+
+    // Late replies from before the unpair cannot settle or resurrect anything.
+    XCTAssertFalse(state.settle(unknownA, in: "A", as: .succeeded))
+    XCTAssertFalse(state.settle(unknownB, in: "B", as: .unknown))
+    XCTAssertNil(state.unresolved(for: "A"))
+    XCTAssertNil(state.unresolved(for: "B"))
+    XCTAssertNil(state.inFlight(for: "A"))
+    XCTAssertFalse(state.retry(unknownA, in: "A"))
+
+    // A later pairing starts clean in the same scope id.
+    state.activate("A")
+    XCTAssertFalse(state.isActiveBlocked)
+    XCTAssertTrue(state.start(inFlightA, in: "A"))
+    XCTAssertTrue(state.settle(inFlightA, in: "A", as: .succeeded))
+    XCTAssertNil(state.inFlight(for: "A"))
+  }
+
   func testPagingGateBlocksMoreWhileRefreshingOrLoading() {
     let ready = FleetPagingGate(hasLoadedValue: true, hasCursor: true, isRefreshing: false, isLoadingMore: false)
     XCTAssertTrue(ready.canStartMore)
@@ -186,6 +306,127 @@ final class FleetLocalStateTests: XCTestCase {
     XCTAssertTrue(FleetScheduleMutationPlan.removalNeedsReload(listState: .loaded, loadedFilterMatches: false))
     XCTAssertFalse(FleetScheduleMutationPlan.removalNeedsReload(listState: .loaded, loadedFilterMatches: true))
     XCTAssertFalse(FleetScheduleMutationPlan.removalNeedsReload(listState: .unsupported, loadedFilterMatches: true))
+  }
+
+  func testOlderSessionPagingUsesEarliestActualSeqNotNextSeq() {
+    let base = [FleetSessionPageAnchor(itemId: "s:10", seq: 10), FleetSessionPageAnchor(itemId: "s:20", seq: 20)]
+    let older = [FleetSessionPageAnchor(itemId: "s:5", seq: 5), FleetSessionPageAnchor(itemId: "s:8", seq: 8)]
+
+    // The host pages strictly before a seq. NextSeq is the newest item of the
+    // page, so the cursor must be the earliest real item instead. A missing
+    // nextSeq does not block paging when items exist.
+    XCTAssertEqual(FleetSessionOlderPaging.beforeSeq(older: [], base: base, seq: \.seq), 10)
+    XCTAssertEqual(FleetSessionOlderPaging.beforeSeq(older: older, base: base, seq: \.seq), 5)
+    XCTAssertTrue(FleetSessionOlderPaging.canLoadOlder(base: base, hostHasMore: true, seq: \.seq))
+    XCTAssertFalse(FleetSessionOlderPaging.canLoadOlder(base: base, hostHasMore: false, seq: \.seq))
+    XCTAssertFalse(FleetSessionOlderPaging.canLoadOlder(base: [FleetSessionPageAnchor](), hostHasMore: true, seq: \.seq))
+  }
+
+  func testOlderSessionMergeDeduplicatesOverlapAndKeepsSeqOrder() {
+    let base = [FleetSessionPageAnchor(itemId: "s:10", seq: 10), FleetSessionPageAnchor(itemId: "s:11", seq: 11)]
+    let first = FleetSessionOlderPaging.merge(
+      older: [], base: base, fetched: [
+        FleetSessionPageAnchor(itemId: "s:8", seq: 8),
+        FleetSessionPageAnchor(itemId: "s:9", seq: 9),
+        FleetSessionPageAnchor(itemId: "s:10", seq: 10)
+      ],
+      itemId: \.itemId, seq: \.seq, beforeSeq: 10, fetchedHasMore: true)
+    XCTAssertEqual(first.older.map(\.seq), [8, 9])
+    XCTAssertTrue(first.hasMore)
+
+    // A later page overlaps already-loaded turns and repeats an item; the
+    // merged older pages stay ordered by seq and each item appears once.
+    let second = FleetSessionOlderPaging.merge(
+      older: first.older, base: base, fetched: [
+        FleetSessionPageAnchor(itemId: "s:6", seq: 6),
+        FleetSessionPageAnchor(itemId: "s:6", seq: 6),
+        FleetSessionPageAnchor(itemId: "s:8", seq: 8),
+        FleetSessionPageAnchor(itemId: "s:9", seq: 9)
+      ],
+      itemId: \.itemId, seq: \.seq, beforeSeq: 8, fetchedHasMore: false)
+    XCTAssertEqual(second.older.map(\.itemId), ["s:6", "s:8", "s:9"])
+    XCTAssertEqual(second.older.map(\.seq), [6, 8, 9])
+    XCTAssertFalse(second.hasMore)
+  }
+
+  func testOlderSessionMergeStopsWhenNoOlderTurnArrives() {
+    let base = [FleetSessionPageAnchor(itemId: "s:10", seq: 10), FleetSessionPageAnchor(itemId: "s:11", seq: 11)]
+    let older = [FleetSessionPageAnchor(itemId: "s:8", seq: 8), FleetSessionPageAnchor(itemId: "s:9", seq: 9)]
+
+    // Empty, already-loaded, non-older, or overlapping pages add no turn
+    // strictly before the cursor and must stop even when the host says more.
+    let empty = FleetSessionOlderPaging.merge(
+      older: [], base: base, fetched: [], itemId: \.itemId, seq: \.seq, beforeSeq: 10, fetchedHasMore: true)
+    XCTAssertEqual(empty.older, [])
+    XCTAssertFalse(empty.hasMore)
+
+    let repeated = FleetSessionOlderPaging.merge(
+      older: older, base: base,
+      fetched: [FleetSessionPageAnchor(itemId: "s:8", seq: 8), FleetSessionPageAnchor(itemId: "s:9", seq: 9)],
+      itemId: \.itemId, seq: \.seq, beforeSeq: 8, fetchedHasMore: true)
+    XCTAssertEqual(repeated.older, older)
+    XCTAssertFalse(repeated.hasMore)
+
+    let wrongDirection = FleetSessionOlderPaging.merge(
+      older: older, base: base,
+      fetched: [FleetSessionPageAnchor(itemId: "s:10", seq: 10), FleetSessionPageAnchor(itemId: "s:12", seq: 12)],
+      itemId: \.itemId, seq: \.seq, beforeSeq: 8, fetchedHasMore: true)
+    XCTAssertEqual(wrongDirection.older, older)
+    XCTAssertFalse(wrongDirection.hasMore)
+
+    let progressed = FleetSessionOlderPaging.merge(
+      older: older, base: base,
+      fetched: [FleetSessionPageAnchor(itemId: "s:6", seq: 6), FleetSessionPageAnchor(itemId: "s:8", seq: 8)],
+      itemId: \.itemId, seq: \.seq, beforeSeq: 8, fetchedHasMore: true)
+    XCTAssertEqual(progressed.older.map(\.seq), [6, 8, 9])
+    XCTAssertTrue(progressed.hasMore)
+  }
+
+  func testCancelledReadRestoresWhileRealErrorsAndStaleRepliesKeepTheirPaths() {
+    XCTAssertEqual(FleetReadFailureRule.action(error: CancellationError(), tokenIsCurrent: true, scopeIsActive: true), .restore)
+    XCTAssertEqual(FleetReadFailureRule.action(error: CancellationError(), tokenIsCurrent: false, scopeIsActive: true), .ignore)
+    XCTAssertEqual(FleetReadFailureRule.action(error: CancellationError(), tokenIsCurrent: true, scopeIsActive: false), .ignore)
+
+    let realError = G0Transport.FleetRelayError.host(code: "session_not_found")
+    XCTAssertEqual(FleetReadFailureRule.action(error: realError, tokenIsCurrent: true, scopeIsActive: true), .report)
+    XCTAssertEqual(FleetReadFailureRule.action(error: realError, tokenIsCurrent: false, scopeIsActive: true), .ignore)
+    XCTAssertEqual(FleetReadFailureRule.action(error: FleetTestReadError(), tokenIsCurrent: true, scopeIsActive: true), .report)
+  }
+
+  private func readFailureAction(
+    afterThrowing error: G0Transport.FleetRelayError,
+    cancelled: Bool,
+    tokenIsCurrent: Bool = true,
+    scopeIsActive: Bool = true
+  ) async -> FleetReadFailureAction {
+    let gate = FleetReadTaskGate()
+    let task = Task {
+      do {
+        await gate.wait()
+        throw error
+      } catch {
+        return FleetReadFailureRule.action(
+          error: error, tokenIsCurrent: tokenIsCurrent, scopeIsActive: scopeIsActive)
+      }
+    }
+    if cancelled { task.cancel() }
+    await gate.release()
+    return await task.value
+  }
+
+  func testCancelledTaskWithUnderlyingTransportErrorRestoresWhileStaleOutranksCancellation() async {
+    let underlying = G0Transport.FleetRelayError.transport(String(describing: ProbeError.disconnected))
+
+    let cancelledCurrent = await readFailureAction(afterThrowing: underlying, cancelled: true)
+    XCTAssertEqual(cancelledCurrent, .restore)
+
+    let cancelledStale = await readFailureAction(afterThrowing: underlying, cancelled: true, tokenIsCurrent: false)
+    XCTAssertEqual(cancelledStale, .ignore)
+    let cancelledInactiveScope = await readFailureAction(afterThrowing: underlying, cancelled: true, scopeIsActive: false)
+    XCTAssertEqual(cancelledInactiveScope, .ignore)
+
+    let activeRealError = await readFailureAction(afterThrowing: underlying, cancelled: false)
+    XCTAssertEqual(activeRealError, .report)
   }
 
   func testOlderSessionPagesRetainOnlyForContiguousBaseExtension() {

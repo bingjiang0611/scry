@@ -229,6 +229,13 @@ enum ConnectionCopy {
   static let clearPairingTitle = "清除此 iPhone 的配对？"
   static let clearPairingAction = "清除配对"
   static let clearPairingMessage = "将删除本机凭据、草稿和历史缓存。再次连接需要在 Mac 上重新授权；不会停止 Mac 上正在运行的任务。"
+  // Local unpair runs after the best-effort push revocation. Surface that
+  // partial change so a failure cannot leave a silent half-unbind.
+  static func clearPairingLocalFailure(_ reason: String, pushRevoked: Bool) -> String {
+    pushRevoked
+      ? "推送绑定已解除，但本机配对凭据未清除：\(reason)。未报告为已清除，请重试；如需继续使用推送，请重新开启。"
+      : "未能向主机确认解除推送绑定，本机推送已关闭，但本机配对凭据未清除：\(reason)。未报告为已清除，请重试。"
+  }
 
   static let chooseWorkspaceFirst = "先选择工作目录，再选择 Provider"
   static let chooseTaskContext = "发送前请在“新任务”中选择项目与 Provider"

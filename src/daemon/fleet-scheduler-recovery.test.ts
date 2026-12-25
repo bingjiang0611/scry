@@ -236,6 +236,30 @@ describe('fleet scheduler overlap and manual runs', () => {
     expect((h.state.runs.get(queuedB.id) as ScheduleRun).status).toBe('running')
   })
 
+  it('never launches or advances past an overdue pending leftover after a crash restart', async () => {
+    const lateNow = NOW + 5_000
+    const schedule = makeSchedule({ id: 'sched-1', nextRunAt: NOW })
+    const h = createHarness({
+      now: lateNow,
+      lateToleranceMs: 1_000,
+      schedules: [schedule],
+      runs: [makeRun({ id: 'occ-crashed', scheduleId: schedule.id, status: 'pending', scheduledFor: NOW })],
+      claim: true,
+      claimLocalId: 'mac1',
+      claimStatus: () => ({ state: { phase: 'starting', executorId: 'mac1' } }),
+      decide: () => ({ status: 'unknown', reason: 'start_possible' })
+    })
+    await h.core.recover()
+    expect(h.startCalls).toHaveLength(0)
+    const run = h.state.runs.get('occ-crashed') as ScheduleRun
+    expect(run.status).toBe('failed')
+    expect(run.error?.startsWith('missed_occurrence:')).toBe(true)
+    expect(run.startedAt).toBeNull()
+    expect(h.delivered).toHaveLength(1)
+    expect(runs(h)).toHaveLength(1)
+    expect((h.state.schedules.get('sched-1') as Schedule).nextRunAt).toBe(NEXT)
+  })
+
   it('records a missed failure after sleep without catching up or dispatching', async () => {
     const sleepNow = NOW + 3_600_000
     const h = createHarness({

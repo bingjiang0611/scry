@@ -427,25 +427,29 @@ final class AppModel: ObservableObject {
     route = .home
   }
 
-  // Clear downloaded private history before removing its grant. If either
-  // storage or Keychain cleanup fails, do not claim a successful unpair.
+  // Clear downloaded private history before removing its grant. Push revocation
+  // uses the still-present grant first and is bounded so an offline host cannot
+  // trap local unpair. If local cleanup fails, keep the credentials and report
+  // the partial push change instead of claiming an untouched pair or success.
   func destructiveUnpair(runStore: RemoteRunStore) async {
     destructiveActionError = nil
+    // Best-effort push revocation uses the still-present grant; local unpair
+    // must not be blocked by an unreachable host.
+    let pushRevoked = await push.revokeBeforeUnpair()
     do {
-      // Best-effort push revocation uses the still-present grant; local unpair
-      // must not be blocked by an unreachable host.
-      await push.revokeBeforeUnpair()
       try await targetCoordinator.clearAllState()
       try RemoteKeychain().clearAll()
-      connections.clear()
-      targetCoordinator.connectionChanged()
-      push.resetForUnpair()
-      pairingTask?.cancel(); pairingTask = nil
-      pairing = .idle; link = .notPaired; connectionObservation = .unverified; connectionNotice = nil; route = .home
-      query = ""; sessions = []; drafts = [:]; draftAliases = [:]
     } catch {
-      destructiveActionError = "无法清除本机配对凭据：\(error)。未报告为已清除，请重试。"
+      destructiveActionError = ConnectionCopy.clearPairingLocalFailure("\(error)", pushRevoked: pushRevoked)
+      return
     }
+    connections.clear()
+    targetCoordinator.connectionChanged()
+    push.resetForUnpair()
+    fleet.resetForUnpair()
+    pairingTask?.cancel(); pairingTask = nil
+    pairing = .idle; link = .notPaired; connectionObservation = .unverified; connectionNotice = nil; route = .home
+    query = ""; sessions = []; drafts = [:]; draftAliases = [:]
   }
 
 }

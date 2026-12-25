@@ -236,6 +236,32 @@ describe('fleet service schedule lifecycle', () => {
     ).rejects.toMatchObject({ code: 'revision_conflict' })
   })
 
+  it('keeps the due nextRunAt when iOS resends an unchanged full draft', async () => {
+    const { store, service } = setup()
+    now = 1_000_000
+    const created = await create(service)
+    expect(created.nextRunAt).toBe(1_020_000)
+    now = 1_021_000
+    const edited = await service.request(
+      {
+        op: 'schedule.update',
+        scheduleId: created.id,
+        revision: created.revision,
+        patch: draft({ name: 'Renamed on iPhone', prompt: 'Edited prompt' }),
+        clientRequestId: 'ios-full-draft'
+      },
+      { origin: { kind: 'user', surface: 'iphone', machineId: 'mac-1' }, permissionCeiling: 'default' }
+    )
+    expect(edited.schedule).toMatchObject({
+      state: 'active',
+      revision: 2,
+      name: 'Renamed on iPhone',
+      prompt: 'Edited prompt',
+      nextRunAt: 1_020_000
+    })
+    expect(store.getSchedule(created.id)?.nextRunAt).toBe(1_020_000)
+  })
+
   it('completes a resumed once trigger whose time elapsed while paused without running it', async () => {
     const { store, service } = setup()
     const created = await service.request(

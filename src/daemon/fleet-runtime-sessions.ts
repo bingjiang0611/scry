@@ -23,7 +23,6 @@ export interface FleetScheduleSessionEntry {
   runId: string
   machineId: string | null
   activeRunId: string | null
-  status: string
   title: string | null
   provider: string | null
   cwd: string | null

@@ -103,6 +103,9 @@ interface FinalizeOutcome {
 const DEFAULT_RECHECK_INTERVAL_MS = 5_000
 const DEFAULT_CLAIM_RETRY_DELAY_MS = 1_000
 const MAX_DEPENDENCY_CLAIM_ATTEMPTS = 3
+// beginStart refusals that leave no local start possible: the prepared grant was released
+// or lacks a valid ballot, so retrying locally cannot recover it and it needs a visible result.
+const UNCONFIRMED_START_REFUSALS: ReadonlySet<string> = new Set(['released', 'no_ballot'])
 const PAGE_LIMIT = 100
 const MAX_PAGES = 100
 
@@ -354,11 +357,14 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
         report(error, 'claim.releasePrepared')
       }
     }
-    return {
-      status: 'not_owned',
-      reason: begun.reason ?? begun.status,
-      ...(begun.status === 'already_started' ? { terminal: true } : {})
+    const reason = begun.reason ?? begun.status
+    if (begun.status === 'already_started') {
+      return { status: 'not_owned', reason, terminal: true }
     }
+    if (UNCONFIRMED_START_REFUSALS.has(reason)) {
+      return { status: 'not_owned', reason, unconfirmed: reason }
+    }
+    return { status: 'retry', reason }
   }
 
   async function claimRecordStarted(run: ScheduleRun): Promise<void> {
@@ -680,10 +686,13 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       await createFailedOccurrence(owned, claim.reason ?? 'quorum_unmet')
       return
     }
-    if (claim.status === 'not_owned' && (claim.delegated === true || claim.terminal === true)) {
-      // A delegated owner or an already started/unknown claim is never launched locally and
-      // needs no local retry. Unknown outcomes without proof of a local start leave a visible
-      // notification instead of a duplicate run that could overwrite the real remote run.
+    if (
+      claim.status === 'not_owned' &&
+      (claim.delegated === true || claim.terminal === true || claim.unconfirmed !== undefined)
+    ) {
+      // A delegated owner, an already started/unknown claim, or a released/unconfirmed grant
+      // is never launched locally and needs no local retry. Unknown outcomes without proof of
+      // a local start leave a visible notification instead of a duplicate run.
       if (claim.unconfirmed !== undefined) {
         try {
           await recordUnconfirmedOccurrence(lookup, {
@@ -760,7 +769,10 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
     await markUnknownRun(created.run.id, error, { endedAt: now() }, { claim: false })
   }
 
-  async function startOwnedOccurrence(input: OwnedOccurrence): Promise<ScheduleRun | null> {
+  async function startOwnedOccurrence(
+    input: OwnedOccurrence,
+    options: { acceptedAt?: number } = {}
+  ): Promise<ScheduleRun | null> {
     const schedule = input.lookup.schedule
     const active = listRunsPaged({ scheduleId: schedule.id, status: [...UNRESOLVED_RUN_STATUSES] }).filter(
       (run) => run.id !== input.occurrenceId && run.scheduleId === schedule.id
@@ -779,11 +791,16 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       return created.run
     }
     const created = createOccurrenceRun(input, { status: 'pending' })
-    if (created.run.status === 'pending') return dispatchPendingRun(created.run.id)
+    if (created.run.status === 'pending') {
+      return dispatchPendingRun(
+        created.run.id,
+        created.created && options.acceptedAt !== undefined ? { acceptedAt: options.acceptedAt } : {}
+      )
+    }
     return created.run
   }
 
-  async function dispatchPendingRun(runId: string): Promise<ScheduleRun | null> {
+  async function dispatchPendingRun(runId: string, options: { acceptedAt?: number } = {}): Promise<ScheduleRun | null> {
     const current = store.getRun(runId)
     if (!current) return null
     if (current.status !== 'pending') return current
@@ -810,7 +827,19 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       )
       if (active.length > 0) return current
     }
-      if (!localClaimAllowsDispatch(current)) return current
+    if (!localClaimAllowsDispatch(current)) return current
+    const lateMs = (options.acceptedAt ?? now()) - current.scheduledFor
+    if (current.trigger === 'scheduled' && current.queuedFromRunId === null && lateMs > lateToleranceMs) {
+      // A fresh run accepted by a due tick uses its acceptance time, so a clock crossing during
+      // an async claim does not turn it into missed. Recovered or reused pending runs omit
+      // acceptedAt and remain overdue after the lateness window; the authorized executor records
+      // the missed failure once.
+      return applyRunOutcome(current.id, {
+        status: 'failed',
+        endedAt: now(),
+        error: `missed_occurrence:${lateMs}ms_late`
+      })
+    }
     const schedule = lookup.schedule
     let plan
     try {
@@ -1125,7 +1154,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       await advance()
       return
     }
-    await startOwnedOccurrence(owned)
+    await startOwnedOccurrence(owned, { acceptedAt: at })
     await advance()
   }
 
@@ -1154,19 +1183,64 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       })
     retryAfter.delete(schedule.id)
     if (ensured.occurrence.runId !== null) {
+      const existing = store.getRun(ensured.occurrence.runId)
+      if (
+        existing &&
+        existing.status === 'pending' &&
+        existing.queuedFromRunId === null &&
+        localClaimAllowsDispatch(existing)
+      ) {
+        // A crash-restart leftover for an overdue occurrence must not start later.
+        await applyRunOutcome(existing.id, {
+          status: 'failed',
+          endedAt: at,
+          error: `missed_occurrence:${decision.lateMs}ms_late`
+        })
+      }
       await advance()
       return
     }
-    const created = createOccurrenceRun(
-      { lookup, occurrenceId, trigger: 'scheduled', scheduledFor: decision.scheduledFor },
-      { status: 'pending', createdAt: at }
-    )
+    const claim = await claimOccurrence(lookup, occurrenceId)
+    if (claim.status === 'retry') {
+      retryAfter.set(schedule.id, at + claimRetryDelayMs)
+      return
+    }
+    retryAfter.delete(schedule.id)
+    if (claim.status === 'not_owned') {
+      // Without claim authority for this occurrence, never record a local missed failure: the
+      // elected owner finalizes it and an already-started/uncertain claim may still execute.
+      if (claim.delegated === true) {
+        retryAfter.set(schedule.id, at + claimRetryDelayMs)
+        return
+      }
+      if (claim.unconfirmed !== undefined) {
+        try {
+          await recordUnconfirmedOccurrence(lookup, {
+            occurrenceId,
+            trigger: 'scheduled',
+            scheduledFor: decision.scheduledFor,
+            reason: claim.unconfirmed
+          })
+        } catch (error) {
+          report(error, `unconfirmed:${occurrenceId}`)
+        }
+      }
+      await advance()
+      return
+    }
+    const owned: OwnedOccurrence = { lookup, occurrenceId, trigger: 'scheduled', scheduledFor: decision.scheduledFor }
+    if (claim.status === 'failed') {
+      await createFailedOccurrence(owned, claim.reason ?? 'quorum_unmet')
+      await advance()
+      return
+    }
+    const created = createOccurrenceRun(owned, { status: 'pending', createdAt: at })
     if (!isTerminalStatus(created.run.status)) {
-      await applyRunOutcome(
-        created.run.id,
-        { status: 'failed', endedAt: at, error: `missed_occurrence:${decision.lateMs}ms_late` },
-        { claim: false }
-      )
+      await applyRunOutcome(created.run.id, {
+        status: 'failed',
+        endedAt: at,
+        error: `missed_occurrence:${decision.lateMs}ms_late`
+      })
     }
     await advance()
   }

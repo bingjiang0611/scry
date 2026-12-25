@@ -7,6 +7,7 @@ struct FleetNoticeBanner: View {
   let store: FleetStore
   var onRetrySuccess: (() -> Void)? = nil
   @State private var retrying = false
+  @State private var releaseTarget: FleetStore.PendingWrite?
 
   private struct Content {
     let icon: String
@@ -16,43 +17,65 @@ struct FleetNoticeBanner: View {
     let technical: String?
     let canRetry: Bool
     let canDismiss: Bool
+    let pending: FleetStore.PendingWrite?
   }
 
   private var content: Content? {
     switch store.notice {
     case let .success(message):
       return Content(icon: "checkmark.circle", tint: Palette.ok, title: message, detail: nil, technical: nil,
-                     canRetry: false, canDismiss: true)
+                     canRetry: false, canDismiss: true, pending: nil)
     case let .failed(message, code):
       return Content(icon: "exclamationmark.triangle", tint: Palette.bad, title: FleetCopy.actionFailedTitle,
-                     detail: message, technical: code, canRetry: false, canDismiss: true)
-    case let .unknown(_, detail):
+                     detail: message, technical: code, canRetry: false, canDismiss: true, pending: nil)
+    case let .unknown(pending, detail):
       return Content(icon: "questionmark.circle", tint: Palette.warn, title: FleetCopy.writeUnknown,
-                     detail: FleetCopy.writeUnknownDetail, technical: detail, canRetry: true, canDismiss: true)
+                     detail: FleetCopy.writeUnknownDetail, technical: detail, canRetry: true, canDismiss: true,
+                     pending: pending)
+    case let .released(detail):
+      return Content(icon: "info.circle", tint: Palette.accent, title: FleetCopy.writeReleasedTitle,
+                     detail: detail, technical: nil, canRetry: false, canDismiss: true, pending: nil)
     case nil:
       return nil
     }
   }
 
   var body: some View {
-    if let pending = store.writeInFlight {
-      HStack(spacing: 8) {
-        ProgressView().controlSize(.mini)
-        Text(FleetCopy.pendingLabel).font(Typography.meta).foregroundStyle(Palette.dim)
-        Spacer(minLength: 0)
+    Group {
+      if let pending = store.writeInFlight {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.mini)
+          Text(FleetCopy.pendingLabel).font(Typography.meta).foregroundStyle(Palette.dim)
+          Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10).padding(.horizontal, 12)
+        .background(Palette.panel2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("fleet-write-pending")
+        .accessibilityValue(pending.clientRequestId)
+      } else if let content {
+        banner(content)
+      } else if let unresolved = store.activeUnresolvedWrite {
+        banner(Content(icon: "questionmark.circle", tint: Palette.warn, title: FleetCopy.writeUnknown,
+                       detail: FleetCopy.writeUnknownDetail, technical: nil, canRetry: true, canDismiss: false,
+                       pending: unresolved))
       }
-      .padding(.vertical, 10).padding(.horizontal, 12)
-      .background(Palette.panel2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .padding(.horizontal, 16)
-      .accessibilityElement(children: .combine)
-      .accessibilityIdentifier("fleet-write-pending")
-      .accessibilityValue(pending.clientRequestId)
-    } else if let content {
-      banner(content)
-    } else if store.activeUnresolvedWrite != nil {
-      banner(Content(icon: "questionmark.circle", tint: Palette.warn, title: FleetCopy.writeUnknown,
-                     detail: FleetCopy.writeUnknownDetail, technical: nil, canRetry: true, canDismiss: false))
     }
+    .confirmationDialog(FleetCopy.releaseUnknownTitle, isPresented: releasePresented, titleVisibility: .visible,
+                        presenting: releaseTarget) { pending in
+      Button(FleetCopy.releaseUnknownConfirm) {
+        releaseTarget = nil
+        _ = store.releaseUnresolvedWrite(pending)
+      }
+      Button(FleetCopy.cancel, role: .cancel) { releaseTarget = nil }
+    } message: { _ in
+      Text(FleetCopy.releaseUnknownBody)
+    }
+  }
+
+  private var releasePresented: Binding<Bool> {
+    Binding(get: { releaseTarget != nil }, set: { if !$0 { releaseTarget = nil } })
   }
 
   private func banner(_ content: Content) -> some View {
@@ -81,25 +104,36 @@ struct FleetNoticeBanner: View {
           .accessibilityLabel(FleetCopy.dismiss)
         }
       }
-      if content.canRetry {
-        Button {
-          Task {
-            retrying = true
-            let outcome = await store.retryUnresolvedWrite()
-            retrying = false
-            if outcome == .succeeded { onRetrySuccess?() }
+      if content.canRetry || content.pending != nil {
+        HStack(spacing: 8) {
+          if content.canRetry {
+            Button {
+              Task {
+                retrying = true
+                let outcome = await store.retryUnresolvedWrite()
+                retrying = false
+                if outcome == .succeeded { onRetrySuccess?() }
+              }
+            } label: {
+              HStack(spacing: 6) {
+                if retrying { ProgressView().controlSize(.mini) }
+                Text(FleetCopy.retry).font(Typography.meta.weight(.semibold)).foregroundStyle(Palette.onAccent)
+              }
+              .padding(.horizontal, 12).frame(minHeight: 36)
+              .background(Palette.accentFill, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(retrying || store.writeInFlight != nil)
+            .accessibilityIdentifier("fleet-retry")
           }
-        } label: {
-          HStack(spacing: 6) {
-            if retrying { ProgressView().controlSize(.mini) }
-            Text(FleetCopy.retry).font(Typography.meta.weight(.semibold)).foregroundStyle(Palette.onAccent)
+          if let pending = content.pending {
+            FleetActionButton(title: FleetCopy.releaseUnknown,
+                              disabled: retrying || store.writeInFlight != nil) {
+              releaseTarget = pending
+            }
+            .accessibilityIdentifier("fleet-release-unknown")
           }
-          .padding(.horizontal, 12).frame(minHeight: 36)
-          .background(Palette.accentFill, in: Capsule())
         }
-        .buttonStyle(.plain)
-        .disabled(retrying || store.writeInFlight != nil)
-        .accessibilityIdentifier("fleet-retry")
       }
     }
     .padding(12)

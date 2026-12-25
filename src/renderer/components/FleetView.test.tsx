@@ -348,16 +348,22 @@ describe('fleet schedule editor', () => {
   })
 
   it('shows the local datetime input for a once trigger and keeps 6-field cron as an unpublishable expression', () => {
-    const at = new Date(2026, 11, 25, 9, 30).getTime()
-    const once = renderEditor(scheduleFixture({ trigger: { kind: 'once', at } }))
-    expect(once).toContain(`value="${localDateTimeValue(at)}"`)
-    expect(once).toMatch(/<li>\d{4}\/\d{2}\/\d{2} 09:30<\/li>/)
-    const sixField = renderEditor(scheduleFixture({ trigger: { kind: 'cron', expression: '0 0 9 * * *', timezone: 'UTC' } }))
-    expect(sixField).toContain('value="0 0 9 * * *"')
-    expect(sixField).toContain(zh.trigger.cronHint)
-    expect(sixField).toContain(zh.trigger.previewUnavailable)
-    expect(sixField).not.toContain('class="fleet-preview-list"')
-    expect(sixField).not.toContain(zh.validation.cronFields)
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 25, 8, 0, 0))
+    try {
+      const at = new Date(2026, 11, 25, 9, 30).getTime()
+      const once = renderEditor(scheduleFixture({ trigger: { kind: 'once', at } }))
+      expect(once).toContain(`value="${localDateTimeValue(at)}"`)
+      expect(once).toMatch(/<li>\d{4}\/\d{2}\/\d{2} 09:30<\/li>/)
+      const sixField = renderEditor(scheduleFixture({ trigger: { kind: 'cron', expression: '0 0 9 * * *', timezone: 'UTC' } }))
+      expect(sixField).toContain('value="0 0 9 * * *"')
+      expect(sixField).toContain(zh.trigger.cronHint)
+      expect(sixField).toContain(zh.trigger.previewUnavailable)
+      expect(sixField).not.toContain('class="fleet-preview-list"')
+      expect(sixField).not.toContain(zh.validation.cronFields)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('renders workspace, placement, models, dependencies and notification choices from the schedule', () => {

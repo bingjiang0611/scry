@@ -46,11 +46,12 @@ function mergePatch(draft: ScheduleDraft, patch: SchedulePatch): { draft: Schedu
     throw new FleetStoreError('invalid_store_input', 'invalid_patch')
   }
   const entries = Object.entries(patch as Record<string, unknown>)
+  const merged: Record<string, unknown> = { ...draft }
   for (const [key, value] of entries) {
     if (!PATCH_FIELDS.has(key)) throw new FleetStoreError('invalid_store_input', `unknown_patch_field:${key}`)
     if (value === undefined) continue
     if (key === 'state') continue
-    ;(draft as unknown as Record<string, unknown>)[key] = value
+    merged[key] = value
   }
   let state: ScheduleStateInput | null = null
   if (patch.state !== undefined) {
@@ -62,7 +63,7 @@ function mergePatch(draft: ScheduleDraft, patch: SchedulePatch): { draft: Schedu
     }
     state = patch.state
   }
-  return { draft: { ...draft, strict: draft.strict === true }, state }
+  return { draft: { ...merged, strict: merged.strict === true } as unknown as ScheduleDraft, state }
 }
 
 function nextRunAtValue(value: number | null | undefined): number | null | undefined {
@@ -122,6 +123,30 @@ function resolveNextOccurrence(trigger: ScheduleDraft['trigger'], now: number): 
   }
 }
 
+function normalizedCronExpression(expression: unknown): string | null {
+  return typeof expression === 'string' ? expression.trim().split(/\s+/).join(' ').toUpperCase() : null
+}
+
+/** Compares triggers by meaning, ignoring field order and cosmetic cron formatting. */
+function sameTrigger(left: ScheduleDraft['trigger'], right: ScheduleDraft['trigger']): boolean {
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  if (left.kind !== right.kind) return false
+  if (left.kind === 'once' && right.kind === 'once') return left.at === right.at
+  if (left.kind === 'interval' && right.kind === 'interval') {
+    return left.everyMs === right.everyMs && left.anchorAt === right.anchorAt
+  }
+  if (left.kind === 'cron' && right.kind === 'cron') {
+    const leftExpression = normalizedCronExpression(left.expression)
+    const rightExpression = normalizedCronExpression(right.expression)
+    return (
+      leftExpression !== null &&
+      leftExpression === rightExpression &&
+      left.timezone === right.timezone
+    )
+  }
+  return false
+}
+
 export function updateSchedule(core: FleetStoreCore, input: FleetScheduleUpdateInput): FleetScheduleMutationResult {
   const scheduleNextRun = input.scheduleNextRun === true
   const explicitNextRunAt = scheduleNextRun ? undefined : nextRunAtValue(input.nextRunAt)
@@ -149,10 +174,15 @@ export function updateSchedule(core: FleetStoreCore, input: FleetScheduleUpdateI
     let nextRunAt = explicitNextRunAt
     if (scheduleNextRun) {
       const targetState = merged.state ?? current.state
+      const triggerChanged =
+        input.patch.trigger !== undefined && !sameTrigger(current.trigger, merged.draft.trigger)
       if (targetState === 'paused') {
         state = 'paused'
         nextRunAt = null
-      } else if (targetState === 'active' && (current.state === 'paused' || input.patch.trigger !== undefined)) {
+      } else if (
+        targetState === 'active' &&
+        (current.state === 'paused' || triggerChanged || current.nextRunAt === null)
+      ) {
         const resolved = resolveNextOccurrence(merged.draft.trigger, now)
         if (resolved === null) {
           state = 'completed'
@@ -315,12 +345,15 @@ export function restoreSchedule(core: FleetStoreCore, input: FleetScheduleComple
       throw new FleetStoreError('schedule_not_found')
     }
     assertRevision(row, input.expectedRevision)
+    const current = scheduleFromRow(row)
     const revision = Number(row.revision) + 1
     const now = core.now()
+    const resolved = resolveNextOccurrence(current.trigger, now)
     const next = writeScheduleRow(core, row, {
-      state: 'active',
+      state: resolved === null ? 'completed' : 'active',
       revision,
       updatedAt: now,
+      nextRunAt: resolved,
       origin: input.origin,
       deleted: { at: null, origin: null, byMachine: null }
     })
@@ -331,7 +364,7 @@ export function restoreSchedule(core: FleetStoreCore, input: FleetScheduleComple
       entityId: input.scheduleId,
       groupId: String(next.group_id),
       origin: input.origin,
-      detail: { revision }
+      detail: { revision, state: next.state, nextRunAt: next.next_run_at }
     })
     const schedule = scheduleFromRow(next)
     writeReceipt(core, 'schedule.restore', input.clientRequestId, input.scheduleId, hash, schedule)

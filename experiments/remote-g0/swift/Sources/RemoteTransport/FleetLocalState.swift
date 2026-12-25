@@ -14,6 +14,10 @@ public struct FleetScopedWrites<Write: Equatable> {
   }
 
   public private(set) var activeScopeID: String?
+  /// Advances only when a successful unpair discards every pending write. An
+  /// in-flight write captures it so a reply from before the unpair is dropped
+  /// instead of landing on a later pairing.
+  public private(set) var generation = 0
   private var inFlightByScope: [String: Write] = [:]
   private var unresolvedByScope: [String: Write] = [:]
 
@@ -66,6 +70,28 @@ public struct FleetScopedWrites<Write: Equatable> {
     guard inFlightByScope[scopeID] == nil, unresolvedByScope[scopeID] == write else { return false }
     inFlightByScope[scopeID] = write
     return true
+  }
+
+  /// Releases the active scope's unconfirmed write only when it is the exact
+  /// request identity the user reviewed. It never resends, never reports
+  /// success and never clears another host's pending write.
+  @discardableResult
+  public mutating func release(_ write: Write, in scopeID: String) -> Bool {
+    guard activeScopeID == scopeID,
+          inFlightByScope[scopeID] == nil,
+          unresolvedByScope[scopeID] == write else { return false }
+    unresolvedByScope[scopeID] = nil
+    return true
+  }
+
+  /// Successful unpair drops every scope's pending write and advances the
+  /// generation so replies and retries from before it cannot resurrect the
+  /// request. Switching hosts must use `activate(_:)` and never call this.
+  public mutating func resetForUnpair() {
+    activeScopeID = nil
+    inFlightByScope.removeAll()
+    unresolvedByScope.removeAll()
+    generation += 1
   }
 
   /// Settles a write only when it is still the active in-flight write of its
@@ -246,5 +272,77 @@ public enum FleetSessionOlderRetention {
     return older.allSatisfy { item in
       !baseIDs.contains(item.itemId) && item.seq < firstSeq
     }
+  }
+}
+
+public struct FleetSessionOlderMerge<Item> {
+  public let older: [Item]
+  public let hasMore: Bool
+}
+
+/// Older-direction session paging. The host pages backwards strictly before a
+/// seq (`rev_seq < beforeSeq`), so the cursor is the earliest real item already
+/// loaded — never the page's `nextSeq`, which is the newest item of the page.
+public enum FleetSessionOlderPaging {
+  /// Whether an initial page can request turns older than it. A page with no
+  /// items has no seq to page before, and a missing `nextSeq` does not block
+  /// paging when real items are present.
+  public static func canLoadOlder<Item>(base: [Item], hostHasMore: Bool, seq: (Item) -> Int) -> Bool {
+    hostHasMore && base.map(seq).min() != nil
+  }
+
+  /// The next `beforeSeq` is the earliest seq actually loaded across retained
+  /// older pages and the current base.
+  public static func beforeSeq<Item>(older: [Item], base: [Item], seq: (Item) -> Int) -> Int? {
+    (older + base).map(seq).min()
+  }
+
+  /// Adds a fetched older page to the already-loaded older turns. Turns already
+  /// in the base or in older pages are dropped by itemId; turns at or after the
+  /// requested boundary are ignored; the result stays ordered by seq. A page
+  /// that adds no turn strictly before `beforeSeq` makes no progress and stops
+  /// further older reads even when the host still says `hasMore`.
+  public static func merge<Item>(
+    older: [Item],
+    base: [Item],
+    fetched: [Item],
+    itemId: (Item) -> String,
+    seq: (Item) -> Int,
+    beforeSeq: Int,
+    fetchedHasMore: Bool
+  ) -> FleetSessionOlderMerge<Item> {
+    var seen = Set(base.map(itemId))
+    for item in older { seen.insert(itemId(item)) }
+    var merged = older
+    for item in fetched where seq(item) < beforeSeq {
+      if seen.insert(itemId(item)).inserted {
+        merged.append(item)
+      }
+    }
+    merged.sort { left, right in
+      let leftSeq = seq(left), rightSeq = seq(right)
+      return leftSeq == rightSeq ? itemId(left) < itemId(right) : leftSeq < rightSeq
+    }
+    let progressed = merged.contains { seq($0) < beforeSeq }
+    return FleetSessionOlderMerge(older: merged, hasMore: fetchedHasMore && progressed)
+  }
+}
+
+/// What a failed read may change. SwiftUI cancels a view's `.task` when the
+/// view disappears or changes identity; that cancellation is not a host error,
+/// so it restores the previous state instead of leaving a failure or spinner.
+/// A cancelled task may surface the transport's underlying disconnect error
+/// instead of `CancellationError`, so cancellation is read from the task too.
+/// A stale request cannot touch newer state, and a real error is reported.
+public enum FleetReadFailureAction: Equatable, Sendable {
+  case ignore
+  case restore
+  case report
+}
+
+public enum FleetReadFailureRule {
+  public static func action(error: Error, tokenIsCurrent: Bool, scopeIsActive: Bool) -> FleetReadFailureAction {
+    guard tokenIsCurrent, scopeIsActive else { return .ignore }
+    return error is CancellationError || Task.isCancelled ? .restore : .report
   }
 }

@@ -722,6 +722,82 @@ describe('fleet runtime composition', () => {
     expect(a.notifications[0]?.body).toContain('status=stopped')
   })
 
+  it('reports a failed scheduled session as idle with its real outcome instead of a fabricated succeeded status', async () => {
+    const clock: Clock = { now: 1_710_000_000_000 }
+    const dueAt = clock.now + 10_000
+    const network = makeNetwork([A])
+    const a = makeInstance(network, A, clock)
+    const draft = {
+      name: 'failed-session',
+      prompt: 'fail once',
+      trigger: { kind: 'once', at: dueAt },
+      workspace: { kind: 'machine_paths', paths: { [A]: a.workspace } },
+      placement: { mode: 'fixed', machineIds: [A] },
+      strict: false,
+      models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+      notification: { policy: 'never', channels: [] },
+      overlap: 'skip',
+      dependsOn: []
+    }
+    const created = await a.runtime.desktopPort.request({
+      op: 'schedule.create',
+      clientRequestId: 'failed-session-create',
+      draft
+    } as never) as { schedule: { id: string } }
+    clock.now = dueAt + 500
+    await a.runtime.tick()
+    const history = async () =>
+      (await a.runtime.desktopPort.request({ op: 'schedule.history', scheduleId: created.schedule.id } as never) as {
+        runs: ScheduleRun[]
+      }).runs
+    const run = (await history())[0]!
+    expect(run.status).toBe('running')
+    expect(run.sessionKey).toBeTruthy()
+    expect(run.runId).toBeTruthy()
+
+    type ListedSession = {
+      sessionKey: string
+      activeRunId: string | null
+      lastRunOutcome: string | null
+    } & Record<string, unknown>
+    const list = async (status?: string[]) =>
+      await a.runtime.desktopPort.request({
+        op: 'session.list',
+        ...(status !== undefined ? { status } : {}),
+        limit: 10
+      } as never) as { sessions: ListedSession[]; total: number }
+
+    expect((await list(['running'])).sessions.map((item) => item.sessionKey)).toEqual([run.sessionKey])
+    expect((await list(['idle'])).total).toBe(0)
+    expect((await list(['succeeded'])).total).toBe(0)
+
+    recordTerminalWithSink(a.sink, () => clock.now, {
+      runId: run.runId!,
+      step: 'failed',
+      reason: 'provider_exit',
+      evidence: ['provider:test']
+    })
+    clock.now += 6_000
+    await a.runtime.tick()
+    expect((await history())[0]?.status).toBe('failed')
+
+    const failed = await list()
+    expect(failed.sessions).toEqual([
+      expect.objectContaining({ sessionKey: run.sessionKey, activeRunId: null, lastRunOutcome: 'failed' })
+    ])
+    expect('status' in failed.sessions[0]!).toBe(false)
+    expect((await list(['idle'])).sessions.map((item) => item.sessionKey)).toEqual([run.sessionKey])
+    expect((await list(['running'])).total).toBe(0)
+    expect((await list(['succeeded'])).total).toBe(0)
+
+    const read = await a.runtime.desktopPort.request({
+      op: 'session.read',
+      sessionKey: run.sessionKey,
+      limit: 5
+    } as never) as { session: { status: string; activeRunId: string | null } }
+    expect(read.session).toMatchObject({ status: 'idle', activeRunId: null })
+  })
+
   it('elects a strict three-voter issuer and runs on another machine without the target winning the claim', async () => {
     const clock: Clock = { now: 1_710_000_000_000 }
     const dueAt = clock.now + 10_000

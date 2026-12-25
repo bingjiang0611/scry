@@ -77,6 +77,9 @@ final class FleetStore {
     case success(String)
     case failed(String, code: String?)
     case unknown(PendingWrite, detail: String?)
+    // The user released an unconfirmed write without resending it. The host
+    // outcome stays unknown, so this is never shown as success.
+    case released(String)
   }
 
   enum WriteOutcome: Equatable {
@@ -93,7 +96,6 @@ final class FleetStore {
   struct SessionReadState: Equatable {
     var base: LoadState<FleetSessionReadPage> = .idle
     var older: [FleetSessionItem] = []
-    var olderNextSeq: Int?
     var olderHasMore = false
     var olderLoading = false
     var olderFailure: FleetFailure?
@@ -151,6 +153,10 @@ final class FleetStore {
 
   private(set) var sessions: [SessionReadKey: SessionReadState] = [:]
   private var sessionTokens: [SessionReadKey: Int] = [:]
+  // Monotonic across scope resets and unpair. Per-key token dictionaries are
+  // cleared on reset, so reusing local counters would let an old-scope reply
+  // match a new read with the same scope and key.
+  private var readTokenSequence = 0
 
   private var noticeByScope: [String: Notice] = [:]
   private var writes = FleetScopedWrites<PendingWrite>()
@@ -184,6 +190,23 @@ final class FleetStore {
     resetLoadedState()
   }
 
+  // A successful unpair drops every host's Fleet state: pending writes, notices,
+  // loaded lists and result sessions. Advancing the write generation and read
+  // tokens rejects replies that were already in flight; switching hosts goes
+  // through activate(_:client:) and never clears another host's pending write.
+  func resetForUnpair() {
+    activeScopeID = nil
+    client = nil
+    writes.resetForUnpair()
+    noticeByScope = [:]
+    resetLoadedState()
+  }
+
+  private func nextReadToken() -> Int {
+    readTokenSequence += 1
+    return readTokenSequence
+  }
+
   private func resetLoadedState() {
     schedulesToken += 1
     machinesToken += 1
@@ -191,8 +214,6 @@ final class FleetStore {
     placementProbeToken += 1
     notificationsToken += 1
     unreadRead.invalidate()
-    for key in historyTokens.keys { historyTokens[key, default: 0] += 1 }
-    for key in sessionTokens.keys { sessionTokens[key, default: 0] += 1 }
     schedules = .idle
     schedulesNextCursor = nil
     schedulesTotal = 0
@@ -234,6 +255,14 @@ final class FleetStore {
     noticeByScope[scopeID] = notice
   }
 
+  // A cancelled read cannot restore an older `.loading` placeholder because
+  // that request is gone; loaded values, real failures and unsupported hosts
+  // stay exactly as they were before the cancelled attempt.
+  private static func restoredAfterCancellation<T>(_ previous: LoadState<T>) -> LoadState<T> {
+    if case .loading = previous { return .idle }
+    return previous
+  }
+
   func dismissNotice() {
     setNotice(nil, for: activeWriteScope)
   }
@@ -245,6 +274,10 @@ final class FleetStore {
       if schedules.value == nil { schedules = .failed(FleetFailure(kind: .unpaired)) }
       return
     }
+    let previousSchedules = schedules
+    let previousLoadedFilter = schedulesLoadedFilter
+    let previousRefreshFailure = schedulesRefreshFailure
+    let previousMoreFailure = schedulesMoreFailure
     let scopeID = activeScopeID
     schedulesToken += 1
     let token = schedulesToken
@@ -277,9 +310,19 @@ final class FleetStore {
       schedulesTotal = page.total
       fleetUnsupported = false
     } catch {
-      guard token == schedulesToken, scopeID == activeScopeID else { return }
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == schedulesToken,
+                                               scopeIsActive: scopeID == activeScopeID)
+      guard action != .ignore else { return }
       guard filter == scheduleFilter else {
         resetSchedulesAfterFilterChange()
+        return
+      }
+      if action == .restore {
+        schedules = Self.restoredAfterCancellation(previousSchedules)
+        schedulesLoadedFilter = previousLoadedFilter
+        schedulesRefreshing = false
+        schedulesRefreshFailure = previousRefreshFailure
+        schedulesMoreFailure = previousMoreFailure
         return
       }
       schedulesRefreshing = false
@@ -314,6 +357,7 @@ final class FleetStore {
     let token = schedulesToken
     let filter = scheduleFilter
     guard schedulesLoadedFilter == filter else { return }
+    let previousMoreFailure = schedulesMoreFailure
     schedulesLoadingMore = true
     schedulesMoreFailure = nil
     do {
@@ -336,13 +380,15 @@ final class FleetStore {
       schedulesNextCursor = page.nextCursor
       schedulesTotal = page.total
     } catch {
-      guard token == schedulesToken, scopeID == activeScopeID else { return }
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == schedulesToken,
+                                               scopeIsActive: scopeID == activeScopeID)
+      guard action != .ignore else { return }
       schedulesLoadingMore = false
       guard filter == scheduleFilter else {
         resetSchedulesAfterFilterChange()
         return
       }
-      schedulesMoreFailure = FleetFailure.classify(error)
+      schedulesMoreFailure = action == .restore ? previousMoreFailure : FleetFailure.classify(error)
     }
   }
 
@@ -353,6 +399,7 @@ final class FleetStore {
       if machines.value == nil { machines = .failed(FleetFailure(kind: .unpaired)) }
       return
     }
+    let previousMachines = machines
     let scopeID = activeScopeID
     machinesToken += 1
     let token = machinesToken
@@ -363,12 +410,20 @@ final class FleetStore {
       guard token == machinesToken, scopeID == activeScopeID else { return }
       machines = .loaded(list)
     } catch {
-      guard token == machinesToken, scopeID == activeScopeID else { return }
-      let failure = FleetFailure.classify(error)
-      if failure.isUnsupported {
-        machines = .unsupported(failure)
-      } else if machines.value == nil {
-        machines = .failed(failure)
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == machinesToken,
+                                               scopeIsActive: scopeID == activeScopeID)
+      switch action {
+      case .ignore:
+        return
+      case .restore:
+        machines = Self.restoredAfterCancellation(previousMachines)
+      case .report:
+        let failure = FleetFailure.classify(error)
+        if failure.isUnsupported {
+          machines = .unsupported(failure)
+        } else if machines.value == nil {
+          machines = .failed(failure)
+        }
       }
     }
   }
@@ -380,6 +435,7 @@ final class FleetStore {
       if dependencyCandidates.value == nil { dependencyCandidates = .failed(FleetFailure(kind: .unpaired)) }
       return
     }
+    let previousCandidates = dependencyCandidates
     let scopeID = activeScopeID
     dependencyCandidatesToken += 1
     let token = dependencyCandidatesToken
@@ -391,12 +447,20 @@ final class FleetStore {
       guard token == dependencyCandidatesToken, scopeID == activeScopeID else { return }
       dependencyCandidates = .loaded(page.schedules)
     } catch {
-      guard token == dependencyCandidatesToken, scopeID == activeScopeID else { return }
-      let failure = FleetFailure.classify(error)
-      if failure.isUnsupported {
-        dependencyCandidates = .unsupported(failure)
-      } else if dependencyCandidates.value == nil {
-        dependencyCandidates = .failed(failure)
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == dependencyCandidatesToken,
+                                               scopeIsActive: scopeID == activeScopeID)
+      switch action {
+      case .ignore:
+        return
+      case .restore:
+        dependencyCandidates = Self.restoredAfterCancellation(previousCandidates)
+      case .report:
+        let failure = FleetFailure.classify(error)
+        if failure.isUnsupported {
+          dependencyCandidates = .unsupported(failure)
+        } else if dependencyCandidates.value == nil {
+          dependencyCandidates = .failed(failure)
+        }
       }
     }
   }
@@ -406,9 +470,10 @@ final class FleetStore {
       providers[machineId] = .failed(FleetFailure(kind: .unpaired))
       return
     }
+    let previousProviders = providers[machineId]
     let scopeID = activeScopeID
-    providerTokens[machineId, default: 0] += 1
-    let token = providerTokens[machineId]
+    let token = nextReadToken()
+    providerTokens[machineId] = token
     if providers[machineId]?.value == nil { providers[machineId] = .loading }
     do {
       let request = FleetRequest.machineProviders(machineId: machineId, refresh: refresh ? true : nil)
@@ -417,9 +482,17 @@ final class FleetStore {
       guard token == providerTokens[machineId], scopeID == activeScopeID else { return }
       providers[machineId] = .loaded(result)
     } catch {
-      guard token == providerTokens[machineId], scopeID == activeScopeID else { return }
-      let failure = FleetFailure.classify(error)
-      providers[machineId] = failure.isUnsupported ? .unsupported(failure) : .failed(failure)
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == providerTokens[machineId],
+                                               scopeIsActive: scopeID == activeScopeID)
+      switch action {
+      case .ignore:
+        return
+      case .restore:
+        providers[machineId] = previousProviders.map { Self.restoredAfterCancellation($0) }
+      case .report:
+        let failure = FleetFailure.classify(error)
+        providers[machineId] = failure.isUnsupported ? .unsupported(failure) : .failed(failure)
+      }
     }
   }
 
@@ -429,6 +502,7 @@ final class FleetStore {
       placementProbe = .failed(FleetFailure(kind: .unpaired))
       return
     }
+    let previousProbe = placementProbe
     let scopeID = activeScopeID
     placementProbeToken += 1
     let token = placementProbeToken
@@ -440,9 +514,17 @@ final class FleetStore {
       guard token == placementProbeToken, scopeID == activeScopeID else { return }
       placementProbe = .loaded(result)
     } catch {
-      guard token == placementProbeToken, scopeID == activeScopeID else { return }
-      let failure = FleetFailure.classify(error)
-      placementProbe = failure.isUnsupported ? .unsupported(failure) : .failed(failure)
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == placementProbeToken,
+                                               scopeIsActive: scopeID == activeScopeID)
+      switch action {
+      case .ignore:
+        return
+      case .restore:
+        placementProbe = Self.restoredAfterCancellation(previousProbe)
+      case .report:
+        let failure = FleetFailure.classify(error)
+        placementProbe = failure.isUnsupported ? .unsupported(failure) : .failed(failure)
+      }
     }
   }
 
@@ -453,9 +535,12 @@ final class FleetStore {
       if history[scheduleId]?.value == nil { history[scheduleId] = .failed(FleetFailure(kind: .unpaired)) }
       return
     }
+    let previousHistory = history[scheduleId]
+    let previousRefreshFailure = historyRefreshFailure[scheduleId]
+    let previousMoreFailure = historyMoreFailure[scheduleId]
     let scopeID = activeScopeID
-    historyTokens[scheduleId, default: 0] += 1
-    let token = historyTokens[scheduleId]
+    let token = nextReadToken()
+    historyTokens[scheduleId] = token
     if keepVisible, history[scheduleId]?.value != nil {
       historyRefreshing.insert(scheduleId)
     } else {
@@ -474,15 +559,27 @@ final class FleetStore {
       history[scheduleId] = .loaded(page)
       historyNextCursor[scheduleId] = page.nextCursor
     } catch {
-      guard token == historyTokens[scheduleId], scopeID == activeScopeID else { return }
-      historyRefreshing.remove(scheduleId)
-      let failure = FleetFailure.classify(error)
-      if failure.isUnsupported {
-        history[scheduleId] = .unsupported(failure)
-      } else if history[scheduleId]?.value != nil {
-        historyRefreshFailure[scheduleId] = failure
-      } else {
-        history[scheduleId] = .failed(failure)
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == historyTokens[scheduleId],
+                                               scopeIsActive: scopeID == activeScopeID)
+      switch action {
+      case .ignore:
+        return
+      case .restore:
+        history[scheduleId] = previousHistory.map { Self.restoredAfterCancellation($0) }
+        historyRefreshing.remove(scheduleId)
+        historyLoadingMore.remove(scheduleId)
+        historyRefreshFailure[scheduleId] = previousRefreshFailure
+        historyMoreFailure[scheduleId] = previousMoreFailure
+      case .report:
+        historyRefreshing.remove(scheduleId)
+        let failure = FleetFailure.classify(error)
+        if failure.isUnsupported {
+          history[scheduleId] = .unsupported(failure)
+        } else if history[scheduleId]?.value != nil {
+          historyRefreshFailure[scheduleId] = failure
+        } else {
+          history[scheduleId] = .failed(failure)
+        }
       }
     }
   }
@@ -492,9 +589,10 @@ final class FleetStore {
                                hasCursor: historyNextCursor[scheduleId] != nil,
                                isRefreshing: historyRefreshing.contains(scheduleId),
                                isLoadingMore: historyLoadingMore.contains(scheduleId))
-    guard let client, gate.canStartMore, let cursor = historyNextCursor[scheduleId] else { return }
+    guard let client, gate.canStartMore, let cursor = historyNextCursor[scheduleId],
+          let token = historyTokens[scheduleId] else { return }
     let scopeID = activeScopeID
-    let token = historyTokens[scheduleId]
+    let previousMoreFailure = historyMoreFailure[scheduleId]
     historyLoadingMore.insert(scheduleId)
     historyMoreFailure[scheduleId] = nil
     do {
@@ -512,9 +610,11 @@ final class FleetStore {
       }
       historyNextCursor[scheduleId] = page.nextCursor
     } catch {
-      guard token == historyTokens[scheduleId], scopeID == activeScopeID else { return }
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == historyTokens[scheduleId],
+                                               scopeIsActive: scopeID == activeScopeID)
+      guard action != .ignore else { return }
       historyLoadingMore.remove(scheduleId)
-      historyMoreFailure[scheduleId] = FleetFailure.classify(error)
+      historyMoreFailure[scheduleId] = action == .restore ? previousMoreFailure : FleetFailure.classify(error)
     }
   }
 
@@ -525,6 +625,9 @@ final class FleetStore {
       if notifications.value == nil { notifications = .failed(FleetFailure(kind: .unpaired)) }
       return
     }
+    let previousNotifications = notifications
+    let previousRefreshFailure = notificationsRefreshFailure
+    let previousMoreFailure = notificationsMoreFailure
     let scopeID = activeScopeID
     notificationsToken += 1
     let token = notificationsToken
@@ -555,16 +658,28 @@ final class FleetStore {
       }
       fleetUnsupported = false
     } catch {
-      guard token == notificationsToken, scopeID == activeScopeID else { return }
-      notificationsRefreshing = false
-      let failure = FleetFailure.classify(error)
-      if failure.isUnsupported {
-        fleetUnsupported = true
-        notifications = .unsupported(failure)
-      } else if notifications.value != nil {
-        notificationsRefreshFailure = failure
-      } else {
-        notifications = .failed(failure)
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == notificationsToken,
+                                               scopeIsActive: scopeID == activeScopeID)
+      switch action {
+      case .ignore:
+        return
+      case .restore:
+        notifications = Self.restoredAfterCancellation(previousNotifications)
+        notificationsRefreshing = false
+        notificationsLoadingMore = false
+        notificationsRefreshFailure = previousRefreshFailure
+        notificationsMoreFailure = previousMoreFailure
+      case .report:
+        notificationsRefreshing = false
+        let failure = FleetFailure.classify(error)
+        if failure.isUnsupported {
+          fleetUnsupported = true
+          notifications = .unsupported(failure)
+        } else if notifications.value != nil {
+          notificationsRefreshFailure = failure
+        } else {
+          notifications = .failed(failure)
+        }
       }
     }
   }
@@ -579,6 +694,7 @@ final class FleetStore {
     let token = notificationsToken
     let unreadToken = unreadRead.begin()
     let unreadOnly = notificationsUnreadOnly
+    let previousMoreFailure = notificationsMoreFailure
     notificationsLoadingMore = true
     notificationsMoreFailure = nil
     do {
@@ -601,9 +717,11 @@ final class FleetStore {
         unreadCountForBadge = page.unread
       }
     } catch {
-      guard token == notificationsToken, scopeID == activeScopeID else { return }
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == notificationsToken,
+                                               scopeIsActive: scopeID == activeScopeID)
+      guard action != .ignore else { return }
       notificationsLoadingMore = false
-      notificationsMoreFailure = FleetFailure.classify(error)
+      notificationsMoreFailure = action == .restore ? previousMoreFailure : FleetFailure.classify(error)
     }
   }
 
@@ -640,8 +758,9 @@ final class FleetStore {
       return
     }
     let scopeID = activeScopeID
-    sessionTokens[key, default: 0] += 1
-    let token = sessionTokens[key]
+    let token = nextReadToken()
+    sessionTokens[key] = token
+    let previousSession = sessions[key]
     modifySession(key) {
       $0.refreshFailure = nil
       $0.olderFailure = nil
@@ -671,22 +790,37 @@ final class FleetStore {
         $0.base = .loaded(page)
         if !keepOlder {
           $0.older = []
-          $0.olderNextSeq = page.nextSeq
-          $0.olderHasMore = page.hasMore && page.nextSeq != nil
+          $0.olderHasMore = FleetSessionOlderPaging.canLoadOlder(base: page.items,
+                                                                 hostHasMore: page.hasMore,
+                                                                 seq: \.seq)
         }
         $0.olderFailure = nil
       }
     } catch {
-      guard token == sessionTokens[key], scopeID == activeScopeID else { return }
-      let failure = FleetFailure.classify(error)
-      modifySession(key) {
-        $0.refreshing = false
-        if failure.isUnsupported {
-          $0.base = .unsupported(failure)
-        } else if $0.base.value != nil {
-          $0.refreshFailure = failure
-        } else {
-          $0.base = .failed(failure)
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == sessionTokens[key],
+                                               scopeIsActive: scopeID == activeScopeID)
+      switch action {
+      case .ignore:
+        return
+      case .restore:
+        sessions[key] = previousSession.map { previous in
+          var restored = previous
+          if case .loading = restored.base { restored.base = .idle }
+          restored.refreshing = false
+          restored.olderLoading = false
+          return restored
+        }
+      case .report:
+        let failure = FleetFailure.classify(error)
+        modifySession(key) {
+          $0.refreshing = false
+          if failure.isUnsupported {
+            $0.base = .unsupported(failure)
+          } else if $0.base.value != nil {
+            $0.refreshFailure = failure
+          } else {
+            $0.base = .failed(failure)
+          }
         }
       }
     }
@@ -695,13 +829,16 @@ final class FleetStore {
   func loadOlderSession(sessionKey: String, machineId: String?) async {
     let key = SessionReadKey(machineId: machineId, sessionKey: sessionKey)
     guard let client, let state = sessions[key] else { return }
+    let beforeSeq = FleetSessionOlderPaging.beforeSeq(older: state.older,
+                                                      base: state.base.value?.items ?? [],
+                                                      seq: \.seq)
     let gate = FleetPagingGate(hasLoadedValue: state.base.value != nil,
-                               hasCursor: state.olderHasMore && state.olderNextSeq != nil,
+                               hasCursor: state.olderHasMore && beforeSeq != nil,
                                isRefreshing: state.refreshing,
                                isLoadingMore: state.olderLoading)
-    guard gate.canStartMore, let beforeSeq = state.olderNextSeq else { return }
+    guard gate.canStartMore, let beforeSeq, let token = sessionTokens[key] else { return }
     let scopeID = activeScopeID
-    let token = sessionTokens[key]
+    let previousOlderFailure = state.olderFailure
     modifySession(key) { $0.olderLoading = true; $0.olderFailure = nil }
     do {
       let request = FleetRequest.sessionRead(sessionKey: sessionKey, machineId: machineId, view: "turns",
@@ -710,19 +847,36 @@ final class FleetStore {
       let page = try FleetDecode.session(data)
       guard token == sessionTokens[key], scopeID == activeScopeID else { return }
       modifySession(key) {
+        let merged = FleetSessionOlderPaging.merge(
+          older: $0.older,
+          base: $0.base.value?.items ?? [],
+          fetched: page.items,
+          itemId: \.itemId,
+          seq: \.seq,
+          beforeSeq: beforeSeq,
+          fetchedHasMore: page.hasMore
+        )
         $0.olderLoading = false
-        var merged = page.items
-        let pageIDs = Set(merged.map(\.itemId))
-        merged.append(contentsOf: $0.older.filter { !pageIDs.contains($0.itemId) })
-        $0.older = merged
-        $0.olderNextSeq = page.nextSeq
-        $0.olderHasMore = page.hasMore && page.nextSeq != nil
+        $0.older = merged.older
+        $0.olderHasMore = merged.hasMore
+        $0.olderFailure = nil
       }
     } catch {
-      guard token == sessionTokens[key], scopeID == activeScopeID else { return }
-      modifySession(key) {
-        $0.olderLoading = false
-        $0.olderFailure = FleetFailure.classify(error)
+      let action = FleetReadFailureRule.action(error: error, tokenIsCurrent: token == sessionTokens[key],
+                                               scopeIsActive: scopeID == activeScopeID)
+      switch action {
+      case .ignore:
+        return
+      case .restore:
+        modifySession(key) {
+          $0.olderLoading = false
+          $0.olderFailure = previousOlderFailure
+        }
+      case .report:
+        modifySession(key) {
+          $0.olderLoading = false
+          $0.olderFailure = FleetFailure.classify(error)
+        }
       }
     }
   }
@@ -795,9 +949,22 @@ final class FleetStore {
   func retryUnresolvedWrite() async -> WriteOutcome {
     guard let scopeID = activeScopeID else { return .failed(FleetCopy.writeBusy) }
     guard writes.inFlight(for: scopeID) == nil else { return .failed(FleetCopy.writeBusy) }
-    guard let pending = writes.unresolved(for: scopeID) else { return .succeeded }
+    guard let pending = writes.unresolved(for: scopeID) else { return .failed(FleetCopy.writeBusy) }
     guard pending.scopeID == scopeID else { return .failed(FleetCopy.writeBusy) }
     return await performWrite(pending, retry: true)
+  }
+
+  // The user checked the host manually and releases this exact unconfirmed
+  // request without resending it. The outcome stays unknown, so this never
+  // reports success; the notice asks the user to refresh and verify.
+  @discardableResult
+  func releaseUnresolvedWrite(_ pending: PendingWrite) -> Bool {
+    guard let scopeID = activeScopeID,
+          pending.scopeID == scopeID,
+          writes.inFlight(for: scopeID) == nil,
+          writes.release(pending, in: scopeID) else { return false }
+    setNotice(.released(FleetCopy.writeReleasedDetail), for: scopeID)
+    return true
   }
 
   private func beginWrite(_ request: FleetRequest, clientRequestId: String) async -> WriteOutcome {
@@ -831,6 +998,7 @@ final class FleetStore {
       setNotice(.failed(FleetCopy.writeBusy, code: nil), for: activeWriteScope)
       return .failed(FleetCopy.writeBusy)
     }
+    let generation = writes.generation
     let encoded: Data
     do {
       encoded = try pending.request.encoded()
@@ -843,6 +1011,11 @@ final class FleetStore {
     do {
       let data = try await client.fleet(encoded, write: true)
       let result = try Self.decodeWriteResult(pending.request, data: data)
+      guard writes.generation == generation else {
+        // Unpair cleared every pending write while this request was in flight;
+        // its late reply must not touch a later pairing's lists or notice.
+        return .unknown(FleetCopy.writeUnknown)
+      }
       guard activeScopeID == scopeID else {
         // The host answered for the previous host; the newly selected scope's
         // lists and notice stay untouched. A retry success clears the previous
@@ -855,9 +1028,11 @@ final class FleetStore {
       // required reload started here must not be invalidated by another write
       // on this host that would then finish without its own reload.
       let outcome = await applyWriteSuccess(pending, result: result)
+      guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
       writes.settle(pending, in: scopeID, as: .succeeded)
       return outcome
     } catch {
+      guard writes.generation == generation else { return .unknown(FleetCopy.writeUnknown) }
       let failure = FleetFailure.classify(error)
       let indeterminate = failure.isIndeterminateForWrite
       writes.settle(pending, in: scopeID, as: indeterminate ? .unknown : .failed)
@@ -899,7 +1074,7 @@ final class FleetStore {
   }
 
   private func invalidateHistoryReads(_ scheduleId: String) {
-    historyTokens[scheduleId, default: 0] += 1
+    historyTokens[scheduleId] = nextReadToken()
     historyRefreshing.remove(scheduleId)
     historyLoadingMore.remove(scheduleId)
   }
