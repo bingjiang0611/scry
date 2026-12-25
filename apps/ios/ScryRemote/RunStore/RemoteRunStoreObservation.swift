@@ -202,17 +202,18 @@ extension RemoteRunStore {
     deliveryTasks[intentId] = nil
   }
 
-  // A host receipt resolves delivery. A nil status is NOT proof of
-  // non-execution: keep the intent and its uncertainty, and tell the user both
-  // explicit choices (retry the same intentId or discard back to draft).
+  // A host receipt resolves delivery. A nil status only means the ledger has no
+  // record; it is NOT proof of non-execution. Keep the intent and uncertainty,
+  // remember that verification occurred, and offer both explicit choices:
+  // retry with the same intentId (preferred) or discard back to draft.
   func applyReconciledIntentStatus(intentId: String, receipt: G0Transport.RunSubmitOutcome?,
                                    client: RemoteRunClient) {
     guard let pending = outbox.first(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return }
     if let receipt {
-      reconciledAbsentIntents.remove(intentId)
+      reconciledUnrecordedIntents.remove(intentId)
       deliveryFinished(pending, result: .accepted(receipt), client: client)
     } else {
-      reconciledAbsentIntents.insert(intentId)
+      reconciledUnrecordedIntents.insert(intentId)
       submitError = Self.uncertainRecoveryNotice
     }
   }

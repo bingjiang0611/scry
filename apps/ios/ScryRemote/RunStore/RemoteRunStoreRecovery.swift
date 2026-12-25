@@ -108,22 +108,31 @@ extension RemoteRunStore {
   }
 
   // Remove active-run.json when it points at this unacknowledged intent (no
-  // bound run). A missing record is fine; an unreadable or corrupt record could
-  // otherwise resurrect a discarded send after relaunch, so delete it too.
+  // bound run). A missing record is fine. Read failures fail closed without
+  // deleting: the file may belong to another focused run and only be
+  // temporarily unreadable. Corrupt JSON may be removed only for the focused
+  // entry (allowCorruptRemoval); background discards keep the file and refuse.
   // Failure to delete reports false so callers can keep the outbox entry.
   @discardableResult
-  func clearPendingRecoveryCheckpoint(intentId: String) -> Bool {
+  func clearPendingRecoveryCheckpoint(intentId: String, allowCorruptRemoval: Bool) -> Bool {
     if skipsStateIOUnderTestMode { return true }
     guard let url = recoveryURL else { return true }
     guard FileManager.default.fileExists(atPath: url.path) else { return true }
+    let data: Data
     do {
-      let data = try Data(contentsOf: url)
-      let checkpoint = try JSONDecoder().decode(RecoveryCheckpoint.self, from: data)
-      guard checkpoint.intentId == intentId, checkpoint.runId == nil else { return true }
+      data = try Data(contentsOf: url)
     } catch {
-      // Unreadable/corrupt checkpoint: we cannot prove it belongs elsewhere.
-      // Remove it so it cannot revive a discarded intent on relaunch.
+      return false
     }
+    let shouldRemove: Bool
+    do {
+      let checkpoint = try JSONDecoder().decode(RecoveryCheckpoint.self, from: data)
+      shouldRemove = checkpoint.intentId == intentId && checkpoint.runId == nil
+    } catch {
+      guard allowCorruptRemoval else { return false }
+      shouldRemove = true
+    }
+    guard shouldRemove else { return true }
     do {
       try Self.removeStateFile(at: url)
       return true

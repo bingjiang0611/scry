@@ -254,9 +254,12 @@ final class RemoteRunStore {
   // cannot remove the delivery task that replaced it.
   var reconcileTokens: [String: UUID] = [:]
   var pausedDeliveries = Set<String>()
-  // Intent ids the Mac explicitly reported as absent during this session.
-  // Only these uncertain entries may be discarded back to the draft.
-  var reconciledAbsentIntents = Set<String>()
+  // Intent ids for which the Mac ledger explicitly returned no record (nil)
+  // during this session. That only means the ledger has no record; it does NOT
+  // prove execution never happened. It records that the user completed the
+  // verification step before discarding. Discarding leaves same-intentId dedupe
+  // protection (a later send gets a new intentId), so retry is preferred.
+  var reconciledUnrecordedIntents = Set<String>()
   // MainActor-local mirror of markers already written or reserved for write.
   // It prevents a later stale snapshot from erasing another item's marker.
   var attemptedDeliveryIntentIds = Set<String>()

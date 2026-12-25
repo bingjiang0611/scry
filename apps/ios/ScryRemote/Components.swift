@@ -458,7 +458,7 @@ func restoreDiscardedSend(_ restored: RemoteRunStore.DiscardedUncertainSend?, in
   if !restoredTrimmed.isEmpty {
     if existingTrimmed.isEmpty {
       draft.wrappedValue.text = restored.prompt
-    } else if !existingTrimmed.contains(restoredTrimmed) {
+    } else if existingTrimmed != restoredTrimmed {
       draft.wrappedValue.text = originalText + "\n\n" + restoredTrimmed
     }
   }

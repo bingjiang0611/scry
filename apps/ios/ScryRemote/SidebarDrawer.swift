@@ -378,7 +378,7 @@ struct SidebarDrawer: View {
                   onReconcile: { store.reconcileUncertain(intentId: pending.intentId) },
                   canDiscard: store.canDiscardUncertainSend(intentId: pending.intentId),
                   onResend: { store.retryUncertainSend(intentId: pending.intentId) },
-                  onDiscard: { discardUnknownSend(pending, store: store) })
+                  onDiscard: { discardUnknownSend(pending, store: store, scope: scope) })
               }
             }.padding(.vertical, 12)
           }
@@ -399,8 +399,11 @@ struct SidebarDrawer: View {
       .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 18).padding(.bottom, 2)
   }
 
-  private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission, store: RemoteRunStore) {
-    let draft = model.composerDraft(for: .conversation(pending.identity))
+  private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission, store: RemoteRunStore, scope: ExecutionTargetScope) {
+    let key: AppModel.DraftKey = pending.identity.externalSessionId == nil
+      ? .newTask(scope)
+      : .conversation(pending.identity)
+    let draft = model.composerDraft(for: key)
     let restored = store.discardUncertainSend(intentId: pending.intentId)
     restoreDiscardedSend(restored, into: draft)
   }

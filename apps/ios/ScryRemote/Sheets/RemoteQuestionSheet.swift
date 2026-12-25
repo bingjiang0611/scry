@@ -33,30 +33,45 @@ struct RemoteQuestionSheet: View {
       let selected = selections[index] ?? []
       return question.options.map(\.label).filter(selected.contains).joined(separator: ", ")
     }
-    return (answers[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return answers[index] ?? ""
+  }
+
+  private func hasAnswer(at index: Int, question: G0Transport.RunQuestionPrompt) -> Bool {
+    let value = answerValue(at: index, question: question)
+    if question.inputMode != nil {
+      return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    return !value.isEmpty
+  }
+
+  private var duplicateQuestionConflict: Bool {
+    var seen: [String: String] = [:]
+    for (index, question) in request.questions.enumerated() {
+      guard hasAnswer(at: index, question: question) else { continue }
+      let value = answerValue(at: index, question: question)
+      if let existing = seen[question.question], existing != value { return true }
+      seen[question.question] = value
+    }
+    return false
   }
 
   private var complete: Bool {
-    request.questions.enumerated().allSatisfy { index, question in
-      !answerValue(at: index, question: question).isEmpty
+    !duplicateQuestionConflict && request.questions.enumerated().allSatisfy { index, question in
+      hasAnswer(at: index, question: question)
     }
   }
 
   private var resolvedAnswers: [String: String] {
-    // The host protocol maps answers by prompt wording. When two prompts share
-    // the same wording, merge distinct values instead of silently overwriting.
+    guard !duplicateQuestionConflict else { return [:] }
     var resolved: [String: String] = [:]
     for (index, question) in request.questions.enumerated() {
-      let value = answerValue(at: index, question: question)
-      guard !value.isEmpty else { continue }
-      if let existing = resolved[question.question], existing != value {
-        resolved[question.question] = existing + "\n" + value
-      } else {
-        resolved[question.question] = value
-      }
+      guard hasAnswer(at: index, question: question) else { continue }
+      resolved[question.question] = answerValue(at: index, question: question)
     }
     return resolved
   }
+
+  private static let duplicateConflictMessage = "存在重复标题且回答不同的问题，当前协议无法同时提交，请统一回答或在 Mac 端处理"
 
   var body: some View {
     VStack(spacing: 0) {
@@ -133,6 +148,11 @@ struct RemoteQuestionSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading).padding(16)
       }
       VStack(spacing: 10) {
+        if duplicateQuestionConflict {
+          Text(Self.duplicateConflictMessage).font(Typography.meta).foregroundStyle(Palette.bad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("question-duplicate-conflict")
+        }
         if let error {
           Text(error).font(Typography.meta).foregroundStyle(Palette.bad)
             .frame(maxWidth: .infinity, alignment: .leading)
