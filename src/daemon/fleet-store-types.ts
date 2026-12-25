@@ -381,6 +381,7 @@ export interface FleetStore {
   createRun(input: FleetRunCreateInput): FleetRunMutationResult
   getRun(runId: string): ScheduleRun | null
   getRunByExecutionRunId(executionRunId: string): ScheduleRun | null
+  getRunBySessionKey(sessionKey: string): ScheduleRun | null
   getRunRecord(runId: string): FleetRunSyncRecord | null
   updateRunStatus(input: FleetRunStatusUpdate): FleetRunUpdateResult
   listRuns(query?: FleetRunQuery): FleetRunPage

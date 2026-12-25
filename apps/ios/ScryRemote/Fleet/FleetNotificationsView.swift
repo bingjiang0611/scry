@@ -73,7 +73,7 @@ struct FleetNotificationsView: View {
       .accessibilityIdentifier("fleet-notifications-filter")
       HStack {
         Spacer(minLength: 0)
-        FleetActionButton(title: FleetCopy.markAllRead, symbol: "checkmark.circle",
+        FleetActionButton(title: FleetCopy.markLoadedRead, symbol: "checkmark.circle",
                           disabled: store.isWriteBlocked || !hasLoadedUnread) {
           Task { _ = await store.markAllLoadedNotificationsRead() }
         }

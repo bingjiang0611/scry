@@ -128,7 +128,7 @@ stage_checks() {
   step g0-node-tests npm --prefix experiments/remote-g0 test
   step cf-relay-smokes "${NO_PROXY_ENV[@]}" bash -c 'node experiments/remote-g0/cf-relay-smoke.mjs && node experiments/remote-g0/cf-relay-lifecycle-smoke.mjs'
   step swift-test swift test --package-path experiments/remote-g0/swift
-  step ios-checks bash -c 'python3 apps/ios/Checks/catalog-refresh.py && python3 apps/ios/Checks/catalog-refresh.py --check observation --require-isolation && python3 apps/ios/Checks/new-task-readiness.py'
+  step ios-checks bash -c 'python3 apps/ios/Checks/catalog-refresh.py && python3 apps/ios/Checks/catalog-refresh.py --check observation --require-isolation && python3 apps/ios/Checks/new-task-readiness.py && python3 apps/ios/Checks/fleet-editor.py'
 }
 
 stage_install_mac() { step install-mac npm run install:mac:dev; }

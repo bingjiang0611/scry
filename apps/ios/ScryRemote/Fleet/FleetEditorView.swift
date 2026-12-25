@@ -27,6 +27,14 @@ struct FleetEditorView: View {
     case fallback(Int)
   }
 
+  private struct MachineRow: Identifiable {
+    let id: String
+    let title: String
+    let detail: String
+    // 1-based preference rank for selected machines in `.prefer` mode.
+    let priority: Int?
+  }
+
   init(schedule: FleetSchedule?) {
     self.schedule = schedule
     _editor = State(initialValue: schedule.map(FleetEditorState.init(schedule:)) ?? FleetEditorState())
@@ -530,33 +538,67 @@ struct FleetEditorView: View {
           .font(Typography.meta).foregroundStyle(Palette.dim2)
           .fixedSize(horizontal: false, vertical: true)
       } else {
-        let knownIDs = Set(list.map(\.id))
-        let unknownIDs = editor.machineIds.filter { !knownIDs.contains($0) }.sorted()
         VStack(spacing: 0) {
-          ForEach(list) { machine in
-            machineToggle(id: machine.id, title: machine.name,
-                          detail: "\(machine.id) · \(FleetPresentation.machineAvailability(machine.availability))")
-          }
-          ForEach(unknownIDs, id: \.self) { id in
-            machineToggle(id: id, title: FleetPresentation.machineName(id, machines: machines),
-                          detail: FleetCopy.notRecorded)
+          ForEach(machineRows(list)) { row in
+            machineToggle(row)
           }
         }
       }
     }
   }
 
-  private func machineToggle(id: String, title: String, detail: String) -> some View {
-    let selected = editor.machineIds.contains(id)
+  // `.prefer` must show the exact order sent to the host: selected machines
+  // first with their priority rank, then the remaining host machines. `.fixed`
+  // and `.auto` keep the host list order because they do not rank machines.
+  private func machineRows(_ list: [FleetMachineSummary]) -> [MachineRow] {
+    let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    if editor.placementMode == .prefer {
+      let selectedIDs = Set(editor.machineIds)
+      let selected = editor.machineIds.enumerated().map { index, id in
+        machineRow(id: id, machine: byID[id], priority: index + 1)
+      }
+      let remaining = list.filter { !selectedIDs.contains($0.id) }.map {
+        machineRow(id: $0.id, machine: $0, priority: nil)
+      }
+      return selected + remaining
+    }
+    let knownIDs = Set(list.map(\.id))
+    let listRows = list.map { machineRow(id: $0.id, machine: $0, priority: nil) }
+    let unknownRows = editor.machineIds.filter { !knownIDs.contains($0) }.sorted().map {
+      machineRow(id: $0, machine: nil, priority: nil)
+    }
+    return listRows + unknownRows
+  }
+
+  private func machineRow(id: String, machine: FleetMachineSummary?, priority: Int?) -> MachineRow {
+    MachineRow(
+      id: id,
+      title: machine?.name ?? FleetPresentation.machineName(id, machines: machines),
+      detail: machine.map { "\($0.id) · \(FleetPresentation.machineAvailability($0.availability))" }
+        ?? FleetCopy.notRecorded,
+      priority: priority
+    )
+  }
+
+  private func machineToggle(_ row: MachineRow) -> some View {
+    let selected = editor.machineIds.contains(row.id)
     return Button {
-      if selected { editor.machineIds.remove(id) } else { editor.machineIds.insert(id) }
+      editor.toggleMachine(row.id)
     } label: {
       HStack(spacing: 8) {
         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
           .font(.system(size: 18)).foregroundStyle(selected ? Palette.accent : Palette.dim2)
+        if let priority = row.priority {
+          Text("\(priority)")
+            .font(Typography.meta.weight(.semibold))
+            .foregroundStyle(Palette.accentText)
+            .frame(minWidth: 22, minHeight: 22)
+            .background(Palette.accentSoft, in: Circle())
+            .accessibilityLabel("\(priority)")
+        }
         VStack(alignment: .leading, spacing: 2) {
-          Text(title).font(Typography.reply).foregroundStyle(Palette.fg)
-          Text(detail).font(Typography.meta).foregroundStyle(Palette.dim2).lineLimit(2)
+          Text(row.title).font(Typography.reply).foregroundStyle(Palette.fg)
+          Text(row.detail).font(Typography.meta).foregroundStyle(Palette.dim2).lineLimit(2)
         }
         Spacer(minLength: 0)
       }
@@ -564,7 +606,7 @@ struct FleetEditorView: View {
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .accessibilityIdentifier("fleet-machine-\(id)")
+    .accessibilityIdentifier("fleet-machine-\(row.id)")
   }
 
   @ViewBuilder private var probeArea: some View {

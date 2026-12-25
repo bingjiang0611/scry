@@ -382,7 +382,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
   }
 
   function lookupSession(sessionKey: string): FleetSessionTarget | null {
-    const run = allRuns().find((candidate) => candidate.sessionKey === sessionKey)
+    const run = store.getRunBySessionKey(sessionKey)
     const receipt = run ? null : launchController.receipts().find((candidate) => candidate.sessionKey === sessionKey)
     const session = execution.sink.getSession(sessionKey)
     if (!run && !receipt && !session) return null
@@ -405,7 +405,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
   }
 
   async function resolveSessionMachine(sessionKey: string): Promise<string | null> {
-    const run = allRuns().find((candidate) => candidate.sessionKey === sessionKey)
+    const run = store.getRunBySessionKey(sessionKey)
     if (run) return run.machineId ?? localId
     const receipt = launchController.receipts().find((candidate) => candidate.sessionKey === sessionKey)
     if (receipt) return localId
@@ -458,7 +458,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
   }
 
   function isScheduleSession(sessionKey: string): boolean {
-    if (allRuns().some((run) => run.sessionKey === sessionKey)) return true
+    if (store.getRunBySessionKey(sessionKey) !== null) return true
     if (launchController.receipts().some((receipt) => receipt.sessionKey === sessionKey)) return true
     return false
   }

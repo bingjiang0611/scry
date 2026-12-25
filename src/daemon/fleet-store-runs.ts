@@ -344,6 +344,15 @@ export function getRunByExecutionRunId(core: FleetStoreCore, executionRunId: str
   return row ? scheduleRunFromRow(row) : null
 }
 
+// Exact session key lookup so routing and notification targets never depend on
+// a bounded page scan. Row order and canonical scope match listRuns.
+export function getRunBySessionKey(core: FleetStoreCore, sessionKey: string): ScheduleRun | null {
+  const row = core.db
+    .prepare('SELECT * FROM fleet_run WHERE session_key = ? AND canonical_run_id IS NULL ORDER BY scheduled_for DESC, created_at DESC, id ASC LIMIT 1')
+    .get(sessionKey) as RunRow | undefined
+  return row ? scheduleRunFromRow(row) : null
+}
+
 export function getRunRecord(core: FleetStoreCore, runId: string): FleetRunSyncRecord | null {
   const row = resolveCanonicalRunRow(core, runId)
   return row ? runSyncRecordFromRow(row) : null

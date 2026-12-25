@@ -684,6 +684,60 @@ describe('fleet store runs and occurrences', () => {
     expect(handle.store.getRunByExecutionRunId('exec-missing')).toBeNull()
     handle.close()
   })
+
+  it('looks up a run by exact session key across adjacent unrelated runs', () => {
+    const path = tempDbFile()
+    const handle = storeAt(path)
+    clock = 1_000
+    handle.store.createSchedule({ draft: draft(), origin: originA, id: 'sched-session' })
+    handle.store.createRun({
+      id: 'run-session-neighbor-before',
+      scheduleId: 'sched-session',
+      trigger: 'manual',
+      scheduledFor: 199,
+      sessionKey: 'fleet-session-neighbor',
+      origin: originA
+    })
+    handle.store.createRun({
+      id: 'run-session-target',
+      scheduleId: 'sched-session',
+      trigger: 'manual',
+      scheduledFor: 200,
+      sessionKey: 'fleet-session-target',
+      machineId: 'mac-b',
+      origin: originA
+    })
+    handle.store.createRun({
+      id: 'run-session-neighbor-after',
+      scheduleId: 'sched-session',
+      trigger: 'manual',
+      scheduledFor: 201,
+      sessionKey: 'fleet-session-target-2',
+      origin: originA
+    })
+
+    expect(handle.store.getRunBySessionKey('fleet-session-target')).toMatchObject({
+      id: 'run-session-target',
+      sessionKey: 'fleet-session-target',
+      machineId: 'mac-b'
+    })
+    expect(handle.store.getRunBySessionKey('fleet-session-neighbor')?.id).toBe('run-session-neighbor-before')
+    expect(handle.store.getRunBySessionKey('fleet-session-target-2')?.id).toBe('run-session-neighbor-after')
+    expect(handle.store.getRunBySessionKey('fleet-session-')).toBeNull()
+    expect(handle.store.getRunBySessionKey('fleet-session-missing')).toBeNull()
+
+    // Repeated session keys follow listRuns ordering: newest scheduled_for wins.
+    handle.store.createRun({
+      id: 'run-session-target-later',
+      scheduleId: 'sched-session',
+      trigger: 'manual',
+      scheduledFor: 300,
+      sessionKey: 'fleet-session-target',
+      origin: originA
+    })
+    expect(handle.store.getRunBySessionKey('fleet-session-target')?.id).toBe('run-session-target-later')
+    handle.close()
+  })
 })
 
 describe('fleet store notifications and audit', () => {

@@ -154,7 +154,9 @@ struct FleetEditorState: Equatable, Sendable {
   var paths: [String: String] = [:]
 
   var placementMode: FleetPlacementMode = .auto
-  var machineIds: Set<String> = []
+  // `.prefer` sends these ids in priority order, so the editor keeps one
+  // ordered list from load through toggle and save.
+  var machineIds: [String] = []
   var strict: Bool = false
   var overlap: FleetOverlapPolicy = .skip
 
@@ -250,10 +252,27 @@ struct FleetEditorState: Equatable, Sendable {
       machineIds = []
     case let .prefer(ids):
       placementMode = .prefer
-      machineIds = Set(ids)
+      machineIds = Self.orderedMachineIds(ids)
     case let .fixed(ids):
       placementMode = .fixed
-      machineIds = Set(ids)
+      machineIds = Self.orderedMachineIds(ids)
+    }
+  }
+
+  // A malformed host fixture must not produce duplicate rows or split counts;
+  // keep the first occurrence so the listed priority survives deduplication.
+  private static func orderedMachineIds(_ ids: [String]) -> [String] {
+    var seen = Set<String>()
+    return ids.filter { seen.insert($0).inserted }
+  }
+
+  // Selecting appends after the current list, so removing and reselecting a
+  // machine lowers its priority instead of restoring an earlier position.
+  mutating func toggleMachine(_ machineId: String) {
+    if let index = machineIds.firstIndex(of: machineId) {
+      machineIds.remove(at: index)
+    } else {
+      machineIds.append(machineId)
     }
   }
 
@@ -550,7 +569,8 @@ struct FleetEditorState: Equatable, Sendable {
     let placement: SchedulePlacement
     switch placementMode {
     case .auto: placement = .auto
-    case .prefer: placement = .prefer(machineIds: machineIds.sorted())
+    case .prefer: placement = .prefer(machineIds: machineIds)
+    // Fixed only uses membership; keep its wire order independent of prefer priority.
     case .fixed: placement = .fixed(machineIds: machineIds.sorted())
     }
     let preferred = FleetModelChoice(provider: preferredProvider,

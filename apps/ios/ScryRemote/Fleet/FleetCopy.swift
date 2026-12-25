@@ -123,7 +123,7 @@ enum FleetCopy {
   static let deleteConfirm = "删除计划"
   static let runSubmitted = "已提交立即运行"
   static let stopRequested = "已请求停止"
-  static let markAllRead = "全部已读"
+  static let markLoadedRead = "将已加载的通知标为已读"
   static let markRead = "标为已读"
   static let unreadBadge = "未读"
   static let filterAll = "全部"

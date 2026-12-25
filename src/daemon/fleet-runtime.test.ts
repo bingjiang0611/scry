@@ -626,6 +626,54 @@ describe('fleet runtime composition', () => {
       total: 1,
       unread: 1
     })
+
+    // A real iPhone caller opens the notified session from the notification's
+    // sessionKey without naming a machine: the gateway infers B from the run
+    // and reads B's transcript, not an empty local fallback.
+    const iphone = a.runtime.iphonePort({ deviceId: 'iphone-device-1' })
+    const iphoneListed = await iphone.request({ op: 'notification.list', limit: 1 } as never) as {
+      notifications: { id: string; sessionKey: string | null; readAt: number | null }[]
+      nextCursor: string | null
+      total: number
+      unread: number
+    }
+    expect(iphoneListed).toMatchObject({
+      notifications: [expect.objectContaining({ id: notification!.id, sessionKey: run.sessionKey, readAt: null })],
+      nextCursor: null,
+      total: 1,
+      unread: 1
+    })
+    const notifiedKey = iphoneListed.notifications[0]!.sessionKey!
+    const iphoneTranscript = await iphone.request({
+      op: 'session.read',
+      sessionKey: notifiedKey,
+      limit: 5
+    } as never) as {
+      session: { sessionKey: string; machineId: string | null; provider: string | null }
+      items: { text: string; author: string }[]
+    }
+    expect(iphoneTranscript.session).toMatchObject({ sessionKey: run.sessionKey, machineId: B })
+    expect(a.sink.getSession(run.sessionKey!)).toBeUndefined()
+    expect(iphoneTranscript.items.length).toBeGreaterThan(0)
+    expect(iphoneTranscript.items.map((item) => item.text).join('\n')).toContain('run on the paired mac')
+
+    // Failure layering: an unknown key stays a local not-found, while a known
+    // remote session whose machine is offline surfaces a transport failure.
+    await expect(iphone.request({
+      op: 'session.read',
+      sessionKey: 'missing-notified-session',
+      limit: 5
+    } as never)).rejects.toMatchObject({ code: 'session_not_found' })
+    network.setOnline(B, false)
+    try {
+      await expect(iphone.request({
+        op: 'session.read',
+        sessionKey: notifiedKey,
+        limit: 5
+      } as never)).rejects.toMatchObject({ code: 'machine_unavailable' })
+    } finally {
+      network.setOnline(B, true)
+    }
     const read = await mcp.request({ op: 'notification.read', ids: [notification!.id] } as never) as {
       notifications: { id: string; sessionKey: string | null }[]
     }

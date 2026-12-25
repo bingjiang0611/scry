@@ -50,7 +50,9 @@ extension G0Transport {
   // Mirrors decodeRun's error and target rules so a Fleet reply cannot succeed
   // against a host protocol mismatch or another execution target.
   static func decodeFleetResponse(_ bytes: Data, expectedTarget: ExecutionTargetBinding? = nil) throws -> Data {
-    guard let object = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
+    // Malformed envelopes are an unreadable reply, not a transport failure.
+    guard let parsed = try? JSONSerialization.jsonObject(with: bytes),
+          let object = parsed as? [String: Any] else {
       throw ProbeError.unexpectedReply
     }
     if let error = object["error"] as? String {
@@ -59,13 +61,17 @@ extension G0Transport {
       }
       throw RunError.host(code: error)
     }
+    // JSONSerialization.data(withJSONObject:) raises an Objective-C exception for
+    // fragment top-level values, so both envelopes must be objects first.
     if let expectedTarget {
-      guard let targetObject = object["executionTarget"],
+      guard let targetObject = object["executionTarget"] as? [String: Any],
             let targetData = try? JSONSerialization.data(withJSONObject: targetObject),
             let target = try? JSONDecoder().decode(ExecutionTargetBinding.self, from: targetData),
             target == expectedTarget else { throw ProbeError.unexpectedReply }
     }
-    guard let fleet = object["fleet"], !(fleet is NSNull) else { throw ProbeError.unexpectedReply }
+    // Every FleetResult in src/shared/fleet.ts is an object; arrays, scalars and
+    // null are not valid results.
+    guard let fleet = object["fleet"] as? [String: Any] else { throw ProbeError.unexpectedReply }
     return try JSONSerialization.data(withJSONObject: fleet, options: [.sortedKeys])
   }
 }
