@@ -11,6 +11,7 @@ export function keepIfEqual<T>(next: T): (current: T) => T {
 }
 
 export function intentMatches(intent: DesktopRemoteIntent, context: DesktopRemoteContext): boolean {
+  if (!intent?.context || !context) return false
   return intent.context.cwd === context.cwd && intent.context.providerId === context.providerId &&
     (intent.context.agentProfileId ?? '') === (context.agentProfileId ?? '') && (intent.context.externalSessionId ?? '') === (context.externalSessionId ?? '')
 }

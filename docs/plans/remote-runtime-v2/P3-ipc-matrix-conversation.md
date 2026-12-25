@@ -12,6 +12,7 @@
 | `conversation:findSideChatCommand` | new-op | `conversation:findSideChatCommand` | compose | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:fork` | new-op | `conversation:fork` | navigation | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:list` | new-op | `conversation:list` | navigation | — | 对话账本在 daemon 的 SQLite 里 |
+| `conversation:listArchived` | new-op | `conversation:listArchived` | navigation | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:listSideChats` | new-op | `conversation:listSideChats` | navigation | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:preview` | new-op | `conversation:preview` | compose | — | 对话账本在 daemon 的 SQLite 里 |
 | `conversation:previewAdoption` | new-op | `conversation:previewAdoption` | history | — | 对话账本在 daemon 的 SQLite 里 |

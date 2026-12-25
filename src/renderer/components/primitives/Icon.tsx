@@ -1,4 +1,4 @@
-// 48 个图标共用一套 keyline：24 网格、live area 2..22、闭合箱体 3..21 圆角 r2、圆 r9、stroke 1.5。
+// 图标共用一套 keyline：24 网格、live area 2..22、闭合箱体 3..21 圆角 r2、圆 r9、stroke 1.5。
 // icon-geometry.test.ts 校验坐标不越界、只有 square 实心、每个图标都在 24 网格上；改形状前先读那份测试。
 const PATHS = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -95,6 +95,12 @@ const PATHS = {
       <path d="M7.5 10.5V7.6a4.5 4.5 0 0 1 9 0v2.9" />
     </>
   ),
+  unlock: (
+    <>
+      <rect x="4" y="10.5" width="16" height="10.5" rx="2" />
+      <path d="M7.5 10.5V7.6a4.5 4.5 0 0 1 8.4-2.2" />
+    </>
+  ),
   square: <rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none" />,
   image: (
     <>
@@ -110,6 +116,7 @@ const PATHS = {
     </>
   ),
   arrowUp: <path d="M12 19V5m-7 7 7-7 7 7" />,
+  arrowLeft: <path d="M19 12H5m7-7-7 7 7 7" />,
   settings: (
     <>
       <path d="M3.5 7.5h8.5M17 7.5h3.5M3.5 16.5h3.5M12 16.5h8.5" />
@@ -159,6 +166,13 @@ const PATHS = {
       <path d="M15.5 4v16" />
     </>
   ),
+  sidebar: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M8.5 4v16" />
+    </>
+  ),
+  activity: <path d="M4 7h16M7.5 12h9M10.5 17h3" />,
   laptop: (
     <>
       <rect x="4" y="5.5" width="16" height="10.5" rx="1.5" />

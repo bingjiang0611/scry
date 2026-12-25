@@ -48,10 +48,10 @@ function Commits({ history }: { history: DiffCommitHistory }) {
   </div>
 }
 
-export function DiffNavigation({ history, fileCount, children }: { history?: DiffCommitHistory; fileCount?: number; children: ReactNode }) {
+export function DiffNavigation({ id: navigationId, history, fileCount, children }: { id?: string; history?: DiffCommitHistory; fileCount?: number; children: ReactNode }) {
   const id = useId()
-  if (!history) return <aside className="diff-navigation">{children}</aside>
-  return <aside className="diff-navigation">
+  if (!history) return <aside id={navigationId} className="diff-navigation">{children}</aside>
+  return <aside id={navigationId} className="diff-navigation">
     <Tabs
       className="diff-navigation-tabs"
       label={copy.navigation}

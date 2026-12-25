@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const checker = resolve('scripts/check-staged-file-size.mjs')
+const identityChecker = resolve('scripts/check-commit-identity.mjs')
+const domainPatterns = resolve('scripts/check-internal-domains.mjs')
 const installer = resolve('scripts/install-git-hooks.mjs')
 let directory: string
 let cwd: string
@@ -48,8 +50,12 @@ beforeEach(() => {
   git('config', 'commit.gpgsign', 'false')
   file('.githooks/pre-commit', readFileSync(resolve('.githooks/pre-commit'), 'utf8'))
   chmodSync(join(cwd, '.githooks/pre-commit'), 0o755)
+  file('.githooks/pre-merge-commit', readFileSync(resolve('.githooks/pre-merge-commit'), 'utf8'))
+  chmodSync(join(cwd, '.githooks/pre-merge-commit'), 0o755)
   mkdirSync(join(cwd, 'scripts'))
   copyFileSync(checker, join(cwd, 'scripts/check-staged-file-size.mjs'))
+  copyFileSync(identityChecker, join(cwd, 'scripts/check-commit-identity.mjs'))
+  copyFileSync(domainPatterns, join(cwd, 'scripts/check-internal-domains.mjs'))
 })
 
 afterEach(() => rmSync(directory, { recursive: true, force: true }))
@@ -90,7 +96,7 @@ describe('staged file budget', () => {
     for (const path of [
       'package-lock.json', 'nested/pnpm-lock.yaml', 'ios/Package.resolved',
       'experiments/remote-g0/generated/wire.mjs', 'experiments/remote-g0/generated/wire.ts',
-      'experiments/remote-g0/swift/Sources/RemoteTransport/Wire.swift', 'assets/icon.png', 'assets/icon.icns'
+      'experiments/remote-g0/swift/Sources/RemoteTransport/Wire.swift', 'assets/icon.png', 'assets/icon.icns', 'src/renderer/fonts/InterVariable.woff2'
     ]) stage(path, 'x'.repeat(20_001))
     expect(check().status).toBe(0)
     stage('generated/handwritten.ts', 'x'.repeat(20_001))

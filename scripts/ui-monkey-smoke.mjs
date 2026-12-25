@@ -21,8 +21,7 @@ try {
   await Promise.all(['home', 'userData', 'sessionData'].map((name) => mkdir(join(temp, name), { recursive: true })))
   await buildCapabilityFixtures({ root, temp, fixtures: ['monkey'], base: './' })
   const htmlPath = join(temp, 'monkey.html')
-  // Monaco/Shiki code highlighting in the production renderer uses WebAssembly.
-  await writeFile(htmlPath, `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:"><link rel="stylesheet" href="monkey.css"><div id="root"></div><script src="monkey.js"></script>`)
+  await writeFile(htmlPath, `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:"><link rel="stylesheet" href="monkey.css"><div id="root"></div><script type="module" src="monkey.js"></script>`)
   const harnessPath = join(root, 'scripts/ui-monkey-harness.cjs')
   const mainPath = join(temp, 'main.cjs')
   await writeFile(mainPath, `

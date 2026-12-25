@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error -- plain ESM script shared with the CLI audit; no type declarations.
@@ -37,6 +37,19 @@ describe('design tokens', () => {
     expect(themeShell).toContain('--text-compact-size: var(--text-xs);')
   })
 
+  it('bundles a variable UI face and does not enable alternates the system font ignored', () => {
+    expect(themeShell).toContain('--font-ui: "Inter Variable", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;')
+    expect(themeShell).toContain('url("./fonts/InterVariable.woff2")')
+    expect(themeShell).toContain('url("./fonts/InterVariable-Italic.woff2")')
+    expect(themeShell).not.toContain('ss01')
+    expect(themeShell).not.toContain('cv11')
+    expect(existsSync(join(rendererDirectory, 'fonts/InterVariable.woff2'))).toBe(true)
+    expect(existsSync(join(rendererDirectory, 'fonts/InterVariable-Italic.woff2'))).toBe(true)
+    expect(existsSync(join(rendererDirectory, 'fonts/OFL.txt'))).toBe(true)
+    const aligned = readFileSync(join(rendererDirectory, 'codex-alignment-shell.css'), 'utf8')
+    expect(aligned).toContain('font-optical-sizing: auto;')
+  })
+
   it('keeps scale definitions in a single place so a theme or skin cannot fork them', () => {
     const forks = cssFiles(rendererDirectory)
       .filter((path) => !path.endsWith('styles-theme-shell.css'))
@@ -57,6 +70,8 @@ describe('design debt audit', () => {
     `)
     expect(found.fontSize.map((item: { text: string }) => item.text)).toEqual(['font: var(--weight-semibold) 11.5px/1 var(--font-mono)'])
     expect(found.fontWeight.map((item: { text: string }) => item.text)).toEqual(['font-weight: 550'])
+    const face = auditCss('@font-face { font-weight: 100 900; } .a { font-weight: 400; }')
+    expect(face.fontWeight.map((item: { text: string }) => item.text)).toEqual(['font-weight: 400'])
     expect(found.spacing.map((item: { text: string }) => item.text)).toEqual(['padding: 6px var(--space-2)', 'margin: -3px 0 2px'])
     expect(found.color.map((item: { text: string }) => item.text)).toEqual(['color: #fff'])
     // Floating layers use the named scale; small literals only order siblings inside one component.

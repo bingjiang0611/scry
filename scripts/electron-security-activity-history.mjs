@@ -50,7 +50,7 @@ export async function exerciseActivityHistory({ evaluate, cdp, userDataDir, home
   await wait(`document.querySelector('.sb-sess[data-provider="pi"]') != null`)
   await click('.sb-new')
   await wait(`!document.body.textContent.includes('主机重启前已有的原生回复')`)
-  await click('[role="tab"][id$="-view-activity"]')
+  await click('.sb-activity-toggle')
   const row = '.sb-activity .sb-sess[data-provider="pi"]'
   await click(row)
   await wait(`document.body.textContent.includes('主机重启前已有的原生回复')`)

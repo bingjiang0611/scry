@@ -17,10 +17,9 @@ Scry 是一个 local-first 的 AI coding agent 观测与治理桌面 App。它�
 - **trace event**：归一化后的模型、工具、Hook、usage、错误或 lifecycle 观测事件。
 - **logical call**：聚合 lifecycle 事件后的单次工具/Skill/MCP/agent 调用。
 - **turn record**：带 evidence status/quality/provenance 的版本化轮次记录；后台唤醒可产生关联原轮次的续段记录，记录数不是人工回合数。
-- **scry CLI**：独立 npm 包里的工作区记录器，由用户自己安装并 `scry init`，写工作区 `.scry/`。对 App 它是外部工具：App 不读它的配置和数据，不为它设置环境变量，也不在 diff 里特殊对待 `.scry/`（W23-C）。
+- **scry CLI**：已拆出至独立仓库并作为外部 npm 包分发的记录器（W24 S5 / #267），由用户自行安装并 `scry init`，写工作区 `.scry/`。对 App 它是外部工具：App 不读它的配置和数据，不为它设置环境变量，也不在 diff 里特殊对待 `.scry/`（W23-C）。
 - **trace archive**：Scry App 为历史 UI 保存的轮次/事件档案，是 App 唯一的轮次存档。
 - **SQLite ledger**：面向分析、用量、账单和聚合的本机数据库；可以降级，不是 Provider transcript。
-- **commit hook bundle**：经自动授权与指纹校验后冻结到 userData、用于轮次记录提交通知的 workspace hook 副本；不是 Git hook，也不是用户手动批准。
 - **permission mode**：default、auto-review（仅支持的 Provider）或 full access；不是统一 sandbox 等级。
 
 ### 边界场景核对
@@ -29,9 +28,9 @@ Scry 是一个 local-first 的 AI coding agent 观测与治理桌面 App。它�
 | --- | --- | --- |
 | 切换 Provider 后仍在同一 Scry 对话中交流 | Scry 会话持续存在，不代表沿用同一个原生会话；可见历史不等于已投递上下文 | `src/shared/conversation.ts` |
 | 从可见历史创建侧边会话，随后来源继续收到消息 | 新会话保留创建时点的消息副本，不是来源的实时镜像或原生分叉 | `src/shared/conversation.ts` |
-| 主 Agent 停顿后被后台结果唤醒，或宿主发起审批轮次 | 续段记录与角色须分别解释，不能累加为人工回合 | `src/core/turn-recorder/recorder-hook-segment.ts`、`src/core/turn-recorder/turn-role.test.ts` |
+| 主 Agent 停顿后被后台结果唤醒，或宿主发起审批轮次 | 续段记录与角色须分别解释，不能累加为人工回合 | `src/shared/turn-record-contracts.ts`、`src/shared/turn-record-validate.ts`、`src/shared/turn-record.test.ts` |
 | 仅有部分请求的精确 Credits | 精确性不代表覆盖完整；可同时为 `exact` 与 `partial`，不能补零或混入美元 | `src/shared/credit-usage.ts` |
-| 已选择 full access，但仓库配置发生变化 | 仍需执行信任与指纹重验；自动授权不等于手动批准 | `src/main/mcp-execution-trust.ts`、`src/main/commit-hook-trust.ts` |
+| 已选择 full access，但仓库配置发生变化 | 仍需执行信任与指纹重验；自动授权不等于手动批准 | `src/main/mcp-execution-trust.ts`、`src/main/codex-hook-trust.ts`、`src/main/opencode-plugin-trust.ts` |
 | Provider 已结束，但本地归档仍在收尾 | Provider 结束不等于 Scry 本地收尾完成 | `src/main/run-registry.ts` |
 
 这些是文档与代码合同核对，不代表当前版本的端到端运行验收。
@@ -97,15 +96,12 @@ React renderer
 - `src/host-runtime/orchestration/`：编排的 decide、事件日志、投影、迁移、恢复与会话消息授权。
 - `src/main/conversation-*.ts`、`src/main/{artifact-store,artifact-preview,open-artifacts-runtime}.ts`：受管会话的发送、宿主队列/原生 steer、交接预算、历史来源、侧边会话与 Artifacts 持久化/预览。投递状态的判定只在 `conversation-delivery-verdict.ts` 一处：正常发送、daemon 终态回写与启动恢复共用，缺归档的已接受轮次在交接说明中标注内容缺失（[ADR 014](../adr/014-conversation-ownership-and-side-chat.md)）。交接按已接受的 steer 切开助手文字；每条 steer 作为独立用户条目参与增量覆盖，省略的正文可用 `scry_thread_read` 分页读回。
 - `src/main/{renderer-security,workspace-authorization}.ts`：renderer 与 workspace 文件信任边界。
-- `src/main/{mcp-execution-trust,commit-hook-trust,codex-hook-trust,opencode-plugin-trust}.ts`：仓库控制执行的指纹授权。
+- `src/main/{mcp-execution-trust,codex-hook-trust,opencode-plugin-trust}.ts`：仓库控制执行的指纹授权。
 - `src/main/{db,db-migrations,db-outbox,span-ledger,billing-ledger}.ts`：SQLite、分析与账单。
 - `src/main/{transcript-archive,trace-turn-progress,session-history}.ts`：证据归档、恢复和合并。
-- `src/shared/turn-capture/`：App 自己的回合采集代码（聚合、git diff、正文存档、工具正文）。最初从记录器复制而来，W23-C 起独立演进，出处见 [出处清单](../plans/remote-runtime-v2/recorder-split-provenance.md)。
-- `src/core/turn-recorder/`：Electron-free recorder state machine、store、daemon、aggregate、export、health。
-- `src/cli/`：独立 CLI、workspace init、integration、update、MCP guard。
+- `src/shared/turn-capture/`：App 自己的回合采集代码（聚合、git diff、正文存档、工具正文）。最初从记录器复制而来，W23-C 起独立演进，出处见 [出处清单](../plans/remote-runtime-v2/recorder-split-provenance.md)。独立记录器 CLI 已在 W24 S5（#267）迁出本仓。
 - `src/preload/index.ts`：Renderer 唯一 privileged API。
 - `src/renderer/components/`、`hooks/`：聊天、会话、分析、诊断、MCP trust、workspace、terminal 等 UI。
-- `packages/turn-recorder-cli/`：独立 npm 包、README 与 Pi integration。
-- `scripts/`：package allowlist、Electron security smoke、release policy、atomic installer、CLI tarball smoke。
-- `src/shared/turn-record.ts`、`src/core/turn-recorder/`、`packages/turn-recorder-cli/README.md`：turn record 与 evidence 语义权威实现。
+- `scripts/`：package allowlist、Electron security smoke、release policy、atomic installer 与规则守卫。
+- `src/shared/turn-record.ts`、`src/shared/turn-record-contracts.ts`、`src/shared/turn-record-validate.ts`：App 侧 turn record 与 evidence 语义权威实现。
 

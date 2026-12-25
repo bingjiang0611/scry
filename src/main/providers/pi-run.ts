@@ -341,6 +341,7 @@ export async function runPiAgent(
       ...fields
     }))
   }
+  rpc.beginForegroundTurn()
   try {
     const result = await runPiAgentSuccess({
       profile,
@@ -401,6 +402,7 @@ export async function runPiAgent(
         : '检查该轮 Pi Provider 结果、launcher 与 stderr 后重试'
     })
   } finally {
+    rpc.endForegroundTurn()
     // Finish the observed Credit snapshot before main persists this run, including stop/failure.
     // No per-message full transcript reads and no additional RPC entry snapshots.
     if (state.persistedSessionId && state.providerTurnId && [...usage.byModel.values()].some((row) => row.upstreamProvider === 'qoder')) {

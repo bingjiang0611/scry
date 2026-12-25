@@ -11,6 +11,8 @@ import {
   type SDKUserMessage
 } from '@qoder-ai/qoder-agent-sdk'
 import { qoderDaemonStartError, startQoderDaemon } from './qoder-daemon'
+import { probeQoderAuthAccess, qoderAuthAccessError, qoderAuthAccessHint } from './qoder-auth-access'
+import { AgentRuntimeError } from '../run-outcome'
 import type { NormalizeCtx } from '../normalize-core'
 import { QoderCreditCollector } from '../../shared/credit-usage'
 import { QoderBackgroundMonitor } from './qoder-background-work'
@@ -136,6 +138,15 @@ export function runQoder(request: ProviderRunRequest, deps: QoderRunDependencies
     if (stopped) {
       return { externalSessionId: request.resume, providerTurnId: undefined, forkTurnId: undefined,
         stopped: true, status: 'interrupted', mcp: undefined }
+    }
+    const authAccess = probeQoderAuthAccess({ homeDir: deps.homeDir, cwd: request.cwd })
+    if (authAccess.status === 'denied') {
+      throw new AgentRuntimeError(qoderAuthAccessError(authAccess), {
+        provider: 'qoder_cli',
+        stage: 'runtime',
+        cwd: request.cwd,
+        nextAction: qoderAuthAccessHint(authAccess)
+      })
     }
     const forkBaseline = new Set<string>()
     if (request.resume) {

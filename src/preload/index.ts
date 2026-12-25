@@ -9,12 +9,14 @@ import { sessionMessagingApi } from './session-messaging'
 import { terminalApi } from './terminal'
 import { workspaceSelectionApi } from './workspace-selection'
 import type { ArtifactBounds, ArtifactCapture, ArtifactRef, ArtifactSize, ArtifactVersion, EditorArtifact, EditorKind } from '../shared/artifacts'
+import type { QoderAuthAccessSnapshot } from '../shared/qoder-auth-access'
 import type { GitDiffScope, WorkspaceDiffSnapshotResult } from '../shared/workspace-diff'
 import type { DiffCommitPage, DiffCommitPageRequest, DiffCommitSnapshot, DiffCommitSnapshotRequest } from '../shared/diff-history'
 import type { SourceControlApi } from '../shared/source-control'
+import type { DingTalkApi } from '../shared/dingtalk'
 import { createSourceControlBridge } from './source-control-bridge'
 import type { ConversationSummary } from '../shared/conversation-api'
-import type { BackgroundTaskInspectResult, BackgroundTaskStopResult } from '../shared/background-work'
+import type { BackgroundTaskInspectResult, BackgroundTaskStopResult, BackgroundWork } from '../shared/background-work'
 import type { SessionAttentionSnapshot } from '../shared/session-attention'
 import type { HostQueueAnswer, HostQueueRequest } from '../shared/host-queue'
 import type { RecorderContentPage, RecorderContentPageRequest } from '../shared/tool-content'
@@ -55,6 +57,7 @@ import type {
   ProviderCommand,
   ProviderContext,
   ProviderDescriptor,
+  ProviderId,
   SessionProviderId,
   SkillMeta
 } from '../shared/provider'
@@ -129,6 +132,21 @@ export type { TraceBacklogState, TraceBatchReceipt }
 
 const sourceControl: SourceControlApi = createSourceControlBridge(ipcRenderer)
 
+const dingtalk: DingTalkApi = {
+  status: () => ipcRenderer.invoke('dingtalk:status'),
+  setAgentRead: (enabled) => ipcRenderer.invoke('dingtalk:setAgentRead', enabled),
+  conversations: (input) => ipcRenderer.invoke('dingtalk:conversations', input ?? {}),
+  recentConversations: (input) => ipcRenderer.invoke('dingtalk:recentConversations', input ?? {}),
+  unreadConversations: (input) => ipcRenderer.invoke('dingtalk:unreadConversations', input ?? {}),
+  mentions: (input) => ipcRenderer.invoke('dingtalk:mentions', input ?? {}),
+  searchConversations: (input) => ipcRenderer.invoke('dingtalk:searchConversations', input),
+  searchMessages: (input) => ipcRenderer.invoke('dingtalk:searchMessages', input),
+  messages: (input) => ipcRenderer.invoke('dingtalk:messages', input),
+  image: (input) => ipcRenderer.invoke('dingtalk:image', input),
+  downloadAttachment: (input) => ipcRenderer.invoke('dingtalk:downloadAttachment', input),
+  quote: (input) => ipcRenderer.invoke('dingtalk:quote', input)
+}
+
 const api = {
   rendererReady: (): void => ipcRenderer.send('app:rendererReady'),
   setTheme: (theme: 'dark' | 'light'): Promise<true> => ipcRenderer.invoke('app:setTheme', theme),
@@ -147,6 +165,7 @@ const api = {
   chooseFolder: (): Promise<string | null> => ipcRenderer.invoke('agent:chooseFolder'),
   clipboardImage: (): Promise<AgentInputAttachment | null> => ipcRenderer.invoke('agent:clipboardImage'),
   sourceControl,
+  dingtalk,
   workspaceSelection: workspaceSelectionApi,
   conversations: conversationsApi,
   workspaceList: (request: WorkspaceListRequest): Promise<WorkspaceListResult> => ipcRenderer.invoke('workspace:list', request),
@@ -227,7 +246,9 @@ const api = {
   stats: (): Promise<DbStats> => ipcRenderer.invoke('agent:stats'),
   usageAnalytics: (rangeDays: UsageAnalyticsRangeDays): Promise<UsageAnalytics> =>
     ipcRenderer.invoke('agent:usageAnalytics', rangeDays),
-  agentQuotas: (): Promise<AgentQuota[]> => ipcRenderer.invoke('agent:quotas'),
+  agentQuotas: (providerId?: ProviderId): Promise<AgentQuota[]> => providerId === undefined
+    ? ipcRenderer.invoke('agent:quotas')
+    : ipcRenderer.invoke('agent:quotas', providerId),
   usageCredits: (rangeDays: UsageAnalyticsRangeDays): Promise<UsageAnalytics> =>
     ipcRenderer.invoke('agent:usageCredits', rangeDays),
   llmPerformanceHistory: (): Promise<LlmPerformanceHistory> =>
@@ -266,6 +287,7 @@ const api = {
   viewSessions: (request: { viewId: string; main: boolean; sessionKeys: string[] }): Promise<boolean> => ipcRenderer.invoke('agent:viewSessions', request),
   focusedRunSnapshot: (): Promise<ActiveRun | null> => ipcRenderer.invoke('agent:focusedRunSnapshot'),
   activeRuns: (): Promise<ActiveRun[]> => ipcRenderer.invoke('agent:activeRuns'),
+  activeBackgroundWork: (): Promise<Array<{ runId: string; work: BackgroundWork }>> => ipcRenderer.invoke('agent:activeBackgroundWork'),
   focusRun: (runId: string | null): Promise<boolean> => ipcRenderer.invoke('agent:focusRun', runId),
   adoptActiveRun: (runId: string): Promise<ActiveRun | null> => ipcRenderer.invoke('agent:adoptActiveRun', runId),
   answerQuestion: (response: AgentQuestionResponse): Promise<boolean> => ipcRenderer.invoke('agent:answerQuestion', response),
@@ -283,15 +305,17 @@ const api = {
   artifactAdd: (id: string, path?: string): Promise<ArtifactVersion | null> => ipcRenderer.invoke('artifact:add', id, path),
   artifactRead: (ref: ArtifactRef): Promise<string> => ipcRenderer.invoke('artifact:read', ref),
   artifactCapture: (ref: ArtifactRef, size: ArtifactSize): Promise<ArtifactCapture> => ipcRenderer.invoke('artifact:capture', ref, size),
-  artifactShow: (ref: ArtifactRef, token: string, bounds: ArtifactBounds): Promise<void> =>
-    ipcRenderer.invoke('artifact:show', ref, token, bounds),
+  artifactShow: (ref: ArtifactRef, token: string, bounds: ArtifactBounds, size?: ArtifactSize): Promise<void> =>
+    ipcRenderer.invoke('artifact:show', ref, token, bounds, size),
   artifactMove: (token: string, bounds: ArtifactBounds): Promise<void> => ipcRenderer.invoke('artifact:move', token, bounds),
   artifactHide: (token: string, temporary?: boolean): Promise<void> => ipcRenderer.invoke('artifact:hide', token, temporary),
   ...remoteApi,
   ...runTracesApi,
   ...backgroundServiceApi,
   ...machinesApi,
-  ...sessionMessagingApi
+  ...sessionMessagingApi,
+  qoderAuthAccess: (): Promise<QoderAuthAccessSnapshot> => ipcRenderer.invoke('app:qoderAuthAccess'),
+  openFilesAndFoldersSettings: (): Promise<boolean> => ipcRenderer.invoke('app:openFilesAndFoldersSettings')
 }
 
 contextBridge.exposeInMainWorld('scry', api)

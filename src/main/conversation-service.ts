@@ -75,6 +75,11 @@ export class ConversationService {
     return (await this.listCatalog(cwd)).conversations
   }
 
+  async listArchived(): Promise<ConversationSummary[]> {
+    return this.catalogProjection(await this.deps.store.list()).conversations
+      .filter((conversation) => conversation.archivedAt !== undefined && !conversation.sideChat && !conversation.deletion)
+  }
+
   async nativeSessionAliases(cwd: string): Promise<Set<string>> {
     return (await this.listCatalog(cwd)).ownedNativeAliases
   }
@@ -128,7 +133,8 @@ export class ConversationService {
     return readConversationPage(this.deps, this.active, id, beforeOrdinal)
   }
 
-  async update(id: string, expectedRevision: number, input: unknown): Promise<ConversationSummary> {
+  async update(id: string, expectedRevision: number, input: unknown,
+    options?: { stoppingRunIds?: ReadonlySet<string> }): Promise<ConversationSummary> {
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('对话 revision 无效')
     const value = requestObject(input, ['kind', 'title', 'pinned', 'archived'])
     let change: Parameters<ConversationStore['updateMetadata']>[2]
@@ -143,7 +149,7 @@ export class ConversationService {
       requestObject(value, ['kind', 'archived'])
       change = { kind: 'archive', archived: value.archived }
     } else throw new Error('对话管理操作无效')
-    return conversationSummary(await this.deps.store.updateMetadata(id, expectedRevision, change), this.active)
+    return conversationSummary(await this.deps.store.updateMetadata(id, expectedRevision, change, options), this.active)
   }
 
   async readItem(id: string, input: unknown): Promise<string> {

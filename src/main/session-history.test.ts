@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { TraceEvent } from '../shared/trace'
 import { readTraceArchiveAsync, readTraceArchivePageAsync, upsertTraceArchiveTurn, type TraceArchive } from './transcript-archive'
 import {
   readCompleteArchiveForNativeReconciliation,
@@ -131,6 +132,23 @@ describe('session history terminal convergence', () => {
 })
 
 describe('session history merge', () => {
+  it('matches hooks within 2 ms by distance then archive order, claiming each response once', () => {
+    const hook = (id: string, ms: number, text?: string): TraceEvent => ({
+      id, runId: 'run', ts: Number.isFinite(ms) ? new Date(ms).toISOString() : 'unknown',
+      kind: 'hook', stage: 'hook_response', hookName: 'PostToolUse:Bash', hookId: id, text
+    })
+    const userText = 'check'
+    const items = [hook('later', 12), hook('earlier', 8), hook('nearest', 11), hook('outside', 13), hook('invalid', NaN)]
+    const transcript = ['one', 'two', 'three', 'four'].map((text) => hook(`transcript-${text}`, 10, text))
+    const [turn] = mergeSessionTurns([{ userText, items: transcript }], {
+      version: 2, cwd: '/repo', sessionId: 'sess', turns: [{ runId: 'run', userText, items, done: true, ts: 1 }]
+    })
+    expect(turn.items.map(({ id, text }) => [id, text])).toEqual([
+      ['earlier', 'three'], ['transcript-four', 'four'], ['nearest', 'one'], ['later', 'two'],
+      ['outside', undefined], ['invalid', undefined]
+    ])
+  })
+
   it('bounds legacy oversized tool history without mutating the source archive', () => {
     const output = `${'0123456789abcdef'.repeat(700_000)}LEGACY_TAIL`
     const archive: TraceArchive = {

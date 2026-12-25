@@ -34,7 +34,7 @@ import { invokeChannels } from './preload-channels.fixture'
 const desktopChannels = {
   list: 'desktopRemote:list', pair: 'desktopRemote:pair', finishPairing: 'desktopRemote:finishPairing',
   updateSsh: 'desktopRemote:updateSsh', connect: 'desktopRemote:connect', disconnect: 'desktopRemote:disconnect', forget: 'desktopRemote:forget',
-  catalog: 'desktopRemote:catalog', setViewedSession: 'desktopRemote:setViewedSession', providerControls: 'desktopRemote:providerControls', commands: 'desktopRemote:commands', workspaceChoices: 'desktopRemote:workspaceChoices', validateWorkspaceBranch: 'desktopRemote:validateWorkspaceBranch', sessionAction: 'desktopRemote:sessionAction', directories: 'desktopRemote:directories', selectDirectory: 'desktopRemote:selectDirectory', history: 'desktopRemote:history', trace: 'desktopRemote:trace', traceDelta: 'desktopRemote:traceDelta',
+  catalog: 'desktopRemote:catalog', setViewedSession: 'desktopRemote:setViewedSession', providerControls: 'desktopRemote:providerControls', commands: 'desktopRemote:commands', workspaceChoices: 'desktopRemote:workspaceChoices', validateWorkspaceBranch: 'desktopRemote:validateWorkspaceBranch', projectAction: 'desktopRemote:projectAction', sessionAction: 'desktopRemote:sessionAction', directories: 'desktopRemote:directories', selectDirectory: 'desktopRemote:selectDirectory', history: 'desktopRemote:history', trace: 'desktopRemote:trace', traceDelta: 'desktopRemote:traceDelta',
   forkSession: 'desktopRemote:forkSession', deleteSession: 'desktopRemote:deleteSession',
   intents: 'desktopRemote:intents', submit: 'desktopRemote:submit', intentStatus: 'desktopRemote:intentStatus', resolveIntent: 'desktopRemote:resolveIntent',
   runStatus: 'desktopRemote:runStatus', liveRun: 'desktopRemote:liveRun', queue: 'desktopRemote:queue', stop: 'desktopRemote:stop', answer: 'desktopRemote:answer',
@@ -82,6 +82,7 @@ describe('preload IPC boundary', () => {
       'rendererReady',
       'desktopRemote',
       'sourceControl',
+      'dingtalk',
       'workspaceSelection',
       'conversations',
       'runTraces',
@@ -109,6 +110,33 @@ describe('preload IPC boundary', () => {
       const request = { fixture: method }
       await namespace[method](request)
       expect(electron.invoke).toHaveBeenCalledExactlyOnceWith(`sourceControl:${method}`, request)
+    }
+  })
+
+  it('exposes only fixed DingTalk business operations on main', async () => {
+    expect(Object.keys(api.dingtalk).sort()).toEqual([
+      'conversations', 'downloadAttachment', 'image', 'mentions', 'messages', 'quote',
+      'recentConversations', 'searchConversations', 'searchMessages', 'setAgentRead', 'status', 'unreadConversations'
+    ])
+    const channels: Record<string, string> = {
+      status: 'dingtalk:status',
+      setAgentRead: 'dingtalk:setAgentRead',
+      conversations: 'dingtalk:conversations',
+      recentConversations: 'dingtalk:recentConversations',
+      unreadConversations: 'dingtalk:unreadConversations',
+      mentions: 'dingtalk:mentions',
+      searchConversations: 'dingtalk:searchConversations',
+      searchMessages: 'dingtalk:searchMessages',
+      messages: 'dingtalk:messages',
+      image: 'dingtalk:image',
+      downloadAttachment: 'dingtalk:downloadAttachment',
+      quote: 'dingtalk:quote'
+    }
+    const namespace = api.dingtalk as unknown as Record<string, (input?: unknown) => Promise<unknown>>
+    for (const [method, channel] of Object.entries(channels)) {
+      electron.invoke.mockClear()
+      await (method === 'status' ? namespace[method]() : namespace[method](method === 'setAgentRead' ? true : { fixture: method }))
+      expect(electron.invoke, method).toHaveBeenCalledWith(channel, ...(method === 'status' ? [] : [method === 'setAgentRead' ? true : { fixture: method }]))
     }
   })
 

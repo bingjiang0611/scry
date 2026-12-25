@@ -208,10 +208,11 @@ interface TraceArchiveTurnRead {
   providerId: ProviderId
   runId: string
   providerTurnId?: string
-  maxBytes: number
+  /** Optional caller budget; conversation history reads are intentionally unbounded. */
+  maxBytes?: number
 }
 
-/** Exact, bounded history read. A corrupt canonical turn never falls back to an older copy. */
+/** Exact history read. A corrupt canonical turn never falls back to an older copy. */
 export async function readTraceArchiveTurnForHistory(args: TraceArchiveTurnRead): Promise<{ turn: TraceArchiveTurn; bytesRead: number }> {
   const result = await findHistoryArchiveTurn(args)
   if (!result) throw new Error('交接源归档不存在')
@@ -261,7 +262,8 @@ async function readHistoryArchiveTurnFile(path: string, args: TraceArchiveTurnRe
   }
   try {
     const info = await handle.stat()
-    if (!info.isFile() || info.size > args.maxBytes) throw new Error('交接源归档超出读取预算或不是普通文件')
+    if (!info.isFile()) throw new Error('交接源归档不是普通文件')
+    if (args.maxBytes !== undefined && info.size > args.maxBytes) throw new Error('交接源归档超出读取预算')
     // Published archives are atomically replaced. Bound allocation even if a file is edited in place.
     const buffer = Buffer.alloc(info.size + 1)
     let length = 0

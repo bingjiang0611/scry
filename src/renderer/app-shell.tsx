@@ -1,4 +1,6 @@
 import { conversationProject } from '@shared/unbound-chat'
+import type { DingTalkQuote } from '@shared/dingtalk'
+import { isSupportedImageMimeType } from '@shared/runtime'
 import { useSessionCollaboration } from './hooks/useSessionCollaboration'
 import type { AppShellProps } from './app-shell-types'
 import { EmptyState } from './components/primitives/EmptyState'
@@ -11,6 +13,8 @@ import { PaneSplitter } from './components/PaneSplitter'
 import { SessionChatView } from './components/ChatView'
 import { MetaPromptsView } from './components/MetaPromptsView'
 import { ViewChrome } from './components/ViewChrome'
+import { QuotaView } from './components/QuotaView'
+import { AuxViewTopbar } from './components/AuxViewTopbar'
 import { OverviewPanel } from './components/OverviewPanel'
 import { AppShellModals } from './components/AppShellModals'
 import { BackgroundServiceNoticeStrip } from './components/BackgroundServiceNoticeStrip'
@@ -24,25 +28,25 @@ import { SideChatSurface } from './components/SideChatSurface'
 import { useArtifacts } from './hooks/useArtifacts'
 import { useEventCallback } from './hooks/useEventCallback'
 import { ARTIFACT_COPY } from './constants/artifact-copy'
-import { updateComposerDraft } from './composer-drafts'
+import { clipboardAttachmentToDraft, updateComposerDraft } from './composer-drafts'
 import { focusComposerUnlessFocusMoved } from './composer-focus'
 import { useRightWorkbench } from './hooks/useRightWorkbench'
 import { terminalTurnCount } from './side-chat-scope'
 import { useLegacyDiffPreviewDemand } from './hooks/useLegacyDiffPreviewDemand'
 import { useConversationAttention } from './hooks/useConversationAttention'
 import { SIDE_CHAT_COPY } from './constants/side-chat-copy'
-import { QUOTA_COPY } from './constants/quota-copy'
 import { SourceControlPanel } from './components/SourceControlPanel'
 import { AgentsSurface } from './components/AgentsSurface'
+import { DingTalkSurface } from './components/DingTalkSurface'
 import { PinnedSummaryHost } from './components/PinnedSummary'
 import { useBackgroundNoticeOpening } from './hooks/useBackgroundNoticeOpening'
 import { useRevealTurnInChat } from './hooks/useRevealTurnInChat'
+import { animatePaneChange } from './pane-motion'
 import { EmptySessionOverview } from './app-model'
 import packageJson from '../../package.json'
 
 const ArtifactsSurface = lazy(() => import('./components/ArtifactsSurface').then(module => ({ default: module.ArtifactsSurface })))
 const AnalyticsView = lazy(() => import('./components/AnalyticsView').then((module) => ({ default: module.AnalyticsView })))
-const QuotaView = lazy(() => import('./components/QuotaView').then((module) => ({ default: module.QuotaView })))
 const TerminalSurface = lazy(() => import('./components/TerminalSurface').then((module) => ({ default: module.TerminalSurface })))
 
 export function AppShell(props: AppShellProps) {
@@ -53,7 +57,7 @@ export function AppShell(props: AppShellProps) {
     setConversationProjection, pickConversation, desktopConnections, remoteTarget, remoteQueueStore,
     setRemoteDraft, scrollRef, taRef, renderLocationPicker, remoteSurfaces,
     remoteSurfaceTarget, setRemoteSurfaceTarget, remoteSurface, remotePanelVisible, remoteAdoptedSession,
-    adoptRemoteSession, dispatchRemoteSurface, returnFromMetaPrompts, insertMetaPrompt,
+    adoptRemoteSession, dispatchRemoteSurface, returnToMainView, insertMetaPrompt,
     metaPromptTarget, integrations, session, displayedTurns, displayedBusy, selectedProviderSessionId,
     panelRuntimeProvider, showSessionOverview, panelVisible, currentSurface, rightSurface, rightSurfaces,
     handleRightSurfaceAction, openTurnInChat, diffInspector, openWorkspaceDiff, workspaceRefreshKey,
@@ -66,6 +70,9 @@ export function AppShell(props: AppShellProps) {
   } = props
   const retryProjects = useEventCallback(() => { void loadProjects() })
   const chooseFolder = useEventCallback(() => { void workspace.chooseFolder() })
+  const toggleSidebar = useEventCallback(() => {
+    animatePaneChange(() => { sidebarPane.collapsed ? sidebarPane.restore() : sidebarPane.collapse() })
+  })
   // Measured narrow layout and the side-chat tabs of this session. No child transcript
   // is read and no per-child IPC is issued here.
   const workbench = useRightWorkbench({
@@ -116,6 +123,34 @@ export function AppShell(props: AppShellProps) {
     if (!primaryPaneVisible) handleRightSurfaceAction({ type: 'hide' })
     focusComposerUnlessFocusMoved(taRef, document.activeElement)
   }
+  const referenceDingTalkQuote = (quote: DingTalkQuote): void => {
+    const unsupportedImages: string[] = []
+    const attachments = quote.images.flatMap((image) => {
+      if (!isSupportedImageMimeType(image.mimeType)) {
+        unsupportedImages.push(image.name)
+        return []
+      }
+      return [clipboardAttachmentToDraft({
+        kind: 'image',
+        name: image.name,
+        mimeType: image.mimeType,
+        dataBase64: image.dataBase64,
+        size: image.size,
+        ...(image.width !== undefined ? { width: image.width } : {}),
+        ...(image.height !== undefined ? { height: image.height } : {})
+      })]
+    })
+    const quoteText = unsupportedImages.length > 0
+      ? `${quote.text}\n未引用图片：${unsupportedImages.join('、')}（当前输入框不支持该图片格式）`
+      : quote.text
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey, draft => ({
+      ...draft,
+      input: draft.input ? `${draft.input}\n${quoteText}` : quoteText,
+      attachments: attachments.length > 0 ? [...draft.attachments, ...attachments] : draft.attachments
+    })).drafts)
+    if (!primaryPaneVisible) handleRightSurfaceAction({ type: 'hide' })
+    focusComposerUnlessFocusMoved(taRef, document.activeElement)
+  }
   const revealTurnInChat = useRevealTurnInChat({ primaryPaneVisible, handleRightSurfaceAction, openTurnInChat, scrollRef })
   // These surfaces share the primary run projection even when its transcript is hidden.
   const evidenceSurfaceVisible = panelVisible && !rightSurface.activeSideChatId
@@ -141,17 +176,20 @@ export function AppShell(props: AppShellProps) {
         backgroundNotices={backgroundNotices.notices} onOpenBackgroundNotice={backgroundNotices.open} onDismissBackgroundNotice={backgroundNotices.dismiss}
         backgroundWorkByRun={backgroundWorkByRun} archiveUndo={archiveUndo} sessionSaves={sessionSaves}
         catalogHealth={catalogHealth} catalogHealthError={catalogHealthError} projectsError={projectsError} projectsLoading={!workspace.hydrated}
-        onRetryProjects={retryProjects} onChooseFolder={chooseFolder} />
+        onRetryProjects={retryProjects} onChooseFolder={chooseFolder} onToggleSidebar={toggleSidebar} />
       <PaneSplitter className="sidebar-resizer" label="调整左侧栏宽度" controls="sidebar-pane" min={sidebarMin} max={sidebarMax}
         value={sidebarPane.width} collapsed={sidebarPane.collapsed} active={sidebarPane.resizing} onPointerDown={sidebarPane.startResize} onKeyDown={sidebarPane.onKeyDown} />
       <div className="main-area has-main-content" id="main-pane" aria-hidden={shellPanelMaximized || undefined} {...(shellPanelMaximized ? { inert: '' } : {})}>
         <>
-          {view !== 'chat' && view !== 'conversation' && view !== 'remote' && view !== 'quota' && <div className="aux-view-topbar" aria-hidden="true" />}
+          {view !== 'chat' && view !== 'conversation' && view !== 'remote' && (
+            <AuxViewTopbar sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar}
+              {...(view === 'meta-prompts' ? {} : { onBack: returnToMainView })} />
+          )}
           {(view === 'chat' || view === 'conversation') && <BackgroundServiceNoticeStrip onOpenSettings={() => setSettingsTab('service')} />}
           {view === 'conversation' ? <>
             {conversationError && <p role="alert">{conversationError}</p>}
             {logicalConversation ? <>
-              <ViewChrome collaboration={collaboration} cwd={conversationProject(logicalConversation.cwd)} artifacts={{ count: artifacts.count, open: openArtifacts }} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} />
+              <ViewChrome collaboration={collaboration} cwd={conversationProject(logicalConversation.cwd)} artifacts={{ count: artifacts.count, open: openArtifacts }} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onTogglePanel={toggleOverviewPanel} onQuota={sidebarActions.onQuota} />
               <div className="main-content main-content--single">
                 {/* The sidebar never lists a side chat; a child handed here by another host action still keeps its own controls and snapshot reader. */}                {logicalConversation.sideChat
                   ? <SideChatSurface liveVisible={mainLiveVisible} key={logicalConversation.id} variant="main" conversation={logicalConversation} draftStore={draftStore}
@@ -168,15 +206,14 @@ export function AppShell(props: AppShellProps) {
                 onSessionAdopted={(...args) => adoptRemoteSession(remoteTarget, ...args)} showPanel={remotePanelVisible} onTogglePanel={() => dispatchRemoteSurface(remotePanelVisible ? { type: 'hide' } : { type: 'show' })}
                 surface={{ target: remoteSurfaceTarget, primaryVisible: primaryPaneVisible, state: remoteSurface, scopeId: remoteSurfaces.current.id, retainTerminal: remoteSurfaces.current.terminalMounted, onDirtyChange: setRemoteWorkspaceDirty, onAction: dispatchRemoteSurface }} />
             </div>
-            {view === 'meta-prompts' && <div className="main-content main-content--single"><MetaPromptsView onBack={returnFromMetaPrompts} onInsert={insertMetaPrompt} /></div>}
+            {view === 'meta-prompts' && <div className="main-content main-content--single"><MetaPromptsView onBack={returnToMainView} onInsert={insertMetaPrompt} /></div>}
           </> : view === 'analytics' ? <div className="main-content main-content--single"><Suspense fallback={<div className="lazy-panel-loading">正在加载分析视图…</div>}>
             <AnalyticsView analytics={integrations.analytics ?? undefined} rangeDays={integrations.analyticsRange} loading={integrations.analyticsLoading} creditsPending={integrations.analyticsCreditsLoading} error={integrations.analyticsError} onRangeChange={integrations.setAnalyticsRange} onRefresh={() => integrations.loadAnalytics()} />
-          </Suspense></div> : view === 'quota' ? <Suspense fallback={<div className="lazy-panel-loading">{QUOTA_COPY.loading}</div>}>
-            <QuotaView />
-          </Suspense> : view === 'machines' ? <div className="main-content main-content--single">
+          </Suspense></div> : view === 'quota' ? <div className="main-content main-content--single"><QuotaView /></div>
+          : view === 'machines' ? <div className="main-content main-content--single">
             <MachinesView onNewSession={(connectionId, machinesCwd) => openRemoteLocation(connectionId, machinesCwd)} />
-          </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnFromMetaPrompts} onInsert={insertMetaPrompt} /></div> : <>
-            <ViewChrome collaboration={collaboration} cwd={cwd} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle}
+          </div> : view === 'meta-prompts' ? <div className="main-content main-content--single"><MetaPromptsView onBack={returnToMainView} onInsert={insertMetaPrompt} /></div> : <>
+            <ViewChrome collaboration={collaboration} cwd={cwd} sidebarCollapsed={sidebarPane.collapsed} onToggleSidebar={toggleSidebar} showSummary={summaryVisible} showPanel={panelVisible} onToggleSummary={summary.toggle} onQuota={sidebarActions.onQuota}
               onTogglePanel={chatProps.showSendBlockedReason ? undefined : toggleOverviewPanel} />
             <div className="main-content"><SessionChatView {...chatProps} /></div>
           </>}
@@ -234,7 +271,8 @@ export function AppShell(props: AppShellProps) {
                       history={view === 'chat' && chatProps.onLoadOlderTurns ? { hasOlder: chatProps.historyWindow?.hasOlder ?? false,
                         loading: chatProps.historyOlderLoading ?? false, load: chatProps.onLoadOlderTurns } : undefined} />,
                     terminal: <Suspense fallback={<DelayedSkeletonRows loading rows={4} label={TERMINAL_EMPTY_COPY.restoring} />}><TerminalSurface cwd={surface.cwd} scopeId={surface.id} active={current && panelVisible && surface.state.activeId === 'terminal'} /></Suspense>,
-                    agents: current ? <AgentsSurface collaboration={collaboration} turns={displayedTurns} busy={displayedBusy} /> : null
+                    agents: current ? <AgentsSurface collaboration={collaboration} turns={displayedTurns} busy={displayedBusy} /> : null,
+                    dingtalk: current ? <DingTalkSurface onQuote={referenceDingTalkQuote} /> : null
                   }}
                 />
               </div>

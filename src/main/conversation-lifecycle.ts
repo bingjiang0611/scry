@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { normalizeSessionTitle, SESSION_TITLE_MAX_LENGTH } from '../shared/session-title'
-import { conversationCoverage, planConversationContinuation, projectedTurns, type Conversation, type ConversationArchiveRef,
+import { conversationCoverage, isUncertainTurn, planConversationContinuation, projectedTurns, type Conversation, type ConversationArchiveRef,
   type ConversationBinding, type ConversationDeletionResult, type ConversationItemRef, type ConversationTarget,
   type ConversationTurn, type SideChatOrigin } from '../shared/conversation'
 import { conversationIdPattern, nativeOwnerKey, requireValue, sideChatSource, text, type ConversationLedger } from './conversation-store'
 import { sideChatPlanRefs } from './conversation-side-chat-snapshot'
+import { assertConversationDeletionAllowed } from './conversation-deletion'
 import type { ConversationMetadataChange } from '../shared/conversation-api'
 
 export interface ConversationSeed {
@@ -115,17 +116,19 @@ export async function beginFork(
     const source = await ledger.required(sourceId)
     requireValue(source.revision === request.expectedRevision && !source.deletion && !source.archivedAt, '源对话已变化或不可执行，请重新读取')
     requireValue(!source.fork || source.fork.status === 'accepted', '源分支尚未确认')
-    requireValue(!source.turns.some(turn => turn.origin === 'dispatch' && ['pending', 'unknown'].includes(turn.delivery.status)), '源对话投递尚未收敛')
+    const turns = projectedTurns(source)
+    requireValue(!turns.some(turn => turn.origin === 'dispatch' && turn.delivery.status === 'pending'), '源对话投递尚未收敛')
     requireValue(![...(await ledger.loadOwnership()).values()].some(item => item.fork?.sourceConversationId === sourceId && ['pending', 'unknown'].includes(item.fork.status)), '此源对话已有未确认的原生分支，不能再次创建')
-    const index = source.turns.findIndex(turn => turn.runId === request.sourceRunId)
+    const index = turns.findIndex(turn => turn.runId === request.sourceRunId)
     requireValue(index >= 0, '分支轮次不属于源对话')
-    const selected = source.turns[index]
+    const selected = turns[index]
     const binding = source.bindings.find(item => item.id === selected.bindingId)!
     requireValue(binding.nativeSessionId && !binding.retiredReason && !binding.historyOnly && selected.origin === 'dispatch' && selected.delivery.status === 'accepted', '该轮没有可验证的原生分支归属')
-    const prefix = projectedTurns(source).slice(0, index + 1)
-    requireValue(prefix.every(turn => turn.archive), '分支历史缺少已提交归档')
+    const prefix = turns.slice(0, index + 1)
+    requireValue(prefix.every(turn => turn.archive || isUncertainTurn(turn)), '分支历史缺少已提交归档')
     const bindingId = randomUUID()
     const referenced = new Set(prefix.map(turn => turn.bindingId))
+    const prefixRunIds = new Set(prefix.map(turn => turn.runId))
     const titleSuffix = ' · 分支'
     const conversation: Conversation = {
       version: 1, id: randomUUID(), cwd: source.cwd, revision: 0,
@@ -134,11 +137,20 @@ export async function beginFork(
         id: item.id, providerId: item.providerId, agentProfileId: item.agentProfileId, continuationKey: item.continuationKey,
         historyOnly: true as const, retiredReason: '共享历史只读，不继承源原生会话的执行权'
       })), { id: bindingId, providerId: binding.providerId, agentProfileId: binding.agentProfileId, continuationKey: binding.continuationKey }],
-      turns: prefix.map(turn => ({ origin: 'imported' as const, ordinal: turn.ordinal, runId: turn.runId,
-        bindingId: turn.bindingId, items: turn.items, nativeItems: [], archive: turn.archive })),
+      turns: prefix.map((turn, position) => {
+        const uncertainReason = turn.origin === 'dispatch'
+          ? turn.delivery.status === 'unknown' ? turn.delivery.reason : undefined
+          : turn.uncertainReason
+        return {
+          origin: 'imported' as const, ordinal: position + 1, runId: turn.runId,
+          bindingId: turn.bindingId, items: turn.items, nativeItems: [], archive: turn.archive,
+          ...(uncertainReason === undefined ? {} : { uncertainReason })
+        }
+      }),
       fork: { commandId: request.commandId, intentHash: request.intentHash, sourceConversationId: sourceId,
         sourceRevision: source.revision, sourceRunId: selected.runId, sourceBindingId: binding.id, bindingId,
-        status: 'pending', inheritedItems: conversationCoverage({ ...source, turns: source.turns.slice(0, index + 1) }, binding.id) }
+        status: 'pending', inheritedItems: conversationCoverage({ ...source,
+          turns: source.turns.filter(turn => prefixRunIds.has(turn.runId)) }, binding.id) }
     }
     await ledger.persist(ledger.checked(conversation), true)
     return { conversation: structuredClone(conversation), created: true }
@@ -180,7 +192,8 @@ export async function beginDeletion(
     if (cascade && conversation.sideChat) conversation.archivedAt ??= Date.now()
     requireValue(!conversation.fork || !['pending', 'unknown'].includes(conversation.fork.status), '原生分支尚未收敛，不能删除')
     requireValue(Boolean(conversation.archivedAt), '请先存档统一对话')
-    requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' && ['pending', 'unknown'].includes(turn.delivery.status)), '投递未收敛，不能删除')
+    requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' && turn.delivery.status === 'pending'), '投递未收敛，不能删除')
+    assertConversationDeletionAllowed(conversation, [...(await ledger.loadOwnership()).values()], { cascade })
     conversation.deletion = { status: 'pending', fingerprint }
     conversation.revision++
     await ledger.persist(ledger.checked(conversation))
@@ -205,6 +218,7 @@ export async function finishDeletion(
       delete conversation.pinnedAt
       for (const binding of conversation.bindings) if (binding.nativeSessionId || binding.historyOnly) binding.retiredReason = '已删除的统一对话'
       for (const turn of conversation.turns) {
+        if ('submittedPrompt' in turn) delete turn.submittedPrompt
         if (turn.origin === 'dispatch' && turn.delivery.status === 'not_sent') turn.delivery.reason = '已删除的统一对话'
       }
     }
@@ -217,7 +231,8 @@ export async function updateConversationMetadata(
   ledger: ConversationLedger,
   id: string,
   expectedRevision: number,
-  change: ConversationMetadataChange
+  change: ConversationMetadataChange,
+  options: { stoppingRunIds?: ReadonlySet<string> } = {}
 ): Promise<Conversation> {
   const request = structuredClone(change)
   return ledger.admission.run('ownership', async () => {
@@ -228,11 +243,14 @@ export async function updateConversationMetadata(
     else if (request.kind === 'pin') {
       if (request.pinned) conversation.pinnedAt ??= Date.now()
       else delete conversation.pinnedAt
-    } else {
-      requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' && (turn.delivery.status === 'pending' || turn.delivery.status === 'unknown')), '投递未收敛，先停止或核查后再存档')
-      if (request.archived) conversation.archivedAt ??= Date.now()
-      else delete conversation.archivedAt
-    }
+    } else if (request.archived) {
+      // Archiving is metadata-only. A live turn is allowed once the host has requested
+      // its runs to stop; an unknown delivery outcome must not trap the row in place.
+      const stopping = options.stoppingRunIds
+      requireValue(!conversation.turns.some(turn => turn.origin === 'dispatch' &&
+        turn.delivery.status === 'pending' && !stopping?.has(turn.runId)), '投递未收敛，先停止后再存档')
+      conversation.archivedAt ??= Date.now()
+    } else delete conversation.archivedAt
     conversation.revision++
     const checked = ledger.checked(conversation)
     await ledger.persist(checked)

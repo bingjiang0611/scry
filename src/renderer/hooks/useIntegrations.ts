@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import { useProviderCapabilities } from './useProviderCapabilities'
 import { useUsageInsights } from './useUsageInsights'
 import { useSessionModels } from './useSessionModels'
@@ -13,21 +12,23 @@ import {
   type AgentRunControlCatalog,
   type AgentRunControls
 } from '@shared/runtime'
-import type { DetectedAgent, ProjectMeta } from '../env'
+import type { ProjectMeta } from '../env'
 import { composerDraftKey } from '../composer-drafts'
 import { registeredPiProfileIdOf } from '../conversation-handoff'
 import { selectedExternalSessionId } from '../session-selection'
 import {
-  contextKey, isAuthoritativeRunControlCatalog,
+  contextKey,
   resolveRunControlSelection, retainCachedRunControlCatalog, shouldKeepCachedRunControlCatalog,
   fallbackRunControlCatalog, readRunControlCatalogCache, readRunControlPreferences,
-  writeRunControlCatalogCache, writeRunControlPreferences, PROVIDER_IDS
+  writeRunControlPreferences, PROVIDER_IDS
 } from './integration-model'
 import { lastKnownRunControlCatalog, resolveRunControlDisplay } from './run-control-display'
+import { createRunControlCatalogCache } from '../run-control-catalog-cache'
 import {
-  reconcileSelectedAgentId, requestRunControlsForSelectedProvider,
+  requestRunControlsForSelectedProvider,
   shouldResetRunControlCatalog
 } from './integration-model'
+import { useAgentInventory } from './useAgentInventory'
 
 export function useIntegrations(
   cwd: string | null,
@@ -41,13 +42,18 @@ export function useIntegrations(
   const initialProviderId = providerIdForAgentId(storedRunControlPreferences.selectedAgentId) ?? 'claude'
   const initialAgentProfileId = initialProviderId === 'pi' ? storedRunControlPreferences.selectedAgentId : undefined
   const storedRunControlCatalogs = useMemo(readRunControlCatalogCache, [])
+  const runControlCatalogCache = useMemo(
+    () => createRunControlCatalogCache(storedRunControlCatalogs),
+    [storedRunControlCatalogs]
+  )
   const initialRunControlCatalog = storedRunControlCatalogs.get(
     contextKey({ providerId: initialProviderId, agentProfileId: initialAgentProfileId, cwd: cwd ?? undefined })
   )
-  const [agents, setAgents] = useState<DetectedAgent[]>([])
-  const [agentsHydrated, setAgentsHydrated] = useState(false)
-  const [agentsScanning, setAgentsScanning] = useState(true)
-  const [selectedId, setSelectedId] = useState(storedRunControlPreferences.selectedAgentId)
+  const {
+    agents, agentsHydrated, agentsScanning, selectedId, setSelectedId,
+    detectionRevision, setDetectionRevision, agentsScanError, rescan,
+    addPiProfile, removePiProfile
+  } = useAgentInventory(storedRunControlPreferences.selectedAgentId, sessionId)
   const [runControls, setRunControls] = useState<AgentRunControls>(() => {
     const stored = storedRunControlPreferences.controlsByProvider[initialProviderId] ??
       { permissionMode: 'default' as const }
@@ -64,48 +70,21 @@ export function useIntegrations(
   const cwdRef = useRef(cwd)
   const { gitDiff, gitDiffRefreshing, loadGitDiff } = useWorkspaceDiff(cwd, cwdRef)
   const runControlRequestSeq = useRef(0)
-  const [detectionRevision, setDetectionRevision] = useState(0)
   const [runControlsRefreshing, setRunControlsRefreshing] = useState(false)
-  const [agentsScanError, setAgentsScanError] = useState<string | null>(null)
-  const selectedSessionRef = useRef(sessionId)
-  selectedSessionRef.current = sessionId
   const runControlsByProvider = useRef(new Map<ProviderId, AgentRunControls>(
     PROVIDER_IDS.flatMap((providerId) => {
       const controls = storedRunControlPreferences.controlsByProvider[providerId]
       return controls ? [[providerId, controls]] : []
     })
   ))
-  const runControlCatalogByContext = useRef(storedRunControlCatalogs)
-  const runControlCatalogRequests = useRef(
-    new Map<string, Promise<CapabilityEnvelope<AgentRunControlCatalog>>>()
-  )
 
   const requestRunControlCatalog = useCallback(
     (context: ProviderContext): Promise<CapabilityEnvelope<AgentRunControlCatalog>> => {
-      const key = contextKey(context)
-      const pending = runControlCatalogRequests.current.get(key)
-      if (pending) return pending
       const fn = window.scry.runControls
       if (typeof fn !== 'function') return Promise.reject(new Error('运行控制接口不可用'))
-      const request = fn(context)
-        .then((result) => {
-          if (isAuthoritativeRunControlCatalog(result)) {
-            runControlCatalogByContext.current.delete(key)
-            runControlCatalogByContext.current.set(key, result)
-            while (runControlCatalogByContext.current.size > 16) {
-              const oldest = runControlCatalogByContext.current.keys().next().value
-              if (oldest === undefined) break
-              runControlCatalogByContext.current.delete(oldest)
-            }
-            writeRunControlCatalogCache(runControlCatalogByContext.current)
-          }
-          return result
-        })
-        .finally(() => runControlCatalogRequests.current.delete(key))
-      runControlCatalogRequests.current.set(key, request)
-      return request
+      return runControlCatalogCache.request(context, fn)
     },
-    []
+    [runControlCatalogCache]
   )
 
   const selectedAgent = agents.find((agent) => agent.id === selectedId)
@@ -141,40 +120,6 @@ export function useIntegrations(
     refreshSkills, loadMcpLive, refreshMcp, pullMcpLive, cancelMcpLive, testMcp, reauthenticateMcp,
     setCurrentMcpGuardReport, scanMcpGuard, resetCapabilityContext
   } = useProviderCapabilities(cwd, providerContext, providerContextRef)
-
-  const rescan = useCallback((): void => {
-    setAgentsScanning(true)
-    setAgentsScanError(null)
-    window.scry
-      .detect()
-      .then((detected) => {
-        setAgents(detected)
-        // Refresh health without changing a resumed session's runtime.
-        setSelectedId((current) => selectedSessionRef.current == null
-          ? reconcileSelectedAgentId(current, detected)
-          : current)
-      })
-      .catch((error: unknown) => setAgentsScanError(ipcErrorMessage(error)))
-      .finally(() => setAgentsScanning(false))
-  }, [])
-
-  const addPiProfile = useCallback(async (): Promise<void> => {
-    const added = await window.scry.addPiProfile()
-    if (!added) return
-    setAgents((current) => [...current.filter((agent) => agent.id !== added.id), added])
-    setSelectedId(added.id)
-    rescan()
-  }, [rescan])
-
-  const removePiProfile = useCallback(async (id: string): Promise<void> => {
-    if (id === 'pi:default') return
-    await window.scry.removePiProfile(id)
-    const remaining = agents.filter((agent) => agent.id !== id)
-    setAgents(remaining)
-    if (selectedId === id) {
-      setSelectedId(remaining.find((agent) => agent.id === 'pi:default')?.id ?? remaining[0]?.id ?? 'claude')
-    }
-  }, [agents, selectedId])
 
   const refreshAfterTurn = useCallback((): void => {
     loadUsage()
@@ -213,7 +158,7 @@ export function useIntegrations(
     setSelectedId(agentId)
     if (!shouldResetRunControlCatalog(selectedId, agentId)) return
     const stored = runControlsByProvider.current.get(providerId) ?? { permissionMode: 'default' as const }
-    const display = resolveRunControlDisplay(runControlCatalogByContext.current, {
+    const display = resolveRunControlDisplay(runControlCatalogCache.entries, {
       providerId,
       ...(providerId === 'pi' ? { agentProfileId: agentId } : {}),
       cwd: cwdRef.current ?? undefined
@@ -244,12 +189,11 @@ export function useIntegrations(
   const loadRunControls = useCallback((force: boolean): void => {
     const seq = ++runControlRequestSeq.current
     const context = providerContext
-    const key = contextKey(context)
     const stored = runControlsByProvider.current.get(selectedProviderId) ?? { permissionMode: 'default' as const }
     const fn = window.scry.runControls
-    const cached = runControlCatalogByContext.current.get(key)
-    const known = cached?.data ? cached : lastKnownRunControlCatalog(runControlCatalogByContext.current, context)
-    const display = resolveRunControlDisplay(runControlCatalogByContext.current, context, stored)
+    const cached = runControlCatalogCache.get(context)
+    const known = cached?.data ? cached : lastKnownRunControlCatalog(runControlCatalogCache.entries, context)
+    const display = resolveRunControlDisplay(runControlCatalogCache.entries, context, stored)
     if (display.persistSelection) runControlsByProvider.current.set(selectedProviderId, display.controls)
     setRunControlCapability(display.capability)
     setRunControlCatalog(display.catalog)
@@ -356,29 +300,6 @@ export function useIntegrations(
       unsubscribe()
     }
   }, [refreshAfterDataUpdate])
-
-  useEffect(() => {
-    let cancelled = false
-    let rescanTimer: number | null = null
-    const fast = typeof window.scry.detectFast === 'function' ? window.scry.detectFast() : Promise.resolve([])
-    void fast
-      .then((detected) => {
-        if (cancelled || detected.length === 0) return
-        setAgents(detected)
-        setSelectedId((current) => reconcileSelectedAgentId(current, detected))
-      })
-      .catch(() => { })
-      .finally(() => {
-        if (cancelled) return
-        setAgentsHydrated(true)
-        // Full descriptor/version probing launches provider processes. Keep it off the critical first-paint path.
-        rescanTimer = window.setTimeout(rescan, 400)
-      })
-    return () => {
-      cancelled = true
-      if (rescanTimer != null) window.clearTimeout(rescanTimer)
-    }
-  }, [rescan])
 
   useEffect(() => {
     const timer = window.setTimeout(loadUsage, 260)

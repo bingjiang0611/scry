@@ -128,7 +128,7 @@ export async function exerciseSideChatSourceDeleted({ cdp, evaluate, check, ipcC
     const sidebar = document.querySelector('#sidebar-pane')
     const ids = ${json(created.ids)}
     return {
-      tab: sidebar.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() ?? null,
+      tab: sidebar.dataset.sidebarView ?? (sidebar.querySelector('.sb-activity-toggle')?.getAttribute('aria-pressed') === 'true' ? 'activity' : 'projects'),
       group: sidebar.querySelector('[data-side-chat-orphans], [data-orphan-group-key], [data-orphan-side-chat-id]') != null,
       childRows: [...sidebar.querySelectorAll('[data-conversation-id]')]
         .filter(node => ids.includes(node.dataset.conversationId)).length,
@@ -141,13 +141,13 @@ export async function exerciseSideChatSourceDeleted({ cdp, evaluate, check, ipcC
   check(projectsTab.group === false && projectsTab.childRows === 0 && projectsTab.mentions === 0,
     `a side chat of a deleted source was listed in the sidebar: ${json(projectsTab)}`)
   await capture('source-deleted-sidebar')
-  await clickAt(`[...document.querySelectorAll('#sidebar-pane [role="tab"]')].find(node => node.getAttribute('aria-selected') !== 'true')`)
+  await clickAt(`document.querySelector('#sidebar-pane .sb-activity-toggle')`)
   await idle()
   const activityTab = await sidebarEvidence()
   check(activityTab.tab !== projectsTab.tab, `the sidebar never switched tabs: ${json({ projectsTab, activityTab })}`)
   check(activityTab.group === false && activityTab.childRows === 0 && activityTab.mentions === 0,
     `a side chat of a deleted source was listed in the activity tab: ${json(activityTab)}`)
-  await clickAt(`[...document.querySelectorAll('#sidebar-pane [role="tab"]')].find(node => node.getAttribute('aria-selected') !== 'true')`)
+  await clickAt(`document.querySelector('#sidebar-pane .sb-activity-toggle')`)
   await idle()
 
   return {

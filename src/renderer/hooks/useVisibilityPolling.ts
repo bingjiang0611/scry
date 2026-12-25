@@ -20,7 +20,8 @@ export function createVisibilityPollingController(
   refresh: () => Promise<void> | void,
   intervalMs: number,
   environment: VisibilityPollingEnvironment = browserEnvironment(),
-  invalidate: () => void = () => {}
+  invalidate: () => void = () => {},
+  shouldSchedule: () => boolean = () => true
 ) {
   let timer: TimerHandle | undefined
   let inFlight: Promise<void> | undefined
@@ -49,21 +50,29 @@ export function createVisibilityPollingController(
     void request.then(settled, settled)
   }
   const schedule = (): void => {
-    if (!started || environment.isHidden() || timer !== undefined) return
+    if (!started || environment.isHidden() || timer !== undefined || !shouldSchedule()) return
     timer = environment.setInterval(() => requestRefresh(), delay)
+  }
+  const syncSchedule = (): void => {
+    if (!started) return
+    if (environment.isHidden() || !shouldSchedule()) {
+      clearTimer()
+      pendingRefresh = false
+    } else schedule()
   }
   const changed = (): void => {
     invalidate()
     if (environment.isHidden()) clearTimer()
-    else { schedule(); requestRefresh(true) }
+    else { syncSchedule(); requestRefresh(true) }
   }
   return {
     setIntervalMs: (value: number): void => {
       if (value === delay) return
       delay = value
       clearTimer()
-      schedule()
+      syncSchedule()
     },
+    syncSchedule: (): void => { syncSchedule() },
     start: (): void => {
       if (started) return
       started = true

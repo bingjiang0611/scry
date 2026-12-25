@@ -299,6 +299,10 @@ export async function exerciseMotionApp(cdp, evaluate) {
     await hover('.chat-body .tool-card')
     await hover('.runtime-composer .send')
     await capture(`${theme}-chat`)
+    if (await evaluate(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+      await click('.sb-workbench-toggle')
+      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+    }
     await click('.sb-nav .sb-navitem:first-child')
     await wait('document.querySelector(".analytics-page .analytics-range button") != null')
     await hover('.analytics-range button')

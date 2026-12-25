@@ -7,8 +7,12 @@ import { setPerformanceRecordingSink, type PerformanceSample } from './performan
 declare const __SCRY_BUILD_ID__: string
 let journal: PerformanceJournal | null = null
 
+export function performanceJournalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.SCRY_PERF_RECORD === '1' || (env.SCRY_PERF_RECORD !== '0' && env.SCRY_PERF_LOG === '1')
+}
+
 export async function startPerformanceRecording(userData: string, version: string, packaged: boolean, liveRenderer: boolean): Promise<void> {
-  if (process.env.SCRY_PERF_RECORD === '0') return
+  if (!performanceJournalEnabled()) return
   const onError = (): void => { console.warn('[scry:performance] local recording unavailable; application continues') }
   try {
     const candidate = new PerformanceJournal({

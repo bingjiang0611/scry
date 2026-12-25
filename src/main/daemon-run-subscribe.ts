@@ -29,7 +29,7 @@ export interface SubscribeRuntimeContext {
   settleRunTrace?: (runId: string) => void
   flushBridge: () => void
   scheduleTraceRead: (runId: string, options?: { terminal?: boolean }) => Promise<void>
-  syncQuestions: (cursor: RunCursor, questions: AgentQuestionRequest[]) => Promise<void>
+  syncQuestions: (cursor: RunCursor, questions: AgentQuestionRequest[]) => void
   /** One-shot lifecycle probe for a run a snapshot no longer lists; null = unknown run. */
   probeRunState?: (runId: string) => Promise<string | null>
 }
@@ -50,7 +50,7 @@ function makeCursor(runId: string, init: {
     ...(init.userText !== undefined ? { userText: init.userText } : {}),
     output: 0,
     pushed: [],
-    askedQuestions: new Set(),
+    pendingQuestions: new Map(),
     answerIds: new Map(),
     resyncRequired: false,
     stopped: false,
@@ -196,7 +196,7 @@ export async function applySubscribeSnapshotToRuntime(
     }
 
     cursor.scopedDelivery = cursor.scopedDelivery === true || row.isConversationRun === true
-    await ctx.syncQuestions(cursor, row.questions ?? [])
+    ctx.syncQuestions(cursor, row.questions ?? [])
     if (row.externalSessionId) emitSessionBoundOnce(ctx, cursor, row.externalSessionId)
     ctx.wakes.wake(cursor.runId)
 
@@ -309,7 +309,7 @@ export async function applySubscribeEventToRuntime(
   if (event.type === 'run.question_opened' || event.type === 'run.question_answered' || event.type === 'run.question_closed') {
     cursor.scopedDelivery = cursor.scopedDelivery === true || event.runRow?.isConversationRun === true
     if (event.runRow?.admitted) cursor.admitted = true
-    await ctx.syncQuestions(cursor, event.runRow?.questions ?? [])
+    if (event.runRow) ctx.syncQuestions(cursor, event.runRow.questions ?? [])
     return
   }
 
@@ -413,7 +413,8 @@ export async function readSubscribeTraceOnce(input: {
   try {
     let read = await input.transport.trace({
       context: cursor.context, runId: targetId,
-      ...(cursor.after ? { after: cursor.after } : {})
+      ...(cursor.after ? { after: cursor.after } : {}),
+      ...(cursor.latest?.attachments ? { knownAttachments: cursor.latest.attachments } : {})
     })
     if (read.run) cursor.scopedDelivery = cursor.scopedDelivery === true || Boolean(read.run.conversationId)
     if (read.kind === 'snapshot' && read.run === null) {

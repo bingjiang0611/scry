@@ -32,6 +32,8 @@ export async function exercise(contents, pointer, capture, options) {
 
   if (options.unknownReceiptOnly) return runUnknownReceipt({ driver, options })
   await wait('document.querySelector(".sb-remote-proj .sb-host-tag")?.textContent === "Fixture desktop"', 'remote project tagged with host in sidebar')
+  check(await read('document.querySelector(".sb-remote-proj .sb-host-tag").getBoundingClientRect().width >= 56'), 'Remote host tag collapsed below a readable width')
+  check(await read('getComputedStyle(document.querySelector(".sb-remote-proj .sb-proj-head")).userSelect === "none"'), 'Sidebar project label remains selectable')
   await wait('document.querySelector(".location-button") != null', 'machine + project picker in composer')
   if (options.structureOnly) return runStructure({ driver })
   if (options.openingOnly || options.measureOpening) {

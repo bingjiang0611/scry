@@ -53,10 +53,18 @@ const TERMINAL_LIFECYCLES: ReadonlySet<string> = new Set(TERMINAL_RUN_LIFECYCLE_
 // retain every run's full trace for the lifetime of the window.
 const MAX_RETAINED_TERMINAL_CURSORS = 8
 
+interface TraceReadQueue {
+  requested: number
+  served: number
+  terminal: boolean
+  active: boolean
+  waiters: Array<{ seq: number; resolve: () => void; reject: (error: unknown) => void }>
+}
+
 export class DaemonRunRuntime {
   readonly #deps: DaemonRunRuntimeDeps
   readonly #runs = new Map<string, RunCursor>()
-  readonly #locks = new Map<string, Promise<void>>()
+  readonly #reads = new Map<string, TraceReadQueue>()
   readonly #bridge: TraceOutputBridge
   #disposed = false
   readonly #terminal = new Map<string, Promise<void>>()
@@ -76,7 +84,11 @@ export class DaemonRunRuntime {
       onTerminalFinalized: () => this.#pruneTerminalCursors(),
       publishStopState: (state: AgentStopState) => this.#deps.runTraces?.publishStopState?.(state),
       settleRunTrace: (id) => this.#deps.runTraces?.settle(id), flushBridge: () => this.#bridge.flushAll(),
-      scheduleTraceRead: (id, opts) => this.#readTraceSerialized(id, opts), syncQuestions: (cursor, questions) => this.#publishQuestions(cursor, questions),
+      scheduleTraceRead: (id, opts) => this.#readTraceSerialized(id, opts),
+      syncQuestions: (cursor, questions) => {
+        cursor.questionProjection = [...questions]
+        this.#publishQuestions(cursor, questions)
+      },
       probeRunState: (id) => this.#deps.transport.runState(id)
     }
   }
@@ -91,16 +103,56 @@ export class DaemonRunRuntime {
   }
 
   #readTraceSerialized(runId: string, options?: { terminal?: boolean }): Promise<void> {
-    const previous = this.#locks.get(runId) ?? Promise.resolve()
-    const next = previous.then(() => readSubscribeTraceOnce({
-      cursor: this.#runs.get(runId), runId, disposed: this.#disposed, terminal: options?.terminal,
-      transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor),
-      flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
-    }))
-    const settled = next.then(() => undefined, () => undefined)
-    this.#locks.set(runId, settled)
-    void settled.finally(() => { if (this.#locks.get(runId) === settled) this.#locks.delete(runId) })
-    return next
+    let queue = this.#reads.get(runId)
+    if (!queue) {
+      queue = { requested: 0, served: 0, terminal: false, active: false, waiters: [] }
+      this.#reads.set(runId, queue)
+    }
+    const seq = ++queue.requested
+    if (options?.terminal) queue.terminal = true
+    const promise = new Promise<void>((resolve, reject) => {
+      queue!.waiters.push({ seq, resolve, reject })
+    })
+    if (!queue.active) void this.#drainTraceReads(runId, queue)
+    return promise
+  }
+
+  async #drainTraceReads(runId: string, queue: TraceReadQueue): Promise<void> {
+    queue.active = true
+    try {
+      while (queue.served < queue.requested) {
+        // Hints that arrive while a read is in flight collapse into one trailing read.
+        const upto = queue.requested
+        const terminal = queue.terminal
+        queue.terminal = false
+        const cursor = this.#runs.get(runId)
+        const projectionAtReadStart = cursor?.questionProjection
+        await readSubscribeTraceOnce({
+          cursor, runId, disposed: this.#disposed, terminal,
+          transport: this.#deps.transport, apply: (read, cursor) => this.#apply(read, cursor, projectionAtReadStart),
+          flush: () => this.#bridge.flush(), onWarn: this.#deps.onWarn
+        })
+        queue.served = upto
+        const waiters = queue.waiters
+        queue.waiters = []
+        for (const waiter of waiters) {
+          if (waiter.seq <= queue.served) waiter.resolve()
+          else queue.waiters.push(waiter)
+        }
+      }
+    } catch (error) {
+      const waiters = queue.waiters
+      queue.waiters = []
+      queue.served = queue.requested
+      for (const waiter of waiters) waiter.reject(error)
+    } finally {
+      queue.active = false
+      if (queue.served >= queue.requested && queue.waiters.length === 0) {
+        if (this.#reads.get(runId) === queue) this.#reads.delete(runId)
+      } else {
+        void this.#drainTraceReads(runId, queue)
+      }
+    }
   }
 
   #pruneTerminalCursors(): void {
@@ -190,7 +242,7 @@ export class DaemonRunRuntime {
     if (!this.#runs.has(runId)) {
       this.#runs.set(runId, {
         runId, context, lifecycle: 'recorded', output: 0,
-        pushed: [], askedQuestions: new Set(), answerIds: new Map(), resyncRequired: false, stopped: false,
+        pushed: [], pendingQuestions: new Map(), answerIds: new Map(), resyncRequired: false, stopped: false,
         ...(stamp ? { stamp } : {}), ...(userText !== undefined ? { userText } : {}), sawText: false
       })
     }
@@ -247,7 +299,7 @@ export class DaemonRunRuntime {
     // already follows: that is the same run, not a second one over the same items.
     const cursor = this.#cursorFor(runId) ?? (() => {
       const created: RunCursor = {
-        runId, lifecycle: null, output: 0, pushed: [], askedQuestions: new Set(), answerIds: new Map(),
+        runId, lifecycle: null, output: 0, pushed: [], pendingQuestions: new Map(), answerIds: new Map(),
         resyncRequired: false, stopped: false, sawText: false
       }
       this.#runs.set(runId, created)
@@ -276,6 +328,7 @@ export class DaemonRunRuntime {
       cursor.after = read.cursor
       cursor.pushed = [...(run?.items ?? [])]
       cursor.resyncRequired = false
+      if (run) cursor.latest = run
     }
     return run
   }
@@ -303,26 +356,55 @@ export class DaemonRunRuntime {
     cursor.stamp.finish()
   }
 
-  #apply(read: Awaited<ReturnType<DaemonRunTransport['trace']>>, cursor: RunCursor): boolean {
+  #apply(
+    read: Awaited<ReturnType<DaemonRunTransport['trace']>>,
+    cursor: RunCursor,
+    projectionAtReadStart: RunCursor['questionProjection']
+  ): boolean {
+    const projection = cursor.questionProjection
+    // A subscription update during this read can be newer than the captured trace.
+    // An earlier projection only fills in for a first trace without a question list.
+    const questions = projection !== projectionAtReadStart
+      ? projection
+      : read.run?.pendingQuestions ?? (cursor.latest ? undefined : projection)
     if (read.run?.conversationId) cursor.scopedDelivery = true
     if (read.kind === 'snapshot' && read.run) cursor.latest = read.run
+    if (read.run && !read.run.done && questions) this.#publishQuestions(cursor, questions)
     const plan = planDelivery(cursor.pushed, read)
-    for (const event of plan.events) this.#delivered(cursor, event)
-    cursor.pushed = plan.pushed
-    cursor.after = read.cursor
-    if (plan.resyncRequired) {
-      // One health note per divergence, not one per poll: the renderer answers by
-      // re-reading a snapshot, which clears it.
+    if (read.kind === 'delta' && plan.resyncRequired) {
+      // Keep the last adopted revision and visible view until a snapshot confirms the
+      // rewritten history. Valid appended events still go out now, but the renderer
+      // must not clear resync until the snapshot arrives.
+      for (const event of plan.events) this.#delivered(cursor, event)
+      cursor.pushed = plan.pushed
       if (!cursor.resyncRequired) this.#deps.send('agent:traceHealth', this.#bridge.snapshot())
       cursor.resyncRequired = true
       return plan.events.length > 0
     }
+    if (read.kind === 'delta' && cursor.resyncRequired) {
+      // A resync snapshot is still outstanding. A fully applied delta may deliver new
+      // items, but it must not clear the resync flag or move past the last adopted base.
+      for (const event of plan.events) this.#delivered(cursor, event)
+      cursor.pushed = plan.pushed
+      return plan.events.length > 0
+    }
+    if (read.kind === 'delta' && read.run) {
+      // A delta carries the latest run metadata and the full item list is `plan.pushed`.
+      // Keep the authoritative view current so a late snapshot read does not return the
+      // first frame while the renderer already shows later output.
+      const base = cursor.latest ?? ({ ...read.run, items: [] } as ActiveRun)
+      // Terminal delivery flips `done` after the final trace and bridge flush (runView ordering).
+      cursor.latest = { ...base, ...read.run, items: plan.pushed, done: base.done } as ActiveRun
+    }
+    for (const event of plan.events) this.#delivered(cursor, event)
+    cursor.pushed = plan.pushed
+    cursor.after = read.cursor
     cursor.resyncRequired = false
     return plan.events.length > 0
   }
 
-  #publishQuestions(cursor: RunCursor, projected: AgentQuestionRequest[]): Promise<void> {
-    return publishQuestions(cursor, projected, {
+  #publishQuestions(cursor: RunCursor, projected: AgentQuestionRequest[]): void {
+    publishQuestions(cursor, projected, {
       send: this.#deps.send, ...(this.#deps.runTraces ? { subscription: this.#deps.runTraces } : {})
     })
   }

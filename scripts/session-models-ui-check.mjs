@@ -229,10 +229,10 @@ export async function exerciseSessionModels(contents, screenshotPath, managedOnl
   await click('.composer-retry-detection')
   await wait(`document.querySelector('.composer-retry-detection') == null && !document.querySelector('.send').disabled && ${modelIs('model-1')}`)
   if (!await read(`document.querySelector('textarea').value === 'Draft survives detection timeout' && ${requests}.length === 3 && ${state}.controlRequests.at(-1).providerId === 'claude' && ${state}.controlRequests.at(-1).cwd === '/fixture'`)) throw new Error('Retry lost the draft/runtime/context or sent it automatically')
-  // Queue the retained draft, then confirm the managed conversation cannot archive while running.
+  // Queue the retained draft; the managed conversation can still be archived while running.
   await click('.send')
   await wait(`document.querySelector('textarea').value === ''`)
-  await wait(`document.querySelector('[aria-label="存档对话：Conversation one"]')?.disabled === true`)
+  await wait(`document.querySelector('[aria-label="存档对话：Conversation one"]')?.disabled === false`)
   if (!await read(`${requests}.length === 4 && ${requests}[3].dispatchMode === 'queue' && ${requests}[3].prompt === 'Draft survives detection timeout' && !${state}.runIds.includes('run-4')`)) {
     throw new Error('Recovered draft did not stay queued behind the managed conversation')
   }
@@ -292,5 +292,5 @@ export async function exerciseSessionModels(contents, screenshotPath, managedOnl
     const image = await contents.capturePage(bounds)
     require('node:fs').writeFileSync(screenshotPath + '-' + theme + '.png', image.toPNG())
   }
-  return { retryDetection: { lockedSession: true, failedRetry: true, pendingDisabled: true, draftAndModelPreserved: true, originalContext: true, noAutoSend: true }, archive: { managedDisabledWhileRunning: true, legacyCurrentRunning: true, legacyBackgroundRunning: true, legacyProvisionalRun: true, selectionRace: true, queuesCancelled: true, undoDoesNotResume: true }, models: actual.map((request) => request.model.id), newDefault: 'model-2', effortIsolated: true, nativeCapture: true, backgroundTerminalCapture: true, queuedContinuation: true, persisted: true, legacyArchiveRestored: true, lazyInventory: { backgroundRequests: 0, skillsRequests: 3, mcpRequests: 3, providerAndProfileContext: true } }
+  return { retryDetection: { lockedSession: true, failedRetry: true, pendingDisabled: true, draftAndModelPreserved: true, originalContext: true, noAutoSend: true }, archive: { managedArchiveEnabledWhileRunning: true, legacyCurrentRunning: true, legacyBackgroundRunning: true, legacyProvisionalRun: true, selectionRace: true, queuesCancelled: true, undoDoesNotResume: true }, models: actual.map((request) => request.model.id), newDefault: 'model-2', effortIsolated: true, nativeCapture: true, backgroundTerminalCapture: true, queuedContinuation: true, persisted: true, legacyArchiveRestored: true, lazyInventory: { backgroundRequests: 0, skillsRequests: 3, mcpRequests: 3, providerAndProfileContext: true } }
 }

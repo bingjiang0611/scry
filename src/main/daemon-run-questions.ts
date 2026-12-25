@@ -25,16 +25,16 @@ export interface QuestionSinks {
   }
 }
 
-export async function publishQuestions(
+export function publishQuestions(
   cursor: RunCursor,
   pending: AgentQuestionRequest[],
   sinks: QuestionSinks
-): Promise<void> {
+): void {
   // Wait for the App's run ID, as the window routes questions by that ID.
   if (admissionPhase(cursor) !== 'admitted') return
   const runId = windowRunId(cursor)
-  if (pending.length !== cursor.askedQuestions.size ||
-      pending.some(request => !cursor.askedQuestions.has(request.questionId))) {
+  if (pending.length !== cursor.pendingQuestions.size ||
+      pending.some(request => !cursor.pendingQuestions.has(request.questionId))) {
     const permissionCount = pending.filter(request => request.questionKind === 'permission').length
     sinks.send('agent:questionAttention', {
       runId, pendingCount: pending.length, permissionCount, inputCount: pending.length - permissionCount
@@ -42,19 +42,20 @@ export async function publishQuestions(
   }
   const windowWide = !usesScopedRunDelivery(cursor)
   for (const pendingRequest of pending) {
-    if (cursor.askedQuestions.has(pendingRequest.questionId)) continue
-    cursor.askedQuestions.add(pendingRequest.questionId)
-    if (!cursor.answerIds.has(pendingRequest.questionId)) cursor.answerIds.set(pendingRequest.questionId, randomUUID())
-    // The daemon's broker names it by the ledger run (remote-interaction-broker.ts).
+    // Keep the canonical request for subscribers that weren't watching when it opened.
     const request = { ...pendingRequest, runId }
+    const alreadyOpen = cursor.pendingQuestions.has(request.questionId)
+    cursor.pendingQuestions.set(request.questionId, request)
+    if (alreadyOpen) continue
+    if (!cursor.answerIds.has(request.questionId)) cursor.answerIds.set(request.questionId, randomUUID())
     // The channel the preload subscribes to (`onQuestion` = agent:userQuestion); a
     // question sent on a name nobody listens for leaves the run waiting forever.
     if (windowWide) sinks.send('agent:userQuestion', request)
     sinks.subscription?.publishQuestion(request)
   }
-  for (const asked of [...cursor.askedQuestions]) {
+  for (const asked of cursor.pendingQuestions.keys()) {
     if (pending.some((request) => request.questionId === asked)) continue
-    cursor.askedQuestions.delete(asked)
+    cursor.pendingQuestions.delete(asked)
     cursor.answerIds.delete(asked)
     if (windowWide) sinks.send('agent:userQuestionClosed', { runId, questionId: asked })
     sinks.subscription?.publishQuestionClosed(runId, asked)

@@ -3,6 +3,8 @@ import type { ScDiff, ScMutation, ScOperation, ScRead, ScRepository } from '@sha
 import { basename } from '../format'
 import { commitFiles, isStaged, nextGitAction, type ScDelivery } from '../source-control-workflow'
 import { ModalFrame, requestModalClose } from './Modals'
+import { ModalCloseButton } from './primitives/ModalCloseButton'
+import { MODAL_COPY } from '../constants/copy'
 import { Patch } from './SourceControlPatch'
 import { GithubPullRequestPanel } from './GithubPullRequestPanel'
 import { defaultSourceControlApi, type SourceControlApi } from '../workbench-api'
@@ -374,12 +376,12 @@ export function SourceControlPanel({ cwd, active, api: injectedApi }: { cwd: str
           <div className="sc-next-summary"><span>0{primary.step} / 03</span><div><strong>{primary.step === 1 ? scope.length ? `本次提交 ${scope.length} 个文件` : '先确认这次要提交哪些文件' : primary.step === 2 ? unknown ? '先核查未知操作，不重复发送' : '下一步：推送已存在的本地提交' : '下一步：查看或创建当前分支 PR'}</strong>
             <small>{primary.step === 1 ? '未选的工作区文件不会自动加入提交。' : primary.step === 2 ? '推送不包含未提交的工作区改动。' : '本次推送已确认；GitHub 状态需另行读取。'}</small></div></div>
           <div className="sc-dock-buttons">{(runningAction === 'push' || runningAction === 'fetch')
-            ? <button aria-busy={cancelState === 'requested'} aria-disabled={cancelState !== 'idle'} onClick={cancelRunning}>
-              {cancelState === 'requested' ? '正在取消…' : cancelState === 'unavailable' ? '无法取消' : '取消'}</button>
-            : <button disabled={busy} onClick={() => setActionsOpen(true)}>其他操作</button>}
-            <button className="sc-primary" disabled={busy || !active || (primary.action === 'commit' && !repo.files.length)} onClick={primaryClick}>
+            ? <Button aria-busy={cancelState === 'requested'} aria-disabled={cancelState !== 'idle'} onClick={cancelRunning}>
+              {cancelState === 'requested' ? '正在取消…' : cancelState === 'unavailable' ? '无法取消' : '取消'}</Button>
+            : <Button variant="quiet" disabled={busy} onClick={() => setActionsOpen(true)}>其他操作</Button>}
+            <Button variant="primary" disabled={busy || !active || (primary.action === 'commit' && !repo.files.length)} onClick={primaryClick}>
               {runningAction ? `正在${actionNames[runningAction]}…` : primary.label}
-            </button></div>
+            </Button></div>
           <p className="sc-operation-status" role="status">{runningAction
             ? slowAction ? sourceControlOperationCopy.slow(actionNames[runningAction]) : '正在执行已确认的操作，请等待结果。'
             : busy ? '已收到结果，正在重新读取仓库状态…'
@@ -393,14 +395,18 @@ export function SourceControlPanel({ cwd, active, api: injectedApi }: { cwd: str
           void execute({ ...expected, action: 'commit', paths: selected, message }).catch(report)
         }} />}
       {repo && detailsOpen && <SourceControlRepositoryDialog repo={repo} labelledBy={dialogId} onClose={() => setDetailsOpen(false)} />}
-      {repo && actionsOpen && <ModalFrame labelledBy={dialogId} onClose={() => setActionsOpen(false)}>
-        <h2 id={dialogId}>其他 Git 操作</h2><div className="sc-other-actions">
-          <button disabled={!repo.files.length} onClick={() => { setActionsOpen(false); setCommitOpen(true) }}>提交改动…</button>
-          <button onClick={() => { setActionsOpen(false); setTransport('push') }}>推送分支…</button>
-          <button onClick={() => { setActionsOpen(false); setTransport('fetch') }}>获取远端（Fetch）…</button>
-          <button onClick={() => { setActionsOpen(false); setTab('pr') }}>查看 / 创建 Pull Request</button>
-          <button onClick={() => { setActionsOpen(false); setTab('operations') }}>操作记录与核查</button>
-        </div><button onClick={() => requestModalClose()}>关闭</button>
+      {repo && actionsOpen && <ModalFrame labelledBy={dialogId} className="sc-actions-dialog" onClose={() => setActionsOpen(false)}>
+        <div className="modal-head"><b id={dialogId}>其他 Git 操作</b>
+          <ModalCloseButton aria-label={MODAL_COPY.close} onClick={() => requestModalClose()} />
+        </div>
+        <div className="modal-body sc-modal-body"><div className="sc-other-actions">
+          <Button variant="quiet" disabled={!repo.files.length} onClick={() => { setActionsOpen(false); setCommitOpen(true) }}>提交改动…</Button>
+          <Button variant="quiet" onClick={() => { setActionsOpen(false); setTransport('push') }}>推送分支…</Button>
+          <Button variant="quiet" onClick={() => { setActionsOpen(false); setTransport('fetch') }}>获取远端（Fetch）…</Button>
+          <Button variant="quiet" onClick={() => { setActionsOpen(false); setTab('pr') }}>查看 / 创建 Pull Request</Button>
+          <Button variant="quiet" onClick={() => { setActionsOpen(false); setTab('operations') }}>操作记录与核查</Button>
+        </div></div>
+        <div className="modal-foot sc-modal-foot"><Button onClick={() => requestModalClose()}>关闭</Button></div>
       </ModalFrame>}
       {repo && expected && transport && <SourceControlTransportDialog repo={repo} action={transport}
         remote={remote} destination={destination} disabled={disabled} blocker={transportBlocker}
@@ -410,15 +416,22 @@ export function SourceControlPanel({ cwd, active, api: injectedApi }: { cwd: str
           setTransport(null)
           void execute({ ...expected, action, remote }).catch(report)
         }} />}
-      {confirmation && <ModalFrame labelledBy={dialogId} onClose={() => setConfirmation(null)}>
-        <h2 id={dialogId}>{confirmation.title}</h2><pre className="sc-confirm-detail">{confirmation.detail}</pre>
-        {confirmation.blocker && <Notice tone="warn" className="sc-notice" role="alert">{confirmation.blocker}</Notice>}
-        <div className="sc-actions"><button onClick={() => setConfirmation(null)}>取消</button>
-          <button className="sc-primary" disabled={!!confirmation.blocker || locked} onClick={() => {
+      {confirmation && <ModalFrame labelledBy={dialogId} className="sc-confirm-dialog" onClose={() => setConfirmation(null)}>
+        <div className="modal-head"><b id={dialogId}>{confirmation.title}</b>
+          <ModalCloseButton aria-label={MODAL_COPY.close} onClick={() => requestModalClose()} />
+        </div>
+        <div className="modal-body sc-modal-body">
+          <pre className="sc-confirm-detail">{confirmation.detail}</pre>
+          {confirmation.blocker && <Notice tone="warn" className="sc-notice" role="alert">{confirmation.blocker}</Notice>}
+        </div>
+        <div className="modal-foot sc-modal-foot">
+          <Button onClick={() => setConfirmation(null)}>取消</Button>
+          <Button variant="primary" disabled={!!confirmation.blocker || locked} onClick={() => {
             const action = confirmation.run
             setConfirmation(null)
             void action().catch(report)
-          }}>确认执行</button></div>
+          }}>确认执行</Button>
+        </div>
       </ModalFrame>}
     </section>
   )

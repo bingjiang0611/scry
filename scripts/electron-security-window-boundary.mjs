@@ -152,6 +152,20 @@ export async function exerciseWindowBoundary(smokeContext) {
     const mainLeft = Math.round(document.querySelector('.main-area')?.getBoundingClientRect().left ?? -1)
     const mainActionLeft = Math.round(document.querySelector('.topbar button')?.getBoundingClientRect().left ?? -1)
 
+    const workbenchToggle = document.querySelector('.sb-workbench-toggle')
+    if (workbenchToggle?.getAttribute('aria-expanded') === 'false') {
+      workbenchToggle.click()
+      await waitFor(() => document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0)
+    }
+    const collapsedHeader = document.querySelector('.main-area > .topbar')
+    const collapsedThread = collapsedHeader?.querySelector('.tb-thread')
+    const headerRect = collapsedHeader?.getBoundingClientRect()
+    const threadRect = collapsedThread?.getBoundingClientRect()
+    const topbarThreadAligned = Boolean(headerRect && threadRect && threadRect.height > 0 &&
+      threadRect.top >= headerRect.top &&
+      threadRect.bottom <= headerRect.bottom + 0.5 &&
+      Math.abs((threadRect.top + threadRect.height / 2) - (headerRect.top + headerRect.height / 2)) <= 1.5)
+
     const analyticsButton = [...document.querySelectorAll('button.sb-navitem')]
       .find((node) => node.textContent?.includes('分析'))
     analyticsButton?.click()
@@ -160,10 +174,11 @@ export async function exerciseWindowBoundary(smokeContext) {
     const auxTopbar = document.querySelector('.aux-view-topbar')
     const auxRect = auxTopbar?.getBoundingClientRect()
     const auxDrag = auxTopbar ? getComputedStyle(auxTopbar).getPropertyValue('-webkit-app-region') : null
+    const auxBack = auxTopbar?.querySelector('.aux-back-btn')
     const analyticsTop = Math.round(document.querySelector('.analytics-page')?.getBoundingClientRect().top ?? -1)
 
-    document.querySelector('button.sb-sess')?.click()
-    const chatRestored = await waitFor(() => !!document.querySelector('.topbar'))
+    auxBack?.click()
+    const chatRestored = await waitFor(() => !!document.querySelector('.main-area > .topbar .tb-thread'))
 
     document.querySelector('[data-session-surface-current="true"] button[aria-label="最大化右侧工作区"]')?.click()
     let initialSurfaceChrome, surfaceChromeState
@@ -196,7 +211,10 @@ export async function exerciseWindowBoundary(smokeContext) {
       collapsed,
       mainLeft,
       mainActionLeft,
+      topbarThreadAligned,
       analytics,
+      auxBackText: auxBack?.textContent?.trim() ?? null,
+      auxBackLabel: auxBack?.getAttribute('aria-label') ?? null,
       analyticsLoading,
       auxTop: Math.round(auxRect?.top ?? -1),
       auxHeight: Math.round(auxRect?.height ?? -1),
@@ -213,8 +231,11 @@ export async function exerciseWindowBoundary(smokeContext) {
   })()`)
   assert.equal(collapsedChrome.collapsed, true)
   assert.ok(collapsedChrome.mainLeft < 16, `collapsed sidebar did not release its layout width: ${JSON.stringify(collapsedChrome)}`)
+  assert.equal(collapsedChrome.topbarThreadAligned, true, `collapsed topbar thread wrapped out of the titlebar: ${JSON.stringify(collapsedChrome)}`)
   assert.equal(collapsedChrome.analytics, true, `Analytics transition failed: ${JSON.stringify(collapsedChrome)}`)
-  assert.equal(collapsedChrome.chatRestored, true)
+  assert.equal(collapsedChrome.auxBackText, '返回', `auxiliary view is missing its back control: ${JSON.stringify(collapsedChrome)}`)
+  assert.equal(collapsedChrome.auxBackLabel, '返回上一个页面', `auxiliary view back control lacks an accessible label: ${JSON.stringify(collapsedChrome)}`)
+  assert.equal(collapsedChrome.chatRestored, true, `auxiliary view back control did not return to the previous page: ${JSON.stringify(collapsedChrome)}`)
   assert.equal(collapsedChrome.maximized, true, `maximized Surface never settled into the collapsed sidebar track: ${JSON.stringify(collapsedChrome)}`)
   assert.equal(collapsedChrome.restored, true)
   // 布局断言与平台无关：最大化后工作区必须铺到侧栏折叠后留下的位置。

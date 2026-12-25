@@ -38,7 +38,7 @@ colors:
   ios-negative: "#E68C90"
 typography:
   desktop-body:
-    fontFamily: "-apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Segoe UI\", system-ui, sans-serif"
+    fontFamily: "\"Inter Variable\", \"PingFang SC\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
     fontSize: 14px
     lineHeight: 1.55
     letterSpacing: "-0.004em"
@@ -189,7 +189,7 @@ iOS：canvas／surface／message 承载画布、导航背景和消息背景；in
 - 组件只用上表 token。半像素字号（10.5、11.5、12.5、13.5）不进入 scale：相邻档位只差 1px，再加半档只会制造无法区分的层级。
 - 允许的例外只有三类：`inherit`／`0`；Markdown 内部的相对 `em` 比例；欢迎页等展示标题的 `clamp()` 流式字号。
 - 大号数字（总览主指标、用量总额等）上限是 `--text-2xl`，不另设展示字号。
-- 等宽字体与界面字体共用同一字号 scale。`--font-mono` 声明 JetBrains Mono 及系统回退，不代表字体已随包分发。
+- 等宽字体与界面字体共用同一字号 scale。`--font-mono` 声明 JetBrains Mono 及系统回退，不代表字体已随包分发。界面拉丁字使用随包分发的 Inter Variable；汉字不在该文件里，落到苹方或后面的系统回退。字号驱动它的光学尺寸轴（14–32）。正文已有的 `-0.004em` 保持不变；不要再加负字距去弥补拉丁字宽，更大的负字距会把中文一起压扁。
 
 ### 字重
 
@@ -246,7 +246,7 @@ iOS 为原生单列流程。RemoteHeader 最小高度 56pt；列表常用 19pt �
 | `--r-lg` | 20px | 弹窗、composer 等最外层容器 |
 | `--r-pill` | 999px | 胶囊与圆形控件 |
 
-支持 `corner-shape: superellipse()` 的环境自动使用连续圆角（`styles-theme-shell.css` 中的渐进增强），不支持时回退为普通圆角，没有额外运行时成本；`50%` 与 `--r-pill` 的元素必须显式声明 `corner-shape: round`，保持真圆。
+支持 `corner-shape: superellipse()` 的环境自动使用连续圆角（`styles-theme-shell.css` 中的渐进增强），不支持时回退为普通圆角；`50%` 与 `--r-pill` 的元素必须显式声明 `corner-shape: round`，保持真圆。连续圆角有绘制成本：Chromium 148 上 100 轮总览的一帧多花约 12 ms。总览面板因此在根节点设 `--corner-shape: round`，整棵子树改用普通圆角（见设计决策记录 2026-12-20）。新增长列表时先测绘制耗时，需要时用同一变量退回普通圆角。
 
 iOS 使用 Circle、Capsule 与 continuous RoundedRectangle。Notice 为 12pt 圆角；底部搜索区为 24pt 圆角、48pt 高。两端圆角语言相近，但没有共用尺寸合同。
 

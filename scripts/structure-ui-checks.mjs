@@ -32,6 +32,10 @@ export async function exerciseStructure(contents) {
   check(await read(`document.activeElement === document.querySelector('.runtime-composer textarea') && document.querySelector('.runtime-composer textarea').value === 'live input during entrance'`), 'First click or input was blocked during live entrance')
   await wait(`${entries}.length === 0`)
   check(await read(`(() => { const page = document.querySelector('.main-content'); return page.contains(document.querySelector('.runtime-composer')) && page.getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom; })()`), 'Entry excludes composer or includes chrome')
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click(`document.querySelector('.sb-workbench-toggle')`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+  }
   await click(`document.querySelector('.sb-nav .sb-navitem')`)
   await wait(`${entry}?.effect.getTiming().duration === 250`)
   check(await read(`${entry}.effect.getKeyframes().some(frame => frame.transform?.includes('12px'))`), 'Page entrance has no real 12px translation')
@@ -81,6 +85,10 @@ export async function exerciseStructure(contents) {
 
   const entryCount = `window.structureEntries.filter(animation => animation.id === 'scry-structure').length`
   await control('update-a')
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click(`document.querySelector('.sb-workbench-toggle')`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+  }
   await click(`document.querySelector('.sb-nav .sb-navitem')`)
   await wait(`document.querySelector('.analytics-page') && ${entries}.length === 0`)
   await read(`window.structureEntries = []`)
@@ -117,20 +125,11 @@ export async function exerciseStructure(contents) {
   await wait(`${body('cache-b')} && ${entries}.length === 0`)
   check(await read(`${entryCount} === 1`), 'New conversation did not reset the presented session identity')
 
-  // Selection continuity: the pill travels between items and stretches mid-flight, and a
-  // menu surface grows out of its anchor with its items arriving one after another.
-  const scaleOf = axis => `frame => Number((String(frame.transform).match(/${axis}\\(([\\d.]+)/) ?? [])[1])`
-  await click(`document.querySelector('.sb-view-tabs [role="tab"]:not([aria-selected="true"])')`)
-  const viewPill = `document.querySelector('.sb-view-tabs .motion-tab-indicator')`
-  await wait(`${viewPill}?.getAnimations().some(animation => animation.effect.getKeyframes().length === 3)`)
-  check(await read(`(() => {
-    const animation = ${viewPill}.getAnimations().find(item => item.effect.getKeyframes().length === 3)
-    const frames = animation.effect.getKeyframes()
-    const width = ${scaleOf('scaleX')}
-    return width(frames[1]) > width(frames[2]) + 1 && width(frames[2]) > 0
-  })()`), 'View tab pill did not stretch across the switch')
+  // Activity toggle switches between projects and activity in one click.
+  await click(`document.querySelector('.sb-activity-toggle')`)
+  await wait(`document.querySelector('.sb-activity-toggle')?.getAttribute('aria-pressed') === 'true'`)
   // Back to the view that lists sessions: the activity view has no rows to open a menu on.
-  await click(`document.querySelector('.sb-view-tabs [role="tab"]:not([aria-selected="true"])')`)
+  await click(`document.querySelector('.sb-activity-toggle')`)
   await wait(`document.querySelectorAll('button.sb-sess').length >= 1`)
   await wait(`document.querySelector('.sb-activity-heading') == null || document.querySelectorAll('button.sb-sess').length >= 1`)
 
@@ -176,6 +175,7 @@ export async function exerciseStructure(contents) {
   // The nav pill is checked last: switching pages removes the session rows the menu check needs.
   await wait(`${entries}.length === 0`)
   const navItems = `document.querySelectorAll('.sb-nav .sb-navitem')`
+  const scaleOf = axis => `frame => Number((String(frame.transform).match(/${axis}\\(([\\d.]+)/) ?? [])[1])`
   const navPill = `document.querySelector('.sb-nav .motion-nav-pill')`
   await click(`${navItems}[0]`)
   await wait(`document.querySelector('.analytics-page') != null`)
@@ -191,7 +191,11 @@ export async function exerciseStructure(contents) {
 
   try {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-    await click(`document.querySelector('.sb-nav .sb-navitem')`)
+    if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click(`document.querySelector('.sb-workbench-toggle')`)
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+  }
+  await click(`document.querySelector('.sb-nav .sb-navitem')`)
     await wait(`${entry}?.effect.getTiming().duration === 150`)
     check(await read(`${entry}.effect.getKeyframes().every(frame => (!frame.transform || frame.transform === 'none') && frame.width == null && frame.height == null)`), 'Reduced entry is not opacity-only')
     await wait(`${entries}.length === 0`)

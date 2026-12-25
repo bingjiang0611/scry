@@ -41,8 +41,8 @@ describe('daemon supervision (L2: probe, adopt, launch, ready)', () => {
     expect(result).toEqual({ status: 'unavailable', reason: 'daemon_ready_timeout' })
   })
 
-  it('gives an active launch one extra probe window, without mistaking a live process for readiness', async () => {
-    for (const readyAt of [1_250, Infinity]) {
+  it('keeps polling while a launch is still in progress, without mistaking a live process for readiness', async () => {
+    for (const readyAt of [2_500, Infinity]) {
       let clock = 0
       const launch = vi.fn(async () => ({ status: 'started' as const }))
       const result = await ensureDaemon({
@@ -53,11 +53,27 @@ describe('daemon supervision (L2: probe, adopt, launch, ready)', () => {
         now: () => clock
       })
       expect(launch).toHaveBeenCalledTimes(1)
-      expect(clock).toBe(Math.min(readyAt, 2_000))
+      expect(clock).toBe(Math.min(readyAt, 3_000))
       expect(result).toEqual(Number.isFinite(readyAt)
         ? { status: 'started', version: VERSION }
         : { status: 'unavailable', reason: 'daemon_ready_timeout' })
     }
+  })
+
+  it('stops waiting at the hard bound even while launch evidence keeps reporting progress', async () => {
+    let clock = 0
+    const result = await ensureDaemon({
+      probe: async () => undefined,
+      launch: async () => ({ status: 'started' }),
+      appVersion: VERSION,
+      readyTimeoutMs: 1_000,
+      launchInProgressMaxMs: 3_000,
+      launchInProgress: async () => true,
+      sleep: async (ms) => { clock += ms },
+      now: () => clock
+    })
+    expect(clock).toBe(3_000)
+    expect(result).toEqual({ status: 'unavailable', reason: 'daemon_ready_timeout' })
   })
 
   it('surfaces the launch failure reason instead of retrying behind the user', async () => {

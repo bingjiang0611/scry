@@ -124,21 +124,55 @@ describe('daemon run runtime (the App view is fed by the daemon, not a local pip
     await read(runtime)
     await read(runtime)
     expect(deliveredEvents(sent).map((item) => item.text)).toEqual(['chunk 1\n', 'chunk 2\n', 'chunk 3\n'])
+    expect(runtime.runView(RUN)?.items.at(-1)?.text).toBe('chunk 1\nchunk 2\nchunk 3\n')
     expect(sent.some((entry) => entry.channel === 'agent:traceHealth')).toBe(false)
   })
 
+  it('keeps resync sticky across trailing deltas and retries from the last adopted cursor', async () => {
+    const rewritten = run([event('rewritten'), event('two'), event('three')], true)
+    const { runtime, sent, traceRequests } = fixture({
+      trace: [
+        { kind: 'trace', run: run([event('one')]), cursor: { revision: 'r1', count: 1 } },
+        { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 1, changes: [{ index: 0, item: event('rewritten') }] },
+        { kind: 'trace_delta', run: run([]), base: 'r2', revision: 'r3', count: 2, changes: [{ index: 1, item: event('two') }] },
+        { kind: 'trace_delta', run: run([]), base: 'r3', revision: 'r4', count: 3, changes: [{ index: 2, item: event('three') }] },
+        { kind: 'trace', run: rewritten, cursor: { revision: 'r4', count: 3 } }
+      ]
+    })
+    await start(runtime)
+    await read(runtime)
+    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['one'])
+    expect(sent.filter((entry) => entry.channel === 'agent:traceHealth')).toHaveLength(1)
+
+    await read(runtime)
+    expect(traceRequests.at(-1)).toMatchObject({ query: { delta: { after: { revision: 'r1', count: 1 } } } })
+    await read(runtime)
+    expect(traceRequests.at(-1)).toMatchObject({ query: { delta: { after: { revision: 'r1', count: 1 } } } })
+    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['one'])
+    expect(sent.filter((entry) => entry.channel === 'agent:traceHealth')).toHaveLength(1)
+
+    await expect(runtime.snapshot(RUN, CONTEXT)).resolves.toEqual(rewritten)
+    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['rewritten', 'two', 'three'])
+    expect(runtime.runView(RUN)?.done).toBe(true)
+  })
+
   it('never replays a rewrite as an append', async () => {
+    const rewritten = run([event('rewritten'), event('two')], true)
     const { runtime, sent } = fixture({
       trace: [
         { kind: 'trace', run: run([event('one'), event('two')]), cursor: { revision: 'r1', count: 2 } },
-        { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 2, changes: [{ index: 0, item: event('rewritten') }] }
+        { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 2, changes: [{ index: 0, item: event('rewritten') }] },
+        { kind: 'trace', run: rewritten, cursor: { revision: 'r2', count: 2 } }
       ]
     })
     await start(runtime)
     await read(runtime)
     expect(deliveredEvents(sent).map((item) => item.text)).toEqual(['one', 'two'])
     expect(sent.some((entry) => entry.channel === 'agent:traceHealth')).toBe(true)
-    await expect(runtime.snapshot(RUN, CONTEXT)).resolves.toBeNull()
+    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['one', 'two'])
+    await expect(runtime.snapshot(RUN, CONTEXT)).resolves.toEqual(rewritten)
+    expect(runtime.runView(RUN)?.items.map((item) => item.text)).toEqual(['rewritten', 'two'])
+    expect(runtime.runView(RUN)?.done).toBe(true)
   })
 
   it('asks a pending question once and closes it after the answer', async () => {
@@ -267,6 +301,79 @@ describe('daemon run runtime (the App view is fed by the daemon, not a local pip
     expect(reads).toBe(2)
     await announceRun(runtime, RUN, { outputSeq: 3 })
     expect(traceRequests).toHaveLength(reads)
+  })
+
+  it('coalesces trace reads while output hints arrive faster than reads', async () => {
+    const sent: Array<{ channel: string; payload: unknown }> = []
+    const replies: Array<(value: unknown) => void> = []
+    let traceCalls = 0
+    const runtime = new DaemonRunRuntime({
+      transport: new DaemonRunTransport(async (payload) => {
+        if (payload.op === 'submit') return { runId: RUN, status: 'recorded' }
+        if (payload.op === 'desktop') {
+          traceCalls += 1
+          return await new Promise((resolve) => { replies.push(resolve) })
+        }
+        return { error: 'unknown_op' }
+      }),
+      send: (channel, payload) => sent.push({ channel, payload })
+    })
+    const receipt = runtime.start({ intentId: 'i-1', detail: '{}', context: CONTEXT })
+    await vi.waitFor(() => expect(runtime.isTracking(RUN)).toBe(true), { interval: 1 })
+    const initial = announceRun(runtime, RUN, { scryRunId: RUN, outputSeq: 1 })
+    await receipt
+    await vi.waitFor(() => expect(traceCalls).toBe(1), { interval: 1 })
+    const hints = Array.from({ length: 24 }, (_, index) =>
+      announceRun(runtime, RUN, { scryRunId: RUN, outputSeq: index + 2 }))
+    await Promise.resolve()
+    expect(traceCalls).toBe(1)
+    replies[0]!({ desktop: { kind: 'trace', run: run([event('one')]), cursor: { revision: 'r1', count: 1 } } })
+    await initial
+    await vi.waitFor(() => expect(traceCalls).toBe(2), { interval: 1 })
+    replies[1]!({ desktop: { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 2,
+      changes: [{ index: 1, item: event('two') }] } })
+    await Promise.all(hints)
+    expect(traceCalls).toBe(2)
+    expect(deliveredEvents(sent).map((item) => item.text)).toEqual(['one', 'two'])
+  })
+
+  it('runs the terminal trace read after an in-flight read and turns it done first', async () => {
+    const sent: Array<{ channel: string; payload: unknown }> = []
+    const replies: Array<(value: unknown) => void> = []
+    let traceCalls = 0
+    const runtime = new DaemonRunRuntime({
+      transport: new DaemonRunTransport(async (payload) => {
+        if (payload.op === 'submit') return { runId: RUN, status: 'recorded' }
+        if (payload.op === 'desktop') {
+          traceCalls += 1
+          return await new Promise((resolve) => { replies.push(resolve) })
+        }
+        return { error: 'unknown_op' }
+      }),
+      send: (channel, payload) => sent.push({ channel, payload })
+    })
+    const receipt = runtime.start({ intentId: 'i-1', detail: '{}', context: CONTEXT })
+    await vi.waitFor(() => expect(runtime.isTracking(RUN)).toBe(true), { interval: 1 })
+    const initial = announceRun(runtime, RUN, { scryRunId: RUN, outputSeq: 1 })
+    await receipt
+    replies[0]!({ desktop: { kind: 'trace', run: run([event('one')]), cursor: { revision: 'r1', count: 1 } } })
+    await initial
+    const hint = announceRun(runtime, RUN, { scryRunId: RUN, outputSeq: 2 })!
+    await vi.waitFor(() => expect(traceCalls).toBe(2), { interval: 1 })
+    const settled = runtime.applySubscribeEvent(runEvent('run.settled', RUN))
+    await Promise.resolve()
+    expect(traceCalls).toBe(2)
+    replies[1]!({ desktop: { kind: 'trace_delta', run: run([]), base: 'r1', revision: 'r2', count: 2,
+      changes: [{ index: 1, item: event('two') }] } })
+    await hint
+    await vi.waitFor(() => expect(traceCalls).toBe(3), { interval: 1 })
+    expect(sent.some((entry) => entry.channel === 'agent:turnDone')).toBe(false)
+    replies[2]!({ desktop: { kind: 'trace', run: run([event('one'), event('two'), event('three')], true),
+      cursor: { revision: 'r3', count: 3 } } })
+    await settled
+    await runtime.terminalDelivered(RUN)
+    expect(deliveredEvents(sent).map((item) => item.text)).toEqual(['one', 'two', 'three'])
+    expect(sent.at(-1)?.channel).toBe('agent:turnDone')
   })
 
   it('forwards a stop and keeps an unconfirmed stop visible', async () => {

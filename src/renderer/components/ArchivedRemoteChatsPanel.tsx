@@ -2,14 +2,14 @@ import { useId, useRef, useState } from 'react'
 import type { DesktopRemoteConnection, RemoteSessionRef } from '@shared/desktop-remote'
 import { providerIdForAgentId } from '@shared/runtime'
 import { REMOTE_SESSION_COPY as copy } from '../constants/copy'
-import { refreshRemoteCatalog } from '../hooks/useRemoteCatalogs'
+import { refreshRemoteCatalog } from '../remote-catalog-store'
 import type { RemoteProjectGroup } from './SidebarRemoteProjects'
 import { ModalFrame, requestModalClose } from './Modals'
 import { bridge } from './DesktopRemote'
 import { Icon } from './primitives/Icon'
 import { Button } from './primitives/Button'
 import { EmptyState } from './primitives/EmptyState'
-import { refreshDesktopConnections } from '../hooks/useDesktopConnections'
+import { refreshDesktopConnections } from '../desktop-connections-store'
 
 type ArchivedTarget = { group: RemoteProjectGroup; session: RemoteSessionRef }
 
@@ -42,7 +42,7 @@ export function ArchivedRemoteChatsPanel({ groups, uncheckedHosts, hostsIndex }:
         if (!result.ok) throw new Error(copy.deleteFailed(result.failed.map(failure => failure.error).join('; ') || result.reason || 'unknown'))
       } else {
         const changed = await bridge().sessionAction(group.connection.id, {
-          cwd: group.cwd, providerId: session.providerId, agentProfileId: session.agentProfileId,
+          cwd: session.cwd, providerId: session.providerId, agentProfileId: session.agentProfileId,
           externalSessionId: session.externalSessionId
         }, { kind: 'archive', archived: false })
         if (!changed) throw new Error(copy.updateUnconfirmed)

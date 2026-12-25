@@ -43,8 +43,8 @@ export async function exerciseSideChatApp({ cdp, evaluate, capture, check, click
       (before ? ` after ${JSON.stringify(since(before))}` : ''))
   }
   const showPanel = async () => {
-    if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)').getAttribute('aria-pressed') !== 'true'`)) {
-      await click('.panel-pill:not(.summary-pill)')
+    if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]').getAttribute('aria-pressed') !== 'true'`)) {
+      await click('.panel-pill:not(.summary-pill)[aria-pressed]')
       await wait(`document.querySelector('.app.right-panel-hidden') == null`)
     }
   }

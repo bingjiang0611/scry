@@ -244,6 +244,9 @@ export async function dispatchRemoteRequest(
     if (request.op === 'toolPanel') {
       return { toolPanel: await controller.readToolPanel(fingerprint, request) }
     }
+    if (request.op === 'projectAction') {
+      return { projectAction: await controller.projectAction(fingerprint, { cwd: request.cwd, action: request.action }) }
+    }
     if (request.op === 'sessionAction') {
       return { sessionAction: await controller.sessionAction(fingerprint, { context: request.context, action: request.action }) }
     }

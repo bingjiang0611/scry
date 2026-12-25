@@ -54,11 +54,6 @@
 }
 
 .mcp-fleet__row > td {
-  border-left: 1px solid var(--border3);
-}
-
-/* 只读 Provider 下操作列多数行为空，留分隔线会读成一列空格 */
-.mcp-fleet__row > td.mcp-fleet__actions {
   border-left: 0;
 }
 
@@ -311,7 +306,7 @@
   background: var(--surface-hover);
 }
 
-@media (max-width: 860px) {
+@container (max-width: 860px) {
   .inventory-modal .inventory-modal__head {
     gap: 16px;
     padding-right: 16px;
@@ -339,7 +334,6 @@
     max-width: calc(50% - 8px);
   }
 
-  .inventory-context__divider,
   .inventory-context__spacer {
     display: none;
   }
@@ -364,7 +358,7 @@
   .mcp-fleet__row > td:last-child { padding-right: 16px; }
 }
 
-@media (max-width: 640px) {
+@container (max-width: 640px) {
   .inventory-modal__head-actions > .inventory-state {
     display: none;
   }

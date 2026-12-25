@@ -186,25 +186,26 @@ export default function (pi) {
   const deliveries = new Map()
 
   const emitFrame = (frame) => {
-    if (!ui || typeof ui.setStatus !== 'function') return
-    seq += 1
-    const payload = { v: 1, instanceId, sessionId: sessionId ?? null, seq, ...frame }
     try {
+      if (!ui || typeof ui.setStatus !== 'function') return
+      seq += 1
+      const payload = { v: 1, instanceId, sessionId: sessionId ?? null, seq, ...frame }
       ui.setStatus(STATUS_KEY, JSON.stringify(payload))
     } catch {
       // A shut-down UI means the host will see `gone` or the process exit. Never throw into Pi.
     }
   }
 
+  const bridgeClosed = { ok: false, error: { code: 'closed', message: 'bridge closed' } }
   const busRequest = (method, params) => new Promise((resolve) => {
-    if (closed) return resolve({ ok: false, error: { code: 'closed', message: 'bridge closed' } })
+    if (closed) return resolve(bridgeClosed)
     const requestId = randomUUID().replaceAll('-', '').slice(0, 32)
     let settled = false
     const finish = (value) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      off()
+      try { off() } catch { /* listener may already be gone */ }
       pending.delete(requestId)
       resolve(value)
     }
@@ -334,10 +335,14 @@ export default function (pi) {
   }
 
   const handleFrame = async (requestId, request) => {
-    const result = await handleRequest(request)
-    emitFrame(result.ok
-      ? { type: 'reply', requestId, ok: true, data: result.data }
-      : { type: 'reply', requestId, ok: false, error: result.error })
+    try {
+      const result = closed ? bridgeClosed : await handleRequest(request)
+      emitFrame(result.ok
+        ? { type: 'reply', requestId, ok: true, data: result.data }
+        : { type: 'reply', requestId, ok: false, error: result.error })
+    } catch {
+      emitFrame({ type: 'reply', requestId, ok: false, error: { code: 'execution_failed', message: 'bridge request failed' } })
+    }
   }
 
   const scan = async () => {
@@ -352,7 +357,7 @@ export default function (pi) {
       const match = REQUEST_FILE.exec(name)
       if (!match) continue
       const requestId = match[1]
-      if (processed.has(requestId) || pending.has(requestId)) continue
+      if (processed.has(requestId)) continue
       const path = join(requestDir, name)
       try {
         const info = await lstat(path)
@@ -366,8 +371,7 @@ export default function (pi) {
         processed.set(requestId, Date.now())
         // The host writes atomically; unlink now so a crash cannot replay the same request.
         await unlink(path).catch(() => undefined)
-        pending.set(requestId, () => undefined)
-        void handleFrame(requestId, raw).finally(() => pending.delete(requestId))
+        void handleFrame(requestId, raw)
       } catch {
         // Malformed or vanished files are ignored; the host times out and reports it.
       }
@@ -444,8 +448,10 @@ export default function (pi) {
     emitFrame({ type: 'ready', version: 1, capabilities })
     subscribeBus()
     await ping()
+    if (closed) return
     emitFrame({ type: 'ready', version: 1, capabilities })
     await startWatching()
+    if (closed) return
     scanTimer = setInterval(() => { void scan() }, 2_000)
     scanTimer.unref?.()
   })
@@ -455,7 +461,7 @@ export default function (pi) {
     closed = true
     clearInterval(scanTimer)
     for (const off of busOff.splice(0)) { try { off?.() } catch { /* already gone */ } }
-    for (const finish of pending.values()) { try { finish() } catch { /* already settled */ } }
+    for (const finish of pending.values()) finish(bridgeClosed)
     watchController.abort()
     emitFrame({ type: 'gone' })
   })

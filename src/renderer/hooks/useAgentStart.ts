@@ -1,13 +1,16 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
-import type { ActiveRun } from '@shared/trace'
+import type { ActiveRun, TraceEvent } from '@shared/trace'
 import type { AgentQuestionRequest, AgentStartRequest, AgentStartResult } from '@shared/runtime'
 import type { Turn } from '../format'
+import { applyTraceBatch } from '../format'
+import type { TraceBatchReceipt } from '../env'
 import { startWithWorkspaceReceipt } from '../workspace-drafts'
 import { workspaceCopy } from '../constants/workspace-copy'
 import {
   applyStopState, beginOptimisticTurn, buildAgentStartRequest, confirmOptimisticTurn, discardOptimisticTurn,
-  mergeRecoveredRun, rendererTraceResyncBridge, resynchronizeLiveTrace, restoredRunRuntimeState,
-  type OlderSessionPage, type RunLifecycleDelta, type PendingQuestionDelta, type StopStateMap
+  mergeRecoveredRun, questionDeltaRunId, rendererTraceResyncBridge, resynchronizeLiveTrace, restoredRunRuntimeState,
+  replayRunLifecycleDeltas,
+  type OlderSessionPage, type PendingStartEvents, type RunLifecycleDelta, type PendingQuestionDelta, type StopStateMap
 } from './useAgentSession-helpers'
 
 type Ref<T> = MutableRefObject<T>
@@ -18,10 +21,13 @@ export function useAgentStart(deps: {
   cachedHistoryRef: Ref<{ sessionId: string; page: OlderSessionPage | null | undefined } | null>
   resyncGeneration: Ref<number>
   focusedRunIdRef: Ref<string | null>
-  pendingStartLifecycleRef: Ref<RunLifecycleDelta[] | null>
+  pendingStartRef: Ref<PendingStartEvents | null>
+  discardPendingStart: () => void
+  commitTraceReceipts: (receipts: TraceBatchReceipt[]) => void
   pendingStartSequenceRef: Ref<number>
   focusLifecycleDeltasRef: Ref<{ runId: string; deltas: RunLifecycleDelta[] } | null>
   focusQuestionDeltasRef: Ref<{ runId: string; deltas: PendingQuestionDelta[] } | null>
+  focusTraceDeltasRef: Ref<{ runId: string; events: TraceEvent[] } | null>
   clearedRuns: Ref<Set<string>>
   prepareRunFocus: (runId: string) => void
   setRunning: Setter<boolean>
@@ -30,8 +36,9 @@ export function useAgentStart(deps: {
   setStopStates: Setter<StopStateMap>
 }) {
   const {
-    cachedDisplayRef, cachedHistoryRef, resyncGeneration, focusedRunIdRef, pendingStartLifecycleRef,
-    pendingStartSequenceRef, focusLifecycleDeltasRef, focusQuestionDeltasRef, clearedRuns,
+    cachedDisplayRef, cachedHistoryRef, resyncGeneration, focusedRunIdRef, pendingStartRef,
+    discardPendingStart, commitTraceReceipts, pendingStartSequenceRef, focusLifecycleDeltasRef,
+    focusQuestionDeltasRef, focusTraceDeltasRef, clearedRuns,
     prepareRunFocus, setRunning, setTurns, setPendingQuestions, setStopStates
   } = deps
   const send = useCallback(async (
@@ -43,8 +50,10 @@ export function useAgentStart(deps: {
     cachedHistoryRef.current = null
     const generation = ++resyncGeneration.current
     focusedRunIdRef.current = null
-    const pendingLifecycle: RunLifecycleDelta[] = []
-    pendingStartLifecycleRef.current = pendingLifecycle
+    discardPendingStart()
+    const pending: PendingStartEvents = { trace: [], receipts: [], lifecycle: [], questions: [] }
+    pendingStartRef.current = pending
+    setPendingQuestions([])
     setRunning(true)
     const pendingRunId = `pending-run-${Date.now().toString(36)}-${pendingStartSequenceRef.current++}`
     setTurns(previous => beginOptimisticTurn(previous, pendingRunId, request))
@@ -52,25 +61,47 @@ export function useAgentStart(deps: {
     try {
       result = await startWithWorkspaceReceipt(request)
     } catch (error) {
-      if (pendingStartLifecycleRef.current === pendingLifecycle) pendingStartLifecycleRef.current = null
+      if (pendingStartRef.current === pending) discardPendingStart()
       setTurns(previous => discardOptimisticTurn(previous, pendingRunId))
       if (generation === resyncGeneration.current) setRunning(false)
       throw error
     }
-    if (pendingStartLifecycleRef.current === pendingLifecycle) pendingStartLifecycleRef.current = null
     // A long preparation may finish after another draft/history selection. Do not steal its focus.
-    if (generation !== resyncGeneration.current && focusedRunIdRef.current !== result.runId) {
+    const { runId } = result
+    const focused = focusedRunIdRef.current
+    if (pendingStartRef.current !== pending || (focused !== null && focused !== runId)) {
+      if (pendingStartRef.current === pending) discardPendingStart()
       setTurns(previous => discardOptimisticTurn(previous, pendingRunId))
       return result
     }
-    focusedRunIdRef.current = result.runId
-    const deltas = pendingLifecycle.filter(delta => delta.event.runId === result.runId)
+    pendingStartRef.current = null
+    focusedRunIdRef.current = runId
+    clearedRuns.current.delete(runId)
+    const trace = pending.trace.filter(event => event.runId === runId)
+    const lifecycle = pending.lifecycle.filter(delta => delta.event.runId === runId)
+    const questions = pending.questions.filter(delta => questionDeltaRunId(delta) === runId)
+    const focusTrace = focusTraceDeltasRef.current
+    if (focusTrace?.runId === runId) {
+      for (const event of trace) focusTrace.events.push(event)
+    }
+    const focusQuestions = focusQuestionDeltasRef.current
+    if (focusQuestions?.runId === runId) {
+      for (const delta of questions) focusQuestions.deltas.push(delta)
+    }
     const actualRequest = result.workspace ? { ...request, cwd: result.workspace.cwd } : request
-    setTurns(previous => confirmOptimisticTurn(previous, pendingRunId, result.runId, actualRequest, deltas))
-    if (deltas.length) setRunning(false)
+    setTurns(previous => {
+      const confirmed = confirmOptimisticTurn(previous, pendingRunId, runId, actualRequest)
+      return replayRunLifecycleDeltas(applyTraceBatch(confirmed, trace, clearedRuns.current), lifecycle)
+    })
+    setRunning(lifecycle.length === 0)
+    setPendingQuestions(previous => restoredRunRuntimeState(
+      runId, previous.filter(question => question.runId === runId), questions, lifecycle
+    ).pendingQuestions)
+    commitTraceReceipts(pending.receipts)
     return result
-  }, [cachedDisplayRef, cachedHistoryRef, resyncGeneration, focusedRunIdRef, pendingStartLifecycleRef,
-    pendingStartSequenceRef, setRunning, setTurns])
+  }, [cachedDisplayRef, cachedHistoryRef, resyncGeneration, focusedRunIdRef, pendingStartRef, discardPendingStart,
+    pendingStartSequenceRef, clearedRuns, setRunning, setTurns, setPendingQuestions, commitTraceReceipts,
+    focusTraceDeltasRef, focusQuestionDeltasRef])
 
   const adoptStartedRun = useCallback(async (runId: string): Promise<
     { status: 'focused'; run: ActiveRun } | { status: 'unavailable' } | { status: 'superseded' }

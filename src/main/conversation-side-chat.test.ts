@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ConversationStore } from './conversation-store'
+import { markConversationTurnsDiscarded } from './conversation-turn-discard'
 import { traceArchiveTurnPath } from './transcript-archive'
 import { MAX_SIDE_CHAT_SNAPSHOT_BYTES } from './conversation-schema'
 import { loadSideChatSnapshotMessages, sideChatSnapshotRefs } from './conversation-side-chat-snapshot'
@@ -43,6 +44,23 @@ function createRequest(
 }
 
 describe('side-chat snapshot capture', () => {
+  it('freezes only kept turns after a rewind and rejects a discarded boundary', async () => {
+    const { fixture: current, parentId } = await parentWithTwoTurns()
+    const parent = (await current.store.read(parentId))!
+    const source = { kind: 'conversation' as const, conversationId: parentId }
+    const stalePreview = await current.service.previewSideChat(source)
+    await markConversationTurnsDiscarded(current.store, { id: parentId, runIds: new Set([parent.turns[1].runId]), at: 50 })
+    const rewindPreview = await current.service.previewSideChat(source)
+    expect(rewindPreview).toMatchObject({ throughOrdinal: 1, messageCount: 2 })
+    await expect(current.service.createSideChat(createRequest(source, stalePreview, 'discarded-boundary'))).rejects.toThrow()
+    await sendTurn(current, parentId, 'parent-3', 'question after rewind')
+    const preview = await current.service.previewSideChat(source)
+    expect(preview).toMatchObject({ throughOrdinal: 3, messageCount: 4 })
+    const child = await current.service.createSideChat(createRequest(source, preview))
+    expect((await loadSideChatSnapshotMessages(current.userData, (await current.store.read(child.id))!))
+      .filter(message => message.role === 'user').map(message => [message.ordinal, message.text]))
+      .toEqual([[1, 'first question'], [3, 'question after rewind']])
+  })
   it('freezes the completed prefix while the parent keeps running, without touching the parent', async () => {
     const { fixture: current, parentId } = await parentWithTwoTurns()
     const parentFile = join(current.userData, 'conversations', `${parentId}.json`)

@@ -151,6 +151,7 @@ const bridge: Record<string, unknown> = {
   catalogHealth: async () => ({ status: 'ready', source: 'empty' }),
   detectFast: async () => [agent],
   detect: async () => [agent],
+  addPiProfile: async () => null,
   listSkills: async (context: ProviderContext) => ({ ...context, state: 'ready', observedAt: Date.now(), data: [
     { name: 'fixture-skill', dir: '/fixture/skills/fixture-skill', scope: 'project', description: 'Fixture skill for monkey testing', enabled: true }
   ] }),
@@ -338,12 +339,12 @@ const bridge: Record<string, unknown> = {
     connect: async () => ({ status: 'failed', reason: 'fixture' }), disconnect: async () => {}, forget: async () => {},
     setViewedSession: async () => {}, providerControls: async () => null, commands: async () => [],
     workspaceChoices: async () => ({ current: null, choices: [] }), validateWorkspaceBranch: async () => ({ ok: false, reason: 'fixture' }),
-    sessionAction: async () => ({ status: 'failed', reason: 'fixture' }), forkSession: async () => ({ status: 'failed', reason: 'fixture' }),
+    projectAction: async () => false, sessionAction: async () => ({ status: 'failed', reason: 'fixture' }), forkSession: async () => ({ status: 'failed', reason: 'fixture' }),
     deleteSession: async () => ({ status: 'failed', reason: 'fixture' }), directories: async () => ({ entries: [], truncated: false }),
     selectDirectory: async () => ({ path: '/fixture/remote', label: 'Remote fixture' }), history: async () => ({ turns: [], hasOlder: false, source: 'trace_archive', status: 'available' }),
     trace: async () => null, traceDelta: async () => ({ status: 'available', events: [], nextCursor: null, done: true }),
-    intents: async () => [], submit: async () => ({ status: 'failed', reason: 'fixture' }), intentStatus: async () => ({ status: 'failed', reason: 'fixture' }),
-    resolveIntent: async () => ({ status: 'failed', reason: 'fixture' }), runStatus: async () => ({ state: 'idle' }),
+    intents: async () => [], submit: async () => { throw new Error('fixture_submit_unavailable') }, intentStatus: async () => { throw new Error('fixture_intent_status_unavailable') },
+    resolveIntent: async () => { throw new Error('fixture_resolve_intent_unavailable') }, runStatus: async () => ({ state: 'idle' }),
     liveRun: async () => null, queue: async () => ({ rows: [] }), stop: async () => {},
     answer: async () => {}, files: async () => ({ entries: [], truncated: false }),
     file: async () => ({ name: 'README.md', path: 'README.md', content: '# Fixture', offset: 0, nextOffset: 9, totalBytes: 9, hasMore: false, snapshot: 's1', language: 'markdown' })

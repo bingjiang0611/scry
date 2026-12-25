@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" gemini PreToolUse || printf \"{}\\n\"'",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" gemini PostToolUse || printf \"{}\\n\"'",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" gemini Stop || printf \"{}\\n\"'",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}

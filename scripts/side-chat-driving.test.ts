@@ -20,7 +20,7 @@ it('reveals the hidden app panel and waits for its visible state', async () => {
     evaluate: async (expression: string) => expression.includes('.app.right-panel-hidden')
   })
   await showPanel()
-  expect(driver.click).toHaveBeenCalledWith('.panel-pill:not(.summary-pill)')
+  expect(driver.click).toHaveBeenCalledWith('.panel-pill:not(.summary-pill)[aria-pressed]')
   expect(driver.wait).toHaveBeenCalledWith("document.querySelector('.app.right-panel-hidden') == null")
 })
 

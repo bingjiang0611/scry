@@ -2,10 +2,10 @@
 
 ## Sub-features
 
-- Diff 页签：文件列表、stacked/分页 diff、增删行、二进制/超长/部分正文处理。
+- Diff 页签：文件列表（右缘可拖拽调宽，双击恢复）、stacked/分页 diff、增删行、二进制/超长/部分正文处理。
 - 范围：工作区 diff、本轮/选定轮次 diff、提交审查（`DiffCommitReview`）、跳转到调用/文件。
 - 轮次审查面板：`TurnDiffReviewPanel` 从轮次打开，可按文件和范围看。
-- 证据状态：captured、empty、unavailable、timeout、failed 各自显示；说明不归属 Agent。
+- 证据状态：captured、empty、unavailable、timeout、failed 各自显示；空态在正文区居中，说明不归属 Agent。
 - 需求按需读取：大 diff 懒加载，切换范围重新采集，外部修改后可刷新。
 
 ## How to get to it (user POV)

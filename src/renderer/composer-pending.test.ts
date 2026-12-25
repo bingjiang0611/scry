@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConversationPage, ConversationSendRequest } from '@shared/conversation-api'
 import {
-  COMPOSER_DRAFT_SAVE_INTERVAL_MS, MAX_DRAFTS, MAX_PENDING_DRAFTS, NOT_SENT_REASON_LIMIT, createComposerDraftStore, persistComposerDraftStore,
-  readComposerDrafts, updateComposerDraft, writeComposerDrafts, type ComposerDraft, type ComposerPendingSubmission
+  COMPOSER_DRAFT_SAVE_INTERVAL_MS, MAX_DRAFTS, MAX_PENDING_DRAFTS, MAX_UNKNOWN_RECEIPTS, NOT_SENT_REASON_LIMIT, createComposerDraftStore,
+  persistComposerDraftStore, readComposerDrafts, updateComposerDraft, writeComposerDrafts, type ComposerDraft, type ComposerPendingSubmission,
+  type ComposerUnknownReceipt
 } from './composer-drafts'
+import { conversationPendingBlocksSend } from './conversation-blocking'
 import {
   DURABLE_WRITE_FAILED, PENDING_CAPACITY_FULL, clearPendingSubmission, continuePendingSubmission, pendingRecovery,
-  reconcilePendingDrafts, resolvePendingSubmission, runSubmission
+  reconcilePendingDrafts, resolvePendingSubmission, runSubmission, settlePendingSubmission
 } from './composer-pending'
 
 afterEach(() => vi.useRealTimers())
@@ -48,8 +50,8 @@ const acceptedTurn = (commandId: string) => ({
   delivery: { status: 'accepted' as const, nativeSessionId: 'native', outcome: 'completed' as const, nativeItems: [] }
 })
 
-const pageWithTurns = (turns: ConversationPage['turns']): ConversationPage => ({
-  summary: { id: 'conversation', cwd: '/tmp', title: 'conversation', revision: 4, turnCount: turns.length },
+const pageWithTurns = (turns: ConversationPage['turns'], id = 'child-1'): ConversationPage => ({
+  summary: { id, cwd: '/tmp', title: id, revision: 4, turnCount: turns.length },
   bindings: [], turns
 })
 
@@ -344,7 +346,268 @@ describe('bounded pending capacity', () => {
 })
 
 describe('pending reconciliation outside the mounted view', () => {
+  it('moves an authoritative unknown into a persisted non-blocking history receipt without restoring the draft', () => {
+    const storage = new MemoryStorage()
+    const drafts = store(new Map([['draft', {
+      input: '', attachments: [],
+      pending: { ...pendingReceipt('command-unknown', [image('shot.png')]), prompt: 'original question' }
+    }]]))
+    const persistence = persistComposerDraftStore(drafts, list => writeComposerDrafts(storage, list))
+    const resolution = settlePendingSubmission({
+      draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown',
+      turns: [{ ordinal: 1, runId: 'run-unknown', bindingId: 'binding', providerId: 'codex', commandId: 'command-unknown',
+        delivery: { status: 'unknown', reason: 'host_restarted' } }]
+    })
+    expect(resolution).toEqual({ kind: 'unknown', reason: 'host_restarted' })
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.input).toBe('')
+    expect(draft.attachments).toEqual([])
+    expect(draft.receipts).toEqual([expect.objectContaining({
+      commandId: 'command-unknown', conversationId: 'child-1', prompt: 'original question', reason: 'host_restarted',
+      attachments: [expect.objectContaining({ name: 'shot.png', dataBase64: 'aGVsbG8=' })]
+    })])
+    expect(conversationPendingBlocksSend({ pending: draft.pending, pendingHealth: resolution, activeRunId: undefined })).toBe(false)
+    persistence.dispose()
+    const reopened = readComposerDrafts(storage).get('draft')!
+    expect(reopened.pending).toBeUndefined()
+    expect(reopened.receipts?.[0]).toMatchObject({ commandId: 'command-unknown', prompt: 'original question', reason: 'host_restarted' })
+    expect(reopened.receipts?.[0].attachments[0].previewUrl).toBe('data:image/png;base64,aGVsbG8=')
+  })
+
+  it('does not mix an unknown receipt with a newer draft', () => {
+    const drafts = store(new Map([['draft', {
+      input: 'new draft', attachments: [],
+      pending: { ...pendingReceipt('command-unknown', [image('shot.png')]), prompt: 'original question' }
+    }]]))
+    settlePendingSubmission({
+      draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown',
+      turns: [{ ordinal: 1, runId: 'run-unknown', bindingId: 'binding', providerId: 'codex', commandId: 'command-unknown',
+        delivery: { status: 'unknown', reason: 'host_restarted' } }]
+    })
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.input).toBe('new draft')
+    expect(draft.attachments).toEqual([])
+    expect(draft.receipts).toEqual([expect.objectContaining({
+      commandId: 'command-unknown', prompt: 'original question',
+      attachments: [expect.objectContaining({ name: 'shot.png' })]
+    })])
+  })
+
+  it('converges repeated unknown reads idempotently and keeps receipts on absent or pending pages', () => {
+    const drafts = store(new Map([['draft', {
+      input: 'new draft', attachments: [],
+      pending: { ...pendingReceipt('command-unknown', [image('shot.png')]), prompt: 'original question' }
+    }]]))
+    const unknownTurns: ConversationPage['turns'] = [{ ordinal: 1, runId: 'run-unknown', bindingId: 'binding',
+      providerId: 'codex', commandId: 'command-unknown', delivery: { status: 'unknown', reason: 'host_restarted' } }]
+    settlePendingSubmission({ draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown', turns: unknownTurns })
+    settlePendingSubmission({ draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown', turns: unknownTurns })
+    settlePendingSubmission({ draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown', turns: [] })
+    settlePendingSubmission({ draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown',
+      turns: [{ ...unknownTurns[0], delivery: { status: 'pending' } }] })
+    expect(drafts.getSnapshot().get('draft')?.receipts).toHaveLength(1)
+    expect(drafts.getSnapshot().get('draft')?.input).toBe('new draft')
+  })
+
+  it('keeps the old history receipt after a new message and read back across reopen', async () => {
+    const storage = new MemoryStorage()
+    const drafts = store(new Map([['draft', {
+      input: '', attachments: [],
+      pending: { ...pendingReceipt('command-unknown', [image('original.png')]), prompt: 'original question' }
+    }]]))
+    const persistence = persistComposerDraftStore(drafts, list => writeComposerDrafts(storage, list))
+    settlePendingSubmission({
+      draftStore: drafts, draftKey: 'draft', commandId: 'command-unknown',
+      turns: [{ ordinal: 1, runId: 'run-unknown', bindingId: 'binding', providerId: 'codex', commandId: 'command-unknown',
+        delivery: { status: 'unknown', reason: 'host_restarted' } }]
+    })
+    drafts.update(current => updateComposerDraft(current, 'draft', draft => ({ ...draft, input: 'next question' })).drafts)
+    const result = await runSubmission({
+      draftStore: drafts, draftKey: 'draft',
+      prepare: async (_prompt, _attachments, commandId) => request(commandId),
+      send: async () => ({ status: 'accepted' as const, runId: 'run-next', disposition: 'created' as const }),
+      input: { prompt: 'next question', attachments: [] }
+    })
+    expect(result.status).toBe('sent')
+    const after = drafts.getSnapshot().get('draft')!
+    expect(after.pending?.prompt).toBe('next question')
+    expect(after.receipts).toEqual([expect.objectContaining({
+      commandId: 'command-unknown', prompt: 'original question',
+      attachments: [expect.objectContaining({ name: 'original.png' })]
+    })])
+    persistence.dispose()
+    const reopened = readComposerDrafts(storage).get('draft')!
+    expect(reopened.pending?.prompt).toBe('next question')
+    expect(reopened.receipts?.[0]).toMatchObject({ commandId: 'command-unknown', prompt: 'original question' })
+  })
+
+  it('clears only the old history receipt on a late accepted read and keeps the newer draft and pending', () => {
+    const receipt: ComposerUnknownReceipt = {
+      commandId: 'command-old', conversationId: 'child-1', prompt: 'old question',
+      attachments: [image('old.png')], reason: 'host_restarted', submittedAt: 1
+    }
+    const newer = { ...pendingReceipt('command-new'), prompt: 'newer original' }
+    const drafts = store(new Map([['draft', {
+      input: 'keep this draft', attachments: [image('keep.png')], pending: newer, receipts: [receipt]
+    }]]))
+    settlePendingSubmission({
+      draftStore: drafts, draftKey: 'draft', commandId: 'command-old',
+      turns: [acceptedTurn('command-old')]
+    })
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.receipts).toBeUndefined()
+    expect(draft.pending).toEqual(newer)
+    expect(draft.input).toBe('keep this draft')
+    expect(draft.attachments).toEqual([expect.objectContaining({ name: 'keep.png' })])
+  })
+
+  it('reconciliation clears a late accepted history receipt without clearing a newer pending receipt', async () => {
+    const receipt: ComposerUnknownReceipt = {
+      commandId: 'command-old', conversationId: 'child-1', prompt: 'old question',
+      attachments: [image('old.png')], reason: 'host_restarted', submittedAt: 1
+    }
+    const newer = { ...pendingReceipt('command-new'), conversationId: 'child-1', prompt: 'newer original' }
+    const drafts = store(new Map([['draft', {
+      input: 'keep this draft', attachments: [], pending: newer, receipts: [receipt]
+    }]]))
+    const read = vi.fn(async () => pageWithTurns([acceptedTurn('command-old')]))
+    await reconcilePendingDrafts({ draftStore: drafts, read })
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.receipts).toBeUndefined()
+    expect(draft.pending).toEqual(newer)
+    expect(draft.input).toBe('keep this draft')
+    expect(read).toHaveBeenCalledWith('child-1', undefined)
+  })
+
+  it('does not relax pending, IPC-only unknown or absent drafts', () => {
+    const drafts = store(new Map([['draft', {
+      input: '', attachments: [], pending: pendingReceipt('command-ipc')
+    }]]))
+    expect(settlePendingSubmission({ draftStore: drafts, draftKey: 'draft', commandId: 'command-ipc', turns: [] }))
+      .toEqual({ kind: 'absent' })
+    expect(drafts.getSnapshot().get('draft')?.pending?.commandId).toBe('command-ipc')
+    expect(drafts.getSnapshot().get('draft')?.receipts).toBeUndefined()
+    expect(conversationPendingBlocksSend({
+      pending: drafts.getSnapshot().get('draft')?.pending, pendingHealth: { kind: 'pending' }, activeRunId: undefined
+    })).toBe(true)
+    expect(settlePendingSubmission({ draftStore: drafts, draftKey: 'draft', commandId: 'command-ipc',
+      turns: [{ ordinal: 1, runId: 'run', bindingId: 'b', providerId: 'codex', commandId: 'command-ipc',
+        delivery: { status: 'pending' } }] })).toEqual({ kind: 'pending' })
+    expect(drafts.getSnapshot().get('draft')?.pending?.commandId).toBe('command-ipc')
+  })
+
+  it('bounds history receipts and drops the oldest payload without touching the current draft', async () => {
+    const receipts: ComposerUnknownReceipt[] = Array.from({ length: MAX_UNKNOWN_RECEIPTS + 2 }, (_, index) => ({
+      commandId: `command-old-${index}`, conversationId: 'child-1', prompt: `old-${index}`,
+      attachments: [image(`old-${index}.png`)], reason: 'host_restarted', submittedAt: index + 1
+    }))
+    const drafts = store(new Map([['draft', { input: 'current draft', attachments: [], receipts }]]))
+    drafts.update(current => updateComposerDraft(current, 'other', () => ({ input: 'other', attachments: [] })).drafts)
+    const kept = drafts.getSnapshot().get('draft')?.receipts ?? []
+    expect(kept).toHaveLength(MAX_UNKNOWN_RECEIPTS)
+    expect(kept.map(receipt => receipt.prompt)).toEqual(receipts.slice(2).map(receipt => receipt.prompt))
+    expect(drafts.getSnapshot().get('draft')?.input).toBe('current draft')
+  })
+
+  it('refuses a new send when eight history receipts fill unresolved capacity and preserves every receipt and the draft', async () => {
+    const receipts: ComposerUnknownReceipt[] = Array.from({ length: MAX_PENDING_DRAFTS }, (_, index) => ({
+      commandId: `command-old-${index}`, conversationId: `conversation-old-${index}`, prompt: `old-${index}`,
+      attachments: [image(`old-${index}.png`)], reason: 'host_restarted', submittedAt: index + 1
+    }))
+    const drafts = store(new Map([['draft', {
+      input: 'new question', attachments: [image('new.png')], receipts
+    }]]))
+    const persistence = persistComposerDraftStore(drafts, () => true)
+    const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }))
+    const result = await runSubmission({
+      draftStore: drafts, draftKey: 'draft',
+      prepare: async (_prompt, _attachments, commandId) => request(commandId),
+      send, input: { prompt: 'new question', attachments: [image('new.png')] }
+    })
+    expect(result).toEqual({ status: 'refused', error: PENDING_CAPACITY_FULL })
+    expect(send).not.toHaveBeenCalled()
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.receipts).toHaveLength(MAX_PENDING_DRAFTS)
+    expect(draft.receipts?.map(receipt => receipt.commandId)).toEqual(receipts.map(receipt => receipt.commandId))
+    expect(draft.input).toBe('new question')
+    expect(draft.attachments).toEqual([expect.objectContaining({ name: 'new.png' })])
+    persistence.dispose()
+  })
+
+  it('converts a pending receipt at capacity without counting it as a new unresolved item', () => {
+    const receipts: ComposerUnknownReceipt[] = Array.from({ length: MAX_PENDING_DRAFTS - 1 }, (_, index) => ({
+      commandId: `command-old-${index}`, conversationId: 'child-1', prompt: `old-${index}`,
+      attachments: [], reason: 'host_restarted', submittedAt: index + 1
+    }))
+    const last = { ...pendingReceipt('command-last'), prompt: 'last original' }
+    const drafts = store(new Map([['draft', {
+      input: 'kept draft', attachments: [], receipts, pending: last
+    }]]))
+    const resolution = settlePendingSubmission({
+      draftStore: drafts, draftKey: 'draft', commandId: 'command-last',
+      turns: [{ ordinal: 1, runId: 'run-last', bindingId: 'binding', providerId: 'codex',
+        commandId: 'command-last', delivery: { status: 'unknown', reason: 'host_restarted' } }]
+    })
+    expect(resolution).toEqual({ kind: 'unknown', reason: 'host_restarted' })
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.pending).toBeUndefined()
+    expect(draft.receipts).toHaveLength(MAX_PENDING_DRAFTS)
+    expect(draft.receipts?.[0].commandId).toBe('command-old-0')
+    expect(draft.receipts?.at(-1)).toMatchObject({ commandId: 'command-last', prompt: 'last original' })
+    expect(draft.input).toBe('kept draft')
+  })
+
+  it('allows sending again after clearing one history receipt from capacity', async () => {
+    const receipts: ComposerUnknownReceipt[] = Array.from({ length: MAX_PENDING_DRAFTS }, (_, index) => ({
+      commandId: `command-old-${index}`, conversationId: 'child-1', prompt: `old-${index}`,
+      attachments: [], reason: 'host_restarted', submittedAt: index + 1
+    }))
+    const drafts = store(new Map([['draft', { input: 'next question', attachments: [], receipts }]]))
+    const persistence = persistComposerDraftStore(drafts, () => true)
+    settlePendingSubmission({
+      draftStore: drafts, draftKey: 'draft', commandId: 'command-old-0',
+      turns: [acceptedTurn('command-old-0')]
+    })
+    expect(drafts.getSnapshot().get('draft')?.receipts).toHaveLength(MAX_PENDING_DRAFTS - 1)
+    const send = vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-test', disposition: 'created' as const }))
+    const result = await runSubmission({
+      draftStore: drafts, draftKey: 'draft',
+      prepare: async (_prompt, _attachments, commandId) => request(commandId),
+      send, input: { prompt: 'next question', attachments: [] }
+    })
+    expect(result.status).toBe('sent')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(drafts.getSnapshot().get('draft')?.receipts).toHaveLength(MAX_PENDING_DRAFTS - 1)
+    persistence.dispose()
+  })
+
+  it('preserves an existing draft when an explicit receipt resend runs', async () => {
+    const drafts = store(new Map([['draft', {
+      input: 'new draft', attachments: [image('new.png')],
+      receipts: [{ commandId: 'command-old', conversationId: 'child-1', prompt: 'old question',
+        attachments: [image('old.png')], reason: 'host_restarted', submittedAt: 1 }]
+    }]]))
+    const persistence = persistComposerDraftStore(drafts, () => true)
+    const result = await runSubmission({
+      draftStore: drafts, draftKey: 'draft',
+      prepare: async (_prompt, _attachments, commandId) => request(commandId),
+      send: async () => ({ status: 'accepted' as const, runId: 'run-resend', disposition: 'created' as const }),
+      input: { prompt: 'old question', attachments: [image('old.png')], preserveDraft: true }
+    })
+    expect(result.status).toBe('sent')
+    const draft = drafts.getSnapshot().get('draft')!
+    expect(draft.input).toBe('new draft')
+    expect(draft.attachments).toEqual([expect.objectContaining({ name: 'new.png' })])
+    expect(draft.pending?.prompt).toBe('old question')
+    expect(draft.receipts?.[0].commandId).toBe('command-old')
+    persistence.dispose()
+  })
+
   it('clears only authoritative accepted receipts and keeps every unresolved original', async () => {
+
     const rows: Array<[string, ComposerDraft]> = []
     for (let index = 0; index < MAX_PENDING_DRAFTS; index++) {
       rows.push([`child-${index}`, {
@@ -359,11 +622,11 @@ describe('pending reconciliation outside the mounted view', () => {
     const read = vi.fn(async (conversationId: string) => {
       const index = Number(conversationId.slice('conversation-'.length))
       if (index >= 5) {
-        if (index === 5) return pageWithTurns([])
-        if (index === 6) return pageWithTurns([{ ...acceptedTurn(`command-000${index}`), delivery: { status: 'pending' } }])
+        if (index === 5) return pageWithTurns([], conversationId)
+        if (index === 6) return pageWithTurns([{ ...acceptedTurn(`command-000${index}`), delivery: { status: 'pending' } }], conversationId)
         throw new Error('read failed')
       }
-      return pageWithTurns([acceptedTurn(`command-000${index}`)])
+      return pageWithTurns([acceptedTurn(`command-000${index}`)], conversationId)
     })
     await reconcilePendingDrafts({ draftStore: drafts, read })
     for (let index = 0; index < 5; index++) {

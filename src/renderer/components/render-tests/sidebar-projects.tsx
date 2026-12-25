@@ -1,8 +1,38 @@
 import * as shared from './shared'
 import { SIDEBAR_VIEW_STORAGE_KEY } from '../../sidebar-view'
+import { SidebarRemoteProjects } from '../SidebarRemoteProjects'
 const { describe, it, expect, renderToStaticMarkup, sessionAttentionKey, Sidebar } = shared
 
 describe('Sidebar 项目分组', () => {
+  it('项目名截断保留尾部标识，远程项目保留主机名', () => {
+    const uuid = '4c2ad716-c6b7-4d9b-8f31-123456789abc'
+    const local = renderToStaticMarkup(<Sidebar
+      projects={[{ cwd: '/tmp/' + uuid, name: uuid, mtime: 1, sessions: [] }]}
+      activeCwd={null}
+      onNewChat={() => {}} onPick={() => {}} onTogglePin={() => {}} onArchive={() => {}} />
+    )
+    expect(local).toContain('class="pname" data-tooltip="own" data-truncate="middle"')
+    expect(local).toContain('data-mid="tail"')
+    const remote = renderToStaticMarkup(<SidebarRemoteProjects
+      groups={[{
+        key: 'host:/tmp/' + uuid,
+        connection: {
+          id: 'host', label: 'mac1', hostId: 'host-id', anchorSHA256: 'anchor',
+          ssh: { hostname: 'example.test', username: 'test', port: 22 }, state: 'connected' as const, expiresAt: 4102444800000
+        },
+        state: 'connected' as const, cwd: '/tmp/' + uuid, name: uuid, mtime: 1,
+        canManage: true, canManageProjects: true, canDelete: true, needsUpgrade: false, needsProjectUpgrade: false, sessions: []
+      }]}
+      active={null} collapsed={new Set()}
+      onToggle={() => {}} onPickSession={() => {}} onNewProjectChat={() => {}} />
+    )
+    expect(remote).toContain('class="pname" data-tooltip="own" data-truncate="middle"')
+    expect(remote).toContain('data-mid="tail"')
+    expect(remote).toContain('<span class="sb-host-tag" data-state="connected" title="在 mac1 上执行">mac1</span>')
+    expect(remote).toContain('class="sb-proj-act sb-proj-more"')
+    expect(remote.indexOf('class="sb-proj-act sb-proj-new"')).toBeLessThan(remote.indexOf('class="sb-proj-act sb-proj-more"'))
+  })
+
   it('项目侧栏不显示已存档对话，空项目不渲染说明行', () => {
     const html = renderToStaticMarkup(
       <Sidebar
@@ -219,8 +249,40 @@ describe('Sidebar 项目分组', () => {
     expect(html).toContain('aria-current="true"')
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-label="正在运行"')
-    expect(html.match(/class="sb-run-fx"/g)).toHaveLength(1)
+    expect(html).not.toContain('sb-row-marker')
+    expect(html).not.toContain('sb-run-orb')
+    expect(html).not.toContain('sb-run-fx')
     expect(html).not.toContain('class="sb-running"')
+  })
+
+  it('会话前台轮次结束后仍按后台命令运行中显示在侧栏', () => {
+    const work = {
+      providerId: 'pi' as const, phase: 'waiting' as const, quiet: false, lastEventAt: 1,
+      conversationId: 'c1',
+      tasks: [{
+        taskId: 'job1', toolUseId: 'call-1', tool: 'Bash' as const, description: 'job1',
+        observedAt: 1, originRunId: 'run-1', kind: 'command' as const, state: 'running' as const
+      }],
+      coverage: 'partial' as const, taskStop: 'unavailable' as const
+    }
+    const props = {
+      projects: [{
+        cwd: '/Users/example/project', name: 'project', mtime: 2, sessions: [],
+        conversations: [{
+          id: 'c1', cwd: '/Users/example/project', title: '帮我把 GitHub PR 合入', revision: 1, turnCount: 2,
+          lastRunOutcome: 'completed' as const, lastTurn: { runId: 'run-2', providerId: 'pi' as const }
+        }]
+      }],
+      activeCwd: null, activeConversationId: 'c1',
+      onNewChat: () => {}, onPick: () => {}, onTogglePin: () => {}, onArchive: () => {}
+    }
+    const html = renderToStaticMarkup(<Sidebar {...props} backgroundWorkByRun={{ 'run-1': work }} />)
+    expect(html).toContain('data-live="true"')
+    expect(html).toContain('后台命令运行中')
+    expect(html).not.toContain('2 轮')
+    const settled = renderToStaticMarkup(<Sidebar {...props} backgroundWorkByRun={{}} />)
+    expect(settled).not.toContain('data-live="true"')
+    expect(settled).not.toContain('后台命令运行中')
   })
 
   it('待回答会话用明确徽标替代运行转圈', () => {
@@ -247,7 +309,7 @@ describe('Sidebar 项目分组', () => {
     )
 
     expect(html).toContain('class="sb-sess active running waiting-answer"')
-    expect(html).toContain('class="sb-question-pending" role="status" aria-label="等待你的回答"')
+    expect(html).toContain('class="sb-question-pending sb-sr-only" role="status" aria-label="等待你的回答"')
     expect(html).toContain('待回答')
     expect(html).not.toContain('class="sb-running"')
   })
@@ -277,6 +339,7 @@ describe('Sidebar 项目分组', () => {
 
     expect(html).toContain('class="sb-sess unread"')
     expect(html).toContain('class="sb-unread" role="status" aria-label="有新结果，未查看"')
+    expect(html).not.toContain('sb-row-marker')
     expect(html.match(/class="sb-unread"/g)).toHaveLength(1)
   })
 
@@ -405,9 +468,51 @@ describe('Sidebar 项目分组', () => {
       const html = renderToStaticMarkup(
         <Sidebar projects={[]} activeCwd={null} onNewChat={() => {}} onPick={() => {}} onTogglePin={() => {}} onArchive={() => {}} />
       )
-      expect(html).toContain('aria-labelledby="sidebar-view-activity"')
+      expect(html).toContain('data-sidebar-view="activity"')
+      expect(html).toContain('class="sb-list" role="tabpanel" id="sidebar-view-panel" aria-label="动态"')
+      expect(html).toContain('class="sb-activity-toggle" aria-pressed="true"')
     } finally {
       globalScope.window = previous
     }
+  })
+
+  it('侧栏采用顶栏搜索/新建胶囊、动态一键切换按钮与底部可折叠工作台抽屉', () => {
+    const collapsedHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={[]}
+        activeCwd={null}
+        onNewChat={() => {}}
+        onPick={() => {}}
+        onTogglePin={() => {}}
+        onArchive={() => {}}
+        onAnalytics={() => {}}
+        onSettings={() => {}}
+        onToggleSidebar={() => {}}
+      />
+    )
+    expect(collapsedHtml).toContain('class="sb-chrome-circle sb-collapse-btn"')
+    expect(collapsedHtml).toContain('class="sb-chrome-twin"')
+    expect(collapsedHtml).toContain('class="sb-chrome-action sb-search-toggle"')
+    expect(collapsedHtml).toContain('class="sb-new sb-chrome-action"')
+    expect(collapsedHtml).toContain('class="sb-activity-toggle" aria-pressed="false"')
+    expect(collapsedHtml).not.toContain('sb-view-tabs')
+    expect(collapsedHtml).toContain('class="sb-workbench-toggle" aria-expanded="false"')
+    expect(collapsedHtml).not.toContain('class="sb-workbench-drawer" data-open="true"')
+
+    const activeNavHtml = renderToStaticMarkup(
+      <Sidebar
+        projects={[]}
+        activeCwd={null}
+        onNewChat={() => {}}
+        onPick={() => {}}
+        onTogglePin={() => {}}
+        onArchive={() => {}}
+        onAnalytics={() => {}}
+        analyticsActive
+        onSettings={() => {}}
+      />
+    )
+    expect(activeNavHtml).toContain('class="sb-workbench-toggle" aria-expanded="true"')
+    expect(activeNavHtml).toContain('class="sb-workbench-drawer" data-open="true"')
   })
 })

@@ -7,7 +7,7 @@ import { isUnboundChatDirectory, isUnboundChatPath } from '../unbound-chat'
 
 export function createWorkspaceRuntime(deps: {
   appUserDataDir: string
-  loadSessions: () => Array<{ cwd?: string }>
+  loadSessions: () => Array<{ cwd?: string; projectCwd?: string }>
   /** Exact worktree cwd verified by a prepare journal; never a path-prefix grant. */
   isPreparedWorktree?: (canonical: string) => boolean
 }) {
@@ -34,7 +34,7 @@ export function createWorkspaceRuntime(deps: {
   const knownProjectDirectories = (): Set<string> => new Set([
     ...recentStore().load(),
     ...projectStore().load().filter((project) => !project.removedAt).map((project) => project.cwd),
-    ...deps.loadSessions().map((session) => session.cwd)
+    ...deps.loadSessions().flatMap((session) => [session.cwd, session.projectCwd])
       .filter((cwd): cwd is string => !!cwd && !isUnboundChatPath(deps.appUserDataDir, cwd))
   ])
   const resolveKnownProjectDirectory = (cwd: string): string => {
@@ -50,5 +50,6 @@ export function createWorkspaceRuntime(deps: {
     return resolveRemoteDescendant(canonical, knownProjectDirectories())
   }
 
-  return { homeDir, homeFileAccess, recentStore, projectStore, rememberProject, knownProjectDirectories, resolveKnownProjectDirectory, remoteProjectRoots, resolveRemoteProjectDirectory }
+  const isPreparedWorktree = (canonical: string): boolean => deps.isPreparedWorktree?.(canonical) === true
+  return { homeDir, homeFileAccess, recentStore, projectStore, rememberProject, knownProjectDirectories, resolveKnownProjectDirectory, remoteProjectRoots, resolveRemoteProjectDirectory, isPreparedWorktree }
 }

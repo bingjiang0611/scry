@@ -35,6 +35,7 @@ export async function exerciseOverviewDensity(contents, screenshotPath) {
           turnRowRadius: getComputedStyle(document.querySelector('.turn-call-row')).borderRadius,
           turnRowBackground: getComputedStyle(document.querySelector('.turn-call-row')).backgroundColor,
           turnChipRadius: getComputedStyle(document.querySelector('.turn-call-group')).borderRadius,
+          turnChipCornerShape: getComputedStyle(document.querySelector('.turn-call-group')).getPropertyValue('corner-shape'),
           hasRealDataLabel: document.querySelector('.overview-panel-title em')?.textContent?.includes('本机真实数据') ?? false,
           hasVerdictLine: document.querySelector('.overview-verdict-line') != null,
           callCountLabel: document.querySelector('.overview-panel-title em')?.textContent ?? '',
@@ -51,7 +52,7 @@ export async function exerciseOverviewDensity(contents, screenshotPath) {
         const image = await contents.capturePage({ x: 0, y: 0, width, height: 650 })
         require('node:fs').writeFileSync(screenshotPath, image.toPNG())
       }
-      if (geometry.headerHeight > 48 || geometry.contextGap > 16 || geometry.sessionGap > 16 || geometry.tabsGap > 12 || geometry.firstTurnTop > 460 || geometry.overflow || geometry.columns !== 2 || geometry.turnColumns !== geometry.expectedTurnColumns || geometry.truncatedTurnLabels.length > 0 || geometry.turnRowRadius !== '12px' || geometry.turnRowBackground === 'rgba(0, 0, 0, 0)' || geometry.turnChipRadius !== '8px' || geometry.hasRealDataLabel || geometry.hasVerdictLine || geometry.callCountLabel !== '2 次调用' || !geometry.contextUnknown || geometry.leadFontSize !== '24px' || geometry.metricLabelTransform !== 'none' || geometry.metricCount !== 3 || geometry.hasInputOutput || geometry.hasTitleSubtitle || geometry.hasTurnFootnote) {
+      if (geometry.headerHeight > 48 || geometry.contextGap > 16 || geometry.sessionGap > 16 || geometry.tabsGap > 12 || geometry.firstTurnTop > 460 || geometry.overflow || geometry.columns !== 2 || geometry.turnColumns !== geometry.expectedTurnColumns || geometry.truncatedTurnLabels.length > 0 || geometry.turnRowRadius !== '12px' || geometry.turnRowBackground === 'rgba(0, 0, 0, 0)' || geometry.turnChipRadius !== '8px' || geometry.turnChipCornerShape !== 'round' || geometry.hasRealDataLabel || geometry.hasVerdictLine || geometry.callCountLabel !== '2 次调用' || !geometry.contextUnknown || geometry.leadFontSize !== '24px' || geometry.metricLabelTransform !== 'none' || geometry.metricCount !== 3 || geometry.hasInputOutput || geometry.hasTitleSubtitle || geometry.hasTurnFootnote) {
         throw new Error('Overview density ' + theme + '/' + width + ': ' + JSON.stringify(geometry))
       }
       results.push({ theme, width, ...geometry })
@@ -107,18 +108,18 @@ export async function exerciseOverviewDensity(contents, screenshotPath) {
     if (!await contents.executeJavaScript(`document.querySelector('.overview-session-full-id').hidden && !document.querySelector('.overview-session-notice') && document.querySelector('.overview-session-count').textContent === '0'`)) throw new Error('Session switch retained expanded ID, copy feedback or a stale count')
     await contents.executeJavaScript(`document.querySelector('#context-compact').click(); true`)
     // Busy summaries intentionally sample every 200 ms; wait for the observed count, not a fixed frame count.
-    const countDeadline = Date.now() + 5000
-    while (!await contents.executeJavaScript(`document.querySelector('.overview-session-count').textContent === '1'`)) {
-      if (Date.now() > countDeadline) throw new Error('Confirmed compaction did not update the numeric count')
-      await contents.executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))')
-    }
-    const waitForMetric = async (expected) => {
+    const waitFor = async (condition, message) => {
       const deadline = Date.now() + 5000
-      while (!await contents.executeJavaScript(`Array.from(document.querySelectorAll('.overview-metric')).some(node => node.textContent === ${JSON.stringify(expected)})`)) {
-        if (Date.now() > deadline) throw new Error('Overview usage metric missing: ' + expected)
+      while (!await contents.executeJavaScript(condition)) {
+        if (Date.now() > deadline) throw new Error(message)
         await contents.executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))')
       }
     }
+    await waitFor(`document.querySelector('.overview-session-count').textContent === '1'`, 'Confirmed compaction did not update the numeric count')
+    const waitForMetric = expected => waitFor(
+      `Array.from(document.querySelectorAll('.overview-metric')).some(node => node.textContent === ${JSON.stringify(expected)})`,
+      'Overview usage metric missing: ' + expected
+    )
     await waitForMetric('缓存命中率 · 累计50.0%')
     await contents.executeJavaScript(`document.querySelector('#context-update').click(); true`)
     await waitForMetric('缓存命中率 · 累计75.0%')
@@ -126,6 +127,46 @@ export async function exerciseOverviewDensity(contents, screenshotPath) {
     await waitForMetric('缓存命中率60.0%')
     await waitForMetric('Credit2.50')
     results.push({ liveCache: ['50.0%', '75.0%'], finalCache: '60.0%', credits: '2.50' })
+
+    await contents.executeJavaScript(`document.querySelector('#long-overview').click(); true`)
+    await waitFor(`document.querySelector('.turn-calls-section h4 .more')?.textContent === '100 轮'
+      && document.querySelector('.turn-call-preview')?.textContent === 'Update module 0'
+      && document.querySelector('[aria-controls="turn-files-1"]')?.checkVisibility()`, 'First turn missing in long overview')
+    await contents.executeJavaScript(`document.querySelectorAll('.turn-call-open')[49].focus({ preventScroll: true })`)
+    await waitFor(`document.activeElement.textContent === 'T50'
+      && document.querySelector('[aria-controls="turn-files-50"]')?.checkVisibility()`, 'Missing focused turn details')
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' })
+    await waitFor(`document.activeElement.getAttribute('aria-controls') === 'turn-timing-50'`, 'Tab skipped T50 controls')
+    const lastFiles = '[aria-controls="turn-files-100"]'
+    const scrollToLast = async () => {
+      await waitFor(`(() => {
+        const scroll = document.querySelector('#overview .ov-scroll')
+        scroll.scrollTop = scroll.scrollHeight
+        return document.querySelector('${lastFiles}')?.checkVisibility()
+      })()`, 'Last turn unavailable after scrolling')
+    }
+    await scrollToLast()
+    await click(`.turn-call-row:has(${lastFiles}) .turn-call-open`)
+    await waitFor(`document.querySelector('#selection').dataset.clicks === '1'
+      && JSON.parse(document.querySelector('#selection').textContent).id === 'run-99'`, 'T100 did not select its Bash event')
+    await click(lastFiles)
+    const expanded = `document.querySelector('${lastFiles}')?.getAttribute('aria-expanded') === 'true'
+      && document.querySelectorAll('#turn-files-100 .turn-file-row').length === 11
+      && document.querySelector('#turn-files-100 [title="/repo/src/module-99/file-9.ts"]')?.checkVisibility()`
+    await waitFor(expanded, 'T100 did not expand its file evidence')
+    await contents.executeJavaScript(`document.querySelector('#overview .ov-scroll').scrollTop = 0`)
+    await click('#overview-session-tab')
+    await waitFor(`document.querySelector('#overview-file-footprint')?.checkVisibility()
+      && document.querySelectorAll('#overview-file-footprint .filerow').length === 1100`, 'Session footprint incomplete')
+    const coverage = await contents.executeJavaScript(`document.querySelector('#overview-file-footprint .covrow').innerText`)
+    if (!coverage.includes('先读 800/1000') || !coverage.includes('含 ~800 Bash 推断') || !coverage.includes('200 无先读证据')) {
+      throw new Error('Long overview coverage: ' + coverage)
+    }
+    await click('#overview-turns-tab')
+    await scrollToLast()
+    await waitFor(expanded, 'Tab switch lost T100 file details')
+    results.push({ coverage })
     return results
   } finally { await contents.removeInsertedCSS(css) }
 }

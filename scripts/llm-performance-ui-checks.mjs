@@ -120,7 +120,7 @@ export async function exerciseLlmPerformanceFinish(contents, win, screenshot, na
   await wait(`document.querySelector('.sb-navitem[aria-current="page"]')?.textContent.trim() === '额度'`)
   const quotas = "document.querySelector('.quota-page')"
   await wait(`${quotas}?.textContent.includes('675')`)
-  await wait(`${quotas}.querySelectorAll('[aria-expanded="true"]').length === 6`)
+  await wait(`${quotas}.querySelectorAll('[aria-expanded="true"]').length === 5`)
   if (await read(`new Set([...${quotas}.querySelectorAll('.quota-track')].map(el => el.clientWidth)).size !== 1`)) throw new Error('Quota bars use different scales')
   if (screenshot) {
     win.setSize(1000, 960)
@@ -142,9 +142,9 @@ export async function exerciseLlmPerformanceFinish(contents, win, screenshot, na
     await wait(`innerWidth === ${width}`)
     if (await read(`[${quotas}, ...${quotas}.querySelectorAll('.quota-row, .quota-group .btn')].some(node => node.scrollWidth > node.clientWidth)`)) throw new Error('Quota content overflows at ' + width)
   }
-  await click('.quota-page [aria-expanded="true"]')
+  await click('.quota-page .quota-group:last-child h2 button')
   await wait(`!${quotas}.textContent.includes('Gemini')`)
-  await click('.quota-page [aria-expanded="false"]')
+  await click('.quota-page .quota-group:last-child h2 button')
   await wait(`${quotas}.textContent.includes('Gemini')`)
   await click('.quota-page [aria-label="刷新额度"]')
   await wait(`${quotas}.textContent.includes('420') && !${quotas}.textContent.includes('675')`)

@@ -19,9 +19,11 @@ function knownOf(reply: SubscribeReply): SubscribeKnownCursor {
 function sessionFromRow(raw: unknown): { key: string; session: RemoteSessionRef; seq: number } {
   if (!record(raw) || !text(raw.sessionKey, 4096) || !Number.isSafeInteger(raw.revSeq)) fail('invalid_subscribe_session')
   const nativeId = record(raw.catalog) ? raw.catalog.nativeSessionId : raw.conversationId ? undefined : raw.sessionKey
+  const projectCwd = record(raw.catalog) && text(raw.catalog.projectCwd, 16_384) && raw.catalog.projectCwd !== raw.cwd ? raw.catalog.projectCwd : undefined
   const outcome = record(raw.lastRunOutcome) ? normalizeSessionOutcomeValue(raw.lastRunOutcome.value) : undefined
   const session = validateSession({
     sessionId: raw.sessionKey, providerId: raw.provider ?? 'legacy_unknown', cwd: raw.cwd,
+    ...(projectCwd ? { projectCwd } : {}),
     label: (typeof raw.title === 'string' && raw.title) ||
       (record(raw.catalog) && typeof raw.catalog.preview === 'string' && raw.catalog.preview) || raw.sessionKey,
     ts: raw.ts,

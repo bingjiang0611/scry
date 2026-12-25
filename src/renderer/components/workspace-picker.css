@@ -1,22 +1,39 @@
 .workspace-composer-context {
-  margin: -1px 12px 0;
-  padding: 2px 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px auto 0;
+  padding: 4px 8px;
   min-width: 0;
   border: 1px solid var(--border3);
-  border-top: 0;
-  border-radius: 0 0 var(--r-md) var(--r-md);
+  border-radius: var(--r-pill);
+  corner-shape: round;
   color: var(--muted);
   background: var(--surface-faint);
   font-size: var(--text-sm);
 }
-.workspace-context-strip { display: flex; justify-content: space-between; gap: 12px; }
+.composer-context .workspace-composer-context {
+  margin: 0;
+  padding: 0 0 0 8px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+}
+.composer-context .workspace-context-strip {
+  justify-content: flex-start;
+  gap: 4px;
+}
+.workspace-context-strip { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
 .workspace-context-strip button:not(:where(.btn, .icon-button, [role='tab'], .segmented > button)) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
   min-height: 26px;
-  max-width: 55%;
+  max-width: 240px;
+  flex: 0 1 auto;
+  overflow: hidden;
   padding: 4px 8px;
   border: 0;
   border-radius: var(--r-sm);
@@ -50,6 +67,7 @@
   font-size: var(--text-md);
 }
 .workspace-picker-label { padding: 4px 8px 8px; color: var(--muted); font-size: var(--text-sm); }
+.workspace-picker-section { padding-top: 8px; border-top: 1px solid var(--border); }
 .workspace-mode-choice,
 .workspace-choice {
   display: flex;

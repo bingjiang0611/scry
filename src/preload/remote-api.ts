@@ -19,6 +19,7 @@ export const remoteApi = {
     commands: (id, context) => ipcRenderer.invoke('desktopRemote:commands', id, context),
     workspaceChoices: (id, request) => ipcRenderer.invoke('desktopRemote:workspaceChoices', id, request),
     validateWorkspaceBranch: (id, request) => ipcRenderer.invoke('desktopRemote:validateWorkspaceBranch', id, request),
+    projectAction: (id, cwd, action) => ipcRenderer.invoke('desktopRemote:projectAction', id, cwd, action),
     sessionAction: (id, context, action) => ipcRenderer.invoke('desktopRemote:sessionAction', id, context, action),
     forkSession: (id, request) => ipcRenderer.invoke('desktopRemote:forkSession', id, request),
     deleteSession: (id, request) => ipcRenderer.invoke('desktopRemote:deleteSession', id, request),

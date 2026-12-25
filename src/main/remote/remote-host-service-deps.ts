@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { DesktopRemoteContext, DesktopRemoteSessionAction, DesktopRemoteTargetAPI } from '../../shared/desktop-remote'
+import type { DesktopRemoteContext, DesktopRemoteProjectAction, DesktopRemoteSessionAction, DesktopRemoteTargetAPI } from '../../shared/desktop-remote'
 import type { HostControllerFactoryDependencies } from './host-controller-factory'
 import type { HostIdentity } from './host-identity'
 import type { RemoteProjectRef, RemoteDirectoryListing, RemoteProviderRef, RemoteCommandCatalog, RemoteCommandQuery, RemoteSessionRef, RemoteHistoryTurn, RemoteHistoryQuery, RemoteHistoryPreview } from './host-controller'
@@ -31,11 +31,13 @@ export interface RemoteHostServiceDependencies {
   // the phone's new-session picker chooses only among real authorized targets.
   // Absent => the device sees an honest empty list.
   listProjects?(): RemoteProjectRef[]
+  listRemovedProjects?(): string[]
   listDirectories?(path?: string): RemoteDirectoryListing
   listProviders?(): RemoteProviderRef[]
   listProvidersFull?(): Promise<RemoteProviderRef[]>
   listProviderControls?(query: Extract<import('../../shared/desktop-remote').RemoteProviderQuery, { detail: 'selected' }>): Promise<RemoteProviderRef>
   listCommands?(query: RemoteCommandQuery): Promise<RemoteCommandCatalog>
+  projectAction?: (cwd: string, action: DesktopRemoteProjectAction, authorize: () => void, actor?: string) => Promise<boolean> | boolean
   sessionAction?: (context: DesktopRemoteContext, action: DesktopRemoteSessionAction, authorize: () => void) => Promise<boolean> | boolean
   sessionFork?: HostControllerFactoryDependencies['sessionFork']
   sessionDelete?: HostControllerFactoryDependencies['sessionDelete']
@@ -101,11 +103,13 @@ export function hostControllerDependencies(
     attachmentDirectory: join(deps.stateDirectory, 'attachments'),
     ...(deps.createOutputStore ? { createOutputStore: deps.createOutputStore } : {}),
     ...(deps.listProjects ? { listProjects: deps.listProjects } : {}),
+    ...(deps.listRemovedProjects ? { listRemovedProjects: deps.listRemovedProjects } : {}),
     ...(deps.listDirectories ? { listDirectories: deps.listDirectories } : {}),
     ...(deps.listProviders ? { listProviders: deps.listProviders } : {}),
     ...(deps.listProvidersFull ? { listProvidersFull: deps.listProvidersFull } : {}),
     ...(deps.listProviderControls ? { listProviderControls: deps.listProviderControls } : {}),
     ...(deps.listCommands ? { listCommands: deps.listCommands } : {}),
+    ...(deps.projectAction ? { projectAction: deps.projectAction } : {}),
     ...(deps.sessionAction ? { sessionAction: deps.sessionAction } : {}),
     ...(deps.sessionFork ? { sessionFork: deps.sessionFork } : {}),
     ...(deps.sessionDelete ? { sessionDelete: deps.sessionDelete } : {}),

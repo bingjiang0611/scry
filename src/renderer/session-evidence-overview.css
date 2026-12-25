@@ -1,8 +1,13 @@
 
 .overview-dossier {
+  /* Mixed Chinese/Latin labels otherwise trigger a system-wide glyph fallback for each weight. */
+  --font-mono: var(--mono-families), "PingFang SC", monospace;
+  /* Superellipse corners take about 12 ms per frame to paint across a 100-turn list. */
+  --corner-shape: round;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
+  container-type: inline-size;
 }
 
 .overview-dossier .ov-topbar {
@@ -268,6 +273,10 @@
 .overview-session-notice[role='alert'] { color: var(--bad); }
 
 .overview-dossier .turn-call-list { gap: 0; }
+.overview-dossier .turn-call-row[data-pending-turn]::after {
+  content: "";
+  height: var(--turn-body-height, 134px);
+}
 .overview-dossier .turn-call-row {
   grid-template-columns: 31px minmax(0, 1fr);
   gap: 8px;

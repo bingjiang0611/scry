@@ -15,7 +15,7 @@ import { PiBridgeChannel, type PiBridgeCapabilities, NO_PI_BRIDGE_CAPABILITIES }
 import {
   PiTaskState, parseAsyncSnapshot, boundedToolProgress, PI_TASK_TERMINAL_STATES,
   type PiDeliveryOwner, type PiDeliveryPhase, type PiDeliveryRecord, type PiTaskKind,
-  type PiTaskRunState, type PiTaskWire
+  type PiTaskRecord, type PiTaskRunState, type PiTaskWire
 } from './pi-task-state'
 
 export type PiObserveVerdict = 'private' | 'public'
@@ -293,11 +293,12 @@ export class PiSessionObserver {
     })
   }
 
-  private applyBridgeData(data: Record<string, unknown>, sessionId: string): Array<Record<string, unknown>> {
+  private applyBridgeData(data: Record<string, unknown>, sessionId: string, requestedAt: number): Array<Record<string, unknown>> {
     const tasks = Array.isArray(data.tasks) ? data.tasks : []
+    const generatedAt = Math.max(requestedAt, this.#now())
     const parsed = parseAsyncSnapshot({
       kind: 'pi-subagents.async-status-snapshot', version: 1,
-      generatedAt: this.#now(),
+      generatedAt,
       runs: tasks.map((task) => {
         const row = record(task)
         return {
@@ -307,11 +308,12 @@ export class PiSessionObserver {
       })
     })
     if (!parsed) return tasks as Array<Record<string, unknown>>
-    this.tasks.applySnapshot(parsed, this.#now(), {
+    this.tasks.applySnapshot(parsed, generatedAt, {
       source: 'bridge',
       complete: data.complete === true,
       bridgeRevision: typeof data.revision === 'number' ? data.revision : undefined,
-      runId: this.#bindings?.runId
+      runId: this.#bindings?.runId,
+      omissionCutoffAt: requestedAt
     })
     this.tasks.applyCapabilities(tasks as never)
     for (const raw of Array.isArray(data.deliveries) ? data.deliveries : []) {
@@ -328,7 +330,8 @@ export class PiSessionObserver {
     if (!force && this.#now() - this.#lastSnapshotRequest < 1_000) return
     this.#resyncInFlight = true
     try {
-    this.#lastSnapshotRequest = this.#now()
+    const requestedAt = this.#now()
+    this.#lastSnapshotRequest = requestedAt
     const reply = await this.#bridge.request('readTasks', {})
     if (!reply.ok || this.#disposed) return
     const data = record(reply.data)
@@ -336,17 +339,18 @@ export class PiSessionObserver {
     if (data.sessionId !== sessionId) return
     const tracked = this.tasks.snapshot().tasks.filter((task) =>
       task.kind !== 'command' && task.state !== 'unknown' && !PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) && task.evidence !== 'lost')
-    const full = this.applyBridgeData(data, sessionId)
+    const full = this.applyBridgeData(data, sessionId, requestedAt)
     const present = new Set(full.map((task) => task.runId))
     const missing = tracked
       .filter((task) => !present.has(task.runId))
       .slice(0, MAX_ID_RECOVERY)
     for (const task of missing) {
+      const singleRequestedAt = this.#now()
       const single = await this.#bridge.request('readTasks', { id: task.runId })
       if (!single.ok || this.#disposed) continue
       const row = record(single.data)
       if (row.sessionId !== sessionId) continue
-      this.applyBridgeData(row, sessionId)
+      this.applyBridgeData(row, sessionId, singleRequestedAt)
     }
     this.afterChange()
     } catch {
@@ -360,7 +364,7 @@ export class PiSessionObserver {
    * One decode of a frame. `private` means the run's generic handler, native recorder and user
    * log must not see it; the evidence has already been consumed here.
    */
-  observe(event: Record<string, unknown>): PiObserveVerdict {
+  observe(event: Record<string, unknown>, foreground = false): PiObserveVerdict {
     if (this.#disposed) return 'private'
     const at = this.#now()
     if (this.#bridge?.accept(event)) return 'private'
@@ -436,9 +440,11 @@ export class PiSessionObserver {
     if (event.type === 'agent_start') {
       // The extension resumed the parent on this process: its result arrives in that native
       // turn, so a queued host run would execute the same work twice.
-      if (this.#settled) {
+      if (this.#settled && !foreground) {
         this.#continuationAt = at
         this.#nativeContinued = true
+      } else if (foreground) {
+        this.#nativeContinued = false
       }
       this.#settled = false
       this.publish()
@@ -501,7 +507,42 @@ export class PiSessionObserver {
   private afterChange(): void {
     this.publish()
     this.#bindings?.onTasks?.(this.backgroundWork())
+    this.pruneTrackedAtSettle()
     this.evaluateWake()
+  }
+
+  private trackedTaskLives(task: PiTaskRecord): boolean {
+    return PI_TASK_TERMINAL_STATES.has(task.state as PiTaskRunState) || this.tasks.isActive(task)
+  }
+
+  /** Unconfirmed or lost tasks no longer owe a result and must not keep polling or wake blocked. */
+  private promotedTask(runId: string): PiTaskRecord | undefined {
+    if (!runId.startsWith('tool:')) return undefined
+    const toolCallId = runId.slice('tool:'.length)
+    return this.tasks.snapshot().tasks.find((task) => task.toolCallId === toolCallId && task.runId !== runId)
+  }
+
+  private pruneTrackedAtSettle(): void {
+    if (!this.#trackedAtSettle) return
+    // Keep unconfirmed tasks in the tracked set: they must not pin the process, but a later
+    // snapshot or receipt can revive the same run and still need to wake the settled turn.
+    // A provisional launch replaced by its real async id is remapped before dropping missing ids.
+    this.#trackedAtSettle = [...new Set(this.#trackedAtSettle
+      .map((runId) => {
+        if (this.tasks.task(runId)) return runId
+        const promoted = this.promotedTask(runId)
+        return promoted?.runId ?? runId
+      })
+      .filter((runId) => this.tasks.task(runId) !== undefined))]
+    if (this.hasLiveTrackedWork()) this.startTrackPoll()
+    else this.stopTrackPoll()
+  }
+
+  private hasLiveTrackedWork(): boolean {
+    return (this.#trackedAtSettle ?? []).some((runId) => {
+      const task = this.tasks.task(runId)
+      return task !== undefined && this.trackedTaskLives(task)
+    })
   }
 
   private evaluateWake(): void {
@@ -590,7 +631,7 @@ export class PiSessionObserver {
     const ids = new Set(this.tasks.activeTasks().map((task) => task.attemptId ?? task.runId))
     for (const runId of this.#trackedAtSettle ?? []) {
       const task = this.tasks.task(runId)
-      if (task) ids.add(task.attemptId ?? task.runId)
+      if (task && this.trackedTaskLives(task)) ids.add(task.attemptId ?? task.runId)
     }
     return [...ids]
   }
@@ -604,6 +645,11 @@ export class PiSessionObserver {
   /** A Bridge that advertises native result delivery can continue this session without a host prompt. */
   nativeContinuationExpected(): boolean {
     return Boolean(this.#bridge) && this.#capabilities.resultDelivery === true
+  }
+
+  /** A native continuation is using the kept process even though no foreground run owns it. */
+  get nativeTurnActive(): boolean {
+    return !this.#disposed && this.#nativeContinued
   }
 
   private startTrackPoll(): void {
@@ -685,6 +731,7 @@ export class PiSessionObserver {
   dispose(at = this.#now()): void {
     if (this.#disposed) return
     this.#disposed = true
+    this.clearTrackedWork()
     this.tasks.lose(at)
     this.#widgets.clear()
     this.#statuses.clear()

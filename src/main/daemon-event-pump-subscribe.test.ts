@@ -237,7 +237,7 @@ describe('DaemonEventPump subscribe mode (P4-3 protocol §5.2)', () => {
       lifecycle: 'dispatched',
       output: 1,
       pushed: [resultEvent as never],
-      askedQuestions: new Set(),
+      pendingQuestions: new Map(),
       answerIds: new Map(),
       resyncRequired: false,
       stopped: false,
@@ -314,7 +314,7 @@ describe('DaemonEventPump subscribe mode (P4-3 protocol §5.2)', () => {
 
   it('probes cursors a snapshot no longer lists and finalizes only those that ended', async () => {
     const cursor = (runId: string): RunCursor => ({
-      runId, lifecycle: 'dispatched', output: 0, pushed: [], askedQuestions: new Set(),
+      runId, lifecycle: 'dispatched', output: 0, pushed: [], pendingQuestions: new Map(),
       answerIds: new Map(), resyncRequired: false, stopped: false
     } as unknown as RunCursor)
     const runs = new Map<string, RunCursor>([

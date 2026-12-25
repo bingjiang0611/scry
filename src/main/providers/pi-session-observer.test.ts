@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PiSessionObserver, type PiWakeDecision } from './pi-session-observer'
 import type { TraceEvent } from '../../shared/trace'
 
@@ -77,6 +77,26 @@ describe('Pi session observer', () => {
     expect(observer.backgroundPinIds()).toEqual(['a'])
     observer.clearTrackedWork()
     expect(observer.backgroundPinIds()).toEqual([])
+  })
+
+  it('stops resync polling and clears tracked work on dispose', async () => {
+    vi.useFakeTimers()
+    const { observer } = bound()
+    const resync = vi.spyOn(observer as unknown as { resync(force: boolean): Promise<void> }, 'resync')
+    try {
+      observer.observe(widget([{ id: 'a', state: 'running' }]))
+      observer.observe({ type: 'agent_settled' })
+      resync.mockClear()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(resync).toHaveBeenCalledTimes(1)
+      observer.dispose()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(resync).toHaveBeenCalledTimes(1)
+      expect(observer.backgroundPinIds()).toEqual([])
+    } finally {
+      observer.dispose()
+      vi.useRealTimers()
+    }
   })
 
   it('native/intercom/none with a real turn do not become host input', () => {
@@ -171,6 +191,137 @@ describe('Pi session observer', () => {
     expect(observer.textWidgets[0]?.lines).toEqual(['one', 'two'])
     // A plain notify still reaches the user through the run handler.
     expect(observer.observe({ type: 'extension_ui_request', method: 'notify', message: 'hello' })).toBe('public')
+  })
+
+  it('remaps a tracked provisional launch to the real async id after promotion', () => {
+    const { observer, wakes } = bound()
+    observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
+    observer.observe({ type: 'agent_settled' })
+    observer.observe({
+      type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent',
+      result: { details: { asyncId: 'run-1', status: 'complete' } }
+    })
+    expect(wakes).toEqual([{ taskIds: ['run-1'], reason: 'terminal' }])
+  })
+
+  it('keeps an unconfirmed tracked task revivable without pinning while unconfirmed', async () => {
+    let now = 100
+    const mutable = new PiSessionObserver({ now: () => now })
+    let tasks: Array<Record<string, unknown>> = []
+    mutable.attachBridge({
+      handoff: () => undefined,
+      bindSession() {}, accept() { return false }, dispose: async () => undefined,
+      request: async (op: string) => op === 'readTasks'
+        ? { ok: true, data: { sessionId: 'native-s', complete: true, revision: 1, tasks } }
+        : { ok: false, error: { code: 'disabled', message: 'test bridge has no reader' } }
+    } as never)
+    mutable.bind({ sessionId: 'native-s', runId: 'run-1', onWake: () => undefined })
+    mutable.observe(widget([{ id: 'a', state: 'running' }], 1))
+    mutable.observe({ type: 'agent_settled' })
+    now = 200
+    tasks = []
+    await mutable.refreshBackgroundWork()
+    expect(mutable.backgroundPinIds()).toEqual([])
+    tasks = [{ runId: 'a', attemptId: 'a', kind: 'subagent', label: 'a', state: 'complete' }]
+    now = 300
+    await mutable.refreshBackgroundWork()
+    expect(mutable.backgroundPinIds()).toEqual(['a'])
+    mutable.dispose()
+  })
+
+  it('uses the read request time, not the response time, to judge an older snapshot', async () => {
+    let now = 100
+    let release!: (value: unknown) => void
+    const observer = new PiSessionObserver({ now: () => now })
+    observer.attachBridge({
+      handoff: () => undefined,
+      bindSession() {}, accept() { return false }, dispose: async () => undefined,
+      request: (_op: string, params: Record<string, unknown>) => params.id
+        ? Promise.resolve({ ok: true, data: { sessionId: 'native-s', tasks: [] } })
+        : new Promise((resolve) => { release = resolve })
+    } as never)
+    observer.bind({ sessionId: 'native-s', runId: 'run-1' })
+    const pending = observer.refreshBackgroundWork()
+    now = 200
+    observer.observe({
+      type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent',
+      result: { details: { asyncId: 'run-1' } }
+    })
+    now = 300
+    release({ ok: true, data: { sessionId: 'native-s', complete: true, revision: 1, tasks: [] } })
+    await pending
+    expect(observer.tasks.task('run-1')).toMatchObject({ state: 'running', evidence: 'partial' })
+    observer.dispose()
+  })
+
+  it('does not duplicate a promoted runId already tracked at settle', () => {
+    const { observer, wakes } = bound()
+    observer.observe(widget([{ id: 'run-1', state: 'running' }], 1))
+    observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
+    observer.observe({ type: 'agent_settled' })
+    observer.observe({
+      type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent',
+      result: { details: { asyncId: 'run-1', status: 'running' } }
+    })
+    observer.observe(widget([{ id: 'run-1', state: 'complete' }], 2))
+    expect(wakes).toEqual([{ taskIds: ['run-1'], reason: 'terminal' }])
+  })
+
+  it('stops track polling once only unconfirmed tasks remain tracked', async () => {
+    vi.useFakeTimers()
+    const { observer } = bound()
+    const resync = vi.spyOn(observer as unknown as { resync(force: boolean): Promise<void> }, 'resync')
+    try {
+      observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
+      observer.observe({ type: 'agent_settled' })
+      resync.mockClear()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(resync).toHaveBeenCalledTimes(1)
+      observer.observe({ type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent', result: {} })
+      expect(observer.backgroundPinIds()).toEqual([])
+      resync.mockClear()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(resync).not.toHaveBeenCalled()
+    } finally {
+      observer.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('accepts a bridge reply that lands after a newer widget snapshot', async () => {
+    let now = 100
+    let release!: (value: unknown) => void
+    const observer = new PiSessionObserver({ now: () => now })
+    observer.attachBridge({
+      handoff: () => undefined,
+      bindSession() {}, accept() { return false }, dispose: async () => undefined,
+      request: (_op: string, params: Record<string, unknown>) => params.id
+        ? Promise.resolve({ ok: true, data: { sessionId: 'native-s', tasks: [{ runId: 'w', attemptId: 'w', kind: 'subagent', label: 'w', state: 'running' }] } })
+        : new Promise((resolve) => { release = resolve })
+    } as never)
+    observer.bind({ sessionId: 'native-s', runId: 'run-1' })
+    const pending = observer.refreshBackgroundWork()
+    now = 150
+    observer.observe(widget([{ id: 'w', state: 'running' }], 150))
+    now = 160
+    release({
+      ok: true,
+      data: { sessionId: 'native-s', complete: true, revision: 1, tasks: [{ runId: 'b', attemptId: 'b', kind: 'subagent', label: 'b', state: 'running' }] }
+    })
+    await pending
+    expect(observer.tasks.task('b')).toMatchObject({ state: 'running' })
+    expect(observer.tasks.task('w')).toMatchObject({ state: 'running', evidence: 'confirmed' })
+    observer.dispose()
+  })
+
+  it('drops a tracked task once it is downgraded to unconfirmed', () => {
+    const { observer, wakes } = bound()
+    observer.observe({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'subagent', args: { description: 'worker' } })
+    observer.observe({ type: 'agent_settled' })
+    expect(observer.backgroundPinIds()).toEqual(['tool:call-1'])
+    observer.observe({ type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'subagent', result: {} })
+    expect(observer.backgroundPinIds()).toEqual([])
+    expect(wakes).toEqual([])
   })
 
   it('tracks the same task once across tool, widget and event evidence', () => {

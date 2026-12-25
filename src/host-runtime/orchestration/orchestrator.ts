@@ -68,7 +68,7 @@ const RETRYABLE_REASONS: ReadonlySet<RetryableRejectionReason> = new Set([
   'queue_full'
 ])
 
-export function isStickyRejection(reason: RejectionReason): reason is StickyRejectionReason {
+export function isStickyRejection(reason: string): reason is StickyRejectionReason {
   return STICKY_REASONS.has(reason as StickyRejectionReason)
 }
 
@@ -103,6 +103,9 @@ export function decide(cmd: OrchestrationCommand, view: OrchestratorReadView): D
       return decideArtifactAuthorization(cmd, view)
     case 'run.submit': {
       const p = cmd.payload
+      if (p.sessionKey && cmd.scope === 'system' && view.isSessionDeleted?.(p.sessionKey)) {
+        return stickyReject(cmd, 'invalid_target', { writeReceipt: true })
+      }
       const queueDecision = decideSubmitQueue(view, p)
       if (queueDecision === 'reject') return retryableReject('session_run_active')
       if (!p.historicalBackfill && view.activeRunCount() >= view.maxActiveRuns()) {

@@ -104,6 +104,22 @@ describe('sidebar run presentation', () => {
     expect(isTerminalRunState(undefined)).toBe(false)
   })
 
+  it('keeps a settled conversation live while its background command still runs', () => {
+    const work = backgroundWork({ phase: 'waiting', tasks: [{
+      taskId: 'job1', toolUseId: 'call-1', tool: 'Bash', description: 'job1',
+      observedAt: 1, kind: 'command', state: 'running'
+    }] })
+    expect(conversationRunPresentation({
+      activeRun: false,
+      waitingForAnswer: false,
+      backgroundWork: work,
+      lastRunOutcome: 'completed'
+    })).toEqual({
+      live: true, state: 'waiting', label: '后台命令运行中',
+      hint: '可以继续聊天，命令结束后会更新任务状态'
+    })
+  })
+
   it('never projects a green result over a durable block', () => {
     expect(conversationRunPresentation({
       activeRun: true,

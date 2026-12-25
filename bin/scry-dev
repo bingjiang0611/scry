@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+case $0 in
+  /*) entry=$0 ;;
+  *) entry=$PWD/$0 ;;
+esac
+links=0
+while [ -L "$entry" ]; do
+  links=$((links + 1))
+  [ "$links" -le 40 ] || { printf '%s\n' 'scry-dev: too many symbolic links' >&2; exit 1; }
+  target=$(readlink "$entry")
+  case $target in
+    /*) entry=$target ;;
+    *) entry=$(dirname "$entry")/$target ;;
+  esac
+done
+repo_root=$(CDPATH='' cd -P -- "$(dirname "$entry")/.." && pwd -P)
+exec node "$repo_root/scripts/dev-cli/index.mjs" "$@"

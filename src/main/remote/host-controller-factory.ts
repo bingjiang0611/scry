@@ -56,11 +56,13 @@ export interface HostControllerFactoryDependencies {
   attachmentStore?: DesktopAttachmentStore
   attachmentDirectory?: string
   listProjects?(): RemoteProjectRef[]
+  listRemovedProjects?(): string[]
   listDirectories?(path?: string): RemoteDirectoryListing
   listProviders?(): RemoteProviderRef[]
   listProvidersFull?: HostControllerDependencies['listProvidersFull']
   listProviderControls?: HostControllerDependencies['listProviderControls']
   listCommands?(query: RemoteCommandQuery): Promise<RemoteCommandCatalog>
+  projectAction?: HostControllerDependencies['projectAction']
   sessionAction?: HostControllerDependencies['sessionAction']
   sessionFork?: HostControllerDependencies['sessionFork']
   sessionDelete?: HostControllerDependencies['sessionDelete']
@@ -141,11 +143,13 @@ export async function createHostController(deps: HostControllerFactoryDependenci
     ...(deps.onLedgerEvent ? { onLedgerEvent: deps.onLedgerEvent } : {}),
     ...(deps.orchestration ? { orchestration: deps.orchestration } : {}),
     ...(deps.listProjects ? { listProjects: deps.listProjects } : {}),
+    ...(deps.listRemovedProjects ? { listRemovedProjects: deps.listRemovedProjects } : {}),
     ...(deps.listDirectories ? { listDirectories: deps.listDirectories } : {}),
     ...(deps.listProviders ? { listProviders: deps.listProviders } : {}),
     ...(deps.listProvidersFull ? { listProvidersFull: deps.listProvidersFull } : {}),
     ...(deps.listProviderControls ? { listProviderControls: deps.listProviderControls } : {}),
     ...(deps.listCommands ? { listCommands: deps.listCommands } : {}),
+    ...(deps.projectAction ? { projectAction: deps.projectAction } : {}),
     ...(deps.sessionAction ? { sessionAction: deps.sessionAction } : {}),
     ...(deps.sessionFork ? { sessionFork: deps.sessionFork } : {}),
     ...(deps.sessionDelete ? { sessionDelete: deps.sessionDelete } : {}),

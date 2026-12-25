@@ -46,9 +46,10 @@ function framedRequest(request: unknown): unknown {
 // never leaves this file, and the certificate is only ever sent on the local socket.
 
 const STATE_FILE = 'daemon-client.json'
-// Replayable local reads are spread across a few independent channels so one slow
-// provider or workspace scan cannot queue every other local read behind it.
-const LOCAL_READ_PARTITIONS = 4
+// Replayable local reads are spread across independent channels so one slow provider or
+// workspace scan cannot queue every other read. Quota reads one provider per request, so
+// keep at least one lane per provider plus headroom for other reads.
+const LOCAL_READ_PARTITIONS = 8
 const MAX_ENROLL_REPLY_BYTES = 65_536
 const ENROLL_TIMEOUT_MS = 10_000
 

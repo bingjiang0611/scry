@@ -16,13 +16,13 @@ async function exercise(app, win) {
   const read = expression => win.webContents.executeJavaScript(expression)
   await read(`(async () => {
     const deadline = performance.now() + 5000
-    while (!document.querySelector('#activity-sidebar-view-activity')) {
+    while (!document.querySelector('.sb-activity-toggle')) {
       if (performance.now() > deadline) throw new Error('Sidebar did not mount')
       await new Promise(resolve => requestAnimationFrame(resolve))
     }
   })()`)
   const point = await read(`(() => {
-    const rect = document.querySelector('#activity-sidebar-view-activity').getBoundingClientRect()
+    const rect = document.querySelector('.sb-activity-toggle').getBoundingClientRect()
     return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
   })()`)
   win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
@@ -52,18 +52,20 @@ async function exercise(app, win) {
         if (animation.animationName?.startsWith('sb-run-')) animation.${effects ? 'play' : 'pause'}()
       }
       const rows = Array.from(document.querySelectorAll('.sb-activity-item[data-activity-group="working"] .sb-sess-row'))
+      const orb = document.querySelector('.sb-activity-heading[data-activity-group="working"] .sb-activity-heading-icon .sb-run-orb')
       return {
         visibility: document.visibilityState,
         rows: rows.length,
-        // Count each row separately so a single moving row cannot stand in for two.
-        animatedRows: rows.map(row => row.getAnimations({ subtree: true }).filter(animation =>
+        rowMarkers: document.querySelectorAll('.sb-row-marker').length,
+        // The working heading orb is the only production run animation now.
+        animatedRows: orb ? orb.getAnimations({ subtree: true }).filter(animation =>
           animation.playState === 'running' &&
           animation.effect.getComputedTiming().endTime === Infinity &&
-          animation.effect.target?.matches?.('.sb-run-wave, .sb-run-dust')).length)
+          ['sb-run-spin', 'sb-run-breathe'].includes(animation.animationName)).length : 0
       }
     })()`)
-    const animatingRows = state.animatedRows.filter(count => count > 0).length
-    if (state.visibility !== 'visible' || state.rows !== 2 || (effects ? animatingRows !== 2 : animatingRows !== 0)) {
+    const animatingRows = state.animatedRows > 0 ? 1 : 0
+    if (state.visibility !== 'visible' || state.rows !== 2 || state.rowMarkers !== 0 || (effects ? animatingRows !== 1 : animatingRows !== 0)) {
       throw new Error('Condition not applied: ' + JSON.stringify(state))
     }
     // Fixed settling and observation windows, not retries or test-timeout padding.

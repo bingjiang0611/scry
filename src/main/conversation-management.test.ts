@@ -166,14 +166,29 @@ describe('logical conversation migration and metadata', () => {
     await expect(store.begin(conversation.id, input(conversation.revision))).resolves.toMatchObject({ disposition: 'created' })
   })
 
-  it('cannot archive pending or unknown delivery, while renaming preserves that barrier', async () => {
+  it('archives an unknown delivery while pending delivery still requires the host stop request', async () => {
     const conversation = await store.create(source.cwd)
     const begun = await store.begin(conversation.id, input(0))
     const renamed = await store.updateMetadata(conversation.id, begun.conversation.revision, { kind: 'rename', title: 'pending title' })
     await expect(store.updateMetadata(conversation.id, renamed.revision, { kind: 'archive', archived: true })).rejects.toThrow('投递未收敛')
     const unknown = await store.recover(conversation.id, new Set())
-    await expect(store.updateMetadata(conversation.id, unknown.revision, { kind: 'archive', archived: true })).rejects.toThrow('投递未收敛')
-    expect(planConversationContinuation(unknown, input(0).target).kind).toBe('blocked')
+    const archived = await store.updateMetadata(conversation.id, unknown.revision, { kind: 'archive', archived: true })
+    expect(archived.archivedAt).toBeGreaterThan(0)
+    const restored = await store.updateMetadata(conversation.id, archived.revision, { kind: 'archive', archived: false })
+    expect(restored.archivedAt).toBeUndefined()
+    expect(planConversationContinuation(restored, input(0).target).kind).not.toBe('blocked')
+  })
+
+  it('allows archiving a pending delivery only for runs the host is stopping', async () => {
+    const conversation = await store.create(source.cwd)
+    const begun = await store.begin(conversation.id, input(0))
+    const archived = await store.updateMetadata(conversation.id, begun.conversation.revision,
+      { kind: 'archive', archived: true }, { stoppingRunIds: new Set([begun.turn.runId]) })
+    expect(archived.archivedAt).toBeGreaterThan(0)
+    const other = await store.create(source.cwd)
+    const otherBegun = await store.begin(other.id, input(0))
+    await expect(store.updateMetadata(other.id, otherBegun.conversation.revision,
+      { kind: 'archive', archived: true }, { stoppingRunIds: new Set(['some-other-run']) })).rejects.toThrow('投递未收敛')
   })
 
   it('validates fixed metadata operations and refuses archived preview without resolving a runtime', async () => {
@@ -184,6 +199,7 @@ describe('logical conversation migration and metadata', () => {
       await expect(service.update(conversation.id, 0, change)).rejects.toThrow()
     }
     await service.update(conversation.id, 0, { kind: 'archive', archived: true })
+    expect((await service.listArchived()).map((item) => item.id)).toContain(conversation.id)
     await expect(service.preview(conversation.id, { providerId: 'claude' })).rejects.toThrow('已存档')
     expect(resolveContinuationKey).not.toHaveBeenCalled()
   })

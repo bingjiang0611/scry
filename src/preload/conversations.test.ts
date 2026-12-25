@@ -16,7 +16,7 @@ beforeEach(() => {
 describe('conversation preload boundary', () => {
   it('exposes only fixed conversation operations with their scoped arguments', async () => {
     expect(Object.keys(conversationsApi).sort()).toEqual(['adopt', 'create', 'createSideChat', 'delete', 'discardEmpty', 'findSideChatCommand', 'fork',
-      'list', 'listSideChats', 'preview', 'previewAdoption', 'previewDeletion', 'previewSideChat', 'read', 'readItem', 'readSideChatSnapshot',
+      'list', 'listArchived', 'listSideChats', 'preview', 'previewAdoption', 'previewDeletion', 'previewSideChat', 'read', 'readItem', 'readSideChatSnapshot',
       'send', 'setViewed', 'update'])
     await conversationsApi.create('/workspace')
     expect(electron.invoke).toHaveBeenLastCalledWith('conversation:create', '/workspace')
@@ -27,6 +27,8 @@ describe('conversation preload boundary', () => {
     expect(electron.invoke).toHaveBeenLastCalledWith('conversation:fork', fork)
     await conversationsApi.list('/workspace')
     expect(electron.invoke).toHaveBeenLastCalledWith('conversation:list', '/workspace')
+    await conversationsApi.listArchived()
+    expect(electron.invoke).toHaveBeenLastCalledWith('conversation:listArchived')
     await conversationsApi.read('conversation-id', 40)
     expect(electron.invoke).toHaveBeenLastCalledWith('conversation:read', 'conversation-id', 40)
     await conversationsApi.setViewed('conversation-id')
@@ -56,7 +58,7 @@ describe('conversation preload boundary', () => {
     expect(electron.invoke).toHaveBeenLastCalledWith('conversation:previewDeletion', 'conversation-id')
     await conversationsApi.delete('conversation-id', 'fingerprint')
     expect(electron.invoke).toHaveBeenLastCalledWith('conversation:delete', 'conversation-id', 'fingerprint')
-    expect(electron.invoke).toHaveBeenCalledTimes(16)
+    expect(electron.invoke).toHaveBeenCalledTimes(17)
   })
 
   it('forwards side-chat source reads and local-only creation with their scoped arguments', async () => {

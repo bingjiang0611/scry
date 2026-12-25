@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentStartRequest } from '@shared/runtime'
 import type { ConversationPage, ConversationSummary } from '@shared/conversation-api'
-import { conversationHardBlockedReason } from './conversation-blocking'
+import { conversationHardBlockedReason, conversationPendingBlocksSend } from './conversation-blocking'
 import { conversationQueueRequest } from './conversation-queue-request'
 import { dispatchConversationQueue, editConversationQueueEntry } from './conversation-queue-actions'
 import type { ComposerDraftAttachment } from './composer-drafts'
@@ -29,6 +29,47 @@ describe('managed conversation hard blockers', () => {
     ['unknown delivery without a run', { blockedReason: '投递结果尚未确认，且没有可关联的运行；请重启核查' }]
   ])('blocks on %s', (_label, summary) => {
     expect(conversationHardBlockedReason(conversation, page(summary), undefined)).toBeTruthy()
+  })
+})
+
+describe('managed conversation pending receipt blocking', () => {
+  it('allows queueing behind a cleanly dispatched live turn', () => {
+    expect(conversationPendingBlocksSend({
+      pending: { phase: 'dispatched' }, pendingHealth: { kind: 'pending' }, activeRunId: 'run-live'
+    })).toBe(false)
+    expect(conversationPendingBlocksSend({
+      pending: { phase: 'dispatched' }, pendingHealth: undefined, activeRunId: 'run-live'
+    })).toBe(false)
+  })
+
+  it('allows queueing or editing when the host queue already owns follow-ups', () => {
+    expect(conversationPendingBlocksSend({
+      pending: { phase: 'dispatched' }, pendingHealth: { kind: 'pending' }, activeRunId: undefined, queueDepth: 1
+    })).toBe(false)
+    expect(conversationPendingBlocksSend({
+      pending: { phase: 'dispatched' }, pendingHealth: { kind: 'pending' }, activeRunId: undefined, editingQueuedRunId: 'queued-1'
+    })).toBe(false)
+  })
+
+  it('still blocks before a live run is known or when queueing is disabled', () => {
+    expect(conversationPendingBlocksSend({
+      pending: { phase: 'dispatched' }, pendingHealth: undefined, activeRunId: undefined, queueDepth: 0
+    })).toBe(true)
+    expect(conversationPendingBlocksSend({
+      pending: { phase: 'dispatched' }, pendingHealth: { kind: 'pending' }, activeRunId: 'run-live', queueWhileBusy: false
+    })).toBe(true)
+  })
+
+  it.each([
+    ['unknown reply while host holds turn', { phase: 'unknown' as const }, { kind: 'pending' as const }],
+    ['host reported not_sent', { phase: 'dispatched' as const }, { kind: 'not_sent' as const }],
+    ['receipt marked notSent locally', { phase: 'dispatched' as const, notSent: { reason: '已停止' } }, { kind: 'pending' as const }],
+    ['host reported unknown delivery', { phase: 'dispatched' as const }, { kind: 'unknown' as const, reason: 'lost receipt' }],
+    ['turn absent after revision advanced', { phase: 'dispatched' as const }, { kind: 'absent' as const }]
+  ])('keeps blocking when recovery is owed (%s)', (_label, pending, pendingHealth) => {
+    expect(conversationPendingBlocksSend({
+      pending, pendingHealth, activeRunId: 'run-live', queueDepth: 1
+    })).toBe(true)
   })
 })
 
@@ -100,6 +141,38 @@ describe('queued dispatch keeps the live draft', () => {
     expect(await dispatch()).toBe(false)
     expect(draft.input).toBe('queued text\nlater thought')
     expect(draft.attachments.map(item => item.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps the visible draft when a stored unknown receipt is queued', async () => {
+    const draft: LiveDraft = { input: 'current draft', attachments: [attachment('b')] }
+    const start = vi.fn(async () => undefined)
+    vi.stubGlobal('window', { scry: { start } })
+    expect(await dispatchConversationQueue({
+      request, text: 'stored prompt', attachments: [attachment('a')], preserveDraft: true,
+      getCurrentDraft: () => draft,
+      setInput: (input) => { draft.input = input },
+      setAttachments: (attachments) => { draft.attachments = attachments },
+      setError: () => undefined
+    })).toBe(true)
+    expect(start).toHaveBeenCalledWith(request)
+    expect(draft.input).toBe('current draft')
+    expect(draft.attachments.map(item => item.id)).toEqual(['b'])
+  })
+
+  it('keeps the visible draft when a stored unknown receipt queue dispatch fails', async () => {
+    const draft: LiveDraft = { input: 'current draft', attachments: [attachment('b')] }
+    vi.stubGlobal('window', { scry: { start: async () => { throw new Error('host refused') } } })
+    const error = vi.fn()
+    expect(await dispatchConversationQueue({
+      request, text: 'stored prompt', attachments: [attachment('a')], preserveDraft: true,
+      getCurrentDraft: () => draft,
+      setInput: (input) => { draft.input = input },
+      setAttachments: (attachments) => { draft.attachments = attachments },
+      setError: error
+    })).toBe(false)
+    expect(draft.input).toBe('current draft')
+    expect(draft.attachments.map(item => item.id)).toEqual(['b'])
+    expect(error).toHaveBeenLastCalledWith(expect.stringContaining('host refused'))
   })
 
   it('never sends an empty queued edit', async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import type { DesktopDirectoryPage, DesktopRemoteConnection } from '@shared/desktop-remote'
 import { useDesktopConnections } from '../hooks/useDesktopConnections'
-import { refreshRemoteCatalog } from '../hooks/useRemoteCatalogs'
+import { refreshRemoteCatalog } from '../remote-catalog-store'
 import { bridge, errorText } from './DesktopRemote'
 import { ModalFrame, requestModalClose } from './Modals'
 import { Icon } from './primitives/Icon'

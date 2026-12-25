@@ -2,11 +2,11 @@
 
 勿手改。路由变更后运行 `node scripts/daemon-ipc-matrix.mjs --write`，由 `scripts/daemon-ipc-matrix.test.ts` 校验。
 
-- 生产特权 IPC channel：219 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
-- main 80，split 8，forward 23，new-op 108
+- 生产特权 IPC channel：236 个（`src/main/**` 的 `handleTrusted` 注册，含按表展开项，排除测试）
+- main 95，split 8，forward 23，new-op 110
 - 新增 op 的请求、响应、授权与调用方范围见 [P3-ipc-ops](P3-ipc-ops.md)；设计正文见 [P3 §13](P3-batch4-design.md)
-- 统一对话（`conversation:*`，共 19 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
-- 桌面远程客户端（`desktopRemote:*`，共 34 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
+- 统一对话（`conversation:*`，共 20 行）见 [P3-ipc-matrix-conversation](P3-ipc-matrix-conversation.md)
+- 桌面远程客户端（`desktopRemote:*`，共 35 行）见 [P3-ipc-matrix-client](P3-ipc-matrix-client.md)
 - 工作台行（`desktopWorkbench` 转发的 workspace / sourceControl，与 App 终端 op `terminal`，共 31 行）见 [P3-ipc-matrix-workbench](P3-ipc-matrix-workbench.md)
 - 跨会话消息（`sessionMessaging:*`，共 5 行）见 [P3-ipc-matrix-session-messaging](P3-ipc-matrix-session-messaging.md)
 - 工作区文件与选择（`workspace:*` / `workspaceSelection:*`，共 11 行）见 [P3-ipc-matrix-workspace](P3-ipc-matrix-workspace.md)
@@ -28,6 +28,7 @@
 
 | channel | 去向 | op(method) | 用户路径 | 差异与分工 | 依据 |
 |---|---|---|---|---|---|
+| `agent:activeBackgroundWork` | new-op | `backgroundWork:activeBackgroundWork` | controls | — | Pi 保活会话的后台工作只在 daemon 进程里，renderer 重载后从这里补读 |
 | `agent:activeRun` | main | `—` | — | — | 按窗口焦点读取 main 持有的 daemon 订阅投影 |
 | `agent:activeRuns` | main | `—` | — | — | 直接读取 main 持有的 daemon 订阅投影 |
 | `agent:addPiProfile` | split | `piProfile:addPiProfile` | providers | main: 启动器文件选择框与握手失败提示留在 main；daemon 解析启动器、在已知项目目录里做 Pi RPC 握手并写入 profile | Provider 配置随 adapter 一起迁移 |
@@ -69,7 +70,7 @@
 | `agent:mcpSnapshot` | new-op | `mcp:mcpSnapshot` | providers | — | MCP 与 trust gate 都在 daemon；Provider 认证队列也在 daemon，App 不能在自己进程里另行认证 |
 | `agent:newSession` | new-op | `providerContext:newSession` | providers | — | Provider 运行时在 daemon |
 | `agent:providerDescriptors` | new-op | `providerCatalog:providerDescriptors` | providers | — | 本机要完整 descriptors（含 controls 与默认模型） |
-| `agent:quotas` | new-op | `usage:quotas` | analytics | — | 本机后台服务按各 Agent 的登录身份读取额度，不接受渲染端提供的路径或凭据 |
+| `agent:quotas` | new-op | `usage:quotas` | analytics | — | 本机后台服务按各 Agent 的登录身份读取额度，不接受渲染端提供的路径或凭据；可选 providerId 只按白名单筛选要读的 Agent |
 | `agent:reauthenticateMcp` | new-op | `mcp:reauthenticateMcp` | providers | — | MCP 与 trust gate 都在 daemon；Provider 认证队列也在 daemon，App 不能在自己进程里另行认证 |
 | `agent:recentFolders` | split | `projectStore:recentFolders` | navigation | main: 窗口只渲染；列表来自 daemon 的授权输入，main 不打开该 store | 授权输入单一写者 |
 | `agent:recorderContentPage` | new-op | `recorderContent:recorderContentPage` | evidence | — | recorder 记录写在工作区里，由 daemon 读 |
@@ -109,7 +110,9 @@
 | `agent:viewSessions` | main | `—` | — | — | badge 由 main 渲染 |
 | `agent:watchSessionDetail` | main | `—` | — | — | 窗口维护当前会话的订阅焦点，daemon 仍校验并读取详情 |
 | `app:copyText` | main | `—` | — | — | 剪贴板 |
+| `app:openFilesAndFoldersSettings` | main | `—` | — | — | 打开系统设置的隐私权限面板 |
 | `app:performanceDiagnosticsEnabled` | main | `—` | — | — | 本机性能开关 |
+| `app:qoderAuthAccess` | main | `—` | — | — | 探测本机 App 对 Qoder 登录数据的访问权限 |
 | `app:rendererRestart` | main | `—` | — | — | 窗口行为 |
 | `app:reportRendererPerformance` | main | `—` | — | — | renderer 自报指标 |
 | `app:setTheme` | main | `—` | — | — | 窗口主题 |
@@ -120,6 +123,18 @@
 | `artifact:move` | main | `—` | — | — | 同步窗口内的预览位置 |
 | `artifact:read` | main | `—` | — | — | 读取会话作品快照 |
 | `artifact:show` | main | `—` | — | — | 在窗口内创建隔离网页预览 |
+| `dingtalk:conversations` | main | `—` | — | — | 通过 dws 只读列出钉钉会话 |
+| `dingtalk:downloadAttachment` | main | `—` | — | — | 按需下载钉钉文件到受限媒体缓存 |
+| `dingtalk:image` | main | `—` | — | — | 按需下载钉钉图片到受限媒体缓存后预览 |
+| `dingtalk:mentions` | main | `—` | — | — | 通过 dws 只读读取 @我 的钉钉消息 |
+| `dingtalk:messages` | main | `—` | — | — | 通过 dws 只读读取钉钉消息 |
+| `dingtalk:quote` | main | `—` | — | — | 准备引用文本并下载受限附件 |
+| `dingtalk:recentConversations` | main | `—` | — | — | 通过 dws 只读读取最近活跃钉钉会话及摘要 |
+| `dingtalk:searchConversations` | main | `—` | — | — | 通过 dws 只读搜索全部钉钉会话名称 |
+| `dingtalk:searchMessages` | main | `—` | — | — | 通过 dws 只读搜索钉钉消息 |
+| `dingtalk:setAgentRead` | main | `—` | — | — | 保存是否允许 Agent 会话读取钉钉的显式开关 |
+| `dingtalk:status` | main | `—` | — | — | 读取 dws 登录与 profile 状态 |
+| `dingtalk:unreadConversations` | main | `—` | — | — | 通过 dws 只读读取未读钉钉会话 |
 | `editor:create` | main | `—` | — | — | 为当前会话创建本机可编辑作品 |
 | `editor:list` | main | `—` | — | — | 读取当前会话的本机可编辑作品列表 |
 | `editor:show` | main | `—` | — | — | 在独立视图中打开当前会话的本机编辑器 |

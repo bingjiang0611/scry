@@ -4,8 +4,10 @@ import { useId, useRef, useState, type FormEvent } from 'react'
 import type { DesktopRemoteConnection, DesktopSshTarget } from '@shared/desktop-remote'
 import { formatHostAdminNoticeText } from '../../shared/host-admin'
 import { REMOTE_ACCESS_COPY as copy, REMOTE_SESSION_COPY } from '../constants/copy'
-import { desktopConnectionLabel, refreshDesktopConnections, useDesktopConnections } from '../hooks/useDesktopConnections'
-import { forgetRemoteCatalog, refreshRemoteCatalog, useRemoteCatalogs } from '../hooks/useRemoteCatalogs'
+import { desktopConnectionLabel, useDesktopConnections } from '../hooks/useDesktopConnections'
+import { refreshDesktopConnections } from '../desktop-connections-store'
+import { forgetRemoteCatalog, refreshRemoteCatalog } from '../remote-catalog-store'
+import { useRemoteCatalog } from '../hooks/useRemoteCatalogs'
 import { bridge, ClientPairForm } from './DesktopRemote'
 import { HostStateDot, hostState } from './LocationPicker'
 import { ModalFrame, requestModalClose } from './Modals'
@@ -102,7 +104,7 @@ function HostRow({
   onNewSession: (cwd: string) => void
 }) {
   const state = hostState(connection, readError, refreshing)
-  const entry = useRemoteCatalogs().get(connection.id)
+  const entry = useRemoteCatalog(connection.id)
   const [editing, setEditing] = useState(false)
   // SSH round trips take seconds: the pressed button shows it (after the shared delay),
   // a second press is ignored, and a failure stays on this row with a retry.
@@ -160,8 +162,8 @@ function HostRow({
       {expanded && (
         <div className="hosts-row-details" id={detailsId}>
           <div className="hosts-address-summary">
-            <dl>
-              <dt>{copy.hostFingerprint}</dt><dd><code>{connection.anchorSHA256}</code></dd>
+            <dl className="fact-grid">
+              <div className="fact"><dt className="fact-label">{copy.hostFingerprint}</dt><dd className="fact-value"><code>{connection.anchorSHA256}</code></dd></div>
             </dl>
             <Button disabled={busy} onClick={() => setEditing(true)}><Icon name="edit" /> {copy.editAddress}</Button>
           </div>

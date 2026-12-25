@@ -287,15 +287,24 @@
 
 @container composer-pane (max-width: 560px) {
   .composer-bottom {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
-  .composer-bottom > .spacer {
+  .composer-controls .rc-value,
+  .composer-controls .chev {
     display: none;
   }
 
+  .permission-mode-trigger {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+    corner-shape: round;
+  }
+
   .composer-action-controls {
-    width: 100%;
+    flex: 1 1 auto;
     flex-wrap: nowrap;
     justify-content: flex-end;
   }
@@ -303,29 +312,24 @@
   /* Keep the Agent Profile readable; the model picker absorbs the remaining width. */
   .runtime-composer .composer-action-controls .clibtn {
     width: auto;
-    max-width: 192px;
+    max-width: 140px;
     padding-inline: 8px;
   }
 
   .runtime-composer .model-effort-picker {
-    flex: 1 1 96px;
+    flex: 0 1 auto;
   }
 
   .model-effort-trigger {
-    width: 100%;
     padding-inline: 8px;
   }
 
   .model-effort-model {
-    max-width: 60px;
+    max-width: 96px;
   }
 
   .model-effort-effort {
-    max-width: 40px;
-  }
-
-  .permission-mode-trigger {
-    padding-inline: 8px;
+    max-width: 48px;
   }
 
   .permission-mode-popover {

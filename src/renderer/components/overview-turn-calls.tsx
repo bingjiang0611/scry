@@ -20,15 +20,19 @@ export interface TurnCallRow {
   total: number
   firstEvent: TraceEvent | null
   result: TraceEvent | null
-  groups: Record<TurnCallKind, TurnCallItem[]>
+  groups: Record<Exclude<TurnCallKind, 'tool'>, TurnCallItem[]>
   userText: string
+  errors: OverviewToolError[]
+  details: () => TurnCallDetails
+}
+
+interface TurnCallDetails {
   timing: TurnTimingBreakdown
   files: FileRow[]
   turnDiff?: TurnDiffSnapshot
   turnDiffPreview: boolean
   hooks: HookSummary
   interventions: AgentIntervention[]
-  errors: OverviewToolError[]
 }
 
 export function fileOperationText(file: FileRow): string {
@@ -40,7 +44,7 @@ export function fileOperationText(file: FileRow): string {
   ].filter(Boolean).join(' ')
 }
 
-export function turnFileCount(row: Pick<TurnCallRow, 'files' | 'turnDiff'>): number {
+export function turnFileCount(row: Pick<TurnCallDetails, 'files' | 'turnDiff'>): number {
   return row.turnDiff?.status === 'captured' ? row.turnDiff.files.length : row.files.length
 }
 
@@ -98,14 +102,9 @@ export function turnCallRowsFromMap(map: Map<string, number>, preserveCallOrder 
 
 export { logicalCallEventsForTurn } from '../format'
 
-export function turnCallLabel(ev: TraceEvent, kind: TurnCallKind): string {
-  if (kind === 'mcp') {
-    const server = ev.mcpServer ?? 'mcp'
-    return ev.mcpAction ? `${server}.${ev.mcpAction}` : server
-  }
+export function turnCallLabel(ev: TraceEvent, kind: 'skill' | 'agent'): string {
   if (kind === 'skill') return `${ev.name ?? 'Skill'}${isInferredSkillLoad(ev) ? '（加载推断）' : ''}`
-  if (kind === 'agent') return ev.name ?? 'Task'
-  return ev.tool ?? ev.name ?? ev.stage
+  return ev.name ?? 'Task'
 }
 
 export function turnCallKind(ev: TraceEvent): TurnCallKind | null {

@@ -8,7 +8,7 @@ const remoteProject = {
   connection: { id: 'mac2', label: 'mac2', hostId: 'host-2', anchorSHA256: 'anchor',
     ssh: { hostname: 'mac2', username: 'owner', port: 22 }, state: 'connected' as const, expiresAt: 0 },
   state: 'connected' as const, cwd: '/remote/rotom-team', name: 'rotom-team', mtime: 5,
-  canManage: true, canDelete: true, needsUpgrade: false,
+  canManage: true, canManageProjects: true, canDelete: true, needsUpgrade: false, needsProjectUpgrade: false,
   sessions: [{ sessionId: 'remote-row', externalSessionId: 'native-id', providerId: 'pi',
     cwd: '/remote/rotom-team', label: '/skill:rotom-team-performance', ts: 5, isActive: true, pinnedAt: 1 }]
 }
@@ -35,6 +35,24 @@ describe('sidebar activity projection', () => {
     const unread = new Set([conversationAttentionKey('logical')])
     expect(sidebarActivity([project], empty, empty, '', [], unread).map(row => row.group)).toEqual(['updates'])
     expect(sidebarActivity([project], empty, empty, '', [], empty)).toEqual([])
+  })
+
+  it('groups a completed conversation as working while its background command is still running', () => {
+    const project: ProjectMeta = { ...projects[0], sessions: [], conversations: [{
+      id: 'logical', cwd: '/work/store', title: '后台命令', revision: 2, turnCount: 2,
+      lastRunOutcome: 'completed', lastTurn: { runId: 'run-2', providerId: 'pi' }
+    }] }
+    const backgroundWorkByRun = {
+      'run-1': {
+        providerId: 'pi' as const, phase: 'waiting' as const, quiet: false, lastEventAt: 2,
+        conversationId: 'logical', tasks: [{ taskId: 'job', toolUseId: 'call', tool: 'Bash' as const,
+          description: 'job', observedAt: 1, originRunId: 'run-1', kind: 'command' as const, state: 'running' as const }],
+        coverage: 'partial' as const, taskStop: 'unavailable' as const
+      }
+    }
+    const row = sidebarActivity([project], empty, empty, '', [], empty, backgroundWorkByRun)[0]
+    expect(row).toMatchObject({ kind: 'conversation', group: 'working' })
+    expect(sidebarActivity([project], empty, empty, '', [], empty)[0]).toMatchObject({ group: 'completed' })
   })
 
   it('uses live run evidence, gives questions precedence, and does not call inactive history completed', () => {
@@ -101,7 +119,8 @@ describe('sidebar activity projection', () => {
       expect(sidebarActivity([{ ...catalog[0], sessions: [{ ...catalog[0].sessions[0], ...change }] }], empty, empty, '', [], unread)).toEqual([])
     }
     expect(sidebarActivity([{ ...catalog[0], cwd: '/another' }], empty, empty, '', [], unread)).toEqual([])
-    expect(sidebarActivity(source, empty, empty, '', [], unread)[0].group).toBe('completed')
+    // A completed run stays in review until its unread result is seen, then settles as completed.
+    expect(sidebarActivity(source, empty, empty, '', [], unread)[0].group).toBe('updates')
     expect(sidebarActivity(source, empty, empty, '', [], empty)[0].group).toBe('completed')
   })
 

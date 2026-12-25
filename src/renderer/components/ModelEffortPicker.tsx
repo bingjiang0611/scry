@@ -176,6 +176,7 @@ export function ModelEffortPicker({
         ref={triggerRef}
         type="button"
         className="model-effort-trigger"
+        data-default-effort={effortValue === '' ? 'true' : undefined}
         disabled={loading}
         aria-label={COPY.trigger}
         aria-description={COPY.current(modelLabel, effortLabel)}

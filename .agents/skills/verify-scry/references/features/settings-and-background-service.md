@@ -16,6 +16,7 @@
 
 - 单测：`npx vitest run src/renderer/components/SettingsModal.copy.test.tsx src/renderer/theme.test.ts src/renderer/components/BackgroundServiceSettings.test.tsx src/main/background-service-actions.test.ts src/main/background-service-status.test.ts src/main/background-service-launch.test.ts src/main/background-service-login-start.test.ts src/daemon/usage-limit-resume.test.ts`
 - 真实 App/服务：`npm run build && node scripts/login-start-smoke.mjs` 验证服务文件和最小环境启动/退出清理；`npm run build && node scripts/daemon-mode-smoke.mjs` 验证 daemon 运行链路。
+- 开发 CLI：用 `./bin/scry-dev daemon start --provider smoke --home empty`、`daemon call <id> daemonInfo` 验证隔离服务。`db tables <id> --db orch --offline` 会停空闲 daemon，查询后用同一构建恢复；用 `daemon status <id>` 核对新 PID 和 build，最后用 `daemon stop <id>` 清理。`state snapshot --consistent` 和 `evidence --offline` 使用同一协调路径；目标为 App 时也会重启 App，避免 supervisor 提前拉起 daemon。
 - 核对副作用：切换主题重开仍生效；重启/重新连接后读取新 PID/握手状态；退出后确认自己启动的 daemon 进程和 socket/锁已清理。
 - 登录时启动要读回系统服务文件与权限（临时目录），测试实例不写真实系统服务；冲突时保持原文件不变。
 - 命令行批准切换后检查持久设置和真实拒绝/允许路径；自动继续要有真实到期重置时间才重跑，否则不重试。

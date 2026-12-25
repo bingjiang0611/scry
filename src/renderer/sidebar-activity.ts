@@ -1,8 +1,11 @@
+import { conversationBackgroundWork, type BackgroundWork } from '@shared/background-work'
 import type { ConversationSummary } from '@shared/conversation-api'
 import { conversationAttentionKey, sessionAttentionKey } from '@shared/session-attention'
+import { backgroundWorkStatus } from './background-work-status'
 import type { ProjectMeta, SessionMeta } from './env'
 import type { RemoteSessionRef } from '@shared/desktop-remote'
 import type { RemoteProjectGroup } from './components/SidebarRemoteProjects'
+import { remoteSessionAttentionKey } from '@shared/remote-session-attention'
 import { SIDEBAR_ACTIVITY_COPY as copy } from './constants/copy'
 import { conversationSourceKey, nativeSourceKey, parentKeyOf } from './side-chat-index'
 
@@ -28,9 +31,10 @@ export const activityGroups: { id: ActivityGroup; label: string }[] = [
  * sessions cannot disagree about what a run means.
  *
  * Blocked and waiting evidence outranks liveness: a run that is waiting for the user is
- * not "in progress". A terminal non-success is reviewable evidence, not an absence —
- * dropping it would make a failed, cancelled or interrupted run look like nothing
- * happened. Only an explicit `completed` outcome is shown as completed.
+ * not "in progress". An unread result stays reviewable until the user has seen it — a
+ * completed run belongs in completed only after it is read. A terminal non-success is
+ * reviewable evidence, not an absence — dropping it would make a failed, cancelled or
+ * interrupted run look like nothing happened.
  */
 export function activityGroupOf(evidence: {
   active: boolean
@@ -41,11 +45,12 @@ export function activityGroupOf(evidence: {
 }): ActivityGroup | undefined {
   if (evidence.blocked) return 'attention'
   if (evidence.active) return 'working'
+  if (evidence.unread) return 'updates'
   if (evidence.outcome === 'completed') return 'completed'
   if (evidence.outcome === 'failed' || evidence.outcome === 'cancelled' || evidence.outcome === 'interrupted') {
     return 'updates'
   }
-  return evidence.unread ? 'updates' : undefined
+  return undefined
 }
 
 export function sidebarActivity(
@@ -54,7 +59,8 @@ export function sidebarActivity(
   waitingQuestionRunIds: ReadonlySet<string>,
   query: string,
   remoteProjects: readonly RemoteProjectGroup[] = [],
-  unreadSessionKeys: ReadonlySet<string> = new Set()
+  unreadSessionKeys: ReadonlySet<string> = new Set(),
+  backgroundWorkByRun: Readonly<Record<string, BackgroundWork>> = {}
 ): ActivityEntry[] {
   const entries: ActivityEntry[] = []
   const needle = query.trim().toLocaleLowerCase()
@@ -104,7 +110,8 @@ export function sidebarActivity(
       // outranks it: deletion, an unaccepted native fork, or a delivery whose outcome is
       // unresolved with no live run to watch. `blockedReason` alone cannot decide this —
       // it also carries the ordinary "request still in flight" note, which is progress.
-      const active = Boolean(conversation.activeRunId)
+      const backgroundWork = conversationBackgroundWork(backgroundWorkByRun, conversation.id, conversation.lastTurn?.runId)
+      const active = Boolean(conversation.activeRunId) || Boolean(backgroundWorkStatus(backgroundWork))
       const status = lifted(group({
         active,
         runId: conversation.activeRunId,
@@ -143,7 +150,8 @@ export function sidebarActivity(
       const status = activityGroupOf({
         active: session.isActive === true,
         blocked: (session.pendingQuestions ?? 0) > 0,
-        outcome: session.lastRunOutcome
+        outcome: session.lastRunOutcome,
+        unread: project.unreadSessionKeys?.has(remoteSessionAttentionKey(project.connection.id, session)) === true
       })
       if (!status) continue
       if (needle && !`${project.connection.label} ${project.name} ${project.cwd} ${session.label}`.toLocaleLowerCase().includes(needle)) continue

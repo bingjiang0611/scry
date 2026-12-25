@@ -1,4 +1,4 @@
-import { clipboard, dialog, nativeTheme } from 'electron'
+import { clipboard, dialog, nativeTheme, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type { AgentInputAttachment } from '../../shared/runtime'
 import { writeClipboardText } from '../clipboard-text'
@@ -7,6 +7,7 @@ import { performanceRecordingEnabled } from '../performance-timing'
 import { recordRendererPerformance } from '../performance-recording'
 import { windowBackgroundColor } from '../window-chrome'
 import { installProjectDaemonWindow } from './project-daemon'
+import { probeQoderAuthAccess } from '../providers/qoder-auth-access'
 import type { TrustedRegistrar } from './agent-runtime-ipc'
 
 export interface AppAgentBootstrapDependencies {
@@ -33,6 +34,12 @@ export function registerAppAgentHandlers(deps: AppAgentBootstrapDependencies): v
   })
 
   handleTrusted('app:copyText', (_event, text: unknown) => writeClipboardText(text, clipboard))
+  handleTrusted('app:qoderAuthAccess', () => probeQoderAuthAccess({ cwd: getCurrentCwd() }))
+  handleTrusted('app:openFilesAndFoldersSettings', async () => {
+    if (process.platform !== 'darwin') return false
+    await shell.openExternal('x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders')
+    return true
+  })
   handleTrusted('app:performanceDiagnosticsEnabled', () => performanceRecordingEnabled())
   handleTrusted('app:reportRendererPerformance', (_event, sample: unknown) => {
     if (!isRendererPerformanceSample(sample)) throw new Error('无效的 renderer 性能样本')

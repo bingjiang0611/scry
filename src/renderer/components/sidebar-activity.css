@@ -1,129 +1,163 @@
-.sb-view-tabs {
-  margin: var(--space-2) var(--space-3) var(--space-3);
-}
-
+/* Activity view: collapsible state groups with a quiet header rule. */
 .sb-activity {
   position: relative;
-  padding-bottom: 12px;
+  padding: 0 4px 12px;
 }
 
-/* Act bands: the label carries the rule that closes its group, so the list reads
-   as labelled spans rather than one continuous column of titles. The live act owns
-   the brighter label and rule; the finished archive steps back. */
 .sb-activity-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 24px 12px 8px;
-  color: var(--fg);
-  font: var(--weight-medium) var(--text-md)/20px var(--font-ui);
+  margin: 8px 4px 2px;
+  font: inherit;
   letter-spacing: 0;
 }
 
-.sb-activity-heading::after {
+.sb-activity-heading:first-child {
+  margin-top: 2px;
+}
+
+.sb-activity-heading-btn {
+  width: 100%;
+  height: 30px;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--duration-hover) var(--ease-out);
+}
+
+.sb-activity-heading-btn:hover,
+.sb-activity-heading-btn:focus-visible {
+  background: var(--surface-hover);
+}
+
+.sb-activity-heading-btn:disabled {
+  cursor: default;
+}
+
+.sb-activity-heading-btn:disabled:hover {
+  background: transparent;
+}
+
+.sb-activity-heading-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--dim2);
+}
+
+.sb-activity-heading-icon .ico {
+  width: 14px;
+  height: 14px;
+}
+
+:root .sidebar .sb-activity-heading-icon .sb-run-orb {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  display: grid;
+  place-items: center;
+}
+
+:root .sidebar .sb-activity-heading-icon .sb-run-orb::before {
   content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid color-mix(in srgb, var(--fg) 12%, transparent);
+  border-top-color: var(--accent);
+  border-right-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 50%;
+  corner-shape: round;
+  animation: sb-run-spin 3.2s linear infinite;
+}
+
+:root .sidebar .sb-activity-heading-icon .sb-run-orb::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent) 35%, white), var(--accent) 70%);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 30%, transparent);
+  animation: sb-run-breathe 2.8s ease-in-out infinite;
+}
+
+@keyframes sb-run-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes sb-run-breathe {
+  0%, 100% { transform: scale(.88); opacity: .72; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  :root .sidebar .sb-activity-heading-icon .sb-run-orb::before,
+  :root .sidebar .sb-activity-heading-icon .sb-run-orb::after {
+    animation: none;
+  }
+}
+
+.sb-activity-heading[data-activity-group='attention'] .sb-activity-heading-icon { color: var(--warn); }
+.sb-activity-heading[data-activity-group='working'] .sb-activity-heading-icon { color: var(--accent); }
+.sb-activity-heading[data-activity-group='updates'] .sb-activity-heading-icon { color: var(--ok); }
+.sb-activity-heading[data-activity-group='completed'] { color: var(--dim); }
+.sb-activity-heading[data-activity-group='completed'] .sb-activity-heading-icon { color: var(--dim3); }
+
+.sb-activity-heading-label {
+  flex: none;
+  color: inherit;
+  font: var(--weight-semibold) var(--text-sm)/20px var(--font-ui);
+  letter-spacing: .015em;
+}
+
+.sb-activity-heading-rule {
   flex: 1;
   height: 1px;
   background: var(--border3);
 }
 
-.sb-activity-heading[data-activity-group='working']::after { background: var(--border2); }
-.sb-activity-heading[data-activity-group='completed'] { color: var(--dim); }
+.sb-activity-heading[data-activity-group='working'] .sb-activity-heading-rule { background: var(--border2); }
+.sb-activity-heading[data-activity-group='completed'] .sb-activity-heading-rule { opacity: .75; }
 
-.sb-activity-heading:first-child { margin-top: 8px; }
-.sb-activity-item { position: relative; }
-.sidebar .sb-activity .sb-remote-proj { margin: 0; border: 0; background: transparent; }
-.sidebar .sb-activity .sb-remote-proj .sb-sess-list { padding: 0; }
-.sidebar .sb-activity .sb-host-tag { margin-left: 8px; flex-shrink: 0; }
+.sb-activity-heading-chev {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--dim2);
+  transition: transform var(--duration-hover) var(--ease-out);
+}
 
-:root .sidebar .sb-activity .sb-sess {
-  height: 36px;
-  min-height: 36px;
-  padding: 0 36px 0 8px;
-  border-color: transparent;
-  border-radius: var(--r-xs);
+.sb-activity-heading-btn[aria-expanded='false'] .sb-activity-heading-chev {
+  transform: rotate(-90deg);
+}
+
+.sb-activity-item {
+  position: relative;
+}
+
+.sb-activity-item + .sb-activity-heading {
+  margin-top: 8px;
+}
+
+.sidebar .sb-activity .sb-remote-proj {
+  margin: 0;
+  border: 0;
   background: transparent;
-  box-shadow: none;
-  color: var(--fg);
-  line-height: 20px;
 }
 
-:root .sidebar .sb-activity [data-activity-group='working'] .sb-sess,
-:root .sidebar .sb-activity [data-activity-group='completed'] .sb-sess {
-  color: var(--dim);
+.sidebar .sb-activity .sb-remote-proj .sb-sess-list {
+  padding: 0;
 }
 
-:root .sidebar .sb-activity .sb-sess-row[data-live='true'][data-run-state='running'] .sb-sesstext {
-  color: var(--fg);
+.sb-activity-limit {
+  margin: 8px 8px;
+  color: var(--dim2);
+  font-size: var(--text-sm);
 }
-
-:root .sidebar .sb-activity .sb-activity-item[data-activity-group]:not(:has(.sb-remote-proj)):is(:hover, :focus-within) .sb-sess-row:not([data-live='true']) .sb-sess {
-  padding-right: 84px;
-  background: var(--surface-hover);
-}
-
-/* A selected history row keeps the project view's flat selected surface; live rows
-   keep their own run treatment. */
-:root .sidebar .sb-activity .sb-activity-item[data-activity-group]:not(:has(.sb-remote-proj)) .sb-sess-row:not([data-live='true'])[data-active='true'] .sb-sess {
-  padding-right: 84px;
-  border: 1px solid color-mix(in srgb, var(--selected-line) 58%, var(--border3));
-  background: var(--selected-soft);
-}
-
-.sidebar .sb-activity .sb-session-main { gap: 4px; }
-:root .sidebar .sb-activity .sb-sesstext {
-  color: inherit;
-  line-height: inherit;
-}
-:root .sidebar .sb-activity .sb-sess.active .sb-sesstext,
-:root .sidebar .sb-activity .sb-sess.unread .sb-sesstext {
-  color: var(--fg);
-}
-
-/* Preserve provider and status descriptions for assistive technology. */
-.sidebar .sb-activity .sb-session-meta,
-.sidebar .sb-activity .sb-provider,
-.sidebar .sb-activity .sb-session-main > svg,
-.sidebar .sb-activity .sb-running {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-/* State column: running rows keep the spinning ring in the same right slot that
-   marks attention and completed rows, instead of hiding liveness in the title only. */
-:root .sidebar .sb-activity .sb-sess > .sb-running {
-  position: absolute;
-  right: 14px;
-  top: 11px;
-  width: 11px;
-  height: 11px;
-  overflow: visible;
-  clip-path: none;
-  border-color: var(--dim2);
-  border-top-color: var(--fg);
-  animation: sb-running-spin 900ms linear infinite;
-  pointer-events: none;
-}
-
-:root .sidebar .sb-activity .sb-activity-item:hover .sb-sess > .sb-running,
-:root .sidebar .sb-activity .sb-activity-item:focus-within .sb-sess > .sb-running { visibility: hidden; }
-
-.sb-activity-status {
-  position: absolute;
-  right: 12px;
-  top: 9px;
-  display: flex;
-  color: var(--dim);
-  pointer-events: none;
-}
-.sb-activity-status .ico { width: 16px; height: 16px; }
-[data-activity-group='attention'] > .sb-activity-status { color: var(--fg); }
-[data-activity-group='completed'] > .sb-activity-status { color: var(--dim2); }
-.sb-activity-item:hover > .sb-activity-status,
-.sb-activity-item:focus-within > .sb-activity-status,
-.sb-activity-item > .sb-sess-row[data-active='true'] + .sb-activity-status { visibility: hidden; }
-.sb-activity .sb-act:not(:hover):not(.on) { color: var(--dim); }
-.sb-activity-limit { margin: 8px 8px; color: var(--dim2); font-size: var(--text-sm); }

@@ -24,6 +24,8 @@ export const DIFF_COPY = {
   beforeSend: '发送后开始记录',
   close: '关闭改动面板',
   closeTitle: '关闭改动面板（Esc）',
+  resizeNavigation: '调整文件列表宽度',
+  resizeNavigationHint: '拖拽或方向键调整，双击恢复默认',
   branchTitle: 'Changes',
   branchLabel: '分支改动 Review',
   branchRange: (baseRef?: string | null, headRef?: string | null, baseCommit?: string) => `${baseRef ?? 'HEAD'}${baseCommit ? ` (${baseCommit.slice(0, 8)})` : ''} → ${headRef ?? '工作文件'} · 含未提交改动`,
@@ -80,7 +82,13 @@ export const DIFF_COPY = {
   patchTruncated: (scope: DiffScope) => `该文件 patch 已按${scope === 'turn' ? '本轮' : '采集'}预算截断，仅展示已保存的部分。`,
   patchReason: (reason?: TurnDiffPatchReason) => reason === 'deadline' ? '生成 patch 超时' : reason === 'budget' ? '正文超过本次采集预算；文件级统计未截断。' : reason === 'policy' ? '采集策略未保存该文件正文。' : 'Git 未能生成该文件 patch',
   empty: (scope: DiffScope) => scope === 'branch' ? '相对比较基线没有净改动' : scope === 'workspace' ? '工作区没有未提交净改动' : scope === 'session' ? '本会话没有净改动' : '本轮没有净改动',
-  sourceTime: (value: string) => Number.isFinite(Date.parse(value)) ? `采集于 ${new Date(value).toLocaleString()}` : '采集时间不可用',
+  sourceTime: (value: string) => {
+    const time = Date.parse(value)
+    if (!Number.isFinite(time)) return '采集时间不可用'
+    const date = new Date(time)
+    const pad = (part: number) => String(part).padStart(2, '0')
+    return `采集于 ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  },
   partial: '部分正文不可用',
   evidence: (snapshot: Pick<TurnDiffSnapshot, 'status' | 'reason'>) => snapshot.status === 'timeout' ? '采集超时' : snapshot.reason === 'not_git' ? '此目录不是 Git 工作区' : snapshot.reason === 'no_head' ? '尚无 HEAD，差异不可用' : snapshot.reason === 'no_baseline' ? '缺少比较基线' : '未能采集差异',
   notAttribution: '快照差异可能包含用户、终端或其他程序的写入，不代表全部由 Agent 产生。'

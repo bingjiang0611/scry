@@ -3,6 +3,7 @@ import type { ConversationSummary } from '@shared/conversation-api'
 import type { ProjectMeta, SessionMeta } from '../env'
 import { SIDEBAR_PROJECT_COPY as copy } from '../constants/copy'
 import { Icon } from './primitives/Icon'
+import { CutText } from './primitives/CutText'
 import { EmptyState } from './primitives/EmptyState'
 import type { RemoteProjectGroup } from './SidebarRemoteProjects'
 import { Disclosure } from './Disclosure'
@@ -69,7 +70,7 @@ export function SidebarProjects({
   // Remote projects must not live in a separate tail section below every local root.
   const projectGroups = [
     ...filtered.map((project) => ({ kind: 'local' as const, project, cwd: project.cwd, pinnedAt: project.pinnedAt, mtime: project.mtime })),
-    ...(showRemote ? remoteGroups.map((project) => ({ kind: 'remote' as const, project, cwd: project.cwd, pinnedAt: undefined, mtime: project.mtime })) : [])
+    ...(showRemote ? remoteGroups.map((project) => ({ kind: 'remote' as const, project, cwd: project.cwd, pinnedAt: project.pinnedAt, mtime: project.mtime })) : [])
   ].sort((a, b) =>
     Number(!a.cwd) - Number(!b.cwd) ||
     Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt)) ||
@@ -90,7 +91,7 @@ export function SidebarProjects({
         <div className="sb-divider" />
       </>
     )}
-    <div className="sb-section sb-project-section">{copy.projects}</div>
+    {pinned.length > 0 && <div className="sb-section sb-project-section">{copy.projects}</div>}
     {projectsError && <div data-projects-read-error="">
       <EmptyState size="card" title={copy.projectsReadFailedTitle} picture="alert" announcement="alert" className="sb-empty"
         actions={onRetryProjects ? [{ label: copy.retryProjects, onClick: onRetryProjects }] : undefined} />
@@ -105,6 +106,7 @@ export function SidebarProjects({
       if (group.kind === 'remote') return renderRemoteProject(group.project)
       const p = group.project
       const open = !collapsed.has(p.cwd)
+      const threadCount = p.conversations.length + p.sessions.length
       const active = p.cwd ? p.cwd === activeCwd : activeCwd == null
       const projectSelected = active && activeSessionId == null
       return (
@@ -118,9 +120,9 @@ export function SidebarProjects({
               data-project-path={p.cwd}
               onClick={() => toggle(p.cwd)}
             >
-              <Icon name="chevronRight" className={`sb-project-chevron motion-chevron ${open ? 'is-open' : ''}`} />
               <Icon name="folder" className="sb-project-folder" />
-              <span className="pname">{p.name}</span>
+              <CutText text={p.name} mode="middle" className="pname" />
+              {!open && threadCount > 0 && <span className="sb-proj-count">{threadCount}</span>}
               {p.pinnedAt && <Icon name="pin" className="sb-project-pin" />}
             </button>
             {p.cwd && onNewProjectChat && (

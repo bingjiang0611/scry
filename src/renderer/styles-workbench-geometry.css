@@ -125,11 +125,16 @@
   cursor: pointer;
 }
 
-.sb-proj-act:hover,
-.sb-proj-act:focus-visible {
+.sb-proj-act:hover:not(:disabled),
+.sb-proj-act:focus-visible:not(:disabled) {
   border-color: var(--border3);
   background: var(--surface-muted);
   color: var(--fg);
+}
+
+.sb-proj-act:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .sb-proj-act .ico {

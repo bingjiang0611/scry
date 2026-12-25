@@ -94,12 +94,12 @@
 }
 .composer-notice.is-info .notice-body { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* The project name keeps priority; the host tag shrinks first. */
-.sb-remote-proj .sb-proj-row .sb-proj-head { padding-right: 32px; } /* one action, not local's two */
-.sb-remote-proj .sb-proj-head .pname { flex: 0 1 auto; min-width: 0; }
+/* Both labels identify the row: the host keeps a readable label (capped) and the
+   project name gives way, keeping its tail through CutText. */
+.sb-remote-proj .sb-proj-head .pname { flex: 1 1 auto; min-width: 0; }
+.sb-remote-proj .sb-project-pin { margin-left: 0; flex-shrink: 0; }
 .sb-host-tag {
-  flex: 0 100 auto;
-  min-width: 28px;
+  flex: 0 0 auto;
   max-width: 88px;
   margin-left: auto;
   padding: 1px 8px;

@@ -43,11 +43,12 @@ export const DAEMON_MODE_IN_PROCESS_CHANNELS: ReadonlySet<string> = new Set([
   'agent:clipboardImage', 'agent:focusRun', 'agent:revealProject', 'agent:setCwd',
   'agent:traceAck', 'agent:traceResynchronized', 'agent:unreadSessions', 'agent:viewSessions',
   'agent:watchSessionDetail',
-  'app:copyText', 'app:performanceDiagnosticsEnabled', 'app:rendererRestart',
+  'app:copyText', 'app:openFilesAndFoldersSettings', 'app:performanceDiagnosticsEnabled', 'app:qoderAuthAccess', 'app:rendererRestart',
   // The managed conversation on screen: dock-badge view state, which main renders.
   'conversation:setViewed',
   'editor:list', 'editor:create', 'editor:show',
   'artifact:list', 'artifact:add', 'artifact:read', 'artifact:show', 'artifact:move', 'artifact:hide', 'artifact:capture',
+  'dingtalk:status', 'dingtalk:setAgentRead', 'dingtalk:conversations', 'dingtalk:recentConversations', 'dingtalk:unreadConversations', 'dingtalk:mentions', 'dingtalk:searchConversations', 'dingtalk:searchMessages', 'dingtalk:messages', 'dingtalk:image', 'dingtalk:downloadAttachment', 'dingtalk:quote',
   'app:reportRendererPerformance', 'app:setTheme',
   // «后台服务» actions: dialogs, signals to the verified daemon.lock holder, login-start service, app.quit (B4-S, P5).
   'remote:backgroundService:quit', 'remote:backgroundService:reconnect', 'remote:backgroundService:restart',

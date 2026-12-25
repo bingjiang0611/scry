@@ -14,7 +14,8 @@ export const SIDEBAR_SESSION_COPY = {
   pinSession: (preview: string, pinned: boolean) => `${pinned ? '取消置顶' : '置顶会话'}：${preview || '(无预览)'}`,
   archiveRunning: '存档并停止运行，取消排队消息',
   archive: '存档会话（取消排队消息）',
-  archiveSession: (preview: string) => `存档会话：${preview || '(无预览)'}`
+  archiveSession: (preview: string) => `存档会话：${preview || '(无预览)'}`,
+  worktree: 'Worktree 会话'
 } as const
 
 export const SIDEBAR_RUN_COPY = {
@@ -47,6 +48,14 @@ export const SIDEBAR_CONVERSATION_COPY = {
 
 export const SIDEBAR_PROJECT_COPY = {
   searchPlaceholder: '搜索会话或项目',
+  searchToggle: '搜索项目与会话',
+  collapseSidebar: '收起侧栏',
+  expandSidebar: '展开侧栏',
+  newSession: '新建会话',
+  workbench: '工作台',
+  settings: '设置',
+  activityView: '动态视图',
+  returnToProjects: '返回项目视图',
   pinned: '置顶',
   projects: '项目',
   noProjects: '还没有项目',

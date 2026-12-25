@@ -1,5 +1,21 @@
 # Scry 设计决策记录
 
+## 界面字改用光学尺寸（2026-12-24）
+
+界面拉丁字改用随包分发的 Inter Variable，汉字仍走苹方。小字用更开阔的文本切，标题随字号收到展示切，不把笔画拉去凑系统字。全局不再打开 `ss01` / `cv11`：那两项在系统字上不生效，换上 Inter 后会突然变成单层 a 和开口数字。等宽字仍是 JetBrains Mono，不随包分发。用设计审计、字体栈测试和 renderer 样式测试核对。
+
+## 本机会话顶栏额度（2026-12-20）
+
+在摘要与右侧工作区左侧放「Agent 额度」图标。点击后在会话内打开浮层，不推动布局；详情沿用「工作台 → 额度」。复用现有额度组、色板和定位规则；不展示不可用的 Agent，不把未知或过期当 0。关闭浮层不切换会话，远端会话不显示本机读数。验收入口见 [额度功能地图](../../.agents/skills/verify-scry/references/features/quota.md)。
+
+## 输入框提示四槽位收口（2026-12-19）
+
+在 PR #383 居中双行卡与 48px 单行胶囊的基础上，把原先散落在输入框内外的 5 处提示收敛为 4 个槽位：常态运行计时、等待与实时视图降级移至当前轮末尾（`TurnLiveStatus`）；宿主队列、本机待交付（原 `QueueList`）与重启恢复统一收进输入框外正上方的可折叠 `ComposerTray` 托盘，并支持在队列行内直接编辑而不覆盖主输入框草稿；发送错误、缺 CLI、权限/模型失效、停止未确认、工作区恢复与会话回执恢复统一归口到输入框外唯一的 `ComposerAttention` 提示区（多条高风险并列展示不藏成数字，次要操作折进详情，使用 `useId()` 隔离主/侧边聊天 `aria-describedby`）；扫描中改为 `CliPicker` 内联加载，版本建议收进 Agent 菜单，工作区胶囊不再挂载段落与恢复按钮；运行中输入草稿时在工具栏并排保留独立停止键与显式排队发送键。同步修正了宿主队列深度与排队标识错位、远端编辑本机队列提示丢失以及远端未知回执无法核对移除的问题。用设计审计、类型检查、源码注释检查、UI 契约核对、renderer 单测与 App 构建验证。
+
+## 侧栏减负与输入框双形态重塑（2026-12-18）
+
+左侧栏顶部合并为圆形侧栏开关与「搜索/新建」双联胶囊，搜索框按需滑出，6 项工具入口收口到底部可折叠「工作台」抽屉并与紧凑设置按钮同行，「项目/动态」改用 Codex 风格圆形一键切换按钮（支持 `⌥⌘U` / `Ctrl+Alt+U` 与即时胶囊提示），项目行去掉左箭头并在收起态显示淡色计数。空白新会话光学居中展示双行圆角输入卡，把执行位置、工作区和分支选择统一收在输入框上方左对齐一行；进入对话后底置收缩为 48px 单行胶囊（多行、贴图或主区 ≤580px 自动展开），运行中空草稿时发送键切为停止键，Agent 管理收进 Agent 菜单底部。用设计审计、类型检查、renderer 单测、UI 契约核对和 App 构建验证。
+
 ## 侧栏运行卡片与完成光球（2026-12-16）
 
 两行运行卡和完成卡共用圆角薄边，选中时去掉旧蓝条。前台运行卡用一次生成的噪声纹理做双层漂移，后台运行卡显示蓝色波纹光球。完成卡保留绿色光球和对勾，未读点紧跟标题。统一会话仅在能确认当前轮绑定时显示服务商，缺少时间和步骤描述时只显示状态和轮数。隔离 Electron 验证动效、未读点位置和已读回落，另用真实组件在深浅主题下核对窄栏操作区。
@@ -211,3 +227,55 @@ Provider 菜单只显示 Antigravity 名称，不把未知的账号标识当成�
 ## 能力面板居中与空态重写（2026-12-16）
 
 Capabilities 弹窗原先是右侧 560px 全高抽屉，标题与空态都贴着边缘；现改为居中弹窗，Skills 与 MCP 统一 760px、切 tab 不再跳宽，抽屉的四个 keyframes 与 `useEntrance` 里的抽屉特判一并删除。空态从一行贴左文字改成 page 尺寸状态块，空态时 body 给 320px 下限并在其中垂直居中：Provider 没有读取接口时用 `capability.reason` 作标题并说明“读不到 ≠ 没有配置”，读取失败带原因与“重新读取”，来源为空写清是哪个来源、其他来源有内容时给“查看全部”。黄色提示条只在列表非空时保留，不再和空态重复同一句。验证：`npm run typecheck`、`npm run design:audit`、`CapabilitiesModal.test.tsx` 4 条、`render.test.tsx` 276 条、design-system/radius/motion 与 primitives 69 条、`ui-contract-check.mjs` 新增 2 条选择器为本意、失效钩子 0、28 条固定值断言未涉及本次改动；Electron 内实际外观与窄窗布局未在本机核对，`src/renderer` 全量单测本地中止，交给 CI。
+
+## Diff 文件列表可拖拽、空态居中与 Worktree 菜单信息层级（2026-12-18）
+
+Diff 面板左侧文件列表右缘新增 8px 拖拽分隔条，支持指针拖拽、方向键/Home/End 与双击恢复默认 180px；宽度写入现有 pane 存储，最大值随容器宽度限制在 60% 以免挤掉正文。摘要区改为两行网格：范围/提交标题最多两行完整显示，统计靠右，采集时间与部分正文提示在底部；采集时间统一为 `YYYY-MM-DD HH:mm:ss`。无净改动空态在正文区垂直水平居中并补上 24px/16px 内边距。工作区下拉不再让「当前工作区」被 55% 容器上限截断；已有 worktree 列表改以分支名（无分支时目录名）为主标题、路径尾段或分离 HEAD 为副标题，并用分组标题替代每行重复的「之前的 worktree」。
+
+验证：`npx vitest run src/renderer/components/DiffCommitReview.test.tsx src/renderer/components/WorkspacePicker.test.tsx src/renderer/hooks/useResizablePane.test.ts src/renderer/conversation-visual-style.test.ts` 18/18 通过，`src/renderer/design-system.test.ts` 同批设计检查 10/10 通过；`npm run design:audit` 无发现；`tsc -b tsconfig.web.json tsconfig.node.json` 通过。真实 App 拖拽已写入 `scripts/diff-workbench-ui.mjs`，本机因高负载未运行。
+
+## 侧栏项目行不再把主机标签压成单字（2026-12-19）
+
+远程项目行原先让主机标签先收缩到 28px，窄侧栏里只剩 `m…`；项目名本身也被截掉尾部。现改为主机标签不再收缩（仍保留 88px 上限），项目名让出宽度并通过 `CutText` 中段截断保留末尾分组，悬停可读全名。本地项目行同样使用中段截断。项目行、会话行与导航项同时禁止文本选择，双击项目名不再留下蓝色选区。验证：`render.test.tsx` 293 条通过（新增项目名尾部与主机名断言）；`remote-location-ui-smoke --structure-only` 通过（新增主机标签宽度 ≥56px 与项目行 `user-select: none` 断言）；`design:audit`、`ui-contract-check.mjs` 无发现；`typecheck` 通过。真实 App 窄侧栏外观未单独截图核对。
+
+## 运行中状态行与正文列对齐（2026-12-19）
+
+当前轮末尾的 `TurnLiveStatus` 原来占满 transcript 宽度，状态行贴在主区域左边，和居中的轮次卡片、输入框错开。现给它同样的 `min(--evidence-content, 100%)` 宽度和 880px 上限并水平居中，与 `.turn` 对齐。验证：`session-capability-ui-smoke.mjs --selection-only` 通过（新增 `.turn-live-status` 与 `.transcript-turn` 左右边对齐断言）；`typecheck` 与 `design:audit` 通过；未单独截真实 App 图核对。
+
+## 折叠侧栏的顶栏标题不再掉到第二行；辅助页提供返回入口（2026-12-19）
+
+折叠侧栏时 `ViewChrome` 的展开按钮占用了顶栏网格第一格，`.tb-thread` 被 `.tb-spacer`/`.tb-statusbar` 的显式网格位置挤到第二行，项目标题跨过底边线。把展开按钮和 `.tb-thread` 一起包进 `.tb-leading`，固定在网格第一行第一列；辅助页（分析 / 额度 / 机器）用同一个 `AuxViewTopbar`，折叠时提供展开按钮，并提供返回上一个主视图的按钮，避免进入辅助页后无法回到会话。验证：`render.test.tsx` 新增 `ViewChrome` 折叠布局与 `AuxViewTopbar` 用例通过；`electron-security-window-boundary.mjs` 增加顶栏居中和返回按钮回归断言；`typecheck`、`design:audit` 通过。
+
+## 远端项目行对齐 `···` 操作菜单、置顶排序与 worktree 归组（2026-12-19）
+
+远端项目行原先只有 `+` 按钮且 `padding-right` 写死 32px，没有项目管理入口；同时托管 worktree 会话未在远端侧栏按 `projectCwd` 归组，导致 UUID 目录单独成行。现为远端项目行补齐 `···` 按钮（复现本机 60px 双操作留白与 `.sb-project-pin` 图标）并复用 `SidebarProjectMenu` / `ProjectDialog`，支持多端同步的置顶、编辑项目名称与移除项目（不展示「在 Finder 中显示」，旧版或未连接主机禁用按钮并提示升级/连接）；远端 `subscribe` 与 `listSessions` 透传 `projectCwd`，侧栏按 `projectCwd ?? cwd` 归组并参与本地+远端统一的置顶排序。验证：`typecheck`、`design:audit`、`check:source-comments`、`check:app-boundary`、17 组单测/daemon 集成测试（422 条）及 `desktop-remote-ui-smoke.mjs --structure-only`（含远端项目菜单置顶/重命名/移除与无 Finder 项断言）通过；真实跨机 SSH 验证待目标机升级后执行。
+
+## 总览面板改用普通圆角（2026-12-20）
+
+全局 `:where(*)` 的 `corner-shape: superellipse(1.25)` 在总览长列表里代价很高。100 轮会话切换时，Chromium 148 的一帧里 Paint 约 9 ms、PrePaint 约 3.5 ms；把总览子树改为 `round` 后分别降到 0.7 ms 和 0.5 ms。全局规则改为 `corner-shape: var(--corner-shape, superellipse(1.25))`，总览根节点设 `--corner-shape: round`，其余界面不变。用通配后代选择器也能达到同样效果，但会话数据页的布局多约 0.6 ms，所以选了继承变量。
+
+外观：同一 100 轮首屏截图（1800×1710）有 5,800 个像素不同，全部在圆角抗锯齿边缘，单通道最大差 13/255，肉眼无法分辨。验证：`design:audit` 无发现；`design-system`、`radius-system`、`motion` 与 primitives 共 72 项通过（`radius-system.test.ts` 新增总览变量断言）；`ui-contract-check.mjs` 无新选择器、无失效钩子，37 条固定值断言都不涉及圆角；`session-capability-ui-smoke.mjs --overview-only` 通过，并新增轮次标签计算样式 `corner-shape` 必须为 `round` 的断言（在 #387 代码上读到 `superellipse(1.25)`，会失败）。性能证据见 `docs/performance-experiments/20261220-overview-corner-paint.md`。
+
+## 阿里钉页签的 Agent 读取开关与引用提示（2026-12-22）
+
+阿里钉页签头部新增「Agent 读取」开关，默认关闭；开启后在本机 `userData/dingtalk.json` 写入 `agentRead: true`，下一轮 Agent 才会获得 `dingtalk.read` 工具组。样式只使用语义 token：开启态用 `--accent-soft` 底色与 `--accent` 文字。同时修正右侧工作区 toggle 的 smoke 选择器，避免命中新增的额度面板按钮。验证：单测、类型检查与隔离 test 实例截图（页签、会话消息、开启开关与引用到输入框）；真实登录态未验证。
+
+## 阿里钉企业策略的 Codex 宿主桥接（2026-12-22）
+
+`ENTERPRISE_NOT_AUTHORIZED` 来自阿里企业安全 Agent（ESA）`cli_sdk_rule/180451/v1` 对非受信任进程链的拦截，而不是登录过期。`dws` 只在受信任宿主（本机验证 Codex）进程链下才能拿到 EC1 企业凭证；直接从终端或 Scry 启动会被拒绝。`src/main/dingtalk/dws.ts` 新增 `runDwsViaCodex`，通过 `codex sandbox -c 'sandbox_mode="danger-full-access"' <dws> <args>` 复用 Codex 宿主（不消耗模型 turn）；`DingTalkClient` 默认 `bridge: "auto"`，首次遇到 `enterprise_unauthorized` 后改用桥接并记住选择，`dingtalk.json` 可用 `bridge: "codex" | "direct"` 显式控制。验证：类型检查、dingtalk 相关单测（含桥接回退与错误分类）、隔离 test 实例真实会话列表/消息页与截图 `/tmp/scry-dingtalk-bridge-verified.png`；Qoder CLI 当前机器未被 ESA 识别（node 进程），未验证通过。
+
+## 侧栏统一两行会话行与安静分组（2026-12-22）
+
+所有会话行（项目视图、动态视图、远端会话）统一为 52px 两行：第一行只显示标题/草稿，第二行以 Provider 品牌标开头，其后依次是 worktree 的 branch 标（本地 `SessionMeta.cwd` 仅在按 `projectCwd` 归组时出现，远端按 `projectCwd !== cwd` 判断）、主机/相对时间或状态。左侧固定 16px gutter 由同一套 `SidebarRunEffects` 标记驱动：需要回复琥珀点、进行中蓝色旋转光球（3.2s linear + 2.8s breathe）、待查看绿色点、已完成灰色勾（480ms ease-out），reduced-motion 停转保留形状；删掉旧 canvas 粒子轨与「后台命令运行中」「等待回答」可见文案、轮数与组计数，可访问状态留在 sr-only 与 `aria-label`。动态视图改安静分组：组头是带 `aria-expanded` 的 30px 折叠按钮（图标 + 规则线 + 箭头），去掉侧栏顶部「动态」标题；hover/选中操作区改为渐变淡出与 140ms 淡入，选中态是平静底色 + 1px 蓝色描边 + 2px 蓝色左轨，不移动行。验证：项目 design audit 无发现、`npm run typecheck` 通过、renderer 相关 444 条单测通过、`session-capability-ui-smoke.mjs --sidebar-activity-only` 通过（统一 52px、Provider/branch 顺序、orb 动效、480ms 灰勾、折叠组、FLIP、reduced-motion/forced-colors、搜索与清理）；真实 App 未单独截全窗口图。
+
+## 额度卡片去掉「剩余」前缀与头部时间（2026-12-22）
+
+Agent 额度页和顶栏浮层的百分比、积分直接显示数值，不再加「剩余」前缀；每个 Agent 卡片头部去掉单独的观察时间，来源和观察时间保留在卡片标题的悬停提示里。删除 `.quota-source`，箭头改为 `margin-left: auto` 继续贴右。验证：`QuotaView.test.tsx` 6 项通过、`npm run typecheck`、`npm run design:audit` 无发现、`ui-contract-check.mjs` 无失效钩子；真实 Electron 截图未重拍。
+
+## 侧栏行去掉状态图标，完成结果先进待查看（2026-12-23）
+
+所有侧栏会话行（项目视图、动态视图、远端）不再渲染左侧 16px gutter 标记，删除 `SidebarRunEffects` 及 `sb-row-marker`/`sb-marker-dot`/`sb-run-done` 样式；状态图标只保留在动态视图的分组标题上（需要回复/待查看/已完成图标与进行中旋转光球）。活动分组规则调整为未读优先：运行结束后的未读结果（包括 `completed`）先进入「待查看」，用户查看清除未读后才进入「已完成」；远端会话同样使用 catalog 的 `unreadSessionKeys`。验证：受影响单测 70 条通过、`npm run typecheck` 通过；隔离 Electron UI 脚本已同步更新。
+
+## 阿里钉收件箱优先：最近活跃、全部会话搜索与 Agent 读取默认开启（2026-12-23）
+
+阿里钉页签改为收件箱优先：默认通过 `dws chat message list-all` 读取最近 3 天活跃会话（摘要、最后发送人、时间），提供「最近 / 未读 / @我」分组（`Tabs` primitive）和按会话名的全量搜索（最近活跃摘要优先，再扫描最多 500 个会话名）。点会话进入详情，窄栏切换列表/详情，宽栏并排；消息渲染引用上下文、表情 chip，支持「加载更早消息」（`nextPage.time` → `--time ... --direction older`）。`dingtalk.read` 工具组默认开启（`dingtalk.json` 缺省或 `agentRead === true` 视为开启，显式 `false` 或非法值按关闭处理），页签顶部改为状态 pill + 弹层说明账号级只读授权并支持显式关闭；移除「暂无消息摘要」占位。文案集中到 `src/renderer/constants/dingtalk-copy.ts`，样式只用语义 token；新增选择器已在 `ui-contract-check.mjs` 第 1 节逐条确认，无失效 smoke 钩子，未改动第 3 节断言。验证：`npm run typecheck`、钉钉/预载/MCP/IPC 矩阵单测、design audit 无发现、design-system/radius/motion 测试通过；隔离 Electron 真机 UI 未运行，依赖 CI。

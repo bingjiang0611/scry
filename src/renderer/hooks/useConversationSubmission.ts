@@ -2,13 +2,14 @@ import { useCallback, useRef, useState } from 'react'
 import type { ConversationApi, ConversationPage, ConversationSendRequest } from '@shared/conversation-api'
 import type { AgentInputAttachment } from '@shared/runtime'
 import { CONVERSATION_COPY } from '../constants/conversation-copy'
-import { type ComposerDraftAttachment, type ComposerDraftStore,
+import { updateComposerDraft, type ComposerDraftAttachment, type ComposerDraftStore,
   type ComposerPendingSubmission } from '../composer-drafts'
 import { ipcErrorMessage } from '../constants/ipc-error-copy'
 import {
-  continuePendingSubmission, resolvePendingSubmission, runSubmission, settlePendingSubmission,
-  type PendingResolution
+  continuePendingSubmission, removeUnknownReceipt, resolvePendingSubmission, runSubmission,
+  settlePendingSubmission, type PendingResolution
 } from '../composer-pending'
+import { readReceiptTurns } from '../receipt-lookup'
 
 const message = ipcErrorMessage
 
@@ -24,12 +25,14 @@ export interface ConversationSubmission {
   continuePending: () => Promise<void>
   /** Settles against an already-read page for exactly this command id. */
   settlePending: (commandId: string, turns: ConversationPage['turns']) => void
+  dismissReceipt: (commandId: string) => void
 }
 
 export interface SubmitOptions {
   /** Known-not-sent original this send replaces; only that receipt is cleared. */
   replaceCommandId?: string
   content?: { prompt: string; attachments: ComposerDraftAttachment[] }
+  preserveDraft?: boolean
 }
 
 /** Known-not-sent content, resent only after the user explicitly asks for it. */
@@ -67,25 +70,45 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
   const pending = draftStore.getSnapshot().get(draftKey)?.pending
 
   const settlePending = useCallback((commandId: string, turns: ConversationPage['turns']): void => {
-    // A stale lookup or an older page settles nothing: only the named receipt may clear.
+    const before = draftStore.getSnapshot().get(draftKey)
+    const hadPending = before?.pending?.commandId === commandId
+    const hadReceipt = before?.receipts?.some(receipt => receipt.commandId === commandId) ?? false
     const resolution = settlePendingSubmission({ draftStore, draftKey, commandId, turns })
     if (!resolution) return
-    setHealth(resolution)
-    if (resolution.kind !== 'accepted') return
-    onNotice(CONVERSATION_COPY.pendingSettledAccepted)
+    if (hadPending) setHealth(resolution)
+    if (resolution.kind === 'accepted' && (hadPending || hadReceipt)) onNotice(CONVERSATION_COPY.pendingSettledAccepted)
+    else if (resolution.kind === 'unknown' && hadPending) onNotice(CONVERSATION_COPY.pendingUnknownReceipt(resolution.reason ?? ''))
   }, [draftKey, draftStore, onNotice])
 
+  const dismissReceipt = useCallback((commandId: string): void => {
+    draftStore.update(drafts => updateComposerDraft(drafts, draftKey,
+      draft => removeUnknownReceipt(draft, commandId)).drafts)
+    draftStore.flushDrafts()
+  }, [draftKey, draftStore])
+
   const checkPending = useCallback(async (): Promise<PendingResolution | undefined> => {
-    const current = draftStore.getSnapshot().get(draftKey)?.pending
-    if (!current) return undefined
-    const commandId = current.commandId
+    const draft = draftStore.getSnapshot().get(draftKey)
+    const current = draft?.pending
+    const receipts = draft?.receipts ?? []
+    if (!current && receipts.length === 0) return undefined
+    const read = (conversationId: string, beforeOrdinal?: number) => api.read(conversationId, beforeOrdinal)
     try {
-      const page = await api.read(current.conversationId)
-      settlePending(commandId, page.turns)
-      return resolvePendingSubmission(current, page.turns)
+      let currentTurns: ConversationPage['turns'] = []
+      if (current) {
+        currentTurns = await readReceiptTurns(read, current.conversationId, current.commandId)
+        settlePending(current.commandId, currentTurns)
+      }
+      for (const receipt of receipts) {
+        if (receipt.commandId === current?.commandId) continue
+        const turns = await readReceiptTurns(read, receipt.conversationId, receipt.commandId)
+        settlePending(receipt.commandId, turns)
+      }
+      return current ? resolvePendingSubmission(current, currentTurns) : undefined
     } catch (error) {
-      // A failed read proves nothing about the submission and unlocks nothing.
-      if (mounted.current) onError(CONVERSATION_COPY.pendingCheckFailed(message(error)))
+      if (mounted.current) {
+        setHealth(undefined)
+        onError(CONVERSATION_COPY.pendingCheckFailed(message(error)))
+      }
       return undefined
     }
   }, [api, draftKey, draftStore, mounted, onError, settlePending])
@@ -105,7 +128,11 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
       const result = await runSubmission({
         draftStore, draftKey, prepare,
         send: request => api.send(request),
-        input: { ...input, ...(options?.replaceCommandId ? { replaceCommandId: options.replaceCommandId } : {}) },
+        input: {
+          ...input,
+          ...(options?.replaceCommandId ? { replaceCommandId: options.replaceCommandId } : {}),
+          ...(options?.preserveDraft ? { preserveDraft: true } : {})
+        },
         isActive: () => mounted.current && sequence.current === mine
       })
       if (!mounted.current || sequence.current !== mine) return
@@ -114,14 +141,14 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
         onNotice(result.duplicate ? CONVERSATION_COPY.pendingDuplicate : undefined)
         onSubmitted()
       } else if (result.status === 'unknown') {
-        onError(result.error)
+        onError(CONVERSATION_COPY.sendRefusal(result.error))
         onNotice(CONVERSATION_COPY.pendingDispatchUnknown)
       } else if (result.status === 'not-sent') {
         // The host proved the input never reached the Provider: say so and offer an
         // explicit resend instead of blocking the receipt as an unknown outcome.
-        onError(result.error)
+        onError(CONVERSATION_COPY.sendRefusal(result.error))
         onNotice(CONVERSATION_COPY.pendingNotSent)
-      } else onError(result.error)
+      } else onError(CONVERSATION_COPY.sendRefusal(result.error))
     } finally {
       busy.current = false
       if (mounted.current) setWorking(false)
@@ -142,7 +169,7 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
         setHealth(undefined)
         onSubmitted()
       } else {
-        onError(result.error)
+        onError(CONVERSATION_COPY.sendRefusal(result.error))
         onNotice(CONVERSATION_COPY.pendingDispatchUnknown)
       }
     } finally {
@@ -151,5 +178,5 @@ export function useConversationSubmission({ api, draftStore, draftKey, prepare,
     }
   }, [api, draftKey, draftStore, health, mounted, onError, onNotice, onSubmitted])
 
-  return { pending, pendingHealth: health, working, submit, checkPending, continuePending, settlePending }
+  return { pending, pendingHealth: health, working, submit, checkPending, continuePending, settlePending, dismissReceipt }
 }

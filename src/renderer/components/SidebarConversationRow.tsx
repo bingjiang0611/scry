@@ -1,4 +1,5 @@
 import { memo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import type { BackgroundWork } from '@shared/background-work'
 import type { ConversationSummary } from '@shared/conversation-api'
 import { composerDraftKey, type ComposerDraftStore } from '../composer-drafts'
 import { SIDEBAR_CONVERSATION_COPY as copy, SIDEBAR_SESSION_COPY as sessionCopy } from '../constants/sidebar-copy'
@@ -9,7 +10,6 @@ import { useRunSettled } from '../hooks/useRunSettled'
 import { SessionDraftIndicator } from './SessionDraftIndicator'
 import { ConversationRenameMenu } from './SessionRename'
 import { Icon } from './primitives/Icon'
-import { SidebarRunEffects } from './SidebarRunEffects'
 import { ProviderGlyph } from './ProviderGlyph'
 
 export interface ConversationMenuTargetState {
@@ -32,8 +32,8 @@ function conversationStatusText({
 }): string | undefined {
   if (deleting) return deletionComplete ? copy.copiesToVerify : copy.deleting
   if (blocked) return copy.needsCheck
-  if (presentation.state === 'waiting') return copy.waiting
   if (runLabel) return runLabel
+  if (presentation.state === 'waiting') return copy.waiting
   if (presentation.state === 'running') return copy.running
   return presentation.outcome
 }
@@ -46,6 +46,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   draftStore,
   unread,
   waitingForAnswer,
+  backgroundWork,
   onPick,
   onTogglePin,
   onArchive,
@@ -57,6 +58,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   draftStore?: ComposerDraftStore
   unread: boolean
   waitingForAnswer: boolean
+  backgroundWork?: BackgroundWork
   onPick?: (conversation: ConversationSummary) => void
   onTogglePin?: (conversation: ConversationSummary) => Promise<void>
   onArchive?: (conversation: ConversationSummary) => Promise<void>
@@ -77,6 +79,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   const presentation = conversationRunPresentation({
     activeRun: running,
     waitingForAnswer,
+    backgroundWork,
     lastRunOutcome: conversation.lastRunOutcome,
     unread,
     blocked
@@ -84,7 +87,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
   const settle = useRunSettled({ presentation, runKey: conversation.turnCount, blocked })
   const { live } = settle
   const { lastTurn, activeRunId } = conversation
-  const provider = live && (!activeRunId || activeRunId === lastTurn?.runId) ? lastTurn?.providerId : undefined
+  const provider = !activeRunId || activeRunId === lastTurn?.runId ? lastTurn?.providerId : undefined
   const unreadMark = unread && <span className="sb-unread" role="status" aria-label={sessionCopy.unread} title={sessionCopy.unread} />
   const statusText = conversationStatusText({
     deleting,
@@ -93,11 +96,11 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     presentation,
     runLabel: settle.label
   })
-  // 删档会把行从侧栏移除；删除中不允许再改元数据；受阻的非 not_sent 分支不能存档。
+  // 删档会把行从侧栏移除，删除中不允许再改元数据。存档只写元数据，运行中的对话由
+  // 宿主先停止本轮运行；受阻或投递结果未知的对话同样可存档。
   const canRename = Boolean(onRename) && !deleting
   const canPin = Boolean(onTogglePin) && !deleting
-  const canArchive = Boolean(onArchive) && !deleting && !running &&
-    !(conversation.blockedReason && conversation.fork?.status !== 'not_sent')
+  const canArchive = Boolean(onArchive) && !deleting
   const busy = action.pending !== null
   const openMenu = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     event.preventDefault()
@@ -112,29 +115,28 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
     data-live={live ? 'true' : undefined}
     data-active={active ? 'true' : undefined}
     data-run-state={presentation.state}
-    data-settled={settle.phase === 'settling' ? 'true' : undefined}
   >
     <button
       ref={anchorRef}
       type="button"
-      className={`sb-sess${active ? ' active' : ''}${running ? ' running' : ''}${waitingForAnswer ? ' waiting-answer' : ''}`}
+      className={`sb-sess${active ? ' active' : ''}${running ? ' running' : ''}${waitingForAnswer ? ' waiting-answer' : ''}${unread ? ' unread' : ''}`}
       data-conversation-id={conversation.id}
       aria-current={active ? 'true' : undefined}
       onContextMenu={canRename ? openMenu : undefined}
       onClick={() => onPick?.(conversation)}
     >
-      <SidebarRunEffects active={active} motion={presentation.motion === true} done={settle.done} />
       <span className="sb-session-main">
-        <Icon name={pinned ? 'pin' : 'message'} />
         {draftStore && <SessionDraftIndicator store={draftStore} draftKey={composerDraftKey({ providerId: 'conversation', cwd: conversation.cwd, sessionId: conversation.id })} />}
         <span className="sb-sesstext" title={conversation.cwd}>{conversation.title}</span>
-        {live && unreadMark}
       </span>
       <span className="sb-session-meta">
-        {!live && unreadMark}
-        {statusText && <span className="sb-run-state" data-run-state={presentation.state} role="status">{statusText}</span>}
-        <span className="sb-run-hint">{copy.turns(conversation.turnCount)}</span>
         {provider && <ProviderGlyph className="sb-provider" provider={provider} label={sessionCopy.providers[provider]} />}
+        {statusText && (deleting || blocked || presentation.outcome)
+          ? <span className="sb-run-outcome" data-run-state={presentation.state} role="status" title={statusText}>{statusText}</span>
+          : statusText
+            ? <span className="sb-run-state sb-sr-only" data-run-state={presentation.state} role="status">{statusText}</span>
+            : null}
+        {unreadMark}
       </span>
     </button>
     {(onTogglePin || onArchive || onRename) && <span className="sb-sess-acts">
@@ -158,7 +160,7 @@ export const SidebarConversationRow = memo(function SidebarConversationRow({
         type="button"
         className="sb-act"
         data-conversation-act="archive" data-conversation-action-for={conversation.id}
-        title={running ? copy.running : copy.archive}
+        title={copy.archive}
         aria-label={copy.archiveConversation(conversation.title)}
         disabled={!canArchive || busy}
         onClick={() => { if (canArchive && !busy) action.run('archive', () => onArchive(conversation)) }}

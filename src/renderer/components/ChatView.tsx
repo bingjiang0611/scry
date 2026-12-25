@@ -2,7 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } fro
 import type { AgentQuestionRequest } from '@shared/runtime'
 import { ChatTranscriptTurns } from './chat-view/transcript'
 import { Composer } from './chat-view/Composer'
+import { TurnLiveStatus } from './chat-view/TurnLiveStatus'
 import type { ChatViewProps, SessionChatViewProps } from './chat-view/types'
+import { providerHasEnded, runStopStatus } from '../run-stop-status'
+import { latestBackgroundWork } from '@shared/background-work'
+import { backgroundWorkStatus, pendingQuestionStatus } from '../background-work-status'
 import { EmptyState, EmptyStateSlot } from './primitives/EmptyState'
 import { EmptyStateArtwork } from './primitives/EmptyStateArtwork'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
@@ -14,6 +18,7 @@ import { DelayedLoadingStatus } from './LoadingStatus'
 import { HISTORY_WINDOW_COPY, LOADING_COPY, SESSION_EMPTY_COPY } from '../constants/copy'
 import { useHistoryAutoload } from '../hooks/useHistoryAutoload'
 import { useRollbackRun } from '../hooks/useRollbackRun'
+import { useQoderAuthAccess } from '../hooks/useQoderAuthAccess'
 import { RollbackRunRow } from './RollbackRunRow'
 import type { RemoteQueuedPrompt } from '../remote-prompt-queue'
 
@@ -48,8 +53,12 @@ export function ChatView(props: ChatViewProps) {
     sessionEvidenceGap = null,
     emptyState = null,
     busy,
+    queueWhileBusy = true,
     queuedPrompts = EMPTY_QUEUE,
     pendingQuestions = NO_PENDING_QUESTIONS,
+    stopStates = {},
+    stopRequest,
+    traceHealth,
     historyWindow = null,
     historyOlderLoading = false,
     onLoadOlderTurns,
@@ -72,8 +81,23 @@ export function ChatView(props: ChatViewProps) {
   const hasPendingTurnForSetup = Boolean(workspaceSetup && displayedTurns.some(turn => turn.pendingStart))
   const transcriptLoading = sessionLoading || (transcriptPending && displayedTurns.length === 0)
   const liveRunId = ownerReady && busy ? turns.find(turn => !turn.done && !turn.error)?.runId ?? null : null
+  const inFlightTurn = turns.find(turn => !turn.done && !turn.error)
+  const liveStopStatus = runStopStatus(
+    inFlightTurn ? stopStates[inFlightTurn.runId] : undefined,
+    inFlightTurn != null && providerHasEnded(inFlightTurn.items),
+    inFlightTurn && stopRequest?.runId === inFlightTurn.runId ? stopRequest : undefined,
+    queueWhileBusy
+  )
+  const busyTurn = busy ? inFlightTurn : undefined
+  const busyQuestionCount = busyTurn ? pendingQuestions.filter(question => question.runId === busyTurn.runId).length : 0
+  const liveBackgroundStatus = liveStopStatus.tone === 'running'
+    ? pendingQuestionStatus(busyQuestionCount) ?? (busyTurn ? backgroundWorkStatus(latestBackgroundWork(busyTurn.items)) : undefined)
+    : undefined
+  const liveExtensionUi = busyTurn ? latestBackgroundWork(busyTurn.items)?.ui : undefined
+  const liveRunStartedAt = busyTurn?.items[0]?.ts != null ? Date.parse(busyTurn.items[0].ts) : Number.NaN
   // D5: the entry acts on the selected turn, or on the run that is live right now.
   const rollback = useRollbackRun({ runId: focusedTurnRunId ?? liveRunId, available: true, busy: Boolean(busy) })
+  const qoderAuthItem = useQoderAuthAccess(props.selectedAgentId, remoteHost == null)
   const lastLive = useRef<{ scope: string | undefined; runId: string | null }>({ scope: composerScopeKey, runId: null })
   const completedLiveRunId = ownerReady && lastLive.current.scope === composerScopeKey ? lastLive.current.runId : null
   const liveArrivalResetKey = useMemo(() => ({ scope: composerScopeKey, ready: ownerReady }), [composerScopeKey, ownerReady])
@@ -88,6 +112,9 @@ export function ChatView(props: ChatViewProps) {
     loading: historyAutoload?.loading ?? historyOlderLoading,
     onLoadOlder: historyAutoload?.onLoadOlder ?? onLoadOlderTurns
   })
+  const isCenteredNewSession = !hasSelectedSession && turns.length === 0 && workspaceSetup == null &&
+    !transcriptLoading && !sessionCacheVisible && !sessionEvidenceGap && !emptyState &&
+    !historyWindow?.hasOlder && !historyAutoload?.hasOlder
   const transcriptEmpty = turns.length !== 0 || workspaceSetup != null || historyWindow?.hasOlder || historyAutoload?.hasOlder ? null
     : sessionEvidenceGap?.status === 'error' && (!transcriptLoading || sessionEvidenceGap.retrying)
       ? <EmptyState size="page" status="error" picture="alert" title={sessionEvidenceGap.title ?? SESSION_EMPTY_COPY.readFailed}
@@ -152,9 +179,20 @@ export function ChatView(props: ChatViewProps) {
             </div>
             </EmptyStateSlot>
           </div>
+          {busy && !workspaceSetup && (
+            <div className="turn-live-dock">
+              <TurnLiveStatus
+                stopStatus={liveStopStatus}
+                backgroundStatus={liveBackgroundStatus}
+                extensionUi={liveExtensionUi}
+                traceHealth={traceHealth}
+                runStartedAt={liveRunStartedAt}
+              />
+            </div>
+          )}
         </div>
       </WorkspaceFileLinkProvider>
-      <Composer {...props} pendingQuestions={pendingQuestions} />
+      <Composer {...props} attentionItems={qoderAuthItem ? [...(props.attentionItems ?? []), qoderAuthItem] : props.attentionItems} centeredNewSession={isCenteredNewSession} />
     </>
   )
 }

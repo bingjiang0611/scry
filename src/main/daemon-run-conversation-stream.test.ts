@@ -93,7 +93,7 @@ describe('conversation runs on the window-wide trace stream', () => {
     const question = { runId: LEDGER, questionId: 'q-1', title: 'allow?', options: [] }
     for (const [scryRunId, windowWide] of [['d428f668-cf65-493b-bc39-92a8ea149edd', false], [LEDGER, false], ['remote-run-phone0-0', true]] as const) {
       const cursor = { runId: LEDGER, scryRunId, scopedDelivery: scryRunId === LEDGER ? true : undefined,
-        admitted: true, lifecycle: 'dispatched', askedQuestions: new Set(), answerIds: new Map(),
+        admitted: true, lifecycle: 'dispatched', pendingQuestions: new Map(), answerIds: new Map(),
         pushed: [], output: 0, resyncRequired: false, stopped: false, sawText: false } as unknown as RunCursor
       const sent: string[] = []
       const scoped: string[] = []

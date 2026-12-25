@@ -126,7 +126,7 @@ export async function exerciseOverlays(contents) {
 
   await click(css('.sb-new'))
   await wait(`${css('.runtime-composer textarea')} != null`)
-  if (await read(`document.querySelector('.app').classList.contains('right-panel-hidden') || !document.getElementById('right-surface-pane')`)) await click(css('.panel-pill:not(.summary-pill)'))
+  if (await read(`document.querySelector('.app').classList.contains('right-panel-hidden') || !document.getElementById('right-surface-pane')`)) await click(css('.panel-pill:not(.summary-pill)[aria-pressed]'))
   const plus = '[data-session-surface-current="true"] .surface-add-wrap > button'
   // A hidden right pane stays mounted under display:none, so the button exists with a 0x0 box,
   // and the native pill click above is handled asynchronously. Wait for the opened, laid-out
@@ -163,6 +163,10 @@ export async function exerciseOverlays(contents) {
   const baseline = await read(layout)
   key('Escape')
   await wait(`${css('.probe-modal')} == null && ${css('.sb-session-menu')} == null`)
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click(css('.sb-workbench-toggle'))
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+  }
   await click(css('.sb-nav .sb-navitem'))
   await wait(`document.getAnimations().some(animation => animation.id === 'scry-structure' && animation.currentTime < 100) && ${css('#probe-both')}?.closest('.main-content') != null`)
   await click(css('#probe-both'))

@@ -5,7 +5,7 @@ import { LlmPerformanceObserver } from '../../src/main/llm-performance'
 import { RunRegistry } from '../../src/main/run-registry'
 import type { ActiveRun } from '../../src/shared/trace'
 import type { TraceEvent } from '../../src/shared/trace'
-import type { AgentQuota } from '../../src/shared/agent-quota'
+import { QUOTA_PROVIDER_IDS, type AgentQuota } from '../../src/shared/agent-quota'
 import { summarizeRunningLlmSessions, type LlmPerformanceHistoryRow } from '../../src/shared/llm-performance'
 import '../../src/renderer/styles.css'
 import '../../src/renderer/motion.css'
@@ -75,7 +75,7 @@ let failHistory = false
 let failSummary = false
 let summaryReads = 0
 let historyReads = 0
-let quotaReads = 0
+let quotaRound = 0
 const status = document.createElement('output')
 status.id = 'performance-fixture-state'
 status.hidden = true
@@ -105,24 +105,25 @@ Object.defineProperty(window, 'scry', { value: {
   releaseQueuedRun: async () => ({ ok: true }),
   usageAnalytics: async (rangeDays: 1 | 7 | 30 | 90) => ({ ...emptyAnalytics, rangeDays, fromDay: days[0], toDay: days.at(-1)! }),
   usageCredits: async (rangeDays: 1 | 7 | 30 | 90) => ({ ...emptyAnalytics, rangeDays, fromDay: days[0], toDay: days.at(-1)! }),
-  agentQuotas: async (): Promise<AgentQuota[]> => {
-    quotaReads++
-    if (quotaReads === 3) throw new Error('fixture quota unavailable')
+  agentQuotas: async (providerId?: AgentQuota['providerId']): Promise<AgentQuota[]> => {
+    if (providerId === undefined || providerId === QUOTA_PROVIDER_IDS[0]) quotaRound++
+    const round = quotaRound
+    if (round === 3) throw new Error('fixture quota unavailable')
     const observedAt = Date.now()
     const sample = { observedAt, source: 'fixture', status: 'available' as const }
-    return [
+    const quotas: AgentQuota[] = [
       { ...sample, providerId: 'antigravity', plan: 'AI Ultra', windows: [
         { label: 'Gemini · 5 小时', remainingPercent: 99, resetAt: observedAt + 57 * 60_000 },
         { label: 'Gemini · 7 天', remainingPercent: 2, resetAt: observedAt + 548 * 60_000 }
       ] },
       { ...sample, providerId: 'codex', plan: 'Plus', windows: [{ label: '5 小时', remainingPercent: 93 }] },
       { ...sample, providerId: 'qoder', windows: [{
-        label: '个人额度', remainingPercent: quotaReads === 1 ? 67.5 : 42, remaining: quotaReads === 1 ? 675 : 420, total: 1000, unit: 'credits'
+        label: '个人额度', remainingPercent: round === 1 ? 67.5 : 42, remaining: round === 1 ? 675 : 420, total: 1000, unit: 'credits'
       }] },
       { ...sample, providerId: 'claude', windows: [{ label: '7 天', remainingPercent: 83, resetAt: observedAt - 1000 }] },
-      { ...sample, providerId: 'pi', status: 'partial', reason: '部分模型未提供额度', windows: [{ label: '5 小时', remainingPercent: 0 }] },
-      { providerId: 'opencode', status: 'unavailable', reason: '当前账号未提供额度数据' }
+      { ...sample, providerId: 'opencode', status: 'partial', reason: '部分模型未提供额度', windows: [{ label: 'OpenCode Go · 7 天', remainingPercent: 71 }] }
     ]
+    return providerId === undefined ? quotas : quotas.filter(quota => quota.providerId === providerId)
   },
   workspaceSelection: unavailableWorkspaceSelection,
   activeRun: async () => null, activeRuns: async () => [],
@@ -152,7 +153,7 @@ controls.id = 'performance-fixture-controls'
 // The strip must never scroll: a macOS overlay scrollbar captures pointer hit-testing
 // right after scrollIntoView, which made the fixture report its own control buttons as
 // obscured. Wrapping keeps every fixture button directly hit-testable.
-controls.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;display:flex;flex-wrap:wrap;background:white;color:black;font:11px/1.4 system-ui'
+controls.style.cssText = 'position:fixed;left:280px;right:0;bottom:0;z-index:99999;display:flex;flex-wrap:wrap;background:white;color:black;font:11px/1.4 system-ui'
 for (const [id, action] of Object.entries({
   'performance-stream': () => {
     publish('first', { text: 'abc' }, 1000); publish('first', { text: 'def' }, 2000)

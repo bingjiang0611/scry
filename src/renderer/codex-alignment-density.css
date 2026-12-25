@@ -1,0 +1,124 @@
+/* Density layer: grouping and alignment shared by dense panels.
+   Separation is chosen weakest first: space, then a hairline, then a pale fill,
+   and a border only for standalone objects (inputs, selectable cards, popovers).
+   No new tokens or colors: every value below comes from the theme shell. */
+
+/* A fact block: label above value, aligned columns that fold as the block narrows.
+   Put `.density-scope` on the panel/body that owns the block so the container
+   queries can step 3 -> 2 -> 1 columns without measuring the viewport. */
+.density-scope {
+  container-type: inline-size;
+}
+
+.fact-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+  min-width: 0;
+}
+
+.fact-label {
+  color: var(--dim2);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-weight: var(--weight-regular);
+}
+
+.fact-value {
+  min-width: 0;
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.fact-value.is-unknown {
+  color: var(--dim2);
+  font-style: italic;
+}
+
+@container (max-width: 560px) {
+  .fact-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 320px) {
+  .fact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A group that stands apart by fill alone: no border, no card-in-card. The
+   negative inline inset lets the band reach the panel padding while its text
+   keeps the same start edge as the surrounding content. */
+.fill-band {
+  margin-inline: calc(var(--space-2) * -1);
+  padding: var(--space-2) var(--space-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--surface-subtle);
+}
+
+/* Rows separated by a hairline, never by a border around every row. */
+.hairline-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hairline-list > * + * {
+  border-top: 1px solid var(--border3);
+}
+
+/* Table alignment: text starts, numbers end with tabular figures. */
+.table-num,
+.fact-value.is-num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Small neutral tags with an overflow counter (renderer decides which items
+   stay visible; the tag itself carries no action). */
+.tag-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 20px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--surface-muted);
+  color: var(--dim);
+  font: var(--weight-regular) var(--text-xs)/1.4 var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-more {
+  color: var(--dim2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}

@@ -38,6 +38,7 @@ export async function dispatchConversationQueue(input: {
   request: AgentStartRequest
   text: string
   attachments: ComposerDraftAttachment[]
+  preserveDraft?: boolean
   getCurrentDraft: () => LiveDraft
   setInput: (value: string) => void
   setAttachments: (attachments: ComposerDraftAttachment[]) => void
@@ -47,6 +48,7 @@ export async function dispatchConversationQueue(input: {
   input.setError(undefined)
   try {
     await commitDraftOnDispatch(async () => { await window.scry.start(input.request) }, () => {
+      if (input.preserveDraft) return
       // The round trip is not the user's pause: keep whatever was typed or pasted meanwhile.
       const current = input.getCurrentDraft()
       input.setInput(inputAfterSuccessfulSubmit(current.input, input.text))
@@ -57,9 +59,11 @@ export async function dispatchConversationQueue(input: {
     })
     return true
   } catch (error) {
-    const current = input.getCurrentDraft()
-    input.setInput(inputAfterFailedSubmit(current.input, input.text))
-    input.setAttachments(attachmentsAfterFailedSubmit(current.attachments, input.attachments))
+    if (!input.preserveDraft) {
+      const current = input.getCurrentDraft()
+      input.setInput(inputAfterFailedSubmit(current.input, input.text))
+      input.setAttachments(attachmentsAfterFailedSubmit(current.attachments, input.attachments))
+    }
     input.setError(ipcErrorMessage(error))
     return false
   }

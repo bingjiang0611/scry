@@ -123,19 +123,21 @@
 .analytics-tiles {
   display: grid;
   grid-template-columns: 2fr 1fr 1fr 1fr;
+  grid-template-rows: auto auto auto;
   gap: var(--space-3);
 }
 
 .analytics-tile {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  grid-row: span 3;
+  display: grid;
+  grid-template-rows: subgrid;
+  gap: 0;
   min-width: 0;
   padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border3);
+  border: 0;
   border-radius: var(--r-lg);
-  background: var(--panel);
-  box-shadow: var(--shadow-card);
+  background: var(--panel2);
+  box-shadow: none;
 }
 
 .analytics-tile-label,
@@ -172,7 +174,7 @@
 .analytics-card-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2) var(--space-3);
 }
 

@@ -50,10 +50,6 @@ export const pullRequestReadCopy = {
 
 export const sourceControlRepositoryCopy = {
   title: '仓库详情',
-  head: (head: string | null) => `HEAD ${head ?? '尚无提交'}`,
-  branch: (repo: ScRepository) => `分支：${repo.branch ?? 'Detached HEAD'} · 上游：${repo.upstream ?? '未设置'}`,
-  tracking: (repo: ScRepository) => `跟踪引用：↑${repo.ahead ?? '未知'} ↓${repo.behind ?? '未知'}，不代表实时远端状态。`,
-  observedAt: (time: number) => `读取时间：${new Date(time).toLocaleString()}`,
   note: '真实 Git 状态不等于 Agent 文件足迹。刷新会清除候选文件选择，不修改实际暂存区。',
   close: '关闭'
 }

@@ -7,10 +7,18 @@ import { backgroundWorkStatus } from '../background-work-status'
 import { isInferredSkillLoad } from '../skill-load-evidence'
 import { buildTurnTimingBreakdown } from '../turn-timing'
 import { overviewToolErrors } from './OverviewToolErrors'
-import { aggregateCalls, aggregateFiles, aggregateHooks, aggregateSegments, analyzeBilling, cacheHitEvidence, fileWriteCoverage, fmtTok, logicalCallEventsForTurn, resultOf } from '../format'
+import { aggregateCalls, aggregateFiles, aggregateHooks, aggregateSegments, cacheHitEvidence, fmtTok, logicalCallEventsForTurn, resultOf } from '../format'
+import { sessionFileEvidence } from '../format-files'
+import { summarizeBillingResults } from '../format-billing'
 import type { Turn } from '../format'
 import { sessionDiffSummary, sessionNetDiffSummary, turnDiffViewOf } from '../turn-diff'
-import { addTurnCall, humanInterventions, turnCallKind, turnCallLabel, turnCallRowsFromMap, turnUserPreview, type TurnCallItem, type TurnCallKind, type TurnCallRow } from './overview-turn-calls'
+import { addTurnCall, humanInterventions, turnCallKind, turnCallLabel, turnCallRowsFromMap, turnUserPreview, type TurnCallRow } from './overview-turn-calls'
+
+// 缓存只属于当前不可变输入，切换会话或收到新事件后随模型一起释放。
+function lazyEvidence<T extends object>(read: () => T): () => T {
+  let value: T | undefined
+  return () => value ??= read()
+}
 
 export type OverviewPanelModel = ReturnType<typeof useOverviewPanelModel>
 
@@ -120,20 +128,20 @@ export function useOverviewPanelModel({
           : '旧记录：证据质量未标记'
     }${busy ? ' · 随请求用量上报更新，非逐 token' : ''}`
     : '仅在 Provider 同时上报上下文占用与模型窗口时显示'
-  const logicalCallEvents = useMemo(() => turns.flatMap((turn) => logicalCallEventsForTurn(turn.items, turn.userText)), [turns])
+  const byTurn = useMemo(() => turns.map((turn) => logicalCallEventsForTurn(turn.items, turn.userText)), [turns])
+  const logicalCallEvents = useMemo(() => byTurn.flat(), [byTurn])
   const calls = useMemo(() => aggregateCalls(logicalCallEvents), [logicalCallEvents])
   const turnCallRows = useMemo<TurnCallRow[]>(() => {
     return turns
       .map((turn, index) => {
-        const logicalEvents = logicalCallEventsForTurn(turn.items, turn.userText)
+        const logicalEvents = byTurn[index]
         const result = resultOf(turn) ?? null
-        const turnDiffView = turnDiffViewOf(turn.items)
-        const maps: Record<TurnCallKind, Map<string, number>> = {
-          tool: new Map(),
-          mcp: new Map(),
-          skill: new Map(),
-          agent: new Map()
+        const maps = {
+          mcp: new Map<string, number>(),
+          skill: new Map<string, number>(),
+          agent: new Map<string, number>()
         }
+        let total = 0
         let firstEvent: TraceEvent | null = null
         for (const ev of logicalEvents) {
           const kind = turnCallKind(ev)
@@ -141,45 +149,47 @@ export function useOverviewPanelModel({
           firstEvent ??= isInferredSkillLoad(ev) ? turn.items.find((item) => item.id === ev.id) ?? ev : ev
           if (kind === 'mcp') {
             for (const call of mcpCallsForEvent(ev)) {
+              total++
               addTurnCall(maps.mcp, call.action ? `${call.server}.${call.action}` : call.server)
             }
             continue
           }
-          addTurnCall(maps[kind], turnCallLabel(ev, kind))
+          total++
+          if (kind !== 'tool') addTurnCall(maps[kind], turnCallLabel(ev, kind))
         }
-        const groups: Record<TurnCallKind, TurnCallItem[]> = {
-          tool: turnCallRowsFromMap(maps.tool),
-          mcp: turnCallRowsFromMap(maps.mcp),
-          skill: turnCallRowsFromMap(maps.skill, true),
-          agent: turnCallRowsFromMap(maps.agent)
-        }
-        const total = (Object.keys(groups) as TurnCallKind[]).reduce((sum, kind) => {
-          return sum + groups[kind].reduce((inner, item) => inner + item.count, 0)
-        }, 0)
+        const details = lazyEvidence(() => {
+          const turnDiffView = turnDiffViewOf(turn.items)
+          return {
+            timing: buildTurnTimingBreakdown(turn.items, logicalEvents, result ?? undefined),
+            files: aggregateFiles(turn.items).structured,
+            ...(turnDiffView ? { turnDiff: turnDiffView.turnDiff } : {}),
+            turnDiffPreview: turnDiffView?.preview === true,
+            hooks: aggregateHooks(turn.items),
+            interventions: humanInterventions(turn.items)
+          }
+        })
         return {
           turnNo: index + 1,
           runId: turn.runId,
           total,
           firstEvent,
           result,
-          groups,
+          groups: {
+            mcp: turnCallRowsFromMap(maps.mcp),
+            skill: turnCallRowsFromMap(maps.skill, true),
+            agent: turnCallRowsFromMap(maps.agent)
+          },
           userText: turnUserPreview(turn.userText),
-          timing: buildTurnTimingBreakdown(turn.items, logicalEvents, result ?? undefined),
-          files: aggregateFiles(turn.items).structured,
-          ...(turnDiffView ? { turnDiff: turnDiffView.turnDiff } : {}),
-          turnDiffPreview: turnDiffView?.preview === true,
-          hooks: aggregateHooks(turn.items),
-          interventions: humanInterventions(turn.items),
-          errors: overviewToolErrors(turn.items)
+          errors: overviewToolErrors(turn.items),
+          details
         }
       })
-  }, [turns])
+  }, [turns, byTurn])
   const dangers = useMemo(() => all.filter((e) => e.danger && e.stage !== 'tool_result'), [all])
   const segments = useMemo(() => aggregateSegments(logicalCallEvents), [logicalCallEvents])
-  const billing = useMemo(() => analyzeBilling(turns), [turns])
+  const billing = useMemo(() => summarizeBillingResults(results), [results])
   const hasSkillSeg = segments.some((s) => s.skill !== '（无 skill）')
-  const { structured } = useMemo(() => aggregateFiles(all), [all])
-  const coverage = useMemo(() => fileWriteCoverage(all), [all])
+  const sessionFiles = useMemo(() => lazyEvidence(() => sessionFileEvidence(all)), [all])
   const topTools = useMemo(() => {
     const rows = [
       ...calls.tools.map((t) => ({ name: t.name, count: t.count })),
@@ -197,8 +207,7 @@ export function useOverviewPanelModel({
       : `${billing.missingTokenResultCount > 0 ? '≥' : ''}${fmtTok(billing.totalTokens)}`
 
   const dangerHi = dangers.filter((e) => e.danger!.level === 'danger').length
-  const toolErrorRows = useMemo(() => overviewToolErrors(all), [all])
-  const toolErrors = toolErrorRows.length
+  const toolErrors = turnCallRows.reduce((sum, row) => sum + row.errors.length, 0)
   const failedTurns = turns.filter((t) => !!t.error).length
   const turnError = failedTurns > 0
   const hasError = toolErrors > 0 || turnError
@@ -280,13 +289,11 @@ export function useOverviewPanelModel({
     segments,
     billing,
     hasSkillSeg,
-    structured,
-    coverage,
+    sessionFiles,
     topTools,
     hookSummary,
     billingTokenText,
     dangerHi,
-    toolErrorRows,
     toolErrors,
     turnError,
     hasError,

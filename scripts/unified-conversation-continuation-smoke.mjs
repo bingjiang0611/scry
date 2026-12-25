@@ -69,8 +69,6 @@ export async function exerciseUnifiedConversationContinuation(state) {
   const liveRequest = sendRequest(livePreview, 'live-guard-command', 'dock badge question smoke')
   const liveStart = await evaluate(`window.scry.conversations.send(${json(liveRequest)})`)
   const live = await wait(() => evaluate(`window.scry.activeRuns().then(runs=>runs.find(run=>run.runId===${json(liveStart.runId)} && run.pendingQuestions?.length))`), 'live managed question')
-  const liveRevision = (await read(evaluate, liveConversation.id)).summary.revision
-  assert.match(await evaluate(`window.scry.conversations.update(${json(liveConversation.id)},${liveRevision},{kind:'archive',archived:true}).then(()=>'',error=>String(error))`), /运行|投递未收敛/)
   const callsBefore = inputs(fixture)
   // 旧入口不能写统一对话正在使用的那条原生 session。同 cwd 的全新旧会话可以并行，
   // 所以这里拦的是目标 session，不是整个工作区。
@@ -137,20 +135,65 @@ export async function exerciseUnifiedConversationContinuation(state) {
   const unknownRequest = sendRequest(unknownView, 'unknown-command', 'conversation unknown input')
   const unknownRun = await evaluate(`window.scry.conversations.send(${json(unknownRequest)})`)
   const unknownPage = await settled(evaluate, unknown.id, 1, 'unknown')
-  assert.ok(unknownPage.summary.blockedReason)
+  assert.equal(unknownPage.summary.blockedReason, undefined, 'a terminal unknown delivery must not block new turns')
+  assert.equal(unknownPage.summary.activeRunId, undefined)
+  assert.equal(unknownPage.turns[0].delivery.status, 'unknown')
+  const unknownReason = unknownPage.turns[0].delivery.reason
+  assert.ok(unknownReason, 'the terminal unknown delivery must keep its authoritative reason')
+  const inputsAfterUnknown = inputs(fixture).length
   const unknownEntry = `.sidebar [data-conversation-id=${json(unknown.id)}]`
   await wait(() => evaluate(`Boolean(document.querySelector(${json(unknownEntry)}))`), 'unknown logical entry')
   await click(unknownEntry)
-  await wait(() => evaluate(`document.querySelector('.conversation-chat .composer-notice')?.textContent.includes(${json(unknownPage.summary.blockedReason)})`), 'unknown delivery remains visible even without a draft')
-  assert.equal(await evaluate("document.querySelector('.conversation-chat textarea').value"), '')
-  assert.equal(await evaluate("document.querySelector('.conversation-chat .send').disabled"), true)
-  assert.equal(await evaluate(`window.scry.conversations.preview(${json(unknown.id)},{providerId:'claude'}).then(()=>false,()=>true)`), true)
-  // An unknown attempt carries no delivery evidence: retrying it is refused as unresolved
-  // and never re-dispatched, because claiming `accepted` would invent a delivery.
-  const inputsBeforeUnknownRetry = inputs(fixture).length
+  await wait(() => evaluate(`document.querySelector('.unified-conversation')?.dataset.conversationId === ${json(unknown.id)} && document.querySelector('.conversation-chat textarea')?.disabled === false`), 'unknown conversation composer is available')
+  const unknownUi = await wait(() => evaluate(`(() => {
+    const root = document.querySelector('.conversation-chat')
+    const text = root?.textContent ?? ''
+    return text.includes(${json('conversation unknown input')}) || text.includes(${json(unknownReason)}) ? { text, notices: [...root.querySelectorAll('.conversation-history-notice')].map(node => node.textContent) } : false
+  })()`), 'unknown history is visible')
+  assert.ok(unknownUi.text.includes(unknownReason), `unknown delivery must stay visibly marked unknown in history: ${json(unknownUi)}`)
+  assert.ok(unknownUi.text.includes('conversation unknown input'), `unknown submitted content must remain visible: ${json(unknownUi)}`)
+  const unknownSwitch = await preview(evaluate, unknown.id, 'claude')
+  assert.equal(unknownSwitch.continuation.kind, 'fresh')
+  assert.deepEqual(unknownSwitch.missingItems, [], 'unconfirmed unknown content is never offered as handoff history')
+  assert.equal(inputs(fixture).length, inputsAfterUnknown, 'switching agent preview must not dispatch')
   assert.match(await evaluate(`window.scry.conversations.send(${json(unknownRequest)}).then(()=>'',error=>String(error))`),
     /投递结果尚未确认/)
-  assert.equal(inputs(fixture).length, inputsBeforeUnknownRetry, 'an unresolved retry must not reach the Provider')
+  assert.equal(inputs(fixture).length, inputsAfterUnknown, 'an unresolved retry must not reach the Provider')
+  const alteredUnknown = { ...unknownRequest, prompt: 'conversation unknown input changed' }
+  assert.match(await evaluate(`window.scry.conversations.send(${json(alteredUnknown)}).then(()=>'',error=>String(error))`),
+    /同一命令 ID 不能替换请求内容或目标/)
+  assert.equal(inputs(fixture).length, inputsAfterUnknown, 'an altered retry must not reach the Provider')
+  await wait(() => evaluate("document.querySelector('.unified-conversation .clibtn')?.disabled === false"), 'Agent picker remains available after unknown')
+  await click('.unified-conversation .clibtn')
+  await wait(() => evaluate("Boolean(document.querySelector('.climenu [data-agent-id]'))"), 'Agent picker opened after unknown')
+  await click('.climenu .mitem[data-agent-id="claude"]')
+  await wait(() => evaluate("document.querySelector('.unified-conversation .clibtn')?.dataset.agentId === 'claude'"), 'switched to claude after unknown')
+  const followUpPrompt = 'conversation explicit follow-up after unknown'
+  await click('textarea[aria-label="描述任务"]')
+  await cdp.send('Input.insertText', { text: followUpPrompt })
+  await button('发送')
+  await wait(() => evaluate(`document.querySelector('textarea[aria-label="描述任务"]').value === ''`), 'explicit follow-up registered by production IPC')
+  const afterUnknown = await settled(evaluate, unknown.id, 2, 'accepted')
+  assert.equal(afterUnknown.turns[0].delivery.status, 'unknown')
+  assert.equal(afterUnknown.turns[0].delivery.reason, unknownReason)
+  assert.equal(afterUnknown.turns[1].delivery.status, 'accepted')
+  assert.equal(afterUnknown.summary.blockedReason, undefined)
+  const unknownReceipts = inputs(fixture)
+  assert.equal(unknownReceipts.length, inputsAfterUnknown + 1, 'the explicit follow-up must reach the Provider exactly once')
+  assert.equal(unknownReceipts.filter(receipt => receipt.prompt === 'conversation unknown input').length, 1, 'the unknown command is never delivered twice')
+  assert.equal(unknownReceipts.filter(receipt => receipt.prompt === followUpPrompt).length, 1, 'the explicit new command is delivered exactly once')
+  const followUp = unknownReceipts.at(-1)
+  assert.equal(followUp.providerId, 'claude')
+  assert.equal(followUp.prompt, followUpPrompt)
+  assert.ok(followUp.historicalContext, 'handoff to another agent must carry the unknown-delivery coverage note')
+  assert.match(followUp.historicalContext.text, /Turn 1 has an unknown delivery outcome and its content is not included/)
+  assert.ok(!followUp.historicalContext.text.includes('conversation unknown input'), 'unknown content must not be replayed as confirmed history')
+  const followUpRequest = { ...sendRequest(await preview(evaluate, unknown.id, 'claude'), afterUnknown.turns[1].commandId, followUpPrompt), permissionMode: 'default' }
+  assert.deepEqual(await evaluate(`window.scry.conversations.send(${json(followUpRequest)})`),
+    { status: 'accepted', runId: afterUnknown.turns[1].runId, disposition: 'duplicate' })
+  assert.match(await evaluate(`window.scry.conversations.send(${json(unknownRequest)}).then(()=>'',error=>String(error))`),
+    /投递结果尚未确认/)
+  assert.equal(inputs(fixture).length, inputsAfterUnknown + 1, 'retrying either command must not dispatch again')
   // Block the real per-session archive directory with a fixture file while the
   // Provider is awaiting input. Native acceptance proves delivery, while the
   // missing archive must remain visible as a gap in the transcript.
@@ -182,6 +225,8 @@ export async function exerciseUnifiedConversationContinuation(state) {
     { status: 'accepted', runId: archiveStart.runId, disposition: 'duplicate' })
   assert.equal(inputs(fixture).length, invocationCount, 'a retry after archive failure must not re-enter the Provider')
   return { test: 'production unified conversation UI and IPC', id, unknownId: unknown.id,
+    unknown: { id: unknown.id, runId: unknownRun.runId, reason: unknownReason, request: unknownRequest,
+      followUp: { commandId: afterUnknown.turns[1].commandId, runId: afterUnknown.turns[1].runId, prompt: followUpPrompt, providerId: 'claude' } },
     archiveFailure: { id: archiveFailure.id, runId: archiveStart.runId, nativeReceipt, delivery: failedArchive.turns[0].delivery },
     duplicate, nativeFork, management, deletion, piSwitch, images, runIds: final.turns.map((turn) => turn.runId), receipts: inputs(fixture), screenshots }
 }

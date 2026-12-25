@@ -87,7 +87,8 @@ export async function exerciseSessionCache(contents) {
   await control('resolve-b'); await ready('cache-b')
 
   await control('emit-degraded-health')
-  await wait(`JSON.parse(document.getElementById('cache-state').textContent).recoveryReads > 0`)
+  await wait(`JSON.parse(document.getElementById('cache-state').textContent).healthEvents === 1`)
+  check((await stateOf()).recoveryReads === 0, 'Idle degraded health recovered an unrelated run')
   const beforeCache = await stateOf()
   await control('arm-buffer-on-selection')
   await select('cache-a'); await pending('cache-a')
@@ -223,6 +224,10 @@ export async function exerciseSessionCache(contents) {
   contents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' })
   await wait(`document.querySelector('textarea').value === ''`)
   await select('cache-b'); await pending('cache-b')
+  if (await read(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+    await click('document.querySelector(".sb-workbench-toggle")')
+    await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+  }
   await click('document.querySelector(".sb-navitem:not([title])")')
   await wait('document.querySelector(".analytics-page") != null')
   await control('resolve-b')

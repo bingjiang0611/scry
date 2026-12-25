@@ -118,6 +118,11 @@
       "why": "DesktopRemoteClient：本 App 连接其他宿主的客户端"
     },
     {
+      "channel": "desktopRemote:projectAction",
+      "route": "main",
+      "why": "DesktopRemoteClient：本 App 连接其他宿主的客户端"
+    },
+    {
       "channel": "desktopRemote:sessionAction",
       "route": "main",
       "why": "DesktopRemoteClient：本 App 连接其他宿主的客户端"

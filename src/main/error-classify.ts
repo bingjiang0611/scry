@@ -4,6 +4,9 @@ import type { ProviderId } from '../shared/provider'
 import { classifyRunTermination, runTerminationHint } from '../shared/runtime'
 import { parseUsageLimit, type UsageLimit } from './providers/usage-limit'
 import { hasProviderResumeFailureCode } from './providers/provider-resume-failure'
+import { probeQoderAuthAccess, qoderAuthAccessHint } from './providers/qoder-auth-access'
+
+const QODER_AUTH_ERROR = /authentication required|qodercli login|auth_required|qoder 登录数据/i
 
 // `429` is an HTTP status, but it also occurs inside native session ids (`...-429a-...`) and longer
 // numbers, so only a standalone token is throttling; otherwise a resume failure is never retried.
@@ -16,8 +19,15 @@ export interface ClassifiedError {
   usageLimit?: UsageLimit
 }
 
-export function classifyError(message: string, providerId?: ProviderId): ClassifiedError {
+export function classifyError(message: string, providerId?: ProviderId, cwd?: string): ClassifiedError {
   const m = (message || '').toLowerCase()
+  if (providerId === 'qoder' && !m.includes('mcp') && (QODER_AUTH_ERROR.test(message) || QODER_AUTH_ERROR.test(m))) {
+    const access = probeQoderAuthAccess({ cwd })
+    if (access.status === 'denied') {
+      return { category: 'auth', hint: qoderAuthAccessHint(access) }
+    }
+    return { category: 'auth', hint: 'Qoder 未登录：在终端运行 `qodercli login` 后重试' }
+  }
   if (
     m.includes('not logged in') ||
     m.includes('please run /login') ||

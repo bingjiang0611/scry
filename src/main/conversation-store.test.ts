@@ -5,9 +5,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as io from '../shared/turn-capture/io'
 import { ADMISSION_DEADLINE_MS } from './context-admission'
+import { MAX_CONVERSATION_BYTES } from './conversation-schema'
 import { ConversationStore, decodeConversation, type BeginConversationTurn } from './conversation-store'
 import { upsertTraceArchiveTurn } from './transcript-archive'
-import { planConversationContinuation, type Conversation, type ConversationItemRef, type ConversationTarget } from '../shared/conversation'
+import { markConversationTurnsDiscarded } from './conversation-turn-discard'
+import { conversationCoverage, planConversationContinuation, type Conversation, type ConversationItemRef, type ConversationTarget } from '../shared/conversation'
 
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex')
 const item = (runId: string, itemId: string, body = itemId): ConversationItemRef => ({
@@ -70,6 +72,59 @@ function file(id = initial.id): string {
 }
 
 describe('unified conversation identity and durable coverage', () => {
+  it('keeps the submitted prompt until the archive can show the turn', async () => {
+    const begun = await store.begin(initial.id, {
+      ...request(initial, claude, 'prompt-run'),
+      firstQuestion: 'why is the icon like this'
+    })
+    expect(begun.turn.submittedPrompt).toBe('why is the icon like this')
+    const own = [item('prompt-run', 'user')]
+    const settled = await store.settle(initial.id, 'prompt-run', {
+      status: 'accepted', nativeSessionId: 'native-a', outcome: 'completed', nativeItems: own
+    }, own, { sessionId: 'native-a' })
+    const turn = settled.turns.find(candidate => candidate.runId === 'prompt-run')
+    expect(turn?.origin === 'dispatch' ? turn.submittedPrompt : 'wrong-origin').toBeUndefined()
+  })
+
+  it('drops the submitted prompt when the turn ends without an archive', async () => {
+    await store.begin(initial.id, {
+      ...request(initial, claude, 'refused-run'),
+      firstQuestion: 'why is the icon like this'
+    })
+    const own = [item('refused-run', 'user')]
+    const settled = await store.settle(initial.id, 'refused-run', {
+      status: 'not_sent', reason: 'adapter proved pre-input refusal'
+    }, own)
+    const turn = settled.turns.find(candidate => candidate.runId === 'refused-run')
+    expect(turn?.origin === 'dispatch' ? turn.submittedPrompt : 'wrong-origin').toBeUndefined()
+    expect(await readFile(file(), 'utf8')).not.toContain('why is the icon like this')
+  })
+
+  it('omits a submitted prompt that would overflow the conversation index', async () => {
+    const begun = await store.begin(initial.id, {
+      ...request(initial, claude, 'huge-run'),
+      firstQuestion: 'x'.repeat(MAX_CONVERSATION_BYTES)
+    })
+    expect(begun.disposition).toBe('created')
+    expect(begun.turn.submittedPrompt).toBeUndefined()
+  })
+
+  it('rejects a non-string submitted prompt', async () => {
+    await store.begin(initial.id, { ...request(initial, claude, 'bad-prompt'), firstQuestion: 'ok' })
+    const raw = JSON.parse(await readFile(file(), 'utf8')) as { turns: Array<{ submittedPrompt?: unknown }> }
+    raw.turns.at(-1)!.submittedPrompt = 1
+    expect(() => decodeConversation(raw)).toThrow('已提交原文无效')
+  })
+
+  it('keeps discarded turns on disk but excludes them from cross-Provider handoff and native coverage', async () => {
+    await store.begin(initial.id, request(initial, claude, 'discard-me'))
+    await accepted(initial, 'discard-me', 'native-a')
+    await markConversationTurnsDiscarded(store, { id: initial.id, runIds: new Set(['discard-me']), at: 0 })
+    const reloaded = (await new ConversationStore(store.userData).read(initial.id))!
+    expect(reloaded.turns.map(turn => turn.discardedAt)).toEqual([undefined, 0])
+    expect(planConversationContinuation(reloaded, codex)).toEqual({ kind: 'fresh', missingItems: a1 })
+    expect(conversationCoverage(reloaded, reloaded.bindings[0].id)).toEqual(a1)
+  })
   it('starts an empty app conversation without inventing a native identity, and freezes adoption input', async () => {
     const empty = await store.create(cwd)
     expect(empty.bindings).toEqual([])
@@ -169,12 +224,44 @@ describe('unified conversation identity and durable coverage', () => {
     const recovered = await restarted.recover(initial.id, new Set())
     const attempt = recovered.turns[1]
     expect(attempt.origin === 'dispatch' && attempt.delivery.status).toBe('unknown')
-    expect(planConversationContinuation(recovered, claude).kind).toBe('blocked')
+    // A terminal unknown receipt no longer blocks a new explicit turn; the unknown turn itself
+    // stays unresolved and the same command cannot be replayed.
+    expect(planConversationContinuation(recovered, claude).kind).not.toBe('blocked')
     expect((await restarted.begin(initial.id, input)).disposition).toBe('duplicate')
     // Only an explicit, authoritative acceptance reconciliation resolves the barrier.
     const settled = await accepted(recovered, 'b2', 'native-b')
     expect(planConversationContinuation(settled, codex)).toMatchObject({ kind: 'resume', missingItems: [] })
     expect((await restarted.recover(initial.id, new Set())).revision).toBe(settled.revision)
+  })
+
+  it('accepts a new explicit command after a terminal unknown delivery while keeping it unknown', async () => {
+    await store.begin(initial.id, request())
+    const stopped = await store.settle(initial.id, 'b2', { status: 'unknown', reason: 'host_restarted' }, [item('b2', 'user')])
+    const continuation = planConversationContinuation(stopped, claude)
+    expect(continuation.kind).not.toBe('blocked')
+    if (continuation.kind === 'blocked') throw new Error('unreachable')
+    expect(continuation.missingItems).toEqual([item('b2', 'user')])
+    const prepared = await store.prepareHandoff(stopped, continuation.missingItems,
+      { userText: 'next', attachments: [] }, true)
+    expect(prepared.selectedItems).toEqual([])
+    expect(prepared.history).toBeDefined()
+    const next = await store.begin(initial.id, {
+      ...request(stopped, claude, 'command-after-unknown'), selectedItems: prepared.selectedItems,
+      preparedHistory: prepared.history, expectedRevision: stopped.revision
+    })
+    expect(next.disposition).toBe('created')
+    const context = await store.history(initial.id, next.turn.runId)
+    expect(context?.text).toContain('unknown delivery outcome')
+    expect(context?.text).toContain('Turn 2')
+    const reloaded = (await store.read(initial.id))!
+    expect(reloaded.turns.find(turn => turn.runId === 'b2')).toMatchObject({ delivery: { status: 'unknown', reason: 'host_restarted' } })
+    expect(reloaded.turns.at(-1)?.runId).toBe(next.turn.runId)
+    const own = [item('b2', 'user'), item('b2', 'answer')]
+    await expect(store.settle(initial.id, 'b2', {
+      status: 'accepted', nativeSessionId: 'native-b', outcome: 'completed', nativeItems: own
+    }, own, { sessionId: 'native-b' })).rejects.toThrow('新轮次')
+    await expect(store.settle(initial.id, 'b2', { status: 'not_sent', reason: 'late refusal' }, own))
+      .rejects.toThrow('新轮次')
   })
 
   it('retains the same intent if publication succeeded but the write acknowledgement failed', async () => {
@@ -239,17 +326,6 @@ describe('unified conversation identity and durable coverage', () => {
     expect(rebuilt.bindings).toHaveLength(2)
     expect(rebuilt.turns[0]).toEqual(initial.turns[0])
     expect(planConversationContinuation(rebuilt, claude)).toMatchObject({ kind: 'resume', nativeSessionId: 'native-a-v2', missingItems: [] })
-  })
-
-  it('cannot retire a binding to erase an unknown delivery barrier', async () => {
-    const started = await store.begin(initial.id, request(initial, claude, 'a2'))
-    const unknown = await store.recover(initial.id, new Set())
-    await expect(store.retireBinding(initial.id, unknown.revision, initial.bindings[0].id, 'ignore unknown'))
-      .rejects.toThrow('未收敛')
-    const reloaded = (await store.read(initial.id))!
-    expect(reloaded.bindings[0].retiredReason).toBeUndefined()
-    expect(reloaded.turns.at(-1)?.runId).toBe(started.turn.runId)
-    expect(planConversationContinuation(reloaded, claude).kind).toBe('blocked')
   })
 
   it('validates selection order, source ownership and immutable frozen input', async () => {

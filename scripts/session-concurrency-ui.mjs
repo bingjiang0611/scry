@@ -151,7 +151,7 @@ async function pollOverviewState(evaluate, predicate, timeoutMs) {
 
 // Right-panel state: the pill's aria-pressed, plus whether the session tabpanel is visible and hit-testable
 // (a hidden tabpanel has a zero rect, so DOM presence alone would pass a click that never landed).
-const OVERVIEW_PANEL_TOGGLE = 'button.tb-action.panel-pill:not(.summary-pill)'
+const OVERVIEW_PANEL_TOGGLE = 'button.tb-action.panel-pill:not(.summary-pill)[aria-pressed]'
 const OVERVIEW_STATE = `(() => {
   const toggle = document.querySelector('${OVERVIEW_PANEL_TOGGLE}')
   const panel = document.querySelector('#overview-session-panel')

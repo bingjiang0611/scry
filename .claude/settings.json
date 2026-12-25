@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" claude PreToolUse || printf \"{}\\n\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" claude PostToolUse || printf \"{}\\n\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); [ -f \"$root/.review/hooks/run-hook.sh\" ] && exec sh \"$root/.review/hooks/run-hook.sh\" claude Stop || printf \"{}\\n\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

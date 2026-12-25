@@ -12,6 +12,13 @@
       "why": "直接读取 main 持有的 daemon 订阅投影"
     },
     {
+      "channel": "agent:activeBackgroundWork",
+      "route": "new-op",
+      "op": "backgroundWork",
+      "method": "activeBackgroundWork",
+      "why": "Pi 保活会话的后台工作只在 daemon 进程里，renderer 重载后从这里补读"
+    },
+    {
       "channel": "agent:addPiProfile",
       "route": "split",
       "why": "Provider 配置随 adapter 一起迁移",
@@ -445,6 +452,16 @@
       "why": "剪贴板"
     },
     {
+      "channel": "app:openFilesAndFoldersSettings",
+      "route": "main",
+      "why": "打开系统设置的隐私权限面板"
+    },
+    {
+      "channel": "app:qoderAuthAccess",
+      "route": "main",
+      "why": "探测本机 App 对 Qoder 登录数据的访问权限"
+    },
+    {
       "channel": "app:performanceDiagnosticsEnabled",
       "route": "main",
       "why": "本机性能开关"
@@ -511,6 +528,13 @@
       "route": "new-op",
       "op": "conversation",
       "method": "list",
+      "path": "navigation"
+    },
+    {
+      "channel": "conversation:listArchived",
+      "route": "new-op",
+      "op": "conversation",
+      "method": "listArchived",
       "path": "navigation"
     },
     {
@@ -740,6 +764,66 @@
       "op": "conversation",
       "method": "discardEmpty",
       "path": "compose"
+    },
+    {
+      "channel": "dingtalk:status",
+      "route": "main",
+      "why": "读取 dws 登录与 profile 状态"
+    },
+    {
+      "channel": "dingtalk:setAgentRead",
+      "route": "main",
+      "why": "保存是否允许 Agent 会话读取钉钉的显式开关"
+    },
+    {
+      "channel": "dingtalk:conversations",
+      "route": "main",
+      "why": "通过 dws 只读列出钉钉会话"
+    },
+    {
+      "channel": "dingtalk:recentConversations",
+      "route": "main",
+      "why": "通过 dws 只读读取最近活跃钉钉会话及摘要"
+    },
+    {
+      "channel": "dingtalk:unreadConversations",
+      "route": "main",
+      "why": "通过 dws 只读读取未读钉钉会话"
+    },
+    {
+      "channel": "dingtalk:mentions",
+      "route": "main",
+      "why": "通过 dws 只读读取 @我 的钉钉消息"
+    },
+    {
+      "channel": "dingtalk:searchConversations",
+      "route": "main",
+      "why": "通过 dws 只读搜索全部钉钉会话名称"
+    },
+    {
+      "channel": "dingtalk:searchMessages",
+      "route": "main",
+      "why": "通过 dws 只读搜索钉钉消息"
+    },
+    {
+      "channel": "dingtalk:messages",
+      "route": "main",
+      "why": "通过 dws 只读读取钉钉消息"
+    },
+    {
+      "channel": "dingtalk:image",
+      "route": "main",
+      "why": "按需下载钉钉图片到受限媒体缓存后预览"
+    },
+    {
+      "channel": "dingtalk:downloadAttachment",
+      "route": "main",
+      "why": "按需下载钉钉文件到受限媒体缓存"
+    },
+    {
+      "channel": "dingtalk:quote",
+      "route": "main",
+      "why": "准备引用文本并下载受限附件"
     }
   ]
 }

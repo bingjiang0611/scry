@@ -72,6 +72,64 @@ describe('Pi session task state', () => {
     expect(state.task('tool:call-1')).toBeUndefined()
   })
 
+  it('applies provisional launch metadata only to the first row of a multi-result tool receipt', () => {
+    const state = new PiTaskState()
+    state.applyToolStart({ toolCallId: 'call-1', tool: 'subagent', input: { description: 'worker' }, runId: 'session-run' }, 5)
+    state.applyToolResult({
+      toolCallId: 'call-1', tool: 'subagent',
+      details: {
+        asyncId: 'run-parent', status: 'running',
+        results: [
+          { asyncId: 'run-1', status: 'running', label: 'first' },
+          { asyncId: 'run-2', status: 'running', label: 'second' }
+        ]
+      }
+    }, 10)
+    expect(state.task('run-parent')).toMatchObject({ observedAt: 5, startedRunId: 'session-run' })
+    expect(state.task('run-1')?.startedRunId).toBeUndefined()
+    expect(state.task('run-1')?.observedAt).toBe(10)
+    expect(state.task('run-2')).toBeDefined()
+    expect(state.task('run-2')?.startedRunId).toBeUndefined()
+    expect(state.task('run-2')?.observedAt).toBe(10)
+  })
+
+  it('keeps newer partial evidence when a stale complete snapshot omits it', () => {
+    const state = new PiTaskState()
+    state.applyToolResult({ toolCallId: 'call-1', tool: 'subagent', details: { asyncId: 'run-1' } }, 10)
+    state.applySnapshot(snapshot([], 8), 8, { source: 'bridge', complete: true })
+    expect(state.task('run-1')).toMatchObject({ state: 'running', evidence: 'partial' })
+    expect(state.pending).toBe(true)
+  })
+
+  it('leaves synthetic provisional launches out of snapshot omission downgrades', () => {
+    const state = new PiTaskState()
+    state.applyToolStart({ toolCallId: 'call-1', tool: 'subagent', input: { description: 'worker' } }, 10)
+    state.applySnapshot(snapshot([], 20), 20, { source: 'bridge', complete: true })
+    expect(state.task('tool:call-1')).toMatchObject({ state: 'running', evidence: 'partial' })
+    expect(state.pending).toBe(true)
+    state.applyToolResult({ toolCallId: 'call-1', tool: 'subagent', text: 'done' }, 21)
+    expect(state.pending).toBe(false)
+  })
+
+  it('stops pinning a provisional subagent launch when the tool ends without an async identity', () => {
+    const state = new PiTaskState()
+    state.applyToolStart({ toolCallId: 'call-1', tool: 'subagent', input: { description: 'worker' } }, 10)
+    expect(state.pending).toBe(true)
+    const after = state.applyToolResult({ toolCallId: 'call-1', tool: 'subagent', text: 'done' }, 11)
+    expect(after?.tasks[0]).toMatchObject({ state: 'running', evidence: 'unconfirmed' })
+    expect(state.pending).toBe(false)
+    expect(state.activeTasks()).toEqual([])
+  })
+
+  it('downgrades a partial task omitted by a complete snapshot so it cannot pin forever', () => {
+    const state = new PiTaskState()
+    state.applyToolResult({ toolCallId: 'call-1', tool: 'subagent', details: { asyncId: 'run-1' } }, 10)
+    expect(state.pending).toBe(true)
+    state.applySnapshot(snapshot([], 20), 20, { source: 'bridge', complete: true })
+    expect(state.task('run-1')).toMatchObject({ state: 'running', evidence: 'unconfirmed' })
+    expect(state.pending).toBe(false)
+  })
+
   it('does not duplicate a bridge attempt when a late tool receipt carries only the run id', () => {
     const state = new PiTaskState()
     state.applySnapshot(snapshot([{ ...node('run', 'running', 'worker'), attemptId: 'attempt-1', kind: 'workflow' }], 1), 1,

@@ -28,17 +28,47 @@ function safeImageSrc(src: string | undefined): string | undefined {
   return src?.startsWith('data:image/') || src?.startsWith('blob:') ? src : undefined
 }
 
-// 已经解码过的内联图片尺寸，按 src 记住。一次会话里同一张图会被反复重渲染（流式输出、
-// 虚拟滚动回滚）；记住尺寸后，重新挂载时按同样大小预留，不会从零高度再长一次。
-const imageSizeCache = new Map<string, { width: number, height: number }>()
+// Remember dimensions for remounts without holding onto the encoded images.
+const IMAGE_SIZE_CACHE_LIMIT = 128
+type ImageSize = { width: number; height: number }
+const imageSizeCache = new Map<string, ImageSize>()
+
+function imageSizeKey(src: string): string {
+  if (src.length <= 256) return src
+  let hash = 2166136261
+  for (let index = 0; index < src.length; index++) {
+    hash = Math.imul(hash ^ src.charCodeAt(index), 16777619)
+  }
+  return `${src.length}:${hash >>> 0}`
+}
+
+function touchImageSize(key: string, size: ImageSize): void {
+  imageSizeCache.delete(key)
+  imageSizeCache.set(key, size)
+  if (imageSizeCache.size > IMAGE_SIZE_CACHE_LIMIT) {
+    const oldest = imageSizeCache.keys().next()
+    if (!oldest.done) imageSizeCache.delete(oldest.value)
+  }
+}
+
+export function cachedImageSize(src: string): ImageSize | undefined {
+  const key = imageSizeKey(src)
+  const size = imageSizeCache.get(key)
+  if (size) touchImageSize(key, size)
+  return size
+}
+
+export function rememberImageSize(src: string, size: ImageSize): void {
+  touchImageSize(imageSizeKey(src), size)
+}
 
 function MarkdownImage({ src, alt }: { src: string, alt: string }) {
-  const [size, setSize] = useState(() => imageSizeCache.get(src))
+  const [size, setSize] = useState(() => cachedImageSize(src))
   const remember = (event: SyntheticEvent<HTMLImageElement>): void => {
     const image = event.currentTarget
     if (!image.naturalWidth || !image.naturalHeight) return
     const next = { width: image.naturalWidth, height: image.naturalHeight }
-    imageSizeCache.set(src, next)
+    rememberImageSize(src, next)
     setSize(current => current && current.width === next.width && current.height === next.height ? current : next)
   }
   return <img src={src} alt={alt} width={size?.width} height={size?.height} loading="lazy" decoding="async" onLoad={remember} />

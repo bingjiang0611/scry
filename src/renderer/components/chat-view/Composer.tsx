@@ -1,17 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ChatViewProps } from './types'
 import type { RemoteQueuedPrompt } from '../../remote-prompt-queue'
 import { Icon } from '../primitives/Icon'
 import { EmptyState } from '../primitives/EmptyState'
-import { QueueList } from './QueueList'
-import { HostQueuePanel } from './HostQueuePanel'
-import { RestartNoteRow } from './RestartNoteRow'
+import { WorkdirPicker } from '../WorkdirPicker'
+import { ComposerTray } from './ComposerTray'
 import { ComposerInput } from './ComposerInput'
 import { ComposerControls } from './ComposerControls'
+import { ComposerAttention } from './ComposerAttention'
+import { buildComposerAttentionItems } from './composer-attention'
 import { providerHasEnded, runStopStatus } from '../../run-stop-status'
-import { latestBackgroundWork } from '@shared/background-work'
-import { backgroundWorkStatus, pendingQuestionStatus } from '../../background-work-status'
-import { SLASH_COMMAND_COPY } from '../../constants/copy'
+import { COMPOSER_BLOCKED_COPY, RUN_STOP_COPY, SESSION_EMPTY_COPY, SLASH_COMMAND_COPY } from '../../constants/copy'
 import { workspaceCopy } from '../../constants/workspace-copy'
 import { filterSlashCommands, composerPromptHistory } from './composer-utils'
 import { modelPickerOptions } from '../model-picker-options'
@@ -28,14 +27,15 @@ export function Composer({
   submitting = false, sessionLoading = false, sessionCacheVisible = false, sessionEvidenceGap = null, busy,
   queueWhileBusy = true, hostQueue, hostQueueRelease, hostQueueActions, restartContinue, draftAttachments, queuedPrompts = EMPTY_QUEUE,
   editingQueuedRunId = null, editingQueuedId = null, movedQueuedId = null, onCancelQueuedRunEdit, steerBlockedReason = null,
-  onEditQueuedPrompt, onCancelQueuedPromptEdit, slashOpen: slashRequested, slashLoading, slashCmds, slashReason = null,
-  slashSel, pendingQuestions = [], stopStates = {}, stopRequest, traceHealth,
+  onEditQueuedPrompt, onSaveQueuedPromptEdit, onCancelQueuedPromptEdit, slashOpen: slashRequested, slashLoading, slashCmds, slashReason = null,
+  slashSel, stopStates = {}, stopRequest,
   onInput, onChooseFolder, onUnbindProject = () => {}, onPickRecent, onRemoveRecent, onRetrySlash, onPickSlash,
   onSlashSel, onHideSlash, onSend, onStop, onPasteImages, onPasteClipboardImage, onRemoveDraftAttachment,
   onRemoveQueuedPrompt, onSelectAgent, onAddPiAgent, onRemovePiAgent, onRunModel, onRunEffort, onPermissionMode,
-  onRescan, agentsScanning, agentsScanFailed, unavailableAgentIds, agentScopeLabel, renderLocationPicker, remoteHost, composerNotice = null, workspaceContext, workspaceSendLabel, workspaceSetup = null,
-  onOpenRunControls
-}: Omit<ChatViewProps, 'selectedId' | 'scrollRef' | 'onSelect' | 'onOpenDiff' | 'onForkTurn' | 'forkableRunIds' | 'onOpenFile' | 'onAnswerQuestion' | 'focusedTurnRunId' | 'scrollNavigation' | 'onTurnRef' | 'historyWindow'>) {
+  onRescan, agentsScanning, agentsScanFailed, unavailableAgentIds, agentScopeLabel, renderLocationPicker, remoteHost, composerNotice = null, attentionItems: extraAttentionItems, workspaceContext, workspaceSendLabel, workspaceSetup = null,
+  onOpenRunControls, centeredNewSession = false
+}: Omit<ChatViewProps, 'selectedId' | 'scrollRef' | 'onSelect' | 'onOpenDiff' | 'onForkTurn' | 'forkableRunIds' | 'onOpenFile' | 'onAnswerQuestion' | 'focusedTurnRunId' | 'scrollNavigation' | 'onTurnRef' | 'historyWindow'> & { centeredNewSession?: boolean }) {
+  const statusId = useId()
   const remote = remoteHost != null
   const workspaceSetupActive = workspaceSetup != null
   const sessionOwnerLoading = sessionLoading || sessionCacheVisible
@@ -43,24 +43,25 @@ export function Composer({
   const showWorkdirPicker = !cwd || (turns.length === 0 && !workspaceSetupActive && (!agentLocked || resettingNewConversation) && !busy && !submitting && (!sessionOwnerLoading || resettingNewConversation) && !sessionEvidenceGap)
   const slashMatches = filterSlashCommands(input, slashCmds)
   const slashMenuRef = useRef<HTMLDivElement>(null)
-  const [composerMenu, setComposerMenu] = useState<'workdir' | 'agent' | 'modelEffort' | null>(null)
+  const [composerMenu, setComposerMenu] = useState<'workdir' | 'agent' | 'modelEffort' | 'plus' | null>(null)
   const promptHistory = useMemo(() => composerPromptHistory(turns, queuedPrompts), [turns, queuedPrompts])
-  // D1: the Mac App edits an entry of the host's queue; the desktop-remote surface edits its own
-  // outbox entry. Only one of the two exists on a given surface, so the hint names the right one.
-  const hostQueueEditing = hostQueue !== undefined
-  const editingQueuedIndex = hostQueueEditing
-    ? (hostQueue.status === 'ready' && editingQueuedRunId !== null
+  // Remote views pass both a read-only hostQueue and local outbox queuedPrompts, so check which id is active.
+  const editingHostEntry = hostQueue !== undefined && editingQueuedRunId !== null
+  const editingOutboxEntry = editingQueuedId != null
+  const editingQueuedIndex = editingHostEntry
+    ? (hostQueue.status === 'ready'
       ? hostQueue.items.findIndex((item) => item.runId === editingQueuedRunId)
       : -1)
-    : (editingQueuedId == null ? -1 : queuedPrompts.findIndex((prompt) => prompt.messageId === editingQueuedId))
-  const editBlockedReason = hostQueueEditing && (input.trim().length > 0 || draftAttachments.length > 0)
+    : (editingOutboxEntry ? queuedPrompts.findIndex((prompt) => prompt.messageId === editingQueuedId) : -1)
+  const editBlockedReason = hostQueue !== undefined && !editingOutboxEntry && (input.trim().length > 0 || draftAttachments.length > 0)
     ? QUEUE_COPY.editTitleDraft
     : null
   const editingHint = editingQueuedIndex < 0
     ? null
-    : (hostQueueEditing
+    : (editingHostEntry
       ? HOST_QUEUE_COPY.editingHint(editingQueuedIndex + 1)
       : QUEUE_COPY.editingHint(editingQueuedIndex + 1))
+  const handleCancelQueuedEdit = editingHostEntry ? onCancelQueuedRunEdit : onCancelQueuedPromptEdit
   const promptHistoryRef = useRef<{ scopeKey?: string; history: string[]; position: number } | null>(null)
   const historyNavigation = promptHistoryRef.current?.scopeKey === composerScopeKey &&
     promptHistoryRef.current?.history[promptHistoryRef.current.position] === input
@@ -102,10 +103,12 @@ export function Composer({
       description: option.description
     }))
   ]
-  const queueing = busy && queueWhileBusy && !workspaceSetupActive
+  const hasHostQueueItems = hostQueue?.status === 'ready' && hostQueue.items.length > 0
+  const queueing = (busy || hasHostQueueItems) && queueWhileBusy && !workspaceSetupActive
   const sendActionLabel = workspaceSetupActive ? workspaceCopy.creatingWorktree : submitting ? workspaceCopy.starting : queueing ? workspaceCopy.queue : workspaceSendLabel ?? workspaceCopy.send
   const hasDraft = input.trim().length > 0 || draftAttachments.length > 0
-  const composerStatus = composerError ?? (showSendBlockedReason ? sendBlockedReason : detectionIssue ?? (hasDraft ? sendBlockedReason : null))
+  const effectiveDetectionIssue = detectionIssue && detectionIssue !== COMPOSER_BLOCKED_COPY.scanning ? detectionIssue : null
+  const composerStatus = composerError ?? (showSendBlockedReason ? sendBlockedReason : effectiveDetectionIssue ?? (hasDraft && sendBlockedReason !== COMPOSER_BLOCKED_COPY.scanning ? sendBlockedReason : null))
 
   const inFlightTurn = turns.find((turn) => !turn.done && !turn.error)
   const stopStatus = runStopStatus(
@@ -114,13 +117,22 @@ export function Composer({
     inFlightTurn && stopRequest?.runId === inFlightTurn.runId ? stopRequest : undefined,
     queueWhileBusy
   )
-  const busyTurn = busy ? inFlightTurn : undefined
-  const busyQuestionCount = busyTurn ? pendingQuestions.filter((question) => question.runId === busyTurn.runId).length : 0
-  const backgroundStatus = stopStatus.tone === 'running'
-    ? pendingQuestionStatus(busyQuestionCount) ?? (busyTurn ? backgroundWorkStatus(latestBackgroundWork(busyTurn.items)) : undefined)
-    : undefined
-  const extensionUi = busyTurn ? latestBackgroundWork(busyTurn.items)?.ui : undefined
-  const runStartedAt = busyTurn?.items[0]?.ts != null ? Date.parse(busyTurn.items[0].ts) : Number.NaN
+  const attentionItems = buildComposerAttentionItems({
+    composerNotice,
+    composerError,
+    detectionIssue: effectiveDetectionIssue,
+    detectionRetrying,
+    onRetryDetection,
+    sendBlockedReason,
+    showSendBlockedReason,
+    hasDraft,
+    busy,
+    workspaceSetupActive,
+    stopStatus,
+    onStop,
+    extraItems: extraAttentionItems
+  })
+  const hasComposerStatus = attentionItems.some((item) => item.describesComposer)
 
   useEffect(() => {
     if (!slashOpen) return
@@ -134,9 +146,64 @@ export function Composer({
     return () => document.removeEventListener('pointerdown', dismissOnOutsidePointer, true)
   }, [onHideSlash, slashOpen, textareaRef])
 
+  const isNewDraft = turns.length === 0 && !hasSelectedSession && !workspaceSetupActive && !busy && !submitting && !sessionEvidenceGap
+  const composerLayout = isNewDraft ? 'card' : 'pill'
+  const composerExpanded = composerLayout === 'pill' && (
+    input.includes('\n') ||
+    input.length > 36 ||
+    draftAttachments.length > 0 ||
+    editingHint !== null
+  )
+
   return (
-      <div className="composer runtime-composer" data-overlay-band="bottom">
-        <div className="composer-shell evidence-composer-shell">
+      <>
+      {centeredNewSession && (
+        <h1 className="composer-new-heading">{SESSION_EMPTY_COPY.centeredHeading}</h1>
+      )}
+      <div className="composer runtime-composer" data-overlay-band="bottom" data-centered={centeredNewSession ? 'true' : undefined}>
+        {showWorkdirPicker && (
+          <div className="composer-context" role="group" aria-label="会话上下文">
+            {renderLocationPicker ? renderLocationPicker({
+              open: composerMenu === 'workdir',
+              onOpenChange: (open) => setComposerMenu(open ? 'workdir' : null)
+            }) : (
+              <WorkdirPicker
+                cwd={cwd}
+                recent={recent}
+                onChoose={onChooseFolder}
+                onUnbind={onUnbindProject}
+                onPick={onPickRecent}
+                onRemove={onRemoveRecent}
+                open={composerMenu === 'workdir'}
+                onOpenChange={(open) => setComposerMenu(open ? 'workdir' : null)}
+              />
+            )}
+            {workspaceContext}
+          </div>
+        )}
+        <ComposerTray
+          restartContinue={restartContinue}
+          hostQueue={hostQueue}
+          hostQueueRelease={hostQueueRelease}
+          hostQueueActions={hostQueueActions}
+          editingQueuedRunId={editingQueuedRunId}
+          onCancelQueuedRunEdit={onCancelQueuedRunEdit}
+          steerBlockedReason={steerBlockedReason}
+          editBlockedReason={editBlockedReason}
+          queuedPrompts={queuedPrompts}
+          editingQueuedId={editingQueuedId}
+          movedQueuedId={movedQueuedId}
+          onEditQueuedPrompt={onEditQueuedPrompt}
+          onSaveQueuedPromptEdit={onSaveQueuedPromptEdit}
+          onCancelQueuedPromptEdit={onCancelQueuedPromptEdit}
+          onRemoveQueuedPrompt={onRemoveQueuedPrompt}
+        />
+        <ComposerAttention items={attentionItems} statusId={statusId} />
+        <div
+          className="composer-shell evidence-composer-shell"
+          data-composer-layout={composerLayout}
+          data-expanded={composerExpanded ? 'true' : undefined}
+        >
         {slashOpen && (
           <div className="slash-menu" ref={slashMenuRef}>
             <div className="slash-head">
@@ -168,29 +235,17 @@ export function Composer({
             </div>
           </div>
         )}
-        {restartContinue !== undefined && <RestartNoteRow state={restartContinue} />}
-        {hostQueue !== undefined && (
-          <HostQueuePanel state={hostQueue} onRelease={hostQueueRelease?.release}
-            releasingRunId={hostQueueRelease?.releasingRunId} releaseError={hostQueueRelease?.releaseError}
-            actions={hostQueueActions} editingRunId={editingQueuedRunId} onCancelEdit={onCancelQueuedRunEdit}
-            steerBlockedReason={steerBlockedReason} editBlockedReason={editBlockedReason} />
-        )}
-        <QueueList prompts={queuedPrompts} editingMessageId={editingQueuedId} movedMessageId={movedQueuedId}
-          onEdit={onEditQueuedPrompt} onCancelEdit={onCancelQueuedPromptEdit} onRemove={onRemoveQueuedPrompt} />
         <ComposerInput
-          textareaRef={textareaRef} composerMenu={composerMenu} setComposerMenu={setComposerMenu}
-          input={input} draftAttachments={draftAttachments} cwd={cwd} recent={recent}
-          onChooseFolder={onChooseFolder} onUnbindProject={onUnbindProject} onPickRecent={onPickRecent}
-          onRemoveRecent={onRemoveRecent} renderLocationPicker={renderLocationPicker}
-          composerNotice={composerNotice} busy={busy} traceHealth={traceHealth} onStop={onStop}
-          onCancelQueuedPromptEdit={onCancelQueuedRunEdit ?? onCancelQueuedPromptEdit} onInput={onInput}
+          textareaRef={textareaRef}
+          input={input} draftAttachments={draftAttachments}
+          onCancelQueuedPromptEdit={handleCancelQueuedEdit} onInput={onInput}
           onPasteImages={onPasteImages} onPasteClipboardImage={onPasteClipboardImage}
-          onRemoveDraftAttachment={onRemoveDraftAttachment} onRetryDetection={onRetryDetection}
-          detectionRetrying={detectionRetrying} showWorkdirPicker={showWorkdirPicker}
-          sendBlockedReason={sendBlockedReason} composerStatus={composerStatus} composerError={composerError}
-          detectionIssue={detectionIssue} sessionLoading={sessionOwnerLoading}
-          stopStatus={stopStatus} backgroundStatus={backgroundStatus} extensionUi={extensionUi}
-          runStartedAt={runStartedAt} editingQueuedIndex={editingQueuedIndex} editingHint={editingHint}
+          onRemoveDraftAttachment={onRemoveDraftAttachment}
+          sendBlockedReason={sendBlockedReason}
+          statusId={statusId}
+          hasComposerStatus={hasComposerStatus}
+          sessionLoading={sessionOwnerLoading}
+          editingQueuedIndex={editingQueuedIndex} editingHint={editingHint}
           resetPromptHistory={resetPromptHistory} onSend={onSend} slashOpen={slashOpen}
           slashMatches={slashMatches} slashSel={slashSel} promptHistory={promptHistory}
           historyNavigation={historyNavigation} promptHistoryRef={promptHistoryRef}
@@ -206,13 +261,22 @@ export function Composer({
           onOpenRunControls={onOpenRunControls}
           modelValue={modelValue} modelOptions={modelOptions} effortOptions={effortOptions}
           permissionOptions={permissionOptions} loading={runControlsLoading}
-          composerStatus={composerStatus} submitting={submitting || workspaceSetupActive} sessionLoading={sessionOwnerLoading}
+          composerStatus={composerStatus} statusId={statusId} hasComposerStatus={hasComposerStatus}
+          submitting={submitting || workspaceSetupActive} sessionLoading={sessionOwnerLoading}
           input={input} draftAttachments={draftAttachments} sendBlockedReason={sendBlockedReason}
           sendActionLabel={sendActionLabel} queueing={queueing} resetPromptHistory={resetPromptHistory}
           onSend={onSend} runControlCatalog={runControlCatalog}
+          compactPermission={!isNewDraft}
+          busy={busy && !workspaceSetupActive}
+          stopSettled={stopStatus.providerSettled}
+          stopRequesting={stopStatus.label === RUN_STOP_COPY.requesting.label}
+          onStop={onStop}
+          textareaRef={textareaRef} onInput={onInput}
+          onPasteImages={onPasteImages} onPasteClipboardImage={onPasteClipboardImage}
         />
         </div>
-        {workspaceContext}
+        {!showWorkdirPicker && workspaceContext}
         </div>
+      </>
   )
 }

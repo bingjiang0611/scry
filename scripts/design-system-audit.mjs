@@ -34,7 +34,20 @@ function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
 }
 
-/** Yields `{ property, value, line }` for every declaration in a stylesheet. */
+function insideFontFace(text, index) {
+  let depth = 0
+  for (let i = index; i >= 0; i--) {
+    const ch = text[i]
+    if (ch === '}') depth++
+    else if (ch === '{') {
+      if (depth === 0) return /@font-face\s*$/.test(text.slice(0, i))
+      depth--
+    }
+  }
+  return false
+}
+
+/** Yields `{ property, value, line, inFontFace }` for every declaration in a stylesheet. */
 export function* declarations(source) {
   const text = stripComments(source)
   const pattern = /(?:^|[{;])\s*(-{0,2}[a-zA-Z][-a-zA-Z0-9_]*)\s*:\s*([^;{}]*)/g
@@ -43,7 +56,12 @@ export function* declarations(source) {
     // Selectors such as `a:hover {` match the shape but are followed by `{`.
     if (end < text.length && text[end] !== ';' && text[end] !== '}') continue
     const line = text.slice(0, match.index + match[0].indexOf(match[1])).split('\n').length
-    yield { property: match[1].toLowerCase(), value: match[2].trim(), line }
+    yield {
+      property: match[1].toLowerCase(),
+      value: match[2].trim(),
+      line,
+      inFontFace: insideFontFace(text, match.index),
+    }
   }
 }
 
@@ -93,7 +111,7 @@ const PRIMITIVE_SHEETS = new Set(['styles-buttons.css', 'styles-tabs.css', 'styl
 export function auditCss(source, { primitiveSheet = false } = {}) {
   /** @type {Record<string, Array<{ line: number, text: string }>>} */
   const found = Object.fromEntries(METRICS.map((metric) => [metric, []]))
-  for (const { property, value, line } of declarations(source)) {
+  for (const { property, value, line, inFontFace } of declarations(source)) {
     const text = `${property}: ${value}`
     if (property.startsWith('--')) continue
     if (property === 'font-size' && HAS_PX.test(withoutClamp(value))) found.fontSize.push({ line, text })
@@ -101,7 +119,8 @@ export function auditCss(source, { primitiveSheet = false } = {}) {
       if (/(?:^|\s)\d*\.?\d+px(?=[\s/]|$)/.test(withoutClamp(value))) found.fontSize.push({ line, text })
       if (/^(?:italic\s+)?\d{3}\b/.test(value)) found.fontWeight.push({ line, text })
     }
-    if (property === 'font-weight' && /^\d/.test(value)) found.fontWeight.push({ line, text })
+    // A variable face declares a weight range here. Components still cannot.
+    if (property === 'font-weight' && /^\d/.test(value) && !inFontFace) found.fontWeight.push({ line, text })
     if (SPACING_PROPERTY.test(property)) {
       for (const literal of value.match(PX_LITERAL) ?? []) {
         const px = Math.abs(Number.parseFloat(literal))

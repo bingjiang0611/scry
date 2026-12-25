@@ -63,6 +63,10 @@ export function pathContains(parent: string, child: string): boolean {
   return child === parent || child.startsWith(`${parent}/`)
 }
 
+export function replacePathPrefix(path: string, from: string, to: string): string {
+  return pathContains(from, path) ? to + path.slice(from.length) : path
+}
+
 function errorMessage(error: unknown, hostLabel?: string): string {
   const raw = error instanceof Error ? error.message : String(error)
   if (raw.includes('desktop_workbench_operation_unavailable:')) {
@@ -292,7 +296,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
           name: itemDialog.value
         })
         if (selected && pathContains(itemDialog.entry.path, selected.path)) {
-          const nextPath = selected.path.replace(itemDialog.entry.path, renamed.path)
+          const nextPath = replacePathPrefix(selected.path, itemDialog.entry.path, renamed.path)
           setSelected({ ...selected, name: nextPath.split('/').pop() ?? renamed.name, path: nextPath })
         }
         await loadDirectory(parentPath(itemDialog.entry.path))
@@ -305,7 +309,7 @@ export function WorkspacePanel({ cwd, active = true, refreshKey = 0, openRequest
           parentPath: itemDialog.value === '.' ? '' : itemDialog.value
         })
         if (selected && pathContains(itemDialog.entry.path, selected.path)) {
-          const nextPath = selected.path.replace(itemDialog.entry.path, moved.path)
+          const nextPath = replacePathPrefix(selected.path, itemDialog.entry.path, moved.path)
           setSelected({ ...selected, name: nextPath.split('/').pop() ?? moved.name, path: nextPath })
         }
         await Promise.all([...new Set([previousParent, parentPath(moved.path)])].map((path) => loadDirectory(path)))

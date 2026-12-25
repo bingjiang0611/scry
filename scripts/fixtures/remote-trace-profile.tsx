@@ -8,7 +8,7 @@ import { RemoteChat } from '../../src/renderer/components/RemoteChat'
 import { createComposerDraftStore } from '../../src/renderer/composer-drafts'
 import { RemotePromptQueueStore } from '../../src/renderer/remote-prompt-queue'
 import { createRightSurfaceState } from '../../src/renderer/right-surface'
-import { refreshRemoteCatalog } from '../../src/renderer/hooks/useRemoteCatalogs'
+import { refreshRemoteCatalog } from '../../src/renderer/remote-catalog-store'
 import '../../src/renderer/styles.css'
 import '../../src/renderer/codex-alignment.css'
 

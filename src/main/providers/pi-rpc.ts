@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { homedir } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import type { ProviderContext } from '../../shared/provider'
+import type { BackgroundWork } from '../../shared/background-work'
 import type { TraceEvent } from '../../shared/trace'
 import { createPiRpcDecoder } from './pi-rpc-decoder'
 import { PI_RPC_COMMAND_TIMEOUT_MS, PI_RPC_MAX_FRAME_BYTES } from './pi-runtime'
@@ -17,6 +18,8 @@ import { type JsonRecord } from './pi-shared'
 import { PiSessionObserver, type PiSessionBindings } from './pi-session-observer'
 import type { PiAgentProfile } from '../pi-agent-profiles'
 import { PerformanceTrace } from '../performance-timing'
+import { captureProcessIdentity } from '../process-diagnostics'
+import { signalSpawnedChild } from '../claude-spawned-child'
 
 let eventCounter = 0
 export const piEventSequence = (): number => eventCounter++
@@ -42,10 +45,14 @@ export class PiRpcProcess {
   private requestSeq = 0
   private failed: Error | null = null
   private closing = false
+  private processExited = false
   private closed = false
   private catalogResponses = 0
+  private foregroundTurns = 0
+  private foregroundCycle = false
   private catalogTrace?: PerformanceTrace
-  private readonly exited: Promise<void>
+  private readonly identity: ReturnType<typeof captureProcessIdentity>
+  private readonly closeEvent: Promise<void>
   /** One observation of this process; it survives turns and dies with the child. */
   readonly observer = new PiSessionObserver()
 
@@ -56,8 +63,10 @@ export class PiRpcProcess {
     catalogTrace?: PerformanceTrace
   ) {
     this.catalogTrace = catalogTrace
+    child.once('exit', () => { this.processExited = true })
+    this.identity = process.platform === 'win32' ? Promise.resolve(undefined) : captureProcessIdentity(child.pid)
     if (catalogTrace) child.once('spawn', () => catalogTrace.mark('spawned'))
-    this.exited = new Promise((resolve) => child.once('close', () => {
+    this.closeEvent = new Promise((resolve) => child.once('close', () => {
       this.closed = true
       this.catalogTrace?.mark('closed')
       resolve()
@@ -110,8 +119,19 @@ export class PiRpcProcess {
       }
     }
     // Private control frames are consumed before the native recorder and the user log.
-    if (this.observer.observe(message) === 'private') return
-    const foreground = this.listeners.size > 0
+    const starting = message.type === 'agent_start'
+    const foreground = starting
+      ? this.foregroundTurns > 0 && !this.observer.nativeTurnActive
+      : this.foregroundCycle
+    if (starting && foreground) this.foregroundCycle = true
+    const verdict = this.observer.observe(message, foreground)
+    // The foreground turn ends at settle, before pi-run finishes async finalization and detaches
+    // its listener. A nil-cycle native settle must not consume a newer waiting host run.
+    if (foreground && message.type === 'agent_settled') {
+      this.foregroundCycle = false
+      this.foregroundTurns = Math.max(0, this.foregroundTurns - 1)
+    }
+    if (verdict === 'private') return
     for (const listener of this.sessionListeners) {
       if (listener(message, foreground)) return
     }
@@ -121,6 +141,15 @@ export class PiRpcProcess {
   /** Attach the turn's trace and session sinks; a reused process replaces them, not its state. */
   bindObserver(bindings: PiSessionBindings): void {
     this.observer.bind(bindings)
+  }
+
+  beginForegroundTurn(): void {
+    this.foregroundTurns += 1
+  }
+
+  endForegroundTurn(): void {
+    this.foregroundTurns = Math.max(0, this.foregroundTurns - 1)
+    if (this.foregroundTurns === 0) this.foregroundCycle = false
   }
 
   private fail(error: Error): void {
@@ -193,7 +222,7 @@ export class PiRpcProcess {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([
-        this.exited,
+        this.closeEvent,
         new Promise<void>((resolve) => { timer = setTimeout(resolve, 750) })
       ])
       return this.closed
@@ -217,12 +246,7 @@ export class PiRpcProcess {
 
   terminate(): void {
     this.closing = true
-    try {
-      if (process.platform !== 'win32' && this.child.pid) process.kill(-this.child.pid, 'SIGTERM')
-      else this.child.kill('SIGTERM')
-    } catch {
-      try { this.child.kill('SIGTERM') } catch { /* already gone */ }
-    }
+    this.signal('SIGTERM')
   }
 
   abort(): void {
@@ -233,12 +257,12 @@ export class PiRpcProcess {
   forceTerminate(): void {
     this.fail(new Error('Pi RPC 已被强制终止'))
     this.closing = true
-    try {
-      if (process.platform !== 'win32' && this.child.pid) process.kill(-this.child.pid, 'SIGKILL')
-      else this.child.kill('SIGKILL')
-    } catch {
-      try { this.child.kill('SIGKILL') } catch { /* already gone */ }
-    }
+    this.signal('SIGKILL')
+  }
+
+  private signal(signal: NodeJS.Signals): void {
+    if (this.processExited || this.closed || this.child.exitCode !== null || this.child.signalCode !== null) return
+    signalSpawnedChild(this.child, this.identity, signal)
   }
 
   // A reused process attributes each new operation to that operation's own trace, so a parked
@@ -390,6 +414,23 @@ export class RotomRpcPool {
     return matches.length === 1 ? matches[0]!.value.rpc.observer : undefined
   }
 
+  /** Live projections of kept processes, for a renderer that missed their late events. */
+  activeBackgroundWork(): Array<{ context: ProviderContext; work: BackgroundWork }> {
+    return this.registry.entries().flatMap((entry) => {
+      const work = entry.value.rpc.observer?.sessionWork()
+      if (!work || work.phase === 'inactive' || work.tasks.length === 0) return []
+      return [{
+        context: {
+          providerId: 'pi' as const,
+          ...(entry.value.profileId ? { agentProfileId: entry.value.profileId } : {}),
+          ...(entry.value.cwd ? { cwd: entry.value.cwd } : {}),
+          externalSessionId: entry.value.sessionId
+        },
+        work
+      }]
+    })
+  }
+
   /** Exact-entry background sync: no scan by sessionId, so a reused profile cannot keep another entry pinned. */
   syncBackgroundTasks(profile: PiAgentProfile, cwd: string | undefined, sessionId: string, continuationKey: string | undefined, taskIds: readonly string[]): void {
     const entry = this.registry.get(this.key(profile, cwd, sessionId, continuationKey))
@@ -414,9 +455,16 @@ export class RotomRpcPool {
   }
 
   async invalidate(context: ProviderContext): Promise<void> {
-    // A busy entry belongs to a turn still using that process. Closing it surfaces in
-    // that turn as "Pi RPC 已关闭"; only idle sessions are disposable warm state.
-    const matches = this.entriesFor(context).filter((entry) => !entry.busy)
+    // A busy entry belongs to a turn still using that process. A native continuation or
+    // background-pinned entry is also still in use even though its foreground run settled.
+    // A workspace-wide reset (new conversation, catalog refresh) must keep that work alive;
+    // an explicit session reset still releases the named session so a non-reusable process
+    // is replaced instead of leaving two writers on the same native session.
+    const preserveLiveWork = !context.externalSessionId
+    const matches = this.entriesFor(context).filter((entry) =>
+      !entry.busy &&
+      (!preserveLiveWork || (entry.backgroundTasks === 0 && !entry.value.rpc.observer?.nativeTurnActive))
+    )
     await Promise.all(matches.map((entry) => this.registry.release(entry.key, 'error', entry.generation)))
   }
 

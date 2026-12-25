@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { DeleteArchivedProgress } from '@shared/provider'
+import type { ConversationSummary } from '@shared/conversation-api'
 
 import type { ProjectMeta, SessionMeta } from '../env'
 
@@ -37,6 +38,12 @@ const archivedAtLabel = (ms?: number): string =>
     ? '存档时间未知'
     : `存档于 ${archivedAtFormatter.format(new Date(ms))}`
 
+export interface ArchivedManagedConversation {
+  conversation: ConversationSummary
+  projectName: string
+  cwd: string
+}
+
 const DELETE_FAILURE_LABEL: Record<NonNullable<DeleteArchivedSessionsResult['failures'][number]['reason']>, string> = {
   invalid_request: '缺少 Provider 会话 id，无法删除',
   active_session: '会话正在运行',
@@ -47,12 +54,16 @@ const DELETE_FAILURE_LABEL: Record<NonNullable<DeleteArchivedSessionsResult['fai
 
 export function ArchivedChatsPanel({
   projects,
+  conversations = [],
+  conversationsUnavailable = false,
   loading = false,
   onRefresh,
   onSessionsChanged
 }: {
-  /** null with loading=false means the index read failed. */
+  /** null means the legacy archived-session index failed to read. */
   projects: ProjectMeta[] | null
+  conversations?: ArchivedManagedConversation[]
+  conversationsUnavailable?: boolean
   loading?: boolean
   onRefresh: () => Promise<void>
   onSessionsChanged: () => void
@@ -92,7 +103,8 @@ export function ArchivedChatsPanel({
     )
   }
 
-  if (!projects) {
+  const legacyUnavailable = projects === null
+  if (legacyUnavailable && conversations.length === 0 && !conversationsUnavailable) {
     return (
       <>
         <div className="arch-head"><div className="settings-copy"><b>{archivedCopy.localTitle}</b></div></div>
@@ -102,9 +114,10 @@ export function ArchivedChatsPanel({
     )
   }
 
-  const total = projects.reduce((sum, project) => sum + project.sessions.length, 0)
+  const legacyProjects = projects ?? []
+  const total = legacyProjects.reduce((sum, project) => sum + project.sessions.length, 0)
   const ql = query.trim().toLowerCase()
-  const groups = projects
+  const groups = legacyProjects
     .map((project) => ({
       ...project,
       sessions: project.sessions.filter((session) =>
@@ -113,8 +126,21 @@ export function ArchivedChatsPanel({
         (projectFilter === 'all' || (project.cwd || 'none') === projectFilter))
     }))
     .filter((project) => project.sessions.length > 0)
-  const matched = groups.reduce((sum, project) => sum + project.sessions.length, 0)
-  const providers = [...new Set(projects.flatMap((project) => project.sessions.map((session) => session.providerId)))]
+  const matchedSessions = groups.reduce((sum, project) => sum + project.sessions.length, 0)
+  const visibleConversations = conversations.filter(({ conversation, cwd }) =>
+    (!ql || conversation.title.toLowerCase().includes(ql)) &&
+    (providerFilter === 'all' || conversation.lastTurn?.providerId === providerFilter) &&
+    (projectFilter === 'all' || (cwd || 'none') === projectFilter))
+  const matched = matchedSessions + visibleConversations.length
+  const archivedCount = total + conversations.length
+  const providers = [...new Set([
+    ...legacyProjects.flatMap((project) => project.sessions.map((session) => session.providerId)),
+    ...conversations.flatMap(({ conversation }) => conversation.lastTurn ? [conversation.lastTurn.providerId] : [])
+  ])]
+  const projectOptions = [...new Map([
+    ...legacyProjects.map((project) => [project.cwd || 'none', project.name] as const),
+    ...conversations.map(({ cwd, projectName }) => [cwd || 'none', projectName] as const)
+  ]).entries()]
 
   const afterChange = async (): Promise<void> => {
     await onRefresh()
@@ -133,6 +159,12 @@ export function ArchivedChatsPanel({
       )
       await afterChange()
   })
+
+  const unarchiveConversation = (conversation: ConversationSummary): void =>
+    rowAction.run(`unarchive-conversation:${conversation.id}`, async () => {
+      await window.scry.conversations.update(conversation.id, conversation.revision, { kind: 'archive', archived: false })
+      await afterChange()
+    })
 
   const deleteOne = (cwd: string, session: SessionMeta): void => rowAction.run(`delete:${rowKey(session)}`, async () => {
       const result = await window.scry.deleteSession({
@@ -175,12 +207,25 @@ export function ArchivedChatsPanel({
           : <button
             type="button"
             className="arch-danger"
-            disabled={total === 0 || rowBusy}
+            disabled={legacyUnavailable || total === 0 || rowBusy}
             onClick={() => void deleteAll()}
           >
             <Icon name="trash" /> {archivedCopy.deleteAllLocal}
           </button>}
       </div>
+
+      {legacyUnavailable && (
+        <div className="arch-failures" role="alert">
+          {archivedCopy.readFailed}
+          <button type="button" disabled={retry.pending !== null} onClick={() => retry.run('read', onRefresh)}>{archivedCopy.readAgain}</button>
+        </div>
+      )}
+      {conversationsUnavailable && (
+        <div className="arch-failures" role="alert">
+          {archivedCopy.conversationsReadFailed}
+          <button type="button" onClick={() => retry.run('read', onRefresh)}>{archivedCopy.readAgain}</button>
+        </div>
+      )}
 
       {failures.length > 0 && (
         <div className="arch-failures" role="alert">
@@ -208,20 +253,61 @@ export function ArchivedChatsPanel({
           <Icon name="folder" />
           <select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)} aria-label="按项目筛选">
             <option value="all">全部项目</option>
-            {projects.map((project) => (
-              <option key={project.cwd || 'none'} value={project.cwd || 'none'}>{project.name}</option>
+            {projectOptions.map(([cwd, name]) => (
+              <option key={cwd} value={cwd}>{name}</option>
             ))}
           </select>
         </label>
       </div>
 
       <div className="arch-list">
-        {total === 0 && <EmptyState size="card" className="arch-empty" picture="archive" title={archivedCopy.localEmpty} />}
-        {total > 0 && matched === 0 && <EmptyState size="card" className="arch-empty" announcement="polite"
+        {!legacyUnavailable && !conversationsUnavailable && archivedCount === 0 && <EmptyState size="card" className="arch-empty" picture="archive" title={archivedCopy.localEmpty} />}
+        {!conversationsUnavailable && archivedCount > 0 && matched === 0 && <EmptyState size="card" className="arch-empty" announcement="polite"
           title={ql ? archivedCopy.noMatches(query) : archivedCopy.noFilteredSessions}
           actions={providerFilter !== 'all' || projectFilter !== 'all'
             ? [{ label: archivedCopy.clearFilters, onClick: () => { setProviderFilter('all'); setProjectFilter('all') } }]
             : [{ label: archivedCopy.clearSearch, onClick: () => setQuery('') }]} />}
+        {visibleConversations.length > 0 && (
+          <section className="arch-group">
+            <header className="arch-group-head">
+              <Icon name="message" />
+              <b>统一对话</b>
+              <span className="cnt">{visibleConversations.length} 个对话</span>
+            </header>
+            <div className="arch-group-body">
+              {visibleConversations.map(({ conversation, projectName, cwd }) => (
+                <div className="arch-row" key={conversation.id}>
+                  <div className="arch-row-copy">
+                    <b title={conversation.title}>{conversation.title || '(无标题)'}</b>
+                    <div className="arch-row-meta">
+                      <span>{projectName || cwd || '不绑定项目'}</span>
+                      <span>{conversation.turnCount} 轮</span>
+                      <span>{archivedAtLabel(conversation.archivedAt)}</span>
+                    </div>
+                  </div>
+                  <div className="arch-row-acts">
+                    <button
+                      type="button"
+                      className="arch-unarch"
+                      aria-label={`取消存档：${conversation.title}`}
+                      aria-busy={rowAction.pending === `unarchive-conversation:${conversation.id}`}
+                      disabled={rowBusy && rowAction.pending !== `unarchive-conversation:${conversation.id}`}
+                      onClick={() => { if (!rowBusy) unarchiveConversation(conversation) }}
+                    >
+                      <BusyLabel busy={rowAction.showBusy && rowAction.pending === `unarchive-conversation:${conversation.id}`}>取消存档</BusyLabel>
+                    </button>
+                  </div>
+                  {rowAction.error?.key === `unarchive-conversation:${conversation.id}` && (
+                    <p className="arch-row-error" role="alert">
+                      {rowAction.error.text}
+                      <button type="button" onClick={() => { rowAction.clearError(); void afterChange() }}>刷新</button>
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
         {groups.map((project) => (
           <section className="arch-group" key={project.cwd || 'none'}>
             <header className="arch-group-head">

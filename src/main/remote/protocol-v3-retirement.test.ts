@@ -33,13 +33,14 @@ const rendererTimerExceptions: Readonly<Record<string, readonly string[]>> = {
   'src/renderer/components/chat-view/RunElapsed.tsx': ['timer = window.setInterval(() => setNowTick((n) => n + 1), 1000)'],
   'src/renderer/components/primitives/CountProgress.tsx': ['const timer = setInterval(() => setNow(Date.now()), 1_000)'],
   'src/renderer/performance-monitor.ts': ['timerId = window.setInterval(() => {'],
-  'src/renderer/components/RemotePairing.tsx': [
-    "import { useVisibilityPolling } from '../hooks/useVisibilityPolling'",
-    "useVisibilityPolling('remote-pairing', refresh, 2000, () => {"
+  'src/renderer/desktop-connections-store.ts': [
+    "import { createVisibilityPollingController, type VisibilityPollingEnvironment } from './hooks/useVisibilityPolling'",
+    'const polling = createVisibilityPollingController(refresh, intervalMs, environment, () => {'
   ],
-  'src/renderer/hooks/useDesktopConnections.ts': [
-    "import { createVisibilityPollingController } from './useVisibilityPolling'",
-    'const polling = createVisibilityPollingController(refreshDesktopConnections, 3000, undefined, () => {'
+  'src/renderer/remote-pairing-store.ts': [
+    "import { createVisibilityPollingController, type VisibilityPollingEnvironment } from './hooks/useVisibilityPolling'",
+    'let polling: ReturnType<typeof createVisibilityPollingController> | undefined',
+    'polling = createVisibilityPollingController(refresh, intervalMs, environment, invalidate)'
   ],
   // 机器页页头的「x 秒前更新」时钟：只让这一个标签重渲染，不读任何数据。
   'src/renderer/hooks/useMachines.ts': ['const timer = setInterval(() => setNow(Date.now()), 1_000)'],
@@ -98,9 +99,8 @@ describe('v3 retirement', () => {
     expect(source('src/main/daemon-run-events.ts')).not.toContain('DaemonRunDiscovery')
   })
 
-  it('keeps App lifecycle and question recovery on the subscription', () => {
+  it('keeps retired lifecycle and question readers out of App run control', () => {
     expect(source('src/main/remote/host-run-control.ts')).not.toMatch(/probeLifecycle|pendingQuestions/)
-    expect(source('src/main/daemon-run-subscribe.ts')).toContain('event.runRow?.questions')
   })
 
   it.each([

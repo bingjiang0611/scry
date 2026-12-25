@@ -47,8 +47,6 @@ export function OverviewSessionPanel({
     dangers,
     hasSkillSeg,
     segments,
-    structured,
-    coverage,
     sessionNetDiff,
     sessionActivity,
     sessionNetHeading,
@@ -59,6 +57,7 @@ export function OverviewSessionPanel({
     diffAdd,
     diffDel
   } = model
+  const { structured, coverage } = model.sessionFiles()
   return (
     <>
       {sessionInterventions.length > 0 && (

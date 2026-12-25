@@ -1,5 +1,5 @@
 export async function runOpeningMeasurement({ driver, options }) {
-  const { read, wait, check, click, key, pointFor, send, fixture, insert } = driver
+  const { read, wait, check, click, key, pointFor, send, fixture, insert, openWorkbench } = driver
     const bottom = '(() => { const el = document.querySelector(".chat"); return el && el.scrollHeight - el.scrollTop - el.clientHeight <= 2 })()'
     const samples = []
     const wheelUp = async () => {
@@ -35,6 +35,7 @@ export async function runOpeningMeasurement({ driver, options }) {
       await click('[data-remote-session="other-native"]')
       check((await fixture()).historyCalls.length === pendingReads, 'Repeated selection restarted its pending history read')
       await read(`window.pendingRemoteChat = document.querySelector('.chat')`)
+      await openWorkbench()
       await click('.sb-navitem', 'Meta Prompts')
       await wait('document.querySelector(".meta-prompts-view .btn") != null', 'meta prompt opens while remote history is pending')
       await read('window.desktopRemoteFixture.holdHistory = false; window.releaseHistory(); delete window.releaseHistory')

@@ -51,9 +51,11 @@ describe('侧边栏会话行命中区域', () => {
     const rules = [...alignmentCss.matchAll(/\.sb-sess\.active\s*\{([^}]*)\}/g)]
     const finalRule = rules.at(-1)?.[1] ?? ''
     expect(finalRule).toContain('background: var(--selected-soft)')
-    expect(finalRule).toContain('box-shadow: inset 2px 0 0 var(--selected)')
+    expect(finalRule).toContain('box-shadow: inset 0 0 0 1px')
     expect(finalRule).not.toContain('linear-gradient')
     expect(finalRule).not.toContain('0 8px')
+    const rail = [...alignmentCss.matchAll(/\.sb-sess\.active::before\s*\{([^}]*)\}/g)].at(-1)?.[1] ?? ''
+    expect(rail).toContain('background: var(--selected)')
   })
 
   it('搜索焦点只保留单层描边', () => {

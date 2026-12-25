@@ -16,7 +16,7 @@ import { clipboardAttachmentToDraft, fileToDraftAttachment, type ComposerDraftAt
 import { TERMINAL_EMPTY_COPY } from '../constants/copy'
 import { QUEUE_COPY } from '../constants/queue-copy'
 import { DelayedSkeletonRows } from './primitives/Skeleton'
-import { refreshRemoteCatalog } from '../hooks/useRemoteCatalogs'
+import { refreshRemoteCatalog } from '../remote-catalog-store'
 import { useRemoteHostQueue } from '../hooks/useRemoteHostQueue'
 import { ChatView } from './ChatView'
 import { defaultOption, desktopProviderKey, RemoteFiles } from './DesktopRemote'
@@ -30,7 +30,7 @@ import type { PresentationState } from './RemoteChatPresentation'
 import type { ExecutionState } from './RemoteChatExecution'
 import type { RemoteChatProps } from './RemoteChat'
 import { errorText, remoteAgentId, remoteControlsValid } from './RemoteChatShared'
-import { WorkspaceContext } from './WorkspacePicker'
+import { WorkspaceContext, workspaceSelectionAttentionItems } from './WorkspacePicker'
 import type { WorkspaceSelectionController } from '../hooks/useWorkspaceSelection'
 
 const TerminalSurface = lazy(() => import('./TerminalSurface').then((module) => ({ default: module.TerminalSurface })))
@@ -100,6 +100,14 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           updateDraft(draftKey, () => ({ input: prompt.text, attachments: [] }))
           window.setTimeout(() => textareaRef.current?.focus(), 0)
         }}
+        onSaveQueuedPromptEdit={(messageId, text) => {
+          const prompt = queue.prompts.find(candidate => candidate.messageId === messageId)
+          if (!prompt) return
+          if (queue.claimed === messageId) { setError(QUEUE_COPY.editClaimed); return }
+          setError(null)
+          const moved = queueStore.enqueueEdited(queueKey, connectionId, messageId, { ...prompt.submission, prompt: text })
+          setMovedMessageId(moved?.messageId ?? null)
+        }}
         onCancelQueuedPromptEdit={() => {
           setEditingMessageId(null)
           updateDraft(draftKey, () => ({ input: '', attachments: [] }))
@@ -140,7 +148,7 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           dispatchSurface({ type: 'open', kind: 'files' })
         }}
         onAnswerQuestion={answer}
-        onInput={(value) => onDraftInput(draftKey, value)}
+        onInput={(value) => { setSlashHidden(false); onDraftInput(draftKey, value) }}
         onChooseFolder={() => {}}
         onPickRecent={() => {}}
         onRemoveRecent={() => {}}
@@ -191,7 +199,10 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         onRunEffort={(effort) => updateControls({ ...controls, effort })}
         onPermissionMode={(permissionMode) => updateControls({ ...controls, permissionMode })}
         workspaceContext={catalog?.managedWorktrees === 1 && !sessionId
-          ? <WorkspaceContext controller={workspaceSelection} cwd={cwd} onOpenRun={() => undefined} />
+          ? <WorkspaceContext controller={workspaceSelection} cwd={cwd} />
+          : undefined}
+        attentionItems={catalog?.managedWorktrees === 1 && !sessionId
+          ? workspaceSelectionAttentionItems(workspaceSelection)
           : undefined}
         workspaceSendLabel={workspaceSelection.sendLabel}
         workspaceSetup={workspaceSetup}
@@ -200,7 +211,7 @@ export function RemoteChatView(props: RemoteChatViewProps) {
         composerNotice={notice ?? (providerControlsError || (controlProvider && !controlProvider.available)
           ? { tone: 'blocked', text: copy.providerControlsUnavailable(host), action: { label: copy.retryProviderControls, onClick: () => setProviderControlsRevision(value => value + 1) } }
           : !controlProvider && provider && connected
-            ? { tone: 'blocked', text: copy.loadingProviderControls }
+            ? { tone: 'info', text: copy.loadingProviderControls }
             : controlProvider && !remoteControlsValid(controlProvider, controls)
               ? { tone: 'blocked', text: copy.providerControlsChanged }
               : catalog?.providerDiscovery !== 2 && controlProvider
@@ -218,9 +229,10 @@ export function RemoteChatView(props: RemoteChatViewProps) {
           onClose={(kind) => dispatchSurface({ type: 'close', kind })}
           onHide={() => surface.onAction({ type: 'hide' })}
           onToggleMaximized={() => surface.onAction({ type: 'toggle-maximized' })}
-          unavailable={{ artifacts: ARTIFACT_COPY.unavailable }}
+          unavailable={{ artifacts: ARTIFACT_COPY.unavailable, dingtalk: '远端会话暂不支持阿里钉，请在本地会话中使用。' }}
           contents={{
             artifacts: <EmptyState size="card" picture="box" title={ARTIFACT_COPY.unavailable} />,
+            dingtalk: <EmptyState size="card" picture="message" title="远端会话暂不支持阿里钉，请在本地会话中使用。" />,
             overview: archiveUnavailable
               ? <EmptyState size="card" picture="overview" title={WORKBENCH_EMPTY_COPY.historyUnavailable} />
               : <OverviewPanel

@@ -24,6 +24,12 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
   }
+  const openWorkbench = async () => {
+    if (await evaluate(`document.querySelector('.sb-workbench-toggle')?.getAttribute('aria-expanded') === 'false'`)) {
+      await click('.sb-workbench-toggle')
+      await wait(`document.querySelector('.sb-workbench-drawer-inner')?.inert === false && document.querySelector('.sb-workbench-drawer').getAnimations({ subtree: true }).length === 0 && (document.querySelector('.sb-nav .sb-navitem')?.getBoundingClientRect().height ?? 0) >= 24`)
+    }
+  }
   const key = async (key, code = key) => {
     await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: key === 'Enter' ? 13 : 27 })
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: key === 'Enter' ? 13 : 27 })
@@ -58,6 +64,7 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
     await capture(`${theme}-settings`)
     closeTimes.push({ theme, modal: 'settings', ...await verifyNativeModalExit(cdp, evaluate, '.settings-modal', '.sb-settings') })
     // 分析是页面而不是弹窗：走视图切换，检查页面过渡和侧栏入口状态。
+    await openWorkbench()
     await click('.sb-navitem:nth-of-type(1)')
     await wait(`document.querySelector('.analytics-page') != null`)
     check(await evaluate(`document.querySelector('.sb-navitem:nth-of-type(1)').getAttribute('aria-current') === 'page'`), 'Analytics page is not marked current')
@@ -79,16 +86,16 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
       closeTimes.push({ theme, modal: name, ...await verifyNativeModalExit(cdp, evaluate, selector, trigger) })
     }
 
-    if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)').getAttribute('aria-pressed') !== 'true'`)) {
-      await click('.panel-pill:not(.summary-pill)')
-      await wait(`document.querySelector('.panel-pill:not(.summary-pill)').getAttribute('aria-pressed') === 'true'`)
+    if (await evaluate(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]').getAttribute('aria-pressed') !== 'true'`)) {
+      await click('.panel-pill:not(.summary-pill)[aria-pressed]')
+      await wait(`document.querySelector('.panel-pill:not(.summary-pill)[aria-pressed]').getAttribute('aria-pressed') === 'true'`)
       await idle()
     }
-    await click('.panel-pill:not(.summary-pill)')
+    await click('.panel-pill:not(.summary-pill)[aria-pressed]')
     await wait(`document.querySelector('.app.right-panel-hidden') != null && ${panes}.length > 0`)
     check(await evaluate(`document.querySelector('#right-surface-pane[data-pane-leaving]')?.inert === true && getComputedStyle(document.querySelector('#right-surface-pane')).pointerEvents === 'none'`), 'Outgoing pane retained interaction authority')
     check(await evaluate(`(async () => { const widths = []; for (let i = 0; i < 4; i++) { await new Promise(requestAnimationFrame); widths.push(document.getElementById('main-pane').getBoundingClientRect().width); } return widths.every(width => width === widths[0]); })()`), 'F interpolated transcript width')
-    await click('.panel-pill:not(.summary-pill)')
+    await click('.panel-pill:not(.summary-pill)[aria-pressed]')
     await wait(`document.querySelector('.app.right-panel-hidden') == null`)
     await idle()
     await click('#right-surface-pane [data-session-surface-current="true"] [aria-label="最大化右侧工作区"]')
@@ -158,6 +165,7 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await pointFor('.sb-settings') })
     await wait(`document.querySelector('.session-hover-card') == null`)
     await capture(`${theme}-chat`)
+    await openWorkbench()
     await click('.sb-nav .sb-navitem:first-child')
     await wait(`${page}?.effect.getTiming().duration === 400`)
     await idle()
@@ -179,11 +187,11 @@ export async function exerciseStructureApp(cdp, evaluate, options = {}) {
   }
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   try {
-    await click('.panel-pill:not(.summary-pill)')
+    await click('.panel-pill:not(.summary-pill)[aria-pressed]')
     await wait(`${panes}.length > 0`)
     check(await evaluate(`${panes}.every(a => a.effect.getTiming().duration === 150 && a.effect.getKeyframes().every(frame => !frame.transform || frame.transform === 'none'))`), 'Reduced F pane retained spatial animation')
     await idle()
-    await click('.panel-pill:not(.summary-pill)')
+    await click('.panel-pill:not(.summary-pill)[aria-pressed]')
     await idle()
   } finally { await cdp.send('Emulation.setEmulatedMedia', { features: [] }) }
   const sideChat = await exerciseSideChatApp({ cdp, evaluate, capture, check, click, idle, pointFor, wait,

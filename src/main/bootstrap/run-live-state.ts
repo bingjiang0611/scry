@@ -204,10 +204,14 @@ export async function createLiveRunState(deps: {
           userDataDir: deps.userDataDir, providerId: 'pi', agentProfileId, cwd: catalogCwd, sessionId
         }, ev.backgroundWork, runId).catch(() => undefined)
       }
+      const conversationId = managedConversation?.conversationId ?? runState.conversationId
       if (ev.backgroundWork.providerId === 'pi' && (rendererCanReceive() || renderer.acceptsNotices?.())) {
         for (const entry of backgroundWorkByRun(ev.backgroundWork)) {
           if (entry.runId !== runId && entry.work.tasks.length > 0) {
-            renderer.send('agent:backgroundWork', { runId: entry.runId, work: entry.work })
+            renderer.send('agent:backgroundWork', {
+              runId: entry.runId,
+              work: conversationId ? { ...entry.work, conversationId } : entry.work
+            })
           }
         }
       }
@@ -228,7 +232,13 @@ export async function createLiveRunState(deps: {
     checkpoint.notify(observedSessionId)
     if (ev.backgroundWork && (rendererCanReceive() || renderer.acceptsNotices?.())) {
       const work = backgroundWorkForRun(ev.backgroundWork, runId)
-      if (work.providerId !== 'pi' || work.tasks.length > 0) renderer.send('agent:backgroundWork', { runId, work })
+      const conversationId = managedConversation?.conversationId ?? runState.conversationId
+      if (work.providerId !== 'pi' || work.tasks.length > 0) {
+        renderer.send('agent:backgroundWork', {
+          runId,
+          work: conversationId ? { ...work, conversationId } : work
+        })
+      }
     }
     // 结构化写入的 tool_result 到达 = 那次写入已经结束（成功或失败都可能已落盘）→ 刷新运行中 Diff
     // 预览。绝不在 tool start 上刷：那时文件通常还没写盘，预览会读到写前状态。

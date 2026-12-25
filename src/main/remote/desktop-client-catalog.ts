@@ -1,4 +1,4 @@
-import type { DesktopDirectoryPage, DesktopRemoteCatalog, DesktopRemoteContext, DesktopRemoteSessionAction, DesktopRemoteForkSessionRequest, DesktopRemoteDeleteSessionRequest, RemoteCommandCatalog, RemoteProviderRef, RemoteProjectRef } from '../../shared/desktop-remote'
+import type { DesktopDirectoryPage, DesktopRemoteCatalog, DesktopRemoteContext, DesktopRemoteProjectAction, DesktopRemoteSessionAction, DesktopRemoteForkSessionRequest, DesktopRemoteDeleteSessionRequest, RemoteCommandCatalog, RemoteProviderRef, RemoteProjectRef } from '../../shared/desktop-remote'
 import type { HostMetricsSnapshot, HostProviderUsage } from '../../shared/host-metrics'
 import { isHostAdminNotice, type HostAdminNotice } from '../../shared/host-admin'
 import type { DeleteSessionResult } from '../../shared/provider'
@@ -53,12 +53,19 @@ export abstract class DesktopRemoteClientCatalog extends DesktopRemoteClientConn
       const valid = snapshot.hostAdminNoticeItems.filter((entry): entry is HostAdminNotice => isHostAdminNotice(entry)).slice(0, 32)
       if (valid.length > 0) hostAdminNoticeItems = valid
     }
+    let removedProjectPaths: string[] | undefined
+    if (snapshot.removedProjectPaths !== undefined) {
+      if (!Array.isArray(snapshot.removedProjectPaths) || snapshot.removedProjectPaths.length > MAX_ITEMS ||
+          snapshot.removedProjectPaths.some((entry) => !text(entry, 16_384))) fail('invalid_catalog_response')
+      if (snapshot.removedProjectPaths.length > 0) removedProjectPaths = snapshot.removedProjectPaths as string[]
+    }
     const catalog: DesktopRemoteCatalog = {
       projects: rawProjects.map((project) => validateProject(project)),
       providers: rawProviders.map((provider) => validateProvider(provider)),
       sessions: status.sessions(),
       providerEvidence: capabilities.providerDiscovery === 2 ? 'host_snapshot' : 'legacy_host',
       ...capabilities,
+      ...(removedProjectPaths ? { removedProjectPaths } : {}),
       ...(hostAdminNoticeItems && hostAdminNoticeItems.length > 0 ? { hostAdminNoticeItems } : {})
     }
     this.catalogCache.set(connectionIdValue, { revision: snapshot.revision, catalog, capabilities })
@@ -111,6 +118,29 @@ export abstract class DesktopRemoteClientCatalog extends DesktopRemoteClientConn
     if (validateInfo({ desktop: info }, item.hostId).hostMetrics !== 1) fail('desktop_host_metrics_unsupported')
     const raw = await this.catalogRequest<unknown>(connectionIdValue, { op: 'hostMetrics' }, 'hostMetrics')
     return hostMetricsSnapshot(raw)
+  }
+
+  async projectAction(connectionIdValue: string, cwd: string, action: DesktopRemoteProjectAction): Promise<boolean> {
+    if (!text(cwd, 16_384) || !record(action)) fail('invalid_project_action')
+    let payload: DesktopRemoteProjectAction
+    if (action.kind === 'rename') {
+      const trimmed = typeof action.name === 'string' && !action.name.includes('\0') ? action.name.trim() : ''
+      if (!trimmed || trimmed.length > 120) fail('invalid_project_action')
+      payload = { kind: 'rename', name: trimmed }
+    } else if (action.kind === 'pin') {
+      if (typeof action.pinned !== 'boolean') fail('invalid_project_action')
+      payload = { kind: 'pin', pinned: action.pinned }
+    } else if (action.kind === 'remove') {
+      payload = { kind: 'remove' }
+    } else fail('invalid_project_action')
+    const info = await this.desktop(connectionIdValue, { kind: 'info' })
+    const state = await this.state()
+    const item = this.connection(state, connectionIdValue)
+    const capabilities = validateInfo({ desktop: info }, item.hostId)
+    if (capabilities.projectActions !== true) fail('desktop_project_actions_unsupported')
+    const response = await this.write(connectionIdValue, { op: 'projectAction', cwd, action: payload })
+    if (!record(response) || typeof response.projectAction !== 'boolean') fail('invalid_project_action_response')
+    return response.projectAction
   }
 
   async sessionAction(connectionIdValue: string, value: DesktopRemoteContext, action: DesktopRemoteSessionAction): Promise<boolean> {

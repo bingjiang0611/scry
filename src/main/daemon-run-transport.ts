@@ -104,7 +104,7 @@ export class DaemonRunTransport {
     return { runId: intent.runId, state: intent.state }
   }
 
-  async trace(input: { context: unknown; runId: string; after?: DesktopTraceCursor }): Promise<DesktopRemoteTraceRead> {
+  async trace(input: { context: unknown; runId: string; after?: DesktopTraceCursor; knownAttachments?: AgentInputAttachment[] }): Promise<DesktopRemoteTraceRead> {
     return await readDaemonTrace((request, options) => this.#call(request, options), input)
   }
 

@@ -6,6 +6,11 @@ import { Patch } from './SourceControlPatch'
 import { Notice } from './primitives/Notice'
 import { Segmented } from './primitives/Segmented'
 import { EmptyState } from './primitives/EmptyState'
+import { IconButton } from './primitives/IconButton'
+import { Icon } from './primitives/Icon'
+import { Button } from './primitives/Button'
+import { ModalCloseButton } from './primitives/ModalCloseButton'
+import { MODAL_COPY } from '../constants/copy'
 import { pullRequestReadCopy as copy } from '../constants/source-control-copy'
 
 type Confirmation = { title: string; detail: string; run: () => Promise<void> }
@@ -139,39 +144,42 @@ export function GithubPullRequestPanelBody({
         <DelayedSkeletonRows loading={loadingPr} rows={3} meta rowHeight={52} label="正在读取 GitHub 证据…" />
         {pr && prExpected && (
           <>
-            <section className="sc-section">
-              <h3>
-                #{pr.number} {pr.title}
-              </h3>
+            <section className="sc-section density-scope">
+              <div className="sc-section-head">
+                <h3>
+                  #{pr.number} {pr.title}
+                </h3>
+                <IconButton label="刷新 PR 与版本" title="刷新 PR 与版本" disabled={loadingPr || busy}
+                  onClick={() => void openPr(pr.number)}>
+                  <Icon name="refresh" />
+                </IconButton>
+              </div>
               <a href={pr.url} target="_blank" rel="noreferrer">
                 在 GitHub 查看
               </a>
-              <p>
-                {pr.state} {pr.draft ? '· Draft' : ''} · {pr.author}
-              </p>
-              <p>
-                {pr.headBranch} → {pr.baseBranch}
-              </p>
-              <code>
-                HEAD {pr.head.slice(0, 10)} / base {pr.base.slice(0, 10)}
-              </code>
+              <dl className="fact-grid sc-pr-facts">
+                <div className="fact"><dt className="fact-label">状态</dt><dd className="fact-value">{pr.state}{pr.draft ? ' · Draft' : ''}</dd></div>
+                <div className="fact"><dt className="fact-label">作者</dt><dd className="fact-value">{pr.author}</dd></div>
+                <div className="fact"><dt className="fact-label">分支</dt><dd className="fact-value">{pr.headBranch} → {pr.baseBranch}</dd></div>
+                <div className="fact"><dt className="fact-label">HEAD</dt><dd className="fact-value"><code>{pr.head.slice(0, 10)}</code></dd></div>
+                <div className="fact"><dt className="fact-label">base</dt><dd className="fact-value"><code>{pr.base.slice(0, 10)}</code></dd></div>
+                <div className="fact"><dt className="fact-label">合并状态</dt><dd className="fact-value">{pr.mergeState}</dd></div>
+                <div className="fact"><dt className="fact-label">权限</dt><dd className="fact-value">{pr.canWrite ? '有写入权限' : '无写入权限'}</dd></div>
+                <div className="fact"><dt className="fact-label">检查</dt><dd className="fact-value">{pr.checksComplete ? '检查读取完整' : '检查不完整，禁止合并'}</dd></div>
+              </dl>
               <p className="sc-wrap">{pr.body}</p>
-              <button disabled={loadingPr || busy} onClick={() => void openPr(pr.number)}>
-                刷新 PR 与版本
-              </button>
               <h4>检查与合并条件</h4>
-              <p>
-                {pr.mergeState} · {pr.canWrite ? '有写入权限' : '无写入权限'} ·{' '}
-                {pr.checksComplete ? '检查读取完整' : '检查不完整，禁止合并'}
-              </p>
               {!pr.canWrite && <EmptyState size="row" title={copy.noWriteAccess} />}
               {!pr.checks.length && <EmptyState size="row" title={copy.checksUnavailable} />}
-              {pr.checks.map((check, index) => (
-                <p key={index}>
-                  {check.state === 'passed' ? '✓' : check.state === 'pending' ? '◷' : '!'} {check.name} ·{' '}
-                  {check.state}
-                </p>
-              ))}
+              {pr.checks.length > 0 && <div className="hairline-list sc-check-list">
+                {pr.checks.map((check, index) => (
+                  <div className="sc-check-row" key={index}>
+                    <span className="sc-check-mark" aria-hidden="true">{check.state === 'passed' ? '✓' : check.state === 'pending' ? '◷' : '!'}</span>
+                    <span className="sc-check-name">{check.name}</span>
+                    <span className="sc-check-state">{check.state}</span>
+                  </div>
+                ))}
+              </div>}
             </section>
             <section className="sc-section">
               <h3>PR 差异 · {pr.filesComplete ? `${pr.files.length} 个文件` : '文件列表不完整'}</h3>
@@ -367,13 +375,18 @@ export function GithubPullRequestPanelBody({
         )}
       </fieldset>
       {confirmation && (
-        <ModalFrame labelledBy={dialogId} onClose={() => setConfirmation(null)}>
-          <h2 id={dialogId}>{confirmation.title}</h2>
-          <pre className="sc-confirm-detail">{confirmation.detail}</pre>
-          <div className="sc-actions">
-            <button onClick={() => requestModalClose()}>取消</button>
-            <button
-              className="sc-primary"
+        <ModalFrame labelledBy={dialogId} className="sc-confirm-dialog" onClose={() => setConfirmation(null)}>
+          <div className="modal-head">
+            <b id={dialogId}>{confirmation.title}</b>
+            <ModalCloseButton aria-label={MODAL_COPY.close} onClick={() => requestModalClose()} />
+          </div>
+          <div className="modal-body sc-modal-body">
+            <pre className="sc-confirm-detail">{confirmation.detail}</pre>
+          </div>
+          <div className="modal-foot sc-modal-foot">
+            <Button onClick={() => requestModalClose()}>取消</Button>
+            <Button
+              variant="primary"
               onClick={() => {
                 const action = confirmation.run
                 setConfirmation(null)
@@ -381,7 +394,7 @@ export function GithubPullRequestPanelBody({
               }}
             >
               确认执行
-            </button>
+            </Button>
           </div>
         </ModalFrame>
       )}

@@ -59,6 +59,20 @@ export class RemotePromptQueueStore {
     this.set(key, { ...queue, prompts: queue.prompts.filter(prompt => prompt.messageId !== messageId),
       ...(queue.claimed === messageId ? { writeUnknown: false, claimed: undefined } : {}) })
   }
+  /** Explicit user acknowledgement after verifying remote history for an unknown-receipt write. */
+  acknowledgeUnknown(key: string): void {
+    const queue = this.get(key)
+    if (!queue.writeUnknown) return
+    const remaining = queue.claimed ? queue.prompts.filter(prompt => prompt.messageId !== queue.claimed) : queue.prompts
+    this.set(key, {
+      ...queue,
+      prompts: remaining,
+      sending: false,
+      claimed: undefined,
+      writeUnknown: false,
+      paused: remaining.length > 0
+    })
+  }
   claim(key: string, skipMessageId?: string): RemoteQueuedPrompt | undefined {
     const queue = this.get(key)
     // No receipt gate: the host orders everything it accepts, so one unacknowledged draft must not

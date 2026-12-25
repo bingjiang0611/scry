@@ -1,5 +1,29 @@
 # 性能机会日志
 
+## 桌面连接轮询结果未变时不发布快照（2026-12-22，L1）
+
+`desktop-connections-store` 在 3 秒轮询返回相同主机列表且无刷新/错误状态变化时保留原 snapshot 身份，不再通知订阅者，避免每次轮询触发所有 `useDesktopConnections` 组件重绘；首次加载、可见性刷新和错误恢复仍发布。`desktop-connections-store.test.ts` 新增未变化不发布测试；相关 22 项与 `npm run typecheck` 通过。前台记录复测见[实验记录](performance-experiments/20261222-l3-foreground-recording.md)（记录开启时末值 CPU 约 1.5%、空闲 0 帧，仍只有单短会话）。提交 `9349c0eb3` 后尚未重新打包安装此小改动。
+
+## Renderer 性能监控改为活动驱动（2026-12-22，L1）
+
+`installRendererPerformanceMonitor` 不再在空闲页面持续请求 rAF；只有 DOM 变更、输入/滚动事件或运行中的 CSS 动画才开启帧采样，无活动 400ms 后停止；长任务观察保持完整窗口。前台真实记录会话观察与局限见[实验记录](performance-experiments/20261222-l3-foreground-recording.md)。新增监控行为测试、`performance-monitor.test.ts` 与 `shared/performance.test.ts` 共 4 项及 `npm run typecheck` 通过；真实前台复测未做，避免测量监控继续把空闲页推高到 120fps。
+
+## 桌面连接状态无远端主机时停止轮询（2026-12-22，L1）
+
+`desktop-connections-store` 在成功读到空远端主机列表后不再保持 3 秒 `desktopRemote:list` 定时轮询；首次订阅与窗口恢复可见仍读取一次，手动刷新发现主机后自动恢复轮询，读取失败也会保留重试。`desktop-connections-store.test.ts`、`useVisibilityPolling.test.ts` 与 `protocol-v3-retirement.test.ts` 共 21 项及 `npm run typecheck` 通过；尚无 L2/L3 毫秒或真实空闲采样。
+
+## 工作区项目刷新合并（2026-12-22，L1）
+
+`useWorkspaceState.loadProjects` 在已有 `listProjects` / `catalogHealth` 读取在途时只记一次尾随刷新，不再并发重复调用；排队的新刷新会使旧请求序号失效，避免旧快照覆盖乐观更新。首屏 hydration 仍独立完成。`useWorkspaceState.test.ts` 3 项行为测试与 `npm run typecheck` 通过；只证明重复 IPC 被合并和旧结果被丢弃，尚无 L2/L3 毫秒或真实会话采样。提交见本轮分支。
+
+## 默认关闭常驻性能采集并按需复用 trace 图片（2026-12-22，L1）
+
+真实 0.2.253 运行 2 小时写入约 16 万条 `remote.client.request` trace，同时每 5 秒采样全进程资源、每 5 秒运行渲染器 rAF 监控；这些自身采集常驻消耗 CPU/磁盘。现在普通启动默认不写性能日志，只有 `SCRY_PERF_RECORD=1` 或 `SCRY_PERF_LOG=1` 才开启磁盘记录；`SCRY_PERF_RECORD=0` 仍强制关闭。trace 快照重置时若图片数量未变，直接复用已有附件，不重复发起每张图片的 control 查询。提交 `4c00d2e87`、`0f0309970`、`c8310f632`；受影响 72 项单测与 `npm run typecheck` 通过。已备份并替换本机 `/Applications/Scry.app` 为开发打包构建（`99996d30bd51`）：前台开启记录的 60 秒样本 Tab 工作集中位 251 MB、GPU/Browser/Tab 平均 CPU 1.0%/1.3%/7.3%，继续日常使用仍不足以做 L3 倍数结论。
+
+## 本地实时 trace：delta 读取与合并（2026-12-21，L1）
+
+真实 0.2.253 运行态 15 分钟窗口有 2,904 次远程 bulk 与 5,807 次 control `remote.client.request`（约 75 ms 循环，control 查询 kind 未确认，留作远程路径后续线索）。本地 daemon trace 读取改为首读携带 `delta: {}`、后续携带 `after`，delta 只应用变更项且不重读图片；`DaemonRunRuntime` 把并发 hint 合并为尾随读取，terminal 排在其后。受影响 60 项单测、`npm run typecheck`、`trace.delivery`/`terminal.delivery` L1 计数 ratchet 与隔离 App 端到端（80 块流 + 1 附件共 37 次远程请求）通过。L2/L3 未验证，详见[实验记录](performance-experiments/20261221-live-trace-delta-coalescing.md)。
+
 ## 零预算正文（2026-11-01，L1）
 
 `limitToolContent` 不再编码即将完全省略的正文：每个零预算字段少一次 Buffer 编码，来源、引用和省略语义不变。实现 `412ad2c3`，完整 coverage 5262 项通过；不提高 50k 用例期限或减少工作量。带 profiler 的计时仅用于诊断，尚无 App L2/L3 结论。详见[实验与交付状态](performance-experiments/20261101-zero-budget-content.md)。

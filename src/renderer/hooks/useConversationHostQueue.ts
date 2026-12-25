@@ -24,15 +24,18 @@ export function useConversationHostQueue(input: {
     cwd: conversation.cwd,
     ...(agentProfileId ? { agentProfileId } : {})
   }, refreshKey)
-  const [editingQueuedRunId, setEditingQueuedRunId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<{ conversationId: string; runId: string } | null>(null)
+  const editingQueuedRunId = editing?.conversationId === conversation.id ? editing.runId : null
+  if (editing && editing.conversationId !== conversation.id) setEditing(null)
+
   const cancelEdit = useCallback((): void => {
-    setEditingQueuedRunId(null)
+    setEditing(null)
     setInput('')
   }, [setInput])
   const beginEdit = useCallback((runId: string, text: string): void => {
-    setEditingQueuedRunId(runId)
+    setEditing({ conversationId: conversation.id, runId })
     setInput(text)
-  }, [setInput])
+  }, [conversation.id, setInput])
   const writes = useHostQueueWrites({
     state,
     sessionId: conversation.id,

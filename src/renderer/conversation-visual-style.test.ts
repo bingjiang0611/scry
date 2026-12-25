@@ -41,7 +41,7 @@ describe('compact control hover language', () => {
 
 describe('quiet composer surface', () => {
   it('uses a compact input and single-layer focus indication', () => {
-    expect(declaration(editorial, '.runtime-composer .input,\n.runtime-composer textarea')).toContain('height: 64px')
+    expect(declaration(editorial, '.runtime-composer .input,\n.runtime-composer textarea')).toContain('min-height: 36px')
     // 浅色主题的静态阴影权重更高，必须排除焦点态，否则焦点描边永远不显示。
     expect(declaration(editorial, ":root[data-theme='light'] .runtime-composer .composer-shell:not(:focus-within)")).toContain('var(--shadow-xs)')
     expect(declaration(shell, ":root[data-theme='light']")).toContain('--shadow-xs: 0 1px 2px')

@@ -56,7 +56,7 @@ export interface AppShellProps {
   remoteAdoptedSession?: string
   adoptRemoteSession: (target: RemoteTarget, externalSessionId: string, provider: RemoteProviderRef, executionCwd?: string) => void
   dispatchRemoteSurface: (action: RightSurfaceAction) => void
-  returnFromMetaPrompts: () => void
+  returnToMainView: () => void
   insertMetaPrompt: (body: string) => void
   metaPromptTarget: MutableRefObject<{ view: 'chat' | 'conversation' | 'remote'; draftKey: string }>
   integrations: ReturnType<typeof useIntegrations>

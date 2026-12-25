@@ -62,6 +62,12 @@ export interface ConversationSummary {
   blockedReason?: string
 }
 
+export interface ConversationFallbackOutcome {
+  commandId: string
+  runId: string
+  delivery: ConversationDelivery
+}
+
 export interface ConversationPage {
   summary: ConversationSummary
   projection?: { sessionKey: string; revSeq: number; legacyBefore?: true }
@@ -73,7 +79,10 @@ export interface ConversationPage {
     bindingId: string
     providerId: ProviderId
     commandId?: string
+    submittedPrompt?: string
     delivery: ConversationDelivery | { status: 'imported' }
+    uncertainReason?: string
+    fallback?: ConversationFallbackOutcome
     history?: LoadedSessionTurn
     unavailableReason?: string
   }>
@@ -227,6 +236,7 @@ export interface ConversationApi {
   findSideChatCommand(source: SideChatSource, commandId: string): Promise<SideChatCommandReceipt>
   update(id: string, expectedRevision: number, change: ConversationMetadataChange): Promise<ConversationSummary>
   list(cwd: string): Promise<ConversationSummary[]>
+  listArchived(): Promise<ConversationSummary[]>
   read(id: string, beforeOrdinal?: number): Promise<ConversationPage>
   setViewed(id: string | null): Promise<void>
   readSideChatSnapshot(id: string, cursor?: string): Promise<SideChatSnapshotBodyPage>

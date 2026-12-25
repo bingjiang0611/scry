@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentQuota, QuotaWindow } from '@shared/agent-quota'
 import { PROVIDER_LABELS } from '@shared/provider'
 import { QUOTA_COPY as copy } from '../constants/quota-copy'
+import { useAgentQuotas } from '../hooks/useAgentQuotas'
 import { Disclosure } from './Disclosure'
 import { ProviderGlyph } from './ProviderGlyph'
 import { Button } from './primitives/Button'
@@ -34,58 +35,63 @@ function QuotaRow({ entry, now }: { entry: QuotaWindow; now: number }) {
   const { label, resetAt, remainingPercent, remaining, total, unit } = entry
   if (resetAt != null && resetAt <= now) {
     return <div className="quota-row is-expired">
-      <span>{label}</span><span title={stamp.format(resetAt)}>{copy.expired}</span><span>{copy.stale}</span>
+      <div className="quota-row-head">
+        <span className="quota-label" title={label}>{label}</span>
+        <span className="quota-reset" title={stamp.format(resetAt)}>{copy.expired}</span>
+      </div>
+      <div className="quota-row-main">
+        <div className="quota-value"><span>{copy.stale}</span></div>
+      </div>
     </div>
   }
   const percent = remainingPercent ?? (remaining != null && total != null && total > 0 ? remaining / total * 100 : undefined)
-  const low = percent != null ? percent <= 10 : remaining === 0
   const units = remaining != null && [
     number.format(remaining), total != null && `/ ${number.format(total)}`, unit
   ].filter(Boolean).join(' ')
-  return <div className={`quota-row${low ? ' is-low' : ''}`}>
-    <span className="quota-label">
-      {label}
-      {low && <span role="img" aria-label={copy.low} title={copy.low}><Icon name="alert" /></span>}
-    </span>
-    <span className="quota-reset" title={resetAt != null ? stamp.format(resetAt) : undefined}>
-      {resetAt != null ? countdown(resetAt - now) : copy.missing}
-    </span>
-    <div className="quota-value">
+  return <div className="quota-row">
+    <div className="quota-row-head">
+      <span className="quota-label" title={label}>{label}</span>
+      <span className="quota-reset" title={resetAt != null ? stamp.format(resetAt) : undefined}>
+        {resetAt != null ? copy.resetIn(countdown(resetAt - now)) : copy.missing}
+      </span>
+    </div>
+    <div className="quota-row-main">
       {percent != null && <span className="quota-track" aria-hidden="true">
         <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
       </span>}
-      <span>{percent != null ? formatPercent(percent) : units || copy.missing}</span>
-      {percent != null && units && <small>{units}</small>}
+      <div className="quota-value">
+        <strong>{percent != null ? formatPercent(percent) : units || copy.missing}</strong>
+        {percent != null && units && <small>{units}</small>}
+      </div>
     </div>
   </div>
 }
 
-function QuotaGroup({ quota, now }: { quota: AgentQuota; now: number }) {
-  const [open, setOpen] = useState(true)
+type DisplayedQuota = Exclude<AgentQuota, { status: 'unavailable' }>
+
+function QuotaGroup({ quota, now, open, onToggle, onHeaderFocus, onHeaderBlur }: {
+  quota: DisplayedQuota; now: number; open: boolean; onToggle: () => void
+  onHeaderFocus: (element: HTMLElement) => void; onHeaderBlur: (element: HTMLElement) => void
+}) {
   const name = PROVIDER_LABELS[quota.providerId]
   return <section className="quota-group">
     <h2>
-      <Button variant="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button variant="quiet" aria-expanded={open} onClick={onToggle}
+        title={copy.observed(quota.source, stamp.format(quota.observedAt))}
+        onFocus={event => onHeaderFocus(event.currentTarget)}
+        onBlur={event => onHeaderBlur(event.currentTarget)}>
         <ProviderGlyph provider={quota.providerId} />
-        <strong>{quota.providerId === 'pi' ? copy.piLocal : name}</strong>
-        {quota.status !== 'unavailable' && quota.plan && <span>{quota.plan}</span>}
-        {quota.status !== 'unavailable' && <time className="quota-source" title={copy.observed(quota.source, stamp.format(quota.observedAt))}>
-          {stamp.format(quota.observedAt)}
-        </time>}
+        <strong>{name}</strong>
+        {quota.plan && <span className="quota-plan" title={quota.plan}>{quota.plan}</span>}
         <Icon name={open ? 'chevronDown' : 'chevronRight'} />
       </Button>
     </h2>
     <Disclosure open={open}>
       {() => <div className="quota-block">
-        {quota.status !== 'unavailable' && quota.windows.map((entry, index) =>
-          <QuotaRow key={index} entry={entry} now={now} />
-        )}
+        {quota.windows.map((entry, index) => <QuotaRow key={index} entry={entry} now={now} />)}
         {(quota.status !== 'available' || quota.reason) && <div className="quota-reason">
           <Icon name="info" />
-          <span>
-            {quota.status === 'unavailable' ? copy.unavailable : copy.partial}
-            {quota.reason && ` · ${quota.reason}`}
-          </span>
+          <span>{copy.partial}{quota.reason && ` · ${quota.reason}`}</span>
         </div>}
       </div>}
     </Disclosure>
@@ -93,67 +99,75 @@ function QuotaGroup({ quota, now }: { quota: AgentQuota; now: number }) {
 }
 
 export function QuotaGroups({ quotas, now }: { quotas: AgentQuota[]; now: number }) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const root = useRef<HTMLDivElement>(null)
+  const focused = useRef<HTMLElement | null>(null)
+  const groups = quotas.filter((quota): quota is DisplayedQuota => quota.status !== 'unavailable')
+  const layoutKey = quotas.map(quota => `${quota.providerId}:${quota.status}`).join('|')
+  const trackFocus = (element: HTMLElement) => {
+    focused.current = element
+  }
+  const trackBlur = (element: HTMLElement) => {
+    queueMicrotask(() => {
+      if (focused.current === element && element.isConnected) focused.current = null
+    })
+  }
+  useEffect(() => {
+    const target = focused.current
+    if (!target) return
+    if (target.isConnected) {
+      if (document.activeElement !== target) focused.current = null
+      return
+    }
+    focused.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const refresh = document.querySelector<HTMLElement>(`.quota-page button[aria-label="${copy.refresh}"], .quota-quick button[aria-label="${copy.refresh}"]`)
+    const fallback = root.current?.querySelector<HTMLElement>('.quota-group h2 button') ?? refresh
+    fallback?.focus()
+  }, [layoutKey])
   if (!quotas.length) return <Notice>{copy.empty}</Notice>
+  if (!groups.length) return <Notice>{copy.unavailable}</Notice>
+  const toggleGroup = (providerId: string) => setCollapsed(previous => {
+    const next = new Set(previous)
+    if (next.has(providerId)) next.delete(providerId)
+    else next.add(providerId)
+    return next
+  })
+  return <div className="quota-groups" ref={root}>
+    {groups.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now}
+      open={!collapsed.has(quota.providerId)} onToggle={() => toggleGroup(quota.providerId)}
+      onHeaderFocus={trackFocus} onHeaderBlur={trackBlur} />)}
+  </div>
+}
+
+export function QuotaContent({ title, compact = false, footer }: { title: ReactNode; compact?: boolean; footer?: ReactNode }) {
+  const { snapshot, status, now, failed, refresh } = useAgentQuotas()
+  const loading = status === 'idle' || status === 'loading'
+  const checkedAt = snapshot?.checkedAt !== undefined ? clock.format(snapshot.checkedAt) : undefined
+  const metadata = loading ? checkedAt ? copy.refreshingSnapshot(checkedAt) : compact ? copy.loading : copy.refreshing
+    : checkedAt ? copy.checked(checkedAt) : undefined
+  const hasDisplayableQuota = snapshot?.quotas.some(quota => quota.status !== 'unavailable') ?? false
+  const showGroups = snapshot !== undefined && (hasDisplayableQuota || snapshot.checkedAt !== undefined || !loading)
   return <>
-    <div className="quota-row quota-columns">
-      <span>{copy.period}</span><span>{copy.reset}</span><span>{copy.remaining}</span>
+    <div className="quota-header">
+      {title}
+      <span role="status">{metadata}</span>
+      <IconButton label={copy.refresh} aria-disabled={loading} aria-busy={loading} onClick={() => { if (!loading) void refresh() }}>
+        <TurningIcon busy={loading} />
+      </IconButton>
     </div>
-    {quotas.map(quota => <QuotaGroup key={quota.providerId} quota={quota} now={now} />)}
+    <div className="quota-body">
+      {status === 'failed' && <Notice tone="bad" size="sm" role="alert">{snapshot ? copy.failedWithSnapshot : copy.failed}</Notice>}
+      {status === 'ready' && failed > 0 && <Notice tone="bad" size="sm" role="alert">{copy.partialFailed}</Notice>}
+      {showGroups ? <QuotaGroups quotas={snapshot.quotas} now={now} />
+        : loading && <DelayedSkeletonRows rows={compact ? 3 : 6} label={copy.loading} loading />}
+    </div>
+    {footer}
   </>
 }
 
-type Query =
-  | { status: 'loading'; previous?: AgentQuota[] }
-  | { status: 'ready'; quotas: AgentQuota[]; checkedAt: number }
-  | { status: 'error' }
-
 export function QuotaView() {
-  const [query, setQuery] = useState<Query>({ status: 'loading' })
-  const [now, setNow] = useState(Date.now)
-  const loading = query.status === 'loading'
-  const quotas = query.status === 'ready' ? query.quotas : query.status === 'loading' ? query.previous : undefined
-  useEffect(() => {
-    if (!loading) return
-    let cancelled = false
-    async function read() {
-      try {
-        const values = await window.scry.agentQuotas()
-        if (cancelled) return
-        const checkedAt = Date.now()
-        setNow(checkedAt)
-        setQuery({ status: 'ready', quotas: values, checkedAt })
-      } catch {
-        if (!cancelled) setQuery({ status: 'error' })
-      }
-    }
-    void read()
-    return () => { cancelled = true }
-  }, [loading])
-  useEffect(() => {
-    if (!quotas) return
-    const next = quotas.flatMap(q => q.status === 'unavailable' ? [] :
-      q.windows.flatMap(entry => entry.resetAt && entry.resetAt > now ? [entry.resetAt - now] : []))
-    if (!next.length) return
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(60_000, ...next))
-    return () => window.clearTimeout(timer)
-  }, [quotas, now])
-  return <>
-    <header className="topbar compact"><div className="tb-thread"><Icon name="laptop" /><b>{copy.local}</b></div></header>
-    <main className="main-content main-content--single">
-      <div className="quota-page">
-        <div className="quota-sheet">
-          <div className="quota-header">
-            <h1>{copy.title}</h1>
-            <span role="status">{loading ? copy.refreshing : query.status === 'ready' && copy.checked(clock.format(query.checkedAt))}</span>
-            <IconButton label={copy.refresh} disabled={loading} aria-busy={loading}
-              onClick={() => setQuery({ status: 'loading', previous: quotas })}>
-              <TurningIcon busy={loading} />
-            </IconButton>
-          </div>
-          {query.status === 'error' && <Notice tone="bad" role="alert">{copy.failed}</Notice>}
-          {quotas ? <QuotaGroups quotas={quotas} now={now} /> : <DelayedSkeletonRows rows={6} label={copy.loading} loading={loading} />}
-        </div>
-      </div>
-    </main>
-  </>
+  return <div className="quota-page">
+    <div className="quota-sheet"><QuotaContent title={<h1>{copy.title}</h1>} /></div>
+  </div>
 }

@@ -230,6 +230,23 @@ describe('session tools through the daemon base server', () => {
     expect(payload(interrupted)).toMatchObject({ status: 'interrupt_requested' })
   })
 
+  it('allows repeated list, read and wait in the same run', async () => {
+    const { server, credential } = await entry({})
+    for (let i = 0; i < 8; i++) {
+      const list = await rpc(server, credential, 'tools/call', { name: 'scry_session_list', arguments: { scope: 'all' } })
+      expect(list.error).toBeUndefined()
+      expect(payload(list)).toMatchObject({ total: 2 })
+      const read = await rpc(server, credential, 'tools/call', { name: 'scry_session_read', arguments: { sessionKey: 'sess-b' } })
+      expect(read.error).toBeUndefined()
+      expect(payload(read).items).toHaveLength(1)
+      const wait = await rpc(server, credential, 'tools/call', {
+        name: 'scry_session_wait', arguments: { sessionKey: 'sess-b', sinceSeq: 0 }
+      })
+      expect(wait.error).toBeUndefined()
+      expect(payload(wait)).toMatchObject({ timedOut: false })
+    }
+  })
+
   it('returns wait when the subscription pushes a change instead of scanning on a timer', async () => {
     let seq = 2
     const hub: { wake?: () => void } = {}

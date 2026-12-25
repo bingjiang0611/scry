@@ -36,6 +36,12 @@ export function filterSlashCommands(input: string, commands: SlashCmd[]): SlashC
     .slice(0, 50)
 }
 
+/** Input value that opens the slash command menu, or null when the current draft must be preserved. */
+export function slashCommandInsertion(input: string): string | null {
+  if (input.trim() === '') return '/'
+  return /^\/[^\s]*$/.test(input) ? input : null
+}
+
 export function formatElapsedMs(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000))
   const h = Math.floor(total / 3600)
