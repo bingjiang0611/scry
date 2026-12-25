@@ -73,6 +73,28 @@ checks.append(('effort-picker-uses-bounded-native-menu',
                and popover.count('.pickerStyle(.menu)') >= 2))
 checks.append(('model-rows-are-not-lazy', 'LazyVStack(spacing: 2)' not in popover))
 
+# 4. Permission control stays a labeled capsule (never a textless compact Picker)
+#    and offers an explicit one-tap switch when the Provider rejects the choice.
+perm_start = at(composer, 'private var permissionControl: some View')
+perm_end = at(composer, 'private var permissionSupported: Bool')
+permission_control = composer[perm_start:perm_end] if min(perm_start, perm_end) >= 0 else ''
+new_session = (root / 'NewSessionComposer.swift').read_text()
+checks.append(('permission-control-is-labeled-menu-capsule',
+               'Menu {' in permission_control
+               and 'Text(permissionLabel).lineLimit(1)' in permission_control
+               and 'chevron.up.chevron.down' in permission_control
+               and 'fixedSize(horizontal: true, vertical: false)' in permission_control
+               and 'Picker(ConnectionCopy.permissionMenu' not in composer))
+checks.append(('permission-control-highlights-unsupported-choice',
+               'permissionInvalid ? Palette.bad' in permission_control
+               and 'permissionIssue != nil' in composer))
+checks.append(('permission-recovery-is-explicit-tap',
+               'struct PermissionRecoveryControl: View' in composer
+               and 'Button { onSelect(only.id) }' in composer
+               and 'permissionIssue: run.permissionSelectionIssue' in chat
+               and 'permissionIssue: run.permissionSelectionIssue' in transcript
+               and 'permissionIssue: run.permissionSelectionIssue' in new_session))
+
 preview_ids = re.findall(r'modelId: "([^"]+)"', preview_providers)
 preview_models = re.findall(r'RunModelOption\(id: "([^"]+)"[^\n]+?label: "([^"]+)"', preview_providers)
 checks.append(('preview-default-models-are-placeholders',

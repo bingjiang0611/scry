@@ -192,6 +192,7 @@ struct ChatView: View {
                       effortOptions: run.effortOptions, selectedEffort: run.chosenEffort,
                       onEffort: { run.chooseEffort($0) },
                       permissionOptions: run.chosenProvider?.permissions ?? [], selectedPermission: run.permissionMode,
+                      permissionIssue: run.permissionSelectionIssue,
                       onPermission: { run.choosePermission($0) },
                       slashCommands: run.slashCommands, slashCommandsLoading: run.slashCommandsLoading,
                       slashCommandsReason: run.slashCommandsReason,

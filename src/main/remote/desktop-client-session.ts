@@ -34,7 +34,7 @@ export class DesktopRemoteClientSession extends DesktopRemoteClientTrace {
     if (request.op === 'subscribe' && active.subscribe !== 1) fail('subscribe_unsupported')
     authorizePeer?.()
     const authorize = () => this.authorizeMobileTarget(state, target, authorizePeer)
-    return ['stop', 'answerQuestion', 'projectAction', 'sessionAction'].includes(String(request.op))
+    return ['stop', 'answerQuestion', 'projectAction', 'sessionAction', 'sessionDelete'].includes(String(request.op))
       ? this.write(item.id, request, authorize)
       : this.requestForConnection(item.id, request, authorize, request.op === 'subscribe' ? signal : undefined)
   }

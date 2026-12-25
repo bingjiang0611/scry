@@ -34,6 +34,8 @@ extension ConnectionCopy {
   static let textOrCodeFile = "文本或代码文件"
   static let defaultApproval = "默认审批"
   static func permissionMenu(_ label: String) -> String { "权限 · \(label)" }
+  static func switchPermission(_ label: String) -> String { "切为\(label)" }
+  static let choosePermission = "选择权限"
   static func permissionLocked(_ label: String) -> String { "已由 Mac 锁定为\(label)" }
   static func attachmentAndPermission(_ label: String) -> String { "添加附件与权限，当前\(label)" }
   static func composerAgent(_ label: String) -> String { "Agent：\(label)" }

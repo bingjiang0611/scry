@@ -17,6 +17,17 @@ extension RemoteRunStore {
     }
     return chosenProvider?.efforts ?? []
   }
+  // A permission the Provider does not offer (or a restored permission the host
+  // no longer reports). Never auto-replaced; the composer offers an explicit switch.
+  var permissionSelectionIssue: String? {
+    if providerControlsLoading { return nil }
+    if let error = restoredControlErrors[.permission] { return error }
+    guard let provider = chosenProvider else { return nil }
+    if let permissions = provider.permissions {
+      return permissions.contains(where: { $0.id == permissionMode }) ? nil : ConnectionCopy.permissionUnavailable
+    }
+    return permissionMode == "default" ? nil : ConnectionCopy.permissionUnavailable
+  }
   var chosenModel: G0Transport.RunModelOption? {
     guard let chosenModelId else { return nil }
     return modelOptions.first(where: { $0.selectionId == chosenModelId })
