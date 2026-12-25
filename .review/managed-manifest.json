@@ -1,0 +1,24 @@
+{
+  "entries": {
+    ".agents/AGENTS.md": {
+      "digest": "171595890065f6f6ef3ad23df81c7a43b46e67b73d95f22b5cc51e44a79a840b",
+      "kind": "guidance_block",
+      "managed_digest": "23c0f222ab2ea13865002ab86adc25e28a56202dd95de0b3dfc181ae6d73e579",
+      "updated_at": "2026-12-25T06:02:56+00:00"
+    },
+    ".agents/skills/review-kit-retro/SKILL.md": {
+      "digest": "cd5807927c88693664ac7e2c4641af20d837cc675f7299a9bfd10f9dbbc8595c",
+      "kind": "skill_file",
+      "managed_digest": "cd5807927c88693664ac7e2c4641af20d837cc675f7299a9bfd10f9dbbc8595c",
+      "updated_at": "2026-12-25T06:00:41+00:00"
+    },
+    ".agents/skills/review-kit/SKILL.md": {
+      "digest": "a4d0079dc9863b4c648c23a666d891b02964cdd24ed113a84c8591a022e41d14",
+      "kind": "skill_file",
+      "managed_digest": "a4d0079dc9863b4c648c23a666d891b02964cdd24ed113a84c8591a022e41d14",
+      "updated_at": "2026-12-25T06:00:41+00:00"
+    }
+  },
+  "schema_version": 1,
+  "template_version": 2
+}
