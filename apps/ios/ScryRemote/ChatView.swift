@@ -170,10 +170,8 @@ struct ChatView: View {
 
   private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission) {
     let target = composer
-    guard let restored = run.discardUncertainSend(intentId: pending.intentId), !restored.isEmpty else { return }
-    if target.wrappedValue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      target.wrappedValue.text = restored
-    }
+    let restored = run.discardUncertainSend(intentId: pending.intentId)
+    restoreDiscardedPrompt(restored, into: target)
   }
 
   private var footer: some View {

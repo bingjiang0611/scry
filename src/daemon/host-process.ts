@@ -305,6 +305,8 @@ export async function createDaemonHostProcess(options: DaemonHostProcessOptions)
     toolPanels: createDaemonToolPanels({
       userDataDir: options.userDataDir,
       providerRegistry: providers.providerRegistry,
+      withProviderOperation: session.withProviderOperation,
+      piProfiles: async () => (await pi.listPiProfiles()).map((profile) => profile.id),
       activeRuns: () => pipeline.runs.activeStates(),
       homeDir: workspace.homeDir,
       currentCwd: () => currentCwd,

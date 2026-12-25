@@ -1,12 +1,15 @@
 import 'reflect-metadata'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { webcrypto } from 'node:crypto'
 import { cryptoProvider } from '@peculiar/x509'
 import { createRecentFoldersStore } from '../main/app-store'
 import { generateDesktopDeviceIdentity } from '../main/remote/desktop-transport'
+import { ProviderOperationGate, providerOperationKey } from '../main/provider-operation-gate'
+import type { ProviderId } from '../shared/provider'
 import { createDaemonHostProcess } from './host-process'
+import { createDaemonToolPanels } from './tool-panels'
 import { MemoryOutputStore, cleanupTempDirs, tempDir } from './host-process.fixtures'
 
 cryptoProvider.set(webcrypto as unknown as Parameters<typeof cryptoProvider.set>[0])
@@ -105,4 +108,67 @@ describe('daemon host tool panels', () => {
       }
     }
   }, 30_000)
+})
+
+describe('daemon tool panel Pi MCP operation lock', () => {
+  it('fences Pi MCP reads with authentication and profile operations', async () => {
+    const gate = new ProviderOperationGate()
+    const withProviderOperation = async <T>(
+      providerId: ProviderId,
+      operation: () => T | Promise<T>,
+      agentProfileId?: string
+    ): Promise<T> => {
+      const lease = gate.acquireOperation(providerOperationKey(providerId, agentProfileId))
+      if (!lease.ok) throw new Error('当前 Provider 正在认证 MCP，请等待认证完成或超时后重试')
+      try {
+        return await operation()
+      } finally {
+        lease.release()
+      }
+    }
+    const snapshot = { providerId: 'pi', configured: [], runtime: null }
+    let releaseRead: () => void = () => undefined
+    const mcpSnapshot = vi.fn(() => new Promise((resolve) => {
+      releaseRead = () => resolve({ data: snapshot })
+    }))
+    const panels = createDaemonToolPanels({
+      userDataDir: tempDir(),
+      providerRegistry: {
+        isRegistered: () => true,
+        isDisabled: () => false,
+        mcpSnapshot
+      } as unknown as Parameters<typeof createDaemonToolPanels>[0]['providerRegistry'],
+      withProviderOperation,
+      piProfiles: async () => ['pi:rotom', 'pi:default'],
+      activeRuns: () => [],
+      homeDir: '/home',
+      currentCwd: () => '/workspace',
+      remoteProjectRoots: () => []
+    })
+
+    const auth = gate.acquireAuthentication(providerOperationKey('pi', 'pi:rotom'))
+    expect(auth.ok).toBe(true)
+    if (auth.ok) {
+      await expect(panels.mcpTrust({ providerId: 'pi' })).resolves.toEqual({
+        snapshot: null,
+        unavailable: '无法读取 MCP 配置状态'
+      })
+      expect(mcpSnapshot).not.toHaveBeenCalled()
+      auth.release()
+      // Earlier profile leases in the nested acquisition must also be released.
+      const defaultProfile = gate.acquireAuthentication(providerOperationKey('pi', 'pi:default'))
+      expect(defaultProfile.ok).toBe(true)
+      if (defaultProfile.ok) defaultProfile.release()
+    }
+
+    const reading = panels.mcpTrust({ providerId: 'pi' })
+    await vi.waitFor(() => expect(mcpSnapshot).toHaveBeenCalledTimes(1))
+    expect(gate.acquireAuthentication(providerOperationKey('pi', 'pi:rotom'))).toEqual({ ok: false, blockedBy: 'operation' })
+    expect(gate.acquireAuthentication(providerOperationKey('pi'))).toEqual({ ok: false, blockedBy: 'operation' })
+    releaseRead()
+    await expect(reading).resolves.toEqual({ snapshot })
+    const after = gate.acquireAuthentication(providerOperationKey('pi', 'pi:rotom'))
+    expect(after.ok).toBe(true)
+    if (after.ok) after.release()
+  })
 })

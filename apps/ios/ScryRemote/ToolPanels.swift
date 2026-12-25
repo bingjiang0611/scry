@@ -13,6 +13,13 @@ struct ToolPanelView: View {
   @State private var retrying = false
   @State private var loadingTimedOut = false
   @State private var loadGeneration = 0
+  @State private var timeoutTask: Task<Void, Never>?
+  @State private var timeoutScope: TimeoutScope?
+
+  private enum TimeoutScope {
+    case toolPanel
+    case providerDiscovery
+  }
 
   private var panel: G0Transport.ToolPanelPayload? {
     if case let .loaded(payload) = run.toolPanel { return payload }
@@ -21,6 +28,61 @@ struct ToolPanelView: View {
 
   // Paired != reachable: only a real reply can authorize showing loaded data.
   private var hostUnverified: Bool { !run.hasConnection || run.reachable == false }
+
+  private var initialTimeoutScope: TimeoutScope? {
+    if case .loading = run.toolPanel { return .toolPanel }
+    if kind == .mcpTrust && defaultProviderId == nil {
+      if case .loading = run.providers { return .providerDiscovery }
+    }
+    return nil
+  }
+
+  private func cancelTimeout() {
+    loadGeneration += 1
+    timeoutTask?.cancel()
+    timeoutTask = nil
+    timeoutScope = nil
+    loadingTimedOut = false
+  }
+
+  private func scheduleTimeout(scope: TimeoutScope) {
+    cancelTimeout()
+    loadingTimedOut = false
+    timeoutScope = scope
+    let generation = loadGeneration
+    timeoutTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(12))
+      guard !Task.isCancelled, generation == loadGeneration else { return }
+      let isLoading: Bool = switch scope {
+      case .toolPanel:
+        if case .loading = run.toolPanel { true } else { false }
+      case .providerDiscovery:
+        kind == .mcpTrust && defaultProviderId == nil && {
+          if case .loading = run.providers { return true }
+          return false
+        }()
+      }
+      guard isLoading else {
+        timeoutScope = nil
+        return
+      }
+      loadingTimedOut = true
+      retrying = false
+      timeoutTask = nil
+    }
+  }
+
+  private func retryProviderDiscovery() {
+    cancelTimeout()
+    loadingTimedOut = false
+    retrying = true
+    run.loadProviders(force: true)
+    if case .loading = run.providers {
+      scheduleTimeout(scope: .providerDiscovery)
+    } else {
+      retrying = false
+    }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -72,6 +134,23 @@ struct ToolPanelView: View {
     }
     .background(Palette.main)
     .task(id: refreshKey) { await load() }
+    .onAppear {
+      // A preloaded panel can already be loading before this view appears.
+      if let scope = initialTimeoutScope { scheduleTimeout(scope: scope) }
+    }
+    .onDisappear { cancelTimeout() }
+    .onChange(of: run.providers) { _, state in
+      guard kind == .mcpTrust else { return }
+      if case .loading = state {
+        if defaultProviderId == nil && (timeoutScope == nil || timeoutScope == .providerDiscovery) {
+          scheduleTimeout(scope: .providerDiscovery)
+        }
+      } else if timeoutScope == .providerDiscovery {
+        cancelTimeout()
+        loadingTimedOut = false
+        retrying = false
+      }
+    }
   }
 
   private var failedState: some View {
@@ -88,40 +167,28 @@ struct ToolPanelView: View {
 
   private var providerReadFailure: some View {
     EmptyState(title: ConnectionCopy.providersUnreadable, detail: ConnectionCopy.providersUnreadableDetail,
-               symbol: "exclamationmark.triangle", action: .init(label: ConnectionCopy.refreshProviders, refresh: true, perform: {
-      run.loadProviders(force: true)
-    })).frame(minHeight: 260)
+               symbol: "exclamationmark.triangle", action: .init(label: ConnectionCopy.refreshProviders, refresh: true,
+               busy: retrying && !loadingTimedOut, perform: retryProviderDiscovery)).frame(minHeight: 260)
   }
 
   @ViewBuilder private var providerDiscoveryState: some View {
     switch run.providers {
     case .idle, .loading:
-      if hostUnverified { providerReadFailure }
+      if hostUnverified || loadingTimedOut { providerReadFailure }
       else { PlaceholderRows(label: ConnectionCopy.readingToolPanel, count: 5, rowHeight: 52, detail: true, horizontalPadding: 0) }
     case .failed:
       providerReadFailure
     case .empty, .loaded:
       EmptyState(title: ConnectionCopy.toolNoProvider, detail: ConnectionCopy.noProvidersDetail, symbol: Symbol.agent,
-                 action: .init(label: ConnectionCopy.refreshProviders, refresh: true, perform: {
-        run.loadProviders(force: true)
-      })).frame(minHeight: 260)
+                 action: .init(label: ConnectionCopy.refreshProviders, refresh: true,
+                              busy: retrying && !loadingTimedOut, perform: retryProviderDiscovery)).frame(minHeight: 260)
     }
   }
 
   private var refreshKey: String { "\(kind.rawValue)-\(rangeDays)-\(kind == .mcpTrust ? defaultProviderId ?? "" : "")" }
 
   private func load() async {
-    loadGeneration += 1
-    let generation = loadGeneration
-    loadingTimedOut = false
-    // A stalled relay request must not pin the panel on placeholder rows forever.
-    let timeout = Task { @MainActor in
-      try? await Task.sleep(for: .seconds(12))
-      guard !Task.isCancelled, generation == loadGeneration,
-            case .loading = run.toolPanel else { return }
-      loadingTimedOut = true
-    }
-    defer { timeout.cancel() }
+    scheduleTimeout(scope: .toolPanel)
     switch kind {
     case .analytics:
       await run.loadToolPanel(kind: .analytics, rangeDays: rangeDays)
@@ -129,11 +196,12 @@ struct ToolPanelView: View {
       await run.loadToolPanel(kind: .llmPerformance)
     case .mcpTrust:
       guard let providerId = defaultProviderId else {
-        if case .idle = run.providers { run.loadProviders() }
+        retryProviderDiscovery()
         return
       }
       await run.loadToolPanel(kind: .mcpTrust, providerId: providerId)
     }
+    if initialTimeoutScope == nil { cancelTimeout() }
   }
 
   private var defaultProviderId: String? {

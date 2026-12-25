@@ -107,15 +107,23 @@ extension RemoteRunStore {
     catch { submitError = "无法清除恢复记录：\(Self.describe(error))" }
   }
 
-  // Remove active-run.json only when it still points at this unacknowledged
-  // intent (no bound run). A corrupt or unreadable record is left untouched.
+  // Remove active-run.json when it points at this unacknowledged intent (no
+  // bound run). A missing record is fine; an unreadable or corrupt record could
+  // otherwise resurrect a discarded send after relaunch, so delete it too.
+  // Failure to delete reports false so callers can keep the outbox entry.
   @discardableResult
   func clearPendingRecoveryCheckpoint(intentId: String) -> Bool {
     if skipsStateIOUnderTestMode { return true }
     guard let url = recoveryURL else { return true }
-    guard let data = try? Data(contentsOf: url),
-          let checkpoint = try? JSONDecoder().decode(RecoveryCheckpoint.self, from: data),
-          checkpoint.intentId == intentId, checkpoint.runId == nil else { return true }
+    guard FileManager.default.fileExists(atPath: url.path) else { return true }
+    do {
+      let data = try Data(contentsOf: url)
+      let checkpoint = try JSONDecoder().decode(RecoveryCheckpoint.self, from: data)
+      guard checkpoint.intentId == intentId, checkpoint.runId == nil else { return true }
+    } catch {
+      // Unreadable/corrupt checkpoint: we cannot prove it belongs elsewhere.
+      // Remove it so it cannot revive a discarded intent on relaunch.
+    }
     do {
       try Self.removeStateFile(at: url)
       return true

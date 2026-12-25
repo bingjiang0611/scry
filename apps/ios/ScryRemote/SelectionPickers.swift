@@ -88,18 +88,26 @@ struct ProjectPickerSheet: View {
   @State private var retrying = false
   @State private var loadingTimedOut = false
   @State private var timeoutTicket = 0
+  @State private var timeoutTask: Task<Void, Never>?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var hostUnverified: Bool { !run.hasConnection || run.reachable == false }
 
-  private func scheduleTimeout() {
+  private func cancelTimeout() {
     timeoutTicket += 1
+    timeoutTask?.cancel()
+    timeoutTask = nil
+  }
+
+  private func scheduleTimeout() {
+    cancelTimeout()
     let ticket = timeoutTicket
-    Task { @MainActor in
+    timeoutTask = Task { @MainActor in
       try? await Task.sleep(for: .seconds(12))
-      guard ticket == timeoutTicket, case .loading = run.directories else { return }
+      guard !Task.isCancelled, ticket == timeoutTicket, case .loading = run.directories else { return }
       loadingTimedOut = true
       retrying = false
+      timeoutTask = nil
     }
   }
 
@@ -222,10 +230,16 @@ struct ProjectPickerSheet: View {
         readFailure
       }
     }
+    .onAppear {
+      // A preloaded request may already be in flight before the sheet opens.
+      if case .loading = run.directories { scheduleTimeout() }
+    }
+    .onDisappear { cancelTimeout() }
     .onChange(of: run.directories) { _, state in
       if case .loading = state {
         scheduleTimeout()
       } else {
+        cancelTimeout()
         retrying = false
         loadingTimedOut = false
       }
@@ -258,17 +272,25 @@ struct ProviderPickerSheet: View {
   @State private var retrying = false
   @State private var loadingTimedOut = false
   @State private var timeoutTicket = 0
+  @State private var timeoutTask: Task<Void, Never>?
 
   private var hostUnverified: Bool { !run.hasConnection || run.reachable == false }
 
-  private func scheduleTimeout() {
+  private func cancelTimeout() {
     timeoutTicket += 1
+    timeoutTask?.cancel()
+    timeoutTask = nil
+  }
+
+  private func scheduleTimeout() {
+    cancelTimeout()
     let ticket = timeoutTicket
-    Task { @MainActor in
+    timeoutTask = Task { @MainActor in
       try? await Task.sleep(for: .seconds(12))
-      guard ticket == timeoutTicket, case .loading = run.providers else { return }
+      guard !Task.isCancelled, ticket == timeoutTicket, case .loading = run.providers else { return }
       loadingTimedOut = true
       retrying = false
+      timeoutTask = nil
     }
   }
 
@@ -323,10 +345,16 @@ struct ProviderPickerSheet: View {
         readFailure
       }
     }
+    .onAppear {
+      // A preloaded request may already be in flight before the sheet opens.
+      if case .loading = run.providers { scheduleTimeout() }
+    }
+    .onDisappear { cancelTimeout() }
     .onChange(of: run.providers) { _, state in
       if case .loading = state {
         scheduleTimeout()
       } else {
+        cancelTimeout()
         retrying = false
         loadingTimedOut = false
       }

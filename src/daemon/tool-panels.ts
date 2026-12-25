@@ -12,6 +12,12 @@ import type { ActiveRun } from '../shared/trace'
 export function createDaemonToolPanels(deps: {
   userDataDir: string
   providerRegistry: Pick<ProviderRegistry, 'isRegistered' | 'isDisabled' | 'mcpSnapshot'>
+  withProviderOperation: <T>(
+    providerId: ProviderId,
+    operation: () => T | Promise<T>,
+    agentProfileId?: string
+  ) => Promise<T>
+  piProfiles: () => Promise<string[]>
   activeRuns: () => ActiveRun[]
   homeDir: string
   currentCwd: () => string | undefined
@@ -19,6 +25,19 @@ export function createDaemonToolPanels(deps: {
 }): ToolPanelSources {
   const hostCwd = (): string =>
     deps.currentCwd() ?? deps.remoteProjectRoots()[0] ?? deps.homeDir
+
+  // Pi MCP reads share the Provider operation gate with authentication and
+  // profile-scoped work. The device names only the Provider, so fence every
+  // known Pi profile (plus the Provider-wide slot) before reading.
+  const readPiSnapshot = async (read: () => Promise<{ data: McpSnapshot | null }>) => {
+    const profiles = [...new Set(await deps.piProfiles())].sort()
+    const locks: Array<string | undefined> = [undefined, ...profiles]
+    const run = (index: number): Promise<{ data: McpSnapshot | null }> => {
+      if (index >= locks.length) return read()
+      return deps.withProviderOperation('pi', () => run(index + 1), locks[index])
+    }
+    return run(0)
+  }
 
   return {
     analytics: (rangeDays) => usageAnalyticsQuery(rangeDays),
@@ -38,7 +57,9 @@ export function createDaemonToolPanels(deps: {
       const context = { providerId: provider, cwd }
       let snapshot: McpSnapshot | null
       try {
-        const envelope = await deps.providerRegistry.mcpSnapshot(context, false)
+        const envelope = provider === 'pi'
+          ? await readPiSnapshot(() => deps.providerRegistry.mcpSnapshot(context, false))
+          : await deps.providerRegistry.mcpSnapshot(context, false)
         snapshot = envelope.data
       } catch {
         return { snapshot: null, unavailable: '无法读取 MCP 配置状态' }

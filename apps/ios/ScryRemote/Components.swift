@@ -450,6 +450,18 @@ struct SessionStatusStrip: View {
 // Explicit recovery for an outbox message whose delivery result is unknown.
 // Reconcile stays available wherever it was already offered; resend and discard
 // are always explicit user choices instead of silent retries.
+func restoreDiscardedPrompt(_ restored: String?, into draft: Binding<AppModel.ComposerDraft>) {
+  guard let restored else { return }
+  let restoredTrimmed = restored.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard !restoredTrimmed.isEmpty else { return }
+  let existing = draft.wrappedValue.text.trimmingCharacters(in: .whitespacesAndNewlines)
+  if existing.isEmpty {
+    draft.wrappedValue.text = restored
+  } else if !existing.contains(restoredTrimmed) {
+    draft.wrappedValue.text = existing + "\n\n" + restoredTrimmed
+  }
+}
+
 struct UnknownSendRecoveryBar: View {
   var onReconcile: (() -> Void)? = nil
   let onResend: () -> Void

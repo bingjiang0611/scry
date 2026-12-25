@@ -357,6 +357,39 @@ extension RemoteRunStore {
     let backgroundPrompt = backgroundStore.discardUncertainSend(intentId: pending.intentId)
     checks.append(("uncertain.discardBackgroundReturnsPrompt",
       backgroundPrompt == routing.prompt && backgroundStore.outbox.isEmpty && backgroundStore.pendingSubmission == nil))
+    // A corrupt checkpoint must not survive discard and revive the entry on relaunch.
+    let corruptDirectory = directory.appendingPathComponent("corrupt")
+    try FileManager.default.createDirectory(at: corruptDirectory, withIntermediateDirectories: true)
+    let corruptStore = RemoteRunStore(connections: connections, stateDirectory: corruptDirectory)
+    corruptStore.outbox = [pending]
+    guard corruptStore.persistOutbox([pending]), let corruptRecovery = corruptStore.recoveryURL else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    try Data("not a checkpoint".utf8).write(to: corruptRecovery)
+    corruptStore.pendingSubmission = pending
+    let corruptPrompt = corruptStore.discardUncertainSend(intentId: pending.intentId)
+    checks.append(("uncertain.discardRemovesCorruptCheckpoint",
+      corruptPrompt == routing.prompt && corruptStore.outbox.isEmpty &&
+      corruptStore.pendingSubmission == nil && !FileManager.default.fileExists(atPath: corruptRecovery.path)))
+    // If the checkpoint cannot be removed, discard keeps the outbox entry and
+    // surfaces the failure instead of losing consistency.
+    let blockedDirectory = directory.appendingPathComponent("blocked-checkpoint")
+    try FileManager.default.createDirectory(at: blockedDirectory, withIntermediateDirectories: true)
+    let blockedStore = RemoteRunStore(connections: connections, stateDirectory: blockedDirectory)
+    blockedStore.outbox = [pending]
+    guard blockedStore.persistOutbox([pending]), let blockedRecovery = blockedStore.recoveryURL else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    try Data("not a checkpoint".utf8).write(to: blockedRecovery)
+    blockedStore.pendingSubmission = pending
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: blockedDirectory.path)
+    let blockedPrompt = blockedStore.discardUncertainSend(intentId: pending.intentId)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blockedDirectory.path)
+    checks.append(("uncertain.discardKeepsOutboxWhenCheckpointCannotBeRemoved",
+      blockedPrompt == nil && blockedStore.outbox.count == 1 &&
+      blockedStore.pendingSubmission?.intentId == pending.intentId &&
+      FileManager.default.fileExists(atPath: blockedRecovery.path) &&
+      (blockedStore.submitError ?? "").contains("无法清除恢复记录")))
     return checks
   }
 }

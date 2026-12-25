@@ -299,6 +299,9 @@ extension RemoteRunStore {
     guard !historyOnly,
           let index = outbox.firstIndex(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return nil }
     let pending = outbox[index]
+    // Clear/validate the recovery checkpoint before removing the durable outbox
+    // entry: a leftover checkpoint would revive the discarded send on relaunch.
+    guard clearPendingRecoveryCheckpoint(intentId: intentId) else { return nil }
     var remaining = outbox
     remaining.remove(at: index)
     guard persistOutbox(remaining) else { return nil }
@@ -319,8 +322,7 @@ extension RemoteRunStore {
         sentAttachments = []
       }
     }
-    let checkpointCleared = clearPendingRecoveryCheckpoint(intentId: intentId)
-    if checkpointCleared, wasFocused || submitError == ConnectionCopy.targetResultUnknown || submitError == Self.uncertainRecoveryNotice {
+    if wasFocused || submitError == ConnectionCopy.targetResultUnknown || submitError == Self.uncertainRecoveryNotice {
       submitError = nil
     }
     if pending.routing.queueBehindRunId != nil, queuedSendNoticeIdentity == pending.identity {

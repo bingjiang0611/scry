@@ -397,11 +397,9 @@ struct SidebarDrawer: View {
   }
 
   private func discardUnknownSend(_ pending: RemoteRunStore.PendingSubmission, store: RemoteRunStore) {
-    guard let restored = store.discardUncertainSend(intentId: pending.intentId), !restored.isEmpty else { return }
     let draft = model.composerDraft(for: .conversation(pending.identity))
-    if draft.wrappedValue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      draft.wrappedValue.text = restored
-    }
+    let restored = store.discardUncertainSend(intentId: pending.intentId)
+    restoreDiscardedPrompt(restored, into: draft)
   }
 
   private func projectName(_ cwd: String) -> String { cwd.split(separator: "/").last.map(String.init) ?? cwd }
