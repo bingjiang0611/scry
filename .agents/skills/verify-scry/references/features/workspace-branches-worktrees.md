@@ -16,6 +16,7 @@
 
 - 单测：`npx vitest run src/main/source-control/workspace-choices.test.ts src/main/source-control/workspace-start.test.ts src/main/source-control/workspace-prepare.test.ts src/main/source-control/workspace-git.test.ts src/main/app-store-worktree.test.ts src/renderer/components/WorkspacePicker.test.tsx src/renderer/components/WorktreeSetupCard.test.tsx`
 - 真实 App：`npm run test:workspace:ui`（先 build，再跑 `--dev-unified-conversation-only --workspace-start`）。
+- 首次派发后，验收脚本在渲染进程主动放置断点，必须等到命中并保持暂停，再核对同一次运行写入的目录和记录。恢复后核对最终回复和 Provider 调用次数。仅收到调试命令确认不能证明页面已暂停。
 - 核对副作用：准备成功后真实创建 worktree 目录/分支，`git worktree list` 和会话 cwd 指向它；重开仍绑定该目录。
 - 取消或准备失败后没有遗留 worktree/分支；重试不创建第二份，也不把失败显示成已准备。
 - 结果未知时先只读核对准备状态；不能在未知时重新发送或再造一个工作区。
