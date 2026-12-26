@@ -43,6 +43,7 @@ Scry 桌面端和宿主能力的按功能区清单，给改功能的人查「去
 - [diff-review](diff-review.md)：Diff 面板、范围切换、轮次审查、部分内容和证据状态。
 - [workspace-files](workspace-files.md)：文件树、预览/编辑、搜索、引用、外部打开和文件历史。
 - [workspace-branches-worktrees](workspace-branches-worktrees.md)：工作区选择、分支切换、worktree 准备和首发绑定。
+- [dev-worktree-deps](dev-worktree-deps.md)：开发 Scry 时，给独立 Git 工作树准备可单独修改的依赖。
 - [source-control](source-control.md)：Git 暂存区、提交、推送、拉取和操作结果。
 - [github-pr](github-pr.md)：GitHub PR 列表、创建、审查和合并。
 - [terminal](terminal.md)：终端面板、Shell 会话、历史、录制和证据状态。

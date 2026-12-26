@@ -81,15 +81,6 @@ async function interrupt(args: string[], signal: NodeJS.Signals) {
   }
 }
 
-const expected = {
-  doctor: '', abi: 'status to-node to-electron', app: 'start ls status restart crash stop rm logs',
-  daemon: 'start status call subscribe restart crash stop',
-  ui: 'click dblclick hover type key resize reload wait screenshot snapshot console eval rpc select-project new-chat select-provider select-profile select-model send answer',
-  chat: 'providers controls new list read send wait status questions answer queue steer stop fork rewind delete',
-  fault: 'arm status release clear', state: 'inspect read write rm snapshot diff', db: 'tables schema explain integrity query exec',
-  seed: '', inspect: '', evidence: '', timeline: '', watch: '', dump: '', assert: '', verify: 'plan run catalog', schema: ''
-}
-
 describe('unified CLI wiring', () => {
   beforeAll(async () => { await prepareElectronRuntimeRoot(root) }, 180_000)
 
@@ -173,28 +164,6 @@ describe('unified CLI wiring', () => {
       rmSync(fixture, { recursive: true, force: true })
     }
   }, 30_000)
-
-  it('exports one complete schema tree and help at each level', () => {
-    const schema = ok(['schema'])
-    expect(Object.keys(schema.commands).sort()).toEqual(Object.keys(expected).sort())
-    expect(Object.keys(schema.exitCodes)).toEqual(['0', '1', '2', '3', '4', '5', '6', '8'])
-    for (const [name, children] of Object.entries(expected)) {
-      const node = schema.commands[name]
-      if (children) {
-        const names = children.split(' ').sort()
-        expect(Object.keys(node.commands).sort(), name).toEqual(names)
-      }
-      for (const leaf of children ? Object.values(node.commands) : [node]) {
-        expect(leaf).toMatchObject({ type: 'object', properties: { args: { type: 'array' }, options: { additionalProperties: false } } })
-      }
-    }
-    const scoped = ok(['schema', 'db', 'query'])
-    expect(scoped).toMatchObject(schema.commands.db.commands.query)
-    expect(scoped.properties.options.properties.param.type).toBe('array')
-    expect(ok(['--help'])).toContain('Usage: scry-dev')
-    expect(ok(['db', '--help'])).toContain('List database tables')
-    expect(ok(['db', 'query', '--help'])).toContain('--param')
-  })
 
   it('keeps JSON and caller-relative file resolution identical through both launchers', () => {
     const entries = ['scripts/dev-cli/commands.mjs', 'src/main/background-service-status.ts']

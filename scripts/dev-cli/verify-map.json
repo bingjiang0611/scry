@@ -346,7 +346,8 @@
   {
     "id": "dev-cli",
     "featureDocs": [
-      "README.md"
+      "README.md",
+      "dev-worktree-deps.md"
     ],
     "matchGlobs": [
       "scripts/dev-cli/**",
