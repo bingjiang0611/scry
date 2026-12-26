@@ -7,6 +7,7 @@ import { conversationFixtureArchivePath } from './conversation-ownership-smoke.m
 import { exerciseConversationFork } from './conversation-fork-smoke.mjs'
 import { aimNativeUiPointer } from './native-ui-pointer.mjs'
 import { checkConversationLayout } from './unified-conversation-layout.mjs'
+import { clickConversationAction } from './conversation-row-actions.mjs'
 import { exerciseConversationManagement } from './conversation-management-smoke.mjs'
 import { exercisePiAgentSwitch, exerciseConversationImages } from './conversation-agent-switch-smoke.mjs'
 import { exerciseConversationDeletion, verifyConversationDeletionRestart } from './conversation-deletion-smoke.mjs'
@@ -113,7 +114,7 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
   await selectAgent('claude')
   assert.equal(inputs(fixture).length, 0, 'changing Agents must not enter either Provider')
   assert.equal(await evaluate(`document.querySelector('textarea[aria-label="描述任务"]').value`), 'desktop remote write one')
-  await openDraft()
+  const secondDraftId = await openDraft()
   await wait(() => evaluate(`(() => { const selected = document.querySelector('.unified-conversation')?.dataset.conversationId; return selected && selected !== ${json(id)} })()`), 'switch to an independent draft')
   assert.equal(await evaluate(`document.querySelector('textarea[aria-label="描述任务"]').value`), '')
   const originalEntry = `.sidebar [data-conversation-id=${json(id)}]`
@@ -206,6 +207,17 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
     throw error
   } finally { await cdp.send('Emulation.clearDeviceMetricsOverride') }
 
+  // A section header exists only when a conversation is pinned. Keep the tested
+  // conversation's revision unchanged for the A → B → A delivery checks.
+  const toggleDraftPin = async pinned => {
+    const row = `[data-conversation-id=${json(secondDraftId)}]`
+    await clickConversationAction({ cdp, evaluate, wait, click }, secondDraftId, 'pin')
+    await wait(() => evaluate(`Boolean(document.querySelector(${json(`.sb-pinned ${row}`)})) === ${pinned} &&
+      Boolean(document.querySelector(${json(`.sb-proj ${row}`)})) === ${!pinned} &&
+      document.querySelector('.unified-conversation')?.dataset.conversationId === ${json(id)}`),
+      `second draft moves ${pinned ? 'to' : 'out of'} the pinned group without changing selection`)
+  }
+  await toggleDraftPin(true)
   const aPreview = await preview(evaluate, id, 'claude')
   assert.equal(aPreview.continuation.kind, 'resume')
   assert.deepEqual(aPreview.missingItems.map((item) => item.ref.runId), [second.turns[1].runId, second.turns[1].runId])
@@ -246,7 +258,31 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
         `desktop control clipped by an overflow-hidden ancestor: ${JSON.stringify(rect)}`)
     } finally { await cdp.send('Emulation.clearDeviceMetricsOverride') }
   }
+  const checkExpandedEditor = async (name, original) => {
+    const editor = '.unified-conversation textarea[aria-label="描述任务"]'
+    const value = () => evaluate(`document.querySelector(${json(editor)}).value`)
+    assert.equal(await value(), original)
+    const before = inputs(fixture)
+    const replaceDraft = async text => {
+      await click(editor)
+      const selectAll = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 }
+      await cdp.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyDown', commands: ['SelectAll'] })
+      await cdp.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyUp' })
+      if (text) await cdp.send('Input.insertText', { text })
+      else await key('Backspace', 'Backspace', 8)
+      await wait(async () => await value() === text, 'exact draft after editing')
+    }
+    try {
+      await replaceDraft([original || 'Next task', 'Second line', 'Third line'].join('\n'))
+      await capture(`${name}-expanded`)
+      await captureNarrow(`${name}-expanded`)
+    } finally {
+      await replaceDraft(original)
+    }
+    assert.deepEqual(inputs(fixture), before, 'expanding and restoring a draft must not dispatch a turn')
+  }
   await captureNarrow('preview')
+  await checkExpandedEditor('preview', 'desktop remote write three')
   assert.equal(await evaluate("Boolean(document.querySelector('.unified-conversation .composer-shell'))"), true, 'uses the normal composer')
   await evaluate(`(() => {
     const el=document.querySelector('.conversation-chat .chat');
@@ -268,6 +304,8 @@ export async function exerciseUnifiedConversation(cdp, evaluate, fixture) {
   finally { await evaluate('window.__stopScrollEvidence()') }
   await capture('timeline')
   await captureNarrow('timeline')
+  await checkExpandedEditor('timeline', '')
+  await toggleDraftPin(false)
   assert.equal(final.bindings.length, 2)
   assert.deepEqual(final.turns.map((turn) => turn.providerId), ['claude', 'codex', 'claude'])
   assert.deepEqual(await evaluate('window.__unifiedLegacyFocus'), [], 'logical runs must not adopt the hidden native composer')

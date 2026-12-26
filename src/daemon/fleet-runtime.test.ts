@@ -168,20 +168,24 @@ function makeInstance(
   voterIds: readonly string[] | (() => readonly string[]) = [A, B, C],
   options?: {
     resolveRepository?: (repository: string) => Promise<string>
+    onPump?: (sink: EventSink) => void
+    reopen?: string
     onError?: (error: unknown, context: string) => void
     sync?: { intervalMs?: number }
     /** Shared checkout path, for machines that mount the same canonical workspace directory. */
     workspacePath?: string
   }
 ): Instance {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), `scry-fleet-runtime-${id.slice(0, 2)}-`)))
-  tempRoots.push(root)
+  const root = options?.reopen ?? realpathSync(mkdtempSync(join(tmpdir(), `scry-fleet-runtime-${id.slice(0, 2)}-`)))
+  if (!options?.reopen) tempRoots.push(root)
   const workspace = options?.workspacePath !== undefined ? realpathSync(options.workspacePath) : join(root, 'workspace')
   const other = join(root, 'other')
   const userData = join(root, 'user-data')
-  if (options?.workspacePath === undefined) mkdirSync(workspace)
-  mkdirSync(other)
-  mkdirSync(userData)
+  if (!options?.reopen) {
+    if (options?.workspacePath === undefined) mkdirSync(workspace)
+    mkdirSync(other)
+    mkdirSync(userData)
+  }
   const db = new Database(join(root, 'fleet.sqlite'))
   const sink = EventSink.open({ userDataDir: userData })
   const notifications: FleetNotification[] = []
@@ -226,6 +230,7 @@ function makeInstance(
     localProbes: { observe: async () => observationFor(workspace) },
     execution: {
       sink,
+      prepareTrustGate: () => undefined,
       commit,
       authorizeWorkspace: (cwd) => {
         const canonical = realpathSync(cwd)
@@ -234,7 +239,7 @@ function makeInstance(
       },
       workspaceKeyFor: (cwd) => (cwd ? `dir:${realpathSync(cwd)}` : ''),
       ...(options?.resolveRepository ? { resolveRepository: options.resolveRepository } : {}),
-      pump: () => undefined,
+      pump: () => options?.onPump?.(sink),
       requestRunStop: () => true
     },
     callers,
@@ -1001,6 +1006,79 @@ describe('fleet runtime composition', () => {
     const stopped = await inboundB(A, rpcEnvelope('r12', 'runtime.launch.stop', { version: 1, runId, scheduleId, reason: 'user stop' }))
     expect(stopped).toMatchObject({ ok: true, result: { status: 'accepted' } })
   })
+
+  it.each(['reply', 'lost reply', 'private reason', 'missing execution id'])(
+    'reconciles an immediate remote rejection without another launch (%s)', async (scenario) => {
+      const clock: Clock = { now: 1_710_000_000_000 }
+      const network = makeNetwork([A, B])
+      const a = makeInstance(network, A, clock, [A, B])
+      const secret = '/private/fixture/secret-config'
+      const reason = scenario === 'private reason' ? secret : 'trust_gate_rejected'
+      let executionRunId: string | undefined
+      const b = makeInstance(network, B, clock, [A, B], {
+        onPump(sink) {
+          const event = sink.listEvents().find((item) => item.type === 'run.intent_recorded')
+          if (!event?.runId) throw new Error('missing execution')
+          executionRunId = event.runId
+          recordTerminalWithSink(sink, () => clock.now, {
+            runId: event.runId, step: 'failed', reason, detail: secret, delivery: 'not_sent'
+          })
+        }
+      })
+      const port = a.runtime.desktopPort
+      const { schedule } = await port.request({
+        op: 'schedule.create', clientRequestId: 'early-failure',
+        draft: {
+          name: 'early rejection', prompt: 'check workspace',
+          trigger: { kind: 'once', at: clock.now + 60_000 },
+          workspace: { kind: 'machine_paths', paths: { [A]: a.workspace, [B]: b.workspace } },
+          placement: { mode: 'prefer', machineIds: [B] },
+          models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+          notification: { policy: 'failure', channels: ['desktop'] }, overlap: 'skip', dependsOn: []
+        }
+      })
+      await a.runtime.sync()
+      const inbound = network.inbound(B)
+      let original: unknown
+      network.endpoints.get(B)!.handler = async (peer, message) => {
+        const reply = await inbound(peer, message)
+        if ((message as { op?: string }).op === 'runtime.launch.start') {
+          original = message
+          if (scenario === 'missing execution id') {
+            const frame = reply as { result: Record<string, unknown> }
+            return { ...frame, result: { ...frame.result, executionRunId: undefined } }
+          }
+        }
+        return reply
+      }
+      if (scenario === 'lost reply') network.dropNextReply('runtime.launch.start')
+      const request = { op: 'schedule.run', scheduleId: schedule.id, clientRequestId: 'run-once' } as const
+      const { run } = await port.request(request)
+      expect(executionRunId).toEqual(expect.any(String))
+      expect(b.sink.getRun(executionRunId!)?.lifecycle).toBe('failed')
+      const expected = {
+        id: run.id, runId: executionRunId, machineId: B, status: 'failed', startedAt: null,
+        endedAt: clock.now, error: scenario === 'private reason' ? 'execution_failed' : reason
+      }
+      if (scenario === 'lost reply' || scenario === 'missing execution id') {
+        expect(run.status).toBe('unknown')
+        clock.now += 6_000
+        await a.runtime.tick()
+      } else {
+        expect(run).toMatchObject(expected)
+      }
+      const page = await port.request({ op: 'schedule.history', scheduleId: schedule.id })
+      expect(page.runs).toMatchObject([expected])
+      expect((await port.request(request)).run).toEqual(page.runs[0])
+      const retry = await inbound(A, original)
+      expect(retry).toMatchObject({ ok: true, result: {
+        status: 'failed', executionRunId, sessionKey: page.runs[0].sessionKey, reason: expected.error, startedAt: null
+      } })
+      expect(JSON.stringify({ retry, page, notifications: a.notifications })).not.toContain(secret)
+      expect(a.sink.listEvents().filter((item) => item.type === 'run.intent_recorded')).toHaveLength(0)
+      expect(b.sink.listEvents().filter((item) => item.type === 'run.intent_recorded')).toHaveLength(1)
+    }
+  )
 
   it('keeps a schedule run active after an accepted stop until recheck observes the terminal execution', async () => {
     const clock: Clock = { now: 1_710_000_000_000 }
@@ -1839,6 +1917,156 @@ describe('fleet runtime composition', () => {
       ...payload,
       scheduleRevision: updated.schedule.revision
     }))).resolves.toMatchObject({ ok: false, error: { code: 'schedule_inactive' } })
+  })
+
+  it.each(['recheck', 'stop', 'missing receipt', 'foreign owner', 'wrong permission', 'wrong binding'])(
+    'recovers the original execution after a crash between acceptance and launch receipt persistence (%s)', async (scenario) => {
+      const clock: Clock = { now: 1_710_000_000_000 }
+      const network = makeNetwork([A, B, C])
+      const a = makeInstance(network, A, clock)
+      const b = makeInstance(network, B, clock)
+      const { schedule } = await a.runtime.desktopPort.request({
+        op: 'schedule.create', clientRequestId: 'receipt-restart',
+        draft: {
+          name: 'recover accepted run', prompt: 'check exactly once',
+          trigger: { kind: 'once', at: clock.now + 60_000 },
+          workspace: { kind: 'machine_paths', paths: { [B]: b.workspace } },
+          placement: { mode: 'fixed', machineIds: [B] },
+          models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+          notification: { policy: 'failure', channels: ['desktop'] }, overlap: 'skip', dependsOn: []
+        }
+      })
+      const scheduleId = schedule.id
+      await a.runtime.sync()
+      const inbound = network.inbound(B)
+      let launch: unknown
+      network.endpoints.get(B)!.handler = async (peer, message) => {
+        if ((message as { op?: string }).op === 'runtime.launch.start') {
+          launch = message
+          await b.runtime.sync()
+        }
+        return inbound(peer, message)
+      }
+      b.db.exec(`CREATE TEMP TRIGGER lose_execution_binding BEFORE UPDATE ON fleet_runtime_launch
+        ${scenario === 'stop' ? "WHEN NEW.status = 'started'" : ''}
+        BEGIN SELECT RAISE(ABORT, 'launch receipt unavailable'); END`)
+      network.dropNextReply('runtime.launch.start')
+      const request = { op: 'schedule.run', scheduleId, clientRequestId: 'single-launch' } as const
+      const { run } = await a.runtime.desktopPort.request(request)
+      expect(run.status).toBe('unknown')
+      expect(b.db.prepare('SELECT status, execution_run_id FROM fleet_runtime_launch WHERE run_id = ?').get(run.id))
+        .toEqual({ status: scenario === 'stop' ? 'unknown' : 'starting', execution_run_id: null })
+      b.db.exec('DROP TRIGGER lose_execution_binding')
+      const event = b.sink.listEvents().find((entry) => entry.type === 'run.intent_recorded')!
+      const executionRunId = event.runId!
+      const sessionKey = event.sessionKey!
+      const acceptedAt = b.sink.getReceipt(event.commandId!, event.actor)!.acceptedAt
+      expect(b.sink.getRun(executionRunId)?.lifecycle).toBe('recorded')
+      const payload = { runId: executionRunId, step: 'admitted_and_dispatched' as const, evidence: ['test:dispatch'] }
+      expect(b.sink.execute({
+        type: 'run.effect_result', commandId: `effect:recovery-dispatch:${executionRunId}`,
+        actor: `effect:p4-${executionRunId}`, scope: 'system', at: clock.now,
+        payload, payloadSha256: sha256Hex(canonicalJson(payload))
+      }).kind).toBe('accepted')
+      if (scenario === 'missing receipt') {
+        b.sink.handle.db.prepare('DELETE FROM orch_command WHERE command_id = ?').run(event.commandId)
+      } else if (scenario === 'foreign owner') {
+        b.sink.handle.db.prepare("UPDATE fleet_session_owner SET creator_actor = 'system' WHERE session_key = ?").run(sessionKey)
+      } else if (scenario === 'wrong permission') {
+        b.sink.handle.db.prepare("UPDATE orch_p_run SET permission_mode = 'full_access' WHERE run_id = ?").run(executionRunId)
+      } else if (scenario === 'wrong binding') {
+        b.db.prepare("UPDATE fleet_runtime_launch SET idempotency_id = 'another-request' WHERE run_id = ?").run(run.id)
+      }
+      await b.runtime.stop()
+      b.db.close()
+      b.sink.close()
+      clock.now += 6_000
+      const reopened = makeInstance(network, B, clock, [A, B, C], { reopen: b.root })
+      const peer = network.inbound(B)
+      const lookup = rpcEnvelope('read', 'runtime.launch.recheck', { version: 1, runId: run.id, scheduleId })
+      await expect(peer(C, lookup)).resolves.toMatchObject({ ok: false, error: { code: 'issuer_not_authorized' } })
+      if (scenario === 'stop' || scenario === 'recheck') {
+        if (scenario === 'stop') {
+          network.setOnline(A, false)
+          const { run: stopped } = await reopened.runtime.desktopPort.request({
+            op: 'schedule.stop', scheduleId, runId: run.id, clientRequestId: 'recover-stop'
+          })
+          expect(stopped).toMatchObject({ status: 'running', runId: executionRunId, sessionKey, stopReason: 'user' })
+          expect(reopened.sink.getRun(executionRunId)?.stopState).toBe('requested')
+          network.setOnline(A, true)
+        } else {
+          await a.runtime.tick()
+          const history = await a.runtime.desktopPort.request({ op: 'schedule.history', scheduleId })
+          expect(history.runs).toMatchObject([{ id: run.id, status: 'running', runId: executionRunId, sessionKey }])
+        }
+        expect(reopened.db.prepare('SELECT execution_run_id, session_key, started_at FROM fleet_runtime_launch WHERE run_id = ?')
+          .get(run.id)).toEqual({ execution_run_id: executionRunId, session_key: sessionKey, started_at: acceptedAt })
+        await expect(peer(A, launch)).resolves.toMatchObject({ ok: true, result: { status: 'started', executionRunId, sessionKey } })
+      } else {
+        await expect(peer(A, lookup)).resolves.toMatchObject({ ok: true, result: { status: 'unknown' } })
+        await expect(peer(A, rpcEnvelope('stop', 'runtime.launch.stop', { version: 1, runId: run.id, scheduleId })))
+          .resolves.toMatchObject({ ok: true, result: { status: 'unknown' } })
+        await a.runtime.tick()
+        expect((await a.runtime.desktopPort.request(request)).run).toMatchObject({ id: run.id, status: 'unknown', runId: null })
+        expect(reopened.sink.getRun(executionRunId)?.stopState).not.toBe('requested')
+      }
+      expect(reopened.sink.listEvents().filter((entry) => entry.type === 'run.intent_recorded')).toHaveLength(1)
+    }
+  )
+
+  it('recovers a local scheduled failure by its first receipt even when the session now has another active turn', async () => {
+    const clock = { now: 1_710_000_000_000 }
+    const network = makeNetwork([A])
+    const a = makeInstance(network, A, clock, [A], {
+      onPump(sink) {
+        const first = sink.listEvents().find((event) => event.type === 'run.intent_recorded')!
+        recordTerminalWithSink(sink, () => clock.now, {
+          runId: first.runId!, step: 'failed', reason: 'trust_gate_rejected', delivery: 'not_sent'
+        })
+      }
+    })
+    const { schedule } = await a.runtime.desktopPort.request({
+      op: 'schedule.create', clientRequestId: 'local-restart',
+      draft: {
+        name: 'local recovery', prompt: 'first turn',
+        trigger: { kind: 'once', at: clock.now + 10_000 },
+        workspace: { kind: 'machine_paths', paths: { [A]: a.workspace } },
+        placement: { mode: 'fixed', machineIds: [A] },
+        models: { preferred: { provider: 'claude', model: 'claude-sonnet-4' }, fallbacks: [] },
+        notification: { policy: 'never', channels: [] }, overlap: 'skip', dependsOn: []
+      }
+    })
+    a.db.exec(`CREATE TEMP TRIGGER lose_local_binding BEFORE UPDATE ON fleet_runtime_launch
+      BEGIN SELECT RAISE(ABORT, 'launch receipt unavailable'); END`)
+    clock.now += 10_000
+    await a.runtime.tick()
+    const scheduleId = schedule.id
+    const { runs } = await a.runtime.desktopPort.request({ op: 'schedule.history', scheduleId })
+    expect(runs).toMatchObject([{ status: 'unknown', trigger: 'scheduled', runId: null }])
+    const first = a.sink.listEvents().find((event) => event.type === 'run.intent_recorded')!
+    const payload = {
+      runId: 'later-turn', sessionKey: first.sessionKey!, provider: 'claude', profile: null, cwd: a.workspace,
+      claimMode: 'immediate' as const, permissionMode: 'default' as const
+    }
+    a.sink.authorizeActor(LOCAL_USER_ACTOR)
+    expect(a.sink.execute({
+      type: 'run.submit', commandId: 'later-turn-command', actor: LOCAL_USER_ACTOR, scope: 'local',
+      at: clock.now + 1, payload, payloadSha256: sha256Hex(canonicalJson(payload))
+    }).kind).toBe('accepted')
+    expect(a.sink.getSession(payload.sessionKey)?.activeRunId).toBe(payload.runId)
+    await a.runtime.stop()
+    a.sink.close()
+    a.db.close()
+    clock.now += 6_000
+    const reopened = makeInstance(network, A, clock, [A], { reopen: a.root })
+    await reopened.runtime.start()
+    const result = await reopened.runtime.desktopPort.request({ op: 'schedule.history', scheduleId })
+    expect(result.runs).toMatchObject([{
+      id: runs[0].id, status: 'failed', error: 'trust_gate_rejected', startedAt: null,
+      runId: first.runId, sessionKey: payload.sessionKey
+    }])
+    expect(reopened.sink.getSession(payload.sessionKey)?.activeRunId).toBe(payload.runId)
+    expect(reopened.sink.listEvents().filter((event) => event.type === 'run.intent_recorded')).toHaveLength(2)
   })
 
   it('never switches machines when the launch reply is lost and reconciles the same run on recheck', async () => {

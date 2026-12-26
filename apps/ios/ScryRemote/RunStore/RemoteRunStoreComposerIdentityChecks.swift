@@ -192,6 +192,63 @@ extension RemoteRunStore {
       !blocked.submitFollowUp(prompt: "only B", to: independent) && blocked.outbox.isEmpty &&
       blocked.composerIdentity(for: page) == session))
     checks += try await selfTestProviderRefresh(directory: directory, connections: connections)
+    checks += await selfTestCommandOwnership(directory: directory, connections: connections)
+    return checks
+  }
+
+  private static func selfTestCommandOwnership(directory: URL, connections: RemoteConnectionStore) async -> [(String, Bool)] {
+    let preview = RemoteRunStore(connections: connections, stateDirectory: directory.appendingPathComponent("preview"))
+    preview.mockMode = true
+    let root = "/Users/demo/Projects/scry"
+    let codex = G0Transport.RunProviderRef(id: "codex", label: "Codex", available: true)
+    let a = G0Transport.RunProviderRef(id: "pi", label: "Pi A", available: true, agentProfileId: "profile-a")
+    let b = G0Transport.RunProviderRef(id: "pi", label: "Pi B", available: true, agentProfileId: "profile-b")
+    preview.providers = .loaded([codex, a, b])
+    preview.chosen = .init(path: root + "/apps/ios", label: "ios")
+    preview.chooseProvider(codex)
+    preview.commands = .loaded([.init(name: "old-directory", description: "previous")])
+    preview.activeSessionIdentity = .opened(providerId: codex.id, cwd: root, externalSessionId: "codex-pinned-1")
+    preview.loadActiveContext()
+    var checks = [("commands.previewRebindsToChatWorkspace",
+      preview.chosen?.path == root && preview.slashCommands.contains { $0.name == "review" } &&
+      !preview.slashCommands.contains { $0.name == "old-directory" } && preview.makeClient() == nil)]
+    preview.loadCommands(providerId: codex.id, cwd: root, force: true)
+    checks.append(("commands.previewRefreshKeepsCatalog",
+      preview.slashCommands.first?.name == "review" && preview.commandsTask == nil))
+    preview.chooseProvider(b)
+    checks.append(("commands.previewCannotLeakIntoDifferentProfile",
+      preview.slashCommands.isEmpty && preview.commandsTask == nil))
+    preview.chooseProvider(codex)
+    preview.chooseProject(.init(path: "/Users/demo/Projects/rate-native", label: "rate-native"))
+    checks.append(("commands.previewCannotLeakIntoOtherWorkspace",
+      preview.slashCommands.isEmpty && preview.makeClient() == nil))
+    preview.chooseProject(.init(path: root, label: "scry"))
+    checks.append(("commands.previewReturnsToOwnedWorkspace",
+      preview.slashCommands.first?.name == "review" && preview.commandsTask == nil))
+
+    let store = RemoteRunStore(connections: connections, stateDirectory: directory.appendingPathComponent("command-profile"))
+    store.chosen = .init(path: root, label: "scry")
+    store.providers = .loaded([a, b])
+    store.providerControlsFixture = { _, _, profile in profile == a.agentProfileId ? a : b }
+    store.commandsFixture = { _, _, profile in
+      .init(commands: [.init(name: profile == a.agentProfileId ? "a-only" : "b-only", description: "fixture")])
+    }
+    store.chooseProvider(a)
+    await store.commandsTask?.value
+    await store.providerControlsTask?.value
+    let loadedA = store.slashCommands.map(\.name) == ["a-only"]
+    store.applyProviderCatalog([b])
+    checks.append(("commands.removedProfileDoesNotLeaveCommands",
+      loadedA && store.chosenProvider == nil && store.slashCommands.isEmpty))
+    store.chooseProvider(b)
+    await store.commandsTask?.value
+    await store.providerControlsTask?.value
+    checks.append(("commands.replacementProfileOwnsCatalog", store.slashCommands.map(\.name) == ["b-only"]))
+    store.applyProviderCatalog([a, b])
+    store.chooseProvider(a)
+    await store.providerControlsTask?.value
+    await store.commandsTask?.value
+    checks.append(("commands.returnToProfileKeepsCacheSeparate", store.slashCommands.map(\.name) == ["a-only"]))
     return checks
   }
 

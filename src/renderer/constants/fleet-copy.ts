@@ -361,6 +361,7 @@ export interface FleetCopy {
   }
   errors: {
     unavailable: string
+    modelPermission: string
     requestFailed: (reason: string) => string
     unknown: string
     registerRejection: (reason: FleetMachineRejectionReason) => string
@@ -745,6 +746,7 @@ const ZH: FleetCopy = {
   },
   errors: {
     unavailable: '当前版本不支持定时任务：需要更新 Scry 宿主。',
+    modelPermission: '这项计划的权限不支持所选模型。请更换首选模型或备用模型。',
     requestFailed: (reason) => `请求失败：${reason}`,
     unknown: '未知错误',
     registerRejection: (reason) => `机器拒绝：${reason}`
@@ -1129,6 +1131,7 @@ const EN: FleetCopy = {
   },
   errors: {
     unavailable: 'Schedules are not available in this version. Update the Scry host first.',
+    modelPermission: 'This schedule cannot run the selected models with its current permissions. Change the preferred or fallback model.',
     requestFailed: (reason) => `Request failed: ${reason}`,
     unknown: 'Unknown error',
     registerRejection: (reason) => `Machine rejected: ${reason}`

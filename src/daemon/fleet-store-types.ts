@@ -115,6 +115,8 @@ export interface FleetScheduleUpdateInput {
   scheduleId: string
   expectedRevision: number
   patch: SchedulePatch
+  /** Synchronous policy check for a new write, never part of the persisted request identity. */
+  validateModels?: (models: ScheduleDraft['models']) => void
   origin: FleetOrigin
   clientRequestId?: string
   nextRunAt?: number | null
@@ -172,6 +174,9 @@ export interface FleetOccurrence {
 
 export interface FleetRunCreateInput {
   id?: string
+  /** Revision authorized at request time, checked only before creating a new run. */
+  authorizedRevision?: number
+  validateModels?: (models: ScheduleDraft['models']) => void
   /** Local receipt scope only. Never exported in replicated run history. */
   callerDeviceId?: string
   scheduleId: string

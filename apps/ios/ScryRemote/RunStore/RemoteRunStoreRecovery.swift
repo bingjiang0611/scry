@@ -111,37 +111,43 @@ extension RemoteRunStore {
     catch { submitError = "无法清除恢复记录：\(Self.describe(error))" }
   }
 
-  // Remove active-run.json when it points at this unacknowledged intent (no
-  // bound run). A missing record is fine. Read failures fail closed without
-  // deleting: the file may belong to another focused run and only be
-  // temporarily unreadable. Corrupt JSON may be removed only for the focused
-  // entry (allowCorruptRemoval); background discards keep the file and refuse.
-  // Failure to delete reports false so callers can keep the outbox entry.
-  @discardableResult
-  func clearPendingRecoveryCheckpoint(intentId: String, allowCorruptRemoval: Bool) -> Bool {
-    if skipsStateIOUnderTestMode { return true }
-    guard let url = recoveryURL else { return true }
-    guard FileManager.default.fileExists(atPath: url.path) else { return true }
+  // Keep the checkpoint until the outbox write commits. A restart between the two
+  // writes recovers that same intent paused, never as a fresh send.
+  func persistUncertainDiscard(_ remaining: [PendingSubmission], removing pending: PendingSubmission,
+                               focused: Bool) -> Bool {
+    guard !skipsStateIOUnderTestMode, let url = recoveryURL else { return persistOutbox(remaining) }
     let data: Data
     do {
       data = try Data(contentsOf: url)
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+      return persistOutbox(remaining)
     } catch {
       return false
     }
-    let shouldRemove: Bool
-    do {
-      let checkpoint = try JSONDecoder().decode(RecoveryCheckpoint.self, from: data)
-      shouldRemove = checkpoint.intentId == intentId && checkpoint.runId == nil
-    } catch {
-      guard allowCorruptRemoval else { return false }
-      shouldRemove = true
+    let checkpoint = try? JSONDecoder().decode(RecoveryCheckpoint.self, from: data)
+    if let checkpoint {
+      guard checkpoint.intentId == pending.intentId, checkpoint.runId == nil else { return persistOutbox(remaining) }
+      guard checkpoint.version == 1, checkpoint.hostId == loadConnection()?.hostId else { return false }
     }
-    guard shouldRemove else { return true }
+    // Only the focused item can repair a corrupt checkpoint. Otherwise losing
+    // power after the outbox write would leave no usable copy of its input.
+    if checkpoint?.routing == nil {
+      guard focused else { return false }
+      guard FileManager.default.isDeletableFile(atPath: url.path) else {
+        submitError = "无法清除恢复记录：\(Self.describe(CocoaError(.fileWriteNoPermission)))"
+        return false
+      }
+      guard saveRecoveryCheckpoint(intentId: pending.intentId, routing: pending.routing,
+                                   identity: pending.identity, runId: nil) else { return false }
+    }
+    let attempted = attemptedDeliveryIntentIds
+    guard persistOutbox(remaining) else { return false }
     do {
       try Self.removeStateFile(at: url)
       return true
     } catch {
-      submitError = "无法清除恢复记录：\(Self.describe(error))"
+      attemptedDeliveryIntentIds = attempted
+      if persistOutbox(outbox) { submitError = "无法清除恢复记录：\(Self.describe(error))" }
       return false
     }
   }

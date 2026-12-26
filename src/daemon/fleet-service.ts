@@ -14,19 +14,24 @@ import {
   type ScheduleRunStatus,
   type ScheduleState
 } from '../shared/fleet'
+import type { ProviderId } from '../shared/provider'
+import { permissionEffect, supportedPermissionModes } from '../shared/permission-policy'
 import {
   isAgentPermissionMode,
   isPermissionModeWithin,
   type AgentPermissionMode
 } from '../shared/runtime-types'
-import type { FleetRunStopRequest } from './fleet-store-types'
+import type { FleetRunCreateInput, FleetRunStopRequest, FleetScheduleUpdateInput } from './fleet-store-types'
+import { fleetModelDenial, type FleetModelDenialCode } from './fleet-policy'
 
 export type FleetServiceErrorCode =
+  | FleetModelDenialCode
   | 'invalid_caller'
   | 'unsupported_op'
   | 'schedule_not_found'
   | 'run_not_found'
   | 'permission_ceiling_exceeded'
+  | 'model_permission_unsupported'
   | 'dependency_cycle'
   | 'unknown_dependency'
 
@@ -63,16 +68,7 @@ export interface FleetServiceStore {
     callerPermissionCeiling?: AgentPermissionMode
     nextRunAt?: number | null
   }): { schedule: Schedule; replayed: boolean }
-  updateSchedule(input: {
-    scheduleId: string
-    expectedRevision: number
-    patch: SchedulePatch
-    origin: FleetOrigin
-    clientRequestId?: string
-    scheduleNextRun?: boolean
-    callerPermissionCeiling?: AgentPermissionMode
-    nextRunAt?: number | null
-  }): { schedule: Schedule; replayed: boolean }
+  updateSchedule(input: FleetScheduleUpdateInput): { schedule: Schedule; replayed: boolean }
   deleteSchedule(input: {
     scheduleId: string
     expectedRevision: number
@@ -109,10 +105,8 @@ export interface FleetServiceClock {
   now(): number
 }
 
-export interface FleetServiceManualRunInput extends ScheduleRunInput {
-  origin: FleetOrigin
-  callerDeviceId?: string
-}
+export type FleetServiceManualRunInput = ScheduleRunInput &
+  Pick<FleetRunCreateInput, 'origin' | 'callerDeviceId' | 'authorizedRevision' | 'validateModels'>
 
 export type FleetServiceStopRunInput = FleetRunStopRequest
 
@@ -125,6 +119,7 @@ export interface FleetServiceScheduler {
 /** Trusted caller identity supplied out of band by the router; never read from a request. */
 export interface FleetServiceCaller {
   origin: FleetOrigin
+  callerProvider?: ProviderId
   permissionCeiling?: AgentPermissionMode
   deviceId?: string
 }
@@ -221,12 +216,33 @@ function assertWithinCeiling(caller: AgentPermissionMode, plan: AgentPermissionM
   }
 }
 
+function assertScheduleModels(caller: FleetServiceCaller, models: ScheduleDraft['models'], targetMode: AgentPermissionMode): void {
+  if (caller.origin.kind === 'agent') {
+    const denial = fleetModelDenial(caller.callerProvider, caller.permissionCeiling, models, targetMode)
+    if (denial) throw new FleetServiceError(denial.code, denial.message)
+    return
+  }
+  for (const { provider } of [models.preferred, ...models.fallbacks]) {
+    if (!supportedPermissionModes(provider).includes(targetMode)) {
+      throw new FleetServiceError('model_permission_unsupported', `${provider} 不支持这项计划的权限，请更换首选模型或备用模型。`)
+    }
+  }
+}
+
+function newWriteModelCheck(caller: FleetServiceCaller, targetMode: AgentPermissionMode) {
+  // An existing receipt still needs a valid caller. Only a new operation uses the current plan's models.
+  if (caller.origin.kind === 'agent' && !permissionEffect(caller.callerProvider, caller.permissionCeiling)) {
+    throw new FleetServiceError('cross_provider_permission_unsupported')
+  }
+  return (models: ScheduleDraft['models']) => assertScheduleModels(caller, models, targetMode)
+}
+
 export function createFleetService(deps: FleetServiceDeps): FleetService {
   const { store, clock, scheduler } = deps
 
-  function requireLiveRecord(scheduleId: string): FleetServiceScheduleRecord {
+  function requireRecord(scheduleId: string): FleetServiceScheduleRecord {
     const record = store.getScheduleRecord(scheduleId)
-    if (!record || record.deletedAt !== null) {
+    if (!record) {
       throw new FleetServiceError('schedule_not_found', `schedule ${scheduleId} was not found`)
     }
     return record
@@ -250,6 +266,7 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
     const ceiling = callerCeiling(caller)
     const draft = input.draft
     validateTrigger(draft.trigger)
+    assertScheduleModels(caller, draft.models, ceiling)
     // The store validates dependencies after its receipt replay and writes plan, nextRunAt, receipt and change log in one transaction.
     return store.createSchedule({
       draft,
@@ -263,8 +280,7 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
 
   async function updateSchedule(input: ScheduleUpdateInput, caller: FleetServiceCaller): Promise<Schedule> {
     const ceiling = callerCeiling(caller)
-    const record = store.getScheduleRecord(input.scheduleId)
-    if (!record) throw new FleetServiceError('schedule_not_found', `schedule ${input.scheduleId} was not found`)
+    const record = requireRecord(input.scheduleId)
     assertWithinCeiling(ceiling, record.permission.permissionCeiling)
     // Deleted or completed plans can still match an earlier update receipt; the store replays it before validating dependencies.
     if (record.deletedAt === null && record.schedule.state !== 'completed') {
@@ -274,6 +290,9 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
       scheduleId: input.scheduleId,
       expectedRevision: input.revision,
       patch: input.patch,
+      ...(caller.origin.kind === 'agent' || input.patch.models || input.patch.state === 'active'
+        ? { validateModels: newWriteModelCheck(caller, record.permission.permissionCeiling) }
+        : {}),
       origin: caller.origin,
       clientRequestId: input.clientRequestId,
       callerPermissionCeiling: ceiling,
@@ -301,11 +320,13 @@ export function createFleetService(deps: FleetServiceDeps): FleetService {
 
   async function runSchedule(input: ScheduleRunInput, caller: FleetServiceCaller): Promise<ScheduleRun> {
     const ceiling = callerCeiling(caller)
-    const record = requireLiveRecord(input.scheduleId)
+    const record = requireRecord(input.scheduleId)
     assertWithinCeiling(ceiling, record.permission.permissionCeiling)
     return scheduler.triggerManualRun({
       scheduleId: input.scheduleId,
       origin: caller.origin,
+      validateModels: newWriteModelCheck(caller, record.permission.permissionCeiling),
+      ...(caller.origin.kind === 'agent' ? { authorizedRevision: record.schedule.revision } : {}),
       ...(caller.deviceId === undefined ? {} : { callerDeviceId: caller.deviceId }),
       clientRequestId: input.clientRequestId
     })

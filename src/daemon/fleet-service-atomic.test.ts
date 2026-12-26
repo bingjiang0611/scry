@@ -194,6 +194,164 @@ describe('durable fleet stop requests', () => {
 })
 
 describe('fleet service atomic schedule persistence', () => {
+  const agent = {
+    origin: { kind: 'agent', sessionKey: 'source' },
+    permissionCeiling: 'default', callerProvider: 'opencode'
+  } as const
+
+  async function manualFixture() {
+    const t = openTemp()
+    const { schedule } = await t.service.request({
+      op: 'schedule.create', clientRequestId: 'create-replay',
+      draft: draft({
+        workspace: { kind: 'machine_paths', paths: { mac1: '/work' } },
+        models: { preferred: { provider: 'qoder', model: 'm1' }, fallbacks: [] }
+      })
+    }, caller)
+    const scheduleId = schedule.id
+    const manual = { op: 'schedule.run', scheduleId, clientRequestId: 'manual' } as const
+    const rename = {
+      op: 'schedule.update', scheduleId, revision: schedule.revision,
+      patch: { name: 'Renamed' }, clientRequestId: 'rename'
+    } as const
+    return { ...t, scheduleId, manual, rename }
+  }
+
+  it('replays the original manual run and its current outcome after the desktop changes the model', async () => {
+    const { native, service, h, open, scheduleId, manual } = await manualFixture()
+    const { run } = await service.request(manual, agent)
+    expect(run).toMatchObject({ status: 'running', model: { provider: 'qoder' } })
+    const { schedule } = await service.request({
+      op: 'schedule.update', scheduleId, revision: 1, patch: { models: draft().models }, clientRequestId: 'switch'
+    }, caller)
+    native.close()
+    const reopened = open()
+    await expect(reopened.service.request(manual, agent)).resolves.toEqual({ run })
+    const finished = reopened.store.updateRunStatus({ runId: run.id, status: 'succeeded', endedAt: now + 10 })
+    await expect(reopened.service.request(manual, agent)).resolves.toEqual({ run: finished.run })
+    await expect(reopened.service.request({ ...manual, clientRequestId: 'new' }, agent))
+      .rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    await expect(reopened.service.request(manual, { ...agent, origin: { kind: 'agent', sessionKey: 'other' } }))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' })
+    expect(reopened.store.listRuns({ scheduleId }).runs).toEqual([finished.run])
+    expect(reopened.store.getSchedule(scheduleId)).toEqual(schedule)
+    expect(receiptCount(reopened.native, manual.clientRequestId)).toBe(1)
+    expect(receiptCount(reopened.native, 'new')).toBe(0)
+    expect(h.startCalls).toHaveLength(1)
+  })
+
+  it('replays an update receipt without authorizing a fresh update against the new model', async () => {
+    const { native, service, open, scheduleId, rename } = await manualFixture()
+    const original = await service.request(rename, agent)
+    const { schedule } = await service.request({
+      op: 'schedule.update', scheduleId, revision: original.schedule.revision,
+      patch: { models: draft().models }, clientRequestId: 'switch'
+    }, caller)
+    native.close()
+    const reopened = open()
+    await expect(reopened.service.request(rename, agent)).resolves.toEqual(original)
+    await expect(reopened.service.request({ ...rename, patch: { name: 'Other' } }, agent))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' })
+    await expect(reopened.service.request({ ...rename, revision: schedule.revision, clientRequestId: 'new' }, agent))
+      .rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    expect(reopened.store.getSchedule(scheduleId)).toEqual(schedule)
+    expect(changeCount(reopened.native, scheduleId)).toBe(3)
+    expect(receiptCount(reopened.native, rename.clientRequestId)).toBe(1)
+    expect(receiptCount(reopened.native, 'new')).toBe(0)
+  })
+
+  it('reads existing manual receipts before checking a plan changed while the replay was queued', async () => {
+    const { service, h, scheduleId, manual, rename } = await manualFixture()
+    const original = await service.request(manual, agent)
+    const retry = service.request(manual, agent)
+    await service.request(rename, caller)
+    await expect(retry).resolves.toEqual(original)
+    expect(h.startCalls).toHaveLength(1)
+    expect((await service.scheduleHistory({ scheduleId })).runs).toEqual([original.run])
+  })
+
+  it('does not dispatch an accepted pending run on request replay', async () => {
+    const { service, store, manual, scheduleId, h } = await manualFixture()
+    const { run } = store.createRun({
+      scheduleId, trigger: 'manual', scheduleRevision: 1, scheduledFor: now,
+      origin: agent.origin, clientRequestId: manual.clientRequestId
+    })
+    await expect(service.request(manual, agent)).resolves.toEqual({ run })
+    expect(store.getRun(run.id)?.status).toBe('pending')
+    expect(h.startCalls).toHaveLength(0)
+  })
+
+  it('reads a prior manual run after deletion, refusing fresh runs and callers below the original ceiling', async () => {
+    const { h, native, service, store } = openTemp()
+    const privileged = { ...agent, permissionCeiling: 'full_access' as const }
+    const { schedule } = await service.request({
+      op: 'schedule.create', clientRequestId: 'create-full',
+      draft: draft({ workspace: { kind: 'machine_paths', paths: { mac1: '/work' } } })
+    }, privileged)
+    const scheduleId = schedule.id
+    const manual = { op: 'schedule.run', scheduleId, clientRequestId: 'manual-full' } as const
+    const original = await service.request(manual, privileged)
+    await service.request({
+      op: 'schedule.delete', scheduleId, revision: schedule.revision, clientRequestId: 'remove'
+    }, privileged)
+    await expect(service.request(manual, privileged)).resolves.toEqual(original)
+    await expect(service.request(manual, agent)).rejects.toMatchObject({ code: 'permission_ceiling_exceeded' })
+    await expect(service.request(manual, { origin: agent.origin, permissionCeiling: 'full_access' }))
+      .rejects.toMatchObject({ code: 'cross_provider_permission_unsupported' })
+    await expect(service.request({ ...manual, clientRequestId: 'fresh' }, privileged))
+      .rejects.toMatchObject({ code: 'schedule_not_found' })
+    expect(store.getSchedule(scheduleId)).toBeNull()
+    expect(store.listRuns({ scheduleId }).runs).toEqual([original.run])
+    expect(receiptCount(native, 'fresh')).toBe(0)
+    expect(h.startCalls).toHaveLength(1)
+  })
+
+  it('rejects a Pi plan the current host cannot authorize before saving it', async () => {
+    const { native, service, store } = openTemp()
+    const model = { provider: 'pi' as const, model: 'test-model' }
+    const models = { preferred: model, fallbacks: [] }
+    const request = { op: 'schedule.create' as const, clientRequestId: 'check-access', draft: draft({ models }) }
+    await expect(service.request(request, caller)).rejects.toMatchObject({ code: 'model_permission_unsupported' })
+    expect(receiptCount(native, request.clientRequestId)).toBe(0)
+    expect((await service.listSchedules()).schedules).toHaveLength(0)
+    const { schedule } = await service.request({ ...request, draft: draft() }, caller)
+    await expect(service.request({
+      op: 'schedule.update', scheduleId: schedule.id, revision: schedule.revision, clientRequestId: 'edit-models',
+      patch: { models: { preferred: schedule.models.preferred, fallbacks: [model] } }
+    }, caller)).rejects.toMatchObject({ code: 'model_permission_unsupported' })
+    expect(await service.getSchedule(schedule.id)).toEqual(schedule)
+    const legacy = store.createSchedule({ draft: draft({ models }), origin, permissionCeiling: 'default' }).schedule
+    const paused = await service.updateSchedule({
+      scheduleId: legacy.id, revision: legacy.revision, clientRequestId: 'pause-legacy', patch: { state: 'paused' }
+    }, caller)
+    expect(paused.state).toBe('paused')
+    await expect(service.updateSchedule({
+      scheduleId: legacy.id, revision: paused.revision, clientRequestId: 'resume-legacy', patch: { state: 'active' }
+    }, caller)).rejects.toMatchObject({ code: 'model_permission_unsupported' })
+    const phone = { origin: { kind: 'user', surface: 'iphone', machineId: 'mac-a' }, deviceId: 'paired', permissionCeiling: 'full_access' } as const
+    await expect(service.request({ ...request, clientRequestId: 'authorized' }, phone)).resolves.toMatchObject({ schedule: { models } })
+  })
+
+  it('does not launch a newer model plan while an MCP manual request waits for the scheduler', async () => {
+    const { h, service } = openTemp()
+    const request = { op: 'schedule.create' as const, clientRequestId: 'create-guard', draft: draft({
+      models: { preferred: { provider: 'opencode', model: 'm' }, fallbacks: [] }
+    }) }
+    const { schedule } = await service.request(request, caller)
+    const source = {
+      origin: { kind: 'agent' as const, sessionKey: 'source' },
+      permissionCeiling: 'default' as const, callerProvider: 'opencode' as const
+    }
+    const manual = service.request({ op: 'schedule.run', scheduleId: schedule.id, clientRequestId: 'queued' }, source)
+    await service.request({
+      op: 'schedule.update', scheduleId: schedule.id, revision: schedule.revision,
+      patch: { models: draft().models }, clientRequestId: 'different-model'
+    }, caller)
+    await expect(manual).rejects.toMatchObject({ code: 'revision_conflict' })
+    expect(h.startCalls).toHaveLength(0)
+    expect((await service.scheduleHistory({ scheduleId: schedule.id })).runs).toHaveLength(0)
+  })
+
   it('writes plan, nextRunAt, receipt and change log in one transaction', async () => {
     const { native, service } = openTemp()
     const createRequest = { op: 'schedule.create' as const, clientRequestId: 'create-atomic', draft: draft() }

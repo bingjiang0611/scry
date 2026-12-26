@@ -428,6 +428,9 @@ struct FleetProviderRefreshChecks {
       if !passed { failures += 1 }
     }
 
+    let unsupported = FleetFailure.classify(FleetTransportError.host(code: "model_permission_unsupported"))
+    check("schedule.unsupportedPermissionExplained",
+          unsupported.message.contains("请更换首选模型或备用模型") && !unsupported.allowsRetry && !unsupported.isIndeterminateForWrite)
     let transport = ProviderTransport()
     let store = FleetStore()
     store.activate(scopeID: "scope-a", client: transport)

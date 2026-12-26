@@ -58,6 +58,7 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
   const cachedDisplayRef = useRef(false)
   const cachedHistoryRef = useRef<{ sessionId: string; page: OlderSessionPage | null | undefined } | null>(null)
   const resyncGeneration = useRef(0)
+  const traceResyncGeneration = useRef(0)
   const focusLifecycleDeltasRef = useRef<{ runId: string; deltas: RunLifecycleDelta[] } | null>(null)
   const focusTraceDeltasRef = useRef<{ runId: string; events: TraceEvent[] } | null>(null)
   const focusQuestionDeltasRef = useRef<{ runId: string; deltas: PendingQuestionDelta[] } | null>(null)
@@ -339,12 +340,14 @@ export function useAgentSession(callbacks: AgentSessionCallbacks = {}) {
         ? window.scry.onTraceHealth((state) => {
             setTraceHealth(traceLiveHealthOf(state))
             if (!state.resyncRequired || cachedDisplayRef.current || focusedRunIdRef.current === null) return
-            const generation = resyncGeneration.current
+            const generation = ++traceResyncGeneration.current
+            const focusGeneration = resyncGeneration.current
             void resynchronizeLiveTrace(
               rendererTraceResyncBridge(),
               (run) => setTurns((prev) => mergeRecoveredRun(prev, run)),
-              (runId) => generation !== resyncGeneration.current || clearedRuns.current.has(runId) ||
-                focusedRunIdRef.current !== runId
+              (runId) => generation !== traceResyncGeneration.current ||
+                focusGeneration !== resyncGeneration.current ||
+                clearedRuns.current.has(runId) || focusedRunIdRef.current !== runId
             )
           })
         : () => {}

@@ -107,7 +107,9 @@ extension RemoteRunStore {
         // The Provider's own session id for THIS run. Captured so a chained
         // follow-up resumes the latest session (continuous memory), not a stale id.
         if marker["event"] == "session", let ext = marker["externalSessionId"], !ext.isEmpty {
+          let previous = composerIdentity(for: identity) ?? identity
           liveExternalSessionId = ext
+          if previous.externalSessionId != ext { onSessionAssigned?(previous, ext) }
           if modelSelectionSession == identity {
             modelSelectionSession = .opened(providerId: identity.providerId, agentProfileId: identity.agentProfileId,
               cwd: identity.cwd, externalSessionId: ext, scope: targetScope)

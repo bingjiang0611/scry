@@ -988,7 +988,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       if (outcome.status === 'succeeded' || outcome.status === 'failed' || outcome.status === 'stopped') {
         return applyRunOutcome(run.id, {
           status: outcome.status,
-          startedAt: outcome.startedAt ?? now(),
+          startedAt: outcome.startedAt ?? null,
           endedAt: outcome.endedAt ?? now(),
           sessionKey: outcome.sessionKey ?? null,
           executionRunId: outcome.executionRunId ?? null,
@@ -1036,7 +1036,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       options.confirmedExecutionRunId,
       current.runId
     )
-    const startedAt = outcome.startedAt ?? current.startedAt ?? null
+    const startedAt = outcome.startedAt === undefined ? current.startedAt : outcome.startedAt
     if (outcome.status === 'started' || outcome.status === 'running') {
       const changed =
         current.status !== 'running' ||
@@ -1068,7 +1068,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
         ...(outcome.status === 'stopped' && options.stopReason !== undefined
           ? { stopReason: options.stopReason }
           : {}),
-        error: outcome.status === 'failed' ? (outcome.reason ?? current.error ?? 'execution_failed') : null
+        error: outcome.status === 'failed' ? (outcome.reason ?? 'execution_failed') : null
       })
     }
     const reason =
@@ -1506,7 +1506,7 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
   }
 
   async function triggerManualRunInternal(input: FleetServiceManualRunInput): Promise<ScheduleRun> {
-    const schedule = store.getSchedule(input.scheduleId)
+    const schedule = lookupSchedule(input.scheduleId)?.schedule
     if (!schedule) throw new Error(`schedule_not_found:${input.scheduleId}`)
     const created = store.createRun({
       ...input,
@@ -1514,6 +1514,11 @@ export function createFleetSchedulerCore(deps: FleetSchedulerDeps): FleetSchedul
       trigger: 'manual',
       scheduledFor: now()
     })
+    if (created.replayed) {
+      const current = store.getRun(created.run.id)
+      if (!current) throw new FleetRouterError('run_not_found', 'The original manual run is no longer available')
+      return current
+    }
     if (created.run.status === 'pending') {
       return (await dispatchPendingRun(created.run.id)) ?? created.run
     }

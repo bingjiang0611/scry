@@ -16,6 +16,7 @@ import {
   type Schedule
 } from '../shared/fleet'
 import { SESSION_MESSAGING_LIMITS } from '../shared/session-messaging-limits'
+import { requestHash } from './fleet-store-receipts'
 import {
   authorizeFleetRequest,
   createForwardedAuthority,
@@ -24,6 +25,7 @@ import {
   fleetNotificationVisible,
   fleetRemoteSessionRowVisible,
   fleetScheduleRowVisible,
+  fleetSessionPermissionDenial,
   fleetSessionRowVisible,
   validateFleetRemoteSessionListPage,
   forwardedCallerFromAuthority,
@@ -359,12 +361,6 @@ function mutationOfRequest(request: FleetRequest): RequestMutation {
   }
 }
 
-function callerScopeKey(authority: FleetCallerAuthority): string {
-  if (authority.surface === 'mcp') return `mcp:${authority.agent?.sessionKey ?? ''}:${authority.agent?.runId ?? ''}`
-  if (authority.surface === 'iphone') return `iphone:${authority.deviceId ?? ''}`
-  return 'desktop'
-}
-
 function pairedMachineIds(deps: FleetRouterDeps): Set<string> {
   const ids = new Set<string>([deps.transport.localId])
   for (const peer of deps.transport.peers()) ids.add(peer.id)
@@ -385,14 +381,19 @@ function remotePeer(deps: FleetRouterDeps, peerId: string): FleetTransportPeer {
   return peer
 }
 
-function proxyClaimFor(authority: FleetCallerAuthority): FleetForwardedCaller {
+function proxyClaimFor(authority: FleetCallerAuthority, op: FleetRequest['op']): FleetForwardedCaller {
   if (authority.agent) {
     const maxHop = authority.maxHop ?? SESSION_MESSAGING_LIMITS.maxHop
     if (authority.agent.hop + 1 > maxHop) {
       throw new FleetRouterError('hop_limit_exceeded', 'forwarding this caller would exceed the hop limit')
     }
   }
-  return forwardedCallerFromAuthority(authority)
+  const claim = forwardedCallerFromAuthority(authority)
+  claim.origin = { ...authority.origin }
+  if (authority.surface === 'mcp' && (op === 'session.create' || op === 'session.send')) {
+    claim.callerProvider = authority.callerProvider
+  }
+  return claim
 }
 
 async function resolveLookups(
@@ -799,20 +800,65 @@ const SCHEDULE_PEER_FORBIDDEN = new Set(['schedule.create', 'schedule.update', '
 
 export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
   const localId = deps.transport.localId
-  const inflight = new Map<string, Promise<unknown>>()
+  const inflight = new Map<string, { fingerprint: string; result: Promise<unknown> }>()
+
+  async function shareInflight(
+    machineId: string,
+    request: FleetPeerCallRequest,
+    run: () => Promise<unknown>
+  ): Promise<unknown> {
+    const { authority, idempotencyKey } = request
+    if (idempotencyKey === undefined) return run()
+    const key = requestHash({
+      machineId, op: request.op, idempotencyKey,
+      surface: authority?.surface,
+      deviceId: authority?.deviceId,
+      sessionKey: authority?.agent?.sessionKey,
+      runId: authority?.agent?.runId,
+      schedule: authority?.origin.kind === 'schedule' ? authority.origin : undefined
+    })
+    const fingerprint = requestHash({
+      payload: request.payload ?? null,
+      authority: authority && { ...authority, caps: [...authority.caps].sort() },
+      unknownOnFailure: request.unknownOnFailure === true
+    })
+    const existing = inflight.get(key)
+    if (existing) {
+      if (existing.fingerprint !== fingerprint) {
+        throw new FleetRouterError('idempotency_conflict', 'The in-flight request has different arguments or authorization')
+      }
+      return existing.result
+    }
+    // Install the reservation before a transport or local executor can re-enter the router.
+    const result = Promise.resolve().then(run)
+    inflight.set(key, { fingerprint, result })
+    try {
+      return await result
+    } finally {
+      inflight.delete(key)
+    }
+  }
 
   async function sendEnvelope(
     peerId: string,
-    envelope: FleetRpcEnvelope,
-    options: { unknownOnFailure: boolean; inflightKey?: string }
+    request: FleetPeerCallRequest,
+    proxy?: FleetForwardedCaller
   ): Promise<unknown> {
     remotePeer(deps, peerId)
-    const run = async (): Promise<unknown> => {
+    return shareInflight(peerId, request, async () => {
+      const envelope: FleetRpcEnvelope = {
+        kind: ENVELOPE_KIND,
+        version: ENVELOPE_VERSION,
+        id: randomUUID(),
+        op: request.op,
+        payload: request.payload ?? null,
+        ...(proxy !== undefined ? { proxy } : {})
+      }
       let raw: unknown
       try {
         raw = await deps.transport.call(peerId, envelope)
       } catch (error) {
-        if (options.unknownOnFailure) {
+        if (request.unknownOnFailure) {
           throw new FleetRouterError('outcome_unknown', 'fleet peer call failed after dispatch; outcome is unknown', {
             outcomeUnknown: true
           })
@@ -824,7 +870,7 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
       try {
         reply = parseReply(raw, envelope.id)
       } catch (error) {
-        if (options.unknownOnFailure) {
+        if (request.unknownOnFailure) {
           throw new FleetRouterError('outcome_unknown', 'fleet peer reply was unreadable; outcome is unknown', {
             outcomeUnknown: true
           })
@@ -837,18 +883,7 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
         })
       }
       return reply.result
-    }
-    const key = options.inflightKey
-    if (key === undefined) return run()
-    const existing = inflight.get(key)
-    if (existing) return existing
-    const promise = run()
-    inflight.set(key, promise)
-    const cleanup = (): void => {
-      if (inflight.get(key) === promise) inflight.delete(key)
-    }
-    void promise.then(cleanup, cleanup)
-    return promise
+    })
   }
 
   function localContext(authority: FleetCallerAuthority): FleetCallContext {
@@ -860,25 +895,18 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
     request: FleetRequest
   ): Promise<unknown> {
     const peerId = await sessionPeer(deps, request)
-    if (peerId === null) {
-      return await deps.executor.handle(request, localContext(authority))
-    }
     const mutation = mutationOfRequest(request)
-    const envelope: FleetRpcEnvelope = {
-      kind: ENVELOPE_KIND,
-      version: ENVELOPE_VERSION,
-      id: randomUUID(),
+    const call: FleetPeerCallRequest = {
       op: request.op,
       payload: request,
-      proxy: proxyClaimFor(authority)
-    }
-    const inflightKey = mutation.idempotencyKey === undefined
-      ? undefined
-      : `${peerId}|${request.op}|${callerScopeKey(authority)}|${mutation.idempotencyKey}`
-    return await sendEnvelope(peerId, envelope, {
+      authority,
       unknownOnFailure: mutation.mutating,
-      ...(inflightKey !== undefined ? { inflightKey } : {})
-    })
+      idempotencyKey: mutation.idempotencyKey
+    }
+    if (peerId === null) {
+      return shareInflight(localId, call, () => deps.executor.handle(request, localContext(authority)))
+    }
+    return sendEnvelope(peerId, call, proxyClaimFor(authority, request.op))
   }
 
   async function checkNotificationRead(
@@ -952,7 +980,10 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
           throw new FleetRouterError('invalid_request', (error as Error).message)
         }
         try {
-          return (await dispatchLocal(authority, request)) as FleetResult<R>
+          const caller = request.op === 'session.create' || request.op === 'session.send'
+            ? structuredClone(authority)
+            : authority
+          return (await dispatchLocal(caller, request)) as FleetResult<R>
         } catch (error) {
           throw toFleetError(error)
         }
@@ -969,6 +1000,7 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
       if (request.authority !== undefined) {
         throw new FleetRouterError('invalid_request', 'internal fleet RPC does not carry caller authority')
       }
+      if (request.idempotencyKey !== undefined) request = structuredClone(request)
     } else if (isProxyOp(request.op)) {
       if (!request.authority || !validFleetAuthority(request.authority)) {
         throw new FleetRouterError('invalid_authority', 'proxied fleet RPC requires a valid caller authority')
@@ -980,26 +1012,18 @@ export function createFleetRouter(deps: FleetRouterDeps): FleetRouter {
         throw new FleetRouterError('invalid_request', (error as Error).message)
       }
       if (parsed.op !== request.op) throw new FleetRouterError('invalid_request', 'op does not match the proxied request')
-      proxy = proxyClaimFor(request.authority)
+      const denial = fleetSessionPermissionDenial(request.authority, parsed)
+      if (denial) throw new FleetRouterError(denial.code, denial.message)
+      proxy = proxyClaimFor(request.authority, parsed.op)
+      request = {
+        ...request,
+        payload: parsed,
+        idempotencyKey: mutationOfRequest(parsed).idempotencyKey ?? request.idempotencyKey
+      }
     } else {
       throw new FleetRouterError('unknown_op', `unknown fleet op: ${request.op}`)
     }
-    const envelope: FleetRpcEnvelope = {
-      kind: ENVELOPE_KIND,
-      version: ENVELOPE_VERSION,
-      id: randomUUID(),
-      op: request.op,
-      payload: request.payload ?? null,
-      ...(proxy !== undefined ? { proxy } : {})
-    }
-    const callerScope = request.authority === undefined ? '' : callerScopeKey(request.authority)
-    const inflightKey = request.idempotencyKey === undefined
-      ? undefined
-      : `${peerId}|${request.op}|${callerScope}|${request.idempotencyKey}`
-    return await sendEnvelope(peerId, envelope, {
-      unknownOnFailure: request.unknownOnFailure === true,
-      ...(inflightKey === undefined ? {} : { inflightKey })
-    })
+    return sendEnvelope(peerId, request, proxy)
   }
 
   async function dispatchInbound(peer: FleetPeerIdentity, envelope: FleetRpcEnvelope): Promise<unknown> {

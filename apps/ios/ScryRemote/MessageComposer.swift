@@ -7,8 +7,11 @@ import UIKit
 #endif
 
 struct MessageComposer: View {
-  @Binding var text: String
-  @Binding var attachments: [DraftAttachment]
+  @Binding var draft: AppModel.ComposerDraft
+  var attachments: [DraftAttachment] {
+    get { draft.attachments }
+    nonmutating set { draft.attachments = newValue }
+  }
   let placeholder: String
   var disabled = false
   var sendDisabled = false
@@ -64,8 +67,8 @@ struct MessageComposer: View {
   let maxEachBytes = DraftAttachment.maxEachBytes
 
   private var slashToken: String? {
-    guard text.hasPrefix("/") else { return nil }
-    let value = String(text.dropFirst())
+    guard draft.text.hasPrefix("/") else { return nil }
+    let value = String(draft.text.dropFirst())
     guard !value.contains(where: { $0.isWhitespace }) else { return nil }
     return value.lowercased()
   }
@@ -106,11 +109,11 @@ struct MessageComposer: View {
             HStack(spacing: 7) { ForEach(attachments) { attachmentChip($0) } }
           }.padding(.top, 8)
         }
-        TextField(placeholder, text: $text, axis: .vertical)
+        TextField(placeholder, text: $draft.text, axis: .vertical)
           .font(Typography.reply).lineLimit(1...6).disabled(disabled)
           .focused($inputFocused)
           .accessibilityIdentifier("message-input")
-          .conversationElement(transitionSource ? .submittedText : nil, captures: !text.isEmpty)
+          .conversationElement(transitionSource ? .submittedText : nil, captures: !draft.text.isEmpty)
           .padding(.horizontal, 4).padding(.top, 12).padding(.bottom, 6)
         if dynamicTypeSize.isAccessibilitySize {
           HStack(spacing: 2) {
@@ -146,7 +149,11 @@ struct MessageComposer: View {
           HStack { Spacer(minLength: 0); permissionRecoveryControl }
         }
         if let modelSelectionIssue, onRestoreContext == nil { Text(modelSelectionIssue).font(Typography.meta).foregroundStyle(Palette.bad) }
-        if let attachmentError { Text(attachmentError).font(Typography.meta).foregroundStyle(Palette.bad) }
+        if draft.isReadingPhotos {
+          Text(ConnectionCopy.readingPhotos).font(Typography.meta).foregroundStyle(Palette.dim)
+        } else if let issue = draft.photoReadIssue ?? attachmentError {
+          Text(issue).font(Typography.meta).foregroundStyle(Palette.bad)
+        }
       }.padding(.horizontal, 10).padding(.bottom, 6)
     }
     .conversationArrival()
@@ -169,7 +176,11 @@ struct MessageComposer: View {
     }
     .onChange(of: photoItems) { _, items in
       guard !items.isEmpty else { return }
-      Task { await importPhotos(items); photoItems = [] }
+      photoItems = []
+      attachmentError = nil
+      DraftPhotoRead.start(into: $draft, count: items.count,
+                           read: { try await items[$0].loadTransferable(type: Data.self) },
+                           encode: { DraftAttachment.compactJPEG($0, maxBytes: $1) })
     }
     .onAppear { if focusTicket != nil { inputFocused = true } }
     .onChange(of: focusTicket) { _, ticket in if ticket != nil { inputFocused = true } }
@@ -204,7 +215,7 @@ struct MessageComposer: View {
       if !slashMatches.isEmpty {
         ForEach(slashMatches) { command in
           Button {
-            text = "/\(command.name) "
+            draft.text = "/\(command.name) "
           } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
               Text("/\(command.name)")
@@ -227,7 +238,7 @@ struct MessageComposer: View {
           if command.id != slashMatches.last?.id { Rectangle().fill(Palette.border3.opacity(0.7)).frame(height: 0.5) }
         }
       } else if !slashCommandsLoading {
-        EmptyState(title: slashCommandsReason ?? (slashCommands.isEmpty ? ConnectionCopy.noProviderCommands : ConnectionCopy.noMatchingCommands(text)),
+        EmptyState(title: slashCommandsReason ?? (slashCommands.isEmpty ? ConnectionCopy.noProviderCommands : ConnectionCopy.noMatchingCommands(draft.text)),
                    symbol: nil, size: .menu, announce: !slashCommands.isEmpty && slashCommandsReason == nil)
           .padding(.horizontal, 11).padding(.bottom, 10)
       }
@@ -240,6 +251,7 @@ struct MessageComposer: View {
     Menu {
       Section(ConnectionCopy.attachmentMenu) {
         Button { showPhotos = true } label: { Label(ConnectionCopy.photoLibrary, systemImage: Symbol.photo) }
+          .disabled(draft.isReadingPhotos)
         Button { showFiles = true } label: { Label(ConnectionCopy.textOrCodeFile, systemImage: Symbol.file) }
       }
     } label: {
@@ -334,9 +346,32 @@ struct MessageComposer: View {
     }
   }
 
-  private var sendControl: some View {
+  @ViewBuilder private var sendControl: some View {
+    if !draft.isReadingPhotos {
+      sendButton
+    } else {
+      Button {
+        for read in draft.photoReads.values { read.cancel() }
+      } label: {
+        HStack(spacing: 5) {
+          ProgressView().controlSize(.small)
+          Text(ConnectionCopy.cancel).font(Typography.meta.weight(.semibold))
+        }
+        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(ConnectionCopy.cancelReadingPhotos)
+      .accessibilityValue(ConnectionCopy.readingPhotos)
+      .accessibilityIdentifier("reading-photos")
+    }
+  }
+
+  private var sendButton: some View {
     // Stop lives in the session status strip, so send never changes meaning.
-    Button(action: onSend) {
+    Button {
+      guard photoItems.isEmpty, !draft.isReadingPhotos else { return }
+      onSend()
+    } label: {
       Image(systemName: Symbol.send).font(Typography.rowTitle.weight(.semibold))
         .foregroundStyle(disabled || sendDisabled ? Palette.dim2 : Palette.main)
         .frame(width: 34, height: 34)

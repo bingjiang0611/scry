@@ -26,7 +26,7 @@ struct SessionTranscriptView: View {
   private var contextIssue: String? { run.composerBlockReason(for: sessionIdentity) }
 
   var session: OpenedSession? { model.openedSession }
-  var hasLiveTurn: Bool { run.prompt != nil }
+  var hasLiveTurn: Bool { sessionIdentity != nil && run.activeSessionIdentity == sessionIdentity && run.prompt != nil }
   var sessionIdentity: RemoteRunStore.SessionIdentity? {
     guard let s = session else { return nil }
     return s.identity
@@ -84,11 +84,10 @@ struct SessionTranscriptView: View {
         if let piBackground = run.piBackground, run.activeSessionIdentity == sessionIdentity {
           PiBackgroundSummary(background: piBackground)
         }
-        historyBody(split: splitPlans)
-        if hasLiveTurn && !run.liveTurnInHistory {
-          ForEach(ConversationTurn.focused(run).withSplitPlans(splitPlans["focused"] ?? [:]).rows(id: "focused")) { $0 }
-        }
-        if let live = detachedLive { detachedTurn(live) }
+        historyHeader
+        ForEach(displayTurns.flatMap { id, turn in
+          turn.withSplitPlans(splitPlans[id] ?? [:]).rows(id: id)
+        }) { $0 }
         if let pending = backgroundSend {
           TurnUserBubble(text: pending.routing.prompt,
                          attachments: pending.routing.attachments.map(RemoteRunStore.SentAttachment.init),
@@ -97,7 +96,9 @@ struct SessionTranscriptView: View {
       }
       .id(sessionIdentity)
       .conversationArrival()
-      .task(id: splitRevision) { await refreshSplitBlocks() }
+      .task(id: splitRevision) {
+        await ConversationTurn.refreshSplitBlocks(for: displayTurns) { splitPlans = $0 }
+      }
       statusStrip
       if !readOnly, let pending = run.pendingSubmission, run.hasUncertainSubmission,
          run.activeSessionIdentity == sessionIdentity {
@@ -108,7 +109,10 @@ struct SessionTranscriptView: View {
         UnknownSendRecoveryBar(store: run, intentId: pending.intentId, showReconcile: otherLive != nil || run.hasUnresolvedRun)
           .padding(.horizontal, 12).padding(.top, 6)
       }
-      if !readOnly { footer }
+      if !readOnly {
+        ConversationDraftChoices(page: sessionIdentity, store: run)
+        footer
+      }
     }
     .background(Palette.main)
     .environment(\.conversationProvider, providerName)
@@ -307,24 +311,16 @@ struct SessionTranscriptView: View {
     return cwd.split(separator: "/").last.map(String.init) ?? cwd
   }
 
-  private func detachedTurn(_ live: G0Transport.LiveRun) -> some View {
-    let turn = ConversationTurn(prompt: live.prompt.isEmpty ? nil : live.prompt, runId: live.runId,
-      running: live.state == "running", usagePending: true,
-      entries: ConversationEntry.group(run.detachedOutput, kind: \.kind, text: \.text),
-      notice: ConversationCopy.liveCache)
-    return ForEach(turn.withSplitPlans(splitPlans[live.runId] ?? [:]).rows(id: live.runId)) { $0 }
-  }
-
   private var footer: some View {
     VStack(alignment: .leading, spacing: 5) {
       if run.queuedSendNoticeIdentity == sessionIdentity, let queued = run.queuedSendNotice {
         Text(queued).font(.footnote).foregroundStyle(Palette.dim)
       }
-      MessageComposer(text: composer.text, attachments: composer.attachments,
+      MessageComposer(draft: composer,
                       placeholder: !run.hasConnection ? ConversationCopy.connectedInput : runBusy ? ConversationCopy.busyInput : ConversationCopy.followUpInput,
                       disabled: !run.hasConnection,
                       sendDisabled: (runBusy && !queueable) || contextIssue != nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      sendBlockReason: runBusy && !queueable ? nil : contextIssue,
+                      sendBlockReason: !run.hasConnection || (runBusy && !queueable) ? nil : contextIssue,
                       onRestoreContext: contextChanged ? reloadProviders : nil,
                       contextLocked: true,
                       modelOptions: run.modelOptions, selectedModelId: run.chosenModelId,

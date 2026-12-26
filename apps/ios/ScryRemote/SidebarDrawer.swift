@@ -21,6 +21,9 @@ struct SidebarDrawer: View {
   @State private var refreshDetails: CatalogRefreshDetailsSnapshot?
   @State private var manualRefreshing = false
   @State private var refreshToastID = 0
+  #if DEBUG
+  @State private var refreshCommit: CheckedContinuation<Void, Never>?
+  #endif
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var failure: RemoteRunStore.CatalogRefreshFailure? {
@@ -32,10 +35,19 @@ struct SidebarDrawer: View {
     mainColumn
     .background(Palette.sidebar)
     .overlay(alignment: .top) {
+      #if DEBUG
+      if let refreshCommit {
+        Button("完成测试目录写入") {
+          self.refreshCommit = nil
+          refreshCommit.resume()
+        }.accessibilityIdentifier("complete-test-refresh")
+      }
+      #endif
       if refreshToastVisible && failure == nil {
         Text(ConnectionCopy.refreshSuccess).font(Typography.meta.weight(.semibold))
           .foregroundStyle(Palette.main).padding(.horizontal, 16).frame(minHeight: 36)
           .background(Palette.fg, in: Capsule()).padding(.top, 64).transition(Motion.fade)
+          .accessibilityIdentifier("home-refresh-success")
       }
     }
     .overlay(alignment: .bottom) {
@@ -63,7 +75,13 @@ struct SidebarDrawer: View {
         await fleet.refreshUnreadCount()
       }
     }
-    .onDisappear { refreshToastVisible = false }
+    .onDisappear {
+      refreshToastVisible = false
+      #if DEBUG
+      refreshCommit?.resume()
+      refreshCommit = nil
+      #endif
+    }
     .sheet(item: $refreshDetails) { details in
       CatalogRefreshDetails(failure: details.failure, lastFullRefresh: details.lastFullRefresh,
                             address: details.address, paired: details.paired, issues: details.issues)
@@ -142,6 +160,8 @@ struct SidebarDrawer: View {
         }
       }
       .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+      .scrollBounceBehavior(.always, axes: .vertical)
+      .accessibilityIdentifier("sidebar-session-list")
       .refreshable { await showManualRefresh() }
       // Observe the scroll surface itself; a child DragGesture steals its pan.
       .simultaneousGesture(DragGesture(minimumDistance: 0).updating($touchingSessions) { _, value, _ in value = true })
@@ -226,6 +246,8 @@ struct SidebarDrawer: View {
       TextField(ConnectionCopy.searchSessions, text: $model.query).font(Typography.rowTitle)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .accessibilityIdentifier("home-search")
+        .accessibilityHidden(!isPresented)
+        .id(isPresented)
       if !model.query.isEmpty {
         Button { model.query = "" } label: {
           Image(systemName: "xmark.circle.fill").font(Typography.reply).foregroundStyle(Palette.dim2)
@@ -266,6 +288,7 @@ struct SidebarDrawer: View {
       Spacer(minLength: 4)
       MoreMenu {
         Button { model.route = .pair } label: { Label(ConnectionCopy.connectMac, systemImage: Symbol.link) }
+          .accessibilityIdentifier("drawer-connect-mac")
         Button { model.route = .settings } label: { Label(ConnectionCopy.settings, systemImage: Symbol.gear) }
       }
       Button { onCollapse() } label: {
@@ -361,6 +384,18 @@ struct SidebarDrawer: View {
     guard !manualRefreshing else { return }
     manualRefreshing = true; refreshToastVisible = false
     defer { manualRefreshing = false }
+    #if DEBUG
+    // Let the UI test release the simulated host write after the pull gesture
+    // settles. The normal cache commit and coordinator decide success.
+    let pauseCommit = ProcessInfo.processInfo.arguments.contains("-uiPauseManualRefresh") && run.prepareRefreshDetailsFixture()
+    if pauseCommit {
+      let pendingCommit = $refreshCommit
+      run.catalogFixture?.beforePersist = { @MainActor in
+        await withCheckedContinuation { pendingCommit.wrappedValue = $0 }
+      }
+    }
+    defer { if pauseCommit { run.catalogFixture = nil } }
+    #endif
     // SwiftUI can cancel its refreshable task as the refreshed view is rebuilt.
     // The coordinator's committed result, not that UI task, proves refresh success.
     guard await targets.refreshHome() else { return }

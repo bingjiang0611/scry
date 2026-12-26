@@ -209,6 +209,7 @@ extension RemoteRunStore {
     checks += try await selfTestReplacementAfterRecovery(directory: directory.appendingPathComponent("selection"),
                                                          connections: connections)
     checks += try await selfTestComposerIdentity(directory: directory.appendingPathComponent("identity"), connections: connections)
+    checks += try await selfTestLiveDrafts(directory: directory.appendingPathComponent("live-drafts"), connections: connections)
     return checks
   }
 

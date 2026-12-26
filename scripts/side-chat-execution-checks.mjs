@@ -42,6 +42,7 @@ export async function exerciseSideChatExecution({ cdp, evaluate, check, ipcCount
   check(parentConversationId != null, `the managed parent row has no conversation id: ${json(parentRowsForPrompt)}`)
   check(source?.kind === 'conversation' && source.conversationId === parentConversationId,
     `the child must freeze the managed parent conversation: ${json({ source, parentConversationId })}`)
+  await wait(`document.querySelector('${CHILD_PANEL} [data-status="new-side-chat"]') != null`)
   const firstRender = await evaluate(`(() => {
     const send = document.querySelector('${CHILD_PANEL} .send')
     const surface = document.querySelector('${CHILD_PANEL} .side-chat-surface')

@@ -10,7 +10,7 @@ import {
   type ScheduleRunTrigger
 } from '../shared/fleet'
 import { decodeCursor, encodeCursor, fleetOccurrenceId, type FleetStoreCore } from './fleet-store-core'
-import { readScheduleRow } from './fleet-store-plans'
+import { readScheduleRow, scheduleFromRow } from './fleet-store-plans'
 import { readReceipt, requestHash, writeReceipt } from './fleet-store-receipts'
 import {
   FleetStoreError,
@@ -203,7 +203,7 @@ export function createRun(core: FleetStoreCore, input: FleetRunCreateInput): Fle
   validFor(input.scheduledFor, 'scheduled_for')
   const status: ScheduleRunStatus = input.status ?? 'pending'
   // A manual caller requests the schedule by id. Time and revision are resolved by the scheduler.
-  const { clientRequestId, scheduledFor, scheduleRevision, ...intent } = input
+  const { clientRequestId, scheduledFor, scheduleRevision, authorizedRevision, validateModels, ...intent } = input
   const hash = requestHash(input.trigger === 'manual' ? intent : { ...intent, scheduledFor, scheduleRevision })
   return core.tx(() => {
     const replay = readReceipt<ScheduleRun>(core, 'run.create', clientRequestId, hash, (id) => {
@@ -222,7 +222,13 @@ export function createRun(core: FleetStoreCore, input: FleetRunCreateInput): Fle
       return { run: replay.value, occurrence, created: false, replayed: true }
     }
     const schedule = readScheduleRow(core, input.scheduleId)
-    if (!schedule) throw new FleetStoreError('schedule_not_found')
+    if (!schedule || (input.trigger === 'manual' && schedule.deleted_at != null)) {
+      throw new FleetStoreError('schedule_not_found')
+    }
+    if (authorizedRevision !== undefined && authorizedRevision !== rowRevision(schedule)) {
+      throw new FleetStoreError('revision_conflict', 'The schedule changed while waiting for manual dispatch')
+    }
+    if (validateModels) validateModels(scheduleFromRow(schedule).models)
     const groupId = String(schedule.group_id)
     const occurrenceId =
       input.occurrenceId ??

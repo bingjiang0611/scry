@@ -28,7 +28,7 @@ extension RemoteRunStore {
     var checks: [(String, Bool)] = [
       ("store.catalogCacheUsesGrantNamespace", (try? await disk.readCatalog(catalogKey)) == catalogFixture),
       ("store.catalogCacheKeepsRefreshTimestamp", (try? await disk.readCatalogValue(catalogKey))?.fetchedAt != nil),
-      ("store.sessionSwitchDropsOldCommands", store.slashCommands.isEmpty),
+      ("store.sessionSwitchDropsOldCommands", store.commands == .idle && store.slashCommands.isEmpty),
       ("store.warmingDoesNotSwitchSession", store.activeSessionIdentity == beforeIdentity && store.prompt == nil),
       ("store.warmingUsesBoundedMirror", store.warmedScreens[key]?.available == true && ((try? JSONEncoder().encode(store.warmedScreens[key]).count) ?? Int.max) <= 16 * 1024),
       ("store.offlineKeepsDiskHistory", store.history == .loaded(snapshot.turns) && store.historyFromCache && store.reachable == false),

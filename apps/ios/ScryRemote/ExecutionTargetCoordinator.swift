@@ -87,6 +87,7 @@ final class ExecutionTargetCoordinator {
   private var gatewayIdentity: String?
   private var gatewayLabel = ConnectionCopy.gatewayHost
   private var stores: [ExecutionTargetScope: RemoteRunStore] = [:]
+  @ObservationIgnored var onSessionAssigned: ((RemoteRunStore.SessionIdentity, String) -> Void)?
   private var rebuilding = false
   private var foregroundEligible = false
   private var discoveryTask: Task<Void, Never>?
@@ -207,6 +208,10 @@ final class ExecutionTargetCoordinator {
 
   private func observe(_ store: RemoteRunStore, scope: ExecutionTargetScope) {
     let revision = authorityRevision
+    store.onSessionAssigned = { [weak self, weak store] previous, external in
+      guard let self, let store, self.authorityRevision == revision, self.stores[scope] === store else { return }
+      self.onSessionAssigned?(previous, external)
+    }
     // Only the materialized home-session projection needs an explicit observer.
     // SwiftUI tracks nested questions/outbox/lifecycle reads directly. Forwarding
     // object-wide changes here would reintroduce stream-wide invalidations.

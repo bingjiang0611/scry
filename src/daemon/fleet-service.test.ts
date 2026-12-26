@@ -65,10 +65,12 @@ function setup() {
   }
   const scheduler: FleetServiceScheduler = {
     async triggerManualRun(input) {
-      calls.run.push(input)
+      const { validateModels, ...request } = input
+      calls.run.push(request)
       const schedule = store.getSchedule(input.scheduleId)
       const created = store.createRun({
         scheduleId: input.scheduleId,
+        ...(validateModels ? { validateModels } : {}),
         ...(schedule ? { scheduleRevision: schedule.revision } : {}),
         trigger: 'manual',
         scheduledFor: now,

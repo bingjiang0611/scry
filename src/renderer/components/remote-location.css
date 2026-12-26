@@ -96,6 +96,9 @@
 
 /* Both labels identify the row: the host keeps a readable label (capped) and the
    project name gives way, keeping its tail through CutText. */
+.sb-remote-proj .sb-proj-row:not(:hover, :focus-within, .active) .sb-proj-head {
+  padding-right: var(--space-2);
+}
 .sb-remote-proj .sb-proj-head .pname { flex: 1 1 auto; min-width: 0; }
 .sb-remote-proj .sb-project-pin { margin-left: 0; flex-shrink: 0; }
 .sb-host-tag {

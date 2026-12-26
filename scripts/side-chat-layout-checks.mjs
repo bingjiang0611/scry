@@ -34,12 +34,25 @@ export async function exerciseSideChatLayout({ cdp, evaluate, check, ipcCountsPa
     const surface = document.querySelector('${CHILD_PANEL} .side-chat-surface')
     const composer = document.querySelector('${CHILD_PANEL} .runtime-composer')
     const chip = document.querySelector('${CHILD_PANEL} .runtime-composer .clibtn')
+    const label = chip.querySelector('span[title]')
+    const name = label?.firstChild
+    let providerVisible = false
+    if (name?.nodeType === Node.TEXT_NODE && name.data.startsWith('codex')) {
+      const range = document.createRange()
+      range.setStart(name, 0)
+      range.setEnd(name, 'codex'.length)
+      const word = range.getBoundingClientRect()
+      const box = label.getBoundingClientRect()
+      providerVisible = label.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+        word.width > 0 && word.height > 0 && word.left >= box.left - 1 && word.right <= box.right + 1 &&
+        chip.contains(document.elementFromPoint(word.x + word.width / 2, word.y + word.height / 2))
+    }
     const surfaceRect = surface.getBoundingClientRect()
     const composerRect = composer.getBoundingClientRect()
     const provenance = surface.querySelector('[data-side-chat-provenance]')
     return {
       surfaceWidth: Math.round(surfaceRect.width), surfaceVisible: surface.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
-      chipWidth: Math.round(chip.getBoundingClientRect().width), chipText: chip.textContent.trim(),
+      chipWidth: Math.round(chip.getBoundingClientRect().width), chipText: chip.textContent.trim(), providerVisible,
       sendWidth: Math.round(document.querySelector('${CHILD_PANEL} .runtime-composer .send').getBoundingClientRect().width),
       composerInside: composerRect.x >= 0 && composerRect.right <= window.innerWidth && composerRect.y >= 0 && composerRect.bottom <= window.innerHeight,
       composerDescribed: Math.round(composerRect.height),
@@ -84,6 +97,7 @@ export async function exerciseSideChatLayout({ cdp, evaluate, check, ipcCountsPa
   check(narrowPanel.panelWidth <= 430, `the resizer did not reach the panel minimum: ${json(narrowPanel)}`)
   check(narrowPanel.chipWidth >= 120 && narrowPanel.chipText.includes('codex'),
     `the Provider chip must stay readable at the panel minimum: ${json(narrowPanel)}`)
+  check(narrowPanel.providerVisible, `the Provider name must be visible and unobscured: ${json(narrowPanel)}`)
   check(narrowPanel.sendWidth >= 28, `the send control became unusable at the panel minimum: ${json(narrowPanel)}`)
   check(narrowPanel.composerInside, `the composer left the viewport at the panel minimum: ${json(narrowPanel)}`)
   check(narrowPanel.surfaceOverflow <= 1, `the child surface scrolls sideways at the panel minimum: ${json(narrowPanel)}`)
@@ -91,6 +105,17 @@ export async function exerciseSideChatLayout({ cdp, evaluate, check, ipcCountsPa
   check(narrowPanel.provenanceRows !== null && narrowPanel.provenanceRows <= 2,
     `the source line must stay compact at the panel minimum: ${json(narrowPanel)}`)
   await capture('layout-narrow-panel')
+  const providerButton = `${CHILD_PANEL} .runtime-composer .clibtn`
+  await click(providerButton)
+  await wait(`(() => {
+    const button = document.querySelector(${json(providerButton)})
+    const menu = document.getElementById(button.getAttribute('aria-controls'))
+    const selected = menu?.querySelector('[role="option"][aria-selected="true"][data-agent-id="codex"]')
+    return button.getAttribute('aria-expanded') === 'true' &&
+      selected?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+  })()`)
+  await keyStroke({ key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await wait(`document.querySelector(${json(providerButton)})?.getAttribute('aria-expanded') === 'false'`)
 
   // 2. The measured breakpoint itself, in a real window: the shell keeps one column when
   //    the chat would no longer fit beside the workbench (880px chat + sidebar + resizer).
@@ -142,6 +167,7 @@ export async function exerciseSideChatLayout({ cdp, evaluate, check, ipcCountsPa
   const minimumPanel = await panelFacts()
   check(minimumPanel.composerInside && minimumPanel.surfaceOverflow <= 1 && minimumPanel.chipWidth >= 100,
     `the workbench must stay usable at the minimum window: ${json(minimumPanel)}`)
+  check(minimumPanel.providerVisible, `the Provider name must stay visible at the minimum window: ${json(minimumPanel)}`)
   await capture('layout-minimum-window')
   await resize(1200, 600, false)
   await revealPanel()

@@ -62,7 +62,7 @@ struct FleetFailure: Equatable, Sendable {
   var allowsRetry: Bool {
     switch kind {
     case .offline, .invalidReply: return true
-    case .host(let code): return !isAuthorization && code != "invalid_request"
+    case .host(let code): return !isAuthorization && code != "invalid_request" && code != "model_permission_unsupported"
     case .unsupported, .unpaired, .busy, .cancelled: return false
     }
   }
@@ -321,6 +321,8 @@ enum FleetCopy {
       return "访问授权已失效，请重新配对。"
     case "invalid_request":
       return "主机拒绝了请求（invalid_request），请检查填写内容。"
+    case "model_permission_unsupported":
+      return "这项计划的权限不支持所选模型。请更换首选模型或备用模型。"
     case "schedule_revision_conflict", "revision_conflict", "conflict":
       return editRevisionConflict
     case "schedule_not_found", "not_found":

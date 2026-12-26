@@ -1,11 +1,11 @@
 import { FLEET_MIN_INTERVAL_MS, validateTrigger, type ScheduleTrigger } from './fleet-clock'
-import type { ProviderId } from './provider'
+import { PROVIDER_IDS, type ProviderId } from './provider'
 import type { SessionMessageMode, SessionMessageResult } from './session-messaging'
 
 export { FLEET_MIN_INTERVAL_MS, type ScheduleTrigger }
 
 export const FLEET_SCHEMA_VERSION = 1
-export const FLEET_PROVIDER_IDS = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'antigravity'] as const satisfies readonly ProviderId[]
+export const FLEET_PROVIDER_IDS = PROVIDER_IDS
 
 export const FLEET_MAX_CLIENT_REQUEST_ID = 200
 export const FLEET_MAX_PROMPT_BYTES = 64 * 1024

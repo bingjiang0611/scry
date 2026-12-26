@@ -2,15 +2,22 @@ import Foundation
 import RemoteTransport
 
 extension RemoteRunStore {
+  struct CommandContext: Hashable {
+    let providerId: String
+    let agentProfileId: String?
+    let cwd: String
+  }
+
   func loadCommands(providerId: String, cwd: String, agentProfileId: String? = nil, force: Bool = false) {
-    #if DEBUG
-    if mockMode { return }
-    #endif
-    let key = providerId + "\u{1f}" + (agentProfileId ?? "") + "\u{1f}" + cwd
+    let key = CommandContext(providerId: providerId, agentProfileId: agentProfileId, cwd: cwd)
+    commandContext = key
     commandsRequestGeneration += 1
     let requestGeneration = commandsRequestGeneration
     commandsTask?.cancel()
     commandsTask = nil
+    #if DEBUG
+    if mockMode { commands = Self.previewCommands(for: key); return }
+    #endif
     if !force, let cached = commandCache[key] {
       commands = cached.commands.isEmpty ? .empty(cached.reason) : .loaded(cached.commands)
       return
@@ -46,18 +53,27 @@ extension RemoteRunStore {
     }
   }
 
+  // Provider discovery can remove the selected Profile while a command read
+  // is in flight. Never project a list, spinner or error onto another context.
+  private var selectedCommands: CommandsState {
+    guard let provider = chosenProvider, provider.available, let cwd = chosen?.path,
+          commandContext == CommandContext(providerId: provider.id, agentProfileId: provider.agentProfileId, cwd: cwd)
+    else { return .idle }
+    return commands
+  }
+
   var slashCommands: [G0Transport.RunCommandRef] {
-    if case let .loaded(items) = commands { return items }
+    if case let .loaded(items) = selectedCommands { return items }
     return []
   }
 
   var slashCommandsLoading: Bool {
-    if case .loading = commands { return true }
+    if case .loading = selectedCommands { return true }
     return false
   }
 
   var slashCommandsReason: String? {
-    switch commands {
+    switch selectedCommands {
     case let .empty(reason): return reason
     case let .failed(reason): return reason
     default: return nil

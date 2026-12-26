@@ -27,6 +27,7 @@ final class RemoteRunStore {
   var chosen: G0Transport.RunProjectRef?
   var providers: ProvidersState = .idle
   var commands: CommandsState = .idle
+  var commandContext: CommandContext?
   var chosenProvider: G0Transport.RunProviderRef?
   var chosenModelId: String?
   var chosenEffort: String?
@@ -204,6 +205,7 @@ final class RemoteRunStore {
   // history turns carry the same id, so the device can recognize its own run.
   var liveHostRunId: String?
   var activeSessionIdentity: SessionIdentity?
+  @ObservationIgnored var onSessionAssigned: ((SessionIdentity, String) -> Void)?
   var observationInterrupted = false
   // Transport dropped mid-observation and is being re-established
   // automatically. Not a lifecycle: the run may still be progressing on the Mac.
@@ -283,7 +285,7 @@ final class RemoteRunStore {
   var catalogLoadedAt: Date?
   var providersLoadedAt: Date?
   var projectsLoadedAt: Date?
-  var commandCache: [String: G0Transport.RunCommandCatalog] = [:]
+  var commandCache: [CommandContext: G0Transport.RunCommandCatalog] = [:]
   let historyDisk: RemoteHistoryCache
   let stateDirectory: URL?
   var prefetchTask: Task<Void, Never>?

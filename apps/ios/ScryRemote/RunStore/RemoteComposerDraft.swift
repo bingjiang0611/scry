@@ -40,6 +40,10 @@ extension AppModel {
   struct ComposerDraft {
     var text = ""
     var attachments: [DraftAttachment] = []
+    var photoReads: [UUID: DraftPhotoRead] = [:]
+    var photoReadIssue: String?
+    var isReadingPhotos: Bool { !photoReads.isEmpty }
+    var isEmpty: Bool { text.isEmpty && attachments.isEmpty && !isReadingPhotos }
 
     mutating func merge(_ other: ComposerDraft) -> String? {
       let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -60,6 +64,8 @@ extension AppModel {
         if let issue = item.additionIssue(to: attachments) { return issue }
         attachments.append(item)
       }
+      photoReads.merge(other.photoReads) { current, _ in current }
+      photoReadIssue = photoReadIssue ?? other.photoReadIssue
       return nil
     }
   }

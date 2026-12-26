@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3'
 import type { AgentQuota, QuotaProviderId } from '../shared/agent-quota'
 import type { FleetNotification } from '../shared/fleet'
 import type { HostMetricsSnapshot } from '../shared/host-metrics'
-import type { ProviderDescriptor, ProviderId } from '../shared/provider'
+import { isProviderId, type ProviderDescriptor, type ProviderId } from '../shared/provider'
 import { isAgentPermissionMode, type AgentPermissionMode, type AgentSteerResult } from '../shared/runtime-types'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import type { HostMetricsScope } from '../shared/host-metrics'
@@ -65,6 +65,7 @@ export interface FleetHostRunRegistry {
 /** The host orchestration authority fields the fleet execution uses. */
 export interface FleetHostOrchestration {
   sink: EventSink
+  prepareTrustGate: FleetRuntimeExecutionDeps['prepareTrustGate']
   subscribeHub: {
     readonly commitSeq: number
     waitForWake(timeoutMs: number, signal?: AbortSignal): Promise<void>
@@ -356,6 +357,7 @@ function buildExecutionDeps(input: FleetHostAdapterInput): FleetRuntimeExecution
   if (!authority) throw new Error('fleet_host_missing_orchestration')
   const execution: FleetRuntimeExecutionDeps = {
     sink: authority.sink,
+    prepareTrustGate: input.orchestration.prepareTrustGate,
     commit: {
       commitSeq: () => authority.subscribeHub.commitSeq,
       waitForWake: (timeoutMs, signal) => authority.subscribeHub.waitForWake(timeoutMs, signal)
@@ -406,19 +408,15 @@ async function resolveMcpCaller(
   const { sink } = input.orchestration
   try {
     const session = sink.getSession(caller.sessionKey)
-    if (!session || session.archivedAt !== null) return null
-    let run = session.activeRunId ? sink.getRun(session.activeRunId) : undefined
-    if (run) {
-      const ids = [run.runId, run.appRunId].filter((value): value is string => typeof value === 'string')
-      if (!ids.includes(caller.runId)) return null
-    } else {
-      run = sink.getRun(caller.runId)
-    }
-    if (!run || run.sessionKey !== session.sessionKey) return null
-    if (isTerminalRunLifecycle(run.lifecycle)) return null
+    if (!session?.activeRunId || session.archivedAt !== null) return null
     const bound = canonicalSessionWorkspace(input.workspace, session.cwd ?? '')
     if (!bound) return null
     const identity = await readWorkspaceGitIdentity(bound.cwd, true)
+    const current = sink.getSession(session.sessionKey)
+    if (!current || current.activeRunId !== session.activeRunId || current.archivedAt !== null || current.cwd !== session.cwd) return null
+    const run = sink.getRun(session.activeRunId)
+    if (!run || run.sessionKey !== session.sessionKey || isTerminalRunLifecycle(run.lifecycle)) return null
+    if (caller.runId !== run.runId && caller.runId !== run.appRunId) return null
     const workspace: FleetCallerWorkspace = {
       key: bound.key,
       cwd: bound.cwd,
@@ -432,12 +430,12 @@ async function resolveMcpCaller(
       hop: typeof run.hop === 'number' && Number.isSafeInteger(run.hop) ? run.hop : 0,
       grantId: typeof run.grantId === 'string' ? run.grantId : ''
     }
-    const permissionMode = isAgentPermissionMode(run.permissionMode) ? run.permissionMode : 'default'
     return createMcpAuthority({
       caller: trustedCaller,
       workspace,
       machineId: localId,
-      permissionMode
+      ...(isProviderId(run.provider) ? { callerProvider: run.provider } : {}),
+      ...(isAgentPermissionMode(run.permissionMode) ? { permissionMode: run.permissionMode } : {})
     })
   } catch {
     return null

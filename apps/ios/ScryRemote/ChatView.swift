@@ -47,14 +47,10 @@ struct ChatView: View {
                          detail: ConversationCopy.startDetail, symbol: nil,
                          picture: AnyView(EmptyStatePreview(scene: .conversation)))
             } else {
-              ForEach(completedTurns.flatMap { row in
-                ConversationTurn.completed(row).withSplitPlans(splitPlans[row.id] ?? [:]).rows(id: row.id)
-              }) { $0 }
-              if run.prompt != nil {
-                ForEach(ConversationTurn.focused(run).withSplitPlans(splitPlans["focused"] ?? [:])
-                  .withLastLineIDs([0: run.output.last?.id ?? -1]).rows(id: "focused")) {
-                    $0.environment(\.submittedTurn, run.activeSessionIdentity)
-                  }
+              ForEach(displayTurns.flatMap { id, turn in
+                turn.withSplitPlans(splitPlans[id] ?? [:]).rows(id: id)
+              }) { row in
+                row.environment(\.submittedTurn, row.id.turn == "focused" ? run.activeSessionIdentity : nil)
               }
             }
       }
@@ -64,6 +60,7 @@ struct ChatView: View {
         UnknownSendRecoveryBar(store: run, intentId: pending.intentId)
           .padding(.horizontal, 12).padding(.top, 6)
       }
+      ConversationDraftChoices(page: run.activeSessionIdentity, store: run)
       footer
     }
     .background(Palette.main)
@@ -78,7 +75,9 @@ struct ChatView: View {
     } message: {
       Text(ConversationCopy.stopDetail)
     }
-    .task(id: splitRevision) { await refreshSplitBlocks() }
+    .task(id: splitRevision) {
+      await ConversationTurn.refreshSplitBlocks(for: displayTurns) { splitPlans = $0 }
+    }
     .onAppear { controlsVisible = true; run.loadActiveContext() }
     .onDisappear { controlsVisible = false }
     .onChange(of: scenePhase) { _, phase in
@@ -94,33 +93,11 @@ struct ChatView: View {
   }
 
   // Cheap identity for the background split task: turn/output counts, no text.
-  private var splitRevision: String { "\(completedTurns.count)-\(run.output.count)-\(run.output.last?.id ?? -1)-\(run.lifecycle)" }
+  private var splitRevision: String { "\(run.generation)-\(completedTurns.count)-\(run.output.count)-\(run.output.last?.id ?? -1)-\(run.lifecycle)" }
 
-  private func refreshSplitBlocks() async {
-    let turns: [(String, ConversationTurn)] =
-      completedTurns.map { ($0.id, ConversationTurn.completed($0)) }
+  private var displayTurns: [(String, ConversationTurn)] {
+    completedTurns.map { ("completed-\($0.id)", ConversationTurn.completed($0)) }
       + (run.prompt != nil ? [("focused", ConversationTurn.focused(run).withLastLineIDs([0: run.output.last?.id ?? -1]))] : [])
-    var plans: [String: [Int: ConversationSplitPlan]] = [:]
-    for (id, turn) in turns {
-      var hit: [Int: ConversationSplitPlan] = [:]
-      for candidate in turn.splitCandidates {
-        if let blocks = ConversationMarkdownSplitter.ready(turnID: id, candidate: candidate), blocks.count > 1 {
-          hit[candidate.index] = ConversationSplitPlan(token: candidate.token, blocks: blocks,
-            sourceLength: candidate.text.utf16.count, tailStart: blocks[blocks.count - 1].start,
-            crlfFree: !candidate.text.contains("\r\n"))
-        }
-      }
-      plans[id] = hit
-    }
-    splitPlans = plans
-    for (id, turn) in turns {
-      for candidate in turn.splitCandidates where plans[id]?[candidate.index]?.token != candidate.token {
-        guard let parsed = await ConversationMarkdownSplitter.parse(turnID: id, candidate: candidate) else { continue }
-        guard !Task.isCancelled else { return }
-        plans[id, default: [:]][candidate.index] = parsed
-        splitPlans = plans
-      }
-    }
   }
 
   private var header: some View {
@@ -179,11 +156,11 @@ struct ChatView: View {
       if run.queuedSendNoticeIdentity == run.activeSessionIdentity, let queued = run.queuedSendNotice {
         Text(queued).font(.footnote).foregroundStyle(Palette.dim)
       }
-      MessageComposer(text: composer.text, attachments: composer.attachments,
+      MessageComposer(draft: composer,
                       placeholder: !paired ? ConversationCopy.connectedInput : runBusy ? ConversationCopy.busyInput : ConversationCopy.followUpInput,
                       disabled: !paired,
                       sendDisabled: (runBusy && !run.canQueueBehindLiveRun) || contextIssue != nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      sendBlockReason: runBusy && !run.canQueueBehindLiveRun ? nil : contextIssue,
+                      sendBlockReason: !paired || (runBusy && !run.canQueueBehindLiveRun) ? nil : contextIssue,
                       onRestoreContext: contextChanged ? { run.loadActiveContext(force: true) } : nil,
                       contextLocked: true,
                       modelOptions: run.modelOptions, selectedModelId: run.chosenModelId,

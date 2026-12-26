@@ -8,7 +8,7 @@ import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonica
 import { EventSink } from '../host-runtime/orchestration/event-sink'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
 import { createWorkspaceRuntime } from '../main/bootstrap/workspace-runtime'
-import type { FleetNotification } from '../shared/fleet'
+import type { FleetNotification, ScheduleDraft } from '../shared/fleet'
 import type { HostMetricsSnapshot } from '../shared/host-metrics'
 import type { ProviderDescriptor } from '../shared/provider'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
@@ -237,7 +237,7 @@ function prepareHost(options: HostOptions = {}): PreparedHost {
     localName: 'Host Local',
     platform: 'darwin',
     groupId: options.groupId ?? 'local',
-    orchestration: { sink, subscribeHub },
+    orchestration: { sink, subscribeHub, prepareTrustGate: () => undefined },
     runs: {
       get: (runId) => liveRuns.get(runId),
       activeStates: () => activeStates
@@ -292,17 +292,17 @@ function execute(sink: EventSink, command: Command): void {
   expect(result.kind).toBe('accepted')
 }
 
-function seedSession(sink: EventSink, sessionKey: string, cwd: string, title: string): void {
+function seedSession(sink: EventSink, sessionKey: string, cwd: string, title: string, provider = 'claude'): void {
   execute(sink, {
     type: 'session.create',
     commandId: `seed-session:${sessionKey}`,
     actor: LOCAL_USER_ACTOR,
     scope: 'local',
-    payload: { sessionKey, provider: 'claude', profile: null, cwd, title }
+    payload: { sessionKey, provider, profile: null, cwd, title }
   })
 }
 
-function seedRun(sink: EventSink, sessionKey: string, runId: string, cwd: string): void {
+function seedRun(sink: EventSink, sessionKey: string, runId: string, cwd: string, provider = 'claude', permissionMode = 'auto_accept_edits'): void {
   execute(sink, {
     type: 'run.submit',
     commandId: `seed-run:${runId}`,
@@ -311,13 +311,13 @@ function seedRun(sink: EventSink, sessionKey: string, runId: string, cwd: string
     payload: {
       runId,
       sessionKey,
-      provider: 'claude',
+      provider,
       profile: null,
       cwd,
       claimMode: 'immediate',
       dispatchImmediately: true,
       leaseOwner: 'daemon-1',
-      permissionMode: 'auto_accept_edits',
+      permissionMode,
       hop: 2,
       grantId: 'grant:seed'
     }
@@ -484,6 +484,58 @@ describe('fleet host adapter', () => {
     expect(storedVoters(second.schedule.id)).toEqual([LOCAL_ID, 'mac-new-paired-offline'])
     // Existing plans keep their fixed occurrence snapshot; forgetting a voter never lowers quorum.
     expect(storedVoters(first.schedule.id)).toEqual([LOCAL_ID, PEER_ID])
+  })
+
+  it('bounds MCP plan creation, edits and manual runs by the active provider, including all fallbacks', async () => {
+    const host = prepareHost()
+    seedSession(host.sink, 'source', host.repoDir, 'MCP caller', 'opencode')
+    seedRun(host.sink, 'source', 'source-run', host.repoDir, 'opencode', 'default')
+    const caller = {
+      sessionKey: 'source', providerSessionKey: 'source-provider', runId: 'source-run', hop: 0, grantId: '',
+      callerProvider: 'codex', permissionMode: 'full_access'
+    }
+    const adapter = adapterFor(host)
+    const mcp = adapter.runtime.mcpPort({ caller })
+    const codex = { provider: 'codex', model: 'codex-test' } as const
+    const compatible = { provider: 'qoder', model: 'qoder-test' } as const
+    const draft: ScheduleDraft = {
+      name: 'Bounded task', prompt: 'Run the requested check', trigger: { kind: 'once', at: NOW + 60_000 },
+      workspace: { kind: 'machine_paths', paths: { [LOCAL_ID]: host.repoDir } },
+      placement: { mode: 'auto' }, models: { preferred: compatible, fallbacks: [] },
+      notification: { policy: 'never', channels: [] }, overlap: 'skip', dependsOn: []
+    }
+    const wider = { ...draft, models: { preferred: codex, fallbacks: [] } }
+    const fallback = { ...draft, models: { preferred: compatible, fallbacks: [compatible, codex] } }
+    for (const candidate of [wider, fallback]) {
+      await expect(mcp.request({ op: 'schedule.create', clientRequestId: 'create', draft: candidate }))
+        .rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    }
+    expect((await adapter.runtime.desktopPort.request({ op: 'schedule.list' })).total).toBe(0)
+    const { schedule } = await mcp.request({ op: 'schedule.create', clientRequestId: 'create', draft })
+    expect(schedule.models).toEqual(draft.models)
+    await expect(mcp.request({
+      op: 'schedule.update', scheduleId: schedule.id, revision: schedule.revision,
+      patch: { models: fallback.models }, clientRequestId: 'edit-fallback'
+    })).rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    await expect(mcp.request({ op: 'schedule.get', scheduleId: schedule.id })).resolves.toEqual({ schedule })
+
+    const desktop = await adapter.runtime.desktopPort.request({ op: 'schedule.create', clientRequestId: 'desktop', draft: wider })
+    const scheduleId = desktop.schedule.id
+    await expect(mcp.request({
+      op: 'schedule.update', scheduleId, revision: desktop.schedule.revision,
+      patch: { prompt: 'Different task' }, clientRequestId: 'edit-prompt'
+    })).rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    await expect(mcp.request({ op: 'schedule.run', scheduleId, clientRequestId: 'run' }))
+      .rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    await expect(adapter.runtime.desktopPort.request({ op: 'schedule.history', scheduleId }))
+      .resolves.toMatchObject({ runs: [] })
+    for (const machineId of [LOCAL_ID, PEER_ID]) {
+      await expect(mcp.request({
+        op: 'session.create', clientRequestId: 'session', machineId, model: codex,
+        workspace: { kind: 'path', path: host.repoDir }, prompt: 'Different task'
+      })).rejects.toMatchObject({ code: 'permission_wider_than_caller' })
+    }
+    expect(host.sink.handle.db.prepare('SELECT count(*) AS n FROM orch_p_session').get()).toEqual({ n: 1 })
   })
 
   it('resolves desktop, iPhone, and MCP authority per request from verified endpoint and live run identity', async () => {

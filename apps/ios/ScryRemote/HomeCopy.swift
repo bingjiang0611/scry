@@ -31,6 +31,10 @@ extension ConnectionCopy {
   static let hideKeyboard = "收起键盘"
   static let attachmentMenu = "附件"
   static let photoLibrary = "照片图库"
+  static let readingPhotos = "正在读取照片"
+  static let cancelReadingPhotos = "取消读取照片"
+  static let photoReadCancelled = "已取消读取照片，原有文字和附件已保留。"
+  static let photoReadTimedOut = "读取照片超时，草稿已保留。请检查网络后重新选取照片。"
   static let textOrCodeFile = "文本或代码文件"
   static let defaultApproval = "默认审批"
   static func permissionMenu(_ label: String) -> String { "权限 · \(label)" }

@@ -107,18 +107,18 @@ struct WorkspaceShell: View {
     VStack(spacing: 0) {
       topBar
       centerpiece
-      NewSessionComposer(focusTicket: focusComposer ? focusTicket : nil)
+      NewSessionComposer(focusTicket: focusComposer && !drawerOpen ? focusTicket : nil, drawerOpen: drawerOpen)
     }
     .environment(run)
-    // An open drawer is the only surface to read or touch: the page behind it
-    // must not stay in the VoiceOver order.
-    .accessibilityHidden(drawerOpen || dragOrigin != nil)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     // Without a hit test shape, the drag below only starts on the page's text and
     // controls: the empty middle of the page would ignore a left-edge swipe and
     // the drawer could not be opened from there (found on-device in L1b).
     .contentShape(Rectangle())
-
+    // Only the foreground surface receives input or VoiceOver focus.
+    .allowsHitTesting(!drawerOpen && dragOrigin == nil)
+    .accessibilityElement(children: .contain)
+    .accessibilityHidden(drawerOpen || dragOrigin != nil)
   }
 
   private var topBar: some View {
@@ -201,10 +201,9 @@ struct WorkspaceShell: View {
       .contentShape(Rectangle())
       .onTapGesture { setDrawer(false) }
       .allowsHitTesting(drawerOpen || dragOrigin != nil)
-      .accessibilityElement()
-      .accessibilityAddTraits(.isButton)
-      .accessibilityLabel(ConnectionCopy.closeSidebar)
-      .accessibilityHidden(!drawerOpen)
+      // The drawer has a visible close button. The full-screen backdrop must
+      // never be a second accessibility button over the drawer's controls.
+      .accessibilityHidden(true)
       .animation(dragOrigin == nil ? Motion.drawerAnimation(open: drawerOpen, release: drawerRelease, reduceMotion: reduceMotion) : nil, value: drawerProgress)
   }
 
@@ -234,7 +233,10 @@ struct WorkspaceShell: View {
       .opacity(reduceMotion ? drawerProgress : 1)
       .animation(dragOrigin == nil ? Motion.drawerAnimation(open: drawerOpen, release: drawerRelease, reduceMotion: reduceMotion) : nil, value: drawerProgress)
       .allowsHitTesting(drawerOpen || dragOrigin != nil)
+      .accessibilityElement(children: .contain)
+      .accessibilityAddTraits(drawerOpen ? .isModal : [])
       .accessibilityHidden(!drawerOpen)
+      .accessibilityAction(.escape) { setDrawer(false) }
   }
 
   private func drawerGesture(width: CGFloat) -> some Gesture {

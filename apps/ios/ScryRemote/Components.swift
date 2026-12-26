@@ -447,6 +447,35 @@ struct SessionStatusStrip: View {
   }
 }
 
+struct ConversationDraftChoices: View {
+  @EnvironmentObject private var model: AppModel
+  let page: RemoteRunStore.SessionIdentity?
+  let store: RemoteRunStore
+
+  var body: some View {
+    if let choices = model.draftChoices(for: page, from: store) {
+      HStack(spacing: 8) {
+        Text(ConnectionCopy.separateDrafts(choices.count, limit: choices.issue))
+          .foregroundStyle(Palette.warnText).fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Button(ConnectionCopy.switchDraft) { model.switchDraft(for: page, from: store) }
+          .frame(minHeight: 44).accessibilityIdentifier("switch-conversation-draft")
+        if choices.issue == nil {
+          Button(ConnectionCopy.combineDrafts) { model.combineDrafts(for: page, from: store) }
+            .frame(minHeight: 44).accessibilityIdentifier("combine-conversation-drafts")
+        }
+      }
+      .font(Typography.meta.weight(.medium))
+      .foregroundStyle(Palette.accentText)
+      .padding(.horizontal, 12).padding(.vertical, 3)
+      .background(Palette.panel2, in: RoundedRectangle(cornerRadius: 12))
+      .padding(.horizontal, 12).padding(.top, 6)
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("conversation-draft-choices")
+    }
+  }
+}
+
 // Explicit recovery for an outbox message whose delivery result is unknown.
 // Reconcile stays available wherever it was already offered; resend and discard
 // are always explicit user choices instead of silent retries.
@@ -636,6 +665,8 @@ struct TurnOutcomeNote: View {
       .font(Typography.meta.weight(.medium))
       .foregroundStyle(failed ? Palette.bad : Palette.warnText)
       .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(text)
       .accessibilityIdentifier("turn-outcome")
   }
 }

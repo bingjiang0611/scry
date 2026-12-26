@@ -195,7 +195,7 @@ export async function exerciseSessionSelection(contents, scenario) {
   }
   const result = await read(state)
   // Explicit focus restores a live Pi run; history-only selection must not retain the old live run.
-  if (scenario !== 'focused-event' && await read(`document.querySelector('.run-status') != null`)) {
+  if (scenario !== 'focused-event' && await read(`document.querySelector('.turn-live-status[role=status]') != null`)) {
     throw new Error(`${scenario}: stale startup run leaked into history`)
   }
   if (result.historyReads !== (scenario === 'rapid-switch' ? 3 : 1) || result.cancelledLoads !== expectedCancellations || result.cwd !== '/fixture/new' || result.activeReads !== baseline) {

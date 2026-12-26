@@ -204,11 +204,6 @@ struct RootView: View {
       if run.targetScope == nil, let ok = reachable { model.markReachable(ok) }
     }
     .onChange(of: run.connectionObservation) { _, observation in if run.targetScope == nil { model.markObservation(observation) } }
-    .onChange(of: run.liveExternalSessionId) { _, external in
-      if let external, let identity = run.activeSessionIdentity {
-        model.bindDraft(externalSessionId: external, to: identity)
-      }
-    }
     // iOS suspends sockets in the background; drop tunnels explicitly so the
     // next request opens a fresh one instead of waiting on a dead connection.
     .onChange(of: scenePhase) { _, phase in

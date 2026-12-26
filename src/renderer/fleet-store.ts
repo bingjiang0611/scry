@@ -25,7 +25,7 @@ import type {
   ScheduleStateInput
 } from '@shared/fleet'
 import { browserStorage } from './browser-storage'
-import type { FleetLocale } from './constants/fleet-copy'
+import { pickFleetCopy, type FleetLocale } from './constants/fleet-copy'
 import { localeFromUnknown } from './fleet-form'
 
 export type FleetAvailability = 'unknown' | 'available' | 'unavailable'
@@ -96,7 +96,8 @@ export interface FleetState {
   busy: Record<string, boolean>
 }
 
-export type FleetActionResult<T> = { ok: true; value: T } | { ok: false; error: string }
+type FleetFailure = { ok: false; error: string; code?: 'model_permission_unsupported' }
+export type FleetActionResult<T> = { ok: true; value: T } | FleetFailure
 type ManualIntent = { scheduleId: string; clientRequestId: string }
 type FleetManualRun = ManualIntent & { result: FleetActionResult<ScheduleRun> | null }
 export type FleetManualRunResult = ManualIntent & FleetActionResult<ScheduleRun>
@@ -248,12 +249,10 @@ export function fleetSessionsSnapshot(): FleetState['sessions'] {
 export function resetFleetStore(): void {
   storeGeneration += 1
   schedulesSeq += 1
-  sessionsSeq = 0
-  // Notification counters stay monotonic so reads from before the reset cannot
-  // match a fresh request or pass the watermark.
+  // A reply issued before reset must never match a new request.
+  sessionsSeq += 1
+  sessionDetailSeq += 1
   fenceNotificationReads()
-  sessionDetailSeq = 0
-  fleetEntrySeq = 0
   historySeq = {}
   state = initialState()
   for (const listener of listeners) listener()
@@ -276,13 +275,21 @@ async function request<R extends FleetRequest>(payload: R): Promise<FleetResult<
   return port.request(payload)
 }
 
-export function fleetErrorReason(error: unknown): string {
-  if (error instanceof FleetUnavailableError) return ''
+function fleetFailure(error: unknown): FleetFailure {
+  if (error instanceof FleetUnavailableError) return { ok: false, error: '' }
   const raw = error instanceof Error ? error.message : String(error ?? '')
-  return raw
+  const reason = raw
     .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
     .replace(/^(?:[A-Za-z_$][\w$]*)?Error:\s+/, '')
     .trim()
+  if (reason === 'model_permission_unsupported') {
+    return { ok: false, code: reason, error: pickFleetCopy(state.locale).errors.modelPermission }
+  }
+  return { ok: false, error: reason }
+}
+
+export function fleetErrorReason(error: unknown): string {
+  return fleetFailure(error).error
 }
 
 function setBusy(key: string, value: boolean): void {
@@ -518,6 +525,7 @@ export async function deleteFleetSchedule(schedule: Schedule): Promise<FleetActi
 }
 
 function observeManualRun(attempt: FleetManualRun, runs: ScheduleRun[]) {
+  if (attempt.result?.ok === false && attempt.result.code === 'model_permission_unsupported') return { attempt, runs }
   const prior = attempt.result?.ok ? attempt.result.value : null
   const matches = runs.filter((run) =>
     typeof run?.id === 'string' && run.id.trim() && run.scheduleId === attempt.scheduleId && run.trigger === 'manual' &&
@@ -555,19 +563,20 @@ export async function runFleetScheduleNow(scheduleId: string): Promise<FleetManu
   setBusy(key, true)
   try {
     let run: ScheduleRun | undefined
-    let error = ''
+    let failure: FleetFailure = { ok: false, error: '' }
     try {
       run = (await request({ op: 'schedule.run', ...intent })).run
     } catch (cause) {
-      error = fleetErrorReason(cause)
+      failure = fleetFailure(cause)
     }
     const foreground = state.manualRun?.scheduleId === scheduleId
     const tracked = foreground ? state.manualRun : state.histories[scheduleId]?.manualRun
     const current = tracked?.clientRequestId === intent.clientRequestId
     const { attempt } = observeManualRun(current ? tracked : initial, run ? [run] : [])
-    const result = attempt.result ?? { ok: false as const, error }
+    const result = attempt.result ?? failure
     if (!sameHost() || page !== historySeq || (tracked && !current)) return { ...intent, ...result }
     trackManualRun({ ...intent, result }, foreground)
+    if (!result.ok && result.code === 'model_permission_unsupported') return { ...intent, ...result }
     if (foreground && result.ok) await refreshFleetSchedules()
     if (sameHost() && page === historySeq && state.histories[scheduleId]?.manualRun?.clientRequestId === intent.clientRequestId) {
       await refreshFleetHistory(scheduleId)

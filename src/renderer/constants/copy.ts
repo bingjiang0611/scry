@@ -335,6 +335,8 @@ export const HISTORY_WINDOW_COPY = {
 
 export const ARCHIVED_SESSIONS_COPY = {
   localTitle: '本机已存档会话',
+  viewConversation: '查看对话',
+  viewConversationLabel: (title: string) => title ? `查看对话：${title}` : '查看未命名对话',
   deleteAllLocal: '删除全部旧版存档会话',
   localEmpty: '没有本机已存档会话',
   readFailed: '没能读取本机存档',

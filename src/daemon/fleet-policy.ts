@@ -1,5 +1,7 @@
 import { isAbsolute, relative, resolve } from 'node:path'
 import {
+  type FleetModelChoice,
+  type FleetModelPlan,
   type FleetOrigin,
   type FleetRequest,
   type FleetSessionWorkspace,
@@ -7,6 +9,8 @@ import {
   type Schedule,
   type ScheduleWorkspace
 } from '../shared/fleet'
+import { permissionEffect, permissionEffectWithinCaller } from '../shared/permission-policy'
+import { isProviderId, type ProviderId } from '../shared/provider'
 import { SESSION_MESSAGING_LIMITS } from '../shared/session-messaging-limits'
 import type { AgentCallerIdentity } from '../shared/session-messaging'
 import { isAgentPermissionMode, type AgentPermissionMode } from '../shared/runtime-types'
@@ -38,7 +42,10 @@ export const FLEET_SURFACE_CAPABILITIES: Record<FleetSurface, readonly FleetCapa
   mcp: FLEET_CAPABILITIES
 }
 
+export type FleetModelDenialCode = 'cross_provider_permission_unsupported' | 'permission_wider_than_caller'
+
 export type FleetDenialCode =
+  | FleetModelDenialCode
   | 'invalid_authority'
   | 'capability_denied'
   | 'workspace_not_allowed'
@@ -71,6 +78,7 @@ export interface FleetCallerAuthority {
   agent?: AgentCallerIdentity
   workspace?: FleetCallerWorkspace
   maxHop?: number
+  callerProvider?: ProviderId
   permissionMode?: AgentPermissionMode
 }
 
@@ -106,6 +114,7 @@ export interface FleetForwardedCaller {
   caps: readonly FleetCapability[]
   workspace?: FleetCallerWorkspace
   agent?: { sessionKey: string; runId: string; hop: number; grantId: string; providerSessionKey?: string }
+  callerProvider?: ProviderId
   permissionMode?: AgentPermissionMode
   hops: number
 }
@@ -189,12 +198,14 @@ export function createIphoneAuthority(input: {
 
 export function createMcpAuthority(input: {
   caller: AgentCallerIdentity
+  callerProvider?: ProviderId
   workspace: FleetCallerWorkspace
   machineId?: string
   caps?: readonly FleetCapability[]
   permissionMode?: AgentPermissionMode
 }): FleetCallerAuthority | null {
   const { caller, workspace } = input
+  if (input.callerProvider !== undefined && !isProviderId(input.callerProvider)) return null
   if (input.permissionMode !== undefined && !isAgentPermissionMode(input.permissionMode)) return null
   if (!SAFE_TEXT(caller.sessionKey, 512) || !SAFE_TEXT(caller.runId, 512)) return null
   if (typeof caller.providerSessionKey !== 'string' || caller.providerSessionKey.length > 512) return null
@@ -210,6 +221,7 @@ export function createMcpAuthority(input: {
     origin: { kind: 'agent', sessionKey: caller.sessionKey },
     caps,
     agent: { ...caller },
+    ...(input.callerProvider !== undefined ? { callerProvider: input.callerProvider } : {}),
     workspace: { ...workspace },
     maxHop: SESSION_MESSAGING_LIMITS.maxHop,
     ...(input.machineId ? { machineId: input.machineId } : {}),
@@ -242,6 +254,7 @@ export function validFleetAuthority(authority: FleetCallerAuthority): boolean {
   const surfaceCaps = new Set(FLEET_SURFACE_CAPABILITIES[authority.surface])
   for (const cap of authority.caps) if (!surfaceCaps.has(cap)) return false
   if (authority.machineId !== undefined && !SAFE_TEXT(authority.machineId, 128)) return false
+  if (authority.callerProvider !== undefined && (authority.surface !== 'mcp' || !isProviderId(authority.callerProvider))) return false
   if (authority.permissionMode !== undefined && !isAgentPermissionMode(authority.permissionMode)) return false
   const workspace = authority.workspace
   if (workspace !== undefined) {
@@ -443,6 +456,44 @@ function targetWithinWorkspace(
   return null
 }
 
+function unverifiedCallerPermission(): FleetDenial & { code: FleetModelDenialCode } {
+  return {
+    ok: false, code: 'cross_provider_permission_unsupported',
+    message: '无法核对发起方的 Provider 和权限，请确认两台主机均支持跨 Provider 权限检查'
+  }
+}
+
+export function fleetModelDenial(
+  callerProvider: ProviderId | undefined,
+  callerMode: AgentPermissionMode | undefined,
+  target: FleetModelPlan | FleetModelChoice,
+  targetMode = callerMode
+): (FleetDenial & { code: FleetModelDenialCode }) | null {
+  if (!callerProvider || !callerMode || !targetMode) return unverifiedCallerPermission()
+  const choices = 'preferred' in target ? [target.preferred, ...target.fallbacks] : [target]
+  for (const { provider } of choices) {
+    if (!permissionEffectWithinCaller(callerProvider, callerMode, provider, targetMode)) {
+      return {
+        ok: false, code: 'permission_wider_than_caller',
+        message: `无法确认 ${provider} 的 ${targetMode} 权限在发起方 ${callerProvider} 的 ${callerMode} 权限内`
+      }
+    }
+  }
+  return null
+}
+
+export function fleetSessionPermissionDenial(authority: FleetCallerAuthority, request: FleetRequest): FleetDenial | null {
+  if (authority.surface !== 'mcp') return null
+  if (request.op === 'session.create') {
+    return fleetModelDenial(authority.callerProvider, authority.permissionMode, request.model)
+  }
+  // Only the executing host can resolve the effective target of a follow-up.
+  if (request.op === 'session.send' && !permissionEffect(authority.callerProvider, authority.permissionMode)) {
+    return unverifiedCallerPermission()
+  }
+  return null
+}
+
 export function authorizeFleetRequest(
   authority: FleetCallerAuthority,
   request: FleetRequest,
@@ -460,6 +511,8 @@ export function authorizeFleetRequest(
   }
   const workspaceDenial = targetWithinWorkspace(authority, request, context)
   if (workspaceDenial) return workspaceDenial
+  const permissionDenial = fleetSessionPermissionDenial(authority, request)
+  if (permissionDenial) return permissionDenial
   const remoteList = request.op === 'session.list' && request.machineId !== undefined && request.machineId !== authority.machineId
   const effective = authority.surface === 'mcp' && request.op === 'session.list' && authority.workspace
     ? {
@@ -516,7 +569,7 @@ export function createForwardedAuthority(
     return { ok: false, code: 'invalid_authority', message: 'forwarded caller claim must be an object' }
   }
   const raw = claim as Record<string, unknown>
-  const allowed = ['surface', 'origin', 'caps', 'workspace', 'agent', 'hops', 'permissionMode']
+  const allowed = ['surface', 'origin', 'caps', 'workspace', 'agent', 'hops', 'permissionMode', 'callerProvider']
   if (Object.keys(raw).some((key) => !allowed.includes(key))) {
     return { ok: false, code: 'invalid_authority', message: 'forwarded caller claim has unknown fields' }
   }
@@ -525,6 +578,9 @@ export function createForwardedAuthority(
     return { ok: false, code: 'invalid_authority', message: 'forwarded caller surface is invalid' }
   }
   const surface = raw.surface as FleetSurface
+  if (raw.callerProvider !== undefined && (surface !== 'mcp' || !isProviderId(raw.callerProvider))) {
+    return { ok: false, code: 'invalid_authority', message: 'forwarded MCP caller provider is invalid' }
+  }
   if (!validOrigin(raw.origin)) return { ok: false, code: 'invalid_authority', message: 'forwarded caller origin is invalid' }
   const origin = raw.origin
   if (!Array.isArray(raw.caps)) return { ok: false, code: 'invalid_authority', message: 'forwarded caller caps must be an array' }
@@ -567,6 +623,7 @@ export function createForwardedAuthority(
         },
         machineId: input.machineId,
         maxHop,
+        ...(raw.callerProvider !== undefined ? { callerProvider: raw.callerProvider } : {}),
         ...(permissionMode !== undefined ? { permissionMode } : {})
       }
     }

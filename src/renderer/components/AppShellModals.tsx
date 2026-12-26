@@ -6,7 +6,7 @@ type AppShellModalsProps = Pick<
   | 'cwd' | 'integrations'
   | 'showSkills' | 'showMcp' | 'openSkills' | 'openMcp' | 'setShowSkills' | 'setShowMcp'
   | 'settingsTab' | 'setSettingsTab' | 'theme' | 'changeTheme'
-  | 'setArchiveUndo' | 'workspace'
+  | 'setArchiveUndo' | 'workspace' | 'pickConversation'
 >
 
 export function AppShellModals(props: AppShellModalsProps): JSX.Element {
@@ -45,6 +45,7 @@ export function AppShellModals(props: AppShellModalsProps): JSX.Element {
           initialTab={settingsTab}
           theme={theme}
           onThemeChange={changeTheme}
+          onOpenConversation={props.pickConversation}
           onSessionsChanged={() => { setArchiveUndo(null); workspace.loadProjects() }}
           onClose={() => setSettingsTab(null)}
         />

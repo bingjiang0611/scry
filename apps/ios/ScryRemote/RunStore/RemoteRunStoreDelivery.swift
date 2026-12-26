@@ -333,14 +333,9 @@ extension RemoteRunStore {
           let index = outbox.firstIndex(where: { $0.intentId == intentId && $0.uncertainty != nil }) else { return nil }
     let pending = outbox[index]
     let wasFocused = pendingSubmission?.intentId == intentId
-    // Clear/validate the recovery checkpoint before removing the durable outbox
-    // entry: a leftover checkpoint would revive the discarded send on relaunch.
-    // Only the focused entry may remove a corrupt checkpoint; background
-    // entries must not delete a checkpoint that may belong to another run.
-    guard clearPendingRecoveryCheckpoint(intentId: intentId, allowCorruptRemoval: wasFocused) else { return nil }
     var remaining = outbox
     remaining.remove(at: index)
-    guard persistOutbox(remaining) else { return nil }
+    guard persistUncertainDiscard(remaining, removing: pending, focused: wasFocused) else { return nil }
     outbox = remaining
     reconciledUnrecordedIntents.remove(intentId)
     deliveryTasks[intentId]?.cancel()

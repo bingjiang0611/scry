@@ -189,6 +189,7 @@ export function updateSchedule(core: FleetStoreCore, input: FleetScheduleUpdateI
     assertRevision(row, input.expectedRevision)
     const current = scheduleFromRow(row)
     const merged = mergePatch(current, input.patch)
+    input.validateModels?.(merged.draft.models)
     const revision = Number(row.revision) + 1
     const now = core.now()
     let state: ScheduleState | undefined = merged.state ?? undefined

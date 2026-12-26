@@ -42,11 +42,15 @@ checks.append(('no-model-claim-while-loading', 'if providerControlsLoading { ret
 checks.append(('composer-renders-the-block-reason', 'accessibilityIdentifier("send-blocked-reason")' in composer))
 checks.append(('composer-names-the-block-reason', 'sendBlockReason.map(ConnectionCopy.sendBlocked)' in composer))
 checks.append(('composer-sentence-is-framed', 'Text(ConnectionCopy.sendBlocked(sendBlockReason))' in composer))
-for name, source, queue, page in [('transcript', transcript, 'queueable', 'sessionIdentity'),
-                                  ('chat', chat, 'run.canQueueBehindLiveRun', 'run.activeSessionIdentity')]:
+for name, source, queue, page, connected in [
+    ('transcript', transcript, 'queueable', 'sessionIdentity', 'run.hasConnection'),
+    ('chat', chat, 'run.canQueueBehindLiveRun', 'run.activeSessionIdentity', 'paired')
+]:
     checks.append((f'{name}-passes-the-block-reason',
                    f'contextIssue: String? {{ run.composerBlockReason(for: {page}) }}' in source
-                   and f'sendBlockReason: runBusy && !{queue} ? nil : contextIssue' in source))
+                   and f'sendBlockReason: !{connected} || (runBusy && !{queue}) ? nil : contextIssue' in source))
+    checks.append((f'{name}-offline-status-takes-precedence',
+                   f'if !{connected} {{ return .offline }}' in source and f'disabled: !{connected}' in source))
     checks.append((f'{name}-arrow-follows-real-readiness',
                    f'sendDisabled: (runBusy && !{queue}) || contextIssue != nil ||' in source
                    and 'onRestoreContext: contextChanged ?' in source

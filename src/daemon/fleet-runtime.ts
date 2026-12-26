@@ -1,5 +1,4 @@
 import type Database from 'better-sqlite3'
-import type { EventSink } from '../host-runtime/orchestration/event-sink'
 import { LOCAL_USER_ACTOR } from '../host-runtime/orchestration/types'
 import { canonicalJson, sha256Hex } from '../host-runtime/orchestration/canonical-json'
 import { nextOccurrence, previousOccurrence, validateTrigger } from '../shared/fleet-clock'
@@ -34,8 +33,7 @@ import {
   FleetSessionError,
   type FleetSession,
   type FleetSessionCaller,
-  type FleetSessionCommitPort,
-  type FleetSessionLiveRun
+  type FleetSessionDeps
 } from './fleet-session'
 import {
   createFleetSchedulerCore,
@@ -71,17 +69,7 @@ import type {
 } from './fleet-scheduler-ports'
 import { workspaceKeyForCwd } from './workspace-key'
 
-export interface FleetRuntimeExecutionDeps {
-  sink: EventSink
-  commit: FleetSessionCommitPort
-  authorizeWorkspace: (cwd: string, scope: 'local' | 'remote') => string
-  resolveRepository?: (repository: string) => string | Promise<string>
-  verifyBranch?: (cwd: string, branch: string) => boolean | Promise<boolean>
-  liveRun?: (runId: string) => FleetSessionLiveRun | undefined
-  requestRunStop?: (runId: string) => boolean
-  pump?: () => void
-  workspaceKeyFor?: (cwd: string | null) => string
-}
+export type FleetRuntimeExecutionDeps = Omit<FleetSessionDeps, 'machineId' | 'now' | 'source'>
 
 export interface FleetRuntimeCallers {
   desktop?: (input: { localId: string }) => Promise<FleetCallerAuthority | null> | FleetCallerAuthority | null
@@ -238,16 +226,8 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     now: clock
   })
   const fleetSession: FleetSession = createFleetSession({
-    sink: execution.sink,
+    ...execution,
     machineId: localId,
-    commit: execution.commit,
-    authorizeWorkspace: execution.authorizeWorkspace,
-    ...(execution.resolveRepository !== undefined ? { resolveRepository: execution.resolveRepository } : {}),
-    ...(execution.verifyBranch !== undefined ? { verifyBranch: execution.verifyBranch } : {}),
-    ...(execution.liveRun !== undefined ? { liveRun: execution.liveRun } : {}),
-    ...(execution.requestRunStop !== undefined ? { requestRunStop: execution.requestRunStop } : {}),
-    ...(execution.pump !== undefined ? { pump: execution.pump } : {}),
-    ...(execution.workspaceKeyFor !== undefined ? { workspaceKeyFor: execution.workspaceKeyFor } : {}),
     now: clock
   })
 
@@ -515,6 +495,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     const base = {
       origin: authority.origin,
       permissionMode: authority.permissionMode ?? 'default',
+      ...(authority.permissionMode && authority.callerProvider ? { callerProvider: authority.callerProvider } : {}),
       agent,
       ...(authority.origin.kind === 'schedule' ? { scheduleRunId: authority.origin.runId } : {})
     } satisfies Partial<FleetSessionCaller>
@@ -594,7 +575,8 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     const caller: FleetServiceCaller = {
       origin: context.origin,
       ...(context.authority.deviceId === undefined ? {} : { deviceId: context.authority.deviceId }),
-      permissionCeiling: context.authority.permissionMode ?? 'default'
+      ...(context.authority.callerProvider === undefined ? {} : { callerProvider: context.authority.callerProvider }),
+      ...(context.authority.permissionMode === undefined ? {} : { permissionCeiling: context.authority.permissionMode })
     }
     return await service.request(request, caller)
   }

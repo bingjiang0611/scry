@@ -37,7 +37,9 @@ afterEach(() => {
   }
 })
 
-function makeFixture(): Fixture {
+function makeFixture(
+  prepareTrustGate: FleetSessionDeps['prepareTrustGate'] = () => undefined
+): Fixture {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'scry-fleet-session-')))
   const userData = join(root, 'user-data')
   const w1 = join(root, 'workspace-one')
@@ -59,6 +61,7 @@ function makeFixture(): Fixture {
   let pumpCalls = 0
   const deps: FleetSessionDeps = {
     sink,
+    prepareTrustGate,
     machineId: MACHINE,
     commit,
     authorizeWorkspace: (cwd) => {
@@ -199,6 +202,27 @@ function outboxStart(fixture: Fixture, runId: string): { state: string; payload:
 }
 
 describe('fleet session creation through the orchestration authority', () => {
+  it('does not publish a run without its baseline or take another snapshot on receipt replay', async () => {
+    const captures: string[] = []
+    const fixture = makeFixture((id, provider, cwd) => {
+      if (captures.push(id) === 1) throw new Error('snapshot store unavailable')
+      expect(provider).toBe('claude')
+      expect(cwd).toBe(fixture.w1)
+    })
+    const request = createRequest(fixture)
+    const caller = remoteCaller({ workspaceCwd: fixture.w1 })
+    await expect(fixture.fleet.request(request, caller)).rejects.toThrow('snapshot store unavailable')
+    expect(fixture.fleet.createReceipt(request.clientRequestId, caller).status).toBe('missing')
+    expect(fixture.sink.getRun(captures[0])).toBeUndefined()
+    expect(outboxStart(fixture, captures[0])).toBeUndefined()
+    expect(fixture.pumpCalls()).toBe(0)
+    const retry = await fixture.fleet.request(request, caller)
+    const replay = await fixture.fleet.request(request, caller)
+    expect(captures).toEqual([retry.session.activeRunId, retry.session.activeRunId])
+    expect(replay.session.activeRunId).toBe(retry.session.activeRunId)
+    expect(fixture.sink.listEvents().filter((event) => event.type === 'run.intent_recorded')).toHaveLength(1)
+  })
+
   it('creates one independent session and first turn, records receipts, and never duplicates a retry', async () => {
     const fixture = makeFixture()
     const caller = remoteCaller({ workspaceCwd: fixture.w1 })
@@ -376,6 +400,7 @@ describe('fleet session creation through the orchestration authority', () => {
     }
     const branchFixture = createFleetSession({
       sink: fixture.sink,
+      prepareTrustGate: () => undefined,
       machineId: MACHINE,
       commit: {
         commitSeq: () => 0,
@@ -668,6 +693,7 @@ describe('target-machine-local session tools', () => {
     const fixture = makeFixture()
     const forwarded = remoteCaller({
       origin: { kind: 'agent', sessionKey: 'remote-caller' },
+      callerProvider: 'claude',
       workspaceCwd: fixture.w1,
       agent: {
         sessionKey: 'remote-caller',
@@ -716,6 +742,9 @@ describe('target-machine-local session tools', () => {
     await expect(fixture.fleet.request({
       op: 'session.send', sessionKey, message: 'lower tier', clientRequestId: 'lower-send'
     }, { ...forwarded, permissionMode: 'default' })).resolves.toMatchObject({ status: 'rejected', code: 'permission_wider_than_caller' })
+    await expect(fixture.fleet.request({
+      op: 'session.send', sessionKey, message: 'unverified', clientRequestId: 'unverified-send'
+    }, { ...forwarded, callerProvider: undefined })).resolves.toMatchObject({ status: 'rejected', code: 'cross_provider_permission_unsupported' })
 
     const send = await fixture.fleet.request({
       op: 'session.send', sessionKey, message: 'follow up', clientRequestId: 'forwarded-send'

@@ -83,7 +83,7 @@ struct HistoryRetryButton: View {
 }
 
 extension SessionTranscriptView {
-  @ViewBuilder func historyBody(split blocks: [String: [Int: ConversationSplitPlan]]) -> some View {
+  @ViewBuilder var historyHeader: some View {
     if run.activeSessionIdentity == sessionIdentity, run.historyCapacityLimit {
       HistoryRetryButton(title: ConversationCopy.loadHistory) {
         if let s = session { run.loadCompleteHistory(providerId: s.providerId, cwd: s.cwd, externalSessionId: s.externalSessionId, agentProfileId: s.agentProfileId) }
@@ -96,7 +96,7 @@ extension SessionTranscriptView {
       // The detached run's live turn is already real content; a skeleton
       // above it would read as "nothing loaded yet".
       if detachedLive == nil { transcriptLoadingState }
-    case let .partial(turns), let .loaded(turns):
+    case .partial, .loaded:
       if run.historyOlderBefore != nil {
         Button(run.historySyncing ? ConversationCopy.olderHistory : ConversationCopy.loadOlderHistory) {
           olderReadRequest += 1
@@ -106,31 +106,12 @@ extension SessionTranscriptView {
         .disabled(run.historySyncing)
         .accessibilityHint(ConversationCopy.olderHistoryHint)
       }
-      // Snapshot ordinals preserve existing view identity when older pages are
-      // prepended. They are presentation positions, not canonical turn IDs.
-      let first = run.historyPageOffset
-      ForEach(turns.enumerated().flatMap { index, turn in
-        // The archive has no resultSummary; do not synthesize a usage footer.
-        ConversationTurn(prompt: turn.userText.isEmpty ? nil : turn.userText, runId: turn.runId,
-          entries: ConversationEntry.group(turn.items, kind: \.kind, text: \.text), archived: true)
-          .withSplitPlans(blocks["history-\(first + index)"] ?? [:])
-          .rows(id: first + index)
-      }) { $0 }
-      ForEach(completedTurns.flatMap { row in
-        ConversationTurn.completed(row).withSplitPlans(blocks[row.id] ?? [:]).rows(id: row.id)
-      }) { $0 }
     case .empty:
-      ForEach(completedTurns.flatMap { row in
-        ConversationTurn.completed(row).withSplitPlans(blocks[row.id] ?? [:]).rows(id: row.id)
-      }) { $0 }
       if !hasVisibleTurn && !run.historyFromCache && !run.historySyncing && run.historyRefreshError == nil {
         EmptyState(title: ConnectionCopy.noReadableHistory, symbol: Symbol.bubble)
       }
     case .baseUnavailable:
-      // The missing record is reported once, in the status strip.
-      ForEach(completedTurns.flatMap { row in
-        ConversationTurn.completed(row).withSplitPlans(blocks[row.id] ?? [:]).rows(id: row.id)
-      }) { $0 }
+      EmptyView()
     case .failed("history_unavailable") where detachedLive != nil:
       // A session this run is creating has no record until the run ends.
       EmptyView()
@@ -144,9 +125,6 @@ extension SessionTranscriptView {
       })
       DisclosureGroup(ConversationCopy.errorDetails) { Text(reason).font(Typography.meta).textSelection(.enabled) }
         .font(Typography.meta).foregroundStyle(Palette.dim)
-      ForEach(completedTurns.flatMap { row in
-        ConversationTurn.completed(row).withSplitPlans(blocks[row.id] ?? [:]).rows(id: row.id)
-      }) { $0 }
     }
   }
 
@@ -269,13 +247,15 @@ extension SessionTranscriptView {
 extension SessionTranscriptView {
   // Cheap identity for the background split task: revision counters only.
   var splitRevision: String {
-    "\(historyReadyForDisplay)-\(run.historyRevision)-\(completedTurns.count)-\(run.output.count)-\(run.output.last?.id ?? -1)-\(run.lifecycle)-\(run.detachedOutput.count)-\(run.detachedOutput.last?.id ?? -1)"
+    "\(run.generation)-\(historyReadyForDisplay)-\(run.historyRevision)-\(completedTurns.count)-\(run.output.count)-\(run.output.last?.id ?? -1)-\(run.lifecycle)-\(run.detachedOutput.count)-\(run.detachedOutput.last?.id ?? -1)"
   }
 
-  func refreshSplitBlocks() async {
+  var displayTurns: [(String, ConversationTurn)] {
     var turns: [(String, ConversationTurn)] = []
-    switch run.history {
+    let history = run.activeSessionIdentity == sessionIdentity ? run.history : .loading
+    switch history {
     case let .partial(page), let .loaded(page):
+      // Snapshot ordinals keep rows stable as older pages are prepended.
       let first = run.historyPageOffset
       turns += page.enumerated().map { index, turn in
         ("history-\(first + index)",
@@ -285,33 +265,17 @@ extension SessionTranscriptView {
     default:
       break
     }
-    turns += completedTurns.map { ($0.id, ConversationTurn.completed($0)) }
+    switch history {
+    case .idle, .loading: break
+    case .failed("history_unavailable") where detachedLive != nil: break
+    default: turns += completedTurns.map { ("completed-\($0.id)", ConversationTurn.completed($0)) }
+    }
     if hasLiveTurn && !run.liveTurnInHistory { turns.append(("focused", ConversationTurn.focused(run))) }
     if let live = detachedLive {
-      turns.append((live.runId, ConversationTurn(prompt: live.prompt.isEmpty ? nil : live.prompt, runId: live.runId,
+      turns.append(("detached-\(live.runId)", ConversationTurn(prompt: live.prompt.isEmpty ? nil : live.prompt, runId: live.runId,
         running: live.state == "running", usagePending: true,
         entries: ConversationEntry.group(run.detachedOutput, kind: \.kind, text: \.text), notice: ConversationCopy.liveCache)))
     }
-    var plans: [String: [Int: ConversationSplitPlan]] = [:]
-    for (id, turn) in turns {
-      var hit: [Int: ConversationSplitPlan] = [:]
-      for candidate in turn.splitCandidates {
-        if let blocks = ConversationMarkdownSplitter.ready(turnID: id, candidate: candidate), blocks.count > 1 {
-          hit[candidate.index] = ConversationSplitPlan(token: candidate.token, blocks: blocks,
-            sourceLength: candidate.text.utf16.count, tailStart: blocks[blocks.count - 1].start,
-            crlfFree: !candidate.text.contains("\r\n"))
-        }
-      }
-      plans[id] = hit
-    }
-    splitPlans = plans
-    for (id, turn) in turns {
-      for candidate in turn.splitCandidates where plans[id]?[candidate.index]?.token != candidate.token {
-        guard let parsed = await ConversationMarkdownSplitter.parse(turnID: id, candidate: candidate) else { continue }
-        guard !Task.isCancelled else { return }
-        plans[id, default: [:]][candidate.index] = parsed
-        splitPlans = plans
-      }
-    }
+    return turns
   }
 }

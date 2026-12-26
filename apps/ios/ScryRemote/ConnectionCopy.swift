@@ -117,6 +117,12 @@ enum ConnectionCopy {
   static let resendUnknown = "重新发送"
   static let discardUnknown = "放弃并放回草稿"
   static let editWaitingAttachments = "整理等待时添加的附件"
+  static let switchDraft = "切换草稿"
+  static let combineDrafts = "合并下一份"
+  static func separateDrafts(_ count: Int, limit: String?) -> String {
+    if let limit { return "\(limit)。已保留 \(count) 份草稿，整理附件后可合并。" }
+    return "已保留 \(count) 份草稿，可分别发送。"
+  }
   static let sessionContextMismatch = "项目或 Agent 与当前会话不一致。草稿已保留。"
   static let restoreSessionControls = "恢复会话设置"
   static let recoveryFailed = "未能放回草稿。请重新核实发送结果后再试。"
