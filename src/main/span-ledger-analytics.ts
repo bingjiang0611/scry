@@ -1,5 +1,5 @@
 import type { DbStats } from '../shared/trace'
-import { providerDangerCoverage, type ProviderId } from '../shared/provider'
+import { PROVIDER_IDS, providerDangerCoverage } from '../shared/provider'
 
 // 跨会话聚合查询（从 spans/model_usage）。result span 持 cost/token（modelUsage 聚合，非顶层 usage）。
 export const TOTALS_SQL = `SELECT SUM(cost_usd) cost, SUM(tokens_in) tin,
@@ -57,7 +57,6 @@ export interface AnalyticsToolRow { tsStart: number }
 export interface AnalyticsDangerRow { tsStart: number; level: string }
 export interface AnalyticsMcpRow { server: string; durationMs: number; isError: number }
 
-const PROVIDERS: ProviderId[] = ['claude', 'codex', 'qoder', 'opencode', 'pi', 'rotom', 'antigravity']
 export const localDay = (ms: number): string => {
   const date = new Date(ms)
   const y = date.getFullYear()
@@ -154,7 +153,7 @@ export function buildAnalyticsStats(args: {
   const current = windowSummary(currentResults, currentStart, tomorrow)
   const previous = windowSummary(previousResults, previousStart, currentStart)
 
-  const providerCoverage = PROVIDERS.map((providerId) => {
+  const providerCoverage = PROVIDER_IDS.map((providerId) => {
     const rows = currentResultsByProvider.get(providerId) ?? []
     return {
       providerId,
@@ -166,7 +165,7 @@ export function buildAnalyticsStats(args: {
       dangerCoverage: providerDangerCoverage(providerId) ?? 'unsupported'
     }
   })
-  const cacheReuse = PROVIDERS.map((providerId) => {
+  const cacheReuse = PROVIDER_IDS.map((providerId) => {
     const rows = currentResultsByProvider.get(providerId) ?? []
     const denominator: NonNullable<DbStats['cacheReuse']>[number]['denominator'] = providerId === 'claude' || providerId === 'antigravity'
       ? 'separate_input'

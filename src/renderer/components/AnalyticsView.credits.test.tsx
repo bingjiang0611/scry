@@ -42,6 +42,16 @@ it('keeps the analytics filter order and distinct Pi and Rotom labels', () => {
 })
 
 describe('分析页的 Qoder Credits', () => {
+  it.each([['pi', 'Pi', 'Rotom'], ['rotom', 'Rotom', 'Pi']] as const)('按 %s 的身份显示共用运行时的计量来源', (agent, label, other) => {
+    const row = { ...base, agent, costUsd: 0.025, costKnownRows: 1, estimatedCostRows: 1, qoderCredits: {
+      credits: 2.5, knownRequests: 1, missingRequests: 0, matchedTurns: 1, totalTurns: 1,
+      source: 'pi_qoder_credit_observation' as const, completeness: 'partial' as const
+    } }
+    const html = render(analytics({ totals: row, byAgent: [row], byModel: [{ ...row, provider: 'qoder', gateway: 'qoder', model: null }] }))
+    expect(html).toContain(`2.5 Credits；${label} 请求计量 Credits · 已知下界`)
+    expect(html).not.toContain(`${other} 请求计量 Credits`)
+  })
+
   it('Credits 折算进成本，来源与覆盖写在提示里', () => {
     const credits = {
       credits: 2.5, knownRequests: 1, missingRequests: 0, matchedTurns: 1, totalTurns: 1,

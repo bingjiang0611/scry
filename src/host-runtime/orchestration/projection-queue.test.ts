@@ -8,7 +8,8 @@ import { queueEditLocalOps } from '../../daemon/local-ops/host-queue'
 import { restoreQueuedSteersAfterTerminal } from '../../daemon/orchestration-run-terminal'
 import { canonicalJson, sha256Hex } from './canonical-json'
 import { EventSink } from './event-sink'
-import type { OrchestrationCommand } from './orchestrator-commands'
+import type { OrchestrationCommand, RunEffectResultPayload } from './orchestrator-commands'
+import { recoverOrchestrationOnStartup } from './recovery'
 import { PROMPT_PREVIEW_MAX_CHARS, USER_TEXT_PREVIEW_MAX_CHARS } from './types'
 
 const PEER_A = `peer:${'a'.repeat(64)}`
@@ -45,6 +46,80 @@ function submit(input: {
 function editQueuedRun(sink: EventSink) {
   return queueEditLocalOps({ orchestrationReader: () => sink } as never)['agent:editQueuedRun']
 }
+
+function runStep(sink: EventSink, runId: string, step: RunEffectResultPayload['step']) {
+  const payload = { runId, step }
+  expect(sink.execute({
+    type: 'run.effect_result', commandId: `effect:${runId}:${step}`, actor: `effect:${runId}`, scope: 'system',
+    at: 1_700_000_000_100, payload, payloadSha256: sha256Hex(canonicalJson(payload))
+  }).kind).toBe('accepted')
+}
+
+it.each(['admitted', 'dispatched', 'admitted_and_dispatched'] as const)(
+  'claims a queued request that reached an idle session before Provider binding (%s)', (step) => {
+    const userDataDir = mkdtempSync(join(tmpdir(), 'scry-queue-idle-'))
+    const sink = EventSink.open({ userDataDir, authorizedActors: [PEER_A] })
+    try {
+      const request = submit({ commandId: 'idle', runId: 'next', claimMode: 'queued', prompt: 'after completion' })
+      expect(sink.execute(request).kind).toBe('accepted')
+      expect(sink.getRun('next')?.lifecycle).toBe('recorded')
+      runStep(sink, 'next', step)
+      expect(sink.getSession(SESSION)?.activeRunId).toBe('next')
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+      runStep(sink, 'next', 'failed')
+      expect(sink.getSession(SESSION)?.activeRunId).toBeNull()
+      expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+    } finally {
+      sink.close()
+      rmSync(userDataDir, { recursive: true, force: true })
+    }
+  }
+)
+
+it.each(['failed', 'cancelled', 'recovered'] as const)('tracks the promoted queue entry until it is %s', (outcome) => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-queue-active-'))
+  const sink = EventSink.open({ userDataDir, authorizedActors: [PEER_A] })
+  try {
+    expect(sink.execute(submit({ commandId: 'first', runId: 'live', claimMode: 'immediate', prompt: 'first' })).kind).toBe('accepted')
+    expect(sink.execute(submit({ commandId: 'second', runId: 'next', claimMode: 'queued', prompt: 'next' })).kind).toBe('accepted')
+    expect(sink.getSession(SESSION)?.activeRunId).toBe('live')
+    runStep(sink, 'live', 'cancelled')
+    expect(sink.getSession(SESSION)?.activeRunId).toBeNull()
+    runStep(sink, 'next', 'admitted')
+    expect(sink.getSession(SESSION)?.activeRunId).toBe('next')
+    runStep(sink, 'next', 'dispatched')
+    expect(sink.getSession(SESSION)?.activeRunId).toBe('next')
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+    if (outcome === 'recovered') {
+      recoverOrchestrationOnStartup({ sink, leaseOwner: 'daemon:restarted', now: 1_700_000_005_000 })
+      expect(sink.getRun('next')?.lifecycle).toBe('interrupted')
+    } else {
+      runStep(sink, 'next', outcome)
+    }
+    expect(sink.getSession(SESSION)?.activeRunId).toBeNull()
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
+
+it('does not let a late dispatch, bind or failure displace the current session owner', () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'scry-queue-owner-'))
+  const sink = EventSink.open({ userDataDir, authorizedActors: [PEER_A] })
+  try {
+    expect(sink.execute(submit({ commandId: 'first', runId: 'live', claimMode: 'immediate', prompt: 'first' })).kind).toBe('accepted')
+    expect(sink.execute(submit({ commandId: 'second', runId: 'next', claimMode: 'queued', prompt: 'next' })).kind).toBe('accepted')
+    for (const step of ['dispatched', 'session_bound', 'failed'] as const) {
+      runStep(sink, 'next', step)
+      expect(sink.getSession(SESSION)?.activeRunId).toBe('live')
+    }
+    expect(sink.verifyReplayConsistency()).toEqual({ matches: true })
+  } finally {
+    sink.close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  }
+})
 
 function queueCommand(
   type: 'run.queue_steer' | 'run.queue_steer_result' | 'run.release_queue' | 'run.stop',

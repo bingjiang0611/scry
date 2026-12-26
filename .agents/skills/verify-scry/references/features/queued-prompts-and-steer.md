@@ -19,6 +19,7 @@
 - 真实 App/IPC：`npm run build && node scripts/electron-security-smoke.mjs --dev-unified-conversation-only`，加 `npx vitest run src/daemon/host-process-managed-queue-steer.test.ts src/host-runtime/orchestration/orchestration-d1-queue-steer.test.ts`。
 - 核对副作用：宿主队列在 daemon/会话记录里保存真实顺序；重启或重开后顺序和挂起状态还在；插话未知条目不会自动发出，后面的条目也一起等。
 - 编辑后实际发送的内容和顺序要对上；删除未知条目不撤回、不重发，回执仍保留。
+- 用 `host-process-managed-queue-steer.test.ts` 核对排队消息开始派发时立即成为会话的当前运行。Provider 尚未接收时显示「当前轮仍在投递」。检查原队列编号、命令、实际执行和归档能对应，成功与失败都要释放当前运行。取消、重启或旧回执迟到时，不得覆盖已开始的下一轮。 若上一轮恰好已结束，请求可能从已记录直接进入派发。用 `projection-queue.test.ts` 再核对该路径和重放后的任务归属。
 - `src/daemon/host-process-queue-edit.test.ts` 通过隔离 daemon 检查，用户编辑只替换待发指令中的正文，附件、模型、Provider、权限、原始受理回执均保留。核对后续 Provider 实收和队列清空。自动唤醒、审批消息、状态未知或原文无法核对时，编辑必须被拒绝。 统一对话的编辑正文若以 `/` 开头，应拒绝保存并保留原排队内容。路径在说明文字之后、或原生会话使用合法命令不受影响。
 
 ## Gotchas

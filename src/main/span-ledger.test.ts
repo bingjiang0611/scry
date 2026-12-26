@@ -3,6 +3,7 @@ import { ANALYTICS_RESULTS_SQL, buildAnalyticsStats, buildUsageAnalytics, canoni
 import { usageLedgerObjectToRow } from './billing-ledger'
 import type { TraceEvent } from '../shared/trace'
 import type { UsageLedgerObject } from '../shared/billing'
+import { PROVIDER_IDS } from '../shared/runtime-types'
 
 type SqliteStmt = {
   run: (...p: unknown[]) => unknown
@@ -359,6 +360,24 @@ describe('Analytics v7（五 Provider 口径 + 窗口聚合）', () => {
       cacheWriteTokens: 0,
       denominator: 'unknown'
     })
+  })
+
+  it('用量覆盖保留全部 Provider，Rotom 和 Pi 的轮次、缓存与缺失字段分开统计', () => {
+    const stats = buildAnalyticsStats({
+      nowMs: now,
+      results: [
+        { tsStart: daysAgo(0), providerId: 'rotom', inputTokens: 13, outputTokens: 4, cacheReadTokens: 3, cacheWriteTokens: null },
+        { tsStart: daysAgo(0), providerId: 'pi', inputTokens: 7, outputTokens: 2, cacheReadTokens: 1, cacheWriteTokens: 0 }
+      ],
+      tools: [], dangers: [], mcp: []
+    })
+    for (const rows of [stats.providerCoverage!, stats.cacheReuse!]) {
+      expect(rows.map(row => row.providerId)).toEqual([...PROVIDER_IDS])
+      expect(rows.filter(row => row.turns > 0).map(row => [row.providerId, row.turns])).toEqual([['pi', 1], ['rotom', 1]])
+    }
+    expect(stats.providerCoverage?.find(row => row.providerId === 'rotom')).toMatchObject({ cacheWriteKnownTurns: 0 })
+    expect(stats.cacheReuse?.find(row => row.providerId === 'rotom')).toMatchObject({ inputTokens: 13, cacheReadTokens: 3, denominator: 'unknown' })
+    expect(stats.cacheReuse?.find(row => row.providerId === 'pi')).toMatchObject({ inputTokens: 7, cacheReadTokens: 1 })
   })
 
   it('只有前后窗口 Token coverage 都完整时才给环比', () => {

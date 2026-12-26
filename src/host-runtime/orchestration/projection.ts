@@ -8,7 +8,7 @@ import type { OrchestrationEventRow } from './types'
 import { applyQueueEvent } from './projection-queue'
 import { applySessionMessageProjection } from './projection-session-messaging'
 import { applySessionDelegationProjection } from './projection-session-delegation'
-import { ensureSessionForRun } from './projection-session-run'
+import { claimSessionRun, ensureSessionForRun } from './projection-session-run'
 import { DELEGATION_WAKE_COMMAND_PREFIX } from './run-metadata'
 import { normalizeManagedWakeCancelReason } from './schema'
 
@@ -81,6 +81,7 @@ export function applyEventToProjection(db: Database.Database, event: Orchestrati
 
     case 'run.admitted':
     case 'run.dispatched': {
+      claimSessionRun(db, event)
       const lifecycle = event.type === 'run.admitted' ? 'admitted' : 'dispatched'
       db.prepare('UPDATE orch_p_run SET lifecycle = ?, rev_seq = ? WHERE run_id = ?').run(
         lifecycle,

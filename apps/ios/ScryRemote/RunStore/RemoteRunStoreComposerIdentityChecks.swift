@@ -192,7 +192,68 @@ extension RemoteRunStore {
       !blocked.submitFollowUp(prompt: "only B", to: independent) && blocked.outbox.isEmpty &&
       blocked.composerIdentity(for: page) == session))
     checks += try await selfTestProviderRefresh(directory: directory, connections: connections)
+    checks += try await selfTestScopedRestore(directory: directory, connections: connections)
     checks += await selfTestCommandOwnership(directory: directory, connections: connections)
+    return checks
+  }
+
+  private static func selfTestScopedRestore(directory: URL, connections: RemoteConnectionStore) async throws -> [(String, Bool)] {
+    let path = directory.appendingPathComponent("v2-restore")
+    let metadata = G0Transport.RunProviderRef(id: "rotom", label: "Rotom", available: true, agentProfileId: "rotom:default")
+    let page = SessionIdentity.opened(providerId: metadata.id, agentProfileId: metadata.agentProfileId,
+                                      cwd: "/repo", externalSessionId: "rotom-v2-restore")
+    let effort = G0Transport.RunControlOption(id: "high", label: "High")
+    let full = G0Transport.RunControlOption(id: "full_access", label: "Full")
+    let model = G0Transport.RunModelOption(id: "same", providerId: "selected", label: "Selected", efforts: [effort])
+    let other = G0Transport.RunModelOption(id: model.id, providerId: "other", label: "Other")
+    let routing = RemoteRunClient.Routing(cwd: page.cwd, providerId: page.providerId, agentProfileId: page.agentProfileId,
+      prompt: "pending", modelId: model.id, modelProviderId: model.providerId, effort: effort.id,
+      permissionMode: full.id, resume: page.externalSessionId)
+    let pending = PendingSubmission(intentId: "rotom-v2", routing: routing, identity: page,
+                                     uncertainty: "delivery_attempted", attempted: true)
+    let seed = RemoteRunStore(connections: connections, stateDirectory: path)
+    guard seed.persistOutbox([pending]),
+          seed.saveRecoveryCheckpoint(intentId: pending.intentId, routing: routing, identity: page, runId: nil) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    let store = RemoteRunStore(connections: connections, stateDirectory: path)
+    store.projects = .loaded([.init(path: page.cwd, label: "repo")])
+    store.projectsLoadedAt = Date()
+    store.providersFixture = { ([metadata], 2) }
+    store.commandsFixture = { _, _, _ in .init(commands: []) }
+    func controls(_ models: [G0Transport.RunModelOption], _ permissions: [G0Transport.RunControlOption]) -> G0Transport.RunProviderRef {
+      .init(id: metadata.id, label: metadata.label, available: true, agentProfileId: metadata.agentProfileId,
+            models: models, permissions: permissions)
+    }
+    let scoped = controls([other, model], [full])
+    func load(_ reply: G0Transport.RunProviderRef, initial: Bool = false) async {
+      store.providerControlsFixture = { provider, cwd, profile in
+        guard provider == page.providerId, cwd == page.cwd, profile == page.agentProfileId else { throw CocoaError(.fileReadUnknown) }
+        return reply
+      }
+      if initial { store.loadActiveContext() }
+      else { store.loadProviders(preferredId: page.providerId, preferredAgentProfileId: page.agentProfileId, force: true) }
+      await store.providersTask?.value
+      await store.providerControlsTask?.value
+      await store.commandsTask?.value
+    }
+    func matchesRoute() -> Bool {
+      store.providers == .loaded([metadata]) && store.chosenModel == model && store.chosenEffort == effort.id &&
+        store.permissionMode == full.id && store.composerBlockReason(for: page) == nil
+    }
+    await load(scoped, initial: true)
+    var checks = [("providers.rotom.v2RestoresScopedRoute", matchesRoute() && store.outbox == [pending])]
+    await load(scoped)
+    checks.append(("providers.rotom.v2RefreshRetainsRoute", matchesRoute()))
+    await load(controls([other], [full]))
+    checks.append(("providers.rotom.v2WrongModelSourceBlocks", !store.controlsReady && store.modelSelectionIssue != nil))
+    let noEffort = G0Transport.RunModelOption(id: model.id, providerId: model.providerId, label: model.label, efforts: [])
+    await load(controls([other, noEffort], [full]))
+    checks.append(("providers.rotom.v2MissingEffortBlocks", !store.controlsReady && store.modelSelectionIssue != nil))
+    await load(controls([other, model], [.init(id: "default", label: "Default")]))
+    checks.append(("providers.rotom.v2MissingPermissionBlocks", !store.controlsReady && store.permissionSelectionIssue != nil))
+    await load(scoped)
+    checks.append(("providers.rotom.v2ControlsReturnWithoutChangingIntent", matchesRoute() && store.outbox == [pending]))
     return checks
   }
 

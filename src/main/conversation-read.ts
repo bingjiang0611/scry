@@ -3,7 +3,7 @@ import type { LoadedSessionTurn } from '../shared/session-history'
 import type { ConversationServiceDeps } from './conversation-service-deps'
 import type { Conversation } from '../shared/conversation'
 import { historyPageBudget } from '../shared/session-history'
-import { conversationSummary, withConversationProjection } from './conversation-summary'
+import { conversationSummary } from './conversation-summary'
 import { visibleConversationTurns } from '../shared/conversation'
 import { sideChatPage } from './conversation-side-chat'
 import { findResumeFallbackTurn } from './conversation-fallback-chain'
@@ -65,7 +65,6 @@ export async function readConversationPage(
   const history = bodies
   const current = deps.readProjection?.(conversation)
   if (current === null) throw new Error('找不到对话投影')
-  const storedSummary = conversationSummary(conversation, active)
   const turns = selected.map((turn: ConversationTurn) => {
     const binding = conversation.bindings.find((candidate) => candidate.id === turn.bindingId)!
     const loaded = history.get(turn.runId)
@@ -91,7 +90,7 @@ export async function readConversationPage(
     }
   })
   return {
-    summary: projection ? withConversationProjection(storedSummary, projection) : storedSummary,
+    summary: conversationSummary(conversation, active, projection),
     bindings: structuredClone(conversation.bindings),
     turns,
     ...(projection ? { projection: { sessionKey: conversation.id, revSeq: projection.revSeq, ...(projection.legacy ? { legacyBefore: true as const } : {}) } } : {}),

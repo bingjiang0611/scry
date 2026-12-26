@@ -82,7 +82,7 @@ describe('Qoder native Credits projection', () => {
     expect(wrongRuntime[0].evidence.credits).toBeNull()
   })
 
-  it('reads legacy pi:rotom Credits from its rotom_ file without attributing plain Pi turns', async () => {
+  it('keeps legacy pi:rotom credits under Pi and separates new Rotom turns sharing the native session ID', async () => {
     const root = mkdtempSync(join(tmpdir(), 'scry-legacy-rotom-credits-'))
     roots.push(root)
     const piSessionRoot = join(root, 'sessions')
@@ -91,29 +91,38 @@ describe('Qoder native Credits projection', () => {
     mkdirSync(directory, { recursive: true })
     const legacyScope = { ...scope, cwd: root, providerId: 'pi' as const, hasUsdCost: 0 }
     const plainScope = { ...scope, cwd: root, runId: 'run-2', providerId: 'pi' as const, hasUsdCost: 0 }
+    const rotomScope = { ...scope, cwd: root, runId: 'run-3', providerId: 'rotom' as const, hasUsdCost: 0 }
     for (const [item, agentProfileId, providerTurnId] of [
-      [legacyScope, 'pi:rotom', 'u1'], [plainScope, null, 'u2']
+      [legacyScope, 'pi:rotom', 'u1'], [plainScope, null, 'u2'], [rotomScope, 'rotom:default', 'u3']
     ] as const) {
       expect(upsertTraceArchiveTurn({
-        ...item, userDataDir, providerId: 'pi', runtimeProvider: 'pi_rpc',
+        ...item, userDataDir, runtimeProvider: 'pi_rpc',
         turn: { runId: item.runId, providerTurnId, userText: 'credit identity', done: true, agentProfileId, items: [] }
       })).toBe(true)
     }
-    const creditsFile = (credits: number, requestId: string, providerTurnId: string) => text([
-      { type: 'session', version: 3, id: sessionId, cwd: root },
+    const header = { type: 'session', version: 3, id: sessionId, cwd: root }
+    const creditTurn = (credits: number, requestId: string, providerTurnId: string) => [
       { type: 'message', id: providerTurnId, parentId: null, message: { role: 'user' } },
       { type: 'custom', id: `c-${requestId}`, parentId: providerTurnId, customType: 'qoder-credit-observation-v1', data: {
         version: 1, sessionId, requestId, modelId: 'ultimate', status: 'reported', outcome: 'complete', credits, billable: true
       } },
       { type: 'message', id: `a-${requestId}`, parentId: `c-${requestId}`, message: { role: 'assistant', provider: 'qoder' } }
-    ])
-    writeFileSync(join(directory, `rotom_${sessionId}.jsonl`), creditsFile(2.5, 'legacy', 'u1'))
-    writeFileSync(join(directory, `2026-09-09_${sessionId}.jsonl`), creditsFile(9, 'plain', 'u2'))
+    ]
+    writeFileSync(join(directory, `rotom_${sessionId}.jsonl`), text([
+      header, ...creditTurn(2.5, 'legacy', 'u1'), ...creditTurn(4.25, 'current', 'u3'), ...creditTurn(100, 'external', 'u4')
+    ]))
+    writeFileSync(join(directory, `2026-09-09_${sessionId}.jsonl`), text([header, ...creditTurn(9, 'plain', 'u2')]))
     const args = { scopes: [legacyScope, plainScope], userDataDir, piSessionRoot, projectsDir: join(root, 'unused-qoder') }
     const rows = await readQoderCreditRows(args)
     expect(rows.map((row) => [row.runId, row.evidence.credits])).toEqual([['run-1', 2.5], ['run-2', 9]])
     expect((await readQoderCreditRows({ ...args, scopes: [legacyScope] }))[0].evidence.credits).toBe(2.5)
     expect((await readQoderCreditRows({ ...args, scopes: [plainScope] }))[0].evidence.credits).toBe(9)
+    const both = await readQoderCreditRows({ ...args, scopes: [...args.scopes, rotomScope] })
+    const base = buildUsageAnalytics({ nowMs: tsStart, rangeDays: 7, tokens: [], costs: [] })
+    const projected = withQoderCredits(base, both)
+    expect(projected.totals.qoderCredits).toMatchObject({ credits: 15.75, knownRequests: 3 })
+    expect(projected.byAgent.map(row => [row.agent, row.qoderCredits?.credits])).toEqual([['pi', 11.5], ['rotom', 4.25]])
+    expect(withQoderCredits(projected, both)).toEqual(projected)
   })
 
   it('reads Rotom custom metering under Rotom identity without mixing it with Pi', async () => {

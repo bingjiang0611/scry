@@ -17,6 +17,15 @@ function fixture() {
 }
 
 describe('desktop authenticated evidence source', () => {
+  it('keeps Rotom history distinct from a legacy Pi profile and rejects unregistered identities', () => {
+    const history = (providerId: string, agentProfileId: string) => parseDesktopHostRead({
+      kind: 'history', context: { cwd: '/repo', externalSessionId: 'same', providerId, agentProfileId }
+    })
+    expect(history('rotom', 'rotom:default')).toMatchObject({ context: { providerId: 'rotom', agentProfileId: 'rotom:default' } })
+    expect(history('pi', 'pi:rotom')).toMatchObject({ context: { providerId: 'pi', agentProfileId: 'pi:rotom' } })
+    expect(() => history('pi_rpc', 'rotom:default')).toThrow('provider_unsupported')
+  })
+
   it('preserves unknown fork-prefix turns and their exact archived images under catalog-bound session display', async () => {
     const f = fixture()
     f.archive(0)

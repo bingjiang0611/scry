@@ -228,8 +228,6 @@ describe('a daemon conversation delegates through its injected MCP session tools
       expect(duplicate.value).toMatchObject({ taskId, sessionKey: childSessionKey, runId: taskId })
       expect(sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_delegation WHERE parent_session_key = ?')
         .get(parent.conversationId)).toMatchObject({ count: 1 })
-      expect(sink.handle.db.prepare('SELECT COUNT(*) AS count FROM orch_p_run WHERE parent_run_id = ?')
-        .get(parent.parentRunId)).toMatchObject({ count: 1 })
 
       await expect.poll(() => sink.getRun(taskId)?.lifecycle, { timeout: 20_000 }).toBe('settled')
       const wake = await until(() => {
@@ -244,6 +242,12 @@ describe('a daemon conversation delegates through its injected MCP session tools
       expect(wake).toMatchObject({ origin: 'agent', parentRunId: parent.parentRunId })
       expect(wake!.promptPreview).toContain(`result:${taskId}@`)
       expect(wake!.promptPreview).not.toContain(PARENT_SECRET)
+
+      // Both the child and its result wake point to the original parent.
+      const related = sink.handle.db.prepare('SELECT run_id FROM orch_p_run WHERE parent_run_id = ?')
+        .pluck().all(parent.parentRunId)
+      expect(related.sort()).toEqual([taskId, wake!.runId].sort())
+      expect(spy.mock.calls.filter(([, request]) => request.prompt === task)).toHaveLength(1)
 
       await daemon.request({ op: 'stop', runId: parent.parentRunId })
       await expect.poll(() => sink.getSession(parent.conversationId)?.activeRunId, { timeout: 20_000 }).toBeNull()
