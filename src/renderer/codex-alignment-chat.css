@@ -242,17 +242,19 @@
   padding: 2px 4px;
 }
 
-/* 单行胶囊里 Agent 只显示真实品牌标，省出横向输入空间；完整名保留在 tooltip 与弹层里。 */
-.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-action-controls .clibtn {
-  width: 32px;
-  padding-inline: 0;
-  justify-content: center;
-  border-radius: 50%;
-  corner-shape: round;
-}
+/* 窄栏由容器查询展开。侧聊可以独立选择 Agent，保留名称以便与主会话区分。 */
+@container composer-pane (width > 580px) {
+  .runtime-composer:not(.side-chat-surface *) .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-action-controls .clibtn {
+    width: 32px;
+    padding-inline: 0;
+    justify-content: center;
+    border-radius: 50%;
+    corner-shape: round;
+  }
 
-.runtime-composer .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-action-controls .clibtn > span:not(.agicon) {
-  display: none;
+  .runtime-composer:not(.side-chat-surface *) .composer-shell[data-composer-layout='pill']:not([data-expanded='true']) .composer-action-controls .clibtn > span:not(.agicon) {
+    display: none;
+  }
 }
 
 @container composer-pane (max-width: 580px) {

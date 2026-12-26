@@ -722,6 +722,29 @@ describe('fleet schedule actions', () => {
 })
 
 describe('fleet sessions', () => {
+  it('keeps the new session list and detail when reads from before reset finish last', async () => {
+    const list = deferred()
+    const detail = deferred()
+    request.mockReturnValueOnce(list.promise).mockReturnValueOnce(detail.promise)
+    const pendingList = refreshFleetSessions()
+    const pendingDetail = openFleetSession('native:before', 'mac1')
+    requestFleetEntry('sessions')
+    const previousEntry = fleetSnapshot().fleetEntry
+    resetFleetStore()
+    const row = sessionRowFixture({ sessionKey: 'native:after', title: 'Current session' })
+    request.mockResolvedValueOnce({ sessions: [row], nextCursor: null, total: 1 })
+      .mockResolvedValueOnce({ session: row, items: [], nextSeq: null, hasMore: false })
+    await refreshFleetSessions()
+    await openFleetSession(row.sessionKey, 'mac2')
+    requestFleetEntry('sessions')
+    list.resolve({ sessions: [], nextCursor: null, total: 0 })
+    detail.reject(new Error('previous host disconnected'))
+    await Promise.all([pendingList, pendingDetail])
+    expect(fleetSnapshot().sessions.items).toEqual([row])
+    expect(fleetSnapshot().sessionDetail).toMatchObject({ sessionKey: row.sessionKey, status: 'ready', error: null })
+    expect(fleetSnapshot().fleetEntry?.seq).not.toBe(previousEntry?.seq)
+  })
+
   it('lists scheduled sessions separately and pages with dedupe', async () => {
     const row = sessionRowFixture()
     const second = sessionRowFixture({ sessionKey: 'native:def', title: 'Second' })

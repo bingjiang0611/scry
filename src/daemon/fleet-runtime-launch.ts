@@ -305,8 +305,8 @@ function updateReceipt(
   patch: Partial<Pick<FleetRuntimeLaunchReceipt, 'status' | 'sessionKey' | 'executionRunId' | 'startedAt' | 'updatedAt'>>
 ): void {
   const current = readReceipt(db, runId)
-  if (!current) return
-  db.prepare(
+  if (!current) throw new Error('launch_receipt_unavailable')
+  const updated = db.prepare(
     `UPDATE fleet_runtime_launch SET status = ?, session_key = ?, execution_run_id = ?, started_at = ?, updated_at = ? WHERE run_id = ?`
   ).run(
     patch.status ?? current.status,
@@ -316,6 +316,7 @@ function updateReceipt(
     patch.updatedAt ?? current.updatedAt,
     runId
   )
+  if (updated.changes !== 1) throw new Error('launch_receipt_unavailable')
 }
 
 function bindingFingerprint(issuerPeerId: string, binding: LaunchBinding): string {
@@ -465,6 +466,20 @@ function parseStopPayload(payload: unknown): StopPayload {
 function actorForLaunch(trigger: ScheduleRunTrigger, origin: FleetOrigin): string {
   if (trigger === 'manual' && origin.kind === 'user') return LOCAL_USER_ACTOR
   return 'system'
+}
+
+function launchRequestId(runId: string): string {
+  return `fleet-schedule:${runId}`.slice(0, MAX_CLIENT)
+}
+
+function launchCaller(binding: Pick<LaunchBinding, 'trigger' | 'origin' | 'permissionMode' | 'runId'>) {
+  return {
+    actor: actorForLaunch(binding.trigger, binding.origin),
+    scope: 'local' as const,
+    origin: binding.origin,
+    permissionMode: binding.permissionMode,
+    scheduleRunId: binding.runId
+  }
 }
 
 function statusForLifecycle(lifecycle: string): FleetSchedulerRecheckResult['status'] {
@@ -648,31 +663,54 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     }
   }
 
+  // The orchestration and Fleet databases commit separately. Recover only an accepted
+  // first turn for this exact launch. Reading the current session head could adopt a follow-up.
+  function recoverReceipt(receipt: FleetRuntimeLaunchReceipt): FleetRuntimeLaunchReceipt {
+    if (receipt.executionRunId !== null || receipt.scheduleRevision === null) return receipt
+    const clientRequestId = launchRequestId(receipt.runId)
+    if (receipt.idempotencyId !== clientRequestId ||
+        bindingFingerprint(receipt.issuerPeerId, { ...receipt, scheduleRevision: receipt.scheduleRevision }) !== receipt.fingerprint) {
+      return receipt
+    }
+    try {
+      const accepted = session.createReceipt(clientRequestId, launchCaller(receipt))
+      if (accepted.status !== 'accepted' || accepted.session.provider !== receipt.model.provider ||
+          (receipt.sessionKey !== null && receipt.sessionKey !== accepted.sessionKey)) return receipt
+      const patch = {
+        status: 'started' as const, sessionKey: accepted.sessionKey, executionRunId: accepted.runId,
+        startedAt: accepted.acceptedAt, updatedAt: clock()
+      }
+      updateReceipt(db, receipt.runId, patch)
+      return { ...receipt, ...patch }
+    } catch {
+      // A transient storage error cannot prove non-execution. The next lookup can try again.
+      return receipt
+    }
+  }
+
+  function findReceipt(runId: string): FleetRuntimeLaunchReceipt | null {
+    const receipt = readReceipt(db, runId)
+    return receipt && recoverReceipt(receipt)
+  }
+
   async function performLaunch(
     binding: LaunchBinding,
     issuerPeerId: string
   ): Promise<FleetSchedulerLaunchResult> {
     const fingerprint = bindingFingerprint(issuerPeerId, binding)
-    const existing = readReceipt(db, binding.runId)
-    if (existing) {
-      if (
-        existing.issuerPeerId !== issuerPeerId ||
-        existing.fingerprint !== fingerprint ||
-        existing.idempotencyId !== binding.idempotencyId
-      ) {
+    function replay(receipt: FleetRuntimeLaunchReceipt): FleetSchedulerLaunchResult {
+      if (receipt.issuerPeerId !== issuerPeerId || receipt.fingerprint !== fingerprint ||
+          receipt.idempotencyId !== binding.idempotencyId) {
         throw new FleetRouterError('idempotency_conflict', 'run id was already used with a different launch binding')
       }
+      const existing = recoverReceipt(receipt)
       if (existing.status === 'started' && existing.sessionKey && existing.executionRunId) {
         return observeExecution(existing.executionRunId, existing.sessionKey, existing.startedAt)
       }
-      if (existing.status === 'unknown') {
-        return { status: 'unknown', reason: 'launch_outcome_unknown', sessionKey: existing.sessionKey, executionRunId: existing.executionRunId }
-      }
-      if (existing.status === 'starting') {
-        return { status: 'unknown', reason: 'launch_in_progress' }
-      }
-      throw new FleetRouterError('idempotency_conflict', 'run id already has an unfinished launch receipt')
+      return { status: 'unknown', reason: existing.status === 'starting' ? 'launch_in_progress' : 'launch_outcome_unknown' }
     }
+    const existing = readReceipt(db, binding.runId)
+    if (existing) return replay(existing)
     const checked = await checkBinding(binding, issuerPeerId)
     const at = clock()
     const receipt: FleetRuntimeLaunchReceipt = {
@@ -696,28 +734,19 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     }
     if (!insertReceipt(db, receipt)) {
       const raced = readReceipt(db, binding.runId)
-      if (raced && raced.issuerPeerId === issuerPeerId && raced.fingerprint === fingerprint &&
-          raced.status === 'started' && raced.executionRunId && raced.sessionKey) {
-        return observeExecution(raced.executionRunId, raced.sessionKey, raced.startedAt)
-      }
+      if (raced) return replay(raced)
       throw new FleetRouterError('idempotency_conflict', 'run id is already launching')
     }
     const createRequest: Extract<FleetRequest, { op: 'session.create' }> = {
       op: 'session.create',
-      clientRequestId: `fleet-schedule:${binding.runId}`.slice(0, MAX_CLIENT),
+      clientRequestId: launchRequestId(binding.runId),
       machineId: localId,
       workspace: binding.workspace,
       model: binding.model,
       prompt: checked.prompt,
       title: checked.title
     }
-    const caller = {
-      actor: actorForLaunch(binding.trigger, binding.origin),
-      scope: 'local' as const,
-      origin: binding.origin,
-      permissionMode: checked.permissionMode,
-      scheduleRunId: binding.runId
-    }
+    const caller = launchCaller(receipt)
     try {
       const created = await session.request(createRequest, caller)
       // The provider may already have settled or failed synchronously during the initial pump.
@@ -725,13 +754,13 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
       if (accepted.status !== 'accepted' || accepted.sessionKey !== created.session.sessionKey || !accepted.runId) {
         throw new FleetSessionError('execution_not_recorded', 'Missing accepted first-run receipt')
       }
-      const acceptedAt = clock()
+      const acceptedAt = accepted.acceptedAt
       updateReceipt(db, binding.runId, {
         status: 'started',
         sessionKey: created.session.sessionKey,
         executionRunId: accepted.runId,
         startedAt: acceptedAt,
-        updatedAt: acceptedAt
+        updatedAt: clock()
       })
       return observeExecution(accepted.runId, created.session.sessionKey, acceptedAt)
     } catch (error) {
@@ -745,7 +774,8 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
           throw new FleetRouterError('launch_rejected', `target rejected launch: ${error.code}`, { outcomeUnknown: false })
         }
       }
-      updateReceipt(db, binding.runId, { status: 'unknown', updatedAt: clock() })
+      try { updateReceipt(db, binding.runId, { status: 'unknown', updatedAt: clock() }) }
+      catch { /* The durable starting receipt still prevents redispatch. */ }
       const reason = error instanceof FleetSessionError ? error.code : 'launch_failed'
       throw new FleetRouterError('launch_unknown', `launch outcome is unknown: ${reason}`, { outcomeUnknown: true })
     }
@@ -765,7 +795,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
       workspace: request.workspace,
       origin: request.origin,
       trigger: request.trigger,
-      idempotencyId: `fleet-schedule:${request.runId}`.slice(0, MAX_CLIENT)
+      idempotencyId: launchRequestId(request.runId)
     }
   }
 
@@ -811,7 +841,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
       workspace: request.workspace,
       origin: request.origin,
       trigger: request.trigger,
-      idempotencyId: `fleet-schedule:${request.runId}`.slice(0, MAX_CLIENT),
+      idempotencyId: launchRequestId(request.runId),
       ...(proof ? { claimProof: proof } : {})
     }
     if (record.schedule.revision !== binding.scheduleRevision && !isQueuedAdvancement(record, binding, localId)) {
@@ -850,9 +880,9 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     recheck: async (run) => await recheckRun(run),
     stop: async (run, options) => await stopRun(run, options),
     handlePeer: async (peer, op, payload) => await handlePeerOp(peer, op, payload),
-    findReceipt: (runId) => readReceipt(db, runId),
+    findReceipt,
     findReceiptByExecutionRunId: (executionRunId) => readReceiptByExecutionRunId(db, executionRunId),
-    receipts: () => listReceipts(db)
+    receipts: () => listReceipts(db).map(recoverReceipt)
   }
 
   // A receipt proves acceptance and preserves the first execution id. Only the ledger
@@ -886,7 +916,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
 
   function recheckReceipt(receipt: FleetRuntimeLaunchReceipt): FleetSchedulerRecheckResult {
     if (!receipt.executionRunId) {
-      return { status: 'not_started', reason: 'execution_not_recorded', sessionKey: receipt.sessionKey }
+      return { status: 'unknown', reason: 'execution_not_recorded' }
     }
     return observeExecution(receipt.executionRunId, receipt.sessionKey)
   }
@@ -910,7 +940,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
         return { status: 'unknown', reason: `recheck_remote:${code}` }
       }
     }
-    const receipt = readReceipt(db, run.id)
+    const receipt = findReceipt(run.id)
     if (receipt) return recheckReceipt(receipt)
     if (!run.runId) return { status: 'not_started', reason: 'execution_not_recorded' }
     return observeExecution(run.runId, run.sessionKey)
@@ -945,15 +975,9 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
 
   async function stopReceipt(receipt: FleetRuntimeLaunchReceipt, reason?: string): Promise<FleetSchedulerStopResult> {
     if (!receipt.executionRunId) {
-      return { status: 'not_found', reason: 'execution_not_recorded', sessionKey: receipt.sessionKey }
+      return { status: 'unknown', reason: 'execution_not_recorded' }
     }
-    const caller = {
-      actor: actorForLaunch(receipt.trigger, receipt.origin),
-      scope: 'local' as const,
-      origin: receipt.origin,
-      permissionMode: receipt.permissionMode,
-      scheduleRunId: receipt.runId
-    }
+    const caller = launchCaller(receipt)
     try {
       const result = session.stopRun({
         runId: receipt.executionRunId,
@@ -993,7 +1017,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
         return { status: 'unknown', reason: `stop_remote:${code}` }
       }
     }
-    const receipt = readReceipt(db, run.id)
+    const receipt = findReceipt(run.id)
     if (receipt) return await stopReceipt(receipt, options.reason)
     if (!run.runId) return { status: 'not_found', reason: 'execution_not_recorded' }
     const record = store.getScheduleRecord(run.scheduleId)
@@ -1031,7 +1055,7 @@ export function createFleetLaunchController(deps: FleetLaunchControllerDeps): Fl
     if (receipt.scheduleId !== scheduleId) {
       throw new FleetRouterError('plan_missing', 'run receipt does not match the schedule')
     }
-    return receipt
+    return recoverReceipt(receipt)
   }
 
   async function handlePeerOp(peer: FleetPeerIdentity, op: string, payload: unknown): Promise<unknown> {

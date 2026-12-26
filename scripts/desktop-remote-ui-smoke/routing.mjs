@@ -71,9 +71,44 @@ export async function runRouting({ driver, localBefore }) {
   check(await read(`${composerValue} === "unsent offline draft"`), 'Reconnect discarded the draft')
   check((await fixture()).submitInputs.length === 3, 'Reconnect automatically resubmitted a draft')
   check(!(await read('document.querySelector(".composer-notice")?.textContent.includes("等待远端派发")')), 'Dispatch notice outlived the finished remote intent')
-  check(await read('(() => { const name = document.querySelector(".sb-remote-proj .pname"); return name.scrollWidth <= name.clientWidth })()'), 'Remote project name truncated before the host tag')
-
+  // A and B differ only at the end. Both must be readable before the row actions appear.
+  const projectRows = await read(`['a', 'b'].map(id => {
+    const row = document.querySelector('.sb-remote-proj[data-connection-id="fixture-connection"] .sb-proj-head[aria-label$="/fixture/project-' + id + '"]')
+    const name = row.querySelector('.pname')
+    const box = name.getBoundingClientRect()
+    const host = row.querySelector('.sb-host-tag').getBoundingClientRect()
+    return { clientWidth: name.clientWidth, scrollWidth: name.scrollWidth, label: name.textContent, visible: name.checkVisibility(),
+      right: box.right, hostLeft: host.left, hostWidth: host.width, x: box.left + 8, y: box.top + box.height / 2 }
+  })`)
+  for (const [index, name] of projectRows.entries()) {
+    check(name.visible && name.label === ['Project A', 'Project B'][index] && name.scrollWidth <= name.clientWidth && name.right <= name.hostLeft,
+      'Remote project name truncated before the host tag: ' + JSON.stringify(name))
+    check(name.hostWidth >= 56, 'Remote host tag lost readable width after reconnect')
+  }
   await capture('remote-workspace')
+  await driver.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: projectRows[0].x, y: projectRows[0].y })
+  const hovered = '.sb-remote-proj .sb-proj-row:hover'
+  await wait(`document.querySelector('${hovered} .pname:hover')?.textContent === 'Project A' &&
+    getComputedStyle(document.querySelector('${hovered} .sb-proj-acts')).opacity === '1'`, 'remote project actions appear on hover')
+  await wait(`(() => {
+    const row = document.querySelector('${hovered}')
+    const name = row.querySelector('.pname')
+    const fullName = document.getElementById(name.getAttribute('aria-describedby'))
+    return name.scrollWidth <= name.clientWidth || (fullName?.textContent === 'Project A' && fullName.checkVisibility({ checkOpacity: true }))
+  })()`, 'hovering the project name reveals it in full even when actions reduce available space')
+  check(await read(`(() => {
+    const row = document.querySelector('${hovered}')
+    const host = row.querySelector('.sb-host-tag').getBoundingClientRect()
+    const actions = row.querySelector('.sb-proj-acts')
+    return host.width === ${projectRows[0].hostWidth} && host.right <= actions.getBoundingClientRect().left &&
+      actions.children.length === 2 && [...actions.children].every(button => {
+        const rect = button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+      })
+  })()`), 'Remote project actions shrank or obscured the host tag')
+  await capture('remote-project-actions')
+  await driver.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await driver.pointFor('textarea[aria-label="描述任务"]') })
+  await wait('!document.querySelector(".sb-remote-proj .pname[data-cut]") && !document.querySelector(".text-tooltip")', 'project labels and tooltips reset after hover')
   await read('window.desktopRemoteFixture.connected = false; window.desktopRemoteFixture.hideProvider = true')
   await wait('document.querySelector(".composer-notice:not(.is-info) button") != null', 'offline before Provider removal')
   await click('.composer-notice button')

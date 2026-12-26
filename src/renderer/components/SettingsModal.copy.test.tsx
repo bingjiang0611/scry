@@ -24,4 +24,22 @@ describe('Settings copy density', () => {
     expect(html).not.toContain('存档后会话从左侧列表移出')
     expect(html).not.toContain('trace 都保留')
   })
+
+  it('offers viewing and restoring each archived conversation separately, without an inline deletion action', () => {
+    const conversations = ['first', 'second'].map(id => ({
+      projectName: 'Scry',
+      cwd: '/workspace',
+      conversation: { id, cwd: '/workspace', title: '同名对话', archivedAt: 1, revision: 2, turnCount: 3 }
+    }))
+    const html = renderToStaticMarkup(
+      <ArchivedChatsPanel projects={[]} conversations={conversations}
+        onOpenConversation={() => {}} onRefresh={async () => {}} onSessionsChanged={() => {}} />
+    )
+    expect(html.match(/aria-label="查看对话：同名对话"/g) ?? []).toHaveLength(2)
+    expect(html).toContain('data-open-archived-conversation="first"')
+    expect(html).toContain('data-open-archived-conversation="second"')
+    expect(html.match(/aria-label="取消存档：同名对话"/g) ?? []).toHaveLength(2)
+    expect(html).not.toContain('aria-label="永久删除：同名对话"')
+    expect(html).not.toContain('确认删除 Scry 副本')
+  })
 })

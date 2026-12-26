@@ -1422,6 +1422,111 @@ describe('fleet router callPeer and failure semantics', () => {
     expect(mac2.calls).toHaveLength(2)
   })
 
+  it.each(['mac1', 'mac2'])('shares only the same in-flight session intent and authority on %s', async (machineId) => {
+    const net = network()
+    const executorResult = async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      return { session: { sessionKey: 'created' } }
+    }
+    const source = makeRouter('mac1', net, { executorResult })
+    const remote = makeRouter('mac2', net, { executorResult })
+    const authority: FleetCallerAuthority = { ...mcp(), callerProvider: 'opencode', permissionMode: 'default' }
+    const request = {
+      op: 'session.create' as const, machineId, clientRequestId: 'same-id', prompt: 'private-task',
+      model: { provider: 'claude' as const, model: 'm' },
+      workspace: { kind: 'path' as const, path: WORKSPACE.cwd }
+    }
+    const send = (proof = authority, intent = request) => source.router.portFor(sourceOf(proof)).request(intent)
+    const changes: FleetCallerAuthority[] = [
+      { ...authority, permissionMode: 'full_access' },
+      { ...authority, callerProvider: 'qoder' },
+      { ...authority, agent: { ...CALLER, grantId: 'private-grant' } },
+      { ...authority, agent: { ...CALLER, providerSessionKey: 'other-native' } },
+      { ...authority, workspace: { ...WORKSPACE, key: 'another-workspace' } },
+      { ...authority, caps: new Set(['session.write']) }
+    ]
+    const [first, same, ...conflicts] = await Promise.all([
+      send(),
+      send({ ...authority, caps: new Set([...authority.caps].reverse()) }),
+      expectFleetError(send(authority, { ...request, prompt: 'other-task' }), 'idempotency_conflict'),
+      ...changes.map((proof) => expectFleetError(send(proof), 'idempotency_conflict'))
+    ] as const)
+    expect(first).toEqual({ session: { sessionKey: 'created' } })
+    expect(same).toEqual(first)
+    for (const error of conflicts) expect(error.message).not.toMatch(/private-task|other-task|private-grant|other-native/)
+    expect(source.calls.length + remote.calls.length).toBe(1)
+    expect(source.transport.calls).toHaveLength(machineId === 'mac1' ? 0 : 1)
+  })
+
+  it('rejects a concurrent target change on one machine across the port and peer RPC', async () => {
+    const net = network()
+    const source = makeRouter('mac1', net)
+    const target = makeRouter('mac2', net)
+    source.transport.delayMs = 25
+    const authority = desktop()
+    const port = source.router.portFor(sourceOf(authority))
+    const send = { op: 'session.send' as const, machineId: 'mac2', clientRequestId: 'same', sessionKey: 'first', message: 'text' }
+    const pending = source.router.callPeer('mac2', { op: send.op, payload: send, authority, idempotencyKey: 'same', unknownOnFailure: true })
+    const [first, same] = await Promise.all([
+      pending, port.request(send),
+      expectFleetError(port.request({ ...send, sessionKey: 'second' }), 'idempotency_conflict'),
+      expectFleetError(source.router.callPeer('mac2', {
+        op: send.op, payload: { ...send, message: 'changed' }, authority, idempotencyKey: 'same', unknownOnFailure: true
+      }), 'idempotency_conflict')
+    ])
+    expect(same).toEqual(first)
+    expect(source.transport.calls).toHaveLength(1)
+    expect(target.calls).toHaveLength(1)
+    expect(target.calls[0].request).toMatchObject({ sessionKey: 'first', message: 'text' })
+  })
+
+  it('keeps the same id independent across target machines and distinct caller identities', async () => {
+    const net = network()
+    const source = makeRouter('mac1', net)
+    const remote = makeRouter('mac2', net)
+    const request = {
+      op: 'session.create' as const, clientRequestId: 'same', prompt: 'text',
+      workspace: { kind: 'path' as const, path: WORKSPACE.cwd }, model: { provider: 'claude' as const, model: 'm' }
+    }
+    const send = (machineId: string, sessionKey: string, runId: string) =>
+      source.router.portFor(sourceOf({
+        ...mcp('mac1', undefined, { ...CALLER, sessionKey, runId }), callerProvider: 'claude', permissionMode: 'default'
+      })).request({ ...request, machineId })
+    await Promise.all([send('mac1', 'a:b', 'c'), send('mac2', 'a:b', 'c'), send('mac2', 'a', 'b:c')])
+    expect(source.calls).toHaveLength(1)
+    expect(remote.calls).toHaveLength(2)
+  })
+
+  it('forwards the internal RPC snapshot whose fingerprint reserved the request', async () => {
+    const net = network()
+    const source = makeRouter('mac1', net)
+    const target = makeRouter('mac2', net)
+    const payload = { occurrenceId: 'slot', term: 1 }
+    const claim = () => source.router.callPeer('mac2', { op: 'claim.acquire', payload, idempotencyKey: 'vote' })
+    const pending = claim()
+    payload.term = 2
+    await Promise.all([pending, expectFleetError(claim(), 'idempotency_conflict')])
+    expect(target.peerCalls.map((call) => call.request)).toEqual([{ occurrenceId: 'slot', term: 1 }])
+  })
+
+  it('shares transport loss for identical calls and clears their reservation after failure', async () => {
+    const net = network()
+    const source = makeRouter('mac1', net)
+    const target = makeRouter('mac2', net)
+    source.transport.failNext = 'throw'
+    const port = source.router.portFor(sourceOf(desktop()))
+    const send = { op: 'session.send' as const, machineId: 'mac2', sessionKey: 'first', clientRequestId: 'lost', message: 'text' }
+    const errors = await Promise.all([
+      expectFleetError(port.request(send), 'outcome_unknown'), expectFleetError(port.request(send), 'outcome_unknown')
+    ])
+    expect(errors.every(isFleetOutcomeUnknown)).toBe(true)
+    expect(source.transport.calls).toHaveLength(1)
+    expect(target.calls).toHaveLength(0)
+    await expect(port.request(send)).resolves.toMatchObject({ handled: 'executor' })
+    expect(source.transport.calls).toHaveLength(2)
+    expect(target.calls).toHaveLength(1)
+  })
+
   it('maps module errors and closes the transport', async () => {
     const net = network()
     const h = makeRouter('mac1', net, { executorThrows: { code: 'session_not_found', message: 'missing session' } })

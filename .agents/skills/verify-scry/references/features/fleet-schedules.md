@@ -24,7 +24,7 @@
 - 真实 host 单元测试（Node 24）：`src/daemon/host-process-fleet-real.test.ts` 经 `createDaemonHostProcess`、真实 SQLite/orchestrator/outbox 与 smoke Provider，在隔离实例里先验证 `machine.list`、`schedule.create` 落库和重启 daemon 后 `schedule.list` 仍可读；再验证到时触发的 `once` 计划 dispatch 到 Provider、Provider 失败记为失败、重启后不重复投递，并核对 `session.read` 读回用户提示与精确助手正文（不含工具结果/凭据）、重启后仍可读。对未归档正文的旧会话，`session.read` 只返回预览，不重复拼接 prompt。
 - 定时 MCP 通知（Node 24）：`src/daemon/host-process-fleet-mcp.test.ts` 经真实 daemon 内置 `scry_mcp` 端点验证计划运行成功调用 `scry_schedule_notify` 且只记一条通知；普通会话、非 `agent` 通知策略及停止运行后的凭据均被拒绝。
 - 运行 `src/daemon/fleet-trust.test.ts`。让信任记录写入失败，检查执行记录一起回滚。用同一请求恢复，修改工作区配置后重启，原执行必须被拒绝。
-- 渲染层：`npx vitest run src/renderer/fleet-form.test.ts src/renderer/fleet-store.test.ts src/renderer/components/FleetView.test.tsx --maxWorkers=1`。
+- 渲染层：`npx vitest run src/renderer/fleet-form.test.ts src/renderer/fleet-store.test.ts src/renderer/components/FleetView.test.tsx --maxWorkers=1`。 测试中重置状态后再返回旧请求，核对新会话列表、详情和入口仍保留。
 - 机器配对 CLI：`scry-host fleet-pair/join/approve/status/forget`（见 `docs/agent/fleet-peer-pairing.md`）；测试里若 shell 带 `SCRY_HOST_CHILD` 需先 `env -u SCRY_HOST_CHILD -u SCRY_DAEMON_LAUNCHED_BY -u SCRY_DAEMON_STARTED_BY`，否则 CLI 会按「Agent 子进程」拒绝执行。
 - 真实用户环境 App（未验收）：自动化 smoke 只覆盖隔离实例的未来计划管理；真实用户数据下的创建、执行、通知交互仍未验收。可用 `./bin/scry-dev app start --provider smoke --home empty` 启动 test 实例按侧栏路径手工核对。
 - 用 `python3 -B apps/ios/Checks/fleet-provider-refresh.py` 驱动实际 FleetStore 和受控传输，核对手动运行丢回执、停止未确认、错误运行 ID 和历史刷新。`swift test --package-path experiments/remote-g0/swift --filter Fleet` 覆盖传输状态。APNs 受理不能证明设备收到通知。
@@ -32,7 +32,9 @@
 ## Gotchas
 
 - 新建和跨机续发都在受理事务内保存仓库配置校验基线。重放原请求不能用新配置覆盖旧基线。立即拒绝时也按首轮回执找回执行 ID 和失败原因，不凭会话是否仍在运行判断。 在尚未开始执行时就被拒绝的首轮，核对首次答复和历史均为失败，开始时间为空，错误码保留且不显示原始路径。
+- 在原首轮已受理、执行机回写执行 ID 前中断。重启两份数据库后用原身份核对状态和停止，主机必须找回原执行。身份、权限或回执不匹配时保留未知，不能再启动一次。
 - 发起 Agent 的 Provider 和权限取自当前活动运行。创建、修改和手动运行时逐个核对首选和备用模型的实际权限效果。旧客户端缺少来源证明的跨机新建及续发请求应被拒绝。旧版计划只保留创建会话与权限档位，不能据此反推创建时的 Provider。 同身份重试已受理请求时，先核对回执。修改模型或删除计划不能触发重发。
+- 在一台目标机器上并发提交相同请求 ID。只有同一调用方、相同参数和权限可以共用结果。内容或权限不一致时立即报冲突，不能向目标发送第二份。
 - 暂停、删除不会停止已启动的运行。短暂休眠后跳过中间已过期的周期，正好到点的下一次保留。排队只保留最近一次，调度器自己推进计划后仍可启动，用户编辑过的计划不能用旧排队项执行新内容。
 - 只有手动发起机派发。原发起端或持有执行凭据的目标机可核对状态，其他机器不改结果。原主机同调用方、同参数和原请求 ID 重试运行或停止时回读状态，明确再试须用新 ID。旧 iPhone 回执无法核对设备时拒绝重用。 若发起机已离线，执行机可凭匹配的启动回执找回本机已启动的会话，即使同步状态仍为等待或启动中。
 - `strict:false` 用 `available` 认领：连通成员确认即可，单机也可执行；`strict:true` 用 `strict`：需要固定机器快照的过半确认，离线成员只减少票数、不降低门槛，也不靠超时重新分配。运行一旦开始派发，结果未知时保留 `unknown` 并先查历史或等待对账，不会自动重发，不要把它当作可安全重试。

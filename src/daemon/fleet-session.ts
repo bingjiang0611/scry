@@ -133,14 +133,10 @@ interface OwnerSchemaRow {
   created_at: number
 }
 
-export interface FleetSessionCreateInspection {
-  status: 'missing' | 'accepted' | 'rejected'
-  clientRequestId: string
-  sessionKey?: string
-  runId?: string
-  reason?: string
-  session?: FleetSessionSummary
-}
+export type FleetSessionCreateInspection =
+  | { status: 'missing'; clientRequestId: string; sessionKey?: string }
+  | { status: 'rejected'; clientRequestId: string; sessionKey?: string; reason: string }
+  | { status: 'accepted'; clientRequestId: string; sessionKey: string; runId: string; acceptedAt: number; session: FleetSessionSummary }
 
 export interface FleetSessionRunState {
   runId: string
@@ -636,15 +632,29 @@ export function createFleetSession(deps: FleetSessionDeps): FleetSession {
     if (created.status !== 'accepted') {
       return { status: 'rejected', clientRequestId: id, reason: created.reason ?? 'rejected' }
     }
-    const sessionKey = typeof created.result?.sessionKey === 'string' ? created.result.sessionKey : ids.sessionKey
+    const { sessionKey, runId } = ids
+    if (created.type !== 'session.create' || created.result?.sessionKey !== sessionKey) {
+      return { status: 'missing', clientRequestId: id }
+    }
     const submitted = deps.sink.getReceipt(ids.runCommandId, caller.actor)
     if (!submitted) return { status: 'missing', clientRequestId: id, sessionKey }
     if (submitted.status !== 'accepted') {
       return { status: 'rejected', clientRequestId: id, sessionKey, reason: submitted.reason ?? 'rejected' }
     }
-    const runId = typeof submitted.result?.runId === 'string' ? submitted.result.runId : ids.runId
-    const session = deps.sink.getSession(sessionKey) ? summaryOf(sessionKey) : undefined
-    return { status: 'accepted', clientRequestId: id, sessionKey, runId, ...(session ? { session } : {}) }
+    const owner = readOwnerRow(sessionKey)
+    const run = deps.sink.getRun(runId)
+    if (submitted.type !== 'run.submit' || submitted.result?.runId !== runId ||
+        !Number.isSafeInteger(submitted.acceptedAt) || submitted.acceptedAt < 0 ||
+        !owner || !ownerMatchesCaller(owner, caller) || owner.creatorPermissionMode !== caller.permissionMode ||
+        deps.sink.getSession(sessionKey)?.createdBy !== caller.actor ||
+        run?.intentCommandId !== ids.runCommandId || run.sessionKey !== sessionKey ||
+        run.ownerActor !== caller.actor || run.scope !== caller.scope || run.permissionMode !== caller.permissionMode) {
+      return { status: 'missing', clientRequestId: id }
+    }
+    return {
+      status: 'accepted', clientRequestId: id, sessionKey, runId,
+      acceptedAt: submitted.acceptedAt, session: summaryOf(sessionKey)
+    }
   }
 
   const terminalEvidence = ownerDb.prepare(`

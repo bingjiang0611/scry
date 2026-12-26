@@ -6,7 +6,7 @@ const json = JSON.stringify
 
 export async function checkConversationLayout(evaluate, screenshots, name) {
   // This capture helper also serves management/fork fixtures with different content.
-  if (['preview', 'preview-narrow', 'timeline', 'timeline-narrow'].includes(name)) {
+  if (/^(preview|timeline)(-expanded)?(-narrow)?$/.test(name)) {
     const layout = await evaluate(`(() => {
       const node = selector => {
         const el = document.querySelector(selector);
@@ -28,7 +28,11 @@ export async function checkConversationLayout(evaluate, screenshots, name) {
         const rect = node('.conversation-chat ' + selector).getBoundingClientRect();
         return {selector, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom};
       });
-      const shell = node('.conversation-chat .composer-shell').getBoundingClientRect();
+      const composer = node('.conversation-chat .composer-shell');
+      const shell = composer.getBoundingClientRect();
+      const pane = node('.conversation-chat .runtime-composer');
+      const paneStyle = getComputedStyle(pane);
+      const editor = node('.conversation-chat textarea');
       return {
         width: innerWidth, theme: document.documentElement.dataset.theme,
         profile: {name: label.textContent, title: label.title, width: label.clientWidth, contentWidth: label.scrollWidth,
@@ -45,7 +49,12 @@ export async function checkConversationLayout(evaluate, screenshots, name) {
           fontWeight: style('.conversation-chat .turn-footer .lbl').fontWeight, letterSpacing: style('.conversation-chat .turn-footer .lbl').letterSpacing,
           textTransform: style('.conversation-chat .turn-footer .lbl').textTransform},
         turnMarginBottom: style('.conversation-chat .transcript-turn').marginBottom,
-        editorHeight: node('.conversation-chat textarea').getBoundingClientRect().height,
+        editorHeight: editor.getBoundingClientRect().height,
+        editor: { layout: composer.dataset.composerLayout, expanded: composer.dataset.expanded === 'true',
+          paneWidth: pane.clientWidth - parseFloat(paneStyle.paddingLeft) - parseFloat(paneStyle.paddingRight),
+          shellDisplay: getComputedStyle(composer).display, minHeight: getComputedStyle(composer).minHeight,
+          lines: editor.value.split('\\n').length, lineHeight: parseFloat(getComputedStyle(editor).lineHeight),
+          scrollHeight: editor.scrollHeight, clientHeight: editor.clientHeight },
         turnBottom: style('.conversation-chat .transcript-turn').paddingBottom,
         nextTurnTop: style('.conversation-chat .transcript-turn + .transcript-turn').paddingTop,
         flowGap: style('.conversation-chat .turn-flow').gap,
@@ -75,7 +84,24 @@ export async function checkConversationLayout(evaluate, screenshots, name) {
     assert.equal(layout.footerValueSpacing, 'normal', `footer stat value spacing: ${context}`)
     assert.deepEqual(layout.footerLabel, {fontSize: '11px', color: layout.dim, fontWeight: '400', letterSpacing: 'normal', textTransform: 'uppercase'}, context)
     assert.equal(layout.turnMarginBottom, '0px', `no inherited turn margin: ${context}`)
-    assert.equal(layout.editorHeight, 64, `preserve composer editing area: ${context}`)
+    assert.equal(layout.editor.layout, 'pill', context)
+    assert.equal(layout.editor.expanded, name.includes('-expanded'), context)
+    if (layout.editor.expanded) {
+      assert.equal(layout.editor.lines, 3, context)
+      assert.ok(layout.profile.width > 0, `expanded Agent Profile must be visible: ${context}`)
+      assert.ok(layout.editorHeight >= 64, `preserve composer editing area: ${context}`)
+      assert.ok(layout.editor.scrollHeight <= layout.editor.clientHeight, `three visible lines without scrolling: ${context}`)
+    } else {
+      assert.equal(layout.editor.lines, 1, context)
+      assert.ok(layout.editorHeight >= layout.editor.lineHeight, `one readable line: ${context}`)
+      const singleLine = layout.editor.paneWidth > 580
+      assert.equal(layout.editor.shellDisplay, singleLine ? 'grid' : 'block', context)
+      if (singleLine) {
+        assert.equal(layout.editor.minHeight, '48px', context)
+        assert.equal(layout.controls[0].right - layout.controls[0].left, 32, `compact Agent icon: ${context}`)
+      } else assert.ok(layout.profile.width > 0, `narrow Agent Profile must be visible: ${context}`)
+      if (name.startsWith('preview')) assert.ok(layout.editor.scrollHeight <= layout.editor.clientHeight, `single-line draft is not clipped: ${context}`)
+    }
     assert.equal(layout.turnBottom, '12px', context)
     assert.equal(layout.nextTurnTop, '16px', context)
     assert.equal(layout.flowGap, '8px', context)

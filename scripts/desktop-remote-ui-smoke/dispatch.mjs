@@ -38,7 +38,7 @@ export async function runDispatch({ driver }) {
   await wait(`window.desktopRemoteFixture.historyCalls.length > ${historyBeforeTerminal}`, 'terminal status refreshes canonical history')
   check(await read('document.querySelector(".composer-notice")?.textContent.includes("remote answer rejected")'), 'Successful status read erased an unrelated action error')
 
-  await wait('document.querySelector(".run-status") == null', 'first run no longer blocks the composer')
+  await wait('document.querySelector(".turn-live-status[role=status]") == null', 'first run no longer blocks the composer')
   await wait('document.body.textContent.includes("archived terminal turn")', 'terminal history survives a failed final trace read')
   check((await fixture()).traceCalls.length > beforeTerminal.traceCalls.length, 'Terminal state did not attempt the final trace read')
   check(await read('document.querySelector(".question-inline-form") == null'), 'Retired run still showed its old question')
@@ -56,7 +56,7 @@ export async function runDispatch({ driver }) {
   await wait('document.querySelector(".composer-notice")?.textContent.includes("远程运行结果未知")', 'unknown run state is not hidden as dispatched')
   await read('window.desktopRemoteFixture.runState = "dispatched"; window.publishFixtureRemoteUpdate({ runs: true })')
   await wait('document.querySelector(".composer-notice") == null', 'dispatch retires waiting notice before trace arrives')
-  check(await read('document.querySelector(".run-status") != null'), 'Dispatched run no longer blocks the composer')
+  check(await read('document.querySelector(".turn-live-status[role=status]") != null'), 'Dispatched run no longer blocks the composer')
   check(!(await fixture()).traceCalls.some(call => call.runId === 'remote-run-fixture-2'), 'Dispatch notice check unexpectedly relied on trace output')
   await read('window.desktopRemoteFixture.exposeTrace = true; window.publishFixtureRemoteUpdate({ runs: true })')
   await wait('window.desktopRemoteFixture.traceCalls.some(call => call.runId === "remote-run-fixture-2")', 'second remote run trace')

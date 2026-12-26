@@ -155,12 +155,12 @@ export function sideChatDriver({ cdp, evaluate, check, ipcCountsPath, inputsPath
       const stop = `${scope} .runtime-composer .run-status-stop`
       if (await evaluate(`document.querySelector('${stop}') == null`)) return attempt
       await click(stop)
-      const cleared = await wait(`document.querySelector('${scope} .runtime-composer .run-status') == null`, 12000)
+      const cleared = await wait(`document.querySelector('${scope} .turn-live-status[role="status"]') == null`, 12000)
         .then(() => true).catch(() => false)
       if (cleared) return attempt + 1
     }
     throw new Error(`${scope} did not stop: ${json(await evaluate(`(() => ({
-      status: document.querySelector('${scope} .runtime-composer .run-status')?.textContent ?? null,
+      status: document.querySelector('${scope} .turn-live-status[role="status"]')?.textContent ?? null,
       disabled: document.querySelector('${scope} .runtime-composer .run-status-stop')?.disabled ?? null }))()`))}`)
   }
   /**

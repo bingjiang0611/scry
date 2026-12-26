@@ -249,12 +249,10 @@ export function fleetSessionsSnapshot(): FleetState['sessions'] {
 export function resetFleetStore(): void {
   storeGeneration += 1
   schedulesSeq += 1
-  sessionsSeq = 0
-  // Notification counters stay monotonic so reads from before the reset cannot
-  // match a fresh request or pass the watermark.
+  // A reply issued before reset must never match a new request.
+  sessionsSeq += 1
+  sessionDetailSeq += 1
   fenceNotificationReads()
-  sessionDetailSeq = 0
-  fleetEntrySeq = 0
   historySeq = {}
   state = initialState()
   for (const listener of listeners) listener()

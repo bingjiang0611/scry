@@ -59,6 +59,8 @@ export function CutText({ text, mode = 'end', className, tooltip = true }: CutTe
     const key = (event: KeyboardEvent): void => { if (event.key === 'Escape') hide() }
     host.addEventListener('mouseenter', enter)
     host.addEventListener('mouseleave', hide)
+    // Hover can reveal adjacent actions and clip a label after its mouseenter already fired.
+    if (host.matches(':hover')) enter()
     document.addEventListener('focusin', focusIn)
     document.addEventListener('focusout', focusOut)
     document.addEventListener('scroll', hide, true)

@@ -117,8 +117,8 @@ export async function exerciseUnifiedConversationContinuation(state) {
   const liveEntry = `.sidebar [data-conversation-id=${json(liveConversation.id)}]`
   await wait(() => evaluate(`Boolean(document.querySelector(${json(liveEntry)}))`), 'live logical entry')
   await click(liveEntry)
-  await wait(() => evaluate("Boolean(document.querySelector('.conversation-chat .run-status'))"), 'pending question has a visible composer entry')
-  await click('.conversation-chat .run-status')
+  await wait(() => evaluate("Boolean(document.querySelector('.conversation-chat .turn-live-status[role=status]'))"), 'pending question belongs to a live conversation')
+  await wait(() => evaluate("Boolean(document.querySelector('.unified-conversation .question-inline-form'))"), 'the active conversation displays its pending question')
   for (let step = 1; step <= 2; step++) {
     const question = await wait(() => evaluate(`window.scry.activeRuns().then(runs=>runs.find(run=>run.runId===${json(liveStart.runId)})?.pendingQuestions?.find(question=>question.questionId===${json(`${liveStart.runId}:question:`)}+${step}))`), 'next live question')
     const choice = `.unified-conversation .question-option:not(.question-other):has(input[name=${json(`question-${question.questionId}-0`)}])`

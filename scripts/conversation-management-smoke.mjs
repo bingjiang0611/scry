@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { conversationFixtureArchivePath } from './conversation-ownership-smoke.mjs'
-import { clickConversationAction, openConversationContextMenu } from './conversation-row-actions.mjs'
+import { archiveAndOpenConversation, clickConversationAction, openConversationContextMenu } from './conversation-row-actions.mjs'
 
 const json = JSON.stringify
 
@@ -21,13 +21,20 @@ export async function exerciseConversationManagement({ cdp, evaluate, fixture, i
   await wait(() => evaluate(`Boolean(document.querySelector('.sb-pinned [data-conversation-id="${id}"]'))`), 'logical conversation moves into global pins')
   await click('textarea[aria-label="描述任务"]')
   await cdp.send('Input.insertText', { text: 'draft retained across archival' })
-  await clickConversationAction({ cdp, evaluate, wait, click }, id, 'archive')
-  await wait(() => evaluate(`!document.querySelector('.sidebar [data-conversation-id=${json(id)}]') && !document.querySelector('.unified-conversation')`), 'archived conversation leaves the sidebar and closes the open view')
+  await archiveAndOpenConversation({ cdp, evaluate, wait, click }, id)
+  assert.equal(await evaluate(`document.querySelector('textarea[aria-label="描述任务"]').value`), 'draft retained across archival')
+  assert.equal(await evaluate("document.querySelector('.unified-conversation .send')?.disabled"), true, 'the archived draft is read-only')
   assert.equal(await evaluate(`Boolean(document.querySelector('.sb-pinned [data-conversation-id="${id}"]'))`), false)
   assert.equal(await evaluate(`window.scry.conversations.preview(${json(id)}, {providerId:'claude'}).then(()=>false,()=>true)`), true)
   await captureNarrow('archived')
   assert.deepEqual(ledger(fixture, id).turns, original.turns)
   assert.deepEqual(ledger(fixture, id).bindings, original.bindings)
+  await click('.unified-conversation [aria-label="恢复统一对话"]')
+  await wait(() => evaluate(`Boolean(document.querySelector('.sb-pinned [data-conversation-id=${json(id)}]')) &&
+    !document.querySelector('.unified-conversation [data-conversation-state="archived"]') &&
+    document.querySelector('.unified-conversation .send')?.disabled === false`), 'restored conversation accepts its preserved draft')
+  assert.equal((await read(evaluate, id)).summary.archivedAt, undefined)
+  assert.equal(await evaluate(`document.querySelector('textarea[aria-label="描述任务"]').value`), 'draft retained across archival')
   assert.deepEqual(inputs(fixture), before, 'metadata changes must not execute a Provider or add usage')
 
   // A real legacy run produces the migration source, not a manually invented ledger.
