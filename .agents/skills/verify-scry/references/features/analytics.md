@@ -17,6 +17,7 @@
 
 - 单测：`npx vitest run src/renderer/components/analytics-data.test.ts src/renderer/components/analytics-perf-charts.test.tsx src/renderer/components/AnalyticsView.credits.test.tsx src/renderer/components/llm-performance-data.test.ts src/main/billing-ledger.test.ts src/main/credit-ledger.test.ts src/main/pi-credit-projection.test.ts src/main/pi-credit-usage.test.ts src/main/qoder-credits.test.ts`
 - 运行 `node scripts/analytics-credits-ui-smoke.mjs`，用临时 SQLite 和归档核对重复写入、刷新与重开后的金额和来源。此夹具离线运行，不调用 Provider。
+- 运行固定基准时，`analytics.stats` 同时核对覆盖率与缓存复用的 Provider 名单。候选须有包含 Rotom 在内的 7 个不同来源，240 轮全部属于 Codex。旧基线可以没有 Rotom，重复、缺失和错误归属都会失败。
 - App 端到端：在 test 实例跑真实/受控轮次（写临时 `userData`），刷新分析页，核对读取的 usage ledger/归档与界面数字一致；再重开页面确认刷新不沿用旧 credits。
 - 无结果轮次、重复回放、模型级 usage 和 credits 行都要各核对一次；刷新失败保留旧数据但标明失败。
 - 没有数据的来源显示不可用/无数据，不显示为零；仍缺 Provider 证据的路径标未验证。
