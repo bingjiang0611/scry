@@ -15,6 +15,8 @@
 
 ## 怎么验证
 
+- 核对紧凑卡片的浅色和深色模式。分别在默认与系统减少动态效果时检查，等卡片继承的颜色过渡结束，再读背景、前景、键盘焦点与窄窗溢出。
+
 - 单测：`npx vitest run src/renderer/components/background-work.test.tsx src/renderer/background-notices.test.ts src/renderer/components/BackgroundNotices.test.tsx src/renderer/hooks/useBackgroundServiceNotice.test.ts src/main/background-task-control.test.ts src/daemon/agent-wake-background.test.ts src/main/providers/pi-background-wake.integration.test.ts`
 - 渲染夹具：`npm run test:background-ui`（`scripts/background-work-ui-smoke.mjs`）。生产组件在沙箱 fixture 里跑，没有真实 daemon/Provider。
 - 真实 App：用真实/受控 Provider 起后台任务，核对 Provider 记录和 run 终态；后台通知用两个会话切换触发。

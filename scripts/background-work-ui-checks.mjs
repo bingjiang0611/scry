@@ -178,9 +178,15 @@ export async function exerciseCompactCard(win) {
     await win.webContents.executeJavaScript(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`)
     win.setSize(640, 700)
     await settle()
-    const layout = await evaluate(() => {
+    const layout = await evaluate(async () => {
       const card = document.querySelector('.background-work-task')
       const header = card.querySelector('.background-work-head')
+      // Under reduced motion the card inherits an animated color from its
+      // turn. Two frames can still show the previous theme or a blend.
+      const transitions = document.getAnimations().filter(animation =>
+        animation instanceof CSSTransition && animation.effect?.target?.contains(card) &&
+        ['color', 'background-color'].includes(animation.transitionProperty))
+      await Promise.all(transitions.map(animation => animation.finished))
       return {
         surface: getComputedStyle(document.body).backgroundColor,
         foreground: getComputedStyle(card).color,
@@ -191,7 +197,8 @@ export async function exerciseCompactCard(win) {
     check(!layout.overflow && layout.focus, `${theme} narrow card overflows or lost keyboard focus`)
     colors.push(layout)
   }
-  check(colors[0].surface !== colors[1].surface && colors[0].foreground !== colors[1].foreground, 'Light and dark themes did not use distinct project surfaces')
+  check(colors[0].surface !== colors[1].surface && colors[0].foreground !== colors[1].foreground,
+    `Light and dark themes did not use distinct project surfaces: ${JSON.stringify(colors)}`)
   win.setSize(960, 800)
   await settle()
   return { nativeDisclosure: true, keyboardCollapse: true, nativeTargetedStop: true, rejectionAllowsUserRetry: true, transportUnknownLocked: true, piUnavailableControlHidden: true, onlyIdAndReceipt: true, longNameEllipsis: true, narrowThemes: ['light', 'dark'] }
