@@ -16,6 +16,7 @@ import * as observer from './observer.mjs'
 import { offlineLifecycle } from './offline.mjs'
 import { captureProcessIdentity, createInstanceLayout, listInstances, loadInstance, registryDir, removeInstanceRecord, saveInstance } from './registry.mjs'
 import * as runtime from './runtime-env.mjs'
+import { useRuntimeFixture } from './runtime-fixture'
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const namePrefix = `lifecycle-${process.pid}-`
@@ -53,6 +54,8 @@ async function evaluateAt(port: number) {
 }
 
 describe('owned development instances', () => {
+  useRuntimeFixture(repoRoot)
+
   it.each(['app', 'daemon'] as const)('refuses %s restart if a recovering daemon appears during runtime preparation', async kind => {
     const root = mkdtempSync('/tmp/scry-dev-restart-test-')
     const layout = createInstanceLayout({ repoRoot: root, kind, homeMode: 'empty' })
